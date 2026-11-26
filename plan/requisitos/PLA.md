@@ -34,7 +34,7 @@
 - Plazo y multa: —
 - Criterio de aceptación: Un evento se publica en la misma transacción que el cambio; si la transacción se revierte, el evento no existe; las entregas externas se firman con HMAC y se reintentan; los handlers son idempotentes
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-005 · Plazos en días hábiles y corridos
 
