@@ -12,14 +12,14 @@ Lo leen las personas y los agentes. El orden sale de los plazos del pliego, no d
 | ------ | --------------------------------------------------------------- | -------------------------------- | ----- | ------------------------------------------- | ----------------------------- |
 | PLA    | Plataforma común                                                | `plataforma/*`                   | 0     | Técnico 9.1.4, 9.2, 9.3.2                   | Auditoría, outbox, plazos, km |
 | SUC    | Sucesos y emergencias                                           | `modulos/sucesos`                | 1     | Técnico 8; contrato 7.6 y 24.3.1            | Hecho: se migra               |
-| RED    | Red ferroviaria (ramales, tramos, pasos a nivel, obras de arte) | `plataforma/red` + `modulos/red` | 1     | Técnico anexo III, 25.2.14.2                | Ramal F1 de ejemplo           |
+| RED    | Red ferroviaria (ramales, tramos, pasos a nivel, obras de arte) | `plataforma/red` + `modulos/red-ferroviaria` (ADR 0009) | 1     | Técnico anexo III, 25.2.14.2                | Ramal F1 de ejemplo           |
 | BIE    | Bienes e inmuebles (inventario inicial)                         | `modulos/bienes`                 | 1     | Contrato 6, 9.5 y 10                        | —                             |
 | AMB    | Ambiente y social (línea de base con fotos)                     | `modulos/ambiente`               | 1     | Contrato 19                                 | —                             |
 | BOL    | Boletines y avisos operativos                                   | `modulos/boletines`              | 2     | Técnico 5.4.4.3, 9.3.1 inc. 2; contrato 7.3 | Novedades hecho               |
 | TRA    | Planificación y supervisión del tráfico                         | `modulos/trafico`                | 2     | Técnico 3.1, 9.1, 9.2                       | Posición simulada             |
 | STC    | Integración con el control de trenes (adaptador + simulador)    | `modulos/stc`                    | 2     | Técnico 9.3.1 inc. 3                        | Simulado                      |
 | ACC    | Acceso abierto y operadores                                     | `modulos/acceso`                 | 2     | Contrato 7.2; técnico 5.4 a 5.6             | Fiscalización hecha           |
-| PEA    | Peaje y servicios                                               | `modulos/peaje`                  | 2     | Contrato 13; técnico 6                      | —                             |
+| PEA    | Peaje y servicios                                               | `modulos/peaje`                  | 1 (REQ-PEA-001) y 2 | Contrato 13; técnico 6                      | —                             |
 | REG    | Regulatorio (informes, inspecciones, sumarios)                  | `modulos/regulatorio`            | 3     | Contrato 24, 25, 32; anexo IV               | Informe mensual parcial       |
 | PER    | Personal y habilitaciones                                       | `modulos/personal`               | 3     | Contrato 20; convenios del anexo 4          | Parcial                       |
 | SGS    | SGSO y calidad                                                  | `modulos/sgso`                   | 3     | Contrato 7.5; Res. 170/2018                 | Capacitación y simulacros     |
