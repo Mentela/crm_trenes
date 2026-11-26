@@ -95,6 +95,64 @@ describe("publicar", () => {
   });
 
   it.each([
+    ["una errata en una clave anidada", ["victima.dnii"]],
+    ["una clave que no está", ["testigo"]],
+    ["una ruta que atraviesa un valor simple", ["sucesoId.numero"]],
+    ["una ruta que atraviesa un nulo", ["vehiculo.patente"]],
+    ["una clave que falta en un elemento de la lista", ["testigos.telefono"]],
+    ["una ruta válida junto a una con errata", ["victima.dni", "testigos.dnii"]],
+  ])("REQ-PLA-004: rechaza con evento-invalido %s entre las rutas reservadas", async (_caso, reservados) => {
+    const antes = (await outbox()).length;
+    const intento = enTransaccion(db, (trx) =>
+      publicar(trx, {
+        tipo: "sucesos.victima-registrada",
+        version: 1,
+        datos: {
+          sucesoId: "suc_9",
+          victima: { nombre: "Juan", dni: "20111222" },
+          vehiculo: null,
+          testigos: [{ nombre: "Ana", telefono: "1155556666" }, { nombre: "Luis" }],
+        },
+        reservados,
+      }),
+    );
+
+    const error = await intento.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ codigo: "evento-invalido", estado: 400 });
+    const errores = (error as ErrorDeDominio).errores ?? [];
+    expect(errores.map((e) => e.campo)).toEqual(["reservados"]);
+    const conErrata = reservados.at(-1) as string;
+    expect(errores[0]?.mensaje).toContain(conErrata);
+    // El mensaje nombra la ruta, nunca el dato.
+    expect(errores[0]?.mensaje).not.toContain("20111222");
+    expect(await outbox()).toHaveLength(antes);
+  });
+
+  it("REQ-PLA-004: acepta rutas reservadas que existen, aunque el valor sea nulo o la lista esté vacía", async () => {
+    const evento = await enTransaccion(db, (trx) =>
+      publicar(trx, {
+        tipo: "sucesos.victima-registrada",
+        version: 1,
+        datos: {
+          victima: { nombre: "Juan", dni: null },
+          testigos: [{ dni: "30111222" }, { dni: "31111222" }],
+          heridos: [],
+        },
+        reservados: ["victima.dni", "testigos.dni", "heridos.dni", "victima"],
+      }),
+    );
+    expect(evento.reservados).toEqual(["victima.dni", "testigos.dni", "heridos.dni", "victima"]);
+  });
+
+  it("una clave con valor undefined no cuenta como presente: no se guarda en el JSON del evento", async () => {
+    const intento = enTransaccion(db, (trx) =>
+      publicar(trx, { tipo: "sucesos.alta", version: 1, datos: { dni: undefined }, reservados: ["dni"] }),
+    );
+    await expect(intento).rejects.toMatchObject({ codigo: "evento-invalido" });
+  });
+
+  it.each([
     ["un tipo sin módulo", { tipo: "registrado", version: 1, datos: {} }, "tipo"],
     ["un tipo con mayúsculas", { tipo: "Sucesos.Alta", version: 1, datos: {} }, "tipo"],
     ["una versión cero", { tipo: "sucesos.alta", version: 0, datos: {} }, "version"],

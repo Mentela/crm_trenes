@@ -1,9 +1,19 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { enTransaccion, sql } from "@crm/db";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { COLA_INTERNA, COLA_WEBHOOKS, crearDespachador, type Suscriptor, type TrabajoInterno } from "./despachador.ts";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  COLA_INTERNA,
+  COLA_WEBHOOKS,
+  crearDespachador,
+  type Despachador,
+  type Suscriptor,
+  type TrabajoInterno,
+} from "./despachador.ts";
 import { verificarFirma } from "./firma.ts";
-import { crearReceptor, type Entorno, prepararEntorno } from "./pruebas.test-utils.ts";
+import { crearReceptor, desarrollo, type Entorno, prepararEntorno } from "./pruebas.test-utils.ts";
 import { publicar } from "./publicar.ts";
 import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { Evento, NuevoEvento } from "./tipos.ts";
@@ -77,6 +87,7 @@ describe("suscriptores internos", () => {
   it("REQ-PLA-004: un handler interno recibe cada evento una sola vez aunque el despacho se repita", async () => {
     const recibidos: Evento[] = [];
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       suscriptores: [contador("regulatorio.hechos", ["sucesos.*"], recibidos)],
@@ -105,6 +116,7 @@ describe("suscriptores internos", () => {
   it("REQ-PLA-004: dos procesos del mismo trabajo a la vez corren el handler una sola vez", async () => {
     const recibidos: Evento[] = [];
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       suscriptores: [contador("peaje.circulaciones", ["trafico.*"], recibidos)],
@@ -123,6 +135,7 @@ describe("suscriptores internos", () => {
     const recibidos: Evento[] = [];
     const base = contador("regulatorio.reintentos", ["sucesos.*"], recibidos);
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       suscriptores: [
@@ -149,6 +162,7 @@ describe("suscriptores internos", () => {
 
   it("encola solo para los suscriptores cuyo filtro coincide con el tipo", async () => {
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       suscriptores: [
@@ -167,6 +181,7 @@ describe("suscriptores internos", () => {
 
   it("dos despachos a la vez no toman el mismo evento", async () => {
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       suscriptores: [contador("a.todo", ["*"], [])],
@@ -186,13 +201,13 @@ describe("suscriptores internos", () => {
 
   it("rechaza suscriptores con nombre repetido o filtros inválidos, y trabajos de un suscriptor desconocido", async () => {
     const crear = (suscriptores: Suscriptor[]) => () =>
-      crearDespachador({ db: entorno.db, boss: entorno.boss, suscriptores });
+      crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, suscriptores });
     expect(crear([contador("a.uno", ["*"], []), contador("a.uno", ["*"], [])])).toThrow(/repetido/);
     expect(crear([contador("a.uno", [], [])])).toThrow(/filtro/);
     expect(crear([contador("a.uno", ["Sucesos.*"], [])])).toThrow(/filtro/);
     expect(crear([contador("", ["*"], [])])).toThrow(/nombre/);
 
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, suscriptores: [] });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, suscriptores: [] });
     await expect(despachador.procesarInterno({ suscriptor: "nadie", eventoId: "evt_x" })).rejects.toThrow(
       /no está registrado/,
     );
@@ -212,12 +227,16 @@ describe("suscripciones externas", () => {
   }
 
   it("REQ-PLA-004: la entrega externa lleva firma HMAC verificable con el secreto de la suscripción", async () => {
-    const suscripcion = await crearSuscripcion(entorno.db, {
-      nombre: "ERP contable",
-      url: receptor.url,
-      tipos: ["sucesos.*"],
-    });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj });
+    const suscripcion = await crearSuscripcion(
+      entorno.db,
+      {
+        nombre: "ERP contable",
+        url: receptor.url,
+        tipos: ["sucesos.*"],
+      },
+      { permitirHttp: true },
+    );
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
     const evento = await publicarEvento({
       tipo: "sucesos.suceso-registrado",
       version: 1,
@@ -281,8 +300,8 @@ describe("suscripciones externas", () => {
   });
 
   it("REQ-PLA-004: la entrega se reintenta ante 5xx y queda entregada cuando el receptor responde 2xx", async () => {
-    await crearSuscripcion(entorno.db, { nombre: "Operador", url: receptor.url, tipos: ["*"] });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj });
+    await crearSuscripcion(entorno.db, { nombre: "Operador", url: receptor.url, tipos: ["*"] }, { permitirHttp: true });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
     const evento = await publicarEvento({ tipo: "trafico.tren-circulado", version: 1, datos: { tren: "T1" } });
     await despachador.despacharOutbox();
     const [entrega] = await entregasDe(evento.id);
@@ -311,8 +330,8 @@ describe("suscripciones externas", () => {
   });
 
   it("un 4xx que no es transitorio marca la entrega como fallida sin reintentar", async () => {
-    await crearSuscripcion(entorno.db, { nombre: "Rechaza", url: receptor.url, tipos: ["*"] });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj });
+    await crearSuscripcion(entorno.db, { nombre: "Rechaza", url: receptor.url, tipos: ["*"] }, { permitirHttp: true });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
     const evento = await publicarEvento({ tipo: "obras.obra-iniciada", version: 1, datos: {} });
     await despachador.despacharOutbox();
     const [entrega] = await entregasDe(evento.id);
@@ -330,8 +349,8 @@ describe("suscripciones externas", () => {
   });
 
   it("un 429 se reintenta y al agotar los intentos la entrega queda fallida", async () => {
-    await crearSuscripcion(entorno.db, { nombre: "Limitado", url: receptor.url, tipos: ["*"] });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj, maxIntentos: 2 });
+    await crearSuscripcion(entorno.db, { nombre: "Limitado", url: receptor.url, tipos: ["*"] }, { permitirHttp: true });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj, maxIntentos: 2 });
     const evento = await publicarEvento({ tipo: "obras.obra-iniciada", version: 1, datos: {} });
     await despachador.despacharOutbox();
     const [entrega] = await entregasDe(evento.id);
@@ -348,8 +367,18 @@ describe("suscripciones externas", () => {
   });
 
   it("un receptor caído cuenta como error transitorio y queda registrado", async () => {
-    await crearSuscripcion(entorno.db, { nombre: "Caído", url: "http://127.0.0.1:9/no-hay-nadie", tipos: ["*"] });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj, tiempoLimiteMs: 2000 });
+    await crearSuscripcion(
+      entorno.db,
+      { nombre: "Caído", url: "http://127.0.0.1:9/no-hay-nadie", tipos: ["*"] },
+      { permitirHttp: true },
+    );
+    const despachador = crearDespachador({
+      ...desarrollo,
+      db: entorno.db,
+      boss: entorno.boss,
+      reloj,
+      tiempoLimiteMs: 2000,
+    });
     const evento = await publicarEvento({ tipo: "obras.obra-iniciada", version: 1, datos: {} });
     await despachador.despacharOutbox();
     const [entrega] = await entregasDe(evento.id);
@@ -367,9 +396,14 @@ describe("suscripciones externas", () => {
   });
 
   it("REQ-PLA-004: los datos marcados como reservados nunca salen en una entrega externa", async () => {
-    const suscripcion = await crearSuscripcion(entorno.db, { nombre: "CNRT", url: receptor.url, tipos: ["sucesos.*"] });
+    const suscripcion = await crearSuscripcion(
+      entorno.db,
+      { nombre: "CNRT", url: receptor.url, tipos: ["sucesos.*"] },
+      { permitirHttp: true },
+    );
     const recibidos: Evento[] = [];
     const despachador = crearDespachador({
+      ...desarrollo,
       db: entorno.db,
       boss: entorno.boss,
       reloj,
@@ -405,10 +439,18 @@ describe("suscripciones externas", () => {
   });
 
   it("una suscripción pausada o con otro filtro no recibe entregas; al reactivarla vuelve a recibir", async () => {
-    const pausada = await crearSuscripcion(entorno.db, { nombre: "Pausada", url: receptor.url, tipos: ["*"] });
-    await crearSuscripcion(entorno.db, { nombre: "Otra", url: receptor.url, tipos: ["peaje.*"] });
+    const pausada = await crearSuscripcion(
+      entorno.db,
+      { nombre: "Pausada", url: receptor.url, tipos: ["*"] },
+      { permitirHttp: true },
+    );
+    await crearSuscripcion(
+      entorno.db,
+      { nombre: "Otra", url: receptor.url, tipos: ["peaje.*"] },
+      { permitirHttp: true },
+    );
     await cambiarActividad(entorno.db, pausada.id, false);
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
 
     const primero = await publicarEvento({ tipo: "sucesos.suceso-registrado", version: 1, datos: {} });
     await despachador.despacharOutbox();
@@ -421,11 +463,15 @@ describe("suscripciones externas", () => {
   });
 
   it("crear una suscripción valida nombre, URL y filtros, y devuelve el secreto una sola vez", async () => {
-    const creada = await crearSuscripcion(entorno.db, {
-      nombre: "  Sistema externo  ",
-      url: receptor.url,
-      tipos: ["sucesos.*", "peaje.cobro-emitido"],
-    });
+    const creada = await crearSuscripcion(
+      entorno.db,
+      {
+        nombre: "  Sistema externo  ",
+        url: receptor.url,
+        tipos: ["sucesos.*", "peaje.cobro-emitido"],
+      },
+      { permitirHttp: true },
+    );
     expect(creada).toEqual({
       id: expect.stringMatching(/^sus_/),
       nombre: "Sistema externo",
@@ -436,7 +482,7 @@ describe("suscripciones externas", () => {
     });
 
     const campoDelError = async (entrada: Parameters<typeof crearSuscripcion>[1]) => {
-      const error = await crearSuscripcion(entorno.db, entrada).catch((e: unknown) => e);
+      const error = await crearSuscripcion(entorno.db, entrada, { permitirHttp: true }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ErrorDeDominio);
       expect(error).toMatchObject({ codigo: "suscripcion-invalida", estado: 400 });
       return (error as ErrorDeDominio).errores?.map((e) => e.campo);
@@ -453,7 +499,206 @@ describe("suscripciones externas", () => {
       codigo: "no-encontrado",
       estado: 404,
     });
-    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss });
     await expect(despachador.entregar("ent_inexistente")).rejects.toMatchObject({ codigo: "no-encontrado" });
+  });
+});
+
+describe("seguridad de las entregas externas", () => {
+  const reloj = relojFijo("2027-03-01T12:00:00.000Z");
+  const puerto = () => new URL(receptor.url).port;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** Da de alta una suscripción a `url`, publica un evento y devuelve el id de la entrega creada. */
+  async function entregaHacia(url: string, despachador: Despachador) {
+    const suscripcion = await crearSuscripcion(
+      entorno.db,
+      { nombre: "Destino", url, tipos: ["seguridad.prueba"] },
+      { permitirHttp: true },
+    );
+    const evento = await publicarEvento({ tipo: "seguridad.prueba", version: 1, datos: {} });
+    await despachador.despacharOutbox();
+    await cambiarActividad(entorno.db, suscripcion.id, false);
+    const { id } = await entorno.db
+      .selectFrom("eventos.entregas")
+      .select("id")
+      .where("evento_id", "=", evento.id)
+      .where("suscripcion_id", "=", suscripcion.id)
+      .executeTakeFirstOrThrow();
+    return id;
+  }
+
+  const filaDe = (id: string) =>
+    entorno.db.selectFrom("eventos.entregas").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+
+  it("REQ-PLA-004: el alta rechaza una URL http:// salvo con la opción de desarrollo permitirHttp", async () => {
+    const error = await crearSuscripcion(entorno.db, { nombre: "X", url: receptor.url, tipos: ["*"] }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ codigo: "suscripcion-invalida", estado: 400 });
+    expect((error as ErrorDeDominio).errores).toEqual([{ campo: "url", mensaje: "La URL del webhook es https" }]);
+
+    await expect(
+      crearSuscripcion(entorno.db, { nombre: "Segura", url: "https://erp.ejemplo.com.ar/webhooks", tipos: ["*"] }),
+    ).resolves.toMatchObject({ url: "https://erp.ejemplo.com.ar/webhooks", activa: true });
+    await expect(
+      crearSuscripcion(entorno.db, { nombre: "Local", url: receptor.url, tipos: ["*"] }, { permitirHttp: true }),
+    ).resolves.toMatchObject({ url: receptor.url });
+  });
+
+  it("REQ-PLA-004: en producción las opciones de desarrollo no se pueden activar", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const antes = await entorno.db.selectFrom("eventos.suscripciones").select("id").execute();
+
+    await expect(
+      crearSuscripcion(entorno.db, { nombre: "X", url: receptor.url, tipos: ["*"] }, { permitirHttp: true }),
+    ).rejects.toThrow(/producción/);
+    expect(await entorno.db.selectFrom("eventos.suscripciones").select("id").execute()).toHaveLength(antes.length);
+    expect(() => crearDespachador({ db: entorno.db, boss: entorno.boss, permitirHttp: true })).toThrow(/producción/);
+    expect(() => crearDespachador({ db: entorno.db, boss: entorno.boss, permitirRedPrivada: true })).toThrow(
+      /producción/,
+    );
+    // Sin las opciones, producción funciona como siempre.
+    await expect(
+      crearSuscripcion(entorno.db, { nombre: "Segura", url: "https://erp.ejemplo.com.ar/hooks", tipos: ["*"] }),
+    ).resolves.toMatchObject({ activa: true });
+    expect(() => crearDespachador({ db: entorno.db, boss: entorno.boss })).not.toThrow();
+  });
+
+  it.each([
+    ["loopback IPv4", () => `http://127.0.0.1:${puerto()}/webhooks/crm`],
+    ["el nombre localhost", () => `http://localhost:${puerto()}/webhooks/crm`],
+    ["0.0.0.0", () => `http://0.0.0.0:${puerto()}/webhooks/crm`],
+    ["el servicio de metadatos de la nube", () => "http://169.254.169.254/latest/meta-data/"],
+    ["una red privada 10/8", () => "http://10.0.0.8/webhooks"],
+    ["una red privada 172.16/12", () => "http://172.16.5.4/webhooks"],
+    ["una red privada 192.168/16", () => "http://192.168.1.10/webhooks"],
+    ["la red compartida 100.64/10", () => "http://100.64.0.1/webhooks"],
+    ["loopback IPv6", () => `http://[::1]:${puerto()}/webhooks/crm`],
+    ["una IPv4 mapeada en IPv6", () => `http://[::ffff:127.0.0.1]:${puerto()}/webhooks/crm`],
+    ["una dirección local única fd00::/8", () => "http://[fd00:ec2::254]/latest/meta-data/"],
+    ["link-local IPv6", () => "http://[fe80::1]/webhooks"],
+  ])("REQ-PLA-004: no entrega a %s y registra el motivo sin detalles de la red", async (_caso, url) => {
+    const despachador = crearDespachador({
+      db: entorno.db,
+      boss: entorno.boss,
+      reloj,
+      permitirHttp: true,
+      tiempoLimiteMs: 1000,
+    });
+    const entregaId = await entregaHacia(url(), despachador);
+
+    expect(await despachador.entregar(entregaId)).toEqual({
+      estado: "fallida",
+      intentos: 1,
+      codigo: null,
+      reintentar: false,
+    });
+    expect(receptor.recibidos).toEqual([]);
+    const fila = await filaDe(entregaId);
+    expect(fila.ultimo_error).toBe("Destino no permitido: el receptor resuelve a una dirección privada o reservada");
+    // Repetir el trabajo no vuelve a intentarlo.
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "fallida", intentos: 1 });
+  });
+
+  it("REQ-PLA-004: el host se resuelve y verifica en cada envío, y la conexión va a la dirección verificada", async () => {
+    const resolver = vi.fn(async (_host: string) => [{ address: "127.0.0.1", family: 4 as const }]);
+    const url = `http://receptor.crm.prueba:${puerto()}/webhooks/crm`;
+
+    // Sin red privada: el alta no resolvió nada; al enviar, el host resuelve a loopback y no sale nada.
+    const estricto = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj, permitirHttp: true, resolver });
+    const bloqueada = await entregaHacia(url, estricto);
+    expect(resolver).not.toHaveBeenCalled();
+    expect(await estricto.entregar(bloqueada)).toMatchObject({ estado: "fallida", codigo: null, reintentar: false });
+    expect(resolver).toHaveBeenCalledWith("receptor.crm.prueba");
+    expect(receptor.recibidos).toEqual([]);
+
+    // Con red privada (desarrollo): cada intento vuelve a resolver y se conecta a esa dirección, aunque el
+    // nombre no exista en el DNS real.
+    resolver.mockClear();
+    const permisivo = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj, resolver });
+    const entregaId = await entregaHacia(url, permisivo);
+    receptor.responder(503);
+    expect(await permisivo.entregar(entregaId)).toMatchObject({ estado: "pendiente", codigo: 503 });
+    expect(await permisivo.entregar(entregaId)).toMatchObject({ estado: "entregada", codigo: 200 });
+    expect(resolver).toHaveBeenCalledTimes(2);
+    expect(receptor.recibidos.map((r) => r.headers.host)).toEqual([
+      `receptor.crm.prueba:${puerto()}`,
+      `receptor.crm.prueba:${puerto()}`,
+    ]);
+  });
+
+  it("REQ-PLA-004: si el DNS devuelve una dirección pública y otra privada, la entrega se rechaza (rebinding)", async () => {
+    const resolver = vi.fn(async (_host: string) => [
+      { address: "93.184.216.34", family: 4 as const },
+      { address: "127.0.0.1", family: 4 as const },
+    ]);
+    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj, permitirHttp: true, resolver });
+    const entregaId = await entregaHacia(`http://doble.crm.prueba:${puerto()}/webhooks/crm`, despachador);
+
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "fallida", reintentar: false });
+    expect(receptor.recibidos).toEqual([]);
+    expect((await filaDe(entregaId)).ultimo_error).toMatch(/^Destino no permitido/);
+  });
+
+  it("REQ-PLA-004: el despachador no entrega a una URL http:// guardada si no tiene permitirHttp", async () => {
+    const despachador = crearDespachador({ db: entorno.db, boss: entorno.boss, reloj, permitirRedPrivada: true });
+    const entregaId = await entregaHacia(receptor.url, despachador);
+
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "fallida", intentos: 1, reintentar: false });
+    expect(receptor.recibidos).toEqual([]);
+    expect((await filaDe(entregaId)).ultimo_error).toBe("Destino no permitido: la URL del receptor no es https");
+  });
+
+  it("un error de red queda registrado por su código, sin la dirección del receptor", async () => {
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
+    const entregaId = await entregaHacia("http://127.0.0.1:9/no-hay-nadie", despachador);
+
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "pendiente", reintentar: true });
+    const { ultimo_error } = await filaDe(entregaId);
+    expect(ultimo_error).toBe("Error de red (ECONNREFUSED)");
+  });
+
+  it("un host que no resuelve o no tiene direcciones es transitorio y se reintenta", async () => {
+    const sinNombre = Object.assign(new Error("getaddrinfo ENOTFOUND nadie.crm.prueba"), { code: "ENOTFOUND" });
+    const resolver = vi.fn<(host: string) => Promise<{ address: string; family: 4 | 6 }[]>>();
+    resolver.mockRejectedValueOnce(sinNombre).mockResolvedValueOnce([]);
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj, resolver });
+    const entregaId = await entregaHacia(`http://nadie.crm.prueba:${puerto()}/webhooks/crm`, despachador);
+
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "pendiente", reintentar: true });
+    expect((await filaDe(entregaId)).ultimo_error).toBe("No se pudo resolver el host del receptor (ENOTFOUND)");
+    expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "pendiente", intentos: 2 });
+    expect((await filaDe(entregaId)).ultimo_error).toBe("No se pudo resolver el host del receptor (ENOTFOUND)");
+    expect(receptor.recibidos).toEqual([]);
+  });
+
+  it("un receptor que no responde a tiempo queda como «Tiempo agotado» y se reintenta", async () => {
+    const mudo = createServer(() => {
+      // acepta la conexión y no responde nunca
+    });
+    mudo.listen(0, "127.0.0.1");
+    await once(mudo, "listening");
+    try {
+      const { port } = mudo.address() as AddressInfo;
+      const despachador = crearDespachador({
+        ...desarrollo,
+        db: entorno.db,
+        boss: entorno.boss,
+        reloj,
+        tiempoLimiteMs: 300,
+      });
+      const entregaId = await entregaHacia(`http://127.0.0.1:${port}/webhooks/crm`, despachador);
+
+      expect(await despachador.entregar(entregaId)).toMatchObject({ estado: "pendiente", codigo: null });
+      expect((await filaDe(entregaId)).ultimo_error).toBe("Tiempo agotado");
+    } finally {
+      mudo.closeAllConnections();
+      mudo.close();
+    }
   });
 });
