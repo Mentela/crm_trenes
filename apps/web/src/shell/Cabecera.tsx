@@ -38,13 +38,15 @@ type Props = {
   tecla: string;
   menuAbierto: boolean;
   alAbrirMenu: () => void;
+  comandosAbierto: boolean;
+  alAbrirComandos: () => void;
 };
 
 /**
  * Cabecera fina sobre el contenido (no sobre la barra): migas a la izquierda; a la derecha, el disparador del menú de
  * comandos y la hora oficial. En el teléfono: menú, título de la página con «atrás» y la búsqueda como ícono.
  */
-export function Cabecera({ migas, tecla, menuAbierto, alAbrirMenu }: Props) {
+export function Cabecera({ migas, tecla, menuAbierto, alAbrirMenu, comandosAbierto, alAbrirComandos }: Props) {
   const vuelta = destinoDeVuelta(migas);
   const titulo = migas.at(-1)?.texto;
   return (
@@ -67,8 +69,14 @@ export function Cabecera({ migas, tecla, menuAbierto, alAbrirMenu }: Props) {
       <p className="cabecera__titulo">{titulo}</p>
       <Migas migas={migas} />
       <span className="cabecera__espacio" />
-      {/* El menú de comandos (⌘K / Ctrl+K) llega con T0-34: el disparador queda en su lugar, deshabilitado. */}
-      <button type="button" className="buscar" disabled title="El menú de comandos todavía no está disponible">
+      <button
+        type="button"
+        className="buscar"
+        aria-haspopup="dialog"
+        aria-expanded={comandosAbierto}
+        aria-keyshortcuts="Control+K Meta+K"
+        onClick={alAbrirComandos}
+      >
         <Search aria-hidden="true" className="buscar__icono" />
         <span className="buscar__texto">Buscar…</span>
         <span className="tecla" aria-hidden="true">

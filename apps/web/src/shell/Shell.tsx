@@ -1,20 +1,30 @@
-import { Link, Outlet, useMatches, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { textoDeMiga } from "../alcance/alcance.ts";
 import { ProveedorAlcance, useAlcance } from "../alcance/contexto.tsx";
+import { type Comando, sumarReciente } from "../comandos/comandos.ts";
+import { comandosDelMarco, esDestinoDelMarco } from "../comandos/marco.ts";
+import { guardarRecientes, recientesGuardados } from "../comandos/recientes.ts";
+import { comandosRegistrados, useVersionDelRegistro } from "../comandos/registro.ts";
 import { Boton } from "../componentes/Boton.tsx";
+import { moduloPorSlug } from "../logica/catalogo.ts";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts";
+import { useUsuario } from "../sesion/contexto.tsx";
+import { puedeEscribir } from "../sesion/usuario.ts";
 import { HojaDeAtajos } from "./Ayuda.tsx";
 import { Cabecera } from "./Cabecera.tsx";
 import { Lateral } from "./Lateral.tsx";
 import {
   esAtajoDeAyuda,
+  esAtajoDeComandos,
   esAtajoDeLateral,
   guardarLateral,
   lateralColapsadaGuardada,
   teclaDeComando,
 } from "./lateral.ts";
+import { MenuDeComandos } from "./MenuDeComandos.tsx";
+import { useTema } from "./tema.ts";
 import "./shell.css";
 
 /** Las coincidencias de la ruta actual con lo que cada una declara (tramo de migas y ancho, en `staticData`). */
@@ -31,11 +41,67 @@ function useCoincidencias(): Coincidencia[] {
 }
 
 /**
+ * Los comandos del menú para la pantalla actual: los del marco (destinos, alcance permitido, tema, atajos y la acción
+ * de escritura del módulo en pantalla) y los que registraron los módulos.
+ */
+function useComandos(
+  coincidencias: Coincidencia[],
+  ruta: string,
+  atajos: RefObject<HTMLDialogElement | null>,
+): Comando[] {
+  const { opciones, actual, elegir } = useAlcance();
+  const [tema, cambiarTema] = useTema();
+  const version = useVersionDelRegistro();
+  const slug = coincidencias.map((c) => c.params.slug).find((s) => s !== undefined);
+  const moduloActual = slug && moduloPorSlug(slug) ? slug : null;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` cambia cuando un módulo registra o quita comandos.
+  return useMemo(
+    () => [
+      ...comandosDelMarco({
+        opcionesDeAlcance: opciones,
+        alcanceActual: actual?.clave ?? null,
+        elegirAlcance: elegir,
+        tema,
+        cambiarTema,
+        abrirAtajos: () => atajos.current?.showModal(),
+        moduloActual,
+      }),
+      ...comandosRegistrados({ ruta }),
+    ],
+    [opciones, actual, elegir, tema, cambiarTema, moduloActual, ruta, version, atajos],
+  );
+}
+
+/**
+ * Los últimos destinos visitados (Ir a), por usuario y recordados en este navegador. Cada visita a un destino lo sube
+ * al primer lugar; el destino en pantalla no se ofrece como reciente.
+ */
+function useRecientes(ruta: string): string[] {
+  const usuarioId = useUsuario()?.id ?? null;
+  const [porUsuario, setPorUsuario] = useState<Record<string, string[]>>({});
+  const guardados = useMemo(() => (usuarioId ? recientesGuardados(usuarioId) : []), [usuarioId]);
+  const recientes = (usuarioId && porUsuario[usuarioId]) || guardados;
+
+  useEffect(() => {
+    if (!usuarioId || !esDestinoDelMarco(ruta)) return;
+    setPorUsuario((antes) => {
+      const lista = sumarReciente(antes[usuarioId] ?? recientesGuardados(usuarioId), ruta);
+      guardarRecientes(usuarioId, lista);
+      return { ...antes, [usuarioId]: lista };
+    });
+  }, [usuarioId, ruta]);
+
+  return useMemo(() => recientes.filter((r) => r !== ruta), [recientes, ruta]);
+}
+
+/**
  * Marco tipo panel (docs/diseno/layout-panel.md): barra lateral a todo el alto con la identidad de previ, colapsable
  * a una columna de íconos (⌘B / Ctrl+B, recordada en el navegador); cabecera fina con migas, búsqueda y hora
  * oficial; contenido de lectura o completo según la ruta. En el teléfono la barra abre como panel (`<dialog>`).
  * Solo se monta con sesión (guarda en rutas.tsx). El alcance elegido (línea › ramal) vive en `ProveedorAlcance`: lo
- * leen el selector de la barra, las migas y las rutas.
+ * leen el selector de la barra, las migas y las rutas. El menú de comandos (⌘K / Ctrl+K o «Buscar…») ofrece los
+ * destinos, el alcance y las acciones del marco más las que registren los módulos (comandos/registro.ts).
  */
 export function Shell() {
   return (
@@ -56,6 +122,11 @@ function Marco() {
   const migas = useMemo(() => migasDeRuta(coincidencias, alcance), [coincidencias, alcance]);
   const ancho = anchoDeRuta(coincidencias);
   const tecla = useMemo(() => teclaDeComando(navigator.platform || navigator.userAgent), []);
+  const comandos = useComandos(coincidencias, ruta, atajos);
+  const [comandosAbierto, setComandosAbierto] = useState(false);
+  const recientes = useRecientes(ruta);
+  const usuario = useUsuario();
+  const navegar = useNavigate();
 
   useEffect(() => guardarLateral(colapsada), [colapsada]);
 
@@ -67,7 +138,12 @@ function Marco() {
 
   useEffect(() => {
     const alTeclear = (e: KeyboardEvent) => {
-      if (esAtajoDeLateral(e)) {
+      if (esAtajoDeComandos(e)) {
+        // También le gana a la búsqueda del navegador (Ctrl+K en Chrome y Firefox). Con el menú abierto, lo cierra.
+        e.preventDefault();
+        atajos.current?.close();
+        setComandosAbierto((a) => !a);
+      } else if (esAtajoDeLateral(e)) {
         e.preventDefault();
         setColapsada((c) => !c);
       } else if (esAtajoDeAyuda(e, e.target) && !atajos.current?.open) {
@@ -85,6 +161,10 @@ function Marco() {
   };
   const cerrarMenu = () => cajon.current?.close();
   const abrirAtajos = () => atajos.current?.showModal();
+  const elegirComando = (comando: Comando) => {
+    if (comando.destino) void navegar({ to: comando.destino });
+    comando.ejecutar?.();
+  };
 
   return (
     <div className={colapsada ? "marco marco--colapsada" : "marco"}>
@@ -102,7 +182,14 @@ function Marco() {
       </aside>
 
       <div className="marco__columna" data-ancho={ancho}>
-        <Cabecera migas={migas} tecla={tecla} menuAbierto={menuAbierto} alAbrirMenu={abrirMenu} />
+        <Cabecera
+          migas={migas}
+          tecla={tecla}
+          menuAbierto={menuAbierto}
+          alAbrirMenu={abrirMenu}
+          comandosAbierto={comandosAbierto}
+          alAbrirComandos={() => setComandosAbierto(true)}
+        />
         <main id="contenido" className="marco__contenido" data-ancho={ancho} tabIndex={-1}>
           <Outlet />
         </main>
@@ -142,6 +229,14 @@ function Marco() {
       </dialog>
 
       <HojaDeAtajos tecla={tecla} ref={atajos} />
+      <MenuDeComandos
+        abierto={comandosAbierto}
+        alCerrar={() => setComandosAbierto(false)}
+        alElegir={elegirComando}
+        comandos={comandos}
+        recientes={recientes}
+        puedeEscribir={puedeEscribir(usuario)}
+      />
     </div>
   );
 }

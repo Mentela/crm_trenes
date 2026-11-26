@@ -207,6 +207,10 @@
   /* El popover del selector de alcance cuando abre al costado de la barra colapsada, y el alto de su lista. */
   --ancho-selector: 300px;
   --alto-lista-alcance: 320px;
+  /* Menú de comandos (T0-34): ancho del panel en escritorio, alto máximo de su lista y distancia al borde de arriba. */
+  --ancho-comandos: 640px;
+  --alto-lista-comandos: min(420px, 56vh);
+  --margen-comandos: 12vh;
   --medida-lectura: 72ch;
   --medida-estado: 52ch;
   --ancho-minimo-columna: 120px;
