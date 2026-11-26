@@ -1,14 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { enTransaccion, migrar } from "@crm/db";
+import { crearDb, crearPool, enTransaccion, type Kysely, migrar } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   ACCION_CONSULTA,
+  type Anclaje,
+  anclarCabeza,
   asegurarParticiones,
   auditar,
   auditarConsulta,
   GENESIS,
+  huellaDeRegistro,
   type RegistroDeAuditoria,
   verificarCadena,
 } from "./index.ts";
@@ -75,7 +78,9 @@ function senal() {
   return { promesa, resolver };
 }
 
-async function cargarTres(base: BaseDePrueba) {
+type Pool = ReturnType<typeof crearPool>;
+
+async function cargarTres(base: { db: Kysely<Record<string, never>> }) {
   const registros: RegistroDeAuditoria[] = [];
   for (const [i, accion] of ["crear", "modificar", "cerrar"].entries()) {
     registros.push(
@@ -306,6 +311,169 @@ describe("verificarCadena", () => {
       registros: 2,
       primerError: { secuencia: 3, motivo: expect.stringMatching(/cabeza/) },
     });
+  });
+});
+
+/**
+ * Base migrada por un rol sin superusuario, que queda dueño de la auditoría: lo que hoy es el rol de la
+ * aplicación (una sola DATABASE_URL para migrar y para el pool). Devuelve un pool conectado como ese rol.
+ */
+async function baseConDuenoSinSuperusuario() {
+  const base = await crearBaseDePrueba();
+  const rol = `dueno_${randomBytes(6).toString("hex")}`;
+  const clave = randomBytes(12).toString("hex");
+  await base.pool.query(`create role ${rol} login nosuperuser nocreatedb nocreaterole password '${clave}'`);
+  await base.pool.query(`grant create on database "${base.nombre}" to ${rol}`);
+  const url = new URL(base.url);
+  url.username = rol;
+  url.password = clave;
+  const pool = crearPool({ url: url.toString(), max: 2 });
+  abiertas.push({
+    ...base,
+    async cerrar() {
+      await pool.end();
+      await base.cerrar();
+      // El rol es de todo el servidor: se borra después de la base, que era lo único que tenía.
+      const administrador = crearPool({ max: 1 });
+      try {
+        await administrador.query(`drop role if exists ${rol}`);
+      } finally {
+        await administrador.end();
+      }
+    },
+  });
+  await migrar(pool, [{ esquema: "auditoria", carpeta }]);
+  return { base, comoDueno: pool, db: crearDb<Record<string, never>>(pool) };
+}
+
+/**
+ * Lo que puede hacer el dueño de las tablas sin ser superusuario: apagar los triggers, cambiar el registro
+ * `secuencia`, recalcular su huella y la de todos los siguientes, mover la cabeza y volver a prender todo.
+ */
+async function reescribirDesde(comoDueno: Pool, secuencia: number, despues: unknown) {
+  const cliente = await comoDueno.connect();
+  try {
+    await cliente.query("begin");
+    await cliente.query("alter table auditoria.registro disable trigger rechazar_cambios");
+    await cliente.query("alter table auditoria.cabeza disable trigger proteger");
+    const { rows } = await cliente.query<Fila>("select * from auditoria.registro order by secuencia");
+    let anterior = rows.find((f) => Number(f.secuencia) === secuencia - 1)?.huella ?? GENESIS;
+    for (const fila of rows.filter((f) => Number(f.secuencia) >= secuencia)) {
+      const nuevoDespues = Number(fila.secuencia) === secuencia ? despues : fila.despues;
+      const huella = huellaDeRegistro({
+        secuencia: Number(fila.secuencia),
+        registradoEn: fila.registrado_en,
+        actor: fila.actor,
+        accion: fila.accion,
+        recurso: fila.recurso,
+        antes: fila.antes,
+        despues: nuevoDespues,
+        huellaAnterior: anterior,
+      });
+      await cliente.query(
+        "update auditoria.registro set despues = $1::jsonb, huella_anterior = $2, huella = $3 where secuencia = $4",
+        [JSON.stringify(nuevoDespues), anterior, huella, fila.secuencia],
+      );
+      anterior = huella;
+    }
+    await cliente.query("update auditoria.cabeza set huella = $1", [anterior]);
+    await cliente.query("alter table auditoria.registro enable trigger rechazar_cambios");
+    await cliente.query("alter table auditoria.cabeza enable trigger proteger");
+    await cliente.query("commit");
+  } catch (error) {
+    await cliente.query("rollback");
+    throw error;
+  } finally {
+    cliente.release();
+  }
+}
+
+describe("anclaje de la cabeza fuera de la base", () => {
+  it("REQ-PLA-003: el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza; solo un anclaje externo lo detecta", async () => {
+    const { db, comoDueno } = await baseConDuenoSinSuperusuario();
+    await cargarTres({ db });
+    const publicados: Anclaje[] = [];
+    const anclaje = await anclarCabeza(db, async (a) => {
+      publicados.push(a);
+    });
+    expect(publicados).toEqual([anclaje]);
+    expect(anclaje).toMatchObject({ secuencia: 3, huella: (await verificarCadena(db)).cabeza });
+
+    // Borra quién cerró el suceso y rehace la cadena desde ahí.
+    await reescribirDesde(comoDueno, 3, { estado: "paso-2", km: 102, ramal: "C", nota: "reescrito" });
+
+    // Contra lo que está en la misma base, la reescritura pasa: por eso hace falta el anclaje.
+    expect(await verificarCadena(db)).toMatchObject({ integra: true, registros: 3 });
+    expect(await verificarCadena(db, { anclajes: publicados })).toMatchObject({
+      integra: false,
+      registros: 2,
+      primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
+    });
+  });
+
+  it("REQ-PLA-003: un anclaje detecta un registro reescrito antes de él, aunque el siguiente esté recalculado", async () => {
+    const { db, comoDueno } = await baseConDuenoSinSuperusuario();
+    await cargarTres({ db });
+    const anclaje = await anclarCabeza(db, async () => undefined);
+    await reescribirDesde(comoDueno, 2, { estado: "otro" });
+
+    expect((await verificarCadena(db, { anclajes: [anclaje] })).primerError).toEqual({
+      secuencia: 3,
+      motivo: expect.stringMatching(/anclaje/),
+    });
+  });
+
+  it("REQ-PLA-003: un anclaje detecta una cadena recortada aunque la cabeza se haya movido hacia atrás", async () => {
+    const base = await baseMigrada();
+    await cargarTres(base);
+    const anclaje = await anclarCabeza(base.db, async () => undefined);
+    const [, segundo] = await filas(base);
+    await saltandoTriggers(
+      base,
+      `delete from auditoria.registro where secuencia = 3;
+       update auditoria.cabeza set secuencia = 2, huella = '${segundo?.huella}'`,
+    );
+
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 2 });
+    expect(await verificarCadena(base.db, { anclajes: [anclaje] })).toMatchObject({
+      integra: false,
+      registros: 2,
+      primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
+    });
+  });
+
+  it("REQ-PLA-003: con los anclajes publicados una cadena intacta y que siguió creciendo verifica", async () => {
+    const base = await baseMigrada();
+    const vacia = await anclarCabeza(base.db, async () => undefined);
+    expect(vacia).toMatchObject({ secuencia: 0, huella: GENESIS });
+    await cargarTres(base);
+    const primero = await anclarCabeza(base.db, async () => undefined);
+    await cargarTres(base);
+    const segundo = await anclarCabeza(base.db, async () => undefined, { anclajes: [vacia, primero] });
+    await cargarTres(base);
+
+    expect(await verificarCadena(base.db, { lote: 2, anclajes: [segundo, vacia, primero] })).toMatchObject({
+      integra: true,
+      registros: 9,
+    });
+  });
+
+  it("no publica un anclaje si la cadena no verifica, ni acepta un anclaje mal formado", async () => {
+    const base = await baseMigrada();
+    await cargarTres(base);
+    const publicar = async () => {
+      throw new Error("no debería publicar");
+    };
+    await saltandoTriggers(base, "delete from auditoria.registro where secuencia = 2");
+    await expect(anclarCabeza(base.db, publicar)).rejects.toThrow(/no se ancla.*falta el registro 2/);
+
+    await expect(verificarCadena(base.db, { anclajes: [{ secuencia: 1, huella: "x" }] })).rejects.toThrow(/anclaje/);
+    await expect(verificarCadena(base.db, { anclajes: [{ secuencia: -1, huella: GENESIS }] })).rejects.toThrow(
+      /anclaje/,
+    );
+    expect(
+      (await verificarCadena(base.db, { anclajes: [{ secuencia: 0, huella: "a".repeat(64) }] })).primerError,
+    ).toEqual({ secuencia: 0, motivo: expect.stringMatching(/anclaje/) });
   });
 });
 
