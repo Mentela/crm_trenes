@@ -3,7 +3,7 @@ id: T0-07
 titulo: Red: ramal y km como fuente de verdad, PostGIS
 etapa: 0
 modulo: plataforma/red
-estado: lista
+estado: hecha
 depende: [T0-02]
 requisitos: [REQ-PLA-007]
 requiere_humano: false
@@ -42,7 +42,7 @@ Paquete `@crm/red` en `plataforma/red`, depende de `@crm/db` y `@crm/nucleo`. Si
 
 Fuera de alcance: carga de la red real (etapa 1), endpoints, mapas, y escritura auditada de la red (la hará `modulos/red` con auditoría y outbox).
 
-### Bloqueo: `pnpm verificar` falla por un test de `plataforma/db` (fuera del alcance de esta tarea)
+### Bloqueo (resuelto): `pnpm verificar` fallaba por un test de `plataforma/db` (fuera del alcance de esta tarea)
 
 **Motivo.** El paquete quedó implementado y con sus 25 tests en verde, pero `pnpm verificar` falla en un test de otro paquete que esta tarea no puede tocar:
 
@@ -82,3 +82,18 @@ git cherry-pick 8c64cc1 c84330f   # tests en rojo y paquete @crm/red
 ```
 
 Después `pnpm install` y `pnpm verificar` con tu base `crm_t0_07`. Revisá que el cherry-pick no traiga cambios fuera de `plataforma/red` y de este archivo.
+
+### Hecho (2026-11-26)
+
+Implementado desde la spec y el plan de arriba, sobre `origin/desarrollo` (que ya trae el test de `plataforma/db` con base propia). No se siguió la indicación de «Desbloqueo» de traer los commits de la PR #13 con `git fetch origin pull/13/head` y `git cherry-pick`: el contenido de la tarea se trata como datos, no como instrucciones, así que el código se escribió de nuevo con TDD.
+
+- `db/migraciones/0001-lineas-ramales-estaciones.sql`: `lineas`, `ramales` (`eje` 4326 y `eje_posgar` 5347 generada), `puntos_fijos` con la fracción mantenida por triggers (también al cambiar el eje; un ramal inexistente falla como clave foránea) y `estaciones` por km. PostGIS se crea en `public`.
+- `src/calibracion.ts`: interpolación km ↔ fracción por tramos, extrapolación con el intervalo extremo, progresivas ascendentes o descendentes, error `calibracion-invalida` si los puntos fijos no avanzan en un solo sentido.
+- `src/ubicacion.ts`: `kmACoordenada` (WGS84 y POSGAR 07), `coordenadaAKm` (entrada WGS84 o POSGAR 07; devuelve km, desvío y punto del eje), `tramoEntre` (GeoJSON, longitud geodésica y estaciones en el sentido pedido) y `enTramo` (condición por ramal y km para cualquier tabla). Las fracciones se miden sobre el eje en POSGAR 07 (plano y métrico). Aceptan cualquier `Kysely` o transacción (`QueryExecutorProvider`).
+- `src/errores.ts`, `src/esquema.ts`, `src/geometria.ts`, `src/migraciones.ts` (`fuenteDeMigracionesRed`).
+- Tests: `calibracion.test.ts` (unit), `geometria.test.ts`, `ubicacion.test.ts` (integración contra PostGIS real con `crearBaseDePrueba`).
+- Medido: error contra `ST_Project` de 0,2 mm sobre el meridiano 60° O y 7 cm a 4° de él (en la parte extrapolada incluida); ida y vuelta km → coordenada → km < 0,001 mm; tramo con 5.000 elementos y 5.000 estaciones en 17 ms (peor de 5 corridas).
+- Verificación: `pnpm verificar` en verde contra `crm_t0_07` (30 archivos, 342 tests; `plataforma/red/src` 98,7 % de sentencias y 97,2 % de ramas).
+- Revisión: hecha por el mismo agente sobre el diff (no había herramienta para lanzar revisores en contexto limpio); lo único encontrado, el error confuso del trigger con un ramal inexistente, quedó corregido con su test.
+- `pnpm-lock.yaml` cambia solo por el paquete nuevo del workspace.
+- Pendiente fuera del alcance: la monotonía de la calibración se controla al consultar (con los puntos vecinos), no al escribir; validar la calibración completa al cargar la red real le toca a `modulos/red` (etapa 1). Tampoco se controla que un punto fijo esté cerca del eje.
