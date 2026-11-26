@@ -80,6 +80,8 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
+- Integración con un servicio externo, con test contra el servicio real en Docker (S3/MinIO): [plataforma/archivos/src/almacen.ts](../plataforma/archivos/src/almacen.ts) y [almacen.test.ts](../plataforma/archivos/src/almacen.test.ts). Evidencias: `subir` con huella SHA-256 y bloqueo en modo compliance; el módulo guarda clave, versión y huella en su esquema.
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.

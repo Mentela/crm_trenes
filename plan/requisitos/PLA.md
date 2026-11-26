@@ -70,7 +70,7 @@
 - Plazo y multa: —
 - Criterio de aceptación: Un archivo subido queda con su huella SHA-256 y bloqueo de objeto; un intento de sobrescribirlo falla
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-009 · Informes reproducibles
 
