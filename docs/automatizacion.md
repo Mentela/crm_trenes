@@ -45,7 +45,7 @@ flowchart LR
      - borra líneas de `docs/arquitectura.md`;
      - en `pnpm-lock.yaml` (comparado parseado, base contra PR) cambia algo fuera del importer de su módulo, modifica entradas existentes o agrega una que no venga del registro de npm, o lo cambia sin el `package.json` del módulo;
      - un `package.json` de módulo (comparado parseado) tiene scripts que corren solos (`pre*`, `post*`, `install`, `prepare`), campos de resolución (`pnpm`, `overrides`…) o especificadores que no son semver ni `workspace:`;
-     - algún parche no se puede leer como texto (binario, ausente, duplicado o con `` sueltos: el diff se parte por línea como git);
+     - algún parche no se puede leer como texto (binario, ausente, duplicado o con retornos de carro sueltos: el diff se parte por línea como git);
      - o se sale de su módulo;
    - decide si hace falta el revisor de UI por los archivos tocados.
 4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
