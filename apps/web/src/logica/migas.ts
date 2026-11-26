@@ -23,7 +23,7 @@ export type Coincidencia = {
 
 export type Miga = { texto: string; href?: string };
 
-/** Hasta que exista el selector de alcance (T0-33), el alcance es la concesión entera. */
+/** Sin alcance elegido, la concesión entera. La shell pasa el del selector (T0-33, `textoDeMiga`). */
 export const ALCANCE_INICIAL = "Todas las líneas";
 
 export const MIGA_NO_ENCONTRADA = "Página no encontrada";

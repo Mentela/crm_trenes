@@ -1,12 +1,12 @@
 import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
-import { CircleHelp, LogOut, PanelLeftClose, PanelLeftOpen, Waypoints } from "lucide-react";
+import { CircleHelp, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
 import { Boton } from "../componentes/Boton.tsx";
-import { ALCANCE_INICIAL } from "../logica/migas.ts";
 import { useUsuario } from "../sesion/contexto.tsx";
 import { iniciales, nombreDeRoles } from "../sesion/usuario.ts";
 import { ConmutadorDeTema } from "./Banda.tsx";
 import { Navegacion } from "./Navegacion.tsx";
+import { SelectorDeAlcance } from "./SelectorDeAlcance.tsx";
 
 /** Identidad de previ arriba de la barra: isologo blanco sobre la baldosa azul noche, sin recolorear. */
 function Identidad({ alElegir }: { alElegir?: () => void }) {
@@ -21,22 +21,6 @@ function Identidad({ alElegir }: { alElegir?: () => void }) {
         <span className="identidad__lineas">Belgrano · San Martín · Urquiza</span>
       </span>
     </Link>
-  );
-}
-
-/**
- * Lugar del selector de alcance (lo construye T0-33 con línea y ramal). Hasta entonces dice el alcance que rige,
- * la concesión entera, sin ofrecer una elección que todavía no existe.
- */
-function Alcance() {
-  return (
-    <div className="alcance">
-      <Waypoints aria-hidden="true" className="alcance__icono" />
-      <span className="alcance__texto">
-        <span className="alcance__linea">{ALCANCE_INICIAL}</span>
-        <span className="alcance__ramal">Todos los ramales</span>
-      </span>
-    </div>
   );
 }
 
@@ -106,7 +90,7 @@ export function Lateral({ colapsada, tecla, alAlternar, alAbrirAyuda, alElegir }
     <div className={colapsada ? "lateral lateral--colapsada" : "lateral"}>
       <div className="lateral__cabeza">
         <Identidad alElegir={alElegir} />
-        <Alcance />
+        <SelectorDeAlcance colapsada={colapsada} />
       </div>
       <div className="lateral__desplazable">
         <Navegacion alElegir={alElegir} />

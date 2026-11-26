@@ -1,6 +1,8 @@
 import { Link, Outlet, useMatches, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { textoDeMiga } from "../alcance/alcance.ts";
+import { ProveedorAlcance, useAlcance } from "../alcance/contexto.tsx";
 import { Boton } from "../componentes/Boton.tsx";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts";
 import { HojaDeAtajos } from "./Ayuda.tsx";
@@ -32,16 +34,26 @@ function useCoincidencias(): Coincidencia[] {
  * Marco tipo panel (docs/diseno/layout-panel.md): barra lateral a todo el alto con la identidad de previ, colapsable
  * a una columna de íconos (⌘B / Ctrl+B, recordada en el navegador); cabecera fina con migas, búsqueda y hora
  * oficial; contenido de lectura o completo según la ruta. En el teléfono la barra abre como panel (`<dialog>`).
- * Solo se monta con sesión (guarda en rutas.tsx).
+ * Solo se monta con sesión (guarda en rutas.tsx). El alcance elegido (línea › ramal) vive en `ProveedorAlcance`: lo
+ * leen el selector de la barra, las migas y las rutas.
  */
 export function Shell() {
+  return (
+    <ProveedorAlcance>
+      <Marco />
+    </ProveedorAlcance>
+  );
+}
+
+function Marco() {
   const cajon = useRef<HTMLDialogElement>(null);
   const atajos = useRef<HTMLDialogElement>(null);
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [colapsada, setColapsada] = useState(lateralColapsadaGuardada);
   const ruta = useRouterState({ select: (s) => s.location.pathname });
   const coincidencias = useCoincidencias();
-  const migas = useMemo(() => migasDeRuta(coincidencias), [coincidencias]);
+  const alcance = textoDeMiga(useAlcance().actual);
+  const migas = useMemo(() => migasDeRuta(coincidencias, alcance), [coincidencias, alcance]);
   const ancho = anchoDeRuta(coincidencias);
   const tecla = useMemo(() => teclaDeComando(navigator.platform || navigator.userAgent), []);
 
