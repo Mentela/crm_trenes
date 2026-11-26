@@ -10,6 +10,7 @@ import {
   GetObjectRetentionCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectVersionsCommand,
   PutObjectCommand,
   PutObjectRetentionCommand,
 } from "@aws-sdk/client-s3";
@@ -53,6 +54,17 @@ function rechazoPorBloqueo(error: unknown): boolean {
     (estado === 403 && s3Error.name === "AccessDenied") ||
     (estado === 400 && /WORM protected/.test(s3Error.message ?? ""))
   );
+}
+
+/**
+ * Todas las versiones y marcas de borrado de una clave exacta. Leer la versión "null" no alcanza para probar que no
+ * hubo escritura: en un bucket versionado da 404 aunque la clave tenga otras versiones.
+ */
+async function versionesDe(Key: string): Promise<string[]> {
+  const respuesta = await s3.send(new ListObjectVersionsCommand({ Bucket: config.bucket, Prefix: Key }));
+  return [...(respuesta.Versions ?? []), ...(respuesta.DeleteMarkers ?? [])]
+    .filter((version) => version.Key === Key)
+    .map((version) => version.VersionId ?? "");
 }
 
 async function errorDe(promesa: Promise<unknown>): Promise<unknown> {
@@ -183,8 +195,15 @@ describe("subir", () => {
     );
     expect((demasiado as ErrorDeDominio).codigo).toBe("archivo-demasiado-grande");
 
-    const noExiste = await errorDe(almacen.leer({ clave: clave("grande.pdf"), version: "null" }));
-    expect((noExiste as ErrorDeDominio).estado).toBe(404);
+    expect(await versionesDe(clave("virus.exe"))).toEqual([]);
+    expect(await versionesDe(clave("grande.pdf"))).toEqual([]);
+    // Control: la misma consulta sí ve la versión de un archivo aceptado, así que la lista vacía no es vacua.
+    const aceptado = await almacen.subir({
+      clave: clave("chico.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("chico"),
+    });
+    expect(await versionesDe(clave("chico.pdf"))).toEqual([aceptado.version]);
   });
 
   it("rechaza una clave inválida", async () => {
