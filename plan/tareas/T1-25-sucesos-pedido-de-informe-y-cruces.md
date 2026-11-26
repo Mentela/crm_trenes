@@ -15,11 +15,11 @@ Completar el expediente con los pedidos de informe al personal (confidenciales, 
 
 ## Criterio de aceptación
 
-- Cada pedido de informe notificado abre un reloj de 48 h por agente que se cumple al recibir el descargo firmado; pedido y descargo quedan con su huella y son reservados (confidenciales). Se pueden cargar, pero **ninguna ruta de esta tarea los devuelve** a ningún rol (tampoco al concesionario): viven en tablas propias marcadas `reservado` en la migración (T1-56 las deja fuera de las exportaciones) y las rutas de consulta y los listados no las leen. Test: un concesionario, un subcontratista, un operador y la CNRT dentro del alcance no reciben esos campos por ninguna ruta. Las rutas devuelven solo el estado del reloj de cada agente. Su lectura auditada es T1-87.
+- Cada pedido de informe notificado abre un reloj de 48 h por agente que se cumple al recibir el descargo firmado; pedido y descargo quedan con su huella y son reservados (confidenciales). Se pueden cargar, pero **ninguna ruta de esta tarea los devuelve** a ningún rol (tampoco al concesionario): viven en tablas propias marcadas `reservado` en la migración (T1-56 las deja fuera de las exportaciones) y las rutas de consulta y los listados no las leen. Test: un concesionario, un subcontratista, un operador y la CNRT dentro del alcance no reciben esos campos por ninguna ruta. Las rutas devuelven solo el estado del reloj de cada agente. Su lectura auditada es T1-87. La auditoría de lo reservado guarda solo el id y la huella, nunca el valor: test que lee la fila de `auditoria.registro` y no encuentra el dato. Una ruta devuelve, por suceso, solo cuántos pedidos y descargos hay (la usa T1-37).
 - Un accidente en un paso a nivel o cruce irregular publica el evento de orden de relevamiento (o de cierre); el expediente no se presenta sin el relevamiento adjunto.
 - El cierre de un cruce irregular exige la constancia de escribano y publica `sucesos.cruce_irregular_cerrado` con ramal, km, fecha y referencia al PaN si la hay, con la forma documentada en `SPEC.md`.
 - Toda ruta que cuelga de un suceso (por su id o por el id de un pedido de informe o un descargo) carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir; los listados filtran en SQL con `filtroDeAlcance`. Test de integración: un usuario de otra empresa y uno de otro ramal reciben 404 al leer o registrar un pedido de informe o un descargo, y no ven nada de ese suceso en los listados.
-- Pasa REQ-SUC-007 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
+- Deja REQ-SUC-007 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-87 (la lectura por roles autorizados).
 - Pasa REQ-SUC-032 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-20), con al menos un test que lo nombra en el título.
 
 ## Fuentes
@@ -32,3 +32,4 @@ Completar el expediente con los pedidos de informe al personal (confidenciales, 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): pedidos y descargos no salen por ninguna ruta automática; su lectura queda en T1-87.
+- Ajustada por la tercera revisión de la PR #40 (sesión principal): la auditoría no copia el valor, ruta de conteos para T1-37 y REQ-SUC-007 lo cierra T1-87.

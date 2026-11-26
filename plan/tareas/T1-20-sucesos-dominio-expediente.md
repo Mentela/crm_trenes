@@ -22,7 +22,7 @@ Migrar de la demo las reglas puras que dicen qué documentos y firmas exige el e
 - Deja REQ-SUC-008 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-24.
 - Deja REQ-SUC-011 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-24.
 - Deja REQ-SUC-012 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-74.
-- Deja REQ-SUC-024 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-29.
+- Deja REQ-SUC-024 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-87.
 - Deja REQ-SUC-032 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-25.
 
 ## Fuentes
@@ -34,3 +34,4 @@ Migrar de la demo las reglas puras que dicen qué documentos y firmas exige el e
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la tercera revisión de la PR #40 (sesión principal): REQ-SUC-024 lo cierra T1-87.

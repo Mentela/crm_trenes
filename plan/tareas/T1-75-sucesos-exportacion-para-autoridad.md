@@ -4,7 +4,7 @@ titulo: Sucesos: exportación del expediente para una autoridad y del módulo co
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-37, T1-38, T1-39, T1-40, T1-56]
+depende: [T1-37, T1-38, T1-39, T1-40, T1-56, T1-86]
 requisitos: [REQ-SUC-016, REQ-SUC-017]
 requiere_humano: true
 ---
@@ -15,7 +15,7 @@ Exportar el expediente de un suceso para la JST u otra autoridad y todo el módu
 
 ## Criterio de aceptación
 
-- La exportación de un expediente incluye documentos, evidencias con huella, comunicaciones e historial de auditoría; incluye datos reservados solo si se registra la autoridad y el motivo, y queda auditada.
+- La exportación de un expediente incluye documentos, evidencias con huella, comunicaciones e historial de auditoría; incluye datos reservados solo si quien la pide tiene el rol `datos_reservados` (T1-86, con `tieneRol`) y registra la autoridad y el motivo, y queda auditada; test: sin el rol, 403 aunque registre motivo. El historial de auditoría que se exporta no contiene valores reservados (la auditoría de lo reservado guarda solo id y huella).
 - La exportación completa del módulo incluye sucesos, expedientes, evidencias y registros emitidos con huellas verificables.
 - La exportación de un expediente carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de armarla; la del módulo filtra por el alcance de quien la pide (`filtroDeAlcance` en SQL) y no incluye datos reservados (opción por omisión de T1-56). Test con datos de dos empresas y dos ramales: un usuario de una no recibe nada de la otra ni del otro ramal, **tampoco en las tablas hijas** (filtradas por su camino hasta la tabla raíz, con el filtro obligatorio de T1-56).
 - Pasa REQ-SUC-016 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-21, T1-23), con al menos un test que lo nombra en el título.
@@ -31,3 +31,4 @@ Exportar el expediente de un suceso para la JST u otra autoridad y todo el módu
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): filtro por alcance también en las tablas hijas.
+- Ajustada por la tercera revisión de la PR #40 (sesión principal): datos reservados solo con el rol de T1-86 y sin valores reservados en el historial.

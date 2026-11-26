@@ -225,3 +225,15 @@ La revisión independiente de la PR #40 confirmó tres hallazgos altos y dos med
 - **Cola sin conexión** (T1-57): queda atada al usuario que capturó.
 
 El plan queda con 88 tareas: 85 del plan y tres de seguimiento (T1-86 a T1-88). Los ids libres siguen desde T1-89.
+
+### Tercera revisión (2026-11-26, sesión principal)
+
+- Los documentos /03, /06, /07 y la denuncia también son reservados (T1-24).
+- La auditoría de lo reservado guarda solo el id y la huella (T1-24, T1-25, T1-29, T1-44).
+- La exportación para la autoridad exige el rol `datos_reservados` (T1-75, que pasa a depender de T1-86).
+- El informe inicial de bienes lee la identidad de los ocupantes por T1-88 (T1-76).
+- Separación de funciones también en el peaje máximo (T1-58) y en el procedimiento y convenio modelo (T1-80).
+- El concesionario puede inscribirse como operador, pero lo aprueba otro usuario (T1-59).
+- REQ-SUC-007 y REQ-SUC-024 los cierra T1-87, y REQ-BIE-004 lo cierra T1-88.
+- La exportación completa es una función aparte (T1-56).
+- La cola sin conexión no guarda datos reservados (T1-57).

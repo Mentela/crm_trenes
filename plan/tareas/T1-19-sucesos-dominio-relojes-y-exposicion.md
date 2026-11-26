@@ -22,7 +22,7 @@ Migrar los relojes de la demo como dominio puro sobre `@crm/plazos` (feriados na
 - Deja REQ-SUC-004 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-28.
 - Deja REQ-SUC-005 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-28.
 - Deja REQ-SUC-006 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-73.
-- Deja REQ-SUC-007 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-25.
+- Deja REQ-SUC-007 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-87.
 - Deja REQ-SUC-008 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-24.
 - Deja REQ-SUC-029 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-32.
 - Deja REQ-SUC-030 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-74.
@@ -41,3 +41,4 @@ Migrar los relojes de la demo como dominio puro sobre `@crm/plazos` (feriados na
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la tercera revisión de la PR #40 (sesión principal): REQ-SUC-007 lo cierra T1-87.
