@@ -1,8 +1,8 @@
 // Menú de comandos global (docs/diseno/layout-panel.md §3 y §5, tarea T0-34): la lógica pura de qué se ofrece y en
 // qué orden. Sin DOM ni React; la pantalla (shell/MenuDeComandos.tsx) solo pinta lo que sale de acá.
 
+import { normalizar, palabrasDe } from "@crm/ui";
 import type { ComponentType, SVGProps } from "react";
-import { normalizar, palabrasDe } from "../logica/texto.ts";
 
 export type IdGrupo = "recientes" | "ir-a" | "alcance" | "acciones";
 

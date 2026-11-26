@@ -1,3 +1,4 @@
+import { Boton } from "@crm/ui";
 import { ArrowDown, ArrowUp, Check, CornerDownLeft, Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -8,7 +9,6 @@ import {
   type Opcion,
   opcionesEnOrden,
 } from "../comandos/comandos.ts";
-import { Boton } from "../componentes/Boton.tsx";
 
 type Props = {
   abierto: boolean;

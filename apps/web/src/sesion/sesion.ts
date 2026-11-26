@@ -2,10 +2,11 @@
 // el cliente público `crm-web`, refresco con el token de refresco y cierre de sesión en Keycloak.
 // Los tokens viven en sessionStorage: se van al cerrar la pestaña y no se comparten entre pestañas.
 
+import type { UsuarioWeb } from "@crm/ui";
+import { type AlcancePermitido, SIN_ALCANCE } from "@crm/ui";
 import { type User, UserManager, WebStorageStateStore } from "oidc-client-ts";
-import { type AlcancePermitido, SIN_ALCANCE } from "../alcance/alcance.ts";
 import { rutaDeRetorno } from "./retorno.ts";
-import { alcanceDesdeToken, type UsuarioWeb, usuarioDesdeToken } from "./usuario.ts";
+import { alcanceDesdeToken, usuarioDesdeToken } from "./usuario.ts";
 
 /** Lo que usa la sesión de UserManager (oidc-client-ts); los tests le pasan uno de prueba. */
 export type GestorOidc = Pick<

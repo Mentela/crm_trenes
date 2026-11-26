@@ -1,5 +1,4 @@
-import { useAhora } from "../componentes/useAhora.ts";
-import { horaOficial } from "../logica/hora.ts";
+import { horaOficial, useAhora } from "@crm/ui";
 
 /** Reloj de la cabecera: hora oficial de Argentina (UTC−3), la misma para todos los que miran el sistema. */
 export function HoraOficial() {

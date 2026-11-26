@@ -1,6 +1,8 @@
 // Regla del design system (ADR 0005): ningún componente usa colores, tamaños ni duraciones sueltos; todo sale
-// de los tokens de tokens.css. Lo verifica tokens.test.ts sobre todo apps/web/src. Es un chequeo léxico:
-// alcanza para lo que se escribe a mano, no para valores armados en tiempo de ejecución.
+// de los tokens de tokens.css (de @crm/ui, ADR 0010). Lo verifica tokens.test.ts sobre todo apps/web/src. Es un
+// chequeo léxico: alcanza para lo que se escribe a mano, no para valores armados en tiempo de ejecución.
+// Es la misma regla que plataforma/ui/src/estilo/reglas.ts, que @crm/ui todavía no exporta: queda acá mientras
+// tanto (T0-39, Notas) para que el shell siga controlado; cuando el paquete la exponga, este archivo se borra.
 
 export type Infraccion = { linea: number; valor: string };
 

@@ -1,8 +1,11 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { ROLES, rolPermite, type Usuario } from "@crm/identidad";
+import type { Usuario } from "@crm/identidad";
+import { claimsDe, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { SIN_ALCANCE, SIN_RESTRICCION } from "@crm/ui";
 import { describe, expect, it } from "vitest";
-import { iniciales, nombreDeRoles, puedeEscribir, ROLES_WEB, type RolWeb, usuarioDesdeToken } from "./usuario.ts";
+import { alcanceDesdeToken, usuarioDesdeToken } from "./usuario.ts";
+
+// Lo que apps/web lee del token de Keycloak. Los roles, `puedeEscribir`, las iniciales y las opciones de alcance son
+// de @crm/ui y se prueban allá (plataforma/ui/src/sesion/usuario.test.ts y alcance/alcance.test.ts).
 
 /** Un JWT sin firma válida: la web no verifica (eso lo hace la API), solo lee los claims para la interfaz. */
 function token(claims: Record<string, unknown>): string {
@@ -40,58 +43,36 @@ describe("usuario desde el token de acceso", () => {
   });
 });
 
-describe("acciones de escritura por rol", () => {
-  const con = (...roles: RolWeb[]) => ({ id: "u", nombre: "u", empresa: "e", roles });
+/** El alcance que la web lee del token que Keycloak le daría al usuario de prueba de @crm/identidad. */
+const alcanceDe = (usuario: Usuario) => alcanceDesdeToken(token(claimsDe(usuario)));
 
-  it("REQ-PLA-006: la CNRT no escribe, ni siquiera combinada con un rol que escribe", () => {
-    expect(puedeEscribir(con("cnrt"))).toBe(false);
-    expect(puedeEscribir(con("cnrt", "concesionario"))).toBe(false);
-    expect(puedeEscribir(con("concesionario"))).toBe(true);
-    expect(puedeEscribir(con())).toBe(false);
-    expect(puedeEscribir(null)).toBe(false);
+describe("alcance permitido, leído del token de acceso", () => {
+  it("REQ-PLA-006: lee líneas y ramales de los usuarios de prueba igual que la API", () => {
+    expect(alcanceDe(USUARIOS_DE_EJEMPLO.cnrt)).toEqual({ lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION });
+    expect(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista)).toEqual({ lineas: ["belgrano"], ramales: ["C3"] });
+    expect(alcanceDe(USUARIOS_DE_EJEMPLO.operador)).toEqual({
+      lineas: ["belgrano", "urquiza"],
+      ramales: SIN_RESTRICCION,
+    });
   });
 
-  it("REQ-PLA-006: coincide con rolPermite de @crm/identidad para toda combinación de roles", () => {
-    const todos = Object.keys(ROLES) as (keyof typeof ROLES)[];
-    expect(Object.keys(ROLES_WEB).sort()).toEqual([...todos].sort());
-    for (let mascara = 0; mascara < 2 ** todos.length; mascara++) {
-      const roles = todos.filter((_, i) => mascara & (2 ** i));
-      const usuario: Usuario = {
-        id: "u",
-        nombre: "u",
-        empresa: "e",
-        roles,
-        alcance: { empresas: [], lineas: [], ramales: [] },
-      };
-      expect(puedeEscribir(con(...roles)), roles.join("+") || "sin roles").toBe(rolPermite(usuario, "escribir"));
+  it("REQ-PLA-006: lee del token el mismo alcance que @crm/identidad le da a cada usuario de prueba", () => {
+    for (const usuario of Object.values(USUARIOS_DE_EJEMPLO)) {
+      expect(alcanceDe(usuario), usuario.nombre).toEqual({
+        lineas: usuario.alcance.lineas,
+        ramales: usuario.alcance.ramales,
+      });
     }
   });
 
-  it("los usuarios de ejemplo del realm tienen roles que la web conoce", () => {
-    const realm = JSON.parse(
-      readFileSync(
-        path.resolve(import.meta.dirname, "../../../../plataforma/identidad/keycloak/realm-crm.json"),
-        "utf8",
-      ),
-    ) as { users: { username: string; realmRoles: string[] }[] };
-    for (const usuario of realm.users) {
-      for (const rol of usuario.realmRoles) expect(Object.keys(ROLES_WEB), usuario.username).toContain(rol);
-    }
-  });
-
-  it("nombra los roles para la banda", () => {
-    expect(nombreDeRoles(con("cnrt"))).toBe("CNRT · solo lectura");
-    expect(nombreDeRoles(con("subcontratista", "operador"))).toBe(
-      "Subcontratista de ramal y Operador con acceso abierto",
-    );
-    expect(nombreDeRoles(con())).toBe("Sin rol asignado");
-  });
-
-  it("arma las iniciales del avatar de la cuenta con el nombre y el apellido", () => {
-    expect(iniciales("Centro de Control")).toBe("CC");
-    expect(iniciales("Lucía Benítez")).toBe("LB");
-    expect(iniciales("inspección cnrt")).toBe("IC");
-    expect(iniciales("Ñandú")).toBe("Ñ");
-    expect(iniciales("  ")).toBe("?");
+  it("REQ-PLA-006: mínimo privilegio, sin claims o con claims rotos no hay líneas ni ramales", () => {
+    expect(alcanceDesdeToken(token({ sub: "u" }))).toEqual(SIN_ALCANCE);
+    expect(alcanceDesdeToken(token({ sub: "u", lineas: [1, "belgrano"], ramales: "" }))).toEqual(SIN_ALCANCE);
+    expect(alcanceDesdeToken("no-es-un-jwt")).toEqual(SIN_ALCANCE);
+    // Keycloak manda un atributo de un solo valor como texto.
+    expect(alcanceDesdeToken(token({ sub: "u", lineas: "urquiza", ramales: "*" }))).toEqual({
+      lineas: ["urquiza"],
+      ramales: SIN_RESTRICCION,
+    });
   });
 });

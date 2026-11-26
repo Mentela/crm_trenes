@@ -1,9 +1,6 @@
+import { clasesDeBoton, EstadoVacio, Insignia, Panel } from "@crm/ui";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { FilePlus } from "lucide-react";
-import { clasesDeBoton } from "../componentes/Boton.tsx";
-import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
-import { Insignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
 import { etapaPorNumero, moduloPorSlug } from "../logica/catalogo.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 

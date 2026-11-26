@@ -3,10 +3,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { infraccionesDeEstilo, nombresDeTokens, usosDeTokens } from "./reglas.ts";
 
+// Los tokens son de @crm/ui (ADR 0010) y se leen como dato, no se importan. Lo que dice tokens.css (áreas táctiles,
+// tema oscuro) se prueba en plataforma/ui/src/estilo/tokens.test.ts; acá, que el shell solo use esos tokens.
 const carpetaSrc = path.resolve(import.meta.dirname, "..");
-const rutaTokens = path.join(carpetaSrc, "estilo", "tokens.css");
-
-const sinComentarios = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const rutaTokens = path.resolve(import.meta.dirname, "../../../../plataforma/ui/src/estilo/tokens.css");
 
 function archivosFuente(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -73,7 +73,7 @@ describe("reglas de estilo: colores y tamaños solo desde tokens (ADR 0005)", ()
   });
 
   it("ningún archivo de apps/web/src usa colores, tamaños o duraciones fuera de tokens.css", () => {
-    const archivos = archivosFuente(carpetaSrc).filter((r) => r !== rutaTokens);
+    const archivos = archivosFuente(carpetaSrc);
     expect(archivos.length).toBeGreaterThan(10);
     const infracciones = archivos.flatMap((ruta) =>
       infraccionesDeEstilo(readFileSync(ruta, "utf8"), ruta.endsWith(".css") ? "css" : "tsx").map(
@@ -83,46 +83,16 @@ describe("reglas de estilo: colores y tamaños solo desde tokens (ADR 0005)", ()
     expect(infracciones).toEqual([]);
   });
 
-  it("todo token que usan los componentes está definido en tokens.css", () => {
+  it("todo token que usa el shell está definido en el tokens.css de @crm/ui", () => {
     const definidos = nombresDeTokens(readFileSync(rutaTokens, "utf8"));
     expect(definidos.size).toBeGreaterThan(40);
     // Variables de componente (no son tokens): las define el propio componente o el estilo en línea.
     const locales = new Set(["--avance"]);
-    const faltantes = archivosFuente(carpetaSrc)
-      .filter((r) => r !== rutaTokens)
-      .flatMap((ruta) =>
-        [...usosDeTokens(readFileSync(ruta, "utf8"))]
-          .filter((t) => !definidos.has(t) && !locales.has(t))
-          .map((t) => `${path.relative(carpetaSrc, ruta)} ${t}`),
-      );
+    const faltantes = archivosFuente(carpetaSrc).flatMap((ruta) =>
+      [...usosDeTokens(readFileSync(ruta, "utf8"))]
+        .filter((t) => !definidos.has(t) && !locales.has(t))
+        .map((t) => `${path.relative(carpetaSrc, ruta)} ${t}`),
+    );
     expect(faltantes).toEqual([]);
-  });
-
-  it("en pantallas táctiles los altos de botón, botón chico y campo pasan al área táctil de 44 px (T0-19)", () => {
-    const css = sinComentarios(readFileSync(rutaTokens, "utf8"));
-    expect(css).toMatch(/--area-tactil:\s*44px;/);
-    const inicio = css.indexOf("@media (pointer: coarse), (max-width: 959px)");
-    expect(inicio).toBeGreaterThan(-1);
-    const resto = css.slice(inicio);
-    const bloque = resto.slice(0, resto.search(/\}\s*\}/));
-    for (const alto of ["--alto-control", "--alto-control-chico", "--alto-campo"]) {
-      expect(bloque).toContain(`${alto}: var(--area-tactil);`);
-    }
-  });
-
-  it("el tema oscuro redefine los colores del tema claro", () => {
-    const css = readFileSync(rutaTokens, "utf8");
-    const oscuro = css.slice(css.indexOf('[data-tema="oscuro"]'));
-    for (const color of [
-      "--fondo",
-      "--superficie",
-      "--tinta",
-      "--tenue",
-      "--accion",
-      "--alerta-tinta",
-      "--regla-tinta",
-    ]) {
-      expect(oscuro).toContain(`${color}:`);
-    }
   });
 });

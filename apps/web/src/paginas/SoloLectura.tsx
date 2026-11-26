@@ -1,8 +1,6 @@
+import { EstadoVacio, Panel, useUsuario } from "@crm/ui";
 import { Eye } from "lucide-react";
 import type { ReactNode } from "react";
-import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
-import { Panel } from "../componentes/Panel.tsx";
-import { useUsuario } from "../sesion/contexto.tsx";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 
 /**

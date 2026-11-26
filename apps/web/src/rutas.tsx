@@ -1,3 +1,4 @@
+import { AccesoDeSoloLectura, Avisos, clasesDeBoton, exigirEscritura } from "@crm/ui";
 import {
   createRootRouteWithContext,
   createRoute,
@@ -13,8 +14,6 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { Avisos } from "./avisos/Avisos.tsx";
-import { clasesDeBoton } from "./componentes/Boton.tsx";
 import { moduloPorSlug } from "./logica/catalogo.ts";
 import type { Ancho, DeclaracionDeRuta } from "./logica/migas.ts";
 import { PantallaAcceso, PantallaRetorno } from "./paginas/Acceso.tsx";
@@ -23,7 +22,7 @@ import { PaginaModulo } from "./paginas/PaginaModulo.tsx";
 import { Panorama } from "./paginas/Panorama.tsx";
 import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
 import { SoloLectura } from "./paginas/SoloLectura.tsx";
-import { AccesoDeSoloLectura, accesoPorVencimiento, exigirEscritura, exigirSesion } from "./sesion/guardas.ts";
+import { accesoPorVencimiento, exigirSesion } from "./sesion/guardas.ts";
 import { rutaDeRetorno } from "./sesion/retorno.ts";
 import { MOTIVOS_DE_ACCESO, type MotivoDeAcceso, type Sesion } from "./sesion/sesion.ts";
 import { ProgresoDeNavegacion } from "./shell/BarraDeProgreso.tsx";

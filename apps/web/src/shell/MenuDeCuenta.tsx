@@ -1,7 +1,6 @@
+import { iniciales, nombreDeRoles, type UsuarioWeb, useVueltaDeCache } from "@crm/ui";
 import { ChevronsUpDown, Keyboard, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
-import { useVueltaDeCache } from "../componentes/useVueltaDeCache.ts";
-import { iniciales, nombreDeRoles, type UsuarioWeb } from "../sesion/usuario.ts";
 import { PREFERENCIAS_DE_TEMA, type PreferenciaDeTema, useTema } from "./tema.ts";
 
 const TEMA: Record<PreferenciaDeTema, { texto: string; icono: ReactNode }> = {

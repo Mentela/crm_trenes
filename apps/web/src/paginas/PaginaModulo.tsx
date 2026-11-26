@@ -1,13 +1,7 @@
+import { clasesDeBoton, Escritura, EstadoVacio, Insignia, Panel, textoDeMiga, useAlcance } from "@crm/ui";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
-import { textoDeMiga } from "../alcance/alcance.ts";
-import { useAlcance } from "../alcance/contexto.tsx";
-import { clasesDeBoton } from "../componentes/Boton.tsx";
-import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
-import { Insignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
 import { AREAS, etapaPorNumero, moduloPorSlug } from "../logica/catalogo.ts";
-import { Escritura } from "../sesion/contexto.tsx";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import { ICONO_DE_MODULO } from "../shell/iconos.ts";
 import "./paginas.css";

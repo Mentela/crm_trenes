@@ -1,7 +1,6 @@
+import { Boton, useUsuario } from "@crm/ui";
 import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { CircleHelp, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { Boton } from "../componentes/Boton.tsx";
-import { useUsuario } from "../sesion/contexto.tsx";
 import { MenuDeCuenta } from "./MenuDeCuenta.tsx";
 import { Navegacion } from "./Navegacion.tsx";
 import { SelectorDeAlcance } from "./SelectorDeAlcance.tsx";

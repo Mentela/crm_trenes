@@ -1,15 +1,14 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
-import "./estilo/tokens.css";
-import "./estilo/base.css";
+// El design system (tokens, base y hojas de los componentes) entra con @crm/ui antes que las hojas del shell, para
+// que el shell pise a los componentes y no al revés (ADR 0010).
+import { limpiarAvisos, ProveedorSesion } from "@crm/ui";
+import { conectarSesion } from "@crm/ui/sesion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { conectarSesion } from "./api.ts";
-import { limpiarAvisos } from "./avisos/avisos.ts";
 import { alVencerLaSesion, router } from "./rutas.tsx";
-import { ProveedorSesion } from "./sesion/contexto.tsx";
 import { configuracionDelEntorno, crearGestor, Sesion } from "./sesion/sesion.ts";
 
 const clienteDeConsultas = new QueryClient({

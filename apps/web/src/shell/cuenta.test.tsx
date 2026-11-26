@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+
+import type { UsuarioWeb } from "@crm/ui";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UsuarioWeb } from "../sesion/usuario.ts";
 import { itemDestino, MenuDeCuenta } from "./MenuDeCuenta.tsx";
 import { CLAVE_TEMA, reiniciarTema } from "./tema.ts";
 

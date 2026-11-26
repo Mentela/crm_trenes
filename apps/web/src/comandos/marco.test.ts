@@ -1,5 +1,5 @@
+import { opcionesDeAlcance, SIN_RESTRICCION } from "@crm/ui";
 import { describe, expect, it, vi } from "vitest";
-import { opcionesDeAlcance, SIN_RESTRICCION } from "../alcance/alcance.ts";
 import { MODULOS } from "../logica/catalogo.ts";
 import { buscarComandos, type Comando, opcionesEnOrden } from "./comandos.ts";
 import { comandosDelMarco, esDestinoDelMarco, type ParametrosDelMarco } from "./marco.ts";
