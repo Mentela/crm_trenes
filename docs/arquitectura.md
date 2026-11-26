@@ -70,6 +70,7 @@ plataforma/              # esqueleto común: lo define una persona, los módulos
 ├── plazos/              # feriados, días hábiles y bancarios, relojes con vencimiento
 ├── red/                 # ramales, km como fuente de verdad, geometría PostGIS
 ├── archivos/            # S3 con object lock, huellas
+├── ui/                  # design system «Informe de gestión», `pedir` y contextos de lectura de las pantallas
 └── informes/            # plantillas versionadas → PDF
 modulos/<modulo>/        # vertical slice: SPEC.md, dominio/, aplicacion/, http/, db/, web/, tests
 ├── src/contratos.ts     # lo ÚNICO que otro módulo puede importar (eventos y tipos públicos)
@@ -118,6 +119,8 @@ API (T0-11): configuración del entorno validada con zod [apps/api/src/configura
 Llamadas salientes a una URL que carga un tercero (T0-17): solo `https`, y la conexión pasa por el `lookup` verificado de [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (`enviarPost`: resuelve en cada envío, rechaza si alguna dirección no es pública según [plataforma/eventos/src/destinos.ts](../plataforma/eventos/src/destinos.ts) y conecta a esa misma dirección, sin redirecciones ni conexiones reutilizadas). El motivo de la falla se guarda sin direcciones. `http` y la red privada son opciones de desarrollo que en producción fallan al pasarlas ([plataforma/eventos/src/desarrollo.ts](../plataforma/eventos/src/desarrollo.ts)).
 
 Ubicación por ramal y km (T0-07): [plataforma/red/src/ubicacion.ts](../plataforma/red/src/ubicacion.ts) (`kmACoordenada`, `coordenadaAKm`, `tramoEntre` y `enTramo` para filtrar por `(ramal, km)` los elementos de un tramo) sobre la calibración pura [plataforma/red/src/calibracion.ts](../plataforma/red/src/calibracion.ts). Un módulo guarda solo `ramal` y `km` (con índice por los dos) y deriva las coordenadas; sus tests migran `red` con `fuenteDeMigracionesRed` y miden contra geodesia de PostGIS, como [plataforma/red/src/ubicacion.test.ts](../plataforma/red/src/ubicacion.test.ts).
+
+Paquete de interfaz compartido (T0-38, [ADR 0010](adr/0010-interfaz-de-los-modulos.md)): [plataforma/ui/src/index.ts](../plataforma/ui/src/index.ts) (lo que importan las pantallas: estilo, componentes, `pedir`, `<ProveedorSesion>`/`<Escritura>`, `useAlcance`) y [plataforma/ui/src/sesion.ts](../plataforma/ui/src/sesion.ts) (conectar la sesión y crear el cliente con el token: solo `apps/web`). Un módulo exporta sus páginas con `definirPaginas` de [plataforma/ui/src/pagina.ts](../plataforma/ui/src/pagina.ts) (ruta relativa al módulo, miga, ancho, permiso y componente diferido que recibe `params`); un paquete con React lleva React, React DOM y TanStack Query como `peerDependencies` y un `tsconfig` con DOM, `jsx` y `declare module "*.css"` ([plataforma/ui/tsconfig.json](../plataforma/ui/tsconfig.json), [src/css.d.ts](../plataforma/ui/src/css.d.ts)). Los tests de componentes llevan `// @vitest-environment jsdom`, como [plataforma/ui/src/sesion/contexto.test.tsx](../plataforma/ui/src/sesion/contexto.test.tsx).
 
 ## Flujo de datos y reglas
 
