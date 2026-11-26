@@ -80,6 +80,9 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
+- Migraciones por esquema: [plataforma/db/src/migrador.ts](../plataforma/db/src/migrador.ts) (`<paquete>/db/migraciones/NNNN-descripcion.sql`, inmutables una vez aplicadas; `pnpm --filter @crm/db db:migrar`).
+- Transacción y test de integración contra una base efímera: [plataforma/db/src/transacciones.test.ts](../plataforma/db/src/transacciones.test.ts) (`crearBaseDePrueba()` de `@crm/db/pruebas` en `beforeAll`, `cerrar()` en `afterAll`; `enTransaccion()` reusa la transacción si ya hay una).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
