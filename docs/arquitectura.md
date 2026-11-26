@@ -62,7 +62,7 @@ apps/
 ├── worker/              # pg-boss: despachador del outbox, relojes, informes programados
 └── web/                 # React + Vite: shell, design system, pantallas por módulo
 plataforma/              # esqueleto común: lo define una persona, los módulos lo usan
-├── nucleo/              # errores RFC 9457, ids, reloj inyectable, Result
+├── nucleo/              # errores RFC 9457, ids, reloj inyectable
 ├── db/                  # pool, Kysely, migrador por esquema, helpers de tests
 ├── auditoria/           # registro encadenado e inalterable
 ├── eventos/             # outbox, pg-boss, webhooks firmados
@@ -83,7 +83,7 @@ Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../platafo
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
-- **Los módulos no se tocan entre sí**: un módulo importa `plataforma/*` y los `contratos` de otros módulos, nunca su código ni sus tablas. Para reaccionar a otro módulo se suscribe a sus eventos. `herramientas/limites.mjs` lo verifica en CI.
+- **Los módulos no se tocan entre sí**: un módulo importa `plataforma/*` y los `contratos` de otros módulos, nunca su código ni sus tablas. Para reaccionar a otro módulo se suscribe a sus eventos. `herramientas/limites.mjs` lo verifica en CI: imports entre paquetes y, de forma básica, tablas de otro esquema en SQL y Kysely.
 - **La lógica vive en `dominio/`**, en funciones puras con tests, citando el artículo del pliego del que sale (como en la demo).
 - **El kilómetro es la fuente de verdad** de la ubicación: todo se guarda por ramal y km; las coordenadas se derivan.
 - **Multiempresa**: cada fila de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`. La autorización por recurso filtra por esos tres en cada consulta (los subcontratistas de ramal y los operadores ven solo lo suyo; contrato 7.2.10.2).

@@ -6,7 +6,7 @@ modulo: plan/tareas
 estado: lista
 depende: [T0-20, T0-21, T0-22, T0-23]
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo

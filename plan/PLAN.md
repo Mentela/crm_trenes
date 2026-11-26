@@ -46,8 +46,9 @@ Cerrar una etapa exige: todas sus tareas `hecha`, requisitos de la etapa en `hec
 ## Decisiones pendientes para una persona
 
 - [x] Aprobar el stack (2026-11-26).
-- [x] Backlog en el repo; 4 agentes en paralelo (2026-11-26).
+- [x] Backlog en el repo; hasta 6 agentes en paralelo (2026-11-26).
 - [ ] Dónde se aloja: nube en Argentina o país adecuado para la Ley 25.326.
-- [ ] Aceptar los ADR en estado `Propuesta` (0002, 0006, 0008).
+- [ ] Aceptar los ADR en estado `Propuesta` (0002, 0006, 0008): se aceptan al integrar la PR del plan raíz.
+- [ ] Protección en GitHub: identidad propia para los agentes, rulesets de `master` y `desarrollo`, `desarrollo` por defecto (ver `docs/automatizacion.md`).
 - [ ] Persona que aprueba cada etapa y cada pase a producción (por defecto, Lorenzo).
 - [ ] Conseguir el manual del STC y el texto de la Res. MEC 1984/2026.

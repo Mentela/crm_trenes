@@ -28,7 +28,7 @@ Sistema de gestión para el concesionario de las líneas Belgrano, San Martín y
 ## Arquitectura
 
 - Monolito modular pnpm: `apps/` (api, worker, web), `plataforma/` (esqueleto común), `modulos/` (un vertical slice por módulo del pliego).
-- Un módulo importa `@crm/<plataforma>` y solo `@crm/<otro-modulo>/contratos`; nunca tablas de otro esquema. Lo verifica `pnpm limites`.
+- Un módulo importa `@crm/<plataforma>` y solo `@crm/<otro-modulo>/contratos`; nunca tablas de otro esquema. Lo verifica `pnpm limites` (imports y, de forma básica, SQL y Kysely).
 - Toda escritura pasa por `modulos/<m>/src/aplicacion/`, en una transacción que también audita y publica el evento (outbox).
 - Lógica pura en `modulos/<m>/src/dominio/`; ubicación siempre por ramal y km.
 - Ejemplos a imitar: errores `plataforma/nucleo/src/errores.ts`; ruta con test `apps/api/src/salud.ts`. Cada tarea de la etapa 0 agrega el suyo en `docs/arquitectura.md`.
@@ -38,6 +38,8 @@ Sistema de gestión para el concesionario de las líneas Belgrano, San Martín y
 
 - Biome no formatea `*.md`: rompería el frontmatter de las tareas.
 - Los paquetes exportan `src/index.ts` directo (sin build); importá con extensión `.ts` en rutas relativas.
+- No crees `vitest.config.*`, `biome.json` ni `CLAUDE.md` dentro de un paquete: son archivos de control y la PR no se integra sola. Para tests de componentes usá el comentario `// @vitest-environment jsdom` en el archivo.
+- Las PR solo se integran con `herramientas/pr.mjs` (lo corre el orquestador). No intentes integrar a mano.
 
 ## Al compactar
 

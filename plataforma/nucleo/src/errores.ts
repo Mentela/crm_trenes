@@ -37,6 +37,11 @@ export class ErrorDeDominio extends Error {
   }
 }
 
+/**
+ * Un recurso que existe pero pertenece a otra empresa, línea o ramal se responde con `noEncontrado`,
+ * nunca con `prohibido`: así no se confirma que el id existe en otro cliente (contrato 7.2.10.2).
+ * `prohibido` es para acciones no permitidas sobre recursos que el usuario sí puede ver.
+ */
 export const noEncontrado = (recurso: string, id: string) =>
   new ErrorDeDominio({ codigo: "no-encontrado", titulo: `${recurso} no encontrado`, estado: 404, detalle: id });
 

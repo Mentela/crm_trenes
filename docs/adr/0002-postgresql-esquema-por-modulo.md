@@ -1,6 +1,6 @@
 # 0002. PostgreSQL con PostGIS, un esquema por módulo, Kysely y migraciones SQL
 
-Estado: Propuesta (PostgreSQL + PostGIS aceptado el 2026-11-26; Kysely propuesto) · Fecha: 2026-11-26 · Decide: Lorenzo
+Estado: Propuesta (PostgreSQL + PostGIS aceptado el 2026-11-26; Kysely y el resto se aceptan al integrar la PR del plan raíz) · Fecha: 2026-11-26 · Decide: Lorenzo
 
 ## Contexto
 

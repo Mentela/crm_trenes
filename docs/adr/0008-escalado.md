@@ -1,6 +1,6 @@
 # 0008. Escalado vertical, escrito como horizontal
 
-Estado: Propuesta · Fecha: 2026-11-26 · Decide: Lorenzo
+Estado: Propuesta (se acepta al integrar la PR del plan raíz) · Fecha: 2026-11-26 · Decide: Lorenzo
 
 ## Contexto
 

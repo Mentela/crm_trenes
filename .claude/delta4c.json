@@ -1,11 +1,6 @@
 {
+  "_nota": "Sin chequeoRapido: el hook post-edición del plugin 0.2.0 arma el comando con comillas simples y lo corre con shell; en Windows (cmd.exe) un nombre de archivo con & o | se ejecuta. Biome corre igual en verificar. Volver a activarlo cuando el plugin lo ejecute sin shell.",
   "verificar": ["pnpm lint", "pnpm typecheck", "pnpm limites", "pnpm trazabilidad", "pnpm test"],
-  "chequeoRapido": [
-    {
-      "extensiones": ["ts", "tsx", "js", "mjs", "json", "css"],
-      "comando": "node herramientas/chequeo-rapido.mjs {archivo}"
-    }
-  ],
   "verificarE2E": ["pnpm --filter @crm/web e2e"],
   "disparadoresE2E": ["apps/web/**", "modulos/*/src/web/**"],
   "revisionObligatoria": { "minLineas": 40 },
@@ -16,8 +11,24 @@
     "docs/adr/0003-*",
     "docs/adr/0004-*",
     "docs/adr/0005-*",
-    "docs/adr/0007-*"
+    "docs/adr/0007-*",
+    ".claude/**",
+    ".github/**",
+    "herramientas/**",
+    "scripts/**",
+    "infra/**",
+    "**/CLAUDE.md",
+    "**/AGENTS.md",
+    "package.json",
+    "lefthook.yml",
+    "biome.json",
+    "vitest.config.ts",
+    "tsconfig.base.json",
+    "pnpm-workspace.yaml",
+    "docker-compose.yml",
+    ".gitignore",
+    ".gitattributes"
   ],
-  "ignorarEnCompuerta": ["**/*.md", "docs/**", "plan/**"],
+  "ignorarEnCompuerta": ["docs/**", "README.md"],
   "acotarSalidaTests": 120
 }

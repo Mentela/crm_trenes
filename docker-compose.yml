@@ -1,4 +1,7 @@
-# Entorno local de desarrollo y tests: `pnpm infra`. Credenciales solo de desarrollo.
+# Entorno local de desarrollo y tests: `pnpm infra`. Credenciales solo de desarrollo, publicadas solo en localhost.
+# El nombre fijo hace que todos los worktrees de los agentes compartan los mismos contenedores; cada agente
+# usa su propia base (crm_<tarea>) dentro del mismo PostgreSQL.
+name: crm
 services:
   postgres:
     image: postgis/postgis:17-3.5
@@ -7,7 +10,7 @@ services:
       POSTGRES_PASSWORD: crm
       POSTGRES_DB: crm
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdatos:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +26,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./infra/keycloak:/opt/keycloak/data/import:ro
     profiles: ["identidad"]
@@ -35,8 +38,8 @@ services:
       MINIO_ROOT_USER: crm
       MINIO_ROOT_PASSWORD: crm-desarrollo
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio:/data
     profiles: ["archivos"]

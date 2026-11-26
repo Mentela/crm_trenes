@@ -6,7 +6,7 @@ modulo: plataforma/archivos
 estado: lista
 depende: [T0-01]
 requisitos: [REQ-PLA-008]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo

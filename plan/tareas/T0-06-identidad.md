@@ -6,7 +6,7 @@ modulo: plataforma/identidad
 estado: lista
 depende: [T0-01]
 requisitos: [REQ-PLA-006]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo

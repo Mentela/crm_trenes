@@ -6,7 +6,7 @@ modulo: plataforma/auditoria
 estado: lista
 depende: [T0-02]
 requisitos: [REQ-PLA-003]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo

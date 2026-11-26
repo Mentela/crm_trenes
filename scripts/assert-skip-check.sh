@@ -4,11 +4,12 @@
 # (research/front-testeable-y-operable-por-agentes.md, D8). Si es a propósito: PERMITIR_TESTS="motivo" git commit …
 set -euo pipefail
 [ -n "${PERMITIR_TESTS:-}" ] && { echo "assert-skip-check: permitido por PERMITIR_TESTS=$PERMITIR_TESTS"; exit 0; }
-archivos=$(git diff --cached --name-only --diff-filter=AM | grep -E '\.(test|spec)\.(ts|tsx|js)$' || true)
+# ACMRD: también renombres, copias y borrados (borrar un test baja los asserts y falla abajo).
+archivos=$(git diff --cached --name-only --no-renames --diff-filter=ACMRD | grep -E '\.(test|spec)\.(ts|tsx|mts|js|mjs)$' || true)
 [ -z "$archivos" ] && exit 0
 fallas=0
 for f in $archivos; do
-  diff=$(git diff --cached -U0 -- "$f")
+  diff=$(git diff --cached --no-renames -U0 -- "$f")
   modo='(\.(serial|parallel|concurrent|sequential))?'
   if echo "$diff" | grep -Eq "^\+.*\b(it|test|describe)$modo\.(skip|only|todo|fixme|skipIf|runIf)\(|^\+.*\b(xit|xdescribe|fit)\(|^\+.*\{\s*skip:\s*true"; then
     echo "assert-skip-check: $f agrega skip/only/fixme; esperado: ningún test salteado. Corregí el código o explicá con PERMITIR_TESTS=\"motivo\"." >&2; fallas=1

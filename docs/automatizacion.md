@@ -8,35 +8,41 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | --- | --- | --- |
 | Plan raíz | `plan/PLAN.md`, `plan/requisitos/`, `plan/tareas/` | Etapas, requisitos del pliego con id y tareas con estado y dependencias |
 | Orquestador | `.claude/workflows/construir-etapa.js` | Elige tareas, reparte agentes, revisa, corrige e integra |
+| Decisiones deterministas | `herramientas/tareas.mjs --orquestador`, `herramientas/pr.mjs` (lógica con tests en `lib.mjs`) | Qué tareas se toman, si la etapa terminó, si una PR puede integrarse y qué revisores necesita |
 | Estándar | Plugin `delta4c-dev` (skills `feature`, `api`, `ui`, `e2e`, `revision`; agentes revisores) | Cómo se construye y se revisa cada cosa |
 | Diseño | Skill `impeccable` | Contexto de diseño (`apps/web/PRODUCT.md`, `DESIGN.md`) y cada pantalla |
-| Compuerta | `.claude/delta4c.json` (hooks del plugin) | En sesiones interactivas, no deja terminar sin verificar, e2e y revisión |
-| CI | `.github/workflows/ci.yml` | Lint, tipos, límites, trazabilidad, tests con cobertura y e2e en cada PR |
-| Herramientas | `herramientas/` | `pnpm limites`, `pnpm trazabilidad`, `pnpm tareas` |
+| Compuerta | `.claude/delta4c.json` (hooks del plugin) | En sesiones interactivas: no deja terminar sin verificar, e2e y revisión; protege los archivos de control |
+| CI | `.github/workflows/ci.yml` | Lint, tipos, límites, trazabilidad, tests con cobertura por archivo y e2e en cada PR |
+| Protección de ramas | Rulesets de GitHub + `.github/CODEOWNERS` | El control que no depende de ningún agente (ver abajo) |
 
 ## El ciclo de una tanda
 
 ```mermaid
 flowchart LR
-  A[Elegir hasta 4 tareas listas<br/>de módulos distintos] --> B[Implementar<br/>un agente por tarea en su worktree<br/>TDD + pnpm verificar + e2e]
-  B --> C[Revisar en contexto limpio<br/>código · seguridad · UI]
-  C -->|crítico o alto confirmado| D[Corregir]
+  A[Elegir<br/>tareas.mjs: hasta 6 listas,<br/>etapa en curso, sin PR abierta] --> B[Implementar<br/>un agente por tarea en su worktree<br/>y su base crm_tarea<br/>TDD + pnpm verificar + e2e]
+  B --> P[Evaluar PR<br/>pr.mjs]
+  P --> C[Revisar en contexto limpio<br/>código + seguridad siempre, UI si hay pantallas]
+  C -->|crítico o alto confirmado| D[Corregir y revisar de nuevo]
   D --> E
-  C -->|sin graves| E[Integrar de a una<br/>CI verde → merge a desarrollo]
-  E -->|requiere-humano| H[Espera a una persona]
+  C -->|sin graves| E[Integrar de a una<br/>pr.mjs --integrar: commit revisado,<br/>CI verde y merge]
+  E -->|no integrable| H[Etiqueta requiere-humano<br/>+ comentario con motivos]
   E --> F{¿Quedan tareas listas?}
   F -->|sí| A
   F -->|etapa completa| G[PR desarrollo → master<br/>con demo, aprueba Lorenzo]
 ```
 
-1. **Elegir.** Un agente lee `plan/tareas` en `origin/desarrollo` (`pnpm tareas --tanda 4 --json`) y devuelve hasta 4 tareas `lista` con dependencias `hecha`, de módulos distintos.
-2. **Implementar.** Un agente por tarea, cada uno en su worktree y su rama `tarea/<id>`. Sigue `delta4c-dev:feature` en modo autónomo: tests del criterio de aceptación primero (nombrando el requisito), código, `pnpm verificar` y e2e en verde. Pantallas con `impeccable` + `delta4c-dev:ui`. Abre la PR contra `desarrollo` con la evidencia.
-3. **Revisar.** Los agentes `revisor-codigo` (siempre), `revisor-seguridad` (si toca auth, endpoints, SQL, archivos, integraciones o dependencias) y `revisor-ui` (si toca pantallas) leen el diff sin el contexto del autor. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente.
-4. **Corregir.** Lo grave confirmado vuelve al implementador, que corrige con test y vuelve a verificar.
-5. **Integrar.** De a una PR por vez, para no pisarse: resuelve conflictos de `pnpm-lock.yaml` y del plan, espera CI y hace merge a `desarrollo`. Las PR con etiqueta `requiere-humano` quedan abiertas.
-6. **Siguiente tanda** hasta que no queden tareas listas. Si la etapa terminó, abre la PR `desarrollo → master` con la etiqueta `requiere-humano`.
+1. **Elegir.** `tareas.mjs --orquestador` devuelve hasta 6 tareas `lista`, de la etapa en curso, con dependencias `hecha`, de módulos distintos y sin PR abierta. El JS valida id, archivo, módulo y título antes de usarlos en un prompt.
+2. **Implementar.** Un agente por tarea, en su worktree y su rama `tarea/<id>`, con su propia base `crm_<id>` dentro del PostgreSQL compartido. Sigue `delta4c-dev:feature` en modo autónomo: tests del criterio de aceptación primero (nombrando el requisito), código, `pnpm verificar` y e2e en verde. Pantallas con `impeccable` + `delta4c-dev:ui`.
+3. **Evaluar.** `herramientas/pr.mjs` corre desde un worktree en `origin/desarrollo` (se niega si su propio código no es el de `desarrollo`). Trae el commit exacto de la PR, arma la lista de archivos con `git diff --no-renames` (un renombre es borrado + alta, sin límite de cantidad), lee la tarea desde `origin/desarrollo` y decide con `evaluarPR()`:
+   - **bloquea** si la PR no apunta a `desarrollo`, la rama no es `tarea/<id>`, viene de un fork o borra su tarea;
+   - **pide una persona** si la tarea es `requiere_humano`, la PR tiene la etiqueta, toca archivos de control (en la raíz: `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`; en cualquier carpeta: `CLAUDE.md`, `AGENTS.md`, `.claude/`, configs de Biome o Vitest) o identidad, auditoría y archivos; si cambia en su tarea algo más que el estado; si modifica un ADR existente o agrega uno que no esté en `Propuesta`; si en requisitos de otro módulo cambia algo más que la línea `Estado:`; si borra líneas de `docs/arquitectura.md`; si cambia el lockfile sin el `package.json` del módulo, o si se sale de su módulo;
+   - decide si hace falta el revisor de UI por los archivos tocados.
+4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
+5. **Corregir.** Lo grave vuelve al implementador y se revisa una segunda vez. Si sigue habiendo graves, la PR queda para una persona.
+6. **Integrar**, de a una PR por vez, con `pr.mjs --integrar --revisado <commit>`: el mismo script vuelve a evaluar, exige que el commit de la PR sea el revisado, espera CI (sin checks = falla) y hace `gh pr merge --squash --match-head-commit`. Si pide una persona, pone la etiqueta `requiere-humano` y comenta los motivos él mismo. Ningún agente decide ni transcribe si algo se integra. Si hay conflictos, un agente mergea `desarrollo` en la rama y la PR **se vuelve a revisar** antes de integrar.
+7. **Siguiente tanda** hasta que no queden tareas listas. Si la etapa terminó, abre la PR `desarrollo → master` con la etiqueta `requiere-humano`.
 
-Una tarea que necesita una decisión de arquitectura o que falla 3 veces la verificación termina igual en una PR, pero con la tarea en `bloqueada`, el motivo y, si corresponde, un ADR `Propuesta`. Así el plan siempre refleja la realidad.
+Una tarea que necesita una decisión de arquitectura o que falla 3 veces la verificación termina igual en una PR, con la tarea en `bloqueada`, el motivo y, si corresponde, un ADR `Propuesta`. Esa PR solo puede traer la tarea y el ADR.
 
 ## Cómo se corre
 
@@ -46,25 +52,39 @@ En una sesión de Claude Code abierta en este repo:
 Corré el workflow construir-etapa
 ```
 
-Parámetros opcionales: `{ "max": 4, "tandas": 2 }` (tareas por tanda y tandas por corrida). Para seguir el avance: `/workflows`. Una corrida cortada por límite de uso se retoma con el mismo workflow: las tareas ya integradas figuran `hecha` en `desarrollo` y no se repiten.
+Parámetros opcionales: `{ "max": 6, "tandas": 2 }` (max entre 1 y 6). Para seguir el avance: `/workflows`. Una corrida cortada por límite de uso se retoma con el mismo workflow: lo integrado ya figura `hecha` en `desarrollo` y lo que tiene PR abierta no se vuelve a tomar.
 
-**No correr dos orquestadores a la vez**: el estado `en-curso` no se publica en `desarrollo` hasta que la PR se integra.
+**No correr dos orquestadores a la vez**: mientras un agente implementa y todavía no abrió su PR, otra corrida podría tomar la misma tarea.
 
 ## Ramas
 
 | Rama | Quién escribe | Cómo |
 | --- | --- | --- |
 | `master` | Solo una persona | PR de cierre de etapa, con demo |
-| `desarrollo` | El orquestador | PR por tarea con CI en verde |
+| `desarrollo` | El orquestador | PR por tarea con CI en verde y evaluación de `pr.mjs` |
 | `tarea/<id>` | Un agente | Su worktree |
+
+## Protección en GitHub (pendiente de configurar)
+
+Los prompts y `pr.mjs` hacen que el orquestador no integre lo que no debe, pero el control de fondo tiene que estar en GitHub, donde un agente no lo puede saltear:
+
+1. **Identidad propia para los agentes**: una cuenta bot o una GitHub App con permiso de escritura y sin bypass. Mientras los agentes usen la cuenta de Lorenzo (administrador), los rulesets no los frenan.
+2. **Ruleset en `master`**: PR obligatoria con 1 aprobación de code owner, descartar aprobaciones al haber push nuevo, aprobación del último push, check `verificar` obligatorio, sin bypass, sin push forzado ni borrado.
+3. **Ruleset en `desarrollo`**: PR obligatoria, check `verificar` obligatorio, revisión de code owner obligatoria (así `.github/CODEOWNERS` hace que las rutas de control y el esqueleto sensible pasen por una persona), sin push forzado ni borrado. `e2e` se suma como obligatorio cuando exista `apps/web`.
+4. **`desarrollo` como rama por defecto**, para que una PR sin `--base` no apunte a `master`.
+5. **Ruleset en `tarea/*`**: sin push forzado. Así un agente no puede reescribir la rama de otra tarea ya revisada (igual `pr.mjs` exige que el commit integrado sea el revisado).
+
+## Problema conocido del plugin delta4c-dev 0.2.0 en Windows
+
+El hook post-edición arma el chequeo rápido con la ruta entre comillas simples y lo ejecuta con shell; en Windows (`cmd.exe`) esas comillas no protegen, y un archivo con `&` o `|` en el nombre ejecutaría comandos fuera del sandbox. Por eso `.claude/delta4c.json` no configura `chequeoRapido`; Biome corre igual en `pnpm verificar` y en CI. Hay que reportarlo en `delta4c/claude-plugins`: ejecutar el comando sin shell (argv separado) o rechazar rutas con `&|<>^%!"` en win32.
 
 ## Decisiones humanas (el sistema se detiene)
 
 - Aceptar o rechazar cada ADR `Propuesta` y desbloquear la tarea.
+- PR con `requiere-humano`: tareas marcadas (auditoría, identidad, archivos, planificación de etapas, STC, boletines de vía, migración de datos reales, textos con efecto legal), cambios en archivos de control, PR fuera de su módulo o con graves sin resolver.
 - Aprobar el cierre de etapa (PR a `master`) con una demo.
-- PR con `requiere-humano`: adaptador del STC, boletines de vía, migración de datos reales, textos con efecto legal (plantillas de informes a la CNRT, actas, descargos).
 - Pasar a producción.
 
 ## Costo
 
-Medirlo al cerrar la etapa 0, con `/usage` y el historial de `/workflows`, antes de proyectarlo al resto. Palancas: menos agentes por tanda, `tandas: 1` por corrida, specs más cortas, Sonnet para implementar.
+Medirlo al cerrar la etapa 0, con `/usage` y el historial de `/workflows`, antes de proyectarlo al resto. Por tarea: 1 implementador, 1 evaluación, 2-3 revisores (más validadores y una segunda ronda si hay graves), 1 integrador. Palancas: `max` y `tandas` más bajos, specs más cortas, Sonnet para implementar (`model` en el workflow).

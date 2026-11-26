@@ -16,9 +16,9 @@ El objetivo es automatizar el desarrollo lo más posible sin perder calidad. En 
 
 ## Decisión
 
-Opción A, con **4 agentes en paralelo** por tanda (elegido por Lorenzo). El ciclo está en [docs/automatizacion.md](../automatizacion.md) y en `.claude/workflows/construir-etapa.js`:
+Opción A, con hasta **6 agentes en paralelo** por tanda (elegido por Lorenzo el 2026-11-26: primero 4, después 6). El ciclo está en [docs/automatizacion.md](../automatizacion.md) y en `.claude/workflows/construir-etapa.js`:
 
-1. Elegir hasta 4 tareas `lista` sin dependencias pendientes y de módulos distintos.
+1. Elegir hasta 6 tareas `lista` sin dependencias pendientes y de módulos distintos.
 2. Un agente por tarea, cada uno en su worktree y su rama `tarea/<id>`, sigue `/delta4c-dev:feature`: tests del criterio de aceptación primero, después código; pantallas con `impeccable` y `/delta4c-dev:ui`.
 3. La compuerta del plugin verifica lint, tipos, límites, tests y e2e; `/delta4c-dev:revision` revisa en contexto limpio.
 4. Commit, push y PR contra `desarrollo`. Con CI en verde y sin etiqueta `requiere-humano`, se integra sola.
