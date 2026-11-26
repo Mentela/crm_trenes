@@ -1,4 +1,4 @@
-# 0009. Roles de base separados: migrador, aplicación y dueño de la auditoría
+# 0011. Roles de base separados: migrador, aplicación y dueño de la auditoría
 
 Estado: Propuesta · Fecha: 2026-11-26 · Decide: Lorenzo · Origen: T0-36 (bloqueada hasta decidir esto)
 

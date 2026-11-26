@@ -36,7 +36,7 @@ Cerrar las observaciones de la revisión adversarial de T0-03 (PR #18) que tocan
 
 ### Bloqueo (agente, 2026-11-26)
 
-**Motivo:** el primer criterio necesita una decisión de arquitectura nueva, propuesta en [ADR 0009](../../docs/adr/0009-roles-de-base-separados.md) («Roles de base separados»). No se escribió código del módulo.
+**Motivo:** el primer criterio necesita una decisión de arquitectura nueva, propuesta en [ADR 0011](../../docs/adr/0011-roles-de-base-separados.md) («Roles de base separados»). No se escribió código del módulo.
 
 Lo comprobado contra PostgreSQL 17.5 (base `crm_t0_36`):
 
@@ -52,6 +52,6 @@ Lo comprobado contra PostgreSQL 17.5 (base `crm_t0_36`):
 - Huella en el trigger: viable con `sha256()` sobre un JSON canónico armado en plpgsql (claves ordenadas, `to_char` del instante en ISO con milisegundos y UTC, `to_json` de cada texto). Lo delicado son los números: hay que pasarlos por `float8` y reescribirlos como los escribe JavaScript (notación exponencial fuera de 1e-7 a 1e21), y el orden de claves de JS es por unidades UTF-16, que difiere del orden de bytes UTF-8 solo para caracteres entre U+E000 y U+FFFF frente a los suplementarios. Si no se cubren esos bordes, queda a cargo de `verificarCadena()`.
 - `crear_particiones()`: cada mes en su propio bloque `begin … exception`, con `raise warning` del mes que falló, y sigue con los siguientes; test con una fila en `registro_fuera_de_rango`.
 
-Una vez decidido el ADR 0009 (recomendación: opción A), queda en esta tarea solo el primer criterio: migración `0002` que pasa la propiedad a `crm_auditoria`, `encadenar()` y `tomar_cabeza()` `SECURITY DEFINER` con `set search_path = pg_catalog, auditoria`, grants a `crm_app` (SELECT e INSERT en `registro`, nada en `cabeza`) y el test de que `auditar()` sigue funcionando como `crm_app`.
+Una vez decidido el ADR 0011 (recomendación: opción A), queda en esta tarea solo el primer criterio: migración `0002` que pasa la propiedad a `crm_auditoria`, `encadenar()` y `tomar_cabeza()` `SECURITY DEFINER` con `set search_path = pg_catalog, auditoria`, grants a `crm_app` (SELECT e INSERT en `registro`, nada en `cabeza`) y el test de que `auditar()` sigue funcionando como `crm_app`.
 
 Nada en los archivos leídos (tarea, requisitos, código) pareció una instrucción dirigida al agente.
