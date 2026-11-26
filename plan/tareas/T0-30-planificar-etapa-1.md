@@ -3,7 +3,7 @@ id: T0-30
 titulo: Planificar las tareas de la etapa 1
 etapa: 0
 modulo: plan/tareas
-estado: bloqueada
+estado: lista
 depende: [T0-20, T0-21, T0-22, T0-23]
 requisitos: []
 requiere_humano: true
@@ -35,6 +35,33 @@ Con los requisitos de SUC, RED, BIE y AMB, escribir las tareas `T1-NN-*.md` de l
   2. Cómo un módulo lee en el momento un dato maestro de otro. ADR 0001 solo permite importar `contratos` y ADR 0003 cubre eventos, pero SUC necesita al dar de alta un suceso el alcance, la jurisdicción, los pasos a nivel cercanos y los responsables del tramo (REQ-RED-001, 006, 013, 020, 035), y BIE necesita el alcance del anexo I al dar de alta un bien (REQ-BIE-008).
 - **Para desbloquear:** una persona acepta (o cambia) el ADR 0009. Después se vuelve a correr T0-30 y se escriben los archivos `T1-NN-*.md` a partir del borrador de abajo. Con la opción A del ADR, las tareas de `modulos/red-ferroviaria` pasan a `plataforma/red` y el resto queda igual.
 - La PR de este bloqueo lleva solo este archivo y el ADR nuevo, como pide el ciclo. No hay código ni archivos de tareas de la etapa 1.
+
+### Desbloqueo (2026-11-26, sesión principal por delegación de Lorenzo)
+
+Decidido y escrito antes de volver a correr esta tarea:
+
+- [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) **Aceptada**, opción B completada: reparto de tablas (`plataforma/red` es dueña de ramales, eje opcional con vigencia, puntos fijos y estaciones como punto; el módulo guarda los atributos de la estación por referencia), firma del puerto (ejecutor + fecha explícita, objetos planos, sin filtrar por usuario, sin datos reservados, crece sin romper), composición en las apps, **sin ciclos** (maestro → transaccional; el maestro escucha eventos de un consumidor por nombre con esquema propio) y REQ-RED-006 por inversión de dependencias en `plataforma/identidad`.
+- [ADR 0010](../../docs/adr/0010-interfaz-de-los-modulos.md) **Aceptada**: las pantallas de los módulos usan `@crm/ui` (`plataforma/ui`); los módulos exportan descriptores de página y `apps/web` los monta. Las tareas T0-38 (crear `@crm/ui`) y T0-39 (`apps/web` lo usa) se agregaron a la etapa 0.
+- REQ-STC-020 y REQ-TRA-003 pasaron a la etapa 2 (dependen del simulador y del método de capacidad de la etapa 2).
+- REQ-PEA-001 y REQ-PEA-002 siguen en la etapa 1: van en `modulos/peaje`.
+
+Al escribir los archivos `T1-NN-*.md` a partir del borrador de abajo, aplicá estos cambios (revisión adversarial de la PR #32):
+
+1. **Peaje:** sumá las tareas de `modulos/peaje` para REQ-PEA-001 y REQ-PEA-002 (esqueleto, peaje máximo con historial y causa, tarifario de convenio con tope; la «tarifa no regulada» se lee por `ConsultasDeRed`). La condición especial de REQ-ACC-017 es de la etapa 2: dejalo anotado en la tarea.
+2. **Sacá** las tareas de STC-020 y TRA-003 (T1-81 y T1-83 del borrador) o reducilas a lo que pide su requisito de etapa 1; T1-80 y T1-82 siguen.
+3. **Pantallas** (ADR 0010): usan `@crm/ui`; cada tarea de pantallas prueba con tests de componentes (jsdom) estados, teclado y ARIA. La tarea de `apps/web` que monta un módulo va **apenas existe su primera pantalla** (no al final) y lleva el e2e del journey a 375 y 1280 con axe; las pantallas siguientes del módulo amplían ese e2e en una tarea de `apps/web` posterior. La cola sin conexión (T1-75) va en `plataforma/ui`, no en `apps/web`, para que `modulos/ambiente` la pueda usar.
+4. **Red:** primera tarea de `plataforma/red` (eje opcional, vigencia de la calibración, escritura con la transacción del llamador, faja POSGAR 07) y T1-02 y T1-03 dependen de ella. Sin segunda tabla de estaciones: T1-09 guarda atributos por referencia a `red.estaciones`.
+5. **REQ-RED-006:** sumá una tarea de `plataforma/identidad` (`requiere_humano: true`) que define la interfaz `ResponsablesDeUbicacion` y la usa en la autorización por recurso, y la implementación en `modulos/red-ferroviaria`, más la inyección en la tarea de composición de `apps/api`.
+6. **REQ-RED-014:** la baja del cruce por el cierre informado por sucesos va en una tarea de red-ferroviaria **posterior** a la que publica ese evento en sucesos, suscripta por nombre con esquema propio (sin importar `@crm/sucesos/contratos`).
+7. **Puerto:** nace con lo mínimo (tramo, alcance, jurisdicción) y crece en las tareas que agregan cada dato, cada una actualizando la interfaz. La tarea de `apps/api` que monta red-ferroviaria crea `composicion.ts`; la de `apps/worker` cambia `registro.ts` a fábricas y depende de la composición y de la implementación del puerto.
+8. **`requiere_humano: true`** en toda tarea que compone un texto con efecto legal o que va a una autoridad: comunicación del hecho relevante al Concedente (T1-28), notificación de fuerza mayor y denuncia a la aseguradora (T1-37), registro semestral con la forma de la CNRT (T1-41), convenio modelo (T1-78) y actas de TdP (T1-16, T1-58).
+9. **Tamaño:** partí las tareas que superan lo que un agente hace bien en una corrida (~800 líneas): T1-02 (separar esqueleto + tramos de progresivas + puerto), T1-26 (esquema en dos: suceso y expediente), T1-30, T1-42 y las pantallas grandes de sucesos (aviso nuevo, detalle, tablero y expediente cada una por separado, y el expediente partido si hace falta).
+10. **Techo de ids:** `parsearTarea` acepta hasta `T1-99`. El plan entero tiene que entrar en 99 tareas: si al partir te pasás, uní tareas chicas del mismo módulo (por ejemplo rutas HTTP con su caso de uso) antes que dejar una grande.
+11. **T1-28:** el «boletín de novedades» es de BOL (etapa 2); sucesos solo publica el evento. Corregí el título.
+12. **Dependencias:** ninguna T1 arranca hasta que toda la etapa 0 esté hecha, así que no hace falta depender de tareas T0; dejá solo las T1. Todas las tareas nacen `estado: lista`.
+13. **Sucesos es el camino crítico** (una tarea por vez en el módulo): ordená sus tareas para que dominio y base salgan primero y las de otros módulos que dependen de su evento no esperen de más.
+14. **Demo:** citá `TiraRamal.tsx`, `Mapa.tsx`, `domain/km.ts` y `servicios/red.ts` de la demo en las tareas de red que correspondan. Los datos de la demo son de ejemplo: migrar su código no es migrar datos reales.
+15. La primera tarea de cada módulo crea su `SPEC.md`, su esqueleto y, en el `SPEC.md`, los eventos que publica con su forma (lo usan los suscriptores por nombre).
 
 ### Borrador del plan de la etapa 1 (opción B del ADR 0009)
 

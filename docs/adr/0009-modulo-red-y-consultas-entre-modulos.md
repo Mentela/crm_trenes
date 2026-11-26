@@ -1,6 +1,6 @@
 # 0009. Dónde vive la red ferroviaria y cómo la consultan los demás módulos
 
-Estado: Propuesta · Fecha: 2026-11-26 · Decide: Lorenzo
+Estado: Aceptada · Fecha: 2026-11-26 · Decide: Lorenzo (por delegación, la sesión principal; revisable con un ADR nuevo)
 
 ## Contexto
 
@@ -25,17 +25,41 @@ Al planificar la etapa 1 (T0-30) aparecen dos decisiones que el plan raíz no re
 
 ## Decisión
 
-Pendiente. Propuesta: **opción B**, con estos nombres:
+**Opción B**, completada con las reglas que pidió la revisión adversarial de la PR #32. Complementa al ADR 0001 y al 0003: «los módulos no se llaman entre sí» (0003) sigue valiendo para toda escritura y todo comando; la única excepción sincrónica es la **lectura de datos maestros por un puerto de consulta**, que nunca escribe.
 
-- `modulos/red-ferroviaria`, paquete `@crm/red-ferroviaria`, esquema `red_ferroviaria`. Es dueño de tramos, alcance, situación, responsables, capas de atributos (clase, velocidad, carga, superestructura, régimen), estaciones con tipo y patios, desvíos particulares, PaN, OdA, otros activos, jurisdicción, zonas, límites, importación de los listados del pliego, discrepancias e inventario de inicio.
-- `plataforma/red` sigue siendo el núcleo de ubicación. Suma la escritura de ramales, ejes y puntos fijos como funciones que reciben la transacción (sin auditoría propia), que `modulos/red-ferroviaria` llama dentro de su caso de uso con auditoría y outbox, y la salida de coordenadas en la faja POSGAR 07 que corresponda.
-- El puerto de consulta se vuelve el patrón general para leer datos de otro módulo: interfaz y tipos en `contratos.ts`, implementación en el módulo dueño (`src/consultas.ts`), inyección en las apps. Una consulta del puerto nunca escribe.
+### 1. Nombres y reparto de tablas
 
-Si se elige A, el plan de la etapa 1 cambia poco: las tareas de `modulos/red-ferroviaria` pasan a `plataforma/red` y las de los consumidores importan `@crm/red` directo.
+- `modulos/red-ferroviaria`, paquete `@crm/red-ferroviaria`, esquema `red_ferroviaria`. Es dueño de tramos, alcance, situación, responsables, capas de atributos (clase, velocidad, carga, superestructura, régimen), los atributos de estaciones (tipo, patios, desvíos particulares), PaN, OdA, otros activos, jurisdicción, zonas, límites, importación de los listados del pliego, discrepancias e inventario de inicio.
+- `plataforma/red` (esquema `red`) sigue siendo el núcleo de ubicación y es dueño de **líneas, ramales, eje, puntos fijos y estaciones como punto de la red** (ramal, km, nombre). No hay una segunda tabla de estaciones: el módulo guarda los atributos de la estación con el `id` de `red.estaciones` como referencia.
+- `plataforma/red` suma (una tarea propia, antes de cualquier tarea del módulo que cargue ramales):
+  - **eje opcional**: un ramal se puede dar de alta sin georreferenciar (todo sigue funcionando por km; la conversión a coordenadas devuelve «sin eje»). El eje real llega después y recalibra.
+  - **vigencia** de la calibración: los puntos fijos y el eje guardan `vigente_desde` y no se pisan; la conversión km ↔ coordenadas recibe la fecha (REQ-RED-003 y REQ-RED-033).
+  - funciones de escritura que reciben la transacción del llamador (sin auditoría propia); `modulos/red-ferroviaria` las llama dentro de su caso de uso, que audita y publica.
+  - la salida de coordenadas en la faja POSGAR 07 que corresponda.
+
+### 2. Puerto de consulta
+
+- **Dónde:** la interfaz y sus tipos van en `contratos.ts` del módulo dueño (por ejemplo `ConsultasDeRed`); la implementación, en `src/consultas.ts` del mismo módulo, con una fábrica `crearConsultasDeRed()`. `contratos.ts` solo puede tener tipos, eventos e interfaces de puertos, más funciones puras de `dominio/`; nunca reexporta la implementación.
+- **Firma:** cada método es `async`, recibe primero el ejecutor (`Kysely` o `Transaction` de `@crm/db`) para que una validación de alta lea dentro de la misma transacción, y después un objeto con la **fecha de vigencia explícita** (sin «ahora» implícito). Devuelve objetos planos de solo lectura, sin tipos de Kysely ni filas de la base.
+- **Alcance:** el puerto devuelve datos maestros de la red, que no son reservados; no filtra por el usuario. Autorizar es tarea del caso de uso consumidor, que ya controla el alcance de su propio recurso. **Nunca** sale un dato personal reservado por un puerto.
+- **Estabilidad:** la interfaz puede crecer agregando métodos o campos opcionales; quitar o cambiar uno es un cambio incompatible que actualiza a todos los consumidores en la misma tarea del dueño. Por eso el puerto nace con lo mínimo que usan los primeros consumidores (tramo, alcance, jurisdicción) y crece con las tareas que agregan cada dato.
+- **Pruebas:** el consumidor prueba contra una implementación en memoria de la interfaz, escrita en sus propios tests. El dueño prueba su implementación contra la base.
+- **Inyección:** las apps arman las dependencias en un único punto de composición (`apps/api/src/composicion.ts`, `apps/worker/src/composicion.ts`). El registro de un módulo pasa a ser una fábrica que recibe sus puertos: `registrarSucesos({ consultasDeRed })`. El registro fijo de `apps/worker/src/registro.ts` se cambia a fábricas en la tarea de la etapa 1 que monta el primer consumidor.
+
+### 3. Sin ciclos entre módulos
+
+- Las dependencias entre módulos van de lo **maestro a lo transaccional**: sucesos, bienes, ambiente, peaje y tráfico pueden importar `@crm/red-ferroviaria/contratos`; red-ferroviaria nunca importa los contratos de ellos.
+- Cuando el maestro tiene que reaccionar a un hecho de un consumidor (por ejemplo REQ-RED-014: el cierre de un cruce irregular informado por sucesos da de baja el cruce), se suscribe al evento **por su nombre** y valida el contenido con un esquema propio (lector tolerante), sin importar los contratos del que publica. El nombre y la forma del evento quedan documentados en el `SPEC.md` del que publica, y cualquier cambio incompatible sube la versión del evento.
+- Dos paquetes que se importan entre sí son un error. Hasta que `herramientas/limites.mjs` lo controle (cambio pendiente de una persona, porque `herramientas/` es un archivo de control), lo controla la revisión.
+
+### 4. Autorización por responsables del tramo (REQ-RED-006)
+
+La plataforma no puede importar módulos. Para que la autorización por recurso use «quién mantiene y opera el tramo», `plataforma/identidad` **define** una interfaz (`ResponsablesDeUbicacion`: dada una ubicación y una fecha, qué empresas la mantienen y operan), `modulos/red-ferroviaria` la **implementa** y las apps la **inyectan** al armar la autorización. Es inversión de dependencias, no un import de un módulo. La tarea de `plataforma/identidad` requiere una persona (es SIEMPRE_HUMANO).
 
 ## Consecuencias
 
-- Positivas: las tareas de la etapa 1 quedan con un solo módulo cada una, y SUC, BIE y AMB se pueden construir en paralelo a RED probando contra una implementación de la interfaz.
-- Negativas o riesgos: hay que documentar el patrón de composición en `docs/arquitectura.md` con un ejemplo y que `herramientas/limites.mjs` siga aceptando solo `contratos` (ya lo hace).
-- Qué tiene que respetar el código: un módulo nunca importa la implementación de otro, solo la interfaz de su `contratos.ts`; la consulta recibe la fecha de vigencia explícita; los datos personales reservados nunca salen por un puerto de consulta.
+- Positivas: las tareas de la etapa 1 quedan con un solo módulo cada una, y SUC, BIE, AMB y PEA se pueden construir en paralelo a RED probando contra una implementación en memoria de la interfaz.
+- Negativas o riesgos: patrón nuevo de composición en las apps; la frontera de `contratos.ts` y los ciclos dependen de la revisión hasta que `limites` los controle.
+- Qué tiene que respetar el código: un módulo nunca importa la implementación de otro, solo la interfaz de su `contratos.ts`; la consulta recibe la fecha de vigencia explícita; los datos personales reservados nunca salen por un puerto; ningún puerto escribe.
+- `plan/PLAN.md` pasa de `modulos/red` a `modulos/red-ferroviaria`, y `docs/arquitectura.md` documenta el puerto de consulta.
 - Cuándo revisar: si una consulta entre módulos aparece en un camino caliente (más de 300 ms p95) y conviene una proyección local (opción D) para ese caso puntual.

@@ -12,7 +12,7 @@ Lo leen las personas y los agentes. El orden sale de los plazos del pliego, no d
 | ------ | --------------------------------------------------------------- | -------------------------------- | ----- | ------------------------------------------- | ----------------------------- |
 | PLA    | Plataforma común                                                | `plataforma/*`                   | 0     | Técnico 9.1.4, 9.2, 9.3.2                   | Auditoría, outbox, plazos, km |
 | SUC    | Sucesos y emergencias                                           | `modulos/sucesos`                | 1     | Técnico 8; contrato 7.6 y 24.3.1            | Hecho: se migra               |
-| RED    | Red ferroviaria (ramales, tramos, pasos a nivel, obras de arte) | `plataforma/red` + `modulos/red` | 1     | Técnico anexo III, 25.2.14.2                | Ramal F1 de ejemplo           |
+| RED    | Red ferroviaria (ramales, tramos, pasos a nivel, obras de arte) | `plataforma/red` + `modulos/red-ferroviaria` (ADR 0009) | 1     | Técnico anexo III, 25.2.14.2                | Ramal F1 de ejemplo           |
 | BIE    | Bienes e inmuebles (inventario inicial)                         | `modulos/bienes`                 | 1     | Contrato 6, 9.5 y 10                        | —                             |
 | AMB    | Ambiente y social (línea de base con fotos)                     | `modulos/ambiente`               | 1     | Contrato 19                                 | —                             |
 | BOL    | Boletines y avisos operativos                                   | `modulos/boletines`              | 2     | Técnico 5.4.4.3, 9.3.1 inc. 2; contrato 7.3 | Novedades hecho               |
