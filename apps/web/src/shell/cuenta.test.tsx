@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsuarioWeb } from "../sesion/usuario.ts";
@@ -106,6 +106,27 @@ describe("menú de cuenta", () => {
     await userEvent.click(boton);
     await userEvent.click(screen.getByRole("menuitem", { name: "Cerrar sesión" }));
     expect(alSalir).toHaveBeenCalledTimes(1);
+  });
+
+  it("si vuelve con «atrás» desde Keycloak (página restaurada de la caché), «Cerrar sesión» ya no está ocupado", async () => {
+    const alSalir = vi.fn(() => new Promise<void>(() => {}));
+    render(<MenuDeCuenta usuario={concesionario} colapsada={false} alAbrirAtajos={() => {}} alSalir={alSalir} />);
+    await userEvent.click(screen.getByRole("button", { name: /^Cuenta:/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Cerrar sesión" }));
+    const item = screen.getByRole("menuitem", { name: "Cerrando sesión…" });
+    expect(item.getAttribute("aria-busy")).toBe("true");
+    // Una carga normal (no restaurada) no lo libera: el cierre sigue en curso.
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    });
+    expect(item.getAttribute("aria-busy")).toBe("true");
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    const liberado = screen.getByRole("menuitem", { name: "Cerrar sesión" });
+    expect(liberado.getAttribute("aria-busy")).toBeNull();
+    await userEvent.click(liberado);
+    expect(alSalir).toHaveBeenCalledTimes(2);
   });
 
   it("el recorrido del menú es circular y no se mueve con otras teclas", () => {

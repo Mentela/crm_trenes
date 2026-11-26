@@ -24,7 +24,8 @@ function Identidad({ alElegir }: { alElegir?: () => void }) {
 
 /**
  * El menú de cuenta con el usuario del login. «Cerrar sesión» cierra la sesión en Keycloak; si Keycloak no responde,
- * la cierra en este navegador y va al acceso.
+ * la cierra en este navegador y va al acceso con «cierre-incompleto»: el acceso único puede seguir abierto, así que
+ * nunca se confirma una salida que no ocurrió.
  */
 function Cuenta({ colapsada, alAbrirAyuda }: { colapsada: boolean; alAbrirAyuda: () => void }) {
   const usuario = useUsuario();
@@ -33,7 +34,7 @@ function Cuenta({ colapsada, alAbrirAyuda }: { colapsada: boolean; alAbrirAyuda:
   if (!usuario) return null;
   const salir = async () => {
     if ((await sesion.salir()) === "local") {
-      await navegar({ to: "/acceso", search: { motivo: "salida" }, replace: true });
+      await navegar({ to: "/acceso", search: { motivo: "cierre-incompleto" }, replace: true });
     }
   };
   return <MenuDeCuenta usuario={usuario} colapsada={colapsada} alAbrirAtajos={alAbrirAyuda} alSalir={salir} />;

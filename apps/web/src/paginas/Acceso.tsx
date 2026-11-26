@@ -1,9 +1,11 @@
-import { CircleAlert, CircleCheck, Clock, LogIn } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { CircleAlert, CircleCheck, Clock, LogIn, LogOut } from "lucide-react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Boton } from "../componentes/Boton.tsx";
 import { Cargando } from "../componentes/Cargando.tsx";
 import { Insignia } from "../componentes/Insignia.tsx";
 import { Panel } from "../componentes/Panel.tsx";
+import { useVueltaDeCache } from "../componentes/useVueltaDeCache.ts";
+import { textoDelPie } from "../logica/pie.ts";
 import { destinoDeRetorno } from "../sesion/retorno.ts";
 import type { MotivoDeAcceso } from "../sesion/sesion.ts";
 import { Marca } from "../shell/Banda.tsx";
@@ -25,7 +27,7 @@ export function MarcoDeAcceso({ children }: { children: ReactNode }) {
         {children}
       </main>
       <footer className="pie">
-        <span>CRM ferroviario · en construcción, etapa 0</span>
+        <span>{textoDelPie(import.meta.env.DEV)}</span>
       </footer>
     </div>
   );
@@ -39,10 +41,18 @@ const ICONO_DE_TONO: Record<Tono, ReactNode> = {
   alerta: <CircleAlert aria-hidden="true" className="aviso__icono" />,
 };
 
-function Aviso({ tono, titulo, children }: { tono: Tono; titulo: string; children: ReactNode }) {
+type PropsAviso = {
+  tono: Tono;
+  titulo: string;
+  children: ReactNode;
+  /** El aviso del motivo, que existe desde la carga: recibe el foco al montar para que el lector de pantalla lo lea. */
+  ref?: Ref<HTMLDivElement>;
+};
+
+function Aviso({ tono, titulo, children, ref }: PropsAviso) {
   // Lo que pide actuar (venció, falló) interrumpe al lector de pantalla; la confirmación de salida, no.
   return (
-    <div className={`aviso aviso--${tono}`} role={tono === "exito" ? "status" : "alert"}>
+    <div ref={ref} className={`aviso aviso--${tono}`} role={tono === "exito" ? "status" : "alert"} tabIndex={-1}>
       {ICONO_DE_TONO[tono]}
       <div>
         <p className="aviso__titulo">{titulo}</p>
@@ -92,29 +102,36 @@ type Props = {
   volver?: string | undefined;
   /** Va al acceso único (Keycloak). Si falla antes de salir de la página, la pantalla lo dice. */
   alIngresar: () => void | Promise<void>;
+  /**
+   * Con `cierre-incompleto`: vuelve a pedirle a Keycloak que cierre la sesión. Si falla (lanza), la pantalla lo dice.
+   * Sin esto, la pantalla ofrece ingresar como siempre.
+   */
+  alReintentarCierre?: (() => Promise<void>) | undefined;
 };
 
 /** Pantalla de acceso: la portada del informe. Una sola acción, el motivo si lo hay y qué ve cada cuenta. */
-export function PantallaAcceso({ motivo, volver, alIngresar }: Props) {
+export function PantallaAcceso({ motivo, volver, alIngresar, alReintentarCierre }: Props) {
   useTitulo("Acceso");
   const [abriendo, setAbriendo] = useState(false);
   const [fallo, setFallo] = useState(false);
+  const avisoDelMotivo = useRef<HTMLDivElement>(null);
+  const reintentarCierre = motivo === "cierre-incompleto" ? alReintentarCierre : undefined;
 
   // Volver con «atrás» desde Keycloak restaura la página de la caché tal como quedó: el botón no sigue ocupado.
+  useVueltaDeCache(() => setAbriendo(false));
+
+  // Un aviso que ya está al cargar la página no se anuncia solo: el foco lo lleva al lector de pantalla. El que
+  // aparece después (un fallo al apretar el botón) se anuncia por su rol y el foco queda en el botón.
   useEffect(() => {
-    const alMostrar = (evento: PageTransitionEvent) => {
-      if (evento.persisted) setAbriendo(false);
-    };
-    window.addEventListener("pageshow", alMostrar);
-    return () => window.removeEventListener("pageshow", alMostrar);
+    avisoDelMotivo.current?.focus();
   }, []);
 
-  const ingresar = async () => {
+  const actuar = async () => {
     if (abriendo) return;
     setAbriendo(true);
     setFallo(false);
     try {
-      await alIngresar();
+      await (reintentarCierre ? reintentarCierre() : alIngresar());
     } catch {
       setFallo(true);
       setAbriendo(false);
@@ -123,30 +140,44 @@ export function PantallaAcceso({ motivo, volver, alIngresar }: Props) {
 
   let aviso: ReactNode = null;
   let textoBoton = "Ingresar";
-  if (fallo) {
+  if (fallo && reintentarCierre) {
+    aviso = (
+      <Aviso tono="alerta" titulo="Seguimos sin poder cerrar la sesión en el acceso único">
+        El servicio de identidad de la concesión no responde. Probá de nuevo en un momento; si la computadora es
+        compartida, cerrá el navegador.
+      </Aviso>
+    );
+  } else if (fallo) {
     aviso = (
       <Aviso tono="alerta" titulo="No pudimos abrir el acceso">
         El servicio de identidad de la concesión no responde. Revisá la conexión y probá de nuevo en un momento.
       </Aviso>
     );
+  } else if (motivo === "cierre-incompleto") {
+    aviso = (
+      <Aviso ref={avisoDelMotivo} tono="alerta" titulo="No pudimos cerrar la sesión en el acceso único">
+        Reintentá o cerrá el navegador. En este navegador tu sesión ya está cerrada, pero el acceso único de la
+        concesión no respondió y podría dejar entrar sin contraseña a quien use esta computadora.
+      </Aviso>
+    );
   } else if (motivo === "vencida") {
     textoBoton = "Ingresar de nuevo";
     aviso = (
-      <Aviso tono="atencion" titulo="Tu sesión venció">
+      <Aviso ref={avisoDelMotivo} tono="atencion" titulo="Tu sesión venció">
         Por seguridad, la sesión se cierra después de un rato sin uso. Ingresá de nuevo y <Destino volver={volver} />.
       </Aviso>
     );
   } else if (motivo === "salida") {
     textoBoton = "Ingresar de nuevo";
     aviso = (
-      <Aviso tono="exito" titulo="Cerraste la sesión">
+      <Aviso ref={avisoDelMotivo} tono="exito" titulo="Cerraste la sesión">
         Si la computadora es compartida, cerrá también el navegador.
       </Aviso>
     );
   } else if (motivo === "error") {
     textoBoton = "Reintentar el ingreso";
     aviso = (
-      <Aviso tono="alerta" titulo="No pudimos completar el ingreso">
+      <Aviso ref={avisoDelMotivo} tono="alerta" titulo="No pudimos completar el ingreso">
         El acceso único devolvió un error o el enlace ya se había usado. Probá de nuevo; si vuelve a pasar, avisá a
         sistemas.
       </Aviso>
@@ -171,13 +202,17 @@ export function PantallaAcceso({ motivo, volver, alIngresar }: Props) {
         <div className="acceso__accion">
           <Boton
             variante="primario"
-            icono={<LogIn aria-hidden="true" />}
+            icono={reintentarCierre ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
             cargando={abriendo}
-            onClick={() => void ingresar()}
+            onClick={() => void actuar()}
           >
-            {textoBoton}
+            {reintentarCierre ? "Reintentar el cierre" : textoBoton}
           </Boton>
-          <p className="acceso__nota">Te lleva al acceso único de la concesión y te trae de vuelta acá.</p>
+          <p className="acceso__nota">
+            {reintentarCierre
+              ? "Te lleva al acceso único para cerrar la sesión ahí también y te trae de vuelta acá."
+              : "Te lleva al acceso único de la concesión y te trae de vuelta acá."}
+          </p>
         </div>
       </section>
 

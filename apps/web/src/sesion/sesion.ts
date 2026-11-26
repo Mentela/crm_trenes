@@ -1,5 +1,5 @@
-// Sesión OIDC de la web contra el realm `crm` de Keycloak (ADR 0004): authorization code con PKCE (S256) para el
-// cliente público `crm-web`, refresco con el token de refresco y cierre de sesión en Keycloak.
+// Sesión OIDC de la web contra el realm `crm` de Keycloak (ADR 0004): authorization code con PKCE (S256) y nonce para
+// el cliente público `crm-web`, refresco con el token de refresco y cierre de sesión en Keycloak.
 // Los tokens viven en sessionStorage: se van al cerrar la pestaña y no se comparten entre pestañas.
 
 import { type User, UserManager, WebStorageStateStore } from "oidc-client-ts";
@@ -15,8 +15,25 @@ export type GestorOidc = Pick<
 
 export type EventoDeSesion = "cambio" | "vencida";
 
-/** Por qué se muestra la pantalla de acceso. */
-export type MotivoDeAcceso = "vencida" | "salida" | "error";
+/**
+ * Por qué se muestra la pantalla de acceso. `cierre-incompleto`: la sesión se cerró en este navegador pero Keycloak no
+ * respondió, así que el acceso único puede seguir abierto (nunca se dice «Cerraste la sesión» en ese caso).
+ */
+export type MotivoDeAcceso = "vencida" | "salida" | "error" | "cierre-incompleto";
+
+export const MOTIVOS_DE_ACCESO: readonly MotivoDeAcceso[] = ["vencida", "salida", "error", "cierre-incompleto"];
+
+/**
+ * Un nonce para el pedido de autorización: 32 bytes aleatorios en base64url. oidc-client-ts lo guarda en el estado y
+ * rechaza el ID token que no lo traiga (OIDC Core 3.1.2.1); suma a PKCE una defensa contra la reinyección de tokens.
+ */
+function nuevoNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
 
 export type ConfiguracionOidc = {
   /** URL del realm (el `iss` de sus tokens). */
@@ -63,6 +80,8 @@ export class Sesion {
   private readonly oyentes = new Set<(evento: EventoDeSesion) => void>();
   private renovacion: Promise<boolean> | null = null;
   private ingreso: { url: string; promesa: Promise<string> } | null = null;
+  /** El ID token de una sesión cuyo cierre en Keycloak falló: el reintento se lo manda como `id_token_hint`. */
+  private pistaDeCierre: string | undefined;
 
   private constructor(private readonly gestor: GestorOidc) {}
 
@@ -109,7 +128,7 @@ export class Sesion {
   /** Va a Keycloak; al volver, `completarIngreso` devuelve la ruta interna guardada acá. */
   async ingresar(volver: unknown): Promise<void> {
     const estado: EstadoDeIngreso = { volver: rutaDeRetorno(volver) };
-    await this.gestor.signinRedirect({ state: estado });
+    await this.gestor.signinRedirect({ state: estado, nonce: nuevoNonce() });
   }
 
   /**
@@ -150,14 +169,18 @@ export class Sesion {
   }
 
   /**
-   * Cierra la sesión en Keycloak (vuelve a /acceso?motivo=salida). Si Keycloak no responde, la cierra igual en
-   * este navegador y la pantalla navega sola.
+   * Cierra la sesión en Keycloak (vuelve a /acceso?motivo=salida). Si Keycloak no responde, la cierra igual en este
+   * navegador y devuelve «local»: la pantalla va a /acceso?motivo=cierre-incompleto, porque el acceso único puede
+   * seguir abierto. El ID token queda en memoria (no en el almacenamiento) para que el reintento, ya sin sesión
+   * local, le diga a Keycloak qué sesión cerrar sin que pida confirmación.
    */
   async salir(): Promise<"redirigiendo" | "local"> {
+    const pista = this.oidc?.id_token ?? this.pistaDeCierre;
     try {
-      await this.gestor.signoutRedirect();
+      await this.gestor.signoutRedirect(pista ? { id_token_hint: pista } : {});
       return "redirigiendo";
     } catch {
+      this.pistaDeCierre = pista;
       await this.olvidar();
       return "local";
     }
@@ -175,6 +198,8 @@ export class Sesion {
   private fijar(usuario: User | null, avisar = true): void {
     const antes = this.oidc?.access_token;
     this.oidc = usuario;
+    // Con una sesión nueva, la pista de un cierre anterior ya no corresponde.
+    if (usuario) this.pistaDeCierre = undefined;
     if (usuario?.access_token === antes && avisar) return;
     this.usuarioWeb = usuario ? usuarioDesdeToken(usuario.access_token) : null;
     this.alcance = usuario ? alcanceDesdeToken(usuario.access_token) : SIN_ALCANCE;
