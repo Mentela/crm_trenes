@@ -1,0 +1,141 @@
+/* Composición de las páginas de la shell: panorama, módulo y sistema de diseño. */
+
+/* ---------- Panorama ---------- */
+
+.panorama__etapa {
+  font-weight: var(--peso-medio);
+  white-space: nowrap;
+}
+
+.panorama__ventana {
+  white-space: nowrap;
+  color: var(--tinta-2);
+}
+
+/* Estado del servidor: una línea en el encabezado, no un panel. */
+.servidor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.servidor__nota time {
+  color: var(--tinta-2);
+}
+
+/* ---------- Página de módulo ---------- */
+
+.modulo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ancho-aside);
+  gap: var(--esp-6);
+  align-items: start;
+}
+
+.ficha {
+  display: grid;
+  margin: 0;
+}
+
+.ficha__fila {
+  display: grid;
+  grid-template-columns: var(--ancho-ficha) minmax(0, 1fr);
+  gap: var(--esp-3);
+  padding: var(--esp-2-5) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.ficha__fila:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ficha__fila:last-child {
+  padding-bottom: 0;
+}
+
+.ficha dt {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.ficha dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--texto-control);
+}
+
+/* ---------- Sistema de diseño ---------- */
+
+.diseno__fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2-5);
+}
+
+.diseno__fila + .diseno__fila {
+  margin-top: var(--esp-3-5);
+}
+
+.diseno__grilla {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--esp-4) var(--esp-5);
+}
+
+.diseno__tablas,
+.diseno__estados {
+  display: grid;
+}
+
+.diseno__ejemplo {
+  min-width: 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.diseno__ejemplo:first-child {
+  border-top: 0;
+}
+
+.diseno__estados .diseno__ejemplo .diseno__fila {
+  padding: 0 var(--esp-4-5) var(--esp-4);
+}
+
+.diseno__subtitulo {
+  padding: var(--esp-3) var(--esp-4-5) 0;
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+.diseno__tablas .diseno__subtitulo,
+.diseno__estados .diseno__subtitulo {
+  padding-bottom: var(--esp-2);
+}
+
+.diseno__estados .estado,
+.diseno__estados .cargando {
+  padding-top: var(--esp-2);
+}
+
+@media (max-width: 1099px) {
+  .modulo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .diseno__grilla {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ficha__fila {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--esp-0-5);
+  }
+}
