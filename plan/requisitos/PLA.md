@@ -52,7 +52,7 @@
 - Plazo y multa: —
 - Criterio de aceptación: Un usuario solo ve recursos de su empresa, línea y ramal; la CNRT ve en solo lectura y cada consulta suya se audita; una ruta sin permiso declarado no se puede registrar
 - Etapa: 0
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-PLA-007 · Ubicación por ramal y kilómetro
 
@@ -88,7 +88,7 @@
 - Plazo y multa: Niveles «que se establezcan» (consulta pendiente)
 - Criterio de aceptación: La API expone salud y disponibilidad; el apagado termina los requests en curso; el procedimiento de contingencia está documentado
 - Etapa: 0
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-PLA-011 · Entrega de datos al final de la concesión
 
