@@ -23,6 +23,22 @@ describe("ruta a la que se vuelve después de ingresar", () => {
     }
   });
 
+  it("nunca devuelve una ruta relativa al protocolo, aunque llegue disfrazada con puntos o escapes", () => {
+    for (const disfrazada of [
+      "/..//otro.example/x",
+      "/.//otro.example",
+      "/%2e%2e//otro.example",
+      "/%2E%2E//otro.example/x?y=1",
+      "/\\otro.example",
+      "/\\\\otro.example",
+      "/a/..//otro.example",
+    ]) {
+      expect(rutaDeRetorno(disfrazada), disfrazada).toBe("/");
+    }
+    // Una doble barra en medio del camino no cambia el origen: la ruta sigue siendo interna.
+    expect(rutaDeRetorno("/modulos//sucesos")).toBe("/modulos//sucesos");
+  });
+
   it("no vuelve a las pantallas de acceso (evita un ciclo de ingreso)", () => {
     expect(rutaDeRetorno("/acceso")).toBe("/");
     expect(rutaDeRetorno("/acceso/retorno?code=x&state=y")).toBe("/");
