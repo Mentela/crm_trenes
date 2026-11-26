@@ -88,8 +88,27 @@ describe("exportador OTLP/HTTP", () => {
 
     expect((await app.inject({ method: "GET", url: "/sucesos/1" })).statusCode).toBe(200);
     await expect(obs.forzarEnvio()).resolves.toBeUndefined();
-    expect(fallas.length).toBeGreaterThan(0);
+    // Un aviso por envío fallido (trazas y métricas), no uno más por el rechazo del flush forzado.
+    expect(fallas).toHaveLength(2);
     await expect(obs.apagar()).resolves.toBeUndefined();
     expect(receptor.recibidos.some((r) => r.ruta === "/v1/traces")).toBe(true);
+  });
+
+  it("un envío periódico que falla también se avisa, sin que nadie fuerce el envío", async () => {
+    const receptor = await receptorOtlp(400);
+    pendientes.push(receptor.cerrar);
+    const fallas: unknown[] = [];
+    const obs = iniciarObservabilidad({
+      servicio: "worker",
+      otlp: { endpoint: receptor.endpoint, intervaloMetricasMs: 50 },
+      alFallar: (error) => fallas.push(error),
+    });
+    pendientes.push(() => obs.apagar());
+    obs.meter.createCounter("crm.prueba").add(1);
+
+    const limite = Date.now() + 5_000;
+    while (fallas.length === 0 && Date.now() < limite) await new Promise((listo) => setTimeout(listo, 20));
+    expect(fallas.length).toBeGreaterThan(0);
+    expect(receptor.recibidos.some((r) => r.ruta === "/v1/metrics")).toBe(true);
   });
 });

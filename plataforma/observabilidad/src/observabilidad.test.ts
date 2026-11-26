@@ -1,5 +1,6 @@
+import { ExportResultCode } from "@opentelemetry/core";
 import { MetricReader } from "@opentelemetry/sdk-metrics";
-import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
+import { InMemorySpanExporter, type SpanExporter } from "@opentelemetry/sdk-trace-base";
 import { describe, expect, it } from "vitest";
 import { iniciarObservabilidad } from "./observabilidad.ts";
 import { observabilidadDePrueba } from "./pruebas.ts";
@@ -29,6 +30,19 @@ describe("ciclo de vida de la observabilidad", () => {
     await obs.forzarEnvio();
     expect(exportador.getFinishedSpans().map((s) => s.name)).toEqual(["tarea x"]);
     await obs.apagar();
+  });
+
+  it("un exportador propio que falla tampoco rompe: forzarEnvio y apagar avisan y resuelven", async () => {
+    const fallas: unknown[] = [];
+    const roto: SpanExporter = {
+      export: (_spans, listo) => listo({ code: ExportResultCode.FAILED, error: new Error("sin colector") }),
+      shutdown: async () => {},
+    };
+    const obs = iniciarObservabilidad({ servicio: "api", exportadorDeTrazas: roto, alFallar: (e) => fallas.push(e) });
+    await trazarTarea(obs, "x", async () => undefined);
+    await expect(obs.forzarEnvio()).resolves.toBeUndefined();
+    expect(fallas.map(String)).toEqual(["Error: sin colector"]);
+    await expect(obs.apagar()).resolves.toBeUndefined();
   });
 
   it("apagar es idempotente y lo que llega después no rompe", async () => {
