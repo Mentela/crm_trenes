@@ -1,0 +1,204 @@
+{
+  "realm": "crm",
+  "displayName": "CRM ferroviario (desarrollo)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      { "name": "concesionario", "description": "Concesionario" },
+      { "name": "subcontratista", "description": "Subcontratista de ramal" },
+      { "name": "operador", "description": "Operador con acceso abierto" },
+      { "name": "cnrt", "description": "CNRT (solo lectura, cada consulta auditada)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "crm-api",
+      "name": "API del CRM",
+      "description": "Solo es audiencia de los tokens: no inicia sesión",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "crm-web",
+      "name": "Web del CRM",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://localhost:5173/*"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audiencia crm-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "crm-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "empresa",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "empresa",
+            "claim.name": "empresa",
+            "jsonType.label": "String",
+            "multivalued": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "empresas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "empresas",
+            "claim.name": "empresas",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "lineas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "lineas",
+            "claim.name": "lineas",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "ramales",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "ramales",
+            "claim.name": "ramales",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"unmanagedAttributePolicy\":\"ADMIN_EDIT\",\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"empresa\",\"displayName\":\"Empresa\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"empresas\",\"displayName\":\"Empresas visibles\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":true},{\"name\":\"lineas\",\"displayName\":\"Líneas visibles\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":true},{\"name\":\"ramales\",\"displayName\":\"Ramales visibles\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":true}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "users": [
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a01",
+      "username": "concesionario",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Centro de",
+      "lastName": "Control",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["*"],
+        "lineas": ["*"],
+        "ramales": ["*"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a02",
+      "username": "subcontratista",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Vía Norte",
+      "lastName": "Ramal C3",
+      "attributes": {
+        "empresa": ["via-norte"],
+        "empresas": ["via-norte", "concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["C3"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["subcontratista"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a03",
+      "username": "operador",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Operador de",
+      "lastName": "Ejemplo",
+      "attributes": {
+        "empresa": ["operador-ejemplo"],
+        "empresas": ["operador-ejemplo"],
+        "lineas": ["belgrano", "urquiza"],
+        "ramales": ["*"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["operador"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a04",
+      "username": "cnrt",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Inspección",
+      "lastName": "CNRT",
+      "attributes": {
+        "empresa": ["cnrt"],
+        "empresas": ["*"],
+        "lineas": ["*"],
+        "ramales": ["*"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["cnrt"]
+    }
+  ]
+}

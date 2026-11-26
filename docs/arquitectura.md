@@ -80,10 +80,17 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
+- Integración con un servicio externo, con test contra el servicio real en Docker (S3/MinIO): [plataforma/archivos/src/almacen.ts](../plataforma/archivos/src/almacen.ts) y [almacen.test.ts](../plataforma/archivos/src/almacen.test.ts), con el servicio levantado por el propio test ([pruebas.ts](../plataforma/archivos/src/pruebas.ts): contenedor por corrida en un puerto libre, así corre igual en CI y en cualquier worktree). Evidencias: `subir` con huella SHA-256 y bloqueo en modo compliance; el módulo guarda clave, versión y huella en su esquema.
 - Migraciones por esquema: [plataforma/db/src/migrador.ts](../plataforma/db/src/migrador.ts) (`<paquete>/db/migraciones/NNNN-descripcion.sql`, inmutables una vez aplicadas; `pnpm --filter @crm/db db:migrar`).
 - Transacción y test de integración contra una base efímera: [plataforma/db/src/transacciones.test.ts](../plataforma/db/src/transacciones.test.ts) (`crearBaseDePrueba()` de `@crm/db/pruebas` en `beforeAll`, `cerrar()` en `afterAll`; `enTransaccion()` reusa la transacción si ya hay una).
 
 Dominio puro con calendario y hora inyectados (T0-05): [plataforma/plazos/src/reloj.ts](../plataforma/plazos/src/reloj.ts) (reloj de un plazo: vencimiento, aviso y estado) y [plataforma/plazos/src/calendarios.ts](../plataforma/plazos/src/calendarios.ts) (días hábiles administrativos y bancarios, con feriados cargables por año). Un módulo que cuenta un plazo usa `@crm/plazos` con el calendario que dice su cláusula; nunca suma días a mano.
+
+Web (T0-10): componente base con sus estados y test de componente [apps/web/src/componentes/Tabla.tsx](../apps/web/src/componentes/Tabla.tsx) (con `componentes.test.tsx`), lógica de pantalla pura [apps/web/src/logica/plazo.ts](../apps/web/src/logica/plazo.ts), tokens [apps/web/src/estilo/tokens.css](../apps/web/src/estilo/tokens.css) (los verifica `tokens.test.ts`), página con consulta y estados [apps/web/src/paginas/Panorama.tsx](../apps/web/src/paginas/Panorama.tsx) y e2e con axe a 375 y 1280 px [apps/web/e2e/shell.spec.ts](../apps/web/e2e/shell.spec.ts). Contexto de diseño: [apps/web/PRODUCT.md](../apps/web/PRODUCT.md) y [apps/web/DESIGN.md](../apps/web/DESIGN.md).
+
+Identidad y permisos (T0-06): [plataforma/identidad/src/plugin.ts](../plataforma/identidad/src/plugin.ts) (toda ruta declara `config.permiso`; sin él no se registra) y [plataforma/identidad/src/permisos.ts](../plataforma/identidad/src/permisos.ts) (`exigir()` y `filtroDeAlcance()` por empresa, línea y ramal). Los tests autentican con `@crm/identidad/pruebas`, como en [plataforma/identidad/src/plugin.test.ts](../plataforma/identidad/src/plugin.test.ts).
+
+Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/eventos/src/publicar.ts) (`publicar(trx, evento)` dentro de la transacción del caso de uso; las rutas de `reservados` nunca salen en un webhook) y [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (despacho con pg-boss; un `Suscriptor` de otro módulo escribe en la `trx` que recibe y es idempotente por `evento.id`). Test de integración con pg-boss real y receptor HTTP: [plataforma/eventos/src/ciclo.test.ts](../plataforma/eventos/src/ciclo.test.ts).
 
 ## Flujo de datos y reglas
 

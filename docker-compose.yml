@@ -28,7 +28,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
-      - ./infra/keycloak:/opt/keycloak/data/import:ro
+      - ./plataforma/identidad/keycloak:/opt/keycloak/data/import:ro
     profiles: ["identidad"]
 
   minio:

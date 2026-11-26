@@ -1,0 +1,115 @@
+// S3 real para tests (ADR 0002 y 0006: integración contra el servicio real, nunca mocks). Cada corrida levanta su
+// propio MinIO en Docker, en un puerto libre, así los tests corren igual en CI (que solo trae PostgreSQL) y en
+// cualquier worktree, sin depender de un MinIO levantado a mano en 127.0.0.1:9000. Con ARCHIVOS_S3_ENDPOINT en el
+// entorno se usa ese S3. Uso típico (top-level await: los describe arman clientes con la configuración):
+//
+//   const s3DePrueba = await levantarS3DePrueba();
+//   afterAll(() => s3DePrueba.detener());
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { setTimeout as esperar } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const ejecutar = promisify(execFile);
+
+/**
+ * MinIO RELEASE.2026-11-23 de Chainguard, fijada por digest (índice multiplataforma amd64/arm64): minio/minio dejó
+ * de publicarse en Docker Hub. Corre como root dentro del contenedor porque /data es del usuario root.
+ */
+export const IMAGEN_MINIO =
+  "cgr.dev/chainguard/minio@sha256:b9b1cce81a4a6cc9bf250e68d621cc0b9fb8ed15aefe18fcd1840525eab6a81a";
+
+export type S3DePrueba = {
+  endpoint: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Id del contenedor levantado; undefined si se usa el S3 de ARCHIVOS_S3_ENDPOINT. */
+  contenedor: string | undefined;
+  /** Borra el contenedor (y con él los objetos bloqueados de la corrida). */
+  detener(): Promise<void>;
+};
+
+type Opciones = {
+  entorno?: Record<string, string | undefined>;
+  /** Ejecutable de Docker (para probar el error sin Docker). */
+  docker?: string;
+  /** Cuánto esperar a que MinIO responda /minio/health/ready, sin contar la descarga de la imagen. */
+  esperaMs?: number;
+};
+
+async function listo(endpoint: string): Promise<boolean> {
+  try {
+    const respuesta = await fetch(`${endpoint}/minio/health/ready`);
+    return respuesta.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DePrueba> {
+  const entorno = opciones.entorno ?? process.env;
+  const docker = opciones.docker ?? "docker";
+  const esperaMs = opciones.esperaMs ?? 60_000;
+
+  if (entorno.ARCHIVOS_S3_ENDPOINT) {
+    const { ARCHIVOS_S3_ENDPOINT, ARCHIVOS_S3_ACCESS_KEY_ID, ARCHIVOS_S3_SECRET_ACCESS_KEY } = entorno;
+    if (!ARCHIVOS_S3_ACCESS_KEY_ID || !ARCHIVOS_S3_SECRET_ACCESS_KEY) {
+      throw new Error(
+        "Con ARCHIVOS_S3_ENDPOINT, los tests necesitan ARCHIVOS_S3_ACCESS_KEY_ID y ARCHIVOS_S3_SECRET_ACCESS_KEY",
+      );
+    }
+    return {
+      endpoint: ARCHIVOS_S3_ENDPOINT,
+      accessKeyId: ARCHIVOS_S3_ACCESS_KEY_ID,
+      secretAccessKey: ARCHIVOS_S3_SECRET_ACCESS_KEY,
+      contenedor: undefined,
+      async detener() {},
+    };
+  }
+
+  // Credenciales de un solo uso: el contenedor solo escucha en 127.0.0.1 y se borra al terminar.
+  const accessKeyId = "crm-pruebas";
+  const secretAccessKey = randomBytes(16).toString("hex");
+  let contenedor: string;
+  try {
+    const { stdout } = await ejecutar(docker, [
+      "run",
+      "--detach",
+      "--rm",
+      "--label",
+      "crm.pruebas=archivos",
+      "--user",
+      "0:0",
+      "--publish",
+      "127.0.0.1::9000",
+      "--env",
+      `MINIO_ROOT_USER=${accessKeyId}`,
+      "--env",
+      `MINIO_ROOT_PASSWORD=${secretAccessKey}`,
+      IMAGEN_MINIO,
+      "server",
+      "/data",
+    ]);
+    contenedor = stdout.trim();
+  } catch (error) {
+    throw new Error(
+      `No se pudo levantar MinIO con Docker para los tests de @crm/archivos (${(error as Error).message.trim()}). ` +
+        "Levantá Docker o definí ARCHIVOS_S3_ENDPOINT y sus credenciales.",
+    );
+  }
+
+  const detener = async () => {
+    await ejecutar(docker, ["rm", "--force", "--volumes", contenedor]);
+  };
+
+  const { stdout: puerto } = await ejecutar(docker, ["port", contenedor, "9000/tcp"]);
+  const endpoint = `http://${puerto.trim().split(/\r?\n/)[0]}`;
+  const limite = Date.now() + esperaMs;
+  while (Date.now() < limite) {
+    if (await listo(endpoint)) return { endpoint, accessKeyId, secretAccessKey, contenedor, detener };
+    await esperar(250);
+  }
+
+  await detener();
+  throw new Error(`MinIO no quedó listo en ${esperaMs} ms (contenedor ${contenedor}, ${endpoint})`);
+}

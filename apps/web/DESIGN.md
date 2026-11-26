@@ -1,0 +1,340 @@
+---
+name: CRM ferroviario
+description: Sistema de gestión de la concesión Belgrano, San Martín y Urquiza, compuesto como un informe de gestión.
+colors:
+  fondo: "#f8f9fb"
+  superficie: "#ffffff"
+  superficie-2: "#f3f5f8"
+  superficie-3: "#e9edf2"
+  filete: "#e4e8ee"
+  filete-2: "#d2d8e0"
+  tinta: "#0f172a"
+  tinta-2: "#334155"
+  tenue: "#5b6779"
+  sutil: "#8e98a9"
+  marca: "#0b4395"
+  titulo: "#0b2f6b"
+  accion: "#1f3fbf"
+  accion-hover: "#142c8d"
+  accion-suave: "#ebf0fc"
+  accion-tinta: "#143f92"
+  regla: "#0e8a4f"
+  regla-suave: "#e7f5ed"
+  regla-tinta: "#0b6b3e"
+  trigo: "#e3a020"
+  trigo-suave: "#fdf4df"
+  trigo-tinta: "#8a4b00"
+  alerta: "#d92d20"
+  alerta-suave: "#fdeceb"
+  alerta-tinta: "#b42318"
+  previ-noche: "#081025"
+  previ-celeste: "#8ccbff"
+  previ-azul: "#1f3fbf"
+typography:
+  headline:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "28px"
+    fontWeight: 600
+    lineHeight: 1.15
+    letterSpacing: "-0.025em"
+  title-sm:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "14.5px"
+    fontWeight: 600
+    letterSpacing: "-0.01em"
+  lead:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.55
+  body:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.5
+    fontFeature: "'ss01' 1"
+  control:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "13.5px"
+    fontWeight: 500
+    letterSpacing: "-0.005em"
+  label:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "12.5px"
+    fontWeight: 500
+  caption:
+    fontFamily: "Geist Variable, Geist, 'Segoe UI', system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+  data:
+    fontFamily: "Geist Mono Variable, 'Geist Mono', 'Cascadia Mono', ui-monospace, monospace"
+    fontSize: "14px"
+    fontWeight: 500
+    letterSpacing: "-0.02em"
+    fontFeature: "'tnum' 1"
+  data-lg:
+    fontFamily: "Geist Mono Variable, 'Geist Mono', 'Cascadia Mono', ui-monospace, monospace"
+    fontSize: "19px"
+    fontWeight: 500
+    lineHeight: 1.1
+    letterSpacing: "-0.03em"
+    fontFeature: "'tnum' 1"
+  band-title:
+    fontFamily: "Previ Sans, Geist, sans-serif"
+    fontSize: "17px"
+    fontWeight: 640
+    letterSpacing: "-0.015em"
+rounded:
+  hoja: "4px"
+  chico: "6px"
+  base: "8px"
+  panel: "12px"
+  pildora: "999px"
+spacing:
+  "1": "4px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "4-5": "18px"
+  "6": "24px"
+  "8": "32px"
+  "18": "72px"
+components:
+  button-primary:
+    backgroundColor: "{colors.accion}"
+    textColor: "#ffffff"
+    typography: "{typography.control}"
+    rounded: "{rounded.base}"
+    padding: "0 13px"
+    height: "34px"
+  button-primary-hover:
+    backgroundColor: "{colors.accion-hover}"
+  button-secondary:
+    backgroundColor: "{colors.superficie}"
+    textColor: "{colors.tinta}"
+    typography: "{typography.control}"
+    rounded: "{rounded.base}"
+    height: "34px"
+  button-ghost:
+    backgroundColor: "transparent"
+    textColor: "{colors.tinta-2}"
+    rounded: "{rounded.base}"
+    height: "34px"
+  button-danger:
+    backgroundColor: "{colors.superficie}"
+    textColor: "{colors.alerta-tinta}"
+    rounded: "{rounded.base}"
+    height: "34px"
+  button-small:
+    height: "28px"
+    padding: "0 10px"
+  input:
+    backgroundColor: "{colors.superficie}"
+    textColor: "{colors.tinta}"
+    typography: "{typography.body}"
+    rounded: "{rounded.base}"
+    padding: "0 11px"
+    height: "36px"
+  input-disabled:
+    backgroundColor: "{colors.superficie-2}"
+    textColor: "{colors.tenue}"
+  badge:
+    backgroundColor: "{colors.superficie-2}"
+    textColor: "{colors.tinta-2}"
+    rounded: "{rounded.pildora}"
+    height: "22px"
+  badge-alerta:
+    backgroundColor: "{colors.alerta-suave}"
+    textColor: "{colors.alerta-tinta}"
+  badge-atencion:
+    backgroundColor: "{colors.trigo-suave}"
+    textColor: "{colors.trigo-tinta}"
+  badge-exito:
+    backgroundColor: "{colors.regla-suave}"
+    textColor: "{colors.regla-tinta}"
+  badge-info:
+    backgroundColor: "{colors.accion-suave}"
+    textColor: "{colors.accion-tinta}"
+  panel:
+    backgroundColor: "{colors.superficie}"
+    rounded: "{rounded.panel}"
+  nav-item-active:
+    backgroundColor: "{colors.superficie-2}"
+    textColor: "{colors.tinta}"
+    rounded: "{rounded.base}"
+    height: "34px"
+  band:
+    backgroundColor: "{colors.previ-noche}"
+    textColor: "#ffffff"
+    height: "58px"
+  deadline-tape:
+    backgroundColor: "{colors.superficie-3}"
+    rounded: "{rounded.pildora}"
+    height: "6px"
+    width: "220px"
+  deadline-figure:
+    typography: "{typography.data-lg}"
+    width: "150px"
+---
+
+# Design System: CRM ferroviario
+
+Fuente de verdad de los valores: `src/estilo/tokens.css`. Este archivo explica cómo se usan; si difieren, manda `tokens.css` y se corrige este. Ningún componente usa colores, tamaños ni duraciones fuera de los tokens: lo verifica `src/estilo/tokens.test.ts` (ADR 0005). La referencia viva de cada componente con sus estados está en `/sistema-de-diseno`.
+
+## Overview
+
+**Estrella del norte: «El informe de gestión».** Cada pantalla se lee como una página de un informe: el estado que importa arriba, el detalle compuesto debajo y cada cifra puesta para que se pueda verificar. El fondo es mate y callado, la letra es una sola neo-grotesca (Geist) con una mono reservada para los datos, y la estructura sale de filetes de 1 px, no de cajas. El color se gasta en significado: el azul noche de previ nombra al proveedor, el azul de acción marca lo que se puede hacer, y verde, trigo y rojo dicen si un plazo está cumplido, por vencer o vencido.
+
+La densidad es la de un documento de trabajo. Las filas van con filete, las cifras son tabulares y alineadas a la derecha, y cada reloj de plazo lleva el artículo del contrato o del procedimiento del que sale. El tema claro es el de siempre; el oscuro es un modo nocturno con la misma estructura, no una sala de control.
+
+Es la identidad de la demo de sucesos (`demo_trenes/web/DESIGN.md`) llevada a la aplicación completa: la shell suma la navegación por módulo y deja afuera lo que era de la demo (el marco simulado de Bitrix24, el recorrido guiado, la hoja de papel, que vuelve con los informes).
+
+**Rasgos clave:**
+- Fondo mate claro, superficies blancas y filetes de 1 px como recurso estructural principal.
+- El encabezado de cada página cierra con un doble filete de 3 px.
+- Geist para el lenguaje y Geist Mono solo para datos (km, horas, códigos, carpetas, cifras).
+- Cuatro colores de estado con significado estricto; el texto de color usa siempre la variante «-tinta».
+- Plazos como renglones con cinta de ancho fijo y cifra tabular a la derecha.
+- Esquinas suaves (6 / 8 / 12 px, píldoras de 999 px) e íconos Lucide de 16 px y trazo 1,6.
+
+## Colors
+
+Paleta contenida: grises mate llevan la página, el azul de previ lleva la acción y la banda, y los cuatro tonos de estado llevan significado y nada más.
+
+### Primary
+- **Azul de acción** (`accion`, el azul de previ): botón primario, foco, borde del campo enfocado, cursor de texto, relleno de la cinta de un plazo que corre. Su hover es `accion-hover`. **Lavado y tinta azul** (`accion-suave` / `accion-tinta`): insignia «en curso», selección de texto.
+- **Azul informe** (`titulo`): solo los títulos de página (h1). Es tinta, no enlace.
+- **Noche de previ** (`previ-noche`): la banda de cabecera, igual en los dos temas, con el **celeste** (`previ-celeste`) como color de detalle: separadores, reloj, filete al pie y contorno de foco sobre la banda. El celeste es siempre luz sobre oscuro, nunca texto sobre claro.
+
+### Secondary
+- **Verde en regla** (`regla`): cumplido. Cinta y cifra de un plazo cumplido; insignia «En línea» o «Cumplido» con `regla-suave` / `regla-tinta`.
+
+### Tertiary
+- **Trigo** (`trigo`): por vencer o pide atención. Cinta en el último cuarto del plazo, insignia «Datos de ejemplo» y «Por vencer» con `trigo-suave` / `trigo-tinta`.
+- **Rojo señal** (`alerta`): vencido o cortado. Cinta vencida, borde del campo con error, insignia «Sin conexión»; el texto va en `alerta-tinta` sobre `alerta-suave`, y el renglón vencido lleva un lavado rojo que se apaga al 60 % de su ancho.
+
+### Neutral
+- **Fondo mate** (`fondo`), **superficie** (`superficie`), **superficie hundida** (`superficie-2`: encabezados de tabla, hover, ítem activo de la navegación), **superficie profunda** (`superficie-3`: pista vacía de la cinta).
+- **Filete** y **filete fuerte** (`filete`, `filete-2`): toda regla; `filete-2` bordea botones y campos y dibuja el doble filete.
+- **Tinta** (`tinta`), **tinta 2** (`tinta-2`, texto secundario), **tenue** (`tenue`, etiquetas, bajadas, leyendas y placeholders: el color más bajo para texto que hay que leer).
+- **Sutil** (`sutil`): íconos en reposo y marcas decorativas. No es color de texto (2,9:1 sobre blanco).
+
+El tema oscuro (`:root[data-tema="oscuro"]`, elegido por la persona y guardado en el navegador) cambia valores y conserva roles: grafito casi negro, estados más luminosos, lavados al 14 % y texto oscuro sobre el botón primario (`sobre-accion`).
+
+### Named Rules
+**Regla de los cuatro estados.** Verde es cumplido, trigo es por vencer, rojo es vencido o cortado, azul es un plazo que corre con holgura o una acción. Ningún color de estado decora.
+
+**Regla de la tinta profunda.** El texto en un color de estado usa su variante «-tinta», en general sobre su «-suave». El tono base es para cintas, puntos y bordes.
+
+**La marca no es un botón.** El azul noche y el azul informe nombran; el azul de acción actúa.
+
+## Typography
+
+**Fuente:** Geist (variable, autoalojada con Fontsource) con Segoe UI y system-ui de respaldo.
+**Datos:** Geist Mono (variable, autoalojada) con Cascadia Mono de respaldo.
+**Banda:** Previ Sans (la letra de previ, en `public/marca`, licencia OFL), solo en la banda.
+
+**Carácter:** una neo-grotesca tranquila habla siempre; la mono es la voz del registro.
+
+### Hierarchy
+- **Titular** (600, 28 px, 1,15, −0,025 em, azul informe): el h1 de cada página; 24 px en el teléfono.
+- **Título chico** (600, 14,5 px, −0,01 em): encabezados de panel, títulos de estado vacío, nombre de un plazo.
+- **Bajada** (400, 15 px, 1,55, tenue, hasta 72 ch): la frase de estado bajo el título; los datos clave van en negrita y en tinta.
+- **Cuerpo** (400, 14 px, 1,5, conjunto estilístico ss01).
+- **Control** (500, 13,5 px): botones, navegación, celdas de tabla.
+- **Etiqueta** (500, 12,5 px) y **leyenda** (400, 12 px, tenue): etiquetas de campo, encabezados de tabla, áreas de la navegación, notas.
+- **Dato** (Geist Mono 500, 14 px, −0,02 em, tabular): códigos, km, horas, carpetas. **Dato grande** (19 px, 1,1) para la cifra de un reloj de plazo.
+
+### Named Rules
+**La mono es para datos.** Geist Mono solo para valores que alguien copia o compara: km, códigos de módulo, horas, rutas de carpeta, cifras. Nunca prosa, etiquetas ni títulos.
+
+**Regla tabular.** Toda cifra que cambia o se compara usa números tabulares en una celda fija, para que un reloj que corre no mueva su fila.
+
+**Sin mayúsculas sostenidas en la aplicación.** Las versalitas condensadas son de la hoja de papel (informes impresos) y no se usan en la shell.
+
+## Layout
+
+La shell tiene tres piezas: la **banda** de 58 px pegada arriba, la **navegación lateral** de 288 px pegada debajo de la banda (con su propio desplazamiento) y la **columna de contenido** de hasta 1240 px con 32 px de margen lateral, 24 px entre bloques y 72 px de aire al pie. Cada página abre con su encabezado (título, bajada, extras a la derecha) cerrado por el doble filete.
+
+Ritmo de 4 px con valores de la casa: 8, 12 y 16 para separaciones, 18 para el relleno de paneles, 24 entre bloques, 32 para márgenes de página.
+
+Por debajo de 960 px la navegación lateral desaparece y pasa a un cajón (`<dialog>` modal) que abre el botón «Módulos» de la banda; la banda baja a 52 px, el logo pasa al isologo, se van las líneas del título y la hora oficial, y el margen lateral pasa a 16 px. Por debajo de 1100 px las columnas laterales de una página se apilan; por debajo de 640 px las grillas de campos pasan a una columna y el reloj de plazo pone la cinta en su propio renglón. Las tablas anchas se desplazan dentro de su región, nunca la página.
+
+### Named Rules
+**Regla de los renglones.** Los plazos son renglones de un informe, no tarjetas: nombre y norma a la izquierda, cinta de ancho fijo (220 px) y cifra tabular a la derecha en una celda fija (150 px).
+
+**Regla de la navegación por área.** Los módulos se agrupan por área de trabajo (Operación, Red e infraestructura, Comercial, Cumplimiento, Administración), no por etapa; la etapa se lee al lado de cada nombre mientras el módulo no está habilitado.
+
+## Elevation & Depth
+
+La profundidad es casi toda filete. Los paneles llevan una sombra de dos capas apenas presente (`--sombra`) para que el blanco se asiente sobre el mate; la sombra alta (`--sombra-alta`) aparece solo en lo que flota: el cajón de módulos y el enlace «Saltar al contenido». Botones y campos llevan un píxel de peso (`--sombra-control`). El foco es un contorno de 2 px en azul de acción separado 2 px (celeste sobre la banda); los campos suman un anillo lavado de 3 px.
+
+### Named Rules
+**Sin tarjetas dentro de tarjetas.** Un panel dentro de otro pierde borde, radio, sombra y fondo, y queda como sección con filete.
+
+**Primero el filete.** Se separa con una regla de 1 px antes de recurrir a una sombra o un relleno.
+
+## Shapes
+
+Redondeo suave y parejo: controles e ítems de navegación 8 px, piezas dentro de controles 6 px, paneles 12 px, insignias, cintas y esqueletos en píldora (999 px). Los puntos de estado son círculos de 6 px; el pulso de la hora oficial, de 8 px.
+
+## Components
+
+### Buttons
+Callados, compactos y sólidos.
+- **Forma:** 34 px de alto, 13 px de relleno lateral, 7 px entre ícono y texto, radio 8 px. Chico: 28 px. Siempre `<button type="button">` salvo que envíe un formulario.
+- **Primario:** azul de acción, texto blanco (oscuro en el tema nocturno); uno por vista.
+- **Secundario:** superficie blanca, filete fuerte, tinta. **Fantasma:** transparente, tinta 2, superficie hundida al pasar. **Peligro:** blanco con texto y borde rojos, lavado rojo al pasar.
+- **Estados:** hover cambia el fondo en 150 ms; apretar baja medio píxel; deshabilitado al 50 %; **cargando** queda deshabilitado con `aria-busy`, un giro en lugar del ícono y el mismo texto.
+
+### Chips (insignias)
+Píldoras de 22 px, 12 px de texto, con punto opcional. Neutra: superficie hundida con filete interno. De estado: lavado más tinta profunda (info, éxito, atención, alerta).
+
+### Cards / Containers (paneles)
+Superficie blanca, filete de 1 px, radio 12 px, sombra de reposo. Cabecera con título chico (h2) a 14 × 18 px y filete abajo; cuerpo a 16 × 18 px, o al ras para tablas y renglones.
+
+### Inputs / Fields
+36 px, radio 8 px, 11 px de relleno, filete fuerte y un píxel de sombra. Etiqueta arriba (12,5 px, tinta 2), ayuda abajo (leyenda tenue). Foco: borde de acción y anillo lavado de 3 px. Error: borde rojo, mensaje abajo con ícono en tinta roja, `aria-invalid` y el mensaje ligado con `aria-describedby` (la demo usaba solo una caja de error; acá el error queda pegado al campo). Deshabilitado: superficie hundida y texto tenue. El campo de km pone el valor en mono a 17 px.
+
+### Tables
+Región desplazable propia (enfocable, con nombre), caption (visible u oculto), encabezado hundido en leyenda tenue, celdas de 11 × 14 px con filete abajo, columnas numéricas en mono alineadas a la derecha. Estados que reemplazan las filas: **cargando** (renglones de esqueleto, `aria-busy` y un aviso único), **vacía** (estado vacío con acción) y **error** (alerta con reintento).
+
+### Estados de una región
+- **Vacío:** ícono en una caja hundida de 44 px, título chico, texto que dice qué va a aparecer y la acción sugerida.
+- **Error:** igual, con caja y título en rojo, `role="alert"` y botón «Reintentar»; dice qué falló y qué hacer.
+- **Cargando:** renglones de esqueleto con un brillo lento, ocultos a lectores de pantalla, y un `role="status"` que dice qué carga.
+
+### Navigation
+- **Banda de previ:** noche de previ, logo blanco de previ sin recolorear, filete celeste, «**CRM ferroviario** · Belgrano · San Martín · Urquiza» en Previ Sans, la hora oficial en una píldora celeste con pulso (Argentina, UTC−3, con segundos en celeste) y el conmutador de tema (`aria-pressed`). En el teléfono: botón «Módulos», isologo, nombre y tema.
+- **Navegación lateral:** «Panorama» y luego los módulos por área (el área en leyenda tenue). Ítem: ícono Lucide en sutil, nombre en control y «etapa N» en leyenda tenue a la derecha. Hover y actual: superficie hundida; el actual lleva `aria-current="page"`, peso 500 y el ícono en el azul de subrayado de previ (celeste en el tema oscuro).
+- **Cajón del teléfono:** `<dialog>` modal de hasta 320 px desde la izquierda, velo oscuro, cabecera pegada con «Cerrar»; se cierra con Escape, con el velo, al elegir un destino y al cambiar de ruta, y devuelve el foco al botón.
+- **Saltar al contenido:** primer elemento enfocable de la página.
+
+### Reloj de plazo (firma)
+Renglón con el nombre en título chico y la norma en etiqueta tenue en la misma línea; una cinta de 6 px sobre superficie profunda dividida en cuartos por filetes del color de la superficie; el relleno escala desde la izquierda en el color de su estado con una transición de 600 ms (salida exponencial); la cifra en dato grande alineada a la derecha con una leyenda debajo («restan», «vencido hace», «cumplido», «cumplido con atraso»). Pasa a trigo en el último cuarto del plazo. El cumplido muestra en verde la hora oficial en que se cumplió. Pie opcional con cuándo vence y qué lo cumple. Variante compacta para listas, sin pie.
+
+### Named Rules
+**La norma al lado del reloj.** Ninguna cifra de plazo aparece sin el artículo del que sale en el mismo renglón.
+
+**El estado se dice en palabras.** Ningún estado depende solo del color: la cifra lleva su leyenda y las insignias su texto.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** tomar todo valor de `tokens.css`; si falta uno, se agrega ahí con nombre de rol, no en el componente.
+- **Do** cerrar el encabezado de cada página con el doble filete y poner el estado clave en la bajada, en negrita.
+- **Do** armar los plazos como renglones con cinta fija y cifra tabular, el más comprometido primero.
+- **Do** usar la variante «-tinta» para todo texto de color y el tono base solo para cintas, puntos y bordes.
+- **Do** dar a cada región sus estados de carga, vacío y error con los componentes base.
+- **Do** marcar como «Datos de ejemplo» (insignia trigo) todo dato que no sea real.
+- **Do** apagar pulsos, giros, brillos y la cinta animada con `prefers-reduced-motion`.
+
+### Don't:
+- **Don't** escribir colores, tamaños ni duraciones sueltos en un componente: el test los rechaza.
+- **Don't** armar filas de tarjetas de KPI iguales ni anidar tarjetas.
+- **Don't** hacer del modo oscuro el de siempre.
+- **Don't** poner prosa, etiquetas ni títulos en Geist Mono.
+- **Don't** usar verde, trigo o rojo para decorar, ni el trigo base como color de texto.
+- **Don't** usar `sutil` para texto que hay que leer.
+- **Don't** recolorear el logo de previ ni usar el celeste como texto sobre fondo claro.
+- **Don't** mostrar logos de terceros.

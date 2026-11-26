@@ -712,3 +712,12 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     bloqueada,
   };
 }
+
+/**
+ * Separa las opciones de execFileSync (último argumento, si es un objeto) de los argumentos de un comando.
+ * Sin esto, `gh("pr", "comment", n, "--body-file", "-", { input })` pasaba el objeto como argumento.
+ */
+export const separarOpciones = (a) =>
+  a.length && typeof a.at(-1) === "object" && a.at(-1) !== null
+    ? { args: a.slice(0, -1), opciones: a.at(-1) }
+    : { args: a, opciones: {} };
