@@ -95,6 +95,8 @@ Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/e
 
 Worker y tareas programadas (T0-12): [apps/worker/src/worker.ts](../apps/worker/src/worker.ts) (proceso con configuración por entorno, migración al arrancar y apagado prolijo con tope) y [apps/worker/src/tareas.ts](../apps/worker/src/tareas.ts) (`TareaProgramada`: cron de pg-boss, cada ocurrencia corre una vez aunque haya varios workers, cola `singleton`). Cada módulo suma sus `Suscriptor` y tareas en [apps/worker/src/registro.ts](../apps/worker/src/registro.ts). Test con dos workers sobre la misma base: [apps/worker/src/worker.test.ts](../apps/worker/src/worker.test.ts).
 
+Ubicación por ramal y km (T0-07): [plataforma/red/src/ubicacion.ts](../plataforma/red/src/ubicacion.ts) (`kmACoordenada`, `coordenadaAKm`, `tramoEntre` y `enTramo` para filtrar por `(ramal, km)` los elementos de un tramo) sobre la calibración pura [plataforma/red/src/calibracion.ts](../plataforma/red/src/calibracion.ts). Un módulo guarda solo `ramal` y `km` (con índice por los dos) y deriva las coordenadas; sus tests migran `red` con `fuenteDeMigracionesRed` y miden contra geodesia de PostGIS, como [plataforma/red/src/ubicacion.test.ts](../plataforma/red/src/ubicacion.test.ts).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
