@@ -1,0 +1,18 @@
+{
+  "name": "@crm/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Proceso de trabajo asíncrono: pg-boss, despachador del outbox, handlers de cada módulo y tareas programadas con lock",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/principal.ts",
+    "start": "tsx src/principal.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "pg-boss": "12.38.1",
+    "pino": "10.4.0"
+  }
+}

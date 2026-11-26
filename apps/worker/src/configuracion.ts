@@ -1,0 +1,69 @@
+// Configuración del worker, solo desde el entorno (ADR 0008: configuración por entorno, sin estado en memoria).
+// Falla al arrancar con todas las variables inválidas juntas y sin mostrar sus valores (DATABASE_URL lleva la
+// clave de la base).
+
+export type Configuracion = {
+  produccion: boolean;
+  databaseUrl: string;
+  /** Cada cuánto barre el outbox el despachador (WORKER_DESPACHO_MS). */
+  despachoCadaMs: number;
+  /** Sondeo de las colas de pg-boss, en segundos (WORKER_SONDEO_S). */
+  sondeoSegundos: number;
+  /** Cada cuánto evalúa pg-boss los cron de las tareas programadas, entre 1 y 45 s (WORKER_CRON_S). */
+  cronSegundos: number;
+  /** Tope de espera del apagado prolijo para el trabajo en curso (WORKER_APAGADO_MS). */
+  apagadoMaxMs: number;
+  /** Nivel de pino (LOG_LEVEL). */
+  nivelDeLog: string;
+};
+
+/** La base de `pnpm infra` (docker-compose.yml): la que usa `pnpm --filter @crm/worker dev` sin DATABASE_URL. */
+export const BASE_DE_DESARROLLO = "postgres://crm:crm@localhost:5432/crm";
+
+const NIVELES = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
+
+export class ErrorDeConfiguracion extends Error {
+  constructor(public readonly problemas: string[]) {
+    super(`Configuración inválida del worker:\n${problemas.map((p) => `  - ${p}`).join("\n")}`);
+    this.name = "ErrorDeConfiguracion";
+  }
+}
+
+type Entorno = Record<string, string | undefined>;
+
+export function leerConfiguracion(entorno: Entorno): Configuracion {
+  const problemas: string[] = [];
+  const produccion = entorno.NODE_ENV === "production";
+
+  const numero = (variable: string, porDefecto: number, minimo: number, maximo = Number.POSITIVE_INFINITY) => {
+    const texto = entorno[variable];
+    if (texto === undefined || texto === "") return porDefecto;
+    const valor = Number(texto);
+    if (!Number.isFinite(valor) || valor < minimo || valor > maximo) {
+      problemas.push(
+        `${variable}: tiene que ser un número entre ${minimo} y ${maximo === Number.POSITIVE_INFINITY ? "∞" : maximo}`,
+      );
+      return porDefecto;
+    }
+    return valor;
+  };
+
+  let databaseUrl = entorno.DATABASE_URL || undefined;
+  if (!databaseUrl) {
+    if (produccion) problemas.push("DATABASE_URL: obligatoria en producción");
+    databaseUrl = BASE_DE_DESARROLLO;
+  } else if (!/^postgres(ql)?:\/\/[^\s]+$/.test(databaseUrl)) {
+    problemas.push("DATABASE_URL: tiene que ser una URL postgres:// o postgresql://");
+  }
+
+  const despachoCadaMs = numero("WORKER_DESPACHO_MS", 1000, 50);
+  const sondeoSegundos = numero("WORKER_SONDEO_S", 2, 0.5);
+  const cronSegundos = numero("WORKER_CRON_S", 30, 1, 45);
+  const apagadoMaxMs = numero("WORKER_APAGADO_MS", 30_000, 1000);
+
+  const nivelDeLog = entorno.LOG_LEVEL || "info";
+  if (!NIVELES.includes(nivelDeLog)) problemas.push(`LOG_LEVEL: tiene que ser uno de ${NIVELES.join(", ")}`);
+
+  if (problemas.length) throw new ErrorDeConfiguracion(problemas);
+  return { produccion, databaseUrl, despachoCadaMs, sondeoSegundos, cronSegundos, apagadoMaxMs, nivelDeLog };
+}
