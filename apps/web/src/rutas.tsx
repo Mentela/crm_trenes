@@ -25,7 +25,7 @@ import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
 import { SoloLectura } from "./paginas/SoloLectura.tsx";
 import { AccesoDeSoloLectura, accesoPorVencimiento, exigirEscritura, exigirSesion } from "./sesion/guardas.ts";
 import { rutaDeRetorno } from "./sesion/retorno.ts";
-import type { MotivoDeAcceso, Sesion } from "./sesion/sesion.ts";
+import { MOTIVOS_DE_ACCESO, type MotivoDeAcceso, type Sesion } from "./sesion/sesion.ts";
 import { ProgresoDeNavegacion } from "./shell/BarraDeProgreso.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
@@ -56,13 +56,13 @@ const raiz = createRootRouteWithContext<ContextoDeRutas>()({ component: Raiz });
 
 type BusquedaDeAcceso = { motivo?: MotivoDeAcceso; volver?: string };
 
-const MOTIVOS: readonly MotivoDeAcceso[] = ["vencida", "salida", "error"];
-
 const acceso = createRoute({
   getParentRoute: () => raiz,
   path: "/acceso",
   validateSearch: (busqueda: Record<string, unknown>): BusquedaDeAcceso => ({
-    ...(MOTIVOS.includes(busqueda.motivo as MotivoDeAcceso) ? { motivo: busqueda.motivo as MotivoDeAcceso } : {}),
+    ...(MOTIVOS_DE_ACCESO.includes(busqueda.motivo as MotivoDeAcceso)
+      ? { motivo: busqueda.motivo as MotivoDeAcceso }
+      : {}),
     ...(typeof busqueda.volver === "string" ? { volver: busqueda.volver } : {}),
   }),
   // Con sesión, el acceso no tiene nada que ofrecer: directo a donde iba.
@@ -77,7 +77,18 @@ const apiDeAcceso = getRouteApi("/acceso");
 function RutaDeAcceso() {
   const { motivo, volver } = apiDeAcceso.useSearch();
   const { sesion } = apiDeAcceso.useRouteContext();
-  return <PantallaAcceso motivo={motivo} volver={volver} alIngresar={() => sesion.ingresar(volver)} />;
+  // Reintentar el cierre vuelve a Keycloak; si sigue sin responder, la pantalla lo dice.
+  const reintentarCierre = async () => {
+    if ((await sesion.salir()) === "local") throw new Error("El acceso único no respondió al cierre de sesión");
+  };
+  return (
+    <PantallaAcceso
+      motivo={motivo}
+      volver={volver}
+      alIngresar={() => sesion.ingresar(volver)}
+      alReintentarCierre={reintentarCierre}
+    />
+  );
 }
 
 const retorno = createRoute({

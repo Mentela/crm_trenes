@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
-import { claveDe, KeycloakFalso, type NombreDeUsuario } from "./oidc-falso.ts";
+import { expect, type Page, type Route, test } from "@playwright/test";
+import { claveDe, EMISOR, KeycloakFalso, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // Journey de acceso (T0-13) a 375 y 1280 px: login OIDC con PKCE contra el realm `crm`, cliente HTTP con el token,
 // guardas por rol, sesión vencida y cierre de sesión. Keycloak lo atiende el Keycloak de prueba (oidc-falso.ts).
@@ -70,6 +70,8 @@ test("login con el usuario de ejemplo del concesionario y logout", async ({ page
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
   await expect(page).toHaveURL(/\/$/);
   expect(keycloak.canjes).toEqual([{ pkceValido: true }]);
+  // El pedido llevó un nonce (32 bytes en base64url) y el ID token que lo devolvió pasó la comparación.
+  expect(keycloak.nonces).toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)]);
   await expect(page.getByTestId("estado-servidor")).toHaveText(/En línea/);
   // El cliente HTTP adjunta el token de acceso que emitió Keycloak.
   expect(autorizaciones.at(-1)).toBe(`Bearer ${keycloak.tokensEmitidos.at(-1)}`);
@@ -169,4 +171,46 @@ test("si Keycloak devuelve un error al volver, el acceso lo dice y permite reint
   await ingresarComo(page, "operador", "Reintentar el ingreso");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
   await sinViolacionesDeAxe(page);
+});
+
+test("REQ-PLA-006: si Keycloak no responde al salir, el acceso no dice «Cerraste la sesión» y deja reintentar el cierre", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await ingresarComo(page, "concesionario");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
+
+  // Pestaña recargada (sin el descubrimiento en memoria) y el acceso único caído: el cierre no llega a Keycloak.
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
+  const caido = (ruta: Route) => ruta.abort("connectionrefused");
+  await page.route(`${EMISOR}/.well-known/openid-configuration`, caido);
+  if (esTelefono(page)) await page.getByRole("button", { name: "Menú" }).click();
+  await page.getByRole("button", { name: /^Cuenta:/ }).click();
+  await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
+
+  await expect(page).toHaveURL(/\/acceso\?motivo=cierre-incompleto$/);
+  const aviso = page.getByRole("alert");
+  await expect(aviso).toContainText("No pudimos cerrar la sesión en el acceso único");
+  await expect(aviso).toContainText("Reintentá o cerrá el navegador");
+  // El aviso existe desde la carga: tiene el foco para que lo lea el lector de pantalla.
+  await expect(aviso).toBeFocused();
+  await expect(page.getByText("Cerraste la sesión")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+  expect(keycloak.cierres).toHaveLength(0);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  // Reintento con el acceso único todavía caído: lo dice y deja volver a intentar.
+  await page.getByRole("button", { name: "Reintentar el cierre" }).click();
+  await expect(page.getByRole("alert")).toContainText("Seguimos sin poder cerrar la sesión en el acceso único");
+  await expect(page.getByRole("button", { name: "Reintentar el cierre" })).toBeEnabled();
+
+  // Vuelve el acceso único: el reintento cierra la sesión ahí (con el ID token como pista) y recién ahí confirma.
+  await page.unroute(`${EMISOR}/.well-known/openid-configuration`, caido);
+  await page.getByRole("button", { name: "Reintentar el cierre" }).click();
+  await expect(page).toHaveURL(/\/acceso\?motivo=salida/);
+  await expect(page.getByRole("status").filter({ hasText: "Cerraste la sesión" })).toBeVisible();
+  expect(keycloak.cierres).toHaveLength(1);
+  expect(keycloak.cierres[0]?.idTokenHint).toBe(keycloak.idTokensEmitidos.at(-1));
 });

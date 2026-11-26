@@ -9,12 +9,18 @@ function token(claims: Record<string, unknown>): string {
 
 const ahora = () => Math.floor(Date.now() / 1000);
 
-function usuarioOidc(opciones: { sub?: string; vence?: number; state?: unknown; acceso?: string } = {}) {
+/** 32 bytes aleatorios en base64url. */
+const NONCE = expect.stringMatching(/^[A-Za-z0-9_-]{43}$/);
+
+function usuarioOidc(
+  opciones: { sub?: string; vence?: number; state?: unknown; acceso?: string; idToken?: string } = {},
+) {
   const sub = opciones.sub ?? "u-concesionario";
   return new User({
     access_token:
       opciones.acceso ??
       token({ sub, name: "Centro de Control", empresa: "concesionaria", realm_access: { roles: ["concesionario"] } }),
+    ...(opciones.idToken ? { id_token: opciones.idToken } : {}),
     token_type: "Bearer",
     refresh_token: "refresco",
     profile: { sub, iss: "http://emisor", aud: "crm-web", exp: 0, iat: 0 },
@@ -76,8 +82,20 @@ describe("sesión OIDC de la web", () => {
     const sesion = await Sesion.crear(gestor);
     await sesion.ingresar("/modulos/sucesos");
     await sesion.ingresar("https://otro.example");
-    expect(gestor.signinRedirect).toHaveBeenNthCalledWith(1, { state: { volver: "/modulos/sucesos" } });
-    expect(gestor.signinRedirect).toHaveBeenNthCalledWith(2, { state: { volver: "/" } });
+    // Cada ida lleva su nonce (ver el test del nonce); el estado, solo la ruta interna.
+    expect(gestor.signinRedirect).toHaveBeenNthCalledWith(1, { state: { volver: "/modulos/sucesos" }, nonce: NONCE });
+    expect(gestor.signinRedirect).toHaveBeenNthCalledWith(2, { state: { volver: "/" }, nonce: NONCE });
+  });
+
+  it("ingresar pide a Keycloak un nonce aleatorio y distinto en cada ida (oidc-client-ts lo compara con el del ID token)", async () => {
+    const { gestor } = gestorFalso();
+    const sesion = await Sesion.crear(gestor);
+    await sesion.ingresar("/");
+    await sesion.ingresar("/");
+    const nonces = gestor.signinRedirect.mock.calls.map((llamada) => (llamada as unknown[])[0]) as { nonce: string }[];
+    expect(nonces[0]?.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(nonces[1]?.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(nonces[0]?.nonce).not.toBe(nonces[1]?.nonce);
   });
 
   it("completar el ingreso devuelve la ruta guardada y avisa el cambio, una sola vez aunque se llame dos", async () => {
@@ -148,6 +166,29 @@ describe("sesión OIDC de la web", () => {
     expect(gestor.removeUser).toHaveBeenCalled();
     expect(sesion.usuario()).toBeNull();
   });
+  it("REQ-PLA-006: si Keycloak no responde al salir, queda solo el cierre local y el reintento manda el ID token como pista", async () => {
+    const { gestor } = gestorFalso(usuarioOidc({ idToken: "id-token-de-la-sesion" }));
+    const sesion = await Sesion.crear(gestor);
+    gestor.signoutRedirect.mockRejectedValueOnce(new Error("sin red"));
+    expect(await sesion.salir()).toBe("local");
+    expect(sesion.usuario()).toBeNull();
+    expect(sesion.tokenDeAcceso()).toBeNull();
+    // Reintento sin sesión local: el acceso único reconoce la sesión por la pista y la cierra sin preguntar.
+    gestor.signoutRedirect.mockRejectedValueOnce(new Error("sigue sin red"));
+    expect(await sesion.salir()).toBe("local");
+    expect(await sesion.salir()).toBe("redirigiendo");
+    expect(gestor.signoutRedirect).toHaveBeenNthCalledWith(1, { id_token_hint: "id-token-de-la-sesion" });
+    expect(gestor.signoutRedirect).toHaveBeenNthCalledWith(2, { id_token_hint: "id-token-de-la-sesion" });
+    expect(gestor.signoutRedirect).toHaveBeenNthCalledWith(3, { id_token_hint: "id-token-de-la-sesion" });
+  });
+
+  it("salir sin ID token ni pista va a Keycloak sin id_token_hint", async () => {
+    const { gestor } = gestorFalso(usuarioOidc());
+    const sesion = await Sesion.crear(gestor);
+    expect(await sesion.salir()).toBe("redirigiendo");
+    expect(gestor.signoutRedirect).toHaveBeenCalledWith({});
+  });
+
   it("REQ-PLA-006: expone el alcance del token (líneas y ramales) y sin sesión no queda ninguno", async () => {
     const subcontratista = usuarioOidc({
       acceso: token({

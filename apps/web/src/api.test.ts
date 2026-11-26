@@ -43,6 +43,45 @@ describe("cliente HTTP de la API", () => {
     expect(llamadas[0]?.autorizacion).toBeNull();
   });
 
+  it("adjunta el token solo a rutas del mismo origen bajo /api/: nunca a otro origen ni fuera de la API", async () => {
+    const { fetch, llamadas } = servidor(() => 200);
+    const pedir = crearClienteHttp({ ...sesion(["tok-1"]), fetch, origen: "https://crm.example" });
+    for (const ruta of [
+      "/api/salud",
+      "https://crm.example/api/salud",
+      "https://otro.example/api/salud",
+      "//otro.example/api/salud",
+      "http://crm.example/api/salud",
+      "/apis/salud",
+      "/api",
+      "/api/../marca/previ.svg",
+      "/%61pi/salud",
+    ]) {
+      await pedir(ruta);
+    }
+    expect(llamadas.map((l) => [l.ruta, l.autorizacion])).toEqual([
+      ["/api/salud", "Bearer tok-1"],
+      ["https://crm.example/api/salud", "Bearer tok-1"],
+      ["https://otro.example/api/salud", null],
+      ["//otro.example/api/salud", null],
+      ["http://crm.example/api/salud", null],
+      ["/apis/salud", null],
+      ["/api", null],
+      ["/api/../marca/previ.svg", null],
+      ["/%61pi/salud", null],
+    ]);
+  });
+
+  it("un 401 de otro origen no renueva el token ni da la sesión por vencida", async () => {
+    const { fetch, llamadas } = servidor(() => 401);
+    const s = sesion(["tok-1"]);
+    const respuesta = await crearClienteHttp({ ...s, fetch, origen: "https://crm.example" })("https://otro.example/x");
+    expect(respuesta.status).toBe(401);
+    expect(llamadas).toEqual([{ ruta: "https://otro.example/x", autorizacion: null, accept: "application/json" }]);
+    expect(s.renovar).not.toHaveBeenCalled();
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
   it("ante un 401 renueva el token una vez y repite el pedido con el token nuevo", async () => {
     const { fetch, llamadas } = servidor((a) => (a === "Bearer tok-2" ? 200 : 401));
     const s = sesion(["tok-1", "tok-2"]);

@@ -10,6 +10,7 @@ import { comandosRegistrados, useVersionDelRegistro } from "../comandos/registro
 import { Boton } from "../componentes/Boton.tsx";
 import { moduloPorSlug } from "../logica/catalogo.ts";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts";
+import { textoDelPie } from "../logica/pie.ts";
 import { useUsuario } from "../sesion/contexto.tsx";
 import { puedeEscribir } from "../sesion/usuario.ts";
 import { HojaDeAtajos } from "./Ayuda.tsx";
@@ -195,7 +196,7 @@ function Marco() {
           <Outlet />
         </main>
         <footer className="pie">
-          <span>CRM ferroviario · en construcción, etapa 0</span>
+          <span>{textoDelPie(import.meta.env.DEV)}</span>
           <Link to="/sistema-de-diseno" className="pie__enlace">
             Sistema de diseño
           </Link>

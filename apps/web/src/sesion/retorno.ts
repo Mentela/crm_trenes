@@ -16,6 +16,9 @@ export function rutaDeRetorno(valor: unknown): string {
   }
   // «//otro», «/\otro» y variantes con tabuladores el parser las resuelve a otro origen.
   if (url.origin !== ORIGEN_DE_PRUEBA) return "/";
+  // «/..//otro», «/.//otro» y «/%2e%2e//otro» quedan en el mismo origen, pero el camino normalizado empieza con «//»:
+  // devuelto tal cual, el navegador lo leería como una URL relativa al protocolo, hacia otro sitio.
+  if (url.pathname.startsWith("//")) return "/";
   if (url.pathname === "/acceso" || url.pathname.startsWith("/acceso/")) return "/";
   return `${url.pathname}${url.search}${url.hash}`;
 }

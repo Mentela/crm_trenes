@@ -149,6 +149,57 @@ describe("pantalla de acceso", () => {
     expect(boton.getAttribute("aria-busy")).toBeNull();
   });
 
+  it("REQ-PLA-006: si el cierre quedó solo en este navegador, avisa que el acceso único sigue abierto y ofrece reintentar", async () => {
+    const alReintentarCierre = vi.fn(() => new Promise<void>(() => {}));
+    const alIngresar = vi.fn();
+    render(
+      <PantallaAcceso motivo="cierre-incompleto" alIngresar={alIngresar} alReintentarCierre={alReintentarCierre} />,
+    );
+    const aviso = screen.getByRole("alert");
+    expect(aviso.textContent).toContain("No pudimos cerrar la sesión en el acceso único");
+    expect(aviso.textContent).toContain("Reintentá o cerrá el navegador");
+    // Nunca el mensaje de salida exitosa.
+    expect(document.body.textContent).not.toContain("Cerraste la sesión");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ingresar/ })).toBeNull();
+
+    const boton = screen.getByRole("button", { name: "Reintentar el cierre" });
+    await userEvent.click(boton);
+    await userEvent.click(boton);
+    expect(alReintentarCierre).toHaveBeenCalledTimes(1);
+    expect(alIngresar).not.toHaveBeenCalled();
+    expect(boton.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("REQ-PLA-006: si el reintento del cierre también falla, lo dice y deja volver a intentar", async () => {
+    const alReintentarCierre = vi.fn(async () => {
+      throw new Error("sin red");
+    });
+    render(<PantallaAcceso motivo="cierre-incompleto" alIngresar={() => {}} alReintentarCierre={alReintentarCierre} />);
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar el cierre" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Seguimos sin poder cerrar la sesión");
+    expect(document.body.textContent).not.toContain("Cerraste la sesión");
+    const boton = screen.getByRole("button", { name: "Reintentar el cierre" });
+    expect(boton.getAttribute("aria-busy")).toBeNull();
+    await userEvent.click(boton);
+    expect(alReintentarCierre).toHaveBeenCalledTimes(2);
+  });
+
+  it("el aviso del motivo recibe el foco al montar: el lector de pantalla lo lee aunque exista desde la carga", () => {
+    for (const motivo of ["vencida", "salida", "error", "cierre-incompleto"] as const) {
+      render(<PantallaAcceso motivo={motivo} alIngresar={() => {}} alReintentarCierre={async () => {}} />);
+      const aviso = screen.getByRole(motivo === "salida" ? "status" : "alert");
+      expect(document.activeElement, motivo).toBe(aviso);
+      expect(aviso.getAttribute("tabindex"), motivo).toBe("-1");
+      cleanup();
+    }
+  });
+
+  it("sin motivo no mueve el foco", () => {
+    render(<PantallaAcceso alIngresar={() => {}} />);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("si no puede abrir el acceso (Keycloak caído), lo dice y deja reintentar", async () => {
     const alIngresar = vi.fn(async () => {
       throw new Error("sin red");

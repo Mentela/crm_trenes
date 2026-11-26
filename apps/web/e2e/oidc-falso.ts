@@ -107,7 +107,10 @@ export class KeycloakFalso {
   /** Cada canje de código trajo el verificador PKCE que corresponde al desafío S256. */
   readonly canjes: { pkceValido: boolean }[] = [];
   readonly cierres: { idTokenHint: string | null }[] = [];
+  /** El nonce de cada pedido de autorización (vuelve en el ID token y oidc-client-ts lo compara). */
+  readonly nonces: (string | null)[] = [];
   readonly tokensEmitidos: string[] = [];
+  readonly idTokensEmitidos: string[] = [];
 
   private readonly solicitudes = new Map<string, Solicitud>();
   private readonly codigos = new Map<string, Solicitud & { usuario: NombreDeUsuario }>();
@@ -161,6 +164,7 @@ export class KeycloakFalso {
       Boolean(p.get("state")) &&
       (p.get("redirect_uri") ?? "").endsWith("/acceso/retorno");
     if (!valida) return route.fulfill({ status: 400, body: "solicitud de autorización inválida" });
+    this.nonces.push(p.get("nonce"));
     const id = randomUUID();
     this.solicitudes.set(id, {
       redirect_uri: p.get("redirect_uri") ?? "",
@@ -228,6 +232,7 @@ export class KeycloakFalso {
     }
     const tokens = tokensDe(usuario, { duracion: this.duracion, ...(nonce ? { nonce } : {}) });
     this.tokensEmitidos.push(tokens.access_token);
+    this.idTokensEmitidos.push(tokens.id_token);
     return route.fulfill({
       headers: cors(route),
       json: {

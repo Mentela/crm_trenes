@@ -1,5 +1,6 @@
 import { ChevronsUpDown, Keyboard, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { useVueltaDeCache } from "../componentes/useVueltaDeCache.ts";
 import { iniciales, nombreDeRoles, type UsuarioWeb } from "../sesion/usuario.ts";
 import { PREFERENCIAS_DE_TEMA, type PreferenciaDeTema, useTema } from "./tema.ts";
 
@@ -59,6 +60,9 @@ export function MenuDeCuenta({ usuario, colapsada, alAbrirAtajos, alSalir }: Pro
   const menu = useRef<HTMLDivElement>(null);
   const idMenu = `${base}-menu`;
   const rol = nombreDeRoles(usuario);
+
+  // Volver con «atrás» desde Keycloak restaura la página de la caché con «Cerrando sesión…»: se libera.
+  useVueltaDeCache(() => setSaliendo(false));
 
   // Al abrir, el foco va al tema elegido (lo que más se cambia) o, si no, al primer ítem.
   useLayoutEffect(() => {
