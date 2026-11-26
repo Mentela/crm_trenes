@@ -52,7 +52,7 @@
 - Plazo y multa: —
 - Criterio de aceptación: Un usuario solo ve recursos de su empresa, línea y ramal; la CNRT ve en solo lectura y cada consulta suya se audita; una ruta sin permiso declarado no se puede registrar
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-007 · Ubicación por ramal y kilómetro
 

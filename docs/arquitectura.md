@@ -80,6 +80,8 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
+- Identidad y permisos: [plataforma/identidad/src/plugin.ts](../plataforma/identidad/src/plugin.ts) (toda ruta declara `config.permiso`; sin él no se registra) y [plataforma/identidad/src/permisos.ts](../plataforma/identidad/src/permisos.ts) (`exigir()` y `filtroDeAlcance()` por empresa, línea y ramal). Los tests autentican con `@crm/identidad/pruebas`, como en [plataforma/identidad/src/plugin.test.ts](../plataforma/identidad/src/plugin.test.ts).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
