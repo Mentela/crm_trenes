@@ -1,6 +1,6 @@
 # 0011. Roles de base separados: migrador, aplicación y dueño de la auditoría
 
-Estado: Propuesta · Fecha: 2026-11-26 · Decide: Lorenzo · Origen: T0-36 (bloqueada hasta decidir esto)
+Estado: Aceptada · Fecha: 2026-11-26 · Decide: Lorenzo (por delegación, la sesión principal; revisable con un ADR nuevo) · Origen: T0-36
 
 ## Contexto
 
@@ -26,7 +26,13 @@ Separar el rol que corre la aplicación del que es dueño de las tablas no se re
 
 ## Decisión
 
-Pendiente. Recomendación: **A**, y mientras tanto hacer ya la parte de C que no depende de esta decisión (criterios 2 a 5 de T0-36) en una tarea propia, para no frenar esas mejoras.
+**Opción A.** Mientras tanto se hace ya la parte de C que no depende de roles (criterios 2 a 5 de T0-36, que se queda con ellos).
+
+Precisiones al aceptar (revisión de la PR #34):
+
+- El esquema `auditoria` **no** usa `alter default privileges` para `crm_app`: solo grants explícitos (INSERT y SELECT en `registro`, EXECUTE en `encadenar` y `tomar_cabeza`, nada en `cabeza`). Un test conectado como `crm_app` comprueba que `has_table_privilege(..., 'UPDATE')` y `has_table_privilege(..., 'DELETE')` dan falso sobre `registro` y `cabeza`.
+- Mientras exista un solo rol, una marca puesta con `set_config` dentro de `encadenar()` solo frena el salto accidental o por anidamiento, no un UPDATE deliberado de la aplicación (la marca es legible en `pg_proc.prosrc`). La garantía real es `current_user = crm_auditoria` en `proteger_cabeza`, que llega con los roles.
+- Tareas: T0-40 (`plataforma/db`: roles en las bases de prueba y migración con la credencial del migrador), T0-41 (`apps/worker`: deja de migrar con la credencial de la aplicación) y T0-42 (`plataforma/auditoria`: dueño `crm_auditoria`, `SECURITY DEFINER` y grants). La creación de los roles en `infra/`, `docker-compose.yml` y CI son archivos de control y los hace una persona.
 
 ## Consecuencias (si se elige A)
 
