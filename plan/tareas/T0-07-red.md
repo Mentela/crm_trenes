@@ -3,7 +3,7 @@ id: T0-07
 titulo: Red: ramal y km como fuente de verdad, PostGIS
 etapa: 0
 modulo: plataforma/red
-estado: lista
+estado: bloqueada
 depende: [T0-02]
 requisitos: [REQ-PLA-007]
 requiere_humano: false
@@ -41,3 +41,33 @@ Paquete `@crm/red` en `plataforma/red`, depende de `@crm/db` y `@crm/nucleo`. Si
 6. Tests (TDD, integración contra PostgreSQL + PostGIS real con `crearBaseDePrueba`): ida y vuelta km → coordenada → km con error < 10 m sobre un eje de prueba sobre el meridiano 60° O comparado con `ST_Project` geodésico; expresión en POSGAR 07 (y entrada en POSGAR 07); tramo entre dos km con 5.000 elementos sembrados en < 300 ms. Unit tests de la calibración.
 
 Fuera de alcance: carga de la red real (etapa 1), endpoints, mapas, y escritura auditada de la red (la hará `modulos/red` con auditoría y outbox).
+
+### Bloqueo: `pnpm verificar` falla por un test de `plataforma/db` (fuera del alcance de esta tarea)
+
+**Motivo.** El paquete quedó implementado y con sus 25 tests en verde, pero `pnpm verificar` falla en un test de otro paquete que esta tarea no puede tocar:
+
+```text
+FAIL plataforma/db/src/monorepo.test.ts > migraciones de todo el monorepo > db:migrar corre sobre el monorepo real contra DATABASE_URL
+Migraciones aplicadas alteradas:
+  - red/0001-ramales.sql está aplicada pero su archivo no existe
+Test Files  1 failed | 11 passed (12) · Tests  1 failed | 151 passed (152)
+```
+
+**Causa.** En `monorepo.test.ts` los tests comparten una sola base (`base`). Los primeros migran un monorepo de mentira con paquetes `plataforma/red`, `plataforma/auditoria`, `modulos/sucesos` y `modulos/material-rodante` (que deja registrada `red/0001-ramales.sql` en `plataforma.migraciones`); el último corre `db:migrar` sobre el monorepo real **contra esa misma base**. Mientras ningún paquete real migraba `red`, pasaba; en cuanto existe `plataforma/red/db/migraciones/`, el migrador ve una migración de `red` aplicada cuyo archivo no está y se niega a arrancar (que es lo correcto). Le va a pasar igual a T0-03 (`auditoria`) y a `modulos/sucesos`.
+
+**Arreglo propuesto (otra tarea, en `plataforma/db`):** que el test «db:migrar corre sobre el monorepo real» cree su propia base con `crearBaseDePrueba()` (y la cierre al final) en lugar de reusar `base`. No afloja nada: el test sigue exigiendo que la primera corrida aplique y la segunda aplique 0.
+
+**Intentos (3):**
+1. `pnpm verificar` completo contra `crm_t0_07`: lint, tipos, límites y trazabilidad en verde; falla solo ese test de `plataforma/db`.
+2. Confirmado que el camino real funciona: `pnpm --filter @crm/db db:migrar` contra `crm_t0_07` (base sin el monorepo de mentira) aplica `red/0001-lineas-ramales-estaciones.sql` y la segunda corrida aplica 0.
+3. Revisado `origin/desarrollo` actualizado (mergeado en esta rama) y las PR abiertas: nadie corrigió el test. La única salida dentro de `plataforma/red` sería copiar en `red/0001-ramales.sql` el contenido exacto del fixture de otro paquete, que es acomodar el esquema real a un defecto de un test: descartada.
+
+**Dónde quedó el código.** Siguiendo la regla de tareas bloqueadas, el código del módulo se descartó del último commit de esta rama, pero está completo en el historial de `tarea/T0-07`: commit «T0-07: paquete @crm/red con eje calibrado por puntos fijos» (más los tests del commit anterior). Para retomar, una vez arreglado el test de `plataforma/db`: revertir el commit «T0-07: tarea bloqueada…», `pnpm install` y `pnpm verificar`. Lo que había antes de descartarlo:
+- `plataforma/red/db/migraciones/0001-lineas-ramales-estaciones.sql`: `lineas`, `ramales` (`eje` 4326 y `eje_posgar` 5347 generada), `puntos_fijos` con la fracción mantenida por triggers (y recalibración al cambiar el eje) y `estaciones` por km.
+- `src/calibracion.ts` (interpolación km ↔ fracción, acepta progresivas descendentes del anexo III, rechaza calibraciones que no avanzan siempre en el mismo sentido), `src/ubicacion.ts` (`kmACoordenada`, `coordenadaAKm` con entrada WGS84 o POSGAR 07, `tramoEntre`, `enTramo`), `src/errores.ts`, `src/esquema.ts`, `src/geometria.ts`, `src/migraciones.ts`.
+- Medido: error contra la posición geodésica (`ST_Project`) de 1 cm a 30 cm sobre ejes en el meridiano central de la faja 5 y a 4° de él; tramo con 5.000 estaciones y 5.000 elementos en ~27 ms. Cobertura del paquete: 97 % de sentencias, 93 % de ramas.
+
+### Para la etapa 1 (anotado, no resuelto acá)
+
+- `plataforma/red` y el futuro `modulos/red` (PLAN.md) migrarían los dos el esquema `red` (el migrador deriva el esquema del nombre de la carpeta) y `descubrirFuentes` lo rechaza. Hay que decidir el nombre del esquema del módulo antes de crearlo.
+- REQ-RED (T0-21) pide coordenadas «en POSGAR 07 (faja que corresponda)»: esta tarea fija la faja 5 (EPSG 5347) como dice su objetivo; la salida por faja (EPSG 5343 a 5349 según la longitud) se suma en la etapa 1.

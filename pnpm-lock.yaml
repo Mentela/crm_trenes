@@ -63,18 +63,6 @@ importers:
         specifier: workspace:*
         version: link:../nucleo
 
-  plataforma/red:
-    dependencies:
-      '@crm/db':
-        specifier: workspace:*
-        version: link:../db
-      '@crm/nucleo':
-        specifier: workspace:*
-        version: link:../nucleo
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-
 packages:
 
   '@babel/helper-string-parser@7.29.15':
