@@ -1,37 +1,159 @@
-import { createRootRoute, createRoute, createRouter, notFound } from "@tanstack/react-router";
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  ErrorComponent,
+  type ErrorComponentProps,
+  getRouteApi,
+  Link,
+  notFound,
+  Outlet,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
+import { useEffect } from "react";
+import { clasesDeBoton } from "./componentes/Boton.tsx";
 import { moduloPorSlug } from "./logica/catalogo.ts";
+import { PantallaAcceso, PantallaRetorno } from "./paginas/Acceso.tsx";
 import { NoEncontrada } from "./paginas/NoEncontrada.tsx";
 import { PaginaModulo } from "./paginas/PaginaModulo.tsx";
 import { Panorama } from "./paginas/Panorama.tsx";
+import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
 import { SistemaDeDiseno } from "./paginas/SistemaDeDiseno.tsx";
+import { SoloLectura } from "./paginas/SoloLectura.tsx";
+import { AccesoDeSoloLectura, accesoPorVencimiento, exigirEscritura, exigirSesion } from "./sesion/guardas.ts";
+import { rutaDeRetorno } from "./sesion/retorno.ts";
+import type { MotivoDeAcceso, Sesion } from "./sesion/sesion.ts";
 import { Shell } from "./shell/Shell.tsx";
 
-// Rutas por código (sin generador): cada módulo que se habilite suma acá su subárbol bajo /modulos/<slug>.
+// Rutas por código (sin generador). Las pantallas sin sesión cuelgan de la raíz; todo lo demás, del layout `_app`,
+// que exige sesión. Cada módulo que se habilite suma su subárbol bajo /modulos/<slug>; sus rutas de escritura usan
+// `exigirEscritura` como la de alta.
 
-const raiz = createRootRoute({ component: Shell, notFoundComponent: NoEncontrada });
+export type ContextoDeRutas = { sesion: Sesion };
 
-const panorama = createRoute({ getParentRoute: () => raiz, path: "/", component: Panorama });
+const raiz = createRootRouteWithContext<ContextoDeRutas>()({ component: Outlet });
+
+// ---------- Sin sesión ----------
+
+type BusquedaDeAcceso = { motivo?: MotivoDeAcceso; volver?: string };
+
+const MOTIVOS: readonly MotivoDeAcceso[] = ["vencida", "salida", "error"];
+
+const acceso = createRoute({
+  getParentRoute: () => raiz,
+  path: "/acceso",
+  validateSearch: (busqueda: Record<string, unknown>): BusquedaDeAcceso => ({
+    ...(MOTIVOS.includes(busqueda.motivo as MotivoDeAcceso) ? { motivo: busqueda.motivo as MotivoDeAcceso } : {}),
+    ...(typeof busqueda.volver === "string" ? { volver: busqueda.volver } : {}),
+  }),
+  // Con sesión, el acceso no tiene nada que ofrecer: directo a donde iba.
+  beforeLoad: ({ context, search }) => {
+    if (context.sesion.usuario()) throw redirect({ href: rutaDeRetorno(search.volver), replace: true });
+  },
+  component: RutaDeAcceso,
+});
+
+const apiDeAcceso = getRouteApi("/acceso");
+
+function RutaDeAcceso() {
+  const { motivo, volver } = apiDeAcceso.useSearch();
+  const { sesion } = apiDeAcceso.useRouteContext();
+  return <PantallaAcceso motivo={motivo} volver={volver} alIngresar={() => sesion.ingresar(volver)} />;
+}
+
+const retorno = createRoute({
+  getParentRoute: () => raiz,
+  path: "/acceso/retorno",
+  component: RutaDeRetorno,
+});
+
+const apiDeRetorno = getRouteApi("/acceso/retorno");
+
+/** Vuelta de Keycloak: canjea el código (PKCE) y sigue a la ruta guardada, sin dejar el código en el historial. */
+function RutaDeRetorno() {
+  const { sesion } = apiDeRetorno.useRouteContext();
+  const navegar = useNavigate();
+  useEffect(() => {
+    sesion
+      .completarIngreso(window.location.href)
+      .then((ruta) => navegar({ href: ruta, replace: true }))
+      .catch(() => navegar({ to: "/acceso", search: { motivo: "error" }, replace: true }));
+  }, [sesion, navegar]);
+  return <PantallaRetorno />;
+}
+
+// ---------- Con sesión ----------
+
+const app = createRoute({
+  getParentRoute: () => raiz,
+  id: "_app",
+  beforeLoad: ({ context, location }) => exigirSesion(context.sesion, location),
+  component: Shell,
+  notFoundComponent: NoEncontrada,
+});
+
+const panorama = createRoute({ getParentRoute: () => app, path: "/", component: Panorama });
 
 const modulo = createRoute({
-  getParentRoute: () => raiz,
+  getParentRoute: () => app,
   path: "/modulos/$slug",
   beforeLoad: ({ params }) => {
     if (!moduloPorSlug(params.slug)) throw notFound();
   },
-  component: PaginaModulo,
+  component: Outlet,
 });
 
+const fichaDeModulo = createRoute({ getParentRoute: () => modulo, path: "/", component: PaginaModulo });
+
+/** Ruta de escritura: la guarda por rol deja afuera a la CNRT (REQ-PLA-006) y muestra «solo lectura». */
+const registroNuevo = createRoute({
+  getParentRoute: () => modulo,
+  path: "/nuevo",
+  beforeLoad: ({ context }) => exigirEscritura(context.sesion.usuario()),
+  component: RegistroNuevo,
+  errorComponent: ErrorDeEscritura,
+});
+
+function ErrorDeEscritura({ error }: ErrorComponentProps) {
+  const { slug } = getRouteApi("/_app/modulos/$slug/nuevo").useParams();
+  if (!(error instanceof AccesoDeSoloLectura)) return <ErrorComponent error={error} />;
+  return (
+    <SoloLectura
+      volver={
+        <Link to="/modulos/$slug" params={{ slug }} className={clasesDeBoton("secundario")}>
+          Volver al módulo
+        </Link>
+      }
+    />
+  );
+}
+
 const sistemaDeDiseno = createRoute({
-  getParentRoute: () => raiz,
+  getParentRoute: () => app,
   path: "/sistema-de-diseno",
   component: SistemaDeDiseno,
 });
 
+/** Cualquier otra dirección: «no encontramos esta página», dentro de la shell y con sesión. */
+const otra = createRoute({ getParentRoute: () => app, path: "$", component: NoEncontrada });
+
 export const router = createRouter({
-  routeTree: raiz.addChildren([panorama, modulo, sistemaDeDiseno]),
+  routeTree: raiz.addChildren([
+    acceso,
+    retorno,
+    app.addChildren([panorama, modulo.addChildren([fichaDeModulo, registroNuevo]), sistemaDeDiseno, otra]),
+  ]),
+  // La sesión real la pasa main.tsx a RouterProvider.
+  context: { sesion: undefined as unknown as Sesion },
   defaultNotFoundComponent: NoEncontrada,
   scrollRestoration: true,
 });
+
+/** Cuando la sesión vence con alguien adentro, la web vuelve al acceso y guarda dónde estaba. */
+export function alVencerLaSesion(): Promise<void> {
+  return router.navigate({ ...accesoPorVencimiento(router.state.location.href), replace: true });
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

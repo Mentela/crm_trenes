@@ -190,6 +190,38 @@
   color: color-mix(in oklab, var(--previ-celeste) 80%, var(--banda-texto));
 }
 
+/* Sesión: quién está conectado (nombre y rol) y «Salir». */
+.banda__usuario {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  max-width: var(--ancho-columna-amplia);
+  padding-left: var(--esp-4);
+  border-left: var(--borde) solid var(--banda-filete);
+  line-height: var(--interlinea-titulo);
+  white-space: nowrap;
+}
+
+/* Un nombre o una lista de roles largos se cortan con puntos suspensivos: la banda no se desborda. */
+.banda__usuario-nombre,
+.banda__usuario-rol {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.banda__usuario-nombre {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  color: var(--banda-texto);
+}
+
+.banda__usuario-rol {
+  font-size: var(--texto-leyenda);
+  color: var(--banda-texto-2);
+}
+
 /* ---------- Cuerpo: navegación y columna ---------- */
 
 .shell__cuerpo {
@@ -395,6 +427,28 @@
   padding-top: var(--esp-2);
 }
 
+/* En el teléfono, quién está conectado va arriba del menú (la banda no tiene lugar). */
+.cajon__usuario {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-0-5);
+  margin: var(--esp-3) var(--esp-3) 0;
+  padding: var(--esp-2-5) var(--esp-3);
+  border-radius: var(--r);
+  background: var(--superficie-2);
+  line-height: var(--interlinea-titulo);
+}
+
+.cajon__usuario-nombre {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+}
+
+.cajon__usuario-rol {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
 /* ---------- Encabezado de página ---------- */
 
 .encabezado {
@@ -454,7 +508,8 @@
 
   .banda__logo,
   .banda__lineas,
-  .hora-oficial {
+  .hora-oficial,
+  .banda__usuario {
     display: none;
   }
 
@@ -462,12 +517,18 @@
     display: block;
   }
 
-  .banda__tema {
+  .banda__marca {
+    gap: var(--esp-2-5);
+  }
+
+  .banda__tema,
+  .banda__salir {
     width: var(--alto-control);
     padding: 0;
   }
 
-  .banda__tema-texto {
+  .banda__tema-texto,
+  .banda__salir-texto {
     position: absolute;
     width: var(--borde);
     height: var(--borde);

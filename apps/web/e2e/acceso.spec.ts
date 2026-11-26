@@ -1,0 +1,169 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { claveDe, KeycloakFalso, type NombreDeUsuario } from "./oidc-falso.ts";
+
+// Journey de acceso (T0-13) a 375 y 1280 px: login OIDC con PKCE contra el realm `crm`, cliente HTTP con el token,
+// guardas por rol, sesión vencida y cierre de sesión. Keycloak lo atiende el Keycloak de prueba (oidc-falso.ts).
+
+const NORMAS_AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+const esTelefono = (page: Page) => (page.viewportSize()?.width ?? 0) < 960;
+
+async function sinViolacionesDeAxe(page: Page) {
+  const resultado = await new AxeBuilder({ page }).withTags(NORMAS_AXE).analyze();
+  const violaciones = resultado.violations.map(
+    (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`,
+  );
+  expect(violaciones).toEqual([]);
+}
+
+async function sinScrollHorizontal(page: Page) {
+  const { visible, total } = await page.evaluate(() => ({
+    visible: document.documentElement.clientWidth,
+    total: document.documentElement.scrollWidth,
+  }));
+  expect(total).toBe(visible);
+}
+
+/** Desde la pantalla de acceso: «Ingresar», el formulario de Keycloak y de vuelta en la web. */
+async function ingresarComo(page: Page, usuario: NombreDeUsuario, boton = "Ingresar") {
+  await page.getByRole("button", { name: boton }).click();
+  await expect(page.getByRole("heading", { name: /Keycloak de prueba/ })).toBeVisible();
+  await page.getByLabel("Usuario").fill(usuario);
+  await page.getByLabel("Contraseña").fill(claveDe(usuario));
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+}
+
+/** Nombre y rol de quien está conectado: en la banda (escritorio) o arriba del menú de módulos (teléfono). */
+async function quienSoy(page: Page) {
+  if (!esTelefono(page)) return page.getByRole("banner").locator(".banda__usuario");
+  await page.getByRole("button", { name: "Módulos" }).click();
+  return page.getByRole("dialog", { name: "Módulos" }).locator(".cajon__usuario");
+}
+
+let keycloak: KeycloakFalso;
+const autorizaciones: (string | null)[] = [];
+
+test.beforeEach(async ({ page }) => {
+  autorizaciones.length = 0;
+  keycloak = await new KeycloakFalso(page).instalar();
+  await page.route("**/api/salud", (ruta) => {
+    autorizaciones.push(ruta.request().headers().authorization ?? null);
+    return ruta.fulfill({ json: { estado: "ok" } });
+  });
+});
+
+test("login con el usuario de ejemplo del concesionario y logout", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/acceso\?volver=%2F$/);
+  await expect(page).toHaveTitle("Acceso · CRM ferroviario");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ingresá al CRM ferroviario");
+  await expect(page.getByRole("heading", { level: 2, name: "Qué ve cada cuenta" })).toBeVisible();
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  await ingresarComo(page, "concesionario");
+
+  // De vuelta en el panorama, con el código canjeado con PKCE y fuera de la URL.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
+  await expect(page).toHaveURL(/\/$/);
+  expect(keycloak.canjes).toEqual([{ pkceValido: true }]);
+  await expect(page.getByTestId("estado-servidor")).toHaveText(/En línea/);
+  // El cliente HTTP adjunta el token de acceso que emitió Keycloak.
+  expect(autorizaciones.at(-1)).toBe(`Bearer ${keycloak.tokensEmitidos.at(-1)}`);
+  const usuario = await quienSoy(page);
+  await expect(usuario).toContainText("Centro de Control");
+  await expect(usuario).toContainText("Concesionario");
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  if (esTelefono(page)) await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page).toHaveURL(/\/acceso\?motivo=salida/);
+  await expect(page.getByRole("status").filter({ hasText: "Cerraste la sesión" })).toBeVisible();
+  expect(keycloak.cierres).toHaveLength(1);
+  expect(keycloak.cierres[0]?.idTokenHint).toBeTruthy();
+  await sinViolacionesDeAxe(page);
+
+  // Sin sesión, la web vuelve a pedir el ingreso.
+  await page.goto("/modulos/sucesos");
+  await expect(page).toHaveURL(/\/acceso\?volver=%2Fmodulos%2Fsucesos$/);
+});
+
+test("REQ-PLA-006: el usuario CNRT no ve acciones de escritura", async ({ page }) => {
+  await page.goto("/modulos/sucesos");
+  await ingresarComo(page, "cnrt");
+
+  // Vuelve a la ruta que había pedido, sin la acción de alta.
+  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+  await expect(page.getByText("Sin habilitar")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Nuevo registro" })).toHaveCount(0);
+  const usuario = await quienSoy(page);
+  await expect(usuario).toContainText("Inspección CNRT");
+  await expect(usuario).toContainText("CNRT · solo lectura");
+  if (esTelefono(page)) await page.keyboard.press("Escape");
+
+  // Aunque llegue a la ruta de escritura con un enlace, la guarda por rol le muestra solo lectura.
+  await page.goto("/modulos/sucesos/nuevo");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tu acceso es de solo lectura");
+  await expect(page.getByText(/técnico 10\.2/)).toBeVisible();
+  await page.getByRole("link", { name: "Volver al módulo" }).click();
+  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+});
+
+test("REQ-PLA-006: el concesionario ve la acción de alta y llega a su ruta", async ({ page }) => {
+  await page.goto("/modulos/sucesos");
+  await ingresarComo(page, "concesionario");
+  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
+  await page.getByRole("link", { name: "Nuevo registro" }).click();
+  await expect(page).toHaveURL(/\/modulos\/sucesos\/nuevo$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nuevo registro · Sucesos y emergencias");
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+});
+
+test("sesión vencida → vuelve al login sin perder la ruta", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/modulos/sucesos?pagina=2");
+  await ingresarComo(page, "concesionario");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+
+  // Keycloak cerró la sesión (inactividad): el token vence y el refresco ya no se acepta.
+  keycloak.refrescoHabilitado = false;
+  await page.clock.fastForward("05:30");
+
+  await expect(page).toHaveURL(/\/acceso\?motivo=vencida&volver=%2Fmodulos%2Fsucesos%3Fpagina%3D2$/);
+  const aviso = page.getByRole("alert").filter({ hasText: "Tu sesión venció" });
+  await expect(aviso).toContainText("Sucesos y emergencias");
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  keycloak.refrescoHabilitado = true;
+  await ingresarComo(page, "concesionario", "Ingresar de nuevo");
+  await expect(page).toHaveURL(/\/modulos\/sucesos\?pagina=2$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+});
+
+test("si la API rechaza el token y no se puede renovar, vuelve al login sin perder la ruta", async ({ page }) => {
+  await page.goto("/");
+  await ingresarComo(page, "concesionario");
+  await expect(page.getByTestId("estado-servidor")).toHaveText(/En línea/);
+
+  keycloak.refrescoHabilitado = false;
+  await page.route("**/api/salud", (ruta) => ruta.fulfill({ status: 401, json: {} }));
+  await page.reload();
+  await expect(page).toHaveURL(/\/acceso\?motivo=vencida&volver=%2F$/);
+  await expect(page.getByRole("alert")).toContainText("volvés al panorama");
+});
+
+test("si Keycloak devuelve un error al volver, el acceso lo dice y permite reintentar", async ({ page }) => {
+  await page.goto("/acceso/retorno?error=access_denied&state=desconocido");
+  await expect(page).toHaveURL(/\/acceso\?motivo=error$/);
+  await expect(page.getByRole("alert")).toContainText("No pudimos completar el ingreso");
+  await ingresarComo(page, "operador", "Reintentar el ingreso");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
+  await sinViolacionesDeAxe(page);
+});

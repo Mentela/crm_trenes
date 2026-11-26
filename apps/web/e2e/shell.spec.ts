@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { conSesionIniciada } from "./oidc-falso.ts";
 
 // Smoke de la shell a 375 y 1280 px (proyectos de playwright.config.ts) con axe en WCAG 2.2 AA (ADR 0005).
 // La API se simula por test: el smoke de la web no depende de que la API esté levantada.
@@ -32,7 +33,10 @@ async function contornoDeFoco(page: Page) {
   });
 }
 
+// La shell exige sesión (T0-13): cada test arranca con la del concesionario ya iniciada. El journey de acceso está
+// en acceso.spec.ts.
 test.beforeEach(async ({ page }) => {
+  await conSesionIniciada(page, "concesionario");
   await page.route("**/api/salud", (ruta) => ruta.fulfill({ json: { estado: "ok" } }));
 });
 
