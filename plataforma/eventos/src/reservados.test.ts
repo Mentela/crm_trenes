@@ -31,6 +31,13 @@ describe("datos reservados", () => {
     expect(quitarReservados({ a: null, b: [1, "x"] }, ["a.b", "b.c"])).toEqual({ a: null, b: [1, "x"] });
   });
 
+  it("una ruta que apunta a un prototipo no toca nada fuera de los datos", () => {
+    const resultado = quitarReservados({ a: 1 }, ["__proto__.toString", "constructor.prototype"]);
+    expect(resultado).toEqual({ a: 1 });
+    expect(typeof Object.prototype.toString).toBe("function");
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+  });
+
   it("sin rutas devuelve una copia igual", () => {
     const resultado = quitarReservados(datos, []);
     expect(resultado).toEqual(datos);

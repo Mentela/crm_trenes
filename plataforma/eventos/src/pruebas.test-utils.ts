@@ -52,7 +52,7 @@ export async function crearReceptor() {
     pedido.on("data", (parte: Buffer) => partes.push(parte));
     pedido.on("end", () => {
       recibidos.push({
-        metodo: pedido.method ?? "",
+        metodo: String(pedido.method),
         headers: pedido.headers,
         cuerpo: Buffer.concat(partes).toString("utf8"),
       });
