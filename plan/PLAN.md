@@ -19,7 +19,7 @@ Lo leen las personas y los agentes. El orden sale de los plazos del pliego, no d
 | TRA    | Planificación y supervisión del tráfico                         | `modulos/trafico`                | 2     | Técnico 3.1, 9.1, 9.2                       | Posición simulada             |
 | STC    | Integración con el control de trenes (adaptador + simulador)    | `modulos/stc`                    | 2     | Técnico 9.3.1 inc. 3                        | Simulado                      |
 | ACC    | Acceso abierto y operadores                                     | `modulos/acceso`                 | 2     | Contrato 7.2; técnico 5.4 a 5.6             | Fiscalización hecha           |
-| PEA    | Peaje y servicios                                               | `modulos/peaje`                  | 2     | Contrato 13; técnico 6                      | —                             |
+| PEA    | Peaje y servicios                                               | `modulos/peaje`                  | 1 (REQ-PEA-001) y 2 | Contrato 13; técnico 6                      | —                             |
 | REG    | Regulatorio (informes, inspecciones, sumarios)                  | `modulos/regulatorio`            | 3     | Contrato 24, 25, 32; anexo IV               | Informe mensual parcial       |
 | PER    | Personal y habilitaciones                                       | `modulos/personal`               | 3     | Contrato 20; convenios del anexo 4          | Parcial                       |
 | SGS    | SGSO y calidad                                                  | `modulos/sgso`                   | 3     | Contrato 7.5; Res. 170/2018                 | Capacitación y simulacros     |

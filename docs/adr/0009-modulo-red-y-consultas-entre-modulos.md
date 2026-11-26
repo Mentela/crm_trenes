@@ -33,14 +33,14 @@ Al planificar la etapa 1 (T0-30) aparecen dos decisiones que el plan raíz no re
 - `plataforma/red` (esquema `red`) sigue siendo el núcleo de ubicación y es dueño de **líneas, ramales, eje, puntos fijos y estaciones como punto de la red** (ramal, km, nombre). No hay una segunda tabla de estaciones: el módulo guarda los atributos de la estación con el `id` de `red.estaciones` como referencia.
 - `plataforma/red` suma (una tarea propia, antes de cualquier tarea del módulo que cargue ramales):
   - **eje opcional**: un ramal se puede dar de alta sin georreferenciar (todo sigue funcionando por km; la conversión a coordenadas devuelve «sin eje»). El eje real llega después y recalibra.
-  - **vigencia** de la calibración: los puntos fijos y el eje guardan `vigente_desde` y no se pisan; la conversión km ↔ coordenadas recibe la fecha (REQ-RED-003 y REQ-RED-033).
+  - **vigencia** de la calibración y de las estaciones: los puntos fijos, el eje y el km de cada estación guardan `vigente_desde` (y la baja) y no se pisan; la conversión km ↔ coordenadas y `tramoEntre` reciben la fecha, y una ubicación guardada antes de un cambio de progresivas se sigue leyendo con la versión vigente a su fecha (REQ-RED-003 y REQ-RED-033).
   - funciones de escritura que reciben la transacción del llamador (sin auditoría propia); `modulos/red-ferroviaria` las llama dentro de su caso de uso, que audita y publica.
   - la salida de coordenadas en la faja POSGAR 07 que corresponda.
 
 ### 2. Puerto de consulta
 
 - **Dónde:** la interfaz y sus tipos van en `contratos.ts` del módulo dueño (por ejemplo `ConsultasDeRed`); la implementación, en `src/consultas.ts` del mismo módulo, con una fábrica `crearConsultasDeRed()`. `contratos.ts` solo puede tener tipos, eventos e interfaces de puertos, más funciones puras de `dominio/`; nunca reexporta la implementación.
-- **Firma:** cada método es `async`, recibe primero el ejecutor (`Kysely` o `Transaction` de `@crm/db`) para que una validación de alta lea dentro de la misma transacción, y después un objeto con la **fecha de vigencia explícita** (sin «ahora» implícito). Devuelve objetos planos de solo lectura, sin tipos de Kysely ni filas de la base.
+- **Firma:** cada método es `async`, recibe primero el ejecutor como `Conexion` (`QueryExecutorProvider`, el mismo tipo que ya usa `@crm/red`: acepta el `Kysely` o la `Transaction` del consumidor sin importar con qué tablas está tipado; la implementación tipa las suyas por dentro) para que una validación de alta lea dentro de la misma transacción, y después un objeto con la **fecha de vigencia explícita** (sin «ahora» implícito). Devuelve objetos planos de solo lectura, sin tipos de Kysely ni filas de la base.
 - **Alcance:** el puerto devuelve datos maestros de la red, que no son reservados; no filtra por el usuario. Autorizar es tarea del caso de uso consumidor, que ya controla el alcance de su propio recurso. **Nunca** sale un dato personal reservado por un puerto.
 - **Estabilidad:** la interfaz puede crecer agregando métodos o campos opcionales; quitar o cambiar uno es un cambio incompatible que actualiza a todos los consumidores en la misma tarea del dueño. Por eso el puerto nace con lo mínimo que usan los primeros consumidores (tramo, alcance, jurisdicción) y crece con las tareas que agregan cada dato.
 - **Pruebas:** el consumidor prueba contra una implementación en memoria de la interfaz, escrita en sus propios tests. El dueño prueba su implementación contra la base.
@@ -54,7 +54,13 @@ Al planificar la etapa 1 (T0-30) aparecen dos decisiones que el plan raíz no re
 
 ### 4. Autorización por responsables del tramo (REQ-RED-006)
 
-La plataforma no puede importar módulos. Para que la autorización por recurso use «quién mantiene y opera el tramo», `plataforma/identidad` **define** una interfaz (`ResponsablesDeUbicacion`: dada una ubicación y una fecha, qué empresas la mantienen y operan), `modulos/red-ferroviaria` la **implementa** y las apps la **inyectan** al armar la autorización. Es inversión de dependencias, no un import de un módulo. La tarea de `plataforma/identidad` requiere una persona (es SIEMPRE_HUMANO).
+La plataforma no puede importar módulos, y la autorización de `@crm/identidad` es sincrónica y filtra los listados en SQL con el `Alcance` (empresas, líneas, ramales). REQ-RED-006 pide la pregunta inversa a «quién mantiene este punto»: **qué ramales le tocan a una empresa**, para que un subcontratista vea solo los suyos. Por eso:
+
+- `plataforma/identidad` **define** una interfaz `AsignacionesDeRed` con `ramalesAsignados(conexion, { empresa, fecha })`, que devuelve la lista de `{ linea, ramal }` que esa empresa mantiene u opera a esa fecha. `modulos/red-ferroviaria` la **implementa** (sale de los responsables de cada tramo) y las apps la **inyectan** al registrar el plugin de identidad. Es inversión de dependencias, no un import de un módulo.
+- El plugin la resuelve **una vez por request**, de forma asíncrona, al armar `usuario.alcance`, para las empresas cuyo alcance por ramal se deriva de la red (subcontratistas de ramal). `exigir`, `puede` y `filtroDeAlcance` siguen siendo sincrónicas y puras, y los listados se siguen filtrando en SQL.
+- Solo **achica** el alcance: nunca suma una empresa ni una línea que el token no tenga. Si la consulta falla, el alcance queda vacío (se niega; nunca se abre).
+- La granularidad es el **ramal**. Un responsable por tramo de km dentro de un ramal queda registrado en el módulo, pero la autorización por rango de km queda para cuando un caso real lo pida (con un ADR nuevo).
+- La tarea de `plataforma/identidad` requiere una persona (es SIEMPRE_HUMANO).
 
 ## Consecuencias
 
