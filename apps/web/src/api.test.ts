@@ -1,0 +1,92 @@
+import { describe, expect, it, vi } from "vitest";
+import { crearClienteHttp, ErrorDeApi, obtenerSalud } from "./api.ts";
+
+type Llamada = { ruta: string; autorizacion: string | null; accept: string | null };
+
+/** Un fetch de prueba que responde según el token que recibe y anota cada llamada. */
+function servidor(responder: (autorizacion: string | null) => number) {
+  const llamadas: Llamada[] = [];
+  const fetch = vi.fn(async (ruta: string | URL | Request, init?: RequestInit) => {
+    const encabezados = new Headers(init?.headers);
+    const autorizacion = encabezados.get("authorization");
+    llamadas.push({ ruta: String(ruta), autorizacion, accept: encabezados.get("accept") });
+    const estado = responder(autorizacion);
+    return new Response(estado === 200 ? JSON.stringify({ estado: "ok" }) : "{}", { status: estado });
+  });
+  return { fetch: fetch as unknown as typeof globalThis.fetch, llamadas };
+}
+
+function sesion(tokens: (string | null)[], renovacion = true) {
+  let i = 0;
+  return {
+    token: vi.fn(() => tokens[Math.min(i, tokens.length - 1)] ?? null),
+    renovar: vi.fn(async () => {
+      i += 1;
+      return renovacion;
+    }),
+    alVencer: vi.fn(),
+  };
+}
+
+describe("cliente HTTP de la API", () => {
+  it("adjunta el token de acceso de la sesión como Bearer y pide JSON", async () => {
+    const { fetch, llamadas } = servidor(() => 200);
+    const pedir = crearClienteHttp({ ...sesion(["tok-1"]), fetch });
+    const respuesta = await pedir("/api/salud");
+    expect(respuesta.status).toBe(200);
+    expect(llamadas).toEqual([{ ruta: "/api/salud", autorizacion: "Bearer tok-1", accept: "application/json" }]);
+  });
+
+  it("sin sesión no inventa un encabezado de autorización", async () => {
+    const { fetch, llamadas } = servidor(() => 200);
+    await crearClienteHttp({ ...sesion([null]), fetch })("/api/salud");
+    expect(llamadas[0]?.autorizacion).toBeNull();
+  });
+
+  it("ante un 401 renueva el token una vez y repite el pedido con el token nuevo", async () => {
+    const { fetch, llamadas } = servidor((a) => (a === "Bearer tok-2" ? 200 : 401));
+    const s = sesion(["tok-1", "tok-2"]);
+    const respuesta = await crearClienteHttp({ ...s, fetch })("/api/salud");
+    expect(respuesta.status).toBe(200);
+    expect(llamadas.map((l) => l.autorizacion)).toEqual(["Bearer tok-1", "Bearer tok-2"]);
+    expect(s.renovar).toHaveBeenCalledTimes(1);
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("si no puede renovar, da la sesión por vencida y devuelve el 401", async () => {
+    const { fetch, llamadas } = servidor(() => 401);
+    const s = sesion(["tok-1"], false);
+    const respuesta = await crearClienteHttp({ ...s, fetch })("/api/salud");
+    expect(respuesta.status).toBe(401);
+    expect(llamadas).toHaveLength(1);
+    expect(s.alVencer).toHaveBeenCalledTimes(1);
+  });
+
+  it("si el token renovado también recibe 401, da la sesión por vencida sin reintentar en bucle", async () => {
+    const { fetch, llamadas } = servidor(() => 401);
+    const s = sesion(["tok-1", "tok-2"]);
+    const respuesta = await crearClienteHttp({ ...s, fetch })("/api/salud");
+    expect(respuesta.status).toBe(401);
+    expect(llamadas).toHaveLength(2);
+    expect(s.alVencer).toHaveBeenCalledTimes(1);
+  });
+
+  it("un 401 sin haber mandado token no es una sesión vencida", async () => {
+    const { fetch } = servidor(() => 401);
+    const s = sesion([null]);
+    expect((await crearClienteHttp({ ...s, fetch })("/api/salud")).status).toBe(401);
+    expect(s.renovar).not.toHaveBeenCalled();
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("obtenerSalud usa el cliente indicado y traduce un error en ErrorDeApi", async () => {
+    const ok = servidor(() => 200);
+    await expect(obtenerSalud(undefined, crearClienteHttp({ ...sesion(["t"]), fetch: ok.fetch }))).resolves.toEqual({
+      estado: "ok",
+    });
+    const caido = servidor(() => 503);
+    await expect(
+      obtenerSalud(undefined, crearClienteHttp({ ...sesion(["t"]), fetch: caido.fetch })),
+    ).rejects.toBeInstanceOf(ErrorDeApi);
+  });
+});

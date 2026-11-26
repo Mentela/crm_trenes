@@ -1,14 +1,16 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
 import { clasesDeBoton } from "../componentes/Boton.tsx";
 import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
 import { Insignia } from "../componentes/Insignia.tsx";
 import { Panel } from "../componentes/Panel.tsx";
 import { AREAS, etapaPorNumero, moduloPorSlug } from "../logica/catalogo.ts";
+import { Escritura } from "../sesion/contexto.tsx";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import { ICONO_DE_MODULO } from "../shell/iconos.ts";
 import "./paginas.css";
 
-const ruta = getRouteApi("/modulos/$slug");
+const ruta = getRouteApi("/_app/modulos/$slug");
 
 /**
  * Página de un módulo. Mientras el módulo no tiene pantallas, muestra su ficha (de dónde sale y cuándo llega)
@@ -36,7 +38,18 @@ export function PaginaModulo() {
             ({etapa?.ventana}).
           </>
         }
-        extra={<Insignia>Sin habilitar</Insignia>}
+        extra={
+          <>
+            <Insignia>Sin habilitar</Insignia>
+            {/* La acción de escritura del módulo: la CNRT no la ve (REQ-PLA-006). */}
+            <Escritura>
+              <Link to="/modulos/$slug/nuevo" params={{ slug }} className={clasesDeBoton("primario")}>
+                <Plus aria-hidden="true" />
+                Nuevo registro
+              </Link>
+            </Escritura>
+          </>
+        }
       />
       <div className="modulo">
         <Panel titulo="Pantallas" alRas>
