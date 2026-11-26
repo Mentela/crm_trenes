@@ -1,0 +1,20 @@
+{
+  "name": "@crm/informes",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Informes reproducibles: plantilla versionada y datos con fecha de corte a un PDF determinista, guardado con su huella",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/archivos": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "kysely": "0.29.9",
+    "pdf-lib": "1.17.1"
+  }
+}
