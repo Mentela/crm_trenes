@@ -76,3 +76,9 @@ export async function crearReceptor() {
     },
   };
 }
+
+/**
+ * Opciones de desarrollo del despachador para los tests que entregan al receptor local (http y 127.0.0.1).
+ * En producción `crearDespachador` las rechaza.
+ */
+export const desarrollo = { permitirHttp: true, permitirRedPrivada: true } as const;
