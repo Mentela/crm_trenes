@@ -3,7 +3,7 @@ id: T0-30
 titulo: Planificar las tareas de la etapa 1
 etapa: 0
 modulo: plan/tareas
-estado: lista
+estado: hecha
 depende: [T0-20, T0-21, T0-22, T0-23]
 requisitos: []
 requiere_humano: true
@@ -186,3 +186,30 @@ Observaciones para quien acepte el plan:
 - `requiere_humano`: lo reemplaza la instrucción 8. Las importaciones de los listados del pliego (T1-03, T1-07 a T1-13, T1-53) cargan datos públicos del pliego en tests y fixtures; la carga en producción queda como paso operativo aparte.
 - REQ-SUC-033 guarda el número del boletín de precaución de BOL (etapa 2) como dato; no espera al módulo de boletines.
 - Las tareas de pantallas dependen del marco tipo panel (T0-32 a T0-35) y del login (T0-13), que siguen abiertas en la etapa 0.
+
+### Plan escrito (2026-11-26, agente autónomo)
+
+Escritos los 85 archivos `plan/tareas/T1-01-*.md` a `T1-85-*.md` aplicando las 19 instrucciones del desbloqueo. Donde el borrador de arriba las contradice, mandan las instrucciones y los archivos `T1-NN`: **el borrador queda como historia y sus ids no corresponden a los nuevos.**
+
+**Reparto (85 tareas, 16 con `requiere_humano: true`):** `plataforma/red` 1 (T1-01), `modulos/red-ferroviaria` 19 (T1-02 a T1-17, T1-41, T1-70, T1-71), `modulos/sucesos` 27 (T1-18 a T1-40, T1-72 a T1-75), `modulos/bienes` 6 (T1-42 a T1-45, T1-76, T1-77), `modulos/ambiente` 12 (T1-46 a T1-55, T1-78, T1-79), `plataforma/db` 1 (T1-56), `plataforma/ui` 1 (T1-57), `modulos/peaje` 1 (T1-58), `modulos/acceso` 2 (T1-59, T1-80), `modulos/stc` 1 (T1-81), `modulos/trafico` 1 (T1-82), `plataforma/identidad` 1 (T1-83), `apps/api` 3 (T1-60, T1-61, T1-84), `apps/worker` 2 (T1-62, T1-85), `apps/web` 7 (T1-63 a T1-69). Las `requiere_humano` son T1-70 a T1-85.
+
+**Verificado con un script sobre los datos de los 85 archivos** (resultado en la PR):
+
+- Los 93 requisitos de la etapa 1 de `plan/requisitos/` tienen al menos una tarea, y ninguna tarea lista un requisito de otra etapa.
+- Cada tarea tiene un solo `modulo`, válido para `RE_MODULO`; títulos y nombres de archivo pasan `RE_TITULO` y `RE_ARCHIVO` (título más largo: 119 caracteres).
+- Las dependencias no tienen ciclos, solo nombran tareas T1 y todas nacen `estado: lista`.
+- Ninguna tarea automática depende (directa ni indirectamente) de una `requiere_humano`, y cada `requiere_humano` depende de todas las automáticas de su módulo, así que va al final de su cadena.
+- La primera tarea de cada módulo nuevo (T1-02, T1-18, T1-42, T1-46, T1-58, T1-59, T1-81, T1-82) crea `SPEC.md`, el esqueleto y el `package.json`, y las demás tareas del módulo dependen de ella.
+- Cada requisito que aparece en varias tareas tiene una única última tarea en el grafo (desciende de todas las otras que lo listan): esa lo pasa a `hecho` y las anteriores lo dejan `en-curso`, como dice el criterio de aceptación de cada archivo.
+
+**Decisiones menores al escribirlo:**
+
+1. **Montaje temprano.** El esqueleto de cada módulo ya exporta la fábrica de su plugin HTTP y las listas `suscriptores` y `tareas` de `src/worker.ts`; `apps/api` (T1-60) y `apps/worker` (T1-62) los montan una sola vez y las tareas siguientes del módulo solo suman. Por eso T1-60 depende de los esqueletos y de las primeras tareas que piden el puerto (T1-22 en sucesos, T1-42 en bienes), no de todas las rutas. Si una tarea futura agrega otro puerto a una fábrica, necesita su propia tarea de `apps/*`.
+2. **REQ-RED-006 (instrucción 5 frente a la 9).** La inyección de `AsignacionesDeRed` no va en la tarea de composición (T1-60) sino en T1-84, aparte y con `requiere_humano`: de T1-60 dependen tareas automáticas de la web, y si dependiera de la tarea de `plataforma/identidad` (T1-83, humana) violaría la instrucción 9. Red ferroviaria implementa `ramalesAsignados` en T1-06 con la firma exacta del ADR 0009 §4, sin importar `@crm/identidad`. T1-84 cierra el requisito.
+3. **Separar lo humano de lo automático (instrucción 8).** Lo que fija o hace caducar un derecho o sale hacia una autoridad quedó humano; el registro, el reloj y el cálculo, en tareas automáticas: parte diario y registro semestral (contenido T1-36; plantilla y envío T1-72); hecho relevante, arrollamiento y pasajeros (registros y relojes T1-27, T1-31 y T1-32; comunicaciones T1-73); fuerza mayor y aseguradora (relojes T1-19; presentaciones T1-74); bienes (relevamiento y reloj T1-44; cierre del informe y observaciones T1-76; inventario firmado T1-77); ambiente (versiones y acto de la AC T1-47, documentos T1-48; presentación T1-78; clasificación y reloj T1-49, pedidos T1-54; comunicaciones T1-79); acceso (convenios y reloj T1-59; procedimiento y modelo T1-80). Registrar una constancia o un acto que llega de afuera no se tomó como producto ante la autoridad; generar o enviar el texto, sí. Desafectación (T1-70) e inventario de inicio con discrepancias (T1-71) quedaron enteras como humanas.
+4. **Tope de 85.** Para entrar se unieron las rutas HTTP con su caso de uso en sucesos, bienes, ambiente, peaje y acceso (red conserva su tarea de rutas, T1-15, que trae `GET /red/ramales`), y se juntaron tareas chicas del mismo módulo (plan de respuesta con simulacros y capacitación; recursos y contactos con los avisos; residuos con gestión social; SGAS con licencias y legajos). Se partieron: T1-02 del borrador en tres (esqueleto y tramos T1-02, progresivas T1-03, límites y puerto T1-04); el esquema de sucesos en dos (T1-21, T1-23); el expediente en cuatro (T1-24, T1-25, T1-29 y la investigación T1-30); el tablero en dos (T1-34, T1-35); y cada pantalla grande de sucesos por separado (T1-26, T1-37, T1-38, T1-39).
+5. **Peaje en sucesos (REQ-SUC-036).** La exposición de referencia usa escenarios de peaje propios de sucesos y no depende de `modulos/peaje`, para no frenar el camino crítico.
+6. **Exportación (REQ-PLA-011, SUC-016, AMB-021).** `plataforma/db` (T1-56) exporta un esquema con manifiesto de huellas; cada módulo prueba la suya con esa función (T1-54, T1-75) y `apps/api` (T1-61) arma la completa con la cadena de auditoría.
+7. **Orden de sucesos (instrucción 16).** Dominio (T1-18 a T1-20), base (T1-21) y alta (T1-22) primero; enseguida el evento del cruce irregular (T1-25), del que depende T1-41 en red ferroviaria, y la primera pantalla (T1-26), para que `apps/web` monte sucesos temprano (T1-65). Los incidentes de ambiente (T1-52) solo esperan el alta.
+
+**Instrucciones encontradas en el contenido:** el apartado «Desbloqueo» de estas Notas da instrucciones para escribir el plan. Es parte de la especificación de T0-30 integrada a `desarrollo` con la PR #32 y se aplicó como criterio del plan, sin salir del alcance de la tarea. No se siguió ninguna otra instrucción encontrada en fuentes, código o requisitos.
