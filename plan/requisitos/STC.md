@@ -183,7 +183,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Obligación: Publicar y mantener las especificaciones mínimas con las que los sistemas de los operadores interactúan con el SGCTF
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: La especificación (contrato de la API y esquemas de los eventos y mensajes) se genera desde el código con versión; un test de contrato falla si la implementación no la cumple; un cambio incompatible en una versión publicada falla la compuerta salvo que suba la versión mayor; los ejemplos de la especificación se validan contra sus esquemas; un operador puede probar contra el simulador (REQ-STC-003) con la misma interfaz
-- Etapa: 1
+- Etapa: 2 (pasado desde la etapa 1 el 2026-11-26, por la revisión de la planificación: probar contra el simulador de REQ-STC-003, que es de la etapa 2; la etapa 1 no se podría cerrar)
 - Estado: pendiente
 
 ### REQ-STC-021 · Aviso de cambio de sistema con 3 meses
