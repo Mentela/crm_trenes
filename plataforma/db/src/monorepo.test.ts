@@ -87,17 +87,25 @@ describe("migraciones de todo el monorepo", () => {
   });
 
   it("db:migrar corre sobre el monorepo real contra DATABASE_URL", async () => {
-    const bin = fileURLToPath(new URL("../bin/migrar.ts", import.meta.url));
-    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", bin], {
-      cwd: path.dirname(path.dirname(bin)),
-      env: { ...process.env, DATABASE_URL: base.url },
-    });
+    // Base propia: la compartida ya tiene registradas las migraciones del monorepo de mentira (red/0001-ramales,
+    // auditoria/0001-registros…). Si un paquete real migra el mismo esquema, el migrador ve una migración
+    // aplicada sin archivo y se niega a arrancar, con razón (lo encontró T0-07).
+    const propia = await crearBaseDePrueba();
+    try {
+      const bin = fileURLToPath(new URL("../bin/migrar.ts", import.meta.url));
+      const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", bin], {
+        cwd: path.dirname(path.dirname(bin)),
+        env: { ...process.env, DATABASE_URL: propia.url },
+      });
 
-    expect(stdout).toMatch(/migraciones: \d+ aplicada\(s\)/);
-    const segunda = await promisify(execFile)(process.execPath, ["--import", "tsx", bin], {
-      cwd: path.dirname(path.dirname(bin)),
-      env: { ...process.env, DATABASE_URL: base.url },
-    });
-    expect(segunda.stdout).toMatch(/migraciones: 0 aplicada\(s\)/);
+      expect(stdout).toMatch(/migraciones: \d+ aplicada\(s\)/);
+      const segunda = await promisify(execFile)(process.execPath, ["--import", "tsx", bin], {
+        cwd: path.dirname(path.dirname(bin)),
+        env: { ...process.env, DATABASE_URL: propia.url },
+      });
+      expect(segunda.stdout).toMatch(/migraciones: 0 aplicada\(s\)/);
+    } finally {
+      await propia.cerrar();
+    }
   });
 });

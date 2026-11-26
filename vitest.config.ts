@@ -8,6 +8,8 @@ export default defineConfig({
     include: ["{apps,plataforma,modulos}/**/*.test.{ts,tsx}", "herramientas/**/*.test.mjs"],
     exclude: ["**/node_modules/**", "**/e2e/**", "**/dist/**"],
     environment: "node",
+    // Sin DATABASE_URL en el entorno, la base de `pnpm infra` (CI y los agentes pasan la suya).
+    env: { DATABASE_URL: process.env.DATABASE_URL ?? "postgres://crm:crm@localhost:5432/crm" },
     coverage: {
       provider: "v8",
       include: ["plataforma/*/src/**", "modulos/*/src/dominio/**"],
