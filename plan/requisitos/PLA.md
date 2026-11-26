@@ -61,7 +61,7 @@
 - Plazo y multa: —
 - Criterio de aceptación: Toda ubicación se guarda por ramal y km; las coordenadas se derivan del eje calibrado y se pueden expresar en POSGAR 07
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-008 · Evidencias inalterables
 
