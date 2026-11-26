@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { obtenerSalud } from "../api.ts";
 import { Boton } from "../componentes/Boton.tsx";
+import { Esqueleto } from "../componentes/Esqueleto.tsx";
 import { Insignia, type TonoInsignia } from "../componentes/Insignia.tsx";
 import { Panel } from "../componentes/Panel.tsx";
 import { type Columna, Tabla } from "../componentes/Tabla.tsx";
@@ -41,9 +42,14 @@ function EstadoServidor() {
   });
 
   if (salud.isPending) {
+    // Esqueleto con la forma de lo que va a llegar (la insignia y la nota), no un spinner (T0-35).
     return (
-      <p className="servidor" role="status">
-        <Insignia>Consultando el servidor…</Insignia>
+      <p className="servidor" data-testid="servidor-cargando">
+        <span role="status" className="oculto-visual">
+          Consultando el servidor…
+        </span>
+        <Esqueleto forma="insignia" ancho="corto" />
+        <Esqueleto ancho="medio" />
       </p>
     );
   }

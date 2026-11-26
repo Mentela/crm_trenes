@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Esqueleto } from "./Esqueleto.tsx";
 import { EstadoError } from "./EstadoError.tsx";
 import { EstadoVacio } from "./EstadoVacio.tsx";
 import "./tabla.css";
@@ -94,7 +95,7 @@ export function Tabla<T>({ titulo, tituloVisible = false, columnas, claveDeFila,
                 <tr key={i}>
                   {columnas.map((c) => (
                     <td key={c.clave}>
-                      <span className="tabla__esqueleto" aria-hidden="true" />
+                      <Esqueleto ancho="largo" />
                     </td>
                   ))}
                 </tr>

@@ -67,7 +67,9 @@
   gap: var(--esp-2-5);
 }
 
-.cargando__linea {
+/* ---------- Esqueleto: la pieza base de toda carga (T0-35) ---------- */
+
+.esqueleto {
   display: block;
   height: var(--esqueleto-alto);
   border-radius: var(--r-pildora);
@@ -76,20 +78,35 @@
   animation: esqueleto var(--dur-esqueleto) ease-in-out infinite;
 }
 
-.cargando__linea--completo {
+.esqueleto--insignia {
+  display: inline-block;
+  height: var(--alto-insignia);
+  vertical-align: middle;
+}
+
+.esqueleto--completo {
   width: 100%;
 }
 
-.cargando__linea--largo {
+.esqueleto--largo {
   width: 82%;
 }
 
-.cargando__linea--medio {
+.esqueleto--medio {
   width: 56%;
 }
 
+.esqueleto--corto {
+  width: 32%;
+}
+
+/* Una insignia mide lo que su texto: el esqueleto toma el ancho de una insignia típica. */
+.esqueleto--insignia.esqueleto--corto {
+  width: var(--ancho-minimo-columna);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cargando__linea {
+  .esqueleto {
     animation: none;
   }
 }

@@ -60,11 +60,3 @@
 .tabla .tabla__celda--amplia {
   min-width: var(--ancho-columna-amplia);
 }
-
-.tabla__esqueleto {
-  display: block;
-  height: var(--esqueleto-alto);
-  width: 70%;
-  border-radius: var(--r-pildora);
-  background: var(--superficie-2);
-}

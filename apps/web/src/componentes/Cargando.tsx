@@ -1,3 +1,4 @@
+import { type AnchoDeEsqueleto, Esqueleto } from "./Esqueleto.tsx";
 import "./estados.css";
 
 type Props = {
@@ -7,9 +8,9 @@ type Props = {
   lineas?: number;
 };
 
-const ANCHOS = ["completo", "largo", "medio"] as const;
+const ANCHOS: readonly AnchoDeEsqueleto[] = ["completo", "largo", "medio"];
 
-/** Esqueleto en lugar de un spinner en medio del contenido; anuncia la carga una sola vez. */
+/** Esqueleto de una región en lugar de un spinner en medio del contenido; anuncia la carga una sola vez. */
 export function Cargando({ etiqueta = "Cargando…", lineas = 3 }: Props) {
   return (
     <div className="cargando">
@@ -19,7 +20,7 @@ export function Cargando({ etiqueta = "Cargando…", lineas = 3 }: Props) {
       <div className="cargando__esqueleto" aria-hidden="true">
         {Array.from({ length: lineas }, (_, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: renglones decorativos, siempre en el mismo orden.
-          <span key={i} className={`cargando__linea cargando__linea--${ANCHOS[i % ANCHOS.length]}`} />
+          <Esqueleto key={i} ancho={ANCHOS[i % ANCHOS.length]} />
         ))}
       </div>
     </div>
