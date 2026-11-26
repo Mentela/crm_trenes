@@ -97,6 +97,8 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 
 ## Decisiones humanas (el sistema se detiene)
 
+**Delegación vigente (Lorenzo, 2026-11-26):** las PRs `requiere-humano` las integra la sesión principal de Claude Code que coordina el orquestador, no los agentes del ciclo. Antes de integrar cada una, la sesión corre una revisión adversarial independiente (código y seguridad, cada hallazgo grave verificado por un segundo agente) y le informa a Lorenzo qué integró y por qué. Lorenzo puede retomar la aprobación en cualquier momento. La PR de cierre de etapa a `master` y el pase a producción siguen siendo de Lorenzo.
+
 - Aceptar o rechazar cada ADR `Propuesta` y desbloquear la tarea.
 - PR con `requiere-humano`: tareas marcadas (auditoría, identidad, archivos, planificación de etapas, STC, boletines de vía, migración de datos reales, textos con efecto legal), cambios en archivos de control, PR fuera de su módulo o con graves sin resolver.
 - Aprobar el cierre de etapa (PR a `master`) con una demo.
