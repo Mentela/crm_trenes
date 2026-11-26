@@ -155,6 +155,12 @@ describe("relojes", () => {
       estado: "cumplido",
       aTiempo: false,
     });
+    const yaCumplido = crearReloj({
+      inicio,
+      plazo: { unidad: "horas", cantidad: 24 },
+      cumplidoEn: new Date("2026-11-16T13:00:00.000Z"),
+    });
+    expect(evaluarReloj(yaCumplido, new Date("2026-11-20T00:00:00.000Z")).estado).toBe("cumplido");
   });
 
   it("un umbral mayor que el plazo avisa desde el inicio", () => {
