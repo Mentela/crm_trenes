@@ -1,0 +1,33 @@
+{
+  "name": "@crm/ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Design system «Informe de gestión» y piezas de cliente que comparten las pantallas de los módulos (ADR 0010)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./sesion": "./src/sesion.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "lucide-react": "1.81.0"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@crm/identidad": "workspace:*",
+    "@tanstack/react-query": "5.108.4",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
