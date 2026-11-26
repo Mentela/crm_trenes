@@ -770,3 +770,14 @@ describe("arreglos de la verificación final", () => {
     expect(r.requiereHumano.join()).toMatch(/duplicados/);
   });
 });
+
+describe("pr.mjs: argumentos de gh", () => {
+  it("separa las opciones de execFileSync de los argumentos del comando", async () => {
+    const { separarOpciones } = await import("./lib.mjs");
+    expect(separarOpciones(["pr", "comment", "6", "--body-file", "-", { input: "x" }])).toEqual({
+      args: ["pr", "comment", "6", "--body-file", "-"],
+      opciones: { input: "x" },
+    });
+    expect(separarOpciones(["pr", "view", "6"])).toEqual({ args: ["pr", "view", "6"], opciones: {} });
+  });
+});
