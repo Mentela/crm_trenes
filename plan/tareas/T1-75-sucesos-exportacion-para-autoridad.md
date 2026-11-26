@@ -1,0 +1,30 @@
+---
+id: T1-75
+titulo: Sucesos: exportación del expediente para una autoridad y del módulo completo con huellas
+etapa: 1
+modulo: modulos/sucesos
+estado: lista
+depende: [T1-37, T1-38, T1-39, T1-40, T1-56]
+requisitos: [REQ-SUC-016, REQ-SUC-017]
+requiere_humano: true
+---
+
+## Objetivo
+
+Exportar el expediente de un suceso para la JST u otra autoridad y todo el módulo en formato abierto (con `@crm/db`, T1-56). Entrega datos personales reservados a una autoridad: la aprueba una persona.
+
+## Criterio de aceptación
+
+- La exportación de un expediente incluye documentos, evidencias con huella, comunicaciones e historial de auditoría; incluye datos reservados solo si se registra la autoridad y el motivo, y queda auditada.
+- La exportación completa del módulo incluye sucesos, expedientes, evidencias y registros emitidos con huellas verificables.
+- Pasa REQ-SUC-016 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-21, T1-23), con al menos un test que lo nombra en el título.
+- Pasa REQ-SUC-017 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/SUC.md](../requisitos/SUC.md)
+- Técnico 8.4.1.1 y 8.4.2; contrato 7.6.4.2 y 7.6.5.2; Ley 25.326
+
+## Notas
+
+- Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.

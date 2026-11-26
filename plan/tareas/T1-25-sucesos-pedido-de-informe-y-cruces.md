@@ -1,0 +1,31 @@
+---
+id: T1-25
+titulo: Sucesos: pedido de informe y descargo, relevamiento del paso a nivel y cierre del cruce irregular
+etapa: 1
+modulo: modulos/sucesos
+estado: lista
+depende: [T1-24]
+requisitos: [REQ-SUC-007, REQ-SUC-032]
+requiere_humano: false
+---
+
+## Objetivo
+
+Completar el expediente con los pedidos de informe al personal (confidenciales, con su reloj de 48 h por agente) y el circuito del paso a nivel o cruce irregular, que publica el evento del que dependen mantenimiento y red-ferroviaria.
+
+## Criterio de aceptación
+
+- Cada pedido de informe notificado abre un reloj de 48 h por agente que se cumple al recibir el descargo firmado; pedido y descargo quedan con su huella y solo los ven los roles autorizados.
+- Un accidente en un paso a nivel o cruce irregular publica el evento de orden de relevamiento (o de cierre); el expediente no se presenta sin el relevamiento adjunto.
+- El cierre de un cruce irregular exige la constancia de escribano y publica `sucesos.cruce_irregular_cerrado` con ramal, km, fecha y referencia al PaN si la hay, con la forma documentada en `SPEC.md`.
+- Pasa REQ-SUC-007 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
+- Pasa REQ-SUC-032 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-20), con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/SUC.md](../requisitos/SUC.md)
+- SO-PE-001 V.1.11, V.3.3.2 a V.3.3.4, V.3.4 a V.3.7 y formularios /06 y /07
+
+## Notas
+
+- Creada por T0-30 (planificación de la etapa 1).
