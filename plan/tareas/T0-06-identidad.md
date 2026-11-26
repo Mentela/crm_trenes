@@ -28,4 +28,10 @@ Paquete `@crm/identidad`: verificación de JWT del realm `crm` (JWKS con `jose`)
 
 ## Notas
 
-- (sin notas)
+Plan (variante autónoma, la spec es este archivo):
+
+1. Paquete `plataforma/identidad` (`@crm/identidad`) con `jose`, `fastify` y `@crm/nucleo`.
+2. `src/permisos.ts`: modelo `Usuario {id, nombre, empresa, roles, alcance: {empresas, lineas, ramales}}`, catálogo de roles (concesionario, subcontratista, operador, cnrt), `puede(usuario, accion, recurso)` y `exigir()` (fuera de alcance → 404, acción no permitida sobre algo visible → 403, como pide `nucleo/errores.ts`). Tests REQ-PLA-006 de ramal ajeno y CNRT solo lectura.
+3. `src/verificador.ts`: verificación de JWT del realm `crm` con `jose` (JWKS remoto en producción, local en tests), reloj inyectable y mapeo de claims de Keycloak a `Usuario`. `src/pruebas.ts`: emisor de tokens de prueba (export `@crm/identidad/pruebas`).
+4. `src/plugin.ts`: plugin de Fastify que exige `config.permiso` en cada ruta (lanza al registrar), autentica (401 problem+json con `WWW-Authenticate`), autoriza la acción por rol (403) y audita cada consulta de un rol con consulta auditada (CNRT) con `auditarConsulta`, que inyecta la app.
+5. Realm de desarrollo con los cuatro usuarios de ejemplo y un test que lo contrasta con el catálogo de roles y con los claims que lee el verificador.

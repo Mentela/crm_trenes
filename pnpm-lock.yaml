@@ -42,6 +42,18 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
 
+  plataforma/identidad:
+    dependencies:
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      jose:
+        specifier: ^6.2.17
+        version: 6.2.18
+
   plataforma/nucleo: {}
 
 packages:
@@ -690,6 +702,9 @@ packages:
   ipaddr.js@2.5.0:
     resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
     engines: {node: '>= 10'}
+
+  jose@6.2.18:
+    resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
 
   js-tokens@10.0.2:
     resolution: {integrity: sha512-DXL98F5NsFBwDz7kcb4UUlrg9ePDgBCPjK4inUYi5gahxsTrKNW8Oh6F3WAuh7hntbP41EL/DkUYccRsDfLQLQ==}
@@ -1531,6 +1546,8 @@ snapshots:
     optional: true
 
   ipaddr.js@2.5.0: {}
+
+  jose@6.2.18: {}
 
   js-tokens@10.0.2: {}
 

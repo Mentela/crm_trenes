@@ -1,0 +1,120 @@
+// Plugin de Fastify de identidad (ADR 0004). Toda ruta declara su permiso en `config.permiso`:
+//   app.get("/sucesos/:id", { config: { permiso: { accion: "leer", recurso: "suceso" } } }, handler)
+//   app.get("/salud", { config: { permiso: "publico" } }, handler)
+// Una ruta sin permiso declarado lanza al registrarse. El plugin autentica (401), comprueba que algún rol permite
+// la acción (403) y audita las consultas de los roles con consulta auditada (CNRT, técnico 10.2). El alcance sobre
+// el recurso concreto (empresa, línea y ramal) lo aplica la capa de aplicación con `exigir()` o `filtroDeAlcance()`.
+
+import { aProblema, ErrorDeDominio, prohibido } from "@crm/nucleo";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import { ACCIONES, type Accion, consultaAuditada, rolPermite, type Usuario } from "./permisos.ts";
+import type { Verificador } from "./verificador.ts";
+import { noAutenticado } from "./verificador.ts";
+
+export type PermisoDeRuta = "publico" | { accion: Accion; recurso: string };
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    permiso?: PermisoDeRuta;
+  }
+  interface FastifyRequest {
+    /** El usuario autenticado; `null` en las rutas públicas. Usá `usuarioDe(request)`. */
+    usuario: Usuario | null;
+  }
+}
+
+/** Lo que se audita de cada consulta de la CNRT. `url` va sin query string: no se guardan datos que viajen ahí. */
+export type ConsultaAuditable = {
+  usuario: Usuario;
+  metodo: string;
+  ruta: string;
+  url: string;
+  recurso: string;
+  traceId: string;
+};
+
+export type OpcionesIdentidad = {
+  verificar: Verificador;
+  /** Obligatoria: la app la conecta con la auditoría. Si falla, la consulta no se responde. */
+  auditarConsulta: (consulta: ConsultaAuditable) => Promise<void>;
+};
+
+function esPermisoValido(permiso: unknown): permiso is PermisoDeRuta {
+  if (permiso === "publico") return true;
+  if (typeof permiso !== "object" || permiso === null) return false;
+  const { accion, recurso } = permiso as Record<string, unknown>;
+  return ACCIONES.includes(accion as Accion) && typeof recurso === "string" && recurso.length > 0;
+}
+
+const sinQuery = (url: string) => url.split("?")[0] ?? url;
+
+function rechazar(request: FastifyRequest, reply: FastifyReply, error: ErrorDeDominio, conToken: boolean) {
+  const problema = aProblema(error, { instance: sinQuery(request.url), traceId: request.id });
+  if (problema.status === 401) {
+    // RFC 6750: el cliente sabe que tiene que mandar (o renovar) un Bearer token.
+    reply.header("www-authenticate", conToken ? 'Bearer realm="crm", error="invalid_token"' : 'Bearer realm="crm"');
+  }
+  request.log.warn({ codigo: problema.codigo, status: problema.status }, "acceso rechazado");
+  return reply.status(problema.status).type("application/problem+json").send(problema);
+}
+
+const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
+  app.decorateRequest("usuario", null);
+
+  app.addHook("onRoute", (ruta) => {
+    const permiso = ruta.config?.permiso;
+    if (!esPermisoValido(permiso)) {
+      throw new Error(
+        `La ruta ${String(ruta.method)} ${ruta.url} no declara un permiso válido en config.permiso ` +
+          `("publico" o { accion, recurso }) (ADR 0004)`,
+      );
+    }
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    const permiso = request.routeOptions.config.permiso;
+    // Sin ruta (404): no hay nada que proteger y responde el manejador de no encontrado.
+    if (request.routeOptions.url === undefined) return;
+    if (permiso === undefined) {
+      // Una ruta registrada antes que el plugin se saltearía el chequeo de onRoute: se cierra, no se abre.
+      throw new Error(`La ruta ${request.routeOptions.url} no declara permiso`);
+    }
+    if (permiso === "publico") return;
+
+    const encabezado = request.headers.authorization;
+    const token = encabezado?.match(/^Bearer +([^\s]+)$/i)?.[1];
+    if (!token) return rechazar(request, reply, noAutenticado(), false);
+
+    let usuario: Usuario;
+    try {
+      usuario = await opciones.verificar(token);
+    } catch (error) {
+      if (error instanceof ErrorDeDominio) return rechazar(request, reply, error, true);
+      throw error;
+    }
+    if (!rolPermite(usuario, permiso.accion)) return rechazar(request, reply, prohibido(), true);
+
+    request.usuario = usuario;
+    if (permiso.accion === "leer" && consultaAuditada(usuario)) {
+      await opciones.auditarConsulta({
+        usuario,
+        metodo: request.method,
+        ruta: request.routeOptions.url,
+        url: sinQuery(request.url),
+        recurso: permiso.recurso,
+        traceId: request.id,
+      });
+    }
+  });
+};
+
+// Sin encapsular: los hooks valen para toda la app, también para las rutas de los plugins de cada módulo.
+Object.assign(plugin, { [Symbol.for("skip-override")]: true, [Symbol.for("fastify.display-name")]: "identidad" });
+
+export const identidad = plugin;
+
+/** El usuario autenticado de la request. Lanza si la ruta es pública: es un error de programación. */
+export function usuarioDe(request: FastifyRequest): Usuario {
+  if (!request.usuario) throw new Error("La ruta no está autenticada: declará un permiso que no sea publico");
+  return request.usuario;
+}
