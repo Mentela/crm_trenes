@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ROLES, rolPermite, type Usuario } from "@crm/identidad";
 import { describe, expect, it } from "vitest";
-import { nombreDeRoles, puedeEscribir, ROLES_WEB, type RolWeb, usuarioDesdeToken } from "./usuario.ts";
+import { iniciales, nombreDeRoles, puedeEscribir, ROLES_WEB, type RolWeb, usuarioDesdeToken } from "./usuario.ts";
 
 /** Un JWT sin firma válida: la web no verifica (eso lo hace la API), solo lee los claims para la interfaz. */
 function token(claims: Record<string, unknown>): string {
@@ -85,5 +85,13 @@ describe("acciones de escritura por rol", () => {
       "Subcontratista de ramal y Operador con acceso abierto",
     );
     expect(nombreDeRoles(con())).toBe("Sin rol asignado");
+  });
+
+  it("arma las iniciales del avatar de la cuenta con el nombre y el apellido", () => {
+    expect(iniciales("Centro de Control")).toBe("CC");
+    expect(iniciales("Lucía Benítez")).toBe("LB");
+    expect(iniciales("inspección cnrt")).toBe("IC");
+    expect(iniciales("Ñandú")).toBe("Ñ");
+    expect(iniciales("  ")).toBe("?");
   });
 });
