@@ -272,6 +272,21 @@ describe("worker", () => {
     await expect(worker.iniciar()).rejects.toThrow();
     await worker.detener();
   });
+
+  it("una señal en medio del arranque espera a que termine y cierra todo lo que abrió", async () => {
+    const base = await nuevaBase();
+    const worker = nuevoWorker(base);
+    const arranque = worker.iniciar();
+    await worker.detener();
+    await arranque;
+
+    // Sin conexiones del worker: borrar la base (afterEach) fallaría con 55006 si pg-boss o el pool siguieran.
+    const { rows } = await sql<{ conexiones: number }>`
+      select count(*)::int as conexiones from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid()`.execute(base.db);
+    expect(rows).toEqual([{ conexiones: 0 }]);
+    await expect(worker.iniciar()).rejects.toThrow(/deteniendo/);
+  });
 });
 
 describe("validación de tareas", () => {
