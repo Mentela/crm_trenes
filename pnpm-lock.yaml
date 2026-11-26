@@ -172,6 +172,18 @@ importers:
         specifier: workspace:*
         version: link:../nucleo
 
+  plataforma/red:
+    dependencies:
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../db
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+
 packages:
 
   '@aws-sdk/checksums@3.1002.7':

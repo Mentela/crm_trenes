@@ -95,6 +95,8 @@ Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/e
 
 Informes reproducibles (T0-09): plantilla versionada e inmutable [plataforma/informes/src/plantillas/parte-diario.ts](../plataforma/informes/src/plantillas/parte-diario.ts) (valida los datos JSON y compone un `Documento`, sin `new Date()`, azar ni Intl), PDF determinista con pdf-lib en el proceso [plataforma/informes/src/pdf.ts](../plataforma/informes/src/pdf.ts) (plantilla, versión, corte y huella de datos en los metadatos) y emisión/verificación [plataforma/informes/src/informes.ts](../plataforma/informes/src/informes.ts) (PDF a `@crm/archivos`, fila inalterable en `informes.emitidos`; `verificar` regenera y compara huellas). Un cambio de formato es una versión nueva de la plantilla; la huella fija de cada versión vive en su test ([parte-diario.test.ts](../plataforma/informes/src/plantillas/parte-diario.test.ts)).
 
+Ubicación por ramal y km (T0-07): [plataforma/red/src/ubicacion.ts](../plataforma/red/src/ubicacion.ts) (`kmACoordenada`, `coordenadaAKm`, `tramoEntre` y `enTramo` para filtrar por `(ramal, km)` los elementos de un tramo) sobre la calibración pura [plataforma/red/src/calibracion.ts](../plataforma/red/src/calibracion.ts). Un módulo guarda solo `ramal` y `km` (con índice por los dos) y deriva las coordenadas; sus tests migran `red` con `fuenteDeMigracionesRed` y miden contra geodesia de PostGIS, como [plataforma/red/src/ubicacion.test.ts](../plataforma/red/src/ubicacion.test.ts).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
