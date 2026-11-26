@@ -668,3 +668,105 @@ describe("arreglos de la verificación de la tercera ronda", () => {
     expect(elegirTanda(tareas, 6, { excluir: ["T0-10"] }).map((t) => t.id)).toEqual(["T0-13"]);
   });
 });
+
+describe("arreglos de la verificación final", () => {
+  const db = {
+    ...tarea("T0-02", { modulo: "plataforma/db", requisitos: ["REQ-PLA-002"] }),
+    archivo: "plan/tareas/T0-02-db.md",
+  };
+  const fm = (estado) =>
+    `---\nid: T0-02\ntitulo: Base\netapa: 0\nmodulo: plataforma/db\nestado: ${estado}\ndepende: [T0-01]\nrequisitos: [REQ-PLA-002]\nrequiere_humano: false\n---\n`;
+  const PAQ = JSON.stringify({ name: "@crm/db", scripts: { typecheck: "tsc" }, dependencies: { kysely: "^0.29.9" } });
+  const lockBase = { lockfileVersion: "9.0", importers: { ".": {} }, packages: {}, snapshots: {} };
+  const lockCab = {
+    ...lockBase,
+    importers: { ".": {}, "plataforma/db": { dependencies: { kysely: { specifier: "^0.29.9", version: "0.29.9" } } } },
+    packages: { "kysely@0.29.9": { resolution: { integrity: "sha512-k" } } },
+    snapshots: { "kysely@0.29.9": {} },
+  };
+  const pr = (archivos, extra = {}) => ({
+    base: "desarrollo",
+    rama: "tarea/T0-02",
+    otroRepo: false,
+    archivos: [{ estado: "M", ruta: "plan/tareas/T0-02-db.md" }, ...archivos],
+    parches: {},
+    etiquetas: [],
+    ...extra,
+  });
+  const textos = (extra = {}) => ({
+    textoBase: fm("lista"),
+    textoCabeza: fm("hecha"),
+    lockfile: { base: lockBase, cabeza: lockCab },
+    paquetes: { "plataforma/db/package.json": { base: undefined, cabeza: PAQ } },
+    ...extra,
+  });
+  const nuevos = [
+    { estado: "A", ruta: "plataforma/db/package.json" },
+    { estado: "M", ruta: "pnpm-lock.yaml" },
+  ];
+
+  it("una dependencia nueva del registro en el propio módulo se integra", () => {
+    expect(evaluarPR(pr(nuevos), db, textos()).integrable).toBe(true);
+  });
+
+  it("un lockfile con claves de merge (<<), anclas, alias o tags pide una persona", () => {
+    const conMerge = { ...lockCab, packages: { "<<": { resolution: { integrity: "sha512-a" } } } };
+    expect(evaluarPR(pr(nuevos), db, textos({ lockfile: { base: lockBase, cabeza: conMerge } })).integrable).toBe(
+      false,
+    );
+    expect(
+      evaluarPR(pr(nuevos), db, textos({ lockfile: { base: lockBase, cabeza: lockCab, inseguro: ["ancla x"] } }))
+        .integrable,
+    ).toBe(false);
+  });
+
+  it("package.yaml y package.json5 son manifiestos de control en cualquier carpeta", () => {
+    for (const ruta of ["plataforma/db/package.yaml", "plataforma/db/package.yml", "plataforma/db/package.json5"]) {
+      expect(esDeControl(ruta), ruta).toBe(true);
+    }
+  });
+
+  it("borrar el package.json de un paquete pide una persona", () => {
+    const r = evaluarPR(pr([{ estado: "D", ruta: "plataforma/db/package.json" }]), db, textos());
+    expect(r.requiereHumano.join()).toMatch(/borra plataforma\/db\/package.json/);
+  });
+
+  it("el lockfile exige el package.json exacto del módulo, no uno en una subcarpeta", () => {
+    const senuelo = [
+      { estado: "A", ruta: "plataforma/db/test/fixtures/package.json" },
+      { estado: "M", ruta: "pnpm-lock.yaml" },
+    ];
+    const t = textos({ paquetes: { "plataforma/db/test/fixtures/package.json": { base: undefined, cabeza: PAQ } } });
+    expect(evaluarPR(pr(senuelo), db, t).requiereHumano.join()).toMatch(/sin cambiar el package.json del módulo/);
+  });
+
+  it("scripts que empiezan con pre o post solo cuentan si son hooks", () => {
+    const con = (scripts) =>
+      evaluarPR(
+        pr(nuevos),
+        db,
+        textos({ paquetes: { "plataforma/db/package.json": { cabeza: JSON.stringify({ scripts }) } } }),
+      );
+    expect(con({ preview: "vite preview", "postgres:up": "docker compose up" }).integrable).toBe(true);
+    expect(con({ build: "vite build", prebuild: "node x.js" }).integrable).toBe(false);
+    expect(con({ preinstall: "x" }).integrable).toBe(false);
+    expect(con({ prepack: "x" }).integrable).toBe(false);
+  });
+
+  it("un binario con retornos de carro no pide una persona por eso", () => {
+    const png = [{ estado: "A", ruta: "plataforma/db/test/logo.png" }];
+    const parche = "diff --git a/x b/x\n+\u0089PNG\r\n\u001a\n";
+    expect(evaluarPR(pr(png, { parches: { "plataforma/db/test/logo.png": parche } }), db, textos()).integrable).toBe(
+      true,
+    );
+  });
+
+  it("una ruta repetida en el diff (bloque falso) pide una persona", () => {
+    const r = evaluarPR(
+      pr([{ estado: "A", ruta: "plataforma/db/a.ts" }], { parches: { "plataforma/db/a.ts": "__duplicado__" } }),
+      db,
+      textos(),
+    );
+    expect(r.requiereHumano.join()).toMatch(/duplicados/);
+  });
+});

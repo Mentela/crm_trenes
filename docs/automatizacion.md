@@ -55,6 +55,8 @@ flowchart LR
 
 Una tarea que necesita una decisión de arquitectura o que falla 3 veces la verificación termina igual en una PR, con la tarea en `bloqueada`, el motivo y, si corresponde, un ADR `Propuesta`. Esa PR solo puede traer la tarea y el ADR.
 
+**Falsos positivos conocidos (fallan del lado seguro: piden una persona).** Agregar una dependencia que es peer opcional de otra ya instalada reescribe snapshots existentes del lockfile (y a veces el importer raíz), y `pr.mjs` lo trata como un cambio de entradas existentes. Esa PR queda para revisión humana. Si pasa seguido, la regla se puede afinar para comparar ignorando el sufijo de peers.
+
 ## Cómo se corre
 
 En una sesión de Claude Code abierta en este repo:

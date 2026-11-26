@@ -355,7 +355,7 @@ export const CONTROL_EN_RAIZ = [
 ];
 /** En cualquier carpeta: archivos que gobiernan a los agentes o a las herramientas (CLAUDE.local.md incluido). */
 const CONTROL_POR_NOMBRE =
-  /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js)$/i;
+  /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
 /** Partes del esqueleto que siempre aprueba una persona, sea cual sea la tarea (CODEOWNERS). */
 export const SIEMPRE_HUMANO = ["plataforma/identidad/", "plataforma/auditoria/", "plataforma/archivos/"];
@@ -430,8 +430,25 @@ export function igual(a, b) {
 
 const SECCIONES_DE_DEPENDENCIAS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const RE_ESPECIFICADOR = /^(workspace:[*^~]|[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$/;
-const SCRIPT_AUTOMATICO = (nombre) =>
-  /^(pre|post)/.test(nombre) || ["install", "prepare", "prepublish", "prepublishOnly", "dependencies"].includes(nombre);
+const EVENTOS_DE_CICLO = [
+  "install",
+  "prepare",
+  "prepublish",
+  "prepublishOnly",
+  "publish",
+  "pack",
+  "dependencies",
+  "uninstall",
+  "version",
+  "shrinkwrap",
+];
+/** Un script corre solo si es un evento del ciclo de vida, o pre/post de un evento o de otro script del paquete. */
+const scriptsAutomaticos = (scripts = {}) =>
+  Object.keys(scripts).filter((nombre) => {
+    if (EVENTOS_DE_CICLO.includes(nombre)) return true;
+    const base = nombre.match(/^(?:pre|post)(.+)$/)?.[1];
+    return base !== undefined && (EVENTOS_DE_CICLO.includes(base) || Object.hasOwn(scripts, base));
+  });
 const CAMPOS_DE_RESOLUCION = [
   "pnpm",
   "overrides",
@@ -456,7 +473,7 @@ export function revisarPaquete(base, cabeza, ruta) {
     return [`${ruta} no es JSON válido`];
   }
   const motivos = [];
-  const scripts = Object.keys(b.scripts ?? {}).filter(SCRIPT_AUTOMATICO);
+  const scripts = scriptsAutomaticos(b.scripts ?? {});
   if (scripts.length) motivos.push(`${ruta} tiene scripts que corren solos al instalar: ${scripts.join(", ")}`);
   const campos = CAMPOS_DE_RESOLUCION.filter((c) => c in b && !igual(a[c], b[c]));
   if (campos.length) motivos.push(`${ruta} cambia campos de resolución: ${campos.join(", ")}`);
@@ -478,6 +495,8 @@ export function revisarPaquete(base, cabeza, ruta) {
 export function revisarLockfile(base, cabeza, modulo) {
   if (!base || !cabeza || typeof base !== "object" || typeof cabeza !== "object")
     return ["pnpm-lock.yaml no se pudo leer"];
+  const conMerge = (o) => o && typeof o === "object" && Object.entries(o).some(([k, v]) => k === "<<" || conMerge(v));
+  if (conMerge(cabeza)) return ["pnpm-lock.yaml tiene claves de merge (<<)"];
   const motivos = [];
   for (const k of new Set([...Object.keys(base), ...Object.keys(cabeza)])) {
     if (["importers", "packages", "snapshots"].includes(k)) continue;
@@ -637,21 +656,30 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   // Dependencias: se comparan los archivos parseados (lo que ve pnpm), no el diff.
   const lock = rutas.find((r) => min(r) === "pnpm-lock.yaml");
   if (lock) {
-    const paqueteDelModulo = rutas.some((r) => dentroDeMin(r, tarea.modulo) && min(r).endsWith("package.json"));
+    const paqueteDelModulo = rutas.some((r) => min(r) === min(`${tarea.modulo}/package.json`));
     if (!paqueteDelModulo) humano.push("cambia pnpm-lock.yaml sin cambiar el package.json del módulo");
     if (textos.lockfile?.conRetornoDeCarro) humano.push("pnpm-lock.yaml tiene retornos de carro sueltos");
+    if (textos.lockfile?.inseguro?.length) {
+      humano.push(
+        `pnpm-lock.yaml usa construcciones de YAML que pnpm lee distinto: ${textos.lockfile.inseguro.join(", ")}`,
+      );
+    }
     humano.push(...revisarLockfile(textos.lockfile?.base, textos.lockfile?.cabeza, tarea.modulo));
   }
   for (const r of rutas.filter((x) => min(x).endsWith("package.json") && !esDeControl(x))) {
     const t = textos.paquetes?.[r];
-    if (estadoDe[r] === "D") continue;
+    if (estadoDe[r] === "D") {
+      humano.push(`borra ${r}: el manifiesto de un paquete del workspace lo cambia una persona`);
+      continue;
+    }
     if (!t || t.cabeza === undefined) humano.push(`${r} no se pudo leer`);
     else humano.push(...revisarPaquete(t.base, t.cabeza, r));
   }
 
-  // Ningún parche puede traer "\r" sueltos (con .gitattributes eol=lf no aparecen en archivos legítimos).
-  const conCR = rutas.filter((r) => parche(r)?.includes("\r") || parche(r) === "__duplicado__");
-  if (conCR.length) humano.push(`diff con retornos de carro sueltos o bloques duplicados: ${conCR.join(", ")}`);
+  // Una ruta en dos bloques del diff es un bloque falso (por ejemplo, dentro de un binario). Los "\r" sueltos se
+  // controlan solo en los parches que se leen (parcheIlegible): un PNG o un xlsx legítimos los tienen.
+  const duplicados = rutas.filter((r) => parche(r) === "__duplicado__");
+  if (duplicados.length) humano.push(`el diff trae bloques duplicados para: ${duplicados.join(", ")}`);
 
   // Alcance: el módulo de la tarea, su archivo, requisitos, arquitectura, ADR nuevos y el lockfile.
   const permitido = (r) =>

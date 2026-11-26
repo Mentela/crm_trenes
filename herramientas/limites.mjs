@@ -15,6 +15,16 @@ import {
 const paquetes = paquetesDelWorkspace();
 const violaciones = [];
 
+// pnpm también acepta package.yaml y package.json5: un paquete con esos manifiestos quedaría fuera de estos
+// controles. El repo solo usa package.json.
+for (const carpeta of ["apps", "plataforma", "modulos"]) {
+  for (const ruta of listarArchivos(path.join(raiz, carpeta), (r) => /[\\/]package\.(yaml|yml|json5)$/i.test(r))) {
+    violaciones.push(
+      `${path.relative(raiz, ruta).split(path.sep).join("/")}: usá package.json, no otro formato de manifiesto`,
+    );
+  }
+}
+
 for (const paquete of paquetes) {
   if (!paquete.scripts.typecheck) violaciones.push(`${paquete.carpeta}/package.json: falta el script "typecheck"`);
   const archivos = listarArchivos(

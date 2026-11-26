@@ -13,7 +13,7 @@
 // que decide es el que aprobó una persona, no el de la PR.
 import { execFileSync } from "node:child_process";
 import { setTimeout as esperar } from "node:timers/promises";
-import { parse as parsearYaml } from "yaml";
+import { parseDocument, visit } from "yaml";
 import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
 
 const args = process.argv.slice(2);
@@ -156,13 +156,30 @@ try {
     );
   const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
+  // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
+  // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
   const leerLock = (ref) => {
     const texto = mostrar(ref, "pnpm-lock.yaml");
-    if (texto === undefined) return { texto: "", objeto: undefined };
+    if (texto === undefined) return { texto: "", objeto: undefined, raros: [] };
     try {
-      return { texto, objeto: parsearYaml(texto, { uniqueKeys: true, maxAliasCount: 0 }) };
+      const doc = parseDocument(texto, { uniqueKeys: true, merge: false });
+      if (doc.errors.length) return { texto, objeto: undefined, raros: ["errores de YAML"] };
+      const raros = [];
+      visit(doc, {
+        Pair(_, par) {
+          if (par.key?.value === "<<" || par.key?.source === "<<") raros.push("clave de merge <<");
+        },
+        Alias() {
+          raros.push("alias");
+        },
+        Node(_, nodo) {
+          if (nodo.tag) raros.push(`tag ${nodo.tag}`);
+          if (nodo.anchor) raros.push(`ancla ${nodo.anchor}`);
+        },
+      });
+      return { texto, objeto: raros.length ? undefined : doc.toJS({ maxAliasCount: 0 }), raros };
     } catch {
-      return { texto, objeto: undefined };
+      return { texto, objeto: undefined, raros: ["no se pudo leer"] };
     }
   };
   const lockBase = leerLock(baseDelDiff);
@@ -171,6 +188,7 @@ try {
     base: lockBase.objeto,
     cabeza: lockCabeza.objeto,
     conRetornoDeCarro: lockCabeza.texto.includes("\r"),
+    inseguro: [...new Set(lockCabeza.raros)],
   };
 
   const evaluacion = evaluarPR(
