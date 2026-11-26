@@ -20,7 +20,16 @@ export type FirmaRecibida = {
   toleranciaSegundos?: number;
 };
 
-/** Lo que hace un receptor: verifica firma y frescura en tiempo constante. */
+/**
+ * Lo que hace un receptor: verifica firma y frescura en tiempo constante.
+ *
+ * La firma no impide repeticiones: la misma entrega se acepta durante toda la tolerancia (5 minutos por
+ * defecto), y un reintento del despachador manda el mismo evento con otro timestamp. Por eso el receptor
+ * descarta duplicados: guarda los `x-crm-entrega` (una entrega a esa suscripción) o los `x-crm-evento-id` (el
+ * evento, idéntico en todos los reintentos) que ya procesó, y responde 2xx sin volver a procesarlos. Los
+ * guarda por lo menos mientras pueden llegar reintentos (horas, con el backoff del despachador), no solo los
+ * 5 minutos de la tolerancia.
+ */
 export function verificarFirma({
   secreto,
   timestamp,
