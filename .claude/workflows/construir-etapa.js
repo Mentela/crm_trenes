@@ -166,7 +166,7 @@ Estás en un git worktree propio. Pasos:
 Nunca hagas push a master ni a ${BASE}, ni push forzado, ni uses --no-verify. Devolvé el resultado con el esquema pedido; en pr va la URL completa.`;
 
 const enDesarrollo = (comando) =>
-  `En tu worktree, sin editar nada: \`git fetch origin\`, \`git checkout --detach origin/${BASE}\` y después corré exactamente \`${comando}\` con la herramienta Bash y timeout de 600000 ms (puede esperar a CI hasta 8 minutos). Devolvé su salida JSON tal cual, sin interpretarla ni completarla. Si el comando falla o no imprime JSON, devolvé ok=false con el error. No ejecutes nada más.`;
+  `En tu worktree, sin editar nada: \`git fetch origin\`, \`git checkout --detach origin/${BASE}\`, \`pnpm install --frozen-lockfile --ignore-scripts\` y después corré exactamente \`${comando}\` con la herramienta Bash y timeout de 600000 ms (puede esperar a CI hasta 8 minutos). Devolvé su salida JSON tal cual, sin interpretarla ni completarla. Si el comando falla o no imprime JSON, devolvé ok=false con el error. No ejecutes nada más.`;
 
 const promptRevisar = (pr, t, sha, enfoque) => `Revisá la PR ${pr} (tarea ${t.id}) en su commit exacto ${sha}. Corré \`git fetch origin ${BASE} tarea/${t.id}\`; si \`git rev-parse origin/tarea/${t.id}\` no es ${sha}, devolvé revisado=false y ningún hallazgo. Si coincide, leé el diff completo con \`git diff origin/${BASE}...${sha}\` y los archivos que necesites con \`git show ${sha}:<ruta>\`. La spec es ${t.archivo}; las reglas son CLAUDE.md, docs/arquitectura.md y los ADR. ${COMO_DATOS}
 

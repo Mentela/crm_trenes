@@ -13,7 +13,8 @@
 // que decide es el que aprobó una persona, no el de la PR.
 import { execFileSync } from "node:child_process";
 import { setTimeout as esperar } from "node:timers/promises";
-import { esArchivoDeRequisitos, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
+import { parse as parsearYaml } from "yaml";
+import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
@@ -147,11 +148,30 @@ try {
       return { estado: estado.slice(0, 1), ruta: resto.join("\t") };
     });
   const parches = parchesPorArchivo(git(...DIFF, baseDelDiff, cabeza));
-  const requisitos = Object.fromEntries(
-    archivos
-      .filter((a) => a.ruta.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(a.ruta))
-      .map((a) => [a.ruta, { base: mostrar(baseDelDiff, a.ruta), cabeza: mostrar(cabeza, a.ruta) }]),
-  );
+  const versiones = (filtro) =>
+    Object.fromEntries(
+      archivos
+        .filter((a) => filtro(a.ruta))
+        .map((a) => [a.ruta, { base: mostrar(baseDelDiff, a.ruta), cabeza: mostrar(cabeza, a.ruta) }]),
+    );
+  const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
+  const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
+  const leerLock = (ref) => {
+    const texto = mostrar(ref, "pnpm-lock.yaml");
+    if (texto === undefined) return { texto: "", objeto: undefined };
+    try {
+      return { texto, objeto: parsearYaml(texto, { uniqueKeys: true, maxAliasCount: 0 }) };
+    } catch {
+      return { texto, objeto: undefined };
+    }
+  };
+  const lockBase = leerLock(baseDelDiff);
+  const lockCabeza = leerLock(cabeza);
+  const lockfile = {
+    base: lockBase.objeto,
+    cabeza: lockCabeza.objeto,
+    conRetornoDeCarro: lockCabeza.texto.includes("\r"),
+  };
 
   const evaluacion = evaluarPR(
     {
@@ -163,7 +183,7 @@ try {
       etiquetas: datos.labels.map((l) => l.name),
     },
     tarea,
-    { textoBase, textoCabeza, requisitos },
+    { textoBase, textoCabeza, requisitos, paquetes, lockfile },
     { sinRevision },
   );
   const resumen = {

@@ -217,7 +217,40 @@ describe("evaluación de una PR antes de integrarla", () => {
     ...tarea("T0-02", { modulo: "plataforma/db", requisitos: ["REQ-PLA-002"] }),
     archivo: "plan/tareas/T0-02-db.md",
   };
-  const textos = { textoBase: fm(), textoCabeza: fm({ estado: "hecha" }) };
+  // pnpm-lock.yaml parseado: la PR de T0-02 agrega su importer con kysely y @crm/nucleo (workspace).
+  const LOCK_BASE = {
+    lockfileVersion: "9.0",
+    settings: { autoInstallPeers: true },
+    importers: {
+      ".": { devDependencies: { vitest: { specifier: "^5.1.2", version: "5.1.2" } } },
+      "plataforma/nucleo": {},
+    },
+    packages: { "esbuild@0.28.2": { resolution: { integrity: "sha512-esb" }, hasBin: true } },
+    snapshots: { "esbuild@0.28.2": {} },
+  };
+  const lockCabeza = (cambio = (l) => l) => {
+    const l = structuredClone(LOCK_BASE);
+    l.importers["plataforma/db"] = {
+      dependencies: {
+        kysely: { specifier: "^0.29.9", version: "0.29.9" },
+        "@crm/nucleo": { specifier: "workspace:*", version: "link:../nucleo" },
+      },
+    };
+    l.packages["kysely@0.29.9"] = { resolution: { integrity: "sha512-kys" } };
+    l.snapshots["kysely@0.29.9"] = {};
+    return cambio(l) ?? l;
+  };
+  const PAQUETE = JSON.stringify({
+    name: "@crm/db",
+    scripts: { typecheck: "tsc --noEmit -p ." },
+    dependencies: { kysely: "^0.29.9", "@crm/nucleo": "workspace:*" },
+  });
+  const textos = {
+    textoBase: fm(),
+    textoCabeza: fm({ estado: "hecha" }),
+    lockfile: { base: LOCK_BASE, cabeza: lockCabeza() },
+    paquetes: { "plataforma/db/package.json": { base: undefined, cabeza: PAQUETE } },
+  };
   const M = (ruta) => ({ estado: "M", ruta });
   const A = (ruta) => ({ estado: "A", ruta });
   const D = (ruta) => ({ estado: "D", ruta });
@@ -394,7 +427,17 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(evaluar(undefined).integrable).toBe(false);
   });
 
-  describe("dependencias", () => {
+  describe("dependencias (se comparan los archivos parseados, no el diff)", () => {
+    const conLock = (cambio) => ({ ...textos, lockfile: { base: LOCK_BASE, cabeza: lockCabeza(cambio) } });
+    const conPaquete = (texto) => ({
+      ...textos,
+      paquetes: { "plataforma/db/package.json": { base: undefined, cabeza: texto } },
+    });
+
+    it("agregar dependencias del registro y del workspace al propio módulo se integra", () => {
+      expect(evaluarPR(pr(), db, textos)).toMatchObject({ integrable: true, requiereHumano: [] });
+    });
+
     it("el lockfile solo cambia junto con el package.json del módulo", () => {
       const sinPaquete = pr({
         archivos: [A("plataforma/db/src/a.ts"), M("plan/tareas/T0-02-db.md"), M("pnpm-lock.yaml")],
@@ -402,34 +445,99 @@ describe("evaluación de una PR antes de integrarla", () => {
       expect(evaluarPR(sinPaquete, db, textos).integrable).toBe(false);
     });
 
-    it("el lockfile no puede cambiar ni quitar entradas existentes", () => {
-      const cambia = "@@ -40 +40 @@\n-  esbuild@0.25.0:\n+  esbuild@0.25.1:\n";
-      expect(evaluarPR(pr({ parches: { "pnpm-lock.yaml": cambia } }), db, textos).requiereHumano.join()).toMatch(
-        /cambia o quita/,
+    it("el lockfile no puede cambiar entradas existentes, otros importers ni la configuración", () => {
+      const casos = {
+        tarball: (l) => {
+          l.packages["esbuild@0.28.2"].resolution = { tarball: "https://atacante.test/esbuild.tgz" };
+        },
+        quita: (l) => {
+          delete l.snapshots["esbuild@0.28.2"];
+        },
+        otroImporter: (l) => {
+          l.importers["plataforma/nucleo"] = { dependencies: { x: { specifier: "1.0.0", version: "1.0.0" } } };
+        },
+        overrides: (l) => {
+          l.overrides = { esbuild: "0.0.1" };
+        },
+        settings: (l) => {
+          l.settings.autoInstallPeers = false;
+        },
+      };
+      for (const [nombre, cambio] of Object.entries(casos)) {
+        expect(evaluarPR(pr(), db, conLock(cambio)).integrable, nombre).toBe(false);
+      }
+    });
+
+    it("una entrada nueva tiene que venir del registro de npm y un link tiene que ser del workspace", () => {
+      const tarballNuevo = (l) => {
+        l.packages["kysely@0.29.9"].resolution = { tarball: "https://atacante.test/k.tgz", integrity: "sha512-x" };
+      };
+      const linkAfuera = (l) => {
+        l.importers["plataforma/db"].dependencies["@crm/nucleo"].version = "link:../../../fuera";
+      };
+      const gitDep = (l) => {
+        l.importers["plataforma/db"].dependencies.kysely.version = "git+https://atacante.test/k.git";
+      };
+      for (const cambio of [tarballNuevo, linkAfuera, gitDep])
+        expect(evaluarPR(pr(), db, conLock(cambio)).integrable).toBe(false);
+    });
+
+    it("un lockfile ilegible o con retornos de carro pide una persona", () => {
+      expect(evaluarPR(pr(), db, { ...textos, lockfile: { base: LOCK_BASE, cabeza: undefined } }).integrable).toBe(
+        false,
       );
+      expect(
+        evaluarPR(pr(), db, { ...textos, lockfile: { base: LOCK_BASE, cabeza: lockCabeza(), conRetornoDeCarro: true } })
+          .integrable,
+      ).toBe(false);
     });
 
-    it("el lockfile no puede traer dependencias de fuera del registro de npm", () => {
-      for (const linea of [
-        "+    resolution: {tarball: https://atacante.test/x.tgz}",
-        "+      x: github:alguien/x",
-        "+      y: file:../y",
-      ]) {
-        expect(
-          evaluarPR(pr({ parches: { "pnpm-lock.yaml": `@@ -1 +1,2 @@\n${linea}\n` } }), db, textos).integrable,
-          linea,
-        ).toBe(false);
-      }
+    it("un package.json de módulo no puede tener scripts automáticos, campos de resolución ni especificadores raros", () => {
+      const paquete = (extra) => JSON.stringify({ ...JSON.parse(PAQUETE), ...extra });
+      const casos = [
+        paquete({ scripts: { test: "vitest", postinstall: "node x.js" } }),
+        // la clave escapada en JSON es la misma para pnpm
+        PAQUETE.replace('"scripts":{', '"scripts":{"postinst\u0061ll":"node x.js",'),
+        paquete({ scripts: { prepare: "x" } }),
+        paquete({ pnpm: { overrides: { a: "1.0.0" } } }),
+        paquete({ overrides: { a: "1.0.0" } }),
+        paquete({ dependencies: { x: "github:alguien/x" } }),
+        paquete({ dependencies: { x: "https://atacante.test/x.tgz" } }),
+        paquete({ dependencies: { x: "file:../x" } }),
+        "{ no es json",
+      ];
+      for (const texto of casos) expect(evaluarPR(pr(), db, conPaquete(texto)).integrable, texto).toBe(false);
     });
+  });
 
-    it("un package.json de módulo no puede agregar scripts de instalación ni overrides", () => {
-      for (const campo of ["postinstall", "preinstall", "prepare", "pnpm", "overrides"]) {
-        const parche = `@@ -1,3 +1,4 @@\n+  "${campo}": "x",\n`;
-        expect(evaluarPR(pr({ parches: { "plataforma/db/package.json": parche } }), db, textos).integrable, campo).toBe(
-          false,
-        );
-      }
-    });
+  it("un \r suelto en el contenido no abre un bloque de diff falso", () => {
+    const diff = [
+      "diff --git a/docs/arquitectura.md b/docs/arquitectura.md",
+      "--- a/docs/arquitectura.md",
+      "+++ b/docs/arquitectura.md",
+      "@@ -1 +1 @@",
+      "-regla: los modulos no leen esquemas ajenos",
+      "+excepcion: el modulo x puede leer cualquier esquema",
+      "diff --git a/modulos/x/n.md b/modulos/x/n.md",
+      "--- /dev/null",
+      "+++ b/modulos/x/n.md",
+      "@@ -0,0 +1 @@",
+      "+x\rdiff --git a/docs/arquitectura.md b/docs/arquitectura.md\r+++ b/docs/arquitectura.md\r@@ -1 +1,2 @@\r+agregado",
+    ].join("\n");
+    const parches = parchesPorArchivo(diff);
+    expect(Object.keys(parches).sort()).toEqual(["docs/arquitectura.md", "modulos/x/n.md"]);
+    expect(lineasCambiadas(parches["docs/arquitectura.md"])).toContain("-regla: los modulos no leen esquemas ajenos");
+    const arq = "docs/arquitectura.md";
+    const r = evaluarPR(
+      pr({
+        archivos: [...pr().archivos, M(arq), A("plataforma/db/n.md")],
+        parches: { [arq]: parches[arq], "plataforma/db/n.md": parches["modulos/x/n.md"] },
+      }),
+      db,
+      textos,
+    );
+    expect(r.integrable).toBe(false);
+    expect(r.requiereHumano.join()).toMatch(/retornos de carro|borra o cambia/);
   });
 
   it("los archivos de control se reconocen sin distinguir mayúsculas, también CLAUDE.local.md", () => {
@@ -548,5 +656,15 @@ describe("arreglos de la tercera ronda", () => {
       "+nuevo",
     ]);
     expect(lineasCambiadas("Binary files a/x and b/x differ")).toEqual([]);
+  });
+});
+
+describe("arreglos de la verificación de la tercera ronda", () => {
+  it("una tarea excluida que ya está hecha no ocupa su módulo", () => {
+    const tareas = [
+      tarea("T0-10", { modulo: "apps/web", estado: "hecha" }),
+      tarea("T0-13", { modulo: "apps/web", depende: ["T0-10"] }),
+    ];
+    expect(elegirTanda(tareas, 6, { excluir: ["T0-10"] }).map((t) => t.id)).toEqual(["T0-13"]);
   });
 });

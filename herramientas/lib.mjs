@@ -303,7 +303,8 @@ export function tareasListas(tareas, { excluir = [] } = {}) {
 export function elegirTanda(tareas, max, opciones = {}) {
   const elegidas = [];
   const excluidas = new Set(opciones.excluir ?? []);
-  const modulos = new Set(tareas.filter((t) => excluidas.has(t.id)).map((t) => t.modulo));
+  // Una tarea ya hecha no ocupa su módulo: la siguiente del mismo módulo se puede tomar.
+  const modulos = new Set(tareas.filter((t) => excluidas.has(t.id) && t.estado !== "hecha").map((t) => t.modulo));
   const ordenadas = tareasListas(tareas, opciones).sort((a, b) => a.id.localeCompare(b.id, "es", { numeric: true }));
   for (const t of ordenadas) {
     if (modulos.has(t.modulo)) continue;
@@ -362,9 +363,6 @@ export const SIEMPRE_HUMANO = ["plataforma/identidad/", "plataforma/auditoria/",
 const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//i;
 const RE_SEGURIDAD =
   /(^|\/)(http|db|migraciones|aplicacion)\/|\.sql$|package\.json$|^pnpm-lock\.yaml$|^plataforma\/|^apps\/api\//i;
-/** Scripts de package.json que se ejecutan solos al instalar, y campos que cambian la resolución. */
-const RE_PAQUETE_PELIGROSO =
-  /^\+\s*"(preinstall|install|postinstall|prepare|prepack|postpack|pnpm|overrides|resolutions)"\s*:/m;
 
 const min = (s) => s.toLowerCase();
 const empiezaCon = (ruta, prefijos) => {
@@ -382,30 +380,141 @@ export function esDeControl(ruta) {
 }
 
 /**
- * Separa un diff unificado de git en { ruta: parche }. Espera el diff de pr.mjs (--text, --no-color,
+ * Separa un diff unificado de git en { ruta: parche }, línea por línea y solo por "\n", como git: un "\r"
+ * suelto dentro del contenido no puede abrir un bloque falso. Espera el diff de pr.mjs (--text, --no-color,
  * prefijos a/ b/ fijos); si algo no tiene esa forma, la ruta queda sin parche y evaluarPR pide una persona.
+ * Si una ruta aparece en dos bloques, se guarda con la marca "__duplicado__".
  */
 export function parchesPorArchivo(diff) {
   const salida = {};
-  for (const bloque of diff.split(/^diff --git /m).slice(1)) {
-    const nueva = bloque.match(/^\+\+\+ b\/(.+)$/m)?.[1];
-    const vieja = bloque.match(/^--- a\/(.+)$/m)?.[1];
-    const ruta = nueva ?? vieja ?? bloque.match(/^a\/(.+?) b\/(.+)$/m)?.[2];
-    if (ruta) salida[ruta.trim()] = bloque;
+  const bloques = [];
+  for (const linea of diff.split("\n")) {
+    if (linea.startsWith("diff --git ")) bloques.push([linea]);
+    else if (bloques.length) bloques.at(-1).push(linea);
+  }
+  for (const lineas of bloques) {
+    const nueva = lineas.find((l) => l.startsWith("+++ b/"))?.slice(6);
+    const vieja = lineas.find((l) => l.startsWith("--- a/"))?.slice(6);
+    const ruta = (nueva ?? vieja ?? lineas[0].match(/^diff --git a\/(.+?) b\/(.+)$/)?.[2])?.trim();
+    if (!ruta) continue;
+    salida[ruta] = ruta in salida ? "__duplicado__" : lineas.join("\n");
   }
   return salida;
 }
 
 /** Líneas agregadas o quitadas de un parche, solo dentro de los hunks (después del primer @@). */
 export function lineasCambiadas(parche = "") {
-  const lineas = parche.split(/\r?\n/);
-  const inicio = lineas.findIndex((l) => l.startsWith("@@"));
+  const lineas = parche.split("\n");
+  const inicio = lineas.findIndex((l) => l.startsWith("@@ "));
   if (inicio < 0) return [];
   return lineas.slice(inicio).filter((l) => /^[+-]/.test(l));
 }
 
-/** Un parche que no se puede leer como texto: binario, sin hunks o ausente. */
-const parcheIlegible = (parche) => !parche || /^Binary files |^GIT binary patch/m.test(parche) || !/^@@ /m.test(parche);
+/** Un parche que no se puede leer como texto: binario, sin hunks, duplicado, con "\r" o ausente. */
+const parcheIlegible = (parche) => {
+  if (!parche || parche === "__duplicado__" || parche.includes("\r")) return true;
+  const lineas = parche.split("\n");
+  if (lineas.some((l) => l.startsWith("Binary files ") || l.startsWith("GIT binary patch"))) return true;
+  return !lineas.some((l) => l.startsWith("@@ "));
+};
+
+/** Igualdad estructural (objetos con claves en cualquier orden). */
+export function igual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && igual(a[k], b[k]));
+}
+
+const SECCIONES_DE_DEPENDENCIAS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+const RE_ESPECIFICADOR = /^(workspace:[*^~]|[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$/;
+const SCRIPT_AUTOMATICO = (nombre) =>
+  /^(pre|post)/.test(nombre) || ["install", "prepare", "prepublish", "prepublishOnly", "dependencies"].includes(nombre);
+const CAMPOS_DE_RESOLUCION = [
+  "pnpm",
+  "overrides",
+  "resolutions",
+  "dependenciesMeta",
+  "bin",
+  "workspaces",
+  "bundledDependencies",
+];
+
+/**
+ * package.json de un módulo, comparando el JSON parseado (lo mismo que ve pnpm): sin scripts que corran solos,
+ * sin campos que cambien la resolución y con especificadores semver exactos o de workspace.
+ */
+export function revisarPaquete(base, cabeza, ruta) {
+  let a;
+  let b;
+  try {
+    a = base === undefined ? {} : JSON.parse(base);
+    b = JSON.parse(cabeza ?? "");
+  } catch {
+    return [`${ruta} no es JSON válido`];
+  }
+  const motivos = [];
+  const scripts = Object.keys(b.scripts ?? {}).filter(SCRIPT_AUTOMATICO);
+  if (scripts.length) motivos.push(`${ruta} tiene scripts que corren solos al instalar: ${scripts.join(", ")}`);
+  const campos = CAMPOS_DE_RESOLUCION.filter((c) => c in b && !igual(a[c], b[c]));
+  if (campos.length) motivos.push(`${ruta} cambia campos de resolución: ${campos.join(", ")}`);
+  for (const seccion of SECCIONES_DE_DEPENDENCIAS) {
+    for (const [nombre, especificador] of Object.entries(b[seccion] ?? {})) {
+      if (typeof especificador !== "string" || !RE_ESPECIFICADOR.test(especificador)) {
+        motivos.push(`${ruta} usa un especificador no permitido: ${nombre}@${especificador}`);
+      }
+    }
+  }
+  return motivos;
+}
+
+/**
+ * pnpm-lock.yaml parseado (base y cabeza): solo puede cambiar el importer del módulo de la tarea, las
+ * entradas existentes de packages y snapshots quedan idénticas y toda entrada nueva viene del registro de
+ * npm (solo integrity en la resolución). Todo lo demás pide una persona.
+ */
+export function revisarLockfile(base, cabeza, modulo) {
+  if (!base || !cabeza || typeof base !== "object" || typeof cabeza !== "object")
+    return ["pnpm-lock.yaml no se pudo leer"];
+  const motivos = [];
+  for (const k of new Set([...Object.keys(base), ...Object.keys(cabeza)])) {
+    if (["importers", "packages", "snapshots"].includes(k)) continue;
+    if (!igual(base[k], cabeza[k])) motivos.push(`pnpm-lock.yaml cambia "${k}"`);
+  }
+  const importers = new Set([...Object.keys(base.importers ?? {}), ...Object.keys(cabeza.importers ?? {})]);
+  for (const imp of importers) {
+    if (imp === modulo) continue;
+    if (!igual(base.importers?.[imp], cabeza.importers?.[imp]))
+      motivos.push(`pnpm-lock.yaml cambia el importer "${imp}"`);
+  }
+  for (const seccion of SECCIONES_DE_DEPENDENCIAS) {
+    for (const [nombre, dep] of Object.entries(cabeza.importers?.[modulo]?.[seccion] ?? {})) {
+      const version = String(dep?.version ?? "");
+      const enlace = version.match(/^link:(.+)$/)?.[1];
+      const destino = enlace ? path.posix.normalize(path.posix.join(modulo, enlace)) : null;
+      const valido = enlace ? /^(apps|plataforma|modulos)\/[a-z0-9-]+$/.test(destino) : /^\d/.test(version);
+      if (!valido) motivos.push(`pnpm-lock.yaml resuelve ${nombre} a "${version}"`);
+    }
+  }
+  for (const seccion of ["packages", "snapshots"]) {
+    const a = base[seccion] ?? {};
+    const b = cabeza[seccion] ?? {};
+    for (const k of Object.keys(a)) {
+      if (!igual(a[k], b[k])) motivos.push(`pnpm-lock.yaml cambia o quita ${seccion}["${k}"]`);
+    }
+    if (seccion === "packages") {
+      for (const k of Object.keys(b).filter((x) => !(x in a))) {
+        const r = b[k]?.resolution ?? {};
+        if (!igual(Object.keys(r), ["integrity"]) || typeof r.integrity !== "string") {
+          motivos.push(`pnpm-lock.yaml agrega ${k} desde fuera del registro de npm`);
+        }
+      }
+    }
+  }
+  return [...new Set(motivos)].slice(0, 20);
+}
 
 /** Frontmatter crudo (clave → valor como texto) para comparar base y cabeza sin validar. */
 function frontmatterCrudo(texto) {
@@ -434,6 +543,8 @@ function frontmatterCrudo(texto) {
  * @param {string} [textos.textoBase]      archivo de la tarea en desarrollo
  * @param {string} [textos.textoCabeza]    archivo de la tarea en la PR
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.requisitos]  archivos de requisitos tocados
+ * @param {Record<string, {base?: string, cabeza?: string}>} [textos.paquetes]    package.json de módulos tocados
+ * @param {{base?: object, cabeza?: object, conRetornoDeCarro?: boolean}} [textos.lockfile]  pnpm-lock.yaml parseado
  * @param {{ sinRevision?: boolean }} opciones   la PR no pasó por los revisores (solo válido si es un bloqueo)
  */
 export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
@@ -523,28 +634,24 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     }
   }
 
-  // Dependencias: el lockfile solo suma entradas del registro por defecto; package.json sin scripts de instalación.
+  // Dependencias: se comparan los archivos parseados (lo que ve pnpm), no el diff.
   const lock = rutas.find((r) => min(r) === "pnpm-lock.yaml");
   if (lock) {
-    const p = parche(lock);
     const paqueteDelModulo = rutas.some((r) => dentroDeMin(r, tarea.modulo) && min(r).endsWith("package.json"));
     if (!paqueteDelModulo) humano.push("cambia pnpm-lock.yaml sin cambiar el package.json del módulo");
-    if (parcheIlegible(p)) humano.push("el diff de pnpm-lock.yaml no se puede leer");
-    else {
-      const cambiadas = lineasCambiadas(p);
-      if (cambiadas.some((l) => l.startsWith("-")))
-        humano.push("pnpm-lock.yaml cambia o quita entradas existentes (solo se pueden agregar)");
-      if (cambiadas.some((l) => /tarball:|https?:\/\/(?!registry\.npmjs\.org\/)|git\+|github:|file:|link:/i.test(l))) {
-        humano.push("pnpm-lock.yaml agrega una dependencia que no viene del registro de npm");
-      }
-    }
+    if (textos.lockfile?.conRetornoDeCarro) humano.push("pnpm-lock.yaml tiene retornos de carro sueltos");
+    humano.push(...revisarLockfile(textos.lockfile?.base, textos.lockfile?.cabeza, tarea.modulo));
   }
   for (const r of rutas.filter((x) => min(x).endsWith("package.json") && !esDeControl(x))) {
-    const p = parche(r);
-    if (parcheIlegible(p) || RE_PAQUETE_PELIGROSO.test(p)) {
-      humano.push(`${r} agrega scripts de instalación o cambia la resolución de dependencias`);
-    }
+    const t = textos.paquetes?.[r];
+    if (estadoDe[r] === "D") continue;
+    if (!t || t.cabeza === undefined) humano.push(`${r} no se pudo leer`);
+    else humano.push(...revisarPaquete(t.base, t.cabeza, r));
   }
+
+  // Ningún parche puede traer "\r" sueltos (con .gitattributes eol=lf no aparecen en archivos legítimos).
+  const conCR = rutas.filter((r) => parche(r)?.includes("\r") || parche(r) === "__duplicado__");
+  if (conCR.length) humano.push(`diff con retornos de carro sueltos o bloques duplicados: ${conCR.join(", ")}`);
 
   // Alcance: el módulo de la tarea, su archivo, requisitos, arquitectura, ADR nuevos y el lockfile.
   const permitido = (r) =>
