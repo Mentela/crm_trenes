@@ -1,0 +1,16 @@
+{
+  "name": "@crm/auditoria",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Registro de auditoría encadenado e inalterable: auditar(), consultas de la CNRT y verificación de la cadena",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/db": "workspace:*"
+  }
+}
