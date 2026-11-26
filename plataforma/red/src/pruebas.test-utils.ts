@@ -4,9 +4,8 @@
 import { crearDb, type Generated, type Kysely, migrar, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import type { TablasDeRed } from "./esquema.ts";
-import { lineaWgs84, puntoWgs84 } from "./geometria.ts";
+import { lineaWgs84, puntoWgs84, type Wgs84 } from "./geometria.ts";
 import { fuenteDeMigracionesRed } from "./migraciones.ts";
-import type { Wgs84 } from "./ubicacion.ts";
 
 export type EsquemaDePrueba = TablasDeRed & {
   "prueba.elementos": { id: Generated<string>; ramal: string; km: string };
@@ -34,9 +33,7 @@ export async function proyectar(db: Kysely<EsquemaDePrueba>, desde: Wgs84, dista
       from (select public.st_project(
               public.st_setsrid(public.st_makepoint(${desde.lon}, ${desde.lat}), 4326)::public.geography,
               ${distanciaM}::float8, radians(${azimut}::float8))::public.geometry as p) as proyectado`.execute(db);
-  const [punto] = rows;
-  if (!punto) throw new Error("ST_Project no devolvió un punto");
-  return punto;
+  return rows[0] as Wgs84;
 }
 
 /** Eje hecho de rectas geodésicas encadenadas desde `inicio`. */
@@ -44,21 +41,23 @@ export async function ejeGeodesico(db: Kysely<EsquemaDePrueba>, inicio: Wgs84, r
   const vertices: [number, number][] = [[inicio.lon, inicio.lat]];
   const acumuladoKm = [0];
   let actual = inicio;
+  let largoKm = 0;
   for (const recta of rectas) {
     actual = await proyectar(db, actual, recta.largoKm * 1000, recta.azimut);
     vertices.push([actual.lon, actual.lat]);
-    acumuladoKm.push((acumuladoKm.at(-1) ?? 0) + recta.largoKm);
+    largoKm += recta.largoKm;
+    acumuladoKm.push(largoKm);
   }
-  return { vertices, rectas, acumuladoKm, largoKm: acumuladoKm.at(-1) ?? 0 };
+  return { vertices, rectas, acumuladoKm, largoKm };
 }
 
 /** Posición geodésica exacta a `distanciaKm` del inicio del eje, medida sobre sus rectas. */
 export async function posicionGeodesica(db: Kysely<EsquemaDePrueba>, eje: EjeDePrueba, distanciaKm: number) {
   let i = 0;
-  while (i < eje.rectas.length - 1 && distanciaKm > (eje.acumuladoKm[i + 1] ?? 0)) i++;
-  const [lon, lat] = eje.vertices[i] ?? [0, 0];
-  const recta = eje.rectas[i] ?? { azimut: 0, largoKm: 0 };
-  return proyectar(db, { lon, lat }, (distanciaKm - (eje.acumuladoKm[i] ?? 0)) * 1000, recta.azimut);
+  while (i < eje.rectas.length - 1 && distanciaKm > (eje.acumuladoKm[i + 1] as number)) i++;
+  const [lon, lat] = eje.vertices[i] as [number, number];
+  const { azimut } = eje.rectas[i] as Recta;
+  return proyectar(db, { lon, lat }, (distanciaKm - (eje.acumuladoKm[i] as number)) * 1000, azimut);
 }
 
 /** Distancia geodésica en metros entre dos puntos WGS84. */
@@ -67,7 +66,7 @@ export async function distanciaM(db: Kysely<EsquemaDePrueba>, a: Wgs84, b: Wgs84
     select public.st_distance(
       public.st_setsrid(public.st_makepoint(${a.lon}, ${a.lat}), 4326)::public.geography,
       public.st_setsrid(public.st_makepoint(${b.lon}, ${b.lat}), 4326)::public.geography) as metros`.execute(db);
-  return rows[0]?.metros ?? Number.NaN;
+  return (rows[0] as { metros: number }).metros;
 }
 
 /**
