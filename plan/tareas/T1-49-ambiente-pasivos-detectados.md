@@ -1,0 +1,31 @@
+---
+id: T1-49
+titulo: Ambiente: pasivos detectados clasificados contra la línea de base aprobada y reloj de 20 días hábiles
+etapa: 1
+modulo: modulos/ambiente
+estado: lista
+depende: [T1-47]
+requisitos: [REQ-AMB-006, REQ-AMB-007]
+requiere_humano: false
+---
+
+## Objetivo
+
+Registrar los pasivos detectados después de la TdP y clasificarlos contra la línea de base aprobada, con el reloj del pasivo preexistente no conocido. La comunicación a la AC con constancia es T1-79.
+
+## Criterio de aceptación
+
+- Al registrar un pasivo se muestran los de la línea de base aprobada del mismo ramal dentro de la tolerancia.
+- La clasificación es una de tres, exige fundamento y queda en la auditoría; sin línea de base aprobada nada se clasifica como «incluido en la línea de base».
+- «Preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil desde la detección, sin feriados nacionales.
+- Pasa REQ-AMB-006 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Deja REQ-AMB-007 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-79.
+
+## Fuentes
+
+- [plan/requisitos/AMB.md](../requisitos/AMB.md)
+- Contrato 19.5.1 a 19.5.3, 23.7 y 30.2.1
+
+## Notas
+
+- Creada por T0-30 (planificación de la etapa 1).

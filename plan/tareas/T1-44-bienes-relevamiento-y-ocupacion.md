@@ -1,0 +1,33 @@
+---
+id: T1-44
+titulo: Bienes: relevamiento de existencia y estado con reloj de 120 días y ocupación de los inmuebles
+etapa: 1
+modulo: modulos/bienes
+estado: lista
+depende: [T1-42]
+requisitos: [REQ-BIE-003, REQ-BIE-004]
+requiere_humano: false
+---
+
+## Objetivo
+
+Registrar el relevamiento de cada bien transferido y la ocupación de los inmuebles, con el reloj del informe conjunto. El cierre del informe conjunto con efecto ante el Concedente es T1-76.
+
+## Criterio de aceptación
+
+- Cada bien transferido tiene existencia (verificada, faltante o no relevada), estado físico y jurídico, contratos y gravámenes, fecha y responsable del relevamiento.
+- Un reloj vence a los 120 días de la firma del contrato y avisa 30 días antes (tarea programada en `src/worker.ts`).
+- Cada inmueble queda libre u ocupado; una ocupación no se guarda sin zona (polígono o tramo de ramal y km) y carácter; la identidad del ocupante es opcional, reservada a los roles autorizados y cada consulta queda auditada.
+- Rutas con `config.permiso` y OpenAPI.
+- Deja REQ-BIE-003 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-76.
+- Pasa REQ-BIE-004 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/BIE.md](../requisitos/BIE.md)
+- Contrato 5.2.1 inc. 1, 6.1.1 a 6.1.6; PBCG 3.2.2.2
+- PBCP anexo 2 de cada línea (usurpaciones)
+
+## Notas
+
+- Creada por T0-30 (planificación de la etapa 1).

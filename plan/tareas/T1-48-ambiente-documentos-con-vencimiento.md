@@ -1,0 +1,33 @@
+---
+id: T1-48
+titulo: Ambiente: SGAS versionado, licencias y permisos, y legajos ambientales de contratistas
+etapa: 1
+modulo: modulos/ambiente
+estado: lista
+depende: [T1-46]
+requisitos: [REQ-AMB-004, REQ-AMB-005, REQ-AMB-014]
+requiere_humano: false
+---
+
+## Objetivo
+
+Registrar los documentos ambientales con vigencia y vencimiento: versiones del SGAS, licencias y permisos, y el legajo de cada contratista, proveedor o explotador. La presentación del SGAS con constancia ante la AC es T1-78.
+
+## Criterio de aceptación
+
+- Cada versión del SGAS tiene fecha, responsable, normas de referencia y documento con huella; no borra las anteriores y se sabe cuál regía en cada fecha; sin versión presentada, un reloj que vence en la TdP avisa antes.
+- Cada licencia o permiso tiene autoridad, número, alcance, emisión, vencimiento y documento con huella; avisa antes del vencimiento con anticipación configurable; lo vinculado a un permiso vencido figura «sin permiso vigente».
+- Cada legajo tiene permisos, seguros y plan de gestión ambiental con vencimiento; con uno vencido o faltante figura «no habilitado ambientalmente» y asignarlo genera una alerta.
+- Rutas con `config.permiso`; los avisos son tareas programadas en `src/worker.ts`.
+- Deja REQ-AMB-004 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-78.
+- Pasa REQ-AMB-005 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Pasa REQ-AMB-014 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/AMB.md](../requisitos/AMB.md)
+- Contrato 19.1.1, 19.1.2, 19.3.2, 19.6.6, 21.4 y 10.3
+
+## Notas
+
+- Creada por T0-30 (planificación de la etapa 1).
