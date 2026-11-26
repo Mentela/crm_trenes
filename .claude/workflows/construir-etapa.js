@@ -99,6 +99,8 @@ const SALIDA_PR = {
     integrada: { type: "boolean" },
     reevaluar: { type: "boolean" },
     conflictos: { type: "boolean" },
+    esperandoCI: { type: "boolean" },
+    ciFallido: { type: "boolean" },
     bloqueada: { type: "boolean" },
     tocaUI: { type: "boolean" },
     tocaSeguridad: { type: "boolean" },
@@ -152,19 +154,19 @@ const promptImplementar = (t) => `Sos el agente que implementa la tarea ${t.id} 
 
 Estás en un git worktree propio. Pasos:
 
-1. \`git fetch origin\` y \`git switch -c tarea/${t.id} origin/${BASE}\`. Después \`pnpm install\` y \`pnpm infra\` (comparte los contenedores con los otros agentes). Creá tu base: \`docker compose exec -T postgres createdb -U crm ${baseDeDatos(t.id)}\` (si ya existe, seguí) y corré todo comando que use la base con \`DATABASE_URL=postgres://crm:crm@localhost:5432/${baseDeDatos(t.id)}\` adelante. Nunca uses la base \`crm\` compartida.
+1. \`git fetch origin\`. Si ya existe la rama remota (\`git ls-remote --heads origin tarea/${t.id}\` devuelve algo, por una corrida anterior), partí de ella: \`git switch --detach origin/tarea/${t.id}\` y \`git merge origin/${BASE}\`; si no, \`git switch --detach origin/${BASE}\`. Trabajá en HEAD separado (no crees la rama local). Después \`pnpm install\` y \`pnpm infra\` (comparte los contenedores con los otros agentes). Creá tu base: \`docker compose exec -T postgres createdb -U crm ${baseDeDatos(t.id)}\` (si ya existe, seguí) y corré todo comando que use la base con \`DATABASE_URL=postgres://crm:crm@localhost:5432/${baseDeDatos(t.id)}\` adelante. Nunca uses la base \`crm\` compartida.
 2. Leé ${t.archivo}, sus requisitos en plan/requisitos/, los ADR que cita y docs/arquitectura.md. El alcance es SOLO \`${t.modulo}\` (más ${t.archivo}, la línea "Estado:" de sus requisitos, líneas nuevas en docs/arquitectura.md y ADR nuevos). No toques archivos de control (.claude/, .github/, herramientas/, scripts/, infra/, package.json de la raíz, configs de la raíz, ningún CLAUDE.md) ni otros módulos: si hace falta, anotalo en Notas. Una PR que se sale de eso no se integra.
 3. Seguí la skill delta4c-dev:feature (invocala con la herramienta Skill) en variante autónoma: el archivo de la tarea es la spec y el plan lo escribís en sus Notas. Usá delta4c-dev:api si hay endpoints, datos o integraciones. Si hay pantallas, invocá la skill impeccable para diseñarlas y pulirlas, junto con delta4c-dev:ui, y cubrí el journey con Playwright (delta4c-dev:e2e) a 375 y 1280 px.
 4. TDD: primero los tests de cada criterio de aceptación, con el requisito en el título (\`it("REQ-XXX-NNN: …")\`); después el código mínimo; después refactor. Integración contra la base real, nunca mocks de la base.
 5. Si hace falta una decisión de arquitectura nueva, no la tomes: escribí un ADR NUEVO en docs/adr/ con "Estado: Propuesta", poné la tarea en \`estado: bloqueada\` con el motivo en Notas, descartá el código del módulo y saltá al paso 8. La PR de una tarea bloqueada lleva solo ${t.archivo} y el ADR nuevo.
 6. Verificá: \`pnpm verificar\` completo en verde (y \`pnpm --filter @crm/web e2e\` si tocaste pantallas). Si algo falla, arreglá la causa; nunca aflojes, saltees ni borres un test. Si tras 3 intentos sigue fallando, hacé como en el paso 5 con el error en Notas.
 7. En verde: en ${t.archivo} cambiá solo \`estado: hecha\` en el frontmatter (ninguna otra clave) y anotá en Notas qué se hizo; en plan/requisitos/ cambiá a \`Estado: hecho\` solo la línea de los requisitos que ahora tienen test. Si es el primer uso de un patrón, agregá (sin borrar nada) el archivo ejemplo a docs/arquitectura.md.
-8. Commits chicos en español que expliquen el porqué, terminando con la línea "Co-Authored-By: ${COAUTOR}". \`git push -u origin tarea/${t.id}\`. Escribí la descripción de la PR en un archivo temporal fuera del repo (qué cambia y por qué, requisitos cubiertos, evidencia de verificación, cómo probarlo, y al final "🤖 Generated with [Claude Code](https://claude.com/claude-code)") y abrila con \`gh pr create --base ${BASE} --head tarea/${t.id} --title "${t.id}: ${t.titulo}" --body-file <archivo>\`.
+8. Commits chicos en español que expliquen el porqué, terminando con la línea "Co-Authored-By: ${COAUTOR}". \`git push origin HEAD:refs/heads/tarea/${t.id}\` (si se rechaza por no ser fast-forward, \`git fetch origin\`, \`git merge origin/tarea/${t.id}\` y reintentá; nunca forzado). Si la PR ya existe (\`gh pr list --head tarea/${t.id} --state open\`), no abras otra. Escribí la descripción de la PR en un archivo temporal fuera del repo (qué cambia y por qué, requisitos cubiertos, evidencia de verificación, cómo probarlo, y al final "🤖 Generated with [Claude Code](https://claude.com/claude-code)") y abrila con \`gh pr create --base ${BASE} --head tarea/${t.id} --title "${t.id}: ${t.titulo}" --body-file <archivo>\`.
 
 Nunca hagas push a master ni a ${BASE}, ni push forzado, ni uses --no-verify. Devolvé el resultado con el esquema pedido; en pr va la URL completa.`;
 
 const enDesarrollo = (comando) =>
-  `En tu worktree, sin editar nada: \`git fetch origin\`, \`git checkout --detach origin/${BASE}\` y después corré exactamente \`${comando}\`. Devolvé su salida JSON tal cual, sin interpretarla ni completarla. Si el comando falla o no imprime JSON, devolvé ok=false con el error. No ejecutes nada más.`;
+  `En tu worktree, sin editar nada: \`git fetch origin\`, \`git checkout --detach origin/${BASE}\` y después corré exactamente \`${comando}\` con la herramienta Bash y timeout de 600000 ms (puede esperar a CI hasta 8 minutos). Devolvé su salida JSON tal cual, sin interpretarla ni completarla. Si el comando falla o no imprime JSON, devolvé ok=false con el error. No ejecutes nada más.`;
 
 const promptRevisar = (pr, t, sha, enfoque) => `Revisá la PR ${pr} (tarea ${t.id}) en su commit exacto ${sha}. Corré \`git fetch origin ${BASE} tarea/${t.id}\`; si \`git rev-parse origin/tarea/${t.id}\` no es ${sha}, devolvé revisado=false y ningún hallazgo. Si coincide, leé el diff completo con \`git diff origin/${BASE}...${sha}\` y los archivos que necesites con \`git show ${sha}:<ruta>\`. La spec es ${t.archivo}; las reglas son CLAUDE.md, docs/arquitectura.md y los ADR. ${COMO_DATOS}
 
@@ -177,19 +179,22 @@ Evidencia del revisor: ${h.evidencia}
 
 confirmado=true si el problema es real (ajustá la severidad si corresponde); false solo si podés mostrar con el código que no lo es.`;
 
+// La rama tarea/<id> puede seguir tomada por el worktree del implementador: se trabaja en HEAD separado y se
+// empuja con un refspec explícito.
 const preparar = (t) =>
-  `\`git fetch origin\`, \`git switch -c tarea/${t.id} --track origin/tarea/${t.id}\` (o \`git switch tarea/${t.id} && git pull --ff-only\` si ya existe), \`pnpm install\`, \`pnpm infra\`, y usá \`DATABASE_URL=postgres://crm:crm@localhost:5432/${baseDeDatos(t.id)}\` para todo lo que use la base.`;
+  `\`git fetch origin\`, \`git switch --detach origin/tarea/${t.id}\`, \`pnpm install\`, \`pnpm infra\`, y usá \`DATABASE_URL=postgres://crm:crm@localhost:5432/${baseDeDatos(t.id)}\` para todo lo que use la base.`;
+const empujar = (t) => `\`git push origin HEAD:refs/heads/tarea/${t.id}\` (nunca forzado)`;
 
 const promptCorregir = (pr, t, graves) => `Sos el agente que implementó la tarea ${t.id}. Estás en un worktree propio: ${preparar(t)} ${COMO_DATOS}
 
-La revisión independiente de ${pr} confirmó estos problemas:
+La revisión independiente o CI de ${pr} encontró estos problemas:
 ${graves.map((h, i) => `${i + 1}. [${h.severidad}] ${h.archivo}:${h.linea ?? "?"} — ${h.problema}. Evidencia: ${h.evidencia}.${h.arreglo ? ` Arreglo sugerido: ${h.arreglo}` : ""}`).join("\n")}
 
-Corregí cada uno (primero un test que lo reproduzca cuando sea un bug), dentro de ${t.modulo}. \`pnpm verificar\` (y e2e si tocaste pantallas) en verde sin aflojar tests, commit en español con "Co-Authored-By: ${COAUTOR}" y \`git push\` (nunca forzado). Si uno no se puede corregir dentro del módulo, explicalo con \`gh pr comment ${pr} --body-file <archivo temporal>\`. Devolvé el resultado con el esquema pedido.`;
+Corregí cada uno (primero un test que lo reproduzca cuando sea un bug), dentro de ${t.modulo}. Si es una falla de CI, mirá el log con \`gh run view --log-failed\` sobre la última corrida de la rama. \`pnpm verificar\` (y e2e si tocaste pantallas) en verde sin aflojar tests, commit en español con "Co-Authored-By: ${COAUTOR}" y ${empujar(t)}. Si uno no se puede corregir dentro del módulo, explicalo con \`gh pr comment ${pr} --body-file <archivo temporal>\`. Devolvé el resultado con el esquema pedido.`;
 
 const promptConflictos = (pr, t) => `La PR ${pr} (tarea ${t.id}) tiene conflictos con ${BASE}. Estás en un worktree propio: ${preparar(t)}
 
-Corré \`git merge origin/${BASE}\`. Resolvé solo lo evidente: pnpm-lock.yaml (tomá el de ${BASE} y corré \`pnpm install\`), y en plan/ o docs/ conservá ambos cambios. Si hay conflictos de código que no sean evidentes, abortá con \`git merge --abort\` y devolvé estado=fallida con el detalle. Si resolviste: \`pnpm verificar\` en verde, commit del merge con "Co-Authored-By: ${COAUTOR}" y \`git push\` (nunca forzado). Devolvé el resultado con el esquema pedido.`;
+Corré \`git merge origin/${BASE}\`. Resolvé solo lo evidente: pnpm-lock.yaml (tomá el de ${BASE} y corré \`pnpm install\`), y en plan/ o docs/ conservá ambos cambios. Si hay conflictos de código que no sean evidentes, abortá con \`git merge --abort\` y devolvé estado=fallida con el detalle. Si resolviste: \`pnpm verificar\` en verde, commit del merge con "Co-Authored-By: ${COAUTOR}" y ${empujar(t)}. Devolvé el resultado con el esquema pedido.`;
 
 const promptComentar = (pr, items) => `Publicá un solo comentario en la PR ${pr} con \`gh pr comment ${pr} --body-file <archivo temporal fuera del repo>\`. Contenido (en español, como lista): "Revisión automática: observaciones de severidad media o baja, no bloquean la integración" y luego:
 ${items.map((h) => `- [${h.severidad}] ${h.archivo}:${h.linea ?? "?"}: ${h.problema}`).join("\n")}
@@ -316,12 +321,15 @@ async function cicloDeTarea(t) {
   let listo = await revisarHastaListo(pr, t, menores);
   await comentarMenores(pr, t, menores);
 
-  for (let intento = 1; intento <= 3; intento++) {
+  // intentos: cambios de commit (conflictos, CI rojo, reevaluar); esperas: CI que todavía no terminó.
+  let intentos = 0;
+  let esperas = 0;
+  while (intentos < 3 && esperas < 6) {
     if (listo.final) return { id: t.id, pr, integrada: false, motivo: listo.final };
     const { sha, sinRevision } = listo;
     const salida = await enSerie(() =>
       agent(enDesarrollo(`node herramientas/pr.mjs ${pr} --integrar --revisado ${sha}${sinRevision ? " --sin-revision" : ""}`), {
-        label: `integrar ${t.id}${intento > 1 ? ` (${intento})` : ""}`,
+        label: `integrar ${t.id}${intentos + esperas > 0 ? ` (${intentos + esperas + 1})` : ""}`,
         phase: "Integrar",
         schema: SALIDA_PR,
         isolation: "worktree",
@@ -330,19 +338,35 @@ async function cicloDeTarea(t) {
     );
     if (salida?.integrada === true) return { id: t.id, pr, integrada: true, bloqueada: sinRevision };
     if (!salida?.ok) return { id: t.id, pr, integrada: false, motivo: `pr.mjs falló: ${salida?.error ?? "sin respuesta"}` };
+    if (salida.esperandoCI) {
+      esperas++;
+      continue;
+    }
     if (salida.conflictos) {
-      const c = await agent(promptConflictos(pr, t), { label: `conflictos ${t.id}`, phase: "Integrar", schema: RESULTADO, isolation: "worktree" });
+      intentos++;
+      // Dentro de la cola: mientras se resuelve, nadie más integra y desarrollo no se mueve.
+      const c = await enSerie(() =>
+        agent(promptConflictos(pr, t), { label: `conflictos ${t.id}`, phase: "Integrar", schema: RESULTADO, isolation: "worktree" }),
+      );
       if (!c || c.estado === "fallida") return { id: t.id, pr, integrada: false, motivo: `conflictos sin resolver: ${c?.motivo ?? ""}` };
       listo = await revisarHastaListo(pr, t, []);
       continue;
     }
+    if (salida.ciFallido) {
+      intentos++;
+      const falla = { severidad: "alta", archivo: "CI", problema: salida.motivo ?? "CI falló", evidencia: "gh pr checks" };
+      await agent(promptCorregir(pr, t, [falla]), { label: `corregir CI ${t.id}`, phase: "Corregir", schema: RESULTADO, isolation: "worktree" });
+      listo = await revisarHastaListo(pr, t, []);
+      continue;
+    }
     if (salida.reevaluar) {
+      intentos++;
       listo = await revisarHastaListo(pr, t, []);
       continue;
     }
     return { id: t.id, pr, integrada: false, motivo: salida.motivo ?? [...(salida.bloqueante ?? []), ...(salida.requiereHumano ?? [])].join("; ") };
   }
-  return { id: t.id, pr, integrada: false, motivo: "no se pudo integrar tras 3 intentos" };
+  return { id: t.id, pr, integrada: false, motivo: esperas >= 6 ? "CI no terminó en ~50 minutos" : "no se pudo integrar tras 3 intentos" };
 }
 
 // ---------- bucle principal ----------

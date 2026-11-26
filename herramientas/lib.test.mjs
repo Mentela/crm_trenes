@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  cambiosDeRequisitos,
   elegirTanda,
   esArchivoDeRequisitos,
   esDeControl,
   etapaEnCurso,
   evaluarPR,
   importsDe,
+  lineasCambiadas,
   parchesPorArchivo,
   parsearRequisitos,
   parsearTarea,
@@ -211,11 +213,21 @@ describe("evaluación de una PR antes de integrarla", () => {
       .map(([k, v]) => `${k}: ${v}`)
       .join("\n")}\n---\n\n## Notas\n`;
   };
-  const db = { ...tarea("T0-02", { modulo: "plataforma/db" }), archivo: "plan/tareas/T0-02-db.md" };
+  const db = {
+    ...tarea("T0-02", { modulo: "plataforma/db", requisitos: ["REQ-PLA-002"] }),
+    archivo: "plan/tareas/T0-02-db.md",
+  };
   const textos = { textoBase: fm(), textoCabeza: fm({ estado: "hecha" }) };
   const M = (ruta) => ({ estado: "M", ruta });
   const A = (ruta) => ({ estado: "A", ruta });
   const D = (ruta) => ({ estado: "D", ruta });
+  // Parches de texto como los que arma pr.mjs (git diff --text con prefijos a/ b/).
+  const PARCHES = {
+    "pnpm-lock.yaml":
+      "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -10,2 +10,5 @@\n   plataforma/db:\n+    dependencies:\n+      kysely:\n+        specifier: ^0.29.9\n",
+    "plataforma/db/package.json":
+      '--- /dev/null\n+++ b/plataforma/db/package.json\n@@ -0,0 +1,3 @@\n+{\n+  "dependencies": { "kysely": "^0.29.9" }\n+}\n',
+  };
   const pr = (extra = {}) => ({
     base: "desarrollo",
     rama: "tarea/T0-02",
@@ -226,9 +238,9 @@ describe("evaluación de una PR antes de integrarla", () => {
       M("plan/tareas/T0-02-db.md"),
       M("pnpm-lock.yaml"),
     ],
-    parches: {},
     etiquetas: [],
     ...extra,
+    parches: { ...PARCHES, ...(extra.parches ?? {}) },
   });
   const con = (...archivos) => pr({ archivos: [...pr().archivos, ...archivos] });
 
@@ -311,7 +323,7 @@ describe("evaluación de una PR antes de integrarla", () => {
   });
 
   it("los ADR solo se agregan, nuevos y en Propuesta", () => {
-    const nuevo = "+# 0009. Algo\n+\n+Estado: Propuesta · Fecha: 2026-12-01\n";
+    const nuevo = "@@ -0,0 +1,3 @@\n+# 0009. Algo\n+\n+Estado: Propuesta · Fecha: 2026-12-01\n";
     expect(evaluarPR(con(A("docs/adr/0009-algo.md")), db, textos, {}).integrable, "sin parche no sabe el estado").toBe(
       false,
     );
@@ -323,7 +335,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       ).integrable,
     ).toBe(true);
     expect(evaluarPR(con(M("docs/adr/0001-monolito-modular-typescript.md")), db, textos).integrable).toBe(false);
-    const aceptado = "+Estado: Propuesta\n+Más abajo dice Aceptada\n";
+    const aceptado = "@@ -0,0 +1,2 @@\n+Estado: Propuesta\n+Más abajo dice Aceptada\n";
     expect(
       evaluarPR(
         pr({ archivos: [...pr().archivos, A("docs/adr/0009-x.md")], parches: { "docs/adr/0009-x.md": aceptado } }),
@@ -333,35 +345,121 @@ describe("evaluación de una PR antes de integrarla", () => {
     ).toBe(false);
   });
 
-  it("de los requisitos de otro módulo solo cambia la línea Estado; la arquitectura solo suma líneas", () => {
+  describe("requisitos de otro módulo: solo el estado de los que lista la tarea", () => {
     const req = "plan/requisitos/PLA.md";
-    const soloEstado = "@@ -1 +1 @@\n-- Estado: pendiente\n+- Estado: hecho\n";
-    expect(
-      evaluarPR(pr({ archivos: [...pr().archivos, M(req)], parches: { [req]: soloEstado } }), db, textos).integrable,
-    ).toBe(true);
-    const borraUno = "@@ -1,2 +0,0 @@\n-### REQ-PLA-006 · Acceso\n-- Estado: pendiente\n";
-    expect(
-      evaluarPR(pr({ archivos: [...pr().archivos, M(req)], parches: { [req]: borraUno } }), db, textos).integrable,
-    ).toBe(false);
-    const arq = "docs/arquitectura.md";
-    expect(
-      evaluarPR(pr({ archivos: [...pr().archivos, M(arq)], parches: { [arq]: "+- ejemplo: x.ts\n" } }), db, textos)
-        .integrable,
-    ).toBe(true);
-    expect(
-      evaluarPR(
-        pr({ archivos: [...pr().archivos, M(arq)], parches: { [arq]: "-- Toda escritura pasa por aplicacion\n" } }),
-        db,
-        textos,
-      ).integrable,
-    ).toBe(false);
+    const baseReq =
+      "# PLA\n\n### REQ-PLA-002 · Base\n\n- Fuente: x\n- Estado: pendiente\n\n### REQ-PLA-006 · Acceso\n\n- Fuente: y\n- Estado: pendiente\n";
+    const parcheTexto = "--- a/plan/requisitos/PLA.md\n+++ b/plan/requisitos/PLA.md\n@@ -1 +1 @@\n-x\n+y\n";
+    const evaluar = (cabeza, parche = parcheTexto) =>
+      evaluarPR(pr({ archivos: [...pr().archivos, M(req)], parches: { [req]: parche } }), db, {
+        ...textos,
+        requisitos: { [req]: { base: baseReq, cabeza } },
+      });
+
+    it("pasar a hecho un requisito que la tarea lista se integra", () => {
+      const cabeza = baseReq.replace("- Estado: pendiente\n\n### REQ-PLA-006", "- Estado: hecho\n\n### REQ-PLA-006");
+      expect(evaluar(cabeza).integrable).toBe(true);
+    });
+
+    it("cambiar el estado de un requisito que la tarea no lista pide una persona", () => {
+      const cabeza = baseReq.replace(/- Estado: pendiente\n$/, "- Estado: hecho\n");
+      expect(evaluar(cabeza).requiereHumano.join()).toMatch(/REQ-PLA-006/);
+    });
+
+    it("borrar o editar un requisito pide una persona", () => {
+      expect(evaluar(baseReq.split("### REQ-PLA-006")[0]).integrable).toBe(false);
+      expect(evaluar(baseReq.replace("- Fuente: y", "- Fuente: z")).integrable).toBe(false);
+    });
+
+    it("un parche binario o ausente pide una persona", () => {
+      const cabeza = baseReq.replace("- Estado: pendiente\n\n### REQ-PLA-006", "- Estado: hecho\n\n### REQ-PLA-006");
+      expect(
+        evaluar(cabeza, "Binary files a/plan/requisitos/PLA.md and b/plan/requisitos/PLA.md differ\n").integrable,
+      ).toBe(false);
+      expect(evaluar(cabeza, null).integrable).toBe(false);
+    });
   });
 
-  it("el lockfile solo cambia junto con el package.json del módulo", () => {
-    const sinPaquete = pr({
-      archivos: [A("plataforma/db/src/a.ts"), M("plan/tareas/T0-02-db.md"), M("pnpm-lock.yaml")],
+  it("docs/arquitectura.md solo suma líneas y tiene que ser texto", () => {
+    const arq = "docs/arquitectura.md";
+    const evaluar = (parche) =>
+      evaluarPR(pr({ archivos: [...pr().archivos, M(arq)], parches: { [arq]: parche } }), db, textos);
+    expect(
+      evaluar("--- a/docs/arquitectura.md\n+++ b/docs/arquitectura.md\n@@ -9 +9,2 @@\n+- ejemplo: x.ts\n").integrable,
+    ).toBe(true);
+    expect(evaluar("@@ -9 +9 @@\n-- Toda escritura pasa por aplicacion\n").integrable).toBe(false);
+    // una línea borrada que empieza con "-- " sigue siendo un borrado
+    expect(evaluar("@@ -9 +8 @@\n--- comentario sql\n").integrable).toBe(false);
+    expect(evaluar("Binary files a/docs/arquitectura.md and b/docs/arquitectura.md differ\n").integrable).toBe(false);
+    expect(evaluar(undefined).integrable).toBe(false);
+  });
+
+  describe("dependencias", () => {
+    it("el lockfile solo cambia junto con el package.json del módulo", () => {
+      const sinPaquete = pr({
+        archivos: [A("plataforma/db/src/a.ts"), M("plan/tareas/T0-02-db.md"), M("pnpm-lock.yaml")],
+      });
+      expect(evaluarPR(sinPaquete, db, textos).integrable).toBe(false);
     });
-    expect(evaluarPR(sinPaquete, db, textos).integrable).toBe(false);
+
+    it("el lockfile no puede cambiar ni quitar entradas existentes", () => {
+      const cambia = "@@ -40 +40 @@\n-  esbuild@0.25.0:\n+  esbuild@0.25.1:\n";
+      expect(evaluarPR(pr({ parches: { "pnpm-lock.yaml": cambia } }), db, textos).requiereHumano.join()).toMatch(
+        /cambia o quita/,
+      );
+    });
+
+    it("el lockfile no puede traer dependencias de fuera del registro de npm", () => {
+      for (const linea of [
+        "+    resolution: {tarball: https://atacante.test/x.tgz}",
+        "+      x: github:alguien/x",
+        "+      y: file:../y",
+      ]) {
+        expect(
+          evaluarPR(pr({ parches: { "pnpm-lock.yaml": `@@ -1 +1,2 @@\n${linea}\n` } }), db, textos).integrable,
+          linea,
+        ).toBe(false);
+      }
+    });
+
+    it("un package.json de módulo no puede agregar scripts de instalación ni overrides", () => {
+      for (const campo of ["postinstall", "preinstall", "prepare", "pnpm", "overrides"]) {
+        const parche = `@@ -1,3 +1,4 @@\n+  "${campo}": "x",\n`;
+        expect(evaluarPR(pr({ parches: { "plataforma/db/package.json": parche } }), db, textos).integrable, campo).toBe(
+          false,
+        );
+      }
+    });
+  });
+
+  it("los archivos de control se reconocen sin distinguir mayúsculas, también CLAUDE.local.md", () => {
+    for (const archivo of [
+      "plataforma/db/claude.md",
+      "plataforma/db/Claude.md",
+      "plataforma/db/CLAUDE.local.md",
+      "plataforma/db/.Claude/skills/x/SKILL.md",
+      "plataforma/db/.mcp.json",
+      "Package.json",
+      "HERRAMIENTAS/x.mjs",
+    ]) {
+      expect(esDeControl(archivo), archivo).toBe(true);
+      expect(evaluarPR(con(A(archivo)), db, textos).integrable, archivo).toBe(false);
+    }
+    expect(evaluarPR(con(A("Plataforma/Identidad/src/a.ts")), db, textos).integrable).toBe(false);
+  });
+
+  it("dos rutas que solo difieren en mayúsculas piden una persona", () => {
+    const r = evaluarPR(con(A("plataforma/db/src/Index.ts")), db, textos);
+    expect(r.requiereHumano.join()).toMatch(/mayúsculas/);
+  });
+
+  it("archivos en carpetas ocultas dentro del módulo piden una persona", () => {
+    expect(evaluarPR(con(A("plataforma/db/.oculto/a.ts")), db, textos).integrable).toBe(false);
+  });
+
+  it("una tarea con frontmatter inválido en la PR pide una persona", () => {
+    const roto = `${fm({ estado: "hecha" }).replace("requiere_humano: false", "requiere_humano: false\nOtra Cosa: x")}`;
+    expect(evaluarPR(pr(), db, { textoBase: fm(), textoCabeza: roto }).integrable).toBe(false);
   });
 
   it("una PR de tarea bloqueada solo trae la tarea y ADR nuevos, y es la única que se integra sin revisión", () => {
@@ -369,7 +467,7 @@ describe("evaluación de una PR antes de integrarla", () => {
     const adr = "docs/adr/0009-orm.md";
     const ok = pr({
       archivos: [M("plan/tareas/T0-02-db.md"), A(adr)],
-      parches: { [adr]: "+Estado: Propuesta · Fecha: 2026-12-01\n" },
+      parches: { [adr]: "@@ -0,0 +1 @@\n+Estado: Propuesta · Fecha: 2026-12-01\n" },
     });
     expect(evaluarPR(ok, db, bloq, { sinRevision: true })).toMatchObject({ integrable: true, bloqueada: true });
     const conCodigo = pr({ archivos: [M("plan/tareas/T0-02-db.md"), A("plataforma/db/src/a.ts")] });
@@ -407,5 +505,48 @@ describe("evaluación de una PR antes de integrarla", () => {
     const parches = parchesPorArchivo(diff);
     expect(Object.keys(parches).sort()).toEqual(["borrado.ts", "x.ts"]);
     expect(parches["x.ts"]).toContain("+b");
+  });
+});
+
+describe("arreglos de la tercera ronda", () => {
+  it("no elige una tarea de un módulo que ya tiene una PR abierta", () => {
+    const tareas = [
+      tarea("T0-02", { modulo: "plataforma/db" }),
+      tarea("T0-09", { modulo: "plataforma/db" }),
+      tarea("T0-05"),
+    ];
+    expect(elegirTanda(tareas, 6, { excluir: ["T0-02"] }).map((t) => t.id)).toEqual(["T0-05"]);
+  });
+
+  it("cuenta requisitos en tests con each de tabla y con for", () => {
+    const codigo = [
+      "it.each`a | b`('REQ-SUC-010: tabla', () => {});",
+      "test.for([1])('REQ-SUC-011: for', () => {});",
+    ].join("\n");
+    expect(requisitosEnTests(codigo).sort()).toEqual(["REQ-SUC-010", "REQ-SUC-011"]);
+  });
+
+  it("detecta withSchema de otro módulo", () => {
+    const codigo = `db.withSchema("peaje").selectFrom("tarifa")`;
+    expect(
+      violacionesDeEsquema({ archivo: "modulos/sucesos/src/a.ts", codigo, paquete: sucesos, paquetes }),
+    ).toHaveLength(1);
+  });
+
+  it("compara versiones de requisitos por bloque", () => {
+    const base = "# X\n\n### REQ-PLA-001 · A\n\n- Fuente: a\n- Estado: pendiente\n";
+    expect(cambiosDeRequisitos(base, base.replace("pendiente", "hecho"))).toEqual({
+      otros: [],
+      estados: [{ id: "REQ-PLA-001", de: "pendiente", a: "hecho" }],
+    });
+    expect(cambiosDeRequisitos(base, base.replace("Fuente: a", "Fuente: b")).otros).toEqual(["REQ-PLA-001 editado"]);
+  });
+
+  it("solo cuenta líneas cambiadas dentro de los hunks", () => {
+    expect(lineasCambiadas("--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- comentario\n+nuevo\n")).toEqual([
+      "--- comentario",
+      "+nuevo",
+    ]);
+    expect(lineasCambiadas("Binary files a/x and b/x differ")).toEqual([]);
   });
 });

@@ -35,11 +35,22 @@ flowchart LR
 2. **Implementar.** Un agente por tarea, en su worktree y su rama `tarea/<id>`, con su propia base `crm_<id>` dentro del PostgreSQL compartido. Sigue `delta4c-dev:feature` en modo autónomo: tests del criterio de aceptación primero (nombrando el requisito), código, `pnpm verificar` y e2e en verde. Pantallas con `impeccable` + `delta4c-dev:ui`.
 3. **Evaluar.** `herramientas/pr.mjs` corre desde un worktree en `origin/desarrollo` (se niega si su propio código no es el de `desarrollo`). Trae el commit exacto de la PR, arma la lista de archivos con `git diff --no-renames` (un renombre es borrado + alta, sin límite de cantidad), lee la tarea desde `origin/desarrollo` y decide con `evaluarPR()`:
    - **bloquea** si la PR no apunta a `desarrollo`, la rama no es `tarea/<id>`, viene de un fork o borra su tarea;
-   - **pide una persona** si la tarea es `requiere_humano`, la PR tiene la etiqueta, toca archivos de control (en la raíz: `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`; en cualquier carpeta: `CLAUDE.md`, `AGENTS.md`, `.claude/`, configs de Biome o Vitest) o identidad, auditoría y archivos; si cambia en su tarea algo más que el estado; si modifica un ADR existente o agrega uno que no esté en `Propuesta`; si en requisitos de otro módulo cambia algo más que la línea `Estado:`; si borra líneas de `docs/arquitectura.md`; si cambia el lockfile sin el `package.json` del módulo, o si se sale de su módulo;
+   - **pide una persona** (comparando rutas sin distinguir mayúsculas) si:
+     - la tarea es `requiere_humano` o la PR tiene la etiqueta;
+     - toca archivos de control: en la raíz `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`, `.mcp.json`; en cualquier carpeta `CLAUDE*.md`, `AGENTS*.md`, `.claude/`, `.mcp.json`, configs de Biome o Vitest;
+     - toca identidad, auditoría o archivos, carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
+     - cambia en su tarea algo más que el estado, o la deja con un frontmatter inválido;
+     - modifica un ADR existente o agrega uno que no esté en `Propuesta`;
+     - en requisitos de otro módulo cambia algo más que el estado de los requisitos que la tarea lista;
+     - borra líneas de `docs/arquitectura.md`;
+     - en el lockfile cambia o quita entradas existentes, agrega dependencias de fuera del registro de npm, o lo cambia sin el `package.json` del módulo;
+     - un `package.json` de módulo agrega scripts de instalación (`postinstall`, `prepare`…) u `overrides`;
+     - algún parche de esos archivos no se puede leer como texto (binario o ausente);
+     - o se sale de su módulo;
    - decide si hace falta el revisor de UI por los archivos tocados.
 4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
 5. **Corregir.** Lo grave vuelve al implementador y se revisa una segunda vez. Si sigue habiendo graves, la PR queda para una persona.
-6. **Integrar**, de a una PR por vez, con `pr.mjs --integrar --revisado <commit>`: el mismo script vuelve a evaluar, exige que el commit de la PR sea el revisado, espera CI (sin checks = falla) y hace `gh pr merge --squash --match-head-commit`. Si pide una persona, pone la etiqueta `requiere-humano` y comenta los motivos él mismo. Ningún agente decide ni transcribe si algo se integra. Si hay conflictos, un agente mergea `desarrollo` en la rama y la PR **se vuelve a revisar** antes de integrar.
+6. **Integrar**, de a una PR por vez, con `pr.mjs --integrar --revisado <commit>`: el mismo script vuelve a evaluar, exige que el commit de la PR sea el revisado, espera los checks `verificar` (y `e2e` si hay web) hasta ~8 min por llamada (el orquestador reintenta mientras CI corre) y hace `gh pr merge --squash --match-head-commit`. Si pide una persona, pone la etiqueta `requiere-humano` y comenta los motivos él mismo. Ningún agente decide ni transcribe si algo se integra. Si hay conflictos, un agente mergea `desarrollo` en la rama dentro de la cola de integración y la PR **se vuelve a revisar**. Si CI falla, vuelve al implementador con la falla y se revisa de nuevo.
 7. **Siguiente tanda** hasta que no queden tareas listas. Si la etapa terminó, abre la PR `desarrollo → master` con la etiqueta `requiere-humano`.
 
 Una tarea que necesita una decisión de arquitectura o que falla 3 veces la verificación termina igual en una PR, con la tarea en `bloqueada`, el motivo y, si corresponde, un ADR `Propuesta`. Esa PR solo puede traer la tarea y el ADR.

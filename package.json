@@ -18,7 +18,7 @@
     "limites": "node herramientas/limites.mjs",
     "trazabilidad": "node herramientas/trazabilidad.mjs",
     "tareas": "node herramientas/tareas.mjs",
-    "verificar": "pnpm lint && pnpm typecheck && pnpm limites && pnpm trazabilidad && pnpm test",
+    "verificar": "pnpm lint && pnpm typecheck && pnpm limites && pnpm trazabilidad && pnpm test:cobertura",
     "infra": "docker compose up -d --wait",
     "infra:parar": "docker compose down",
     "prepare": "lefthook install"

@@ -142,15 +142,19 @@ const REGEX_SQL_TABLA =
   /\b(?:from|join|into|update|references|table|truncate)\s+(?:only\s+)?"?([a-z_][a-z0-9_]*)"?\s*\.\s*"?[a-z_]/gi;
 const REGEX_KYSELY_TABLA =
   /\.(?:selectFrom|insertInto|updateTable|deleteFrom|mergeInto|innerJoin|leftJoin|rightJoin|fullJoin|with)\s*\(\s*["'`]([a-z_][a-z0-9_]*)\./g;
+const REGEX_KYSELY_ESQUEMA = /\.withSchema\s*\(\s*["'`]([a-z_][a-z0-9_]*)["'`]\s*\)/g;
 
-/** Un módulo no consulta tablas del esquema de otro módulo (ADR 0001). Chequeo básico sobre SQL y Kysely. */
+/**
+ * Un módulo no consulta tablas del esquema de otro módulo (ADR 0001). Chequeo básico sobre SQL y Kysely:
+ * no detecta listas separadas por coma (`from a.t, b.t`) ni SQL armado dinámicamente. La revisión lo cubre.
+ */
 export function violacionesDeEsquema({ archivo, codigo, paquete, paquetes }) {
   if (paquete.tipo !== "modulos") return [];
   const propio = esquemaDe(paquete);
   const ajenos = new Set(paquetes.filter((p) => p.tipo === "modulos" && p !== paquete).map(esquemaDe));
   const salida = [];
   const texto = archivo.endsWith(".sql") ? codigo : sinComentarios(codigo);
-  for (const regex of [REGEX_SQL_TABLA, REGEX_KYSELY_TABLA]) {
+  for (const regex of [REGEX_SQL_TABLA, REGEX_KYSELY_TABLA, REGEX_KYSELY_ESQUEMA]) {
     for (const m of texto.matchAll(regex)) {
       const esquema = m[1].toLowerCase();
       if (esquema !== propio && ajenos.has(esquema)) {
@@ -183,8 +187,42 @@ export function parsearRequisitos(texto, archivo = "") {
   return requisitos;
 }
 
+// it/test/describe con modificadores que corren (concurrent, sequential, serial, each(...), each`tabla`, for(...)).
 const REGEX_TITULO_TEST =
-  /(?:^|[^\w$.])(?:it|test|describe)(?:\.(?:concurrent|sequential|serial|each\s*\([^)]*\)))?\s*\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+  /(?:^|[^\w$.])(?:it|test|describe)(?:\.(?:concurrent|sequential|serial|(?:each|for)\s*(?:\([^)]*\)|`[^`]*`)))?\s*\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+
+/** Bloques de requisitos { id → texto sin la línea "- Estado:" } y su estado, para comparar versiones. */
+export function bloquesDeRequisitos(texto = "") {
+  const salida = new Map();
+  const partes = texto.split(/^### /m);
+  salida.set("__encabezado__", { cuerpo: partes[0] ?? "", estado: null });
+  for (const bloque of partes.slice(1)) {
+    const id = bloque.match(/^(REQ-[A-Z]{2,4}-\d{3})/)?.[1] ?? `__sin_id_${salida.size}`;
+    const estado = bloque.match(/^- Estado:\s*([a-zñ-]+)\s*$/im)?.[1]?.toLowerCase() ?? null;
+    const cuerpo = bloque.replace(/^- Estado:.*$/im, "").replace(/\s+$/, "");
+    salida.set(id, { cuerpo, estado });
+  }
+  return salida;
+}
+
+/**
+ * Cambios entre dos versiones de un archivo de requisitos. `otros` lista todo lo que no es un cambio de
+ * estado (texto editado, requisitos agregados o borrados); `estados` los ids cuyo estado cambió.
+ */
+export function cambiosDeRequisitos(base, cabeza) {
+  const a = bloquesDeRequisitos(base);
+  const b = bloquesDeRequisitos(cabeza);
+  const otros = [];
+  const estados = [];
+  for (const id of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(id);
+    const y = b.get(id);
+    if (!x || !y) otros.push(`${id} ${x ? "borrado" : "agregado"}`);
+    else if (x.cuerpo !== y.cuerpo) otros.push(`${id} editado`);
+    else if (x.estado !== y.estado) estados.push({ id, de: x.estado, a: y.estado });
+  }
+  return { otros, estados };
+}
 
 /** Requisitos nombrados en el título de un test que corre (no cuenta comentarios ni tests salteados). */
 export function requisitosEnTests(codigo) {
@@ -258,10 +296,14 @@ export function tareasListas(tareas, { excluir = [] } = {}) {
   );
 }
 
-/** Elige hasta `max` tareas listas de módulos distintos, en orden de id. */
+/**
+ * Elige hasta `max` tareas listas de módulos distintos, en orden de id. Los módulos de las tareas excluidas
+ * (con PR abierta o ya tomadas) cuentan como ocupados: dos agentes nunca trabajan el mismo módulo a la vez.
+ */
 export function elegirTanda(tareas, max, opciones = {}) {
   const elegidas = [];
-  const modulos = new Set();
+  const excluidas = new Set(opciones.excluir ?? []);
+  const modulos = new Set(tareas.filter((t) => excluidas.has(t.id)).map((t) => t.modulo));
   const ordenadas = tareasListas(tareas, opciones).sort((a, b) => a.id.localeCompare(b.id, "es", { numeric: true }));
   for (const t of ordenadas) {
     if (modulos.has(t.modulo)) continue;
@@ -286,10 +328,11 @@ export function resumenParaOrquestador(tareas, max, opciones = {}) {
 
 // ------------------------------------------------------------------------------------------------
 // Evaluación de una PR antes de integrarla (ADR 0007). La decisión es de este código, no de un agente.
-// Regla por defecto: lo que no está explícitamente permitido pide una persona.
+// Regla por defecto: lo que no está explícitamente permitido pide una persona. Toda comparación de
+// rutas es sin distinguir mayúsculas (Windows/NTFS abre "claude.md" al pedir "CLAUDE.md").
 // ------------------------------------------------------------------------------------------------
 
-/** En la raíz del repo: rutas que controlan cómo se construye, se verifica y se despliega el sistema. */
+/** En la raíz del repo (en minúsculas): rutas que controlan cómo se construye, verifica y despliega el sistema. */
 export const CONTROL_EN_RAIZ = [
   ".claude/",
   ".github/",
@@ -305,41 +348,64 @@ export const CONTROL_EN_RAIZ = [
   ".npmrc",
   ".gitignore",
   ".gitattributes",
+  ".mcp.json",
   "docker-compose.yml",
   ".env.example",
 ];
-/** En cualquier carpeta: archivos que gobiernan a los agentes o a las herramientas. */
+/** En cualquier carpeta: archivos que gobiernan a los agentes o a las herramientas (CLAUDE.local.md incluido). */
 const CONTROL_POR_NOMBRE =
-  /(^|\/)(CLAUDE\.md|AGENTS\.md|biome\.jsonc?|vitest\.config\.[cm]?[jt]s|\.npmrc|\.gitattributes|lefthook\.ya?ml)$/;
-const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github)\//;
+  /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js)$/i;
+const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
 /** Partes del esqueleto que siempre aprueba una persona, sea cual sea la tarea (CODEOWNERS). */
 export const SIEMPRE_HUMANO = ["plataforma/identidad/", "plataforma/auditoria/", "plataforma/archivos/"];
 
-const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//;
+const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//i;
 const RE_SEGURIDAD =
-  /(^|\/)(http|db|migraciones|aplicacion)\/|\.sql$|package\.json$|^pnpm-lock\.yaml$|^plataforma\/|^apps\/api\//;
+  /(^|\/)(http|db|migraciones|aplicacion)\/|\.sql$|package\.json$|^pnpm-lock\.yaml$|^plataforma\/|^apps\/api\//i;
+/** Scripts de package.json que se ejecutan solos al instalar, y campos que cambian la resolución. */
+const RE_PAQUETE_PELIGROSO =
+  /^\+\s*"(preinstall|install|postinstall|prepare|prepack|postpack|pnpm|overrides|resolutions)"\s*:/m;
 
-const empiezaCon = (ruta, prefijos) => prefijos.some((p) => (p.endsWith("/") ? ruta.startsWith(p) : ruta === p));
+const min = (s) => s.toLowerCase();
+const empiezaCon = (ruta, prefijos) => {
+  const r = min(ruta);
+  return prefijos.some((p) => (p.endsWith("/") ? r.startsWith(p) : r === p));
+};
+const dentroDeMin = (ruta, carpeta) => {
+  const r = min(ruta);
+  const c = min(carpeta);
+  return r === c || r.startsWith(`${c}/`);
+};
 
 export function esDeControl(ruta) {
   return empiezaCon(ruta, CONTROL_EN_RAIZ) || CONTROL_POR_NOMBRE.test(ruta) || CONTROL_POR_CARPETA.test(ruta);
 }
 
-/** Separa un diff unificado de git en { ruta: parche }. Usa `+++ b/` (o `--- a/` en borrados). */
+/**
+ * Separa un diff unificado de git en { ruta: parche }. Espera el diff de pr.mjs (--text, --no-color,
+ * prefijos a/ b/ fijos); si algo no tiene esa forma, la ruta queda sin parche y evaluarPR pide una persona.
+ */
 export function parchesPorArchivo(diff) {
   const salida = {};
   for (const bloque of diff.split(/^diff --git /m).slice(1)) {
     const nueva = bloque.match(/^\+\+\+ b\/(.+)$/m)?.[1];
     const vieja = bloque.match(/^--- a\/(.+)$/m)?.[1];
-    const cabecera = bloque.match(/^a\/(.+?) b\/(.+)$/m);
-    const ruta = nueva ?? vieja ?? cabecera?.[2];
+    const ruta = nueva ?? vieja ?? bloque.match(/^a\/(.+?) b\/(.+)$/m)?.[2];
     if (ruta) salida[ruta.trim()] = bloque;
   }
   return salida;
 }
 
-const lineasCambiadas = (parche = "") =>
-  parche.split(/\r?\n/).filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l));
+/** Líneas agregadas o quitadas de un parche, solo dentro de los hunks (después del primer @@). */
+export function lineasCambiadas(parche = "") {
+  const lineas = parche.split(/\r?\n/);
+  const inicio = lineas.findIndex((l) => l.startsWith("@@"));
+  if (inicio < 0) return [];
+  return lineas.slice(inicio).filter((l) => /^[+-]/.test(l));
+}
+
+/** Un parche que no se puede leer como texto: binario, sin hunks o ausente. */
+const parcheIlegible = (parche) => !parche || /^Binary files |^GIT binary patch/m.test(parche) || !/^@@ /m.test(parche);
 
 /** Frontmatter crudo (clave → valor como texto) para comparar base y cabeza sin validar. */
 function frontmatterCrudo(texto) {
@@ -361,10 +427,13 @@ function frontmatterCrudo(texto) {
  * @param {string} pr.rama           rama de la PR
  * @param {boolean} pr.otroRepo      la PR viene de un fork
  * @param {{estado: string, ruta: string}[]} pr.archivos  de `git diff --no-renames --name-status` (A, M, D…)
- * @param {Record<string, string>} pr.parches             parche por archivo
+ * @param {Record<string, string>} pr.parches             parche por archivo (diff de texto)
  * @param {string[]} pr.etiquetas
  * @param {object} tarea             frontmatter validado de la tarea en origin/desarrollo
- * @param {{ textoBase?: string, textoCabeza?: string }} textos   archivo de la tarea en la base y en la PR
+ * @param {object} textos
+ * @param {string} [textos.textoBase]      archivo de la tarea en desarrollo
+ * @param {string} [textos.textoCabeza]    archivo de la tarea en la PR
+ * @param {Record<string, {base?: string, cabeza?: string}>} [textos.requisitos]  archivos de requisitos tocados
  * @param {{ sinRevision?: boolean }} opciones   la PR no pasó por los revisores (solo válido si es un bloqueo)
  */
 export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
@@ -372,6 +441,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   const humano = [];
   const rutas = pr.archivos.map((a) => a.ruta);
   const estadoDe = Object.fromEntries(pr.archivos.map((a) => [a.ruta, a.estado]));
+  const parche = (r) => pr.parches?.[r];
 
   if (pr.base !== "desarrollo") bloqueante.push(`la PR apunta a "${pr.base}", no a desarrollo`);
   if (pr.rama !== `tarea/${tarea.id}`) bloqueante.push(`la rama "${pr.rama}" no es tarea/${tarea.id}`);
@@ -381,10 +451,18 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   if (pr.etiquetas.includes("requiere-humano")) humano.push("tiene la etiqueta requiere-humano");
   if (tarea.requiere_humano) humano.push(`la tarea ${tarea.id} está marcada requiere_humano`);
 
+  // Dos rutas que solo difieren en mayúsculas son el mismo archivo en Windows.
+  const porMinuscula = Object.groupBy(rutas, min);
+  const choques = Object.values(porMinuscula).filter((g) => g.length > 1);
+  if (choques.length)
+    humano.push(`rutas que solo difieren en mayúsculas: ${choques.map((g) => g.join(" / ")).join("; ")}`);
+
   const deControl = rutas.filter(esDeControl);
   if (deControl.length) humano.push(`toca archivos de control: ${deControl.join(", ")}`);
   const delEsqueleto = rutas.filter((r) => empiezaCon(r, SIEMPRE_HUMANO));
   if (delEsqueleto.length) humano.push(`toca partes del esqueleto que aprueba una persona: ${delEsqueleto.join(", ")}`);
+  const ocultas = rutas.filter((r) => r.split("/").some((s) => s.startsWith(".")) && !esDeControl(r));
+  if (ocultas.length) humano.push(`agrega archivos en carpetas o con nombres ocultos: ${ocultas.join(", ")}`);
 
   // La tarea: solo puede cambiar su estado (a hecha o bloqueada) y el cuerpo (notas).
   const base = frontmatterCrudo(textos.textoBase);
@@ -398,52 +476,90 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     if (rutas.includes(tarea.archivo) && !["hecha", "bloqueada"].includes(cabeza.estado)) {
       humano.push(`deja ${tarea.archivo} en estado "${cabeza.estado}"; al cerrar va hecha o bloqueada`);
     }
+    if (rutas.includes(tarea.archivo)) {
+      try {
+        parsearTarea(textos.textoCabeza ?? "", tarea.archivo);
+      } catch (e) {
+        humano.push(`la tarea queda con un frontmatter inválido: ${e.message}`);
+      }
+    }
     bloqueada = cabeza.estado === "bloqueada" && rutas.includes(tarea.archivo);
   }
 
   // ADR: solo se agregan, nuevos y en Propuesta. Cambiar uno existente lo decide una persona.
-  for (const r of rutas.filter((x) => x.startsWith("docs/adr/"))) {
+  for (const r of rutas.filter((x) => min(x).startsWith("docs/adr/"))) {
+    const p = parche(r);
     if (estadoDe[r] !== "A") humano.push(`modifica o borra el ADR ${r}`);
-    else if (!/^\+Estado:\s*Propuesta\b/m.test(pr.parches[r] ?? "") || /Aceptad[ao]/i.test(pr.parches[r] ?? "")) {
-      humano.push(`el ADR nuevo ${r} tiene que nacer en "Estado: Propuesta"`);
+    else if (parcheIlegible(p) || !/^\+Estado:\s*Propuesta\b/m.test(p) || /Aceptad[ao]/i.test(p)) {
+      humano.push(`el ADR nuevo ${r} tiene que nacer en "Estado: Propuesta" y ser texto`);
     }
   }
 
-  // Requisitos de otro módulo: solo cambia la línea "Estado:". Arquitectura: solo se agregan líneas.
-  const duenoDeRequisitos = (r) => r === tarea.modulo;
-  for (const r of rutas.filter((x) => x.startsWith("plan/requisitos/") && !duenoDeRequisitos(x))) {
-    const otras = lineasCambiadas(pr.parches[r]).filter((l) => !/^[+-]- Estado:\s*[a-zñ-]+\s*$/.test(l));
-    if (estadoDe[r] !== "M" || otras.length) humano.push(`cambia ${r} más allá del estado de los requisitos`);
+  // Requisitos de otro módulo: solo cambia el estado de los requisitos que lista la tarea.
+  const esDuenoDe = (r) => min(r) === min(tarea.modulo);
+  for (const r of rutas.filter((x) => min(x).startsWith("plan/requisitos/") && !esDuenoDe(x))) {
+    const t = textos.requisitos?.[r];
+    if (estadoDe[r] !== "M" || !t?.base || !t?.cabeza || parcheIlegible(parche(r))) {
+      humano.push(`cambia ${r} de una forma que no se puede verificar (alta, borrado, binario o sin texto)`);
+      continue;
+    }
+    const { otros, estados } = cambiosDeRequisitos(t.base, t.cabeza);
+    if (otros.length) humano.push(`cambia ${r} más allá de los estados: ${otros.join(", ")}`);
+    const ajenos = estados.filter((e) => !tarea.requisitos.includes(e.id));
+    if (ajenos.length)
+      humano.push(`cambia el estado de requisitos que la tarea no lista: ${ajenos.map((e) => e.id).join(", ")}`);
+    const raros = estados.filter((e) => !["en-curso", "hecho", "bloqueado"].includes(e.a));
+    if (raros.length)
+      humano.push(`pone requisitos en un estado no permitido: ${raros.map((e) => `${e.id}→${e.a}`).join(", ")}`);
   }
-  if (rutas.includes("docs/arquitectura.md")) {
-    if (lineasCambiadas(pr.parches["docs/arquitectura.md"]).some((l) => l.startsWith("-"))) {
+
+  // Arquitectura: solo se agregan líneas, y el parche tiene que ser texto legible.
+  const arq = rutas.find((r) => min(r) === "docs/arquitectura.md");
+  if (arq) {
+    if (estadoDe[arq] !== "M" || parcheIlegible(parche(arq)))
+      humano.push("cambia docs/arquitectura.md de una forma que no se puede verificar");
+    else if (lineasCambiadas(parche(arq)).some((l) => l.startsWith("-"))) {
       humano.push("borra o cambia líneas de docs/arquitectura.md (solo se pueden agregar)");
     }
   }
 
-  // El lockfile cambia solo si cambian dependencias del propio módulo.
-  if (
-    rutas.includes("pnpm-lock.yaml") &&
-    !rutas.some((r) => r.startsWith(`${tarea.modulo}/`) && r.endsWith("package.json"))
-  ) {
-    humano.push("cambia pnpm-lock.yaml sin cambiar el package.json del módulo");
+  // Dependencias: el lockfile solo suma entradas del registro por defecto; package.json sin scripts de instalación.
+  const lock = rutas.find((r) => min(r) === "pnpm-lock.yaml");
+  if (lock) {
+    const p = parche(lock);
+    const paqueteDelModulo = rutas.some((r) => dentroDeMin(r, tarea.modulo) && min(r).endsWith("package.json"));
+    if (!paqueteDelModulo) humano.push("cambia pnpm-lock.yaml sin cambiar el package.json del módulo");
+    if (parcheIlegible(p)) humano.push("el diff de pnpm-lock.yaml no se puede leer");
+    else {
+      const cambiadas = lineasCambiadas(p);
+      if (cambiadas.some((l) => l.startsWith("-")))
+        humano.push("pnpm-lock.yaml cambia o quita entradas existentes (solo se pueden agregar)");
+      if (cambiadas.some((l) => /tarball:|https?:\/\/(?!registry\.npmjs\.org\/)|git\+|github:|file:|link:/i.test(l))) {
+        humano.push("pnpm-lock.yaml agrega una dependencia que no viene del registro de npm");
+      }
+    }
+  }
+  for (const r of rutas.filter((x) => min(x).endsWith("package.json") && !esDeControl(x))) {
+    const p = parche(r);
+    if (parcheIlegible(p) || RE_PAQUETE_PELIGROSO.test(p)) {
+      humano.push(`${r} agrega scripts de instalación o cambia la resolución de dependencias`);
+    }
   }
 
   // Alcance: el módulo de la tarea, su archivo, requisitos, arquitectura, ADR nuevos y el lockfile.
   const permitido = (r) =>
-    r === tarea.modulo ||
-    r.startsWith(`${tarea.modulo}/`) ||
-    r === tarea.archivo ||
-    r.startsWith("plan/requisitos/") ||
-    r === "docs/arquitectura.md" ||
-    r.startsWith("docs/adr/") ||
-    r === "pnpm-lock.yaml" ||
-    (tarea.modulo === "plan/tareas" && r.startsWith("plan/tareas/"));
+    dentroDeMin(r, tarea.modulo) ||
+    min(r) === min(tarea.archivo) ||
+    min(r).startsWith("plan/requisitos/") ||
+    min(r) === "docs/arquitectura.md" ||
+    min(r).startsWith("docs/adr/") ||
+    min(r) === "pnpm-lock.yaml" ||
+    (tarea.modulo === "plan/tareas" && min(r).startsWith("plan/tareas/"));
   const fuera = rutas.filter((r) => !permitido(r) && !esDeControl(r));
   if (fuera.length) humano.push(`toca archivos fuera de ${tarea.modulo}: ${fuera.join(", ")}`);
 
   if (bloqueada) {
-    const extra = rutas.filter((r) => r !== tarea.archivo && !(r.startsWith("docs/adr/") && estadoDe[r] === "A"));
+    const extra = rutas.filter((r) => r !== tarea.archivo && !(min(r).startsWith("docs/adr/") && estadoDe[r] === "A"));
     if (extra.length)
       humano.push(`una PR de tarea bloqueada solo lleva la tarea y ADR nuevos; trae además: ${extra.join(", ")}`);
   }
