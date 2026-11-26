@@ -1,0 +1,23 @@
+{
+  "verificar": ["pnpm lint", "pnpm typecheck", "pnpm limites", "pnpm trazabilidad", "pnpm test"],
+  "chequeoRapido": [
+    {
+      "extensiones": ["ts", "tsx", "js", "mjs", "json", "css"],
+      "comando": "node herramientas/chequeo-rapido.mjs {archivo}"
+    }
+  ],
+  "verificarE2E": ["pnpm --filter @crm/web e2e"],
+  "disparadoresE2E": ["apps/web/**", "modulos/*/src/web/**"],
+  "revisionObligatoria": { "minLineas": 40 },
+  "protegidos": [
+    "**/*.generated.ts",
+    "docs/fuentes/**",
+    "docs/adr/0001-*",
+    "docs/adr/0003-*",
+    "docs/adr/0004-*",
+    "docs/adr/0005-*",
+    "docs/adr/0007-*"
+  ],
+  "ignorarEnCompuerta": ["**/*.md", "docs/**", "plan/**"],
+  "acotarSalidaTests": 120
+}

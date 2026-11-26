@@ -1,0 +1,12 @@
+# Compuertas de git. No se saltean: el plugin delta4c-dev bloquea --no-verify y LEFTHOOK=0.
+pre-commit:
+  parallel: true
+  commands:
+    formato:
+      glob: "*.{ts,tsx,js,mjs,json,css}"
+      run: pnpm exec biome check --no-errors-on-unmatched {staged_files}
+    tests-que-no-se-aflojan:
+      run: bash scripts/assert-skip-check.sh
+    limites:
+      glob: "*.{ts,tsx,mjs}"
+      run: node herramientas/limites.mjs

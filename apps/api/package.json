@@ -1,0 +1,16 @@
+{
+  "name": "@crm/api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Proceso HTTP: monta las rutas de cada módulo sobre la plataforma común",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/servidor.ts",
+    "start": "tsx src/servidor.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/nucleo": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}
