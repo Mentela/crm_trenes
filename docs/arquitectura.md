@@ -92,6 +92,8 @@ Identidad y permisos (T0-06): [plataforma/identidad/src/plugin.ts](../plataforma
 
 Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/eventos/src/publicar.ts) (`publicar(trx, evento)` dentro de la transacción del caso de uso; las rutas de `reservados` nunca salen en un webhook) y [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (despacho con pg-boss; un `Suscriptor` de otro módulo escribe en la `trx` que recibe y es idempotente por `evento.id`). Test de integración con pg-boss real y receptor HTTP: [plataforma/eventos/src/ciclo.test.ts](../plataforma/eventos/src/ciclo.test.ts).
 
+Worker y tareas programadas (T0-12): [apps/worker/src/worker.ts](../apps/worker/src/worker.ts) (proceso con configuración por entorno, migración al arrancar y apagado prolijo con tope) y [apps/worker/src/tareas.ts](../apps/worker/src/tareas.ts) (`TareaProgramada`: cron de pg-boss, cada ocurrencia corre una vez aunque haya varios workers, cola `singleton`). Cada módulo suma sus `Suscriptor` y tareas en [apps/worker/src/registro.ts](../apps/worker/src/registro.ts). Test con dos workers sobre la misma base: [apps/worker/src/worker.test.ts](../apps/worker/src/worker.test.ts).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
