@@ -5,11 +5,17 @@
 //  2. `procesarInterno()` corre el handler y marca la recepción en una sola transacción: si la marca ya
 //     existe, no lo corre (idempotencia por evento.id aunque el despacho o el trabajo se repitan).
 //  3. `entregar()` manda el webhook firmado fuera de toda transacción; ante 5xx, 408, 429 o error de red pide
-//     reintento y pg-boss lo reprograma con backoff exponencial.
+//     reintento y pg-boss lo reprograma con backoff exponencial. Solo a https y a direcciones públicas: el host
+//     se resuelve en cada envío y la conexión va a la dirección verificada (SSRF y rebinding de DNS).
+import http, { type OutgoingHttpHeaders } from "node:http";
+import https from "node:https";
+import { isIP, type LookupFunction } from "node:net";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { CompiledQuery } from "kysely";
 import type { JobInsert, PgBoss } from "pg-boss";
+import { opcionDeDesarrollo } from "./desarrollo.ts";
+import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
 import { quitarReservados } from "./reservados.ts";
@@ -40,7 +46,15 @@ export type OpcionesDeDespachador<Esquema = TablasDeEventos> = {
   boss: PgBoss;
   suscriptores?: readonly Suscriptor[];
   reloj?: Reloj;
-  fetch?: typeof fetch;
+  /** Resolución de nombres de las entregas. Por defecto, la del sistema (`dns.lookup`). */
+  resolver?: Resolver;
+  /** Solo desarrollo y pruebas: entrega a URLs `http://`. En producción `crearDespachador` la rechaza. */
+  permitirHttp?: boolean;
+  /**
+   * Solo desarrollo y pruebas: entrega a direcciones privadas y loopback (el receptor local). En producción
+   * `crearDespachador` la rechaza.
+   */
+  permitirRedPrivada?: boolean;
   /** Intentos de una entrega o de un handler antes de darlos por fallidos. Por defecto, 8. */
   maxIntentos?: number;
   /** Espera antes del primer reintento; se duplica en cada uno. Por defecto, 30 s. */
@@ -106,6 +120,93 @@ const adaptadorDe = (trx: Transaction<TablasDeEventos>) => ({
 /** Errores de red, de tiempo y de saturación del receptor: se reintentan. Otro 4xx no. */
 const transitorio = (codigo: number | null) => codigo === null || codigo >= 500 || codigo === 408 || codigo === 429;
 
+/** El destino no se permite (http o dirección no pública): la entrega falla sin reintentos. */
+class DestinoNoPermitido extends Error {
+  readonly code = "CRM_DESTINO_NO_PERMITIDO";
+  constructor(motivo: string) {
+    super(`Destino no permitido: ${motivo}`);
+    this.name = "DestinoNoPermitido";
+  }
+}
+
+const RED_NO_PERMITIDA = "el receptor resuelve a una dirección privada o reservada";
+
+/**
+ * `lookup` para la conexión: resuelve el host, rechaza si alguna dirección no es pública y entrega a la
+ * conexión esas mismas direcciones. No hay una segunda resolución entre la verificación y el connect, así que
+ * un DNS que cambia de respuesta (rebinding) no la saltea.
+ */
+function lookupVerificado(resolver: Resolver, permitirRedPrivada: boolean): LookupFunction {
+  const verificar = (todas: readonly Direccion[], pedida: number | string | undefined) => {
+    if (!permitirRedPrivada && todas.some((d) => !direccionPermitida(d.address))) {
+      throw new DestinoNoPermitido(RED_NO_PERMITIDA);
+    }
+    const familia = pedida === "IPv4" || pedida === 4 ? 4 : pedida === "IPv6" || pedida === 6 ? 6 : undefined;
+    const direcciones = todas.filter((d) => !familia || d.family === familia);
+    if (!direcciones.length) {
+      throw Object.assign(new Error("El host del receptor no tiene direcciones"), { code: "ENOTFOUND" });
+    }
+    return direcciones as [Direccion, ...Direccion[]];
+  };
+  return (host, opciones, callback) => {
+    resolver(host)
+      .then((todas) => verificar(todas, opciones.family))
+      .then(
+        (direcciones) => {
+          if (opciones.all)
+            callback(
+              null,
+              direcciones.map((d) => ({ ...d })),
+            );
+          else callback(null, direcciones[0].address, direcciones[0].family);
+        },
+        (error: NodeJS.ErrnoException) => callback(error, "", 0),
+      );
+  };
+}
+
+/** Motivo para `ultimo_error`, sin direcciones ni detalles de la red interna (solo el código del error). */
+function motivoDeFalla(falla: unknown): string {
+  if (falla instanceof DestinoNoPermitido) return falla.message;
+  if (falla instanceof Error && (falla.name === "TimeoutError" || falla.name === "AbortError")) {
+    return "Tiempo agotado";
+  }
+  const codigo = (falla as { code?: unknown } | null)?.code;
+  if (typeof codigo !== "string" || !/^[A-Z0-9_]{2,40}$/.test(codigo)) return "Error de red";
+  if (codigo === "ENOTFOUND" || codigo === "EAI_AGAIN") return `No se pudo resolver el host del receptor (${codigo})`;
+  return `Error de red (${codigo})`;
+}
+
+/** POST sin redirecciones, sin conexiones reutilizadas y con la resolución verificada. Devuelve el código HTTP. */
+function enviarPost(
+  url: URL,
+  headers: OutgoingHttpHeaders,
+  cuerpo: string,
+  lookup: LookupFunction,
+  tiempoLimiteMs: number,
+): Promise<number> {
+  const cliente = url.protocol === "https:" ? https : http;
+  return new Promise((resolver, rechazar) => {
+    const pedido = cliente.request(
+      url,
+      {
+        method: "POST",
+        headers: { ...headers, "content-length": Buffer.byteLength(cuerpo) },
+        // Sin agente: cada entrega abre su conexión con su propia verificación.
+        agent: false,
+        lookup,
+        signal: AbortSignal.timeout(tiempoLimiteMs),
+      },
+      (respuesta) => {
+        resolver(respuesta.statusCode ?? 0);
+        respuesta.destroy();
+      },
+    );
+    pedido.on("error", rechazar);
+    pedido.end(cuerpo);
+  });
+}
+
 export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquema>): Despachador {
   const db = opciones.db as unknown as Kysely<TablasDeEventos>;
   const { boss } = opciones;
@@ -113,7 +214,9 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   validarSuscriptores(suscriptores);
   const porNombre = new Map(suscriptores.map((s) => [s.nombre, s]));
   const reloj = opciones.reloj ?? relojDelSistema;
-  const enviar = opciones.fetch ?? fetch;
+  const permitirHttp = opcionDeDesarrollo("permitirHttp", opciones.permitirHttp);
+  const permitirRedPrivada = opcionDeDesarrollo("permitirRedPrivada", opciones.permitirRedPrivada);
+  const lookup = lookupVerificado(opciones.resolver ?? resolverDelSistema, permitirRedPrivada);
   const maxIntentos = opciones.maxIntentos ?? 8;
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
@@ -252,10 +355,21 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     const timestamp = String(Math.floor(reloj.ahora().getTime() / 1000));
     let codigo: number | null = null;
     let error: string | null = null;
+    let bloqueado = false;
     try {
-      const respuesta = await enviar(fila.url, {
-        method: "POST",
-        headers: {
+      const url = new URL(fila.url);
+      if (url.protocol !== "https:" && !(permitirHttp && url.protocol === "http:")) {
+        throw new DestinoNoPermitido("la URL del receptor no es https");
+      }
+      // Con una IP literal la conexión no pasa por `lookup`: se verifica acá.
+      const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+      if (isIP(host) && !permitirRedPrivada && !direccionPermitida(host)) {
+        throw new DestinoNoPermitido(RED_NO_PERMITIDA);
+      }
+      // Una redirección no se sigue: el receptor es la URL registrada y nada más.
+      codigo = await enviarPost(
+        url,
+        {
           "content-type": "application/json",
           "x-crm-evento": fila.tipo,
           "x-crm-evento-id": fila.evento_id,
@@ -264,23 +378,21 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
           "x-crm-timestamp": timestamp,
           "x-crm-firma": firmar(fila.secreto, timestamp, cuerpo),
         },
-        body: cuerpo,
-        // Una redirección no se sigue: el receptor es la URL registrada y nada más.
-        redirect: "manual",
-        signal: AbortSignal.timeout(tiempoLimiteMs),
-      });
-      codigo = respuesta.status;
-      await respuesta.body?.cancel();
-      if (!respuesta.ok) error = `HTTP ${codigo}`;
+        cuerpo,
+        lookup,
+        tiempoLimiteMs,
+      );
+      if (codigo < 200 || codigo >= 300) error = `HTTP ${codigo}`;
     } catch (falla) {
-      error = (falla instanceof Error ? falla.message : String(falla)).slice(0, 500);
+      bloqueado = falla instanceof DestinoNoPermitido;
+      error = motivoDeFalla(falla);
     }
 
     const intentos = fila.intentos + 1;
     const exito = codigo !== null && codigo >= 200 && codigo < 300;
     const estado: EstadoDeEntrega = exito
       ? "entregada"
-      : transitorio(codigo) && intentos < maxIntentos
+      : !bloqueado && transitorio(codigo) && intentos < maxIntentos
         ? "pendiente"
         : "fallida";
     await db

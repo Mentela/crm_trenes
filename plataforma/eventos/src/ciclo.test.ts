@@ -4,7 +4,7 @@ import { enTransaccion, sql } from "@crm/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { crearDespachador, type Despachador } from "./despachador.ts";
 import { verificarFirma } from "./firma.ts";
-import { crearReceptor, type Entorno, prepararEntorno } from "./pruebas.test-utils.ts";
+import { crearReceptor, desarrollo, type Entorno, prepararEntorno } from "./pruebas.test-utils.ts";
 import { publicar } from "./publicar.ts";
 import { crearSuscripcion } from "./suscripciones.ts";
 import type { Evento } from "./tipos.ts";
@@ -19,6 +19,7 @@ beforeAll(async () => {
   entorno = await prepararEntorno();
   receptor = await crearReceptor();
   despachador = crearDespachador({
+    ...desarrollo,
     db: entorno.db,
     boss: entorno.boss,
     esperaBaseSegundos: 1,
@@ -48,11 +49,15 @@ afterAll(async () => {
 
 describe("ciclo completo con pg-boss", () => {
   it("REQ-PLA-004: el worker entrega al handler interno una vez y reintenta el webhook ante 5xx hasta entregarlo", async () => {
-    const suscripcion = await crearSuscripcion(entorno.db, {
-      nombre: "Sistema de la CNRT",
-      url: receptor.url,
-      tipos: ["sucesos.*"],
-    });
+    const suscripcion = await crearSuscripcion(
+      entorno.db,
+      {
+        nombre: "Sistema de la CNRT",
+        url: receptor.url,
+        tipos: ["sucesos.*"],
+      },
+      { permitirHttp: true },
+    );
     receptor.responder(500);
 
     const evento = await enTransaccion(entorno.db, (trx) =>
