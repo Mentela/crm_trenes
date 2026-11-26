@@ -40,7 +40,7 @@ El kilómetro es la fuente de verdad (todo se ubica por ramal y km), cada plazo 
 
 ## Brand Commitments
 
-- La identidad parte de la demo de sucesos: estilo «Informe de gestión», Geist y Geist Mono, tema claro por defecto con oscuro opcional (tarea T0-10, ADR 0005).
+- La identidad parte de la demo de sucesos: estilo «Informe de gestión», Geist y Geist Mono, tema claro por defecto con oscuro opcional o el del sistema (tareas T0-10 y T0-35, ADR 0005).
 - Es un producto de previ: identidad en la barra lateral, con el isologo blanco de previ sin recolorear sobre una baldosa en su azul noche y «CRM ferroviario» al lado (T0-32, `docs/diseno/layout-panel.md`). Las pantallas sin sesión, que no tienen barra, conservan la banda azul de previ con su logo blanco.
 - Sin logos de terceros; la paleta es afín al agro argentino (azul y verde) como referencia, no como copia.
 

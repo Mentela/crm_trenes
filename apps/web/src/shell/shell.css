@@ -467,28 +467,46 @@
   padding: 0;
 }
 
-.lateral__icono[aria-pressed="true"] {
-  background: var(--superficie-2);
-  color: var(--tinta);
-}
+/* ---------- Menú de cuenta (T0-35) ----------
+   Un botón a todo el ancho del pie con el avatar, el nombre y el rol; abre hacia arriba un menú con quién es, el tema
+   en un control segmentado, los atajos y «Cerrar sesión». Con la barra colapsada queda el avatar y el menú abre a
+   la derecha, pegado al pie. */
 
 .cuenta {
-  display: flex;
-  align-items: center;
-  gap: var(--esp-2);
+  position: relative;
   min-width: 0;
 }
 
-.cuenta__quien {
-  flex: 1;
+.cuenta__boton {
   display: flex;
   align-items: center;
   gap: var(--esp-2-5);
-  min-width: 0;
-  padding: var(--esp-0-75) var(--esp-0-5);
+  width: 100%;
+  min-height: var(--alto-control);
+  padding: var(--esp-0-75) var(--esp-1-5) var(--esp-0-75) var(--esp-0-5);
+  border: var(--borde) solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-rapida),
+    border-color var(--dur-rapida);
 }
 
-.cuenta__avatar {
+.cuenta__boton:hover {
+  background: var(--superficie-2);
+}
+
+.cuenta__boton[aria-expanded="true"] {
+  border-color: var(--filete-2);
+  background: var(--superficie);
+}
+
+.cuenta__avatar,
+.menu-cuenta__avatar {
   flex: none;
   display: grid;
   place-items: center;
@@ -503,6 +521,7 @@
 }
 
 .cuenta__texto {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -526,6 +545,203 @@
 .cuenta__rol {
   font-size: var(--texto-leyenda);
   color: var(--tenue);
+}
+
+.cuenta__flecha.lucide {
+  flex: none;
+  color: var(--sutil);
+}
+
+.menu-cuenta {
+  position: absolute;
+  bottom: calc(100% + var(--esp-1));
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: var(--esp-1);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-media);
+  background: var(--superficie);
+  box-shadow: var(--sombra-alta);
+  animation: menu-cuenta-entra var(--dur-rapida) var(--curva-salida);
+}
+
+@keyframes menu-cuenta-entra {
+  from {
+    opacity: 0;
+    translate: 0 var(--esp-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-cuenta {
+    animation: none;
+  }
+}
+
+.cuenta--colapsada .menu-cuenta {
+  bottom: 0;
+  left: calc(100% + var(--esp-3));
+  right: auto;
+  width: var(--ancho-menu-cuenta);
+}
+
+.menu-cuenta__quien {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--esp-2-5);
+  padding: var(--esp-2-5) var(--esp-2) var(--esp-3);
+  margin-bottom: var(--esp-1);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.menu-cuenta__datos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-0-5);
+  min-width: 0;
+  line-height: var(--interlinea-titulo);
+}
+
+.menu-cuenta__datos p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.menu-cuenta__nombre {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-control);
+  color: var(--tinta);
+}
+
+.menu-cuenta__rol,
+.menu-cuenta__empresa {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* La empresa es el identificador del login: un código que se compara, en mono (DESIGN.md: la mono es para datos). */
+.menu-cuenta__empresa .mono {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-dato-chico);
+  color: var(--tinta-2);
+}
+
+.menu-cuenta__tema {
+  min-width: 0;
+  margin: 0;
+  padding: var(--esp-1-5) var(--esp-2) var(--esp-2);
+  border: 0;
+}
+
+.menu-cuenta__rotulo {
+  display: block;
+  padding: 0;
+  margin-bottom: var(--esp-1-5);
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+/* El tema como control segmentado: tres opciones en una pista hundida, la elegida levantada sobre la superficie. */
+.menu-cuenta__temas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--esp-0-5);
+  padding: var(--esp-0-5);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r);
+  background: var(--superficie-2);
+}
+
+.menu-cuenta__opcion-tema {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--esp-1-5);
+  min-width: 0;
+  height: var(--alto-control-chico);
+  padding: 0 var(--esp-1);
+  border: var(--borde) solid transparent;
+  border-radius: var(--r-chico);
+  background: transparent;
+  color: var(--tenue);
+  font: inherit;
+  font-size: var(--texto-control-chico);
+  font-weight: var(--peso-medio);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-rapida),
+    color var(--dur-rapida);
+}
+
+.menu-cuenta__opcion-tema:hover,
+.menu-cuenta__opcion-tema:focus {
+  color: var(--tinta);
+}
+
+.menu-cuenta__opcion-tema[aria-checked="true"] {
+  border-color: var(--filete);
+  background: var(--superficie);
+  color: var(--tinta);
+  box-shadow: var(--sombra-control);
+}
+
+.menu-cuenta__opcion-tema .lucide {
+  flex: none;
+  width: var(--icono);
+  height: var(--icono);
+}
+
+.menu-cuenta__filete {
+  height: var(--borde);
+  margin: var(--esp-1) 0;
+  border: 0;
+  background: var(--filete);
+}
+
+.menu-cuenta__item {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  width: 100%;
+  min-height: var(--alto-control);
+  padding: 0 var(--esp-2);
+  border: 0;
+  border-radius: var(--r-chico);
+  background: transparent;
+  color: var(--tinta-2);
+  font: inherit;
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-rapida);
+}
+
+/* El ítem con el foco (también el que mueven las flechas) se marca con el fondo, como el activo de una lista. */
+.menu-cuenta__item:hover,
+.menu-cuenta__item:focus {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.menu-cuenta__item .lucide {
+  flex: none;
+  width: var(--icono);
+  height: var(--icono);
+  color: var(--sutil);
+}
+
+.menu-cuenta__item[aria-busy="true"] {
+  cursor: progress;
+  color: var(--tenue);
+}
+
+.menu-cuenta__item-texto {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ---------- Navegación por área ---------- */
@@ -672,8 +888,7 @@
   padding-inline: var(--esp-2);
 }
 
-.lateral--colapsada .lateral__acciones,
-.lateral--colapsada .cuenta {
+.lateral--colapsada .lateral__acciones {
   flex-direction: column;
   gap: var(--esp-0-5);
 }
@@ -684,9 +899,14 @@
   padding: 0;
 }
 
-.lateral--colapsada .cuenta__quien {
-  flex: none;
+.lateral--colapsada .cuenta__boton {
+  justify-content: center;
+  width: var(--ancho-icono-lateral);
   padding: var(--esp-0-5) 0;
+}
+
+.lateral--colapsada .cuenta__flecha {
+  display: none;
 }
 
 /* ---------- Rótulos: el nombre de un control de solo ícono, como tooltip ----------
@@ -736,7 +956,8 @@
 :focus-visible > .rotulo,
 .lateral--colapsada :focus-visible > .nav__nombre,
 .lateral--colapsada :focus-visible > .alcance__texto,
-.lateral--colapsada :focus-visible > .lateral__ayuda-texto {
+.lateral--colapsada :focus-visible > .lateral__ayuda-texto,
+.lateral--colapsada :focus-visible > .cuenta__texto {
   opacity: 1;
 }
 
@@ -746,13 +967,14 @@
   .lateral--colapsada :hover > .nav__nombre,
   .lateral--colapsada .alcance:hover > .alcance__texto,
   .lateral--colapsada :hover > .lateral__ayuda-texto,
-  .lateral--colapsada .cuenta__quien:hover > .cuenta__texto {
+  .lateral--colapsada .cuenta__boton:hover > .cuenta__texto {
     opacity: 1;
   }
 }
 
-/* Con el popover abierto, el rótulo del alcance sobra: el popover dice lo mismo en el mismo lugar. */
-.lateral--colapsada .alcance[aria-expanded="true"] > .alcance__texto {
+/* Con el popover o el menú abiertos, el rótulo sobra: dicen lo mismo en el mismo lugar. */
+.lateral--colapsada .alcance[aria-expanded="true"] > .alcance__texto,
+.lateral--colapsada .cuenta__boton[aria-expanded="true"] > .cuenta__texto {
   opacity: 0;
   transition: none;
 }

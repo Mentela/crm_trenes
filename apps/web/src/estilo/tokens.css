@@ -211,6 +211,12 @@
   --ancho-comandos: 640px;
   --alto-lista-comandos: min(420px, 56vh);
   --margen-comandos: 12vh;
+  /* Feedback (T0-35): ancho de un aviso flotante y la caja de su ícono; ancho del menú de cuenta cuando abre al
+     costado de la barra colapsada; alto de la barra de progreso de navegación. */
+  --ancho-aviso: 360px;
+  --caja-icono-aviso: 28px;
+  --ancho-menu-cuenta: 264px;
+  --alto-progreso: 2px;
   --medida-lectura: 72ch;
   --medida-estado: 52ch;
   --ancho-minimo-columna: 120px;
@@ -231,6 +237,8 @@
   --dur-cinta: 600ms;
   --dur-esqueleto: 1.4s;
   --dur-pulso: 2.4s;
+  /* Lo que tarda la barra de progreso en llegar al 90 % de una navegación que no termina (T0-35). */
+  --dur-progreso: 8s;
   --curva-salida: cubic-bezier(0.16, 1, 0.3, 1);
 
   color-scheme: light;

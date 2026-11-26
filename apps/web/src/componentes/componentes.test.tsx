@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Boton } from "./Boton.tsx";
 import { Campo } from "./Campo.tsx";
 import { Cargando } from "./Cargando.tsx";
+import { Esqueleto } from "./Esqueleto.tsx";
 import { EstadoError } from "./EstadoError.tsx";
 import { EstadoVacio } from "./EstadoVacio.tsx";
 import { Insignia } from "./Insignia.tsx";
@@ -80,6 +81,24 @@ describe("estados: cargando, vacío y error", () => {
     const estado = screen.getByRole("status");
     expect(estado.textContent).toBe("Cargando etapas…");
     expect(document.querySelector(".cargando__esqueleto")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("Esqueleto es la pieza base de la carga: toma la forma de lo que llega y queda oculto a los lectores", () => {
+    const { container } = render(
+      <>
+        <Esqueleto />
+        <Esqueleto forma="insignia" ancho="corto" />
+      </>,
+    );
+    const piezas = [...container.querySelectorAll(".esqueleto")];
+    expect(piezas.map((p) => p.className)).toEqual([
+      "esqueleto esqueleto--linea esqueleto--completo",
+      "esqueleto esqueleto--insignia esqueleto--corto",
+    ]);
+    expect(piezas.every((p) => p.getAttribute("aria-hidden") === "true")).toBe(true);
+    // Cargando arma sus renglones con la misma pieza.
+    render(<Cargando etiqueta="Cargando boletines…" lineas={2} />);
+    expect(document.querySelectorAll(".cargando__esqueleto .esqueleto")).toHaveLength(2);
   });
 
   it("EstadoVacio muestra el título, el texto y la acción sugerida", () => {
