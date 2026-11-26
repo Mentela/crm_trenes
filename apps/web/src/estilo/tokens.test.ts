@@ -6,6 +6,8 @@ import { infraccionesDeEstilo, nombresDeTokens, usosDeTokens } from "./reglas.ts
 const carpetaSrc = path.resolve(import.meta.dirname, "..");
 const rutaTokens = path.join(carpetaSrc, "estilo", "tokens.css");
 
+const sinComentarios = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+
 function archivosFuente(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const ruta = path.join(dir, e.name);
@@ -94,6 +96,18 @@ describe("reglas de estilo: colores y tamaños solo desde tokens (ADR 0005)", ()
           .map((t) => `${path.relative(carpetaSrc, ruta)} ${t}`),
       );
     expect(faltantes).toEqual([]);
+  });
+
+  it("en pantallas táctiles los altos de botón, botón chico y campo pasan al área táctil de 44 px (T0-19)", () => {
+    const css = sinComentarios(readFileSync(rutaTokens, "utf8"));
+    expect(css).toMatch(/--area-tactil:\s*44px;/);
+    const inicio = css.indexOf("@media (pointer: coarse), (max-width: 959px)");
+    expect(inicio).toBeGreaterThan(-1);
+    const resto = css.slice(inicio);
+    const bloque = resto.slice(0, resto.search(/\}\s*\}/));
+    for (const alto of ["--alto-control", "--alto-control-chico", "--alto-campo"]) {
+      expect(bloque).toContain(`${alto}: var(--area-tactil);`);
+    }
   });
 
   it("el tema oscuro redefine los colores del tema claro", () => {
