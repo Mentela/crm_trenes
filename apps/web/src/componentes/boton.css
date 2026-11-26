@@ -6,6 +6,8 @@
   justify-content: center;
   gap: var(--esp-1-75);
   height: var(--alto-control);
+  /* Un botón de solo ícono (o de texto muy corto) nunca queda más angosto que alto: el área táctil es cuadrada. */
+  min-width: var(--alto-control);
   padding: 0 var(--esp-3-25);
   border-radius: var(--r);
   border: var(--borde) solid var(--filete-2);
@@ -81,6 +83,7 @@
 
 .boton--chico {
   height: var(--alto-control-chico);
+  min-width: var(--alto-control-chico);
   padding: 0 var(--esp-2-5);
   font-size: var(--texto-control-chico);
   gap: var(--esp-1-5);

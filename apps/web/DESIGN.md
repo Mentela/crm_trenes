@@ -258,7 +258,7 @@ La shell tiene tres piezas: la **banda** de 58 px pegada arriba, la **navegació
 
 Ritmo de 4 px con valores de la casa: 8, 12 y 16 para separaciones, 18 para el relleno de paneles, 24 entre bloques, 32 para márgenes de página.
 
-Por debajo de 960 px la navegación lateral desaparece y pasa a un cajón (`<dialog>` modal) que abre el botón «Módulos» de la banda; la banda baja a 52 px, el logo pasa al isologo, se van las líneas del título y la hora oficial, y el margen lateral pasa a 16 px. Por debajo de 1100 px las columnas laterales de una página se apilan; por debajo de 640 px las grillas de campos pasan a una columna y el reloj de plazo pone la cinta en su propio renglón. Las tablas anchas se desplazan dentro de su región, nunca la página.
+En pantallas táctiles (puntero grueso, o por debajo de 960 px) todo control base mide al menos 44 × 44 px: botones, campos, ítems de navegación, la marca de la banda y el enlace del pie; en escritorio con mouse conservan su tamaño (lo mide `e2e/tactil.spec.ts`). Por debajo de 960 px la navegación lateral desaparece y pasa a un cajón (`<dialog>` modal) que abre el botón «Módulos» de la banda; la banda baja a 52 px, el logo pasa al isologo, se van las líneas del título y la hora oficial, y el margen lateral pasa a 16 px. Por debajo de 1100 px las columnas laterales de una página se apilan; por debajo de 640 px las grillas de campos pasan a una columna y el reloj de plazo pone la cinta en su propio renglón. Las tablas anchas se desplazan dentro de su región, nunca la página.
 
 ### Named Rules
 **Regla de los renglones.** Los plazos son renglones de un informe, no tarjetas: nombre y norma a la izquierda, cinta de ancho fijo (220 px) y cifra tabular a la derecha en una celda fija (150 px).
@@ -282,7 +282,8 @@ Redondeo suave y parejo: controles e ítems de navegación 8 px, piezas dentro d
 
 ### Buttons
 Callados, compactos y sólidos.
-- **Forma:** 34 px de alto, 13 px de relleno lateral, 7 px entre ícono y texto, radio 8 px. Chico: 28 px. Siempre `<button type="button">` salvo que envíe un formulario.
+- **Forma:** 34 px de alto, 13 px de relleno lateral, 7 px entre ícono y texto, radio 8 px. Chico: 28 px. Nunca más angosto que alto. Siempre `<button type="button">` salvo que envíe un formulario.
+- **Táctil:** con puntero grueso o por debajo de 960 px, botón y botón chico miden 44 px de alto (`--area-tactil`, WCAG 2.5.5); relleno, tipografía y radio no cambian.
 - **Primario:** azul de acción, texto blanco (oscuro en el tema nocturno); uno por vista.
 - **Secundario:** superficie blanca, filete fuerte, tinta. **Fantasma:** transparente, tinta 2, superficie hundida al pasar. **Peligro:** blanco con texto y borde rojos, lavado rojo al pasar.
 - **Estados:** hover cambia el fondo en 150 ms; apretar baja medio píxel; deshabilitado al 50 %; **cargando** queda deshabilitado con `aria-busy`, un giro en lugar del ícono y el mismo texto.
@@ -294,7 +295,7 @@ Píldoras de 22 px, 12 px de texto, con punto opcional. Neutra: superficie hundi
 Superficie blanca, filete de 1 px, radio 12 px, sombra de reposo. Cabecera con título chico (h2) a 14 × 18 px y filete abajo; cuerpo a 16 × 18 px, o al ras para tablas y renglones.
 
 ### Inputs / Fields
-36 px, radio 8 px, 11 px de relleno, filete fuerte y un píxel de sombra. Etiqueta arriba (12,5 px, tinta 2), ayuda abajo (leyenda tenue). Foco: borde de acción y anillo lavado de 3 px. Error: borde rojo, mensaje abajo con ícono en tinta roja, `aria-invalid` y el mensaje ligado con `aria-describedby` (la demo usaba solo una caja de error; acá el error queda pegado al campo). Deshabilitado: superficie hundida y texto tenue. El campo de km pone el valor en mono a 17 px.
+36 px, radio 8 px, 11 px de relleno, filete fuerte y un píxel de sombra. Etiqueta arriba (12,5 px, tinta 2), ayuda abajo (leyenda tenue). Foco: borde de acción y anillo lavado de 3 px. Error: borde rojo, mensaje abajo con ícono en tinta roja, `aria-invalid` y el mensaje ligado con `aria-describedby` (la demo usaba solo una caja de error; acá el error queda pegado al campo). Deshabilitado: superficie hundida y texto tenue. El campo de km pone el valor en mono a 17 px. Táctil (puntero grueso o menos de 960 px): 44 px de alto y el valor a 16 px, para que el teléfono no acerque la vista al enfocarlo.
 
 ### Tables
 Región desplazable propia (enfocable, con nombre), caption (visible u oculto), encabezado hundido en leyenda tenue, celdas de 11 × 14 px con filete abajo, columnas numéricas en mono alineadas a la derecha. Estados que reemplazan las filas: **cargando** (renglones de esqueleto, `aria-busy` y un aviso único), **vacía** (estado vacío con acción) y **error** (alerta con reintento).
