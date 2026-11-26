@@ -16,7 +16,7 @@
 - Plazo y multa: Operativo desde la TdP (técnico 9.1.3)
 - Criterio de aceptación: Cada módulo migra su propio esquema en una única base PostgreSQL; el migrador registra cada migración aplicada y rechaza una migración aplicada que cambió
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-003 · Registros inalterables y trazables
 
