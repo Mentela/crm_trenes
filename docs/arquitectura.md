@@ -81,6 +81,10 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
 - Integración con un servicio externo, con test contra el servicio real en Docker (S3/MinIO): [plataforma/archivos/src/almacen.ts](../plataforma/archivos/src/almacen.ts) y [almacen.test.ts](../plataforma/archivos/src/almacen.test.ts). Evidencias: `subir` con huella SHA-256 y bloqueo en modo compliance; el módulo guarda clave, versión y huella en su esquema.
+- Migraciones por esquema: [plataforma/db/src/migrador.ts](../plataforma/db/src/migrador.ts) (`<paquete>/db/migraciones/NNNN-descripcion.sql`, inmutables una vez aplicadas; `pnpm --filter @crm/db db:migrar`).
+- Transacción y test de integración contra una base efímera: [plataforma/db/src/transacciones.test.ts](../plataforma/db/src/transacciones.test.ts) (`crearBaseDePrueba()` de `@crm/db/pruebas` en `beforeAll`, `cerrar()` en `afterAll`; `enTransaccion()` reusa la transacción si ya hay una).
+
+Dominio puro con calendario y hora inyectados (T0-05): [plataforma/plazos/src/reloj.ts](../plataforma/plazos/src/reloj.ts) (reloj de un plazo: vencimiento, aviso y estado) y [plataforma/plazos/src/calendarios.ts](../plataforma/plazos/src/calendarios.ts) (días hábiles administrativos y bancarios, con feriados cargables por año). Un módulo que cuenta un plazo usa `@crm/plazos` con el calendario que dice su cláusula; nunca suma días a mano.
 
 ## Flujo de datos y reglas
 
