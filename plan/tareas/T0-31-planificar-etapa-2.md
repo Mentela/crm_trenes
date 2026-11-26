@@ -1,7 +1,7 @@
 ---
 id: T0-31
 titulo: Planificar las tareas de la etapa 2
-etapa: 0
+etapa: 1
 modulo: plan/tareas
 estado: lista
 depende: [T0-24, T0-25, T0-26, T0-27, T0-28, T0-30]
