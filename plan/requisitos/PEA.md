@@ -23,7 +23,7 @@ Puntos del pliego sin resolver que afectan a este módulo: la circular 5 (consul
 - Obligación: Fijar en cada convenio el peaje de cada OF, que se puede negociar por frecuencia, franja horaria y carga pero nunca puede superar el peaje máximo vigente
 - Plazo y multa: Al registrar cada convenio, desde la transición; cobro indebido o excesivo de peajes: 5.000 UP por infracción comprobada (anexo IV 5.2)
 - Criterio de aceptación: El tarifario de un convenio guarda, por versión con vigencia, el precio en US$ por TKM con 5 decimales y las variables que lo diferencian (frecuencia, franja horaria, tipo de carga, tramo); un precio mayor que el peaje máximo vigente del tramo a cualquier fecha de su vigencia se rechaza, salvo en un tramo clase 1 con la condición especial aprobada de REQ-ACC-017, en un tramo con incremento temporal o aumento del C-14 vigente (que suben el tope de ese tramo) o en un tramo que RED marca como «tarifa no regulada»; cuando el peaje máximo baja de un precio ya pactado, el convenio queda marcado para revisar y la liquidación usa el menor de los dos. Que los tramos sin tarifa regulada queden fuera del tope es lectura propia del anexo III del técnico («Interpretación: validar con el asesor»)
-- Etapa: 1
+- Etapa: 2 (pasado desde la etapa 1 el 2026-11-26, por la revisión de la planificación: su excepción de REQ-ACC-017 es de la etapa 2; la etapa 1 no se podría cerrar)
 - Estado: pendiente
 
 ### REQ-PEA-003 · Base del peaje: toneladas-km brutas declaradas en la solicitud y el plan de carga

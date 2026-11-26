@@ -30,7 +30,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Obligación: Partir de la circulación y la capacidad que deja BCyL, para comparar el desempeño propio con el heredado y separar lo anterior de lo posterior a la TdP
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: La importación de la historia de circulación de BCyL deja cada circulación con su origen y la marca «anterior a la TdP», rechaza o deja observadas las filas inconsistentes con el motivo y el texto original, y es idempotente; el día de la TdP se congela una foto de la capacidad y de los trenes por día de cada tramo (REQ-TRA-010) con versión y huella, que ya no cambia; los indicadores (REQ-TRA-033) se pueden comparar contra esa línea de base
-- Etapa: 1
+- Etapa: 2 (pasado desde la etapa 1 el 2026-11-26, por la revisión de la planificación: la foto de capacidad usa el método de REQ-TRA-010, que es de la etapa 2; la etapa 1 no se podría cerrar)
 - Estado: pendiente
 
 ### REQ-TRA-004 · Procesos estandarizados: ciclo de vida de cada circulación
