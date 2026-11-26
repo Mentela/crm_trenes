@@ -1,0 +1,1547 @@
+Tab 1
+
+CRM ferroviario propio: cobertura de los
+pliegos y requisitos legales
+
+ ​Nov 25, 2026 · @​ Lorenzo
+
+Resumen
+
+Sí: podemos construir nosotros todo lo que los pliegos piden registrar, controlar, calcular,
+informar o publicar, sin SAP ni Bitrix. Quedan afuera dos piezas que conviene integrar: la
+protección de los trenes del STC, que es seguridad vital, y la contabilidad con impuestos y
+sueldos. Para desarrollar y vender el sistema no hace falta ninguna autorización del
+gobierno ni certificación IRAM.
+Releímos completos los cinco pliegos, las cinco circulares y las dos resoluciones: unas
+2.000 páginas, de las que 377 escaneadas pasaron por reconocimiento de texto. Lo que
+cambia respecto del plan del MVP:
+
+     El técnico pide cuatro sistemas, no uno: tráfico (art. 9), mantenimiento con acceso de
+     la CNRT (art. 10), libros de obra digitales (17.1) y una plataforma BIM o equivalente para
+     las obras (22.1.4).
+     Ningún pliego cede un contrato de software. Los anexos 4 de las tres líneas traen
+     convenios de pasajeros, alquileres y convenios colectivos, sin licencias de SAP, del
+     STC ni del Sistema de Boletines. El concesionario arranca sin sistemas propios.
+     La oferta no puntúa sistemas. El puntaje sale del peaje y de las obras optativas (PBCG
+     1.2.5), y el costo del software va dentro del peaje ofertado (10.4.4). Vendemos al
+     ganador, pero conviene entrar en el modelo de los oferentes antes del 21/12/2026.
+     La circular 5 (20/11/2026) endurece el mantenimiento. La clase de vía exigida es la del
+     anexo III del técnico a los 2 años, con riesgo de rescisión. Y la nueva Res. MEC
+     1984/2026 fija cómo se mide la neutralidad del acceso abierto.
+     Todo el día 1 no llega. El pliego escalona las exigencias en transición, toma de posesión
+     y años 1, 2, 5 y 15 (ver Plazos).
+
+Qué piden los pliegos en software
+
+Los pliegos piden 17 módulos: construimos 16 e integramos la protección de trenes, y la
+contabilidad también se integra. La demo ya cubre sucesos, boletines de novedades y
+fiscalización de operadores.
+
+                                                                                                                                                                                                                                            Page 1 of 12
+Tab 1
+
+Módulo             Qué exige                Dónde            En la demo     Decisión
+                                                                            Construir
+Sucesos y          Aviso, boletín, relojes  Técnico 8;       Hecho
+emergencias        de 24 h,                 contrato 7.6                    Construir
+                   investigación,           y 24.3.1
+                   informe conjunto,                                        Construir
+                   registro semestral
+                                                                            Integrar con
+Boletines y        Boletín de               Técnico          Novedades      el STC
+avisos operativos  novedades, boletín       5.4.4.3 y 9.3.1  hecho; vías    Construir
+                   de vías diario, avisos   inc. 2;          falta
+                   de interrupción y de     contrato 7.3                    Construir
+                   trabajos
+                                                                            Construir
+Planificación y    Horarios, capacidad      Técnico 3.1,     Posición
+supervisión del    por tramo, patios,       9.1 y 9.2        simulada
+tráfico            trazabilidad, base
+                   única, indicadores,
+                   24 h
+
+Protección de      AUV, terminal a          Técnico 9.3.1    Simulado
+trenes             bordo, frenado           inc. 3
+                   automático
+
+Acceso abierto y   Solicitudes,             Contrato 7.2;    Fiscalización
+operadores         ventanas, convenios,     técnico 5.4 a    hecha
+                   planes de carga,         5.6
+                   neutralidad,
+                   fiscalización
+
+Peaje y servicios  Toneladas-km brutas,     Contrato 13;     Falta
+                   tope por operador,       técnico 6
+                   pasajeros,
+                   actualización anual,
+                   informe mensual
+
+Mantenimiento      Plan anual, clase de     Técnico 10 y     Pasos a nivel
+de vía             vía por tramo,           26 a 28;
+                   mediciones,              contrato 9
+                   inspecciones por
+                   zona, cuadrillas,
+                   materiales
+
+                                                                            Page 2 of 12
+Tab 1
+
+Módulo           Qué exige              Dónde           En la demo   Decisión
+Obras e
+inversiones      Proyecto ejecutivo,    Técnico 13 a    Trabajos     Construir
+                 libros de obra         23; contrato    programados
+Bienes e         digitales, BIM,        8
+inmuebles        certificación,
+                 habilitación
+SGSO y calidad
+                 Inventario inicial,    Contrato 6,     Falta        Construir
+Regulatorio      ocupaciones,           9.5 y 10
+                 explotaciones
+Publicación web  complementarias,
+Personal y       alquileres
+habilitaciones
+                 SGSO heredado y        Contrato 7.5; Capacitación y Construir
+Ambiente y       propio, auditoría      Res. 170/2018 simulacros
+social           anual, no
+                 conformidades,
+Finanzas de la   simulacros
+concesión
+                 Informes periódicos,   Contrato 24,    Informe      Construir
+                 pedidos,               25 y 32;        mensual
+                 inspecciones,          anexo IV        parcial
+                 sumarios, tope de
+                 multas, juicios
+
+                 Diez rubros públicos   Técnico 5.5.1;  Falta        Construir
+                 y programa anual de    contrato
+                 intervenciones         7.3.8
+
+                 Personal transferido   Contrato 20;    Parcial      Construir;
+                 y clave,               convenios                    sueldos
+                 habilitaciones,        del anexo 4                  integrados
+                 aptitud, jornadas,
+                 capacitación
+
+                 Línea de base con      Contrato 19     Falta        Construir
+                 fotos, gestión
+                 ambiental, reporte
+                 mensual, auditoría de
+                 cierre
+
+                 Garantías, seguros,    Contrato 8.11, Falta         Construir
+                 fideicomiso,           12, 22 y 24.1.3
+                 inversiones, modelo
+                 económico-
+                 financiero, RIGI
+
+                                                                     Page 3 of 12
+Tab 1
+
+Módulo            Qué exige               Dónde       En la demo  Decisión
+Material rodante                                      Falta       Construir si
+                  Flota, habilitaciones,  PBCG 3.3 y              compra el
+Plataforma        vencimientos, sin       anexo 6                 lote
+                  salir del país por 10
+                  años                    Técnico 9.1.4, Parcial  Construir
+                                          9.2 y 9.3.2
+                  Disponibilidad,
+                  operación sin
+                  sistema,
+                  ciberseguridad,
+                  auditoría, 60 años de
+                  registros,
+                  exportación
+
+La contabilidad general, los impuestos y la liquidación de sueldos quedan fuera de la lista:
+se integran con un ERP argentino (ver más abajo).
+
+Cobertura artículo por artículo
+
+La matriz completa, obligación por obligación con artículo, plazo, multa y estado en la
+demo, está en la pestaña ​Matriz por artículo . Los cinco puntos que más cambian el
+producto:
+
+  1. El técnico pide cuatro sistemas, no uno. Tráfico (art. 9), mantenimiento con acceso de
+     la CNRT (art. 10), libros de obra digitales (17.1) y una plataforma BIM o equivalente con
+     acceso permanente de la Inspección de Obra (22.1.4).
+
+  2. La clase de vía exigida es la del anexo III del técnico, no la recibida. Hay 2 años desde
+     la toma de posesión para alcanzarla, y no hacerlo puede ser causal de rescisión
+     (circular 5, consultas 121 a 125).
+
+  3. La neutralidad del acceso abierto se mide. Indicador trimestral de 15% en ventanas y
+     10% en peaje (contrato 7.2.4), algoritmos de asignación guardados 50 años (7.2.9) y la
+     nueva Res. MEC 1984/2026, art. 7 (circular 5, consulta 83).
+
+  4. El peaje se calcula con lo que declaran los operadores en la solicitud de acceso y el
+     plan de carga (circular 5, consulta 99), y se cobra aunque no transporten (contrato
+     13.1.1).
+
+  5. El inventario y la línea de base ambiental de la transición son el escudo. En los
+     primeros 2 años solo se sanciona lo que empeore respecto del inventario inicial
+     (contrato 9.6.7), y el pasivo ambiental que no quede registrado es del concesionario
+     (circular 5, consulta 68).
+
+                                                                  Page 4 of 12
+Tab 1
+
+Qué no construimos y por qué
+
+Construimos todo salvo dos piezas: la protección de los trenes, que es seguridad vital, y la
+contabilidad con impuestos y sueldos, que conviene integrar. Ninguna de las dos deja sin
+cubrir una obligación del pliego.
+
+La protección del sistema de control de trenes
+
+Belgrano Cargas usa el sistema de control de trenes (STC) en las tres líneas: San Martín
+desde 2018 (boletín de servicio 230), Belgrano y Urquiza desde 2022 (boletines 38 y 137).
+Según esos boletines, que vienen en el anexo 2 del técnico:
+
+     El centro de control emite la autorización de uso de vía (AUV) a una terminal a bordo.
+     La AUV toma sola las restricciones de cada sección: tipo A, velocidad reducida; tipo B,
+     velocidad cero.
+     El tren informa su posición por GPS. A los 20 minutos sin contacto pasa a alerta y, 30
+     minutos después de su llegada prevista, a emergencia.
+     El frenado automático actúa si el tren excede la velocidad o sale de su AUV, y una
+     "cerca electrónica" frena también a los trenes cercanos. Sin él, el tren va a 30 km/h
+     como máximo.
+     Si fallan las comunicaciones, la AUV se copia a mano y es obligatorio grabar el audio
+     con los trenes.
+
+Emitir AUV y frenar trenes es seguridad vital: un error puede causar un choque. Ese
+software se desarrolla con las normas EN 50126, 50129 y 50716, nivel de integridad SIL 4 y
+un evaluador independiente, e incluye equipos a bordo y radio. Son años de trabajo y otro
+tipo de empresa.
+El pliego no pide construirlo: pide integrarse con un sistema de control "con capacidad
+para supervisar, coordinar y optimizar la circulación" (técnico 9.3.1 inc. 3). La supervisión y
+la optimización no son vitales y sí son nuestras:
+
+     Planificación, capacidad por tramo y visualización de la circulación (técnico 3.1 y 9.2.1).
+     Boletines de vía y restricciones: Vía y Obras las ordena, el centro de control las emite
+     y el STC las aplica.
+     Registro electrónico de cada AUV, asignación e incidencia durante los 50 años
+     (técnico 9.2.5).
+     Contingencia sin sistema: copia en papel, grabaciones y procedimientos
+     documentados (técnico 9.2.2).
+
+Ningún particular cede la licencia del STC ni la del Sistema de Boletines, y el manual de
+operación del STC no está en los pliegos. El concesionario tiene que negociarlos con
+Belgrano Cargas en la transición (contrato 5.2.1 inc. 7), y nosotros necesitamos ese manual
+
+                                                                                                                                                                                                                                            Page 5 of 12
+Tab 1
+
+para integrarnos.
+
+La contabilidad, los impuestos y los sueldos
+
+El técnico 9.3.1 pide integrar "SAP Enterprise Resource Planning, en sus módulos de
+Mantenimiento de Planta y Ventas y Distribución u otro sistema de gestión empresarial".
+Mantenimiento y ventas, que acá es el peaje, son ferroviarios y los construimos. La
+contabilidad general, la tesorería, los impuestos y la liquidación de sueldos son genéricos
+y cambian con cada norma de ARCA.
+Conviene integrarlos con un ERP argentino, por ejemplo Finnegans, cuya API ya
+conocemos por GEMA. Igual construimos lo que es propio de la concesión:
+
+     Garantías y su actualización por el índice de precios al productor de EE. UU. (contrato
+     12.2.3).
+     Siete pólizas anuales; atrasar una renovación cuesta 20.000 unidades por día (contrato
+     22.2.8).
+     Fideicomiso: desembolsos semestrales en pesos contra certificados, con días hábiles
+     bancarios.
+     Informe semestral de inversiones, base de la indemnización si se rescinde (contrato
+     24.1.3.2).
+     Modelo económico-financiero adjudicado contra lo real, que es la referencia de la
+     ecuación por 50 años (PBCG 10.4.5).
+     Habilitaciones, aptitud psicofísica, capacitación y jornadas del personal, que
+     alimentan la liquidación de sueldos.
+Esta frontera es una lectura nuestra del 9.3.1 y la tiene que validar el abogado.
+
+Lo legal: qué hace falta y qué no
+
+Para desarrollar y vender el sistema no hace falta ninguna habilitación, registro ni
+certificación obligatoria. El pliego exige contenido, plazos y prueba, y ese riesgo es del
+concesionario, que lo va a trasladar al contrato con nosotros.
+
+Quién controla el sistema
+
+     La CNRT no homologa el software. El concesionario lo elige y lo comunica en la
+     transición (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2) y le da de alta el día de la toma de
+     posesión (5.3.1 inc. 3).
+     Un sistema distinto del de Belgrano Cargas debe cumplir el técnico 9.2 y 9.3 y tener
+     "licencias, certificaciones y adecuaciones" que el contrato no define (7.7.2). Conviene
+     preguntarlo antes del cierre de consultas, el 03/12/2026.
+
+                                                                                                                                                                                                                                            Page 6 of 12
+Tab 1
+
+     La CNRT audita y entra a los sistemas. Auditorías periódicas de integridad,
+     disponibilidad, trazabilidad y seguridad del sistema de tráfico (técnico 9.1.4), acceso
+     directo al de mantenimiento (10.2) y a la plataforma de obra (22.1.4).
+     Los libros de obra digitales necesitan autorización previa de la CNRT (técnico 17.1.4).
+     La CNRT y la Junta de Seguridad en el Transporte pueden fijar el formato del
+     registro de accidentes (técnico 8.4.1).
+     Cambiar de sistema después exige avisar con 3 meses a la CNRT y a todos los
+     operadores (contrato 7.7.3).
+
+Lo que ningún pliego pide
+
+No aparece ninguna norma IRAM o ISO para el software, ni las europeas ferroviarias EN
+50126, 50128 o 50129, ni firma digital, ni protección de datos personales, ni valores de
+disponibilidad. ISO 9001 e IRAM aparecen solo para los materiales de vía (técnico 21.2 y
+21.3).
+
+La ciberseguridad se exige sin norma: "medidas razonables" (técnico 9.2.3) y una
+obligación general para control, señalamiento y telecomunicaciones (contrato 4.1.1 inc.
+26). Las "prácticas prudentes" se definen como práctica nacional (1.1.1.135), y el correo
+electrónico vale como comunicación escrita (34.3).
+
+Leyes que el sistema tiene que respetar
+
+Norma                          Qué implica para el sistema
+Ley 25.326, datos personales
+                               Los formularios del plan de emergencias piden
+Ley 25.506, firma digital      documento, domicilio y lesiones de testigos,
+                               víctimas y conductores; los convenios, legajos
+Ley 26.653, accesibilidad web  de salud. El concesionario inscribe sus bases en
+                               la AAIP y nosotros firmamos como encargados.
+                               Con servidores en un país no adecuado, como
+                               Estados Unidos, hacen falta cláusulas modelo.
+
+                               El contrato no la exige y en la oferta es optativa
+                               (circular 4, consulta 89). Para descargos, que
+                               solo admiten prueba documental (anexo IV,
+                               punto 7), y actas conjuntas con operadores
+                               conviene firma digital de un certificador
+                               licenciado.
+
+                               Probablemente alcanza al portal público del
+                               técnico 5.5.1: pautas WCAG 2.0 (Decreto
+                               656/2019). A confirmar con el abogado.
+
+                               Page 7 of 12
+Tab 1
+
+Norma                                   Qué implica para el sistema
+
+Ley 25.675 y Normas de Desempeño de la  Sistema de gestión ambiental y social, línea de
+IFC                                     base con fotos y reporte mensual a la CNRT
+                                        (contrato 19).
+
+Ley 27.401, integridad                  El concesionario debe tener el programa
+                                        implementado antes de firmar (PBCG 14.2.1 inc.
+                                        6); probablemente lo pida a sus proveedores
+                                        clave.
+
+ARCA y RIGI                             Factura electrónica del peaje en dólares; si hay
+                                        RIGI, toneladas-km auditables y contabilidad
+                                        separada (PBCP, anexo 10).
+
+Conservación                            Todo durante la concesión y 10 años más
+                                        (contrato 24.3.3): unos 60 años.
+
+Las normas ferroviarias entran como reglas del sistema, no como permisos:
+
+     Res. 170/2018 (SGSO) y Ley 27.514 (Junta de Seguridad en el Transporte).
+     Res. CNRT 1770/2008 (plan de mantenimiento), Res. 87/2019 (clase de vía por
+     velocidad) y Res. 87/2022 (tolerancias de seguridad).
+     Decreto 1027/2018 y Res. MEC 1984/2026 (acceso abierto, art. 7: neutralidad).
+     Decreto 1924/2015 y Disp. CNRT 219/2021 (registro de operadores).
+     Res. ex SETOP 7/1981 y Decreto 747/1988 (pasos a nivel).
+     Reglamento General de Ferrocarriles y Res. ST 233/1986, SST 720/1987 y SST 197/1988
+     (materiales peligrosos).
+     Marco POSGAR 07 para la georreferencia (técnico 25.2.14.2).
+
+Normas técnicas que conviene tener
+
+Son voluntarias, pero las va a pedir el auditor del técnico 9.1.4 o el socio técnico del
+concesionario.
+
+  1. ISO/IEC 27001. PREVI ya la tiene; hay que sumar este producto al alcance.
+  2. ISO 22301, continuidad. Responde a las 24 h, la operación sin sistema y la
+
+     recuperación ante desastres (técnico 9.2.2 y 9.2.3).
+  3. IEC 62443 y CLC/TS 50701. Para diseñar la conexión con el sistema de control de
+
+     trenes. Alcanza con seguirlas.
+  4. ISO 19650. Referencia si ofrecemos la plataforma BIM de obra (técnico 22.1.4).
+  5. EN 50126, EN 50129 y EN 50716. Solo si tocáramos funciones vitales, que no
+
+     recomendamos.
+
+                                                                                 Page 8 of 12
+Tab 1
+
+Como empresa
+
+     Registrar el software en la Dirección Nacional del Derecho de Autor y la marca en el
+     INPI.
+     Inscribirnos en el régimen de Economía del Conocimiento (Ley 27.506), que baja
+     costos.
+     Contrato con el cliente: disponibilidad 24 h, tope de responsabilidad, escrow del
+     código, encargo de datos y entrega de bases al Concedente al final (técnico 9.2.6).
+     Seguro de responsabilidad profesional. Un solo incumplimiento del plan de
+     emergencias son 10.000 unidades de penalización, entre US$ 7.100 y 24.800 (cálculo
+     propio con la circular 3).
+     Registro de proveedores del Estado solo si le vendemos a Belgrano Cargas, la CNRT o
+     Trenes Argentinos.
+     Sin preferencia por software nacional: el DNU 70/2023 derogó esos artículos de
+     Compre Argentino.
+Si además vendemos equipos con radio o módem, como rastreadores para trenes o zorras,
+necesitan homologación de ENACOM. Las radios del concesionario están sujetas a la
+legislación de comunicaciones (reglamento operativo, art. 163).
+
+                                                                                                                                                                                                                                            Page 9 of 12
+Tab 1
+
+Plazos según el pliego
+
+plazos del software · 7 etapas, de la oferta al fin de la concesión
+
+Todo se cuenta desde la toma de posesión (circular 5, consulta 52). Con la adjudicación
+estimada para principios de 2027, la toma caería hacia mediados de ese año; el equipo de
+seis personas del plan del MVP no alcanza para tener todo el día 1.
+
+Precio frente a Bitrix y SAP
+
+Ser más baratos que Bitrix en licencia no es el objetivo: Bitrix cuesta poco porque no
+cubre ninguna obligación del pliego. El plan Enterprise para unas 100 personas arranca en
+unos US$ 400 por mes (Vendr), y en la demo Bitrix es solo el marco.
+La comparación real es contra SAP con Mantenimiento de Planta y Ventas y Distribución,
+más desarrollos a medida, más las licencias del STC y del Sistema de Boletines que haya
+que negociar con Belgrano Cargas. Contra eso, un solo producto que cubre los artículos
+puede ser más barato y cobrar bien.
+
+                                                                                                                                                                                                                                          Page 10 of 12
+Tab 1
+
+El costo del software sale del peaje ofertado (PBCG 10.4.4). Cada oferente lo tiene que
+poner en su modelo económico-financiero antes del 21/12/2026, así que conviene hablar
+con ellos antes de esa fecha.
+
+El argumento de venta es la multa evitada. La unidad de penalización vale 100 veces el
+peaje máximo, entre US$ 0,71 y 2,48 según la línea (cálculo propio con la circular 3), y sube
+un 15% al habilitarse las obras obligatorias.
+
+Incumplimiento que el sistema previene     Unidades (anexo IV) US$ aproximados
+Informe de la cláusula 24 atrasado
+Información debida no entregada            100 por día     71 a 248 por día
+Inspección de vía no documentada
+Sin registro de inspecciones por zona      1.000 por día   710 a 2.480 por día
+Planes de mantenimiento no remitidos
+Incumplir el SGSO o el plan de             3.000           2.130 a 7.440
+emergencias
+Póliza no renovada en término              3.000 por mes   2.130 a 7.440 por mes
+
+Degradar la clase de vía sin autorización  5.000 por mes   3.550 a 12.400 por mes
+
+                                           10.000 por      7.100 a 24.800
+                                           infracción
+
+                                           20.000 por día  14.200 a 49.600 por
+                                                           día
+
+                                           50.000 por incidente 35.500 a 124.000
+
+Dos reglas multiplican el riesgo: la información incompleta cuenta como no presentada, y
+si la CNRT mide algo distinto de lo informado la multa es cinco veces mayor (anexo IV, 5.5).
+En el otro sentido, avisar antes de la inspección oficial baja un 10% la multa por obras de
+arte.
+
+Modelo de precio propuesto: implementación durante la transición y abono anual por
+línea, con tope de responsabilidad en el contrato.
+
+Pendientes y decisiones para la reunión
+
+Las consultas a la licitación cierran el 03/12/2026 y solo las puede hacer un oferente, así
+que las primeras tres dependen de conseguir uno.
+
+     Consultar qué "licencias, certificaciones y adecuaciones" debe tener un sistema de
+     tráfico alternativo (contrato 7.7.2).
+     Consultar los niveles de disponibilidad "que se establezcan" para el sistema de tráfico
+     (técnico 9.2.2).
+     Consultar si los viajes vacíos pagan peaje: la circular 5 no lo contestó (consulta 99).
+
+                                                                                  Page 11 of 12
+Tab 1
+
+     Conseguir el texto de la Res. MEC 1984/2026, sobre todo su art. 7.
+     Conseguir de Belgrano Cargas el manual de operación del STC y la especificación del
+     Sistema de Boletines.
+     Abogado regulatorio: que la CNRT no aprueba el sistema, la Ley 26.653, el contrato
+     tipo con el cliente y la frontera del técnico 9.3.1.
+     Confirmar los dos límites: integrar la protección de trenes y la contabilidad.
+     Priorizar para el día 1: acceso abierto, peaje, boletín de vías, informe mensual completo,
+     inventario y línea de base ambiental.
+     Sumar el producto al alcance de la ISO 27001 de PREVI.
+     Elegir a qué oferente mostrarle la demo antes del 21/12/2026.
+     Revisar contra el PDF lo que el reconocimiento de texto leyó mal: el formulario de AUV
+     telefónica (técnico, p. 277), la fórmula de actualización del peaje (contrato, anexo III) y
+     la del RIGI (particular de Belgrano, p. 435).
+
+Fuentes
+
+Documentos del proceso 504/2-0004-LPU26, descargados de CONTRAT.AR el 25/11/2026.
+Las páginas citadas son las del PDF.
+
+     Pliego de Bases y Condiciones Generales, PLIEG-2026-79595975-APN-ST#MEC (292
+     p.), con el modelo de contrato y sus anexos.
+     Pliego de Especificaciones Técnicas Generales, PLIEG-2026-79596251-APN-ST#MEC
+     (608 p.).
+     Pliegos de Bases y Condiciones Particulares de Belgrano (PLIEG-2026-79596208, 437
+     p.), San Martín (PLIEG-2026-79596056, 371 p.) y Urquiza (PLIEG-2026-79596095, 247
+     p.).
+     Circulares 1 a 5 (31/08, 23/10, 04/11, 13/11 y 20/11/2026) y Resolución MEC 1350/2026 y
+     1914/2026.
+     Plan del MVP del CRM de sucesos ferroviarios y notas de lectura del 16/11/2026.
+Normativa y precios consultados:
+     Decreto 656/2019 y ONTI, accesibilidad web.
+     AAIP, transferencias internacionales de datos.
+     EN 50716 reemplaza a la EN 50128.
+     Precios de Bitrix24 (Vendr).
+     DNU 70/2023 y Compre Argentino (EY).
+
+                                                                                                                                                                                                                                          Page 12 of 12
+Matriz por artículo
+
+Matriz por artículo
+
+Cada fila es una obligación de los pliegos que el software tiene que cumplir, probar o
+alertar. Multas en unidades de penalización (UP) del anexo IV del contrato; "Demo" indica
+si la demo de sucesos ya la cubre.
+
+Operación
+
+Sucesos y emergencias
+
+Obligación              Artículo          Plazo              Multa              Demo
+                                                                                Sí
+Coordinar la            Contrato          Inmediato          10.000 UP por
+respuesta a todo        7.6.1.2; técnico                     incumplir el plan  Sí
+accidente según el      8                                                       Sí
+plan de                                                                         Sí
+emergencias
+                                                                                Sí
+Iniciar la restitución  Técnico 8.3.1;    24 h desde el      10.000 UP          Sí
+y procurar              contrato          suceso o su
+restablecer la          7.6.4.1           conocimiento
+circulación
+
+Informar hechos         Contrato          24 h desde el      100 UP por día;
+relevantes al           24.3.1            conocimiento       1.000 si falta
+Concedente y a la
+CNRT
+
+Investigación           Técnico 8.3.2 a   Expediente en 5    10.000 UP
+interna, evidencias     8.3.4             días hábiles (SO-
+e informe con                             PE-001)
+causas, medidas y
+cronograma
+
+Informe conjunto        Técnico 8.3.6     Al cerrar la       10.000 UP
+con el operador, con                      investigación
+causas y
+responsables
+
+Medidas de la           Técnico 8.2.1 y   El que fije la     10.000 UP
+CNRT o de la Junta      8.3.5             autoridad
+de Seguridad, con
+evidencia de
+eficacia
+
+                                                                                Page 1 of 22
+Matriz por artículo
+
+Obligación           Artículo         Plazo         Multa              Demo
+                                      Semestral                        Sí
+Registro de          Técnico 8.4.1;                 100 UP por día de
+accidentes e         contrato                       atraso             Falta
+incidencias con      24.1.3.1                                          archivo
+fecha, lugar,                                                          de largo
+tipología, causas,   Técnico 8.4.1.1 Concesión y 10 —                  plazo
+consecuencias y                               años más                 Sí
+medidas                                                                Sí
+
+Conservar ese                                                          No
+registro
+                                                                       Parcial
+Parte diario de      Anexo 1 del      Diario        —
+                                                                       Parcial
+novedades a la       técnico (SO-
+
+CNRT                 PE-001)
+
+Revisión anual del   Contrato 7.6.2;  Anual         10.000 UP
+plan, simulacros     técnico 8.1.4 a
+con organismos y     8.1.7
+capacitación anual
+
+Arrollamientos:      Convenios        Al ocurrir y  —
+
+registro de la CNRT, colectivos       mensual
+
+denuncia a la ART y (Res. SRT
+
+entrevistas          558/2009)
+
+mensuales
+
+Daños de terceros    Contrato 9.3.3   Al ocurrir    El daño es
+(vandalismo, robo):  a 9.3.5                        incumplimiento
+registro y                                          sancionable
+reconstrucción
+
+Con operadores de    Convenios        Demandas en 48 —
+pasajeros:           con SOFSE        h
+estadísticas de      (PBCP, anexo
+accidentes, acta     4)
+conjunta y aviso de
+demandas
+
+                                                                       Page 2 of 22
+Matriz por artículo
+
+Boletines y avisos operativos
+
+Obligación             Artículo               Plazo            Multa              Demo
+                       Técnico 9.3.1 inc. 2   Permanente       —                  Sí
+Sistema de                                                                        No
+boletines de           Técnico 5.4.4.3        Diario           —                  No
+novedades, alertas
+e incidentes           Reglamento             Permanente       —                  No
+                                                                                  No
+Boletín de vías para   operativo, arts. 43 y
+el conductor de                                                                   Sí
+cada tren              120 a 134
+                                                                                  Sí
+Boletines de vía       Reglamento             24 h antes de su —                  No
+numerados,             operativo, art. 41     vigencia
+vigentes hasta su
+anulación y            Disposiciones de       Al ordenarse     10.000 UP por
+consignados en         Seguridad                               tramo y día si no
+cada AUV               Operativa V.13.2;                       se acatan; 5.000
+                       contrato 7.3.3                          si no se
+Boletines de                                                   establecen
+servicio numerados     Contrato 7.3.9
+                                              En el momento —
+Precauciones de
+velocidad: Vía y       Contrato 7.3.6;        5 días hábiles;  —
+Obras las ordena y     técnico 24.3.2
+el centro de control                          cortes de obra,
+las emite
+                                              30 días
+Aviso de
+interrupción con       Reglamento             Más de 10 min    —
+causa, duración,
+mitigación y           operativo, art. 608 (urbanos) o 30
+normalización, y
+registro de
+interrupciones
+
+Aviso de trabajos
+que afectan
+ventanas
+
+Avisar al público los
+atrasos de trenes
+
+                                              (generales)
+
+                                                                                  Page 3 of 22
+Matriz por artículo
+
+Planificación y supervisión del tráfico
+
+Obligación                Artículo              Plazo          Multa  Demo
+                                                               —      No
+Sistema de gestión y      Técnico 9.1.3;        Desde la toma
+control de tráfico
+operativo y dado de       contrato 5.3.1 inc. 3 de posesión
+alta
+
+Diagramas, horarios y     Técnico 3.1 inc. 1    Permanente     —      No
+prioridades de
+circulación
+
+Capacidad y               Técnico 3.1 inc. 2 y  Permanente     —      No
+saturación por tramo,     5.5.1 inc. 4
+en trenes por día
+
+Seguimiento de trenes     Técnico 3.1 inc. 8    Tiempo real    10.000 UP por Simulado
+y velocidad máxima                                             tramo y día
+por clase de vía
+
+Patios: condición de      Técnico 3.1 inc. 9    Cada           —      No
+"tren listo para partir"                        despacho
+antes de la AUV
+
+Seis funciones            Técnico 9.2.1         Desde la toma  —      Parcial
+mínimas: procesos,
+visualización,
+trazabilidad,
+intercambio con
+operadores, base
+única, indicadores
+
+Registro electrónico      Técnico 9.2.5         Todo el plazo  —      Parcial
+de autorizaciones,
+asignaciones e
+incidencias
+
+Registro y control de     Reglamento            Permanente     —      No
+las vías libres           operativo de San
+otorgadas en el           Martín y Urquiza, p.
+puesto de control         293
+
+                                                                          Page 4 of 22
+Matriz por artículo
+
+Obligación               Artículo               Plazo        Multa         Demo
+                                                                           No
+Grabar las               Reglamento             Durante la falla —         No
+comunicaciones con       operativo, arts. 114
+los trenes y copiar la   y 116; anexo del                                  No
+AUV a mano si falla el   STC, art. 17                                      No
+sistema
+
+Tren sin contacto:       Anexo del STC, art. Automático      —
+
+alerta a los 20 min,     16; reglamento
+
+emergencia a los 30      operativo, art. 116.5
+
+min de su llegada
+
+prevista; 3 h en zonas
+
+sin radio
+
+Suspensiones por         Contrato, cláusula     Seguimiento  Rescisión no
+ramal: 30 días           28                     continuo     subsanable
+seguidos o 60 alternos
+en un año configuran
+abandono
+
+Coordinar el tráfico     Contrato 4.1.1 inc. Permanente      —
+
+con otras redes y        27
+
+autoridades
+
+Protección de trenes (integración)
+
+Obligación               Artículo               Plazo       Multa          Demo
+                                                            —              Simulado
+Integrarse con el        Técnico 9.3.1 inc. Desde la
+sistema de control de                                       10.000 UP por  No
+tráfico en tiempo real   3                      toma        formación que
+                                                            circule        Parcial
+Exigir a los operadores  Técnico 5.6.3 inc.     Antes de    incumpliendo   (API)
+equipos compatibles      6; convenios           circular    —
+con las AUV y con el     Retiro–Rufino y
+sistema satelital MCT    FEPASA
+
+Fijar las                Técnico 9.3.2          Transición
+especificaciones de
+interoperabilidad para
+los sistemas de los
+operadores
+
+                                                                           Page 5 of 22
+Matriz por artículo
+
+Obligación              Artículo          Plazo            Multa                   Demo
+                        Contrato 7.7.3                     —                       —
+Avisar un cambio de                       3 meses
+sistema a la CNRT y a                     antes
+los operadores
+
+Comercial
+
+Acceso abierto y operadores
+
+Obligación              Artículo          Plazo                   Multa            Demo
+                                                                  1.000 UP por     No
+Procedimiento de        Técnico 5.4.1.1;  Transición              día si falta en
+solicitud de acceso     contrato 5.2.1                            la toma          No
+con contenido mínimo,   inc. 5                                    —
+aprobado por la                                                                    No
+Autoridad Regulatoria                                             —                No
+
+Convenio de             Técnico 5.4.2.3   15 días hábiles         —                No
+circulación modelo; si
+la Autoridad no                                                   5.000 UP
+responde, se puede
+usar
+
+Firmar convenios con    Contrato 5.2.2    Antes de la toma;
+los operadores          inc. 4; técnico   luego 60 días
+                        5.4.2.1           desde aprobada la
+                                          solicitud
+
+Contratación anual      Técnico 5.4.2.2 y Anual y mensual
+anticipada de           5.4.4.2
+capacidad y planes de
+carga de los
+operadores
+
+Asignar ventanas con    Contrato 7.2.3    Cada solicitud
+criterios objetivos
+publicados y fundar
+cada rechazo
+
+                                                                                   Page 6 of 22
+Matriz por artículo
+
+Obligación                Artículo           Plazo               Multa     Demo
+                                                                 5.000 UP  No
+Indicador de              Contrato 7.2.4;    Trimestral
+neutralidad: más de       Res. MEC
+15% de ventanas de        1984/2026, art. 7
+alta demanda o 10% de
+peaje a favor de
+vinculados
+
+Conservar algoritmos      Contrato 7.2.9     Toda la concesión   —         No
+y antecedentes de
+asignación, con acceso
+de la CNRT
+
+Información               Contrato 7.2.10    Permanente          5.000 UP  No
+simultánea, completa y
+gratuita para todos;
+ningún vinculado la ve
+antes
+
+Fiscalizar operadores:    Técnico 5.6.3      Continua            10.000 UP por Sí
+registro RNOF,                                                   formación
+reglamento, seguro,
+material habilitado,
+licencias, equipos
+compatibles
+
+Verificación previa a la  Contrato 7.2.6.4;  Inmediato           —         Sí
+marcha con constancia     técnico 5.6.5
+escrita; inmovilización
+e informe inmediato
+
+Servicios obligatorios    Técnico 6.1.3      Cada tren           1.500 UP  No
+incluidos en el peaje:
+patios, rutas, revisión,
+alistamiento, 72 h de
+estacionamiento
+
+Informe de gestión de     Contrato 7.2.8 y Mensual, 5 días       100 UP por día Parcial
+acceso: solicitudes,
+ventanas y rechazos,      24.1.2             hábiles
+peaje, carga,
+incidentes, utilización
+
+Conflictos con            Contrato 7.2.7     La CNRT resuelve    —         No
+operadores ante la                           en 30 días hábiles
+CNRT
+
+                                                                           Page 7 of 22
+Matriz por artículo
+
+Obligación                  Artículo            Plazo                Multa         Demo
+                                                30 días; 48 a 72 h;  —             No
+Convenios de                Convenios con       mensual
+pasajeros: prioridad,       SOFSE (PBCP,                             —             No
+cambios de diagrama,        anexo 4)            —
+servicios de
+excepción, actas
+mensuales y
+certificación trimestral
+
+Subcontratista de           Contrato 21
+ramal con sus propios
+convenios y peaje
+
+Peaje y servicios
+
+Obligación                  Artículo              Plazo              Multa         Demo
+                                                                     —             No
+Peaje en US$ por            PBCG 10.4.1;          Por convenio
+tonelada-km bruta, con 5    circular 3; circular                     5.000 UP por  No
+decimales, a partir de la   5, consulta 99                           cobro         No
+solicitud y el plan de                                               indebido      No
+carga                                                                —             No
+                                                                                   No
+Cobrar a todo operador      Contrato 13.1.1 y     Mensual            —
+con convenio, transporte    13.1.2
+o no; precio por operador                                            —
+hasta el peaje máximo
+                                                                     100 UP por
+Peaje de pasajeros con      Contrato 13.2.4       60 días desde      día
+metodología propia                                aprobada la
+                                                  solicitud
+
+Actualización anual del     Contrato 13.2.8,      Anual
+peaje máximo y suba de      13.2.9 y anexo III
+15% al habilitar las obras
+obligatorias
+
+Aumento del ramal C-14      Contrato 13.3         Respuesta en 15
+por 5 años, con costos                            días hábiles
+documentados
+
+Informe de peajes por       Contrato 13.4.1       Mensual
+operador, con criterios y
+otras formas de
+comercialización
+
+                                                                                   Page 8 of 22
+Matriz por artículo
+
+Obligación                 Artículo          Plazo          Multa                  Demo
+                                             Anual          —                      No
+Peaje teórico de los       PBCG 10.4.4;
+trenes propios y           contrato 24.1.4   Cada venta     —                      No
+contabilidad separada si
+el concesionario también                     Anual          —                      No
+opera                                        —              —                      No
+
+Combustible a              Técnico 6.2.2
+operadores hasta el
+precio de surtidor de YPF
+más 10%
+
+Toneladas-km útiles        PBCP, anexo 10
+auditables para el RIGI
+
+Reservas de capacidad,     Contrato 7.4.4 y
+descuentos y reparto a     7.4.5
+inversores de obras
+adicionales
+
+Publicación web
+
+Obligación                       Artículo    Plazo       Multa                     Demo
+                                 Técnico                                           No
+Diez rubros: peaje, reglamento,  5.5.1       Permanente Penalizable
+convenio modelo, capacidad,                                       (técnico 5.5.2)  No
+criterios, estado de red,        Contrato                                          No
+inmuebles y patios, desvíos,     7.3.8       Anual       —
+estaciones de combustible,       Contrato
+requisitos del material rodante  7.2.3.3     Permanente 5.000 UP
+
+Programa anual de
+intervenciones programadas
+
+Criterios de asignación
+publicados antes de aplicarlos
+
+                                                                                   Page 9 of 22
+Matriz por artículo
+
+Infraestructura
+
+Mantenimiento de vía
+
+Obligación             Artículo           Plazo                Multa              Demo
+                                                                                  No
+Plan de                Contrato 9.2.2;    Transición;          5.000 UP por
+mantenimiento para     técnico 26.4;      actualización anual  falta y por mes
+toda la concesión,     Res. CNRT
+con versiones          1770/2008
+aprobadas por la
+CNRT
+
+Alcanzar y             Contrato 9.2.1.1;  2 años desde la      Penalidades y      No
+mantener por tramo     circular 5,        toma; antes, no
+la clase de vía del    consultas 121 a    empeorar el          posible rescisión
+anexo III del técnico  125                inventario inicial
+
+Degradar la clase      Contrato 9.2.3; 90 días                 50.000 UP;         No
+solo con               técnico 26.3
+autorización y                                                 rescisión si se
+restituirla
+                                                               repite más de 3
+
+                                                               veces
+
+Inspecciones de vía    Anexo IV 5.3.1     Periodicidad de la   3.000 UP por       No
+documentadas y                            Res. 87/2022
+registro por zona                                              inspección; 3.000
+
+                                                               UP por mes sin
+
+                                                               registro
+
+Medir los              Técnico 27.13.1    Discrepancias: 20    Multa por 5 si     No
+estándares y enviar                       días para corregir
+resultados y plan de                                           contradice lo
+acción; la CNRT                           10 días corridos
+mide por su cuenta                        —                    informado
+
+Plan de acción o de    Técnico 26.2.4;                         Anexo IV 5.4, por No
+adecuación ante        contrato 9.6.5                          mes
+desvíos
+
+Geometría fuera de     Técnico                                 Falta grave        No
+las tolerancias de     27.13.1.4; Res.
+seguridad              87/2022
+
+                                                                                  Page 10 of 22
+Matriz por artículo
+
+Obligación              Artículo          Plazo               Multa              Demo
+                                                              —                  No
+Informe de              Contrato 9.6.4    Semestral desde el
+mantenimiento                             año 1
+firmado por el
+Responsable
+Técnico de Vía
+
+Responsable             Técnico 26.5;     Permanente          5.000 UP por mes No
+Técnico de Vía          anexo IV 5.3.1                        sin designar
+designado, que fija
+velocidad y carga
+máximas
+
+Sistema de              Técnico 10        Permanente          —                  No
+cuadrillas, avance
+de obras y
+trazabilidad de
+rieles, durmientes,
+balasto y fijaciones,
+con acceso de la
+CNRT
+
+Obras de arte:          Técnico 27.9;     —                   2.500 a 10.000     Capa
+calificación por                                              UP; 10% menos si   en el
+inspección y            anexo IV 5.3.1.2                      se avisó antes     mapa
+mitigación
+
+Pasos a nivel:          Técnico 27.10;    Subsanar de         1.000 a 15.000 UP  Ficha
+barreras, señales P.1   anexo IV 5.3.3    inmediato           según la falla     por
+y P.3, visibilidad con                                                           paso
+aviso fehaciente
+
+Aparatos de vía         Técnico 27.8.5 y Cada tren            —                  No
+medidos antes de        27.8.2
+cada tren en vías a
+demanda; diámetro
+de rueda de los
+operadores
+
+Instrumental            Técnico 18,       —                   —                  No
+
+calibrado y             27.13.1.1 y 28
+
+equipamiento
+
+mínimo de medición
+
+de geometría
+
+                                                                                 Page 11 of 22
+Matriz por artículo
+
+Obligación              Artículo          Plazo               Multa        Demo
+                        Circular 5,       —                   —            No
+Clase actual por        consultas 122 y
+velocidad (Res.         127; contrato     Año 45              5% de la garantía No
+87/2019) frente a la    9.6.8                                 por año
+medida; exención
+solo con obras en       Contrato
+ejecución               9.2.2.6
+
+Fondo de reserva si
+en el año 45 las
+multas de
+mantenimiento no
+subsanadas
+superan el 20%
+
+Obras e inversiones
+
+Obligación               Artículo         Plazo               Multa        Demo
+                                          Transición          —            No
+Cronograma y plan de     Técnico 14;                          —            No
+obra                     contrato 5.2.1   1 año desde la      —            No
+                         inc. 2           toma
+                                          Diario              —            No
+Proyecto ejecutivo       Contrato 8.1.2;
+completo                 técnico 16       Toda la obra        Penalidades  No
+                                                              (8.9.5)      No
+Libros de obra           Técnico 17;      Del día 1 al 10 de  —
+digitales: notas de      contrato 8.6     cada mes
+pedido, órdenes de                        Semestral
+servicio inalterables,
+partes diarios, actas,
+certificados
+
+Plataforma BIM o         Técnico 22.1.4
+equivalente con acceso
+permanente de la
+Inspección de Obra
+
+Informe de avance de     Contrato 8.9
+obra con 10 rubros
+
+Certificación de avance  Contrato 8.10 y
+y paquete de             8.11.8; técnico
+desembolso del           22.2
+fideicomiso
+
+                                                                           Page 12 of 22
+Matriz por artículo
+
+Obligación                    Artículo        Plazo               Multa        Demo
+                                              Trimestral          —            No
+Informe del                   Técnico 22.1.5                                   No
+Representante Técnico
+con fotos                                                                      No
+                                                                               No
+Habilitación: es un acto      Contrato 8.12;  Obligatorias en 5   Solo si la   No
+de la CNRT; registrar         circular 5,     años; optativas en  demora es    No
+cada pedido,                  consulta 108    15                  imputable    No
+observación y
+corrección
+
+Cantidades por km con         Circular 5,     Continuo            —
+promedio acumulado            consulta 120
+por tramo
+
+Registros electrónicos        Técnico         Cada tarea          —
+de la bateadora y             25.3.21.7 y
+ultrasonido de cada           25.2.10.25
+soldadura
+
+Georreferencia                Técnico         —                   —
+POSGAR 07 con puntos          25.2.14.2
+fijos cada 500 m
+
+Informe de inversiones        Contrato        90 días corridos    Penalizable
+por obra, separando el        24.1.3.2        tras cada
+fideicomiso; lo no                            semestre
+observado queda firme
+
+Obras adicionales con         Contrato 7.4.3  10 a 30 días        —
+plazos en que el
+silencio aprueba                              hábiles
+
+Bienes e inmuebles
+
+Obligación                    Artículo             Plazo             Multa     Demo
+                                                   Transición        —         No
+Informe inicial e inventario  Contrato 6.1
+conjunto con Belgrano                              Anual
+Cargas y la CNRT, con la
+ocupación de inmuebles
+
+Inventario actualizado,       Contrato 4.1.1 inc.                    100 UP por No
+anual y final                 15, 24.1.4 y 24.1.6                    día de
+                                                                     atraso
+
+                                                                               Page 13 of 22
+Matriz por artículo
+
+Obligación                  Artículo            Plazo              Multa         Demo
+                            Contrato 9.5        Al identificarlas
+Ocupaciones ilegítimas:                                            1.000 UP y No
+comunicación fehaciente                                            200 UP por
+y gestiones; aviso                                                 día
+inmediato si afectan la
+seguridad                   Contrato 10.6.1 y   30 días hábiles    —             No
+                            10.8.3              antes; anual
+Explotaciones
+complementarias: aviso      Contrato 10.7.4.1   60 días hábiles    —             No
+previo y registro anual                         tras el ejercicio
+
+Liquidación anual de        PBCP, anexo 4 (119  Mensual            —             No
+ingresos por inmuebles,     en San Martín, 17
+en pesos                    en Urquiza)
+
+Alquileres cedidos con      Circular 5,         —                  —             Parcial
+canon y vencimiento
+                            consulta 62
+Capa geográfica limitada
+al anexo I de cada          Contrato 9.3        Permanente         —             No
+particular
+
+Vigilancia y custodia de
+todos los bienes
+
+Ambiente y social
+
+Obligación                  Artículo            Plazo              Multa         Demo
+                                                Transición                       No
+Línea de base ambiental     Contrato 19.4;                         5.000 UP y
+con fotos, aprobada por la  circular 5,         Transición         1.000 UP por  No
+CNRT                        consulta 68                            día
+                                                Antes de
+Sistema de gestión          Contrato 19.1 y     cada obra          5.000 UP
+ambiental y social (Ley     19.6.1
+25.675 y normas de la IFC)                      Mensual
+
+Estudio, declaración de     Contrato 19.2                          5.000 UP      No
+impacto y seguro
+ambiental antes de cada
+obra
+
+Reporte de calidad,         Contrato 19.6.2                        5.000 UP      No
+seguridad, higiene y
+ambiente
+
+                                                                                 Page 14 of 22
+Matriz por artículo
+
+Obligación                  Artículo         Plazo          Multa              Demo
+                                                                               No
+Pasivo ambiental            Contrato 19.5.1  20 días        Pierde la
+                                             hábiles        exención           Parcial
+preexistente no conocido                     —              —
+
+Acciones correctivas con    Contrato 19.6.4
+causa, responsable, plazo
+y eficacia
+
+Auditoría ambiental de      Contrato 19.5.4  12 meses       Ejecución de la No
+cierre                                       antes del fin  garantía
+
+Gestión
+
+SGSO y calidad
+
+Obligación                  Artículo         Plazo          Multa              Demo
+                                             Desde la
+Aplicar el SGSO vigente de  Contrato 7.5.2   toma           10.000 UP por      No
+Belgrano Cargas hasta                        Transición
+aprobar el propio                                           incumplir el SGSO
+                                             Anual
+Presentar SGSO, plan de     Contrato 5.2.2   Continuo       —                  No
+emergencias y plan de       inc. 3
+mantenimiento                                Anual
+                                             Periódico
+Auditoría interna del SGSO  Contrato 7.5.4;                 10.000 UP          No
+                            técnico 7.3
+
+No conformidades y          Técnico 2.1.1.9                 —                  No
+deficiencias de seguridad,
+que no son incidencias
+
+Capacitación anual del plan Técnico 8.1.7                   10.000 UP          Sí
+con registros documentales inc. 3
+
+Simulacros con operadores y Contrato 7.6.2;                 10.000 UP          Sí
+
+organismos públicos         técnico 8.1.5
+
+                                                                               Page 15 of 22
+Matriz por artículo
+
+Regulatorio
+
+Obligación                Artículo   Plazo             Multa                 Demo
+                                                                             Parcial
+Informe mensual:          Contrato   5 días hábiles    100 UP por día;
+acceso, demanda de        24.1.2     tras el mes       incompleto cuenta
+12 meses, carga y                                      como no presentado
+peaje, flujos
+internacionales,
+avance de obras,
+pasajeros
+
+Registro de               Contrato   Semestral         100 UP por día        Parcial
+accidentes e informe      24.1.3                                             No
+de inversiones
+
+Informe anual:            Contrato   120 días tras el  100 UP por día
+estados contables,        24.1.4     cierre
+seguros,
+intervenciones,
+estado de vías,
+explotaciones,
+inventario
+
+Informes específicos      Contrato   El plazo que fijen 1.000 UP por día si  No
+que pidan las             24.1.5
+autoridades                                            falta
+
+Informe final con         Contrato   30 días hábiles —                       No
+liquidación e             24.1.6
+inventario                           antes del fin
+
+Inspecciones              Contrato   Aviso con 2 días Se da por observada; No
+programadas,              24.2
+aleatorias o                         hábiles           negarse, 3.000 UP
+estadísticas, con
+personal idóneo
+
+Inicio de procesos        Contrato   Al iniciarse      —                     No
+judiciales, arbitrales o  24.3.4
+administrativos
+
+Sumario: acta,            Anexo IV,  15 + 15 días      —                     No
+descargo solo con         punto 7
+prueba documental,                   hábiles;
+pago y subsanación
+                                     subsanación, 20
+
+                                                                             Page 16 of 22
+Matriz por artículo
+
+Obligación                 Artículo      Plazo                Multa                Demo
+                           Anexo IV;     Continuo                                  No
+Tope de multas no          contrato                           Superarlo es causal
+subsanadas: 6              28.3.1.1      30 días hábiles      de rescisión
+millones de UP en
+Belgrano, 4 en San         Contrato 32;  10 + 10 días         Si no se objeta, la  No
+Martín y 2 en Urquiza      anexo V       hábiles
+                                         10 a 15 días         recomendación
+Panel Técnico:             Contrato 26   hábiles
+expediente, actas y                                           obliga
+disconformidad             Contrato
+                           7.4.3.2,                           —                    No
+Fuerza mayor: aviso e      7.4.3.7 y
+informe con prueba         7.4.5.2                            Se pierde el derecho No
+
+Plazos en que el
+silencio del
+concesionario
+equivale a aprobar
+
+Personal y habilitaciones
+
+Obligación                 Artículo                 Plazo        Multa             Demo
+                                                                 —                 No
+Incorporar al personal     Contrato 20.1 y 20.2     Toma de
+transferido con su                                  posesión     1.000 a 50.000    No
+antigüedad y                                                     UP (no
+prorratear con                                                   tipificadas)      No
+Belgrano Cargas                                                  —
+                                                                                   No
+Personal clave             Contrato 20.4;           5 años       —
+acreditado durante 5       circular 5, consulta 56
+años, distinto por línea,
+con reemplazos
+comunicados
+
+Aptitud psicofísica y      Convenio La              Aviso con
+habilitaciones con         Fraternidad; Res.        un mes
+examen ante la CNRT,       CNRT 759/2014
+con aviso de
+vencimiento
+
+Prácticas de vía por       Convenio La              —
+
+sector, que vencen tras Fraternidad
+
+2 años sin trabajarlo, y
+
+horas de simulador
+
+                                                                                   Page 17 of 22
+Matriz por artículo
+
+Obligación                 Artículo               Plazo          Multa         Demo
+                           Convenio La                                         No
+Jornada de 8 h y 48        Fraternidad            Cada turno —
+semanales, con 16 h de                                                         No
+descanso (nunca            Boletín de servicio    Antes de       —
+menos de 12)               230; reglamento de                                  No
+                           Belgrano, arts. 166 y  operar
+Curso del STC              167
+aprobado para tomar        Contrato 20.5          Oportuno —
+servicio
+
+Informar conflictos
+laborales y mantener
+un plan de
+contingencias
+
+Finanzas de la concesión
+
+Obligación                 Artículo               Plazo             Multa      Demo
+                                                  Anual
+Siete pólizas con montos   Contrato 22                              20.000 UP por No
+mínimos y aseguradora                                               día; rescisión
+calificada AA, renovación
+acreditada
+
+Garantías de primera y     Contrato 12;           Renovar 15 días —            No
+segunda fase,              PBCG 9
+actualizadas por PPI                              hábiles antes
+
+Fideicomiso:               Contrato 8.11;         Semestral         —          No
+desembolsos semestrales    circular 5,
+en pesos contra            consulta 79
+certificados
+
+Cierre financiero antes de Contrato 8.1.2         Antes de cada Causal de      No
+cada obra
+                                                  obra              rescisión
+
+Modelo económico-          PBCG 10.4.5            Continuo          —          No
+financiero adjudicado
+contra lo real
+
+                                                                               Page 18 of 22
+Matriz por artículo
+
+Obligación                     Artículo         Plazo     Multa                    Demo
+                               PBCP, anexo 10;  Anual     —                        No
+RIGI: contabilidad             circular 5,
+separada y toneladas-km        consulta 84      Toma      —                        No
+auditables; sin
+recomposición desde el         Circular 5,
+año 31                         consulta 98
+
+Continuar los contratos
+de Belgrano Cargas con
+todas sus obligaciones y
+acreencias
+
+Material rodante (si se compra el lote)
+
+Obligación                     Artículo                   Plazo         Multa      Demo
+                                                          10 años
+Destino ferroviario y sin      PBCG 3.3.6 y anexo 6                     US$        No
+salir del país, salvo aviso a                             Toma
+la CNRT por hasta 7 días                                                1.000 por
+hábiles                                                   Fin de tren:
+                                                          cada 92 días  día
+
+Cargar la flota: en            PBCP Belgrano, sub-        Cada viaje    —          No
+Belgrano, 41 locomotoras       anexo 6.1                  Mensual
+y 1.532 vagones sin km ni
+próximo mantenimiento
+
+Habilitación de cada           Disposiciones de                         —          No
+vagón, prueba de frenos y      Seguridad Operativa II.6,
+dispositivo de fin de tren     II.8 y III.3
+calibrado
+
+Fallas de locomotora y         Reglamento operativo,                    —          No
+control del velocímetro        arts. 536 y 537
+
+Flujos internacionales de      Contrato 24.1.2 inc. 4                   100 UP     No
+material rodante con
+fechas de entrada y salida                                              por día
+
+                                                                                   Page 19 of 22
+Matriz por artículo
+
+Plataforma y transición
+
+Plataforma
+
+Obligación             Artículo            Plazo               Multa  Demo
+                       Técnico 9.2.2       Permanente          —      Parcial
+Disponibilidad las 24                                          —
+h, con                 Técnico 9.2.3;      Permanente          —      Parcial
+procedimientos         contrato 4.1.1                          —
+documentados para      inc. 26                                 —      Auditoría
+operar sin sistema                                             —      encadenada
+                       Técnico 9.1.4       Periódica                  Historial con
+Ciberseguridad,                                                —      huella
+control de accesos,    Anexo del STC,      Permanente                 —
+respaldo y             art. 6; boletín de                             No
+recuperación ante      servicio 38
+desastres                                                             Exportación
+                       Técnico 9.2.4       50 años                    completa
+Auditorías
+periódicas con sus     Contrato 24.3.3 Concesión y                                        Page 20 of 22
+registros a                                       10 años más
+disposición de la
+CNRT                   Técnico 9.2.6       Al terminar
+
+AUV y mensajes
+registrados "en
+forma inviolable" en
+el centro de control
+
+Evitar la
+obsolescencia
+tecnológica
+
+Conservar
+antecedentes
+técnicos,
+ambientales,
+financieros,
+contables y
+contractuales
+
+Entregar al
+Concedente
+información,
+configuraciones y
+bases de datos
+Matriz por artículo
+
+Obligación              Artículo           Plazo       Multa              Demo
+                                           Permanente                     No
+Acceso de la CNRT a     Técnico 10.2 y                 Negarse a la       No
+los sistemas de         22.1.4                         supervisión:       No
+mantenimiento y de                                     3.000 UP
+obra                                                                      Parcial
+                                                                          Sí
+Separar la              Contrato           Permanente 5.000 UP
+información frente al   7.2.10.2
+operador vinculado y
+registrar los accesos
+
+Varias empresas por     Contrato 21;       —           —
+línea (subcontratista   circular 5,
+de ramal) y hasta       consulta 56
+tres líneas por
+cliente
+
+Tres calendarios:       PBCG 4.5;          —           —
+días corridos, hábiles  contrato de
+administrativos y       fideicomiso
+hábiles bancarios
+
+Datos personales        Ley 25.326         Permanente —
+con acceso
+restringido y
+consulta auditada
+
+Transición y toma de posesión
+
+Obligación                 Artículo        Plazo       Multa                       Demo
+                                                       —                           No
+Recibir la información de  Contrato 5.2.7  120 días
+Belgrano Cargas
+"completa, verificable y
+utilizable", sin garantía
+de exactitud
+
+Decidir si se mantiene el  Contrato 5.2.1  120 días    Penalidades si la           —
+sistema de tráfico de      inc. 7 y 7.7.2
+Belgrano Cargas con                                    transición se vence por
+licencias o se propone
+otro                                                   culpa propia
+
+Comunicar a la CNRT el     Contrato 5.2.2 Antes de la  —                           —
+sistema a implementar
+                           inc. 2          toma
+
+                                                                                   Page 21 of 22
+Matriz por artículo
+
+Obligación                Artículo     Plazo         Multa  Demo
+                                                     —      —
+Dar de alta los sistemas Contrato 5.3.1 Día de la    —      No
+
+de gestión e información inc. 3        toma          —      No
+                                                     —      No
+Observar el estado de     Contrato 6.1.3 Transición
+los bienes, que solo se   y 6.3.5
+puede hacer en el
+informe inicial
+
+Migrar saldos,            Circular 5,  Toma
+certificados y reclamos   consulta 98
+de los contratos cedidos
+
+Pasar a nombre del        PBCP         Toma
+concesionario los         Belgrano,
+servicios de luz y agua   anexo 4
+
+                                                            Page 22 of 22
+

@@ -1,0 +1,13 @@
+{
+  "name": "@crm/nucleo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Esqueleto común: errores RFC 9457, ids y reloj inyectable",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

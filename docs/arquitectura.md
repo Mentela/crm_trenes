@@ -1,0 +1,123 @@
+# Arquitectura del CRM ferroviario
+
+Estado: Propuesta (stack aceptado el 2026-11-26) · Última revisión: 2026-11-26 · Responsable: Lorenzo
+
+## Contexto
+
+Sistema de gestión para el concesionario de las líneas Belgrano, San Martín y Urquiza (licitación 504/2-0004-LPU26). Cubre lo que los pliegos piden registrar, controlar, calcular, informar o publicar: 16 módulos propios, integración con el sistema de control de trenes (STC) de Belgrano Cargas e integración con un ERP argentino para contabilidad, impuestos y sueldos. El relevamiento completo está en [docs/fuentes](fuentes/) y el plan de construcción en [docs/fuentes/plan_de_construccion.md](fuentes/plan_de_construccion.md).
+
+- **Usuarios**: el concesionario (centro de control, Vía y Obras, Seguridad Operacional, Comercial, Administración), sus subcontratistas por ramal, los operadores con acceso abierto y la CNRT con acceso de solo lectura. Unos cientos de usuarios al principio; miles de registros de posición por hora.
+- **Criticidad**: el sistema de tráfico tiene que estar operativo desde la toma de posesión (técnico 9.1.3), 24 horas, con procedimientos documentados para operar sin sistema (9.2.2). Todo registro se conserva durante la concesión y 10 años más (contrato 24.3.3): unos 60 años.
+- **Fuera de alcance**: las funciones de seguridad vital (emitir la AUV, frenar trenes) quedan en el STC. Nosotros registramos, planificamos y supervisamos.
+
+## Decisiones principales
+
+| Área             | Decisión                                                                                             | ADR                                               |
+| ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Estilo           | Monolito modular en TypeScript: un despliegue, un paquete por módulo, límites controlados por CI     | [0001](adr/0001-monolito-modular-typescript.md)   |
+| Base de datos    | PostgreSQL 17 + PostGIS, un esquema por módulo, acceso con Kysely y migraciones SQL                  | [0002](adr/0002-postgresql-esquema-por-modulo.md) |
+| Eventos y tareas | Outbox en la misma transacción + pg-boss                                                             | [0003](adr/0003-eventos-outbox-pg-boss.md)        |
+| Identidad        | OIDC con Keycloak; roles por empresa, línea y ramal; CNRT solo lectura                               | [0004](adr/0004-identidad-oidc-keycloak.md)       |
+| Frontend         | React + Vite + TanStack Router y Query + MapLibre, design system con Impeccable                      | [0005](adr/0005-frontend-react-impeccable.md)     |
+| Calidad          | Biome, Vitest, PostgreSQL real en tests, Playwright, compuerta y revisión del plugin delta4c-dev     | [0006](adr/0006-calidad-y-compuertas.md)          |
+| Construcción     | Plan raíz en el repo, ciclo multiagente con worktrees, PR a `desarrollo`                             | [0007](adr/0007-construccion-multiagente.md)      |
+| Escalado         | Vertical, sin estado en memoria desde el día uno                                                     | [0008](adr/0008-escalado.md)                      |
+| Archivos         | Almacenamiento compatible con S3 con bloqueo de objetos (MinIO en desarrollo)                        | [0002](adr/0002-postgresql-esquema-por-modulo.md) |
+| Hosting          | Contenedores en la nube con base gestionada y réplica en otra zona. País: **pendiente** (Ley 25.326) | —                                                 |
+
+## Componentes
+
+```mermaid
+flowchart LR
+  subgraph Clientes
+    WEB[Web React] --- PWA[PWA de campo]
+    EXT[Sistemas externos y CNRT]
+  end
+  subgraph Monolito["apps/api (un proceso)"]
+    API[Rutas HTTP por módulo]
+    subgraph Modulos["modulos/*"]
+      M1[sucesos] -.evento.-> M2[regulatorio]
+      M3[trafico] -.evento.-> M4[peaje]
+    end
+    subgraph Plataforma["plataforma/*"]
+      NUC[nucleo] --- DB[db] --- AUD[auditoria] --- EVT[eventos]
+      IDN[identidad] --- PLZ[plazos] --- RED[red] --- ARC[archivos] --- INF[informes]
+    end
+    API --> Modulos --> Plataforma
+  end
+  WORKER[apps/worker: pg-boss] --> Plataforma
+  Plataforma --> PG[(PostgreSQL + PostGIS)]
+  ARC --> S3[(S3 con object lock)]
+  IDN --> KC[Keycloak]
+  EVT --> ADP[Adaptadores: STC, ERP, firma digital, BIM, webhooks]
+  WEB --> API
+  EXT --> API
+```
+
+## Estructura de carpetas
+
+```text
+apps/
+├── api/                 # Fastify: monta las rutas de cada módulo, salud, OpenAPI
+├── worker/              # pg-boss: despachador del outbox, relojes, informes programados
+└── web/                 # React + Vite: shell, design system, pantallas por módulo
+plataforma/              # esqueleto común: lo define una persona, los módulos lo usan
+├── nucleo/              # errores RFC 9457, ids, reloj inyectable
+├── db/                  # pool, Kysely, migrador por esquema, helpers de tests
+├── auditoria/           # registro encadenado e inalterable
+├── eventos/             # outbox, pg-boss, webhooks firmados
+├── identidad/           # OIDC, roles por empresa/línea/ramal, autorización por recurso
+├── plazos/              # feriados, días hábiles y bancarios, relojes con vencimiento
+├── red/                 # ramales, km como fuente de verdad, geometría PostGIS
+├── archivos/            # S3 con object lock, huellas
+└── informes/            # plantillas versionadas → PDF
+modulos/<modulo>/        # vertical slice: SPEC.md, dominio/, aplicacion/, http/, db/, web/, tests
+├── src/contratos.ts     # lo ÚNICO que otro módulo puede importar (eventos y tipos públicos)
+plan/                    # plan raíz: etapas, requisitos, tareas (lo leen personas y agentes)
+docs/                    # arquitectura, ADRs, fuentes del relevamiento, specs
+herramientas/            # chequeo de límites, trazabilidad, próximas tareas
+```
+
+Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
+
+## Flujo de datos y reglas
+
+- **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
+- **Los módulos no se tocan entre sí**: un módulo importa `plataforma/*` y los `contratos` de otros módulos, nunca su código ni sus tablas. Para reaccionar a otro módulo se suscribe a sus eventos. `herramientas/limites.mjs` lo verifica en CI: imports entre paquetes y, de forma básica, tablas de otro esquema en SQL y Kysely.
+- **La lógica vive en `dominio/`**, en funciones puras con tests, citando el artículo del pliego del que sale (como en la demo).
+- **El kilómetro es la fuente de verdad** de la ubicación: todo se guarda por ramal y km; las coordenadas se derivan.
+- **Multiempresa**: cada fila de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`. La autorización por recurso filtra por esos tres en cada consulta (los subcontratistas de ramal y los operadores ven solo lo suyo; contrato 7.2.10.2).
+- **Inalterabilidad**: auditoría encadenada con huella del registro anterior; la base rechaza `UPDATE` y `DELETE` sobre la auditoría y sobre documentos firmados.
+
+## Escalado
+
+Vertical, pero sin estado en memoria (ver [ADR 0008](adr/0008-escalado.md)). La API y el worker son procesos separados del mismo código; el worker usa locks de pg-boss para no duplicar tareas. Disparadores para revisar: p95 > 300 ms sostenido, más de 2.000 usuarios concurrentes o posiciones de tren > 50/s.
+
+## Seguridad y datos
+
+- Datos personales (testigos, víctimas, legajos de salud) en columnas reservadas, con consulta auditada (Ley 25.326). El concesionario es responsable; nosotros encargados.
+- Secretos solo por variables de entorno; `.env*` nunca entra al repo ni lo leen los agentes.
+- Respaldo con recuperación a un punto en el tiempo y réplica en otra zona; exportación completa al final de la concesión (técnico 9.2.6).
+- Revisión de seguridad en cada cambio que toca autenticación, permisos, endpoints, SQL o integraciones.
+
+## Observabilidad
+
+Logs estructurados con pino (un `traceId` por request), OpenTelemetry para trazas y métricas, alertas sobre relojes vencidos y salud de integraciones.
+
+## Estrategia de tests
+
+| Nivel        | Herramienta                       | Qué cubre                                                            | Dónde corre                            |
+| ------------ | --------------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
+| Unit         | Vitest                            | Dominio puro (reglas del pliego, plazos, cálculos)                   | Compuerta y CI                         |
+| Integración  | Vitest + PostgreSQL real (Docker) | Casos de uso de `aplicacion/` contra la base, con auditoría y outbox | Compuerta y CI                         |
+| Contrato     | Vitest + OpenAPI                  | Rutas HTTP con `fastify.inject`                                      | Compuerta y CI                         |
+| E2E          | Playwright                        | Journeys de cada módulo, a 375 y 1280 px                             | Compuerta (si se tocan pantallas) y CI |
+| Trazabilidad | `herramientas/trazabilidad.mjs`   | Todo requisito "hecho" tiene un test que lo nombra                   | CI                                     |
+
+## Preguntas abiertas
+
+- País de alojamiento (Argentina o país adecuado para la Ley 25.326).
+- Manual del STC y si Belgrano Cargas cede la licencia: hasta tenerlo, adaptador con interfaz propia y simulador.
+- Disponibilidad exigida al sistema de tráfico (técnico 9.2.2).
+- Texto de la Res. MEC 1984/2026 (neutralidad del acceso abierto).
+- Validación legal de la frontera con el ERP (técnico 9.3.1).

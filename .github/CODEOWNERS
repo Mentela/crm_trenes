@@ -1,0 +1,25 @@
+# Lo que siempre aprueba una persona: los controles del repo y las partes sensibles del esqueleto.
+# Coincide con lo que herramientas/pr.mjs nunca integra solo. Con el ruleset de desarrollo que exige la
+# revisión del code owner, nadie puede integrar estos archivos sin aprobación, tampoco un agente.
+# No sumar acá plan/tareas, plan/requisitos ni pnpm-lock.yaml: los toca toda PR de tarea, y entonces
+# ninguna se integraría sola. Esos cambios los controla evaluarPR() (herramientas/lib.mjs).
+/.claude/                  @Mentela
+/.github/                  @Mentela
+/herramientas/             @Mentela
+/scripts/                  @Mentela
+/infra/                    @Mentela
+/package.json              @Mentela
+/pnpm-workspace.yaml       @Mentela
+/lefthook.yml              @Mentela
+/biome.json                @Mentela
+/vitest.config.ts          @Mentela
+/tsconfig.base.json        @Mentela
+/docker-compose.yml        @Mentela
+/.env.example              @Mentela
+/.gitignore                @Mentela
+/.gitattributes            @Mentela
+**/CLAUDE.md               @Mentela
+**/AGENTS.md               @Mentela
+/plataforma/identidad/     @Mentela
+/plataforma/auditoria/     @Mentela
+/plataforma/archivos/      @Mentela

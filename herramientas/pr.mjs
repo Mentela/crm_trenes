@@ -1,0 +1,301 @@
+// Evalúa y, si corresponde, integra una PR de tarea. Las decisiones las toma evaluarPR() (lib.mjs, con
+// tests); ningún agente decide ni transcribe si algo se integra.
+//
+//   node herramientas/pr.mjs <numero|url>
+//       Evalúa: JSON con integrable, motivos, qué revisores hacen falta y el commit evaluado.
+//   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha> [--sin-revision]
+//       Integra solo si: el commit de la PR es exactamente el revisado, la evaluación da integrable,
+//       no hay conflictos y los checks verificar (y e2e si hay web) pasaron. Si pide una persona, pone la
+//       etiqueta requiere-humano y comenta los motivos. --sin-revision solo vale para PRs de tarea bloqueada.
+//       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
+//
+// Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
+// que decide es el que aprobó una persona, no el de la PR.
+import { execFileSync } from "node:child_process";
+import { setTimeout as esperar } from "node:timers/promises";
+import { parseDocument, visit } from "yaml";
+import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
+
+const args = process.argv.slice(2);
+const entrada = args[0];
+const valor = (flag) => {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const integrar = args.includes("--integrar");
+const revisado = valor("--revisado");
+const sinRevision = args.includes("--sin-revision");
+const ESPERA_MAXIMA_MS = 8 * 60 * 1000;
+
+const salir = (objeto, codigo = 0) => {
+  console.log(JSON.stringify(objeto, null, 2));
+  process.exit(codigo);
+};
+
+const correr = (cmd, argumentos, opciones = {}) =>
+  execFileSync(cmd, argumentos, { cwd: raiz, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...opciones });
+// Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv).
+const git = (...a) =>
+  correr("git", [
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "color.ui=never",
+    "-c",
+    "diff.external=",
+    ...a,
+  ]);
+const DIFF = [
+  "diff",
+  "--no-renames",
+  "--text",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+];
+
+try {
+  // 0. Solo PRs de este repo: el número o la URL del origin.
+  const repo = JSON.parse(correr("gh", ["repo", "view", "--json", "url,nameWithOwner"]));
+  const numero = /^\d+$/.test(entrada ?? "")
+    ? entrada
+    : entrada?.startsWith(`${repo.url}/pull/`) && /^\d+$/.test(entrada.slice(`${repo.url}/pull/`.length))
+      ? entrada.slice(`${repo.url}/pull/`.length)
+      : null;
+  if (!numero)
+    salir(
+      {
+        ok: false,
+        error: `uso: node herramientas/pr.mjs <numero|${repo.url}/pull/N> [--integrar --revisado <sha> [--sin-revision]]`,
+      },
+      2,
+    );
+  if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
+    salir({ ok: false, error: "--integrar exige --revisado <sha de 40>" }, 2);
+  const gh = (...a) => correr("gh", [...a, "--repo", repo.nameWithOwner]);
+
+  // 1. Confianza: este código tiene que ser el de origin/desarrollo.
+  git("fetch", "origin", "desarrollo", "--quiet");
+  const limpio = git("status", "--porcelain", "--", "herramientas").trim() === "";
+  const igual =
+    git("rev-parse", "HEAD:herramientas").trim() === git("rev-parse", "origin/desarrollo:herramientas").trim();
+  if (!limpio || !igual) {
+    salir(
+      {
+        ok: false,
+        error:
+          "pr.mjs no corre desde origin/desarrollo sin cambios en herramientas/: hacé git checkout --detach origin/desarrollo",
+      },
+      1,
+    );
+  }
+
+  // 2. Datos de la PR (mergeable puede venir UNKNOWN justo después de otro merge: se reconsulta).
+  const campos = "number,url,baseRefName,headRefName,headRefOid,labels,state,isDraft,mergeable,isCrossRepository";
+  let datos = JSON.parse(gh("pr", "view", numero, "--json", campos));
+  for (let i = 0; i < 6 && datos.mergeable === "UNKNOWN"; i++) {
+    await esperar(5000);
+    datos = JSON.parse(gh("pr", "view", numero, "--json", campos));
+  }
+  const id = datos.headRefName.match(/^tarea\/(T\d+-\d{2})$/)?.[1];
+  if (!id)
+    salir({
+      ok: true,
+      pr: datos.url,
+      integrable: false,
+      bloqueante: [`la rama ${datos.headRefName} no es tarea/<id>`],
+    });
+  if (datos.state !== "OPEN")
+    salir({ ok: true, pr: datos.url, integrable: false, bloqueante: [`la PR está ${datos.state}`] });
+  git("fetch", "origin", `pull/${datos.number}/head`, "--quiet");
+  const cabeza = git("rev-parse", "FETCH_HEAD").trim();
+  if (cabeza !== datos.headRefOid)
+    salir({ ok: true, pr: datos.url, integrable: false, bloqueante: ["la PR cambió mientras se evaluaba"] });
+
+  // 3. Tarea en la base (fuente de verdad) y en la cabeza.
+  const mostrar = (ref, ruta) => {
+    try {
+      return git("show", `${ref}:${ruta}`);
+    } catch {
+      return undefined;
+    }
+  };
+  const archivoTarea = git("ls-tree", "--name-only", "origin/desarrollo", "plan/tareas/")
+    .split("\n")
+    .find((a) => a.startsWith(`plan/tareas/${id}-`));
+  if (!archivoTarea)
+    salir({
+      ok: true,
+      pr: datos.url,
+      integrable: false,
+      bloqueante: [`la tarea ${id} no existe en origin/desarrollo`],
+    });
+  const textoBase = mostrar("origin/desarrollo", archivoTarea);
+  const tarea = parsearTarea(textoBase, archivoTarea);
+  const textoCabeza = mostrar(cabeza, archivoTarea);
+
+  // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
+  const baseDelDiff = git("merge-base", "origin/desarrollo", cabeza).trim();
+  const archivos = git("diff", "--no-renames", "--name-status", baseDelDiff, cabeza)
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => {
+      const [estado, ...resto] = l.split("\t");
+      return { estado: estado.slice(0, 1), ruta: resto.join("\t") };
+    });
+  const parches = parchesPorArchivo(git(...DIFF, baseDelDiff, cabeza));
+  const versiones = (filtro) =>
+    Object.fromEntries(
+      archivos
+        .filter((a) => filtro(a.ruta))
+        .map((a) => [a.ruta, { base: mostrar(baseDelDiff, a.ruta), cabeza: mostrar(cabeza, a.ruta) }]),
+    );
+  const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
+  const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
+  // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
+  // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
+  const leerLock = (ref) => {
+    const texto = mostrar(ref, "pnpm-lock.yaml");
+    if (texto === undefined) return { texto: "", objeto: undefined, raros: [] };
+    try {
+      const doc = parseDocument(texto, { uniqueKeys: true, merge: false });
+      if (doc.errors.length) return { texto, objeto: undefined, raros: ["errores de YAML"] };
+      const raros = [];
+      visit(doc, {
+        Pair(_, par) {
+          if (par.key?.value === "<<" || par.key?.source === "<<") raros.push("clave de merge <<");
+        },
+        Alias() {
+          raros.push("alias");
+        },
+        Node(_, nodo) {
+          if (nodo.tag) raros.push(`tag ${nodo.tag}`);
+          if (nodo.anchor) raros.push(`ancla ${nodo.anchor}`);
+        },
+      });
+      return { texto, objeto: raros.length ? undefined : doc.toJS({ maxAliasCount: 0 }), raros };
+    } catch {
+      return { texto, objeto: undefined, raros: ["no se pudo leer"] };
+    }
+  };
+  const lockBase = leerLock(baseDelDiff);
+  const lockCabeza = leerLock(cabeza);
+  const lockfile = {
+    base: lockBase.objeto,
+    cabeza: lockCabeza.objeto,
+    conRetornoDeCarro: lockCabeza.texto.includes("\r"),
+    inseguro: [...new Set(lockCabeza.raros)],
+  };
+
+  const evaluacion = evaluarPR(
+    {
+      base: datos.baseRefName,
+      rama: datos.headRefName,
+      otroRepo: datos.isCrossRepository,
+      archivos,
+      parches,
+      etiquetas: datos.labels.map((l) => l.name),
+    },
+    tarea,
+    { textoBase, textoCabeza, requisitos, paquetes, lockfile },
+    { sinRevision },
+  );
+  const resumen = {
+    ok: true,
+    pr: datos.url,
+    numero: datos.number,
+    commit: cabeza,
+    tarea: tarea.id,
+    conflictos: datos.mergeable === "CONFLICTING",
+    borrador: datos.isDraft,
+    ...evaluacion,
+  };
+
+  if (!integrar) salir(resumen);
+
+  // ---------------- modo integrar ----------------
+  if (cabeza !== revisado)
+    salir({ ...resumen, integrada: false, reevaluar: true, motivo: "el commit de la PR no es el que se revisó" });
+  if (evaluacion.bloqueante.length) salir({ ...resumen, integrada: false, motivo: evaluacion.bloqueante.join("; ") });
+  if (evaluacion.requiereHumano.length) {
+    gh("label", "create", "requiere-humano", "--color", "B60205", "--description", "La integra una persona", "--force");
+    gh("pr", "edit", String(datos.number), "--add-label", "requiere-humano");
+    const cuerpo = `No se integra sola: necesita aprobación de una persona.\n\n${evaluacion.requiereHumano.map((m) => `- ${m}`).join("\n")}\n\n_Evaluación de herramientas/pr.mjs sobre ${cabeza}._`;
+    gh("pr", "comment", String(datos.number), "--body-file", "-", { input: cuerpo });
+    salir({ ...resumen, integrada: false, motivo: `requiere humano: ${evaluacion.requiereHumano.join("; ")}` });
+  }
+  if (resumen.conflictos)
+    salir({ ...resumen, integrada: false, conflictos: true, motivo: "hay conflictos con desarrollo" });
+  if (datos.mergeable !== "MERGEABLE")
+    salir({
+      ...resumen,
+      integrada: false,
+      reevaluar: true,
+      motivo: `GitHub todavía no sabe si se puede integrar (${datos.mergeable})`,
+    });
+  if (datos.isDraft) salir({ ...resumen, integrada: false, motivo: "la PR es un borrador" });
+
+  // Checks obligatorios por nombre: verificar siempre; e2e si la PR tiene la web con Playwright.
+  const conWeb = mostrar(cabeza, "apps/web/playwright.config.ts") !== undefined;
+  const requeridos = conWeb ? ["verificar", "e2e"] : ["verificar"];
+  const leerChecks = () => {
+    try {
+      return JSON.parse(gh("pr", "checks", String(datos.number), "--json", "name,bucket,state"));
+    } catch (e) {
+      // gh sale con código distinto de 0 con checks fallidos o pendientes; la salida igual trae el JSON
+      try {
+        return JSON.parse(e.stdout || "[]");
+      } catch {
+        return [];
+      }
+    }
+  };
+  const inicio = Date.now();
+  let checks = leerChecks();
+  const estadoDe = (nombre) => checks.find((c) => c.name === nombre)?.bucket;
+  while (Date.now() - inicio < ESPERA_MAXIMA_MS) {
+    const pendientes = requeridos.filter((n) => !estadoDe(n) || estadoDe(n) === "pending");
+    const fallados = checks.filter((c) => ["fail", "cancel"].includes(c.bucket));
+    if (fallados.length || pendientes.length === 0) break;
+    await esperar(20_000);
+    checks = leerChecks();
+  }
+  const fallados = checks.filter((c) => ["fail", "cancel"].includes(c.bucket));
+  if (fallados.length)
+    salir({
+      ...resumen,
+      integrada: false,
+      ciFallido: true,
+      motivo: `CI falló: ${fallados.map((c) => `${c.name}=${c.bucket}`).join(", ")}`,
+    });
+  const faltan = requeridos.filter((n) => estadoDe(n) !== "pass");
+  if (faltan.length)
+    salir({ ...resumen, integrada: false, esperandoCI: true, motivo: `CI todavía no terminó: ${faltan.join(", ")}` });
+
+  try {
+    gh("pr", "merge", String(datos.number), "--squash", "--match-head-commit", cabeza);
+  } catch (e) {
+    const despues = JSON.parse(gh("pr", "view", String(datos.number), "--json", "state,mergeable"));
+    if (despues.state === "MERGED") salir({ ...resumen, integrada: true });
+    if (despues.mergeable === "CONFLICTING")
+      salir({ ...resumen, integrada: false, conflictos: true, motivo: "aparecieron conflictos al integrar" });
+    salir({
+      ...resumen,
+      integrada: false,
+      reevaluar: true,
+      motivo: `gh pr merge falló: ${String(e.stderr || e.message).slice(0, 500)}`,
+    });
+  }
+  try {
+    git("push", "origin", "--delete", datos.headRefName);
+  } catch {
+    // borrar la rama es prolijidad, no parte de la integración
+  }
+  salir({ ...resumen, integrada: true });
+} catch (e) {
+  salir({ ok: false, integrable: false, error: String(e.stderr || e.message).slice(0, 2000) }, 1);
+}
