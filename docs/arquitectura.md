@@ -92,6 +92,8 @@ Identidad y permisos (T0-06): [plataforma/identidad/src/plugin.ts](../plataforma
 
 Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/eventos/src/publicar.ts) (`publicar(trx, evento)` dentro de la transacción del caso de uso; las rutas de `reservados` nunca salen en un webhook) y [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (despacho con pg-boss; un `Suscriptor` de otro módulo escribe en la `trx` que recibe y es idempotente por `evento.id`). Test de integración con pg-boss real y receptor HTTP: [plataforma/eventos/src/ciclo.test.ts](../plataforma/eventos/src/ciclo.test.ts).
 
+Informes reproducibles (T0-09): plantilla versionada e inmutable [plataforma/informes/src/plantillas/parte-diario.ts](../plataforma/informes/src/plantillas/parte-diario.ts) (valida los datos JSON y compone un `Documento`, sin `new Date()`, azar ni Intl), PDF determinista con pdf-lib en el proceso [plataforma/informes/src/pdf.ts](../plataforma/informes/src/pdf.ts) (plantilla, versión, corte y huella de datos en los metadatos) y emisión/verificación [plataforma/informes/src/informes.ts](../plataforma/informes/src/informes.ts) (PDF a `@crm/archivos`, fila inalterable en `informes.emitidos`; `verificar` regenera y compara huellas). Un cambio de formato es una versión nueva de la plantilla; la huella fija de cada versión vive en su test ([parte-diario.test.ts](../plataforma/informes/src/plantillas/parte-diario.test.ts)).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.

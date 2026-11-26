@@ -79,7 +79,7 @@
 - Plazo y multa: 100 UP por día de demora
 - Criterio de aceptación: Un informe se genera desde una plantilla versionada y datos con fecha de corte; regenerarlo con la misma versión y corte da el mismo PDF (misma huella)
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-010 · Disponibilidad y operación sin sistema
 
