@@ -79,6 +79,10 @@ Parámetros opcionales: `{ "max": 6, "tandas": 2 }` (max entre 1 y 6). Para segu
 
 ## Protección en GitHub (pendiente de configurar)
 
+**Estado al 2026-11-26:** `desarrollo` ya es la rama por defecto. Los rulesets y la protección de ramas **no están disponibles**: el repo es privado y está en una cuenta personal con plan gratuito, y la API responde «Upgrade to GitHub Pro or make this repository public». Para tenerlos hace falta GitHub Pro en la cuenta de Mentela o pasar el repo a una organización con plan Team. Hacerlo público no corresponde (análisis de pliegos y producto comercial). Mientras tanto, los únicos controles son `pr.mjs`, los permisos `deny` y la compuerta del plugin: alcanzan contra errores, no contra un agente que use la cuenta de forma directa.
+
+**Orden necesario:** primero la identidad propia de los agentes y después las aprobaciones. GitHub no deja que el autor de una PR la apruebe; si los agentes abren las PR con la cuenta de Lorenzo, una regla que pida su aprobación las bloquea todas.
+
 Los prompts y `pr.mjs` hacen que el orquestador no integre lo que no debe, pero el control de fondo tiene que estar en GitHub, donde un agente no lo puede saltear:
 
 1. **Identidad propia para los agentes**: una cuenta bot o una GitHub App con permiso de escritura y sin bypass. Mientras los agentes usen la cuenta de Lorenzo (administrador), los rulesets no los frenan.
