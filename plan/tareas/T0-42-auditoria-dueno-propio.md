@@ -4,7 +4,7 @@ titulo: Auditoría: dueño propio, SECURITY DEFINER y la aplicación sin UPDATE 
 etapa: 1
 modulo: plataforma/auditoria
 estado: lista
-depende: [T0-40, T0-41]
+depende: [T0-36, T0-40, T0-41, T0-43]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
 ---
@@ -15,10 +15,14 @@ Tercera parte del [ADR 0011](../../docs/adr/0011-roles-de-base-separados.md) y p
 
 ## Criterio de aceptación
 
-- REQ-PLA-003: migración nueva que pasa la propiedad de las tablas y funciones de `auditoria` a `crm_auditoria`; `encadenar()` y `tomar_cabeza()` son `SECURITY DEFINER` con `set search_path = pg_catalog, auditoria`.
-- REQ-PLA-003: grants explícitos a `crm_app` (INSERT y SELECT en `registro`, EXECUTE en `encadenar` y `tomar_cabeza`, nada en `cabeza`), sin privilegios por defecto. Test como `crm_app`: `has_table_privilege` de UPDATE y DELETE da falso sobre `registro` y `cabeza`, y `auditar()` sigue funcionando.
-- REQ-PLA-003: `proteger_cabeza` deja pasar solo `current_user = crm_auditoria`. Test: como `crm_app`, `set_config(<marca>)` seguido de `update auditoria.cabeza` es rechazado.
-- El test «el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza» actúa como `crm_auditoria` y sigue afirmando que solo el anclaje externo delata esa reescritura.
+- REQ-PLA-003: migración nueva que pasa la propiedad de las tablas, particiones y funciones de `auditoria` a `crm_auditoria`.
+- REQ-PLA-003: función nueva `tomar_cabeza()` `SECURITY DEFINER` (bloquea y devuelve la cabeza) y `auditar()` la usa en lugar de `select … for update`, que exige UPDATE.
+- REQ-PLA-003: `crear_particiones()` es `SECURITY DEFINER` de `crm_auditoria` (las particiones nuevas nacen con ese dueño), y `asegurarParticiones()` funciona como `crm_app` (test).
+- Las funciones `SECURITY DEFINER` llevan `set search_path = pg_catalog, auditoria`. `encadenar()` y `proteger_cabeza()` son funciones de trigger y no necesitan EXECUTE para quien inserta.
+- REQ-PLA-003: grants explícitos a `crm_app`, sin privilegios por defecto: `USAGE` en el esquema `auditoria`, INSERT y SELECT en `registro`, EXECUTE en `tomar_cabeza` y `crear_particiones`, nada en `cabeza`. Test como `crm_app`: `has_table_privilege` de UPDATE y DELETE da falso sobre `registro` y `cabeza`, y `auditar()` sigue funcionando.
+- REQ-PLA-003: `proteger_cabeza` deja pasar solo `current_user = crm_auditoria`. Test que prueba **el trigger** y no la falta de privilegio: un rol temporal del test con UPDATE sobre `cabeza` intenta moverla (también con la marca de T0-36 puesta) y el error es el de `proteger_cabeza`.
+- El test «el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza» conserva **la misma aserción** (la cadena verifica íntegra y solo el anclaje externo delata la reescritura) y cambia el actor: ahora actúa con `crm_auditoria`, el único dueño. La PR lo justifica.
+- Antes de integrar: los roles ya existen en `infra/`, `docker-compose.yml` y CI (lo aplica una persona con el SQL de T0-40); si no, la tarea queda bloqueada.
 
 ## Fuentes
 
