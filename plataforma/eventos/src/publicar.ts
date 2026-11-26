@@ -3,11 +3,12 @@
 import type { Kysely, Transaction } from "@crm/db";
 import { ErrorDeDominio, nuevoId, relojDelSistema } from "@crm/nucleo";
 import { tipoValido } from "./filtros.ts";
-import { rutaReservadaValida } from "./reservados.ts";
+import { rutaPresente, rutaReservadaValida } from "./reservados.ts";
 import type { TablasDeEventos } from "./tablas.ts";
 import type { Datos, Evento, NuevoEvento } from "./tipos.ts";
 
-function validar(evento: NuevoEvento): { campo: string; mensaje: string }[] {
+/** `datos` ya normalizados a JSON (lo que se guarda): una clave con `undefined` no cuenta como presente. */
+function validar(evento: NuevoEvento, datos: Datos | undefined): { campo: string; mensaje: string }[] {
   const errores: { campo: string; mensaje: string }[] = [];
   if (typeof evento.tipo !== "string" || !tipoValido(evento.tipo)) {
     errores.push({
@@ -29,9 +30,21 @@ function validar(evento: NuevoEvento): { campo: string; mensaje: string }[] {
   }
   if (evento.reservados?.some((ruta) => !rutaReservadaValida(ruta))) {
     errores.push({ campo: "reservados", mensaje: "Cada ruta reservada es una lista de claves separadas por puntos" });
+  } else if (datos) {
+    // Ley 25.326: una ruta con errata no sacaría nada y el dato reservado saldría en la entrega externa.
+    const ausentes = (evento.reservados ?? []).filter((ruta) => !rutaPresente(datos, ruta));
+    if (ausentes.length) {
+      errores.push({
+        campo: "reservados",
+        mensaje: `Rutas reservadas que no están en los datos: ${ausentes.join(", ")}`,
+      });
+    }
   }
   return errores;
 }
+
+const esObjeto = (valor: unknown): valor is Datos =>
+  typeof valor === "object" && valor !== null && !Array.isArray(valor);
 
 /**
  * Publica un evento en el outbox, dentro de `trx`. Fuera de una transacción se rechaza: el evento quedaría
@@ -44,8 +57,10 @@ export async function publicar<Esquema, Tipo extends string, D extends Datos>(
   if (!trx.isTransaction) {
     throw new Error("publicar() va dentro de la transacción del caso de uso (usá enTransaccion de @crm/db)");
   }
-  const errores = validar(evento);
-  if (errores.length) {
+  // Lo que se guarda es JSON: el que publica recibe los datos como los van a ver los handlers.
+  const datos = esObjeto(evento.datos) ? (JSON.parse(JSON.stringify(evento.datos)) as D) : undefined;
+  const errores = validar(evento, datos);
+  if (errores.length || !datos) {
     throw new ErrorDeDominio({ codigo: "evento-invalido", titulo: "Evento inválido", estado: 400, errores });
   }
 
@@ -54,8 +69,7 @@ export async function publicar<Esquema, Tipo extends string, D extends Datos>(
     tipo: evento.tipo,
     version: evento.version,
     ocurrido: evento.ocurrido ?? relojDelSistema.ahora(),
-    // Lo que se guarda es JSON: el que publica recibe los datos como los van a ver los handlers.
-    datos: JSON.parse(JSON.stringify(evento.datos)) as D,
+    datos,
     reservados: [...(evento.reservados ?? [])],
   };
   await (trx as unknown as Transaction<TablasDeEventos>)
