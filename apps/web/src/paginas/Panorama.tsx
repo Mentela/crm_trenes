@@ -1,0 +1,112 @@
+import { useQuery } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
+import { obtenerSalud } from "../api.ts";
+import { Boton } from "../componentes/Boton.tsx";
+import { Insignia, type TonoInsignia } from "../componentes/Insignia.tsx";
+import { Panel } from "../componentes/Panel.tsx";
+import { type Columna, Tabla } from "../componentes/Tabla.tsx";
+import { ETAPAS, type Etapa, MODULOS } from "../logica/catalogo.ts";
+import { horaOficial } from "../logica/hora.ts";
+import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
+import "./paginas.css";
+
+const ESTADO_DE_ETAPA: Record<Etapa["estado"], { texto: string; tono: TonoInsignia }> = {
+  "en-curso": { texto: "En curso", tono: "info" },
+  pendiente: { texto: "Pendiente", tono: "neutro" },
+  cerrada: { texto: "Cerrada", tono: "exito" },
+};
+
+const columnasDeEtapas: Columna<Etapa>[] = [
+  { clave: "numero", titulo: "Etapa", celda: (e) => e.numero, numerica: true },
+  { clave: "nombre", titulo: "Nombre", celda: (e) => <span className="panorama__etapa">{e.nombre}</span> },
+  { clave: "objetivo", titulo: "Qué tiene que quedar andando", celda: (e) => e.objetivo, amplia: true },
+  { clave: "ventana", titulo: "Ventana", celda: (e) => <span className="panorama__ventana">{e.ventana}</span> },
+  {
+    clave: "estado",
+    titulo: "Estado",
+    celda: (e) => (
+      <Insignia tono={ESTADO_DE_ETAPA[e.estado].tono} punto={e.estado === "en-curso"}>
+        {ESTADO_DE_ETAPA[e.estado].texto}
+      </Insignia>
+    ),
+  },
+];
+
+/** Estado de la API en una línea del encabezado: en línea, consultando o sin conexión con reintento. */
+function EstadoServidor() {
+  const salud = useQuery({
+    queryKey: ["salud"],
+    queryFn: ({ signal }) => obtenerSalud(signal),
+    refetchInterval: 60_000,
+  });
+
+  if (salud.isPending) {
+    return (
+      <p className="servidor" role="status">
+        <Insignia>Consultando el servidor…</Insignia>
+      </p>
+    );
+  }
+  if (salud.isError) {
+    return (
+      <div className="servidor" role="alert">
+        <Insignia tono="alerta" punto>
+          Sin conexión con el servidor
+        </Insignia>
+        <Boton
+          tamano="chico"
+          icono={<RotateCw aria-hidden="true" />}
+          cargando={salud.isFetching}
+          onClick={() => void salud.refetch()}
+        >
+          Reintentar
+        </Boton>
+      </div>
+    );
+  }
+  const { horas, minutos } = horaOficial(new Date(salud.dataUpdatedAt));
+  return (
+    <p className="servidor" data-testid="estado-servidor">
+      <Insignia tono="exito" punto>
+        En línea
+      </Insignia>
+      <span className="servidor__nota">
+        API consultada a las{" "}
+        <time className="mono" dateTime={new Date(salud.dataUpdatedAt).toISOString()}>
+          {horas}:{minutos}
+        </time>
+      </span>
+    </p>
+  );
+}
+
+export function Panorama() {
+  const enCurso = ETAPAS.find((e) => e.estado === "en-curso");
+  return (
+    <>
+      <EncabezadoPagina
+        titulo="Panorama"
+        bajada={
+          <>
+            La construcción está en la{" "}
+            <b>
+              etapa {enCurso?.numero}, {enCurso?.nombre}
+            </b>{" "}
+            ({enCurso?.ventana}). Cada uno de los <b>{MODULOS.length} módulos</b> se habilita cuando pasa sus pruebas y
+            su revisión; mientras tanto, su página dice qué va a cubrir y de qué artículo del pliego sale.
+          </>
+        }
+        extra={<EstadoServidor />}
+      />
+      <Panel titulo="Etapas de construcción" detalle="Plan raíz" alRas>
+        <Tabla
+          titulo="Etapas de construcción"
+          columnas={columnasDeEtapas}
+          claveDeFila={(e) => String(e.numero)}
+          estado={{ tipo: "listo", filas: ETAPAS }}
+          vacio={{ titulo: "Todavía no hay etapas cargadas" }}
+        />
+      </Panel>
+    </>
+  );
+}

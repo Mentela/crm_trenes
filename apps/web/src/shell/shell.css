@@ -1,0 +1,499 @@
+/* Shell: banda de previ (la identidad del proveedor), navegación por módulo y columna de informe. */
+
+.shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Saltar al contenido ---------- */
+
+.saltar {
+  position: absolute;
+  top: var(--esp-3);
+  left: var(--esp-3);
+  z-index: 30;
+  padding: var(--esp-2) var(--esp-3);
+  border-radius: var(--r);
+  background: var(--superficie);
+  color: var(--tinta);
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  box-shadow: var(--sombra-alta);
+  transform: translateY(calc(-100% - var(--esp-6)));
+}
+
+.saltar:focus {
+  transform: none;
+}
+
+/* ---------- Banda de previ ---------- */
+
+.banda {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--esp-4);
+  height: var(--alto-banda);
+  padding: 0 var(--esp-4) 0 var(--esp-5);
+  background: var(--previ-noche);
+  color: var(--banda-texto);
+  box-shadow: inset 0 calc(var(--borde) * -1) 0 color-mix(in oklab, var(--previ-celeste) 30%, var(--previ-noche));
+}
+
+.banda :focus-visible {
+  outline-color: var(--previ-celeste);
+}
+
+.banda .boton--fantasma {
+  color: var(--banda-texto);
+}
+
+.banda .boton--fantasma:hover:not(:disabled) {
+  background: var(--banda-hover);
+  color: var(--banda-texto);
+}
+
+.banda .boton--fantasma[aria-pressed="true"] {
+  background: var(--banda-hover);
+}
+
+.banda__menu {
+  display: none;
+}
+
+.banda__marca {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-3-5);
+  min-width: 0;
+  color: var(--banda-texto);
+  text-decoration: none;
+}
+
+.banda__logo {
+  display: block;
+  height: var(--alto-logo);
+  width: auto;
+}
+
+.banda__isologo {
+  display: none;
+  height: var(--alto-isologo);
+  width: auto;
+}
+
+.banda__filete {
+  flex: none;
+  width: var(--borde);
+  height: var(--alto-separador);
+  background: color-mix(in oklab, var(--previ-celeste) 50%, transparent);
+}
+
+.banda__titulo {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+  font-family: var(--fuente-previ);
+  font-size: var(--texto-banda);
+  line-height: var(--interlinea-justa);
+  color: var(--banda-texto-2);
+}
+
+.banda__titulo b {
+  font-size: var(--texto-banda-titulo);
+  font-weight: var(--peso-banda);
+  letter-spacing: var(--tracking-titulo);
+  color: var(--banda-texto);
+}
+
+.banda__lineas {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.banda__lineas::before {
+  content: "·";
+  margin: 0 var(--esp-2-25);
+  font-weight: var(--peso-fuerte);
+  color: var(--previ-celeste);
+}
+
+.banda__espacio {
+  flex: 1;
+}
+
+/* Hora oficial: píldora de vidrio celeste con un pulso que late. */
+.hora-oficial {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  height: var(--alto-reloj-banda);
+  padding: 0 var(--esp-3-5) 0 var(--esp-3);
+  border-radius: var(--r-pildora);
+  background: color-mix(in oklab, var(--previ-celeste) 9%, transparent);
+  box-shadow: inset 0 0 0 var(--borde) var(--banda-filete);
+  white-space: nowrap;
+}
+
+.hora-oficial__pulso {
+  width: var(--punto-reloj);
+  height: var(--punto-reloj);
+  border-radius: 50%;
+  background: var(--previ-celeste);
+  animation: hora-late var(--dur-pulso) ease-out infinite;
+}
+
+@keyframes hora-late {
+  0% {
+    box-shadow: 0 0 0 0 var(--pulso-celeste);
+  }
+  70% {
+    box-shadow: 0 0 0 var(--pulso-radio) var(--pulso-celeste-0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 var(--pulso-celeste-0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hora-oficial__pulso {
+    animation: none;
+  }
+}
+
+.hora-oficial__hora {
+  font-family: var(--fuente-previ);
+  font-size: var(--texto-banda);
+  font-weight: var(--peso-fuerte);
+  line-height: var(--interlinea-justa);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-banda);
+}
+
+.hora-oficial__segundos {
+  font-size: var(--texto-cuerpo);
+  font-weight: var(--peso-medio);
+  color: var(--previ-celeste);
+}
+
+.hora-oficial__zona {
+  padding-left: var(--esp-2-5);
+  border-left: var(--borde) solid var(--banda-filete);
+  font-size: var(--texto-banda-chico);
+  font-weight: var(--peso-medio);
+  letter-spacing: var(--tracking-banda);
+  color: color-mix(in oklab, var(--previ-celeste) 80%, var(--banda-texto));
+}
+
+/* ---------- Cuerpo: navegación y columna ---------- */
+
+.shell__cuerpo {
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--ancho-lateral) minmax(0, 1fr);
+}
+
+.shell__lateral {
+  position: sticky;
+  top: var(--alto-banda);
+  height: calc(100dvh - var(--alto-banda));
+  overflow-y: auto;
+  background: var(--superficie);
+  border-right: var(--borde) solid var(--filete);
+}
+
+.shell__columna {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell__contenido {
+  flex: 1;
+  width: 100%;
+  max-width: var(--ancho-pagina);
+  margin: 0 auto;
+  padding: var(--esp-8) var(--esp-8) var(--esp-18);
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-6);
+}
+
+.shell__contenido:focus {
+  outline: none;
+}
+
+.pie {
+  width: 100%;
+  max-width: var(--ancho-pagina);
+  margin: 0 auto;
+  padding: var(--esp-4-5) var(--esp-8) var(--esp-7);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--esp-2) var(--esp-4);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.pie__enlace {
+  color: var(--tinta-2);
+}
+
+.pie__enlace:hover {
+  color: var(--tinta);
+}
+
+/* ---------- Navegación por módulo ---------- */
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-0-5);
+  padding: var(--esp-4) var(--esp-3) var(--esp-6);
+}
+
+.nav__grupo {
+  margin-top: var(--esp-4);
+}
+
+.nav__area {
+  padding: 0 var(--esp-2-5) var(--esp-1-5);
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+.nav__lista {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--esp-0-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav__enlace {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  min-height: var(--alto-control);
+  padding: 0 var(--esp-2-5);
+  border-radius: var(--r);
+  color: var(--tinta-2);
+  font-size: var(--texto-control);
+  letter-spacing: var(--tracking-control);
+  text-decoration: none;
+  transition:
+    background var(--dur-rapida),
+    color var(--dur-rapida);
+}
+
+.nav__enlace:focus-visible {
+  border-radius: var(--r);
+  outline-offset: calc(var(--foco-separacion) * -1);
+}
+
+.nav__enlace svg.lucide {
+  color: var(--sutil);
+  transition: color var(--dur-rapida);
+}
+
+.nav__enlace:hover {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.nav__enlace[aria-current="page"] {
+  background: var(--superficie-2);
+  color: var(--tinta);
+  font-weight: var(--peso-medio);
+}
+
+.nav__enlace[aria-current="page"] svg.lucide {
+  color: var(--previ-subrayado);
+}
+
+.nav__nombre {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav__etapa {
+  flex: none;
+  font-size: var(--texto-dato-chico);
+  font-variant-numeric: tabular-nums;
+  color: var(--tenue);
+}
+
+/* ---------- Menú de módulos en el teléfono ---------- */
+
+.cajon {
+  margin: 0;
+  inset: 0 auto 0 0;
+  width: var(--ancho-cajon);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-right: var(--borde) solid var(--filete);
+  background: var(--superficie);
+  color: var(--tinta);
+  box-shadow: var(--sombra-alta);
+  overflow-y: auto;
+}
+
+.cajon[open] {
+  animation: cajon-entra var(--dur-media) var(--curva-salida);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cajon[open] {
+    animation: none;
+  }
+}
+
+.cajon::backdrop {
+  background: var(--velo);
+}
+
+@keyframes cajon-entra {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+.cajon__cabeza {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--esp-2-5) var(--esp-3) var(--esp-2-5) var(--esp-4-5);
+  background: var(--superficie);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.cajon__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+}
+
+.cajon .nav {
+  padding-top: var(--esp-2);
+}
+
+/* ---------- Encabezado de página ---------- */
+
+.encabezado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--esp-4) var(--esp-5);
+  padding-bottom: var(--esp-6);
+  border-bottom: var(--regla-doble) double var(--filete-2);
+}
+
+.encabezado__texto {
+  flex: 1;
+  min-width: 0;
+}
+
+.encabezado__titulo {
+  font-size: var(--texto-titular);
+  font-weight: var(--peso-fuerte);
+  line-height: var(--interlinea-titular);
+  letter-spacing: var(--tracking-titular);
+  color: var(--titulo);
+}
+
+.encabezado__bajada {
+  max-width: var(--medida-lectura);
+  margin-top: var(--esp-2);
+  font-size: var(--texto-bajada);
+  line-height: var(--interlinea-bajada);
+  color: var(--tenue);
+}
+
+.encabezado__bajada b {
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.encabezado__extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  align-items: center;
+}
+
+/* ---------- Teléfono y tableta angosta ---------- */
+
+@media (max-width: 959px) {
+  .banda {
+    height: var(--alto-banda-movil);
+    gap: var(--esp-2);
+    padding: 0 var(--esp-2);
+  }
+
+  .banda__menu {
+    display: inline-flex;
+  }
+
+  .banda__logo,
+  .banda__lineas,
+  .hora-oficial {
+    display: none;
+  }
+
+  .banda__isologo {
+    display: block;
+  }
+
+  .banda__tema {
+    width: var(--alto-control);
+    padding: 0;
+  }
+
+  .banda__tema-texto {
+    position: absolute;
+    width: var(--borde);
+    height: var(--borde);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shell__cuerpo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell__lateral {
+    display: none;
+  }
+
+  .shell__contenido {
+    padding: var(--esp-5) var(--esp-4) var(--esp-12);
+    gap: var(--esp-5);
+  }
+
+  .pie {
+    padding: var(--esp-4) var(--esp-4) var(--esp-6);
+  }
+
+  .encabezado__titulo {
+    font-size: var(--texto-titular-movil);
+  }
+}

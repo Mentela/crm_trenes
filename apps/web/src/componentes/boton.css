@@ -1,0 +1,107 @@
+/* Botones: callados, compactos y sólidos; parecen parte de la página hasta que se los aprieta. */
+
+.boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--esp-1-75);
+  height: var(--alto-control);
+  padding: 0 var(--esp-3-25);
+  border-radius: var(--r);
+  border: var(--borde) solid var(--filete-2);
+  background: var(--superficie);
+  color: var(--tinta);
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  letter-spacing: var(--tracking-control);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: var(--sombra-control);
+  transition:
+    background var(--dur-rapida),
+    border-color var(--dur-rapida),
+    color var(--dur-rapida),
+    transform var(--dur-rapida);
+}
+
+.boton:focus-visible {
+  border-radius: var(--r);
+}
+
+.boton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.boton[aria-busy="true"] {
+  cursor: progress;
+}
+
+.boton:hover:not(:disabled) {
+  background: var(--superficie-2);
+}
+
+.boton:active:not(:disabled) {
+  transform: translateY(var(--presion));
+}
+
+.boton--primario {
+  background: var(--accion);
+  border-color: var(--accion);
+  color: var(--sobre-accion);
+  box-shadow: var(--sombra-primario);
+}
+
+.boton--primario:hover:not(:disabled) {
+  background: var(--accion-hover);
+  border-color: var(--accion-hover);
+}
+
+.boton--fantasma {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--tinta-2);
+}
+
+.boton--fantasma:hover:not(:disabled) {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.boton--peligro {
+  color: var(--alerta-tinta);
+  border-color: color-mix(in srgb, var(--alerta) 35%, var(--filete-2));
+}
+
+.boton--peligro:hover:not(:disabled) {
+  background: var(--alerta-suave);
+}
+
+.boton--chico {
+  height: var(--alto-control-chico);
+  padding: 0 var(--esp-2-5);
+  font-size: var(--texto-control-chico);
+  gap: var(--esp-1-5);
+}
+
+.boton__giro {
+  animation: boton-gira calc(var(--dur-pulso) / 3) linear infinite;
+}
+
+@keyframes boton-gira {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boton__giro {
+    animation: none;
+  }
+
+  .boton:active:not(:disabled) {
+    transform: none;
+  }
+}

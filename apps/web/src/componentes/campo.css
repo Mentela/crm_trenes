@@ -1,0 +1,82 @@
+/* Campos: 36 px, filete fuerte y una sombra de un píxel. Etiqueta arriba, ayuda y error abajo. */
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-1-5);
+  min-width: 0;
+}
+
+.campo__etiqueta {
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+  color: var(--tinta-2);
+}
+
+.campo__control {
+  width: 100%;
+  height: var(--alto-campo);
+  padding: 0 var(--esp-2-75);
+  border-radius: var(--r);
+  border: var(--borde) solid var(--filete-2);
+  background: var(--superficie);
+  color: var(--tinta);
+  box-shadow: var(--sombra-control);
+  outline: none;
+  transition:
+    border-color var(--dur-rapida),
+    box-shadow var(--dur-rapida);
+}
+
+.campo__control::placeholder {
+  color: var(--tenue);
+}
+
+.campo__control:where(:hover:not(:disabled)) {
+  border-color: color-mix(in srgb, var(--tinta) 22%, var(--filete-2));
+}
+
+/* Foco: borde de acción con un anillo lavado de 3 px (el contorno global no se suma al anillo). */
+.campo__control:focus-visible,
+.campo__control:focus {
+  border-color: var(--accion);
+  box-shadow: 0 0 0 var(--anillo) var(--accion-suave);
+}
+
+.campo__control:disabled {
+  background: var(--superficie-2);
+  color: var(--tenue);
+  cursor: not-allowed;
+}
+
+.campo__control--km {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-km);
+  letter-spacing: var(--tracking-chico);
+  font-variant-numeric: tabular-nums;
+}
+
+.campo__ayuda {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.campo--error .campo__control {
+  border-color: var(--alerta);
+}
+
+.campo--error .campo__control:focus {
+  box-shadow: 0 0 0 var(--anillo) var(--alerta-suave);
+}
+
+.campo__error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--esp-1-5);
+  font-size: var(--texto-leyenda);
+  color: var(--alerta-tinta);
+}
+
+.campo__error svg {
+  margin-top: var(--esp-0-5);
+}

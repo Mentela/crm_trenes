@@ -1,0 +1,70 @@
+/* Tablas: renglones de informe con filetes de 1 px, encabezado hundido y cifras alineadas. */
+
+.tabla-envoltura {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: inherit;
+}
+
+.tabla-envoltura:focus-visible {
+  outline-offset: calc(var(--foco-separacion) * -1);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--texto-control);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabla__titulo {
+  padding: var(--esp-3) var(--esp-3-5);
+  text-align: left;
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+}
+
+.tabla th {
+  padding: var(--esp-2-25) var(--esp-3-5);
+  text-align: left;
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+  white-space: nowrap;
+  background: var(--superficie-2);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.tabla td {
+  padding: var(--esp-2-75) var(--esp-3-5);
+  vertical-align: top;
+  border-bottom: var(--borde) solid var(--filete);
+  min-width: var(--ancho-minimo-columna);
+}
+
+.tabla tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tabla .tabla__celda--numerica {
+  text-align: right;
+  font-family: var(--fuente-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-dato);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.tabla .tabla__celda--amplia {
+  min-width: var(--ancho-columna-amplia);
+}
+
+.tabla__esqueleto {
+  display: block;
+  height: var(--esqueleto-alto);
+  width: 70%;
+  border-radius: var(--r-pildora);
+  background: var(--superficie-2);
+}
