@@ -57,14 +57,14 @@ test("la navegación por módulo lleva a la página del módulo y marca el actua
   await page.goto("/");
   if (esTelefono(page)) {
     await expect(page.getByRole("navigation", { name: "Módulos" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Módulos" }).click();
-    const panel = page.getByRole("dialog", { name: "Módulos" });
+    await page.getByRole("button", { name: "Menú" }).click();
+    const panel = page.getByRole("dialog", { name: "Menú" });
     await expect(panel).toBeVisible();
     await sinViolacionesDeAxe(page);
     await panel.getByRole("link", { name: /Sucesos y emergencias/ }).click();
     await expect(panel).toBeHidden();
   } else {
-    await expect(page.getByRole("button", { name: "Módulos" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Menú" })).toBeHidden();
     await page
       .getByRole("navigation", { name: "Módulos" })
       .getByRole("link", { name: /Sucesos y emergencias/ })
@@ -84,9 +84,9 @@ test("la navegación por módulo lleva a la página del módulo y marca el actua
   await sinScrollHorizontal(page);
 });
 
-test("en el teléfono el menú de módulos se cierra con Escape y devuelve el foco al botón", async ({ page }) => {
+test("en el teléfono el menú se cierra con Escape y devuelve el foco al botón", async ({ page }) => {
   await page.goto("/");
-  const boton = page.getByRole("button", { name: "Módulos" });
+  const boton = page.getByRole("button", { name: "Menú" });
   if (!esTelefono(page)) {
     // En escritorio la navegación está siempre a la vista: no hay menú que abrir.
     await expect(boton).toBeHidden();
@@ -94,9 +94,11 @@ test("en el teléfono el menú de módulos se cierra con Escape y devuelve el fo
     return;
   }
   await boton.click();
-  await expect(page.getByRole("dialog", { name: "Módulos" }).getByRole("link")).toHaveCount(19);
+  await expect(
+    page.getByRole("dialog", { name: "Menú" }).getByRole("navigation", { name: "Módulos" }).getByRole("link"),
+  ).toHaveCount(19);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Módulos" })).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Menú" })).toBeHidden();
   await expect(boton).toBeFocused();
 });
 
@@ -123,6 +125,8 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
+  // En el teléfono el conmutador está en el panel de la barra, con la cuenta.
+  if (esTelefono(page)) await page.getByRole("button", { name: "Menú" }).click();
   const temaOscuro = page.getByRole("button", { name: "Tema oscuro" });
   await expect(temaOscuro).toHaveAttribute("aria-pressed", "false");
   await temaOscuro.click();
