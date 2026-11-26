@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   CLAVE_LATERAL,
   esAtajoDeAyuda,
+  esAtajoDeComandos,
   esAtajoDeLateral,
   guardarLateral,
   lateralColapsadaGuardada,
@@ -39,6 +40,23 @@ describe("barra lateral colapsable", () => {
     expect(teclaDeComando("iPhone")).toBe("⌘");
     expect(teclaDeComando("Win32")).toBe("Ctrl");
     expect(teclaDeComando("Linux x86_64")).toBe("Ctrl");
+  });
+});
+
+describe("menú de comandos", () => {
+  it("abre con ⌘K o Ctrl+K, sin otros modificadores ni repetición, también desde un campo", () => {
+    expect(esAtajoDeComandos(tecla("k", { ctrlKey: true }))).toBe(true);
+    expect(esAtajoDeComandos(tecla("K", { metaKey: true }))).toBe(true);
+    expect(esAtajoDeComandos(tecla("k"))).toBe(false);
+    expect(esAtajoDeComandos(tecla("k", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(esAtajoDeComandos(tecla("k", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(esAtajoDeComandos(tecla("k", { ctrlKey: true, repeat: true }))).toBe(false);
+  });
+
+  it("no se dispara si el campo con el foco ya usa ⌘K para lo suyo (lo atendió antes)", () => {
+    const atendido = tecla("k", { ctrlKey: true, cancelable: true });
+    atendido.preventDefault();
+    expect(esAtajoDeComandos(atendido)).toBe(false);
   });
 });
 
