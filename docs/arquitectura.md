@@ -86,6 +86,8 @@ Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../platafo
 
 Dominio puro con calendario y hora inyectados (T0-05): [plataforma/plazos/src/reloj.ts](../plataforma/plazos/src/reloj.ts) (reloj de un plazo: vencimiento, aviso y estado) y [plataforma/plazos/src/calendarios.ts](../plataforma/plazos/src/calendarios.ts) (días hábiles administrativos y bancarios, con feriados cargables por año). Un módulo que cuenta un plazo usa `@crm/plazos` con el calendario que dice su cláusula; nunca suma días a mano.
 
+Identidad y permisos (T0-06): [plataforma/identidad/src/plugin.ts](../plataforma/identidad/src/plugin.ts) (toda ruta declara `config.permiso`; sin él no se registra) y [plataforma/identidad/src/permisos.ts](../plataforma/identidad/src/permisos.ts) (`exigir()` y `filtroDeAlcance()` por empresa, línea y ramal). Los tests autentican con `@crm/identidad/pruebas`, como en [plataforma/identidad/src/plugin.test.ts](../plataforma/identidad/src/plugin.test.ts).
+
 Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/eventos/src/publicar.ts) (`publicar(trx, evento)` dentro de la transacción del caso de uso; las rutas de `reservados` nunca salen en un webhook) y [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (despacho con pg-boss; un `Suscriptor` de otro módulo escribe en la `trx` que recibe y es idempotente por `evento.id`). Test de integración con pg-boss real y receptor HTTP: [plataforma/eventos/src/ciclo.test.ts](../plataforma/eventos/src/ciclo.test.ts).
 
 ## Flujo de datos y reglas

@@ -1,0 +1,19 @@
+{
+  "name": "@crm/identidad",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Identidad: verificación de JWT del realm crm, roles por empresa, línea y ramal, y permisos por ruta",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pruebas": "./src/pruebas.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/nucleo": "workspace:*",
+    "fastify": "^5.12.8",
+    "jose": "^6.2.17"
+  }
+}
