@@ -237,3 +237,11 @@ El plan queda con 88 tareas: 85 del plan y tres de seguimiento (T1-86 a T1-88). 
 - REQ-SUC-007 y REQ-SUC-024 los cierra T1-87, y REQ-BIE-004 lo cierra T1-88.
 - La exportación completa es una función aparte (T1-56).
 - La cola sin conexión no guarda datos reservados (T1-57).
+
+### Cuarta revisión (2026-11-26, sesión principal)
+
+- La auditoría de lo reservado guarda solo el id, o una huella HMAC que no se exporta. Un SHA-256 simple de un dato chico se puede revertir.
+- T1-56 exporta `condicionDeAlcance`, el traductor del alcance a SQL con la semántica de `cubre()`.
+- La cola sin conexión es opt-in: solo encola lo que se declara `sinConexion: true`.
+- El operador lee solo la versión aprobada del procedimiento y del modelo.
+- Si la concesionaria se inscribe como operador, todas sus acciones se tratan con dos usuarios distintos. Esa regla la valida una persona en la PR de T1-59.
