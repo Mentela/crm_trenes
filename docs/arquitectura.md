@@ -92,6 +92,8 @@ Identidad y permisos (T0-06): [plataforma/identidad/src/plugin.ts](../plataforma
 
 Eventos con outbox (T0-04): [plataforma/eventos/src/publicar.ts](../plataforma/eventos/src/publicar.ts) (`publicar(trx, evento)` dentro de la transacción del caso de uso; las rutas de `reservados` nunca salen en un webhook) y [plataforma/eventos/src/despachador.ts](../plataforma/eventos/src/despachador.ts) (despacho con pg-boss; un `Suscriptor` de otro módulo escribe en la `trx` que recibe y es idempotente por `evento.id`). Test de integración con pg-boss real y receptor HTTP: [plataforma/eventos/src/ciclo.test.ts](../plataforma/eventos/src/ciclo.test.ts).
 
+Escritura auditada (T0-03): [plataforma/auditoria/src/auditar.ts](../plataforma/auditoria/src/auditar.ts) (`auditar(trx, {actor, accion, recurso, antes, despues})` dentro de la transacción del caso de uso, encadenado con la huella del anterior; las consultas de la CNRT, con `auditarConsulta()`) y [plataforma/auditoria/src/verificar.ts](../plataforma/auditoria/src/verificar.ts) (`verificarCadena()`). La base rechaza UPDATE, DELETE y TRUNCATE ([0001-registro.sql](../plataforma/auditoria/db/migraciones/0001-registro.sql)); el test que prueba una alteración saltando los triggers está en [auditoria.test.ts](../plataforma/auditoria/src/auditoria.test.ts).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.

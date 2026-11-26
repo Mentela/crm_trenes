@@ -25,7 +25,7 @@
 - Plazo y multa: Toda la concesión + 10 años (contrato 24.3.3)
 - Criterio de aceptación: Cada cambio deja un registro con la huella del anterior; la base rechaza UPDATE y DELETE sobre la auditoría; la verificación recorre la cadena y detecta una alteración
 - Etapa: 0
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PLA-004 · Eventos entre módulos y con sistemas externos
 

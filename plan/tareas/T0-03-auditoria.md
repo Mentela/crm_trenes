@@ -3,7 +3,7 @@ id: T0-03
 titulo: Auditoría encadenada e inalterable
 etapa: 0
 modulo: plataforma/auditoria
-estado: bloqueada
+estado: hecha
 depende: [T0-02]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -36,7 +36,16 @@ Plan (agente, variante autónoma):
 4. `src/verificar.ts`: `verificarCadena(db)` recorre la cadena por secuencia en lotes y detecta huella alterada, enlace roto, hueco (registro borrado) y cola recortada (contra la cabeza).
 5. Tests de integración contra PostgreSQL real (`crearBaseDePrueba` + `migrar`), uno por criterio, con REQ-PLA-003 en el título.
 
-Bloqueo (2026-11-26):
+Hecho (2026-11-26, segunda corrida):
+
+- Desbloqueada: `plataforma/db/src/monorepo.test.ts` ya corre `db:migrar` sobre el monorepo real en una base propia (50bf91a, integrado en `desarrollo`), así que la migración real de `auditoria` ya no choca con el monorepo de mentira. El timeout de crear bases bajo carga también quedó resuelto en `vitest.config.ts` (60 s por test).
+- Se rehízo el paquete siguiendo el plan de arriba, tests primero (rojos sin código, verdes después): `plataforma/auditoria` con `db/migraciones/0001-registro.sql`, `src/huella.ts`, `src/auditar.ts` (`auditar`, `auditarConsulta`, `asegurarParticiones`, `ACCION_CONSULTA`), `src/verificar.ts` (`verificarCadena`) y 22 tests (`huella.test.ts` unitario; `auditoria.test.ts` de integración contra PostgreSQL real, una base efímera por test).
+- Criterios cubiertos, todos con `REQ-PLA-003` en el título: huella SHA-256 del anterior y la propia (recalculada en el test sin pasar por el paquete); UPDATE, DELETE y TRUNCATE rechazados en la tabla y en cada partición; verificación que detecta una alteración hecha con `session_replication_role = replica` (triggers apagados como superusuario), también si el intruso recalcula la huella, borra un registro en el medio, repite uno o recorta el final; concurrencia (la segunda transacción espera a la primera; 12 transacciones en paralelo dejan 60 registros sin huecos; en REPEATABLE READ la que llega tarde falla por serialización en vez de bifurcar); consultas de la CNRT auditadas con acción `consulta`.
+- `pnpm verificar` en verde con `DATABASE_URL=…/crm_t0_03`: 29 archivos, 340 tests; cobertura de `auditoria/src` 100 % de líneas y 95 % de ramas.
+- Fuera del módulo: `pnpm-lock.yaml` suma solo el importer `plataforma/auditoria` (lo genera `pnpm install` al agregar el paquete del workspace). REQ-PLA-003 pasó a `Estado: hecho` y `docs/arquitectura.md` suma el ejemplo de escritura auditada.
+- Siguen vigentes los pendientes para otras tareas anotados abajo (trabajo mensual de particiones en el worker, permisos del rol de la aplicación en `infra`, publicar la cabeza en los partes a la CNRT, `auditarConsulta()` desde `@crm/identidad`).
+
+Bloqueo de la primera corrida (2026-11-26, resuelto):
 
 - La implementación quedó completa y en verde en sus propios tests (22 tests, 97 % de líneas y 95 % de ramas en `plataforma/auditoria`), pero `pnpm verificar` falla en un test de **otro módulo**, `plataforma/db/src/monorepo.test.ts` › «db:migrar corre sobre el monorepo real contra DATABASE_URL»: `Migraciones aplicadas alteradas: auditoria/0001-registros.sql está aplicada pero su archivo no existe`.
 - Causa: ese test reusa la base del `beforeAll`, donde los tests anteriores del mismo archivo migraron un monorepo falso con un `@crm/auditoria` (esquema `auditoria`, migración `0001-registros.sql`). Al correr `db:migrar` sobre el monorepo real, el `@crm/auditoria` verdadero trae otra migración del mismo esquema y el migrador, con razón, no arranca. Es determinista: sin `plataforma/auditoria/db/migraciones` el test pasa; con cualquier migración real del esquema `auditoria` falla. Lo mismo les va a pasar a las tareas de `red` y `sucesos` (también están en el monorepo falso).
