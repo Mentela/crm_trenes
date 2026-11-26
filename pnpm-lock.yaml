@@ -57,6 +57,12 @@ importers:
 
   plataforma/nucleo: {}
 
+  plataforma/plazos:
+    dependencies:
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
+
 packages:
 
   '@babel/helper-string-parser@7.29.15':
