@@ -7,6 +7,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { conectarSesion } from "./api.ts";
+import { limpiarAvisos } from "./avisos/avisos.ts";
 import { alVencerLaSesion, router } from "./rutas.tsx";
 import { ProveedorSesion } from "./sesion/contexto.tsx";
 import { configuracionDelEntorno, crearGestor, Sesion } from "./sesion/sesion.ts";
@@ -26,8 +27,11 @@ async function arrancar(raiz: HTMLElement) {
   });
 
   sesion.suscribir((evento) => {
-    // Sin sesión no queda nada en caché que otra cuenta pueda ver en esta pestaña.
-    if (!sesion.usuario()) clienteDeConsultas.clear();
+    // Sin sesión no queda nada en caché (ni avisos a la vista) que otra cuenta pueda ver en esta pestaña.
+    if (!sesion.usuario()) {
+      clienteDeConsultas.clear();
+      limpiarAvisos();
+    }
     if (evento === "vencida") void alVencerLaSesion();
   });
 

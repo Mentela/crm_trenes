@@ -1,5 +1,6 @@
-import { Download, Plus, Trash2 } from "lucide-react";
+import { BellRing, Download, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { avisar } from "../avisos/avisos.ts";
 import { Boton } from "../componentes/Boton.tsx";
 import { Campo } from "../componentes/Campo.tsx";
 import { Cargando } from "../componentes/Cargando.tsx";
@@ -172,6 +173,39 @@ export function SistemaDeDiseno() {
               <Insignia tono="alerta" punto>
                 Vencido
               </Insignia>
+            </div>
+          </Ejemplo>
+          <Ejemplo titulo="Avisos flotantes">
+            <p className="diseno__nota">
+              Cualquier pantalla los dispara con <code className="mono">avisar()</code>. Se apilan abajo a la derecha;
+              los de error no se van solos.
+            </p>
+            <div className="diseno__fila">
+              <Boton
+                icono={<BellRing aria-hidden="true" />}
+                onClick={() =>
+                  avisar({
+                    tono: "exito",
+                    titulo: "Guardamos el boletín de vía",
+                    detalle: "Quedó en la auditoría con la hora oficial.",
+                  })
+                }
+              >
+                Aviso de éxito
+              </Boton>
+              <Boton
+                variante="peligro"
+                icono={<BellRing aria-hidden="true" />}
+                onClick={() =>
+                  avisar({
+                    tono: "error",
+                    titulo: "No pudimos enviar el informe",
+                    detalle: "Lo que cargaste sigue en el formulario. Revisá la conexión y volvé a intentar.",
+                  })
+                }
+              >
+                Aviso de error
+              </Boton>
             </div>
           </Ejemplo>
         </div>

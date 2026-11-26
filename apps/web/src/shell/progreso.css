@@ -1,0 +1,48 @@
+/* Barra fina de progreso de navegación (T0-35): 2 px del azul de acción pegados al borde de arriba, sobre todo lo
+   demás. Avanza con salida exponencial hasta el 90 % (no sabe cuánto falta y no lo finge); al terminar se llena y
+   se desvanece. Es decorativa para quien ve: el nombre accesible lo lleva el contenedor. */
+
+.progreso {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  height: var(--alto-progreso);
+  pointer-events: none;
+}
+
+.progreso__barra {
+  display: block;
+  height: 100%;
+  background: var(--accion);
+  transform-origin: left center;
+  transform: scaleX(0.9);
+  animation: progreso-avanza var(--dur-progreso) var(--curva-salida);
+}
+
+.progreso--terminando .progreso__barra {
+  transform: scaleX(1);
+  opacity: 0;
+  transition:
+    transform var(--dur-media) var(--curva-salida),
+    opacity var(--dur-media) ease-in;
+}
+
+@keyframes progreso-avanza {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Sin movimiento: la barra está entera y quieta mientras carga, y se va sin transición. */
+@media (prefers-reduced-motion: reduce) {
+  .progreso__barra {
+    transform: none;
+    animation: none;
+  }
+
+  .progreso--terminando .progreso__barra {
+    transition: none;
+  }
+}

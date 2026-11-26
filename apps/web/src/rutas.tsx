@@ -6,12 +6,14 @@ import {
   type ErrorComponentProps,
   getRouteApi,
   Link,
+  lazyRouteComponent,
   notFound,
   Outlet,
   redirect,
   useNavigate,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { Avisos } from "./avisos/Avisos.tsx";
 import { clasesDeBoton } from "./componentes/Boton.tsx";
 import { moduloPorSlug } from "./logica/catalogo.ts";
 import type { Ancho, DeclaracionDeRuta } from "./logica/migas.ts";
@@ -20,11 +22,11 @@ import { NoEncontrada } from "./paginas/NoEncontrada.tsx";
 import { PaginaModulo } from "./paginas/PaginaModulo.tsx";
 import { Panorama } from "./paginas/Panorama.tsx";
 import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
-import { SistemaDeDiseno } from "./paginas/SistemaDeDiseno.tsx";
 import { SoloLectura } from "./paginas/SoloLectura.tsx";
 import { AccesoDeSoloLectura, accesoPorVencimiento, exigirEscritura, exigirSesion } from "./sesion/guardas.ts";
 import { rutaDeRetorno } from "./sesion/retorno.ts";
 import type { MotivoDeAcceso, Sesion } from "./sesion/sesion.ts";
+import { ProgresoDeNavegacion } from "./shell/BarraDeProgreso.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
 // Rutas por código (sin generador). Las pantallas sin sesión cuelgan de la raíz; todo lo demás, del layout `_app`,
@@ -34,7 +36,21 @@ import { Shell } from "./shell/Shell.tsx";
 
 export type ContextoDeRutas = { sesion: Sesion };
 
-const raiz = createRootRouteWithContext<ContextoDeRutas>()({ component: Outlet });
+/**
+ * La raíz de todas las pantallas, con o sin sesión: la barra de progreso de navegación arriba y la pila de avisos
+ * abajo a la derecha (T0-35), montadas una sola vez.
+ */
+function Raiz() {
+  return (
+    <>
+      <ProgresoDeNavegacion />
+      <Outlet />
+      <Avisos />
+    </>
+  );
+}
+
+const raiz = createRootRouteWithContext<ContextoDeRutas>()({ component: Raiz });
 
 // ---------- Sin sesión ----------
 
@@ -144,7 +160,9 @@ const sistemaDeDiseno = createRoute({
   getParentRoute: () => app,
   path: "/sistema-de-diseno",
   staticData: { miga: "Sistema de diseño" },
-  component: SistemaDeDiseno,
+  // Página de referencia, pesada y de visita ocasional: su código baja recién al entrar (y la barra de progreso lo
+  // acompaña si tarda).
+  component: lazyRouteComponent(() => import("./paginas/SistemaDeDiseno.tsx"), "SistemaDeDiseno"),
 });
 
 /** Cualquier otra dirección: «no encontramos esta página», dentro de la shell y con sesión. */

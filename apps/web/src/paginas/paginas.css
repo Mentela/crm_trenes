@@ -22,6 +22,15 @@
   color: var(--tenue);
 }
 
+/* Mientras consulta, el esqueleto ocupa lo que van a ocupar la insignia «En línea» y la nota con la hora. */
+.servidor .esqueleto--insignia {
+  width: var(--esp-18);
+}
+
+.servidor .esqueleto--linea {
+  width: var(--ancho-ficha);
+}
+
 .servidor__nota time {
   color: var(--tinta-2);
 }
@@ -104,6 +113,15 @@
 
 .diseno__estados .diseno__ejemplo .diseno__fila {
   padding: 0 var(--esp-4-5) var(--esp-4);
+}
+
+.diseno__nota {
+  max-width: var(--medida-estado);
+  margin: 0;
+  padding: var(--esp-2) var(--esp-4-5) var(--esp-3);
+  font-size: var(--texto-leyenda);
+  line-height: var(--interlinea);
+  color: var(--tenue);
 }
 
 .diseno__subtitulo {

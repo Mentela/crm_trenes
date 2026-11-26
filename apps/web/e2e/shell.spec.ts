@@ -125,13 +125,14 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
-  // En el teléfono el conmutador está en el panel de la barra, con la cuenta.
+  // El tema está en el menú de cuenta (T0-35); en el teléfono, dentro del panel de la barra.
   if (esTelefono(page)) await page.getByRole("button", { name: "Menú" }).click();
-  const temaOscuro = page.getByRole("button", { name: "Tema oscuro" });
-  await expect(temaOscuro).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: /^Cuenta:/ }).click();
+  const temaOscuro = page.getByRole("menuitemradio", { name: "Oscuro" });
+  await expect(temaOscuro).toHaveAttribute("aria-checked", "false");
   await temaOscuro.click();
   await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
-  await expect(temaOscuro).toHaveAttribute("aria-pressed", "true");
+  await expect(temaOscuro).toHaveAttribute("aria-checked", "true");
   await sinViolacionesDeAxe(page);
 
   await page.reload();
@@ -140,6 +141,8 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
 
 test("el foco se ve en enlaces, botones y campos usados con teclado", async ({ page }) => {
   await page.goto("/sistema-de-diseno");
+  // La página baja su código al entrar (T0-35): se espera a que esté pintada antes del primer Tab.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sistema de diseño");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Saltar al contenido" })).toBeFocused();
   expect(await contornoDeFoco(page)).toEqual({ estilo: "solid", ancho: "2px", visible: true });
