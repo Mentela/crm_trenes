@@ -1,8 +1,30 @@
+import { randomUUID } from "node:crypto";
+import type { Kysely } from "@crm/db";
+import { identidad, type Verificador } from "@crm/identidad";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
-import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyPluginAsync,
+  LogController,
+} from "fastify";
+import { auditarConsultasEn } from "./auditoria.ts";
+import { crearLog } from "./log.ts";
+import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
 
-export type OpcionesApp = { logger?: boolean };
+export type OpcionesApp<Esquema = object> = {
+  /** La base única (técnico 9.2.1 inc. 5): la usan la salud y la auditoría de las consultas de la CNRT. */
+  db: Kysely<Esquema>;
+  /** Verificador de tokens del realm `crm` (`crearVerificador` de @crm/identidad). */
+  verificar: Verificador;
+  /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
+  modulos?: readonly FastifyPluginAsync[];
+  /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
+  log?: FastifyBaseLogger;
+  saludTimeoutMs?: number;
+};
 
 const TITULOS_4XX: Record<number, string> = {
   400: "Solicitud inválida",
@@ -37,15 +59,26 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-/** Arma la app sin escuchar en un puerto: los tests la usan con `app.inject()`. */
-export function crearApp(opciones: OpcionesApp = {}): FastifyInstance {
-  const app = Fastify({ logger: opciones.logger ?? false });
+/** Arma la app sin escuchar en un puerto: los tests la usan con `app.inject()` y arranque.ts la pone a escuchar. */
+export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstance {
+  const app = Fastify({
+    loggerInstance: opciones.log ?? crearLog("silent"),
+    // El traceId lo genera siempre la API: uno que mande el cliente podría repetirse o imitar el de otro.
+    genReqId: () => randomUUID(),
+    requestIdHeader: false,
+    logController: new LogController({ requestIdLogLabel: "traceId" }),
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("x-trace-id", request.id);
+  });
 
   app.setErrorHandler((error, request, reply) => {
     // instance sin query string: no refleja tokens ni datos personales que vengan en la URL.
     const instance = request.url.split("?")[0] ?? request.url;
-    const problema = aProblema(normalizar(error), { instance, traceId: request.id });
-    if (problema.status >= 500) request.log.error({ err: error }, "error no controlado");
+    const normalizado = normalizar(error);
+    const problema = aProblema(normalizado, { instance, traceId: request.id });
+    if (!(normalizado instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
     else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
     reply.status(problema.status).type("application/problem+json").send(problema);
   });
@@ -59,6 +92,14 @@ export function crearApp(opciones: OpcionesApp = {}): FastifyInstance {
     reply.status(404).type("application/problem+json").send(problema);
   });
 
-  app.register(rutasDeSalud);
+  // Orden: el OpenAPI y la identidad primero, porque sus hooks onRoute solo ven las rutas registradas después.
+  registrarOpenApi(app);
+  app.register(identidad, { verificar: opciones.verificar, auditarConsulta: auditarConsultasEn(opciones.db) });
+  app.register(rutasDeSalud, {
+    db: opciones.db,
+    ...(opciones.saludTimeoutMs ? { timeoutMs: opciones.saludTimeoutMs } : {}),
+  });
+  app.register(rutasDeOpenApi);
+  for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
 }
