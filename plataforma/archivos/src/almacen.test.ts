@@ -1,0 +1,348 @@
+// Integración contra el S3 real de `docker compose --profile archivos` (MinIO con bloqueo de objetos), nunca un mock.
+// Los objetos quedan en modo compliance y no se pueden borrar: los tests usan un bucket propio, claves nuevas en cada
+// corrida y una retención de 1 día.
+import { randomUUID } from "node:crypto";
+import {
+  CreateBucketCommand,
+  DeleteBucketCommand,
+  DeleteObjectCommand,
+  GetObjectLockConfigurationCommand,
+  GetObjectRetentionCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  PutObjectRetentionCommand,
+} from "@aws-sdk/client-s3";
+import { ErrorDeDominio } from "@crm/nucleo";
+import { beforeAll, describe, expect, it } from "vitest";
+import { crearAlmacen, crearClienteS3 } from "./almacen.ts";
+import { configuracionDesdeEntorno } from "./configuracion.ts";
+import { huellaSha256 } from "./validacion.ts";
+
+// Endpoint y credenciales: los de desarrollo publicados en docker-compose.yml, o ARCHIVOS_S3_ENDPOINT y
+// ARCHIVOS_S3_*_KEY* del entorno en CI. El bucket y la retención son siempre los de prueba, aunque el entorno
+// traiga otros: un test nunca debe dejar objetos bloqueados por 60 años en un bucket real.
+const { ARCHIVOS_S3_ENDPOINT, ARCHIVOS_S3_ACCESS_KEY_ID, ARCHIVOS_S3_SECRET_ACCESS_KEY } = process.env;
+const config = configuracionDesdeEntorno({
+  ARCHIVOS_S3_ENDPOINT: ARCHIVOS_S3_ENDPOINT || "http://127.0.0.1:9000",
+  ARCHIVOS_S3_ACCESS_KEY_ID: ARCHIVOS_S3_ACCESS_KEY_ID || "crm",
+  ARCHIVOS_S3_SECRET_ACCESS_KEY: ARCHIVOS_S3_SECRET_ACCESS_KEY || "crm-desarrollo",
+  ARCHIVOS_S3_BUCKET: "crm-pruebas-archivos",
+  ARCHIVOS_RETENCION_DIAS: "1",
+  ARCHIVOS_TAMANO_MAXIMO_MB: "1",
+});
+const almacen = crearAlmacen(config);
+const s3 = crearClienteS3(config);
+
+const corrida = randomUUID();
+const clave = (nombre: string) => `pruebas/${corrida}/${nombre}`;
+const pdf = (texto: string) => new TextEncoder().encode(`%PDF-1.7\n${texto}\n`);
+const UN_DIA = 24 * 60 * 60 * 1000;
+
+/**
+ * Cómo rechaza S3 una operación sobre una versión en compliance: AWS responde 403 AccessDenied y MinIO
+ * 400 InvalidRequest ("Object is WORM protected"). Cualquiera de los dos vale; el test verifica además que
+ * la versión sigue intacta.
+ */
+function rechazoPorBloqueo(error: unknown): boolean {
+  const s3Error = error as { $metadata?: { httpStatusCode?: number }; message?: string; name?: string };
+  const estado = s3Error.$metadata?.httpStatusCode;
+  return (
+    (estado === 403 && s3Error.name === "AccessDenied") ||
+    (estado === 400 && /WORM protected/.test(s3Error.message ?? ""))
+  );
+}
+
+async function errorDe(promesa: Promise<unknown>): Promise<unknown> {
+  try {
+    await promesa;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("se esperaba que la operación fallara");
+}
+
+beforeAll(async () => {
+  await almacen.prepararBucket();
+});
+
+describe("subir", () => {
+  it("REQ-PLA-008: un archivo subido devuelve su huella SHA-256 y queda en modo compliance", async () => {
+    const contenido = pdf("orden de servicio 1");
+    const antes = Date.now();
+
+    const guardado = await almacen.subir({ clave: clave("orden-1.pdf"), tipo: "application/pdf", contenido });
+
+    expect(guardado.huella).toBe(huellaSha256(contenido));
+    expect(guardado).toMatchObject({
+      clave: clave("orden-1.pdf"),
+      tipo: "application/pdf",
+      tamano: contenido.length,
+      modoBloqueo: "COMPLIANCE",
+    });
+    expect(guardado.version).toMatch(/\S+/);
+    expect(guardado.bloqueadoHasta.getTime()).toBeGreaterThanOrEqual(antes + UN_DIA - 1000);
+
+    const retencion = await s3.send(
+      new GetObjectRetentionCommand({ Bucket: config.bucket, Key: guardado.clave, VersionId: guardado.version }),
+    );
+    expect(retencion.Retention?.Mode).toBe("COMPLIANCE");
+    expect(retencion.Retention?.RetainUntilDate?.getTime()).toBeGreaterThanOrEqual(antes + UN_DIA - 1000);
+  });
+
+  it("REQ-PLA-008: sobrescribir un archivo existente por el almacén falla con conflicto y el original sigue igual", async () => {
+    const original = await almacen.subir({
+      clave: clave("orden-2.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("v1"),
+    });
+
+    const error = await errorDe(
+      almacen.subir({ clave: clave("orden-2.pdf"), tipo: "application/pdf", contenido: pdf("v2 adulterada") }),
+    );
+
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect((error as ErrorDeDominio).estado).toBe(409);
+    const leido = await almacen.leer({ clave: original.clave, version: original.version });
+    expect(leido.huella).toBe(original.huella);
+  });
+
+  it("REQ-PLA-008: borrar una versión bloqueada directo en S3 falla", async () => {
+    const guardado = await almacen.subir({ clave: clave("orden-3.pdf"), tipo: "application/pdf", contenido: pdf("3") });
+
+    const error = await errorDe(
+      s3.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: guardado.clave, VersionId: guardado.version })),
+    );
+
+    expect(rechazoPorBloqueo(error), String(error)).toBe(true);
+    const leido = await almacen.leer({ clave: guardado.clave, version: guardado.version });
+    expect(leido.huella).toBe(guardado.huella);
+  });
+
+  it("REQ-PLA-008: acortar la retención o pasarla a modo governance falla", async () => {
+    const guardado = await almacen.subir({ clave: clave("orden-4.pdf"), tipo: "application/pdf", contenido: pdf("4") });
+
+    const cambiarRetencion = (Mode: "GOVERNANCE" | "COMPLIANCE") =>
+      errorDe(
+        s3.send(
+          new PutObjectRetentionCommand({
+            Bucket: config.bucket,
+            Key: guardado.clave,
+            VersionId: guardado.version,
+            BypassGovernanceRetention: true,
+            Retention: { Mode, RetainUntilDate: new Date(Date.now() + 60_000) },
+          }),
+        ),
+      );
+
+    const aGovernance = await cambiarRetencion("GOVERNANCE");
+    const acortada = await cambiarRetencion("COMPLIANCE");
+
+    expect(rechazoPorBloqueo(aGovernance), String(aGovernance)).toBe(true);
+    expect(rechazoPorBloqueo(acortada), String(acortada)).toBe(true);
+    const retencion = await s3.send(
+      new GetObjectRetentionCommand({ Bucket: config.bucket, Key: guardado.clave, VersionId: guardado.version }),
+    );
+    expect(retencion.Retention?.Mode).toBe("COMPLIANCE");
+    expect(retencion.Retention?.RetainUntilDate?.getTime()).toBe(guardado.bloqueadoHasta.getTime());
+  });
+
+  it("REQ-PLA-008: una escritura directa sobre la misma clave no altera la versión bloqueada", async () => {
+    const guardado = await almacen.subir({ clave: clave("orden-5.pdf"), tipo: "application/pdf", contenido: pdf("5") });
+
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: guardado.clave,
+        Body: pdf("5 adulterada"),
+        ContentType: "application/pdf",
+      }),
+    );
+
+    const leido = await almacen.leer({ clave: guardado.clave, version: guardado.version });
+    expect(leido.huella).toBe(guardado.huella);
+    expect(new TextDecoder().decode(leido.contenido)).toContain("5\n");
+  });
+
+  it("REQ-PLA-008: rechaza tipos no permitidos y tamaños sobre el límite sin escribir en S3", async () => {
+    const ejecutable = await errorDe(
+      almacen.subir({
+        clave: clave("virus.exe"),
+        tipo: "application/x-msdownload",
+        contenido: Uint8Array.from([0x4d, 0x5a]),
+      }),
+    );
+    expect((ejecutable as ErrorDeDominio).codigo).toBe("tipo-no-permitido");
+
+    const grande = new Uint8Array(1024 * 1024 + 1);
+    grande.set(pdf("grande"));
+    const demasiado = await errorDe(
+      almacen.subir({ clave: clave("grande.pdf"), tipo: "application/pdf", contenido: grande }),
+    );
+    expect((demasiado as ErrorDeDominio).codigo).toBe("archivo-demasiado-grande");
+
+    const noExiste = await errorDe(almacen.leer({ clave: clave("grande.pdf"), version: "null" }));
+    expect((noExiste as ErrorDeDominio).estado).toBe(404);
+  });
+
+  it("rechaza una clave inválida", async () => {
+    const error = await errorDe(almacen.subir({ clave: "../fuera.pdf", tipo: "application/pdf", contenido: pdf("x") }));
+    expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("leer", () => {
+  it("REQ-PLA-008: devuelve el contenido de la versión pedida con su huella verificada", async () => {
+    const contenido = pdf("acta de descargo");
+    const guardado = await almacen.subir({ clave: clave("acta.pdf"), tipo: "application/pdf", contenido });
+
+    const leido = await almacen.leer({ clave: guardado.clave, version: guardado.version });
+
+    expect(Buffer.from(leido.contenido).equals(Buffer.from(contenido))).toBe(true);
+    expect(leido).toMatchObject({ huella: guardado.huella, tipo: "application/pdf", tamano: contenido.length });
+  });
+
+  it("un archivo o versión que no existe es 404", async () => {
+    const error = await errorDe(
+      almacen.leer({ clave: clave("no-existe.pdf"), version: "00000000-0000-0000-0000-000000000000" }),
+    );
+    expect((error as ErrorDeDominio).estado).toBe(404);
+    expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
+  });
+
+  it("un id de versión con formato inválido también es 404", async () => {
+    const error = await errorDe(almacen.leer({ clave: clave("no-existe.pdf"), version: "v" }));
+    expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
+  });
+
+  it("REQ-PLA-008: un objeto cuyo contenido no coincide con su huella registrada se rechaza", async () => {
+    const respuesta = await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("huella-falsa.pdf"),
+        Body: pdf("otro contenido"),
+        ContentType: "application/pdf",
+        Metadata: { sha256: huellaSha256(pdf("contenido original")) },
+      }),
+    );
+
+    const error = await errorDe(almacen.leer({ clave: clave("huella-falsa.pdf"), version: respuesta.VersionId ?? "" }));
+
+    expect((error as ErrorDeDominio).codigo).toBe("huella-no-coincide");
+    expect((error as ErrorDeDominio).estado).toBe(500);
+  });
+
+  it("un objeto sin huella registrada no se acepta como evidencia", async () => {
+    const respuesta = await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("sin-huella.pdf"),
+        Body: pdf("x"),
+        ContentType: "application/pdf",
+      }),
+    );
+    const error = await errorDe(almacen.leer({ clave: clave("sin-huella.pdf"), version: respuesta.VersionId ?? "" }));
+    expect((error as ErrorDeDominio).codigo).toBe("huella-no-coincide");
+  });
+});
+
+describe("urlFirmada", () => {
+  it("REQ-PLA-008: firma una URL de lectura de la versión exacta, que descarga el mismo contenido", async () => {
+    const contenido = pdf("plano firmado");
+    const guardado = await almacen.subir({ clave: clave("plano.pdf"), tipo: "application/pdf", contenido });
+
+    const url = await almacen.urlFirmada({ clave: guardado.clave, version: guardado.version, expiraEnSegundos: 60 });
+
+    expect(url).toContain(`versionId=${encodeURIComponent(guardado.version)}`);
+    expect(url).toContain("X-Amz-Expires=60");
+    const respuesta = await fetch(url);
+    expect(respuesta.status).toBe(200);
+    expect(huellaSha256(new Uint8Array(await respuesta.arrayBuffer()))).toBe(guardado.huella);
+  });
+
+  it("una URL adulterada no descarga nada", async () => {
+    const guardado = await almacen.subir({ clave: clave("plano-2.pdf"), tipo: "application/pdf", contenido: pdf("2") });
+    const url = await almacen.urlFirmada({ clave: guardado.clave, version: guardado.version });
+
+    const respuesta = await fetch(url.replace("plano-2.pdf", "plano.pdf"));
+
+    expect(respuesta.status).toBe(403);
+  });
+
+  it.each([0, 3601, 1.5])("rechaza una expiración de %s segundos", async (expiraEnSegundos) => {
+    const error = await errorDe(almacen.urlFirmada({ clave: clave("plano.pdf"), version: "v", expiraEnSegundos }));
+    expect((error as ErrorDeDominio).codigo).toBe("expiracion-invalida");
+  });
+
+  it("rechaza una clave inválida", async () => {
+    const error = await errorDe(almacen.urlFirmada({ clave: "Mal/Clave", version: "v" }));
+    expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("prepararBucket", () => {
+  it("es idempotente sobre un bucket que ya tiene bloqueo de objetos", async () => {
+    await expect(almacen.prepararBucket()).resolves.toBeUndefined();
+  });
+
+  it("crea el bucket con bloqueo de objetos si no existe", async () => {
+    const nuevo = { ...config, bucket: `crm-pruebas-${corrida.slice(0, 8)}` };
+
+    await crearAlmacen(nuevo).prepararBucket();
+
+    const bloqueo = await s3.send(new GetObjectLockConfigurationCommand({ Bucket: nuevo.bucket }));
+    expect(bloqueo.ObjectLockConfiguration?.ObjectLockEnabled).toBe("Enabled");
+    await s3.send(new DeleteBucketCommand({ Bucket: nuevo.bucket }));
+  });
+
+  describe("sobre un bucket sin bloqueo de objetos", () => {
+    const sinBloqueo = { ...config, bucket: "crm-pruebas-sin-bloqueo" };
+
+    beforeAll(async () => {
+      const existe = await s3.send(new HeadBucketCommand({ Bucket: sinBloqueo.bucket })).then(
+        () => true,
+        () => false,
+      );
+      if (!existe) await s3.send(new CreateBucketCommand({ Bucket: sinBloqueo.bucket }));
+    });
+
+    it("REQ-PLA-008: se niega a prepararlo", async () => {
+      const error = await errorDe(crearAlmacen(sinBloqueo).prepararBucket());
+
+      expect((error as Error).message).toContain("no tiene bloqueo de objetos");
+    });
+
+    it("REQ-PLA-008: no guarda un archivo sin bloqueo", async () => {
+      const error = await errorDe(
+        crearAlmacen(sinBloqueo).subir({ clave: clave("suelto.pdf"), tipo: "application/pdf", contenido: pdf("x") }),
+      );
+
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      const existe = await s3.send(new HeadObjectCommand({ Bucket: sinBloqueo.bucket, Key: clave("suelto.pdf") })).then(
+        () => true,
+        () => false,
+      );
+      expect(existe).toBe(false);
+    });
+  });
+});
+
+describe("con credenciales inválidas", () => {
+  const ajeno = crearAlmacen({
+    ...config,
+    credenciales: { accessKeyId: config.credenciales?.accessKeyId ?? "crm", secretAccessKey: "otra-clave" },
+  });
+
+  it("los errores de S3 que no son del cliente se propagan sin disfrazarse de 404 o 409", async () => {
+    const errores = [
+      await errorDe(ajeno.prepararBucket()),
+      await errorDe(ajeno.subir({ clave: clave("ajeno.pdf"), tipo: "application/pdf", contenido: pdf("x") })),
+      await errorDe(ajeno.leer({ clave: clave("ajeno.pdf"), version: "00000000-0000-0000-0000-000000000000" })),
+    ];
+
+    for (const error of errores) {
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
+    }
+  });
+});

@@ -1,0 +1,18 @@
+{
+  "name": "@crm/archivos",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Archivos y evidencias en S3 con bloqueo de objetos (modo compliance) y huella SHA-256",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1166.0",
+    "@aws-sdk/s3-request-presigner": "3.1166.0",
+    "@crm/nucleo": "workspace:*"
+  }
+}
