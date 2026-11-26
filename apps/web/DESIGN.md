@@ -162,7 +162,20 @@ components:
     backgroundColor: "{colors.superficie-2}"
     textColor: "{colors.tinta}"
     rounded: "{rounded.base}"
-    height: "34px"
+    height: "30px"
+  sidebar:
+    backgroundColor: "{colors.superficie}"
+    width: "288px"
+  sidebar-collapsed:
+    backgroundColor: "{colors.superficie}"
+    width: "56px"
+  brand-tile:
+    backgroundColor: "{colors.previ-noche}"
+    rounded: "{rounded.base}"
+    size: "32px"
+  header:
+    backgroundColor: "{colors.superficie}"
+    height: "52px"
   band:
     backgroundColor: "{colors.previ-noche}"
     textColor: "#ffffff"
@@ -204,7 +217,7 @@ Paleta contenida: grises mate llevan la página, el azul de previ lleva la acci�
 ### Primary
 - **Azul de acción** (`accion`, el azul de previ): botón primario, foco, borde del campo enfocado, cursor de texto, relleno de la cinta de un plazo que corre. Su hover es `accion-hover`. **Lavado y tinta azul** (`accion-suave` / `accion-tinta`): insignia «en curso», selección de texto.
 - **Azul informe** (`titulo`): solo los títulos de página (h1). Es tinta, no enlace.
-- **Noche de previ** (`previ-noche`): la banda de cabecera, igual en los dos temas, con el **celeste** (`previ-celeste`) como color de detalle: separadores, reloj, filete al pie y contorno de foco sobre la banda. El celeste es siempre luz sobre oscuro, nunca texto sobre claro.
+- **Noche de previ** (`previ-noche`): la baldosa de la identidad arriba de la barra lateral (con el isologo blanco) y la banda de las pantallas sin sesión, igual en los dos temas, con el **celeste** (`previ-celeste`) como color de detalle: el filete de la baldosa y, en la banda, separadores, filete al pie y contorno de foco. El celeste es siempre luz sobre oscuro, nunca texto sobre claro.
 
 ### Secondary
 - **Verde en regla** (`regla`): cumplido. Cinta y cifra de un plazo cumplido; insignia «En línea» o «Cumplido» con `regla-suave` / `regla-tinta`.
@@ -232,7 +245,7 @@ El tema oscuro (`:root[data-tema="oscuro"]`, elegido por la persona y guardado e
 
 **Fuente:** Geist (variable, autoalojada con Fontsource) con Segoe UI y system-ui de respaldo.
 **Datos:** Geist Mono (variable, autoalojada) con Cascadia Mono de respaldo.
-**Banda:** Previ Sans (la letra de previ, en `public/marca`, licencia OFL), solo en la banda.
+**Identidad:** Previ Sans (la letra de previ, en `public/marca`, licencia OFL), solo en el nombre del sistema: arriba de la barra lateral (15 px, 640, azul informe) y en la banda del acceso.
 
 **Carácter:** una neo-grotesca tranquila habla siempre; la mono es la voz del registro.
 
@@ -254,11 +267,15 @@ El tema oscuro (`:root[data-tema="oscuro"]`, elegido por la persona y guardado e
 
 ## Layout
 
-La shell tiene tres piezas: la **banda** de 58 px pegada arriba, la **navegación lateral** de 288 px pegada debajo de la banda (con su propio desplazamiento) y la **columna de contenido** de hasta 1240 px con 32 px de margen lateral, 24 px entre bloques y 72 px de aire al pie. Cada página abre con su encabezado (título, bajada, extras a la derecha) cerrado por el doble filete.
+La shell es un **marco tipo panel** (T0-32, brief en `docs/diseno/layout-panel.md`) con tres piezas:
+
+- **Barra lateral** a todo el alto, pegada a la izquierda: 288 px abierta, 56 px colapsada (columna de íconos; se alterna con su botón o con ⌘B / Ctrl+B y se recuerda en el navegador). Arriba la identidad de previ y el lugar del selector de alcance; en el medio la navegación por área, con su propio desplazamiento si no entra (a 1280 × 900 entra entera: ítems de 30 px); abajo «Ayuda», el tema, el botón de colapsar y la cuenta. Identidad, alcance y pie no se mueven.
+- **Cabecera fina** de 52 px sobre el contenido (no sobre la barra), pegada arriba: superficie con filete inferior, sin color de marca. Migas a la izquierda; a la derecha el disparador del menú de comandos y la hora oficial.
+- **Contenido** en dos anchos que declara cada ruta (`staticData.ancho` en `rutas.tsx`, junto con su tramo de las migas): **de lectura**, hasta 1240 px (formularios, informes, expedientes; el de siempre), y **completo**, todo lo que deja la barra (tablas, mapas, tableros: el panorama). 32 px de margen lateral, 24 px entre bloques y 72 px de aire al pie. Cada página abre con su encabezado (título, bajada, acciones a la derecha) cerrado por el doble filete; las pestañas de un módulo van debajo y se pegan bajo la cabecera al hacer scroll.
 
 Ritmo de 4 px con valores de la casa: 8, 12 y 16 para separaciones, 18 para el relleno de paneles, 24 entre bloques, 32 para márgenes de página.
 
-En pantallas táctiles (puntero grueso, o por debajo de 960 px) todo control base mide al menos 44 × 44 px: botones, campos, ítems de navegación, la marca de la banda y el enlace del pie; en escritorio con mouse conservan su tamaño (lo mide `e2e/tactil.spec.ts`). Por debajo de 960 px la navegación lateral desaparece y pasa a un cajón (`<dialog>` modal) que abre el botón «Módulos» de la banda; la banda baja a 52 px, el logo pasa al isologo, se van las líneas del título y la hora oficial, y el margen lateral pasa a 16 px. Por debajo de 1100 px las columnas laterales de una página se apilan; por debajo de 640 px las grillas de campos pasan a una columna y el reloj de plazo pone la cinta en su propio renglón. Las tablas anchas se desplazan dentro de su región, nunca la página.
+En pantallas táctiles (puntero grueso, o por debajo de 960 px) todo control base mide al menos 44 × 44 px: botones, campos, ítems de navegación, la identidad, el «atrás» y la búsqueda de la cabecera, la marca de la banda del acceso y el enlace del pie; en escritorio con mouse conservan su tamaño (lo mide `e2e/tactil.spec.ts`). Por debajo de 960 px la barra lateral desaparece y abre como panel (`<dialog>` modal) con el botón «Menú» de la cabecera, con la identidad, el alcance, la navegación y la cuenta adentro; la cabecera muestra el menú, el título de la página (el último tramo de las migas) con «atrás» al tramo anterior y la búsqueda como ícono; se va la hora oficial, las acciones del encabezado bajan a su propio renglón y el margen lateral pasa a 16 px. El corte queda en 960 px y no en los 768 del brief, para coincidir con el de las áreas táctiles (T0-19). Por debajo de 1100 px las columnas laterales de una página se apilan; por debajo de 640 px las grillas de campos pasan a una columna y el reloj de plazo pone la cinta en su propio renglón. Las tablas anchas se desplazan dentro de su región, nunca la página.
 
 ### Named Rules
 **Regla de los renglones.** Los plazos son renglones de un informe, no tarjetas: nombre y norma a la izquierda, cinta de ancho fijo (220 px) y cifra tabular a la derecha en una celda fija (150 px).
@@ -267,7 +284,7 @@ En pantallas táctiles (puntero grueso, o por debajo de 960 px) todo control bas
 
 ## Elevation & Depth
 
-La profundidad es casi toda filete. Los paneles llevan una sombra de dos capas apenas presente (`--sombra`) para que el blanco se asiente sobre el mate; la sombra alta (`--sombra-alta`) aparece solo en lo que flota: el cajón de módulos y el enlace «Saltar al contenido». Botones y campos llevan un píxel de peso (`--sombra-control`). El foco es un contorno de 2 px en azul de acción separado 2 px (celeste sobre la banda); los campos suman un anillo lavado de 3 px.
+La profundidad es casi toda filete. Los paneles llevan una sombra de dos capas apenas presente (`--sombra`) para que el blanco se asiente sobre el mate; la sombra alta (`--sombra-alta`) aparece solo en lo que flota: el panel del teléfono, la hoja de atajos, los rótulos y el enlace «Saltar al contenido» (solo mientras se ve). Botones y campos llevan un píxel de peso (`--sombra-control`). El foco es un contorno de 2 px en azul de acción separado 2 px (celeste sobre la banda); los campos suman un anillo lavado de 3 px.
 
 ### Named Rules
 **Sin tarjetas dentro de tarjetas.** Un panel dentro de otro pierde borde, radio, sombra y fondo, y queda como sección con filete.
@@ -306,9 +323,15 @@ Región desplazable propia (enfocable, con nombre), caption (visible u oculto), 
 - **Cargando:** renglones de esqueleto con un brillo lento, ocultos a lectores de pantalla, y un `role="status"` que dice qué carga.
 
 ### Navigation
-- **Banda de previ:** noche de previ, logo blanco de previ sin recolorear, filete celeste, «**CRM ferroviario** · Belgrano · San Martín · Urquiza» en Previ Sans, la hora oficial en una píldora celeste con pulso (Argentina, UTC−3, con segundos en celeste) y el conmutador de tema (`aria-pressed`). En el teléfono: botón «Módulos», isologo, nombre y tema.
-- **Navegación lateral:** «Panorama» y luego los módulos por área (el área en leyenda tenue). Ítem: ícono Lucide en sutil, nombre en control y «etapa N» en leyenda tenue a la derecha. Hover y actual: superficie hundida; el actual lleva `aria-current="page"`, peso 500 y el ícono en el azul de subrayado de previ (celeste en el tema oscuro).
-- **Cajón del teléfono:** `<dialog>` modal de hasta 320 px desde la izquierda, velo oscuro, cabecera pegada con «Cerrar»; se cierra con Escape, con el velo, al elegir un destino y al cambiar de ruta, y devuelve el foco al botón.
+- **Identidad (arriba de la barra):** baldosa de 32 px en noche de previ con el isologo blanco sin recolorear y un filete celeste interno; al lado «CRM ferroviario» en Previ Sans y azul informe, y «Belgrano · San Martín · Urquiza» en leyenda tenue. Es un enlace al panorama. Colapsada, queda la baldosa.
+- **Alcance:** bajo la identidad, «Todas las líneas» y «Todos los ramales» sobre superficie hundida, sin forma de control: es el lugar del selector de línea y ramal (T0-33). Colapsada, el ícono con el alcance en un rótulo.
+- **Navegación por área:** «Panorama» y luego los módulos por área (el área en leyenda tenue). Ítem de 30 px (44 en táctil): ícono Lucide en sutil, nombre en control y «etapa N» en leyenda tenue a la derecha. Hover: superficie hundida. Actual: `aria-current="page"`, superficie hundida, peso 500, ícono en el azul de subrayado de previ (celeste en el tema oscuro) y un filete de 2 px del azul de acción a la izquierda. Colapsada: solo íconos, el área pasa a un filete entre grupos y el nombre aparece como rótulo.
+- **Pie de la barra:** «Ayuda» (abre la hoja de atajos; también con «?»), el tema (`aria-pressed`) y el botón de colapsar (`aria-expanded`, `aria-controls`, ⌘B / Ctrl+B) como botones chicos de solo ícono con rótulo; debajo la cuenta: avatar con iniciales sobre el lavado de acción, nombre, rol y «Salir». El menú de cuenta llega con T0-35.
+- **Rótulos (tooltips):** el texto de un control de solo ícono queda dentro del control (es su nombre accesible) y se ve al pasar o al enfocar: superficie sobre tinta, 12 px, radio 6 px y sombra alta, a la derecha del control. Van con `position: fixed` en su posición estática para que el desplazamiento de la barra no los recorte.
+- **Cabecera:** migas «Alcance › Módulo › Pantalla» en control: los tramos con enlace en tenue, hasta 240 px con puntos suspensivos; el actual en tinta, peso 500 y `aria-current="page"`, nunca recortado; con más de cuatro tramos se recortan por el medio con «…». A la derecha, «Buscar… ⌘K» (deshabilitado hasta el menú de comandos de T0-34) y la hora oficial chica: mono, segundos en tenue y un pulso del azul de acción (Argentina, UTC−3).
+- **Panel del teléfono:** `<dialog>` modal de hasta 320 px desde la izquierda con la barra completa, velo oscuro y cabecera pegada con «Cerrar»; se cierra con Escape, con el velo, al elegir un destino y al cambiar de ruta, y devuelve el foco al botón «Menú».
+- **Hoja de atajos:** `<dialog>` modal de 360 px con los atajos que ya andan (⌘B / Ctrl+B y «?»); cada tecla es un `kbd` de 18 px con filete.
+- **Banda de previ (pantallas sin sesión):** el acceso y el retorno de Keycloak no tienen barra lateral: la firma va en una banda de 58 px en noche de previ con el logo blanco sin recolorear, filete celeste, «**CRM ferroviario** · Belgrano · San Martín · Urquiza» en Previ Sans y el conmutador de tema.
 - **Saltar al contenido:** primer elemento enfocable de la página.
 
 ### Reloj de plazo (firma)
@@ -338,4 +361,5 @@ Renglón con el nombre en título chico y la norma en etiqueta tenue en la misma
 - **Don't** usar verde, trigo o rojo para decorar, ni el trigo base como color de texto.
 - **Don't** usar `sutil` para texto que hay que leer.
 - **Don't** recolorear el logo de previ ni usar el celeste como texto sobre fondo claro.
+- **Don't** volver a la banda azul a todo el ancho con sesión: la identidad de previ vive arriba de la barra lateral.
 - **Don't** mostrar logos de terceros.
