@@ -19,6 +19,7 @@ Importar los anexos 1 a 3 del PBCP de cada línea como bienes, sin descartar fil
 - Las coordenadas DMS se convierten a decimales y se guardan junto a las originales.
 - Los equipos que no figuran en los anexos (consulta 111) no se dan de alta como transferidos.
 - Importar dos veces el mismo archivo no duplica bienes; los fixtures son extractos de los anexos públicos.
+- Cada bien importado lleva la empresa de quien importa y su línea; importar a una línea fuera de su alcance se rechaza (`exigir()` sobre la línea).
 - Pasa REQ-BIE-002 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
 ## Fuentes
@@ -29,3 +30,4 @@ Importar los anexos 1 a 3 del PBCP de cada línea como bienes, sin descartar fil
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

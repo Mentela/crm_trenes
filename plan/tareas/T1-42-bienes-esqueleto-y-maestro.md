@@ -19,10 +19,11 @@ Crear `modulos/bienes` con el maestro de bienes versionado y su alta, que rechaz
 - Exporta desde `src/http/index.ts` una fábrica que devuelve el plugin de Fastify del módulo (sin rutas todavía o con las de esta tarea) y desde `src/worker.ts` las listas `suscriptores` y `tareas` (vacías si todavía no hay), para que `apps/api` y `apps/worker` lo monten una sola vez y las tareas siguientes solo sumen.
 - Como el módulo tiene `src/web`: `tsconfig.json` con DOM, `jsx` y la declaración de los imports `*.css`, y `react`, `react-dom` y `@tanstack/react-query` como `peerDependencies` con la misma versión que `apps/web` (ADR 0010).
 - La migración del esquema rechaza el DELETE en las tablas de registros (trigger) y cada registro lleva su fecha de conservación cuando el requisito la pide.
+- Cada tabla de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2).
 - El alta rechaza un bien sin clase (una de las cinco), línea, tipo y ubicación (ramal y km, o coordenadas para inmuebles; vehículos y máquinas por línea).
 - Cada cambio crea una versión con autor y fecha y el inventario se reconstruye tal como estaba en cualquier fecha pasada.
 - La fábrica del módulo recibe `{ consultasDeRed }`; un bien en un tramo fuera del anexo I se rechaza salvo que tenga registrado un acto de afectación del Concedente (tests con implementación en memoria del puerto).
-- Rutas de alta, edición y consulta a una fecha con `config.permiso` y OpenAPI.
+- Rutas de alta, edición y consulta a una fecha con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el bien y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el bien.
 - Pasa REQ-BIE-001 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Deja REQ-BIE-008 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-45.
 
@@ -35,3 +36,4 @@ Crear `modulos/bienes` con el maestro de bienes versionado y su alta, que rechaz
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

@@ -18,10 +18,12 @@ Crear `modulos/acceso` con los operadores, sus solicitudes de acceso y los conve
 - Crea `modulos/acceso` con `package.json` (`@crm/acceso`, script `typecheck`), `SPEC.md` y las carpetas `src/dominio`, `src/aplicacion`, `src/http`, `src/db` y `src/contratos.ts`. El `SPEC.md` lista los eventos que publica el módulo con su nombre, versión y forma (los suscriptores de otros módulos los validan por nombre con su propio esquema, ADR 0009 §3).
 - Exporta desde `src/http/index.ts` una fábrica que devuelve el plugin de Fastify del módulo (sin rutas todavía o con las de esta tarea) y desde `src/worker.ts` las listas `suscriptores` y `tareas` (vacías si todavía no hay), para que `apps/api` y `apps/worker` lo monten una sola vez y las tareas siguientes solo sumen.
 - La migración del esquema rechaza el DELETE en las tablas de registros (trigger) y cada registro lleva su fecha de conservación cuando el requisito la pide.
+- Cada tabla de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2).
 - El alta de un operador exige inscripción en el RNOF con fecha y constancia y la marca de vinculación con su causa; cada cambio de la marca queda auditado con vigencia y fundamento.
 - Una solicitud de un operador sin inscripción vigente se recibe pero no se aprueba, y el rechazo cita el motivo.
 - Aprobar una solicitud abre un reloj de 60 días corridos que se cumple al registrar el convenio firmado por las dos partes; el convenio no se registra sin las cláusulas de acceso, seguridad y mantenimiento, peaje y resolución de conflictos ni sin la versión del modelo que usa (como dato); firmado en la transición, rige desde la TdP.
-- Rutas con `config.permiso` y OpenAPI.
+- Rutas con `config.permiso` y OpenAPI. Cada operador, solicitud y convenio queda atado a la empresa del operador (`empresa_id`) y a su línea. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan la solicitud o el convenio y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar la solicitud o el convenio.
+- Test de integración con dos operadores: ninguno ve en los listados la solicitud ni el convenio del otro, y los dos reciben 404 al leerlos o modificarlos por id.
 - Pasa REQ-ACC-001 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Deja REQ-ACC-005 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-80.
 
@@ -33,3 +35,4 @@ Crear `modulos/acceso` con los operadores, sus solicitudes de acceso y los conve
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

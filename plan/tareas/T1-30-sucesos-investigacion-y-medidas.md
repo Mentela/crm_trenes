@@ -19,6 +19,7 @@ Registrar la investigación del suceso y sus medidas correctivas hasta verificar
 - Cada medida tiene origen (investigación propia, CNRT, JST u otra), responsable y vencimiento; no pasa a «cumplida» sin evidencia ni a «verificada» sin la evaluación de eficacia.
 - Una medida vencida sin cumplir genera una alerta (tarea programada exportada en `src/worker.ts`).
 - Rutas con `config.permiso` y OpenAPI.
+- Toda ruta que cuelga de un suceso (por su id o por el id de un informe de investigación o una medida) carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir; los listados filtran en SQL con `filtroDeAlcance`. Test de integración: un usuario de otra empresa y uno de otro ramal reciben 404 al leer o registrar el informe de investigación o una medida de ese suceso, y no ven nada de ese suceso en los listados.
 - Pasa REQ-SUC-009 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-013 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
@@ -31,3 +32,4 @@ Registrar la investigación del suceso y sus medidas correctivas hasta verificar
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

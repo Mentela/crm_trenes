@@ -19,6 +19,7 @@ Textos y envío con constancia de las comunicaciones del suceso con efecto ante 
 - Una colisión con persona con conductor identificado genera las comunicaciones al registro de la CNRT y a la ART con hora y constancia.
 - El informe de un suceso con tren de pasajeros sale a la CNRT con copia al operador y constancia de ambos envíos.
 - Ningún texto enviado lleva datos personales reservados.
+- Las rutas por suceso carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir y los listados filtran con `filtroDeAlcance`, como T1-22, con un test donde un usuario de otra empresa recibe 404.
 - Pasa REQ-SUC-006 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19, T1-27), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-026 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-18, T1-31), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-028 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-18, T1-32), con al menos un test que lo nombra en el título.
@@ -31,3 +32,4 @@ Textos y envío con constancia de las comunicaciones del suceso con efecto ante 
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

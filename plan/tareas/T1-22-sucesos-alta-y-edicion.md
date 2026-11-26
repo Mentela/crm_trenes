@@ -18,8 +18,9 @@ Primer caso de uso del módulo: alta y edición del suceso en una transacción q
 - La fábrica del módulo recibe `{ consultasDeRed }` (ADR 0009 §2); el caso de uso consulta tramo y alcance dentro de su transacción con la fecha del suceso, y una ubicación fuera de la concesión queda marcada en el suceso.
 - Los tests usan una implementación en memoria de `ConsultasDeRed` escrita en el propio módulo; la base es la real.
 - El suceso no pasa a «informado» mientras falte alguno de los once datos sin «no aplica» con fundamento.
-- Publica `sucesos.suceso_registrado` y `sucesos.suceso_actualizado` con tipo, gravedad, ramal, km y marcas (incendio, derrame, daño ambiental), sin datos personales reservados.
-- Rutas de alta, edición, consulta y listado filtrado por el alcance del usuario, con `config.permiso`, esquema, RFC 9457 y OpenAPI.
+- Publica `sucesos.suceso_registrado` y `sucesos.suceso_actualizado` con tipo, gravedad, empresa, línea, ramal, km y marcas (incendio, derrame, daño ambiental), sin datos personales reservados.
+- Rutas de alta, edición, consulta y listado con `config.permiso`, esquema, RFC 9457 y OpenAPI. `config.permiso` solo comprueba que algún rol permite la acción: el listado filtra en SQL con `filtroDeAlcance`, y en la consulta y la edición el caso de uso carga el suceso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir. El alta toma la empresa del usuario autenticado (nunca del cuerpo) y rechaza un ramal o una línea fuera del alcance de quien lo carga.
+- Test de integración con un usuario de otra empresa y uno de otro ramal: reciben 404 al consultar o editar el suceso, no lo ven en el listado, y el alta en un ramal fuera de su alcance se rechaza.
 - Pasa REQ-SUC-001 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-18), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-002 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-18), con al menos un test que lo nombra en el título.
 
@@ -34,3 +35,4 @@ Primer caso de uso del módulo: alta y edición del suceso en una transacción q
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

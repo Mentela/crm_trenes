@@ -18,7 +18,7 @@ Registrar el relevamiento de cada bien transferido y la ocupación de los inmueb
 - Cada bien transferido tiene existencia (verificada, faltante o no relevada), estado físico y jurídico, contratos y gravámenes, fecha y responsable del relevamiento.
 - Un reloj vence a los 120 días de la firma del contrato y avisa 30 días antes (tarea programada en `src/worker.ts`).
 - Cada inmueble queda libre u ocupado; una ocupación no se guarda sin zona (polígono o tramo de ramal y km) y carácter; la identidad del ocupante es opcional, reservada a los roles autorizados y cada consulta queda auditada.
-- Rutas con `config.permiso` y OpenAPI.
+- Rutas con `config.permiso` y OpenAPI. Cada tabla de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2). Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el relevamiento o la ocupación (a través de su bien) y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el relevamiento o la ocupación (a través de su bien).
 - Deja REQ-BIE-003 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-76.
 - Pasa REQ-BIE-004 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
@@ -31,3 +31,4 @@ Registrar el relevamiento de cada bien transferido y la ocupación de los inmueb
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

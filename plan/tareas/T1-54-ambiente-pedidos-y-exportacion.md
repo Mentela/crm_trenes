@@ -17,6 +17,8 @@ Registrar los pedidos de información de la AC con su reloj y armar la respuesta
 
 - Cada pedido tiene fecha, requirente y plazo y abre un reloj; la respuesta se arma con documentos del módulo, cada uno con su huella, que quedan vinculados al pedido.
 - La exportación incluye línea de base con fotos, SGAS, licencias, inspecciones, incidentes, pasivos y reportes, con sus huellas verificables (test que altera un archivo y falla la verificación).
+- Cada tabla de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2). Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el pedido y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el pedido.
+- La exportación incluye solo lo que está dentro del alcance de quien la pide (`filtroDeAlcance` en SQL: empresa, línea y ramal), no incluye datos personales reservados (opción por omisión de T1-56) y queda auditada; test con un usuario de otra empresa que no recibe nada ajeno.
 - Deja REQ-AMB-017 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-79.
 - Pasa REQ-AMB-021 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-46), con al menos un test que lo nombra en el título.
 
@@ -28,3 +30,4 @@ Registrar los pedidos de información de la AC con su reloj y armar la respuesta
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

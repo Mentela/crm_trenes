@@ -17,6 +17,7 @@ Consulta y rutas del tablero de sucesos abiertos con todos sus relojes, y el inf
 
 - El tablero lista los sucesos abiertos con sus relojes en estado (en curso, por vencer, vencido, cumplido, cumplido tarde), ordenados por el vencimiento más próximo y filtrados por el alcance del usuario.
 - El estado de situación de una línea se emite con fecha de corte y regenerarlo con el mismo corte da el mismo contenido.
+- El filtro por alcance va en SQL con `filtroDeAlcance` (empresa, línea y ramal del suceso), con un test de integración donde un usuario de otra empresa no ve sus sucesos ni su estado de situación.
 - Pasa REQ-SUC-034 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
 ## Fuentes
@@ -29,3 +30,4 @@ Consulta y rutas del tablero de sucesos abiertos con todos sus relojes, y el inf
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

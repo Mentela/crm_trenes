@@ -18,6 +18,7 @@ Escribir la migración del esquema `sucesos` para el suceso, sus relojes, avisos
 - Tablas de suceso (con ramal y km, nunca solo texto de ubicación), relojes, avisos y comunicaciones, con los tipos de Kysely del módulo.
 - La base rechaza el DELETE en todas ellas (test que lo intenta) y cada registro lleva su fecha de conservación: fin de la concesión más 10 años, configurable.
 - Los datos personales reservados van en columnas o tabla aparte para que ninguna consulta general los traiga por descuido.
+- El suceso lleva `empresa_id`, `linea` y `ramal` (con índice por empresa, línea y ramal) para autorizar por recurso; las tablas que cuelgan de él guardan el id del suceso y se autorizan a través de él (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2).
 - Deja REQ-SUC-016 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-75.
 
 ## Fuentes
@@ -30,3 +31,4 @@ Escribir la migración del esquema `sucesos` para el suceso, sus relojes, avisos
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

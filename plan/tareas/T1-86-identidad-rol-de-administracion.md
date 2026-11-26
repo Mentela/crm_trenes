@@ -1,0 +1,32 @@
+---
+id: T1-86
+titulo: Identidad: rol de administración con chequeo explícito, fuera del alcance de subcontratistas, operadores y la CNRT
+etapa: 1
+modulo: plataforma/identidad
+estado: lista
+depende: []
+requisitos: []
+requiere_humano: true
+---
+
+## Objetivo
+
+Definir en `@crm/identidad` un rol de administración para las operaciones sobre toda la concesión (la exportación completa de T1-61), que hoy no se puede expresar: `config.permiso` solo verifica la acción leer o escribir, y cualquier rol que lea la pasa. Toda tarea de `plataforma/identidad` la aprueba una persona.
+
+## Criterio de aceptación
+
+- Un rol nuevo en `ROLES` (`administracion`) y un permiso de ruta que lo exige por nombre (por ejemplo `config.permiso: { rol: "administracion", recurso }`), comprobado en el plugin además del rol que permite la acción; una ruta así responde 403 a cualquier usuario sin ese rol.
+- El verificador rechaza un token que combine `administracion` con `subcontratista`, `operador` o `cnrt`, o cuya empresa no sea la del concesionario (test con cada combinación).
+- `rolPermite` y `exigir` no cambian para los roles actuales: el rol de administración no da por sí solo acceso a los recursos de cada módulo.
+- Cada uso de una ruta de administración queda auditado con el usuario, la ruta y la hora.
+- El realm de desarrollo (`plataforma/identidad/keycloak/realm-crm.json`) suma el rol y documenta quién lo asigna; la plataforma no importa ningún módulo (`pnpm limites`).
+
+## Fuentes
+
+- [ADR 0004](../../docs/adr/0004-identidad-oidc-keycloak.md)
+- `plataforma/identidad/src/plugin.ts` y `permisos.ts`
+- Técnico 9.2.6 (exportación completa al final de la concesión)
+
+## Notas
+
+- Creada por la revisión de la PR #40 (seguimiento de la etapa 1, primer id libre después de T1-85). `requiere_humano: true` por ser de `plataforma/identidad`; la única tarea que depende de ella, T1-61, también es `requiere_humano`.

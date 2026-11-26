@@ -18,6 +18,7 @@ Calcular qué entra en el parte diario del día D y en el registro semestral, co
 - El parte del día D incluye los sucesos con fecha D, los anteriores todavía abiertos, sus ampliaciones y los cortes de vía vigentes; un día sin parte enviado genera una alerta.
 - El registro de un semestre (contado desde la TdP) incluye todos los accidentes e incidencias del período con los siete campos por fila; con la misma fecha de corte da el mismo contenido.
 - Un reloj avisa antes de la fecha de remisión configurable; alertas y reloj son tareas programadas en `src/worker.ts`.
+- El parte y el registro se arman solo con los sucesos dentro del alcance de quien los pide (`filtroDeAlcance` en SQL); sus rutas por id usan `exigir()` sobre el suceso, con un test donde un usuario de otra empresa no ve sucesos ajenos en el contenido.
 - Deja REQ-SUC-014 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-72.
 - Deja REQ-SUC-018 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-72.
 
@@ -31,3 +32,4 @@ Calcular qué entra en el parte diario del día D y en el registro semestral, co
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

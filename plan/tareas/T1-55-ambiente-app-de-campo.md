@@ -20,6 +20,7 @@ Pantallas de campo para relevar la línea de base desde el teléfono: captura de
 - Exporta sus páginas como descriptores (`DescriptorDePagina`: ruta, tramo del breadcrumb, ancho, permiso y componente diferido) desde `src/web/index.ts`. Montarlas en `apps/web` y el e2e son otra tarea.
 - Sin conexión, la captura queda en la cola y se ve como pendiente; al volver se envía una vez (idempotente) y un rechazo de la API se muestra junto al registro.
 - La hora y la posición de captura salen del archivo o del dispositivo, nunca de la hora de envío.
+- Solo ofrece puntos, pasivos y legajos dentro del alcance del usuario (lo filtra la API de T1-46).
 
 ## Fuentes
 
@@ -30,3 +31,4 @@ Pantallas de campo para relevar la línea de base desde el teléfono: captura de
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

@@ -16,6 +16,7 @@ Segunda migración del esquema `sucesos`: expediente, documentos con sus version
 ## Criterio de aceptación
 
 - Un documento firmado no se modifica: corregirlo crea una versión nueva y la anterior queda (restricción en la base, con test).
+- Cada tabla nueva guarda el id del suceso del que cuelga, para autorizar a través de él (T1-21).
 - La base rechaza el DELETE en todas las tablas nuevas y cada registro lleva su fecha de conservación.
 - Las evidencias guardan huella SHA-256, autor, hora de carga y hora de captura.
 - Deja REQ-SUC-016 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-75.

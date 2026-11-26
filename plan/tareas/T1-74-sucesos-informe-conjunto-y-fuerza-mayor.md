@@ -18,6 +18,7 @@ Presentaciones que fijan o hacen caducar derechos: el informe conjunto final con
 - Un suceso con operador no se cierra sin el informe conjunto firmado por las dos partes; su presentación a la CNRT queda con hora y constancia y se adjunta a la fila del registro semestral.
 - Marcar posible fuerza mayor abre el reloj de 10 DH; enviada la notificación, abre el de 10 DH del informe, que se arma con documentos y evidencias del expediente y sale con constancia.
 - Un accidente abre el reloj de 24 h desde el envío del primer parte que lo incluye, que se cumple con la notificación a la aseguradora con hora y constancia.
+- Las rutas por suceso carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir y los listados filtran con `filtroDeAlcance`, como T1-22, con un test donde un usuario de otra empresa recibe 404.
 - Pasa REQ-SUC-012 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-20), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-030 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-031 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
@@ -30,3 +31,4 @@ Presentaciones que fijan o hacen caducar derechos: el informe conjunto final con
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

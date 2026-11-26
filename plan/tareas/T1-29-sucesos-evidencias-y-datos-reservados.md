@@ -18,6 +18,7 @@ Preservar las evidencias del suceso en `@crm/archivos` con su huella y verificar
 - Cada evidencia se guarda con huella SHA-256, autor, hora de carga y hora de captura; un intento de reemplazarla o borrarla falla.
 - La verificación del expediente recalcula las huellas y detecta una evidencia alterada.
 - Un suceso con terceros no se presenta sin la denuncia o exposición civil; los datos de testigos, víctimas y lesiones solo los ven los roles autorizados, y cada consulta queda auditada.
+- Toda ruta que cuelga de un suceso (por su id o por el id de una evidencia) carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir; los listados filtran en SQL con `filtroDeAlcance`. Test de integración: un usuario de otra empresa y uno de otro ramal reciben 404 al leer o agregar una evidencia o los datos reservados de ese suceso, y no ven nada de ese suceso en los listados.
 - Pasa REQ-SUC-010 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-024 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-20), con al menos un test que lo nombra en el título.
 
@@ -30,3 +31,4 @@ Preservar las evidencias del suceso en `@crm/archivos` con su huella y verificar
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

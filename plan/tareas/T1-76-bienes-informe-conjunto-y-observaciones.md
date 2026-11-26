@@ -18,6 +18,7 @@ Cerrar el informe conjunto de existencia y estado ante el Concedente y registrar
 - El informe no se cierra con bienes «no relevados».
 - Una observación se guarda por bien con texto, fotos (huella, autor y hora de captura) y el dato del anexo que contradice; el bien queda «en discrepancia».
 - Cerrado el informe inicial, una observación nueva de estado sobre un bien transferido se rechaza.
+- Cada tabla de negocio lleva `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice (`docs/arquitectura.md`, multiempresa; contrato 7.2.10.2). Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el informe o la observación (a través de su bien) y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el informe o la observación (a través de su bien).
 - Pasa REQ-BIE-003 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-44), con al menos un test que lo nombra en el título.
 - Pasa REQ-BIE-005 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
@@ -29,3 +30,4 @@ Cerrar el informe conjunto de existencia y estado ante el Concedente y registrar
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
