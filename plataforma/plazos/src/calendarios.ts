@@ -4,7 +4,7 @@
 // - bancario: "Días Hábiles" del fideicomiso (art. 1.1), hábiles bancarios en CABA.
 import { plazoInvalido } from "./errores.ts";
 import { diaSemana, type FechaCivil, sumarDias, validarFecha } from "./fechas.ts";
-import { type CargaAnual, type DiaInhabil, feriadosNacionales, pascua, validarAnio } from "./feriados.ts";
+import { type CargaAnual, type DiaInhabil, feriadosNacionales, pascua, validarAnio, validarCarga } from "./feriados.ts";
 
 export type TipoCalendario = "corrido" | "administrativo" | "bancario";
 
@@ -29,7 +29,8 @@ export function calendarioCorrido(): Calendario {
 function indexarCargas(cargas: CargaAnual[]): Map<number, CargaAnual> {
   const porAnio = new Map<number, CargaAnual>();
   for (const carga of cargas) {
-    validarAnio(carga.anio);
+    // Se valida al crear el calendario, no al primer cómputo que cae en ese año.
+    validarCarga(validarAnio(carga.anio), carga);
     if (porAnio.has(carga.anio)) throw plazoInvalido("anio", `Hay dos cargas para ${carga.anio}`);
     porAnio.set(carga.anio, carga);
   }

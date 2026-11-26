@@ -76,7 +76,8 @@ function trasladarGuemes(fecha: FechaCivil): FechaCivil {
   return diaSemana(fecha) === 2 ? fecha : trasladar(fecha);
 }
 
-function validarCarga(anio: number, carga: CargaAnual): void {
+/** Todas las fechas de la carga son válidas y del año que dice; si no, falla con el campo. */
+export function validarCarga(anio: number, carga: CargaAnual): void {
   if (carga.anio !== anio) throw plazoInvalido("anio", `La carga es de ${carga.anio}, no de ${anio}`);
   const delAnio = (fecha: FechaCivil, campo: string) => {
     validarFecha(fecha, campo);

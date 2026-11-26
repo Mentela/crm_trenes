@@ -76,6 +76,8 @@ describe("cómputo de plazos", () => {
     expect(() => sumarHoras(inicio, 0)).toThrow(ErrorDeDominio);
     expect(() => sumarHoras(inicio, Number.POSITIVE_INFINITY)).toThrow(ErrorDeDominio);
     expect(() => sumarHoras(new Date("x"), 1)).toThrow(ErrorDeDominio);
+    const desdeJson = JSON.parse('{"unidad":"semanas","cantidad":2}') as Parameters<typeof calcularVencimiento>[1];
+    expect(() => calcularVencimiento(inicio, desdeJson)).toThrow(ErrorDeDominio);
     try {
       sumarDiasHabiles(inicio, -3, adm);
       expect.unreachable();

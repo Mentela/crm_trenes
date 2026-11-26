@@ -53,5 +53,8 @@ export function calcularVencimiento(inicio: Date, plazo: Plazo): Date {
       return sumarDiasCorridos(inicio, plazo.cantidad, plazo.calendario);
     case "dias_habiles":
       return sumarDiasHabiles(inicio, plazo.cantidad, plazo.calendario);
+    default:
+      // Un plazo que llega desde datos (JSON) puede traer una unidad que el tipo no admite.
+      throw plazoInvalido("unidad", `Unidad de plazo desconocida: ${(plazo as { unidad: unknown }).unidad}`);
   }
 }

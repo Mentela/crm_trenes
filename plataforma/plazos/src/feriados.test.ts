@@ -144,6 +144,11 @@ describe("calendarios", () => {
     expect(() => calendarioAdministrativo([{ anio: 2026 }, { anio: 2026 }])).toThrow(ErrorDeDominio);
   });
 
+  it("valida las cargas al crear el calendario, no al primer cómputo de ese año", () => {
+    const mala = { anio: 2030, inhabilesBancarios: [{ fecha: "2031-01-02", nombre: "Mal cargado" }] };
+    expect(() => calendarioBancario([mala])).toThrow(ErrorDeDominio);
+  });
+
   it("el calendario corrido no tiene días inhábiles", () => {
     const corrido = calendarioCorrido();
     expect(corrido.tipo).toBe("corrido");
