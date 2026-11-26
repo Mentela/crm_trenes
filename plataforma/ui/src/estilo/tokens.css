@@ -1,0 +1,300 @@
+/* Tokens del design system «Informe de gestión» (ADR 0005, apps/web/DESIGN.md).
+   Es el ÚNICO archivo de apps/web con colores, tamaños y duraciones literales: los componentes usan
+   var(--…) y lo verifica src/estilo/tokens.test.ts. Parte de la identidad de la demo de sucesos:
+   blanco mate, tinta azul noche, azul de acción (el de previ), verde «en regla», trigo «por vencer»
+   y rojo «vencido». Tema claro por defecto; el oscuro es un modo nocturno con los mismos roles. */
+
+@font-face {
+  font-family: "Previ Sans";
+  src: url("/marca/previ-sans-var-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 75% 125%;
+  font-display: swap;
+}
+
+:root {
+  /* ---------- Color: neutros ---------- */
+  --fondo: #f8f9fb;
+  --superficie: #ffffff;
+  --superficie-2: #f3f5f8;
+  --superficie-3: #e9edf2;
+  --filete: #e4e8ee;
+  --filete-2: #d2d8e0;
+  --tinta: #0f172a;
+  --tinta-2: #334155;
+  --tenue: #5b6779;
+  /* Sutil: íconos en reposo y marcas decorativas. No es color de texto (2,9:1 sobre blanco). */
+  --sutil: #8e98a9;
+
+  /* ---------- Color: marca y acción ---------- */
+  --marca: #0b4395;
+  --titulo: #0b2f6b;
+  --accion: #1f3fbf;
+  --accion-hover: #142c8d;
+  --accion-suave: #ebf0fc;
+  --accion-tinta: #143f92;
+  --sobre-accion: #ffffff;
+
+  /* ---------- Color: los cuatro estados ---------- */
+  --regla: #0e8a4f;
+  --regla-suave: #e7f5ed;
+  --regla-tinta: #0b6b3e;
+  --trigo: #e3a020;
+  --trigo-suave: #fdf4df;
+  --trigo-tinta: #8a4b00;
+  --alerta: #d92d20;
+  --alerta-suave: #fdeceb;
+  --alerta-tinta: #b42318;
+
+  /* ---------- Color: banda de previ (igual en los dos temas) ---------- */
+  --previ-azul: #1f3fbf;
+  --previ-celeste: #8ccbff;
+  --previ-noche: #081025;
+  --previ-subrayado: var(--previ-azul);
+  --banda-texto: #ffffff;
+  --banda-texto-2: rgba(255, 255, 255, 0.84);
+  --banda-filete: color-mix(in oklab, var(--previ-celeste) 32%, transparent);
+  --banda-hover: color-mix(in oklab, var(--previ-celeste) 16%, transparent);
+  --pulso-celeste: rgba(140, 203, 255, 0.6);
+  --pulso-celeste-0: rgba(140, 203, 255, 0);
+
+  /* Velo detrás del menú de módulos en el teléfono. */
+  --velo: rgba(15, 23, 42, 0.5);
+
+  /* Pulso de la hora oficial en la cabecera clara: el azul de acción (se recalcula con el del tema). */
+  --pulso-accion: color-mix(in srgb, var(--accion) 45%, transparent);
+  --pulso-accion-0: color-mix(in srgb, var(--accion) 0%, transparent);
+
+  /* ---------- Sombras ---------- */
+  --sombra: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --sombra-alta: 0 2px 4px rgba(15, 23, 42, 0.04), 0 12px 32px -8px rgba(15, 23, 42, 0.14);
+  --sombra-control: 0 1px 1px rgba(15, 23, 42, 0.04);
+  --sombra-primario:
+    0 1px 2px color-mix(in srgb, var(--accion) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+
+  /* ---------- Tipografía ---------- */
+  --fuente-sans: "Geist Variable", "Geist", "Segoe UI", system-ui, sans-serif;
+  --fuente-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Mono", ui-monospace, monospace;
+  --fuente-previ: "Previ Sans", var(--fuente-sans);
+
+  --texto-display: 84px;
+  --texto-cifra: 34px;
+  --texto-titular: 28px;
+  --texto-titular-movil: 24px;
+  --texto-titulo: 17px;
+  --texto-titulo-chico: 14.5px;
+  --texto-bajada: 15px;
+  --texto-cuerpo: 14px;
+  --texto-control: 13.5px;
+  --texto-control-chico: 12.5px;
+  /* Valor escrito en un campo: el cuerpo en escritorio; 16 px en pantallas táctiles (iOS acerca la vista al
+     enfocar un campo de menos de 16 px y saca de contexto a quien está cargando). */
+  --texto-campo: var(--texto-cuerpo);
+  --texto-campo-tactil: 16px;
+  --texto-etiqueta: 12.5px;
+  --texto-leyenda: 12px;
+  --texto-dato: 14px;
+  --texto-dato-grande: 19px;
+  --texto-dato-cumplido: 16px;
+  --texto-dato-chico: 11.5px;
+  --texto-km: 17px;
+  --texto-banda: 16px;
+  --texto-banda-titulo: 17px;
+  --texto-banda-chico: 11.5px;
+  --texto-identidad: 15px;
+  --texto-tecla: 11px;
+
+  --peso-normal: 400;
+  --peso-medio: 500;
+  --peso-fuerte: 600;
+  --peso-banda: 640;
+
+  --interlinea: 1.5;
+  --interlinea-bajada: 1.55;
+  --interlinea-titulo: 1.3;
+  --interlinea-titular: 1.15;
+  --interlinea-dato: 1.1;
+  --interlinea-justa: 1;
+
+  --tracking-display: -0.055em;
+  --tracking-cifra: -0.04em;
+  --tracking-titular: -0.025em;
+  --tracking-titular-mono: -0.03em;
+  --tracking-titulo: -0.015em;
+  --tracking-chico: -0.01em;
+  --tracking-control: -0.005em;
+  --tracking-dato: -0.02em;
+  --tracking-dato-grande: -0.03em;
+  --tracking-banda: 0.02em;
+
+  /* ---------- Espaciado: ritmo de 4 px con valores de la casa ---------- */
+  --esp-0-5: 2px;
+  --esp-0-75: 3px;
+  --esp-1: 4px;
+  --esp-1-5: 6px;
+  --esp-1-75: 7px;
+  --esp-2: 8px;
+  --esp-2-25: 9px;
+  --esp-2-5: 10px;
+  --esp-2-75: 11px;
+  --esp-3: 12px;
+  --esp-3-25: 13px;
+  --esp-3-5: 14px;
+  --esp-4: 16px;
+  --esp-4-5: 18px;
+  --esp-5: 20px;
+  --esp-6: 24px;
+  --esp-7: 28px;
+  --esp-8: 32px;
+  --esp-10: 40px;
+  --esp-12: 48px;
+  --esp-18: 72px;
+
+  /* ---------- Medidas ---------- */
+  --borde: 1px;
+  --borde-grueso: 2px;
+  --regla-doble: 3px;
+  --foco-ancho: 2px;
+  --foco-separacion: 2px;
+  --anillo: 3px;
+  --presion: 0.5px;
+
+  --alto-control: 34px;
+  --alto-control-chico: 28px;
+  --alto-campo: 36px;
+  /* Área táctil mínima en pantallas táctiles (WCAG 2.2, 2.5.5 AAA): las cuadrillas operan con guantes o en
+     movimiento. Con puntero grueso los controles de arriba pasan a medir esto (ver el bloque táctil). */
+  --area-tactil: 44px;
+  --alto-insignia: 22px;
+  --alto-banda: 58px;
+  --alto-banda-movil: 52px;
+  --alto-reloj-banda: 34px;
+  --alto-logo: 26px;
+  --alto-isologo: 24px;
+  --alto-separador: 24px;
+  /* Marco tipo panel (T0-32): cabecera fina, ítem de la barra lateral (más bajo que un botón para que los 19
+     destinos entren sin scroll a 900 px de alto), reloj de la cabecera, baldosa de previ y avatar de la cuenta. */
+  --alto-cabecera: 52px;
+  --alto-nav: 30px;
+  --alto-reloj-cabecera: 28px;
+  --alto-tecla: 18px;
+  --baldosa: 32px;
+  --alto-isologo-baldosa: 18px;
+  --avatar: 28px;
+
+  --icono: 16px;
+  --icono-trazo: 1.6;
+  --icono-vacio: 22px;
+  --caja-icono-vacio: 44px;
+  --punto: 6px;
+  --punto-reloj: 8px;
+  --pulso-radio: 7px;
+
+  --cinta-alto: 6px;
+  --cinta-ancho: 220px;
+  --cifra-ancho: 150px;
+  --esqueleto-alto: 12px;
+
+  --ancho-pagina: 1240px;
+  --ancho-lateral: 288px;
+  --ancho-lateral-colapsada: 56px;
+  /* Ancho de cada control en la barra colapsada: la columna menos su margen. */
+  --ancho-icono-lateral: 40px;
+  --ancho-miga: 240px;
+  --ancho-aside: 360px;
+  --ancho-ficha: 148px;
+  --ancho-cajon: min(320px, 86vw);
+  /* El popover del selector de alcance cuando abre al costado de la barra colapsada, y el alto de su lista. */
+  --ancho-selector: 300px;
+  --alto-lista-alcance: 320px;
+  /* Menú de comandos (T0-34): ancho del panel en escritorio, alto máximo de su lista y distancia al borde de arriba. */
+  --ancho-comandos: 640px;
+  --alto-lista-comandos: min(420px, 56vh);
+  --margen-comandos: 12vh;
+  /* Feedback (T0-35): ancho de un aviso flotante y la caja de su ícono; ancho del menú de cuenta cuando abre al
+     costado de la barra colapsada; alto de la barra de progreso de navegación. */
+  --ancho-aviso: 360px;
+  --caja-icono-aviso: 28px;
+  --ancho-menu-cuenta: 264px;
+  --alto-progreso: 2px;
+  --medida-lectura: 72ch;
+  --medida-estado: 52ch;
+  --ancho-minimo-columna: 120px;
+  --ancho-columna-amplia: 260px;
+
+  /* ---------- Radios ---------- */
+  --r-hoja: 4px;
+  --r-chico: 6px;
+  --r: 8px;
+  --r-media: 10px;
+  --r-panel: 12px;
+  --r-dialogo: 14px;
+  --r-pildora: 999px;
+
+  /* ---------- Movimiento ---------- */
+  --dur-rapida: 150ms;
+  --dur-media: 220ms;
+  --dur-cinta: 600ms;
+  --dur-esqueleto: 1.4s;
+  --dur-pulso: 2.4s;
+  /* Lo que tarda la barra de progreso en llegar al 90 % de una navegación que no termina (T0-35). */
+  --dur-progreso: 8s;
+  --curva-salida: cubic-bezier(0.16, 1, 0.3, 1);
+
+  color-scheme: light;
+}
+
+/* Pantallas táctiles: puntero grueso (teléfono, tableta o notebook táctil) o ancho de teléfono. Botón, botón chico
+   y campo llegan al área táctil mínima; el resto del sistema (tipografía, rellenos, radios) no cambia, y en
+   escritorio con mouse todo conserva su tamaño visual. Lo mide e2e/tactil.spec.ts a 375 y 1280 px. */
+@media (pointer: coarse), (max-width: 959px) {
+  :root {
+    --alto-control: var(--area-tactil);
+    --alto-control-chico: var(--area-tactil);
+    --alto-campo: var(--area-tactil);
+    --alto-nav: var(--area-tactil);
+    --texto-campo: var(--texto-campo-tactil);
+  }
+}
+
+/* Modo nocturno: mismos roles, grafito casi negro, estados más luminosos y lavados al 14 %. */
+:root[data-tema="oscuro"] {
+  --fondo: #0b0d10;
+  --superficie: #121418;
+  --superficie-2: #181b20;
+  --superficie-3: #20242b;
+  --filete: #252a31;
+  --filete-2: #323842;
+  --tinta: #eceef2;
+  --tinta-2: #c4cad3;
+  --tenue: #929bab;
+  --sutil: #5f6876;
+
+  --marca: #0b4395;
+  --titulo: #dce6fa;
+  --accion: #5b8def;
+  --accion-hover: #7aa3f3;
+  --accion-suave: rgba(91, 141, 239, 0.14);
+  --accion-tinta: #a3bff7;
+  --sobre-accion: #07101f;
+
+  --regla: #34b27b;
+  --regla-suave: rgba(52, 178, 123, 0.14);
+  --regla-tinta: #74d6aa;
+  --trigo: #eeb245;
+  --trigo-suave: rgba(238, 178, 69, 0.14);
+  --trigo-tinta: #f4c977;
+  --alerta: #f26b5e;
+  --alerta-suave: rgba(242, 107, 94, 0.14);
+  --alerta-tinta: #f8a196;
+
+  --previ-subrayado: var(--previ-celeste);
+  --velo: rgba(0, 0, 0, 0.64);
+
+  --sombra: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --sombra-alta: 0 2px 4px rgba(0, 0, 0, 0.3), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  --sombra-control: 0 1px 1px rgba(0, 0, 0, 0.2);
+  --sombra-primario: 0 1px 2px rgba(0, 0, 0, 0.3);
+
+  color-scheme: dark;
+}
