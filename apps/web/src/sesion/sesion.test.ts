@@ -148,4 +148,23 @@ describe("sesión OIDC de la web", () => {
     expect(gestor.removeUser).toHaveBeenCalled();
     expect(sesion.usuario()).toBeNull();
   });
+  it("REQ-PLA-006: expone el alcance del token (líneas y ramales) y sin sesión no queda ninguno", async () => {
+    const subcontratista = usuarioOidc({
+      acceso: token({
+        sub: "u-sub",
+        empresa: "via-norte",
+        lineas: ["belgrano"],
+        ramales: ["C3"],
+        realm_access: { roles: ["subcontratista"] },
+      }),
+    });
+    const { gestor } = gestorFalso(subcontratista);
+    const sesion = await Sesion.crear(gestor);
+    expect(sesion.alcancePermitido()).toEqual({ lineas: ["belgrano"], ramales: ["C3"] });
+    // La misma referencia mientras no cambie el token: la lee useSyncExternalStore.
+    expect(sesion.alcancePermitido()).toBe(sesion.alcancePermitido());
+    gestor.signoutRedirect.mockRejectedValueOnce(new Error("sin red"));
+    await sesion.salir();
+    expect(sesion.alcancePermitido()).toEqual({ lineas: [], ramales: [] });
+  });
 });

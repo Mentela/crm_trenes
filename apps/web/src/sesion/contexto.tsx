@@ -1,9 +1,12 @@
 import { createContext, type ReactNode, useCallback, useContext, useSyncExternalStore } from "react";
+import { type AlcancePermitido, SIN_ALCANCE } from "../alcance/alcance.ts";
 import { puedeEscribir, type UsuarioWeb } from "./usuario.ts";
 
-/** Lo que la interfaz lee de la sesión: el usuario actual y el aviso de que cambió. */
+/** Lo que la interfaz lee de la sesión: el usuario actual, su alcance y el aviso de que cambió. */
 export type FuenteDeSesion = {
   usuario: () => UsuarioWeb | null;
+  /** Líneas y ramales que permite el login. Una fuente sin alcance no permite ninguno (mínimo privilegio). */
+  alcancePermitido?: () => AlcancePermitido;
   suscribir: (oyente: () => void) => () => void;
 };
 
@@ -20,6 +23,15 @@ export function useUsuario(): UsuarioWeb | null {
   // Métodos de una clase: se llaman sobre la sesión (sin perder `this`) y con referencias estables.
   const suscribir = useCallback((oyente: () => void) => sesion.suscribir(oyente), [sesion]);
   const leer = useCallback(() => sesion.usuario(), [sesion]);
+  return useSyncExternalStore(suscribir, leer, leer);
+}
+
+/** Las líneas y los ramales del login (REQ-PLA-006). Se vuelve a pintar cuando cambia la sesión. */
+export function useAlcancePermitido(): AlcancePermitido {
+  const sesion = useContext(Contexto);
+  if (!sesion) throw new Error("useAlcancePermitido va dentro de <ProveedorSesion>");
+  const suscribir = useCallback((oyente: () => void) => sesion.suscribir(oyente), [sesion]);
+  const leer = useCallback(() => sesion.alcancePermitido?.() ?? SIN_ALCANCE, [sesion]);
   return useSyncExternalStore(suscribir, leer, leer);
 }
 

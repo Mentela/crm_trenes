@@ -204,6 +204,9 @@
   --ancho-aside: 360px;
   --ancho-ficha: 148px;
   --ancho-cajon: min(320px, 86vw);
+  /* El popover del selector de alcance cuando abre al costado de la barra colapsada, y el alto de su lista. */
+  --ancho-selector: 300px;
+  --alto-lista-alcance: 320px;
   --medida-lectura: 72ch;
   --medida-estado: 52ch;
   --ancho-minimo-columna: 120px;

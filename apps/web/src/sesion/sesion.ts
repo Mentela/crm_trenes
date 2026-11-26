@@ -3,8 +3,9 @@
 // Los tokens viven en sessionStorage: se van al cerrar la pestaña y no se comparten entre pestañas.
 
 import { type User, UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { type AlcancePermitido, SIN_ALCANCE } from "../alcance/alcance.ts";
 import { rutaDeRetorno } from "./retorno.ts";
-import { type UsuarioWeb, usuarioDesdeToken } from "./usuario.ts";
+import { alcanceDesdeToken, type UsuarioWeb, usuarioDesdeToken } from "./usuario.ts";
 
 /** Lo que usa la sesión de UserManager (oidc-client-ts); los tests le pasan uno de prueba. */
 export type GestorOidc = Pick<
@@ -57,6 +58,7 @@ type EstadoDeIngreso = { volver?: unknown };
 export class Sesion {
   private oidc: User | null = null;
   private usuarioWeb: UsuarioWeb | null = null;
+  private alcance: AlcancePermitido = SIN_ALCANCE;
   private motivo: MotivoDeAcceso | undefined;
   private readonly oyentes = new Set<(evento: EventoDeSesion) => void>();
   private renovacion: Promise<boolean> | null = null;
@@ -81,6 +83,11 @@ export class Sesion {
 
   usuario(): UsuarioWeb | null {
     return this.usuarioWeb;
+  }
+
+  /** Las líneas y los ramales que permite el token (REQ-PLA-006); sin sesión, ninguno. */
+  alcancePermitido(): AlcancePermitido {
+    return this.alcance;
   }
 
   tokenDeAcceso(): string | null {
@@ -170,6 +177,7 @@ export class Sesion {
     this.oidc = usuario;
     if (usuario?.access_token === antes && avisar) return;
     this.usuarioWeb = usuario ? usuarioDesdeToken(usuario.access_token) : null;
+    this.alcance = usuario ? alcanceDesdeToken(usuario.access_token) : SIN_ALCANCE;
     if (avisar) this.avisar("cambio");
   }
 

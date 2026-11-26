@@ -2,6 +2,8 @@
 // La web NO verifica la firma: solo lee los claims para decidir qué mostrar. Quien autoriza es la API, que valida
 // cada token con @crm/identidad; esconder un botón acá es comodidad, no seguridad.
 
+import { type AlcancePermitido, type Ambito, SIN_ALCANCE, SIN_RESTRICCION } from "../alcance/alcance.ts";
+
 /**
  * Roles del realm que la web conoce. Espeja el catálogo de @crm/identidad (`ROLES`), que no se puede importar en el
  * navegador porque su índice arrastra Fastify; `usuario.test.ts` verifica que coincidan.
@@ -58,6 +60,27 @@ export function usuarioDesdeToken(token: string): UsuarioWeb | null {
     empresa: texto(claims.empresa) ?? null,
     roles: Array.isArray(roles) ? roles.filter(esRolWeb) : [],
   };
+}
+
+/** Un atributo de Keycloak llega como texto (un valor) o como lista; `*` es sin restricción. Roto: `null`. */
+function ambito(valor: unknown): Ambito | null {
+  const lista = typeof valor === "string" ? [valor] : valor;
+  if (!Array.isArray(lista) || lista.length === 0) return null;
+  if (!lista.every((v): v is string => typeof v === "string" && v !== "")) return null;
+  return lista.includes("*") ? SIN_RESTRICCION : lista;
+}
+
+/**
+ * Las líneas y los ramales que el token permite (claims `lineas` y `ramales`, ADR 0004), para que el selector de
+ * alcance ofrezca solo esos (REQ-PLA-006). Mínimo privilegio, como `usuarioDesdeClaims` de @crm/identidad: sin el
+ * claim, o con un claim que no se entiende, no hay líneas ni ramales.
+ */
+export function alcanceDesdeToken(token: string): AlcancePermitido {
+  const claims = cargaDelToken(token);
+  const lineas = ambito(claims?.lineas);
+  const ramales = ambito(claims?.ramales);
+  if (!lineas || !ramales) return SIN_ALCANCE;
+  return { lineas, ramales };
 }
 
 /**

@@ -1,5 +1,7 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
+import { textoDeMiga } from "../alcance/alcance.ts";
+import { useAlcance } from "../alcance/contexto.tsx";
 import { clasesDeBoton } from "../componentes/Boton.tsx";
 import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
 import { Insignia } from "../componentes/Insignia.tsx";
@@ -18,6 +20,7 @@ const ruta = getRouteApi("/_app/modulos/$slug");
  */
 export function PaginaModulo() {
   const { slug } = ruta.useParams();
+  const alcance = textoDeMiga(useAlcance().actual);
   // La ruta ya rechazó los slugs que no existen (rutas.tsx): acá el módulo siempre está.
   const modulo = moduloPorSlug(slug);
   if (!modulo) return null;
@@ -35,7 +38,7 @@ export function PaginaModulo() {
             <b>
               etapa {modulo.etapa}, {etapa?.nombre}
             </b>{" "}
-            ({etapa?.ventana}).
+            ({etapa?.ventana}). Va a mostrar lo de <b>{alcance}</b>, el alcance elegido en la barra.
           </>
         }
         extra={

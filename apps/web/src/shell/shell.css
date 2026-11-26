@@ -150,26 +150,87 @@
   color: var(--tenue);
 }
 
-/* Lugar del selector de alcance (T0-33): por ahora dice el alcance que rige, sin forma de control. */
+/* ---------- Selector de alcance (T0-33) ----------
+   Un botón con la línea y el ramal en dos renglones, encabezado por la sigla de la línea como una placa de
+   señalización; abre un popover con buscador y lista. Colapsada la barra, queda la placa y el popover abre a la
+   derecha. */
+
+.selector {
+  position: relative;
+  min-width: 0;
+}
+
 .alcance {
   display: flex;
   align-items: center;
   gap: var(--esp-2-5);
+  width: 100%;
   min-width: 0;
-  padding: var(--esp-1) var(--esp-2-5);
+  min-height: var(--alto-control);
+  padding: var(--esp-1-5) var(--esp-2) var(--esp-1-5) var(--esp-1-5);
+  border: var(--borde) solid var(--filete);
   border-radius: var(--r);
+  background: var(--superficie-2);
+  color: var(--tinta);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-rapida),
+    border-color var(--dur-rapida);
+}
+
+.alcance:hover {
+  background: var(--superficie-3);
+}
+
+.alcance[aria-expanded="true"] {
+  border-color: var(--filete-2);
+  background: var(--superficie);
+}
+
+.alcance--vacio {
+  cursor: default;
+}
+
+.alcance--vacio:hover {
   background: var(--superficie-2);
 }
 
-.alcance__icono.lucide {
-  color: var(--sutil);
+/* La placa de la línea: un código que se compara, por eso en mono. */
+.alcance__sigla,
+.opcion__sigla {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--avatar);
+  height: var(--alto-insignia);
+  padding: 0 var(--esp-1);
+  border: var(--borde) solid var(--filete-2);
+  border-radius: var(--r-chico);
+  background: var(--superficie);
+  color: var(--titulo);
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-dato-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-control);
+  line-height: var(--interlinea-justa);
 }
 
 .alcance__texto {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   line-height: var(--interlinea-titulo);
+}
+
+.alcance__linea,
+.alcance__ramal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .alcance__linea {
@@ -181,6 +242,190 @@
 .alcance__ramal {
   font-size: var(--texto-leyenda);
   color: var(--tenue);
+}
+
+.alcance__flecha.lucide {
+  color: var(--sutil);
+}
+
+/* El popover flota sobre la navegación (y sobre el contenido, con la barra colapsada). */
+.selector__popover {
+  position: absolute;
+  top: calc(100% + var(--esp-1));
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--esp-1);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-media);
+  background: var(--superficie);
+  box-shadow: var(--sombra-alta);
+  animation: selector-entra var(--dur-rapida) var(--curva-salida);
+}
+
+@keyframes selector-entra {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--esp-1) * -1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selector__popover {
+    animation: none;
+  }
+}
+
+.selector--colapsada .selector__popover {
+  top: 0;
+  left: calc(100% + var(--esp-3));
+  right: auto;
+  width: var(--ancho-selector);
+}
+
+/* El buscador va sin caja, sobre un filete; enfocado, el filete pasa a 2 px del azul de acción. */
+.selector__buscar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--esp-1);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.selector__buscar:focus-within {
+  box-shadow: inset 0 calc(var(--borde-grueso) * -1) 0 var(--accion);
+}
+
+.selector__lupa.lucide {
+  position: absolute;
+  left: var(--esp-2);
+  color: var(--sutil);
+  pointer-events: none;
+}
+
+.selector__campo {
+  width: 100%;
+  min-width: 0;
+  height: var(--alto-campo);
+  padding: 0 var(--esp-2) 0 var(--esp-8);
+  border: 0;
+  background: transparent;
+  color: var(--tinta);
+  font: inherit;
+  font-size: var(--texto-control);
+  caret-color: var(--accion);
+}
+
+.selector__campo::placeholder {
+  color: var(--tenue);
+}
+
+/* El foco del buscador se ve en su filete: el contorno general taparía la primera opción. */
+.selector__campo:focus-visible {
+  outline: none;
+}
+
+.selector__lista {
+  max-height: var(--alto-lista-alcance);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.opcion {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  min-height: var(--alto-nav);
+  padding: var(--esp-1) var(--esp-2) var(--esp-1) var(--esp-1-5);
+  border-radius: var(--r);
+  color: var(--tinta-2);
+  cursor: pointer;
+}
+
+.opcion--activa {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.opcion__cuerpo {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--esp-2);
+  min-width: 0;
+  line-height: var(--interlinea-titulo);
+}
+
+.opcion__texto {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+}
+
+.opcion__detalle {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.opcion--elegida .opcion__texto {
+  color: var(--tinta);
+  font-weight: var(--peso-fuerte);
+}
+
+.opcion--elegida .opcion__sigla {
+  border-color: transparent;
+  background: var(--accion-suave);
+  color: var(--accion-tinta);
+}
+
+.opcion__marca.lucide {
+  color: var(--accion);
+}
+
+/* «Todos los ramales» deshabilitado, separado de las líneas por un filete y con el motivo a la vista debajo. */
+.opcion--deshabilitada {
+  margin-top: var(--esp-1);
+  border-top: var(--borde) solid var(--filete);
+  border-radius: 0;
+  color: var(--tenue);
+  cursor: not-allowed;
+}
+
+.opcion--deshabilitada .opcion__sigla {
+  border-style: dashed;
+  background: transparent;
+  color: var(--tenue);
+}
+
+.opcion__candado.lucide {
+  width: var(--esp-3);
+  height: var(--esp-3);
+}
+
+/* Alineado con el texto de las opciones: relleno, placa y separación. */
+.selector__motivo {
+  margin: 0;
+  padding: 0 var(--esp-2) var(--esp-1-5) calc(var(--esp-1-5) + var(--avatar) + var(--esp-2-5));
+  font-size: var(--texto-leyenda);
+  line-height: var(--interlinea);
+  color: var(--tenue);
+}
+
+.selector__vacio {
+  margin: 0;
+  padding: var(--esp-2) var(--esp-2) var(--esp-1-5);
+  font-size: var(--texto-control);
+  color: var(--tenue);
+}
+
+.selector__vacio:empty {
+  display: none;
 }
 
 /* La navegación se desplaza sola si no entra; identidad, alcance y pie quedan fijos. */
@@ -395,6 +640,18 @@
   padding: 0;
 }
 
+/* Colapsada, el alcance es su placa: «Todas» entra justo en la columna sin el borde de la placa. */
+.lateral--colapsada .alcance__sigla {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.lateral--colapsada .alcance__flecha {
+  display: none;
+}
+
 .lateral--colapsada .nav {
   padding-inline: var(--esp-2);
 }
@@ -478,6 +735,7 @@
 
 :focus-visible > .rotulo,
 .lateral--colapsada :focus-visible > .nav__nombre,
+.lateral--colapsada :focus-visible > .alcance__texto,
 .lateral--colapsada :focus-visible > .lateral__ayuda-texto {
   opacity: 1;
 }
@@ -491,6 +749,12 @@
   .lateral--colapsada .cuenta__quien:hover > .cuenta__texto {
     opacity: 1;
   }
+}
+
+/* Con el popover abierto, el rótulo del alcance sobra: el popover dice lo mismo en el mismo lugar. */
+.lateral--colapsada .alcance[aria-expanded="true"] > .alcance__texto {
+  opacity: 0;
+  transition: none;
 }
 
 /* En el rótulo, las dos líneas de alcance y cuenta van una al lado de la otra y en el color del rótulo. */
