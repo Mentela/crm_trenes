@@ -80,7 +80,7 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
-- Integración con un servicio externo, con test contra el servicio real en Docker (S3/MinIO): [plataforma/archivos/src/almacen.ts](../plataforma/archivos/src/almacen.ts) y [almacen.test.ts](../plataforma/archivos/src/almacen.test.ts). Evidencias: `subir` con huella SHA-256 y bloqueo en modo compliance; el módulo guarda clave, versión y huella en su esquema.
+- Integración con un servicio externo, con test contra el servicio real en Docker (S3/MinIO): [plataforma/archivos/src/almacen.ts](../plataforma/archivos/src/almacen.ts) y [almacen.test.ts](../plataforma/archivos/src/almacen.test.ts), con el servicio levantado por el propio test ([pruebas.ts](../plataforma/archivos/src/pruebas.ts): contenedor por corrida en un puerto libre, así corre igual en CI y en cualquier worktree). Evidencias: `subir` con huella SHA-256 y bloqueo en modo compliance; el módulo guarda clave, versión y huella en su esquema.
 - Migraciones por esquema: [plataforma/db/src/migrador.ts](../plataforma/db/src/migrador.ts) (`<paquete>/db/migraciones/NNNN-descripcion.sql`, inmutables una vez aplicadas; `pnpm --filter @crm/db db:migrar`).
 - Transacción y test de integración contra una base efímera: [plataforma/db/src/transacciones.test.ts](../plataforma/db/src/transacciones.test.ts) (`crearBaseDePrueba()` de `@crm/db/pruebas` en `beforeAll`, `cerrar()` en `afterAll`; `enTransaccion()` reusa la transacción si ya hay una).
 

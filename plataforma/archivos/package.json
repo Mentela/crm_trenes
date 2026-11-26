@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Archivos y evidencias en S3 con bloqueo de objetos (modo compliance) y huella SHA-256",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pruebas": "./src/pruebas.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

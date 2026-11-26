@@ -1,4 +1,4 @@
-// Integración contra el S3 real de `docker compose --profile archivos` (MinIO con bloqueo de objetos), nunca un mock.
+// Integración contra un S3 real (MinIO con bloqueo de objetos en Docker, ver pruebas.ts), nunca un mock.
 // Los objetos quedan en modo compliance y no se pueden borrar: los tests usan un bucket propio, claves nuevas en cada
 // corrida y una retención de 1 día.
 import { randomUUID } from "node:crypto";
@@ -14,19 +14,21 @@ import {
   PutObjectRetentionCommand,
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio } from "@crm/nucleo";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAlmacen, crearClienteS3 } from "./almacen.ts";
 import { configuracionDesdeEntorno } from "./configuracion.ts";
+import { levantarS3DePrueba } from "./pruebas.ts";
 import { huellaSha256 } from "./validacion.ts";
 
-// Endpoint y credenciales: los de desarrollo publicados en docker-compose.yml, o ARCHIVOS_S3_ENDPOINT y
-// ARCHIVOS_S3_*_KEY* del entorno en CI. El bucket y la retención son siempre los de prueba, aunque el entorno
+// Endpoint y credenciales: un MinIO propio de esta corrida (pruebas.ts), o el S3 de ARCHIVOS_S3_ENDPOINT y
+// ARCHIVOS_S3_*_KEY* si el entorno lo define. El bucket y la retención son siempre los de prueba, aunque el entorno
 // traiga otros: un test nunca debe dejar objetos bloqueados por 60 años en un bucket real.
-const { ARCHIVOS_S3_ENDPOINT, ARCHIVOS_S3_ACCESS_KEY_ID, ARCHIVOS_S3_SECRET_ACCESS_KEY } = process.env;
+const s3DePrueba = await levantarS3DePrueba();
+afterAll(() => s3DePrueba.detener());
 const config = configuracionDesdeEntorno({
-  ARCHIVOS_S3_ENDPOINT: ARCHIVOS_S3_ENDPOINT || "http://127.0.0.1:9000",
-  ARCHIVOS_S3_ACCESS_KEY_ID: ARCHIVOS_S3_ACCESS_KEY_ID || "crm",
-  ARCHIVOS_S3_SECRET_ACCESS_KEY: ARCHIVOS_S3_SECRET_ACCESS_KEY || "crm-desarrollo",
+  ARCHIVOS_S3_ENDPOINT: s3DePrueba.endpoint,
+  ARCHIVOS_S3_ACCESS_KEY_ID: s3DePrueba.accessKeyId,
+  ARCHIVOS_S3_SECRET_ACCESS_KEY: s3DePrueba.secretAccessKey,
   ARCHIVOS_S3_BUCKET: "crm-pruebas-archivos",
   ARCHIVOS_RETENCION_DIAS: "1",
   ARCHIVOS_TAMANO_MAXIMO_MB: "1",
