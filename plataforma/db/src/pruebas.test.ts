@@ -31,7 +31,8 @@ describe("base de prueba efímera", () => {
   it("cada llamada usa una base distinta, así los archivos de test corren en paralelo sin pisarse", async () => {
     const [a, b] = await Promise.all([crearBaseDePrueba(), crearBaseDePrueba()]);
     try {
-      expect(a.nombre).not.toBe(b.nombre);
+      expect(a.nombre).toMatch(/^crm_prueba_[0-9a-f]{16}$/);
+      expect(new Set([a.nombre, b.nombre]).size).toBe(2);
     } finally {
       await Promise.all([a.cerrar(), b.cerrar()]);
     }
