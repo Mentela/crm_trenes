@@ -20,11 +20,11 @@ export function guardarLateral(colapsada: boolean) {
   }
 }
 
-type Tecla = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
+type Tecla = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat">;
 
-/** ⌘B en Mac, Ctrl+B en el resto. */
+/** ⌘B en Mac, Ctrl+B en el resto. Dejar la tecla apretada no alterna la barra una y otra vez. */
 export function esAtajoDeLateral(e: Tecla): boolean {
-  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b";
+  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === "b";
 }
 
 const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';

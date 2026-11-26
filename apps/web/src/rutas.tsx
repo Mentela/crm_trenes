@@ -110,6 +110,8 @@ const modulo = createRoute({
     if (!moduloPorSlug(params.slug)) throw notFound();
   },
   component: Outlet,
+  // El módulo que no existe se resuelve acá, dentro de la shell (si sube a `_app`, reemplaza el marco entero).
+  notFoundComponent: NoEncontrada,
 });
 
 const fichaDeModulo = createRoute({ getParentRoute: () => modulo, path: "/", component: PaginaModulo });

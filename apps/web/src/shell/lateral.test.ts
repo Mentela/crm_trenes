@@ -30,6 +30,8 @@ describe("barra lateral colapsable", () => {
     expect(esAtajoDeLateral(tecla("b", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(esAtajoDeLateral(tecla("b", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(esAtajoDeLateral(tecla("k", { ctrlKey: true }))).toBe(false);
+    // La repetición de una tecla apretada no vuelve a alternar.
+    expect(esAtajoDeLateral(tecla("b", { ctrlKey: true, repeat: true }))).toBe(false);
   });
 
   it("muestra ⌘ en Mac y Ctrl en el resto", () => {

@@ -476,15 +476,21 @@
   translate: calc(50% + var(--ancho-icono-lateral) / 2 + var(--esp-3)) 0;
 }
 
-:hover > .rotulo,
 :focus-visible > .rotulo,
-.lateral--colapsada :hover > .nav__nombre,
 .lateral--colapsada :focus-visible > .nav__nombre,
-.lateral--colapsada .alcance:hover > .alcance__texto,
-.lateral--colapsada :hover > .lateral__ayuda-texto,
-.lateral--colapsada :focus-visible > .lateral__ayuda-texto,
-.lateral--colapsada .cuenta__quien:hover > .cuenta__texto {
+.lateral--colapsada :focus-visible > .lateral__ayuda-texto {
   opacity: 1;
+}
+
+/* Al pasar, solo con un puntero que pasa: en una pantalla táctil el «hover» queda pegado después de tocar. */
+@media (hover: hover) {
+  :hover > .rotulo,
+  .lateral--colapsada :hover > .nav__nombre,
+  .lateral--colapsada .alcance:hover > .alcance__texto,
+  .lateral--colapsada :hover > .lateral__ayuda-texto,
+  .lateral--colapsada .cuenta__quien:hover > .cuenta__texto {
+    opacity: 1;
+  }
 }
 
 /* En el rótulo, las dos líneas de alcance y cuenta van una al lado de la otra y en el color del rótulo. */
@@ -594,7 +600,9 @@
 }
 
 /* Disparador del menú de comandos (T0-34): deshabilitado hasta que exista. */
+/* No se achica: en una cabecera angosta ceden las migas (con puntos suspensivos), no la búsqueda ni el reloj. */
 .buscar {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--esp-2);
@@ -946,6 +954,14 @@
   }
 }
 
+/* ---------- Escritorio angosto: la búsqueda se acorta para dejarle lugar a las migas ---------- */
+
+@media (max-width: 1199px) {
+  .buscar__texto {
+    min-width: 0;
+  }
+}
+
 /* ---------- Teléfono y tableta angosta ---------- */
 
 @media (max-width: 959px) {
@@ -1028,8 +1044,13 @@
     flex-basis: 100%;
   }
 
-  /* En el panel, el pie de la barra respira más: los controles miden 44 px. */
+  /* En el panel, el pie de la barra respira más: los controles miden 44 px de alto, y los de solo ícono un poco más
+     de ancho, para que el panel, que entra deslizándose, nunca los deje por debajo de 44 px por un redondeo. */
   .cajon .lateral__pie {
     padding-block: var(--esp-2);
+  }
+
+  .cajon .lateral__icono {
+    width: var(--esp-12);
   }
 }

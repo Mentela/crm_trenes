@@ -244,3 +244,13 @@ test("la hoja de atajos abre con «?» y con «Ayuda», y lista el de la barra",
   await hoja.getByRole("button", { name: "Cerrar" }).click();
   await expect(hoja).toBeHidden();
 });
+
+test("una dirección que no existe lo dice en las migas o en el título", async ({ page }) => {
+  await page.goto("/modulos/no-existe");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No encontramos esta página");
+  if (esTelefono(page)) {
+    await expect(page.getByRole("banner").locator(".cabecera__titulo")).toHaveText("Página no encontrada");
+    return;
+  }
+  await expect(migas(page).getByRole("listitem")).toHaveText(["Todas las líneas", "Página no encontrada"]);
+});
