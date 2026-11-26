@@ -1,0 +1,124 @@
+// Montaje de las pantallas de los módulos (ADR 0010). Cada módulo con pantallas exporta sus páginas desde
+// `modulos/<m>/src/web/index.ts` como descriptores (`definirPaginas` de @crm/ui) y se suma a MODULOS_CON_PANTALLAS
+// con su slug del catálogo. La web registra cada página bajo `/modulos/<slug>`, con su tramo de las migas, su ancho
+// y la guarda de su permiso, y carga su código recién cuando alguien la visita. El módulo no conoce el router ni la
+// web; la web no conoce sus pantallas.
+
+import {
+  AccesoDeSoloLectura,
+  type DescriptorDePagina,
+  exigirEscritura,
+  type ParametrosDeRuta,
+  type UsuarioWeb,
+} from "@crm/ui";
+import {
+  type AnyRoute,
+  createRoute,
+  ErrorComponent,
+  type ErrorComponentProps,
+  lazyRouteComponent,
+  Outlet,
+  useParams,
+} from "@tanstack/react-router";
+import { type ComponentType, createElement, type ReactElement } from "react";
+import { moduloPorSlug } from "./logica/catalogo.ts";
+import { SoloLecturaDeModulo } from "./paginas/SoloLectura.tsx";
+
+export type ModuloConPantallas = {
+  /** El slug del módulo en el catálogo (`logica/catalogo.ts`): sus páginas cuelgan de `/modulos/<slug>`. */
+  slug: string;
+  paginas: readonly DescriptorDePagina[];
+};
+
+/**
+ * Los módulos cuyas pantallas monta la web. Vacía hasta que un módulo tenga su `src/web`: entonces se suma acá con
+ * `{ slug: "sucesos", paginas }` (importando `paginas` de `@crm/<módulo>/web`) y su e2e entra en `apps/web/e2e`.
+ * Mientras un módulo no está, `/modulos/<slug>` muestra su ficha.
+ */
+export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [];
+
+export type OpcionesDeMontaje = {
+  /** Lo que se ve en `/modulos/<slug>` si el módulo no declara su página `/` (la ficha del módulo). */
+  portada: ComponentType<{ slug: string }>;
+};
+
+/** Lo que el montaje lee del contexto del router: el usuario de la sesión, para la guarda de escritura. */
+type ContextoDeMontaje = { sesion: { usuario: () => UsuarioWeb | null } };
+
+/**
+ * Las rutas de los módulos con pantallas, para colgar de `padre` (el layout con sesión). Cada módulo es una ruta
+ * estática `/modulos/<slug>`, que el router prefiere a la ficha genérica `/modulos/$slug`.
+ */
+export function rutasDeModulos(
+  padre: AnyRoute,
+  modulos: readonly ModuloConPantallas[],
+  opciones: OpcionesDeMontaje,
+): AnyRoute[] {
+  const vistos = new Set<string>();
+  return modulos.map(({ slug, paginas }) => {
+    const modulo = moduloPorSlug(slug);
+    if (!modulo) throw new Error(`el módulo "${slug}" no está en el catálogo de la web (logica/catalogo.ts)`);
+    if (vistos.has(slug)) throw new Error(`el módulo "${slug}" se monta dos veces`);
+    vistos.add(slug);
+
+    const raizDelModulo = createRoute({
+      getParentRoute: () => padre,
+      path: `/modulos/${slug}`,
+      staticData: { miga: modulo.nombre },
+      component: Outlet,
+    });
+    const hijas: AnyRoute[] = paginas.map((pagina) => rutaDePagina(raizDelModulo, slug, pagina));
+    if (!paginas.some((p) => p.ruta === "/")) {
+      const Portada = opciones.portada;
+      hijas.push(
+        createRoute({
+          getParentRoute: () => raizDelModulo,
+          path: "/",
+          component: () => createElement(Portada, { slug }),
+        }),
+      );
+    }
+    return raizDelModulo.addChildren(hijas) as unknown as AnyRoute;
+  });
+}
+
+function rutaDePagina(padre: AnyRoute, slug: string, pagina: DescriptorDePagina): AnyRoute {
+  const escritura = pagina.permiso === "escribir";
+  return createRoute({
+    getParentRoute: () => padre,
+    path: pagina.ruta,
+    staticData: { miga: pagina.miga, ancho: pagina.ancho },
+    // Comodidad de interfaz: la API vuelve a autorizar cada pedido (técnico 10.2, REQ-PLA-006).
+    ...(escritura
+      ? {
+          beforeLoad: ({ context }: { context: unknown }) =>
+            exigirEscritura((context as ContextoDeMontaje).sesion.usuario()),
+          errorComponent: (props: ErrorComponentProps) => createElement(ErrorDeEscritura, { ...props, slug }),
+        }
+      : {}),
+    component: componenteDiferido(pagina),
+  }) as unknown as AnyRoute;
+}
+
+/**
+ * El componente de la página, cargado recién al visitarla (el router espera la carga y la barra de progreso lo
+ * acompaña). Recibe los parámetros de su ruta como `params`, sin importar el router.
+ */
+function componenteDiferido(pagina: DescriptorDePagina) {
+  return lazyRouteComponent(async () => {
+    const { default: Pagina } = await pagina.componente();
+    // Se define una sola vez por página: lazyRouteComponent guarda la carga y devuelve siempre este componente.
+    // biome-ignore lint/correctness/noComponentHookFactories: envuelve una sola vez el componente que recién se cargó.
+    function PaginaMontada() {
+      const params = useParams({ strict: false }) as ParametrosDeRuta;
+      return createElement(Pagina, { params });
+    }
+    return { default: PaginaMontada };
+  });
+}
+
+/** Quien no escribe (la CNRT) ve «solo lectura» en lugar de la página, con la vuelta a la portada del módulo. */
+function ErrorDeEscritura({ slug, ...props }: ErrorComponentProps & { slug: string }): ReactElement {
+  if (!(props.error instanceof AccesoDeSoloLectura)) return createElement(ErrorComponent, props);
+  return createElement(SoloLecturaDeModulo, { slug });
+}

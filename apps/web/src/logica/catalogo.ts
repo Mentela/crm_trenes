@@ -264,6 +264,16 @@ export function moduloPorSlug(slug: string): Modulo | undefined {
   return MODULOS.find((m) => m.slug === slug);
 }
 
+/**
+ * El módulo de un camino `/modulos/<slug>/…`, o `undefined`. Vale igual para la ficha (`/modulos/$slug`) y para las
+ * páginas de un módulo montado (`modulos.ts`), que cuelgan de una ruta estática sin el parámetro `slug`. Los slugs
+ * son ASCII: se comparan tal como vienen, sin decodificar.
+ */
+export function moduloDeCamino(camino: string): Modulo | undefined {
+  const slug = /^\/modulos\/([^/?#]+)/.exec(camino)?.[1];
+  return slug ? moduloPorSlug(slug) : undefined;
+}
+
 export function etapaPorNumero(numero: number): Etapa | undefined {
   return ETAPAS.find((e) => e.numero === numero);
 }

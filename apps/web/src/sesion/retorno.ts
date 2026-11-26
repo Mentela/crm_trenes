@@ -1,7 +1,7 @@
 // La ruta a la que se vuelve después de ingresar viaja en la URL (?volver=) y en el estado OIDC: es dato del
 // usuario, así que se limpia antes de navegar. Solo se aceptan rutas de este mismo sitio (sin redirección abierta).
 
-import { moduloPorSlug } from "../logica/catalogo.ts";
+import { moduloDeCamino } from "../logica/catalogo.ts";
 
 const ORIGEN_DE_PRUEBA = "http://crm.invalid";
 
@@ -30,8 +30,6 @@ export function destinoDeRetorno(valor: unknown): Destino {
   const ruta = rutaDeRetorno(valor);
   const camino = new URL(ruta, ORIGEN_DE_PRUEBA).pathname;
   if (camino === "/") return { tipo: "panorama" };
-  const slug = /^\/modulos\/([^/]+)/.exec(camino)?.[1];
-  // Los slugs son ASCII: se comparan tal como vienen en la ruta, sin decodificar.
-  const modulo = slug ? moduloPorSlug(slug) : undefined;
+  const modulo = moduloDeCamino(camino);
   return modulo ? { tipo: "modulo", nombre: modulo.nombre } : { tipo: "ruta", ruta: camino };
 }

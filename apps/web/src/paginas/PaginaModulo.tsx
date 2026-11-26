@@ -14,6 +14,11 @@ const ruta = getRouteApi("/_app/modulos/$slug");
  */
 export function PaginaModulo() {
   const { slug } = ruta.useParams();
+  return <FichaDeModulo slug={slug} />;
+}
+
+/** La ficha de un módulo por su slug: la usa también el montaje (modulos.ts) si el módulo no declara su portada. */
+export function FichaDeModulo({ slug }: { slug: string }) {
   const alcance = textoDeMiga(useAlcance().actual);
   // La ruta ya rechazó los slugs que no existen (rutas.tsx): acá el módulo siempre está.
   const modulo = moduloPorSlug(slug);

@@ -1,4 +1,4 @@
-import { AccesoDeSoloLectura, Avisos, clasesDeBoton, exigirEscritura } from "@crm/ui";
+import { AccesoDeSoloLectura, Avisos, exigirEscritura } from "@crm/ui";
 import {
   createRootRouteWithContext,
   createRoute,
@@ -6,7 +6,6 @@ import {
   ErrorComponent,
   type ErrorComponentProps,
   getRouteApi,
-  Link,
   lazyRouteComponent,
   notFound,
   Outlet,
@@ -16,12 +15,13 @@ import {
 import { useEffect } from "react";
 import { moduloPorSlug } from "./logica/catalogo.ts";
 import type { Ancho, DeclaracionDeRuta } from "./logica/migas.ts";
+import { MODULOS_CON_PANTALLAS, rutasDeModulos } from "./modulos.ts";
 import { PantallaAcceso, PantallaRetorno } from "./paginas/Acceso.tsx";
 import { NoEncontrada } from "./paginas/NoEncontrada.tsx";
-import { PaginaModulo } from "./paginas/PaginaModulo.tsx";
+import { FichaDeModulo, PaginaModulo } from "./paginas/PaginaModulo.tsx";
 import { Panorama } from "./paginas/Panorama.tsx";
 import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
-import { SoloLectura } from "./paginas/SoloLectura.tsx";
+import { SoloLecturaDeModulo } from "./paginas/SoloLectura.tsx";
 import { accesoPorVencimiento, exigirSesion } from "./sesion/guardas.ts";
 import { rutaDeRetorno } from "./sesion/retorno.ts";
 import { MOTIVOS_DE_ACCESO, type MotivoDeAcceso, type Sesion } from "./sesion/sesion.ts";
@@ -29,9 +29,10 @@ import { ProgresoDeNavegacion } from "./shell/BarraDeProgreso.tsx";
 import { Shell } from "./shell/Shell.tsx";
 
 // Rutas por código (sin generador). Las pantallas sin sesión cuelgan de la raíz; todo lo demás, del layout `_app`,
-// que exige sesión. Cada módulo que se habilite suma su subárbol bajo /modulos/<slug>; sus rutas de escritura usan
-// `exigirEscritura` como la de alta. Cada ruta con pantalla declara en `staticData` su tramo de las migas y su ancho
-// (lectura, el de siempre, o completo para tablas, mapas y tableros); los lee la shell (logica/migas.ts).
+// que exige sesión. Las páginas de los módulos no se escriben acá: el montaje (modulos.ts, ADR 0010) suma el subárbol
+// /modulos/<slug> de cada módulo con pantallas, con su guarda de escritura; los demás muestran su ficha en
+// /modulos/$slug. Cada ruta con pantalla declara en `staticData` su tramo de las migas y su ancho (lectura, el de
+// siempre, o completo para tablas, mapas y tableros); los lee la shell (logica/migas.ts).
 
 export type ContextoDeRutas = { sesion: Sesion };
 
@@ -155,15 +156,7 @@ const registroNuevo = createRoute({
 function ErrorDeEscritura({ error }: ErrorComponentProps) {
   const { slug } = getRouteApi("/_app/modulos/$slug/nuevo").useParams();
   if (!(error instanceof AccesoDeSoloLectura)) return <ErrorComponent error={error} />;
-  return (
-    <SoloLectura
-      volver={
-        <Link to="/modulos/$slug" params={{ slug }} className={clasesDeBoton("secundario")}>
-          Volver al módulo
-        </Link>
-      }
-    />
-  );
+  return <SoloLecturaDeModulo slug={slug} />;
 }
 
 const sistemaDeDiseno = createRoute({
@@ -183,11 +176,24 @@ const otra = createRoute({
   component: NoEncontrada,
 });
 
+/**
+ * Las páginas de los módulos con pantallas (ADR 0010); sin portada propia, `/modulos/<slug>` muestra la ficha. Sus
+ * caminos salen de los descriptores en tiempo de ejecución, así que no entran al tipo del árbol (`never[]`): si
+ * entraran como `AnyRoute`, el router perdería los tipos de todas las demás rutas. Se enlazan con `/modulos/$slug`.
+ */
+const modulosMontados = rutasDeModulos(app, MODULOS_CON_PANTALLAS, { portada: FichaDeModulo }) as never[];
+
 export const router = createRouter({
   routeTree: raiz.addChildren([
     acceso,
     retorno,
-    app.addChildren([panorama, modulo.addChildren([fichaDeModulo, registroNuevo]), sistemaDeDiseno, otra]),
+    app.addChildren([
+      panorama,
+      modulo.addChildren([fichaDeModulo, registroNuevo]),
+      ...modulosMontados,
+      sistemaDeDiseno,
+      otra,
+    ]),
   ]),
   // La sesión real la pasa main.tsx a RouterProvider.
   context: { sesion: undefined as unknown as Sesion },

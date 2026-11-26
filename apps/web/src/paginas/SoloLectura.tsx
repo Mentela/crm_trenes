@@ -1,11 +1,25 @@
-import { EstadoVacio, Panel, useUsuario } from "@crm/ui";
+import { clasesDeBoton, EstadoVacio, Panel, useUsuario } from "@crm/ui";
+import { Link } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import type { ReactNode } from "react";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 
+/** «Solo lectura» en una ruta de escritura de un módulo, con la vuelta a la portada del módulo. */
+export function SoloLecturaDeModulo({ slug }: { slug: string }) {
+  return (
+    <SoloLectura
+      volver={
+        <Link to="/modulos/$slug" params={{ slug }} className={clasesDeBoton("secundario")}>
+          Volver al módulo
+        </Link>
+      }
+    />
+  );
+}
+
 /**
  * Lo que ve quien no escribe al abrir una ruta de escritura (por ejemplo, desde un enlace copiado). La guarda
- * (sesion/guardas.ts) la muestra en lugar de la pantalla; la API rechaza la escritura igual (REQ-PLA-006).
+ * (`exigirEscritura` de @crm/ui) la muestra en lugar de la pantalla; la API rechaza la escritura igual (REQ-PLA-006).
  */
 export function SoloLectura({ volver }: { volver: ReactNode }) {
   const usuario = useUsuario();
