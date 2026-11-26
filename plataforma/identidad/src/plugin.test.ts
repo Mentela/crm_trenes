@@ -90,7 +90,7 @@ describe("rutas con permiso declarado", () => {
     const instancia = Fastify();
     app = instancia;
     await instancia.register(identidad, {
-      verificar: crearVerificador({ emisor: EMISOR }),
+      verificar: crearVerificador({ emisor: EMISOR, audiencia: "crm-api" }),
       auditarConsulta: async () => {},
     });
     instancia.register(async (hijo) => {
@@ -104,7 +104,7 @@ describe("rutas con permiso declarado", () => {
     app = instancia;
     instancia.get("/anterior", async () => ({ secreto: "dato" }));
     await instancia.register(identidad, {
-      verificar: crearVerificador({ emisor: EMISOR }),
+      verificar: crearVerificador({ emisor: EMISOR, audiencia: "crm-api" }),
       auditarConsulta: async () => {},
     });
     const respuesta = await instancia.inject({ method: "GET", url: "/anterior" });
@@ -174,6 +174,21 @@ describe("autenticación", () => {
     });
     expect(respuesta.statusCode).toBe(401);
   });
+
+  it("si Keycloak no responde, la request falla con 500 y no se atiende como anónima", async () => {
+    const instancia = Fastify();
+    app = instancia;
+    await instancia.register(identidad, {
+      verificar: async () => {
+        throw new Error("JWKS inalcanzable");
+      },
+      auditarConsulta: async () => {},
+    });
+    instancia.get("/privada", { config: { permiso: { accion: "leer", recurso: "x" } } }, async () => "dato");
+    const respuesta = await instancia.inject({ method: "GET", url: "/privada", headers: conToken("cualquiera") });
+    expect(respuesta.statusCode).toBe(500);
+    expect(respuesta.body).not.toContain("dato");
+  });
 });
 
 describe("autorización", () => {
@@ -238,7 +253,7 @@ describe("autorización", () => {
     const instancia = Fastify();
     app = instancia;
     await instancia.register(identidad, {
-      verificar: crearVerificador({ emisor: EMISOR }),
+      verificar: crearVerificador({ emisor: EMISOR, audiencia: "crm-api" }),
       auditarConsulta: async () => {},
     });
     instancia.get("/publica", { config: { permiso: "publico" } }, async (request) => usuarioDe(request));

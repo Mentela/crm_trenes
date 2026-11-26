@@ -20,8 +20,11 @@ export const tokenVencido = () =>
 export type OpcionesVerificador = {
   /** URL del realm, que es el `iss` de sus tokens: `http://localhost:8080/realms/crm`. */
   emisor: string;
-  /** Si se indica, el token tiene que tenerla en `aud` (el realm la agrega con un audience mapper). */
-  audiencia?: string;
+  /**
+   * El token tiene que tenerla en `aud` (el realm agrega `crm-api` con un audience mapper). Es obligatoria: sin ella
+   * se aceptaría un ID token o un token emitido para otro cliente del realm.
+   */
+  audiencia: string;
   /** Claves públicas. Por omisión, el JWKS del realm (`/protocol/openid-connect/certs`), con caché de jose. */
   claves?: JWTVerifyGetKey;
   reloj?: Reloj;
@@ -39,21 +42,33 @@ export function crearVerificador(opciones: OpcionesVerificador): Verificador {
     try {
       ({ payload: claims } = await jwtVerify(token, claves, {
         issuer: opciones.emisor,
-        ...(opciones.audiencia ? { audience: opciones.audiencia } : {}),
+        audience: opciones.audiencia,
         algorithms: ALGORITMOS,
         currentDate: reloj.ahora(),
         requiredClaims: ["exp", "sub"],
       }));
     } catch (error) {
       if (error instanceof errors.JWTExpired) throw tokenVencido();
+      if (esFallaDeInfraestructura(error)) throw error;
       throw noAutenticado();
     }
+    // Keycloak marca el access token con typ "Bearer"; un ID token ("ID") o de refresco no autoriza llamadas.
+    if (claims.typ !== undefined && claims.typ !== "Bearer") throw noAutenticado();
     try {
       return usuarioDesdeClaims(claims);
     } catch {
       throw noAutenticado("El token no trae los datos de identidad que hacen falta");
     }
   };
+}
+
+/**
+ * El JWKS del realm no respondió o respondió algo inválido: no es culpa del cliente. Se propaga para que salga como
+ * 500 y quede en el log, en vez de esconder la caída de Keycloak detrás de un 401 para todos.
+ */
+function esFallaDeInfraestructura(error: unknown): boolean {
+  if (error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid) return true;
+  return !(error instanceof errors.JOSEError);
 }
 
 function texto(claims: Record<string, unknown>, nombre: string): string | undefined {

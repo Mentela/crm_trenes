@@ -1,7 +1,8 @@
-import { relojFijo } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { errors } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 import { SIN_RESTRICCION } from "./permisos.ts";
-import { crearEmisorDePrueba, type EmisorDePrueba, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
+import { claimsDe, crearEmisorDePrueba, type EmisorDePrueba, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { crearVerificador, usuarioDesdeClaims } from "./verificador.ts";
 
 const EMISOR = "http://localhost:8080/realms/crm";
@@ -52,8 +53,48 @@ describe("verificación del token del realm crm", () => {
     await expect(verificador()(token)).rejects.toMatchObject({ estado: 401, codigo: "no-autenticado" });
   });
 
-  it("sin claves explícitas usa el JWKS del realm", () => {
-    expect(typeof crearVerificador({ emisor: EMISOR })).toBe("function");
+  it("un ID token (typ ID) no autoriza llamadas a la API", async () => {
+    const token = await emisor.firmar({ ...claimsDe(USUARIOS_DE_EJEMPLO.concesionario), typ: "ID" });
+    await expect(verificador()(token)).rejects.toMatchObject({ estado: 401, codigo: "no-autenticado" });
+  });
+
+  it("acepta el access token de Keycloak (typ Bearer)", async () => {
+    const token = await emisor.firmar({ ...claimsDe(USUARIOS_DE_EJEMPLO.cnrt), typ: "Bearer" });
+    await expect(verificador()(token)).resolves.toEqual(USUARIOS_DE_EJEMPLO.cnrt);
+  });
+
+  it("sin claves explícitas pide el JWKS al realm, y si el realm no responde no lo disfraza de 401", async () => {
+    // Puerto 9 (discard) en localhost: nadie escucha, la conexión se rechaza enseguida.
+    const emisorCaido = "http://127.0.0.1:9/realms/crm";
+    const verificar = crearVerificador({ emisor: emisorCaido, audiencia: emisor.audiencia });
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario, { emisor: emisorCaido });
+    const error = await verificar(token).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+  });
+
+  it("una clave que el JWKS no tiene es culpa del token: 401", async () => {
+    const verificar = crearVerificador({
+      emisor: EMISOR,
+      audiencia: emisor.audiencia,
+      claves: async () => {
+        throw new errors.JWKSNoMatchingKey();
+      },
+    });
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
+    await expect(verificar(token)).rejects.toMatchObject({ estado: 401 });
+  });
+
+  it("un JWKS que no responde a tiempo sale como falla de infraestructura", async () => {
+    const verificar = crearVerificador({
+      emisor: EMISOR,
+      audiencia: emisor.audiencia,
+      claves: async () => {
+        throw new errors.JWKSTimeout();
+      },
+    });
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
+    await expect(verificar(token)).rejects.toBeInstanceOf(errors.JWKSTimeout);
   });
 });
 
