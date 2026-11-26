@@ -14,7 +14,15 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseDocument, visit } from "yaml";
-import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
+import {
+  esArchivoDeRequisitos,
+  esDeControl,
+  evaluarPR,
+  parchesPorArchivo,
+  parsearTarea,
+  raiz,
+  separarOpciones,
+} from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
@@ -32,8 +40,15 @@ const salir = (objeto, codigo = 0) => {
   process.exit(codigo);
 };
 
+// stderr va al error (e.stderr), no a la consola: la salida de este script tiene que ser solo el JSON.
 const correr = (cmd, argumentos, opciones = {}) =>
-  execFileSync(cmd, argumentos, { cwd: raiz, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...opciones });
+  execFileSync(cmd, argumentos, {
+    cwd: raiz,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+    ...opciones,
+  });
 // Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv).
 const git = (...a) =>
   correr("git", [
@@ -76,7 +91,10 @@ try {
     );
   if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
     salir({ ok: false, error: "--integrar exige --revisado <sha de 40>" }, 2);
-  const gh = (...a) => correr("gh", [...a, "--repo", repo.nameWithOwner]);
+  const gh = (...a) => {
+    const { args: argumentos, opciones } = separarOpciones(a);
+    return correr("gh", [...argumentos, "--repo", repo.nameWithOwner], opciones);
+  };
 
   // 1. Confianza: este código tiene que ser el de origin/desarrollo.
   git("fetch", "origin", "desarrollo", "--quiet");
