@@ -5,8 +5,8 @@ import { Boton } from "../componentes/Boton.tsx";
 type Props = { tecla: string; ref: Ref<HTMLDialogElement> };
 
 /**
- * Hoja de atajos de teclado (abre con «?» o con «Ayuda» al pie de la barra). Lista solo los atajos que ya andan; el
- * del menú de comandos se suma con T0-34.
+ * Hoja de atajos de teclado (abre con «?», con «Ayuda» al pie de la barra o desde el menú de comandos). Lista solo los
+ * atajos que ya andan: ⌘K, ⌘B y «?» (docs/diseno/layout-panel.md §3). Ninguno es de una sola letra que pise un campo.
  */
 export function HojaDeAtajos({ tecla, ref }: Props) {
   const titulo = useId();
@@ -34,6 +34,13 @@ export function HojaDeAtajos({ tecla, ref }: Props) {
         </Boton>
       </div>
       <dl className="atajos__lista">
+        <div className="atajos__fila">
+          <dt>Abrir el menú de comandos</dt>
+          <dd>
+            <kbd className="tecla">{tecla}</kbd>
+            <kbd className="tecla">K</kbd>
+          </dd>
+        </div>
         <div className="atajos__fila">
           <dt>Contraer o expandir la barra lateral</dt>
           <dd>

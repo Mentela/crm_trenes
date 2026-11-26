@@ -141,7 +141,7 @@ test("las migas son navegables y cada ruta usa su ancho", async ({ page }) => {
   const main = await page.getByRole("main").boundingBox();
   const cabecera = await page.getByRole("banner").boundingBox();
   expect(Math.round(main?.width ?? 0)).toBe(Math.round(cabecera?.width ?? 0));
-  // La cabecera tiene el disparador de búsqueda (llega con T0-34) y la hora oficial.
+  // La cabecera tiene el disparador del menú de comandos (T0-34) y la hora oficial.
   await expect(page.getByRole("banner").getByRole("button", { name: /Buscar/ })).toBeVisible();
   await expect(page.getByRole("banner").getByRole("timer", { name: /Hora oficial/ })).toBeVisible();
 });

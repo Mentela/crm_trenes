@@ -27,6 +27,15 @@ export function esAtajoDeLateral(e: Tecla): boolean {
   return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === "b";
 }
 
+/**
+ * ⌘K en Mac, Ctrl+K en el resto: el menú de comandos abre desde cualquier lado, también con el foco en un campo. Si el
+ * campo ya usa ⌘K para lo suyo y lo atendió (preventDefault), el menú no se mete.
+ */
+export function esAtajoDeComandos(e: Tecla & Pick<KeyboardEvent, "defaultPrevented">): boolean {
+  if (e.defaultPrevented) return false;
+  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === "k";
+}
+
 const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 /** «?» abre la hoja de atajos, salvo que se esté escribiendo: ningún atajo de una letra pisa un campo. */

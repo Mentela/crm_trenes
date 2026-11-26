@@ -3,6 +3,10 @@
 // ve solo lo suyo; técnico 10.2: la CNRT ve todo, en solo lectura). Es interfaz: quien filtra de verdad es la API,
 // con el alcance del token que valida @crm/identidad.
 
+import { coincide } from "../logica/texto.ts";
+
+export { coincide };
+
 /** Una dimensión del alcance sin restricción (el `*` de Keycloak). El mismo valor que en @crm/identidad. */
 export const SIN_RESTRICCION = "sin-restriccion";
 
@@ -81,22 +85,6 @@ export function opcionesDeAlcance({ lineas, ramales }: AlcancePermitido): Opcion
     for (const ramal of ramalesPermitidos) opciones.push(opcion(linea, ramal, linea.nombre));
   }
   return { opciones, ramalesPendientes: todosLosRamales };
-}
-
-/** Minúsculas y sin tildes: «Martín» = «martin». */
-const normalizar = (texto: string) =>
-  texto
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLocaleLowerCase("es-AR");
-
-/** El texto contiene cada palabra de la consulta, sin mirar tildes ni mayúsculas. Sin consulta, coincide. */
-export function coincide(texto: string, consulta: string): boolean {
-  const normalizado = normalizar(texto);
-  return normalizar(consulta)
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((p) => normalizado.includes(p));
 }
 
 /** Las opciones que contienen cada palabra de la consulta en la línea, el ramal o la sigla. */
