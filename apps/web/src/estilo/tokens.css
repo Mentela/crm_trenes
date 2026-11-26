@@ -61,6 +61,10 @@
   /* Velo detrás del menú de módulos en el teléfono. */
   --velo: rgba(15, 23, 42, 0.5);
 
+  /* Pulso de la hora oficial en la cabecera clara: el azul de acción (se recalcula con el del tema). */
+  --pulso-accion: color-mix(in srgb, var(--accion) 45%, transparent);
+  --pulso-accion-0: color-mix(in srgb, var(--accion) 0%, transparent);
+
   /* ---------- Sombras ---------- */
   --sombra: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.04);
   --sombra-alta: 0 2px 4px rgba(15, 23, 42, 0.04), 0 12px 32px -8px rgba(15, 23, 42, 0.14);
@@ -97,6 +101,8 @@
   --texto-banda: 16px;
   --texto-banda-titulo: 17px;
   --texto-banda-chico: 11.5px;
+  --texto-identidad: 15px;
+  --texto-tecla: 11px;
 
   --peso-normal: 400;
   --peso-medio: 500;
@@ -166,6 +172,15 @@
   --alto-logo: 26px;
   --alto-isologo: 24px;
   --alto-separador: 24px;
+  /* Marco tipo panel (T0-32): cabecera fina, ítem de la barra lateral (más bajo que un botón para que los 19
+     destinos entren sin scroll a 900 px de alto), reloj de la cabecera, baldosa de previ y avatar de la cuenta. */
+  --alto-cabecera: 52px;
+  --alto-nav: 30px;
+  --alto-reloj-cabecera: 28px;
+  --alto-tecla: 18px;
+  --baldosa: 32px;
+  --alto-isologo-baldosa: 18px;
+  --avatar: 28px;
 
   --icono: 16px;
   --icono-trazo: 1.6;
@@ -182,6 +197,10 @@
 
   --ancho-pagina: 1240px;
   --ancho-lateral: 288px;
+  --ancho-lateral-colapsada: 56px;
+  /* Ancho de cada control en la barra colapsada: la columna menos su margen. */
+  --ancho-icono-lateral: 40px;
+  --ancho-miga: 240px;
   --ancho-aside: 360px;
   --ancho-ficha: 148px;
   --ancho-cajon: min(320px, 86vw);
@@ -218,6 +237,7 @@
     --alto-control: var(--area-tactil);
     --alto-control-chico: var(--area-tactil);
     --alto-campo: var(--area-tactil);
+    --alto-nav: var(--area-tactil);
     --texto-campo: var(--texto-campo-tactil);
   }
 }

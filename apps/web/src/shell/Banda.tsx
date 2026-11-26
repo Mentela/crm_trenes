@@ -1,12 +1,12 @@
-import { Link } from "@tanstack/react-router";
 import { Moon } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Boton } from "../componentes/Boton.tsx";
-import { aplicarTema, type Tema, temaGuardado } from "./tema.ts";
+import { Boton, type TamanoBoton } from "../componentes/Boton.tsx";
+import { useTema } from "./tema.ts";
+import "./banda.css";
 
-function ContenidoDeMarca() {
+/** Logo de previ y nombre del sistema, en la banda de las pantallas sin sesión (sin enlace: no hay a dónde ir). */
+export function Marca() {
   return (
-    <>
+    <span className="banda__marca">
       {/* El alto lo fija la banda (tokens); el ancho sale de la proporción del SVG. */}
       <img className="banda__logo" src="/marca/previ-blanco.svg" alt="previ" />
       <img className="banda__isologo" src="/marca/previ-isologo-blanco.svg" alt="previ" />
@@ -15,39 +15,34 @@ function ContenidoDeMarca() {
         <b>CRM ferroviario</b>
         <span className="banda__lineas">Belgrano · San Martín · Urquiza</span>
       </span>
-    </>
+    </span>
   );
 }
 
-/** Logo de previ y nombre del sistema. Con sesión es un enlace al panorama; en el acceso, solo la firma. */
-export function Marca({ enlace = true }: { enlace?: boolean }) {
-  if (!enlace) {
-    return (
-      <span className="banda__marca">
-        <ContenidoDeMarca />
-      </span>
-    );
-  }
-  return (
-    <Link to="/" className="banda__marca">
-      <ContenidoDeMarca />
-    </Link>
-  );
-}
+type PropsDelConmutador = {
+  className?: string;
+  /** Clase del texto «Tema oscuro»: en la barra lateral es un rótulo (tooltip); en la banda, texto visible. */
+  claseDelTexto?: string;
+  tamano?: TamanoBoton;
+};
 
 /** Conmutador del tema nocturno: la elección queda en este navegador. */
-export function ConmutadorDeTema() {
-  const [tema, setTema] = useState<Tema>(temaGuardado);
-  useEffect(() => aplicarTema(tema), [tema]);
+export function ConmutadorDeTema({
+  className = "banda__tema",
+  claseDelTexto = "banda__tema-texto",
+  tamano,
+}: PropsDelConmutador) {
+  const [tema, setTema] = useTema();
   return (
     <Boton
       variante="fantasma"
-      className="banda__tema"
+      tamano={tamano}
+      className={className}
       icono={<Moon aria-hidden="true" />}
       aria-pressed={tema === "oscuro"}
       onClick={() => setTema(tema === "oscuro" ? "claro" : "oscuro")}
     >
-      <span className="banda__tema-texto">Tema oscuro</span>
+      <span className={claseDelTexto}>Tema oscuro</span>
     </Boton>
   );
 }

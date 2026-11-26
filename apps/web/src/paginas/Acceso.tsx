@@ -16,7 +16,7 @@ export function MarcoDeAcceso({ children }: { children: ReactNode }) {
   return (
     <div className="acceso">
       <header className="banda">
-        <Marca enlace={false} />
+        <Marca />
         <span className="banda__espacio" />
         <ConmutadorDeTema />
       </header>
