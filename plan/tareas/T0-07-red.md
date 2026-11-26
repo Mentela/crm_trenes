@@ -3,7 +3,7 @@ id: T0-07
 titulo: Red: ramal y km como fuente de verdad, PostGIS
 etapa: 0
 modulo: plataforma/red
-estado: bloqueada
+estado: lista
 depende: [T0-02]
 requisitos: [REQ-PLA-007]
 requiere_humano: false
@@ -71,3 +71,14 @@ Test Files  1 failed | 11 passed (12) · Tests  1 failed | 151 passed (152)
 
 - `plataforma/red` y el futuro `modulos/red` (PLAN.md) migrarían los dos el esquema `red` (el migrador deriva el esquema del nombre de la carpeta) y `descubrirFuentes` lo rechaza. Hay que decidir el nombre del esquema del módulo antes de crearlo.
 - REQ-RED (T0-21) pide coordenadas «en POSGAR 07 (faja que corresponda)»: esta tarea fija la faja 5 (EPSG 5347) como dice su objetivo; la salida por faja (EPSG 5343 a 5349 según la longitud) se suma en la etapa 1.
+
+### Desbloqueo (2026-11-26, sesión principal)
+
+El test de `plataforma/db` que compartía base ya usa una base propia (PR «db: el test del monorepo real usa su propia base»). Para retomar sin rehacer el trabajo: el código completo está en el ref de la PR #13, que GitHub conserva aunque la rama se borró.
+
+```bash
+git fetch origin pull/13/head
+git cherry-pick 8c64cc1 c84330f   # tests en rojo y paquete @crm/red
+```
+
+Después `pnpm install` y `pnpm verificar` con tu base `crm_t0_07`. Revisá que el cherry-pick no traiga cambios fuera de `plataforma/red` y de este archivo.
