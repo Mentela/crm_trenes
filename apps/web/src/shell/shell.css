@@ -493,6 +493,28 @@
   align-items: center;
 }
 
+/* ---------- Pantallas táctiles ---------- */
+
+/* Los enlaces que no son botones también llegan al área táctil mínima (los botones, los campos y los ítems de la
+   navegación ya la toman de --alto-control y --alto-campo en tokens.css). La marca ocupa todo el alto de la banda
+   y el enlace del pie crece sin cambiar su texto. */
+@media (pointer: coarse), (max-width: 959px) {
+  .banda__marca {
+    align-self: stretch;
+    min-height: var(--area-tactil);
+  }
+
+  .pie {
+    align-items: center;
+  }
+
+  .pie__enlace {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--area-tactil);
+  }
+}
+
 /* ---------- Teléfono y tableta angosta ---------- */
 
 @media (max-width: 959px) {

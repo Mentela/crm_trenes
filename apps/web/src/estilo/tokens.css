@@ -83,6 +83,10 @@
   --texto-cuerpo: 14px;
   --texto-control: 13.5px;
   --texto-control-chico: 12.5px;
+  /* Valor escrito en un campo: el cuerpo en escritorio; 16 px en pantallas táctiles (iOS acerca la vista al
+     enfocar un campo de menos de 16 px y saca de contexto a quien está cargando). */
+  --texto-campo: var(--texto-cuerpo);
+  --texto-campo-tactil: 16px;
   --texto-etiqueta: 12.5px;
   --texto-leyenda: 12px;
   --texto-dato: 14px;
@@ -152,6 +156,9 @@
   --alto-control: 34px;
   --alto-control-chico: 28px;
   --alto-campo: 36px;
+  /* Área táctil mínima en pantallas táctiles (WCAG 2.2, 2.5.5 AAA): las cuadrillas operan con guantes o en
+     movimiento. Con puntero grueso los controles de arriba pasan a medir esto (ver el bloque táctil). */
+  --area-tactil: 44px;
   --alto-insignia: 22px;
   --alto-banda: 58px;
   --alto-banda-movil: 52px;
@@ -201,6 +208,18 @@
   --curva-salida: cubic-bezier(0.16, 1, 0.3, 1);
 
   color-scheme: light;
+}
+
+/* Pantallas táctiles: puntero grueso (teléfono, tableta o notebook táctil) o ancho de teléfono. Botón, botón chico
+   y campo llegan al área táctil mínima; el resto del sistema (tipografía, rellenos, radios) no cambia, y en
+   escritorio con mouse todo conserva su tamaño visual. Lo mide e2e/tactil.spec.ts a 375 y 1280 px. */
+@media (pointer: coarse), (max-width: 959px) {
+  :root {
+    --alto-control: var(--area-tactil);
+    --alto-control-chico: var(--area-tactil);
+    --alto-campo: var(--area-tactil);
+    --texto-campo: var(--texto-campo-tactil);
+  }
 }
 
 /* Modo nocturno: mismos roles, grafito casi negro, estados más luminosos y lavados al 14 %. */

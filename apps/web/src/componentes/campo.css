@@ -17,6 +17,7 @@
   width: 100%;
   height: var(--alto-campo);
   padding: 0 var(--esp-2-75);
+  font-size: var(--texto-campo);
   border-radius: var(--r);
   border: var(--borde) solid var(--filete-2);
   background: var(--superficie);
