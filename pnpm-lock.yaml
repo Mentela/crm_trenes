@@ -94,6 +94,21 @@ importers:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
 
+  apps/worker:
+    dependencies:
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      pg-boss:
+        specifier: 12.38.1
+        version: 12.38.1(@opentelemetry/api@1.10.0)
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+
   plataforma/archivos:
     dependencies:
       '@aws-sdk/client-s3':
