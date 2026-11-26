@@ -14,6 +14,7 @@ import {
 import { useEffect } from "react";
 import { clasesDeBoton } from "./componentes/Boton.tsx";
 import { moduloPorSlug } from "./logica/catalogo.ts";
+import type { Ancho, DeclaracionDeRuta } from "./logica/migas.ts";
 import { PantallaAcceso, PantallaRetorno } from "./paginas/Acceso.tsx";
 import { NoEncontrada } from "./paginas/NoEncontrada.tsx";
 import { PaginaModulo } from "./paginas/PaginaModulo.tsx";
@@ -28,7 +29,8 @@ import { Shell } from "./shell/Shell.tsx";
 
 // Rutas por código (sin generador). Las pantallas sin sesión cuelgan de la raíz; todo lo demás, del layout `_app`,
 // que exige sesión. Cada módulo que se habilite suma su subárbol bajo /modulos/<slug>; sus rutas de escritura usan
-// `exigirEscritura` como la de alta.
+// `exigirEscritura` como la de alta. Cada ruta con pantalla declara en `staticData` su tramo de las migas y su ancho
+// (lectura, el de siempre, o completo para tablas, mapas y tableros); los lee la shell (logica/migas.ts).
 
 export type ContextoDeRutas = { sesion: Sesion };
 
@@ -93,15 +95,23 @@ const app = createRoute({
   notFoundComponent: NoEncontrada,
 });
 
-const panorama = createRoute({ getParentRoute: () => app, path: "/", component: Panorama });
+const panorama = createRoute({
+  getParentRoute: () => app,
+  path: "/",
+  staticData: { miga: "Panorama", ancho: "completo" },
+  component: Panorama,
+});
 
 const modulo = createRoute({
   getParentRoute: () => app,
   path: "/modulos/$slug",
+  staticData: { miga: (params) => (params.slug ? moduloPorSlug(params.slug)?.nombre : undefined) },
   beforeLoad: ({ params }) => {
     if (!moduloPorSlug(params.slug)) throw notFound();
   },
   component: Outlet,
+  // El módulo que no existe se resuelve acá, dentro de la shell (si sube a `_app`, reemplaza el marco entero).
+  notFoundComponent: NoEncontrada,
 });
 
 const fichaDeModulo = createRoute({ getParentRoute: () => modulo, path: "/", component: PaginaModulo });
@@ -110,6 +120,7 @@ const fichaDeModulo = createRoute({ getParentRoute: () => modulo, path: "/", com
 const registroNuevo = createRoute({
   getParentRoute: () => modulo,
   path: "/nuevo",
+  staticData: { miga: "Nuevo registro" },
   beforeLoad: ({ context }) => exigirEscritura(context.sesion.usuario()),
   component: RegistroNuevo,
   errorComponent: ErrorDeEscritura,
@@ -132,11 +143,17 @@ function ErrorDeEscritura({ error }: ErrorComponentProps) {
 const sistemaDeDiseno = createRoute({
   getParentRoute: () => app,
   path: "/sistema-de-diseno",
+  staticData: { miga: "Sistema de diseño" },
   component: SistemaDeDiseno,
 });
 
 /** Cualquier otra dirección: «no encontramos esta página», dentro de la shell y con sesión. */
-const otra = createRoute({ getParentRoute: () => app, path: "$", component: NoEncontrada });
+const otra = createRoute({
+  getParentRoute: () => app,
+  path: "$",
+  staticData: { miga: "Página no encontrada" },
+  component: NoEncontrada,
+});
 
 export const router = createRouter({
   routeTree: raiz.addChildren([
@@ -158,5 +175,9 @@ export function alVencerLaSesion(): Promise<void> {
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+  interface StaticDataRouteOption {
+    miga?: DeclaracionDeRuta["miga"];
+    ancho?: Ancho;
   }
 }

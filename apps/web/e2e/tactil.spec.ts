@@ -3,13 +3,16 @@ import { conSesionIniciada } from "./oidc-falso.ts";
 
 // Áreas táctiles (T0-19): en el teléfono, cada control base mide al menos 44 × 44 px (WCAG 2.2, 2.5.5 AAA; lo piden
 // las cuadrillas que operan con guantes o en movimiento). En escritorio los controles conservan su tamaño visual
-// (34 px el botón, 28 el chico, 36 el campo y el ítem de navegación 34; apps/web/DESIGN.md).
+// (34 px el botón, 28 el chico, 36 el campo y el ítem de navegación 30, para que la barra lateral entre sin scroll a
+// 900 px de alto; apps/web/DESIGN.md).
 
 const MINIMO_TACTIL = 44;
 
 // Controles base del design system: botones (también los enlaces con forma de botón), campos, enlaces de la
-// navegación, la marca de la banda (enlace al panorama) y el enlace del pie.
-const CONTROLES_BASE = ".boton, .campo__control, .nav__enlace, .banda__marca, .pie__enlace";
+// navegación, la marca de la banda del acceso, la identidad de la barra lateral (enlaces al panorama), el «atrás» y
+// la búsqueda de la cabecera, y el enlace del pie.
+const CONTROLES_BASE =
+  ".boton, .campo__control, .nav__enlace, .banda__marca, .identidad, .cabecera__vuelta, .buscar, .pie__enlace";
 
 const esTelefono = (page: Page) => (page.viewportSize()?.width ?? 0) < 960;
 
@@ -72,31 +75,31 @@ test.describe("con sesión", () => {
       expect(await altos(page, "main .boton:not(.boton--chico)")).toEqual([34]);
       expect(await altos(page, "main .boton--chico")).toEqual([28]);
       expect(await altos(page, "main .campo__control")).toEqual([36]);
-      expect(await altos(page, ".shell__lateral .nav__enlace")).toEqual([34]);
+      expect(await altos(page, ".marco__lateral .nav__enlace")).toEqual([30]);
       return;
     }
 
     // Los botones de la sección (siete), los de estados y tablas, los cuatro campos, la banda y el pie.
     await todosTactiles(page.getByRole("main"), 15);
-    // «Módulos», la marca, el conmutador de tema y «Salir».
-    await todosTactiles(page.getByRole("banner"), 4);
+    // «Menú», «atrás» (al panorama) y «Buscar».
+    await todosTactiles(page.getByRole("banner"), 3);
     await todosTactiles(page.getByRole("contentinfo"), 1);
   });
 
-  test("en el teléfono, el menú de módulos tiene enlaces y cierre de 44 × 44 px", async ({ page }) => {
+  test("en el teléfono, el menú tiene enlaces, cuenta y cierre de 44 × 44 px", async ({ page }) => {
     await page.goto("/");
-    const abrir = page.getByRole("button", { name: "Módulos" });
+    const abrir = page.getByRole("button", { name: "Menú" });
     if (!esTelefono(page)) {
-      // En escritorio no hay menú: la navegación lateral está a la vista con sus ítems de 34 px.
+      // En escritorio no hay menú: la barra lateral está a la vista con sus ítems de 30 px.
       await expect(abrir).toBeHidden();
-      expect(await altos(page, ".shell__lateral .nav__enlace")).toEqual([34]);
+      expect(await altos(page, ".marco__lateral .nav__enlace")).toEqual([30]);
       return;
     }
     await abrir.click();
-    const menu = page.getByRole("dialog", { name: "Módulos" });
+    const menu = page.getByRole("dialog", { name: "Menú" });
     await expect(menu).toBeVisible();
-    // Los 19 enlaces de navegación más «Cerrar», que es un botón chico.
-    await todosTactiles(menu, 20);
+    // Los 19 enlaces de navegación, la identidad, «Cerrar», «Ayuda», el tema y «Salir» (botones chicos).
+    await todosTactiles(menu, 24);
   });
 });
 

@@ -1,7 +1,7 @@
 import { useAhora } from "../componentes/useAhora.ts";
 import { horaOficial } from "../logica/hora.ts";
 
-/** Reloj de la banda: hora oficial de Argentina (UTC−3), la misma para todos los que miran el sistema. */
+/** Reloj de la cabecera: hora oficial de Argentina (UTC−3), la misma para todos los que miran el sistema. */
 export function HoraOficial() {
   const ahora = useAhora(1000);
   const { horas, minutos, segundos } = horaOficial(ahora);

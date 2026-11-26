@@ -1,9 +1,22 @@
-/* Shell: banda de previ (la identidad del proveedor), navegación por módulo y columna de informe. */
+/* Marco tipo panel (T0-32, docs/diseno/layout-panel.md): barra lateral a todo el alto con la identidad de previ,
+   colapsable a una columna de íconos; cabecera fina con migas, búsqueda y hora oficial; contenido de lectura o
+   completo. En el teléfono la barra abre como panel. */
 
-.shell {
+.marco {
   min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: var(--ancho-lateral) minmax(0, 1fr);
+  transition: grid-template-columns var(--dur-media) var(--curva-salida);
+}
+
+.marco--colapsada {
+  grid-template-columns: var(--ancho-lateral-colapsada) minmax(0, 1fr);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marco {
+    transition: none;
+  }
 }
 
 /* ---------- Saltar al contenido ---------- */
@@ -12,300 +25,287 @@
   position: absolute;
   top: var(--esp-3);
   left: var(--esp-3);
-  z-index: 30;
+  z-index: 50;
   padding: var(--esp-2) var(--esp-3);
   border-radius: var(--r);
   background: var(--superficie);
   color: var(--tinta);
   font-size: var(--texto-control);
   font-weight: var(--peso-medio);
-  box-shadow: var(--sombra-alta);
   transform: translateY(calc(-100% - var(--esp-6)));
 }
 
+/* La sombra va solo cuando se ve: escondido arriba, su difuminado asomaría sobre la barra clara. */
 .saltar:focus {
   transform: none;
+  box-shadow: var(--sombra-alta);
 }
 
-/* ---------- Banda de previ ---------- */
+/* ---------- Teclas ---------- */
 
-.banda {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: var(--esp-4);
-  height: var(--alto-banda);
-  padding: 0 var(--esp-4) 0 var(--esp-5);
-  background: var(--previ-noche);
-  color: var(--banda-texto);
-  box-shadow: inset 0 calc(var(--borde) * -1) 0 color-mix(in oklab, var(--previ-celeste) 30%, var(--previ-noche));
-}
-
-.banda :focus-visible {
-  outline-color: var(--previ-celeste);
-}
-
-.banda .boton--fantasma {
-  color: var(--banda-texto);
-}
-
-.banda .boton--fantasma:hover:not(:disabled) {
-  background: var(--banda-hover);
-  color: var(--banda-texto);
-}
-
-.banda .boton--fantasma[aria-pressed="true"] {
-  background: var(--banda-hover);
-}
-
-.banda__menu {
-  display: none;
-}
-
-.banda__marca {
-  display: flex;
-  align-items: center;
-  gap: var(--esp-3-5);
-  min-width: 0;
-  color: var(--banda-texto);
-  text-decoration: none;
-}
-
-.banda__logo {
-  display: block;
-  height: var(--alto-logo);
-  width: auto;
-}
-
-.banda__isologo {
-  display: none;
-  height: var(--alto-isologo);
-  width: auto;
-}
-
-.banda__filete {
-  flex: none;
-  width: var(--borde);
-  height: var(--alto-separador);
-  background: color-mix(in oklab, var(--previ-celeste) 50%, transparent);
-}
-
-.banda__titulo {
-  display: flex;
-  align-items: baseline;
-  min-width: 0;
-  white-space: nowrap;
-  font-family: var(--fuente-previ);
-  font-size: var(--texto-banda);
-  line-height: var(--interlinea-justa);
-  color: var(--banda-texto-2);
-}
-
-.banda__titulo b {
-  font-size: var(--texto-banda-titulo);
-  font-weight: var(--peso-banda);
-  letter-spacing: var(--tracking-titulo);
-  color: var(--banda-texto);
-}
-
-.banda__lineas {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.banda__lineas::before {
-  content: "·";
-  margin: 0 var(--esp-2-25);
-  font-weight: var(--peso-fuerte);
-  color: var(--previ-celeste);
-}
-
-.banda__espacio {
-  flex: 1;
-}
-
-/* Hora oficial: píldora de vidrio celeste con un pulso que late. */
-.hora-oficial {
-  flex: none;
+.tecla {
   display: inline-flex;
   align-items: center;
-  gap: var(--esp-2-5);
-  height: var(--alto-reloj-banda);
-  padding: 0 var(--esp-3-5) 0 var(--esp-3);
-  border-radius: var(--r-pildora);
-  background: color-mix(in oklab, var(--previ-celeste) 9%, transparent);
-  box-shadow: inset 0 0 0 var(--borde) var(--banda-filete);
-  white-space: nowrap;
-}
-
-.hora-oficial__pulso {
-  width: var(--punto-reloj);
-  height: var(--punto-reloj);
-  border-radius: 50%;
-  background: var(--previ-celeste);
-  animation: hora-late var(--dur-pulso) ease-out infinite;
-}
-
-@keyframes hora-late {
-  0% {
-    box-shadow: 0 0 0 0 var(--pulso-celeste);
-  }
-  70% {
-    box-shadow: 0 0 0 var(--pulso-radio) var(--pulso-celeste-0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 var(--pulso-celeste-0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hora-oficial__pulso {
-    animation: none;
-  }
-}
-
-.hora-oficial__hora {
-  font-family: var(--fuente-previ);
-  font-size: var(--texto-banda);
-  font-weight: var(--peso-fuerte);
+  justify-content: center;
+  min-width: var(--alto-tecla);
+  height: var(--alto-tecla);
+  padding: 0 var(--esp-1);
+  border: var(--borde) solid var(--filete-2);
+  border-radius: var(--r-hoja);
+  background: var(--superficie);
+  color: var(--tenue);
+  font-family: var(--fuente-sans);
+  font-size: var(--texto-tecla);
+  font-weight: var(--peso-medio);
   line-height: var(--interlinea-justa);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: var(--tracking-banda);
 }
 
-.hora-oficial__segundos {
-  font-size: var(--texto-cuerpo);
-  font-weight: var(--peso-medio);
-  color: var(--previ-celeste);
+.tecla--rotulo {
+  border-color: color-mix(in srgb, var(--superficie) 30%, transparent);
+  background: transparent;
+  color: inherit;
 }
 
-.hora-oficial__zona {
-  padding-left: var(--esp-2-5);
-  border-left: var(--borde) solid var(--banda-filete);
-  font-size: var(--texto-banda-chico);
-  font-weight: var(--peso-medio);
-  letter-spacing: var(--tracking-banda);
-  color: color-mix(in oklab, var(--previ-celeste) 80%, var(--banda-texto));
-}
+/* ---------- Barra lateral ---------- */
 
-/* Sesión: quién está conectado (nombre y rol) y «Salir». */
-.banda__usuario {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-  max-width: var(--ancho-columna-amplia);
-  padding-left: var(--esp-4);
-  border-left: var(--borde) solid var(--banda-filete);
-  line-height: var(--interlinea-titulo);
-  white-space: nowrap;
-}
-
-/* Un nombre o una lista de roles largos se cortan con puntos suspensivos: la banda no se desborda. */
-.banda__usuario-nombre,
-.banda__usuario-rol {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.banda__usuario-nombre {
-  font-size: var(--texto-control);
-  font-weight: var(--peso-medio);
-  color: var(--banda-texto);
-}
-
-.banda__usuario-rol {
-  font-size: var(--texto-leyenda);
-  color: var(--banda-texto-2);
-}
-
-/* ---------- Cuerpo: navegación y columna ---------- */
-
-.shell__cuerpo {
-  flex: 1;
-  display: grid;
-  grid-template-columns: var(--ancho-lateral) minmax(0, 1fr);
-}
-
-.shell__lateral {
+.marco__lateral {
   position: sticky;
-  top: var(--alto-banda);
-  height: calc(100dvh - var(--alto-banda));
-  overflow-y: auto;
+  top: 0;
+  z-index: 25;
+  height: 100dvh;
+  min-width: 0;
   background: var(--superficie);
   border-right: var(--borde) solid var(--filete);
 }
 
-.shell__columna {
+.lateral {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
 }
 
-.shell__contenido {
-  flex: 1;
-  width: 100%;
-  max-width: var(--ancho-pagina);
-  margin: 0 auto;
-  padding: var(--esp-8) var(--esp-8) var(--esp-18);
+.lateral__cabeza {
   display: flex;
   flex-direction: column;
-  gap: var(--esp-6);
+  gap: var(--esp-2);
+  padding: var(--esp-2) var(--esp-3) var(--esp-1-5);
 }
 
-.shell__contenido:focus {
-  outline: none;
-}
-
-.pie {
-  width: 100%;
-  max-width: var(--ancho-pagina);
-  margin: 0 auto;
-  padding: var(--esp-4-5) var(--esp-8) var(--esp-7);
+/* Identidad de previ: baldosa azul noche con el isologo blanco, sin recolorear, y el nombre del sistema. */
+.identidad {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--esp-2) var(--esp-4);
-  border-top: var(--borde) solid var(--filete);
-  font-size: var(--texto-etiqueta);
-  color: var(--tenue);
+  align-items: center;
+  gap: var(--esp-2-5);
+  min-width: 0;
+  padding: var(--esp-0-5);
+  border-radius: var(--r);
+  color: var(--tinta);
+  text-decoration: none;
 }
 
-.pie__enlace {
-  color: var(--tinta-2);
+.identidad__baldosa {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--baldosa);
+  height: var(--baldosa);
+  border-radius: var(--r);
+  background: var(--previ-noche);
+  box-shadow: inset 0 0 0 var(--borde) var(--banda-filete);
 }
 
-.pie__enlace:hover {
+.identidad__isologo {
+  display: block;
+  height: var(--alto-isologo-baldosa);
+  width: auto;
+}
+
+.identidad__texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: var(--interlinea-titulo);
+}
+
+.identidad__nombre {
+  font-family: var(--fuente-previ);
+  font-size: var(--texto-identidad);
+  font-weight: var(--peso-banda);
+  letter-spacing: var(--tracking-titulo);
+  color: var(--titulo);
+  white-space: nowrap;
+  transition: color var(--dur-rapida);
+}
+
+.identidad:hover .identidad__nombre {
   color: var(--tinta);
 }
 
-/* ---------- Navegación por módulo ---------- */
+.identidad__lineas {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* Lugar del selector de alcance (T0-33): por ahora dice el alcance que rige, sin forma de control. */
+.alcance {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  min-width: 0;
+  padding: var(--esp-1) var(--esp-2-5);
+  border-radius: var(--r);
+  background: var(--superficie-2);
+}
+
+.alcance__icono.lucide {
+  color: var(--sutil);
+}
+
+.alcance__texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: var(--interlinea-titulo);
+}
+
+.alcance__linea {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.alcance__ramal {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* La navegación se desplaza sola si no entra; identidad, alcance y pie quedan fijos. */
+.lateral__desplazable {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.lateral__pie {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-0-5);
+  padding: var(--esp-1-5) var(--esp-3);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.lateral__acciones {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-0-5);
+}
+
+.lateral__ayuda {
+  margin-right: auto;
+  padding-left: var(--esp-2);
+  color: var(--tinta-2);
+}
+
+.lateral__ayuda .tecla {
+  margin-left: var(--esp-1);
+}
+
+/* Botones de solo ícono del pie: cuadrados, con el nombre en un rótulo. */
+.lateral__icono {
+  width: var(--alto-control-chico);
+  padding: 0;
+}
+
+.lateral__icono[aria-pressed="true"] {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.cuenta {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2);
+  min-width: 0;
+}
+
+.cuenta__quien {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2-5);
+  min-width: 0;
+  padding: var(--esp-0-75) var(--esp-0-5);
+}
+
+.cuenta__avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--avatar);
+  height: var(--avatar);
+  border-radius: 50%;
+  background: var(--accion-suave);
+  color: var(--accion-tinta);
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-banda);
+}
+
+.cuenta__texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: var(--interlinea-titulo);
+}
+
+/* Un nombre o una lista de roles largos se cortan con puntos suspensivos: la barra no se desborda. */
+.cuenta__nombre,
+.cuenta__rol {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cuenta__nombre {
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.cuenta__rol {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* ---------- Navegación por área ---------- */
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: var(--esp-0-5);
-  padding: var(--esp-4) var(--esp-3) var(--esp-6);
+  padding: var(--esp-1) var(--esp-3);
 }
 
 .nav__grupo {
-  margin-top: var(--esp-4);
+  margin-top: var(--esp-2);
 }
 
 .nav__area {
-  padding: 0 var(--esp-2-5) var(--esp-1-5);
+  padding: 0 var(--esp-2-5) var(--esp-0-5);
   font-size: var(--texto-leyenda);
   font-weight: var(--peso-medio);
+  line-height: var(--interlinea-titulo);
   color: var(--tenue);
 }
 
 .nav__lista {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--esp-0-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -315,7 +315,7 @@
   display: flex;
   align-items: center;
   gap: var(--esp-2-5);
-  min-height: var(--alto-control);
+  min-height: var(--alto-nav);
   padding: 0 var(--esp-2-5);
   border-radius: var(--r);
   color: var(--tinta-2);
@@ -342,10 +342,12 @@
   color: var(--tinta);
 }
 
+/* Destino actual: fondo sutil, texto más pesado y un filete de 2 px del azul de acción a la izquierda. */
 .nav__enlace[aria-current="page"] {
   background: var(--superficie-2);
   color: var(--tinta);
   font-weight: var(--peso-medio);
+  box-shadow: inset var(--borde-grueso) 0 0 0 var(--accion);
 }
 
 .nav__enlace[aria-current="page"] svg.lucide {
@@ -367,7 +369,370 @@
   color: var(--tenue);
 }
 
-/* ---------- Menú de módulos en el teléfono ---------- */
+/* ---------- Barra colapsada: una columna de íconos ---------- */
+
+.lateral--colapsada .lateral__cabeza {
+  align-items: center;
+  padding-inline: var(--esp-2);
+}
+
+.lateral--colapsada .identidad__texto,
+.lateral--colapsada .nav__etapa,
+.lateral--colapsada .nav__area,
+.lateral--colapsada .lateral__ayuda .tecla {
+  position: absolute;
+  width: var(--borde);
+  height: var(--borde);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.lateral--colapsada .alcance {
+  justify-content: center;
+  width: var(--ancho-icono-lateral);
+  min-height: var(--alto-control);
+  padding: 0;
+}
+
+.lateral--colapsada .nav {
+  padding-inline: var(--esp-2);
+}
+
+.lateral--colapsada .nav__grupo {
+  margin-top: var(--esp-1);
+  padding-top: var(--esp-1);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.lateral--colapsada .nav__enlace {
+  justify-content: center;
+  padding: 0;
+}
+
+.lateral--colapsada .lateral__pie {
+  align-items: center;
+  padding-inline: var(--esp-2);
+}
+
+.lateral--colapsada .lateral__acciones,
+.lateral--colapsada .cuenta {
+  flex-direction: column;
+  gap: var(--esp-0-5);
+}
+
+.lateral--colapsada .lateral__ayuda {
+  width: var(--alto-control-chico);
+  margin: 0;
+  padding: 0;
+}
+
+.lateral--colapsada .cuenta__quien {
+  flex: none;
+  padding: var(--esp-0-5) 0;
+}
+
+/* ---------- Rótulos: el nombre de un control de solo ícono, como tooltip ----------
+   El texto sigue en el control (es su nombre accesible) y se ve al pasar o enfocar. Va con position: fixed y su
+   posición estática, así no lo recorta el desplazamiento de la barra: queda centrado sobre el control y se corre a
+   su derecha la mitad de su propio ancho, la mitad del control y una separación. */
+
+.rotulo,
+.lateral--colapsada .nav__nombre,
+.lateral--colapsada .alcance__texto,
+.lateral--colapsada .lateral__ayuda-texto,
+.lateral--colapsada .cuenta__texto {
+  position: fixed;
+  z-index: 40;
+  display: inline-flex;
+  flex-direction: row;
+  flex: none;
+  align-items: center;
+  gap: var(--esp-2);
+  width: max-content;
+  min-width: 0;
+  max-width: none;
+  padding: var(--esp-1) var(--esp-2);
+  overflow: visible;
+  border-radius: var(--r-chico);
+  background: var(--tinta);
+  color: var(--superficie);
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-medio);
+  line-height: var(--interlinea-titulo);
+  letter-spacing: normal;
+  white-space: nowrap;
+  box-shadow: var(--sombra-alta);
+  opacity: 0;
+  pointer-events: none;
+  /* Los botones del pie miden lo que el botón chico; los ítems de la barra colapsada, el ancho de la columna. */
+  translate: calc(50% + var(--alto-control-chico) / 2 + var(--esp-3)) 0;
+  transition: opacity var(--dur-rapida);
+}
+
+.lateral--colapsada .nav__nombre,
+.lateral--colapsada .alcance__texto,
+.lateral--colapsada .cuenta__texto {
+  translate: calc(50% + var(--ancho-icono-lateral) / 2 + var(--esp-3)) 0;
+}
+
+:focus-visible > .rotulo,
+.lateral--colapsada :focus-visible > .nav__nombre,
+.lateral--colapsada :focus-visible > .lateral__ayuda-texto {
+  opacity: 1;
+}
+
+/* Al pasar, solo con un puntero que pasa: en una pantalla táctil el «hover» queda pegado después de tocar. */
+@media (hover: hover) {
+  :hover > .rotulo,
+  .lateral--colapsada :hover > .nav__nombre,
+  .lateral--colapsada .alcance:hover > .alcance__texto,
+  .lateral--colapsada :hover > .lateral__ayuda-texto,
+  .lateral--colapsada .cuenta__quien:hover > .cuenta__texto {
+    opacity: 1;
+  }
+}
+
+/* En el rótulo, las dos líneas de alcance y cuenta van una al lado de la otra y en el color del rótulo. */
+.lateral--colapsada .alcance__texto > *,
+.lateral--colapsada .cuenta__texto > * {
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.lateral--colapsada .alcance__ramal,
+.lateral--colapsada .cuenta__rol {
+  opacity: 0.8;
+}
+
+/* ---------- Columna: cabecera, contenido y pie ---------- */
+
+.marco__columna {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cabecera {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--esp-3);
+  height: var(--alto-cabecera);
+  padding: 0 var(--esp-4) 0 var(--esp-6);
+  background: var(--superficie);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.cabecera__menu,
+.cabecera__vuelta,
+.cabecera__titulo {
+  display: none;
+}
+
+.cabecera__espacio {
+  flex: 1;
+}
+
+/* Migas: «Alcance › Módulo › Pantalla». Los tramos con enlace se acortan; el último nunca. */
+.migas {
+  min-width: 0;
+}
+
+.migas__lista {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--texto-control);
+  letter-spacing: var(--tracking-control);
+}
+
+.migas__tramo {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.migas__tramo:last-child {
+  flex: none;
+}
+
+.migas__separador.lucide {
+  margin: 0 var(--esp-1);
+  color: var(--sutil);
+}
+
+.migas__enlace {
+  max-width: var(--ancho-miga);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--esp-1) var(--esp-1-5);
+  border-radius: var(--r-chico);
+  color: var(--tenue);
+  text-decoration: none;
+  transition:
+    background var(--dur-rapida),
+    color var(--dur-rapida);
+}
+
+.migas__enlace:hover {
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+
+.migas__recorte {
+  padding: 0 var(--esp-1);
+  color: var(--tenue);
+}
+
+.migas__actual {
+  padding: var(--esp-1) var(--esp-1-5);
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+  overflow-wrap: anywhere;
+}
+
+/* Disparador del menú de comandos (T0-34): deshabilitado hasta que exista. */
+/* No se achica: en una cabecera angosta ceden las migas (con puntos suspensivos), no la búsqueda ni el reloj. */
+.buscar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  height: var(--alto-control);
+  min-width: var(--alto-control);
+  padding: 0 var(--esp-1-5) 0 var(--esp-2-5);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r);
+  background: var(--superficie-2);
+  color: var(--tenue);
+  font-size: var(--texto-control);
+  cursor: not-allowed;
+}
+
+.buscar__icono {
+  color: var(--sutil);
+}
+
+.buscar__texto {
+  min-width: var(--ancho-minimo-columna);
+  text-align: left;
+}
+
+/* Hora oficial: la de Argentina (UTC−3), chica, con un pulso del azul de acción. */
+.hora-oficial {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  height: var(--alto-reloj-cabecera);
+  padding: 0 var(--esp-2-5);
+  border-radius: var(--r-pildora);
+  box-shadow: inset 0 0 0 var(--borde) var(--filete);
+  white-space: nowrap;
+}
+
+.hora-oficial__pulso {
+  width: var(--punto);
+  height: var(--punto);
+  border-radius: 50%;
+  background: var(--accion);
+  animation: hora-late var(--dur-pulso) ease-out infinite;
+}
+
+@keyframes hora-late {
+  0% {
+    box-shadow: 0 0 0 0 var(--pulso-accion);
+  }
+  70% {
+    box-shadow: 0 0 0 var(--punto) var(--pulso-accion-0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 var(--pulso-accion-0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hora-oficial__pulso {
+    animation: none;
+  }
+}
+
+.hora-oficial__hora {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  line-height: var(--interlinea-justa);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-dato);
+  color: var(--tinta);
+}
+
+.hora-oficial__segundos {
+  color: var(--tenue);
+}
+
+.hora-oficial__zona {
+  padding-left: var(--esp-2);
+  border-left: var(--borde) solid var(--filete);
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* Contenido: de lectura (hasta el ancho de página) o completo (tablas, mapas, tableros). */
+.marco__contenido {
+  flex: 1;
+  width: 100%;
+  max-width: var(--ancho-pagina);
+  margin: 0 auto;
+  padding: var(--esp-8) var(--esp-8) var(--esp-18);
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-6);
+}
+
+.marco__contenido[data-ancho="completo"] {
+  max-width: none;
+}
+
+.marco__contenido:focus {
+  outline: none;
+}
+
+.pie {
+  width: 100%;
+  max-width: var(--ancho-pagina);
+  margin: 0 auto;
+  padding: var(--esp-4-5) var(--esp-8) var(--esp-7);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--esp-2) var(--esp-4);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.marco__columna[data-ancho="completo"] .pie {
+  max-width: none;
+}
+
+.pie__enlace {
+  color: var(--tinta-2);
+}
+
+.pie__enlace:hover {
+  color: var(--tinta);
+}
+
+/* ---------- Panel del teléfono ---------- */
 
 .cajon {
   margin: 0;
@@ -412,7 +777,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--esp-2-5) var(--esp-3) var(--esp-2-5) var(--esp-4-5);
+  padding: var(--esp-1) var(--esp-2) var(--esp-1) var(--esp-4-5);
   background: var(--superficie);
   border-bottom: var(--borde) solid var(--filete);
 }
@@ -423,30 +788,68 @@
   letter-spacing: var(--tracking-chico);
 }
 
-.cajon .nav {
-  padding-top: var(--esp-2);
+/* En el panel todo se desplaza junto: no hay alto fijo que repartir. */
+.cajon .lateral {
+  height: auto;
 }
 
-/* En el teléfono, quién está conectado va arriba del menú (la banda no tiene lugar). */
-.cajon__usuario {
+.cajon .lateral__desplazable {
+  overflow: visible;
+}
+
+/* ---------- Hoja de atajos ---------- */
+
+.atajos {
+  width: min(var(--ancho-aside), calc(100vw - var(--esp-8)));
+  padding: 0;
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-dialogo);
+  background: var(--superficie);
+  color: var(--tinta);
+  box-shadow: var(--sombra-alta);
+}
+
+.atajos::backdrop {
+  background: var(--velo);
+}
+
+.atajos__cabeza {
   display: flex;
-  flex-direction: column;
-  gap: var(--esp-0-5);
-  margin: var(--esp-3) var(--esp-3) 0;
-  padding: var(--esp-2-5) var(--esp-3);
-  border-radius: var(--r);
-  background: var(--superficie-2);
-  line-height: var(--interlinea-titulo);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--esp-2) var(--esp-2) var(--esp-2) var(--esp-4-5);
+  border-bottom: var(--borde) solid var(--filete);
 }
 
-.cajon__usuario-nombre {
+.atajos__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+}
+
+.atajos__lista {
+  margin: 0;
+  padding: var(--esp-2) var(--esp-4-5) var(--esp-3);
+}
+
+.atajos__fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-4);
+  padding: var(--esp-2-5) 0;
+  border-bottom: var(--borde) solid var(--filete);
   font-size: var(--texto-control);
-  font-weight: var(--peso-medio);
 }
 
-.cajon__usuario-rol {
-  font-size: var(--texto-leyenda);
-  color: var(--tenue);
+.atajos__fila:last-child {
+  border-bottom: 0;
+}
+
+.atajos__fila dd {
+  display: flex;
+  gap: var(--esp-1);
+  margin: 0;
 }
 
 /* ---------- Encabezado de página ---------- */
@@ -493,81 +896,137 @@
   align-items: center;
 }
 
+/* Pestañas de un módulo: debajo del encabezado y pegadas bajo la cabecera al hacer scroll. */
+.pestanas {
+  position: sticky;
+  top: var(--alto-cabecera);
+  z-index: 10;
+  display: flex;
+  gap: var(--esp-1);
+  margin-top: calc(var(--esp-6) * -1);
+  overflow-x: auto;
+  border-bottom: var(--borde) solid var(--filete);
+  background: var(--fondo);
+}
+
+.pestanas a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--alto-control);
+  padding: 0 var(--esp-3);
+  border-bottom: var(--borde-grueso) solid transparent;
+  color: var(--tenue);
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pestanas a:hover {
+  color: var(--tinta);
+}
+
+.pestanas a[aria-current="page"] {
+  border-bottom-color: var(--accion);
+  color: var(--tinta);
+}
+
 /* ---------- Pantallas táctiles ---------- */
 
-/* Los enlaces que no son botones también llegan al área táctil mínima (los botones, los campos y los ítems de la
-   navegación ya la toman de --alto-control y --alto-campo en tokens.css). La marca ocupa todo el alto de la banda
-   y el enlace del pie crece sin cambiar su texto. */
+/* El enlace del pie crece sin cambiar su texto hasta el área táctil mínima; los botones, los campos y los ítems de
+   la navegación ya la toman de --alto-control, --alto-campo y --alto-nav en tokens.css. */
 @media (pointer: coarse), (max-width: 959px) {
-  .banda__marca {
-    align-self: stretch;
-    min-height: var(--area-tactil);
-  }
-
   .pie {
     align-items: center;
   }
 
-  .pie__enlace {
+  .pie__enlace,
+  .cabecera__vuelta,
+  .identidad {
     display: inline-flex;
     align-items: center;
     min-height: var(--area-tactil);
+  }
+
+  .lateral__icono,
+  .lateral--colapsada .lateral__ayuda {
+    width: var(--alto-control-chico);
+  }
+}
+
+/* ---------- Escritorio angosto: la búsqueda se acorta para dejarle lugar a las migas ---------- */
+
+@media (max-width: 1199px) {
+  .buscar__texto {
+    min-width: 0;
   }
 }
 
 /* ---------- Teléfono y tableta angosta ---------- */
 
 @media (max-width: 959px) {
-  .banda {
-    height: var(--alto-banda-movil);
-    gap: var(--esp-2);
-    padding: 0 var(--esp-2);
+  .marco,
+  .marco--colapsada {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .banda__menu {
-    display: inline-flex;
-  }
-
-  .banda__logo,
-  .banda__lineas,
-  .hora-oficial,
-  .banda__usuario {
+  .marco__lateral,
+  .migas,
+  .hora-oficial {
     display: none;
   }
 
-  .banda__isologo {
-    display: block;
+  .cabecera {
+    gap: var(--esp-1);
+    padding: 0 var(--esp-1);
   }
 
-  .banda__marca {
-    gap: var(--esp-2-5);
-  }
-
-  .banda__tema,
-  .banda__salir {
+  .cabecera__menu {
+    display: inline-flex;
     width: var(--alto-control);
     padding: 0;
   }
 
-  .banda__tema-texto,
-  .banda__salir-texto {
+  .cabecera__vuelta {
+    justify-content: center;
+    width: var(--area-tactil);
+    margin-left: calc(var(--esp-1) * -1);
+    border-radius: var(--r);
+    color: var(--tinta-2);
+  }
+
+  .cabecera__titulo {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-left: var(--esp-1);
+    font-size: var(--texto-titulo-chico);
+    font-weight: var(--peso-fuerte);
+    letter-spacing: var(--tracking-chico);
+  }
+
+  .buscar {
+    justify-content: center;
+    width: var(--alto-control);
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .buscar__texto,
+  .buscar .tecla {
     position: absolute;
     width: var(--borde);
+    min-width: 0;
     height: var(--borde);
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
   }
 
-  .shell__cuerpo {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .shell__lateral {
-    display: none;
-  }
-
-  .shell__contenido {
+  .marco__contenido {
     padding: var(--esp-5) var(--esp-4) var(--esp-12);
     gap: var(--esp-5);
   }
@@ -578,5 +1037,20 @@
 
   .encabezado__titulo {
     font-size: var(--texto-titular-movil);
+  }
+
+  /* Las insignias y acciones de la página bajan a su propio renglón: la bajada usa todo el ancho. */
+  .encabezado__texto {
+    flex-basis: 100%;
+  }
+
+  /* En el panel, el pie de la barra respira más: los controles miden 44 px de alto, y los de solo ícono un poco más
+     de ancho, para que el panel, que entra deslizándose, nunca los deje por debajo de 44 px por un redondeo. */
+  .cajon .lateral__pie {
+    padding-block: var(--esp-2);
+  }
+
+  .cajon .lateral__icono {
+    width: var(--esp-12);
   }
 }

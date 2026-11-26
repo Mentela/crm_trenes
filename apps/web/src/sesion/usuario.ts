@@ -69,10 +69,22 @@ export function puedeEscribir(usuario: UsuarioWeb | null): boolean {
   return !usuario.roles.some((rol) => ROLES_WEB[rol].soloLectura);
 }
 
-/** Los roles en palabras, para la banda: «CNRT · solo lectura», «Concesionario». */
+/** Los roles en palabras, para la cuenta: «CNRT · solo lectura», «Concesionario». */
 export function nombreDeRoles(usuario: UsuarioWeb): string {
   if (usuario.roles.length === 0) return "Sin rol asignado";
   const nombres = usuario.roles.map((rol) => ROLES_WEB[rol].nombre);
   const lista = new Intl.ListFormat("es-AR", { type: "conjunction" }).format(nombres);
   return puedeEscribir(usuario) ? lista : `${lista} · solo lectura`;
+}
+
+/** Iniciales para el avatar de la cuenta: la primera letra del nombre y la del apellido («Centro de Control» → CC). */
+export function iniciales(nombre: string): string {
+  const palabras = nombre.trim().split(/\s+/).filter(Boolean);
+  const primera = palabras[0];
+  if (!primera) return "?";
+  const ultima = palabras.length > 1 ? palabras.at(-1) : undefined;
+  return [primera, ultima]
+    .filter((p): p is string => Boolean(p))
+    .map((p) => p.charAt(0).toLocaleUpperCase("es-AR"))
+    .join("");
 }

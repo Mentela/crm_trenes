@@ -1,0 +1,139 @@
+/* Banda de previ de las pantallas sin sesión (acceso y retorno de Keycloak): ahí no hay barra lateral, y la firma de
+   previ va en una banda a todo el ancho. Con sesión, la identidad vive arriba de la barra lateral (shell.css). */
+
+.banda {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--esp-4);
+  height: var(--alto-banda);
+  padding: 0 var(--esp-4) 0 var(--esp-5);
+  background: var(--previ-noche);
+  color: var(--banda-texto);
+  box-shadow: inset 0 calc(var(--borde) * -1) 0 color-mix(in oklab, var(--previ-celeste) 30%, var(--previ-noche));
+}
+
+.banda :focus-visible {
+  outline-color: var(--previ-celeste);
+}
+
+.banda .boton--fantasma {
+  color: var(--banda-texto);
+}
+
+.banda .boton--fantasma:hover:not(:disabled) {
+  background: var(--banda-hover);
+  color: var(--banda-texto);
+}
+
+.banda .boton--fantasma[aria-pressed="true"] {
+  background: var(--banda-hover);
+}
+
+.banda__marca {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-3-5);
+  min-width: 0;
+  color: var(--banda-texto);
+  text-decoration: none;
+}
+
+.banda__logo {
+  display: block;
+  height: var(--alto-logo);
+  width: auto;
+}
+
+.banda__isologo {
+  display: none;
+  height: var(--alto-isologo);
+  width: auto;
+}
+
+.banda__filete {
+  flex: none;
+  width: var(--borde);
+  height: var(--alto-separador);
+  background: color-mix(in oklab, var(--previ-celeste) 50%, transparent);
+}
+
+.banda__titulo {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+  font-family: var(--fuente-previ);
+  font-size: var(--texto-banda);
+  line-height: var(--interlinea-justa);
+  color: var(--banda-texto-2);
+}
+
+.banda__titulo b {
+  font-size: var(--texto-banda-titulo);
+  font-weight: var(--peso-banda);
+  letter-spacing: var(--tracking-titulo);
+  color: var(--banda-texto);
+}
+
+.banda__lineas {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.banda__lineas::before {
+  content: "·";
+  margin: 0 var(--esp-2-25);
+  font-weight: var(--peso-fuerte);
+  color: var(--previ-celeste);
+}
+
+.banda__espacio {
+  flex: 1;
+}
+
+/* La marca ocupa todo el alto de la banda en pantallas táctiles (área táctil de 44 px, T0-19). */
+@media (pointer: coarse), (max-width: 959px) {
+  .banda__marca {
+    align-self: stretch;
+    min-height: var(--area-tactil);
+  }
+}
+
+@media (max-width: 959px) {
+  .banda {
+    height: var(--alto-banda-movil);
+    gap: var(--esp-2);
+    padding: 0 var(--esp-2);
+  }
+
+  .banda__logo,
+  .banda__lineas {
+    display: none;
+  }
+
+  .banda__isologo {
+    display: block;
+  }
+
+  .banda__marca {
+    gap: var(--esp-2-5);
+    padding-left: var(--esp-2);
+  }
+
+  .banda__tema {
+    width: var(--alto-control);
+    padding: 0;
+  }
+
+  .banda__tema-texto {
+    position: absolute;
+    width: var(--borde);
+    height: var(--borde);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

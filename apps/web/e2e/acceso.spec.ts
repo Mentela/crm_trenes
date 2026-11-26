@@ -34,11 +34,11 @@ async function ingresarComo(page: Page, usuario: NombreDeUsuario, boton = "Ingre
   await page.getByRole("button", { name: "Iniciar sesión" }).click();
 }
 
-/** Nombre y rol de quien está conectado: en la banda (escritorio) o arriba del menú de módulos (teléfono). */
+/** Nombre y rol de quien está conectado: al pie de la barra lateral (escritorio) o del menú (teléfono). */
 async function quienSoy(page: Page) {
-  if (!esTelefono(page)) return page.getByRole("banner").locator(".banda__usuario");
-  await page.getByRole("button", { name: "Módulos" }).click();
-  return page.getByRole("dialog", { name: "Módulos" }).locator(".cajon__usuario");
+  if (!esTelefono(page)) return page.getByRole("complementary", { name: "Barra lateral" }).locator(".cuenta");
+  await page.getByRole("button", { name: "Menú" }).click();
+  return page.getByRole("dialog", { name: "Menú" }).locator(".cuenta");
 }
 
 let keycloak: KeycloakFalso;
@@ -76,8 +76,8 @@ test("login con el usuario de ejemplo del concesionario y logout", async ({ page
   await expect(usuario).toContainText("Concesionario");
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
-  if (esTelefono(page)) await page.keyboard.press("Escape");
 
+  // «Salir» está con la cuenta: en el teléfono, dentro del menú que quedó abierto.
   await page.getByRole("button", { name: "Salir" }).click();
   await expect(page).toHaveURL(/\/acceso\?motivo=salida/);
   await expect(page.getByRole("status").filter({ hasText: "Cerraste la sesión" })).toBeVisible();
