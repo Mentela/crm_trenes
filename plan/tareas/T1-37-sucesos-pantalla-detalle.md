@@ -18,7 +18,7 @@ Detalle del suceso con sus relojes, avisos, normalización y convenio de pasajer
 - Usa los componentes, tokens y el cliente `pedir` de `@crm/ui` (nunca `apps/web`); se diseña y pule con la skill `impeccable` y `/delta4c-dev:ui`, con `apps/web/PRODUCT.md` y `apps/web/DESIGN.md` como contexto.
 - Tests de componentes (`// @vitest-environment jsdom`) que cubren cargando, vacío, error y éxito, el recorrido con teclado y los roles y nombres ARIA; funciona a 375 y 1280 px.
 - Exporta sus páginas como descriptores (`DescriptorDePagina`: ruta, tramo del breadcrumb, ancho, permiso y componente diferido) desde `src/web/index.ts`. Montarlas en `apps/web` y el e2e son otra tarea.
-- Los datos reservados no aparecen para un rol sin permiso, y su consulta pasa por la ruta que audita.
+- Los datos reservados no aparecen para ningún rol: la pantalla muestra solo cuántos hay (testigos, víctimas, descargos) sin su contenido. Su lectura es T1-87.
 
 ## Fuentes
 
@@ -29,3 +29,4 @@ Detalle del suceso con sus relojes, avisos, normalización y convenio de pasajer
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): la pantalla no muestra datos reservados; su lectura queda en T1-87.

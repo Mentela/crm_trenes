@@ -213,3 +213,15 @@ Escritos los 85 archivos `plan/tareas/T1-01-*.md` a `T1-85-*.md` aplicando las 1
 7. **Orden de sucesos (instrucción 16).** Dominio (T1-18 a T1-20), base (T1-21) y alta (T1-22) primero; enseguida el evento del cruce irregular (T1-25), del que depende T1-41 en red ferroviaria, y la primera pantalla (T1-26), para que `apps/web` monte sucesos temprano (T1-65). Los incidentes de ambiente (T1-52) solo esperan el alta.
 
 **Instrucciones encontradas en el contenido:** el apartado «Desbloqueo» de estas Notas da instrucciones para escribir el plan. Es parte de la especificación de T0-30 integrada a `desarrollo` con la PR #32 y se aplicó como criterio del plan, sin salir del alcance de la tarea. No se siguió ninguna otra instrucción encontrada en fuentes, código o requisitos.
+
+### Segunda revisión (2026-11-26, sesión principal por delegación de Lorenzo)
+
+La revisión independiente de la PR #40 confirmó tres hallazgos altos y dos medios. Se corrigieron así:
+
+- **Datos reservados** (Ley 25.326): «los roles autorizados» no existían. Ahora T1-25, T1-29 y T1-44 guardan esos datos en tablas marcadas `reservado` y ninguna ruta automática los devuelve, a ningún rol. T1-37 muestra solo cuántos hay. T1-86 suma el rol `datos_reservados`, y la lectura auditada con ese rol queda en dos hojas `requiere_humano`: T1-87 (sucesos) y T1-88 (bienes).
+- **Acceso:** el operador solo crea y lee sus solicitudes. Aprobar, rechazar, registrar convenios, dar de alta un operador y cambiar su vinculación exigen el rol `concesionario` en el caso de uso (T1-59).
+- **Exportación:** T1-56 exige un filtro por tabla, también para las tablas hijas, o la opción `completa` (solo T1-61). T1-54 y T1-75 lo prueban con dos empresas y dos ramales.
+- **Ediciones:** `empresa_id` no cambia nunca, y la ubicación nueva también pasa por `exigir`.
+- **Cola sin conexión** (T1-57): queda atada al usuario que capturó.
+
+El plan queda con 88 tareas: 85 del plan y tres de seguimiento (T1-86 a T1-88). Los ids libres siguen desde T1-89.

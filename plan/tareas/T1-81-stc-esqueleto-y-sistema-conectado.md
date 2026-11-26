@@ -22,7 +22,7 @@ Crear `modulos/stc` con la configuración del sistema conectado de cada línea y
 - Cada línea tiene un sistema conectado (STC de BCyL, alternativo o simulador) con instrumento (licencia o contrato), vigencia y fecha desde la que rige; cada cambio queda auditado.
 - Una función pura dice si la configuración permite arrancar en producción (falla con simulador o licencia vencida); el control del arranque lo hace `apps/api` en T1-84.
 - La licencia avisa a 90 y 30 días del vencimiento con un reloj de `@crm/plazos` (tarea programada en `src/worker.ts`; la registra T1-85).
-- Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el sistema conectado de la línea y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el sistema conectado de la línea.
+- Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el sistema conectado de la línea y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. En una edición, `empresa_id` no cambia nunca, y si cambian la línea o el ramal el caso de uso llama también `exigir(usuario, "escribir", …)` sobre la ubicación nueva (test: mover un registro a un ramal fuera del alcance se rechaza). Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el sistema conectado de la línea.
 - Deja REQ-STC-002 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-85.
 
 ## Fuentes
@@ -34,3 +34,4 @@ Crear `modulos/stc` con la configuración del sistema conectado de cada línea y
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.

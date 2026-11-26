@@ -23,7 +23,7 @@ Crear `modulos/bienes` con el maestro de bienes versionado y su alta, que rechaz
 - El alta rechaza un bien sin clase (una de las cinco), línea, tipo y ubicación (ramal y km, o coordenadas para inmuebles; vehículos y máquinas por línea).
 - Cada cambio crea una versión con autor y fecha y el inventario se reconstruye tal como estaba en cualquier fecha pasada.
 - La fábrica del módulo recibe `{ consultasDeRed }`; un bien en un tramo fuera del anexo I se rechaza salvo que tenga registrado un acto de afectación del Concedente (tests con implementación en memoria del puerto).
-- Rutas de alta, edición y consulta a una fecha con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el bien y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el bien.
+- Rutas de alta, edición y consulta a una fecha con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el bien y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. En una edición, `empresa_id` no cambia nunca, y si cambian la línea o el ramal el caso de uso llama también `exigir(usuario, "escribir", …)` sobre la ubicación nueva (test: mover un registro a un ramal fuera del alcance se rechaza). Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el bien.
 - Pasa REQ-BIE-001 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Deja REQ-BIE-008 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-45.
 
@@ -37,3 +37,4 @@ Crear `modulos/bienes` con el maestro de bienes versionado y su alta, que rechaz
 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.

@@ -23,7 +23,7 @@ Crear `modulos/ambiente` con los puntos y pasivos de la línea de base, cada uno
 - Cada punto tiene línea, ramal y km, coordenadas POSGAR 07, descripción y al menos una foto con huella SHA-256; la fecha, hora y posición de captura salen del archivo o del dispositivo, no de la carga; un punto sin foto no entra; una foto tomada después de la TdP no respalda el estado previo.
 - Cada pasivo tiene tipo de un catálogo cerrado (otro, con descripción obligatoria), ramal y km de inicio y fin, extensión estimada y fotos con huella.
 - La base rechaza el DELETE y cada registro lleva su fecha de conservación (fin de la concesión más 10 años).
-- Rutas de alta y consulta con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el punto o el pasivo y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el punto o el pasivo.
+- Rutas de alta y consulta con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el punto o el pasivo y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. En una edición, `empresa_id` no cambia nunca, y si cambian la línea o el ramal el caso de uso llama también `exigir(usuario, "escribir", …)` sobre la ubicación nueva (test: mover un registro a un ramal fuera del alcance se rechaza). Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar el punto o el pasivo.
 - Pasa REQ-AMB-001 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Deja REQ-AMB-002 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-47.
 - Deja REQ-AMB-021 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-54.
@@ -38,3 +38,4 @@ Crear `modulos/ambiente` con los puntos y pasivos de la línea de base, cada uno
 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.

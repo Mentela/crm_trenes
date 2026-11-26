@@ -17,7 +17,7 @@ Exportar el expediente de un suceso para la JST u otra autoridad y todo el módu
 
 - La exportación de un expediente incluye documentos, evidencias con huella, comunicaciones e historial de auditoría; incluye datos reservados solo si se registra la autoridad y el motivo, y queda auditada.
 - La exportación completa del módulo incluye sucesos, expedientes, evidencias y registros emitidos con huellas verificables.
-- La exportación de un expediente carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de armarla; la del módulo filtra por el alcance de quien la pide (`filtroDeAlcance` en SQL) y no incluye datos reservados (opción por omisión de T1-56). Test con un usuario de otra empresa que recibe 404 y no ve nada ajeno.
+- La exportación de un expediente carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de armarla; la del módulo filtra por el alcance de quien la pide (`filtroDeAlcance` en SQL) y no incluye datos reservados (opción por omisión de T1-56). Test con datos de dos empresas y dos ramales: un usuario de una no recibe nada de la otra ni del otro ramal, **tampoco en las tablas hijas** (filtradas por su camino hasta la tabla raíz, con el filtro obligatorio de T1-56).
 - Pasa REQ-SUC-016 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-21, T1-23), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-017 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
@@ -30,3 +30,4 @@ Exportar el expediente de un suceso para la JST u otra autoridad y todo el módu
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): filtro por alcance también en las tablas hijas.

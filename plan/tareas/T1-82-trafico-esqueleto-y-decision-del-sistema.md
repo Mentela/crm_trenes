@@ -22,7 +22,7 @@ Crear `modulos/trafico` con la decisión por línea sobre el sistema de tráfico
 - Por línea se registra la decisión (mantener BCyL con licencias o sistema alternativo), su fecha y la constancia de la comunicación a la AC con su huella.
 - Un reloj desde la firma del contrato avisa antes del día 120 y antes de la TdP si falta la comunicación (tarea programada en `src/worker.ts`; la registra T1-85).
 - La matriz de cumplimiento del técnico 9.2 y 9.3 lista cada inciso con los REQ que lo cubren y su estado, generada desde `plan/requisitos/TRA.md` y los demás archivos de requisitos.
-- Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan la decisión de la línea y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar la decisión de la línea.
+- Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan la decisión de la línea y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir (`config.permiso` solo mira el rol); el alta toma la empresa del usuario autenticado, nunca del cuerpo, y rechaza una línea o un ramal fuera de su alcance. En una edición, `empresa_id` no cambia nunca, y si cambian la línea o el ramal el caso de uso llama también `exigir(usuario, "escribir", …)` sobre la ubicación nueva (test: mover un registro a un ramal fuera del alcance se rechaza). Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar la decisión de la línea.
 - Deja REQ-TRA-002 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T1-85.
 
 ## Fuentes
@@ -34,3 +34,4 @@ Crear `modulos/trafico` con la decisión por línea sobre el sistema de tráfico
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
