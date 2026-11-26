@@ -80,6 +80,8 @@ herramientas/            # chequeo de límites, trazabilidad, próximas tareas
 
 Ejemplo canónico de cada patrón: [plataforma/nucleo/src/errores.ts](../plataforma/nucleo/src/errores.ts) (errores), [apps/api/src/salud.ts](../apps/api/src/salud.ts) (ruta con test). Cada etapa 0 agrega el suyo y lo anota acá.
 
+Web (T0-10): componente base con sus estados y test de componente [apps/web/src/componentes/Tabla.tsx](../apps/web/src/componentes/Tabla.tsx) (con `componentes.test.tsx`), lógica de pantalla pura [apps/web/src/logica/plazo.ts](../apps/web/src/logica/plazo.ts), tokens [apps/web/src/estilo/tokens.css](../apps/web/src/estilo/tokens.css) (los verifica `tokens.test.ts`), página con consulta y estados [apps/web/src/paginas/Panorama.tsx](../apps/web/src/paginas/Panorama.tsx) y e2e con axe a 375 y 1280 px [apps/web/e2e/shell.spec.ts](../apps/web/e2e/shell.spec.ts). Contexto de diseño: [apps/web/PRODUCT.md](../apps/web/PRODUCT.md) y [apps/web/DESIGN.md](../apps/web/DESIGN.md).
+
 ## Flujo de datos y reglas
 
 - **Toda escritura pasa por la capa `aplicacion/` del módulo**, dentro de una transacción que también escribe la auditoría y el evento en el outbox. La usan la web, la API externa y los agentes por igual.
