@@ -1,0 +1,172 @@
+/* Pantallas sin sesión: la portada del informe. La banda de previ arriba, la acción de ingresar a la izquierda
+   con su encabezado de doble filete y, al lado, qué ve cada cuenta. */
+
+.acceso {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.acceso__cuerpo {
+  flex: 1;
+  width: 100%;
+  max-width: var(--ancho-pagina);
+  margin: 0 auto;
+  padding: var(--esp-18) var(--esp-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--ancho-aside));
+  gap: var(--esp-12);
+  align-items: start;
+}
+
+.acceso__cuerpo:focus {
+  outline: none;
+}
+
+.acceso__portada {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-6);
+  min-width: 0;
+}
+
+.acceso__accion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-3) var(--esp-4);
+}
+
+.acceso__nota {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.acceso__portada .cargando {
+  padding: 0;
+  max-width: var(--medida-estado);
+}
+
+/* ---------- Aviso: por qué volviste al acceso ---------- */
+
+.aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--esp-3);
+  max-width: var(--medida-lectura);
+  padding: var(--esp-3-5) var(--esp-4);
+  border-radius: var(--r-media);
+  background: var(--superficie-2);
+  box-shadow: inset 0 0 0 var(--borde) var(--filete);
+}
+
+.aviso__icono {
+  margin-top: var(--esp-0-5);
+}
+
+.aviso__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+  line-height: var(--interlinea-titulo);
+}
+
+.aviso__texto {
+  margin-top: var(--esp-1);
+  font-size: var(--texto-control);
+  color: var(--tinta-2);
+}
+
+.aviso__texto b {
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+/* Una ruta que no es de un módulo se muestra como dato: se copia y se compara. */
+.aviso__texto code {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-control);
+  letter-spacing: var(--tracking-dato);
+  color: var(--tinta);
+  overflow-wrap: anywhere;
+}
+
+.aviso--atencion {
+  background: var(--trigo-suave);
+  box-shadow: inset 0 0 0 var(--borde) color-mix(in oklab, var(--trigo) 40%, transparent);
+}
+
+.aviso--atencion .aviso__icono,
+.aviso--atencion .aviso__titulo {
+  color: var(--trigo-tinta);
+}
+
+.aviso--exito {
+  background: var(--regla-suave);
+  box-shadow: inset 0 0 0 var(--borde) color-mix(in oklab, var(--regla) 35%, transparent);
+}
+
+.aviso--exito .aviso__icono,
+.aviso--exito .aviso__titulo {
+  color: var(--regla-tinta);
+}
+
+.aviso--alerta {
+  background: var(--alerta-suave);
+  box-shadow: inset 0 0 0 var(--borde) color-mix(in oklab, var(--alerta) 35%, transparent);
+}
+
+.aviso--alerta .aviso__icono,
+.aviso--alerta .aviso__titulo {
+  color: var(--alerta-tinta);
+}
+
+/* ---------- Qué ve cada cuenta: renglones con filete ---------- */
+
+.perfiles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perfil {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3-5) var(--esp-4-5);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.perfil:first-child {
+  border-top: 0;
+}
+
+.perfil__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-2-5);
+}
+
+.perfil__nombre {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+}
+
+.perfil__norma {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.perfil__texto {
+  font-size: var(--texto-control);
+  color: var(--tinta-2);
+}
+
+@media (max-width: 959px) {
+  .acceso__cuerpo {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--esp-8) var(--esp-4) var(--esp-12);
+    gap: var(--esp-8);
+  }
+}
