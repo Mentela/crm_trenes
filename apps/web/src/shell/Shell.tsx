@@ -50,7 +50,8 @@ function useComandos(
   atajos: RefObject<HTMLDialogElement | null>,
 ): Comando[] {
   const { opciones, actual, elegir } = useAlcance();
-  const [tema, cambiarTema] = useTema();
+  // El comando de tema cambia entre Claro y Oscuro a partir del que rige; Sistema se elige en el menú de cuenta.
+  const { tema, elegir: cambiarTema } = useTema();
   const version = useVersionDelRegistro();
   const slug = coincidencias.map((c) => c.params.slug).find((s) => s !== undefined);
   const moduloActual = slug && moduloPorSlug(slug) ? slug : null;

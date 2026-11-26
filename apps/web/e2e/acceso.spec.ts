@@ -59,6 +59,8 @@ test("login con el usuario de ejemplo del concesionario y logout", async ({ page
   await expect(page).toHaveTitle("Acceso · CRM ferroviario");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ingresá al CRM ferroviario");
   await expect(page.getByRole("heading", { level: 2, name: "Qué ve cada cuenta" })).toBeVisible();
+  // La banda del acceso ya no tiene el botón de tema (T0-35): el tema se elige en el menú de cuenta.
+  await expect(page.getByRole("banner").getByRole("button")).toHaveCount(0);
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
@@ -77,8 +79,9 @@ test("login con el usuario de ejemplo del concesionario y logout", async ({ page
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
-  // «Salir» está con la cuenta: en el teléfono, dentro del menú que quedó abierto.
-  await page.getByRole("button", { name: "Salir" }).click();
+  // «Cerrar sesión» está en el menú de cuenta (T0-35): en el teléfono, dentro del panel que quedó abierto.
+  await page.getByRole("button", { name: /^Cuenta:/ }).click();
+  await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
   await expect(page).toHaveURL(/\/acceso\?motivo=salida/);
   await expect(page.getByRole("status").filter({ hasText: "Cerraste la sesión" })).toBeVisible();
   expect(keycloak.cierres).toHaveLength(1);

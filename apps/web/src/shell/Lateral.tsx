@@ -1,10 +1,8 @@
 import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
-import { CircleHelp, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useState } from "react";
+import { CircleHelp, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Boton } from "../componentes/Boton.tsx";
 import { useUsuario } from "../sesion/contexto.tsx";
-import { iniciales, nombreDeRoles } from "../sesion/usuario.ts";
-import { ConmutadorDeTema } from "./Banda.tsx";
+import { MenuDeCuenta } from "./MenuDeCuenta.tsx";
 import { Navegacion } from "./Navegacion.tsx";
 import { SelectorDeAlcance } from "./SelectorDeAlcance.tsx";
 
@@ -24,50 +22,21 @@ function Identidad({ alElegir }: { alElegir?: () => void }) {
   );
 }
 
-/** Cierra la sesión en Keycloak; si Keycloak no responde, la cierra en este navegador y va al acceso. */
-function BotonSalir() {
+/**
+ * El menú de cuenta con el usuario del login. «Cerrar sesión» cierra la sesión en Keycloak; si Keycloak no responde,
+ * la cierra en este navegador y va al acceso.
+ */
+function Cuenta({ colapsada, alAbrirAyuda }: { colapsada: boolean; alAbrirAyuda: () => void }) {
+  const usuario = useUsuario();
   const { sesion } = useRouteContext({ from: "__root__" });
   const navegar = useNavigate();
-  const [saliendo, setSaliendo] = useState(false);
+  if (!usuario) return null;
   const salir = async () => {
-    setSaliendo(true);
     if ((await sesion.salir()) === "local") {
       await navegar({ to: "/acceso", search: { motivo: "salida" }, replace: true });
     }
   };
-  return (
-    <Boton
-      variante="fantasma"
-      tamano="chico"
-      className="lateral__icono"
-      icono={<LogOut aria-hidden="true" />}
-      cargando={saliendo}
-      onClick={() => void salir()}
-    >
-      <span className="rotulo">Salir</span>
-    </Boton>
-  );
-}
-
-/** Quién está conectado (avatar con iniciales, nombre y rol) y «Salir». El menú de cuenta llega con T0-35. */
-function Cuenta() {
-  const usuario = useUsuario();
-  return (
-    <div className="cuenta">
-      {usuario && (
-        <p className="cuenta__quien">
-          <span className="cuenta__avatar" aria-hidden="true">
-            {iniciales(usuario.nombre)}
-          </span>
-          <span className="cuenta__texto">
-            <span className="cuenta__nombre">{usuario.nombre}</span>
-            <span className="cuenta__rol">{nombreDeRoles(usuario)}</span>
-          </span>
-        </p>
-      )}
-      <BotonSalir />
-    </div>
-  );
+  return <MenuDeCuenta usuario={usuario} colapsada={colapsada} alAbrirAtajos={alAbrirAyuda} alSalir={salir} />;
 }
 
 type Props = {
@@ -83,7 +52,8 @@ type Props = {
 
 /**
  * Contenido de la barra lateral: identidad, alcance, navegación por área (con su propio desplazamiento) y el pie con
- * ayuda, cuenta y el botón de colapsar. Se usa en la barra de escritorio y en el panel del teléfono.
+ * ayuda, el botón de colapsar y el menú de cuenta (con el tema y «Cerrar sesión», T0-35). Se usa en la barra de
+ * escritorio y en el panel del teléfono.
  */
 export function Lateral({ colapsada, tecla, alAlternar, alAbrirAyuda, alElegir }: Props) {
   return (
@@ -111,7 +81,6 @@ export function Lateral({ colapsada, tecla, alAlternar, alAbrirAyuda, alElegir }
               ?
             </span>
           </Boton>
-          <ConmutadorDeTema tamano="chico" className="lateral__icono lateral__tema" claseDelTexto="rotulo" />
           {alAlternar && (
             <Boton
               variante="fantasma"
@@ -132,7 +101,7 @@ export function Lateral({ colapsada, tecla, alAlternar, alAbrirAyuda, alElegir }
             </Boton>
           )}
         </div>
-        <Cuenta />
+        <Cuenta colapsada={colapsada} alAbrirAyuda={alAbrirAyuda} />
       </div>
     </div>
   );

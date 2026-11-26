@@ -10,9 +10,13 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b4395'/%3E%3Cpath d='M10.5 10.5l11 11M21.5 10.5l-11 11' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
     />
     <script>
-      // Tema guardado antes del primer pintado (src/shell/tema.ts): el modo nocturno no parpadea en claro.
+      // Tema guardado antes del primer pintado (src/shell/tema.ts): el modo nocturno no parpadea en claro. «sistema»
+      // sigue prefers-color-scheme; sin preferencia, el claro de siempre.
       try {
-        if (localStorage.getItem("crm.tema") === "oscuro") document.documentElement.dataset.tema = "oscuro";
+        const tema = localStorage.getItem("crm.tema");
+        const oscuro =
+          tema === "oscuro" || (tema === "sistema" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (oscuro) document.documentElement.dataset.tema = "oscuro";
       } catch {}
     </script>
   </head>

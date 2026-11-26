@@ -19,19 +19,6 @@
   outline-color: var(--previ-celeste);
 }
 
-.banda .boton--fantasma {
-  color: var(--banda-texto);
-}
-
-.banda .boton--fantasma:hover:not(:disabled) {
-  background: var(--banda-hover);
-  color: var(--banda-texto);
-}
-
-.banda .boton--fantasma[aria-pressed="true"] {
-  background: var(--banda-hover);
-}
-
 .banda__marca {
   display: flex;
   align-items: center;
@@ -90,10 +77,6 @@
   color: var(--previ-celeste);
 }
 
-.banda__espacio {
-  flex: 1;
-}
-
 /* La marca ocupa todo el alto de la banda en pantallas táctiles (área táctil de 44 px, T0-19). */
 @media (pointer: coarse), (max-width: 959px) {
   .banda__marca {
@@ -121,19 +104,5 @@
   .banda__marca {
     gap: var(--esp-2-5);
     padding-left: var(--esp-2);
-  }
-
-  .banda__tema {
-    width: var(--alto-control);
-    padding: 0;
-  }
-
-  .banda__tema-texto {
-    position: absolute;
-    width: var(--borde);
-    height: var(--borde);
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }

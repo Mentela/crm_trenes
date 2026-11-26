@@ -6,19 +6,20 @@ import { Insignia } from "../componentes/Insignia.tsx";
 import { Panel } from "../componentes/Panel.tsx";
 import { destinoDeRetorno } from "../sesion/retorno.ts";
 import type { MotivoDeAcceso } from "../sesion/sesion.ts";
-import { ConmutadorDeTema, Marca } from "../shell/Banda.tsx";
+import { Marca } from "../shell/Banda.tsx";
 import { useTitulo } from "../shell/EncabezadoPagina.tsx";
 import "../shell/shell.css";
 import "./acceso.css";
 
-/** Marco de las pantallas sin sesión: la banda de previ (sin navegación) y una columna de informe. */
+/**
+ * Marco de las pantallas sin sesión: la banda de previ (sin navegación ni controles) y una columna de informe. El
+ * tema se elige en el menú de cuenta (T0-35); acá rige el que quedó guardado o, con «Sistema», el del sistema.
+ */
 export function MarcoDeAcceso({ children }: { children: ReactNode }) {
   return (
     <div className="acceso">
       <header className="banda">
         <Marca />
-        <span className="banda__espacio" />
-        <ConmutadorDeTema />
       </header>
       <main id="contenido" className="acceso__cuerpo" tabIndex={-1}>
         {children}

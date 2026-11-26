@@ -10,9 +10,10 @@ const MINIMO_TACTIL = 44;
 
 // Controles base del design system: botones (también los enlaces con forma de botón), campos, enlaces de la
 // navegación, la marca de la banda del acceso, la identidad de la barra lateral (enlaces al panorama), el «atrás» y
-// la búsqueda de la cabecera, y el enlace del pie.
+// la búsqueda de la cabecera, el enlace del pie, el menú de cuenta y el cierre de un aviso flotante.
 const CONTROLES_BASE =
-  ".boton, .campo__control, .nav__enlace, .banda__marca, .identidad, .cabecera__vuelta, .buscar, .pie__enlace";
+  ".boton, .campo__control, .nav__enlace, .banda__marca, .identidad, .cabecera__vuelta, .buscar, .pie__enlace, " +
+  ".cuenta__boton, .menu-cuenta__opcion-tema, .menu-cuenta__item, .flotante__cerrar";
 
 const esTelefono = (page: Page) => (page.viewportSize()?.width ?? 0) < 960;
 
@@ -98,12 +99,29 @@ test.describe("con sesión", () => {
     await abrir.click();
     const menu = page.getByRole("dialog", { name: "Menú" });
     await expect(menu).toBeVisible();
-    // Los 19 enlaces de navegación, la identidad, «Cerrar», «Ayuda», el tema y «Salir» (botones chicos).
-    await todosTactiles(menu, 24);
+    // Con el menú de cuenta abierto (T0-35): los 19 enlaces de navegación, la identidad, «Cerrar», «Ayuda», el botón
+    // de la cuenta, los tres temas, «Atajos de teclado» y «Cerrar sesión».
+    await menu.getByRole("button", { name: /^Cuenta:/ }).click();
+    await expect(menu.getByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
+    await todosTactiles(menu, 28);
+  });
+
+  test("en el teléfono, un aviso flotante se cierra con un botón de 44 × 44 px", async ({ page }) => {
+    await page.goto("/sistema-de-diseno");
+    await page.getByRole("button", { name: "Aviso de error" }).click();
+    const avisos = page.getByRole("list", { name: "Avisos" });
+    await expect(avisos.getByRole("listitem")).toHaveCount(1);
+    if (!esTelefono(page)) {
+      expect(await altos(page, ".flotante__cerrar")).toEqual([28]);
+      return;
+    }
+    await todosTactiles(avisos, 1);
   });
 });
 
-test("en el teléfono, el acceso tiene «Ingresar» y el conmutador de tema de 44 × 44 px", async ({ page }) => {
+// La banda del acceso ya no lleva el conmutador de tema (T0-35: el tema se elige en el menú de cuenta): quedan la marca
+// y «Ingresar».
+test("en el teléfono, el acceso tiene la marca e «Ingresar» de 44 × 44 px", async ({ page }) => {
   await page.goto("/acceso");
   await expect(page.getByRole("button", { name: "Ingresar" })).toBeVisible();
   if (!esTelefono(page)) {
