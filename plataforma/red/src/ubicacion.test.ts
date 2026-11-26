@@ -169,6 +169,15 @@ describe("kmACoordenada y coordenadaAKm", () => {
     );
   });
 
+  it("un punto fijo de un ramal inexistente falla como clave foránea", async () => {
+    const { db } = entorno;
+    const insertar = db
+      .insertInto("red.puntos_fijos")
+      .values({ ramal: "no-existe", km: "0", ubicacion: puntoWgs84({ lon: -60, lat: -30 }) })
+      .execute();
+    await expect(insertar).rejects.toMatchObject({ code: "23503", message: "El ramal no-existe no existe" });
+  });
+
   it("rechaza un km que cae fuera del eje del ramal", async () => {
     const { db } = entorno;
     expect(await codigoDe(kmACoordenada(db, "prueba-60", 99.9))).toBe("km-fuera-del-ramal 422");

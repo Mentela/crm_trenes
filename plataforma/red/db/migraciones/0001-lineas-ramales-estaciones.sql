@@ -44,6 +44,10 @@ begin
     into new.fraccion
     from red.ramales r
    where r.id = new.ramal;
+  -- Sin esto, un ramal inexistente fallaría como «fraccion nula» antes de llegar a la clave foránea.
+  if not found then
+    raise foreign_key_violation using message = format('El ramal %s no existe', new.ramal);
+  end if;
   return new;
 end;
 $$;
