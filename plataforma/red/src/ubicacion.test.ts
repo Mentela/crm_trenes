@@ -56,6 +56,7 @@ async function codigoDe(trabajo: Promise<unknown>) {
 const INICIO_PR: [number, number] = [-60, -30];
 const INICIO_PO: [number, number] = [-64, -27];
 const INICIO_PH: [number, number] = [-61, -31];
+const INICIO_PD: [number, number] = [-63, -28];
 
 beforeAll(async () => {
   base = await crearBaseDePrueba<EsquemaRed>();
@@ -80,6 +81,7 @@ beforeAll(async () => {
         eje: lineaWgs84([INICIO_PO, [-64, -27.1], [-64, -27.25]]),
       },
       { id: "PH", linea: "prueba", nombre: "Progresivas históricas", eje: lineaWgs84([INICIO_PH, [-61, -31.2]]) },
+      { id: "PD", linea: "prueba", nombre: "Progresivas descendentes", eje: lineaWgs84([INICIO_PD, [-63, -28.2]]) },
       {
         id: "SC",
         linea: "prueba",
@@ -105,6 +107,8 @@ beforeAll(async () => {
   await puntosFijosAlSur("PO", INICIO_PO, { kmInicial: 0, hasta: 25_000, cada: 500 });
   // Las progresivas de PH van 2 % cortas: el km 10 está a 10,2 km del km 0.
   await puntosFijosAlSur("PH", INICIO_PH, { kmInicial: 0, hasta: 20_400, cada: 10_200, escala: 1.02 });
+  // Progresivas descendentes (técnico anexo III, ramal F1): el km baja de 50 a 30 en el sentido del eje.
+  await puntosFijosAlSur("PD", INICIO_PD, { kmInicial: 50, hasta: 20_000, cada: 5_000, escala: -1 });
   await puntosFijosAlSur("SC", [-62, -31], { kmInicial: 0, hasta: 0, cada: 1 });
   await puntosFijosAlSur("PX", [-62, -30], { kmInicial: 0, hasta: 10_000, cada: 5_000 });
   await db
@@ -250,6 +254,21 @@ describe("tramo entre dos km", () => {
     expect(tramo.estaciones.map((e) => e.nombre)).toEqual(["Estación A", "Estación B", "Estación C", "Estación D"]);
     // Pasa por el quiebre de (-60, -30.5): la geometría tiene ese vértice.
     expect(tramo.geometria.coordinates).toContainEqual([-60, -30.5]);
+  });
+
+  it("REQ-PLA-007: con progresivas descendentes ubica el km y orienta el tramo de kmDesde a kmHasta", async () => {
+    // En PD el km 45 está 5 km al sur del inicio y el km 35, 15 km al sur.
+    const km45 = await kmACoordenada(db, "PD", 45);
+    expect(await errorContraGeodesica(km45.wgs84, INICIO_PD, 5_000)).toBeLessThan(10);
+    const vuelta = await coordenadaAKm(db, "PD", { sistema: "wgs84", ...km45.wgs84 });
+    expect(Math.abs(vuelta.km - 45) * 1000).toBeLessThan(10);
+
+    const tramo = await tramoEntre(db, "PD", 35, 45);
+    expect(Math.abs(tramo.longitudM - 10_000)).toBeLessThan(10);
+    const coordenadas = tramo.geometria.coordinates as [number, number][];
+    const [primera] = coordenadas;
+    if (!primera) throw new Error("el tramo no tiene coordenadas");
+    expect(await errorContraGeodesica({ lng: primera[0], lat: primera[1] }, INICIO_PD, 15_000)).toBeLessThan(10);
   });
 
   it("rechaza un tramo con los km invertidos o fuera del eje", async () => {

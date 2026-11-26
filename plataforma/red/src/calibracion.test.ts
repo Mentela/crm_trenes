@@ -45,12 +45,30 @@ describe("calibración del eje por puntos fijos", () => {
     expect(codigoDe(() => kmEnFraccion("F1", [], 0.5))).toBe("ramal-sin-calibrar");
   });
 
-  it("rechaza una calibración en la que el km no avanza en el mismo sentido que el eje", () => {
-    const cruzados = [
-      { km: 100, fraccion: 0.5 },
-      { km: 110, fraccion: 0.2 },
+  it("REQ-PLA-007: acepta progresivas que decrecen en el sentido del eje (técnico anexo III, ramal F1)", () => {
+    const descendentes = [
+      { km: 230, fraccion: 0 },
+      { km: 220, fraccion: 0.5 },
+      { km: 215, fraccion: 0.75 },
     ];
-    expect(codigoDe(() => fraccionEnKm("F1", cruzados, 105))).toBe("calibracion-no-monotona");
+    expect(fraccionEnKm("F1", descendentes, 225)).toBeCloseTo(0.25, 12);
+    expect(fraccionEnKm("F1", descendentes, 210)).toBeCloseTo(1, 12);
+    expect(kmEnFraccion("F1", descendentes, 0.6)).toBeCloseTo(218, 12);
+    expect(() => fraccionEnKm("F1", descendentes, 231)).toThrow("El ramal F1 va del km 210,000 al km 230,000");
+  });
+
+  it("rechaza una calibración en la que el km no avanza siempre en el mismo sentido que el eje", () => {
+    const zigzag = [
+      { km: 100, fraccion: 0 },
+      { km: 110, fraccion: 0.5 },
+      { km: 105, fraccion: 0.8 },
+    ];
+    expect(codigoDe(() => fraccionEnKm("F1", zigzag, 105))).toBe("calibracion-no-monotona");
+    const mismoKm = [
+      { km: 100, fraccion: 0.1 },
+      { km: 100, fraccion: 0.2 },
+    ];
+    expect(codigoDe(() => kmEnFraccion("F1", mismoKm, 0.2))).toBe("calibracion-no-monotona");
     const repetidos = [
       { km: 100, fraccion: 0.2 },
       { km: 110, fraccion: 0.2 },

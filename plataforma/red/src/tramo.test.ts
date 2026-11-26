@@ -49,18 +49,19 @@ beforeAll(async () => {
     insert into red.estaciones (ramal, nombre, km)
     select case when i % 2 = 0 then 'A' else 'B' end, 'Estación ' || i, (i * 0.022)::numeric(10, 3)
     from generate_series(1, ${ELEMENTOS}::int) i`.execute(db);
-  await sql`
+  await base.pool.query(`
     create schema prueba;
     create table prueba.elementos (
       id bigint generated always as identity primary key,
       ramal text not null references red.ramales (id),
       km numeric(10, 3) not null
     );
-    create index on prueba.elementos (ramal, km);
+    create index on prueba.elementos (ramal, km);`);
+  await sql`
     insert into prueba.elementos (ramal, km)
     select case when i % 2 = 0 then 'A' else 'B' end, (i * 0.0217)::numeric(10, 3)
-    from generate_series(1, ${ELEMENTOS}::int) i;
-    analyze;`.execute(db);
+    from generate_series(1, ${ELEMENTOS}::int) i`.execute(db);
+  await sql`analyze`.execute(db);
 });
 
 afterAll(async () => {
