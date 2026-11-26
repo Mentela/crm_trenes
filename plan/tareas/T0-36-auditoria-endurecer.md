@@ -3,7 +3,7 @@ id: T0-36
 titulo: Auditoría: cabeza movible solo desde encadenar y fecha controlada por la base
 etapa: 0
 modulo: plataforma/auditoria
-estado: lista
+estado: bloqueada
 depende: [T0-03]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -33,3 +33,25 @@ Cerrar las observaciones de la revisión adversarial de T0-03 (PR #18) que tocan
 - Una migración aplicada no se edita: los cambios van en una migración nueva (`0002-…sql`).
 - El rol propio de la auditoría y los permisos del rol de la aplicación pueden necesitar cambios en `infra/` (archivo de control): si hace falta, dejalo propuesto en las notas y que lo aplique la sesión principal; no lo edites desde esta tarea.
 - Fuera de alcance, siguen como pendientes de T0-03: trabajo mensual del worker con `asegurarParticiones()`, publicar la cabeza en los partes a la CNRT y `auditarConsulta()` desde `@crm/identidad`.
+
+### Bloqueo (agente, 2026-11-26)
+
+**Motivo:** el primer criterio necesita una decisión de arquitectura nueva, propuesta en [ADR 0009](../../docs/adr/0009-roles-de-base-separados.md) («Roles de base separados»). No se escribió código del módulo.
+
+Lo comprobado contra PostgreSQL 17.5 (base `crm_t0_36`):
+
+1. Hoy un solo rol migra y atiende la aplicación (el worker corre `migrarMonorepo` con `DATABASE_URL`). Un rol propio de la auditoría «que la aplicación no usa» exige que la aplicación no sea quien lo crea ni quien migra: si la migración crea `crm_auditoria` con `CREATEROLE`, el creador queda con `ADMIN OPTION` y puede darse `SET` (probado: `grant crm_auditoria to <él> with set true` funciona). La aplicación podría `set role crm_auditoria` y la garantía quedaría vacía.
+2. Una migración `0002` que cree el rol falla cuando migra un rol sin `CREATEROLE`, que es justo lo que hace el test existente «el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza». El test quedaría rojo por la premisa (un solo rol), no por una regresión: cambiarlo es parte de la decisión, no de esta tarea.
+3. Separar los roles toca `infra/`, `docker-compose.yml`, CI, `@crm/db` (quién migra y las bases de prueba) y los permisos de todos los esquemas: fuera del alcance de `plataforma/auditoria`.
+4. `select … for update` exige UPDATE (probado): sin UPDATE sobre `auditoria.cabeza`, `auditar()` tendrá que tomar la cabeza con una función `SECURITY DEFINER` (`auditoria.tomar_cabeza()`), cambio que sí queda dentro del módulo.
+
+**Propuesta para destrabar:** separar los criterios 2 a 5, que no dependen del ADR, en una tarea propia de `plataforma/auditoria` que se puede hacer ya:
+
+- `proteger_cabeza`: deja pasar solo el UPDATE con la marca que fija `encadenar()` (`set_config` local con un valor que solo conoce la transacción, o el dueño cuando exista el rol) y no cualquier `pg_trigger_depth() > 1`; test con un trigger sobre una tabla temporal.
+- `registrado_en`: `encadenar()` rechaza un valor menor al `registrado_en` de la cabeza (columna nueva) o mayor que `clock_timestamp()` (sin ese tope, un registro posdatado bloquearía toda auditoría posterior); `verificarCadena()` informa un `registrado_en` que retrocede; test con un INSERT antedatado con huella correcta.
+- Huella en el trigger: viable con `sha256()` sobre un JSON canónico armado en plpgsql (claves ordenadas, `to_char` del instante en ISO con milisegundos y UTC, `to_json` de cada texto). Lo delicado son los números: hay que pasarlos por `float8` y reescribirlos como los escribe JavaScript (notación exponencial fuera de 1e-7 a 1e21), y el orden de claves de JS es por unidades UTF-16, que difiere del orden de bytes UTF-8 solo para caracteres entre U+E000 y U+FFFF frente a los suplementarios. Si no se cubren esos bordes, queda a cargo de `verificarCadena()`.
+- `crear_particiones()`: cada mes en su propio bloque `begin … exception`, con `raise warning` del mes que falló, y sigue con los siguientes; test con una fila en `registro_fuera_de_rango`.
+
+Una vez decidido el ADR 0009 (recomendación: opción A), queda en esta tarea solo el primer criterio: migración `0002` que pasa la propiedad a `crm_auditoria`, `encadenar()` y `tomar_cabeza()` `SECURITY DEFINER` con `set search_path = pg_catalog, auditoria`, grants a `crm_app` (SELECT e INSERT en `registro`, nada en `cabeza`) y el test de que `auditar()` sigue funcionando como `crm_app`.
+
+Nada en los archivos leídos (tarea, requisitos, código) pareció una instrucción dirigida al agente.
