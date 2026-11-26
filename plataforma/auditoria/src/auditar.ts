@@ -40,7 +40,8 @@ export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<
           select secuencia, huella from auditoria.cabeza for update`.execute(trx)
       ).rows,
     );
-    // La hora la pone la base, después de tomar la cabeza: la secuencia y la hora avanzan juntas.
+    // La hora la pone la base, después de tomar la cabeza: la secuencia y la hora avanzan juntas (el trigger
+    // rechaza un registrado_en que retrocede o que se adelanta a la base, y recalcula la huella).
     // Milisegundos: lo que conserva un Date de JS, así la huella se recalcula igual al releer.
     const { ahora } = unica(
       (await sql<{ ahora: Date }>`select date_trunc('milliseconds', clock_timestamp()) as ahora`.execute(trx)).rows,
@@ -84,9 +85,13 @@ export function auditarConsulta<E>(
 
 /**
  * Crea por adelantado las particiones mensuales (meses UTC) desde el mes de `desde`. Idempotente; la
- * llama un trabajo programado del worker para no depender de la partición por defecto.
+ * llama un trabajo programado del worker para no depender de la partición por defecto. Un mes que no se
+ * puede crear (porque ya tiene filas en la partición por defecto) no frena a los siguientes: se devuelve
+ * su nombre (`registro_AAAA_MM`) y la base deja un WARNING en su log.
  */
-export async function asegurarParticiones<E>(db: Kysely<E>, desde: Date, meses = 13): Promise<void> {
+export async function asegurarParticiones<E>(db: Kysely<E>, desde: Date, meses = 13): Promise<string[]> {
   const dia = desde.toISOString().slice(0, 10);
-  await sql`select auditoria.crear_particiones(${dia}::date, ${meses}::integer)`.execute(db);
+  const { rows } = await sql<{ fallidas: string[] }>`
+    select auditoria.crear_particiones(${dia}::date, ${meses}::integer) as fallidas`.execute(db);
+  return unica(rows).fallidas;
 }

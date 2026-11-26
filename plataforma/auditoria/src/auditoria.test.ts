@@ -63,6 +63,73 @@ async function saltandoTriggers(base: BaseDePrueba, sentencia: string) {
   }
 }
 
+/**
+ * Corre `sentencia` desde un trigger sobre una tabla temporal (pg_trigger_depth() = 2), como lo haría
+ * cualquier trigger anidado: lo que el `pg_trigger_depth() > 1` de la versión anterior dejaba pasar.
+ */
+async function desdeUnTriggerAnidado(base: BaseDePrueba, sentencia: string) {
+  const cliente = await base.pool.connect();
+  try {
+    await cliente.query(`
+      create or replace function public.intruso() returns trigger language plpgsql as $$
+      begin
+        execute tg_argv[0];
+        return new;
+      end;
+      $$`);
+    await cliente.query("create temporary table if not exists disparador (x int)");
+    await cliente.query("drop trigger if exists intruso on disparador");
+    await cliente.query(
+      `create trigger intruso before insert on disparador for each row execute function public.intruso(${literal(sentencia)})`,
+    );
+    await cliente.query("insert into disparador values (1)");
+  } finally {
+    cliente.release();
+  }
+}
+
+/** Literal SQL entre comillas simples (solo para sentencias armadas por los tests). */
+const literal = (texto: string) => `'${texto.replaceAll("'", "''")}'`;
+
+/** INSERT directo en la auditoría, sin pasar por `auditar()`. */
+function insertarDirecto(base: BaseDePrueba, r: RegistroDeAuditoria) {
+  return base.pool.query(
+    `insert into auditoria.registro
+       (secuencia, registrado_en, actor, accion, recurso, antes, despues, huella_anterior, huella)
+     values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)`,
+    [
+      r.secuencia,
+      r.registradoEn,
+      r.actor,
+      r.accion,
+      r.recurso,
+      r.antes === null ? null : JSON.stringify(r.antes),
+      r.despues === null ? null : JSON.stringify(r.despues),
+      r.huellaAnterior,
+      r.huella,
+    ],
+  );
+}
+
+/** Registro siguiente a `anterior` con su huella bien calculada (lo que haría un intruso prolijo). */
+function siguienteCon(
+  anterior: RegistroDeAuditoria,
+  cambios: Partial<Omit<RegistroDeAuditoria, "huella" | "huellaAnterior" | "secuencia">>,
+): RegistroDeAuditoria {
+  const contenido = {
+    secuencia: anterior.secuencia + 1,
+    registradoEn: anterior.registradoEn,
+    actor: "usuario:intruso",
+    accion: "modificar",
+    recurso: "sucesos.suceso/S-1",
+    antes: null,
+    despues: { estado: "tapado" },
+    huellaAnterior: anterior.huella,
+    ...cambios,
+  };
+  return { ...contenido, huella: huellaDeRegistro(contenido) };
+}
+
 /** Replacer de JSON.stringify que ordena las claves de cada objeto. */
 function clavesOrdenadas(_clave: string, valor: unknown) {
   if (valor === null || typeof valor !== "object" || Array.isArray(valor)) return valor;
@@ -201,6 +268,26 @@ describe("inalterabilidad en la base", () => {
     ]) {
       await expect(base.pool.query(sentencia), sentencia).rejects.toThrow(/cabeza|inalterable/);
     }
+    // Desde otro trigger (pg_trigger_depth() > 1) tampoco: solo pasa el UPDATE que marca encadenar().
+    await expect(desdeUnTriggerAnidado(base, "update auditoria.cabeza set secuencia = 2")).rejects.toThrow(/cabeza/);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 3 });
+  });
+
+  it("REQ-PLA-003: un trigger sobre una tabla temporal que intenta mover la cabeza es rechazado; encadenar() sí la mueve", async () => {
+    const base = await baseMigrada();
+    await cargarTres(base);
+    const [, segundo] = await filas(base);
+
+    for (const sentencia of [
+      `update auditoria.cabeza set secuencia = 2, huella = '${segundo?.huella}'`,
+      "update auditoria.cabeza set secuencia = secuencia",
+      "delete from auditoria.cabeza",
+    ]) {
+      await expect(desdeUnTriggerAnidado(base, sentencia), sentencia).rejects.toThrow(/cabeza/);
+    }
+    const cuarto = await auditar(base.db, { actor: "usuario:ana", accion: "reabrir", recurso: "sucesos.suceso/S-1" });
+    expect(cuarto.secuencia).toBe(4);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 4 });
   });
 
   it("REQ-PLA-003: un INSERT directo que no sigue a la cabeza de la cadena se rechaza", async () => {
@@ -219,6 +306,149 @@ describe("inalterabilidad en la base", () => {
     await expect(insertar(4, GENESIS)).rejects.toThrow(/no sigue a la cabeza/);
     await expect(insertar(9, ultimo?.huella ?? "")).rejects.toThrow(/no sigue a la cabeza/);
     expect(await filas(base)).toHaveLength(3);
+  });
+});
+
+describe("fecha controlada por la base", () => {
+  it("REQ-PLA-003: un INSERT antedatado con huella correcta se rechaza y la cabeza guarda el último registrado_en", async () => {
+    const base = await baseMigrada();
+    const [primero, , tercero] = await cargarTres(base);
+    if (!primero || !tercero) throw new Error("faltan registros");
+
+    const antedatado = siguienteCon(tercero, { registradoEn: new Date(primero.registradoEn.getTime() - 60_000) });
+    await expect(insertarDirecto(base, antedatado)).rejects.toThrow(/registrado_en.*retrocede/);
+
+    const { rows } = await base.pool.query<{ registrado_en: Date }>("select registrado_en from auditoria.cabeza");
+    expect(rows[0]?.registrado_en).toEqual(tercero.registradoEn);
+    expect(await filas(base)).toHaveLength(3);
+  });
+
+  it("REQ-PLA-003: un INSERT posdatado se rechaza: dejaría a toda la auditoría siguiente como antedatada", async () => {
+    const base = await baseMigrada();
+    const [, , tercero] = await cargarTres(base);
+    if (!tercero) throw new Error("faltan registros");
+
+    const posdatado = siguienteCon(tercero, { registradoEn: new Date(Date.now() + 3_600_000) });
+    await expect(insertarDirecto(base, posdatado)).rejects.toThrow(/registrado_en.*posterior/);
+
+    const mismoInstante = siguienteCon(tercero, {});
+    await insertarDirecto(base, mismoInstante);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 4 });
+  });
+
+  it("REQ-PLA-003: verificarCadena informa como error un registrado_en que retrocede", async () => {
+    const base = await baseMigrada();
+    const [primero, , tercero] = await cargarTres(base);
+    if (!primero || !tercero) throw new Error("faltan registros");
+    const antedatado = siguienteCon(tercero, { registradoEn: new Date(primero.registradoEn.getTime() - 60_000) });
+    const valores = [
+      antedatado.secuencia,
+      antedatado.registradoEn.toISOString(),
+      antedatado.actor,
+      antedatado.accion,
+      antedatado.recurso,
+      JSON.stringify(antedatado.despues),
+      antedatado.huellaAnterior,
+      antedatado.huella,
+    ].map((v) => literal(String(v)));
+    await saltandoTriggers(
+      base,
+      `insert into auditoria.registro
+         (secuencia, registrado_en, actor, accion, recurso, despues, huella_anterior, huella)
+       values (${valores.join(", ")})`,
+    );
+
+    expect(await verificarCadena(base.db)).toMatchObject({
+      integra: false,
+      registros: 3,
+      cabeza: tercero.huella,
+      primerError: { secuencia: 4, motivo: expect.stringMatching(/registrado_en.*retrocede/) },
+    });
+  });
+});
+
+describe("huella recalculada por la base", () => {
+  it("REQ-PLA-003: la base recalcula la huella con sha256() y rechaza una que no coincide con el contenido", async () => {
+    const base = await baseMigrada();
+    const [, , tercero] = await cargarTres(base);
+    if (!tercero) throw new Error("faltan registros");
+
+    const bueno = siguienteCon(tercero, {});
+    const conOtroContenido = { ...bueno, despues: { estado: "otro" } };
+    await expect(insertarDirecto(base, conOtroContenido)).rejects.toThrow(/huella/);
+    await expect(insertarDirecto(base, { ...bueno, huella: "c".repeat(64) })).rejects.toThrow(/huella/);
+
+    await insertarDirecto(base, bueno);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 4, cabeza: bueno.huella });
+  });
+
+  it("REQ-PLA-003: la huella de la base coincide con la de JS en los bordes de números, claves y textos", async () => {
+    const base = await baseMigrada();
+    const despues = {
+      "": "privado BMP",
+      "😀": "suplementario",
+      "￿": 1,
+      𐀀: 2,
+      Z: 'comillas " barra \\ salto \n tab \t control \u0001 \u001f separador   ñ 😀 \u007f',
+      a: [1e21, 1e-7, 1.5e-7, 123e-20, 0.000001, 1e-6, -0, 5e-324, 1.7976931348623157e308, 1.2345678901234567e19],
+      b: [0.1 + 0.2, 100, -42.5, 2 ** 53 + 2, 1e20, 123456789012345680000, -1e-7, 0.5, 1 / 3],
+      "": {},
+      vacio: [],
+      verdad: true,
+      falso: false,
+      nada: null,
+      anidado: { z: { y: [{ b: 1, a: [[], {}, ""] }] } },
+    };
+    const registro = await auditar(base.db, {
+      actor: "usuario:josé 😀",
+      accion: 'modificar\t"raro"',
+      recurso: "x/ñ ",
+      antes: [1, "dos", { tres: 3 }],
+      despues,
+    });
+
+    expect(registro.secuencia).toBe(1);
+
+    // Claves y textos al azar sobre los rangos donde difieren los órdenes UTF-8 y UTF-16.
+    const rangos = [
+      [0x20, 0x7e],
+      [0xa0, 0x7ff],
+      [0xd000, 0xd7ff],
+      [0xe000, 0xffff],
+      [0x10000, 0x10ffff],
+    ] as const;
+    const texto = () =>
+      Array.from({ length: 1 + Math.floor(Math.random() * 4) }, () => {
+        const [desde, hasta] = rangos[Math.floor(Math.random() * rangos.length)] ?? [0x61, 0x7a];
+        return String.fromCodePoint(desde + Math.floor(Math.random() * (hasta - desde + 1)));
+      }).join("");
+    const azar = Object.fromEntries(Array.from({ length: 300 }, () => [texto(), texto()]));
+    await auditar(base.db, { actor: "sistema:prueba", accion: "crear", recurso: "x/azar", despues: azar });
+
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 2 });
+  });
+
+  it("REQ-PLA-003: la base escribe los números como JSON.stringify de JS", async () => {
+    const base = await baseMigrada();
+    const numeros: number[] = [0, -0, 1, -1, 1e21, 1e-7, 1e-6, 5e-324, Number.MAX_VALUE, Number.MIN_VALUE];
+    const bits = new DataView(randomBytes(8 * 3000).buffer);
+    for (let i = 0; i < 3000; i++) {
+      const n = bits.getFloat64(i * 8);
+      if (Number.isFinite(n)) numeros.push(n);
+    }
+    for (let i = 0; i < 2000; i++) {
+      const escala = 10 ** (Math.floor(Math.random() * 50) - 25);
+      numeros.push(Math.round(Math.random() * 10 ** (1 + (i % 17))) * escala);
+    }
+    const esperados = numeros.map((n) => JSON.stringify(n));
+
+    const { rows } = await base.pool.query<{ texto: string }>(
+      "select auditoria.numero_js(x::float8) as texto from unnest($1::text[]) with ordinality as t(x, i) order by i",
+      [esperados],
+    );
+
+    const distintos = rows.map((r, i) => [esperados[i], r.texto]).filter(([js, pg]) => js !== pg);
+    expect(distintos).toEqual([]);
   });
 });
 
@@ -588,5 +818,37 @@ describe("particiones", () => {
     );
     expect(hora[0]?.desde.toISOString()).toBe("2032-01-01T00:00:00.000Z");
     await expect(base.pool.query("truncate auditoria.registro_2032_02")).rejects.toThrow(/inalterable/);
+  });
+
+  it("REQ-PLA-003: si un mes ya tiene filas en registro_fuera_de_rango, crea igual los meses siguientes y devuelve el que falló", async () => {
+    const base = await baseMigrada();
+    // Una fila de marzo de 2020 en la partición por defecto: ese mes ya no se puede crear como partición.
+    await saltandoTriggers(
+      base,
+      `insert into auditoria.registro (secuencia, registrado_en, actor, accion, recurso, huella_anterior, huella)
+       values (1, '2020-03-15T12:00:00Z', 'sistema:prueba', 'crear', 'x/1', '${GENESIS}', '${"d".repeat(64)}')`,
+    );
+    expect((await filas(base)).map((f) => f.particion)).toEqual(["auditoria.registro_fuera_de_rango"]);
+
+    const fallidas = await asegurarParticiones(base.db, new Date("2020-02-10T00:00:00Z"), 4);
+
+    expect(fallidas).toEqual(["registro_2020_03"]);
+    const { rows } = await base.pool.query<{ nombre: string }>(
+      `select c.relname as nombre from pg_inherits i join pg_class c on c.oid = i.inhrelid
+        where i.inhparent = 'auditoria.registro'::regclass and c.relname like 'registro_2020%' order by 1`,
+    );
+    expect(rows.map((r) => r.nombre)).toEqual(["registro_2020_02", "registro_2020_04", "registro_2020_05"]);
+    await expect(base.pool.query("truncate auditoria.registro_2020_04")).rejects.toThrow(/inalterable/);
+
+    // El fallo queda registrado también en el log de la base, como WARNING (lo ve quien corre la función).
+    const cliente = await base.pool.connect();
+    const avisos: { severidad?: string; mensaje: string }[] = [];
+    cliente.on("notice", (aviso) => avisos.push({ severidad: aviso.severity, mensaje: aviso.message ?? "" }));
+    try {
+      await cliente.query("select auditoria.crear_particiones('2020-02-10', 4)");
+    } finally {
+      cliente.release();
+    }
+    expect(avisos).toEqual([{ severidad: "WARNING", mensaje: expect.stringMatching(/registro_2020_03/) }]);
   });
 });

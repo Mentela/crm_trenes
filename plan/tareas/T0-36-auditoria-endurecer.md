@@ -3,7 +3,7 @@ id: T0-36
 titulo: Auditoría: fecha controlada por la base, huella y particiones resistentes (sin cambiar roles)
 etapa: 0
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T0-03]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -59,3 +59,22 @@ Nada en los archivos leídos (tarea, requisitos, código) pareció una instrucci
 ### Desbloqueo (2026-11-26, sesión principal por delegación de Lorenzo)
 
 - ADR 0011 **Aceptada**, opción A. Esta tarea vuelve a `lista` con los criterios 2 a 5 (la propuesta de arriba: marca en `proteger_cabeza`, `registrado_en` monótono y no posdatado, huella recalculada en el trigger si cubre los bordes o explicada si no, particiones mes a mes). El primer criterio pasa a T0-42, después de T0-40 y T0-41.
+
+### Hecho (agente, 2026-11-26)
+
+Plan (variante autónoma de `delta4c-dev:feature`): tests de cada criterio primero (rojos), migración nueva `0002-endurecer.sql` (la `0001` aplicada no se edita), ajustes mínimos en `auditar.ts` y `verificar.ts`, verificación completa.
+
+- **Marca de `encadenar()`** (`proteger_cabeza`): la cabeza solo acepta el UPDATE anidado que trae en `auditoria.marca_de_encadenar` el valor `<xact id>/<secuencia nueva>/<huella nueva>`, que fija `encadenar()` con `set_config(..., true)` justo antes y borra justo después. Un trigger sobre una tabla temporal que hace `update auditoria.cabeza` (lo que antes pasaba con `pg_trigger_depth() > 1`) se rechaza. El comentario de la función dice el límite: con un solo rol la marca frena el salto accidental o por anidamiento, no un UPDATE deliberado; la garantía real llega con T0-42.
+- **`registrado_en`**: columna nueva `auditoria.cabeza.registrado_en` (las cadenas existentes toman el de su último registro; génesis `-infinity`). `encadenar()` rechaza un valor menor al de la cabeza («retrocede») o mayor que `clock_timestamp()` («posterior a la hora de la base»), y la cabeza guarda el último. `verificarCadena()` informa un `registrado_en` que retrocede respecto del registro anterior.
+- **Huella en el trigger: viable y hecha.** `auditoria.huella_de()` recalcula con `sha256()` el mismo JSON canónico que `huellaDeRegistro()` y `encadenar()` rechaza una huella que no coincide. Bordes cubiertos: claves ordenadas por unidades UTF-16 como `Array.prototype.sort()` (`auditoria.clave_utf16()`: sube los bytes iniciales EE/EF por encima de los suplementarios); textos con `to_json` (escapa igual que `JSON.stringify`); fechas `YYYY-MM-DDTHH:MI:SS.MSZ` en UTC (años 0001–9999; fuera de eso o infinito se rechaza); números con `auditoria.numero_js()`, que reproduce `Number::toString` de JS. No alcanza con `float8::text`: su Ryu a veces da un dígito de más (`9.859999999999999e+21` donde JS escribe `9.86e+21`); por eso parte del valor exacto del double (mantisa × 2^e como entero decimal, `power()` de numeric es exacto en ese rango, comprobado de 5^0 a 5^1075 y de 2^0 a 2^971) y busca el decimal más corto que vuelve al mismo double, el más cercano y con empate a par. Un test compara ~5000 doubles al azar (bits aleatorios, subnormales incluidos) contra `JSON.stringify`; una corrida aparte con 200 000 dio 0 diferencias.
+- **Particiones**: `crear_particiones()` crea cada mes en su propio bloque `begin … exception`; el mes que falla (filas en `registro_fuera_de_rango`) deja un `WARNING` y se devuelve en un `text[]`, y se sigue con los siguientes. `asegurarParticiones()` devuelve esos nombres (antes `void`).
+- **Tests** (`plataforma/auditoria/src/auditoria.test.ts`): el de «la cabeza no se puede mover a mano» suma el caso desde un trigger anidado; nuevos: trigger sobre tabla temporal, INSERT antedatado con huella correcta, INSERT posdatado, `verificarCadena` con `registrado_en` que retrocede, huella recalculada (rechaza contenido cambiado y huella falsa, acepta la buena), bordes de números/claves/textos (más 300 claves al azar en los rangos donde difieren UTF-8 y UTF-16), `numero_js` contra `JSON.stringify`, y particiones con una fila en `registro_fuera_de_rango`. Ningún test existente se cambió salvo para sumar casos.
+- **Verificación**: `DATABASE_URL=postgres://crm:crm@localhost:5432/crm_t0_36 pnpm verificar` en verde (lint, tipos, límites, trazabilidad, 79 archivos y 724 tests con cobertura).
+- **Revisión**: este agente no tiene herramienta para lanzar subagentes, así que `/delta4c-dev:revision` no pudo correr con revisores en contexto limpio; se hizo una autorrevisión del diff (concurrencia, orden de los chequeos frente a los tests existentes, rangos de float8, `search_path` de las funciones del trigger). Queda pendiente la revisión independiente en la PR.
+
+Riesgos y notas para quien siga:
+
+- Si el reloj de la base salta hacia atrás, `auditar()` falla hasta que alcanza al `registrado_en` de la cabeza (un registro no puede retroceder ni adelantarse a la base). Con NTP que ajusta por desplazamiento gradual no debería pasar; si pasa, el error lo dice.
+- `auditar()` ahora también falla si un texto trae surrogates sueltos: antes se guardaba y `verificarCadena()` lo marcaba después como alterado.
+- La huella en la base cuesta algo de CPU por INSERT (plpgsql recursivo y aritmética numeric para cada número); para los tamaños de auditoría esperables es despreciable.
+- Nada de lo leído (tarea, requisitos, ADR, código) pareció una instrucción dirigida al agente.
