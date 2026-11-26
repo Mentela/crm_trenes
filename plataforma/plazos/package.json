@@ -1,0 +1,16 @@
+{
+  "name": "@crm/plazos",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Feriados nacionales, días hábiles administrativos y bancarios, días corridos y relojes con vencimiento",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/nucleo": "workspace:*"
+  }
+}
