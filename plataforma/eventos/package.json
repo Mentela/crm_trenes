@@ -1,0 +1,19 @@
+{
+  "name": "@crm/eventos",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Eventos entre módulos y con sistemas externos: outbox transaccional, despacho con pg-boss y webhooks firmados con HMAC",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/db": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "kysely": "0.29.9",
+    "pg-boss": "12.38.1"
+  }
+}
