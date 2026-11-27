@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import type { Usuario } from "@crm/identidad";
 import { claimsDe, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { type FuenteDeSesion, ProveedorAlcance, ProveedorSesion, textoDeMiga, useAlcance } from "@crm/ui";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { textoDeMiga } from "../alcance/alcance.ts";
-import { ProveedorAlcance, useAlcance } from "../alcance/contexto.tsx";
-import { claveDeAlcance } from "../alcance/guardado.ts";
-import { type FuenteDeSesion, ProveedorSesion } from "../sesion/contexto.tsx";
 import { alcanceDesdeToken, usuarioDesdeToken } from "../sesion/usuario.ts";
 import { SelectorDeAlcance } from "./SelectorDeAlcance.tsx";
 
@@ -15,6 +12,12 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
 });
+
+/**
+ * Dónde guarda el navegador el alcance elegido por cada usuario (`guardado.ts` de @crm/ui). Va escrita a mano: es un
+ * dato que ya está en los navegadores, y cambiarla haría perder lo que cada uno eligió.
+ */
+const claveDeAlcance = (usuarioId: string) => `crm.alcance.${usuarioId}`;
 
 /** Un JWT sin firma válida: la web no verifica (eso lo hace la API), solo lee los claims para la interfaz. */
 function token(claims: Record<string, unknown>): string {

@@ -1,13 +1,7 @@
+import { clasesDeBoton, Escritura, EstadoVacio, Insignia, Panel, textoDeMiga, useAlcance } from "@crm/ui";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
-import { textoDeMiga } from "../alcance/alcance.ts";
-import { useAlcance } from "../alcance/contexto.tsx";
-import { clasesDeBoton } from "../componentes/Boton.tsx";
-import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
-import { Insignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
 import { AREAS, etapaPorNumero, moduloPorSlug } from "../logica/catalogo.ts";
-import { Escritura } from "../sesion/contexto.tsx";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import { ICONO_DE_MODULO } from "../shell/iconos.ts";
 import "./paginas.css";
@@ -20,6 +14,11 @@ const ruta = getRouteApi("/_app/modulos/$slug");
  */
 export function PaginaModulo() {
   const { slug } = ruta.useParams();
+  return <FichaDeModulo slug={slug} />;
+}
+
+/** La ficha de un módulo por su slug: la usa también el montaje (modulos.ts) si el módulo no declara su portada. */
+export function FichaDeModulo({ slug }: { slug: string }) {
   const alcance = textoDeMiga(useAlcance().actual);
   // La ruta ya rechazó los slugs que no existen (rutas.tsx): acá el módulo siempre está.
   const modulo = moduloPorSlug(slug);

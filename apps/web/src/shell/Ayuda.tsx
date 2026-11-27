@@ -1,6 +1,6 @@
+import { Boton } from "@crm/ui";
 import { X } from "lucide-react";
 import { type Ref, useId } from "react";
-import { Boton } from "../componentes/Boton.tsx";
 
 type Props = { tecla: string; ref: Ref<HTMLDialogElement> };
 

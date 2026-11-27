@@ -1,5 +1,5 @@
+import { clasesDeBoton } from "@crm/ui";
 import { Link } from "@tanstack/react-router";
-import { clasesDeBoton } from "../componentes/Boton.tsx";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 
 export function NoEncontrada() {

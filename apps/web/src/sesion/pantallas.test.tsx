@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+
+import type { UsuarioWeb } from "@crm/ui";
+import { Escritura, type FuenteDeSesion, ProveedorSesion } from "@crm/ui";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PantallaAcceso } from "../paginas/Acceso.tsx";
 import { SoloLectura } from "../paginas/SoloLectura.tsx";
-import { Escritura, type FuenteDeSesion, ProveedorSesion } from "./contexto.tsx";
-import type { UsuarioWeb } from "./usuario.ts";
 
 afterEach(cleanup);
 

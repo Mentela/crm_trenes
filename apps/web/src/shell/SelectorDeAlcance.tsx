@@ -1,7 +1,6 @@
+import { coincide, filtrarOpciones, type OpcionDeAlcance, useAlcance } from "@crm/ui";
 import { Check, ChevronsUpDown, Lock, Search } from "lucide-react";
 import { type FocusEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import { coincide, filtrarOpciones, type OpcionDeAlcance } from "../alcance/alcance.ts";
-import { useAlcance } from "../alcance/contexto.tsx";
 
 type Props = {
   /** Barra colapsada: el botón queda en la sigla de la línea y el popover abre a la derecha. */

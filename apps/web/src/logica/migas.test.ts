@@ -46,6 +46,14 @@ describe("migas de la cabecera: Alcance › Módulo › Pantalla", () => {
     ]);
   });
 
+  it("si la página índice del módulo declara su tramo, reemplaza al del módulo en lugar de repetir el camino", () => {
+    const portada: Coincidencia = { ...fichaDeModulo, params: {}, declaracion: { miga: "Listado de sucesos" } };
+    expect(migasDeRuta([raiz, app, modulo, portada])).toEqual([
+      { texto: ALCANCE_INICIAL, href: "/" },
+      { texto: "Listado de sucesos" },
+    ]);
+  });
+
   it("en el panorama el alcance no enlaza a la misma página", () => {
     expect(migasDeRuta([raiz, app, panorama])).toEqual([{ texto: ALCANCE_INICIAL }, { texto: "Panorama" }]);
   });

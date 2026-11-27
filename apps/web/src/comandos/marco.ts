@@ -1,8 +1,8 @@
 // Los comandos propios de la web (T0-34): los destinos del catálogo, el alcance que permite el login y las acciones
 // del marco. Los módulos suman los suyos con el registro (registro.ts).
 
+import type { AlcanceElegido, OpcionDeAlcance } from "@crm/ui";
 import { Keyboard, LayoutDashboard, Moon, Palette, Plus, Sun } from "lucide-react";
-import type { AlcanceElegido, OpcionDeAlcance } from "../alcance/alcance.ts";
 import { AREAS, MODULOS, moduloPorSlug } from "../logica/catalogo.ts";
 import { ICONO_DE_MODULO } from "../shell/iconos.ts";
 import type { Tema } from "../shell/tema.ts";

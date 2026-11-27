@@ -1,7 +1,9 @@
+import type { UsuarioWeb } from "@crm/ui";
 import { isRedirect } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
-import { AccesoDeSoloLectura, accesoPorVencimiento, exigirEscritura, exigirSesion } from "./guardas.ts";
-import type { UsuarioWeb } from "./usuario.ts";
+import { accesoPorVencimiento, exigirSesion } from "./guardas.ts";
+
+// La guarda de escritura por rol (`exigirEscritura`) es de @crm/ui y se prueba allá (sesion/guardas.test.ts).
 
 const concesionario: UsuarioWeb = {
   id: "1",
@@ -9,7 +11,6 @@ const concesionario: UsuarioWeb = {
   empresa: "concesionaria",
   roles: ["concesionario"],
 };
-const cnrt: UsuarioWeb = { id: "4", nombre: "Inspección CNRT", empresa: "cnrt", roles: ["cnrt"] };
 
 function capturar(fn: () => void): unknown {
   try {
@@ -52,13 +53,5 @@ describe("guarda de sesión", () => {
       to: "/acceso",
       search: { motivo: "vencida", volver: "/modulos/sucesos?ramal=C3#plazos" },
     });
-  });
-});
-
-describe("guarda por rol", () => {
-  it("REQ-PLA-006: una ruta de escritura rechaza a la CNRT con un error de solo lectura", () => {
-    expect(capturar(() => exigirEscritura(cnrt))).toBeInstanceOf(AccesoDeSoloLectura);
-    expect(capturar(() => exigirEscritura(null))).toBeInstanceOf(AccesoDeSoloLectura);
-    expect(() => exigirEscritura(concesionario)).not.toThrow();
   });
 });

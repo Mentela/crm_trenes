@@ -1,10 +1,6 @@
+import { Boton, Cargando, Insignia, Panel, useVueltaDeCache } from "@crm/ui";
 import { CircleAlert, CircleCheck, Clock, LogIn, LogOut } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
-import { Boton } from "../componentes/Boton.tsx";
-import { Cargando } from "../componentes/Cargando.tsx";
-import { Insignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
-import { useVueltaDeCache } from "../componentes/useVueltaDeCache.ts";
 import { textoDelPie } from "../logica/pie.ts";
 import { destinoDeRetorno } from "../sesion/retorno.ts";
 import type { MotivoDeAcceso } from "../sesion/sesion.ts";

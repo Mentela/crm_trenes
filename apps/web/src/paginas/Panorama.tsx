@@ -1,13 +1,8 @@
+import { Boton, type Columna, Esqueleto, horaOficial, Insignia, Panel, Tabla, type TonoInsignia } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { obtenerSalud } from "../api.ts";
-import { Boton } from "../componentes/Boton.tsx";
-import { Esqueleto } from "../componentes/Esqueleto.tsx";
-import { Insignia, type TonoInsignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
-import { type Columna, Tabla } from "../componentes/Tabla.tsx";
 import { ETAPAS, type Etapa, MODULOS } from "../logica/catalogo.ts";
-import { horaOficial } from "../logica/hora.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import "./paginas.css";
 

@@ -1,6 +1,6 @@
+import { Boton } from "@crm/ui";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Menu, Search } from "lucide-react";
-import { Boton } from "../componentes/Boton.tsx";
 import { destinoDeVuelta, type Miga, recortarMigas } from "../logica/migas.ts";
 import { HoraOficial } from "./HoraOficial.tsx";
 

@@ -1,16 +1,19 @@
+import {
+  avisar,
+  Boton,
+  Campo,
+  Cargando,
+  type Columna,
+  EstadoError,
+  EstadoVacio,
+  fechaHoraOficialCorta,
+  Insignia,
+  Panel,
+  RelojDePlazo,
+  Tabla,
+} from "@crm/ui";
 import { BellRing, Download, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { avisar } from "../avisos/avisos.ts";
-import { Boton } from "../componentes/Boton.tsx";
-import { Campo } from "../componentes/Campo.tsx";
-import { Cargando } from "../componentes/Cargando.tsx";
-import { EstadoError } from "../componentes/EstadoError.tsx";
-import { EstadoVacio } from "../componentes/EstadoVacio.tsx";
-import { Insignia } from "../componentes/Insignia.tsx";
-import { Panel } from "../componentes/Panel.tsx";
-import { RelojDePlazo } from "../componentes/RelojDePlazo.tsx";
-import { type Columna, Tabla } from "../componentes/Tabla.tsx";
-import { fechaHoraOficialCorta } from "../logica/hora.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import "./paginas.css";
 

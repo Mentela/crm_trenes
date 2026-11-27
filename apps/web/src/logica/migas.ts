@@ -47,7 +47,12 @@ export function migasDeRuta(coincidencias: readonly Coincidencia[], alcance = AL
   const migas: Miga[] = [inicio];
   for (const c of coincidencias) {
     const texto = textoDeMiga(c);
-    if (texto) migas.push({ texto, href: normalizar(c.pathname) });
+    if (!texto) continue;
+    const href = normalizar(c.pathname);
+    // La portada de un módulo montado (ruta `/` de sus páginas, ADR 0010) comparte camino con el módulo: su tramo
+    // reemplaza al del módulo en lugar de repetir la misma dirección.
+    if (migas.length > 1 && migas.at(-1)?.href === href) migas.pop();
+    migas.push({ texto, href });
   }
   const ultima = migas.at(-1);
   if (ultima) migas[migas.length - 1] = { texto: ultima.texto };

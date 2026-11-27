@@ -1,18 +1,14 @@
+import { Boton, ProveedorAlcance, puedeEscribir, textoDeMiga, useAlcance, useUsuario } from "@crm/ui";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { textoDeMiga } from "../alcance/alcance.ts";
-import { ProveedorAlcance, useAlcance } from "../alcance/contexto.tsx";
 import { type Comando, sumarReciente } from "../comandos/comandos.ts";
 import { comandosDelMarco, esDestinoDelMarco } from "../comandos/marco.ts";
 import { guardarRecientes, recientesGuardados } from "../comandos/recientes.ts";
 import { comandosRegistrados, useVersionDelRegistro } from "../comandos/registro.ts";
-import { Boton } from "../componentes/Boton.tsx";
-import { moduloPorSlug } from "../logica/catalogo.ts";
+import { moduloDeCamino } from "../logica/catalogo.ts";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts";
 import { textoDelPie } from "../logica/pie.ts";
-import { useUsuario } from "../sesion/contexto.tsx";
-import { puedeEscribir } from "../sesion/usuario.ts";
 import { HojaDeAtajos } from "./Ayuda.tsx";
 import { Cabecera } from "./Cabecera.tsx";
 import { Lateral } from "./Lateral.tsx";
@@ -45,17 +41,13 @@ function useCoincidencias(): Coincidencia[] {
  * Los comandos del menú para la pantalla actual: los del marco (destinos, alcance permitido, tema, atajos y la acción
  * de escritura del módulo en pantalla) y los que registraron los módulos.
  */
-function useComandos(
-  coincidencias: Coincidencia[],
-  ruta: string,
-  atajos: RefObject<HTMLDialogElement | null>,
-): Comando[] {
+function useComandos(ruta: string, atajos: RefObject<HTMLDialogElement | null>): Comando[] {
   const { opciones, actual, elegir } = useAlcance();
   // El comando de tema cambia entre Claro y Oscuro a partir del que rige; Sistema se elige en el menú de cuenta.
   const { tema, elegir: cambiarTema } = useTema();
   const version = useVersionDelRegistro();
-  const slug = coincidencias.map((c) => c.params.slug).find((s) => s !== undefined);
-  const moduloActual = slug && moduloPorSlug(slug) ? slug : null;
+  // Del camino y no del parámetro `$slug`: las páginas de un módulo montado (modulos.ts) no lo tienen.
+  const moduloActual = moduloDeCamino(ruta)?.slug ?? null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` cambia cuando un módulo registra o quita comandos.
   return useMemo(
@@ -124,7 +116,7 @@ function Marco() {
   const migas = useMemo(() => migasDeRuta(coincidencias, alcance), [coincidencias, alcance]);
   const ancho = anchoDeRuta(coincidencias);
   const tecla = useMemo(() => teclaDeComando(navigator.platform || navigator.userAgent), []);
-  const comandos = useComandos(coincidencias, ruta, atajos);
+  const comandos = useComandos(ruta, atajos);
   const [comandosAbierto, setComandosAbierto] = useState(false);
   const recientes = useRecientes(ruta);
   const usuario = useUsuario();
