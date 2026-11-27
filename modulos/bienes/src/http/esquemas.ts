@@ -3,6 +3,7 @@
 // las aplica el dominio, que informa todas las faltas juntas en un 422.
 import { ANEXOS, MOTIVOS_DEL_INFORME } from "../dominio/anexos.ts";
 import { CLASES_DE_BIEN, TIPOS_DE_BIEN } from "../dominio/bienes.ts";
+import { ESTADOS_DE_TRAMO } from "../dominio/capa.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -292,5 +293,80 @@ export const informeDeImportacion = {
         },
       },
     },
+  },
+} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Capa geográfica de bienes (REQ-BIE-008)
+
+export const filtroDeLaCapa = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    fecha: { ...fecha, description: "AAAA-MM-DD: los bienes y los tramos de RED como estaban ese día; sin fecha, hoy" },
+    linea: codigo,
+    ramal: codigo,
+    despuesDe: { type: "string", maxLength: 60 },
+    limite: { type: "integer", minimum: 1, maximum: 200 },
+  },
+} as const;
+
+export const paginaDeLaCapa = {
+  type: "object",
+  required: ["fecha", "bienes", "siguiente"],
+  additionalProperties: false,
+  properties: {
+    fecha: { ...fecha, description: "La fecha de la capa (la pedida, o hoy en la Argentina)" },
+    bienes: {
+      type: "array",
+      description: "Bienes ubicados por ramal y km, con el tramo del anexo I en que caen y su estado según RED",
+      items: {
+        type: "object",
+        required: [
+          "bienId",
+          "clase",
+          "tipo",
+          "descripcion",
+          "linea",
+          "ramal",
+          "km",
+          "actoDeAfectacion",
+          "tramo",
+          "situacion",
+          "estado",
+        ],
+        additionalProperties: false,
+        properties: {
+          bienId: { type: "string" },
+          clase: { type: "string", enum: CLASES_DE_BIEN },
+          tipo: { type: "string", enum: TIPOS_DE_BIEN },
+          descripcion: { type: "string" },
+          linea: { type: "string" },
+          ramal: { type: "string" },
+          km: { type: "number" },
+          actoDeAfectacion: {
+            type: ["object", "null"],
+            required: ["referencia", "fecha"],
+            properties: { referencia: { type: "string" }, fecha: { type: "string" } },
+          },
+          tramo: {
+            type: ["object", "null"],
+            description: "El tramo que contiene el km; null si cae fuera de la concesión",
+            required: ["tramoId", "kmDesde", "kmHasta"],
+            properties: { tramoId: { type: "string" }, kmDesde: { type: "number" }, kmHasta: { type: "number" } },
+          },
+          situacion: {
+            type: ["string", "null"],
+            description: "La situación del tramo según RED (REQ-RED-005); null si no tiene o está fuera",
+          },
+          estado: {
+            type: "string",
+            enum: ESTADOS_DE_TRAMO,
+            description: "En operación, sin operación, en traspaso, fuera de la concesión o sin situación registrada",
+          },
+        },
+      },
+    },
+    siguiente: { type: ["string", "null"], description: "`despuesDe` de la página siguiente" },
   },
 } as const;

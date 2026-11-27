@@ -477,12 +477,13 @@ const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.t
 
 /**
  * El inventario que el usuario puede ver, vigente o reconstruido tal como estaba al terminar una fecha (REQ-BIE-001),
- * filtrado por su alcance en la consulta, por id y de a páginas.
+ * filtrado por su alcance en la consulta, por id y de a páginas. Con `soloUbicadosPorKm`, solo los que tienen ramal y km.
  */
 export async function listarBienes(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   filtro: FiltroDeBienes = {},
+  opciones: { soloUbicadosPorKm?: boolean } = {},
 ): Promise<{ fecha: string | null; bienes: Bien[]; siguiente: string | null }> {
   const corte = corteDe(filtro.fecha);
   const limite = limiteDeListado(filtro.limite);
@@ -491,6 +492,8 @@ export async function listarBienes(
     .where(vigentesAl(corte))
     .orderBy("v.bien_id")
     .limit(limite + 1);
+  // La capa geográfica (REQ-BIE-008) pagina solo lo que RED puede ubicar en un tramo: ramal y km.
+  if (opciones.soloUbicadosPorKm) consulta = consulta.where("v.ramal", "is not", null).where("v.km", "is not", null);
   if (filtro.linea) consulta = consulta.where("v.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("v.ramal", "=", filtro.ramal);
   if (filtro.clase) consulta = consulta.where("v.clase", "=", filtro.clase);

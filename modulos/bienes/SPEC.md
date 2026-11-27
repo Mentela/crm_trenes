@@ -11,7 +11,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `fixtures/anexos/` | Extractos de los anexos 1 a 3 del PBCP Belgrano transcriptos a planilla, para los tests (hay que cotejarlos con el PDF antes de usarlos como dato) |
 | `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/web/` | `paginas` que monta `apps/web` bajo `/modulos/bienes` (vacías por ahora: la web muestra la ficha del módulo) |
+| `src/web/` | `paginas` que monta `apps/web` bajo `/modulos/bienes`: el inventario a una fecha (`/`), el relevamiento (`/relevamiento`) y la capa geográfica (`/capa`), con su lógica pura en `modelo.ts` y sus consultas en `api.ts` |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías) y `crearTareasDeBienes({ firmaDelContrato })`, con el reloj del informe conjunto |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos, las clases y los tipos de bien |
 
@@ -32,7 +32,9 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 - Circular 5, consulta 62; PBCG 3.2.2.1 inc. 1 ap. a; contrato 6.2.1: los tramos que no están en el anexo I del PBCP no son de la concesión, salvo que el Concedente afecte otros bienes.
 - Al dar de alta un bien con km, o al cambiar su línea, ramal, km o acto, el caso de uso pregunta `consultasDeRed.tramo(trx, { ramal, km, fecha })` con la fecha argentina de hoy y dentro de su transacción. Fuera de la concesión se rechaza con un 422 `fuera-del-anexo-i`, salvo que el bien lleve `actoDeAfectacion` (`referencia` y `fecha`, no futura). Si cae en un tramo, la versión guarda su `tramoId`.
-- Un vehículo o una máquina vial (por línea) y un inmueble ubicado solo por coordenadas no tienen km que consultar: el puerto todavía no ubica coordenadas en la red. La capa geográfica de bienes con el estado de cada tramo la trae T1-45.
+- Un vehículo o una máquina vial (por línea) y un inmueble ubicado solo por coordenadas no tienen km que consultar: el puerto todavía no ubica coordenadas en la red.
+- **Capa geográfica de bienes** (`capaDeBienes`, `GET /bienes/capa`): cada bien vigente (o a una `fecha`) ubicado por ramal y km que el usuario puede ver (alcance filtrado en SQL, como el inventario), con el tramo del anexo I en que cae y su estado según `consultasDeRed.tramo` a esa fecha (por omisión, hoy en la Argentina): `en_operacion` (en operación o a la demanda), `sin_operacion` (sin operación, sin circulación o clausurado), `en_traspaso`, `fuera_de_la_concesion` (con su acto de afectación, si lo tiene) o `sin_situacion` (un tramo sin situación registrada en RED: no se supone ninguna). Regla pura en `dominio/capa.ts`. Los bienes sin km no entran. Paginada por id del bien; un mismo km se consulta una vez por página.
+- **Pantallas** (`src/web/`): la capa se dibuja como una tira por ramal en su lugar por km (del km sale todo; los tramos todavía no tienen geometría para un mapa por coordenadas), con leyenda, el estado en palabras y la misma información en una tabla, un renglón por tramo.
 
 ## Importación de los anexos 1 a 3 del PBCP (REQ-BIE-002)
 
@@ -81,6 +83,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `GET /bienes/inventario/:id` | leer `bienes.bien` | La versión vigente o, con `fecha`, la que regía; 404 si no existe, es de otro alcance o no existía |
 | `GET /bienes/inventario/:id/versiones` | leer `bienes.bien` | Todas las versiones, de la primera a la vigente, con autor y fecha |
 | `PATCH /bienes/inventario/:id` | escribir `bienes.bien` | Cambio con `version`: crea la versión siguiente; 404, 409 o 422 |
+| `GET /bienes/capa` | leer `bienes.bien` | Capa geográfica: cada bien por ramal y km con su tramo y el estado del tramo según RED (REQ-BIE-008), a hoy o a una `fecha`, filtrada por el alcance en SQL y por `linea` y `ramal`, paginada por id |
 | `POST /bienes/importaciones` | escribir `bienes.bien` | Importa un anexo 1, 2 o 3 del PBCP de una línea (201 con el informe); 404 si la línea está fuera del alcance, 422 si la entrada o el archivo no sirven o la línea no está en la red |
 | `GET /bienes/relevamientos` | leer `bienes.relevamiento` | Bienes transferidos vigentes con su relevamiento o `no_relevada`, filtrado por el alcance en SQL y por `linea`, `ramal` y `existencia`, paginado por id del bien |
 | `POST /bienes/relevamientos` | escribir `bienes.relevamiento` | Alta del relevamiento de un bien transferido (201 con `location`); 404, 409 o 422 |

@@ -12,6 +12,8 @@ import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import {
   type ConsultasDeRed,
   FUERA_DE_LA_CONCESION,
+  type SituacionDelTramo,
+  type SituacionDeTramo,
   type TramoDeLaUbicacion,
   type UbicacionEnLaRed,
 } from "@crm/red-ferroviaria/contratos";
@@ -70,8 +72,18 @@ export const USUARIOS = {
   }),
 } as const;
 
-/** Un tramo del anexo I en la red de mentira: `[kmDesde, kmHasta)` de un ramal. */
-export type TramoDePrueba = { tramoId: string; linea: string; ramal: string; kmDesde: number; kmHasta: number };
+/**
+ * Un tramo del anexo I en la red de mentira: `[kmDesde, kmHasta)` de un ramal. Con `situacion`, la respuesta del puerto
+ * la trae (REQ-RED-005; `null` si el tramo no tiene una registrada); sin la clave, no viene (como antes de T1-06).
+ */
+export type TramoDePrueba = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  situacion?: SituacionDeTramo | null;
+};
 
 /** Tramos concesionados de la red de mentira: el C-3 hasta el km 100, el C-14 entero y el U-1 hasta el km 50. */
 export const TRAMOS: readonly TramoDePrueba[] = [
@@ -96,20 +108,51 @@ export function consultasDeRedEnMemoria(tramos: readonly TramoDePrueba[] = TRAMO
       });
       const tramo = tramos.find((t) => t.ramal === ramal && km >= t.kmDesde && km < t.kmHasta);
       if (!tramo) return { ramal, km, fecha, dentro: false, situacion: FUERA_DE_LA_CONCESION } as UbicacionEnLaRed;
+      const { situacion, ...datosDelTramo } = tramo;
       const encontrado: TramoDeLaUbicacion = {
-        ...tramo,
+        ...datosDelTramo,
         versionId: `${tramo.tramoId}_v1`,
         origen: { tipo: "anexo-i", linea: tramo.linea, pagina: 1, fila: 1 },
         vigenteDesde: "2027-01-01",
         vigenteHasta: null,
       };
-      return { ramal, km, fecha, dentro: true, tramo: encontrado } as UbicacionEnLaRed;
+      if (situacion === undefined) return { ramal, km, fecha, dentro: true, tramo: encontrado } as UbicacionEnLaRed;
+      return {
+        ramal,
+        km,
+        fecha,
+        dentro: true,
+        tramo: encontrado,
+        situacion: situacion === null ? null : situacionDePrueba(tramo, situacion),
+      } as UbicacionEnLaRed;
     },
     async jurisdiccion() {
       return null;
     },
   };
   return { implementacion, consultas };
+}
+
+function situacionDePrueba(tramo: TramoDePrueba, situacion: SituacionDeTramo): SituacionDelTramo {
+  return {
+    situacionId: `sit_${tramo.tramoId}`,
+    tramoId: tramo.tramoId,
+    linea: tramo.linea,
+    ramal: tramo.ramal,
+    situacion,
+    causa: "Situación de prueba",
+    habilitacion: null,
+    vigenteDesde: "2027-01-01",
+    vigenteHasta: null,
+    cambio: {
+      vigenteDesde: "2027-01-01",
+      acto: "Acta de toma de posesión",
+      actoFecha: "2027-01-01",
+      fundamento: null,
+      autor: "usuario:red",
+      retroactivo: false,
+    },
+  };
 }
 
 export type Entorno = {
@@ -141,8 +184,14 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-/** `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). */
-export async function prepararEntorno(inicio = "2027-03-01T12:00:00-03:00"): Promise<Entorno> {
+/**
+ * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
+ * red de mentira, si el test necesita otra (por omisión, `TRAMOS`).
+ */
+export async function prepararEntorno(
+  inicio = "2027-03-01T12:00:00-03:00",
+  opciones: { tramos?: readonly TramoDePrueba[] } = {},
+): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
   const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
@@ -163,7 +212,7 @@ export async function prepararEntorno(inicio = "2027-03-01T12:00:00-03:00"): Pro
   const db = dbAdmin;
 
   const reloj = relojFijo(inicio);
-  const red = consultasDeRedEnMemoria();
+  const red = consultasDeRedEnMemoria(opciones.tramos);
   const dependencias: DependenciasDeBienes = { db, consultasDeRed: red.implementacion, reloj };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
