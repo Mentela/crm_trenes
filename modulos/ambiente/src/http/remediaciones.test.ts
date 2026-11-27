@@ -503,7 +503,12 @@ describe("listado de pasivos abiertos a cargo del concesionario", () => {
 
     const hoy = (await pedir(usuario, "GET", `${ABIERTOS}?linea=belgrano`)).json();
     expect(hoy).toMatchObject({ corte: "2027-05-10", cantidad: 3 });
-    expect(hoy.pasivos.map((p: { pasivoDetectadoId: string }) => p.pasivoDetectadoId)).not.toContain(remediado.id);
+    // Remediado el 10: al corte de hoy ya no está abierto.
+    expect(hoy.pasivos.map((p: { pasivoDetectadoId: string }) => p.pasivoDetectadoId)).toEqual([
+      posterior.id,
+      sinPlan.id,
+      conPlan.id,
+    ]);
     const antes = (await pedir(usuario, "GET", `${ABIERTOS}?linea=belgrano&corte=2027-04-01`)).json();
     expect(antes.pasivos.map((p: { pasivoDetectadoId: string }) => p.pasivoDetectadoId)).toEqual([
       sinPlan.id,
