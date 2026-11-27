@@ -32,6 +32,9 @@ describe("montaje del módulo", () => {
     const legajos = "ambiente.legajo";
     const detectados = "ambiente.pasivo-detectado";
     const remediaciones = "ambiente.remediacion";
+    const inspecciones = "ambiente.inspeccion";
+    const desvios = "ambiente.desvio";
+    const acciones = "ambiente.accion-correctiva";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -72,6 +75,19 @@ describe("montaje del módulo", () => {
       `GET /ambiente/remediaciones/:id ${permiso("leer", remediaciones)}`,
       `PATCH /ambiente/remediaciones/:id ${permiso("escribir", remediaciones)}`,
       `POST /ambiente/remediaciones/:id/cierre ${permiso("escribir", remediaciones)}`,
+      `GET /ambiente/inspecciones ${permiso("leer", inspecciones)}`,
+      `POST /ambiente/inspecciones ${permiso("escribir", inspecciones)}`,
+      `GET /ambiente/inspecciones/aspectos ${permiso("leer", inspecciones)}`,
+      `GET /ambiente/inspecciones/:id ${permiso("leer", inspecciones)}`,
+      `PATCH /ambiente/inspecciones/:id ${permiso("escribir", inspecciones)}`,
+      `GET /ambiente/desvios ${permiso("leer", desvios)}`,
+      `GET /ambiente/desvios/:id ${permiso("leer", desvios)}`,
+      `GET /ambiente/acciones-correctivas ${permiso("leer", acciones)}`,
+      `POST /ambiente/acciones-correctivas ${permiso("escribir", acciones)}`,
+      `GET /ambiente/acciones-correctivas/:id ${permiso("leer", acciones)}`,
+      `PATCH /ambiente/acciones-correctivas/:id ${permiso("escribir", acciones)}`,
+      `POST /ambiente/acciones-correctivas/:id/implementacion ${permiso("escribir", acciones)}`,
+      `POST /ambiente/acciones-correctivas/:id/verificacion ${permiso("escribir", acciones)}`,
     ]);
     await app.close();
   });
