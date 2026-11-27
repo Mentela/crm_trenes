@@ -547,4 +547,34 @@ export type TablasDeAmbiente = {
     avisado_en: Instante;
     conservar_hasta: Fecha;
   };
+  "ambiente.pedidos_informacion": {
+    id: string;
+    empresa_id: string;
+    linea: string | null;
+    ramal: string | null;
+    recibido_en: Instante;
+    requirente: string;
+    referencia: string | null;
+    asunto: string;
+    plazo_cantidad: number;
+    plazo_unidad: string;
+    vence_en: Instante;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Instante;
+    actualizado_en: Instante;
+  };
+  "ambiente.documentos_pedido_informacion": Archivo & {
+    id: string;
+    empresa_id: string;
+    pedido_id: string;
+    clase: string;
+    descripcion: string;
+    origen: string;
+    origen_id: string | null;
+    conservar_hasta: Fecha;
+    vinculado_por: string;
+    vinculado_en: Instante;
+  };
 };

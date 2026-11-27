@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import {
+  claseDelOrigen,
+  type DatosDePedido,
+  erroresDeDocumentoDePedido,
+  erroresDePedido,
+  estadoDelPedido,
+  vencimientoDelPedido,
+} from "./pedidos.ts";
+
+const AHORA = new Date("2027-05-10T12:00:00-03:00");
+
+const pedido = (cambios: Partial<DatosDePedido> = {}): DatosDePedido => ({
+  recibidoEn: "2027-05-03T10:00:00-03:00",
+  requirente: "Gerencia de Medio Ambiente de la AC",
+  referencia: "NO-2027-123-APN",
+  asunto: "Mapas y actas de las reuniones con vecinos del ramal C3",
+  plazo: { cantidad: 10, unidad: "dias_habiles" },
+  linea: "belgrano",
+  ramal: "c3",
+  ...cambios,
+});
+
+describe("pedido de información de la AC", () => {
+  it("REQ-AMB-017: un pedido con fecha, requirente y plazo es válido", () => {
+    expect(erroresDePedido(pedido(), AHORA)).toEqual([]);
+    expect(erroresDePedido(pedido({ linea: null, ramal: null, referencia: null }), AHORA)).toEqual([]);
+  });
+
+  it("REQ-AMB-017: sin fecha válida, requirente, asunto o plazo, el pedido no entra", () => {
+    const errores = erroresDePedido(
+      pedido({
+        recibidoEn: "2027-05-03",
+        requirente: " ",
+        asunto: "",
+        plazo: { cantidad: 0, unidad: "semanas" as "dias_habiles" },
+      }),
+      AHORA,
+    );
+    expect(errores.map((e) => e.campo)).toEqual([
+      "recibidoEn",
+      "requirente",
+      "asunto",
+      "plazo.cantidad",
+      "plazo.unidad",
+    ]);
+  });
+
+  it("REQ-AMB-017: un pedido no se recibe en el futuro ni lleva ramal sin línea", () => {
+    expect(
+      erroresDePedido(pedido({ recibidoEn: "2027-05-11T10:00:00-03:00", linea: null }), AHORA).map((e) => e.campo),
+    ).toEqual(["recibidoEn", "linea"]);
+  });
+
+  it("REQ-AMB-017: el plazo en días hábiles vence al final del último hábil, sin fines de semana ni feriados", () => {
+    // Lunes 3 de mayo de 2027 + 10 hábiles, sin el sábado 8 ni el domingo 9 ni el 15 y 16: vence al final del lunes 17
+    // de mayo, hora argentina.
+    const vence = vencimientoDelPedido(new Date("2027-05-03T10:00:00-03:00"), { cantidad: 10, unidad: "dias_habiles" });
+    expect(vence.toISOString()).toBe("2027-05-18T02:59:59.999Z");
+  });
+
+  it("REQ-AMB-017: el plazo en días corridos que cae en un inhábil pasa al hábil siguiente (contrato 1.2.1.15)", () => {
+    // Lunes 3 de mayo + 5 corridos = sábado 8 → lunes 10.
+    const vence = vencimientoDelPedido(new Date("2027-05-03T10:00:00-03:00"), {
+      cantidad: 5,
+      unidad: "dias_corridos",
+    });
+    expect(vence.toISOString()).toBe("2027-05-11T02:59:59.999Z");
+  });
+
+  it("REQ-AMB-017: el reloj del pedido está en curso, por vencer en el último cuarto y vencido después", () => {
+    const recibido = new Date("2027-05-03T10:00:00-03:00");
+    const plazo = { cantidad: 10, unidad: "dias_habiles" } as const;
+    expect(estadoDelPedido(recibido, plazo, new Date("2027-05-05T10:00:00-03:00"))).toBe("en_curso");
+    expect(estadoDelPedido(recibido, plazo, new Date("2027-05-16T10:00:00-03:00"))).toBe("por_vencer");
+    expect(estadoDelPedido(recibido, plazo, new Date("2027-05-18T00:00:00-03:00"))).toBe("vencido");
+  });
+});
+
+describe("documentos de la respuesta", () => {
+  it("REQ-AMB-017: la clase sale del origen; un documento subido la declara", () => {
+    expect(claseDelOrigen("foto_linea_base", null)).toBe("foto");
+    expect(claseDelOrigen("licencia", null)).toBe("permiso");
+    expect(claseDelOrigen("registro_social", "minuta")).toBe("minuta");
+    const descripcion = "Plano del km 2 a 5";
+    expect(erroresDeDocumentoDePedido({ origen: "subido", clase: "mapa", conArchivo: true, descripcion })).toEqual([]);
+    expect(
+      erroresDeDocumentoDePedido({ origen: "licencia", origenId: "lic_1", conArchivo: false, descripcion }),
+    ).toEqual([]);
+    const campos = (datos: Parameters<typeof erroresDeDocumentoDePedido>[0]) =>
+      erroresDeDocumentoDePedido(datos).map((e) => e.campo);
+    expect(campos({ origen: "subido", clase: "plano", origenId: "x", conArchivo: false, descripcion: " " })).toEqual([
+      "clase",
+      "documento",
+      "origenId",
+      "descripcion",
+    ]);
+    expect(campos({ origen: "registro_social", clase: "acta", conArchivo: true, descripcion })).toEqual([
+      "origenId",
+      "clase",
+      "documento",
+    ]);
+    expect(campos({ origen: "planilla", conArchivo: false, descripcion })).toEqual(["origen"]);
+  });
+});
