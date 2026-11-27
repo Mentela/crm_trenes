@@ -31,3 +31,8 @@ Seguir la remediación de cada pasivo a cargo del concesionario hasta su cierre 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+- Plan (T1-50, agente autónomo), en `modulos/ambiente`:
+  1. Dominio puro con tests (`src/dominio/remediacion.ts`): qué pasivo es a cargo del concesionario, reglas del plan (responsable, acciones, fecha comprometida entre la detección y el fin de la concesión), del cierre (fotos tomadas después de la detección, informe o análisis si el plan lo pide) y del vencimiento.
+  2. Migración `0006-remediacion-de-pasivos.sql`: `remediaciones_pasivos`, `evidencias_remediacion` y `avisos_remediacion`, con `empresa_id`, `linea` y `ramal` indexados, conservación y lo remediado inalterable.
+  3. Casos de uso (`src/aplicacion/remediaciones.ts`) con auditoría y outbox: abrir el plan, editarlo, cerrarlo con evidencia, listar, leer, listado de pasivos abiertos por línea con fecha de corte y la tarea de las remediaciones vencidas.
+  4. Rutas `/ambiente/remediaciones…` con permiso `ambiente.remediacion` y tests de integración (PostgreSQL + MinIO reales), incluida otra empresa y el traslado fuera del alcance.
