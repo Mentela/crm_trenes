@@ -43,4 +43,32 @@ export type TablasDeRedFerroviaria = {
     retroactivo: ColumnType<boolean, boolean, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Límites de la concesión (REQ-RED-007): ramal + km con su tipo y su fuente. */
+  "red_ferroviaria.limites": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    tipo: ColumnType<"fin-de-concesion" | "empalme" | "frontera", "fin-de-concesion" | "empalme" | "frontera", never>;
+    fuente: ColumnType<string, string, never>;
+    descripcion: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Jurisdicción por segmento ramal + km (REQ-RED-020): provincia ISO 3166-2:AR, departamento y municipio. */
+  "red_ferroviaria.jurisdicciones": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    provincia: ColumnType<string, string, never>;
+    departamento: ColumnType<string | null, string | null, never>;
+    municipio: ColumnType<string | null, string | null, never>;
+    fuente: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
 };
