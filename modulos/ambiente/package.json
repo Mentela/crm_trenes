@@ -1,0 +1,42 @@
+{
+  "name": "@crm/ambiente",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Gestión ambiental: línea de base con puntos y pasivos fotografiados, SGAS, licencias, inspecciones e incidentes, y conservación de los antecedentes (contrato 19.4 y 24.3.3)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./web": "./src/web/index.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/archivos": "workspace:*",
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/red": "workspace:*",
+    "@crm/ui": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5",
+    "@tanstack/react-query": "5.108.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
