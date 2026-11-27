@@ -147,6 +147,36 @@ export const DOCUMENTOS_DEL_EXPEDIENTE: Record<TipoDeDocumento, DefinicionDeDocu
   },
 };
 
+/**
+ * Documentos con datos personales reservados (Ley 25.326): el informe /03 lleva los datos de testigos y víctimas
+ * (SO-PE-001 V.3.7 y formulario /03) y la denuncia o exposición civil, los del denunciante y los involucrados
+ * (SO-PE-001 V.2.1 y V.3.3.7-8). Se guardan marcados `reservado`: el expediente muestra que existen y cuentan para la
+ * completitud, pero su contenido no sale por ninguna ruta general (su lectura auditada es T1-87). El pedido de
+ * informe /06 y el descargo /07 también son reservados y viven en sus propias tablas (T1-25).
+ */
+export const DOCUMENTOS_RESERVADOS: readonly TipoDeDocumento[] = ["informe_tercero", "denuncia"];
+
+export const esReservado = (tipo: TipoDeDocumento) => DOCUMENTOS_RESERVADOS.includes(tipo);
+
+/** Solo firma un documento el cargo que su formulario pide (SO-PE-001 V.1.6 a V.1.10, V.2.5, V.3.7 y V.5). */
+export function validarFirmante(tipo: TipoDeDocumento, firmante: Firmante): void {
+  const definicion = DOCUMENTOS_DEL_EXPEDIENTE[tipo];
+  if (definicion.firmas.includes(firmante)) return;
+  const pedidas = definicion.firmas.map((f) => FIRMANTES[f]).join(", ");
+  throw new ErrorDeDominio({
+    codigo: "firmante-no-pedido",
+    titulo: "Ese cargo no firma este documento",
+    errores: [
+      {
+        campo: "firmante",
+        mensaje: `${definicion.nombre} (${definicion.formulario}) ${
+          pedidas ? `lo firman: ${pedidas}` : "no lleva firmas"
+        }; no ${FIRMANTES[firmante]}`,
+      },
+    ],
+  });
+}
+
 /** Lo que el expediente necesita saber del suceso. */
 export type SucesoParaExpediente = {
   clase: Clase;

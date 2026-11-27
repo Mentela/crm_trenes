@@ -2,12 +2,15 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENTOS_DEL_EXPEDIENTE,
+  DOCUMENTOS_RESERVADOS,
   type DocumentoDelExpediente,
+  esReservado,
   faltantesDelExpediente,
   requisitosDelExpediente,
   type SucesoParaExpediente,
   type TipoDeDocumento,
   validarExpediente,
+  validarFirmante,
 } from "./expediente.ts";
 
 const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
@@ -270,5 +273,25 @@ describe("denuncia, paso a nivel y cruce irregular", () => {
     expect(
       tipos(incidente({ subtipo: "cruce_no_autorizado", conTerceros: true, pasoANivel: "cruce_irregular" })),
     ).toEqual(["informe_incidente", "denuncia"]);
+  });
+});
+
+describe("documentos reservados y firmas", () => {
+  it("el informe /03 (testigos y víctimas) y la denuncia son reservados; los demás no", () => {
+    expect([...DOCUMENTOS_RESERVADOS].sort()).toEqual(["denuncia", "informe_tercero"]);
+    expect(esReservado("informe_tercero")).toBe(true);
+    expect(esReservado("denuncia")).toBe(true);
+    for (const tipo of Object.keys(DOCUMENTOS_DEL_EXPEDIENTE) as TipoDeDocumento[]) {
+      if (!DOCUMENTOS_RESERVADOS.includes(tipo)) expect(esReservado(tipo)).toBe(false);
+    }
+  });
+
+  it("REQ-SUC-011: el acta conjunta la firman el concesionario y el operador, y nadie más", () => {
+    expect(() => validarFirmante("acta_conjunta", "concesionario")).not.toThrow();
+    expect(() => validarFirmante("acta_conjunta", "operador")).not.toThrow();
+    const error = errorDe(() => validarFirmante("acta_conjunta", "jefe_up"));
+    expect(error.estado).toBe(422);
+    expect(error.errores).toEqual([{ campo: "firmante", mensaje: expect.stringContaining("Acta conjunta") }]);
+    expect(() => validarFirmante("denuncia", "jefe_up")).toThrow(ErrorDeDominio);
   });
 });
