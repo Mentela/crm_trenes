@@ -83,4 +83,18 @@ describe("configuración de la API", () => {
       "Configuración inválida de la API:\n  - DATABASE_URL: tiene que ser una URL postgres:// o postgresql://",
     );
   });
+
+  it("REQ-PLA-003: lee la credencial del migrador (DATABASE_URL_MIGRACION), que es opcional", () => {
+    expect(
+      leerConfiguracion({ DATABASE_URL_MIGRACION: "postgres://migrador:clave@base:5432/crm" }).databaseUrlMigracion,
+    ).toBe("postgres://migrador:clave@base:5432/crm");
+    expect(leerConfiguracion({}).databaseUrlMigracion).toBeUndefined();
+    expect(leerConfiguracion({ DATABASE_URL_MIGRACION: "" }).databaseUrlMigracion).toBeUndefined();
+  });
+
+  it("REQ-PLA-003: una DATABASE_URL_MIGRACION inválida se nombra sin mostrar su valor", () => {
+    expect(() => leerConfiguracion({ DATABASE_URL_MIGRACION: "mysql://u:secreta@base/crm" })).toThrow(
+      "Configuración inválida de la API:\n  - DATABASE_URL_MIGRACION: tiene que ser una URL postgres:// o postgresql://",
+    );
+  });
 });
