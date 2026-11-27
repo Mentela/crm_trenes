@@ -49,4 +49,46 @@ export type TablasDeAmbiente = {
     conservar_hasta: Fecha;
     subida_en: Instante;
   };
+  "ambiente.versiones_linea_base": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    numero: number;
+    /** SHA-256 del JSON canónico de `contenido`. */
+    huella: string;
+    /** Lo congelado no cambia: lo rechaza la base (0003-versiones-de-la-linea-de-base.sql). */
+    contenido: ColumnType<unknown, string, never>;
+    cantidad_de_puntos: number;
+    cantidad_de_pasivos: number;
+    cantidad_de_fotos: number;
+    estado: ColumnType<string, string | undefined, string>;
+    presentada_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    congelada_por: string;
+    congelada_en: Instante;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    actualizado_en: Instante;
+  };
+  "ambiente.actos_ac_linea_base": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    version_id: string;
+    resultado: string;
+    fecha: Fecha;
+    referencia: string;
+    observaciones: string | null;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  "ambiente.avisos_reloj_linea_base": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    estado: string;
+    vence: Instante;
+    avisado_en: Instante;
+    conservar_hasta: Fecha;
+  };
 };

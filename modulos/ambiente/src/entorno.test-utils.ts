@@ -9,7 +9,7 @@ import { crearDb, descubrirFuentes, type Kysely, migrar } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
-import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal, registrarEje, registrarPuntoFijo } from "@crm/red";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
@@ -100,7 +100,8 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-export async function prepararEntorno(): Promise<Entorno> {
+/** `reloj`: hora fija para las reglas que miran la fecha de hoy (el acto de la AC no puede ser futuro). */
+export async function prepararEntorno(opciones: { reloj?: Reloj } = {}): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
@@ -134,7 +135,12 @@ export async function prepararEntorno(): Promise<Entorno> {
     .execute((trx) => darDeAltaRamal(trx, { id: "c99", linea: "belgrano", nombre: "Ramal sin eje" }));
 
   const emisor = await crearEmisorDePrueba();
-  const dependencias: DependenciasDeLineaDeBase = { db, almacen, concesion: CONCESION };
+  const dependencias: DependenciasDeLineaDeBase = {
+    db,
+    almacen,
+    concesion: CONCESION,
+    ...(opciones.reloj ? { reloj: opciones.reloj } : {}),
+  };
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });

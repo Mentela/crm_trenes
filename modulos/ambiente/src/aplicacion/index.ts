@@ -4,3 +4,5 @@
 export type { DependenciasDeLineaDeBase, Foto, FotoNueva } from "./comun.ts";
 export * from "./pasivos.ts";
 export * from "./puntos.ts";
+export * from "./reloj.ts";
+export * from "./versiones.ts";
