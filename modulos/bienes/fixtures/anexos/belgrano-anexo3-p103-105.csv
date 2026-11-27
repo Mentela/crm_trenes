@@ -1,0 +1,15 @@
+# Extracto de los «VEHICULOS DE CALLE» (p. 103 y 104) y las «MAQUINAS VIALES» (p. 105) del PBCP Belgrano anexo 3
+# (licitación 504/2-0004-LPU26). Fuente: docs/fuentes/hallazgos/10_PBCP_LB.md (LB-30 y LB-31): línea, patente, marca,
+# modelo, año y tipo; las máquinas, por modelo y cantidad, sin número de serie. Las patentes son ficticias (con el
+# formato del anexo) y la fila 103/4 repite la de la 103/1 escrita de otra forma, a propósito; las filas 105/3 y 105/4
+# son equipos que la circular 5, consulta 111, no confirma (guinche y zorra) y están para el test. Hay que cotejar el
+# extracto con el PDF antes de usarlo como dato.
+pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad
+103;1;VEHICULOS DE CALLE;AA000AA;IVECO;TECTOR 170E28;2017;CAMION BIVIAL;
+103;2;VEHICULOS DE CALLE;AB 001 BB;VOLKSWAGEN;AMAROK;2018;CAMIONETA;
+103;3;VEHICULOS DE CALLE;XAA000;FIAT;673N;1975;CAMION;
+103;4;VEHICULOS DE CALLE;aa-000-aa;IVECO;TECTOR 170E28;2017;CAMION BIVIAL;
+105;1;MAQUINAS VIALES;;CAT;140K;;MOTONIVELADORA;2
+105;2;MAQUINAS VIALES;;NEW HOLLAND;B95B;;RETROEXCAVADORA;1
+105;3;MAQUINAS VIALES;;;GUINCHE DE GÜEMES;;GUINCHE PARA DESCARRILAMIENTOS;1
+105;4;VEHICULOS DE CALLE;;;ZORRA DE VIA;;ZORRA;1
