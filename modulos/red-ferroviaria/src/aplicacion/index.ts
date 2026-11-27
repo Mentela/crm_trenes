@@ -1,4 +1,10 @@
 // Casos de uso del módulo de red ferroviaria: toda escritura pasa por acá, en una transacción que también audita
 // (`auditar` de @crm/auditoria) y publica el evento en el outbox (`publicar` de @crm/eventos), con los eventos y sus
-// formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
+// formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual. Las lecturas de la red a una fecha
+// (`redALaFecha.ts`) reciben el ejecutor del llamador y la fecha explícita.
+export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
+export { limitesALaFecha, registrarLimite } from "./limites.ts";
+export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
+export { cambiarProgresivas } from "./progresivas.ts";
+export { traducirUbicacion, tramosALaFecha, type UbicacionTraducida, versionesDelTramo } from "./redALaFecha.ts";
 export { type ContextoDeEscritura, registrarTramo } from "./tramos.ts";

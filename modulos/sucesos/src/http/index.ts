@@ -1,16 +1,577 @@
 // Rutas HTTP del módulo de sucesos. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en el punto
-// de composición (ADR 0009 §2: `crearPluginDeSucesos({ consultasDeRed })`), y las tareas siguientes solo suman rutas
-// acá. Toda ruta declara `config.permiso` (ADR 0004) y escribe por `../aplicacion/`, nunca directo a la base.
+// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed })`, con el puerto de red ferroviaria de ADR
+// 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
+// (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance sobre el recurso (empresa, línea y
+// ramal; contrato 7.2.10.2) y es la única que escribe.
+import { usuarioDe } from "@crm/identidad";
+// Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
+import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
+import {
+  type CambiosDeCapacitacion,
+  type CambiosDePersonal,
+  type CambiosDeSimulacro,
+  type CambiosDeSuceso,
+  comunicarVersion,
+  type DatosDeSuceso,
+  type DependenciasDeSucesos,
+  editarCapacitacion,
+  editarPersonal,
+  editarSimulacro,
+  editarSuceso,
+  exportarCapacitaciones,
+  type FiltroDeCambios,
+  type FiltroDeCapacitaciones,
+  type FiltroDePersonal,
+  type FiltroDeSimulacros,
+  type FiltroDeSucesos,
+  type FiltroDeVersiones,
+  informarSuceso,
+  leerCapacitacion,
+  leerSimulacro,
+  leerSuceso,
+  leerVersion,
+  listarCambiosSignificativos,
+  listarCapacitaciones,
+  listarPersonal,
+  listarSimulacros,
+  listarSinCapacitacion,
+  listarSucesos,
+  listarVersiones,
+  type NuevaVersion,
+  registrarCambioSignificativo,
+  registrarCapacitacion,
+  registrarCoordinacion,
+  registrarPersonal,
+  registrarSimulacro,
+  registrarSuceso,
+  registrarVersion,
+  situacionDelPlan,
+} from "../aplicacion/index.ts";
+import {
+  type Comunicacion,
+  type Coordinacion,
+  capacitacionesEnCsv,
+  type DatosDeCambio,
+  type DatosDeCapacitacion,
+  type DatosDePersonal,
+  type DatosDeSimulacro,
+} from "../dominio/planDeRespuesta.ts";
+import {
+  cambioSignificativo,
+  cambiosDeCapacitacion,
+  cambiosDePersonal,
+  cambiosDeSimulacro,
+  capacitacion,
+  comunicacion,
+  consultaAnual,
+  consultaDeExportacion,
+  consultaDeSituacion,
+  coordinacion,
+  erroresDeEscritura,
+  erroresDeLectura,
+  exportacionDeCapacitaciones,
+  filtroDeCambios,
+  filtroDeCapacitaciones,
+  filtroDePersonal,
+  filtroDeSimulacros,
+  filtroDeVersiones,
+  nuevaCapacitacion,
+  nuevaVersion,
+  nuevoCambio,
+  nuevoPersonal,
+  nuevoSimulacro,
+  paginaDeCambios,
+  paginaDeCapacitaciones,
+  paginaDePersonal,
+  paginaDeSimulacros,
+  paginaDeVersiones,
+  parametroId,
+  personal,
+  simulacro,
+  sinCapacitacion,
+  situacion,
+  versionDelPre,
+} from "./esquemas.ts";
 
-/**
- * Puertos que el módulo recibe de las apps. Crece con las tareas que los usan: el puerto de consulta de red
- * ferroviaria (`ConsultasDeRed` de `@crm/red-ferroviaria/contratos`, ADR 0009) entra con la primera que lo necesite.
- */
-export type DependenciasDeSucesos = Record<never, never>;
+import {
+  cambiosDeSuceso,
+  erroresDeEscrituraDeSucesos,
+  erroresDeLecturaDeSucesos,
+  filtroDeSucesos,
+  nuevoSuceso,
+  paginaDeSucesos,
+  pedidoDeInforme,
+  suceso,
+  sucesoConRelojes,
+} from "./esquemasDeSucesos.ts";
 
-export function crearPluginDeSucesos(_dependencias: DependenciasDeSucesos = {}): FastifyPluginAsync {
-  return async function sucesos() {
-    // Sin rutas todavía: las suman el alta y la edición (T1-22) y las tareas que siguen.
+/** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
+export type { DependenciasDeSucesos } from "../aplicacion/index.ts";
+
+const SUCESOS = "/sucesos";
+const TAGS_DEL_SUCESO = ["Sucesos"];
+
+const PLAN = "/sucesos/plan-de-respuesta";
+const VERSIONES = `${PLAN}/versiones`;
+const CAMBIOS = `${PLAN}/cambios-significativos`;
+const SIMULACROS = `${PLAN}/simulacros`;
+const PERSONAL = `${PLAN}/personal`;
+const CAPACITACIONES = `${PLAN}/capacitaciones`;
+const TAGS = ["Sucesos · plan de respuesta"];
+
+type ConId = { Params: { id: string } };
+type Anual = { anio: number; linea?: string; empresa?: string };
+
+/** Solo los filtros que vinieron, sin `undefined` (exactOptionalPropertyTypes). */
+const consultaAnualDe = ({ anio, linea, empresa }: Anual) => ({
+  anio,
+  ...(linea ? { linea } : {}),
+  ...(empresa ? { empresa } : {}),
+});
+
+export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): FastifyPluginAsync {
+  return async function sucesos(app) {
+    const leerPlan = { accion: "leer", recurso: "sucesos.plan-de-respuesta" } as const;
+    const escribirPlan = { accion: "escribir", recurso: "sucesos.plan-de-respuesta" } as const;
+    const leerSimulacros = { accion: "leer", recurso: "sucesos.simulacro" } as const;
+    const escribirSimulacros = { accion: "escribir", recurso: "sucesos.simulacro" } as const;
+    const leerPersonal = { accion: "leer", recurso: "sucesos.personal-del-pre" } as const;
+    const escribirPersonal = { accion: "escribir", recurso: "sucesos.personal-del-pre" } as const;
+    const leerCapacitaciones = { accion: "leer", recurso: "sucesos.capacitacion" } as const;
+    const escribirCapacitaciones = { accion: "escribir", recurso: "sucesos.capacitacion" } as const;
+    const leerSucesos = { accion: "leer", recurso: "sucesos.suceso" } as const;
+    const escribirSucesos = { accion: "escribir", recurso: "sucesos.suceso" } as const;
+
+    // --- El suceso: alta, edición, informe, consulta y listado (REQ-SUC-001 y REQ-SUC-002) ----------------------
+
+    app.get<{ Querystring: FiltroDeSucesos }>(
+      SUCESOS,
+      {
+        config: { permiso: leerSucesos },
+        schema: {
+          summary: "Sucesos que el usuario puede ver (su empresa, línea y ramal)",
+          tags: TAGS_DEL_SUCESO,
+          querystring: filtroDeSucesos,
+          response: { 200: paginaDeSucesos, ...erroresDeLecturaDeSucesos },
+        },
+      },
+      (request) => listarSucesos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDeSuceso }>(
+      SUCESOS,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Alta de un suceso con su clasificación y los once datos del aviso inicial (REQ-SUC-001 y 002)",
+          description:
+            "Exige la hora del suceso, la hora de conocimiento, el ramal y el km; los otros datos de los once que " +
+            "falten quedan listados en el suceso. La empresa es la del usuario. Una ubicación fuera de la concesión " +
+            "se registra marcada. Abre los relojes del suceso y publica `sucesos.suceso-registrado`.",
+          tags: TAGS_DEL_SUCESO,
+          body: nuevoSuceso,
+          response: { 201: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      async (request, reply) => {
+        const creado = await registrarSuceso(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${SUCESOS}/${creado.id}`).send(creado);
+      },
+    );
+
+    app.get<ConId>(
+      `${SUCESOS}/:id`,
+      {
+        config: { permiso: leerSucesos },
+        schema: {
+          summary: "Un suceso, con sus relojes",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          response: { 200: sucesoConRelojes, ...erroresDeLecturaDeSucesos },
+        },
+      },
+      (request) => leerSuceso(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<ConId & { Body: CambiosDeSuceso }>(
+      `${SUCESOS}/:id`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Edición de un suceso: completar los once datos, reclasificar o corregir la ubicación",
+          description:
+            "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance. Un suceso " +
+            "informado no puede quedar con datos faltantes. Publica `sucesos.suceso-actualizado`.",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          body: cambiosDeSuceso,
+          response: { 200: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      (request) => editarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.post<ConId & { Body: { version: number } }>(
+      `${SUCESOS}/:id/informar`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Pasa el suceso a «informado» (REQ-SUC-001)",
+          description: "Solo sin datos faltantes de los once, o con cada uno marcado «no aplica» con su fundamento.",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          body: pedidoDeInforme,
+          response: { 200: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
+
+    app.get<{ Querystring: { linea: string; empresa?: string } }>(
+      `${PLAN}/situacion`,
+      {
+        config: { permiso: leerPlan },
+        schema: {
+          summary: "Qué PRE rige en una línea, con los relojes de revisión y de simulacro (REQ-SUC-019 a 021)",
+          description:
+            "Sin versión propia comunicada a la CNRT rige el PRE del anexo 1 (SO-001 y SO-PE-001). La revisión y el " +
+            "simulacro vencen a los 12 meses del último (o de la toma de posesión) y avisan antes.",
+          tags: TAGS,
+          querystring: consultaDeSituacion,
+          response: { 200: situacion, ...erroresDeLectura },
+        },
+      },
+      (request) => {
+        const { linea, empresa } = request.query;
+        return situacionDelPlan(dependencias, usuarioDe(request), { linea, ...(empresa ? { empresa } : {}) });
+      },
+    );
+
+    app.get<{ Querystring: FiltroDeVersiones }>(
+      VERSIONES,
+      {
+        config: { permiso: leerPlan },
+        schema: {
+          summary: "Versiones del PRE que el usuario puede ver",
+          tags: TAGS,
+          querystring: filtroDeVersiones,
+          response: { 200: paginaDeVersiones, ...erroresDeLectura },
+        },
+      },
+      (request) => listarVersiones(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: NuevaVersion }>(
+      VERSIONES,
+      {
+        config: { permiso: escribirPlan },
+        schema: {
+          summary: "Alta de una versión del PRE: cada revisión, con fecha, motivo y responsable (REQ-SUC-020)",
+          description: "La empresa es la del usuario autenticado. Se numera 1, 2, 3… por empresa y línea.",
+          tags: TAGS,
+          body: nuevaVersion,
+          response: { 201: versionDelPre, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarVersion(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${VERSIONES}/${creada.id}`).send(creada);
+      },
+    );
+
+    app.get<ConId>(
+      `${VERSIONES}/:id`,
+      {
+        config: { permiso: leerPlan },
+        schema: {
+          summary: "Una versión del PRE con su comunicación y sus coordinaciones",
+          tags: TAGS,
+          params: parametroId,
+          response: { 200: versionDelPre, ...erroresDeLectura },
+        },
+      },
+      (request) => leerVersion(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.post<ConId & { Body: Comunicacion & { version: number } }>(
+      `${VERSIONES}/:id/comunicacion`,
+      {
+        config: { permiso: escribirPlan },
+        schema: {
+          summary: "Comunicación de la versión a la CNRT, con su constancia (REQ-SUC-019; contrato 7.6.2.1)",
+          description: "Se registra una sola vez; desde entonces la versión puede regir.",
+          tags: TAGS,
+          params: parametroId,
+          body: comunicacion,
+          response: { 200: versionDelPre, ...erroresDeEscritura },
+        },
+      },
+      (request) => comunicarVersion(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.post<ConId & { Body: Coordinacion }>(
+      `${VERSIONES}/:id/coordinaciones`,
+      {
+        config: { permiso: escribirPlan },
+        schema: {
+          summary: "Coordinación de la versión con un operador, con su constancia (REQ-SUC-019; contrato 7.6.2.2)",
+          tags: TAGS,
+          params: parametroId,
+          body: coordinacion,
+          response: { 201: versionDelPre, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const version = await registrarCoordinacion(dependencias, usuarioDe(request), request.params.id, request.body);
+        return reply.status(201).send(version);
+      },
+    );
+
+    app.get<{ Querystring: FiltroDeCambios }>(
+      CAMBIOS,
+      {
+        config: { permiso: leerPlan },
+        schema: {
+          summary: "Cambios significativos y si su revisión sigue pendiente",
+          tags: TAGS,
+          querystring: filtroDeCambios,
+          response: { 200: paginaDeCambios, ...erroresDeLectura },
+        },
+      },
+      (request) => listarCambiosSignificativos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDeCambio & { linea: string } }>(
+      CAMBIOS,
+      {
+        config: { permiso: escribirPlan },
+        schema: {
+          summary: "Registro de un cambio significativo: abre una revisión pendiente del PRE (REQ-SUC-020)",
+          tags: TAGS,
+          body: nuevoCambio,
+          response: { 201: cambioSignificativo, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const cambio = await registrarCambioSignificativo(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).send(cambio);
+      },
+    );
+
+    // --- Simulacros (REQ-SUC-021) ----------------------------------------------------------------------------
+
+    app.get<{ Querystring: FiltroDeSimulacros }>(
+      SIMULACROS,
+      {
+        config: { permiso: leerSimulacros },
+        schema: {
+          summary: "Simulacros del PRE que el usuario puede ver",
+          tags: TAGS,
+          querystring: filtroDeSimulacros,
+          response: { 200: paginaDeSimulacros, ...erroresDeLectura },
+        },
+      },
+      (request) => listarSimulacros(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDeSimulacro }>(
+      SIMULACROS,
+      {
+        config: { permiso: escribirSimulacros },
+        schema: {
+          summary: "Alta de un simulacro con participantes, resultados y acciones derivadas (REQ-SUC-021)",
+          description: "Al menos un operador u organismo público; una acción cumplida lleva su evidencia.",
+          tags: TAGS,
+          body: nuevoSimulacro,
+          response: { 201: simulacro, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const creado = await registrarSimulacro(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${SIMULACROS}/${creado.id}`).send(creado);
+      },
+    );
+
+    app.get<ConId>(
+      `${SIMULACROS}/:id`,
+      {
+        config: { permiso: leerSimulacros },
+        schema: {
+          summary: "Un simulacro",
+          tags: TAGS,
+          params: parametroId,
+          response: { 200: simulacro, ...erroresDeLectura },
+        },
+      },
+      (request) => leerSimulacro(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<ConId & { Body: CambiosDeSimulacro }>(
+      `${SIMULACROS}/:id`,
+      {
+        config: { permiso: escribirSimulacros },
+        schema: {
+          summary: "Edición de un simulacro (resultados, acciones y su evidencia, ubicación)",
+          description: "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance.",
+          tags: TAGS,
+          params: parametroId,
+          body: cambiosDeSimulacro,
+          response: { 200: simulacro, ...erroresDeEscritura },
+        },
+      },
+      (request) => editarSimulacro(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    // --- Personal alcanzado y capacitaciones (REQ-SUC-022) ---------------------------------------------------
+
+    app.get<{ Querystring: FiltroDePersonal }>(
+      PERSONAL,
+      {
+        config: { permiso: leerPersonal },
+        schema: {
+          summary: "Padrón del personal operativo y jerárquico alcanzado por la capacitación en el PRE",
+          tags: TAGS,
+          querystring: filtroDePersonal,
+          response: { 200: paginaDePersonal, ...erroresDeLectura },
+        },
+      },
+      (request) => listarPersonal(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDePersonal }>(
+      PERSONAL,
+      {
+        config: { permiso: escribirPersonal },
+        schema: {
+          summary: "Alta de una persona en el padrón (un legajo, una vez por empresa)",
+          tags: TAGS,
+          body: nuevoPersonal,
+          response: { 201: personal, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarPersonal(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).send(creada);
+      },
+    );
+
+    app.patch<ConId & { Body: CambiosDePersonal }>(
+      `${PERSONAL}/:id`,
+      {
+        config: { permiso: escribirPersonal },
+        schema: {
+          summary: "Edición o baja de una persona del padrón (el legajo y la empresa no cambian)",
+          tags: TAGS,
+          params: parametroId,
+          body: cambiosDePersonal,
+          response: { 200: personal, ...erroresDeEscritura },
+        },
+      },
+      (request) => editarPersonal(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.get<{ Querystring: FiltroDeCapacitaciones }>(
+      CAPACITACIONES,
+      {
+        config: { permiso: leerCapacitaciones },
+        schema: {
+          summary: "Capacitaciones en el PRE que el usuario puede ver",
+          tags: TAGS,
+          querystring: filtroDeCapacitaciones,
+          response: { 200: paginaDeCapacitaciones, ...erroresDeLectura },
+        },
+      },
+      (request) => listarCapacitaciones(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDeCapacitacion }>(
+      CAPACITACIONES,
+      {
+        config: { permiso: escribirCapacitaciones },
+        schema: {
+          summary: "Alta de una capacitación con fecha, contenido, instructor, asistentes y constancia (REQ-SUC-022)",
+          tags: TAGS,
+          body: nuevaCapacitacion,
+          response: { 201: capacitacion, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarCapacitacion(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${CAPACITACIONES}/${creada.id}`).send(creada);
+      },
+    );
+
+    app.get<{ Querystring: Anual }>(
+      `${CAPACITACIONES}/faltantes`,
+      {
+        config: { permiso: leerCapacitaciones },
+        schema: {
+          summary: "Personal operativo y jerárquico activo sin capacitación en el PRE en un año (REQ-SUC-022)",
+          tags: TAGS,
+          querystring: consultaAnual,
+          response: { 200: sinCapacitacion, ...erroresDeLectura },
+        },
+      },
+      (request) => listarSinCapacitacion(dependencias, usuarioDe(request), consultaAnualDe(request.query)),
+    );
+
+    app.get<{ Querystring: Anual & { formato?: "json" | "csv" } }>(
+      `${CAPACITACIONES}/exportacion`,
+      {
+        config: { permiso: leerCapacitaciones },
+        schema: {
+          summary: "Registro de las capacitaciones de un año, para la CNRT (REQ-SUC-022)",
+          description:
+            "Con nombre y categoría de cada asistente. `formato=csv` devuelve un CSV con una fila por asistente. " +
+            "Lleva datos personales: cada exportación queda en la auditoría.",
+          tags: TAGS,
+          querystring: consultaDeExportacion,
+          response: { 200: exportacionDeCapacitaciones, ...erroresDeLectura },
+        },
+      },
+      async (request, reply) => {
+        const registro = await exportarCapacitaciones(dependencias, usuarioDe(request), consultaAnualDe(request.query));
+        if (request.query.formato === "csv") {
+          return reply
+            .type("text/csv; charset=utf-8")
+            .header("content-disposition", `attachment; filename="capacitaciones-pre-${registro.anio}.csv"`)
+            .send(capacitacionesEnCsv(registro.capacitaciones));
+        }
+        return registro;
+      },
+    );
+
+    app.get<ConId>(
+      `${CAPACITACIONES}/:id`,
+      {
+        config: { permiso: leerCapacitaciones },
+        schema: {
+          summary: "Una capacitación en el PRE",
+          tags: TAGS,
+          params: parametroId,
+          response: { 200: capacitacion, ...erroresDeLectura },
+        },
+      },
+      (request) => leerCapacitacion(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<ConId & { Body: CambiosDeCapacitacion }>(
+      `${CAPACITACIONES}/:id`,
+      {
+        config: { permiso: escribirCapacitaciones },
+        schema: {
+          summary: "Edición de una capacitación",
+          description: "La empresa no cambia nunca; una línea nueva tiene que estar en el alcance.",
+          tags: TAGS,
+          params: parametroId,
+          body: cambiosDeCapacitacion,
+          response: { 200: capacitacion, ...erroresDeEscritura },
+        },
+      },
+      (request) => editarCapacitacion(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
   };
 }

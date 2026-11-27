@@ -1,0 +1,12 @@
+# Extracto del listado de inmuebles aledaños, PBCP Belgrano anexo 2, p. 97 a 101 (licitación 504/2-0004-LPU26). El
+# anexo no trae encabezado de columnas: los campos se deducen (docs/fuentes/hallazgos/10_PBCP_LB.md, LB-28 y LB-29):
+# nombre, ramal, provincia, estado, coordenadas en grados, minutos y segundos (lat S, long W) y descripción. Las
+# coordenadas y las superficies son aproximadas, y hay filas armadas para el test (una repetida, una sin coordenadas y
+# una con la latitud ilegible): hay que cotejar el extracto con el PDF antes de usarlo como dato.
+pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion
+97;1;GÜEMES;C;SALTA;OPERATIVO;24°40'12" S;65°02'54" W;TALLERES SUPERFICIE TOTAL 386.000 M2 (cotejar)
+97;2;METAN;C;SALTA;OPERATIVO;25° 29' 36,5'' S;64° 58' 12'' W;ZONA DE VIA Y EDIFICIO DE ESTACION - USURPACIONES VARIAS (cotejar)
+97;3;SOCOMPA;C14;SALTA;NO OPERATIVO;24°27'00"S;68°17'30"W;VIVIENDAS REFUGIO - FALTA PLANO (cotejar)
+97;4;EMPALME SAN CARLOS;C25;SALTA;NO OPERATIVO;;;SIN PRESICIONES (cotejar)
+97;5;Güemes;C;SALTA;OPERATIVO;24°40'12" S;65°02'54" W;GALPON 1.200 M2 (fila repetida para el test, cotejar)
+97;6;PICHANAL;C15;SALTA;OPERATIVO;23 grados sur;64°13'48" W;ZONA DE VIA (latitud ilegible para el test, cotejar)

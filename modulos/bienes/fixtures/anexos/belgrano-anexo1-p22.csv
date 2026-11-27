@@ -1,0 +1,10 @@
+# Extracto del listado «Ramales objeto de la Concesión», PBCP Belgrano anexo 1, p. 22 (licitación 504/2-0004-LPU26),
+# como bienes transferidos (vías, PBCP art. 3.1). Fuente: docs/fuentes/hallazgos/10_PBCP_LB.md (LB-05 y LB-26). Las
+# filas con «cotejar» usan progresivas citadas en los hallazgos o armadas para el test (el ramal C14 dentro de los
+# tramos de prueba, el C3 más allá del km 100 y el CC sin ramal en la red de prueba); hay que cotejarlas con el PDF
+# antes de usar el extracto como dato.
+pagina;fila;ramal;entre;km_desde;km_hasta;situacion
+22;1;C14;Cerrillos – Campo Quijano (cotejar);10,000;30,500;en operación
+22;2;C3;Más allá del límite de prueba (cotejar);150,000;180,000;sin operación
+22;3;CC;Bv. Los Granaderos – Alta Córdoba (cotejar);648,952;723,805;en operación
+22;60;TOTAL;en operación;;;

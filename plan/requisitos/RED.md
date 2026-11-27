@@ -13,7 +13,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la firma; sin multa propia
 - Criterio de aceptación: Cada tramo cargado guarda su origen (línea, página y fila del anexo I, o el acto de afectación posterior con fecha) y la carga rechaza un tramo sin origen; una ubicación por ramal y km que no cae en un tramo concesionado vigente a esa fecha se marca «fuera de la concesión» y los módulos que la reciben lo ven
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-002 · Catálogo de ramales y tramos con progresivas
 
@@ -22,7 +22,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición (la red real tiene que estar cargada para la TdP); sin multa propia
 - Criterio de aceptación: Importar los listados de ramales de las tres líneas deja un tramo por fila con todos sus campos; la longitud de cada tramo es la diferencia de sus progresivas en valor absoluto, y si difiere de la impresa en más de 1 m el tramo queda observado con las dos cifras; los tramos de un mismo ramal no se superponen y los huecos entre ellos se listan; los totales por línea (en operación, sin operación, km de ramal y km-vía) se calculan y se muestran junto a los impresos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-003 · Progresivas referenciales con versión
 
@@ -31,7 +31,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Un cambio de progresivas de un tramo exige el acto que lo ordena y su fecha, y conserva la versión anterior; una ubicación guardada antes del cambio se sigue leyendo con la versión vigente a su fecha y se puede traducir a la nueva; un ramal con progresivas descendentes (km desde mayor que km hasta) se acepta con su sentido y da las mismas longitudes y búsquedas que uno ascendente; los km con separador de miles con punto o coma decimal se normalizan sin perder precisión (milésimas de km)
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-004 · Control de la carga de los listados del pliego
 
@@ -40,7 +40,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: La importación nunca corrige en silencio: cada fila rechazada u observada queda en un informe con el archivo, la página, la fila, el motivo (sin ramal, longitud cero, progresiva inválida, duplicado, superposición, celda vacía obligatoria) y el texto original; volver a importar el mismo archivo da el mismo resultado y no duplica tramos ni elementos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-005 · Estado operativo y situación de cada tramo
 
@@ -49,7 +49,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia (la suspensión de un ramal por 30 días seguidos o 60 alternos en un año la controla TRA)
 - Criterio de aceptación: Cada tramo tiene una situación vigente con fecha desde, causa y acto; un tramo no operativo solo pasa a «en operación» con la habilitación de la obra que lo rehabilita registrada; la consulta de la situación a una fecha pasada devuelve la que regía ese día; cada cambio publica un evento con el tramo, la situación anterior y la nueva
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-006 · Quién mantiene y quién gestiona la circulación en cada tramo
 
@@ -58,7 +58,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada tiene exactamente un responsable de mantenimiento y uno de circulación vigentes (por defecto, el concesionario de la línea), con el instrumento que lo respalda y su vigencia; la consulta por ramal y km los devuelve; un tramo asignado a un subcontratista exige la autorización del Concedente registrada (REQ-RED-031); la autorización por recurso de la plataforma usa este dato para que un subcontratista vea solo sus ramales
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-007 · Límites de la concesión y puntos de frontera
 
@@ -67,7 +67,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia. Los listados de Urquiza incluyen obras de arte y estaciones más allá de Garupá km 582,400, donde corta la tabla de ramales; se toma ese km como límite y lo que queda después como fuera de la concesión («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada límite es un punto ramal + km con su tipo (fin de concesión, empalme con otra red, frontera) y su fuente; un elemento importado más allá de un límite se carga marcado «fuera de la concesión» y aparece en el informe de la carga (REQ-RED-004); ningún tramo concesionado cruza un límite
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-008 · Atributos por segmento con su propia partición
 
@@ -184,7 +184,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada cae en exactamente una provincia; la consulta por ramal y km devuelve la provincia (y el municipio si está cargado); un PaN u OdA cuya provincia en el anexo no coincide con la del tramo sale en el informe de la carga
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-021 · Zonas de vía para el registro de inspecciones
 
@@ -319,4 +319,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Dados un ramal, un km y una fecha (o una coordenada, que se proyecta al eje), la consulta devuelve el tramo, si está dentro de la concesión, la situación, los responsables de mantenimiento y circulación, la clase (recibida, actual, exigida y meta), la velocidad y la carga por eje, la provincia, la zona y los PaN, OdA y estaciones a menos de la distancia pedida, con sus km
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso

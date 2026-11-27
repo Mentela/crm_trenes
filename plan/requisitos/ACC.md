@@ -15,7 +15,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Desde la transición, porque los convenios se firman antes de la TdP (REQ-ACC-005); sin multa propia
 - Criterio de aceptación: El alta de un operador exige número de inscripción en el RNOF, fecha y constancia, y la marca «vinculado» con su causa (concesionario, controlada, controlante, mismo grupo o ex integrante del oferente) o «no vinculado»; una solicitud de un operador sin inscripción vigente se recibe pero no puede aprobarse, y el rechazo cita ese motivo; cada cambio de la marca de vinculación queda en la auditoría con fecha de vigencia y fundamento
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-ACC-002 · Procedimiento de solicitud de acceso aprobado y versionado
 
@@ -51,7 +51,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Antes de la TdP; luego 60 días desde la aprobación de la solicitud. Sin multa propia; si vencen los 120 días de la transición sin cumplir la cl. 5.2.2 por causa del concesionario, el plazo de la concesión corre igual, con penalidades del anexo IV o resolución (5.2.4)
 - Criterio de aceptación: Aprobar una solicitud abre un reloj de 60 días corridos que se cumple al registrar el convenio firmado por las dos partes con su fecha; el convenio no se registra sin las cláusulas de acceso, estándares de seguridad y mantenimiento, peaje y resolución de conflictos, ni sin la versión del modelo que usa (REQ-ACC-003); un convenio firmado en la transición queda con vigencia desde la fecha de la TdP
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-ACC-006 · Convenios vigentes y continuidad de los servicios de pasajeros
 

@@ -1,0 +1,6 @@
+// Casos de uso del módulo de bienes: toda escritura pasa por acá, en una transacción que también audita
+// (`auditar` de @crm/auditoria) y publica el evento en el outbox (`publicar` de @crm/eventos), con los eventos y sus
+// formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
+export type { DatosDeBien, EntradaDeBien } from "../dominio/bienes.ts";
+export * from "./anexos.ts";
+export * from "./bienes.ts";
