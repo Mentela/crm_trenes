@@ -1,0 +1,39 @@
+{
+  "name": "@crm/red-ferroviaria",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Red ferroviaria de la concesión: tramos concesionados con su origen en el anexo I, alcance, situación, responsables, capas de atributos, pasos a nivel, obras de arte, jurisdicción e importación de los listados del pliego (PBCG 3.2.2.1; PBCP de cada línea, anexo 1; ADR 0009)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./web": "./src/web/index.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/red": "workspace:*",
+    "@crm/ui": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

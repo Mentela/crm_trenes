@@ -22,6 +22,7 @@ import { FichaDeModulo, PaginaModulo } from "./paginas/PaginaModulo.tsx";
 import { Panorama } from "./paginas/Panorama.tsx";
 import { RegistroNuevo } from "./paginas/RegistroNuevo.tsx";
 import { SoloLecturaDeModulo } from "./paginas/SoloLectura.tsx";
+import { AvisoDeVersion } from "./pwa/avisos.tsx";
 import { accesoPorVencimiento, exigirSesion } from "./sesion/guardas.ts";
 import { rutaDeRetorno } from "./sesion/retorno.ts";
 import { MOTIVOS_DE_ACCESO, type MotivoDeAcceso, type Sesion } from "./sesion/sesion.ts";
@@ -46,6 +47,7 @@ function Raiz() {
       <ProgresoDeNavegacion />
       <Outlet />
       <Avisos />
+      <AvisoDeVersion />
     </>
   );
 }
