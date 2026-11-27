@@ -1,6 +1,7 @@
 // Alta de un tramo concesionado (REQ-RED-001). En una sola transacción: lee la línea del ramal de `plataforma/red`,
-// rechaza un tramo sin origen, superpuesto o que cruza un límite, lo guarda, lo audita y publica `red-ferroviaria.tramo-registrado`. Si
-// recibe la transacción de otro caso de uso la reusa (`enTransaccion`): todo se confirma o se revierte junto.
+// rechaza un tramo sin origen, superpuesto o que cruza un límite de la concesión, lo guarda, lo audita y publica
+// `red-ferroviaria.tramo-registrado`. Si recibe la transacción de otro caso de uso la reusa (`enTransaccion`): todo
+// se confirma o se revierte junto.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
