@@ -6,9 +6,9 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
 | `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP y los avisos de vencimiento), que registra `apps/worker` |
@@ -22,6 +22,7 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las fotos.
 - `concesion`: `{ tomaDePosesion, finDeConcesion }`. La TdP es un instante (`Date`); el fin de la concesión, una fecha `AAAA-MM-DD`. Salen de la configuración de la app.
 - `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
+- `toleranciaDeCoincidenciaKm` (opcional): la tolerancia en km con que se proponen las coincidencias de un pasivo detectado con la línea de base aprobada, entre 0 y 10 (0,1 km si no se pasa; «Interpretación: validar con el asesor»). `apps/api` todavía no la lee de su configuración: usa la de omisión.
 
 El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) y `ambiente.vencimiento-de-documentos` (`27 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
 
@@ -60,6 +61,14 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Habilitación**: habilitado ambientalmente solo si de cada tipo hay algún documento que rige hoy; si no, «no habilitado ambientalmente» con `faltantes` (tipos sin ningún documento) y `vencidos` (tipos con todos vencidos). El listado filtra por `habilitado` en SQL.
 - **Asignación** a una obra, actividad o inmueble (con línea y ramal si los tiene, que también pasan por `exigir`): guarda la habilitación del momento; si no estaba habilitado, queda con `alerta: true` y se publica `ambiente.tercero-no-habilitado-asignado`. Filtrar las inspecciones de REQ-AMB-009 por contratista queda para T1-51.
 
+## Pasivos detectados (REQ-AMB-006, REQ-AMB-007)
+
+- **Pasivo detectado**: un pasivo ambiental detectado después de la TdP (contrato 19.5.1 a 19.5.3, 23.7 y 30.2.1). Línea, ramal, km de inicio y fin (el fin no antes que el inicio, los dos en el eje del ramal a la fecha de la detección), tipo del catálogo de la línea de base, descripción obligatoria y `detectadoEn` (ISO 8601 con zona horaria, en la TdP o después y no futuro). La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance. Entra sin clasificar.
+- **Coincidencias**: el alta y la lectura muestran `lineaDeBaseAprobada` (la última versión de la empresa en la línea con acto de la AC «aprobada»; una observada posterior no la deja sin efecto) y `coincidencias`: los pasivos de su contenido congelado del mismo ramal cuyo tramo queda a `toleranciaKm` o menos del detectado (`distanciaKm`, 0 si se superponen), del más cercano al más lejano. Es una propuesta: la clasificación la confirma una persona.
+- **Clasificación** (`POST …/clasificacion` con `version`): una de `incluido_en_linea_de_base` (con `pasivoLineaBaseId`, un pasivo de la versión aprobada del mismo ramal; queda también la versión), `preexistente_no_conocido` o `generado_por_obras_o_servicios`, siempre con `fundamento`. Sin línea de base aprobada nada se clasifica como «incluido en la línea de base» (422). Se puede reclasificar con la versión vigente; cada clasificación queda en la auditoría (`clasificar`, con el antes y el después) y se publica.
+- **Reloj del aviso** (REQ-AMB-007, contrato 19.5.1): «preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil posterior a la fecha de detección (hora argentina), sin contar sábados, domingos ni feriados nacionales (`@crm/plazos`, calendario administrativo sin asuetos cargados). `reloj` muestra `venceEn` y `estado` (`en_curso`, `por_vencer` en el último cuarto del plazo, `vencido`). Si cambia la detección, cambia el vencimiento; reclasificado en otra clase, no hay reloj. La comunicación a la AC con constancia, que lo cumple, es T1-79.
+- La edición (`PATCH` con `version`) no cambia la clasificación ni la empresa; si cambian la línea o el ramal, la ubicación nueva también pasa por `exigir`, y un «incluido en la línea de base» no cambia de línea ni de ramal sin reclasificarlo antes (422).
+
 ## Avisos de vencimiento
 
 La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
@@ -91,6 +100,10 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 | `GET`, `PATCH /ambiente/legajos/:id` | `ambiente.legajo` | Legajo con sus documentos y asignaciones; edición con `version`, sin el CUIT |
 | `POST /ambiente/legajos/:id/documentos` | escribir `ambiente.legajo` | Agrega un permiso, seguro o plan con su vencimiento y documento; devuelve el legajo |
 | `POST /ambiente/legajos/:id/asignaciones` | escribir `ambiente.legajo` | Asigna el tercero; con `alerta: true` si no estaba habilitado ambientalmente |
+| `GET /ambiente/pasivos-detectados` | leer `ambiente.pasivo-detectado` | Pasivos detectados con su clasificación y su reloj, filtrados por el alcance en SQL y por `linea`, `ramal` y `clasificacion` (o `sin_clasificar`), paginados por id |
+| `POST /ambiente/pasivos-detectados` | escribir `ambiente.pasivo-detectado` | Alta sin clasificar; devuelve la línea de base aprobada y las coincidencias. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance |
+| `GET`, `PATCH /ambiente/pasivos-detectados/:id` | `ambiente.pasivo-detectado` | Lectura con las coincidencias; edición con `version` (409 si es vieja), sin la clasificación; la ubicación nueva también pasa por `exigir` |
+| `POST /ambiente/pasivos-detectados/:id/clasificacion` | escribir `ambiente.pasivo-detectado` | Clasifica (o reclasifica) con `version` y fundamento; 422 si no cumple |
 
 ## Datos
 
@@ -99,6 +112,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 - `crm_app` tiene `select`, `insert` y `update` sobre puntos, pasivos y versiones, y `select` e `insert` sobre fotos, actos de la AC y avisos del reloj. Las versiones, los actos y los avisos llevan `empresa_id` y `linea`, con índice; la base rechaza cambiar el contenido congelado de una versión, el estado de una versión sobre la que la AC ya se expidió y cualquier `UPDATE` de un acto o un aviso (migración `0003-versiones-de-la-linea-de-base.sql`).
 
 - Los documentos con vencimiento (migración `0004-documentos-con-vencimiento.sql`): `versiones_sgas`, `licencias` y `legajos_ambientales` llevan `empresa_id` (las licencias también `linea` y `ramal`; los legajos, si los tienen) con índice; la base rechaza cambiar el documento de respaldo (`ambiente.documento_inmutable()`), cualquier cambio de una versión del SGAS salvo su presentación, una sola vez (`ambiente.version_sgas_inmutable()`), y cualquier `UPDATE` de los documentos de legajo, las asignaciones y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre las versiones del SGAS, las licencias y los legajos, y `select` e `insert` sobre el resto.
+- Los pasivos detectados (migración `0005-pasivos-detectados.sql`): `pasivos_detectados` lleva `empresa_id`, `linea` y `ramal` con índice, la clasificación con su fundamento, quién y cuándo, el pasivo y la versión vinculados y `aviso_vence_en`; la base exige que una clasificación lleve fundamento, que solo el «incluido» lleve pasivo vinculado y que solo el «preexistente no conocido» lleve vencimiento del aviso, y rechaza el cambio de empresa. `crm_app` tiene `select`, `insert` y `update`.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -297,5 +311,36 @@ Reservados: ninguno.
 ### `ambiente.vencimiento-de-documento-avisado` · versión 1
 
 Lo publica la tarea `ambiente.vencimiento-de-documentos` cuando una licencia o un documento de legajo entra en su anticipación o vence (REQ-AMB-005 y REQ-AMB-014). Una vez por documento y estado. Datos: `clase` (`licencia` \| `documento_legajo`), `documentoId`, `empresaId`, `linea` y `ramal` (string \| null), `estado` (`por_vencer` \| `vencido`) y `venceEl` (`AAAA-MM-DD`).
+
+Reservados: ninguno.
+
+### `ambiente.pasivo-detectado-registrado` · versión 1
+
+Lo publica el alta de un pasivo detectado después de la TdP (REQ-AMB-006). Lo usan la comunicación a la AC (T1-79) y la remediación (REQ-AMB-008). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `pasivoDetectadoId` | string | Id del pasivo detectado (`pdt_…`) |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación |
+| `kmInicio`, `kmFin` | number | Tramo |
+| `tipo` | `basural` \| `rezago_de_infraestructura` \| `derrame` \| `otro` | Catálogo de la línea de base |
+| `descripcion` | string | Lo que se detectó |
+| `detectadoEn` | string | ISO 8601 con zona horaria |
+| `clasificacion` | `incluido_en_linea_de_base` \| `preexistente_no_conocido` \| `generado_por_obras_o_servicios` \| null | `null` mientras nadie lo clasificó |
+| `pasivoLineaBaseId`, `versionLineaBaseId` | string \| null | Solo de un «incluido»: el pasivo vinculado y la versión aprobada |
+| `avisoVenceEn` | string \| null | Solo de un «preexistente no conocido»: vencimiento del aviso a la AC (ISO 8601) |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.pasivo-detectado-actualizado` · versión 1
+
+Lo publica cada edición de un pasivo detectado. Datos: los mismos de `ambiente.pasivo-detectado-registrado`, ya con el cambio, más `cambios` (string[]) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.pasivo-detectado-clasificado` · versión 1
+
+Lo publica cada clasificación o reclasificación de un pasivo detectado (REQ-AMB-006); si es «preexistente no conocido», con el vencimiento del aviso (REQ-AMB-007). Datos: los mismos de `ambiente.pasivo-detectado-registrado`, con la clasificación nueva, más `clasificacionAnterior` (la de antes o `null`), `fundamento` (string) y `version` (number).
 
 Reservados: ninguno.

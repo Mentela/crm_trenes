@@ -56,7 +56,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —; la clasificación decide quién carga con la remediación. El sistema propone la coincidencia con la línea de base por ramal y una tolerancia de km configurable, y una persona la confirma («Interpretación: validar con el asesor» qué tolerancia vale como «el mismo pasivo»)
 - Criterio de aceptación: Al registrar un pasivo detectado después de la TdP, el sistema muestra los pasivos de la línea de base aprobada del mismo ramal dentro de la tolerancia; la clasificación es una de tres («incluido en la línea de base», con el pasivo vinculado; «preexistente no conocido»; «generado por obras o servicios»), exige fundamento y queda en la auditoría; sin línea de base aprobada, nada se puede clasificar como «incluido en la línea de base»
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-007 · Informar el pasivo preexistente no conocido en 20 días hábiles
 
@@ -65,7 +65,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 20 DH desde la detección; sin el aviso a tiempo se pierde la eximición
 - Criterio de aceptación: Clasificar un pasivo como «preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil posterior a la fecha de detección, sin contar feriados nacionales; se cumple con la comunicación a la AC con hora y constancia (huella del texto y de las fotos enviadas); un aviso después del vencimiento queda «cumplido tarde» y el pasivo, marcado «eximición en riesgo»
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-008 · Remediación de los pasivos a cargo del concesionario
 
