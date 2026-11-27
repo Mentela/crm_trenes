@@ -1,4 +1,5 @@
-// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql y 0003-expediente.sql). `numeric` llega de pg como
+// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql y
+// 0004-plan-de-respuesta.sql). `numeric` llega de pg como
 // texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
 // admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -6,6 +7,7 @@ import type { Categoria, Clase, Gravedad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
+import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { TipoDeReloj } from "../dominio/relojes.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -203,5 +205,104 @@ export type TablasDeSucesos = {
     origen_de_captura: OrigenDeCaptura;
     cargada_por: string;
     cargada_en: Automatico;
+  };
+  /** Cada revisión del PRE es una versión (REQ-SUC-019 y REQ-SUC-020): lo revisado no cambia, la comunicación se completa una vez. */
+  "sucesos.versiones_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    numero: number;
+    titulo: string;
+    referencia_documento: string;
+    revisada_el: Fecha;
+    motivo: string;
+    responsable: string;
+    vigente_desde: Fecha;
+    cambios_atendidos: ColumnType<string[], string[] | undefined, string[]>;
+    comunicada_el: ColumnType<Date | string | null, string | null | undefined, string | null>;
+    constancia_cnrt: Opcional<string>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: la constancia de la coordinación con un operador. */
+  "sucesos.coordinaciones_del_pre": Conservacion & {
+    id: string;
+    version_id: string;
+    empresa_id: string;
+    linea: string;
+    operador: string;
+    coordinada_el: Fecha;
+    constancia: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Inalterable: pendiente de revisión mientras ninguna versión lo atienda. */
+  "sucesos.cambios_significativos_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: TipoDeCambio;
+    descripcion: string;
+    ocurrido_el: Fecha;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  "sucesos.simulacros_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    km: Numero;
+    fecha: Fecha;
+    escenario: string;
+    participantes: Json<Participante[]>;
+    resultados: string;
+    acciones: Json<AccionDerivada[]>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Reservada (Ley 25.326): padrón del personal operativo y jerárquico que se capacita en el PRE. */
+  "sucesos.personal_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    legajo: string;
+    nombre: string;
+    categoria: CategoriaDePersonal;
+    activo: ColumnType<boolean, boolean | undefined, boolean>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  "sucesos.capacitaciones_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    fecha: Fecha;
+    contenido: string;
+    instructor: string;
+    /** Legajos (reservado). */
+    asistentes: string[];
+    constancia: string;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: uno por empresa, línea, tipo, estado y referencia. */
+  "sucesos.avisos_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: "revision" | "simulacro" | "capacitacion";
+    estado: "por_vencer" | "vencido" | "sin_capacitacion";
+    referencia: string;
+    detalle: Json<Record<string, unknown>>;
+    registrado_en: Automatico;
   };
 };
