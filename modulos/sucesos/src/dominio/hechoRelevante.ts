@@ -1,0 +1,25 @@
+// Motivos para tratar un suceso como hecho relevante, migrados de la demo (motivosHechoRelevante de domain/reglas.ts).
+// Contrato 24.3.1: hecho relevante es lo que pueda afectar significativamente la continuidad del servicio, la
+// seguridad operacional, el contrato o la conservación de los bienes. Es una sugerencia: el reloj de 24 h corre hasta
+// que alguien lo descarta con fundamento (REQ-SUC-006, lo cuenta el dominio de relojes).
+import { type Categoria, type Gravedad, heridos, type Victimas } from "./catalogos.ts";
+
+export type EntradaDeHechoRelevante = {
+  categoria: Categoria;
+  gravedad: Gravedad;
+  victimas: Victimas;
+  interrumpe: boolean;
+  afectaViaPrincipal: boolean | null;
+};
+
+export function motivosDeHechoRelevante(s: EntradaDeHechoRelevante): string[] {
+  const motivos: string[] = [];
+  if (s.victimas.fatales > 0) motivos.push("Víctimas fatales");
+  if (s.gravedad === "accidente_grave") motivos.push("Accidente grave");
+  if (heridos(s.victimas) > 0) motivos.push("Personas heridas");
+  // Continuidad del servicio: solo cuenta la interrupción de la vía principal (dato 6 del aviso).
+  if (s.interrumpe && s.afectaViaPrincipal === true) motivos.push("Interrupción de la vía principal");
+  if (s.categoria === "incendio_derrame") motivos.push("Incendio o derrame");
+  if (s.gravedad === "incidente_grave") motivos.push("Incidente grave de seguridad");
+  return motivos;
+}
