@@ -5,6 +5,8 @@ name: crm
 services:
   postgres:
     image: postgis/postgis:17-3.5
+    # Los agentes en paralelo corren cada uno su suite con bases propias: 100 conexiones no alcanzan.
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB"]
     environment:
       POSTGRES_USER: crm
       POSTGRES_PASSWORD: crm
@@ -13,6 +15,7 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdatos:/var/lib/postgresql/data
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
       interval: 2s
