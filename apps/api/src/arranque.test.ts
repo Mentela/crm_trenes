@@ -2,10 +2,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
-import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Api, iniciarApi } from "./arranque.ts";
+import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
 import { leerConfiguracion } from "./configuracion.ts";
 import { crearLog } from "./log.ts";
 import { identidadDePrueba } from "./pruebas.test-utils.ts";
@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 function lanzar(entorno: Record<string, string | undefined>) {
-  const { DATABASE_URL: _, NODE_ENV: __, ...heredado } = process.env;
+  const { DATABASE_URL: _, DATABASE_URL_MIGRACION: __, NODE_ENV: ___, ...heredado } = process.env;
   const proceso = spawn(process.execPath, ["--import", "tsx", "src/servidor.ts"], {
     cwd: carpeta,
     env: { ...heredado, ...entorno },
@@ -42,8 +42,32 @@ function lanzar(entorno: Record<string, string | undefined>) {
   return { proceso, salida };
 }
 
-const configuracionDePrueba = (databaseUrl: string) =>
-  leerConfiguracion({ DATABASE_URL: databaseUrl, PUERTO_API: "0", HOST_API: "127.0.0.1", API_APAGADO_MS: "5000" });
+const configuracionDePrueba = (databaseUrl: string, entorno: Record<string, string | undefined> = {}) =>
+  leerConfiguracion({
+    DATABASE_URL: databaseUrl,
+    PUERTO_API: "0",
+    HOST_API: "127.0.0.1",
+    API_APAGADO_MS: "5000",
+    ...entorno,
+  });
+
+/** El realm de producción no se consulta: los tests pasan el verificador del emisor de prueba. */
+const OIDC_DE_PRODUCCION = { OIDC_EMISOR: "https://identidad.ejemplo.ar/realms/crm", OIDC_AUDIENCIA: "crm-api" };
+
+/** Log de la API que guarda cada línea, para afirmar sobre avisos y errores. */
+function logCapturado() {
+  const lineas: { level: number; msg: string }[] = [];
+  const log = crearLog("info", { write: (linea: string) => void lineas.push(JSON.parse(linea)) });
+  return { log, lineas };
+}
+
+async function esquemaYDueño(pool: BaseDePrueba["pool"], esquema: string) {
+  const { rows } = await pool.query<{ dueño: string }>(
+    "select nspowner::regrole::text as dueño from pg_namespace where nspname = $1",
+    [esquema],
+  );
+  return rows[0]?.dueño;
+}
 
 describe("proceso de la API", () => {
   it("arranca con un error claro si falta una variable de entorno obligatoria", async () => {
@@ -70,6 +94,28 @@ describe("proceso de la API", () => {
     // Migró el esquema de la auditoría, que necesita para las consultas de la CNRT.
     const { rows } = await base.pool.query("select 1 from information_schema.schemata where schema_name = 'auditoria'");
     expect(rows).toHaveLength(1);
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, contra una base sin migrar, el proceso sale con 1 y explica cómo migrar", async () => {
+    base = await crearBaseDePrueba();
+    const { proceso, salida } = lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: base.urlApp,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      OIDC_EMISOR: "https://identidad.ejemplo.ar/realms/crm",
+      OIDC_AUDIENCIA: "crm-api",
+    });
+
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stdout).toContain("la api no pudo arrancar");
+    expect(salida.stdout).toMatch(/La base no está al día: faltan \d+ migraciones/);
+    expect(salida.stdout).toContain("pnpm --filter @crm/db db:migrar");
+    expect(salida.stdout).not.toContain("api escuchando");
+    const { rows } = await base.pool.query("select to_regnamespace('plataforma') as esquema");
+    expect(rows[0]?.esquema).toBeNull();
   }, 60_000);
 });
 
@@ -102,5 +148,120 @@ describe("iniciarApi", () => {
     const respuesta = await fetch(`${api.url}/api/sucesos`);
     expect(respuesta.status).toBe(401);
     expect(respuesta.headers.get("content-type")).toContain("application/problem+json");
+  }, 60_000);
+});
+
+// ADR 0011: la credencial de la aplicación (crm_app) no migra. En producción la API solo comprueba que la base
+// esté al día; en desarrollo (`pnpm dev`, sin worker) migra con la credencial del migrador o, si no está, con la
+// de desarrollo y lo avisa.
+describe("iniciarApi y las migraciones (ADR 0011)", () => {
+  it("REQ-PLA-003: en producción, con la base al día, arranca como crm_app sin migrar", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { verificar } = await identidadDePrueba();
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.urlApp, { NODE_ENV: "production", ...OIDC_DE_PRODUCCION }),
+      log,
+      verificar,
+    });
+
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(lineas.some((l) => l.msg === "migraciones aplicadas")).toBe(false);
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, con migraciones pendientes, no arranca, no migra y dice cuáles faltan", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    // La base queda atrasada en una migración: la última aplicada de la auditoría se olvida.
+    const { rows } = await base.pool.query<{ nombre: string }>(
+      "delete from plataforma.migraciones where id = (select max(id) from plataforma.migraciones where esquema = 'auditoria') returning nombre",
+    );
+    const olvidada = `auditoria/${rows[0]?.nombre}`;
+    const { verificar } = await identidadDePrueba();
+
+    const arranque = iniciarApi({
+      configuracion: configuracionDePrueba(base.urlApp, {
+        NODE_ENV: "production",
+        // Aun con la credencial del migrador a mano, en producción la API no migra: es un paso del despliegue.
+        DATABASE_URL_MIGRACION: base.urlMigrador,
+        ...OIDC_DE_PRODUCCION,
+      }),
+      log: crearLog("silent"),
+      verificar,
+    });
+
+    await expect(arranque).rejects.toBeInstanceOf(BaseDesactualizada);
+    await expect(arranque).rejects.toThrow(/La base no está al día: falta 1 migración/);
+    await expect(arranque).rejects.toThrow(olvidada);
+    await expect(arranque).rejects.toThrow(/db:migrar/);
+    const pendiente = await base.pool.query(
+      "select 1 from plataforma.migraciones where esquema || '/' || nombre = $1",
+      [olvidada],
+    );
+    expect(pendiente.rows).toHaveLength(0);
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, contra una base sin migrar, no arranca ni crea nada", async () => {
+    base = await crearBaseDePrueba();
+    const { verificar } = await identidadDePrueba();
+
+    await expect(
+      iniciarApi({
+        configuracion: configuracionDePrueba(base.urlApp, { NODE_ENV: "production", ...OIDC_DE_PRODUCCION }),
+        log: crearLog("silent"),
+        verificar,
+      }),
+    ).rejects.toThrow(/La base no está al día: faltan \d+ migraciones/);
+    expect(await esquemaYDueño(base.pool, "plataforma")).toBeUndefined();
+    expect(await esquemaYDueño(base.pool, "auditoria")).toBeUndefined();
+  }, 60_000);
+
+  it("REQ-PLA-003: en desarrollo, con DATABASE_URL_MIGRACION, migra como crm_migrador y atiende como crm_app", async () => {
+    base = await crearBaseDePrueba();
+    const { verificar } = await identidadDePrueba();
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.urlApp, { DATABASE_URL_MIGRACION: base.urlMigrador }),
+      log,
+      verificar,
+    });
+
+    expect(await esquemaYDueño(base.pool, "plataforma")).toBe(ROLES.migrador);
+    expect(lineas.some((l) => l.msg === "migraciones aplicadas")).toBe(true);
+    expect(lineas.some((l) => l.msg.includes("DATABASE_URL_MIGRACION"))).toBe(false);
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+
+  it("REQ-PLA-003: en desarrollo, sin DATABASE_URL_MIGRACION, migra con la credencial de desarrollo y lo avisa", async () => {
+    base = await crearBaseDePrueba();
+    const { verificar } = await identidadDePrueba();
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({ configuracion: configuracionDePrueba(base.url), log, verificar });
+
+    const aviso = lineas.find((l) => l.msg.includes("DATABASE_URL_MIGRACION"));
+    expect(aviso?.level).toBe(40); // warn
+    expect(aviso?.msg).toMatch(/se migra con DATABASE_URL/);
+    expect(await esquemaYDueño(base.pool, "auditoria")).toBeDefined();
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+
+  it("REQ-PLA-003: en desarrollo, con la base al día, arranca sin aplicar nada", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { verificar } = await identidadDePrueba();
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.urlApp, { DATABASE_URL_MIGRACION: base.urlMigrador }),
+      log,
+      verificar,
+    });
+
+    expect(lineas.some((l) => l.msg === "migraciones aplicadas")).toBe(false);
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
   }, 60_000);
 });
