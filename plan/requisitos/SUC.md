@@ -11,7 +11,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El alta rechaza un suceso sin hora del suceso, hora de conocimiento, ramal y km; los otros datos de los once que falten quedan listados en el suceso, y el suceso no puede pasar a «informado» mientras falte alguno sin la marca «no aplica» con fundamento
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-002 · Clasificación con las tipologías del pliego
 
@@ -20,7 +20,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —
 - Criterio de aceptación: Un accidente sin uno de los siete tipos se rechaza; un registro marcado como no conformidad o deficiencia de seguridad no entra al registro de incidencias y sale como evento para el SGSO; la gravedad usa la escala de SO-001 III.1.3 y III.2 (víctima fatal, herido, accidente grave, accidente leve, incidente grave)
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-003 · Coordinar la respuesta y derivar los avisos
 

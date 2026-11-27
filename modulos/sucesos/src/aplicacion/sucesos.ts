@@ -552,8 +552,9 @@ async function relojesDe(db: Db | Trx, sucesoId: string): Promise<RelojRegistrad
     .selectFrom("sucesos.relojes_del_suceso")
     .select(["clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en"])
     .where("suceso_id", "=", sucesoId)
-    .orderBy("registrado_en")
+    // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
     .orderBy("vence")
+    .orderBy("clave")
     .execute();
   return filas.map((r) => ({
     clave: r.clave,

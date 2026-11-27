@@ -292,9 +292,10 @@ describe("alta del suceso", () => {
     const leido = await pedir(usuario, "GET", `${SUCESOS}/${suceso.id}`);
     expect(leido.statusCode).toBe(200);
     const relojes = leido.json().relojes as { tipo: string; inicio: string; vence: string }[];
-    expect(relojes.map((r) => r.tipo)).toEqual(["restitucion", "restablecimiento", "hecho_relevante", "expediente"]);
+    // Ordenados por vencimiento y, a igual vencimiento, por clave.
+    expect(relojes.map((r) => r.tipo)).toEqual(["hecho_relevante", "restablecimiento", "restitucion", "expediente"]);
     // Técnico 8.3.1: 24 h desde la hora de conocimiento.
-    expect(relojes[0]).toMatchObject({
+    expect(relojes.find((r) => r.tipo === "restitucion")).toMatchObject({
       inicio: new Date("2027-04-10T08:20:00-03:00").toISOString(),
       vence: new Date("2027-04-11T08:20:00-03:00").toISOString(),
     });

@@ -3,7 +3,7 @@ id: T1-22
 titulo: Sucesos: alta y edición del suceso con ubicación por ConsultasDeRed, auditoría, eventos y rutas HTTP
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-04, T1-19, T1-21]
 requisitos: [REQ-SUC-001, REQ-SUC-002]
 requiere_humano: false
@@ -37,3 +37,9 @@ Primer caso de uso del módulo: alta y edición del suceso en una transacción q
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+- Plan (T1-22, sesión autónoma): migración `0005-alta-del-suceso.sql` (fuera de la concesión y tramo, marcas, no conformidad, datos faltantes, «informado» sin faltantes); casos de uso en `src/aplicacion/sucesos.ts`; rutas y esquemas en `src/http/index.ts` y `src/http/esquemasDeSucesos.ts`; red en memoria `src/redEnMemoria.test-utils.ts`; tests de integración en `src/http/sucesos.test.ts`.
+- Hecho: `crearPluginDeSucesos({ db, concesion, consultasDeRed, calendario? })`. Rutas `GET/POST /sucesos`, `GET/PATCH /sucesos/:id` y `POST /sucesos/:id/informar` con `config.permiso` `sucesos.suceso`. El alta valida hora, conocimiento, ramal y km (422 con todo lo que falta), la clasificación (REQ-SUC-002) y los «no aplica»; toma la empresa del usuario; consulta `ConsultasDeRed.tramo` dentro de la transacción con la fecha del suceso en Argentina y marca `fueraDeLaConcesion` sin rechazar; numera `BEL-2027-0001` por empresa, línea y año bajo lock consultivo; guarda conductor y jefe de tren en `personas_del_suceso`; abre los relojes de `dominio/relojes.ts`; audita y publica `sucesos.suceso-registrado` (con `marcas` y `fueraDeLaConcesion`, sin datos personales) y, si es una no conformidad, `sucesos.no-conformidad-registrada`. La edición y el informe cargan el suceso y llaman `exigir`; la ubicación nueva también pasa por `exigir`; la empresa no cambia; publica `sucesos.suceso-actualizado` con `cambios`.
+- Decisiones: `empresaId` en el cuerpo se descarta (el ajv de Fastify quita las propiedades no declaradas) en vez de responder 400. Un reloj abierto que la edición ya no abre queda descartado con el fundamento «La edición del suceso ya no lo abre». El paso a «informado» es una ruta propia (`/informar`).
+- Pendiente fuera del módulo: `apps/api` y `apps/worker` todavía no montan sucesos; al montarlo, el punto de composición tiene que pasar `consultasDeRed: crearConsultasDeRed()` (otra tarea).
+- Revisión: la sesión no tenía herramienta para lanzar subagentes, así que la revisión de código y seguridad la hizo la misma sesión siguiendo los roles de `revisor-codigo` y `revisor-seguridad`. Hallazgo corregido: el orden de los relojes con igual vencimiento no era estable.
+- Verificación: `pnpm verificar` en verde (171 archivos, 1660 tests).
