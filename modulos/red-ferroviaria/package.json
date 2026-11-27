@@ -6,6 +6,7 @@
   "description": "Red ferroviaria de la concesión: tramos concesionados con su origen en el anexo I, alcance, situación, responsables, capas de atributos, pasos a nivel, obras de arte, jurisdicción e importación de los listados del pliego (PBCG 3.2.2.1; PBCP de cada línea, anexo 1; ADR 0009)",
   "exports": {
     "./contratos": "./src/contratos.ts",
+    "./consultas": "./src/consultas.ts",
     "./http": "./src/http/index.ts",
     "./worker": "./src/worker.ts",
     "./web": "./src/web/index.ts",

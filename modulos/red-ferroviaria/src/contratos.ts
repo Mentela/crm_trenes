@@ -1,11 +1,18 @@
 // Lo único que otro módulo puede importar de red ferroviaria (ADR 0001 y 0009): los eventos que publica, con su
-// nombre, versión y forma, y los tipos públicos de los tramos. Solo tipos, constantes, interfaces de puertos y
-// funciones puras de `dominio/`; nunca la implementación (el puerto `ConsultasDeRed` llega con T1-04). La
-// documentación de cada evento está en SPEC.md.
+// nombre, versión y forma, los tipos públicos de la red y el puerto de consulta `ConsultasDeRed` (ADR 0009 §2). Solo
+// tipos, constantes, interfaces de puertos y funciones puras de `dominio/`; nunca la implementación, que está en
+// `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
-import type { FechaCivil, OrigenDelTramo } from "./dominio/tramos.ts";
+import type { QueryExecutorProvider } from "kysely";
+import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
+import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
 import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
+export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
+export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
+export type { TipoDeLimite } from "./dominio/limites.ts";
+export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
 export type { CambioConVigencia } from "./dominio/vigencia.ts";
@@ -14,6 +21,8 @@ export type { CambioConVigencia } from "./dominio/vigencia.ts";
 export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
+  limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
+  jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -61,5 +70,110 @@ export type DatosProgresivasCambiadas = {
 
 export type EventoProgresivasCambiadas = Evento<"red-ferroviaria.progresivas-cambiadas", DatosProgresivasCambiadas>;
 
+/** Un límite de la concesión (REQ-RED-007): un punto ramal + km con su tipo y la fuente que lo fija. */
+export type LimiteDeLaConcesion = {
+  limiteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  tipo: TipoDeLimite;
+  fuente: string;
+  descripcion: string | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+export type DatosLimiteRegistrado = LimiteDeLaConcesion;
+
+export type EventoLimiteRegistrado = Evento<"red-ferroviaria.limite-registrado", DatosLimiteRegistrado>;
+
+/** Una provincia, con su código ISO 3166-2:AR y su nombre. */
+export type Provincia = { codigo: CodigoDeProvincia; nombre: string };
+
+/** Un segmento de jurisdicción de la red (REQ-RED-020): provincia y, si están, departamento y municipio. */
+export type JurisdiccionDeLaRed = {
+  jurisdiccionId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  provincia: Provincia;
+  departamento: string | null;
+  municipio: string | null;
+  fuente: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+export type DatosJurisdiccionRegistrada = JurisdiccionDeLaRed;
+
+export type EventoJurisdiccionRegistrada = Evento<
+  "red-ferroviaria.jurisdiccion-registrada",
+  DatosJurisdiccionRegistrada
+>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Puerto de consulta (ADR 0009 §2). Lo implementa `crearConsultasDeRed()` de `src/consultas.ts`; las apps lo inyectan al
+// registrar a cada consumidor. Crece agregando métodos o campos opcionales: quitar o cambiar uno es incompatible.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * El ejecutor de la consulta: el `Kysely` o la `Transaction` del consumidor, con las tablas que sea (el mismo tipo que
+ * usa `@crm/red`). Así una validación de alta lee dentro de su propia transacción.
+ */
+export type Conexion = QueryExecutorProvider;
+
+/** Un objeto de solo lectura en todos sus niveles. */
+export type SoloLectura<T> = T extends object ? { readonly [K in keyof T]: SoloLectura<T[K]> } : T;
+
+/** Una ubicación por ramal y km, con la fecha de vigencia explícita (sin «ahora» implícito). */
+export type ConsultaDeUbicacion = {
+  ramal: string;
+  /** Progresiva global del ramal; se compara a la milésima. */
+  km: number;
+  /** AAAA-MM-DD: la red que regía ese día. */
+  fecha: FechaCivil;
+};
+
+/** El tramo concesionado que contiene la ubicación, en la versión de progresivas que regía en la fecha consultada. */
+export type TramoDeLaUbicacion = TramoConcesionado & { versionId: string };
+
+/**
+ * Respuesta de `tramo` (REQ-RED-001): la ubicación consultada (con el km normalizado) y si cae dentro de la concesión,
+ * con su tramo, o queda marcada «fuera de la concesión».
+ */
+export type UbicacionEnLaRed = SoloLectura<
+  { ramal: string; km: number; fecha: FechaCivil } & (
+    | { dentro: true; tramo: TramoDeLaUbicacion }
+    | { dentro: false; situacion: typeof FUERA_DE_LA_CONCESION }
+  )
+>;
+
+/** Respuesta de `jurisdiccion` (REQ-RED-020): la provincia del km y, si están cargados, el departamento y el municipio. */
+export type JurisdiccionDeLaUbicacion = SoloLectura<{
+  ramal: string;
+  km: number;
+  fecha: FechaCivil;
+  provincia: Provincia;
+  departamento: string | null;
+  municipio: string | null;
+  /** El segmento de jurisdicción que la contiene y su fuente. */
+  segmento: { jurisdiccionId: string; kmDesde: number; kmHasta: number; fuente: string };
+}>;
+
+/** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
+export interface ConsultasDeRed {
+  /**
+   * El tramo concesionado que contiene la ubicación a la fecha, o la marca «fuera de la concesión» (REQ-RED-001). Una
+   * fecha o un km inválidos se rechazan con `ubicacion-invalida` o `km-invalido`.
+   */
+  tramo(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<UbicacionEnLaRed>;
+  /**
+   * La provincia (y departamento y municipio, si están) en que cae la ubicación a la fecha (REQ-RED-020), o `null` si
+   * ese km no tiene jurisdicción cargada.
+   */
+  jurisdiccion(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<JurisdiccionDeLaUbicacion | null>;
+}

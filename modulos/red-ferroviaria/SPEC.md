@@ -8,13 +8,14 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`) y cambio de progresivas (`progresivas.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo` y `cambiarProgresivas`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`), cambio de progresivas (`progresivas.ts`), límites de la concesión (`limites.ts`) y jurisdicción (`jurisdiccion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo`, `cambiarProgresivas`, `registrarLimite` y `registrarJurisdiccion`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts`, y `limitesALaFecha`, `jurisdiccionesALaFecha` y `huecosDeJurisdiccion` |
 | `src/http/` | `crearPluginDeRedFerroviaria(dependencias)`: el plugin de Fastify que monta `apps/api` (sin rutas hasta T1-15) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` (sin páginas hasta T1-16) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
-| `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos y, desde T1-04, el puerto `ConsultasDeRed` |
+| `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos y la interfaz del puerto `ConsultasDeRed` |
+| `src/consultas.ts` | `crearConsultasDeRed()`: la implementación del puerto (export `@crm/red-ferroviaria/consultas`), que arman e inyectan las apps; `contratos.ts` nunca la reexporta |
 
 ## Datos
 
@@ -22,13 +23,33 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 - `tramos` (`0002-tramos.sql`, REQ-RED-001): línea y ramal (de `plataforma/red`), km desde y km hasta (progresivas globales del ramal en milésimas de km, que pueden ser descendentes), origen y vigencia (`vigente_desde` inclusive, `vigente_hasta` exclusive). El origen es la línea, página y fila del listado del anexo I del PBCP de la línea del ramal, o el acto de afectación posterior del Concedente con su fecha (el tramo no rige antes del acto). La base rechaza un tramo sin origen y dos tramos del mismo ramal que comparten km mientras rigen a la vez; los contiguos (que comparten solo un extremo) valen.
 - `cambios` (`0003-cambios-y-versiones-de-tramos.sql`, REQ-RED-033): todo cambio de un tramo, segmento o elemento de la red, con el recurso (`tramo/<tramoId>`) y el tipo (`progresivas`), la fecha de vigencia, el acto con su fecha o el fundamento (al menos uno), el autor y la marca `retroactivo` (rige desde antes del día en que se registró, en hora de Argentina: entonces exige fundamento). No se edita ni se borra: se corrige con otro cambio. La base rechaza un cambio sin acto ni fundamento, un acto sin fecha y uno retroactivo sin fundamento.
 - Versiones de un tramo (`0003`, REQ-RED-003): todas comparten `tramo_id` (el id de la primera, que es el `tramoId` de los eventos) y no rigen a la vez; desde la segunda, cada una apunta al cambio que la creó (`cambio_id`). Un cambio de progresivas le pone la baja a la versión vigente y crea otra con los km nuevos desde la fecha del cambio.
+- `limites` (`0004-limites-y-jurisdicciones.sql`, REQ-RED-007): línea, ramal, km, tipo (`fin-de-concesion`, `empalme`, `frontera`), fuente obligatoria, descripción opcional y vigencia. No hay dos límites en el mismo punto a la vez. Ningún tramo concesionado cruza un límite (el km del límite no puede quedar estrictamente dentro de un tramo que rige a la vez; terminar en él vale): lo controlan el dominio y la base, con un trigger sobre `tramos` y `limites` que toma un candado por ramal (`tramo_cruza_limite`, 23514), así dos altas en paralelo no lo saltean.
+- `jurisdicciones` (`0004`, REQ-RED-020): segmentos ramal + km desde + km hasta (pueden ser descendentes) con la provincia por su código ISO 3166-2:AR (`PROVINCIAS` de `src/contratos.ts`), departamento y municipio opcionales, fuente y vigencia. Dos segmentos del mismo ramal que comparten km mientras rigen a la vez se rechazan (exclusión; los contiguos valen). Los km concesionados sin segmento no se pueden rechazar (la carga es por partes): se listan con `huecosDeJurisdiccion`.
 - REQ-RED-001 no pide una fecha de conservación propia: un tramo se conserva como todo registro y nunca se borra.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - La red no guarda datos personales reservados; ningún evento ni puerto los expone.
 
 ## Alcance de la concesión
 
-Dados un ramal, un km y una fecha, `situacionEnLaConcesion` (`src/dominio/tramos.ts`) devuelve el tramo concesionado vigente ese día que contiene el km (con sus extremos, comparando a la milésima) o la marca «fuera de la concesión» (`FUERA_DE_LA_CONCESION` de `src/contratos.ts`). Los demás módulos la van a recibir por el puerto `ConsultasDeRed` (T1-04).
+Dados un ramal, un km y una fecha, `situacionEnLaConcesion` (`src/dominio/tramos.ts`) devuelve el tramo concesionado vigente ese día que contiene el km (con sus extremos, comparando a la milésima) o la marca «fuera de la concesión» (`FUERA_DE_LA_CONCESION` de `src/contratos.ts`). Los demás módulos la reciben por el puerto `ConsultasDeRed`.
+
+## Límites de la concesión y jurisdicción
+
+- **Límites** (REQ-RED-007; PBCP Urquiza anexo 1, p. 22, 28, 33, 34 y 45; PBCP Belgrano anexo 1, mapa; circular 5, C62): `registrarLimite(db, { ramal, km, tipo, fuente, descripcion?, vigenteDesde, vigenteHasta? }, { actor })` guarda un punto ramal + km con su tipo y su fuente. Rechaza un límite inválido (`limite-invalido`, 422), un ramal que no está en la red (404), otro límite en el mismo punto a la vez (`limite-repetido`, 409) y uno que queda dentro de un tramo concesionado vigente (`tramo-cruza-limite`, 409). `registrarTramo` y `cambiarProgresivas` rechazan, con el mismo error, un tramo que seguiría del otro lado de un límite. Ejemplo: Urquiza termina en Garupá km 582,400 (`fin-de-concesion`); lo que sigue hasta Posadas km 598,199 queda «fuera de la concesión». `limitesALaFecha(conexion, { fecha, ramal? })` los lista.
+- **Jurisdicción** (REQ-RED-020; PBCP de cada línea, anexos 1 y 2; SO-PE-001 V.1.2 y V.2.3): `registrarJurisdiccion(db, { ramal, kmDesde, kmHasta, provincia, departamento?, municipio?, fuente, vigenteDesde, vigenteHasta? }, { actor })`. Rechaza un segmento inválido (`jurisdiccion-invalida`, 422), un ramal que no existe (404) y uno que da dos provincias al mismo km (`jurisdiccion-superpuesta`, 409). Cada segmento abarca sus km de menor a mayor con el menor incluido y el mayor excluido, así el km que comparten dos segmentos contiguos cae en uno solo (el que empieza ahí); el mayor de un segmento sin otro a continuación también es suyo (`jurisdiccionEn`). `huecosDeJurisdiccion(conexion, { fecha, ramal? })` lista los km de los tramos concesionados vigentes sin provincia; vacío quiere decir que cada km concesionado cae en exactamente una.
+
+## Puerto de consulta `ConsultasDeRed`
+
+La interfaz está en `src/contratos.ts`; la implementación, `crearConsultasDeRed()`, en `src/consultas.ts` ([ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) §2). Los consumidores importan solo la interfaz (`@crm/red-ferroviaria/contratos`); las apps arman la implementación (`@crm/red-ferroviaria/consultas`) en su punto de composición y la inyectan al registrar a cada consumidor. Los consumidores se prueban con una implementación en memoria de la interfaz, escrita en sus propios tests.
+
+Cada método es `async`, recibe primero la `Conexion` del consumidor (`QueryExecutorProvider`: su `Kysely` o su `Transaction`, con las tablas que sea, para leer dentro de su transacción) y después un objeto con la **fecha de vigencia explícita** (`AAAA-MM-DD`, sin «ahora» implícito). Devuelve objetos planos congelados (`SoloLectura<…>`), sin tipos de Kysely ni filas de la base. Nunca escribe; la red no tiene datos reservados. Una fecha inválida se rechaza con `ubicacion-invalida` (400) y un km inválido con `km-invalido` (422).
+
+| Método | Recibe | Devuelve |
+| --- | --- | --- |
+| `tramo(conexion, { ramal, km, fecha })` | Ubicación por ramal y km a una fecha | `{ ramal, km, fecha, dentro: true, tramo }` con el tramo concesionado en la versión de progresivas de esa fecha (`TramoDeLaUbicacion`: `tramoId`, `versionId`, `linea`, `ramal`, `kmDesde`, `kmHasta`, `origen`, `vigenteDesde`, `vigenteHasta`), o `{ ramal, km, fecha, dentro: false, situacion: «fuera de la concesión» }` (REQ-RED-001) |
+| `jurisdiccion(conexion, { ramal, km, fecha })` | Ubicación por ramal y km a una fecha | `{ ramal, km, fecha, provincia: { codigo, nombre }, departamento, municipio, segmento: { jurisdiccionId, kmDesde, kmHasta, fuente } }`, o `null` si ese km no tiene jurisdicción cargada (REQ-RED-020) |
+
+**Estabilidad:** la interfaz crece agregando métodos o campos opcionales (la ficha completa de REQ-RED-035 llega con T1-14; la zona, los PaN y las OdA cercanas con las tareas que cargan cada dato). Quitar o cambiar un método o un campo es un cambio incompatible que actualiza a todos los consumidores en la misma tarea.
 
 ## Progresivas y la red a una fecha
 
@@ -57,6 +78,44 @@ Lo publica el alta de un tramo concesionado (`registrarTramo`, T1-02). Lo usan l
 | `kmDesde` | number | Progresiva de inicio del tramo |
 | `kmHasta` | number | Progresiva de fin del tramo (puede ser menor que `kmDesde`) |
 | `origen` | `{ tipo: "anexo-i", linea, pagina, fila }` \| `{ tipo: "acto-de-afectacion", acto, fecha }` | De dónde sale el tramo: la fila del listado del anexo I o el acto de afectación con su fecha |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.limite-registrado` · versión 1
+
+Lo publica el alta de un límite de la concesión (`registrarLimite`, T1-04). Lo usan la carga de los listados (para marcar lo que queda más allá) y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `limiteId` | string | Id del límite |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `km` | number | Progresiva del límite |
+| `tipo` | `"fin-de-concesion"` \| `"empalme"` \| `"frontera"` | Qué clase de límite es |
+| `fuente` | string | El documento que lo fija |
+| `descripcion` | string \| null | Qué hay en el límite (Garupá, un puente internacional) |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.jurisdiccion-registrada` · versión 1
+
+Lo publica el alta de un segmento de jurisdicción (`registrarJurisdiccion`, T1-04). Lo usan los módulos que derivan avisos por provincia y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `jurisdiccionId` | string | Id del segmento |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `kmDesde` | number | Progresiva de inicio del segmento |
+| `kmHasta` | number | Progresiva de fin (puede ser menor que `kmDesde`) |
+| `provincia` | `{ codigo, nombre }` | Provincia, con su código ISO 3166-2:AR |
+| `departamento` | string \| null | Departamento, si está |
+| `municipio` | string \| null | Municipio, si está |
+| `fuente` | string | El documento del que sale |
 | `vigenteDesde` | string | Desde cuándo rige (inclusive) |
 | `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
 

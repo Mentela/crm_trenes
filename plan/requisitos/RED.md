@@ -13,7 +13,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la firma; sin multa propia
 - Criterio de aceptación: Cada tramo cargado guarda su origen (línea, página y fila del anexo I, o el acto de afectación posterior con fecha) y la carga rechaza un tramo sin origen; una ubicación por ramal y km que no cae en un tramo concesionado vigente a esa fecha se marca «fuera de la concesión» y los módulos que la reciben lo ven
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-002 · Catálogo de ramales y tramos con progresivas
 
@@ -67,7 +67,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia. Los listados de Urquiza incluyen obras de arte y estaciones más allá de Garupá km 582,400, donde corta la tabla de ramales; se toma ese km como límite y lo que queda después como fuera de la concesión («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada límite es un punto ramal + km con su tipo (fin de concesión, empalme con otra red, frontera) y su fuente; un elemento importado más allá de un límite se carga marcado «fuera de la concesión» y aparece en el informe de la carga (REQ-RED-004); ningún tramo concesionado cruza un límite
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-008 · Atributos por segmento con su propia partición
 
@@ -184,7 +184,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada cae en exactamente una provincia; la consulta por ramal y km devuelve la provincia (y el municipio si está cargado); un PaN u OdA cuya provincia en el anexo no coincide con la del tramo sale en el informe de la carga
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-021 · Zonas de vía para el registro de inspecciones
 
@@ -319,4 +319,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Dados un ramal, un km y una fecha (o una coordenada, que se proyecta al eje), la consulta devuelve el tramo, si está dentro de la concesión, la situación, los responsables de mantenimiento y circulación, la clase (recibida, actual, exigida y meta), la velocidad y la carga por eje, la provincia, la zona y los PaN, OdA y estaciones a menos de la distancia pedida, con sus km
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
