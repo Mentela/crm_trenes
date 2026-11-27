@@ -107,4 +107,37 @@ export type TablasDeRedFerroviaria = {
     importacion_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Situación de cada tramo con su causa y el cambio que la respalda (REQ-RED-005). */
+  "red_ferroviaria.situaciones": {
+    id: GeneratedAlways<string>;
+    tramo_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    situacion: ColumnType<string, string, never>;
+    causa: ColumnType<string, string, never>;
+    habilitacion_obra: ColumnType<string | null, string | null, never>;
+    habilitacion_acto: ColumnType<string | null, string | null, never>;
+    habilitacion_fecha: ColumnType<Date | string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Responsables de mantenimiento y de circulación por segmento ramal + km (REQ-RED-006). */
+  "red_ferroviaria.responsables": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    funcion: ColumnType<string, string, never>;
+    empresa: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    autorizacion_acto: ColumnType<string | null, string | null, never>;
+    autorizacion_fecha: ColumnType<Date | string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
 };

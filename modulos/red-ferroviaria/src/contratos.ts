@@ -6,6 +6,8 @@ import type { Evento } from "@crm/eventos";
 import type { QueryExecutorProvider } from "kysely";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
+import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
 import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
@@ -13,6 +15,22 @@ export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdicc
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
 export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
+export type {
+  AutorizacionDelConcedente,
+  FuncionDeResponsable,
+  TipoDeResponsable,
+} from "./dominio/responsables.ts";
+export {
+  EMPRESA_CONCESIONARIA,
+  FUNCIONES_DE_RESPONSABLE,
+  TIPOS_DE_RESPONSABLE,
+} from "./dominio/responsables.ts";
+export type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
+export {
+  SITUACIONES_DE_TRAMO,
+  SITUACIONES_NO_OPERATIVAS,
+  SITUACIONES_OPERATIVAS,
+} from "./dominio/situacion.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
 export type { CambioConVigencia } from "./dominio/vigencia.ts";
@@ -24,6 +42,9 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
   listadoImportado: { tipo: "red-ferroviaria.listado-importado", version: 1 },
+  situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
+  responsableAsignado: { tipo: "red-ferroviaria.responsable-asignado", version: 1 },
+  responsableDadoDeBaja: { tipo: "red-ferroviaria.responsable-dado-de-baja", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -132,6 +153,69 @@ export type EventoJurisdiccionRegistrada = Evento<
   DatosJurisdiccionRegistrada
 >;
 
+/**
+ * La situación de un tramo durante una vigencia (REQ-RED-005): la situación, su causa, el cambio que la respalda (fecha
+ * desde y acto o fundamento) y, si lo volvió a poner en operación, la habilitación de la obra que lo rehabilitó.
+ */
+export type SituacionDelTramo = {
+  situacionId: string;
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  situacion: SituacionDeTramo;
+  causa: string;
+  habilitacion: HabilitacionDeObra | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosSituacionCambiada = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  /** La situación que deja de regir, con su baja (la fecha del cambio); `null` si es la primera del tramo. */
+  anterior: SituacionDelTramo | null;
+  nueva: SituacionDelTramo;
+};
+
+export type EventoSituacionCambiada = Evento<"red-ferroviaria.situacion-cambiada", DatosSituacionCambiada>;
+
+/** El instrumento que respalda a un responsable: el acto del cambio y su fecha. */
+export type InstrumentoDelResponsable = { acto: string; fecha: FechaCivil | null };
+
+/**
+ * Un responsable asignado a un segmento ramal + km para una función (REQ-RED-006), con el instrumento que lo respalda,
+ * la autorización del Concedente si es un subcontratista y su vigencia.
+ */
+export type ResponsableDeLaRed = {
+  responsableId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  funcion: FuncionDeResponsable;
+  empresa: string;
+  tipo: TipoDeResponsable;
+  instrumento: InstrumentoDelResponsable;
+  autorizacion: AutorizacionDelConcedente | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosResponsableAsignado = ResponsableDeLaRed;
+
+export type EventoResponsableAsignado = Evento<"red-ferroviaria.responsable-asignado", DatosResponsableAsignado>;
+
+/** La asignación con su baja y el cambio que se la puso. */
+export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & { baja: CambioConVigencia };
+
+export type EventoResponsableDadoDeBaja = Evento<
+  "red-ferroviaria.responsable-dado-de-baja",
+  DatosResponsableDadoDeBaja
+>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -167,10 +251,49 @@ export type TramoDeLaUbicacion = TramoConcesionado & { versionId: string };
  */
 export type UbicacionEnLaRed = SoloLectura<
   { ramal: string; km: number; fecha: FechaCivil } & (
-    | { dentro: true; tramo: TramoDeLaUbicacion }
+    | {
+        dentro: true;
+        tramo: TramoDeLaUbicacion;
+        /** La situación del tramo que regía en la fecha (REQ-RED-005); `null` si el tramo no tiene una registrada. */
+        situacion?: SituacionDelTramo | null;
+        /** Quién mantiene y quién gestiona la circulación en ese km a la fecha (REQ-RED-006). */
+        responsables?: ResponsablesDelKm;
+      }
     | { dentro: false; situacion: typeof FUERA_DE_LA_CONCESION }
   )
 >;
+
+/**
+ * El responsable de una función en un km: la asignación que rige o, si no hay, el concesionario de la línea por
+ * defecto (`porDefecto: true`, sin `responsableId`, con el contrato como instrumento y la vigencia del tramo).
+ */
+export type ResponsableDelKm = {
+  porDefecto: boolean;
+  responsableId: string | null;
+  empresa: string;
+  tipo: TipoDeResponsable;
+  instrumento: InstrumentoDelResponsable;
+  autorizacion: AutorizacionDelConcedente | null;
+  kmDesde: number;
+  kmHasta: number;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/** Exactamente un responsable de mantenimiento y uno de circulación por km (REQ-RED-006). */
+export type ResponsablesDelKm = { mantenimiento: ResponsableDelKm; circulacion: ResponsableDelKm };
+
+/** Un ramal de una línea, la granularidad de la autorización por responsables (ADR 0009 §4). */
+export type RamalAsignado = { linea: string; ramal: string };
+
+/**
+ * La consulta inversa de ADR 0009 §4, con la misma forma que la interfaz `AsignacionesDeRed` que define
+ * `plataforma/identidad`: los ramales que una empresa mantiene u opera a una fecha. La implementa
+ * `crearAsignacionesDeRed()` de `src/consultas.ts`; las apps la inyectan al registrar el plugin de identidad.
+ */
+export interface AsignacionesDeRed {
+  ramalesAsignados(conexion: Conexion, consulta: { empresa: string; fecha: FechaCivil }): Promise<RamalAsignado[]>;
+}
 
 /** Respuesta de `jurisdiccion` (REQ-RED-020): la provincia del km y, si están cargados, el departamento y el municipio. */
 export type JurisdiccionDeLaUbicacion = SoloLectura<{
