@@ -13,7 +13,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la firma; sin multa propia
 - Criterio de aceptación: Cada tramo cargado guarda su origen (línea, página y fila del anexo I, o el acto de afectación posterior con fecha) y la carga rechaza un tramo sin origen; una ubicación por ramal y km que no cae en un tramo concesionado vigente a esa fecha se marca «fuera de la concesión» y los módulos que la reciben lo ven
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-002 · Catálogo de ramales y tramos con progresivas
 

@@ -1,6 +1,7 @@
 import { Boton, useUsuario } from "@crm/ui";
 import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { CircleHelp, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { puedeCerrarSesion } from "../pwa/cierre.ts";
 import { MenuDeCuenta } from "./MenuDeCuenta.tsx";
 import { Navegacion } from "./Navegacion.tsx";
 import { SelectorDeAlcance } from "./SelectorDeAlcance.tsx";
@@ -32,6 +33,8 @@ function Cuenta({ colapsada, alAbrirAyuda }: { colapsada: boolean; alAbrirAyuda:
   const navegar = useNavigate();
   if (!usuario) return null;
   const salir = async () => {
+    // Con envíos sin conexión pendientes, pregunta antes (T1-57): si no confirma, la sesión sigue abierta.
+    if (!(await puedeCerrarSesion(usuario))) return;
     if ((await sesion.salir()) === "local") {
       await navegar({ to: "/acceso", search: { motivo: "cierre-incompleto" }, replace: true });
     }

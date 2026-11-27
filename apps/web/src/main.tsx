@@ -2,12 +2,15 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 // El design system (tokens, base y hojas de los componentes) entra con @crm/ui antes que las hojas del shell, para
 // que el shell pise a los componentes y no al revés (ADR 0010).
-import { limpiarAvisos, ProveedorSesion } from "@crm/ui";
+import { escucharReconexion, limpiarAvisos, ProveedorSesion } from "@crm/ui";
 import { conectarSesion } from "@crm/ui/sesion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { colaDeLaWeb } from "./pwa/cola.ts";
+import { registrarServiceWorker } from "./pwa/registro.ts";
+import { avisarVersionNueva } from "./pwa/version.ts";
 import { alVencerLaSesion, router } from "./rutas.tsx";
 import { configuracionDelEntorno, crearGestor, Sesion } from "./sesion/sesion.ts";
 
@@ -34,6 +37,13 @@ async function arrancar(raiz: HTMLElement) {
     if (evento === "vencida") void alVencerLaSesion();
   });
 
+  // Lo guardado sin conexión (T1-57) sale al arrancar, al volver la señal y cuando vuelve a entrar quien lo capturó.
+  escucharReconexion({
+    cola: colaDeLaWeb,
+    usuario: () => sesion.usuario(),
+    alCambiarSesion: (oyente) => sesion.suscribir(oyente),
+  });
+
   createRoot(raiz).render(
     <StrictMode>
       <ProveedorSesion sesion={sesion}>
@@ -43,6 +53,16 @@ async function arrancar(raiz: HTMLElement) {
       </ProveedorSesion>
     </StrictMode>,
   );
+}
+
+// PWA (T1-68, ADR 0005): el service worker solo existe en el build; en desarrollo Vite sirve los módulos sueltos.
+if (import.meta.env.PROD) {
+  void registrarServiceWorker({
+    contenedor: navigator.serviceWorker,
+    alHaberVersionNueva: avisarVersionNueva,
+    recargar: () => window.location.reload(),
+    ventana: window,
+  });
 }
 
 const raiz = document.getElementById("raiz");

@@ -16,9 +16,10 @@ Paquete `@crm/sucesos`, esquema `sucesos`. Registra los accidentes e incidencias
 
 ## Datos
 
-- Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`sucesos.rechazar_borrado()`, migración `0001-inalterabilidad.sql`): se conserva durante la concesión y 10 años más (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y su fecha de conservación (T1-21).
+- Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`sucesos.rechazar_borrado()`, migración `0001-inalterabilidad.sql`): se conserva durante la concesión y 10 años más (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y su fecha de conservación: `conservar_hasta`, que calcula `conservarHasta({ finDeConcesion, aniosDeConservacion })` de `src/dominio/conservacion.ts` (10 años o más, de la configuración de la app) y que la base deja extender pero no acortar.
+- Tablas (`db/migraciones/0002-suceso.sql`, tipos en `src/db/esquema.ts`): `sucesos` (la raíz, con `empresa_id`, `linea`, `ramal` y `km`, índice por los tres primeros y número único por empresa), y las que cuelgan de ella por `suceso_id`: `personas_del_suceso`, `relojes_del_suceso`, `avisos_del_suceso` y `comunicaciones_del_suceso`. Las hijas no repiten empresa ni ubicación: se autorizan cargando el suceso, y la base no deja pasarlas a otro suceso ni cambiar la empresa del suceso. Una comunicación no cambia lo comunicado: solo se completan una vez la hora de envío y la constancia.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
-- Los datos personales reservados (testigos, víctimas, legajos de salud; Ley 25.326) van en columnas o tablas aparte y nunca salen en un evento salvo en una ruta declarada en `reservados`.
+- Los datos personales reservados (testigos, víctimas, legajos de salud; Ley 25.326) van en `personas_del_suceso` (comentario `reservado`, fuera de la exportación general; el conductor y el jefe de tren también), nunca en el suceso, y nunca salen en un evento salvo en una ruta declarada en `reservados`.
 
 ## Eventos que publica
 
