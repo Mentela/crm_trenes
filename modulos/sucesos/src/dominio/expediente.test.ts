@@ -1,0 +1,274 @@
+import { ErrorDeDominio } from "@crm/nucleo";
+import { describe, expect, it } from "vitest";
+import {
+  DOCUMENTOS_DEL_EXPEDIENTE,
+  type DocumentoDelExpediente,
+  faltantesDelExpediente,
+  requisitosDelExpediente,
+  type SucesoParaExpediente,
+  type TipoDeDocumento,
+  validarExpediente,
+} from "./expediente.ts";
+
+const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
+  clase: "accidente",
+  categoria: "descarrilamiento",
+  subtipo: "falla_tecnica",
+  conTerceros: false,
+  conOperador: false,
+  conDanos: false,
+  pasoANivel: null,
+  ...cambios,
+});
+
+const incidente = (cambios: Partial<SucesoParaExpediente> = {}) =>
+  suceso({ clase: "incidente", categoria: "incidencia", subtipo: "transposicion_senal", ...cambios });
+
+/** Un documento completo: con todas sus firmas y todo su contenido obligatorio. */
+function completo(tipo: TipoDeDocumento, id: string = tipo): DocumentoDelExpediente {
+  const def = DOCUMENTOS_DEL_EXPEDIENTE[tipo];
+  return {
+    id,
+    tipo,
+    firmas: [...def.firmas],
+    contenido: Object.fromEntries(def.campos.map((c) => [c.clave, `${c.etiqueta} cargado`])),
+  };
+}
+
+const tipos = (s: SucesoParaExpediente, momento?: "presentacion" | "cierre") =>
+  requisitosDelExpediente(s, momento).map((r) => r.tipo);
+
+function errorDe(fn: () => unknown): ErrorDeDominio {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return error;
+    throw error;
+  }
+  throw new Error("se esperaba un ErrorDeDominio");
+}
+
+describe("documentos que exige el expediente según el tipo de suceso", () => {
+  it("REQ-SUC-008: un descarrilamiento exige el informe sectorial /02 con las cuatro firmas y la planilla /04", () => {
+    expect(tipos(suceso())).toEqual(["informe_descarrilamiento", "planilla_recursos"]);
+    const sectorial = DOCUMENTOS_DEL_EXPEDIENTE.informe_descarrilamiento;
+    expect(sectorial.formulario).toBe("SO-PE-001/02");
+    // SO-PE-001 V.1.6 a V.1.10: firman los jefes de Vía y Obras, Transporte, Mecánica y UP.
+    expect(sectorial.firmas).toEqual(["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica", "jefe_up"]);
+    expect(DOCUMENTOS_DEL_EXPEDIENTE.planilla_recursos.formulario).toBe("SO-PE-001/04");
+  });
+
+  it("REQ-SUC-008: un accidente con terceros exige el informe /03 y la /04 solo si hubo daños", () => {
+    const colision = suceso({ categoria: "colision", subtipo: "zona_via", conTerceros: true });
+    expect(tipos(colision)).toEqual(["informe_tercero", "denuncia"]);
+    expect(tipos({ ...colision, conDanos: true })).toEqual(["informe_tercero", "planilla_recursos", "denuncia"]);
+    expect(DOCUMENTOS_DEL_EXPEDIENTE.informe_tercero.formulario).toBe("SO-PE-001/03");
+  });
+
+  it("REQ-SUC-008: un corte de vía exige el informe /03 y la /04 si hubo daños", () => {
+    const corte = suceso({ categoria: "otros", subtipo: "corte_via" });
+    expect(tipos(corte)).toEqual(["informe_tercero"]);
+    expect(tipos({ ...corte, conDanos: true })).toEqual(["informe_tercero", "planilla_recursos"]);
+  });
+
+  it("REQ-SUC-008: un incidente exige el informe /05 y nada de los accidentes", () => {
+    expect(tipos(incidente({ conDanos: true }))).toEqual(["informe_incidente"]);
+    expect(DOCUMENTOS_DEL_EXPEDIENTE.informe_incidente.formulario).toBe("SO-PE-001/05");
+  });
+
+  it("REQ-SUC-008: cada documento cita la norma de la que sale", () => {
+    for (const def of Object.values(DOCUMENTOS_DEL_EXPEDIENTE)) expect(def.norma).toMatch(/SO-PE-001|SO-001|Técnico/);
+  });
+
+  it("REQ-SUC-008: el expediente completo de un descarrilamiento se puede presentar", () => {
+    const docs = [completo("informe_descarrilamiento"), completo("planilla_recursos")];
+    expect(faltantesDelExpediente(suceso(), docs)).toEqual([]);
+    expect(() => validarExpediente(suceso(), docs)).not.toThrow();
+  });
+
+  it("REQ-SUC-008: sin un documento exigido, la completitud lo lista y el expediente no se presenta", () => {
+    const docs = [completo("informe_descarrilamiento")];
+    const faltantes = faltantesDelExpediente(suceso(), docs);
+    expect(faltantes).toEqual([
+      expect.objectContaining({
+        tipo: "planilla_recursos",
+        motivo: "falta",
+        documentoId: null,
+        firmas: [],
+        campos: [],
+      }),
+    ]);
+    const error = errorDe(() => validarExpediente(suceso(), docs));
+    expect(error.codigo).toBe("expediente-incompleto");
+    expect(error.estado).toBe(422);
+    expect(error.errores).toEqual([{ campo: "planilla_recursos", mensaje: expect.stringContaining("SO-PE-001/04") }]);
+  });
+
+  it("REQ-SUC-008: al informe sectorial le falta una de las cuatro firmas y el expediente no se presenta", () => {
+    const sectorial = { ...completo("informe_descarrilamiento", "doc-02"), firmas: ["jefe_via_y_obras", "jefe_up"] };
+    const faltantes = faltantesDelExpediente(suceso(), [
+      sectorial,
+      completo("planilla_recursos"),
+    ] as DocumentoDelExpediente[]);
+    expect(faltantes).toEqual([
+      expect.objectContaining({
+        tipo: "informe_descarrilamiento",
+        motivo: "incompleto",
+        documentoId: "doc-02",
+        firmas: ["jefe_transporte", "jefe_mecanica"],
+      }),
+    ]);
+    expect(faltantes[0]?.detalle).toMatch(/Jefe de Transporte.*Jefe de Mecánica/);
+  });
+
+  it("REQ-SUC-008: entre dos borradores del mismo tipo vale el que está completo", () => {
+    const borrador = { ...completo("informe_incidente", "borrador"), firmas: [] };
+    expect(faltantesDelExpediente(incidente(), [borrador, completo("informe_incidente", "firmado")])).toEqual([]);
+  });
+
+  it("REQ-SUC-008: un incidente sin el informe /05 firmado no se presenta", () => {
+    const sinFirma = { ...completo("informe_incidente", "doc-05"), firmas: [] };
+    expect(faltantesDelExpediente(incidente(), [sinFirma])).toEqual([
+      expect.objectContaining({ tipo: "informe_incidente", motivo: "incompleto", firmas: ["referente_so"] }),
+    ]);
+  });
+
+  it("REQ-SUC-008: un documento firmado por alguien que no corresponde no cuenta como firma", () => {
+    const planilla = { ...completo("planilla_recursos"), firmas: ["operador" as const] };
+    expect(faltantesDelExpediente(suceso(), [completo("informe_descarrilamiento"), planilla])).toEqual([
+      expect.objectContaining({ tipo: "planilla_recursos", firmas: ["jefe_up"] }),
+    ]);
+  });
+});
+
+describe("acta conjunta e informe conjunto final con el operador", () => {
+  const conOperador = suceso({ conOperador: true });
+  const base = [completo("informe_descarrilamiento"), completo("planilla_recursos")];
+
+  it("REQ-SUC-011: con un tren de un operador el expediente exige el acta conjunta con hecho, mecánica y causas", () => {
+    expect(tipos(conOperador)).toContain("acta_conjunta");
+    const acta = DOCUMENTOS_DEL_EXPEDIENTE.acta_conjunta;
+    expect(acta.campos.map((c) => c.clave)).toEqual(["hecho", "mecanica", "causas"]);
+    expect(acta.firmas).toEqual(["concesionario", "operador"]);
+    expect(tipos(suceso())).not.toContain("acta_conjunta");
+    expect(tipos(incidente({ conOperador: true }))).toContain("acta_conjunta");
+  });
+
+  it("REQ-SUC-011: con una sola firma el acta queda pendiente y el expediente no se presenta", () => {
+    const acta = { ...completo("acta_conjunta", "acta"), firmas: ["concesionario" as const] };
+    const faltantes = faltantesDelExpediente(conOperador, [...base, acta]);
+    expect(faltantes).toEqual([
+      expect.objectContaining({
+        tipo: "acta_conjunta",
+        motivo: "incompleto",
+        documentoId: "acta",
+        firmas: ["operador"],
+      }),
+    ]);
+    expect(errorDe(() => validarExpediente(conOperador, [...base, acta])).codigo).toBe("expediente-incompleto");
+    expect(faltantesDelExpediente(conOperador, [...base, completo("acta_conjunta")])).toEqual([]);
+  });
+
+  it("REQ-SUC-011: un acta sin la mecánica del hecho queda pendiente", () => {
+    const acta = completo("acta_conjunta");
+    const sinMecanica = { ...acta, contenido: { ...acta.contenido, mecanica: "  " } };
+    expect(faltantesDelExpediente(conOperador, [...base, sinMecanica])).toEqual([
+      expect.objectContaining({ tipo: "acta_conjunta", motivo: "incompleto", campos: ["mecanica"], firmas: [] }),
+    ]);
+  });
+
+  it("REQ-SUC-012: para cerrar, un suceso con operador exige el informe conjunto final firmado por las dos partes", () => {
+    expect(tipos(conOperador)).not.toContain("informe_conjunto_final");
+    expect(tipos(conOperador, "cierre")).toContain("informe_conjunto_final");
+    const informe = DOCUMENTOS_DEL_EXPEDIENTE.informe_conjunto_final;
+    expect(informe.campos.map((c) => c.clave)).toEqual(["causas", "responsables", "medidas"]);
+    expect(informe.firmas).toEqual(["concesionario", "operador"]);
+
+    const presentado = [...base, completo("acta_conjunta")];
+    const soloConcesionario = { ...completo("informe_conjunto_final", "final"), firmas: ["concesionario" as const] };
+    expect(faltantesDelExpediente(conOperador, [...presentado, soloConcesionario], "cierre")).toEqual([
+      expect.objectContaining({ tipo: "informe_conjunto_final", firmas: ["operador"] }),
+    ]);
+    expect(errorDe(() => validarExpediente(conOperador, presentado, "cierre")).codigo).toBe("expediente-incompleto");
+    expect(faltantesDelExpediente(conOperador, [...presentado, completo("informe_conjunto_final")], "cierre")).toEqual(
+      [],
+    );
+  });
+
+  it("REQ-SUC-012: el cierre también exige todo lo de la presentación", () => {
+    expect(
+      faltantesDelExpediente(conOperador, [completo("informe_conjunto_final")], "cierre").map((f) => f.tipo),
+    ).toEqual(["informe_descarrilamiento", "planilla_recursos", "acta_conjunta"]);
+  });
+});
+
+describe("denuncia, paso a nivel y cruce irregular", () => {
+  const conTerceros = suceso({ categoria: "colision", subtipo: "zona_via", conTerceros: true });
+  const informe = completo("informe_tercero");
+
+  it("REQ-SUC-024: un suceso con terceros no se presenta sin la denuncia o exposición civil con comisaría, fecha y número", () => {
+    const denuncia = DOCUMENTOS_DEL_EXPEDIENTE.denuncia;
+    expect(denuncia.campos.map((c) => c.clave)).toEqual(["comisaria", "fecha", "numero"]);
+    expect(faltantesDelExpediente(conTerceros, [informe])).toEqual([
+      expect.objectContaining({ tipo: "denuncia", motivo: "falta" }),
+    ]);
+    const sinNumero = {
+      ...completo("denuncia", "den"),
+      contenido: { comisaria: "Comisaría 3.ª", fecha: "2026-11-02" },
+    };
+    expect(faltantesDelExpediente(conTerceros, [informe, sinNumero])).toEqual([
+      expect.objectContaining({ tipo: "denuncia", motivo: "incompleto", campos: ["numero"] }),
+    ]);
+    expect(faltantesDelExpediente(conTerceros, [informe, completo("denuncia")])).toEqual([]);
+  });
+
+  it("REQ-SUC-024: un incidente con terceros también exige la denuncia", () => {
+    expect(tipos(incidente({ subtipo: "obstruccion_terceros", conTerceros: true }))).toEqual([
+      "informe_incidente",
+      "denuncia",
+    ]);
+  });
+
+  it("REQ-SUC-032: un accidente en un paso a nivel no se presenta sin el relevamiento adjunto", () => {
+    const enPaso = suceso({ categoria: "colision", subtipo: "paso_nivel", conTerceros: true, pasoANivel: "regular" });
+    expect(tipos(enPaso)).toEqual(["informe_tercero", "denuncia", "relevamiento"]);
+    const docs = [completo("informe_tercero"), completo("denuncia")];
+    expect(faltantesDelExpediente(enPaso, docs)).toEqual([expect.objectContaining({ tipo: "relevamiento" })]);
+    expect(faltantesDelExpediente(enPaso, [...docs, completo("relevamiento")])).toEqual([]);
+    // La constancia de escribano es solo para el cruce irregular.
+    expect(tipos(enPaso, "cierre")).not.toContain("constancia_escribano");
+  });
+
+  it("REQ-SUC-032: el subtipo en paso a nivel exige el relevamiento aunque no se haya cargado el paso", () => {
+    expect(tipos(suceso({ categoria: "suicida", subtipo: "paso_nivel", conTerceros: true }))).toContain("relevamiento");
+  });
+
+  it("REQ-SUC-032: en un cruce irregular exige el relevamiento y, para cerrar, la constancia de escribano", () => {
+    const enCruce = suceso({
+      categoria: "colision",
+      subtipo: "paso_nivel",
+      conTerceros: true,
+      pasoANivel: "cruce_irregular",
+    });
+    expect(tipos(enCruce)).toContain("relevamiento");
+    expect(tipos(enCruce)).not.toContain("constancia_escribano");
+    expect(tipos(enCruce, "cierre")).toContain("constancia_escribano");
+    expect(DOCUMENTOS_DEL_EXPEDIENTE.constancia_escribano.norma).toMatch(/SO-PE-001 V\.3\.3\.4/);
+
+    const presentado = [completo("informe_tercero"), completo("denuncia"), completo("relevamiento")];
+    expect(faltantesDelExpediente(enCruce, presentado)).toEqual([]);
+    expect(faltantesDelExpediente(enCruce, presentado, "cierre")).toEqual([
+      expect.objectContaining({ tipo: "constancia_escribano", motivo: "falta" }),
+    ]);
+    expect(errorDe(() => validarExpediente(enCruce, presentado, "cierre")).errores).toEqual([
+      { campo: "constancia_escribano", mensaje: expect.stringContaining("escribano") },
+    ]);
+    expect(faltantesDelExpediente(enCruce, [...presentado, completo("constancia_escribano")], "cierre")).toEqual([]);
+  });
+
+  it("REQ-SUC-032: un incidente en un cruce no autorizado no pide el relevamiento posterior al accidente", () => {
+    expect(
+      tipos(incidente({ subtipo: "cruce_no_autorizado", conTerceros: true, pasoANivel: "cruce_irregular" })),
+    ).toEqual(["informe_incidente", "denuncia"]);
+  });
+});

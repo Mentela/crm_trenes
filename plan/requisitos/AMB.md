@@ -11,7 +11,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición (hasta la TdP); 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Cada punto de la línea de base tiene línea, ramal y km (y sus coordenadas en POSGAR 07), descripción y al menos una foto guardada con su huella SHA-256; la fecha, hora y posición de captura salen del archivo o del dispositivo, no de la hora de carga; un punto sin foto no entra a la línea de base, y una foto tomada después de la TdP no puede respaldar el estado previo (queda rechazada para ese uso)
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-002 · Pasivos ambientales preexistentes en la línea de base
 
@@ -20,7 +20,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). Lo que no quede registrado es responsabilidad del concesionario (consulta 68)
 - Criterio de aceptación: Cada pasivo de la línea de base tiene un tipo de un catálogo cerrado (basural, rezago de infraestructura, derrame, otro con descripción obligatoria), ubicación por ramal y km de inicio y fin, extensión estimada y fotos con huella; el listado de pasivos de la línea de base por línea y ramal se exporta con sus fotos y coordenadas
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-003 · Presentación y aprobación de la línea de base
 
@@ -191,7 +191,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Plazo de vigencia (50 años) más 10 años; —
 - Criterio de aceptación: Línea de base con sus fotos, versiones del SGAS, licencias, EIA y DIA, inspecciones, incidentes, pasivos, reportes y auditorías no se pueden borrar: la base rechaza el DELETE; cada registro lleva su fecha de conservación (fin de la concesión más 10 años) y la exportación completa en formato abierto los incluye con sus huellas verificables
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-022 · Auditoría ambiental de cierre 12 meses antes de la reversión
 

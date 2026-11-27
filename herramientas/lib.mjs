@@ -135,6 +135,45 @@ export function violacionesDeImport({ archivo, especificador, paquete, paquetes 
   return [];
 }
 
+/**
+ * El `contratos.ts` de un módulo es lo único que otro módulo puede importar (ADR 0001 y 0009): tipos, eventos,
+ * interfaces de puertos y funciones puras de `dominio/`. Si reexportara la implementación, el control de imports no
+ * lo vería: un archivo de contratos solo puede traer, con imports relativos, otros contratos o `dominio/`.
+ */
+export function violacionesDeContratos({ archivo, especificador, paquete }) {
+  if (paquete.tipo !== "modulos" || !especificador.startsWith(".")) return [];
+  const src = `${paquete.carpeta}/src`;
+  const relativoAlSrc = (ruta) => (dentroDe(ruta, src) ? ruta.slice(src.length + 1) : null);
+  const esContratos = (ruta) => /^contratos(\.[a-z]+)?$|^contratos\//.test(ruta);
+  const origen = relativoAlSrc(archivo);
+  if (origen === null || !esContratos(origen)) return [];
+  const destino = relativoAlSrc(path.posix.normalize(path.posix.join(path.posix.dirname(archivo), especificador)));
+  if (destino !== null && (esContratos(destino) || dentroDe(destino, "dominio"))) return [];
+  return [`${archivo}: los contratos solo importan otros contratos o dominio/, no "${especificador}" (ADR 0009)`];
+}
+
+/**
+ * Ciclos entre paquetes del workspace (ADR 0009): dos módulos que se importan entre sí no tienen orden de
+ * construcción. Recibe las aristas nombre → nombres importados y devuelve cada ciclo una vez ("a → b → a"),
+ * empezando por el nombre menor.
+ */
+export function ciclosEntrePaquetes(aristas) {
+  const ciclos = new Set();
+  const visitar = (nodo, camino) => {
+    for (const siguiente of aristas.get(nodo) ?? []) {
+      const i = camino.indexOf(siguiente);
+      if (i >= 0) {
+        const ciclo = camino.slice(i);
+        const menor = ciclo.indexOf([...ciclo].sort()[0]);
+        const rotado = [...ciclo.slice(menor), ...ciclo.slice(0, menor)];
+        ciclos.add([...rotado, rotado[0]].join(" → "));
+      } else visitar(siguiente, [...camino, siguiente]);
+    }
+  };
+  for (const nodo of [...aristas.keys()].sort()) visitar(nodo, [nodo]);
+  return [...ciclos].sort();
+}
+
 /** Esquema de base de un módulo: el nombre de su carpeta con guiones bajos (modulos/material-rodante → material_rodante). */
 export const esquemaDe = (paquete) => paquete.carpeta.split("/")[1].replaceAll("-", "_");
 
@@ -267,7 +306,8 @@ export function parsearTarea(texto, archivo = "") {
   for (const clave of CLAVES_OBLIGATORIAS) {
     if (!(clave in tarea)) throw new Error(`${archivo}: falta "${clave}" en el frontmatter`);
   }
-  if (!/^T\d+-\d{2}$/.test(tarea.id)) throw new Error(`${archivo}: id "${tarea.id}" inválido (T<etapa>-<NN>)`);
+  // Dos o tres dígitos: una etapa puede pasar de 99 tareas.
+  if (!/^T\d+-\d{2,3}$/.test(tarea.id)) throw new Error(`${archivo}: id "${tarea.id}" inválido (T<etapa>-<NN>)`);
   if (!ESTADOS_TAREA.includes(tarea.estado)) {
     throw new Error(`${archivo}: estado "${tarea.estado}" inválido; usá ${ESTADOS_TAREA.join(", ")}`);
   }
