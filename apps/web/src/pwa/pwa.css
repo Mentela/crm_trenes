@@ -1,0 +1,130 @@
+/* PWA (T1-68). La franja «Sin conexión» va bajo la cabecera, en el ancho de la columna: tono trigo (atención, no
+   error), ícono y texto, sin filete grueso de color. El aviso de versión nueva flota abajo al centro, como hoja de
+   superficie con sombra alta (lo que flota), para no taparse con la pila de avisos de la derecha. */
+
+.sin-conexion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1-5) var(--esp-3);
+  padding: var(--esp-2) var(--esp-5);
+  border-bottom: var(--borde) solid color-mix(in srgb, var(--trigo) 40%, var(--filete));
+  background: var(--trigo-suave);
+  color: var(--trigo-tinta);
+  font-size: var(--texto-leyenda);
+  line-height: var(--interlinea);
+}
+
+.sin-conexion__icono {
+  flex: none;
+  width: var(--icono);
+  height: var(--icono);
+  stroke-width: var(--icono-trazo);
+}
+
+.sin-conexion__texto {
+  flex: 1 1 var(--ancho-minimo-columna);
+  min-width: 0;
+  margin: 0;
+}
+
+.sin-conexion__texto b {
+  font-weight: var(--peso-fuerte);
+}
+
+.sin-conexion__pendientes {
+  font-family: var(--fuente-mono);
+  font-weight: var(--peso-medio);
+  letter-spacing: var(--tracking-dato);
+  white-space: nowrap;
+}
+
+.aviso-de-version {
+  position: fixed;
+  bottom: var(--esp-6);
+  left: 50%;
+  z-index: 46;
+  display: flex;
+  align-items: center;
+  gap: var(--esp-3);
+  width: max-content;
+  max-width: calc(100vw - var(--esp-4) * 2);
+  padding: var(--esp-2-5) var(--esp-2-5) var(--esp-2-5) var(--esp-3);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-media);
+  background: var(--superficie);
+  box-shadow: var(--sombra-alta);
+  translate: -50% 0;
+  animation: aviso-de-version-entra var(--dur-media) var(--curva-salida);
+}
+
+@keyframes aviso-de-version-entra {
+  from {
+    opacity: 0;
+    translate: -50% var(--esp-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aviso-de-version {
+    animation: none;
+  }
+}
+
+.aviso-de-version__icono {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--caja-icono-aviso);
+  height: var(--caja-icono-aviso);
+  border-radius: var(--r-chico);
+  background: var(--accion-suave);
+  color: var(--accion-tinta);
+}
+
+.aviso-de-version__icono .lucide {
+  width: var(--icono);
+  height: var(--icono);
+  stroke-width: var(--icono-trazo);
+}
+
+.aviso-de-version__texto {
+  margin: 0;
+  font-size: var(--texto-leyenda);
+  line-height: var(--interlinea);
+  color: var(--tenue);
+}
+
+.aviso-de-version__texto b {
+  display: block;
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  letter-spacing: var(--tracking-control);
+  color: var(--tinta);
+}
+
+.aviso-de-version .boton {
+  flex: none;
+}
+
+/* En el teléfono ocupa el ancho, con el botón abajo a todo el ancho (área táctil cómoda). */
+@media (max-width: 959px) {
+  .sin-conexion {
+    padding: var(--esp-2) var(--esp-4);
+  }
+
+  .aviso-de-version {
+    bottom: var(--esp-4);
+    flex-wrap: wrap;
+    width: calc(100vw - var(--esp-4) * 2);
+  }
+
+  .aviso-de-version__texto {
+    flex: 1 1 0;
+  }
+
+  .aviso-de-version .boton {
+    flex: 1 1 100%;
+    min-height: var(--area-tactil);
+  }
+}
