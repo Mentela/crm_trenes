@@ -6,6 +6,7 @@ import type { Evento } from "@crm/eventos";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 export type {
@@ -18,6 +19,7 @@ export type {
   Victimas,
 } from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
+export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_SUCESOS = {
@@ -37,6 +39,12 @@ export const EVENTOS_DE_SUCESOS = {
   capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 1 },
   capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 1 },
   alertaDelPre: { tipo: "sucesos.alerta-del-pre", version: 1 },
+  expedienteAbierto: { tipo: "sucesos.expediente-abierto", version: 1 },
+  expedienteActualizado: { tipo: "sucesos.expediente-actualizado", version: 1 },
+  expedientePresentado: { tipo: "sucesos.expediente-presentado", version: 1 },
+  documentoRegistrado: { tipo: "sucesos.documento-registrado", version: 1 },
+  documentoCorregido: { tipo: "sucesos.documento-corregido", version: 1 },
+  documentoFirmado: { tipo: "sucesos.documento-firmado", version: 1 },
 } as const;
 
 /**
@@ -202,6 +210,41 @@ export type DatosAlertaDelPre = DeLaLinea & {
   sinCapacitacion: number | null;
 };
 
+/** Los datos del expediente que deciden qué documentos exige (REQ-SUC-008 y REQ-SUC-011). */
+export type DatosExpediente = Recurso & {
+  expedienteId: string;
+  conOperador: boolean;
+  conDanos: boolean;
+  pasoANivel: "regular" | "cruce_irregular" | null;
+  version: number;
+};
+
+export type DatosExpedienteActualizado = DatosExpediente & { cambios: string[] };
+
+/** La presentación a Seguridad Operacional (técnico 8.3.2 y 8.3.3): cumple el reloj de 5 días hábiles. */
+export type DatosExpedientePresentado = Recurso & {
+  expedienteId: string;
+  presentadoEn: string;
+  /** Vencimiento del reloj del expediente, si corre para el suceso. */
+  vence: string | null;
+  enPlazo: boolean;
+};
+
+/**
+ * Un documento del expediente o una versión nueva: nunca su contenido, su motivo ni su huella (un documento reservado
+ * tiene datos personales y la huella de un contenido chico se recupera probando candidatos).
+ */
+export type DatosDocumento = Recurso & {
+  documentoId: string;
+  tipo: TipoDeDocumento;
+  reservado: boolean;
+  versionId: string;
+  /** Número de la versión: 1 en el alta, 2, 3… en cada corrección. */
+  version: number;
+};
+
+export type DatosDocumentoFirmado = DatosDocumento & { firmaId: string; firmante: Firmante };
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`). */
 export const RESERVADOS_DE_SUCESOS = {
   arrollamientoRegistrado: ["conductor"],
@@ -232,3 +275,9 @@ export type EventoPersonalDelPreActualizado = Evento<
 export type EventoCapacitacionRegistrada = Evento<"sucesos.capacitacion-registrada", DatosCapacitacion>;
 export type EventoCapacitacionActualizada = Evento<"sucesos.capacitacion-actualizada", DatosCapacitacionActualizada>;
 export type EventoAlertaDelPre = Evento<"sucesos.alerta-del-pre", DatosAlertaDelPre>;
+export type EventoExpedienteAbierto = Evento<"sucesos.expediente-abierto", DatosExpediente>;
+export type EventoExpedienteActualizado = Evento<"sucesos.expediente-actualizado", DatosExpedienteActualizado>;
+export type EventoExpedientePresentado = Evento<"sucesos.expediente-presentado", DatosExpedientePresentado>;
+export type EventoDocumentoRegistrado = Evento<"sucesos.documento-registrado", DatosDocumento>;
+export type EventoDocumentoCorregido = Evento<"sucesos.documento-corregido", DatosDocumento>;
+export type EventoDocumentoFirmado = Evento<"sucesos.documento-firmado", DatosDocumentoFirmado>;
