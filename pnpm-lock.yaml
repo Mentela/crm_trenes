@@ -192,6 +192,37 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
 
+  modulos/peaje:
+    dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
+
   modulos/sucesos:
     dependencies:
       '@crm/db':
