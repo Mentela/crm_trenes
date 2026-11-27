@@ -320,6 +320,9 @@ importers:
       '@crm/plazos':
         specifier: workspace:*
         version: link:../../plataforma/plazos
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../red-ferroviaria
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui

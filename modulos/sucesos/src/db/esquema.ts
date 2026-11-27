@@ -1,9 +1,10 @@
-// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql y
-// 0004-plan-de-respuesta.sql). `numeric` llega de pg como
+// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
+// 0004-plan-de-respuesta.sql y 0005-alta-del-suceso.sql). `numeric` llega de pg como
 // texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
 // admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
-import type { Categoria, Clase, Gravedad } from "../dominio/catalogos.ts";
+import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
+import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
@@ -79,6 +80,16 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
+    /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
+    fuera_de_la_concesion: Generated<boolean>;
+    /** Tramo concesionado que contiene la ubicación a la fecha del suceso; null si está fuera. */
+    tramo_id: Opcional<string>;
+    incendio: Generated<boolean>;
+    derrame: Generated<boolean>;
+    dano_ambiental: Generated<boolean>;
+    no_conformidad: Opcional<NoConformidad>;
+    /** Ids de los once datos mínimos que faltan sin «no aplica» fundado (REQ-SUC-001). */
+    datos_faltantes: ColumnType<DatoMinimoId[], DatoMinimoId[] | undefined, DatoMinimoId[]>;
     version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;

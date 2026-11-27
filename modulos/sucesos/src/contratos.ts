@@ -4,11 +4,19 @@
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
-import type { Categoria, Clase, Gravedad, NoConformidad, Victimas } from "./dominio/catalogos.ts";
+import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
-export type { Categoria, Clase, Gravedad, NoConformidad, TipoDeAccidente, Victimas } from "./dominio/catalogos.ts";
+export type {
+  Categoria,
+  Clase,
+  Gravedad,
+  Marcas,
+  NoConformidad,
+  TipoDeAccidente,
+  Victimas,
+} from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -51,6 +59,8 @@ type Recurso = {
 
 /** Lo que publican el alta y cada cambio: la foto completa del suceso, sin datos personales. */
 export type FotoDelSuceso = Recurso & {
+  /** La ubicación cae fuera de la concesión a la fecha del suceso (REQ-RED-001, según red ferroviaria). */
+  fueraDeLaConcesion: boolean;
   estado: EstadoDelSuceso;
   clase: Clase;
   categoria: Categoria;
@@ -65,6 +75,8 @@ export type FotoDelSuceso = Recurso & {
   victimas: Victimas;
   interrumpe: boolean;
   afectaViaPrincipal: boolean | null;
+  /** Incendio, derrame y daño ambiental. */
+  marcas: Marcas;
   datosFaltantes: DatoMinimoId[];
   motivosDeHechoRelevante: string[];
 };
@@ -72,7 +84,7 @@ export type FotoDelSuceso = Recurso & {
 export type DatosSucesoRegistrado = FotoDelSuceso;
 
 export type DatosSucesoActualizado = FotoDelSuceso & {
-  /** Campos de la foto que cambiaron respecto de la anterior. */
+  /** Campos del suceso que cambiaron (de la foto o de los once datos del aviso), sin sus valores. */
   cambios: string[];
 };
 
