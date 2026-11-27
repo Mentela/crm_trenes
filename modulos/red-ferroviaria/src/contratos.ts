@@ -7,6 +7,7 @@ import type { QueryExecutorProvider } from "kysely";
 import type { Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
@@ -46,6 +47,8 @@ export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdicc
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
 export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
+export type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
+export { TIPOS_DE_PUNTO } from "./dominio/puntos.ts";
 export type {
   AutorizacionDelConcedente,
   FuncionDeResponsable,
@@ -84,6 +87,10 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   zonaRegistrada: { tipo: "red-ferroviaria.zona-registrada", version: 1 },
   limitesDeZonaCambiados: { tipo: "red-ferroviaria.limites-de-zona-cambiados", version: 1 },
   cargaDeZonasCerrada: { tipo: "red-ferroviaria.carga-de-zonas-cerrada", version: 1 },
+  puntoRegistrado: { tipo: "red-ferroviaria.punto-registrado", version: 1 },
+  coordenadasDelAnexo2Importadas: { tipo: "red-ferroviaria.coordenadas-del-anexo-2-importadas", version: 1 },
+  desvioParticularRegistrado: { tipo: "red-ferroviaria.desvio-particular-registrado", version: 1 },
+  desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -395,6 +402,91 @@ export type DatosCargaDeZonasCerrada = CierreDeZonas;
 
 export type EventoCargaDeZonasCerrada = Evento<"red-ferroviaria.carga-de-zonas-cerrada", DatosCargaDeZonasCerrada>;
 
+/** La posición de una estación del anexo 2 (REQ-RED-012): tal como la imprime y en grados decimales (WGS 84). */
+export type CoordenadasDelPunto = {
+  latitud: number;
+  longitud: number;
+  latitudOriginal: string;
+  longitudOriginal: string;
+  /** La fila del anexo 2 de la que sale. */
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+};
+
+/**
+ * Una estación, apeadero, puerto o patio de la red (REQ-RED-012). El punto (ramal, nombre y km con su vigencia) es el
+ * de `red.estaciones` de `plataforma/red`, con su id (`estacionId`); el módulo le suma el tipo, los límites del patio,
+ * la fuente y la posición del anexo 2 (ADR 0009 §1).
+ */
+export type PuntoDeLaRed = {
+  estacionId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDePunto;
+  nombre: string;
+  km: number;
+  /** Solo un patio: los km de inicio y fin de su límite sobre la vía principal. */
+  limitesDePatio: LimitesDePatio | null;
+  fuente: string;
+  /** La vigencia del km del punto en la red. */
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  coordenadas: CoordenadasDelPunto | null;
+};
+
+export type DatosPuntoRegistrado = Omit<PuntoDeLaRed, "coordenadas" | "vigenteHasta">;
+
+export type EventoPuntoRegistrado = Evento<"red-ferroviaria.punto-registrado", DatosPuntoRegistrado>;
+
+/** Una importación de las coordenadas del anexo 2 de una línea (REQ-RED-012 y REQ-RED-004). */
+export type DatosCoordenadasDelAnexo2Importadas = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Estaciones con posición cargada por esta importación (0 si el archivo ya estaba cargado). */
+  coordenadasNuevas: number;
+};
+
+export type EventoCoordenadasDelAnexo2Importadas = Evento<
+  "red-ferroviaria.coordenadas-del-anexo-2-importadas",
+  DatosCoordenadasDelAnexo2Importadas
+>;
+
+/**
+ * Un desvío particular (REQ-RED-012; técnico 5.5.1 inc. 7 y 8): el empalme con la red (ramal y km), el titular, la
+ * habilitación (desde cuándo rige, con su acto) y la baja (exclusiva, con su acto; `null` mientras está habilitado).
+ */
+export type DesvioParticular = {
+  desvioId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  titular: string;
+  descripcion: string | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  habilitacion: CambioConVigencia;
+  baja: CambioConVigencia | null;
+};
+
+export type DatosDesvioParticularRegistrado = DesvioParticular;
+
+export type EventoDesvioParticularRegistrado = Evento<
+  "red-ferroviaria.desvio-particular-registrado",
+  DatosDesvioParticularRegistrado
+>;
+
+/** El desvío con su baja y el cambio que se la puso. */
+export type DatosDesvioParticularDadoDeBaja = DesvioParticular & { baja: CambioConVigencia; vigenteHasta: FechaCivil };
+
+export type EventoDesvioParticularDadoDeBaja = Evento<
+  "red-ferroviaria.desvio-particular-dado-de-baja",
+  DatosDesvioParticularDadoDeBaja
+>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -523,6 +615,29 @@ export type JurisdiccionDeLaUbicacion = SoloLectura<{
   segmento: { jurisdiccionId: string; kmDesde: number; kmHasta: number; fuente: string };
 }>;
 
+/** Una ubicación con la distancia de búsqueda, en km sobre las progresivas del ramal. */
+export type ConsultaDeCercania = ConsultaDeUbicacion & {
+  /** Mayor o igual que 0 y hasta 1.000 km; se compara a la milésima. */
+  distanciaKm: number;
+};
+
+/**
+ * Una estación (o apeadero, puerto o patio) del ramal cerca de la ubicación consultada (REQ-RED-012), con su km a la
+ * fecha y su distancia sobre las progresivas. `tipo` es `null` si la estación está en la red sin sus atributos.
+ */
+export type EstacionCercana = {
+  estacionId: string;
+  nombre: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  tipo: TipoDePunto | null;
+  /** La posición del anexo 2 en grados decimales, si está cargada. */
+  coordenadas: { latitud: number; longitud: number } | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
 /** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
 export interface ConsultasDeRed {
   /**
@@ -535,4 +650,12 @@ export interface ConsultasDeRed {
    * ese km no tiene jurisdicción cargada.
    */
   jurisdiccion(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<JurisdiccionDeLaUbicacion | null>;
+  /**
+   * Las estaciones, apeaderos, puertos y patios del ramal a menos de `distanciaKm` del km a la fecha (la distancia
+   * justa cuenta), del más cercano al más lejano (REQ-RED-012). Opcional en la interfaz para que las implementaciones
+   * en memoria de los consumidores sigan valiendo (ADR 0009 §2: el puerto crece con métodos opcionales); la de
+   * `crearConsultasDeRed()` siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida`
+   * o `km-invalido`).
+   */
+  estacionesCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<EstacionCercana[]>>;
 }
