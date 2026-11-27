@@ -37,7 +37,43 @@ alter function auditoria.encadenar() security definer;
 alter function auditoria.encadenar() set search_path = pg_catalog, auditoria, pg_temp;
 
 -- Las particiones las crea crm_auditoria, así nacen con su dueño aunque las pida la aplicación (el trabajo del
--- worker corre como crm_app).
+-- worker corre como crm_app). Al quedar al alcance de la aplicación con los permisos del dueño, `meses` se acota:
+-- cada partición toma un AccessExclusiveLock sobre registro y miles agotarían la tabla de bloqueos del servidor
+-- (revisión de la PR #64). El tope va fuera del bloque de excepción, que solo cubre la creación de cada mes.
+create or replace function auditoria.crear_particiones(desde date, meses integer) returns text[]
+language plpgsql as $$
+declare
+  inicio date;
+  nombre text;
+  fallidas text[] := '{}';
+begin
+  if desde is null or meses is null or meses not between 1 and 24 then
+    raise exception 'auditoria.crear_particiones: meses tiene que estar entre 1 y 24 y desde no puede ser nulo'
+      using errcode = 'invalid_parameter_value';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('auditoria.crear_particiones'));
+  for i in 0 .. meses - 1 loop
+    inicio := (date_trunc('month', desde) + make_interval(months => i))::date;
+    nombre := format('registro_%s', to_char(inicio, 'YYYY_MM'));
+    if to_regclass(format('auditoria.%I', nombre)) is null then
+      begin
+        execute format(
+          'create table auditoria.%I partition of auditoria.registro for values from (%L) to (%L)',
+          nombre, inicio::text || ' 00:00:00+00', (inicio + interval '1 month')::date::text || ' 00:00:00+00');
+        execute format(
+          'create trigger rechazar_truncate before truncate on auditoria.%I '
+          'for each statement execute function auditoria.rechazar_cambios()', nombre);
+      exception when others then
+        fallidas := fallidas || nombre;
+        raise warning 'auditoria.crear_particiones: no se pudo crear auditoria.%: % (%)', nombre, sqlerrm, sqlstate
+          using hint = 'Si ya hay filas de ese mes en auditoria.registro_fuera_de_rango, el mes queda en la '
+                       'partición por defecto; la cadena no se pierde ni se altera.';
+      end;
+    end if;
+  end loop;
+  return fallidas;
+end;
+$$;
 alter function auditoria.crear_particiones(date, integer) security definer;
 alter function auditoria.crear_particiones(date, integer) set search_path = pg_catalog, auditoria, pg_temp;
 
@@ -81,8 +117,10 @@ begin
   end loop;
 end $$;
 
--- 6. Grants explícitos, nunca por defecto (precisión del ADR 0011). otorgar_ejecucion_a_app() además quita EXECUTE a
--- PUBLIC; las funciones de trigger no lo necesitan, y encadenar() tampoco lo deja a PUBLIC.
+-- 6. Grants explícitos, nunca por defecto (precisión del ADR 0011). PostgreSQL da EXECUTE a PUBLIC en toda
+-- función nueva: se quita en todas las del esquema (auxiliares y de trigger incluidas; las de trigger no lo
+-- necesitan) y crm_app recibe solo las dos que usa.
+revoke execute on all functions in schema auditoria from public;
 select plataforma.otorgar_a_app('auditoria.registro', array['insert', 'select']);
 select plataforma.otorgar_ejecucion_a_app('auditoria.tomar_cabeza()');
 select plataforma.otorgar_ejecucion_a_app('auditoria.crear_particiones(date, integer)');

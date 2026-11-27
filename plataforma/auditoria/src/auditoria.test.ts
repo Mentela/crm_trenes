@@ -1114,4 +1114,75 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
       cliente.release();
     }
   });
+
+  it("REQ-PLA-003: json_canonico y vuelve_al_double, llamadas directo, tampoco usan funciones falsas del search_path de quien llama", async () => {
+    const base = await baseMigrada();
+    await base.pool.query(`
+      create schema falso;
+      create function falso.jsonb_typeof(jsonb) returns text language sql immutable as $$ select 'null' $$;
+      create function falso.length(text) returns integer language sql immutable as $$ select 0 $$;`);
+
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("set search_path = falso, pg_catalog");
+      // Con el jsonb_typeof falso, json_canonico devolvería el texto de jsonb (con espacios); con el length falso,
+      // 1000e306 no se reconocería fuera del rango de float8 y el cast daría error en lugar de false.
+      const { rows } = await cliente.query<{ json: string; vuelve: boolean }>(
+        `select auditoria.json_canonico('{"b": 1, "a": [2, "x"]}'::jsonb) as json,
+                auditoria.vuelve_al_double(1000, 306, 1) as vuelve`,
+      );
+      expect(rows[0]).toEqual({ json: '{"a":[2,"x"],"b":1}', vuelve: false });
+    } finally {
+      await cliente.query("reset search_path");
+      cliente.release();
+    }
+  });
+
+  it("REQ-PLA-003: ninguna función de auditoria queda ejecutable por PUBLIC; crm_app solo ejecuta tomar_cabeza y crear_particiones", async () => {
+    const base = await baseMigrada();
+
+    const { rows: publicas } = await base.pool.query<{ funcion: string }>(
+      `select p.oid::regprocedure::text as funcion
+         from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        where p.pronamespace = 'auditoria'::regnamespace and a.grantee = 0
+        order by 1`,
+    );
+    expect(publicas).toEqual([]);
+
+    const { rows: ejecutables } = await base.poolApp.query<{ funcion: string }>(
+      `select p.oid::regprocedure::text as funcion from pg_proc p
+        where p.pronamespace = 'auditoria'::regnamespace and has_function_privilege(p.oid, 'EXECUTE')
+        order by 1`,
+    );
+    expect(ejecutables.map((r) => r.funcion)).toEqual([
+      "auditoria.crear_particiones(date,integer)",
+      "auditoria.tomar_cabeza()",
+    ]);
+  });
+
+  it("REQ-PLA-003: como crm_app, crear_particiones rechaza meses fuera de 1 a 24 sin crear ninguna partición", async () => {
+    const base = await baseMigrada();
+    const cuantas = async () =>
+      Number(
+        (
+          await base.pool.query<{ n: string }>(
+            "select count(*) as n from pg_inherits where inhparent = 'auditoria.registro'::regclass",
+          )
+        ).rows[0]?.n,
+      );
+    const antes = await cuantas();
+
+    for (const meses of [0, -1, 25, 10_000]) {
+      await expect(
+        base.poolApp.query("select auditoria.crear_particiones('2040-01-01', $1)", [meses]),
+        String(meses),
+      ).rejects.toThrow(/meses tiene que estar entre 1 y 24/);
+    }
+    await expect(base.poolApp.query("select auditoria.crear_particiones('2040-01-01', null)")).rejects.toThrow(
+      /meses tiene que estar entre 1 y 24/,
+    );
+    expect(await cuantas()).toBe(antes);
+    expect(await asegurarParticiones(base.dbApp, new Date("2040-01-01T00:00:00Z"), 24)).toEqual([]);
+    expect(await cuantas()).toBe(antes + 24);
+  });
 });
