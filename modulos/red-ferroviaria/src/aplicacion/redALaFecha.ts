@@ -4,15 +4,15 @@
 // consulta a una fecha pasada devuelve exactamente la versión que regía ese día, con el cambio que la creó.
 import { sql } from "@crm/db";
 import { ErrorDeDominio } from "@crm/nucleo";
-import type { QueryExecutorProvider, RawBuilder } from "kysely";
-import { FUERA_DE_LA_CONCESION, type VersionDeTramo } from "../contratos.ts";
+import type { RawBuilder } from "kysely";
+import { type Conexion, FUERA_DE_LA_CONCESION, type VersionDeTramo } from "../contratos.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import { traducirKm } from "../dominio/progresivas.ts";
 import { situacionEnLaConcesion } from "../dominio/tramos.ts";
 import { esFechaCivil, type FechaCivil, versionALaFecha } from "../dominio/vigencia.ts";
 
-/** El ejecutor de la consulta: un `Kysely` o una `Transaction`, con las tablas que sea. */
-export type Conexion = QueryExecutorProvider;
+/** El ejecutor de la consulta: un `Kysely` o una `Transaction`, con las tablas que sea (el de `ConsultasDeRed`). */
+export type { Conexion } from "../contratos.ts";
 
 export type FilaDeVersion = {
   version_id: string;

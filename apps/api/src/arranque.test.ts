@@ -54,6 +54,14 @@ const configuracionDePrueba = (databaseUrl: string, entorno: Record<string, stri
 /** El realm de producción no se consulta: los tests pasan el verificador del emisor de prueba. */
 const OIDC_DE_PRODUCCION = { OIDC_EMISOR: "https://identidad.ejemplo.ar/realms/crm", OIDC_AUDIENCIA: "crm-api" };
 
+/** Lo que los módulos necesitan en producción (configuracionDeLosModulos.ts). */
+const CONCESION_DE_PRODUCCION = {
+  CONCESION_EMPRESA: "concesionaria",
+  CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
+  CONCESION_FIN: "2077-02-28",
+  ARCHIVOS_S3_BUCKET: "crm-evidencias",
+};
+
 /** Log de la API que guarda cada línea, para afirmar sobre avisos y errores. */
 function logCapturado() {
   const lineas: { level: number; msg: string }[] = [];
@@ -78,7 +86,18 @@ describe("proceso de la API", () => {
     for (const variable of ["DATABASE_URL", "OIDC_EMISOR", "OIDC_AUDIENCIA"]) expect(salida.stderr).toContain(variable);
   }, 30_000);
 
-  it("arranca contra la base, migra, escucha y responde la salud", async () => {
+  it("en producción, sin la concesión ni el bucket, sale con 1 y los nombra junto con los de la API", async () => {
+    const { proceso, salida } = lanzar({ NODE_ENV: "production", OIDC_AUDIENCIA: "crm-api" });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("Configuración inválida de la API");
+    for (const variable of ["DATABASE_URL", "OIDC_EMISOR", ...Object.keys(CONCESION_DE_PRODUCCION)]) {
+      expect(salida.stderr).toContain(`${variable}: obligatoria en producción`);
+    }
+    expect(salida.stderr).not.toContain("OIDC_AUDIENCIA");
+  }, 30_000);
+
+  it("arranca contra la base, migra, escucha, responde la salud y publica las rutas de los módulos", async () => {
     base = await crearBaseDePrueba();
     const { salida } = lanzar({ DATABASE_URL: base.url, PUERTO_API: "0", HOST_API: "127.0.0.1", LOG_LEVEL: "info" });
 
@@ -91,6 +110,16 @@ describe("proceso de la API", () => {
     expect(proceso).toBe("api");
     const respuesta = await fetch(`${url}/salud`);
     expect(respuesta.status).toBe(200);
+    const contrato = (await (await fetch(`${url}/api/openapi.json`)).json()) as { paths: Record<string, unknown> };
+    expect(Object.keys(contrato.paths)).toEqual(
+      expect.arrayContaining([
+        "/sucesos",
+        "/bienes/inventario",
+        "/ambiente/linea-de-base/puntos",
+        "/peaje/peaje-maximo",
+        "/acceso/operadores",
+      ]),
+    );
     // Migró el esquema de la auditoría, que necesita para las consultas de la CNRT.
     const { rows } = await base.pool.query("select 1 from information_schema.schemata where schema_name = 'auditoria'");
     expect(rows).toHaveLength(1);
@@ -106,6 +135,8 @@ describe("proceso de la API", () => {
       LOG_LEVEL: "info",
       OIDC_EMISOR: "https://identidad.ejemplo.ar/realms/crm",
       OIDC_AUDIENCIA: "crm-api",
+      // Obligatorias en producción desde que la API monta los módulos (T1-60): sin ellas no llega a mirar la base.
+      ...CONCESION_DE_PRODUCCION,
     });
 
     const [codigo] = await once(proceso, "exit");

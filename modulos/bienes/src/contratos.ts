@@ -1,0 +1,100 @@
+// Lo único que otro módulo puede importar de bienes (ADR 0001 y 0009): los eventos que publica, con su nombre, versión
+// y forma, y los tipos públicos del maestro. Solo tipos, constantes y funciones puras de `dominio/`: nada de
+// implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
+// nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
+import type { Evento } from "@crm/eventos";
+import type { Anexo } from "./dominio/anexos.ts";
+import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
+
+export type { Anexo } from "./dominio/anexos.ts";
+export { ANEXOS } from "./dominio/anexos.ts";
+export type {
+  ActoDeAfectacion,
+  ClaseDeBien,
+  Coordenadas,
+  TipoDeBien,
+  UbicacionDelTipo,
+} from "./dominio/bienes.ts";
+export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+
+/** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
+export const EVENTOS_DE_BIENES = {
+  bienRegistrado: { tipo: "bienes.bien-registrado", version: 1 },
+  bienModificado: { tipo: "bienes.bien-modificado", version: 1 },
+  anexoImportado: { tipo: "bienes.anexo-importado", version: 1 },
+} as const;
+
+/** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
+export type DatosBienRegistrado = {
+  bienId: string;
+  /** Empresa dueña del registro: con esto autoriza quien recibe (contrato 7.2.10.2). */
+  empresaId: string;
+  /** Número de la versión: 1 en el alta, uno más en cada cambio. */
+  version: number;
+  clase: ClaseDeBien;
+  linea: string;
+  tipo: TipoDeBien;
+  descripcion: string;
+  /** Ramal y km (tres decimales); `null` en un vehículo, una máquina vial o un inmueble por coordenadas. */
+  ramal: string | null;
+  km: number | null;
+  /** Solo en un inmueble ubicado por coordenadas (WGS84). */
+  coordenadas: Coordenadas | null;
+  /** El acto del Concedente que afecta el bien a la concesión fuera del anexo I (contrato 6.2.1), si lo hay. */
+  actoDeAfectacion: ActoDeAfectacion | null;
+  /** El tramo del anexo I que contiene el km (`ConsultasDeRed`); `null` sin km o si entró por el acto de afectación. */
+  tramoId: string | null;
+  /**
+   * Solo en un bien de los anexos del PBCP que no se pudo ubicar (REQ-BIE-002): va por línea, sin ramal, km ni
+   * coordenadas. Los demás bienes no llevan el campo.
+   */
+  sinUbicar?: true;
+  /** `usuario:<id>` de quien hizo el cambio. */
+  autor: string;
+  /** ISO 8601: desde cuándo rige esta versión. */
+  vigenteDesde: string;
+};
+
+export type DatosBienModificado = DatosBienRegistrado & {
+  /** Los campos que cambiaron respecto de la versión anterior. */
+  cambios: string[];
+};
+
+/** Qué pasó con las filas de un anexo importado (REQ-BIE-002). */
+export type ResumenDeFilasDelAnexo = {
+  /** Filas de datos del archivo (sin el encabezado ni las notas). */
+  leidas: number;
+  /** Bienes nuevos de esta importación. */
+  cargadas: number;
+  /** Filas que ya eran un bien de una importación anterior: no se duplican. */
+  yaCargadas: number;
+  /** De los bienes del archivo (nuevos o ya cargados), cuántos quedaron sin ubicar y cuántos repiten otro. */
+  sinUbicar: number;
+  duplicadas: number;
+  /** No son bienes transferidos: las filas de totales. */
+  excluidas: number;
+  /** No se cargan: no se pueden leer o ya están cargadas con otros datos. */
+  rechazadas: number;
+};
+
+/** Una importación de un anexo del PBCP (REQ-BIE-002), tal como se publica. */
+export type DatosAnexoImportado = {
+  importacionId: string;
+  empresaId: string;
+  linea: string;
+  anexo: Anexo;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  filas: ResumenDeFilasDelAnexo;
+  /** Los bienes que dio de alta esta importación (cada uno publicó su `bienes.bien-registrado`). */
+  bienesNuevos: string[];
+  autor: string;
+};
+
+export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
+export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
+export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
+
+/** Rutas reservadas de cada evento (`reservados` de `publicar`): el maestro de bienes no tiene datos personales. */
+export const RESERVADOS_DE_BIENES = {} as const;

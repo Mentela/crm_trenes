@@ -22,6 +22,11 @@ export type DependenciasDeLineaDeBase = {
   concesion: Concesion;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
   reloj?: Reloj;
+  /**
+   * Tolerancia en km para proponer las coincidencias de un pasivo detectado con la línea de base aprobada (REQ-AMB-006);
+   * 0,1 km si no se pasa. Interpretación: validar con el asesor.
+   */
+  toleranciaDeCoincidenciaKm?: number;
 };
 
 /** Una foto tal como llega al caso de uso: su contenido y lo que mandó el dispositivo que la tomó. */

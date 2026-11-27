@@ -13,7 +13,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Todo el plazo de vigencia (50 años desde la TdP); —
 - Criterio de aceptación: El alta de un bien rechaza uno sin clase (una de las cinco), línea, tipo y ubicación (ramal y km, o coordenadas para los inmuebles; vehículos y máquinas por línea); cada cambio de un bien crea una versión nueva y conserva la anterior con autor y fecha, y el inventario puede reconstruirse tal como estaba en cualquier fecha pasada
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-002 · Carga inicial desde los anexos 1 a 3 del PBCP
 
@@ -22,7 +22,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Al inicio de la transición; —
 - Criterio de aceptación: La importación de un anexo deja cada fila como bien con su origen (línea, anexo, página y fila), marca los duplicados (por ejemplo, la misma patente o el mismo nombre y coordenadas) y las filas que no se pueden ubicar sin descartarlas, y convierte las coordenadas de grados, minutos y segundos a decimales; los equipos que no figuran en los anexos (consulta 111: guinche, zorras, vagones vivienda) no se dan de alta como transferidos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-003 · Informe conjunto de existencia y estado de los bienes
 
@@ -76,7 +76,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Permanente; —
 - Criterio de aceptación: El alta de un bien ubicado en un ramal o tramo fuera del anexo I de su línea (según RED) se rechaza, salvo que tenga un acto de afectación del Concedente registrado; la capa geográfica de bienes muestra cada tramo con su estado (en operación, sin operación, fuera de la concesión o en traspaso)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-BIE-009 · Inventario actualizado y vivo
 

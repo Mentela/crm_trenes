@@ -30,6 +30,12 @@ describe("montaje del módulo", () => {
     const sgas = "ambiente.sgas";
     const licencias = "ambiente.licencia";
     const legajos = "ambiente.legajo";
+    const detectados = "ambiente.pasivo-detectado";
+    const remediaciones = "ambiente.remediacion";
+    const inspecciones = "ambiente.inspeccion";
+    const desvios = "ambiente.desvio";
+    const acciones = "ambiente.accion-correctiva";
+    const incidentes = "ambiente.incidente";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -59,6 +65,36 @@ describe("montaje del módulo", () => {
       `PATCH /ambiente/legajos/:id ${permiso("escribir", legajos)}`,
       `POST /ambiente/legajos/:id/documentos ${permiso("escribir", legajos)}`,
       `POST /ambiente/legajos/:id/asignaciones ${permiso("escribir", legajos)}`,
+      `GET /ambiente/pasivos-detectados ${permiso("leer", detectados)}`,
+      `POST /ambiente/pasivos-detectados ${permiso("escribir", detectados)}`,
+      `GET /ambiente/pasivos-detectados/:id ${permiso("leer", detectados)}`,
+      `PATCH /ambiente/pasivos-detectados/:id ${permiso("escribir", detectados)}`,
+      `POST /ambiente/pasivos-detectados/:id/clasificacion ${permiso("escribir", detectados)}`,
+      `GET /ambiente/remediaciones ${permiso("leer", remediaciones)}`,
+      `POST /ambiente/remediaciones ${permiso("escribir", remediaciones)}`,
+      `GET /ambiente/remediaciones/pasivos-abiertos ${permiso("leer", remediaciones)}`,
+      `GET /ambiente/remediaciones/:id ${permiso("leer", remediaciones)}`,
+      `PATCH /ambiente/remediaciones/:id ${permiso("escribir", remediaciones)}`,
+      `POST /ambiente/remediaciones/:id/cierre ${permiso("escribir", remediaciones)}`,
+      `GET /ambiente/inspecciones ${permiso("leer", inspecciones)}`,
+      `POST /ambiente/inspecciones ${permiso("escribir", inspecciones)}`,
+      `GET /ambiente/inspecciones/aspectos ${permiso("leer", inspecciones)}`,
+      `GET /ambiente/inspecciones/:id ${permiso("leer", inspecciones)}`,
+      `PATCH /ambiente/inspecciones/:id ${permiso("escribir", inspecciones)}`,
+      `GET /ambiente/desvios ${permiso("leer", desvios)}`,
+      `GET /ambiente/desvios/:id ${permiso("leer", desvios)}`,
+      `GET /ambiente/acciones-correctivas ${permiso("leer", acciones)}`,
+      `POST /ambiente/acciones-correctivas ${permiso("escribir", acciones)}`,
+      `GET /ambiente/acciones-correctivas/:id ${permiso("leer", acciones)}`,
+      `PATCH /ambiente/acciones-correctivas/:id ${permiso("escribir", acciones)}`,
+      `POST /ambiente/acciones-correctivas/:id/implementacion ${permiso("escribir", acciones)}`,
+      `POST /ambiente/acciones-correctivas/:id/verificacion ${permiso("escribir", acciones)}`,
+      `GET /ambiente/incidentes ${permiso("leer", incidentes)}`,
+      `GET /ambiente/incidentes/:id ${permiso("leer", incidentes)}`,
+      `POST /ambiente/incidentes/:id/evaluacion ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/medidas ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/aviso-a-seguridad ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/cierre ${permiso("escribir", incidentes)}`,
     ]);
     await app.close();
   });

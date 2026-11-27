@@ -3,7 +3,7 @@ id: T1-52
 titulo: Ambiente: incidentes ambientales a partir de los eventos de sucesos
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-22, T1-46]
 requisitos: [REQ-AMB-010]
 requiere_humano: false
@@ -33,3 +33,8 @@ Abrir un incidente ambiental cuando sucesos registra un incendio, un derrame o u
 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- Plan (T1-52, modo autónomo): (1) reglas puras en `modulos/ambiente/src/dominio/incidentes.ts` (qué suceso abre, lector tolerante del evento, faltas de evaluación, medida, aviso y cierre); (2) migración `0008-incidentes-ambientales.sql` con el cierre respaldado por la base; (3) caso de uso `aplicacion/incidentes.ts` (suscriptor idempotente + evaluación, medidas, aviso, cierre, lectura y listado con alcance); (4) rutas `http/incidentes.ts`; (5) suscriptor en `src/worker.ts`; (6) SPEC, contratos y `docs/arquitectura.md`. TDD: tests de dominio, de base y de integración primero.
+- Hecho: el suscriptor `ambiente.incidentes-desde-sucesos` escucha `sucesos.suceso-registrado` y `sucesos.suceso-actualizado` (los nombres con guion de `modulos/sucesos/SPEC.md`, como anota T1-18), versión 1, por su nombre y sin importar `@crm/sucesos`. Abre un incidente por suceso (único en la base, `on conflict do nothing`) con empresa, línea, ramal y km del evento; un cambio del suceso suma orígenes y, si es más nuevo que el último aplicado, mueve el incidente abierto. Rutas `GET /ambiente/incidentes` (`filtroDeAlcance` en SQL), `GET /ambiente/incidentes/:id` y `POST …/evaluacion`, `…/medidas`, `…/aviso-a-seguridad` y `…/cierre` (`exigir()` por id, `version` con 409). Seis eventos nuevos documentados en `SPEC.md`. Tests: `src/dominio/incidentes.test.ts`, `src/db/incidentes.test.ts`, `src/http/incidentes.test.ts` (con un usuario de otra empresa y uno de otro ramal que no ven el incidente). `src/http/plugin.test.ts` suma las seis rutas nuevas a la lista exacta de rutas del módulo.
+- Desvío del criterio «el suscriptor se suma a `suscriptores`»: el handler necesita el fin de la concesión para `conservar_hasta` (contrato 24.3.3), que es configuración de la app. Por eso sale de `crearSuscriptoresDeAmbiente({ concesion })`, igual que las tareas salen de `crearTareasDeAmbiente`; `suscriptores` (estática) sigue vacía y la fábrica la incluye. Hace falta que `apps/worker/src/registro.ts` monte `crearSuscriptoresDeAmbiente` con la configuración (hoy el worker no registra ningún módulo): queda para la tarea que arme la composición del worker (fuera del alcance: otro paquete).
+- Interpretaciones («validar con el asesor»): el aviso del derrame lo registra una persona (hora, destinatario, medio, constancia y documento opcional); el sistema lo marca pendiente (`avisoPendiente`, filtro del listado) y publica `requiereAvisoASeguridad` en el evento de apertura para quien notifique. Solo la marca de derrame lo exige (el tipo `incendio_derrame` sin marca no dice cuál fue). La escala de magnitud (`baja`, `media`, `alta`) y los componentes afectados son propios. Un cambio del suceso que llega con el incidente ya cerrado no lo reabre.
+- Revisión: no había herramienta de subagentes en esta sesión; la revisión de `delta4c-dev:revision` (roles de revisor de código y de seguridad) se hizo en la misma sesión, leyendo el diff completo. Sin hallazgos críticos ni altos.
