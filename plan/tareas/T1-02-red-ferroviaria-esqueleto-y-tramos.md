@@ -34,3 +34,11 @@ Crear el módulo `modulos/red-ferroviaria` (paquete `@crm/red-ferroviaria`, esqu
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+
+### Plan (T1-02, agente autónomo)
+
+1. Esqueleto copiando la forma de `modulos/sucesos` (T1-18): `package.json` con entradas `./contratos`, `./http`, `./worker`, `./web`, `./migraciones`; `tsconfig.json` con DOM y `jsx`; `src/css.d.ts`; `SPEC.md` con el evento `red-ferroviaria.tramo-registrado` v1. Tests: `contratos.test.ts` (nombre válido y documentado) y `http/plugin.test.ts` (plugin sin rutas, listas del worker vacías).
+2. Migraciones: `0001-inalterabilidad.sql` (`red_ferroviaria.rechazar_borrado()` para DELETE y TRUNCATE) y `0002-tramos.sql` (tabla `tramos` con origen del anexo I o acto de afectación, vigencia, chequeos de origen en la base, exclusión por ramal + km + vigencia con `btree_gist`, historia que no se pisa y otorgamientos a `crm_app` sin DELETE). Test contra una base efímera migrada con todo el monorepo.
+3. Dominio puro `src/dominio/tramos.ts`: `validarTramo` (todos los errores juntos, 422), `seSuperponen` y `situacionEnLaConcesion` (ramal, km, fecha → tramo vigente o «fuera de la concesión»). Tests con REQ-RED-001 en el título.
+4. Caso de uso `src/aplicacion/tramos.ts`: `registrarTramo` en una transacción que lee la línea del ramal de `plataforma/red`, rechaza sin origen y superpuesto (409, también si lo detecta la exclusión de la base), inserta, audita y publica. Test de integración contra la base real.
+5. Sin rutas HTTP ni pantallas (las rutas empiezan en T1-15 y las pantallas en T1-16): no hay e2e en esta tarea.
