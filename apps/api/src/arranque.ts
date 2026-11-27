@@ -1,8 +1,13 @@
 // Arranque de la API: pool de la base, verificador de tokens del realm, app con las rutas de los módulos,
-// migraciones y escucha. Si algo falla, cierra lo que alcanzó a abrir y propaga el error: el proceso sale con 1.
+// esquema de la base y escucha. Si algo falla, cierra lo que alcanzó a abrir y propaga el error: el proceso sale con 1.
+//
+// La API atiende con la credencial de la aplicación (DATABASE_URL, crm_app), que no tiene DDL (ADR 0011). En
+// producción no migra: comprueba que la base esté al día y, si no, no arranca. Migrar es un paso del despliegue
+// (`pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION). En desarrollo `pnpm dev` levanta API y web sin el
+// worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { crearDb, crearPool, migrarMonorepo } from "@crm/db";
+import { crearDb, crearPool, type MigracionAplicada, migracionesPendientes, migrarMonorepo } from "@crm/db";
 import { crearVerificador, type Verificador } from "@crm/identidad";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
@@ -11,6 +16,38 @@ import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** Cuántas migraciones pendientes nombra el mensaje; el resto se cuenta. */
+const PENDIENTES_A_NOMBRAR = 5;
+
+/** La base de producción no tiene aplicadas todas las migraciones del código: la API no arranca. */
+export class BaseDesactualizada extends Error {
+  constructor(public readonly pendientes: readonly MigracionAplicada[]) {
+    const nombres = pendientes.slice(0, PENDIENTES_A_NOMBRAR).map((m) => `${m.esquema}/${m.nombre}`);
+    const resto = pendientes.length - nombres.length;
+    const cuantas = pendientes.length === 1 ? "falta 1 migración" : `faltan ${pendientes.length} migraciones`;
+    super(
+      `La base no está al día: ${cuantas} (${nombres.join(", ")}${resto > 0 ? ` y ${resto} más` : ""}). ` +
+        "En producción la API no migra (ADR 0011): corré `pnpm --filter @crm/db db:migrar` con " +
+        "DATABASE_URL_MIGRACION y volvé a arrancarla.",
+    );
+    this.name = "BaseDesactualizada";
+  }
+}
+
+/** Producción: solo pregunta, con la credencial de la aplicación. Desarrollo: migra (ver el encabezado). */
+async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion: Configuracion, log: Logger) {
+  if (configuracion.produccion) {
+    const pendientes = await migracionesPendientes(pool, RAIZ_DEL_MONOREPO);
+    if (pendientes.length) throw new BaseDesactualizada(pendientes);
+    return;
+  }
+  const aplicadas = await migrarMonorepo(RAIZ_DEL_MONOREPO, {
+    entorno: { DATABASE_URL_MIGRACION: configuracion.databaseUrlMigracion, DATABASE_URL: configuracion.databaseUrl },
+    avisar: (aviso) => log.warn(aviso),
+  });
+  if (aplicadas.length) log.info({ migraciones: aplicadas.length }, "migraciones aplicadas");
+}
 
 export type OpcionesDeArranque = {
   configuracion: Configuracion;
@@ -46,8 +83,7 @@ export async function iniciarApi({ configuracion, log, modulos = [], verificar }
   try {
     // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema, al final el puerto.
     await app.ready();
-    const aplicadas = await migrarMonorepo(pool, RAIZ_DEL_MONOREPO);
-    if (aplicadas.length) log.info({ migraciones: aplicadas.length }, "migraciones aplicadas");
+    await prepararEsquema(pool, configuracion, log);
     await app.listen({ port: configuracion.puerto, host: configuracion.host });
   } catch (error) {
     await app.close().catch(() => {});

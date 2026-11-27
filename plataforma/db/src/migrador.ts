@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type pg from "pg";
+import { FIRMA_DE_OTORGAMIENTOS, SQL_DE_LECTURA_DE_MIGRACIONES, SQL_DE_OTORGAMIENTOS } from "./otorgamientos.ts";
 
 export type FuenteDeMigraciones = {
   /** Esquema donde corren las migraciones (minúsculas, dígitos y guiones bajos). */
@@ -98,46 +99,96 @@ async function aplicar(cliente: pg.PoolClient, archivo: Archivo) {
   }
 }
 
+type Plan = { archivos: Archivo[]; porClave: Map<string, Archivo>; esquemas: string[] };
+
+async function planDe(fuentes: FuenteDeMigraciones[]): Promise<Plan> {
+  const archivos = (await Promise.all(fuentes.map(leerFuente))).flat();
+  return {
+    archivos,
+    porClave: new Map(archivos.map((a) => [clave(a), a])),
+    esquemas: [...new Set(fuentes.map((f) => f.esquema))],
+  };
+}
+
+async function registradasEn(cliente: pg.ClientBase, esquemas: string[]) {
+  const { rows } = await cliente.query<MigracionAplicada>(
+    "select esquema, nombre, huella from plataforma.migraciones where esquema = any($1) order by id",
+    [esquemas],
+  );
+  return rows;
+}
+
+/** Las migraciones de `plan` que no figuran como aplicadas, después de verificar que las aplicadas no cambiaron. */
+function faltantes({ archivos, porClave }: Plan, registradas: MigracionAplicada[]): Archivo[] {
+  verificarAplicadas(registradas, porClave);
+  const yaAplicadas = new Set(registradas.map(clave));
+  return archivos.filter((a) => !yaAplicadas.has(clave(a)));
+}
+
+const sinContenido = ({ esquema, nombre, huella }: Archivo): MigracionAplicada => ({ esquema, nombre, huella });
+
+/** Crea el registro de migraciones y los helpers de permisos (otorgamientos.ts) si todavía no existen. */
+async function prepararRegistro(cliente: pg.PoolClient) {
+  await cliente.query(`
+    create schema if not exists plataforma;
+    create table if not exists plataforma.migraciones (
+      id bigint generated always as identity primary key,
+      esquema text not null,
+      nombre text not null,
+      huella text not null,
+      aplicada_en timestamptz not null default now(),
+      unique (esquema, nombre)
+    );`);
+  const { rows } = await cliente.query<{ hay: boolean }>("select to_regprocedure($1) is not null as hay", [
+    FIRMA_DE_OTORGAMIENTOS,
+  ]);
+  if (!rows[0]?.hay) await cliente.query(SQL_DE_OTORGAMIENTOS);
+  await cliente.query(SQL_DE_LECTURA_DE_MIGRACIONES);
+}
+
 /**
  * Aplica, en el orden de `fuentes` y por nombre dentro de cada una, las migraciones que falten.
  * Antes verifica que ninguna migración ya aplicada de esos esquemas haya cambiado. Devuelve las que aplicó.
+ * El pool tiene que ser el del migrador (ADR 0011: `urlDeMigracion()`), dueño de los esquemas.
  */
 export async function migrar(pool: pg.Pool, fuentes: FuenteDeMigraciones[]): Promise<MigracionAplicada[]> {
-  const archivos = (await Promise.all(fuentes.map(leerFuente))).flat();
-  const porClave = new Map(archivos.map((a) => [clave(a), a]));
-  const esquemas = [...new Set(fuentes.map((f) => f.esquema))];
+  const plan = await planDe(fuentes);
 
   const cliente = await pool.connect();
   try {
     await cliente.query("select pg_advisory_lock($1)", [CLAVE_DEL_LOCK]);
     try {
-      await cliente.query(`
-        create schema if not exists plataforma;
-        create table if not exists plataforma.migraciones (
-          id bigint generated always as identity primary key,
-          esquema text not null,
-          nombre text not null,
-          huella text not null,
-          aplicada_en timestamptz not null default now(),
-          unique (esquema, nombre)
-        );`);
-      const { rows: registradas } = await cliente.query<MigracionAplicada>(
-        "select esquema, nombre, huella from plataforma.migraciones where esquema = any($1) order by id",
-        [esquemas],
-      );
-      verificarAplicadas(registradas, porClave);
-
-      const yaAplicadas = new Set(registradas.map(clave));
+      await prepararRegistro(cliente);
       const aplicadas: MigracionAplicada[] = [];
-      for (const archivo of archivos) {
-        if (yaAplicadas.has(clave(archivo))) continue;
+      for (const archivo of faltantes(plan, await registradasEn(cliente, plan.esquemas))) {
         await aplicar(cliente, archivo);
-        aplicadas.push({ esquema: archivo.esquema, nombre: archivo.nombre, huella: archivo.huella });
+        aplicadas.push(sinContenido(archivo));
       }
       return aplicadas;
     } finally {
       await cliente.query("select pg_advisory_unlock($1)", [CLAVE_DEL_LOCK]);
     }
+  } finally {
+    cliente.release();
+  }
+}
+
+/**
+ * Las migraciones de `fuentes` que faltan aplicar, sin aplicarlas ni crear nada: sirve con la credencial de la
+ * aplicación (solo lee `plataforma.migraciones`). Falla, como `migrar`, si una aplicada cambió.
+ */
+export async function migracionesFaltantes(
+  pool: pg.Pool,
+  fuentes: FuenteDeMigraciones[],
+): Promise<MigracionAplicada[]> {
+  const plan = await planDe(fuentes);
+  const cliente = await pool.connect();
+  try {
+    const { rows } = await cliente.query<{ hay: boolean }>(
+      "select to_regclass('plataforma.migraciones') is not null as hay",
+    );
+    const registradas = rows[0]?.hay ? await registradasEn(cliente, plan.esquemas) : [];
+    return faltantes(plan, registradas).map(sinContenido);
   } finally {
     cliente.release();
   }

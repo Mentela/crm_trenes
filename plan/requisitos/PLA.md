@@ -97,4 +97,4 @@
 - Plazo y multa: —
 - Criterio de aceptación: Exportación completa en formato abierto con la cadena de auditoría verificable
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso

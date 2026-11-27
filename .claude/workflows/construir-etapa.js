@@ -31,8 +31,8 @@ const BASE = "desarrollo";
 
 // ---------- validación de todo lo que viene de afuera del script ----------
 
-const RE_ID = /^T\d+-\d{2}$/;
-const RE_ARCHIVO = /^plan\/tareas\/T\d+-\d{2}-[a-z0-9-]+\.md$/;
+const RE_ID = /^T\d+-\d{2,3}$/;
+const RE_ARCHIVO = /^plan\/tareas\/T\d+-\d{2,3}-[a-z0-9-]+\.md$/;
 const RE_MODULO = /^((plataforma|modulos|apps)\/[a-z0-9-]+|plan\/tareas|plan\/requisitos\/[A-Z]{2,4}\.md)$/;
 const RE_TITULO = /^[^`$"\\\n\r<>|;&]{3,120}$/;
 const RE_PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
@@ -161,7 +161,7 @@ Estás en un git worktree propio. Pasos:
 5. Si hace falta una decisión de arquitectura nueva, no la tomes: escribí un ADR NUEVO en docs/adr/ con "Estado: Propuesta", poné la tarea en \`estado: bloqueada\` con el motivo en Notas, descartá el código del módulo y saltá al paso 8. La PR de una tarea bloqueada lleva solo ${t.archivo} y el ADR nuevo.
 6. Verificá: \`pnpm verificar\` completo en verde (y \`pnpm --filter @crm/web e2e\` si tocaste pantallas). Si algo falla, arreglá la causa; nunca aflojes, saltees ni borres un test. Si tras 3 intentos sigue fallando, hacé como en el paso 5 con el error en Notas.
 7. En verde: en ${t.archivo} cambiá solo \`estado: hecha\` en el frontmatter (ninguna otra clave) y anotá en Notas qué se hizo; en plan/requisitos/ cambiá a \`Estado: hecho\` solo la línea de los requisitos que ahora tienen test. Si es el primer uso de un patrón, agregá (sin borrar nada) el archivo ejemplo a docs/arquitectura.md.
-8. Commits chicos en español que expliquen el porqué, terminando con la línea "Co-Authored-By: ${COAUTOR}". \`git push origin HEAD:refs/heads/tarea/${t.id}\` (si se rechaza por no ser fast-forward, \`git fetch origin\`, \`git merge origin/tarea/${t.id}\` y reintentá; nunca forzado). Si la PR ya existe (\`gh pr list --head tarea/${t.id} --state open\`), no abras otra. Escribí la descripción de la PR en un archivo temporal fuera del repo (qué cambia y por qué, requisitos cubiertos, evidencia de verificación, cómo probarlo, y al final "🤖 Generated with [Claude Code](https://claude.com/claude-code)") y abrila con \`gh pr create --base ${BASE} --head tarea/${t.id} --title "${t.id}: ${t.titulo}" --body-file <archivo>\`.
+8. Commits chicos en español que expliquen el porqué, terminando con la línea "Co-Authored-By: ${COAUTOR}". \`git push origin HEAD:refs/heads/tarea/${t.id}\` (si se rechaza por no ser fast-forward, \`git fetch origin\`, \`git merge origin/tarea/${t.id}\` y reintentá; nunca forzado). Escribí la descripción de la PR en un archivo temporal fuera del repo (qué cambia y por qué, requisitos cubiertos, evidencia de verificación, cómo probarlo, y al final "🤖 Generated with [Claude Code](https://claude.com/claude-code)") y abrila con \`node herramientas/github.mjs crear-pr ${BASE} tarea/${t.id} "${t.id}: ${t.titulo}" <archivo>\` (si ya hay una abierta de esa rama, devuelve esa; no uses \`gh pr\` ni \`gh api\`, que en la nube no funcionan o están prohibidos).
 
 Nunca hagas push a master ni a ${BASE}, ni push forzado, ni uses --no-verify. Devolvé el resultado con el esquema pedido; en pr va la URL completa.`;
 
@@ -190,17 +190,17 @@ const promptCorregir = (pr, t, graves) => `Sos el agente que implementó la tare
 La revisión independiente o CI de ${pr} encontró estos problemas:
 ${graves.map((h, i) => `${i + 1}. [${h.severidad}] ${h.archivo}:${h.linea ?? "?"} — ${h.problema}. Evidencia: ${h.evidencia}.${h.arreglo ? ` Arreglo sugerido: ${h.arreglo}` : ""}`).join("\n")}
 
-Corregí cada uno (primero un test que lo reproduzca cuando sea un bug), dentro de ${t.modulo}. Si es una falla de CI, mirá el log con \`gh run view --log-failed\` sobre la última corrida de la rama. \`pnpm verificar\` (y e2e si tocaste pantallas) en verde sin aflojar tests, commit en español con "Co-Authored-By: ${COAUTOR}" y ${empujar(t)}. Si uno no se puede corregir dentro del módulo, explicalo con \`gh pr comment ${pr} --body-file <archivo temporal>\`. Devolvé el resultado con el esquema pedido.`;
+Corregí cada uno (primero un test que lo reproduzca cuando sea un bug), dentro de ${t.modulo}. Si es una falla de CI, mirá el log con \`node herramientas/github.mjs log-fallido <url de la PR>\` sobre la última corrida de la rama. \`pnpm verificar\` (y e2e si tocaste pantallas) en verde sin aflojar tests, commit en español con "Co-Authored-By: ${COAUTOR}" y ${empujar(t)}. Si uno no se puede corregir dentro del módulo, explicalo con \`node herramientas/github.mjs comentar ${pr} <archivo temporal fuera del repo>\`. Devolvé el resultado con el esquema pedido.`;
 
 const promptConflictos = (pr, t) => `La PR ${pr} (tarea ${t.id}) tiene conflictos con ${BASE}. Estás en un worktree propio: ${preparar(t)}
 
 Corré \`git merge origin/${BASE}\`. Resolvé solo lo evidente: pnpm-lock.yaml (tomá el de ${BASE} y corré \`pnpm install\`), y en plan/ o docs/ conservá ambos cambios. Si hay conflictos de código que no sean evidentes, abortá con \`git merge --abort\` y devolvé estado=fallida con el detalle. Si resolviste: \`pnpm verificar\` en verde, commit del merge con "Co-Authored-By: ${COAUTOR}" y ${empujar(t)}. Devolvé el resultado con el esquema pedido.`;
 
-const promptComentar = (pr, items) => `Publicá un solo comentario en la PR ${pr} con \`gh pr comment ${pr} --body-file <archivo temporal fuera del repo>\`. Contenido (en español, como lista): "Revisión automática: observaciones de severidad media o baja, no bloquean la integración" y luego:
+const promptComentar = (pr, items) => `Publicá un solo comentario en la PR ${pr} con \`node herramientas/github.mjs comentar ${pr} <archivo temporal fuera del repo>\`. Contenido (en español, como lista): "Revisión automática: observaciones de severidad media o baja, no bloquean la integración" y luego:
 ${items.map((h) => `- [${h.severidad}] ${h.archivo}:${h.linea ?? "?"}: ${h.problema}`).join("\n")}
 No hagas nada más.`;
 
-const promptEtiquetar = (pr, motivos) => `En la PR ${pr}: \`gh label create requiere-humano --color B60205 --force\`, \`gh pr edit ${pr} --add-label requiere-humano\` y un comentario con \`gh pr comment ${pr} --body-file <archivo temporal fuera del repo>\` que diga "No se integra sola: necesita aprobación de una persona." y la lista de motivos:
+const promptEtiquetar = (pr, motivos) => `En la PR ${pr}: \`node herramientas/github.mjs etiquetar-humano ${pr} <archivo temporal fuera del repo>\`, con un archivo que diga "No se integra sola: necesita aprobación de una persona." y la lista de motivos:
 ${motivos.map((m) => `- ${m}`).join("\n")}
 No hagas nada más.`;
 
@@ -354,7 +354,7 @@ async function cicloDeTarea(t) {
     }
     if (salida.ciFallido) {
       intentos++;
-      const falla = { severidad: "alta", archivo: "CI", problema: salida.motivo ?? "CI falló", evidencia: "gh pr checks" };
+      const falla = { severidad: "alta", archivo: "CI", problema: salida.motivo ?? "CI falló", evidencia: "checks de la PR" };
       await agent(promptCorregir(pr, t, [falla]), { label: `corregir CI ${t.id}`, phase: "Corregir", schema: RESULTADO, isolation: "worktree" });
       listo = await revisarHastaListo(pr, t, []);
       continue;
@@ -394,7 +394,7 @@ for (let n = 1; n <= TANDAS; n++) {
     if (tanda.etapaCompleta) {
       phase("Cierre");
       const cierre = await agent(
-        `Todas las tareas del plan raíz que hay en ${BASE} están hechas. Si no existe una PR abierta de ${BASE} a master, abrila con \`gh pr create --base master --head ${BASE} --title "Cierre de etapa" --body-file <archivo temporal fuera del repo>\` con: lo construido (tareas y requisitos hechos), cómo levantar la demo, riesgos y pendientes; después \`gh label create requiere-humano --color B60205 --force\` y \`gh pr edit <url> --add-label requiere-humano\`. Si ya existe, comentá el resumen actualizado. NO la integres. Devolvé la URL.`,
+        `Todas las tareas del plan raíz que hay en ${BASE} están hechas. Si no existe una PR abierta de ${BASE} a master, abrila con \`node herramientas/github.mjs crear-pr master ${BASE} "Cierre de etapa" <archivo temporal fuera del repo>\` con: lo construido (tareas y requisitos hechos), cómo levantar la demo, riesgos y pendientes; después \`node herramientas/github.mjs etiquetar-humano <url> <archivo>\` con un comentario corto. Si ya existe (\`node herramientas/github.mjs pr-abierta ${BASE}\`), comentá el resumen actualizado con \`node herramientas/github.mjs comentar <url> <archivo>\`. NO la integres. Devolvé la URL.`,
         { label: "PR de cierre de etapa", phase: "Cierre" },
       );
       informe.push(`Etapa completa: ${cierre}`);

@@ -11,7 +11,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El alta rechaza un suceso sin hora del suceso, hora de conocimiento, ramal y km; los otros datos de los once que falten quedan listados en el suceso, y el suceso no puede pasar a «informado» mientras falte alguno sin la marca «no aplica» con fundamento
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-002 · Clasificación con las tipologías del pliego
 
@@ -20,7 +20,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —
 - Criterio de aceptación: Un accidente sin uno de los siete tipos se rechaza; un registro marcado como no conformidad o deficiencia de seguridad no entra al registro de incidencias y sale como evento para el SGSO; la gravedad usa la escala de SO-001 III.1.3 y III.2 (víctima fatal, herido, accidente grave, accidente leve, incidente grave)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-003 · Coordinar la respuesta y derivar los avisos
 
@@ -29,7 +29,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Dado un suceso, la derivación sale de su tipo, gravedad, ramal y km (jurisdicción) y de si hay terceros, heridos, personal herido, pérdida de carga u operador; cada aviso queda con destinatario, hora, canal y constancia (huella del texto); el suceso publica el evento que usa el boletín de novedades (módulo BOL)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-004 · Iniciar la restitución en 24 horas
 
@@ -38,7 +38,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h; 10.000 UP por infracción al PRE (anexo IV 5.2). Base del reloj: la hora de conocimiento, que nunca es anterior a la del suceso («Interpretación: validar con el asesor»: el pliego admite las dos horas y se toma la más tardía)
 - Criterio de aceptación: Un accidente que interrumpe la circulación abre un reloj obligatorio que vence 24 h después de la hora de conocimiento, avisa a las 18 h y se cumple al registrar la hora de inicio de los trabajos; un inicio registrado después del vencimiento queda como «cumplido tarde»
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-005 · Procurar restablecer la circulación en 24 horas
 
@@ -47,7 +47,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h, obligación de medios («procurando»); sin multa propia. Es un reloj distinto del de REQ-SUC-004 («Interpretación: validar con el asesor»: el técnico obliga a iniciar; el contrato pide procurar restablecer)
 - Criterio de aceptación: Un suceso que interrumpe la circulación abre un reloj marcado «objetivo», separado del de inicio de la restitución, que se cumple al normalizar el tramo; la normalización registra la hora real y la duración de la interrupción por ramal
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-006 · Informar el hecho relevante en 24 horas
 
@@ -56,7 +56,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h desde el conocimiento; 100 UP por día de demora y 1.000 UP por día si la información no se presenta (anexo IV 5.5). El reloj arranca solo cuando el suceso tiene un motivo (víctimas fatales, heridos, accidente grave, interrupción de la vía principal, incendio o derrame, incidente grave) y corre hasta que alguien lo descarta con fundamento («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso con alguno de esos motivos abre el reloj de 24 h desde la hora de conocimiento; descartarlo exige un fundamento que queda en la auditoría; el reloj se cumple cuando la comunicación al Concedente y a la CNRT sale con hora y constancia (huella del texto enviado)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-007 · Pedido de informe al personal y descargo en 48 horas
 
@@ -65,7 +65,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 48 h desde la notificación del pedido; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada pedido de informe notificado abre un reloj de 48 h por agente, que se cumple al recibir el descargo firmado; pedido y descargo quedan en el expediente con su huella y son confidenciales (solo los ven los roles autorizados)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-008 · Expediente del suceso en 5 días hábiles
 
@@ -74,7 +74,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 5 DH desde el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El reloj vence al final del quinto día hábil posterior al suceso, sin contar feriados nacionales; el expediente exige los documentos que pide el tipo de suceso (descarrilamiento: informe sectorial /02 con las cuatro firmas y planilla de recursos /04; accidente con terceros o corte de vía: informe /03, con la /04 si hubo daños; incidente: informe /05) y no se puede presentar si falta alguno o alguna firma
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-009 · Informe de investigación con causas, medidas y cronograma
 
@@ -101,7 +101,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: En el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Si el suceso involucra un tren de un operador, el expediente exige el acta conjunta con hecho, mecánica y causas y las firmas del concesionario y del operador; con una sola firma el acta queda pendiente y el expediente no se presenta
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-012 · Informe conjunto final con el operador
 
@@ -110,7 +110,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al cerrar la investigación; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso con operador no se cierra sin el informe conjunto con causas, responsables y medidas firmado por las dos partes; su presentación a la CNRT queda con hora y constancia, y el informe se adjunta a la fila del suceso en el registro de REQ-SUC-014
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-013 · Medidas correctivas con evidencia de eficacia
 
@@ -218,7 +218,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso con terceros no se presenta sin la denuncia o la exposición civil (comisaría, fecha y número); los datos personales de testigos, víctimas y lesiones se guardan en campos reservados que solo ven los roles autorizados, y cada consulta queda auditada (Ley 25.326)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-025 · Confidencialidad y difusión validada
 
@@ -236,7 +236,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: ART inmediato; registro de la CNRT en el plazo y forma que fije la CNRT; entrevistas mensuales; sin multa del anexo IV. El seguimiento médico mensual lo lleva el módulo de personal (PER) y este módulo dispara el circuito («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso de tipo colisión con persona y conductor identificado genera las comunicaciones al registro de la CNRT y a la ART con hora y constancia, y publica el evento que abre el seguimiento del conductor; el historial de arrollamientos por trabajador se consulta desde sus sucesos
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-027 · Daños de terceros: registro, costos y reconstrucción
 
@@ -254,7 +254,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al ocurrir; conservación hasta la prescripción; —
 - Criterio de aceptación: Un suceso con un tren de pasajeros queda vinculado al convenio que corresponde; su informe a la CNRT sale con copia al operador de pasajeros y constancia de ambos envíos; el sistema emite la estadística de accidentes por convenio y período
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-029 · Aviso de demandas y reclamos al operador de pasajeros
 
@@ -263,7 +263,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 48 h o 2 días (hábiles según el convenio) desde la recepción; sin multa del anexo IV, pero sin citación se pierde el derecho a reembolso
 - Criterio de aceptación: Una demanda o reclamo vinculado a un suceso con operador de pasajeros abre un reloj con el plazo y el calendario del convenio (48 h corridas o 2 días hábiles) y se cumple con el aviso enviado con copia adjunta y constancia
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-030 · Denuncia del siniestro a la aseguradora en 24 horas
 
@@ -272,7 +272,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h desde el parte diario que incluye el suceso; procedimiento vigente, sin multa propia (la demo lo cuenta desde la hora de conocimiento: «Interpretación: validar con el asesor» cuál base usar)
 - Criterio de aceptación: Un accidente abre el reloj de 24 h desde el envío del primer parte diario que lo incluye; se cumple con la notificación a la aseguradora con hora y constancia
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-031 · Fuerza mayor a partir del expediente
 
@@ -281,7 +281,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 10 DH para notificar y 10 DH desde la notificación para el informe; sin ellos se pierde la eximición
 - Criterio de aceptación: Marcar un suceso como posible fuerza mayor abre el reloj de 10 DH desde el conocimiento; enviada la notificación, abre el de 10 DH para el informe, que se arma con los documentos y evidencias del expediente y sale con constancia
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-032 · Paso a nivel y cruce irregular después del accidente
 
@@ -290,7 +290,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Después del accidente; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un accidente en un paso a nivel o cruce irregular publica el evento que abre la orden de relevamiento (o de cierre) en mantenimiento; el expediente no se presenta sin el relevamiento adjunto, y el cierre de un cruce irregular exige la constancia de escribano
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-033 · Precaución de velocidad por daños en la vía
 
@@ -326,4 +326,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —. Asociar un reloj vencido a una multa del anexo IV es lectura propia; se muestra como «exposición de referencia», nunca como monto exigible («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada reloj vencido muestra la multa de referencia en UP y su valor en US$ con el peaje máximo del escenario elegido; cambiar el peaje máximo recalcula el valor y no cambia las UP
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
