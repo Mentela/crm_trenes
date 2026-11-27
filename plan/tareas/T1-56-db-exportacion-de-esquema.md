@@ -3,7 +3,7 @@ id: T1-56
 titulo: Base: exportación de un esquema en formato abierto con manifiesto de huellas
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: false
@@ -34,3 +34,8 @@ Función de `@crm/db` que exporta un esquema completo en formato abierto (CSV o 
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): filtro obligatorio por tabla (hallazgo confirmado: T1-54 y T1-75 prometían alcance y la función exportaba todo).
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): el alcance se arma con `filtroDeAlcance` y la exportación completa es una función aparte.
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): exporta `condicionDeAlcance`, el traductor del alcance a SQL que faltaba.
+- Plan (T1-56, agente autónomo): 1) tests de integración contra una base efímera con un esquema de juguete (`sucesos` raíz con `empresa_id`, `linea` y `ramal`; `notas` hija y `adjuntos` nieta; `testigos` reservada por comentario de tabla; `sucesos.denunciante` reservada por comentario de columna); 2) `condicionDeAlcance` como fragmento SQL con alias; 3) exportación con cursor en una transacción REPEATABLE READ de solo lectura; 4) manifiesto y `verificarExportacion`; 5) entrada en `docs/arquitectura.md`.
+- Hecho: [plataforma/db/src/exportacion.ts](../../plataforma/db/src/exportacion.ts), exportado desde `@crm/db`, con su test [exportacion.test.ts](../../plataforma/db/src/exportacion.test.ts). API: `exportarEsquema(db, { esquema, destino, formato: "csv" | "json", filtros, reservados?, incluirReservados?, tamanoDeLote?, alLeerLote? })`, `exportarEsquemaCompleto(db, opciones sin filtros)`, `verificarExportacion(carpeta)` y `condicionDeAlcance(alcance | null, { empresa?, linea?, ramal? })`. El filtro de una tabla es `{ condicion }` o `{ camino: [{ tabla, columna, referencia? }], condicion }` (cada paso: `columna` de la tabla anterior apunta a `tabla.referencia`, por defecto `id`; la condición va sobre la última). Falla una tabla exportada sin filtro, un filtro para una tabla que no existe y una tabla o columna reservada del llamador que no existe. Una tabla reservada que queda fuera no necesita filtro.
+- Decisiones dentro del alcance: cada valor sale como su texto de PostgreSQL (`::text`, con `timezone = UTC`, `datestyle = ISO, YMD` y `extra_float_digits = 1` fijados en la transacción), así el formato es abierto, sin pérdida y determinista; las filas salen ordenadas por la clave primaria (o por la fila como texto con collation "C" si la tabla no tiene). En CSV, un campo vacío sin comillas es NULL y `""` es el texto vacío. JSON es un arreglo de objetos por tabla, con las columnas en el orden de la tabla. El manifiesto (`manifiesto.json`) no lleva fecha para que dos exportaciones iguales den el mismo manifiesto. Una columna o tabla es reservada si su comentario empieza con la palabra `reservado`.
+- REQ-PLA-011 queda en `en-curso`: la exportación completa con la cadena de auditoría verificable la cierra T1-61.
+- Verificación: `pnpm verificar` contra la base `crm_t1_56`. El servidor PostgreSQL compartido con otros agentes se saturó de conexiones (`too many clients`) y entró en recuperación durante varias corridas; ver la PR para el resultado final.
