@@ -16,7 +16,7 @@ const dependencias: DependenciasDelModuloDeBienes = {
 };
 
 describe("montaje del módulo", () => {
-  it("REQ-BIE-001: la fábrica recibe { consultasDeRed } y devuelve el plugin con las rutas del maestro, cada una con su permiso", async () => {
+  it("REQ-BIE-001: la fábrica recibe { consultasDeRed } y devuelve el plugin con las rutas del maestro y de la importación de los anexos, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -31,6 +31,7 @@ describe("montaje del módulo", () => {
       `GET /bienes/inventario/:id ${permiso("leer")}`,
       `GET /bienes/inventario/:id/versiones ${permiso("leer")}`,
       `PATCH /bienes/inventario/:id ${permiso("escribir")}`,
+      `POST /bienes/importaciones ${permiso("escribir")}`,
     ]);
     await app.close();
   });

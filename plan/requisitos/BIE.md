@@ -22,7 +22,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Al inicio de la transición; —
 - Criterio de aceptación: La importación de un anexo deja cada fila como bien con su origen (línea, anexo, página y fila), marca los duplicados (por ejemplo, la misma patente o el mismo nombre y coordenadas) y las filas que no se pueden ubicar sin descartarlas, y convierte las coordenadas de grados, minutos y segundos a decimales; los equipos que no figuran en los anexos (consulta 111: guinche, zorras, vagones vivienda) no se dan de alta como transferidos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-003 · Informe conjunto de existencia y estado de los bienes
 

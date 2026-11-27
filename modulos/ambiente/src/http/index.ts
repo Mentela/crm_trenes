@@ -55,6 +55,7 @@ import {
   punto,
   version,
 } from "./esquemas.ts";
+import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
@@ -331,5 +332,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeRemediaciones(app, dependencias);
     // Inspecciones y monitoreo, desvíos y acciones correctivas con verificación de eficacia (T1-51).
     registrarRutasDeInspecciones(app, dependencias);
+    // Incidentes ambientales que nacen de los sucesos: evaluación, contención, aviso del derrame y cierre (T1-52).
+    registrarRutasDeIncidentes(app, dependencias);
   };
 }
