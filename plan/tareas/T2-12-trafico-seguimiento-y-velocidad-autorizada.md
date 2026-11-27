@@ -1,0 +1,38 @@
+---
+id: T2-12
+titulo: Tráfico: seguimiento de cada tren en tiempo real y velocidad máxima autorizada con excesos por tramo y día
+etapa: 2
+modulo: modulos/trafico
+estado: lista
+depende: [T2-01, T2-02, T2-05]
+requisitos: [REQ-TRA-013, REQ-TRA-014]
+requiere_humano: false
+---
+
+## Objetivo
+
+Guardar cada informe de posición, saber dónde está cada tren y controlar que no supere la velocidad máxima autorizada en cada punto: la menor entre la permanente, las precauciones de boletines y los topes del tren.
+
+## Criterio de aceptación
+
+- Fija el contrato de los eventos del STC que consume (STC requiere a una persona y todavía no los publica): se suscribe por nombre con esquema propio (lector tolerante, ADR 0009 §3) a `stc.posicion.recibida` (tren, locomotora, ramal, km, velocidad, SB, sentido, hora de origen y de recepción) y a `stc.terminal.estado` (locomotora, estado de TB y de FAT, desde, fuente), y documenta en `SPEC.md` sus campos mínimos; STC (T2-63 y T2-66) los publica con al menos esos campos. También admite posiciones del operador y de carga manual por la API.
+- Cada informe se guarda con tren, hora, ramal y km, velocidad, SB y fuente; la posición actual es el último informe válido y uno con hora anterior al último no la pisa; la reconstrucción del recorrido devuelve en orden la salida, los pasos por SB y puntos del itinerario y la llegada (test REQ-TRA-013).
+- Un informe fuera de la red concesionada (puerto `tramo`) o fuera de su AUV vigente se marca para el CT (test REQ-TRA-013; la AUV vigente se completa en T2-13).
+- La velocidad máxima autorizada en un punto y un instante es la menor entre la permanente (`velocidadVigente`), las precauciones vigentes (proyección del contrato de boletines de T2-01) y los topes del tren (sin FAT o con TB inoperable 30 km/h, empujado 20 km/h, velocidad reducida); cada informe con velocidad mayor queda como exceso con tren, tramo, día, velocidad medida y autorizada (test REQ-TRA-014).
+- Un tren con FAT o TB inoperable queda con el tope de 30 km/h hasta que se informe su reparación; el listado de excesos por tramo y por día da la exposición de 10.000 UP, contando como una infracción varios excesos en el mismo tramo el mismo día (nota «Interpretación: validar con el asesor») (test REQ-TRA-014).
+- Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
+- Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
+- Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
+- Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
+- Pasa REQ-TRA-013 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Pasa REQ-TRA-014 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/TRA.md](../requisitos/TRA.md)
+- Técnico 3.1 inc. 8, 9.2 y 9.3.1; anexo IV 5.2
+- [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+
+## Notas
+
+- Creada por T0-31 (planificación de la etapa 2).

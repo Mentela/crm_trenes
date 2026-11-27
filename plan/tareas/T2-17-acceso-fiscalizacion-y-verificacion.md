@@ -1,0 +1,39 @@
+---
+id: T2-17
+titulo: Acceso: fiscalización de operadores, material rodante habilitado y verificación previa con inmovilización
+etapa: 2
+modulo: modulos/acceso
+estado: lista
+depende: []
+requisitos: [REQ-ACC-020, REQ-ACC-021, REQ-ACC-022]
+requiere_humano: false
+---
+
+## Objetivo
+
+Fiscalizar en forma continua las condiciones de cada operador y su material rodante, y registrar las verificaciones previas a la marcha con su constancia, su reloj y la inmovilización preventiva. Las comunicaciones fehacientes y el informe a la CNRT son T2-56.
+
+## Criterio de aceptación
+
+- Cada operador tiene las seis condiciones, más las acreditaciones adicionales configuradas, con evidencia, vencimiento y responsable; avisa 30 días antes de cada vencimiento (tarea programada); con una condición vencida o sin evidencia pasa a «no apto» y se publica `acceso.operador.aptitud` (operador, apto sí o no, desde, motivo), que usa tráfico (T2-21); volver a «apto» exige la evidencia nueva (test REQ-ACC-020).
+- Cada unidad de material rodante de un operador tiene habilitación con vencimiento, certificación técnica, equipos compatibles, tara y la última medición de rueda; una formación con una unidad no habilitada, sin equipo compatible o con rueda bajo el mínimo no puede declararse apta (test REQ-ACC-021).
+- La compatibilidad del equipo se toma de STC por nombre con esquema propio (lector tolerante, ADR 0009 §3): `stc.terminal.compatibilidad` (locomotora, operador, identificador, versión, compatible sí o no, última verificación), documentado en `SPEC.md` como evento consumido; STC (T2-66) lo publica con al menos esos campos. Mientras no llegue, la compatibilidad se carga a mano con su evidencia.
+- Cada verificación registra formación, operador, lugar por ramal y km, hora y resultado; un incumplimiento genera la constancia con su huella y abre un reloj con el plazo dado al operador; una inmovilización bloquea la formación y publica `acceso.formacion.inmovilizada` para tráfico; levantarla exige registrar la corrección (test REQ-ACC-022).
+- Las verificaciones y fiscalizaciones las hacen personas designadas por el concesionario (rol `concesionario` en el caso de uso); un operador ve solo las suyas (test de integración con dos operadores).
+- Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
+- Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
+- Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
+- Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
+- Pasa REQ-ACC-020 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Deja REQ-ACC-021 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T2-56.
+- Deja REQ-ACC-022 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T2-56.
+
+## Fuentes
+
+- [plan/requisitos/ACC.md](../requisitos/ACC.md)
+- Contrato 7.2.7 y 7.2.10; técnico 5.6 y 5.7; anexo IV 5.2
+- [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+
+## Notas
+
+- Creada por T0-31 (planificación de la etapa 2).

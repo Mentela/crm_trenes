@@ -1,0 +1,39 @@
+---
+id: T2-13
+titulo: Tráfico: registro de las vías libres otorgadas y bloqueos de protección
+etapa: 2
+modulo: modulos/trafico
+estado: lista
+depende: [T2-12]
+requisitos: [REQ-TRA-019, REQ-TRA-020]
+requiere_humano: false
+---
+
+## Objetivo
+
+Registrar y controlar, como gestión y sin reemplazar la protección vital del STC, cada autorización de uso de vía (AUV) y cada bloqueo de protección.
+
+## Criterio de aceptación
+
+- Se suscribe por nombre con esquema propio (lector tolerante, ADR 0009 §3) a `stc.auv.registrada` (número, tren, tipo, SB de inicio y fin, BV consignados o «NIL», horas de aprobación y confirmación, liberaciones, anulación) y documenta sus campos mínimos en `SPEC.md`; STC (T2-64) lo publica con al menos esos campos. Las AUV copiadas a mano se cargan por la API.
+- Cada AUV queda con número, tren, tipo (absoluta, permisiva, de socorro, de auxilio por cola), SB o puntos de inicio y fin, BV consignados o «NIL», hora de aprobación, confirmación, liberaciones parciales y anulación; una AUV manual sin hora de aprobación queda «no válida»; ninguna AUV se modifica: un cambio es una AUV nueva que anula la anterior (test REQ-TRA-019).
+- Un pedido que se superpone con una AUV vigente de otro tren se marca incompatible salvo permisiva en el mismo sentido o de socorro; una AUV cuyo listado de BV no coincide con los vigentes en sus SB (proyección del contrato de boletines de T2-01) se marca para el CT (test REQ-TRA-019). El control es de gestión: la nota lo dice («Interpretación: validar con el asesor»).
+- Un bloqueo de protección tiene ramal, km desde y hasta (o SB), origen (Vía y Obras, supervisor del CCT o automático), motivo y hora; mientras está vigente todo pedido de AUV que lo toque queda incompatible y se publica `trafico.bloqueo.vigente` para que STC lo envíe como restricción; solo lo levanta una persona designada, con hora y motivo; si al ponerlo hay una AUV vigente sobre el trecho, la muestra al CT (test REQ-TRA-020).
+- Publica `trafico.auv.registrada` (con los BV consignados), documentado en `SPEC.md`, que usa boletines (T2-73).
+- Las funciones que el reglamento reserva a una persona (controlador de tráfico, supervisor) son designaciones del módulo por línea y vigencia, auditadas, que el caso de uso exige además de `exigir`; no se agregan roles a `plataforma/identidad`.
+- Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
+- Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
+- Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
+- Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
+- Pasa REQ-TRA-019 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Pasa REQ-TRA-020 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+
+## Fuentes
+
+- [plan/requisitos/TRA.md](../requisitos/TRA.md)
+- Técnico 9.2.5 y 9.3.1; ARO (STC) de los boletines de servicio 38, 137 y 230; RO arts. 103 y 142
+- [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+
+## Notas
+
+- Creada por T0-31 (planificación de la etapa 2).
