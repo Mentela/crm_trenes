@@ -4,6 +4,7 @@
 // `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
 import type { QueryExecutorProvider } from "kysely";
+import type { Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
@@ -11,6 +12,28 @@ import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.t
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
 import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
+export type {
+  Capa,
+  ClaseDeVia,
+  HuecoDeCapa,
+  HuecosDeCapaPorLinea,
+  Intervencion,
+  Regimen,
+  SinDato,
+  ValorDeClase,
+  ValoresDeCapa,
+  Via,
+} from "./dominio/capas.ts";
+export { CAPAS, CLASES_DE_VIA, INTERVENCIONES, REGIMENES, SIN_DATO, VIAS } from "./dominio/capas.ts";
+export type {
+  BrechaDeClase,
+  ClaseMeta,
+  CriterioDeLaMeta,
+  EstadoDeLaClase,
+  EstadoDelSegmento,
+  ObraComprometida,
+} from "./dominio/claseDeVia.ts";
+export { plazoParaLaClaseExigida } from "./dominio/claseDeVia.ts";
 export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
@@ -45,6 +68,9 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
   responsableAsignado: { tipo: "red-ferroviaria.responsable-asignado", version: 1 },
   responsableDadoDeBaja: { tipo: "red-ferroviaria.responsable-dado-de-baja", version: 1 },
+  segmentoDeCapaRegistrado: { tipo: "red-ferroviaria.segmento-de-capa-registrado", version: 1 },
+  claseDeViaCambiada: { tipo: "red-ferroviaria.clase-de-via-cambiada", version: 1 },
+  anexoIIIImportado: { tipo: "red-ferroviaria.anexo-iii-importado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -216,6 +242,69 @@ export type EventoResponsableDadoDeBaja = Evento<
   DatosResponsableDadoDeBaja
 >;
 
+/** La fila del anexo III de la que sale un segmento. */
+export type OrigenDelSegmento = { tipo: "anexo-iii"; linea: string; archivo: string; pagina: number; fila: number };
+
+/**
+ * Un segmento de una capa de atributos de la vía (REQ-RED-008) en una versión: ramal + km desde + km hasta, la vía (en
+ * doble vía, la ascendente y la descendente son segmentos distintos), el valor de la capa, la fila del anexo III de la
+ * que sale (si sale de ahí), su vigencia y el cambio que la respalda. Todas las versiones de un segmento comparten
+ * `segmentoId` (el id de la primera).
+ */
+export type SegmentoDeCapaDeLaRed = {
+  [C in Capa]: {
+    segmentoId: string;
+    versionId: string;
+    linea: string;
+    ramal: string;
+    capa: C;
+    via: Via;
+    kmDesde: number;
+    kmHasta: number;
+    valor: ValoresDeCapa[C];
+    origen: OrigenDelSegmento | null;
+    vigenteDesde: FechaCivil;
+    vigenteHasta: FechaCivil | null;
+    cambio: CambioConVigencia;
+  };
+}[Capa];
+
+export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed;
+
+export type EventoSegmentoDeCapaRegistrado = Evento<
+  "red-ferroviaria.segmento-de-capa-registrado",
+  DatosSegmentoDeCapaRegistrado
+>;
+
+/** Un segmento de la capa de clase de vía (REQ-RED-009). */
+export type SegmentoDeClaseDeLaRed = Extract<SegmentoDeCapaDeLaRed, { capa: "clase" }>;
+
+export type DatosClaseDeViaCambiada = {
+  segmentoId: string;
+  linea: string;
+  ramal: string;
+  /** La versión que deja de regir, con su baja (la fecha del cambio). */
+  anterior: SegmentoDeClaseDeLaRed;
+  nueva: SegmentoDeClaseDeLaRed;
+};
+
+export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-cambiada", DatosClaseDeViaCambiada>;
+
+/** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */
+export type DatosAnexoIIIImportado = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Segmentos de todas las capas que cargó esta vez (0 si el archivo ya estaba cargado). */
+  segmentosNuevos: number;
+};
+
+export type EventoAnexoIIIImportado = Evento<"red-ferroviaria.anexo-iii-importado", DatosAnexoIIIImportado>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -258,10 +347,33 @@ export type UbicacionEnLaRed = SoloLectura<
         situacion?: SituacionDelTramo | null;
         /** Quién mantiene y quién gestiona la circulación en ese km a la fecha (REQ-RED-006). */
         responsables?: ResponsablesDelKm;
+        /** La clase de vía recibida, actual y exigida en ese km a la fecha (REQ-RED-009), o «sin dato». */
+        clase?: AtributoDelKm<ValorDeClase>;
+        /** La velocidad del sector en ese km a la fecha (REQ-RED-008), o «sin dato». */
+        velocidad?: AtributoDelKm<ValoresDeCapa["velocidad"]>;
+        /** La carga por eje en ese km a la fecha (REQ-RED-008), o «sin dato». */
+        cargaPorEje?: AtributoDelKm<ValoresDeCapa["carga-por-eje"]>;
       }
     | { dentro: false; situacion: typeof FUERA_DE_LA_CONCESION }
   )
 >;
+
+/** El valor de una capa en un km: el segmento que rige, con sus km, su vía y su vigencia. */
+export type ValorDelKm<V> = {
+  segmentoId: string;
+  via: Via;
+  kmDesde: number;
+  kmHasta: number;
+  valor: V;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * Una capa en un km (REQ-RED-008): los segmentos que rigen, uno por vía (dos en doble vía), o «sin dato» si la capa
+ * tiene un hueco ahí. Nunca se completa con el valor de al lado.
+ */
+export type AtributoDelKm<V> = typeof SIN_DATO | ValorDelKm<V>[];
 
 /**
  * El responsable de una función en un km: la asignación que rige o, si no hay, el concesionario de la línea por

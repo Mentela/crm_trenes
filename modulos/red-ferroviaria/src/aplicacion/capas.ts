@@ -1,0 +1,478 @@
+// Capas de atributos de la vía (REQ-RED-008) y clase de vía de cada segmento (REQ-RED-009). Las escrituras, en una sola
+// transacción: el alta de un segmento toma un candado por ramal, rechaza el que se superpone con otro vigente de la
+// misma capa, registra el cambio que lo respalda (REQ-RED-033), lo guarda, lo audita y publica
+// `red-ferroviaria.segmento-de-capa-registrado`; el cambio de la clase bloquea la versión vigente, le pone la baja, crea
+// la nueva, audita y publica `red-ferroviaria.clase-de-via-cambiada`. Las lecturas reciben el ejecutor del llamador y la
+// fecha explícita: la consulta por ramal y km, los huecos por capa y línea, y la meta y la brecha de clase.
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { TablasDeRed } from "@crm/red";
+import type { RawBuilder } from "kysely";
+import {
+  type Conexion,
+  EVENTOS_DE_RED_FERROVIARIA,
+  type SegmentoDeCapaDeLaRed,
+  type SegmentoDeClaseDeLaRed,
+} from "../contratos.ts";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import {
+  type AtributosEnElKm,
+  atributosEn,
+  buscarSegmentoSuperpuesto,
+  CAPAS,
+  type Capa,
+  type DatosDeSegmentoDeCapa,
+  type HuecosDeCapaPorLinea,
+  huecosDeCapas,
+  type SegmentoDeCapa,
+  segmentoSuperpuesto,
+  type ValorDeClase,
+  VIAS,
+  type Via,
+  validarSegmentoDeCapa,
+} from "../dominio/capas.ts";
+import {
+  type BrechaDeClase,
+  brechaDeClasePorLinea,
+  type DatosDeCambioDeClase,
+  type ObraComprometida,
+  validarCambioDeClase,
+} from "../dominio/claseDeVia.ts";
+import { normalizarKm } from "../dominio/km.ts";
+import {
+  type CambioConVigencia,
+  cambioInvalido,
+  type DatosDelCambio,
+  esFechaCivil,
+  type FechaCivil,
+  fechaCivilEnArgentina,
+  validarCambio,
+} from "../dominio/vigencia.ts";
+import { tramosALaFecha } from "./redALaFecha.ts";
+import type { ContextoDeEscritura } from "./tramos.ts";
+
+type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
+
+const RE_ID = /^\d{1,18}$/;
+
+type FilaDeSegmento = {
+  id: string;
+  segmento_id: string;
+  linea: string;
+  ramal: string;
+  capa: Capa;
+  via: Via;
+  km_desde: string;
+  km_hasta: string;
+  valor: Record<string, unknown>;
+  vigente_desde: string;
+  vigente_hasta: string | null;
+  origen_linea: string | null;
+  origen_archivo: string | null;
+  origen_pagina: number | null;
+  origen_fila: number | null;
+  cambio_vigente_desde: string;
+  cambio_acto: string | null;
+  cambio_acto_fecha: string | null;
+  cambio_fundamento: string | null;
+  cambio_autor: string;
+  cambio_retroactivo: boolean;
+};
+
+const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
+  ({
+    segmentoId: f.segmento_id,
+    versionId: f.id,
+    linea: f.linea,
+    ramal: f.ramal,
+    capa: f.capa,
+    via: f.via,
+    kmDesde: Number(f.km_desde),
+    kmHasta: Number(f.km_hasta),
+    valor: f.valor,
+    origen:
+      f.origen_archivo === null
+        ? null
+        : {
+            tipo: "anexo-iii",
+            linea: f.origen_linea as string,
+            archivo: f.origen_archivo,
+            pagina: f.origen_pagina as number,
+            fila: f.origen_fila as number,
+          },
+    vigenteDesde: f.vigente_desde,
+    vigenteHasta: f.vigente_hasta,
+    cambio: {
+      vigenteDesde: f.cambio_vigente_desde,
+      acto: f.cambio_acto,
+      actoFecha: f.cambio_acto_fecha,
+      fundamento: f.cambio_fundamento,
+      autor: f.cambio_autor,
+      retroactivo: f.cambio_retroactivo,
+    },
+  }) as SegmentoDeCapaDeLaRed;
+
+/** Los segmentos que cumplen `donde` (alias `s`), con su cambio y su fila del anexo III, por ramal, capa y km. */
+export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolean>): Promise<SegmentoDeCapaDeLaRed[]> {
+  const { rows } = await sql<FilaDeSegmento>`
+    select s.id::text as id, s.segmento_id::text as segmento_id, s.linea, s.ramal, s.capa, s.via,
+           s.km_desde::text as km_desde, s.km_hasta::text as km_hasta, s.valor,
+           s.vigente_desde::text as vigente_desde, s.vigente_hasta::text as vigente_hasta,
+           f.linea as origen_linea, f.archivo as origen_archivo, f.pagina as origen_pagina, f.fila as origen_fila,
+           c.vigente_desde::text as cambio_vigente_desde, c.acto as cambio_acto,
+           c.acto_fecha::text as cambio_acto_fecha, c.fundamento as cambio_fundamento, c.autor as cambio_autor,
+           c.retroactivo as cambio_retroactivo
+      from red_ferroviaria.segmentos_de_capa s
+      join red_ferroviaria.cambios c on c.id = s.cambio_id
+      left join red_ferroviaria.filas_del_anexo_iii f on f.id = s.fila_del_anexo_iii_id
+     where ${donde}
+     order by s.ramal, s.capa, least(s.km_desde, s.km_hasta), s.via, s.vigente_desde, s.id`.execute(conexion);
+  return rows.map(aSegmento);
+}
+
+const fechaInvalida = (campo = "fecha") =>
+  new ErrorDeDominio({
+    codigo: "ubicacion-invalida",
+    titulo: "Ubicación inválida",
+    estado: 400,
+    detalle: `${campo}: la fecha va como AAAA-MM-DD`,
+    errores: [{ campo, mensaje: "La fecha va como AAAA-MM-DD" }],
+  });
+
+/** Un candado por ramal hasta el fin de la transacción: dos altas de segmentos del mismo ramal se ordenan. */
+export async function bloquearCapasDelRamal(trx: Conexion, ramal: string) {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.capas/${ramal}`}, 0))`.execute(trx);
+}
+
+const describir = (s: SegmentoDeCapaDeLaRed) =>
+  `el segmento ${s.segmentoId} de ${s.capa} del ramal ${s.ramal} (km ${s.kmDesde} a ${s.kmHasta}, vía ${s.via}, ` +
+  `vigente desde el ${s.vigenteDesde}${s.vigenteHasta ? ` hasta el ${s.vigenteHasta}` : ""})`;
+
+/**
+ * Registra un segmento de una capa (REQ-RED-008) con el acto o el fundamento que lo respalda (REQ-RED-033). Un segmento
+ * de clase con exigida pide el acto de la AC (REQ-RED-009). Rechaza uno inválido (`segmento-invalido` o
+ * `cambio-invalido`, 422), un ramal que no está en la red (404) y uno que comparte km de la misma vía con otro vigente
+ * de la misma capa (`segmento-superpuesto`, 409; también si otra alta lo gana en paralelo).
+ */
+export async function registrarSegmentoDeCapa<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDeSegmentoDeCapa & Omit<DatosDelCambio, "vigenteDesde">,
+  contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
+): Promise<SegmentoDeCapaDeLaRed> {
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const segmento = validarSegmentoDeCapa(entrada);
+  const exigirActo = segmento.capa === "clase" && segmento.valor.exigida !== null;
+  const cambio = validarCambio(
+    {
+      vigenteDesde: segmento.vigenteDesde,
+      acto: entrada.acto,
+      actoFecha: entrada.actoFecha,
+      fundamento: entrada.fundamento,
+    },
+    { autor: contexto.actor, hoy, exigirActo },
+  );
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    const ramal = await trx
+      .selectFrom("red.ramales")
+      .select("linea")
+      .where("id", "=", segmento.ramal)
+      .executeTakeFirst();
+    if (!ramal) throw noEncontrado("Ramal", segmento.ramal);
+    await bloquearCapasDelRamal(trx, segmento.ramal);
+    const superpuesto = buscarSegmentoSuperpuesto(
+      await leerSegmentos(trx, sql<boolean>`s.ramal = ${segmento.ramal} and s.capa = ${segmento.capa}`),
+      segmento,
+    );
+    if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describir(superpuesto)}`);
+
+    const cambioId = await insertarCambio(trx, `ramal/${segmento.ramal}`, "segmento-de-capa", cambio);
+    let id: string;
+    try {
+      id = await insertarSegmento(trx, {
+        ...segmento,
+        linea: ramal.linea,
+        cambioId,
+        filaDelAnexoIIIId: null,
+        segmentoId: null,
+      });
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "23P01") {
+        throw segmentoSuperpuesto(
+          `Se superpone con otro segmento de ${segmento.capa} del ramal ${segmento.ramal} cargado al mismo tiempo`,
+        );
+      }
+      throw error;
+    }
+    const registrado = {
+      segmentoId: id,
+      versionId: id,
+      linea: ramal.linea,
+      ...segmento,
+      origen: null,
+      cambio,
+    } as SegmentoDeCapaDeLaRed;
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "crear",
+      recurso: `red-ferroviaria.segmento-de-capa/${id}`,
+      despues: registrado,
+    });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaRegistrado, datos: registrado });
+    return registrado;
+  });
+}
+
+/** Registra un cambio de la red (REQ-RED-033) y devuelve su id. */
+export async function insertarCambio(
+  trx: Transaction<Tablas> | Transaction<TablasDeRedFerroviaria>,
+  recurso: string,
+  tipo: string,
+  cambio: CambioConVigencia,
+): Promise<string> {
+  const { id } = await (trx as Transaction<TablasDeRedFerroviaria>)
+    .insertInto("red_ferroviaria.cambios")
+    .values({
+      recurso,
+      tipo,
+      vigente_desde: cambio.vigenteDesde,
+      acto: cambio.acto,
+      acto_fecha: cambio.actoFecha,
+      fundamento: cambio.fundamento,
+      autor: cambio.autor,
+      retroactivo: cambio.retroactivo,
+    })
+    .returning(sql<string>`id::text`.as("id"))
+    .executeTakeFirstOrThrow();
+  return id;
+}
+
+/** Guarda una versión de un segmento y devuelve su id (la base completa `segmento_id` en la primera). */
+export async function insertarSegmento(
+  trx: Conexion,
+  s: Pick<
+    SegmentoDeCapa,
+    "capa" | "ramal" | "via" | "kmDesde" | "kmHasta" | "valor" | "vigenteDesde" | "vigenteHasta"
+  > & {
+    linea: string;
+    cambioId: string;
+    filaDelAnexoIIIId: string | null;
+    segmentoId: string | null;
+  },
+): Promise<string> {
+  const { rows } = await sql<{ id: string }>`
+    insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
+           fila_del_anexo_iii_id, cambio_id, vigente_desde, vigente_hasta)
+    values (${s.segmentoId}::bigint, ${s.linea}, ${s.ramal}, ${s.capa}, ${s.via}, ${s.kmDesde.toFixed(3)},
+            ${s.kmHasta.toFixed(3)}, ${JSON.stringify(s.valor)}::jsonb, ${s.filaDelAnexoIIIId}::bigint,
+            ${s.cambioId}::bigint, ${s.vigenteDesde}::date, ${s.vigenteHasta}::date)
+    returning id::text as id`.execute(trx);
+  return (rows[0] as { id: string }).id;
+}
+
+/** La historia de un segmento, de la primera versión a la última (vacía si no existe). */
+export function versionesDelSegmento(
+  conexion: Conexion,
+  consulta: { segmentoId: string },
+): Promise<SegmentoDeCapaDeLaRed[]> {
+  if (typeof consulta?.segmentoId !== "string" || !RE_ID.test(consulta.segmentoId)) return Promise.resolve([]);
+  return leerSegmentos(conexion, sql<boolean>`s.segmento_id = ${consulta.segmentoId}::bigint`);
+}
+
+/**
+ * Cambia la clase de un segmento (REQ-RED-009): la recibida (inventario inicial), la actual o la exigida, con el patrón
+ * de vigencia (REQ-RED-033). La exigida no se cambia sin un acto de la AC. Devuelve la versión nueva. Rechaza un
+ * segmento que no existe (404), un cambio inválido o de un segmento que no es de clase, sin versión vigente o que rige
+ * desde antes que la vigente (`cambio-invalido`, 422) y otro cambio del mismo segmento confirmado en paralelo
+ * (`segmento-concurrente`, 409).
+ */
+export async function cambiarClaseDeVia<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDeCambioDeClase & { segmentoId: string },
+  contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
+): Promise<SegmentoDeClaseDeLaRed> {
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const segmentoId = String(entrada?.segmentoId ?? "");
+  if (!RE_ID.test(segmentoId)) throw noEncontrado("Segmento", segmentoId);
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    await sql`select id from red_ferroviaria.segmentos_de_capa where segmento_id = ${segmentoId}::bigint for update`.execute(
+      trx,
+    );
+    const versiones = await versionesDelSegmento(trx, { segmentoId });
+    if (versiones.length === 0) throw noEncontrado("Segmento", segmentoId);
+    const vigente = versiones.find((v) => v.vigenteHasta === null);
+    if (vigente?.capa !== "clase") {
+      throw cambioInvalido([
+        {
+          campo: "segmentoId",
+          mensaje: vigente
+            ? `El segmento ${segmentoId} es de ${vigente.capa}, no de clase de vía`
+            : `El segmento ${segmentoId} ya tiene su baja: no se le cambia la clase`,
+        },
+      ]);
+    }
+    const { valor, cambio } = validarCambioDeClase(vigente.valor, entrada, { autor: contexto.actor, hoy });
+    if (cambio.vigenteDesde <= vigente.vigenteDesde) {
+      throw cambioInvalido([
+        {
+          campo: "vigenteDesde",
+          mensaje: `El cambio tiene que regir después del inicio de la versión vigente (${vigente.vigenteDesde})`,
+        },
+      ]);
+    }
+
+    const cambioId = await insertarCambio(trx, `segmento/${segmentoId}`, "clase", cambio);
+    let id: string;
+    try {
+      const baja = await sql`
+        update red_ferroviaria.segmentos_de_capa set vigente_hasta = ${cambio.vigenteDesde}::date
+         where id = ${vigente.versionId}::bigint and vigente_hasta is null`.execute(trx);
+      if (Number(baja.numAffectedRows ?? 0) !== 1) throw segmentoConcurrente(segmentoId);
+      id = await insertarSegmento(trx, {
+        ...vigente,
+        valor,
+        vigenteDesde: cambio.vigenteDesde,
+        vigenteHasta: null,
+        cambioId,
+        filaDelAnexoIIIId: null,
+        segmentoId,
+      });
+    } catch (error) {
+      const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+      if (code === "23P01" || code === "23001") throw segmentoConcurrente(segmentoId);
+      if (code === "23514" && constraint === "clase_exigida_sin_acto") {
+        throw cambioInvalido([{ campo: "acto", mensaje: "La clase exigida no cambia sin un acto de la AC" }]);
+      }
+      throw error;
+    }
+
+    const anterior: SegmentoDeClaseDeLaRed = { ...vigente, vigenteHasta: cambio.vigenteDesde };
+    const nueva: SegmentoDeClaseDeLaRed = {
+      ...vigente,
+      versionId: id,
+      valor,
+      origen: null,
+      vigenteDesde: cambio.vigenteDesde,
+      vigenteHasta: null,
+      cambio,
+    };
+    // REQ-RED-033: el cambio queda en la auditoría con la versión de antes y la de después.
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "cambiar-clase-de-via",
+      recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
+      antes: anterior,
+      despues: nueva,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.claseDeViaCambiada,
+      datos: { segmentoId, linea: vigente.linea, ramal: vigente.ramal, anterior, nueva },
+    });
+    return nueva;
+  });
+}
+
+const segmentoConcurrente = (segmentoId: string) =>
+  new ErrorDeDominio({
+    codigo: "segmento-concurrente",
+    titulo: "El segmento cambió al mismo tiempo",
+    estado: 409,
+    detalle: `Otro cambio del segmento ${segmentoId} se registró al mismo tiempo: volvé a leerlo`,
+  });
+
+const esCapa = (valor: unknown): valor is Capa =>
+  typeof valor === "string" && (CAPAS as readonly string[]).includes(valor);
+
+/** Los segmentos que rigen en `fecha` (de una línea, un ramal o una capa, o de toda la red), por ramal, capa y km. */
+export function segmentosDeCapaALaFecha(
+  conexion: Conexion,
+  consulta: { fecha: FechaCivil; linea?: string; ramal?: string; capa?: Capa | readonly Capa[] },
+): Promise<SegmentoDeCapaDeLaRed[]> {
+  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
+  const capas = consulta.capa === undefined ? undefined : ([] as Capa[]).concat(consulta.capa).filter(esCapa);
+  if (capas !== undefined && capas.length === 0) return Promise.resolve([]);
+  const filtros = [
+    sql`daterange(s.vigente_desde, s.vigente_hasta) @> ${consulta.fecha}::date`,
+    consulta.linea === undefined ? sql`true` : sql`s.linea = ${consulta.linea}`,
+    consulta.ramal === undefined ? sql`true` : sql`s.ramal = ${consulta.ramal}`,
+    capas === undefined ? sql`true` : sql`s.capa in (${sql.join(capas)})`,
+  ];
+  return leerSegmentos(conexion, sql<boolean>`${sql.join(filtros, sql` and `)}`);
+}
+
+/** La respuesta de la consulta por ramal y km: el km normalizado y el valor de cada capa o «sin dato». */
+export type AtributosDeLaUbicacion = {
+  ramal: string;
+  km: number;
+  fecha: FechaCivil;
+  via: Via | null;
+  atributos: AtributosEnElKm<SegmentoDeCapaDeLaRed>;
+};
+
+/**
+ * El valor de cada capa en el km del ramal a la fecha (REQ-RED-008), o «sin dato» donde la capa tiene un hueco. Con
+ * `via`, solo el segmento de esa vía o de vía única. Rechaza una fecha inválida (`ubicacion-invalida`, 400) y un km
+ * inválido (`km-invalido`, 422).
+ */
+export async function atributosALaFecha(
+  conexion: Conexion,
+  consulta: { ramal: string; km: number | string; fecha: FechaCivil; via?: Via; capas?: readonly Capa[] },
+): Promise<AtributosDeLaUbicacion> {
+  const km = normalizarKm(consulta?.km);
+  const ramal = String(consulta?.ramal ?? "");
+  const via =
+    consulta.via !== undefined && (VIAS as readonly string[]).includes(consulta.via) ? consulta.via : undefined;
+  const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha: consulta.fecha, ramal, capa: consulta.capas });
+  return {
+    ramal,
+    km,
+    fecha: consulta.fecha,
+    via: via ?? null,
+    atributos: atributosEn(segmentos, { ramal, km, fecha: consulta.fecha, via }),
+  };
+}
+
+/**
+ * Los km de la red concesionada que rige en `fecha` sin segmento de cada capa (REQ-RED-008), por capa y por línea, con
+ * sus km. Vacío (km 0) en una capa y línea quiere decir que cada km concesionado tiene su valor.
+ */
+export async function huecosDeCapasALaFecha(
+  conexion: Conexion,
+  consulta: { fecha: FechaCivil; linea?: string; capas?: readonly Capa[] },
+): Promise<HuecosDeCapaPorLinea[]> {
+  const capas = (consulta.capas ?? CAPAS).filter(esCapa);
+  const tramos = (await tramosALaFecha(conexion, { fecha: consulta.fecha })).filter(
+    (t) => consulta.linea === undefined || t.linea === consulta.linea,
+  );
+  const segmentos = await segmentosDeCapaALaFecha(conexion, {
+    fecha: consulta.fecha,
+    linea: consulta.linea,
+    capa: capas,
+  });
+  return huecosDeCapas(tramos, segmentos, consulta.fecha, capas);
+}
+
+/**
+ * La clase meta de cada segmento de clase y la brecha en km por línea a la fecha (REQ-RED-009): la recibida antes de la
+ * TdP + 2 años o mientras haya una OO u OP comprometida sin habilitar en sus km; la exigida después. Un segmento sin
+ * clase actual o sin meta queda «sin dato» y no cuenta como cumplido. Las obras las informa quien consulta (el módulo de
+ * obras, cuando exista, con su propio puerto).
+ */
+export async function brechaDeClaseDeVia(
+  conexion: Conexion,
+  consulta: { fecha: FechaCivil; tomaDePosesion: FechaCivil; linea?: string; obras?: readonly ObraComprometida[] },
+): Promise<BrechaDeClase[]> {
+  if (!esFechaCivil(consulta?.tomaDePosesion)) throw fechaInvalida("tomaDePosesion");
+  const segmentos = (await segmentosDeCapaALaFecha(conexion, {
+    fecha: consulta.fecha,
+    linea: consulta.linea,
+    capa: "clase",
+  })) as SegmentoDeClaseDeLaRed[];
+  return brechaDeClasePorLinea(
+    segmentos.map((s) => ({ ...s, valor: s.valor as ValorDeClase })),
+    { fecha: consulta.fecha, tomaDePosesion: consulta.tomaDePosesion, obras: consulta.obras ?? [] },
+  );
+}
