@@ -1,17 +1,17 @@
 # Módulo de gestión ambiental
 
-Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambiental previa a la TdP (puntos relevados y pasivos preexistentes, con sus fotos), y después el SGAS, las licencias, las inspecciones, los incidentes, los reportes y las auditorías ambientales, todo conservado durante la concesión y 10 años más. Requisitos: [plan/requisitos/AMB.md](../../plan/requisitos/AMB.md). Fuentes: contrato 19.4 y 24.3.3; circular 5, consulta 68; anexo IV 5.5.
+Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambiental previa a la TdP (puntos relevados y pasivos preexistentes, con sus fotos), las versiones del SGAS, las licencias y permisos y los legajos ambientales de terceros con sus vencimientos, y después las inspecciones, los incidentes, los reportes y las auditorías ambientales, todo conservado durante la concesión y 10 años más. Requisitos: [plan/requisitos/AMB.md](../../plan/requisitos/AMB.md). Fuentes: contrato 19.4 y 24.3.3; circular 5, consulta 68; anexo IV 5.5.
 
 ## Estructura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` (el reloj de la TdP), que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP y los avisos de vencimiento), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -23,7 +23,7 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `concesion`: `{ tomaDePosesion, finDeConcesion }`. La TdP es un instante (`Date`); el fin de la concesión, una fecha `AAAA-MM-DD`. Salen de la configuración de la app.
 - `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
 
-El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` con la misma configuración: devuelve la tarea `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`, hora argentina). `avisoDiasAntes` es la anticipación del aviso (30 días si no se configura).
+El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) y `ambiente.vencimiento-de-documentos` (`27 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
 
 ## Línea de base (REQ-AMB-001, REQ-AMB-002)
 
@@ -39,6 +39,31 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` con la
 - **Reloj de la TdP**: por cada empresa y línea con línea de base en curso (algún punto, pasivo o versión), vence en la TdP configurada y avisa `avisoDiasAntes` días antes si no hay versión presentada. Se cumple con la primera presentación; una versión sobre la que la AC ya se expidió cuenta como presentada a más tardar al final del día del acto. Cada aviso (`por_vencer`, `vencido`) queda una sola vez en `avisos_reloj_linea_base`, auditado y publicado.
 - Una versión no tiene ramal: un usuario restringido a algunos ramales no la congela ni la ve.
 
+## SGAS (REQ-AMB-004)
+
+- **Versión del SGAS**: de toda la empresa del usuario (sin línea ni ramal: un usuario acotado a algunas líneas o ramales no la registra ni la ve). Fecha desde la que rige (`vigenteDesde`), responsable, normas de referencia (al menos una, sin repetir: Ley 25.675, normas de desempeño de la IFC, del Banco Mundial y del BID) y documento de respaldo con huella. `numero` correlativo por empresa.
+- Una versión nueva no borra ni corrige las anteriores (la base lo rechaza) y no puede regir antes que la última. La que regía en una fecha es la última vigente desde esa fecha o antes (a igual fecha, la de mayor número): `GET …/vigente?fecha=`.
+- **Reloj del SGAS**: por cada empresa con alguna versión, o configurada en `empresasConSgas`, vence en la TdP y avisa `avisoDiasAntes` días antes si no hay versión presentada; se cumple con la primera presentación (`presentada_en`, que registra T1-78). Cada aviso (`por_vencer`, `vencido`) queda una sola vez en `avisos_reloj_sgas`, auditado y publicado.
+
+## Licencias y permisos (REQ-AMB-005)
+
+- **Licencia**: autoridad emisora, número, alcance (`obra`, `instalacion`, `linea` o `ramal`, con su línea, su ramal salvo en el alcance de una línea, y el `objeto`: la obra, instalación o actividad que cubre), fecha de emisión, vencimiento (el último día en que rige, posterior a la emisión), `avisoDiasAntes` (0 a 365, 30 por omisión) y documento de respaldo con huella. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance; el ramal tiene que ser de la línea.
+- **Vigencia** (`estado`): `vigente`; `por_vencer` desde `avisoDiasAntes` días antes del vencimiento; `vencido` desde el día siguiente.
+- **Renovación**: otra licencia sobre el mismo objeto (misma empresa, línea, ramal, alcance y objeto sin distinguir mayúsculas ni espacios). La renovada ya no avisa.
+- **Tablero**: cada objeto con sus licencias; figura «sin permiso vigente» (`sin_permiso_vigente`) si ninguna rige hoy.
+- La edición no cambia el documento ni la empresa; si cambian la línea o el ramal, la ubicación nueva también pasa por `exigir`.
+
+## Legajos ambientales de terceros (REQ-AMB-014)
+
+- **Legajo**: razón social, CUIT (con su dígito verificador; uno por CUIT en cada empresa, 409 si se repite) y tipo (`contratista`, `subcontratista`, `proveedor`, `explotador`), con línea y ramal si se acota a ellos. El CUIT no se edita.
+- **Documentos del legajo**: `permiso`, `seguro` o `plan_de_gestion_ambiental`, con descripción, emisión opcional, vencimiento, `avisoDiasAntes` y documento de respaldo con huella. Solo se agregan: uno renovado es otro documento.
+- **Habilitación**: habilitado ambientalmente solo si de cada tipo hay algún documento que rige hoy; si no, «no habilitado ambientalmente» con `faltantes` (tipos sin ningún documento) y `vencidos` (tipos con todos vencidos). El listado filtra por `habilitado` en SQL.
+- **Asignación** a una obra, actividad o inmueble (con línea y ramal si los tiene, que también pasan por `exigir`): guarda la habilitación del momento; si no estaba habilitado, queda con `alerta: true` y se publica `ambiente.tercero-no-habilitado-asignado`. Filtrar las inspecciones de REQ-AMB-009 por contratista queda para T1-51.
+
+## Avisos de vencimiento
+
+La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
+
 ## Rutas
 
 | Ruta | Permiso | Qué hace |
@@ -53,12 +78,28 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` con la
 | `POST /ambiente/linea-de-base/versiones` | escribir `ambiente.version-linea-base` | Congela la línea `linea` de la empresa del usuario (201 nueva, 200 si no cambió nada, 422 si está vacía) |
 | `GET /ambiente/linea-de-base/versiones/:id` | leer `ambiente.version-linea-base` | Versión con su contenido congelado y el acto de la AC; 404 si no existe o es de otro alcance |
 | `POST /ambiente/linea-de-base/versiones/:id/acto-de-la-ac` | escribir `ambiente.version-linea-base` | Acto de la AC con `version` (409 si es vieja o si la AC ya se expidió) |
+| `GET /ambiente/sgas/versiones` | leer `ambiente.sgas` | Versiones del SGAS filtradas por el alcance en SQL, por empresa y número, paginadas |
+| `POST /ambiente/sgas/versiones` | escribir `ambiente.sgas` | Versión nueva con su documento en base64 (PDF o imagen); la empresa es la del usuario |
+| `GET /ambiente/sgas/versiones/vigente` | leer `ambiente.sgas` | La versión que regía en `fecha` (hoy) para `empresa` (la del usuario); 404 si ninguna o fuera del alcance |
+| `GET /ambiente/sgas/versiones/:id` | leer `ambiente.sgas` | Una versión; 404 si no existe o es de otro alcance |
+| `GET /ambiente/licencias` | leer `ambiente.licencia` | Licencias con su vigencia, filtradas por el alcance en SQL, por `linea` y `ramal`, paginadas por id |
+| `POST /ambiente/licencias` | escribir `ambiente.licencia` | Alta con su documento; la empresa es la del usuario y la línea y el ramal tienen que estar en su alcance |
+| `GET /ambiente/licencias/tablero` | leer `ambiente.licencia` | Objetos con su situación (`situacion` filtra «sin permiso vigente»), por `linea`, paginados por clave |
+| `GET`, `PATCH /ambiente/licencias/:id` | `ambiente.licencia` | Lectura y edición con `version` (409 si es vieja); la ubicación nueva también pasa por `exigir` |
+| `GET /ambiente/legajos` | leer `ambiente.legajo` | Legajos con su habilitación, filtrados por el alcance y por `tipo`, `habilitado` y `linea` en SQL |
+| `POST /ambiente/legajos` | escribir `ambiente.legajo` | Alta; la empresa es la del usuario (409 si el CUIT ya tiene legajo en la empresa) |
+| `GET`, `PATCH /ambiente/legajos/:id` | `ambiente.legajo` | Legajo con sus documentos y asignaciones; edición con `version`, sin el CUIT |
+| `POST /ambiente/legajos/:id/documentos` | escribir `ambiente.legajo` | Agrega un permiso, seguro o plan con su vencimiento y documento; devuelve el legajo |
+| `POST /ambiente/legajos/:id/asignaciones` | escribir `ambiente.legajo` | Asigna el tercero; con `alerta: true` si no estaba habilitado ambientalmente |
 
 ## Datos
 
 - Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`ambiente.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3, REQ-AMB-021). Cada tabla nueva de registros lleva los dos triggers y esa columna.
 - Cada tabla lleva `empresa_id` y, puntos y pasivos, `linea` y `ramal`, con índice (contrato 7.2.10.2). La base rechaza el cambio de `empresa_id` (`ambiente.empresa_inmutable()`) y cualquier `UPDATE` de una foto (`ambiente.rechazar_cambio()`).
 - `crm_app` tiene `select`, `insert` y `update` sobre puntos, pasivos y versiones, y `select` e `insert` sobre fotos, actos de la AC y avisos del reloj. Las versiones, los actos y los avisos llevan `empresa_id` y `linea`, con índice; la base rechaza cambiar el contenido congelado de una versión, el estado de una versión sobre la que la AC ya se expidió y cualquier `UPDATE` de un acto o un aviso (migración `0003-versiones-de-la-linea-de-base.sql`).
+
+- Los documentos con vencimiento (migración `0004-documentos-con-vencimiento.sql`): `versiones_sgas`, `licencias` y `legajos_ambientales` llevan `empresa_id` (las licencias también `linea` y `ramal`; los legajos, si los tienen) con índice; la base rechaza cambiar el documento de respaldo (`ambiente.documento_inmutable()`), cualquier cambio de una versión del SGAS salvo su presentación, una sola vez (`ambiente.version_sgas_inmutable()`), y cualquier `UPDATE` de los documentos de legajo, las asignaciones y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre las versiones del SGAS, las licencias y los legajos, y `select` e `insert` sobre el resto.
+- Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
 
@@ -161,5 +202,100 @@ Lo publica la tarea `ambiente.reloj-de-la-linea-de-base` cuando la línea de bas
 | `linea` | string | Línea |
 | `estado` | `por_vencer` \| `vencido` | Estado del reloj al avisar |
 | `vence` | string | La TdP configurada (ISO 8601) |
+
+Reservados: ninguno.
+
+### `ambiente.version-del-sgas-registrada` · versión 1
+
+Lo publica cada versión nueva del SGAS (REQ-AMB-004). Lo usa la presentación a la AC (T1-78). Sin el responsable (dato personal). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `versionId` | string | Id de la versión (`sga_…`) |
+| `empresaId` | string | Empresa dueña |
+| `numero` | number | Correlativo en la empresa, desde 1 |
+| `vigenteDesde` | string | Desde cuándo rige (`AAAA-MM-DD`) |
+| `normasDeReferencia` | string[] | Normas de referencia |
+| `huella` | string | SHA-256 del documento de respaldo |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.reloj-del-sgas-avisado` · versión 1
+
+Lo publica la tarea `ambiente.reloj-del-sgas` cuando una empresa llega al aviso o a la TdP sin versión del SGAS presentada (REQ-AMB-004; anexo IV 5.5). Una vez por estado. Datos: `empresaId` (string), `estado` (`por_vencer` \| `vencido`) y `vence` (string: la TdP configurada, ISO 8601).
+
+Reservados: ninguno.
+
+### `ambiente.licencia-ambiental-registrada` · versión 1
+
+Lo publica el alta de una licencia o permiso (REQ-AMB-005). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `licenciaId` | string | Id de la licencia (`lic_…`) |
+| `empresaId` | string | Empresa dueña |
+| `linea` | string | Línea |
+| `ramal` | string \| null | Ramal; `null` si cubre toda la línea |
+| `alcance` | `obra` \| `instalacion` \| `linea` \| `ramal` | Alcance |
+| `objeto` | string | Obra, instalación o actividad que cubre |
+| `autoridad`, `numero` | string | Autoridad emisora y número |
+| `emitidaEl`, `venceEl` | string | Emisión y último día en que rige (`AAAA-MM-DD`) |
+| `avisoDiasAntes` | number | Anticipación del aviso |
+| `huella` | string | SHA-256 del documento de respaldo |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.licencia-ambiental-actualizada` · versión 1
+
+Lo publica cada edición de una licencia. Datos: los mismos de `ambiente.licencia-ambiental-registrada`, ya con el cambio, más `cambios` (string[]: `autoridad`, `numero`, `alcance.tipo`, `alcance.linea`, `alcance.ramal`, `alcance.objeto`, `emitidaEl`, `venceEl`, `avisoDiasAntes`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.legajo-ambiental-registrado` · versión 1
+
+Lo publica el alta de un legajo ambiental (REQ-AMB-014). Sin la razón social ni el CUIT (el tercero puede ser una persona humana). Datos: `legajoId` (`leg_…`), `empresaId`, `linea` y `ramal` (string \| null), `tipo` (`contratista` \| `subcontratista` \| `proveedor` \| `explotador`) y `conservarHasta`.
+
+Reservados: ninguno.
+
+### `ambiente.legajo-ambiental-actualizado` · versión 1
+
+Lo publica cada edición de un legajo. Datos: los mismos de `ambiente.legajo-ambiental-registrado`, ya con el cambio, más `cambios` (string[]) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.documento-de-legajo-agregado` · versión 1
+
+Lo publica cada permiso, seguro o plan de gestión ambiental agregado a un legajo. Datos: `documentoId` (`dlg_…`), `legajoId`, `empresaId`, `linea` y `ramal` (del legajo, string \| null), `tipo` (`permiso` \| `seguro` \| `plan_de_gestion_ambiental`), `emitidoEl` (string \| null), `venceEl`, `huella` y `habilitado` (boolean: la habilitación del tercero con este documento).
+
+Reservados: ninguno.
+
+### `ambiente.legajo-ambiental-asignado` · versión 1
+
+Lo publica cada asignación de un tercero a una obra, actividad o inmueble (REQ-AMB-014). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `asignacionId` | string | Id de la asignación (`asg_…`) |
+| `legajoId` | string | Legajo del tercero |
+| `empresaId` | string | Empresa dueña |
+| `linea`, `ramal` | string \| null | Ubicación de la obra, actividad o inmueble |
+| `destino` | `obra` \| `actividad` \| `inmueble` | A qué se asignó |
+| `objeto` | string | La obra, actividad o inmueble |
+| `habilitado` | boolean | Habilitación ambiental al asignarlo |
+| `faltantes`, `vencidos` | string[] | Tipos de documento sin cargar y vencidos |
+
+Reservados: ninguno.
+
+### `ambiente.tercero-no-habilitado-asignado` · versión 1
+
+La alerta de REQ-AMB-014: lo publica la asignación de un tercero no habilitado ambientalmente, además de `ambiente.legajo-ambiental-asignado`. Datos: los mismos de `ambiente.legajo-ambiental-asignado`.
+
+Reservados: ninguno.
+
+### `ambiente.vencimiento-de-documento-avisado` · versión 1
+
+Lo publica la tarea `ambiente.vencimiento-de-documentos` cuando una licencia o un documento de legajo entra en su anticipación o vence (REQ-AMB-005 y REQ-AMB-014). Una vez por documento y estado. Datos: `clase` (`licencia` \| `documento_legajo`), `documentoId`, `empresaId`, `linea` y `ramal` (string \| null), `estado` (`por_vencer` \| `vencido`) y `venceEl` (`AAAA-MM-DD`).
 
 Reservados: ninguno.

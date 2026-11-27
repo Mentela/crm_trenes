@@ -32,6 +32,7 @@ import {
   registrarPunto,
 } from "../aplicacion/index.ts";
 import { pasivosEnCsv } from "../dominio/exportacion.ts";
+import { registrarRutasDeDocumentos } from "./documentos.ts";
 import {
   cambiosDePasivo,
   cambiosDePunto,
@@ -318,5 +319,8 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
       },
       (request) => registrarActoDeLaAc(dependencias, usuarioDe(request), request.params.id, request.body),
     );
+
+    // SGAS, licencias y permisos, y legajos ambientales de terceros (T1-48).
+    registrarRutasDeDocumentos(app, dependencias);
   };
 }

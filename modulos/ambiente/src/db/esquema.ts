@@ -22,6 +22,15 @@ type Registro = {
   actualizado_en: Instante;
 };
 
+/** Archivo de respaldo de un documento en el almacén: no cambia nunca (lo rechaza la base). */
+type Archivo = {
+  documento_clave: string;
+  documento_version: string;
+  documento_huella: string;
+  documento_tipo: string;
+  documento_tamano: ColumnType<string, number, never>;
+};
+
 export type TablasDeAmbiente = {
   "ambiente.puntos_linea_base": Registro & { km: Numero; descripcion: string };
   "ambiente.pasivos_linea_base": Registro & {
@@ -86,6 +95,102 @@ export type TablasDeAmbiente = {
     id: string;
     empresa_id: string;
     linea: string;
+    estado: string;
+    vence: Instante;
+    avisado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  "ambiente.versiones_sgas": Archivo & {
+    id: string;
+    empresa_id: string;
+    numero: number;
+    vigente_desde: Fecha;
+    responsable: string;
+    normas_de_referencia: string[];
+    presentada_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    registrada_por: string;
+    registrada_en: Instante;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    actualizado_en: Instante;
+  };
+  "ambiente.licencias": Archivo & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string | null;
+    alcance: string;
+    objeto: string;
+    objeto_clave: string;
+    autoridad: string;
+    numero: string;
+    emitida_el: Fecha;
+    vence_el: Fecha;
+    aviso_dias_antes: number;
+    registrada_por: string;
+    registrada_en: Instante;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    actualizado_en: Instante;
+  };
+  "ambiente.legajos_ambientales": {
+    id: string;
+    empresa_id: string;
+    linea: string | null;
+    ramal: string | null;
+    razon_social: string;
+    /** 11 dígitos, sin guiones. */
+    cuit: string;
+    tipo: string;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    actualizado_en: Instante;
+  };
+  "ambiente.documentos_legajo": Archivo & {
+    id: string;
+    empresa_id: string;
+    legajo_id: string;
+    tipo: string;
+    descripcion: string;
+    emitido_el: Fecha | null;
+    vence_el: Fecha;
+    aviso_dias_antes: number;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  "ambiente.asignaciones_legajo": {
+    id: string;
+    empresa_id: string;
+    legajo_id: string;
+    destino: string;
+    objeto: string;
+    linea: string | null;
+    ramal: string | null;
+    habilitado: boolean;
+    faltantes: string[];
+    vencidos: string[];
+    asignado_por: string;
+    asignado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  "ambiente.avisos_vencimiento": {
+    id: string;
+    empresa_id: string;
+    linea: string | null;
+    ramal: string | null;
+    clase: string;
+    documento_id: string;
+    estado: string;
+    vence_el: Fecha;
+    avisado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  "ambiente.avisos_reloj_sgas": {
+    id: string;
+    empresa_id: string;
     estado: string;
     vence: Instante;
     avisado_en: Instante;
