@@ -1,0 +1,30 @@
+{
+  "name": "@crm/stc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Integración con el sistema de control de trenes: sistema conectado en cada línea, su licencia o contrato y su vigencia (contrato 5.2.1 inc. 7 y 7.7.2)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./arranque": "./src/aplicacion/arranque.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/plazos": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5"
+  }
+}
