@@ -113,31 +113,45 @@ export function erroresDeComunicacion(
   return errores;
 }
 
+const informa = (decision: Pick<DatosDeDecision, "decision" | "sistema">, c: Comunicado) =>
+  c.decision === decision.decision && c.sistema === decision.sistema;
+
 /**
- * La AC conoce el sistema que va a regir: alguna comunicación informó la decisión y el sistema actuales. Si la línea
- * cambia de decisión o de sistema después de comunicar, hace falta comunicar de nuevo (contrato 5.2.2 inc. 2).
+ * La AC conoce el sistema que va a regir: la última comunicación (en el orden en que se presentaron) informó la
+ * decisión y el sistema actuales. Lo que conoce la AC es lo último que se le comunicó: si la línea cambia de decisión
+ * o de sistema después de comunicar, o vuelve a una que ya había comunicado antes de otra, hace falta comunicar de
+ * nuevo (contrato 5.2.2 inc. 2).
  */
 export function comunicacionVigente(
   decision: Pick<DatosDeDecision, "decision" | "sistema">,
   comunicaciones: readonly Comunicado[],
 ): boolean {
   if (decision.decision === null) return false;
-  return comunicaciones.some((c) => c.decision === decision.decision && c.sistema === decision.sistema);
+  const ultima = comunicaciones.at(-1);
+  return ultima !== undefined && informa(decision, ultima);
 }
 
 /**
- * Desde cuándo la AC conoce la decisión y el sistema actuales: la primera comunicación que los informó, o `null` si
- * ninguna. Con esa fecha se cumplen los hitos del reloj.
+ * Desde cuándo la AC conoce la decisión y el sistema actuales: la primera de la racha final de comunicaciones que los
+ * informaron, o `null` si la última no los informó. Se ordenan por fecha de la nota; a igual fecha se respeta el orden
+ * recibido (el de registro). Con esa fecha se cumplen los hitos del reloj (contrato 5.2.2 inc. 2).
  */
 export function comunicadaVigenteEl(
   decision: Pick<DatosDeDecision, "decision" | "sistema">,
   comunicaciones: readonly (Comunicado & { comunicadaEl: string })[],
 ): string | null {
-  const vigentes = comunicaciones
-    .filter((c) => comunicacionVigente(decision, [c]))
-    .map((c) => c.comunicadaEl)
-    .sort();
-  return vigentes[0] ?? null;
+  if (decision.decision === null) return null;
+  // `sort` es estable: a igual fecha queda el orden de registro.
+  const ordenadas = [...comunicaciones].sort((a, b) =>
+    a.comunicadaEl < b.comunicadaEl ? -1 : a.comunicadaEl > b.comunicadaEl ? 1 : 0,
+  );
+  let desde: string | null = null;
+  for (let i = ordenadas.length - 1; i >= 0; i--) {
+    const c = ordenadas[i];
+    if (c === undefined || !informa(decision, c)) break;
+    desde = c.comunicadaEl;
+  }
+  return desde;
 }
 
 /** Lanza un 422 con todas las faltas juntas, para que la persona las corrija de una vez. */

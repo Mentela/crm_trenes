@@ -137,6 +137,27 @@ describe("comunicación a la AC", () => {
     expect(comunicadaVigenteEl(base, comunicaciones)).toBeNull();
   });
 
+  it("REQ-TRA-002: lo que conoce la AC es lo último que se le comunicó: volver a una decisión anterior sin comunicar no la deja vigente", () => {
+    const a = { decision: "mantener_bcyl", sistema: null } as const;
+    const b = { decision: "sistema_alternativo", sistema: "X" } as const;
+    expect(comunicacionVigente(decidida, [a, b])).toBe(false);
+    expect(comunicacionVigente(decidida, [a, b, a])).toBe(true);
+    const comunicaciones = [
+      { ...a, comunicadaEl: "2026-01-12" },
+      { ...b, comunicadaEl: "2026-01-25" },
+    ];
+    expect(comunicadaVigenteEl(decidida, comunicaciones)).toBeNull();
+    // Si se vuelve a comunicar A, la AC la conoce desde esa nota, no desde la primera.
+    expect(comunicadaVigenteEl(decidida, [...comunicaciones, { ...a, comunicadaEl: "2026-02-03" }])).toBe("2026-02-03");
+    expect(
+      comunicadaVigenteEl(decidida, [
+        ...comunicaciones,
+        { ...a, comunicadaEl: "2026-02-10" },
+        { ...a, comunicadaEl: "2026-02-03" },
+      ]),
+    ).toBe("2026-02-03");
+  });
+
   it("las faltas de una comunicación salen con su propio código", () => {
     expect(() =>
       exigirSinErrores([{ campo: "referencia", mensaje: "x" }], "La comunicación", "comunicacion-invalida"),

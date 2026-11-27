@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
 import { tareas } from "../worker.ts";
 import { avisarComunicacionesPendientes } from "./avisos.ts";
-import { registrarComunicacion, registrarDecision } from "./decisiones.ts";
+import { editarDecision, registrarComunicacion, registrarDecision } from "./decisiones.ts";
 
 let entorno: Entorno;
 
@@ -83,6 +83,44 @@ describe("avisos de la comunicación del sistema de tráfico", () => {
     });
     await avisarComunicacionesPendientes(entorno.db, a("2027-02-23T06:23:00"));
     expect(await avisosDe(decision.id)).toEqual([]);
+  });
+
+  it("REQ-TRA-002: una línea que vuelve a una decisión ya comunicada, después de comunicar otra, avisa", async () => {
+    const usuario = concesionarioDe("avisos-3");
+    const constancia = { tipo: "application/pdf", contenido: pdf } as const;
+    let decision = await registrarDecision(entorno.dependencias, usuario, {
+      linea: "san-martin",
+      ...transicion,
+      decision: "mantener_bcyl",
+      decididaEl: "2026-12-10",
+    });
+    decision = await registrarComunicacion(entorno.dependencias, usuario, decision.id, {
+      version: decision.version,
+      comunicadaEl: "2027-01-05",
+      referencia: "NO-A",
+      constancia,
+    });
+    decision = await editarDecision(entorno.dependencias, usuario, decision.id, {
+      version: decision.version,
+      decision: "sistema_alternativo",
+      sistema: "SGCTF X",
+    });
+    decision = await registrarComunicacion(entorno.dependencias, usuario, decision.id, {
+      version: decision.version,
+      comunicadaEl: "2027-01-10",
+      referencia: "NO-B",
+      constancia,
+    });
+    // Vuelve a mantener el BCyL sin comunicarlo: lo último que conoce la AC es el sistema alternativo.
+    decision = await editarDecision(entorno.dependencias, usuario, decision.id, {
+      version: decision.version,
+      decision: "mantener_bcyl",
+      sistema: null,
+    });
+    expect(decision.comunicacionVigente).toBe(false);
+    expect(decision.hitos.map((h) => h.estado)).not.toContain("cumplido");
+    await avisarComunicacionesPendientes(entorno.db, a("2027-01-29T06:23:00"));
+    expect((await avisosDe(decision.id)).map((d) => `${d.hito}/${d.umbralDias}`)).toEqual(["toma-de-posesion/30"]);
   });
 
   it("REQ-TRA-002: la tarea programada del worker corre el reloj contra la base", async () => {

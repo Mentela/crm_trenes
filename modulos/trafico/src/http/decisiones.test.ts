@@ -367,6 +367,47 @@ describe("comunicación a la AC", () => {
     expect(respuesta.json().comunicaciones).toHaveLength(2);
   });
 
+  it("REQ-TRA-002: lo que conoce la AC es lo último comunicado: volver a una decisión anterior sin comunicar no queda vigente", async () => {
+    const usuario = concesionarioDe("comunicacion-ida-y-vuelta");
+    const decidida = await crear(usuario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    const primera = await comunicar(usuario, decidida, { comunicadaEl: "2027-01-05" });
+    const cambiada = await pedir(usuario, "PATCH", `${DECISIONES}/${decidida.id}`, {
+      version: primera.respuesta.json().version,
+      decision: "sistema_alternativo",
+      sistema: "SGCTF propio",
+    });
+    const segunda = await comunicar(usuario, cambiada.json(), { comunicadaEl: "2027-01-10" });
+    expect(segunda.respuesta.json()).toMatchObject({ comunicacionVigente: true });
+    const vuelta = await pedir(usuario, "PATCH", `${DECISIONES}/${decidida.id}`, {
+      version: segunda.respuesta.json().version,
+      decision: "mantener_bcyl",
+      sistema: null,
+    });
+    expect(vuelta.statusCode).toBe(200);
+    expect(vuelta.json().comunicacionVigente).toBe(false);
+    expect(vuelta.json().hitos.map((h: { estado: string }) => h.estado)).not.toContain("cumplido");
+    // Comunicada de nuevo, los hitos se cumplen con esa nota y no con la primera.
+    const tercera = await comunicar(usuario, vuelta.json(), { comunicadaEl: "2027-01-14" });
+    expect(tercera.respuesta.json()).toMatchObject({ comunicacionVigente: true });
+    expect(tercera.respuesta.json().comunicaciones).toHaveLength(3);
+  });
+
+  it("REQ-TRA-002: no se mueve a otra línea una decisión ya comunicada a la AC: 409 y queda en su línea", async () => {
+    const usuario = concesionarioDe("comunicacion-mover");
+    const decidida = await crear(usuario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    const { respuesta } = await comunicar(usuario, decidida);
+    const movida = await pedir(usuario, "PATCH", `${DECISIONES}/${decidida.id}`, {
+      version: respuesta.json().version,
+      linea: "urquiza",
+    });
+    expect(movida.statusCode).toBe(409);
+    expect((await pedir(usuario, "GET", `${DECISIONES}/${decidida.id}`)).json()).toMatchObject({
+      linea: "belgrano",
+      comunicacionVigente: true,
+    });
+    expect((await pedir(usuario, "GET", `${DECISIONES}?linea=urquiza`)).json().decisiones).toEqual([]);
+  });
+
   it("REQ-TRA-002: no se comunica una línea sin decidir, ni con fecha futura, ni sobre una versión vieja", async () => {
     const usuario = concesionarioDe("comunicacion-3");
     const sinDecidir = await crear(usuario);

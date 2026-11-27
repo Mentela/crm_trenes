@@ -7,7 +7,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Recurso, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import { conflicto, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import { type DatosDecisionDelSistema, type DatosSistemaComunicado, EVENTOS_DE_TRAFICO } from "../contratos.ts";
 import type { TablasDeTrafico } from "../db/esquema.ts";
@@ -214,6 +214,8 @@ const normalizar = (datos: DatosDeDecision): DatosDeDecision => ({
 });
 
 const UNA_POR_LINEA = "La línea ya tiene su decisión del sistema de tráfico: editala";
+const LINEA_COMUNICADA =
+  "La decisión ya se comunicó a la AC por su línea: no se mueve a otra (la constancia es de la línea que la presentó)";
 
 /** Alta de la transición de una línea, con su decisión si ya la tomó (REQ-TRA-002). */
 export async function registrarDecision(
@@ -319,7 +321,8 @@ export async function listarDecisiones(
 
 /**
  * Edición de una decisión: la toma, la cambia o corrige las fechas de la transición. La empresa no cambia nunca; si
- * cambia la línea, el usuario también tiene que poder escribir en la línea nueva. Con una versión vieja, 409.
+ * cambia la línea, el usuario también tiene que poder escribir en la línea nueva, y no se mueve una decisión ya
+ * comunicada a la AC (409). Con una versión vieja, 409.
  */
 export async function editarDecision(
   deps: DependenciasDeTrafico,
@@ -341,11 +344,13 @@ export async function editarDecision(
     const cambiados = camposCambiados(antes, despues);
     if (cambiados.length === 0) return armar(deps, trx, fila);
 
+    const anterior = await armar(deps, trx, fila);
     if (despues.linea !== antes.linea) {
       exigir(usuario, "escribir", alcanceDe({ id, empresa_id: fila.empresa_id, linea: despues.linea }));
+      // La constancia de la comunicación a la AC es de la línea que la presentó (contrato 5.2.2 inc. 2; técnico
+      // 9.2.5): desde la primera comunicación, la línea de la decisión no cambia.
+      if (anterior.comunicaciones.length > 0) throw conflicto(LINEA_COMUNICADA);
     }
-
-    const anterior = await armar(deps, trx, fila);
     await conflictoSiDuplicado(
       trx
         .updateTable("trafico.decisiones_de_sistema")

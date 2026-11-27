@@ -32,7 +32,8 @@ export async function avisarComunicacionesPendientes(db: Db, ahora: Date): Promi
       sql<string>`d.firma_del_contrato::text`.as("firma_del_contrato"),
       sql<string>`d.toma_de_posesion::text`.as("toma_de_posesion"),
       sql<Comunicado[]>`coalesce((
-        select json_agg(json_build_object('decision', c.decision, 'sistema', c.sistema))
+        select json_agg(json_build_object('decision', c.decision, 'sistema', c.sistema)
+                        order by c.comunicada_el, c.registrada_en, c.id)
           from trafico.comunicaciones_de_sistema c where c.decision_id = d.id), '[]'::json)`.as("comunicados"),
     ])
     .orderBy("d.id")
@@ -40,6 +41,7 @@ export async function avisarComunicacionesPendientes(db: Db, ahora: Date): Promi
 
   const emitidos: DatosComunicacionPendiente[] = [];
   for (const fila of decisiones) {
+    // Vigente es lo último que se le comunicó a la AC: los comunicados llegan en el orden en que se presentaron.
     if (comunicacionVigente(fila, fila.comunicados)) continue;
     const transicion = { firmaDelContrato: fila.firma_del_contrato, tomaDePosesion: fila.toma_de_posesion };
     for (const aviso of avisosDebidos(transicion, ahora)) {
