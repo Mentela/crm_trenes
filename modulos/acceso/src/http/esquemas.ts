@@ -1,0 +1,281 @@
+// Esquemas JSON de las rutas del acceso abierto: validan la entrada (ajv de Fastify) y alimentan el OpenAPI que publica
+// `apps/api` en `/api/openapi.json`. Las reglas del pliego (inscripción, marca, cláusulas) las valida el dominio con un
+// 422 que junta todas las faltas; acá solo la forma.
+import { CAUSAS_DE_VINCULACION, ESTADOS_DE_SOLICITUD, MOTIVOS_DE_RECHAZO } from "../dominio/catalogos.ts";
+import { CLAUSULAS_OBLIGATORIAS } from "../dominio/convenios.ts";
+
+/** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
+export const esquemaDeProblema = {
+  type: "object",
+  required: ["type", "title", "status", "codigo"],
+  properties: {
+    type: { type: "string" },
+    title: { type: "string" },
+    status: { type: "integer" },
+    detail: { type: "string" },
+    instance: { type: "string" },
+    codigo: { type: "string" },
+    traceId: { type: "string" },
+    errores: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["campo", "mensaje"],
+        properties: { campo: { type: "string" }, mensaje: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+export const erroresDeLectura = {
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite leer"),
+  404: problema("No existe o es de otro operador o línea"),
+} as const;
+
+export const erroresDeEscritura = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("El rol no permite la acción (separación de funciones)"),
+  404: problema("No existe, o la línea está fuera del alcance del usuario"),
+  409: problema("Ya resuelto o ya registrado"),
+  422: problema("No cumple con el pliego (todas las faltas en `errores`)"),
+} as const;
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const fecha = { type: "string", maxLength: 10, description: "AAAA-MM-DD" } as const;
+const texto = { type: "string", maxLength: 4000 } as const;
+const causa = { type: ["string", "null"], enum: [...CAUSAS_DE_VINCULACION, null] } as const;
+
+export const parametroId = {
+  type: "object",
+  required: ["id"],
+  properties: { id: { type: "string", maxLength: 100 } },
+} as const;
+
+const paginado = {
+  despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
+  limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+} as const;
+
+// Entradas.
+
+const vinculacion = {
+  type: "object",
+  required: ["vinculado", "vigenteDesde", "fundamento"],
+  additionalProperties: false,
+  properties: { vinculado: { type: "boolean" }, causa, vigenteDesde: fecha, fundamento: texto },
+} as const;
+
+export const nuevoOperador = {
+  type: "object",
+  required: ["operadorEmpresaId", "razonSocial", "linea", "inscripcion", "vinculacion"],
+  additionalProperties: false,
+  properties: {
+    operadorEmpresaId: { ...codigo, description: "Empresa del operador en la identidad" },
+    razonSocial: texto,
+    linea: codigo,
+    inscripcion: {
+      type: "object",
+      required: ["numero", "inscriptoEl", "constancia"],
+      additionalProperties: false,
+      description: "Inscripción en el RNOF (contrato 1.1.1.115)",
+      properties: {
+        numero: texto,
+        inscriptoEl: fecha,
+        constancia: { ...texto, description: "Referencia del acto o documento que la acredita" },
+        venceEl: { type: ["string", "null"], maxLength: 10 },
+      },
+    },
+    vinculacion,
+  },
+} as const;
+
+export const cambioDeVinculacion = vinculacion;
+
+export const filtroDeOperadores = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, vinculado: { type: "boolean" }, ...paginado },
+} as const;
+
+export const nuevaSolicitud = {
+  type: "object",
+  required: ["linea", "descripcion"],
+  additionalProperties: false,
+  properties: { linea: codigo, descripcion: texto },
+} as const;
+
+export const rechazo = {
+  type: "object",
+  additionalProperties: false,
+  properties: { fundamento: texto },
+} as const;
+
+export const filtroDeSolicitudes = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, estado: { type: "string", enum: ESTADOS_DE_SOLICITUD }, ...paginado },
+} as const;
+
+export const nuevoConvenio = {
+  type: "object",
+  required: ["solicitudId"],
+  additionalProperties: false,
+  properties: {
+    solicitudId: { type: "string", maxLength: 100 },
+    firmadoPorOperadorEl: fecha,
+    firmadoPorConcesionarioEl: fecha,
+    clausulas: {
+      type: "object",
+      additionalProperties: false,
+      description: "Técnico 2.1.1.8 y 5.4.2.3: las cuatro son obligatorias",
+      properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, texto])),
+    },
+    modeloVersion: { type: "string", maxLength: 100, description: "Versión del convenio modelo (REQ-ACC-003)" },
+  },
+} as const;
+
+export const filtroDeConvenios = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, ...paginado },
+} as const;
+
+// Respuestas.
+
+const marca = {
+  type: "object",
+  properties: {
+    vinculado: { type: "boolean" },
+    causa: { type: ["string", "null"] },
+    vigenteDesde: { type: "string", format: "date" },
+    fundamento: { type: "string" },
+  },
+} as const;
+
+const datosDeOperador = {
+  id: { type: "string" },
+  empresaId: { type: "string" },
+  operadorEmpresaId: { type: "string" },
+  linea: { type: "string" },
+  razonSocial: { type: "string" },
+  inscripcion: {
+    type: "object",
+    properties: {
+      numero: { type: "string" },
+      inscriptoEl: { type: "string", format: "date" },
+      constancia: { type: "string" },
+      venceEl: { type: ["string", "null"], format: "date" },
+    },
+  },
+  vinculacion: marca,
+  esLaConcesionaria: { type: "boolean" },
+  altaConfirmada: { type: "boolean" },
+  altaConfirmadaPor: { type: ["string", "null"] },
+  altaConfirmadaEn: { type: ["string", "null"], format: "date-time" },
+  conservarHasta: { type: "string", format: "date", description: "Fin de la concesión más 10 años" },
+  version: { type: "integer" },
+  registradoPor: { type: "string" },
+  registradoEn: { type: "string", format: "date-time" },
+  actualizadoEn: { type: "string", format: "date-time" },
+} as const;
+
+export const operador = {
+  type: "object",
+  properties: {
+    ...datosDeOperador,
+    historialDeVinculacion: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          ...marca.properties,
+          registradoPor: { type: "string" },
+          registradoEn: { type: "string", format: "date-time" },
+        },
+      },
+    },
+  },
+} as const;
+
+export const paginaDeOperadores = {
+  type: "object",
+  properties: {
+    operadores: { type: "array", items: { type: "object", properties: datosDeOperador } },
+    siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+const plazo = {
+  type: "object",
+  description: "Reloj de 60 días corridos para firmar el convenio (técnico 5.4.2.1)",
+  properties: {
+    inicio: { type: "string", format: "date-time" },
+    venceEl: { type: "string", format: "date" },
+    estado: { type: "string", enum: ["en_curso", "por_vencer", "vencido", "cumplido"] },
+    cumplidoEl: { type: ["string", "null"], format: "date" },
+    aTiempo: { type: ["boolean", "null"] },
+  },
+} as const;
+
+export const solicitud = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    empresaId: { type: "string" },
+    operadorEmpresaId: { type: "string" },
+    linea: { type: "string" },
+    descripcion: { type: "string" },
+    estado: { type: "string", enum: ESTADOS_DE_SOLICITUD },
+    recibidaEn: { type: "string", format: "date-time" },
+    resueltaPor: { type: ["string", "null"] },
+    resueltaEn: { type: ["string", "null"], format: "date-time" },
+    rechazo: {
+      type: ["object", "null"],
+      properties: { motivo: { type: "string", enum: MOTIVOS_DE_RECHAZO }, fundamento: { type: "string" } },
+    },
+    plazoDelConvenio: { ...plazo, type: ["object", "null"] },
+    convenioId: { type: ["string", "null"] },
+    conservarHasta: { type: "string", format: "date" },
+    version: { type: "integer" },
+    registradoPor: { type: "string" },
+  },
+} as const;
+
+export const paginaDeSolicitudes = {
+  type: "object",
+  properties: { solicitudes: { type: "array", items: solicitud }, siguiente: { type: ["string", "null"] } },
+} as const;
+
+export const convenio = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    solicitudId: { type: "string" },
+    operadorId: { type: "string" },
+    empresaId: { type: "string" },
+    operadorEmpresaId: { type: "string" },
+    linea: { type: "string" },
+    firmadoPorOperadorEl: { type: "string", format: "date" },
+    firmadoPorConcesionarioEl: { type: "string", format: "date" },
+    firmadoEl: { type: "string", format: "date" },
+    vigenteDesde: { type: "string", format: "date", description: "La TdP si se firmó en la transición" },
+    clausulas: {
+      type: "object",
+      properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, { type: "string" }])),
+    },
+    modeloVersion: { type: "string" },
+    plazo,
+    conservarHasta: { type: "string", format: "date" },
+    registradoPor: { type: "string" },
+    registradoEn: { type: "string", format: "date-time" },
+  },
+} as const;
+
+export const paginaDeConvenios = {
+  type: "object",
+  properties: { convenios: { type: "array", items: convenio }, siguiente: { type: ["string", "null"] } },
+} as const;

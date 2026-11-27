@@ -33,7 +33,10 @@ type FilaDeTramo = {
 };
 
 /** Tramos del ramal, con o sin baja, para buscar superposiciones con el dominio. */
-async function tramosDelRamal(trx: Transaction<Tablas>, ramal: string): Promise<(ExtensionDeTramo & { id: string })[]> {
+export async function tramosDelRamal(
+  trx: Transaction<Tablas>,
+  ramal: string,
+): Promise<(ExtensionDeTramo & { id: string })[]> {
   const { rows } = await sql<FilaDeTramo>`
     select id::text as id, ramal, km_desde::text as km_desde, km_hasta::text as km_hasta,
            vigente_desde::text as vigente_desde, vigente_hasta::text as vigente_hasta
@@ -50,7 +53,7 @@ async function tramosDelRamal(trx: Transaction<Tablas>, ramal: string): Promise<
   }));
 }
 
-const describir = (t: ExtensionDeTramo & { id: string }) =>
+export const describir = (t: ExtensionDeTramo & { id: string }) =>
   `el tramo ${t.id} del ramal ${t.ramal} (km ${t.kmDesde} a ${t.kmHasta}, vigente desde el ${t.vigenteDesde}` +
   `${t.vigenteHasta ? ` hasta el ${t.vigenteHasta}` : ""})`;
 

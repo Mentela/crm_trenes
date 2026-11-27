@@ -31,7 +31,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Un cambio de progresivas de un tramo exige el acto que lo ordena y su fecha, y conserva la versión anterior; una ubicación guardada antes del cambio se sigue leyendo con la versión vigente a su fecha y se puede traducir a la nueva; un ramal con progresivas descendentes (km desde mayor que km hasta) se acepta con su sentido y da las mismas longitudes y búsquedas que uno ascendente; los km con separador de miles con punto o coma decimal se normalizan sin perder precisión (milésimas de km)
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-004 · Control de la carga de los listados del pliego
 
