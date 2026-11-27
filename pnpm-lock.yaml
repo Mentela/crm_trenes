@@ -299,12 +299,18 @@ importers:
 
   modulos/sucesos:
     dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
       '@crm/eventos':
         specifier: workspace:*
         version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
@@ -321,6 +327,9 @@ importers:
         specifier: 0.29.9
         version: 0.29.9
     devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)

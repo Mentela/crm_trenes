@@ -1,0 +1,120 @@
+// Piezas que comparten los casos de uso del plan de respuesta: dependencias, fecha de hoy, conservación, filtro de
+// alcance en SQL y errores comunes.
+import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
+import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import { conservarHasta } from "../dominio/conservacion.ts";
+
+export type Db = Kysely<TablasDeSucesos>;
+export type Trx = Transaction<TablasDeSucesos>;
+
+/** Fechas de la concesión, de la configuración de la app. */
+export type Concesion = {
+  /** Toma de posesión: desde ahí rige el PRE del anexo 1 y corren las obligaciones anuales. */
+  tomaDePosesion: Date;
+  /** `AAAA-MM-DD`: fin de la concesión, para la conservación (contrato 24.3.3). */
+  finDeConcesion: string;
+  aniosDeConservacion?: number;
+};
+
+export type DependenciasDelPlan = {
+  db: Db;
+  concesion: Concesion;
+  /** Hora actual (`relojDelSistema` si no se pasa): fija en los tests. */
+  reloj?: Reloj;
+  /** Días antes del vencimiento en que avisan los relojes anuales (por omisión, 30). */
+  avisoDiasAntes?: number;
+};
+
+export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
+
+export const ahoraDe = (deps: DependenciasDelPlan) => (deps.reloj ?? relojDelSistema).ahora();
+
+/** Hoy en Argentina, `AAAA-MM-DD`. */
+export const hoyDe = (deps: DependenciasDelPlan) => fechaCivilAR(ahoraDe(deps));
+
+export const conservarDe = (deps: DependenciasDelPlan) =>
+  conservarHasta({
+    finDeConcesion: deps.concesion.finDeConcesion,
+    ...(deps.concesion.aniosDeConservacion === undefined
+      ? {}
+      : { aniosDeConservacion: deps.concesion.aniosDeConservacion }),
+  });
+
+/** Un registro de toda la línea (sin ramal): se autoriza con empresa y línea. */
+export const deLaLinea = (tipo: string, fila: { id?: string; empresa_id: string; linea: string }) => ({
+  tipo,
+  ...(fila.id ? { id: fila.id } : {}),
+  empresa: fila.empresa_id,
+  linea: fila.linea,
+});
+
+/**
+ * El alta toma la empresa del usuario autenticado, nunca la del cuerpo, y exige su alcance sobre la línea (y el
+ * ramal, si el registro tiene uno).
+ */
+export function exigirAlta(usuario: Usuario, ubicacion: { linea: string; ramal?: string }) {
+  exigir(usuario, "escribir", {
+    tipo: ubicacion.ramal ? "Ramal" : "Línea",
+    id: ubicacion.ramal ?? ubicacion.linea,
+    empresa: usuario.empresa,
+    ...ubicacion,
+  });
+  return usuario.empresa;
+}
+
+/**
+ * Condición SQL del alcance del usuario (empresa, línea y, si la tabla lo tiene, ramal; contrato 7.2.10.2), para
+ * filtrar un listado en la consulta y no después. Con un rol que no permite la acción, 403.
+ */
+export function condicionDe(usuario: Usuario, accion: Accion, alias: string, columnas: { ramal?: boolean } = {}) {
+  const alcance = filtroDeAlcance(usuario, accion);
+  if (!alcance) throw prohibido();
+  return condicionDeAlcance(alcance, {
+    empresa: "empresa_id",
+    linea: "linea",
+    ...(columnas.ramal ? { ramal: "ramal" } : {}),
+  }).enAlias(alias);
+}
+
+/** Límite de un listado: 50 por omisión, hasta 200. */
+export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);
+
+export const versionCambiada = () =>
+  new ErrorDeDominio({
+    codigo: "conflicto",
+    titulo: "El recurso cambió o ya existe",
+    estado: 409,
+    detalle: "Otra persona lo cambió mientras lo editabas: volvé a cargarlo",
+  });
+
+/** Columna `date` leída como texto `AAAA-MM-DD`, sin pasar por la zona horaria del proceso. */
+export const comoTexto = <C extends string>(alias: string, columna: C) =>
+  sql<string>`${sql.ref(`${alias}.${columna}`)}::text`.as(columna);
+
+export const comoTextoOpcional = <C extends string>(alias: string, columna: C) =>
+  sql<string | null>`${sql.ref(`${alias}.${columna}`)}::text`.as(columna);
+
+export const iso = (fecha: Date | string) => new Date(fecha).toISOString();
+
+/** Campos cuyo valor nuevo difiere del anterior (comparados como JSON, para los arreglos y objetos). */
+export const camposCambiados = <T extends Record<string, unknown>>(antes: T, despues: T): string[] =>
+  Object.keys(despues).filter((campo) => JSON.stringify(antes[campo]) !== JSON.stringify(despues[campo]));
+
+/** Un choque de unicidad de la base (23505) como 409, con el detalle que corresponde. */
+export async function sinDuplicado<T>(trabajo: Promise<T>, detalle: string): Promise<T> {
+  try {
+    return await trabajo;
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      throw new ErrorDeDominio({ codigo: "conflicto", titulo: "El recurso ya existe", estado: 409, detalle });
+    }
+    throw error;
+  }
+}
+
+/** Lo pedido en una edición, sin los campos que no vinieron. */
+export const definidos = <T extends Record<string, unknown>>(pedidos: T): Partial<T> =>
+  Object.fromEntries(Object.entries(pedidos).filter(([, valor]) => valor !== undefined)) as Partial<T>;
