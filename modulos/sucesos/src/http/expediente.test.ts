@@ -469,6 +469,37 @@ describe("datos del expediente que deciden qué se exige", () => {
     const corregido = await pedir(usuario, "PATCH", `/sucesos/${otro}/expediente`, { version: 1, conDanos: false });
     expect(corregido.statusCode, corregido.body).toBe(200);
   });
+
+  it("REQ-SUC-008: reclasificar el suceso tampoco deja de exigir un documento ya cargado", async () => {
+    const usuario = concesionarioDe("emp-exp-reclasifica");
+    const id = await suceso(usuario, conTerceros());
+    await documento(usuario, id, "informe_tercero");
+    await documento(usuario, id, "denuncia");
+    const { version } = (await pedir(usuario, "GET", `/sucesos/${id}`)).json();
+    // Una colisión entre trenes no tiene terceros: dejaría de pedir el /03 (sin la firma del Jefe de UP) y la denuncia.
+    const reclasificar = await pedir(usuario, "PATCH", `/sucesos/${id}`, {
+      version,
+      subtipo: "entre_trenes",
+      conTerceros: false,
+    });
+    expect(reclasificar.statusCode, reclasificar.body).toBe(409);
+    expect(camposDe(reclasificar).sort()).toEqual(["denuncia", "informe_tercero"]);
+    const delSuceso = (await pedir(usuario, "GET", `/sucesos/${id}`)).json();
+    expect(delSuceso).toMatchObject({ subtipo: "zona_via", conTerceros: true, version });
+    const tipos = (await expediente(usuario, id)).requisitos.map((r: { tipo: string }) => r.tipo);
+    expect(tipos).toEqual(expect.arrayContaining(["informe_tercero", "denuncia"]));
+    const sinPresentar = await presentar(usuario, id, 1);
+    expect(sinPresentar.statusCode).toBe(422);
+    // Sin documentos cargados que dependan de la clasificación, la corrección se puede hacer.
+    const otro = await suceso(usuario, conTerceros());
+    const otraVersion = (await pedir(usuario, "GET", `/sucesos/${otro}`)).json().version;
+    const corregido = await pedir(usuario, "PATCH", `/sucesos/${otro}`, {
+      version: otraVersion,
+      subtipo: "entre_trenes",
+      conTerceros: false,
+    });
+    expect(corregido.statusCode, corregido.body).toBe(200);
+  });
 });
 
 describe("altas del expediente", () => {
