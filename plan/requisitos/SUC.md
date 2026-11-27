@@ -11,7 +11,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El alta rechaza un suceso sin hora del suceso, hora de conocimiento, ramal y km; los otros datos de los once que falten quedan listados en el suceso, y el suceso no puede pasar a «informado» mientras falte alguno sin la marca «no aplica» con fundamento
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-002 · Clasificación con las tipologías del pliego
 
@@ -20,7 +20,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —
 - Criterio de aceptación: Un accidente sin uno de los siete tipos se rechaza; un registro marcado como no conformidad o deficiencia de seguridad no entra al registro de incidencias y sale como evento para el SGSO; la gravedad usa la escala de SO-001 III.1.3 y III.2 (víctima fatal, herido, accidente grave, accidente leve, incidente grave)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-003 · Coordinar la respuesta y derivar los avisos
 
@@ -29,7 +29,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Dado un suceso, la derivación sale de su tipo, gravedad, ramal y km (jurisdicción) y de si hay terceros, heridos, personal herido, pérdida de carga u operador; cada aviso queda con destinatario, hora, canal y constancia (huella del texto); el suceso publica el evento que usa el boletín de novedades (módulo BOL)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-004 · Iniciar la restitución en 24 horas
 
@@ -236,7 +236,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: ART inmediato; registro de la CNRT en el plazo y forma que fije la CNRT; entrevistas mensuales; sin multa del anexo IV. El seguimiento médico mensual lo lleva el módulo de personal (PER) y este módulo dispara el circuito («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso de tipo colisión con persona y conductor identificado genera las comunicaciones al registro de la CNRT y a la ART con hora y constancia, y publica el evento que abre el seguimiento del conductor; el historial de arrollamientos por trabajador se consulta desde sus sucesos
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-027 · Daños de terceros: registro, costos y reconstrucción
 
@@ -254,7 +254,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al ocurrir; conservación hasta la prescripción; —
 - Criterio de aceptación: Un suceso con un tren de pasajeros queda vinculado al convenio que corresponde; su informe a la CNRT sale con copia al operador de pasajeros y constancia de ambos envíos; el sistema emite la estadística de accidentes por convenio y período
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-029 · Aviso de demandas y reclamos al operador de pasajeros
 
