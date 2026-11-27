@@ -1,7 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
-// Puerto propio para los e2e: no choca con `pnpm dev` (5173) ni con otro worktree que tenga la web levantada.
-const puerto = Number(process.env.PUERTO_E2E ?? 5199);
+// Puerto propio para los e2e: no choca con `pnpm dev` (5173), con otro worktree que tenga la web levantada
+// ni con otros proyectos de la máquina (el 5199 lo usaba uno).
+const puerto = Number(process.env.PUERTO_E2E ?? 5741);
 const enCI = Boolean(process.env.CI);
 
 export default defineConfig({
