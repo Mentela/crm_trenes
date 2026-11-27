@@ -4,9 +4,18 @@
 // Una ruta sin permiso declarado lanza al registrarse. El plugin autentica (401), comprueba que algún rol permite
 // la acción (403) y audita las consultas de los roles con consulta auditada (CNRT, técnico 10.2). El alcance sobre
 // el recurso concreto (empresa, línea y ramal) lo aplica la capa de aplicación con `exigir()` o `filtroDeAlcance()`.
+// Con `asignacionesDeRed`, el alcance por ramal de los subcontratistas de ramal se achica a lo que les asigna la red
+// ferroviaria, consultada una vez por request al armar `usuario.alcance` (ADR 0009 §4, REQ-RED-006).
 
-import { aProblema, ErrorDeDominio, prohibido } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import {
+  ALCANCE_VACIO,
+  type AsignacionesDeRed,
+  alcanceSegunRed,
+  type Conexion,
+  sonRamalesAsignados,
+} from "./asignaciones.ts";
 import { ACCIONES, type Accion, consultaAuditada, rolPermite, type Usuario } from "./permisos.ts";
 import type { Verificador } from "./verificador.ts";
 import { noAutenticado } from "./verificador.ts";
@@ -37,7 +46,54 @@ export type OpcionesIdentidad = {
   verificar: Verificador;
   /** Obligatoria: la app la conecta con la auditoría. Si falla, la consulta no se responde. */
   auditarConsulta: (consulta: ConsultaAuditable) => Promise<void>;
+  /** Alcance por ramal derivado de la red (ADR 0009 §4). Sin esto, el alcance es el del token. */
+  asignacionesDeRed?: OpcionesAsignacionesDeRed;
 };
+
+export type OpcionesAsignacionesDeRed = {
+  /** La implementación de `modulos/red-ferroviaria`, inyectada por la app. */
+  asignaciones: AsignacionesDeRed;
+  /** El ejecutor con el que la implementación lee (el `Kysely` de la app). */
+  conexion: Conexion;
+  /** De dónde sale la fecha de vigencia de la consulta. Por omisión, el reloj del sistema. */
+  reloj?: Reloj;
+  /** Tope de espera de la consulta; al vencer, el alcance queda vacío. Por omisión, 2 segundos. */
+  timeoutMs?: number;
+};
+
+/**
+ * Empresas cuyo alcance por ramal se deriva de la red: los subcontratistas de ramal (contrato 21.1 y 21.2). Con
+ * otro rol además, igual se deriva: la red solo achica el alcance, así que ante la duda se restringe.
+ */
+const alcanceDeRedPara = (usuario: Usuario) => usuario.roles.includes("subcontratista");
+
+/** Achica el alcance del usuario a lo que le asigna la red. Si la consulta falla, el alcance queda vacío. */
+async function conAlcanceDeRed(
+  request: FastifyRequest,
+  usuario: Usuario,
+  opciones: OpcionesAsignacionesDeRed,
+): Promise<Usuario> {
+  const fecha = (opciones.reloj ?? relojDelSistema).ahora();
+  let tope: NodeJS.Timeout | undefined;
+  try {
+    const vencida = new Promise<never>((_, rechazarTope) => {
+      tope = setTimeout(
+        () => rechazarTope(new Error("las asignaciones de red no respondieron a tiempo")),
+        opciones.timeoutMs ?? 2000,
+      );
+    });
+    const consulta = opciones.asignaciones.ramalesAsignados(opciones.conexion, { empresa: usuario.empresa, fecha });
+    const asignados: unknown = await Promise.race([consulta, vencida]);
+    if (!sonRamalesAsignados(asignados)) throw new Error("respuesta mal formada de las asignaciones de red");
+    return { ...usuario, alcance: alcanceSegunRed(usuario.alcance, asignados) };
+  } catch (error) {
+    // Se niega, nunca se abre: sin la red no se sabe qué ramales le tocan.
+    request.log.error({ err: error, empresa: usuario.empresa }, "no se pudo derivar el alcance de la red");
+    return { ...usuario, alcance: ALCANCE_VACIO };
+  } finally {
+    clearTimeout(tope);
+  }
+}
 
 function esPermisoValido(permiso: unknown): permiso is PermisoDeRuta {
   if (permiso === "publico") return true;
@@ -93,6 +149,9 @@ const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
       throw error;
     }
     if (!rolPermite(usuario, permiso.accion)) return rechazar(request, reply, prohibido(), true);
+    if (opciones.asignacionesDeRed && alcanceDeRedPara(usuario)) {
+      usuario = await conAlcanceDeRed(request, usuario, opciones.asignacionesDeRed);
+    }
 
     request.usuario = usuario;
     if (permiso.accion === "leer" && consultaAuditada(usuario)) {
