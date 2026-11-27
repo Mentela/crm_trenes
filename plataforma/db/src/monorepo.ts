@@ -5,7 +5,15 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type pg from "pg";
-import { ErrorDeMigracion, type FuenteDeMigraciones, type MigracionAplicada, migrar } from "./migrador.ts";
+import { type EntornoDeMigracion, urlDeMigracion } from "./credenciales.ts";
+import {
+  ErrorDeMigracion,
+  type FuenteDeMigraciones,
+  type MigracionAplicada,
+  migracionesFaltantes,
+  migrar,
+} from "./migrador.ts";
+import { crearPool } from "./pool.ts";
 
 type Paquete = { nombre: string; dependencias: string[]; fuente?: FuenteDeMigraciones };
 
@@ -70,7 +78,37 @@ export async function descubrirFuentes(raiz: string): Promise<FuenteDeMigracione
   return orden;
 }
 
-/** Aplica las migraciones pendientes de todo el monorepo. */
-export async function migrarMonorepo(pool: pg.Pool, raiz: string): Promise<MigracionAplicada[]> {
-  return migrar(pool, await descubrirFuentes(raiz));
+export type OpcionesDeMigracion = {
+  /** De dónde leer `DATABASE_URL_MIGRACION`, `DATABASE_URL` y `NODE_ENV`; por defecto, `process.env`. */
+  entorno?: EntornoDeMigracion;
+  /** Dónde avisar que se migra con `DATABASE_URL` por falta de la credencial del migrador. */
+  avisar?: (aviso: string) => void;
+};
+
+/**
+ * Aplica las migraciones pendientes de todo el monorepo.
+ * - `migrarMonorepo(raiz)`: con la credencial del migrador (`urlDeMigracion()`, ADR 0011). Es lo que usa `db:migrar`.
+ * - `migrarMonorepo(pool, raiz)`: con un pool ya abierto, que tiene que ser el del migrador.
+ */
+export async function migrarMonorepo(raiz: string, opciones?: OpcionesDeMigracion): Promise<MigracionAplicada[]>;
+export async function migrarMonorepo(pool: pg.Pool, raiz: string): Promise<MigracionAplicada[]>;
+export async function migrarMonorepo(
+  poolORaiz: pg.Pool | string,
+  raizUOpciones: string | OpcionesDeMigracion = {},
+): Promise<MigracionAplicada[]> {
+  if (typeof poolORaiz !== "string") return migrar(poolORaiz, await descubrirFuentes(raizUOpciones as string));
+
+  const { entorno, avisar } = raizUOpciones as OpcionesDeMigracion;
+  const fuentes = await descubrirFuentes(poolORaiz);
+  const pool = crearPool({ url: urlDeMigracion(entorno, avisar), max: 1 });
+  try {
+    return await migrar(pool, fuentes);
+  } finally {
+    await pool.end();
+  }
+}
+
+/** Las migraciones del monorepo que faltan aplicar, sin aplicarlas (el worker y la API, con la credencial de la aplicación). */
+export async function migracionesPendientes(pool: pg.Pool, raiz: string): Promise<MigracionAplicada[]> {
+  return migracionesFaltantes(pool, await descubrirFuentes(raiz));
 }
