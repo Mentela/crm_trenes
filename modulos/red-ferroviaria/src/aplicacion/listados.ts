@@ -64,7 +64,8 @@ export const importacionInvalida = (errores: { campo: string; mensaje: string }[
     errores,
   });
 
-function validar(entrada: DatosDeImportacion): DatosDeImportacion {
+/** Valida la entrada de una importación de un listado del pliego (la reutiliza la del anexo III). */
+export function validarImportacion(entrada: DatosDeImportacion): DatosDeImportacion {
   const e = (typeof entrada === "object" && entrada !== null ? entrada : {}) as Record<string, unknown>;
   const errores: { campo: string; mensaje: string }[] = [];
   if (typeof e.linea !== "string" || !RE_CODIGO.test(e.linea)) {
@@ -122,7 +123,7 @@ export async function importarListadoDeRamales<E>(
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
 ): Promise<ResultadoDeImportacion> {
-  const { linea, archivo, contenido, vigenteDesde } = validar(entrada);
+  const { linea, archivo, contenido, vigenteDesde } = validarImportacion(entrada);
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
 

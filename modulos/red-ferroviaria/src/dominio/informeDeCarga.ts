@@ -29,6 +29,9 @@ export const MOTIVOS_DE_CARGA = [
   "km-via-distinto",
   "fuera-de-la-concesion",
   "total-desconocido",
+  "ramal-desconocido",
+  "valor-no-reconocido",
+  "sin-dato",
 ] as const;
 export type MotivoDeCarga = (typeof MOTIVOS_DE_CARGA)[number];
 

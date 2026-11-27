@@ -8,15 +8,30 @@ import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
   type CambiosDeBien,
+  type CambiosDeOcupacion,
+  type CambiosDeRelevamiento,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
   type EntradaDeBien,
   editarBien,
+  editarOcupacion,
+  editarRelevamiento,
   type FiltroDeBienes,
+  type FiltroDeOcupaciones,
+  type FiltroDeRelevamientos,
   importarAnexo,
   leerBien,
+  leerOcupacion,
+  leerRelevamiento,
   listarBienes,
+  listarOcupaciones,
+  listarRelevamientos,
+  type NuevaOcupacion,
+  type NuevoRelevamiento,
+  ocupacionDelInmueble,
   registrarBien,
+  registrarOcupacion,
+  registrarRelevamiento,
   versionesDeBien,
 } from "../aplicacion/index.ts";
 import {
@@ -34,6 +49,21 @@ import {
   paginaDeBienes,
   parametroId,
 } from "./esquemas.ts";
+import {
+  cambiosDeOcupacion,
+  cambiosDeRelevamiento,
+  erroresDeEscrituraDelRelevamiento,
+  erroresDeLecturaDelRelevamiento,
+  ocupacionDelInmueble as esquemaDeOcupacionDelInmueble,
+  filtroDeOcupaciones,
+  filtroDeRelevamientos,
+  nuevaOcupacion,
+  nuevoRelevamiento,
+  ocupacion,
+  paginaDeOcupaciones,
+  paginaDeRelevamientos,
+  relevamiento,
+} from "./esquemasDeRelevamiento.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las consultas de la red y, en los tests, el reloj. */
 export type DependenciasDelModuloDeBienes = DependenciasDeBienes;
@@ -42,6 +72,10 @@ const INVENTARIO = "/bienes/inventario";
 const TAGS = ["Bienes · maestro"];
 const IMPORTACIONES = "/bienes/importaciones";
 const TAGS_DE_IMPORTACION = ["Bienes · anexos del PBCP"];
+const RELEVAMIENTOS = "/bienes/relevamientos";
+const TAGS_DE_RELEVAMIENTO = ["Bienes · informe conjunto"];
+const OCUPACIONES = "/bienes/ocupaciones";
+const TAGS_DE_OCUPACION = ["Bienes · ocupación de los inmuebles"];
 
 export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes): FastifyPluginAsync {
   return async function bienes(app) {
@@ -152,6 +186,165 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) =>
         reply.status(201).send(await importarAnexo(dependencias, usuarioDe(request), request.body)),
+    );
+
+    // Relevamiento de los bienes transferidos para el informe conjunto (REQ-BIE-003).
+    const leerRelevamientos = { accion: "leer", recurso: "bienes.relevamiento" } as const;
+    const escribirRelevamientos = { accion: "escribir", recurso: "bienes.relevamiento" } as const;
+
+    app.get<{ Querystring: FiltroDeRelevamientos }>(
+      RELEVAMIENTOS,
+      {
+        config: { permiso: leerRelevamientos },
+        schema: {
+          summary: "Bienes transferidos con su relevamiento o «no relevada» (REQ-BIE-003)",
+          description:
+            "El borrador del informe conjunto de la transición (contrato 6.1.1): cada bien transferido vigente que el " +
+            "usuario puede ver, con su existencia, estados, contratos y gravámenes, fecha y responsable. Filtra por el " +
+            "alcance en la consulta; paginado por id del bien.",
+          tags: TAGS_DE_RELEVAMIENTO,
+          querystring: filtroDeRelevamientos,
+          response: { 200: paginaDeRelevamientos, ...erroresDeLecturaDelRelevamiento },
+        },
+      },
+      (request) => listarRelevamientos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: NuevoRelevamiento }>(
+      RELEVAMIENTOS,
+      {
+        config: { permiso: escribirRelevamientos },
+        schema: {
+          summary: "Alta del relevamiento de un bien transferido (REQ-BIE-003)",
+          description:
+            "Existencia (verificada, faltante o no relevada), estado físico y jurídico, contratos y gravámenes, fecha " +
+            "y responsable (contrato 6.1.1, 6.1.4 a 6.1.6). Uno por bien: el segundo es un 409.",
+          tags: TAGS_DE_RELEVAMIENTO,
+          body: nuevoRelevamiento,
+          response: { 201: relevamiento, ...erroresDeEscrituraDelRelevamiento },
+        },
+      },
+      async (request, reply) => {
+        const creado = await registrarRelevamiento(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${RELEVAMIENTOS}/${creado.id}`).send(creado);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${RELEVAMIENTOS}/:id`,
+      {
+        config: { permiso: leerRelevamientos },
+        schema: {
+          summary: "Un relevamiento (REQ-BIE-003)",
+          tags: TAGS_DE_RELEVAMIENTO,
+          params: parametroId,
+          response: { 200: relevamiento, ...erroresDeLecturaDelRelevamiento },
+        },
+      },
+      (request) => leerRelevamiento(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<{ Params: { id: string }; Body: CambiosDeRelevamiento }>(
+      `${RELEVAMIENTOS}/:id`,
+      {
+        config: { permiso: escribirRelevamientos },
+        schema: {
+          summary: "Cambio de un relevamiento (REQ-BIE-003)",
+          description: "Con una `version` vieja, 409. La empresa y el bien no cambian.",
+          tags: TAGS_DE_RELEVAMIENTO,
+          params: parametroId,
+          body: cambiosDeRelevamiento,
+          response: { 200: relevamiento, ...erroresDeEscrituraDelRelevamiento },
+        },
+      },
+      (request) => editarRelevamiento(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    // Ocupación de los inmuebles (REQ-BIE-004). Ninguna de estas rutas devuelve la identidad del ocupante.
+    const leerOcupaciones = { accion: "leer", recurso: "bienes.ocupacion" } as const;
+    const escribirOcupaciones = { accion: "escribir", recurso: "bienes.ocupacion" } as const;
+
+    app.get<{ Querystring: FiltroDeOcupaciones }>(
+      OCUPACIONES,
+      {
+        config: { permiso: leerOcupaciones },
+        schema: {
+          summary: "Ocupaciones de los inmuebles que el usuario puede ver (REQ-BIE-004)",
+          description:
+            "Filtra por el alcance en la consulta, sobre la ocupación y sobre su inmueble; paginado por id. Sin la " +
+            "identidad de los ocupantes.",
+          tags: TAGS_DE_OCUPACION,
+          querystring: filtroDeOcupaciones,
+          response: { 200: paginaDeOcupaciones, ...erroresDeLecturaDelRelevamiento },
+        },
+      },
+      (request) => listarOcupaciones(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: NuevaOcupacion }>(
+      OCUPACIONES,
+      {
+        config: { permiso: escribirOcupaciones },
+        schema: {
+          summary: "Alta de una ocupación de un inmueble (REQ-BIE-004)",
+          description:
+            "Contrato 6.1.2: zona (polígono o tramo de ramal y km) y carácter, obligatorios; la identidad del ocupante " +
+            "es opcional, se guarda reservada y la respuesta no la incluye.",
+          tags: TAGS_DE_OCUPACION,
+          body: nuevaOcupacion,
+          response: { 201: ocupacion, ...erroresDeEscrituraDelRelevamiento },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarOcupacion(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${OCUPACIONES}/${creada.id}`).send(creada);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${OCUPACIONES}/:id`,
+      {
+        config: { permiso: leerOcupaciones },
+        schema: {
+          summary: "Una ocupación, sin la identidad del ocupante (REQ-BIE-004)",
+          tags: TAGS_DE_OCUPACION,
+          params: parametroId,
+          response: { 200: ocupacion, ...erroresDeLecturaDelRelevamiento },
+        },
+      },
+      (request) => leerOcupacion(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<{ Params: { id: string }; Body: CambiosDeOcupacion }>(
+      `${OCUPACIONES}/:id`,
+      {
+        config: { permiso: escribirOcupaciones },
+        schema: {
+          summary: "Cambio de una ocupación (REQ-BIE-004)",
+          description:
+            "La empresa no cambia nunca; un ramal nuevo en la zona tiene que estar en el alcance. Con una `version` " +
+            "vieja, 409. `ocupante` reemplaza la identidad reservada (o la borra con `null`) sin devolverla.",
+          tags: TAGS_DE_OCUPACION,
+          params: parametroId,
+          body: cambiosDeOcupacion,
+          response: { 200: ocupacion, ...erroresDeEscrituraDelRelevamiento },
+        },
+      },
+      (request) => editarOcupacion(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${INVENTARIO}/:id/ocupacion`,
+      {
+        config: { permiso: leerOcupaciones },
+        schema: {
+          summary: "Estado de ocupación de un inmueble: libre, ocupado o sin relevar (REQ-BIE-004)",
+          tags: TAGS_DE_OCUPACION,
+          params: parametroId,
+          response: { 200: esquemaDeOcupacionDelInmueble, ...erroresDeLecturaDelRelevamiento },
+        },
+      },
+      (request) => ocupacionDelInmueble(dependencias, usuarioDe(request), request.params.id),
     );
   };
 }

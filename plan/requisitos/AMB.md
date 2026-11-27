@@ -101,7 +101,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: En cada retiro; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). El pliego no cita la ley de residuos peligrosos: el comprobante que cierra un retiro peligroso es lectura propia («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada retiro registra tipo de residuo (catálogo con marca de peligroso), cantidad y unidad, origen (obra, ramal y km), transportista y destino de disposición final; un retiro de residuo peligroso no se cierra sin el certificado de disposición final adjunto con huella; el sistema totaliza por tipo, origen y período
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-012 · Gestión social: comunidades, convenios, permisos de paso y reclamos
 
@@ -110,7 +110,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). El registro de reclamos de la comunidad con respuesta sale de las normas de desempeño de la IFC, que el contrato adopta sin detallar («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada reunión, convenio o permiso de paso queda con fecha, ubicación (ramal y km), partes y documento (acta, minuta o convenio) con huella; un convenio o permiso de paso con vencimiento abre un reloj que avisa antes; cada reclamo de la comunidad tiene fecha de recepción, ubicación, estado y respuesta fechada, y un reclamo sin respuesta pasado el plazo configurado genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-013 · Desvíos y acciones correctivas con verificación de eficacia
 

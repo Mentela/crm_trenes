@@ -75,7 +75,7 @@ export type TablasDeRedFerroviaria = {
   "red_ferroviaria.importaciones": {
     id: GeneratedAlways<string>;
     linea: ColumnType<string, string, never>;
-    listado: ColumnType<"ramales", "ramales", never>;
+    listado: ColumnType<"ramales" | "anexo-iii", "ramales" | "anexo-iii", never>;
     archivo: ColumnType<string, string, never>;
     huella: ColumnType<string, string, never>;
     vigente_desde: Fecha;
@@ -135,6 +135,37 @@ export type TablasDeRedFerroviaria = {
     tipo: ColumnType<string, string, never>;
     autorizacion_acto: ColumnType<string | null, string | null, never>;
     autorizacion_fecha: ColumnType<Date | string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Filas cargadas de las tablas de clase de vía del anexo III (REQ-RED-008 y REQ-RED-009). */
+  "red_ferroviaria.filas_del_anexo_iii": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    observaciones: ColumnType<string[], string[], never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Capas de atributos de la vía por segmento ramal + km, versionadas (REQ-RED-008). */
+  "red_ferroviaria.segmentos_de_capa": {
+    id: GeneratedAlways<string>;
+    /** El segmento del que es versión: el id de la primera (la base lo completa en la primera). */
+    segmento_id: ColumnType<string, string | undefined, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    capa: ColumnType<string, string, never>;
+    via: ColumnType<string, string | undefined, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    valor: ColumnType<unknown, string, never>;
+    fila_del_anexo_iii_id: ColumnType<string | null, string | null | undefined, never>;
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
