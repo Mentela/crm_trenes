@@ -27,6 +27,7 @@ import type {
 } from "./dominio/incidentes.ts";
 import type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
+import type { ClaseDeDocumentoDePedido, OrigenDeDocumento, PlazoDelPedido } from "./dominio/pedidos.ts";
 import type { EstadoDeRemediacion } from "./dominio/remediacion.ts";
 import type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
@@ -60,6 +61,12 @@ export type {
 } from "./dominio/incidentes.ts";
 export type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 export type { Clasificacion as ClasificacionDePasivoDetectado } from "./dominio/pasivosDetectados.ts";
+export type {
+  ClaseDeDocumentoDePedido,
+  OrigenDeDocumento as OrigenDeDocumentoDePedido,
+  PlazoDelPedido,
+  UnidadDePlazo as UnidadDePlazoDelPedido,
+} from "./dominio/pedidos.ts";
 export type { ClaseDeDocumentoDeCierre, EstadoDeRemediacion } from "./dominio/remediacion.ts";
 export type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
@@ -114,6 +121,9 @@ export const EVENTOS_DE_AMBIENTE = {
   reclamoActualizado: { tipo: "ambiente.reclamo-de-la-comunidad-actualizado", version: 1 },
   reclamoRespondido: { tipo: "ambiente.reclamo-de-la-comunidad-respondido", version: 1 },
   reclamoSinRespuesta: { tipo: "ambiente.reclamo-de-la-comunidad-sin-respuesta", version: 1 },
+  pedidoDeInformacionRegistrado: { tipo: "ambiente.pedido-de-informacion-registrado", version: 1 },
+  pedidoDeInformacionActualizado: { tipo: "ambiente.pedido-de-informacion-actualizado", version: 1 },
+  documentoAgregadoAlPedido: { tipo: "ambiente.documento-agregado-al-pedido-de-informacion", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -654,4 +664,48 @@ export type EventoReclamoRespondido = Evento<"ambiente.reclamo-de-la-comunidad-r
 export type EventoReclamoSinRespuesta = Evento<
   "ambiente.reclamo-de-la-comunidad-sin-respuesta",
   DatosReclamoSinRespuesta
+>;
+
+/** Un pedido de información de la AC con su plazo (REQ-AMB-017). Línea y ramal, `null` si es de toda la empresa. */
+export type DatosPedidoDeInformacion = {
+  pedidoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  /** ISO 8601 con zona horaria. */
+  recibidoEn: string;
+  /** Nota o expediente de la AC (quién lo pide no se publica: puede ser el nombre de un funcionario). */
+  referencia: string | null;
+  plazo: PlazoDelPedido;
+  /** ISO 8601 con zona horaria: el último instante dentro del plazo. */
+  venceEn: string;
+  conservarHasta: string;
+};
+
+/** Un documento del módulo vinculado a la respuesta de un pedido, con su huella (REQ-AMB-017). */
+export type DatosDocumentoDePedido = {
+  pedidoId: string;
+  documentoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  clase: ClaseDeDocumentoDePedido;
+  origen: OrigenDeDocumento;
+  /** El registro del módulo de donde sale; `null` si se subió para el pedido. */
+  origenId: string | null;
+  /** SHA-256 del archivo. */
+  huella: string;
+};
+
+export type EventoPedidoDeInformacionRegistrado = Evento<
+  "ambiente.pedido-de-informacion-registrado",
+  DatosPedidoDeInformacion
+>;
+export type EventoPedidoDeInformacionActualizado = Evento<
+  "ambiente.pedido-de-informacion-actualizado",
+  DatosPedidoDeInformacion & Cambios
+>;
+export type EventoDocumentoAgregadoAlPedido = Evento<
+  "ambiente.documento-agregado-al-pedido-de-informacion",
+  DatosDocumentoDePedido
 >;
