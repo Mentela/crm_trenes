@@ -3,8 +3,11 @@
 // implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
 
+export type { Anexo } from "./dominio/anexos.ts";
+export { ANEXOS } from "./dominio/anexos.ts";
 export type {
   ActoDeAfectacion,
   ClaseDeBien,
@@ -18,6 +21,7 @@ export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/biene
 export const EVENTOS_DE_BIENES = {
   bienRegistrado: { tipo: "bienes.bien-registrado", version: 1 },
   bienModificado: { tipo: "bienes.bien-modificado", version: 1 },
+  anexoImportado: { tipo: "bienes.anexo-importado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -40,6 +44,11 @@ export type DatosBienRegistrado = {
   actoDeAfectacion: ActoDeAfectacion | null;
   /** El tramo del anexo I que contiene el km (`ConsultasDeRed`); `null` sin km o si entró por el acto de afectación. */
   tramoId: string | null;
+  /**
+   * Solo en un bien de los anexos del PBCP que no se pudo ubicar (REQ-BIE-002): va por línea, sin ramal, km ni
+   * coordenadas. Los demás bienes no llevan el campo.
+   */
+  sinUbicar?: true;
   /** `usuario:<id>` de quien hizo el cambio. */
   autor: string;
   /** ISO 8601: desde cuándo rige esta versión. */
@@ -51,8 +60,41 @@ export type DatosBienModificado = DatosBienRegistrado & {
   cambios: string[];
 };
 
+/** Qué pasó con las filas de un anexo importado (REQ-BIE-002). */
+export type ResumenDeFilasDelAnexo = {
+  /** Filas de datos del archivo (sin el encabezado ni las notas). */
+  leidas: number;
+  /** Bienes nuevos de esta importación. */
+  cargadas: number;
+  /** Filas que ya eran un bien de una importación anterior: no se duplican. */
+  yaCargadas: number;
+  /** De los bienes del archivo (nuevos o ya cargados), cuántos quedaron sin ubicar y cuántos repiten otro. */
+  sinUbicar: number;
+  duplicadas: number;
+  /** No son bienes transferidos: totales y equipos de la circular 5, consulta 111. */
+  excluidas: number;
+  /** No se cargan: no se pueden leer o ya están cargadas con otros datos. */
+  rechazadas: number;
+};
+
+/** Una importación de un anexo del PBCP (REQ-BIE-002), tal como se publica. */
+export type DatosAnexoImportado = {
+  importacionId: string;
+  empresaId: string;
+  linea: string;
+  anexo: Anexo;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  filas: ResumenDeFilasDelAnexo;
+  /** Los bienes que dio de alta esta importación (cada uno publicó su `bienes.bien-registrado`). */
+  bienesNuevos: string[];
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
+export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
 
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): el maestro de bienes no tiene datos personales. */
 export const RESERVADOS_DE_BIENES = {} as const;

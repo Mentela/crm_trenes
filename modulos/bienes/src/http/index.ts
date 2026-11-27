@@ -8,10 +8,12 @@ import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
   type CambiosDeBien,
+  type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
   type EntradaDeBien,
   editarBien,
   type FiltroDeBienes,
+  importarAnexo,
   leerBien,
   listarBienes,
   registrarBien,
@@ -22,9 +24,12 @@ import {
   cambiosDeBien,
   consultaALaFecha,
   erroresDeEscritura,
+  erroresDeImportacion,
   erroresDeLectura,
   versionesDeBien as esquemaDeVersiones,
   filtroDeBienes,
+  informeDeImportacion,
+  nuevaImportacion,
   nuevoBien,
   paginaDeBienes,
   parametroId,
@@ -35,6 +40,8 @@ export type DependenciasDelModuloDeBienes = DependenciasDeBienes;
 
 const INVENTARIO = "/bienes/inventario";
 const TAGS = ["Bienes · maestro"];
+const IMPORTACIONES = "/bienes/importaciones";
+const TAGS_DE_IMPORTACION = ["Bienes · anexos del PBCP"];
 
 export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes): FastifyPluginAsync {
   return async function bienes(app) {
@@ -124,6 +131,26 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         },
       },
       (request) => editarBien(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.post<{ Body: DatosDeImportacionDeAnexo }>(
+      IMPORTACIONES,
+      {
+        config: { permiso: escribir },
+        schema: {
+          summary: "Importación de un anexo 1, 2 o 3 del PBCP como bienes transferidos (REQ-BIE-002)",
+          description:
+            "Cada fila queda como un bien transferido de la empresa del usuario y de la línea, con su origen (línea, " +
+            "anexo, página y fila). Las filas que no se pueden ubicar y las que repiten otra (la misma patente, o el " +
+            "mismo nombre y coordenadas) entran marcadas; los equipos que no figuran en los anexos (circular 5, " +
+            "consulta 111) no se dan de alta. Importar dos veces el mismo archivo no duplica bienes.",
+          tags: TAGS_DE_IMPORTACION,
+          body: nuevaImportacion,
+          response: { 201: informeDeImportacion, ...erroresDeImportacion },
+        },
+      },
+      async (request, reply) =>
+        reply.status(201).send(await importarAnexo(dependencias, usuarioDe(request), request.body)),
     );
   };
 }
