@@ -55,6 +55,7 @@ import {
   punto,
   version,
 } from "./esquemas.ts";
+import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 
@@ -328,5 +329,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDePasivosDetectados(app, dependencias);
     // Remediación de los pasivos a cargo del concesionario, con su cierre y el listado de abiertos (T1-50).
     registrarRutasDeRemediaciones(app, dependencias);
+    // Inspecciones y monitoreo, desvíos y acciones correctivas con verificación de eficacia (T1-51).
+    registrarRutasDeInspecciones(app, dependencias);
   };
 }

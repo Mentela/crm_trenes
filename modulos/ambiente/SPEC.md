@@ -6,12 +6,12 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, con la subida de evidencias en `evidencias.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y la alerta de las remediaciones vencidas), que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y las alertas de las remediaciones y las acciones correctivas vencidas), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -24,7 +24,7 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
 - `toleranciaDeCoincidenciaKm` (opcional): la tolerancia en km con que se proponen las coincidencias de un pasivo detectado con la línea de base aprobada, entre 0 y 10 (0,1 km si no se pasa; «Interpretación: validar con el asesor»). `apps/api` todavía no la lee de su configuración: usa la de omisión.
 
-El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) `ambiente.vencimiento-de-documentos` (`27 * * * *`) y `ambiente.remediacion-vencida` (`37 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
+El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) `ambiente.vencimiento-de-documentos` (`27 * * * *`) `ambiente.remediacion-vencida` (`37 * * * *`) y `ambiente.accion-correctiva-vencida` (`47 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
 
 ## Línea de base (REQ-AMB-001, REQ-AMB-002)
 
@@ -78,6 +78,14 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Vencida**: la fecha comprometida pasó sin remediar (desde el día siguiente, hora argentina). La lectura y el listado la muestran (`vencida`, y el filtro `vencida=true` en SQL). La tarea `ambiente.remediacion-vencida` deja la alerta una vez por plan y fecha comprometida (`avisos_remediacion`): una fecha nueva que también vence avisa otra vez.
 - **Pasivos abiertos** (`GET …/pasivos-abiertos?linea=&corte=`): por línea, a una fecha de corte (hoy si no se pasa; no futura), los pasivos a cargo del concesionario según su clasificación vigente detectados hasta el fin de ese día y no remediados a esa fecha (sin plan, con plan abierto o remediados después), con su plan si ya existía al corte (`vencidaAlCorte`, `estadoActual`). Ordenados por ramal y km, hasta 2.000; `formato=csv` da un CSV con una fila por pasivo.
 
+## Inspecciones, desvíos y acciones correctivas (REQ-AMB-009, REQ-AMB-013)
+
+- **Inspección o monitoreo** (`POST /ambiente/inspecciones`; contrato 19.3.1 y 19.3.2, técnico 17.1.2, 19.2.4 y 25.4.1.4.1.1): `realizadaEl` (no futura), `responsable`, ubicación por `linea`, `ramal` y `km` (en el eje del ramal a esa fecha) con `sitio` `traza`, `obra` u `obrador` (y su `sitioNombre`), `ambito` (`obra`, `trafico` o `mantenimiento`), `aspecto` del catálogo versionado vigente a la fecha (`GET /ambiente/inspecciones/aspectos`; la versión queda en `catalogoVersion`), `resultado` (`conforme` o `no_conforme`), `observaciones` (obligatorias en un «no conforme») y al menos una evidencia (PDF, JPEG o PNG) que va al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo, bajo `ambiente/inspecciones/<id>/`. `legajoId` vincula el legajo ambiental del contratista (REQ-AMB-014), de la empresa del usuario, y el listado filtra por él. La empresa es la del usuario; la línea y el ramal, de su alcance.
+- **Desvío** (contrato 19.6.3): un «no conforme» abre uno en la misma transacción, con lo encontrado como descripción y la fecha de la inspección. Está `cerrado` cuando tiene al menos una acción y todas están cerradas; si no, `abierto`.
+- **Acción correctiva** (`POST /ambiente/acciones-correctivas`; contrato 19.6.4): sobre un desvío de la empresa del usuario y en su alcance (si no, 404), con `analisisDeCausa`, `descripcion`, `responsable` y `fechaImplementacion` (no anterior al desvío). Entra `abierta` en la ronda 1; se edita solo abierta. `POST …/:id/implementacion` la pasa a `implementada` solo con evidencia de la ronda (422 sin ella, 409 `accion-no-abierta` si no está abierta). `POST …/:id/verificacion` registra fecha, autor (el usuario) y resultado sobre una implementada (409 `accion-no-implementada` si no): `eficaz` la cierra; `no_eficaz` (con observaciones) la reabre en la ronda siguiente, que se implementa con evidencia nueva. La base rechaza «implementada» sin evidencia de la ronda, «cerrada» sin una verificación eficaz de la ronda y cualquier cambio de una cerrada.
+- **Vencida**: abierta con la fecha de implementación pasada (desde el día siguiente, hora argentina). La lectura y el listado la muestran (`vencida`, filtro `vencida=true` en SQL). La tarea `ambiente.accion-correctiva-vencida` deja la alerta una vez por acción y fecha (`avisos_accion_correctiva`).
+- **Edición de la inspección** (`PATCH` con `version`): responsable, ubicación, ámbito y contratista. Lo constatado (fecha, aspecto, resultado y observaciones) y las evidencias no cambian (la base también lo rechaza). Si cambian la línea o el ramal, la ubicación nueva pasa por `exigir` y el desvío y sus acciones la siguen en la misma transacción, auditados y publicados.
+
 ## Avisos de vencimiento
 
 La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
@@ -118,6 +126,17 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 | `GET /ambiente/remediaciones/pasivos-abiertos` | leer `ambiente.remediacion` | Pasivos abiertos a cargo del concesionario por `linea` (obligatoria) a la fecha `corte`, filtrados por el alcance en SQL; `formato=csv` |
 | `GET`, `PATCH /ambiente/remediaciones/:id` | `ambiente.remediacion` | Plan con su pasivo y su evidencia; edición con `version` (409 si es vieja o si ya está remediado) |
 | `POST /ambiente/remediaciones/:id/cierre` | escribir `ambiente.remediacion` | Cierre con fotos con huella e informe o análisis si el plan lo pide; pasa a `remediada` |
+| `GET /ambiente/inspecciones` | leer `ambiente.inspeccion` | Inspecciones filtradas por el alcance en SQL y por `linea`, `ramal`, `legajoId` (contratista), `ambito`, `aspecto`, `resultado`, `sitio`, `desde` y `hasta`, paginadas por id |
+| `POST /ambiente/inspecciones` | escribir `ambiente.inspeccion` | Alta con evidencias con huella; un «no conforme» abre el desvío |
+| `GET /ambiente/inspecciones/aspectos` | leer `ambiente.inspeccion` | Catálogo de aspectos vigente a `fecha` (hoy si no se pasa) |
+| `GET`, `PATCH /ambiente/inspecciones/:id` | `ambiente.inspeccion` | Inspección con sus evidencias y su desvío; edición con `version` de responsable, ubicación, ámbito y contratista |
+| `GET /ambiente/desvios` | leer `ambiente.desvio` | Desvíos filtrados por el alcance en SQL y por `linea`, `ramal` y `estado`, paginados por id |
+| `GET /ambiente/desvios/:id` | leer `ambiente.desvio` | Desvío con sus acciones correctivas |
+| `GET /ambiente/acciones-correctivas` | leer `ambiente.accion-correctiva` | Acciones filtradas por el alcance en SQL y por `desvioId`, `linea`, `ramal`, `estado` y `vencida`, paginadas por id |
+| `POST /ambiente/acciones-correctivas` | escribir `ambiente.accion-correctiva` | Crea la acción sobre un desvío de la empresa del usuario y en su alcance |
+| `GET`, `PATCH /ambiente/acciones-correctivas/:id` | `ambiente.accion-correctiva` | Acción con su evidencia y sus verificaciones; edición de una abierta con `version` |
+| `POST /ambiente/acciones-correctivas/:id/implementacion` | escribir `ambiente.accion-correctiva` | Pasa a `implementada` con evidencia de la ronda |
+| `POST /ambiente/acciones-correctivas/:id/verificacion` | escribir `ambiente.accion-correctiva` | Verificación de eficacia: `eficaz` la cierra, `no_eficaz` la reabre |
 
 ## Datos
 
@@ -128,6 +147,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 - Los documentos con vencimiento (migración `0004-documentos-con-vencimiento.sql`): `versiones_sgas`, `licencias` y `legajos_ambientales` llevan `empresa_id` (las licencias también `linea` y `ramal`; los legajos, si los tienen) con índice; la base rechaza cambiar el documento de respaldo (`ambiente.documento_inmutable()`), cualquier cambio de una versión del SGAS salvo su presentación, una sola vez (`ambiente.version_sgas_inmutable()`), y cualquier `UPDATE` de los documentos de legajo, las asignaciones y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre las versiones del SGAS, las licencias y los legajos, y `select` e `insert` sobre el resto.
 - Los pasivos detectados (migración `0005-pasivos-detectados.sql`): `pasivos_detectados` lleva `empresa_id`, `linea` y `ramal` con índice, la clasificación con su fundamento, quién y cuándo, el pasivo y la versión vinculados y `aviso_vence_en`; la base exige que una clasificación lleve fundamento, que solo el «incluido» lleve pasivo vinculado y que solo el «preexistente no conocido» lleve vencimiento del aviso, y rechaza el cambio de empresa. `crm_app` tiene `select`, `insert` y `update`.
 - La remediación (migración `0006-remediacion-de-pasivos.sql`): `remediaciones_pasivos` (una por pasivo detectado) y `avisos_remediacion` llevan `empresa_id`, `linea` y `ramal` con índice, y `evidencias_remediacion`, `empresa_id`. La base exige que «remediada» lleve fecha, autor y hora del cierre (y solo ella), que una foto de evidencia lleve su captura, un aviso por plan y fecha comprometida, rechaza el cambio de empresa, cualquier cambio de un plan remediado salvo seguir la línea y el ramal de su pasivo (`ambiente.remediacion_cerrada_inmutable()`) y cualquier `UPDATE` de la evidencia y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre los planes, y `select` e `insert` sobre el resto.
+- Las inspecciones, los desvíos y las acciones correctivas (migración `0007-inspecciones-y-desvios.sql`): `aspectos_inspeccion` es el catálogo versionado (una versión nueva se agrega con una migración, con su `vigente_desde`; nadie lo modifica). `inspecciones_ambientales`, `desvios_ambientales` (uno por inspección), `acciones_correctivas` y `avisos_accion_correctiva` llevan `empresa_id`, `linea` y `ramal` con índice; `evidencias_inspeccion`, `evidencias_accion_correctiva` y `verificaciones_eficacia` (una por acción y ronda), `empresa_id`. La base exige el aspecto del catálogo, el hallazgo de un «no conforme» y el nombre de una obra u obrador; rechaza el cambio de empresa, de lo constatado en una inspección (`ambiente.inspeccion_constatada_inmutable()`), de un desvío salvo su ubicación, «implementada» sin evidencia de la ronda, «cerrada» sin verificación eficaz y el cambio de una acción cerrada (`ambiente.accion_correctiva_con_respaldo()`), y cualquier `UPDATE` de evidencias, verificaciones y avisos. `crm_app` tiene `select` sobre el catálogo; `select`, `insert` y `update` sobre inspecciones, desvíos y acciones; y `select` e `insert` sobre el resto.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -391,5 +411,86 @@ Reservados: ninguno.
 ### `ambiente.remediacion-de-pasivo-vencida` · versión 1
 
 La alerta de REQ-AMB-008: lo publica la tarea `ambiente.remediacion-vencida` cuando la fecha comprometida de un plan pasa sin remediar, una vez por plan y fecha comprometida. Datos: `remediacionId`, `pasivoDetectadoId`, `empresaId`, `linea`, `ramal` y `fechaComprometida` (`AAAA-MM-DD`).
+
+Reservados: ninguno.
+
+### `ambiente.inspeccion-ambiental-registrada` · versión 1
+
+Lo publica el alta de una inspección o monitoreo (REQ-AMB-009). La de una obra (`sitio` `obra`) es la que el libro de obra (módulo OBR) toma de este evento. Sin el responsable (puede ser una persona). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `inspeccionId` | string | Id de la inspección (`ins_…`) |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación |
+| `km` | number | Kilómetro en el ramal |
+| `sitio` | `traza` \| `obra` \| `obrador` | Dónde |
+| `sitioNombre` | string \| null | La obra o el obrador; `null` en la traza |
+| `realizadaEl` | string | Fecha de la inspección (`AAAA-MM-DD`) |
+| `ambito` | `obra` \| `trafico` \| `mantenimiento` | Ámbito (contrato 19.3.1) |
+| `catalogoVersion`, `aspecto` | number, string | Versión del catálogo y código del aspecto |
+| `resultado` | `conforme` \| `no_conforme` | Resultado |
+| `observaciones` | string \| null | Lo encontrado |
+| `legajoId` | string \| null | Legajo ambiental del contratista inspeccionado |
+| `desvioId` | string \| null | El desvío que abrió un «no conforme» |
+| `evidencias` | `{ evidenciaId, huella }[]` | Cada evidencia con su SHA-256 |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.inspeccion-ambiental-actualizada` · versión 1
+
+Lo publica cada edición de una inspección. Datos: los mismos de `ambiente.inspeccion-ambiental-registrada`, ya con el cambio, más `cambios` (string[]: `responsable`, `linea`, `ramal`, `km`, `sitio`, `sitioNombre`, `ambito`, `legajoId`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.desvio-ambiental-abierto` · versión 1
+
+Lo publica el alta de una inspección «no conforme» (REQ-AMB-013). Datos: `desvioId`, `inspeccionId`, `empresaId`, `linea`, `ramal`, `aspecto`, `detectadoEl` (`AAAA-MM-DD`) y `conservarHasta`.
+
+Reservados: ninguno.
+
+### `ambiente.desvio-ambiental-actualizado` · versión 1
+
+Lo publica el traslado del desvío cuando su inspección cambia de línea o de ramal. Datos: los mismos de `ambiente.desvio-ambiental-abierto`, ya con el cambio, más `cambios` (string[]: `linea`, `ramal`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.accion-correctiva-creada` · versión 1
+
+Lo publica el alta de una acción correctiva (REQ-AMB-013). Sin el responsable ni los textos. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `accionId` | string | Id de la acción (`acc_…`) |
+| `desvioId` | string | El desvío de origen |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación (las del desvío) |
+| `fechaImplementacion` | string | Plazo de implementación (`AAAA-MM-DD`) |
+| `estado` | `abierta` \| `implementada` \| `cerrada` | Estado |
+| `ronda` | number | La implementación en curso: sube con cada verificación «no eficaz» |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.accion-correctiva-actualizada` · versión 1
+
+Lo publica cada edición de una acción abierta, y su traslado cuando la inspección del desvío cambia de línea o de ramal. Datos: los mismos de `ambiente.accion-correctiva-creada`, ya con el cambio, más `cambios` (string[]: `analisisDeCausa`, `descripcion`, `responsable`, `fechaImplementacion`, `linea`, `ramal`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.accion-correctiva-implementada` · versión 1
+
+Lo publica la implementación con su evidencia. Datos: los mismos de `ambiente.accion-correctiva-creada`, con `estado` `implementada`, más `implementadaEl` (`AAAA-MM-DD`), `evidencias` (`{ evidenciaId, huella }[]`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.eficacia-de-accion-correctiva-verificada` · versión 1
+
+Lo publica cada verificación de eficacia. Datos: los mismos de `ambiente.accion-correctiva-creada`, con el estado y la ronda que quedan (`cerrada` si fue eficaz; `abierta` y la ronda siguiente si no), más `verificacionId`, `rondaVerificada` (number), `verificadaEl` (`AAAA-MM-DD`), `resultado` (`eficaz` \| `no_eficaz`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.accion-correctiva-vencida` · versión 1
+
+La alerta de REQ-AMB-013: lo publica la tarea `ambiente.accion-correctiva-vencida` cuando la fecha de implementación de una acción abierta pasa sin implementarla, una vez por acción y fecha. Datos: `accionId`, `desvioId`, `empresaId`, `linea`, `ramal` y `fechaImplementacion` (`AAAA-MM-DD`).
 
 Reservados: ninguno.

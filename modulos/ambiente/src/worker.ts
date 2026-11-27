@@ -4,6 +4,7 @@
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
+import { avisarAccionesVencidas } from "./aplicacion/accionesCorrectivas.ts";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
 import { avisarRemediacionesVencidas } from "./aplicacion/remediaciones.ts";
 import { avisarRelojesDelSgas, avisarVencimientos } from "./aplicacion/vencimientos.ts";
@@ -50,9 +51,12 @@ export const VENCIMIENTO_DE_DOCUMENTOS = "ambiente.vencimiento-de-documentos";
 /** Nombre de la tarea de la alerta de las remediaciones con la fecha comprometida vencida (REQ-AMB-008). */
 export const REMEDIACION_VENCIDA = "ambiente.remediacion-vencida";
 
+/** Nombre de la tarea de la alerta de las acciones correctivas vencidas sin implementar (REQ-AMB-013). */
+export const ACCION_CORRECTIVA_VENCIDA = "ambiente.accion-correctiva-vencida";
+
 /**
  * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17,
- * 27 y 37, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
+ * 27, 37 y 47, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
  * comprometida).
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
@@ -102,6 +106,14 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
       zonaHoraria: "America/Argentina/Buenos_Aires",
       async manejar({ db }) {
         await avisarRemediacionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
+      },
+    },
+    {
+      nombre: ACCION_CORRECTIVA_VENCIDA,
+      cron: "47 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarAccionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
   ];
