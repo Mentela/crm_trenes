@@ -25,5 +25,22 @@ export type TablasDeRedFerroviaria = {
     /** La baja (exclusiva): solo se pone una vez. */
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+    /** El tramo del que es versión: el id de la primera (la base lo completa en la primera). */
+    tramo_id: ColumnType<string, string | undefined, never>;
+    /** El cambio que creó esta versión; `null` en la primera. */
+    cambio_id: ColumnType<string | null, string | null | undefined, never>;
+  };
+  /** Cambios de la red con su vigencia (REQ-RED-033): no se editan ni se borran. */
+  "red_ferroviaria.cambios": {
+    id: GeneratedAlways<string>;
+    recurso: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    acto: ColumnType<string | null, string | null, never>;
+    acto_fecha: ColumnType<Date | string | null, string | null, never>;
+    fundamento: ColumnType<string | null, string | null, never>;
+    autor: ColumnType<string, string, never>;
+    retroactivo: ColumnType<boolean, boolean, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };
