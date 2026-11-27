@@ -1,0 +1,226 @@
+/* Pantallas de bienes: filtros, celdas de la tabla y la capa geográfica (tiras de los ramales por km). Todo valor sale
+   de los tokens de @crm/ui (ADR 0005 y 0010). */
+
+/* ---------- Filtros ---------- */
+
+.bienes-filtros {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+.bienes-selector {
+  appearance: auto;
+  cursor: pointer;
+}
+
+/* ---------- Celdas ---------- */
+
+.bienes-celda {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-1);
+}
+
+.bienes-celda__codigo {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.bienes-celda__marcas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1);
+}
+
+.bienes-celda__km {
+  white-space: nowrap;
+}
+
+.bienes-celda__lista {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bienes-celda__lista .mono {
+  color: var(--tinta-2);
+}
+
+/* ---------- Cargar más ---------- */
+
+.bienes-mas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2) var(--esp-4);
+  padding: var(--esp-3) var(--esp-3-5);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.bienes-mas__nota {
+  flex: 1;
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.bienes-mas__nota b {
+  color: var(--tinta);
+  font-variant-numeric: tabular-nums;
+}
+
+.bienes-mas__error {
+  flex-basis: 100%;
+  font-size: var(--texto-etiqueta);
+  color: var(--alerta-tinta);
+}
+
+/* ---------- Resumen del relevamiento ---------- */
+
+.bienes-resumen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---------- Capa geográfica ---------- */
+
+.capa__leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2) var(--esp-4);
+  margin: 0 0 var(--esp-4);
+  padding: 0;
+  list-style: none;
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+}
+
+.capa__leyenda li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-1-5);
+}
+
+.capa__muestra {
+  display: inline-block;
+  width: var(--esp-4);
+  height: var(--cinta-alto);
+  border-radius: var(--r-pildora);
+}
+
+.capa__ramales {
+  display: grid;
+  gap: var(--esp-5);
+  margin: 0;
+}
+
+.capa__ramal {
+  display: grid;
+  gap: var(--esp-2);
+  margin: 0;
+}
+
+.capa__titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--esp-1) var(--esp-2);
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+}
+
+.capa__titulo .mono {
+  font-size: var(--texto-leyenda);
+  font-weight: var(--peso-normal);
+  color: var(--tenue);
+}
+
+/* La tira del ramal: una pista hundida con los tramos encima, en su lugar por km, y un tic por bien. */
+.capa__tira {
+  position: relative;
+  height: var(--esp-6);
+  border-radius: var(--r-pildora);
+  background: var(--superficie-3);
+}
+
+.capa__tramo,
+.capa__muestra {
+  background: var(--sutil);
+}
+
+.capa__tramo {
+  position: absolute;
+  top: var(--esp-2);
+  bottom: var(--esp-2);
+  left: var(--desde);
+  width: max(var(--largo), var(--esp-1));
+  border-radius: var(--r-pildora);
+}
+
+.capa__tramo--en_operacion,
+.capa__muestra.capa__tramo--en_operacion {
+  background: var(--regla);
+}
+
+.capa__tramo--sin_operacion,
+.capa__muestra.capa__tramo--sin_operacion {
+  background: var(--alerta);
+}
+
+.capa__tramo--en_traspaso,
+.capa__muestra.capa__tramo--en_traspaso {
+  background: var(--accion);
+}
+
+/* Fuera de la concesión: rayado, para que no dependa solo del color. */
+.capa__tramo--fuera_de_la_concesion,
+.capa__muestra.capa__tramo--fuera_de_la_concesion {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--tenue) 0 var(--esp-0-5),
+    transparent var(--esp-0-5) var(--esp-1-5)
+  );
+  box-shadow: inset 0 0 0 var(--borde) var(--tenue);
+}
+
+.capa__tramo--sin_situacion,
+.capa__muestra.capa__tramo--sin_situacion {
+  background: var(--superficie);
+  box-shadow: inset 0 0 0 var(--borde) var(--filete-2);
+}
+
+.capa__tramo--punto {
+  width: var(--esp-2);
+  transform: translateX(-50%);
+}
+
+.capa__bien {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--en);
+  width: var(--borde-grueso);
+  border-radius: var(--r-pildora);
+  background: var(--tinta);
+  transform: translateX(-50%);
+}
+
+.capa__escala {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.capa__nota {
+  margin-top: var(--esp-4);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
