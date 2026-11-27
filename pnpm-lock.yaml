@@ -35,9 +35,21 @@ importers:
 
   apps/api:
     dependencies:
+      '@crm/acceso':
+        specifier: workspace:*
+        version: link:../../modulos/acceso
+      '@crm/ambiente':
+        specifier: workspace:*
+        version: link:../../modulos/ambiente
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
+      '@crm/bienes':
+        specifier: workspace:*
+        version: link:../../modulos/bienes
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
@@ -47,6 +59,15 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/peaje':
+        specifier: workspace:*
+        version: link:../../modulos/peaje
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
       '@fastify/swagger':
         specifier: 9.9.5
         version: 9.9.5
@@ -63,6 +84,9 @@ importers:
       '@apidevtools/swagger-parser':
         specifier: 13.1.0
         version: 13.1.0(openapi-types@12.1.3)
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
 
   apps/web:
     dependencies:
