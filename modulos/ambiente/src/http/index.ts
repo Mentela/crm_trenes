@@ -56,6 +56,7 @@ import {
   version,
 } from "./esquemas.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
+import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, el almacén de las fotos y las fechas de la concesión. */
 export type DependenciasDeAmbiente = DependenciasDeLineaDeBase;
@@ -325,5 +326,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeDocumentos(app, dependencias);
     // Pasivos detectados después de la TdP y su clasificación contra la línea de base aprobada (T1-49).
     registrarRutasDePasivosDetectados(app, dependencias);
+    // Remediación de los pasivos a cargo del concesionario, con su cierre y el listado de abiertos (T1-50).
+    registrarRutasDeRemediaciones(app, dependencias);
   };
 }

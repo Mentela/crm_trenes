@@ -6,6 +6,7 @@ import {
   erroresDeCierre,
   erroresDePlan,
   exigirRemediacionValida,
+  pasivosAbiertosEnCsv,
   remediacionVencida,
 } from "./remediacion.ts";
 
@@ -168,5 +169,46 @@ describe("vencimiento de la fecha comprometida", () => {
     expect(remediacionVencida(abierta, "2027-06-30")).toBe(false);
     expect(remediacionVencida(abierta, "2027-07-01")).toBe(true);
     expect(remediacionVencida({ ...abierta, estado: "remediada" }, "2027-07-01")).toBe(false);
+  });
+});
+
+describe("listado de pasivos abiertos en CSV", () => {
+  it("REQ-AMB-008: una fila por pasivo abierto con la fecha de corte, su plan si lo tiene, y fórmulas neutralizadas", () => {
+    const csv = pasivosAbiertosEnCsv("2027-07-01", [
+      {
+        pasivoDetectadoId: "pdt_1",
+        linea: "belgrano",
+        ramal: "c3",
+        kmInicio: 2.1,
+        kmFin: 2.3,
+        tipo: "derrame",
+        descripcion: "=Derrame, de gasoil",
+        detectadoEn: "2027-03-15T13:00:00.000Z",
+        remediacion: {
+          id: "rem_1",
+          responsable: "Área ambiental",
+          fechaComprometida: "2027-06-30",
+          vencidaAlCorte: true,
+          estadoActual: "en_curso",
+        },
+      },
+      {
+        pasivoDetectadoId: "pdt_2",
+        linea: "belgrano",
+        ramal: "c14",
+        kmInicio: 5,
+        kmFin: 5,
+        tipo: "basural",
+        descripcion: "Basural",
+        detectadoEn: "2027-04-01T13:00:00.000Z",
+        remediacion: null,
+      },
+    ]);
+    expect(csv.split("\r\n")).toEqual([
+      "corte,pasivo_detectado_id,linea,ramal,km_inicio,km_fin,tipo,descripcion,detectado_en,remediacion_id,responsable,fecha_comprometida,vencida_al_corte,estado_actual",
+      `2027-07-01,pdt_1,belgrano,c3,2.1,2.3,derrame,"'=Derrame, de gasoil",2027-03-15T13:00:00.000Z,rem_1,Área ambiental,2027-06-30,si,en_curso`,
+      "2027-07-01,pdt_2,belgrano,c14,5,5,basural,Basural,2027-04-01T13:00:00.000Z,,,,,sin_plan",
+      "",
+    ]);
   });
 });

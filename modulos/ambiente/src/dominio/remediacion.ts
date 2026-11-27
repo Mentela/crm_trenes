@@ -6,6 +6,7 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { type Captura, type ErrorDeCampo, resolverCaptura } from "./captura.ts";
 import { TIPOS_DE_DOCUMENTO } from "./documentos.ts";
+import { celda } from "./exportacion.ts";
 import { type FotoPropuesta, fechaArgentina, MAXIMO_DE_FOTOS, TIPOS_DE_FOTO } from "./lineaDeBase.ts";
 import type { Clasificacion } from "./pasivosDetectados.ts";
 
@@ -187,4 +188,64 @@ export function exigirRemediacionValida(errores: readonly ErrorDeCampo[]): void 
     detalle: errores.map((e) => `${e.campo}: ${e.mensaje}`).join("; "),
     errores: [...errores],
   });
+}
+
+/** Un renglón del listado de pasivos abiertos a cargo del concesionario a una fecha de corte. */
+export type PasivoAbiertoEnListado = {
+  pasivoDetectadoId: string;
+  linea: string;
+  ramal: string;
+  kmInicio: number;
+  kmFin: number;
+  tipo: string;
+  descripcion: string;
+  detectadoEn: string;
+  remediacion: {
+    id: string;
+    responsable: string;
+    fechaComprometida: string;
+    vencidaAlCorte: boolean;
+    estadoActual: string;
+  } | null;
+};
+
+export const COLUMNAS_DE_PASIVOS_ABIERTOS = [
+  "corte",
+  "pasivo_detectado_id",
+  "linea",
+  "ramal",
+  "km_inicio",
+  "km_fin",
+  "tipo",
+  "descripcion",
+  "detectado_en",
+  "remediacion_id",
+  "responsable",
+  "fecha_comprometida",
+  "vencida_al_corte",
+  "estado_actual",
+] as const;
+
+/** CSV (RFC 4180, CRLF) del listado de pasivos abiertos por línea con fecha de corte: una fila por pasivo. */
+export function pasivosAbiertosEnCsv(corte: string, pasivos: readonly PasivoAbiertoEnListado[]): string {
+  const filas = pasivos.map((p) => [
+    corte,
+    p.pasivoDetectadoId,
+    p.linea,
+    p.ramal,
+    p.kmInicio,
+    p.kmFin,
+    p.tipo,
+    p.descripcion,
+    p.detectadoEn,
+    p.remediacion?.id ?? null,
+    p.remediacion?.responsable ?? null,
+    p.remediacion?.fechaComprometida ?? null,
+    p.remediacion ? (p.remediacion.vencidaAlCorte ? "si" : "no") : null,
+    p.remediacion?.estadoActual ?? "sin_plan",
+  ]);
+  return [[...COLUMNAS_DE_PASIVOS_ABIERTOS], ...filas]
+    .map((fila) => fila.map(celda).join(","))
+    .join("\r\n")
+    .concat("\r\n");
 }

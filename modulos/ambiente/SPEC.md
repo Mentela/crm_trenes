@@ -6,12 +6,12 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP y los avisos de vencimiento), que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y la alerta de las remediaciones vencidas), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -24,7 +24,7 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
 - `toleranciaDeCoincidenciaKm` (opcional): la tolerancia en km con que se proponen las coincidencias de un pasivo detectado con la línea de base aprobada, entre 0 y 10 (0,1 km si no se pasa; «Interpretación: validar con el asesor»). `apps/api` todavía no la lee de su configuración: usa la de omisión.
 
-El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) y `ambiente.vencimiento-de-documentos` (`27 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
+El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) `ambiente.vencimiento-de-documentos` (`27 * * * *`) y `ambiente.remediacion-vencida` (`37 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
 
 ## Línea de base (REQ-AMB-001, REQ-AMB-002)
 
@@ -69,6 +69,15 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Reloj del aviso** (REQ-AMB-007, contrato 19.5.1): «preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil posterior a la fecha de detección (hora argentina), sin contar sábados, domingos ni feriados nacionales (`@crm/plazos`, calendario administrativo sin asuetos cargados). `reloj` muestra `venceEn` y `estado` (`en_curso`, `por_vencer` en el último cuarto del plazo, `vencido`). Si cambia la detección, cambia el vencimiento; reclasificado en otra clase, no hay reloj. La comunicación a la AC con constancia, que lo cumple, es T1-79.
 - La edición (`PATCH` con `version`) no cambia la clasificación ni la empresa; si cambian la línea o el ramal, la ubicación nueva también pasa por `exigir`, y un «incluido en la línea de base» no cambia de línea ni de ramal sin reclasificarlo antes (422).
 
+## Remediación de los pasivos a cargo del concesionario (REQ-AMB-008)
+
+- **A cargo del concesionario** (contrato 19.5.2 y 19.5.3; consulta 68): el pasivo detectado clasificado como `generado_por_obras_o_servicios`. El preexistente no conocido que pierde la eximición por no avisarse a la AC en 20 días hábiles (19.5.1) se suma cuando T1-79 registre esa comunicación (`CLASIFICACIONES_A_CARGO` en `dominio/remediacion.ts`).
+- **Plan** (`POST /ambiente/remediaciones`): uno por pasivo detectado a cargo del concesionario (422 `pasivo-no-a-cargo` si no lo está, 409 `remediacion-existente` si ya tiene), con `responsable` (persona o área), `acciones`, `fechaComprometida` (no anterior a la detección ni posterior al fin de la concesión: se remedia antes de la reversión, 19.5.4) y `requiereInforme`. Es de la empresa del usuario y de la línea y el ramal de su pasivo, que tienen que estar en su alcance: un pasivo de otra empresa no existe para él (404) aunque lo vea. Entra `planificada`.
+- **Estado**: `planificada` → `en_curso` (a mano, con `PATCH` y `version`) → `remediada` solo con el **cierre**. Un pasivo con plan no se reclasifica fuera de «a cargo del concesionario» (422). Si el pasivo cambia de línea o de ramal (con `exigir` sobre la ubicación nueva), el plan lo sigue en la misma transacción, auditado y publicado.
+- **Cierre** (`POST …/:id/cierre` con `version`): `remediadoEl` (no anterior a la detección ni futuro), al menos una foto JPEG o PNG con fecha y posición de captura (EXIF o dispositivo, como en la línea de base) tomada después de la detección y, si el plan lo pide, un informe o análisis (PDF o imagen). Cada archivo va al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo en modo compliance, bajo `ambiente/remediaciones/…` (fotos) y `ambiente/documentos/remediaciones/…` (documentos). El cierre es definitivo: lo remediado no cambia (409 `remediacion-cerrada`; la base también lo rechaza).
+- **Vencida**: la fecha comprometida pasó sin remediar (desde el día siguiente, hora argentina). La lectura y el listado la muestran (`vencida`, y el filtro `vencida=true` en SQL). La tarea `ambiente.remediacion-vencida` deja la alerta una vez por plan y fecha comprometida (`avisos_remediacion`): una fecha nueva que también vence avisa otra vez.
+- **Pasivos abiertos** (`GET …/pasivos-abiertos?linea=&corte=`): por línea, a una fecha de corte (hoy si no se pasa; no futura), los pasivos a cargo del concesionario según su clasificación vigente detectados hasta el fin de ese día y no remediados a esa fecha (sin plan, con plan abierto o remediados después), con su plan si ya existía al corte (`vencidaAlCorte`, `estadoActual`). Ordenados por ramal y km, hasta 2.000; `formato=csv` da un CSV con una fila por pasivo.
+
 ## Avisos de vencimiento
 
 La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
@@ -104,6 +113,11 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 | `POST /ambiente/pasivos-detectados` | escribir `ambiente.pasivo-detectado` | Alta sin clasificar; devuelve la línea de base aprobada y las coincidencias. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance |
 | `GET`, `PATCH /ambiente/pasivos-detectados/:id` | `ambiente.pasivo-detectado` | Lectura con las coincidencias; edición con `version` (409 si es vieja), sin la clasificación; la ubicación nueva también pasa por `exigir` |
 | `POST /ambiente/pasivos-detectados/:id/clasificacion` | escribir `ambiente.pasivo-detectado` | Clasifica (o reclasifica) con `version` y fundamento; 422 si no cumple |
+| `GET /ambiente/remediaciones` | leer `ambiente.remediacion` | Planes de remediación filtrados por el alcance en SQL y por `linea`, `ramal`, `estado` y `vencida`, paginados por id |
+| `POST /ambiente/remediaciones` | escribir `ambiente.remediacion` | Abre el plan de un pasivo detectado a cargo del concesionario, de la empresa del usuario y en su alcance |
+| `GET /ambiente/remediaciones/pasivos-abiertos` | leer `ambiente.remediacion` | Pasivos abiertos a cargo del concesionario por `linea` (obligatoria) a la fecha `corte`, filtrados por el alcance en SQL; `formato=csv` |
+| `GET`, `PATCH /ambiente/remediaciones/:id` | `ambiente.remediacion` | Plan con su pasivo y su evidencia; edición con `version` (409 si es vieja o si ya está remediado) |
+| `POST /ambiente/remediaciones/:id/cierre` | escribir `ambiente.remediacion` | Cierre con fotos con huella e informe o análisis si el plan lo pide; pasa a `remediada` |
 
 ## Datos
 
@@ -113,6 +127,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 
 - Los documentos con vencimiento (migración `0004-documentos-con-vencimiento.sql`): `versiones_sgas`, `licencias` y `legajos_ambientales` llevan `empresa_id` (las licencias también `linea` y `ramal`; los legajos, si los tienen) con índice; la base rechaza cambiar el documento de respaldo (`ambiente.documento_inmutable()`), cualquier cambio de una versión del SGAS salvo su presentación, una sola vez (`ambiente.version_sgas_inmutable()`), y cualquier `UPDATE` de los documentos de legajo, las asignaciones y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre las versiones del SGAS, las licencias y los legajos, y `select` e `insert` sobre el resto.
 - Los pasivos detectados (migración `0005-pasivos-detectados.sql`): `pasivos_detectados` lleva `empresa_id`, `linea` y `ramal` con índice, la clasificación con su fundamento, quién y cuándo, el pasivo y la versión vinculados y `aviso_vence_en`; la base exige que una clasificación lleve fundamento, que solo el «incluido» lleve pasivo vinculado y que solo el «preexistente no conocido» lleve vencimiento del aviso, y rechaza el cambio de empresa. `crm_app` tiene `select`, `insert` y `update`.
+- La remediación (migración `0006-remediacion-de-pasivos.sql`): `remediaciones_pasivos` (una por pasivo detectado) y `avisos_remediacion` llevan `empresa_id`, `linea` y `ramal` con índice, y `evidencias_remediacion`, `empresa_id`. La base exige que «remediada» lleve fecha, autor y hora del cierre (y solo ella), que una foto de evidencia lleve su captura, un aviso por plan y fecha comprometida, rechaza el cambio de empresa, cualquier cambio de un plan remediado salvo seguir la línea y el ramal de su pasivo (`ambiente.remediacion_cerrada_inmutable()`) y cualquier `UPDATE` de la evidencia y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre los planes, y `select` e `insert` sobre el resto.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -342,5 +357,39 @@ Reservados: ninguno.
 ### `ambiente.pasivo-detectado-clasificado` · versión 1
 
 Lo publica cada clasificación o reclasificación de un pasivo detectado (REQ-AMB-006); si es «preexistente no conocido», con el vencimiento del aviso (REQ-AMB-007). Datos: los mismos de `ambiente.pasivo-detectado-registrado`, con la clasificación nueva, más `clasificacionAnterior` (la de antes o `null`), `fundamento` (string) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.remediacion-de-pasivo-planificada` · versión 1
+
+Lo publica la apertura del plan de remediación de un pasivo a cargo del concesionario (REQ-AMB-008). Sin el responsable ni las acciones (el responsable puede ser una persona). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `remediacionId` | string | Id del plan (`rem_…`) |
+| `pasivoDetectadoId` | string | El pasivo detectado que se remedia |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación (las del pasivo) |
+| `fechaComprometida` | string | Último día comprometido para remediar (`AAAA-MM-DD`) |
+| `requiereInforme` | boolean | Si el cierre pide un informe o análisis |
+| `estado` | `planificada` \| `en_curso` \| `remediada` | Estado del plan |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.remediacion-de-pasivo-actualizada` · versión 1
+
+Lo publica cada edición de un plan, y el traslado del plan cuando su pasivo cambia de línea o de ramal. Datos: los mismos de `ambiente.remediacion-de-pasivo-planificada`, ya con el cambio, más `cambios` (string[]: `responsable`, `acciones`, `fechaComprometida`, `requiereInforme`, `estado`, `linea`, `ramal`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.pasivo-remediado` · versión 1
+
+Lo publica el cierre de la remediación con su evidencia (REQ-AMB-008). Datos: los mismos de `ambiente.remediacion-de-pasivo-planificada`, con `estado` `remediada`, más `remediadoEl` (`AAAA-MM-DD`), `evidencias` (`{ evidenciaId, clase, huella, tomadaEn }[]`: `clase` es `foto`, `informe` o `analisis`; `tomadaEn`, la hora de captura de una foto o `null`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.remediacion-de-pasivo-vencida` · versión 1
+
+La alerta de REQ-AMB-008: lo publica la tarea `ambiente.remediacion-vencida` cuando la fecha comprometida de un plan pasa sin remediar, una vez por plan y fecha comprometida. Datos: `remediacionId`, `pasivoDetectadoId`, `empresaId`, `linea`, `ramal` y `fechaComprometida` (`AAAA-MM-DD`).
 
 Reservados: ninguno.
