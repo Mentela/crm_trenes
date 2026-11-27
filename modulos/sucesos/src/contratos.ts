@@ -19,6 +19,16 @@ export const EVENTOS_DE_SUCESOS = {
   cruceIrregularCerrado: { tipo: "sucesos.cruce-irregular-cerrado", version: 1 },
   noConformidadRegistrada: { tipo: "sucesos.no-conformidad-registrada", version: 1 },
   arrollamientoRegistrado: { tipo: "sucesos.arrollamiento-registrado", version: 1 },
+  versionDelPreRegistrada: { tipo: "sucesos.version-del-pre-registrada", version: 1 },
+  versionDelPreComunicada: { tipo: "sucesos.version-del-pre-comunicada", version: 1 },
+  coordinacionDelPreRegistrada: { tipo: "sucesos.coordinacion-del-pre-registrada", version: 1 },
+  cambioSignificativoRegistrado: { tipo: "sucesos.cambio-significativo-registrado", version: 1 },
+  simulacroRegistrado: { tipo: "sucesos.simulacro-registrado", version: 1 },
+  simulacroActualizado: { tipo: "sucesos.simulacro-actualizado", version: 1 },
+  personalDelPreActualizado: { tipo: "sucesos.personal-del-pre-actualizado", version: 1 },
+  capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 1 },
+  capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 1 },
+  alertaDelPre: { tipo: "sucesos.alerta-del-pre", version: 1 },
 } as const;
 
 /**
@@ -97,6 +107,89 @@ export type DatosArrollamientoRegistrado = Recurso & {
   conductor: { legajo: string };
 };
 
+/** Empresa y línea de un registro del plan de respuesta (de toda la línea, sin ramal). */
+type DeLaLinea = { empresaId: string; linea: string };
+
+/** Una versión del PRE (REQ-SUC-019 y REQ-SUC-020): cada revisión es una versión. */
+export type DatosVersionDelPreRegistrada = DeLaLinea & {
+  versionId: string;
+  numero: number;
+  /** `AAAA-MM-DD`. */
+  revisadaEl: string;
+  vigenteDesde: string;
+  motivo: string;
+  responsable: string;
+  /** Ids de los cambios significativos que esta revisión atiende. */
+  cambiosAtendidos: string[];
+};
+
+export type DatosVersionDelPreComunicada = DeLaLinea & {
+  versionId: string;
+  numero: number;
+  /** `AAAA-MM-DD`: comunicación a la CNRT (contrato 7.6.2.1). */
+  comunicadaEl: string;
+  vigenteDesde: string;
+};
+
+export type DatosCoordinacionDelPreRegistrada = DeLaLinea & {
+  versionId: string;
+  coordinacionId: string;
+  operador: string;
+  coordinadaEl: string;
+};
+
+export type DatosCambioSignificativoRegistrado = DeLaLinea & {
+  cambioId: string;
+  tipo: "infraestructura" | "operacion";
+  ocurridoEl: string;
+};
+
+/** Un simulacro (REQ-SUC-021), sin nombres de personas: participantes como empresas u organismos. */
+export type DatosSimulacro = DeLaLinea & {
+  simulacroId: string;
+  ramal: string;
+  km: number;
+  fecha: string;
+  escenario: string;
+  participantes: { tipo: "operador" | "organismo" | "propio"; nombre: string }[];
+  accionesPendientes: number;
+  version: number;
+};
+
+export type DatosSimulacroActualizado = DatosSimulacro & { cambios: string[] };
+
+/** Alta o cambio del padrón de personal alcanzado, sin legajo ni nombre (Ley 25.326). */
+export type DatosPersonalDelPreActualizado = DeLaLinea & {
+  personalId: string;
+  categoria: "operativo" | "jerarquico";
+  activo: boolean;
+  version: number;
+};
+
+/** Una capacitación en el PRE (REQ-SUC-022): los asistentes van como cantidad, nunca sus legajos. */
+export type DatosCapacitacion = DeLaLinea & {
+  capacitacionId: string;
+  fecha: string;
+  contenido: string;
+  instructor: string;
+  cantidadDeAsistentes: number;
+  version: number;
+};
+
+export type DatosCapacitacionActualizada = DatosCapacitacion & { cambios: string[] };
+
+/** Aviso de un reloj del PRE: revisión o simulacro por vencer o vencido, o personal sin capacitación al cierre del año. */
+export type DatosAlertaDelPre = DeLaLinea & {
+  tipo: "revision" | "simulacro" | "capacitacion";
+  estado: "por_vencer" | "vencido" | "sin_capacitacion";
+  /** ISO 8601: vencimiento del reloj (revisión y simulacro). */
+  vence: string | null;
+  /** Año calendario cerrado (capacitación). */
+  anio: number | null;
+  /** Cantidad de personas sin capacitación (capacitación). */
+  sinCapacitacion: number | null;
+};
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`). */
 export const RESERVADOS_DE_SUCESOS = {
   arrollamientoRegistrado: ["conductor"],
@@ -108,3 +201,22 @@ export type EventoSucesoNormalizado = Evento<"sucesos.suceso-normalizado", Datos
 export type EventoCruceIrregularCerrado = Evento<"sucesos.cruce-irregular-cerrado", DatosCruceIrregularCerrado>;
 export type EventoNoConformidadRegistrada = Evento<"sucesos.no-conformidad-registrada", DatosNoConformidadRegistrada>;
 export type EventoArrollamientoRegistrado = Evento<"sucesos.arrollamiento-registrado", DatosArrollamientoRegistrado>;
+export type EventoVersionDelPreRegistrada = Evento<"sucesos.version-del-pre-registrada", DatosVersionDelPreRegistrada>;
+export type EventoVersionDelPreComunicada = Evento<"sucesos.version-del-pre-comunicada", DatosVersionDelPreComunicada>;
+export type EventoCoordinacionDelPreRegistrada = Evento<
+  "sucesos.coordinacion-del-pre-registrada",
+  DatosCoordinacionDelPreRegistrada
+>;
+export type EventoCambioSignificativoRegistrado = Evento<
+  "sucesos.cambio-significativo-registrado",
+  DatosCambioSignificativoRegistrado
+>;
+export type EventoSimulacroRegistrado = Evento<"sucesos.simulacro-registrado", DatosSimulacro>;
+export type EventoSimulacroActualizado = Evento<"sucesos.simulacro-actualizado", DatosSimulacroActualizado>;
+export type EventoPersonalDelPreActualizado = Evento<
+  "sucesos.personal-del-pre-actualizado",
+  DatosPersonalDelPreActualizado
+>;
+export type EventoCapacitacionRegistrada = Evento<"sucesos.capacitacion-registrada", DatosCapacitacion>;
+export type EventoCapacitacionActualizada = Evento<"sucesos.capacitacion-actualizada", DatosCapacitacionActualizada>;
+export type EventoAlertaDelPre = Evento<"sucesos.alerta-del-pre", DatosAlertaDelPre>;

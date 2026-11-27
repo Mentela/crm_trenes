@@ -1,27 +1,74 @@
+// Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez, y las listas del worker.
+import type { Kysely } from "@crm/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { suscriptores, tareas } from "../worker.ts";
-import { crearPluginDeSucesos } from "./index.ts";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import { crearTareasDeSucesos, RELOJES_DEL_PLAN, suscriptores, tareas } from "../worker.ts";
+import { crearPluginDeSucesos, type DependenciasDeSucesos } from "./index.ts";
+
+// El montaje no toca la base: solo registra las rutas.
+const dependencias: DependenciasDeSucesos = {
+  db: {} as Kysely<TablasDeSucesos>,
+  concesion: { tomaDePosesion: new Date("2027-03-01T03:00:00Z"), finDeConcesion: "2077-02-28" },
+};
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify que se registra sin rutas todavía", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
-      rutas.push(`${ruta.method} ${ruta.url}`);
+      if (ruta.method !== "HEAD") rutas.push(`${ruta.method} ${ruta.url} ${JSON.stringify(ruta.config?.permiso)}`);
     });
-    await app.register(crearPluginDeSucesos({}));
+    await app.register(crearPluginDeSucesos(dependencias));
     await app.ready();
-    expect(rutas).toEqual([]);
+    const permiso = (accion: string, recurso: string) => JSON.stringify({ accion, recurso });
+    const plan = "sucesos.plan-de-respuesta";
+    const simulacro = "sucesos.simulacro";
+    const personal = "sucesos.personal-del-pre";
+    const capacitacion = "sucesos.capacitacion";
+    const base = "/sucesos/plan-de-respuesta";
+    expect(rutas).toEqual([
+      `GET ${base}/situacion ${permiso("leer", plan)}`,
+      `GET ${base}/versiones ${permiso("leer", plan)}`,
+      `POST ${base}/versiones ${permiso("escribir", plan)}`,
+      `GET ${base}/versiones/:id ${permiso("leer", plan)}`,
+      `POST ${base}/versiones/:id/comunicacion ${permiso("escribir", plan)}`,
+      `POST ${base}/versiones/:id/coordinaciones ${permiso("escribir", plan)}`,
+      `GET ${base}/cambios-significativos ${permiso("leer", plan)}`,
+      `POST ${base}/cambios-significativos ${permiso("escribir", plan)}`,
+      `GET ${base}/simulacros ${permiso("leer", simulacro)}`,
+      `POST ${base}/simulacros ${permiso("escribir", simulacro)}`,
+      `GET ${base}/simulacros/:id ${permiso("leer", simulacro)}`,
+      `PATCH ${base}/simulacros/:id ${permiso("escribir", simulacro)}`,
+      `GET ${base}/personal ${permiso("leer", personal)}`,
+      `POST ${base}/personal ${permiso("escribir", personal)}`,
+      `PATCH ${base}/personal/:id ${permiso("escribir", personal)}`,
+      `GET ${base}/capacitaciones ${permiso("leer", capacitacion)}`,
+      `POST ${base}/capacitaciones ${permiso("escribir", capacitacion)}`,
+      `GET ${base}/capacitaciones/faltantes ${permiso("leer", capacitacion)}`,
+      `GET ${base}/capacitaciones/exportacion ${permiso("leer", capacitacion)}`,
+      `GET ${base}/capacitaciones/:id ${permiso("leer", capacitacion)}`,
+      `PATCH ${base}/capacitaciones/:id ${permiso("escribir", capacitacion)}`,
+    ]);
     await app.close();
   });
 
   it("cada llamada a la fábrica da un plugin nuevo, para montarlo con sus dependencias", () => {
-    expect(crearPluginDeSucesos()).not.toBe(crearPluginDeSucesos());
+    expect(crearPluginDeSucesos(dependencias)).not.toBe(crearPluginDeSucesos(dependencias));
   });
 
-  it("el worker recibe las listas de suscriptores y tareas del módulo, vacías por ahora", () => {
+  it("el worker recibe las listas de suscriptores y tareas fijas del módulo, vacías por ahora", () => {
     expect(suscriptores).toEqual([]);
     expect(tareas).toEqual([]);
+  });
+
+  it("las tareas con configuración traen los relojes del plan de respuesta, una vez por día", () => {
+    const [reloj, ...resto] = crearTareasDeSucesos({ concesion: dependencias.concesion });
+    expect(resto).toEqual([]);
+    expect(reloj).toMatchObject({
+      nombre: RELOJES_DEL_PLAN,
+      cron: "13 6 * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+    });
   });
 });
