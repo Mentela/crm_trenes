@@ -67,4 +67,17 @@ describe("configuración del worker", () => {
       "Configuración inválida del worker:\n  - DATABASE_URL: tiene que ser una URL postgres:// o postgresql://",
     );
   });
+
+  it("REQ-PLA-003: lee DATABASE_URL_MIGRACION, que es opcional", () => {
+    expect(leerConfiguracion({}).databaseUrlMigracion).toBeUndefined();
+    expect(
+      leerConfiguracion({ DATABASE_URL_MIGRACION: "postgres://crm_migrador:clave@base:5432/crm" }).databaseUrlMigracion,
+    ).toBe("postgres://crm_migrador:clave@base:5432/crm");
+  });
+
+  it("REQ-PLA-003: rechaza una DATABASE_URL_MIGRACION que no es postgres sin mostrar su valor", () => {
+    expect(() => leerConfiguracion({ DATABASE_URL_MIGRACION: "mysql://u:secreta@base/crm" })).toThrow(
+      "Configuración inválida del worker:\n  - DATABASE_URL_MIGRACION: tiene que ser una URL postgres:// o postgresql://",
+    );
+  });
 });
