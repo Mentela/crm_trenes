@@ -37,7 +37,8 @@ alter function auditoria.encadenar() security definer;
 alter function auditoria.encadenar() set search_path = pg_catalog, auditoria, pg_temp;
 
 -- Las particiones las crea crm_auditoria, así nacen con su dueño aunque las pida la aplicación (el trabajo del
--- worker corre como crm_app). Al quedar al alcance de la aplicación con los permisos del dueño, `meses` se acota:
+-- worker corre como crm_app). Al quedar al alcance de la aplicación con los permisos del dueño, `meses` se acota
+-- y `desde` tiene que ser finita y desde el año 1:
 -- cada partición toma un AccessExclusiveLock sobre registro y miles agotarían la tabla de bloqueos del servidor
 -- (revisión de la PR #64). El tope va fuera del bloque de excepción, que solo cubre la creación de cada mes.
 create or replace function auditoria.crear_particiones(desde date, meses integer) returns text[]
@@ -47,8 +48,13 @@ declare
   nombre text;
   fallidas text[] := '{}';
 begin
-  if desde is null or meses is null or meses not between 1 and 24 then
-    raise exception 'auditoria.crear_particiones: meses tiene que estar entre 1 y 24 y desde no puede ser nulo'
+  if meses is null or meses not between 1 and 24 then
+    raise exception 'auditoria.crear_particiones: meses tiene que estar entre 1 y 24'
+      using errcode = 'invalid_parameter_value';
+  end if;
+  -- to_char(…, 'YYYY_MM') no distingue los años antes de Cristo: una fecha BC ocuparía el nombre del mes real.
+  if desde is null or not isfinite(desde) or desde < '0001-01-01'::date then
+    raise exception 'auditoria.crear_particiones: desde tiene que ser una fecha finita desde el año 1'
       using errcode = 'invalid_parameter_value';
   end if;
   perform pg_advisory_xact_lock(hashtext('auditoria.crear_particiones'));

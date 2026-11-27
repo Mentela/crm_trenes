@@ -1160,7 +1160,7 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     ]);
   });
 
-  it("REQ-PLA-003: como crm_app, crear_particiones rechaza meses fuera de 1 a 24 sin crear ninguna partición", async () => {
+  it("REQ-PLA-003: como crm_app, crear_particiones rechaza meses fuera de 1 a 24 y fechas no finitas o antes de Cristo sin crear ninguna partición", async () => {
     const base = await baseMigrada();
     const cuantas = async () =>
       Number(
@@ -1181,6 +1181,13 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     await expect(base.poolApp.query("select auditoria.crear_particiones('2040-01-01', null)")).rejects.toThrow(
       /meses tiene que estar entre 1 y 24/,
     );
+    // Una fecha antes de Cristo da el mismo nombre (to_char 'YYYY_MM') que el mes real y lo dejaría ocupado.
+    for (const desde of ["2040-03-01 BC", "infinity", "-infinity"]) {
+      await expect(
+        base.poolApp.query("select auditoria.crear_particiones($1::date, 1)", [desde]),
+        desde,
+      ).rejects.toThrow(/desde tiene que ser una fecha finita desde el año 1/);
+    }
     expect(await cuantas()).toBe(antes);
     expect(await asegurarParticiones(base.dbApp, new Date("2040-01-01T00:00:00Z"), 24)).toEqual([]);
     expect(await cuantas()).toBe(antes + 24);
