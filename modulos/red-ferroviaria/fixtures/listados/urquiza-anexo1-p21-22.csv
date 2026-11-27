@@ -1,0 +1,23 @@
+# Extracto del listado «Ramales objeto de la Concesión», PBCP Urquiza anexo 1, p. 21–22 (licitación 504/2-0004-LPU26).
+# Fuente de las cifras: docs/fuentes/hallazgos/13_PBCP_LU.md (I1, I2, I5 y el cuadro de totales). Las filas con
+# «cotejar» en la columna entre se armaron para cubrir las anomalías que relevan los hallazgos 09, 10, 12 y 13 (filas
+# sin ramal, de longitud cero, desalineadas, números repetidos): hay que cotejarlas con el PDF antes de usar el
+# extracto como dato. Los códigos de ramal U2 y U17 son supuestos (el hallazgo nombra los ramales por sus estaciones).
+# La carga de producción es un paso operativo aparte, con el listado completo.
+pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion
+21;1;UC;Concordia – Federal (cotejar);231,000;350,000;119,000;;;en operación
+21;2;UC;Federal – Garupá (cotejar);350,000;582,400;232,400;;;en operación
+21;3;UC;Garupá – Posadas (cotejar);582,400;598,199;15,799;;;sin operación
+22;1;U2;Concordia – Salto Grande;3,350;22,028;18,678;;;en operación
+22;2;U17;Paso de los Libres – Puente Internacional;251,113;255,043;3,994;;;en operación
+22;3;;Fila sin ramal (cotejar);10,000;20,000;10,000;;;sin operación
+22;4;U34;Fila de longitud cero (cotejar);45,200;45,200;0,000;;;sin operación
+22;5;U34;Fila desalineada (cotejar);45,200;60,000;14,800;sin operación
+22;6;U2;Número repetido (cotejar);3,350;22,028;18,678;;;en operación
+22;7;U34;Progresiva ilegible (cotejar);4S,200;60,000;14,800;;;sin operación
+22;8;U34;Celda vacía (cotejar);60,000;;20,000;;;sin operación
+22;9;U34;Concordia – Chajarí (cotejar);0,000;45,200;45,200;;;sin operación
+22;10;U34;Chajarí – Monte Caseros (cotejar);70,000;100,000;30,000;;;sin operación
+22;30;TOTAL;en operación;;;1.077,012;;;
+22;31;TOTAL;sin operación;;;1.271,133;;;
+22;32;TOTAL;;;;2.739,934;;;
