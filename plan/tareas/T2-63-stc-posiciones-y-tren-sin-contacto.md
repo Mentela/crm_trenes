@@ -4,7 +4,7 @@ titulo: STC: posición de cada tren y eventos de tren sin contacto
 etapa: 2
 modulo: modulos/stc
 estado: lista
-depende: [T2-12, T2-19, T2-62]
+depende: [T2-12, T2-19, T2-62, T2-64]
 requisitos: [REQ-STC-007, REQ-STC-010]
 requiere_humano: true
 ---
@@ -35,3 +35,4 @@ Registrar cada posición que informa el STC y publicar los eventos para la escal
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-64 a depende, porque marca las posiciones fuera de las SB de la AUV vigente y cuenta el tren sin contacto sobre la AUV vigente que registra T2-64.

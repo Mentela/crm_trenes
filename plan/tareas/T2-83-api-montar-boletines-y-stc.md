@@ -4,7 +4,7 @@ titulo: API: montar boletines y STC con el adaptador del sistema conectado e iny
 etapa: 2
 modulo: apps/api
 estado: lista
-depende: [T2-48, T2-61, T2-72]
+depende: [T2-48, T2-61, T2-62, T2-72]
 requisitos: []
 requiere_humano: true
 ---
@@ -27,3 +27,4 @@ Montar el plugin de boletines e inyectar en STC el adaptador que corresponde al 
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-62 a depende, porque inyecta el adaptador del STC en el módulo cuya recepción y estado del enlace crea T2-62.

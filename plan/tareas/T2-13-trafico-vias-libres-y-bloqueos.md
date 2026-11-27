@@ -5,7 +5,7 @@ etapa: 2
 modulo: modulos/trafico
 estado: lista
 depende: [T2-12]
-requisitos: [REQ-TRA-019, REQ-TRA-020]
+requisitos: [REQ-TRA-019, REQ-TRA-020, REQ-TRA-013]
 requiere_humano: false
 ---
 
@@ -20,13 +20,17 @@ Registrar y controlar, como gestión y sin reemplazar la protección vital del S
 - Un pedido que se superpone con una AUV vigente de otro tren se marca incompatible salvo permisiva en el mismo sentido o de socorro; una AUV cuyo listado de BV no coincide con los vigentes en sus SB (proyección del contrato de boletines de T2-01) se marca para el CT (test REQ-TRA-019). El control es de gestión: la nota lo dice («Interpretación: validar con el asesor»).
 - Un bloqueo de protección tiene ramal, km desde y hasta (o SB), origen (Vía y Obras, supervisor del CCT o automático), motivo y hora; mientras está vigente todo pedido de AUV que lo toque queda incompatible y se publica `trafico.bloqueo.vigente` para que STC lo envíe como restricción; solo lo levanta una persona designada, con hora y motivo; si al ponerlo hay una AUV vigente sobre el trecho, la muestra al CT (test REQ-TRA-020).
 - Publica `trafico.auv.registrada` (con los BV consignados), documentado en `SPEC.md`, que usa boletines (T2-73).
-- Las funciones que el reglamento reserva a una persona (controlador de tráfico, supervisor) son designaciones del módulo por línea y vigencia, auditadas, que el caso de uso exige además de `exigir`; no se agregan roles a `plataforma/identidad`.
+- Un informe de posición (T2-12) que cae fuera de la AUV vigente de su circulación a la hora del informe (fuera del trecho entre sus SB de inicio y fin, o sin AUV vigente) se marca para el CT con la AUV que correspondía (test REQ-TRA-013).
+- **Designaciones:** esta tarea es la dueña del registro de designaciones de tráfico (controlador de tráfico, supervisor, agente de Vía y Obras, quien escucha grabaciones); T2-18 y T2-24 lo usan y no crean otro. Cada designación tiene usuario, función, línea y vigencia y se audita; crearla, revocarla o cambiar su vigencia exige el rol `concesionario`, y nadie puede designarse a sí mismo (403). El caso de uso la exige además de `exigir`; no se agregan roles a `plataforma/identidad`. Tests de 403 para un operador, para un subcontratista y para la autodesignación.
+- Poner y levantar un bloqueo de protección y cargar una AUV manual exigen una designación vigente de controlador de tráfico en la línea; sin ella, 403 (test REQ-TRA-019, test REQ-TRA-020). Las transiciones a «con AUV», «en marcha», «cerrada» y «cancelada» que no llegan del STC (T2-05) pasan a exigir también esa designación (test).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
 - Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
 - Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
+- **Separación de funciones:** crear, revocar o cambiar la vigencia de una designación, cargar una AUV manual y poner o levantar un bloqueo exigen, en el caso de uso, el rol `concesionario` en `usuario.roles`, y las tres últimas además la designación vigente de controlador de tráfico; son acciones únicas de la concesión, así que un subcontratista también recibe 403; `config.permiso` y `exigir` no distinguen roles, porque el operador también escribe (como T1-59). Un operador con la línea en su alcance recibe 403 (test).
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Pasa REQ-TRA-019 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-TRA-020 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Pasa REQ-TRA-013 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
 ## Fuentes
 
@@ -37,3 +41,4 @@ Registrar y controlar, como gestión y sin reemplazar la protección vital del S
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada en la revisión de la PR #53 (2026-11-27): pasa a ser la dueña de las designaciones de tráfico (decisión 5 de T0-31), exige controlador designado para bloqueos, AUV manuales y las transiciones de T2-05, y cierra REQ-TRA-013 con la marca fuera de la AUV vigente que T2-12 no podía hacer.

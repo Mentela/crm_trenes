@@ -4,7 +4,7 @@ titulo: STC: mensajes y macros, y tripulación en la terminal de a bordo
 etapa: 2
 modulo: modulos/stc
 estado: lista
-depende: [T2-23, T2-62]
+depende: [T2-23, T2-62, T2-64]
 requisitos: [REQ-STC-009, REQ-STC-017]
 requiere_humano: true
 ---
@@ -36,3 +36,4 @@ Validar y guardar los mensajes del STC con un catálogo versionado de macros, y 
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-64 a depende, porque el relevo guarda las AUV vigentes que registra T2-64.

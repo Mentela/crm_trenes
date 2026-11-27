@@ -5,7 +5,7 @@ etapa: 2
 modulo: modulos/stc
 estado: lista
 depende: [T2-02, T2-20, T2-62, T2-66]
-requisitos: [REQ-STC-015, REQ-STC-016]
+requisitos: [REQ-STC-015, REQ-STC-016, REQ-STC-019]
 requiere_humano: true
 ---
 
@@ -23,8 +23,10 @@ Mantener el catálogo de secciones de bloqueo que se envía al STC, derivado de 
 - Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
 - Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
+- La programación de un tren cuya locomotora de cabeza no tiene terminal compatible habilitada a la fecha del tren (registro de T2-66) no se envía al STC: se rechaza con el motivo, queda registrada y publica un evento para tráfico y acceso; habilitada la terminal, un nuevo envío la acepta (test REQ-STC-019).
 - Pasa REQ-STC-015 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-STC-016 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Pasa REQ-STC-019 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 
 ## Fuentes
 
@@ -36,3 +38,4 @@ Mantener el catálogo de secciones de bloqueo que se envía al STC, derivado de 
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada en la revisión de la PR #53 (2026-11-27): agrega el rechazo de la programación sin terminal compatible habilitada, que T2-66 delegaba aquí sin que estuviera, y cierra REQ-STC-019 (ya depende de T2-66).

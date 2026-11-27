@@ -35,7 +35,7 @@ Escritos los 85 archivos `plan/tareas/T2-01-*.md` a `T2-85-*.md`, con los criter
 **Verificado con un script sobre los datos de los 85 archivos** (resultado en la PR):
 
 - Los 149 requisitos de la etapa 2 de `plan/requisitos/` (BOL 27, TRA 35, STC 22, ACC 28, PEA 15, RED 7 y BIE 15) tienen al menos una tarea, y ninguna tarea lista un requisito de otra etapa.
-- Cada tarea tiene un solo `modulo`, válido para `RE_MODULO`; títulos y nombres de archivo pasan `RE_TITULO` y `RE_ARCHIVO` (título más largo: 119 caracteres); ningún id pasa de T2-85.
+- Cada tarea tiene un solo `modulo`, válido para `RE_MODULO`; títulos y nombres de archivo pasan `RE_TITULO` y `RE_ARCHIVO` (título más largo: 119 caracteres); ningún id pasa de T2-85 (después se sumó T2-86; ver la revisión independiente).
 - Las dependencias existen, no tienen ciclos, solo nombran tareas T2 (la etapa 2 no arranca hasta que la 1 esté hecha) y todas nacen `estado: lista`.
 - Ninguna tarea automática depende, directa ni indirectamente, de una `requiere_humano`, y cada `requiere_humano` depende de todas las automáticas de su módulo.
 - Cada requisito que aparece en varias tareas (13) tiene una única última tarea en el grafo: esa lo pasa a `hecho` y las anteriores lo dejan `en-curso`, como dice cada archivo.
@@ -56,7 +56,7 @@ Escritos los 85 archivos `plan/tareas/T2-01-*.md` a `T2-85-*.md`, con los criter
 5. **Funciones reservadas a personas** (Operador de Control, funcionario facultado, agente de Vía y Obras, controlador de tráfico, Seguridad Operacional, quien escucha grabaciones): designaciones del módulo por línea y vigencia, auditadas, además de `exigir`. No se agregan roles a `plataforma/identidad`, cuyas tareas requieren a una persona.
 6. **Módulos que todavía no existen** (mantenimiento, obras, personal, ERP, regulatorio, publicación web): sus eventos se consumen por nombre con el esquema documentado para cuando existan, y mientras tanto hay carga manual; lo que se les entrega se publica como evento.
 7. **Tiempo real en la web:** la vista de la operación (T2-28, T2-29) usa refresco periódico; un canal nuevo de tiempo real necesitaría un ADR.
-8. **Orden y camino crítico.** Tráfico es el módulo más largo (18 automáticas en serie): sus tareas tienen los ids más bajos junto con las de red y acceso de las que dependen, intercaladas en orden topológico (cada tarea depende solo de ids menores). Acceso y tráfico se alimentan en cadena (capacidad T2-10 → asignación T2-14 → comprometida T2-18; planes T2-15 → programa T2-20; aptitud T2-17 → alistamiento T2-21).
+8. **Orden y camino crítico.** Tráfico es el módulo más largo (18 automáticas en serie): sus tareas tienen los ids más bajos junto con las de red y acceso de las que dependen, intercaladas en orden topológico (cada tarea depende solo de ids menores, salvo T2-26 → T2-86 y T2-63 → T2-64, agregadas en las revisiones; el orquestador elige por dependencias hechas, así que no le afecta). Acceso y tráfico se alimentan en cadena (capacidad T2-10 → asignación T2-14 → comprometida T2-18; planes T2-15 → programa T2-20; aptitud T2-17 → alistamiento T2-21).
 9. **Tope de 85.** Para entrar se unieron requisitos chicos del mismo módulo en una tarea (por ejemplo, demanda de 12 meses con contratos y planes en T2-15, servicios adicionales con combustible y valorización a pasajeros en T2-35) y se dejó una sola pantalla por módulo; STC no tiene pantalla propia (el estado del enlace se ve en la vista de la operación). Las tareas con tres o más requisitos son registros con reglas simples; si alguna supera lo que un agente hace bien en una corrida, se parte con un id de seguimiento.
 
 **Revisión:** en esta sesión no había herramienta para lanzar los revisores independientes de `/delta4c-dev:revision`, así que la hizo el mismo agente contra esta especificación. Encontró dos huecos y los corrigió: T2-12 y T2-22 usaban el puerto de red sin depender de T2-09, y en STC ninguna tarea recibía el puerto. Conviene que la PR la revise una persona (lleva STC y boletines).
@@ -67,3 +67,53 @@ Escritos los 85 archivos `plan/tareas/T2-01-*.md` a `T2-85-*.md`, con los criter
 - **Webhook a los operadores.** Las suscripciones de `@crm/eventos` filtraban solo por tipo y el sobre no llevaba empresa, así que T2-26 le habría mandado a cada operador los datos de todos. Se agregó **T2-86** (`plataforma/eventos`, automática): empresa opcional en el sobre y en la suscripción, despacho solo a la suscripción de la misma empresa y test con dos empresas sobre el webhook. Extiende el sobre como `reservados` sin cambiar la decisión del ADR 0003. T2-26 depende de ella (y de T2-19 y T2-21, que usaba sin depender), publica eventos `trafico.operador.*` con solo los datos de cada operador y suma el test de dos operadores sobre el webhook. Es la única dependencia hacia un id mayor (excepción al punto 8): las T2-86 a T2-99 estaban reservadas para estos seguimientos.
 
 **Instrucciones encontradas en el contenido:** ninguna dirigida al agente en las tareas, los requisitos, los ADR ni el código leídos. El apartado «Desbloqueo» de T0-30 da instrucciones para escribir el plan de la etapa 1; es especificación integrada a `desarrollo` y se usó como criterio porque esta tarea pide hacer «igual que T0-30».
+
+**Revisión antes de la aprobación (2026-11-27, revisores independientes de código y seguridad; cada hallazgo alto confirmado por dos refutadores):**
+
+Estado del plan después de la revisión: **86 tareas, 53 automáticas y 33 con `requiere_humano: true`**. El reparto de arriba suma `plataforma/eventos` 1 (T2-86, automática). Los ids aceptan tres dígitos (`RE_ID` y `RE_ARCHIVO`), así que el «tope de 85» del punto 9 ya no obliga: una tarea grande se puede partir con un id nuevo. Volví a verificar con el script: 149 requisitos cubiertos, sin ciclos, ninguna automática depende de una humana, y cada requisito lo cierra una sola tarea que tiene a las demás como ancestros.
+
+Corregido (altos confirmados):
+
+- **Designaciones (decisión 5):** ahora se dice quién designa. Crear, revocar o cambiar la vigencia de una designación exige `concesionario`, nadie puede designarse a sí mismo, y hay tests de 403 para el operador, el subcontratista y la autodesignación.
+  - T2-13 es dueña del registro de tráfico: controlador, supervisor, Vía y Obras y quien escucha grabaciones.
+  - T2-18 y T2-24 dependen de T2-13.
+  - T2-69 (STC) y T2-70 (boletines) aplican la misma regla en su módulo.
+- **Separación de funciones**, que les faltaba a:
+  - red (T2-01 a T2-04): velocidad, carga, secciones, empalmes, régimen, aptitud y subcontratos;
+  - T2-17, completa: el operador solo adjunta evidencia, y no puede aceptarla, pasar a apto, habilitar, medir rueda, cargar compatibilidad ni levantar una inmovilización;
+  - tráfico, en T2-05, T2-12, T2-19, T2-21 y T2-24:
+    - la fuente sale del canal autenticado;
+    - la TdP la fija el concesionario;
+    - se rechazan las posiciones con hora futura;
+    - un operador solo informa sobre lo suyo;
+    - la reparación de FAT/TB, la causa del atraso, los documentos de partida y la anomalía los fija el concesionario;
+    - la contingencia y la AUV a posteriori, un controlador designado.
+- **REQ-ACC-019 (vinculados):** T2-07 publica `acceso.vinculado.designado` y `acceso.vinculado.revocado`, y arma el informe desde las consultas auditadas. Tráfico (T2-20) y boletines (T2-81) aplican la regla a capacidad, programación y restricciones futuras. Lo cierra T2-81.
+
+Corregido (medios):
+
+- Dependencias que faltaban:
+  - T2-63, T2-65, T2-66 y T2-68 → T2-64 (AUV vigente);
+  - T2-83 → T2-62;
+  - T2-84 → T2-62, T2-68 y T2-74;
+  - T2-27 → T2-20 y T2-25;
+  - T2-75 → T2-73.
+- Requisitos que se cerraban antes de que existiera lo que piden:
+  - REQ-TRA-013 lo cierra T2-13;
+  - REQ-BOL-010, T2-75;
+  - REQ-BOL-014, T2-77;
+  - REQ-BOL-027, T2-81, y cada tarea que crea una tabla de boletines prueba su DELETE rechazado;
+  - REQ-STC-019, T2-67.
+- En peaje, el subcontratista actúa «con el ramal en su alcance (REQ-ACC-030)», sin depender de T2-32.
+
+Queda para quien apruebe (no se cambió):
+
+- **Decisión 3, «contrato fijado por el consumidor»:** el ADR 0009 §3 dice que el nombre y la forma del evento se documentan en el `SPEC.md` del que publica, y el plan lo invierte en unos 11 eventos. Quedó escrita como [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) en estado `Propuesta`, junto con las designaciones por módulo (decisión 5): se acepta o se rechaza al aprobar esta PR (CLAUDE.md: las decisiones de arquitectura no se toman solas).
+- **T2-31:** consume la aprobación de un servicio de pasajeros y la tara de la formación, que ninguna tarea de acceso publica con nombre. Hay que sumarlas a T2-14, T2-16 o T2-17 y agregar la dependencia.
+- **Medios de seguridad sin cambiar:**
+  - la barrera de vinculados no cubre la vista de la operación (T2-28);
+  - T2-26 y T2-86: el operador puede suscribirse a cualquier tipo, conviene limitar a `trafico.operador.*` y validar la URL del webhook;
+  - texto libre de mensajes y datos personales en T2-23 y T2-28;
+  - separación de funciones en bienes (T2-42 a T2-46) y en las tareas de pantallas que abren rutas (T2-29, T2-38, T2-41, T2-47);
+  - test de dos operadores en T2-28.
+

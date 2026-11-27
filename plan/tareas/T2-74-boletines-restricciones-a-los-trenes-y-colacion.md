@@ -5,7 +5,7 @@ etapa: 2
 modulo: modulos/boletines
 estado: lista
 depende: [T2-12, T2-68, T2-73]
-requisitos: [REQ-BOL-011, REQ-BOL-012]
+requisitos: [REQ-BOL-011, REQ-BOL-012, REQ-BOL-027]
 requiere_humano: true
 ---
 
@@ -17,6 +17,7 @@ Comunicar a los trenes en circulación cada restricción nueva o levantada con e
 
 - Emitir o anular un renglón publica la inclusión o exclusión con los campos de la macro (contrato de T2-01), que STC envía (T2-68); el acuse (`stc.restriccion.confirmada`) queda registrado con su hora; sin acuse dentro del lapso configurable (`stc.restriccion.no-aplicada` o vencimiento propio) se genera una alerta al Operador de Control (test REQ-BOL-011; nota «Interpretación: validar con el asesor»).
 - Una transmisión verbal no queda «colacionada» sin la hora de aprobación, el apellido de quien copió y las iniciales del Operador; cada retransmisión registra a quién; cada copia adicional registra fecha, hora, lugar y nombre del copiador y queda archivada vinculada al BV (test REQ-BOL-012).
+- Las tablas de transmisiones, colaciones, retransmisiones y copias rechazan el DELETE (trigger) (test REQ-BOL-027).
 - Un BV restrictivo para un tren a menos de la distancia configurada del límite (posición de tráfico, por nombre) no se marca transmitido sin la confirmación registrada del jefe de tren o del conductor (test REQ-BOL-012).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
 - Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
@@ -24,6 +25,7 @@ Comunicar a los trenes en circulación cada restricción nueva o levantada con e
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Pasa REQ-BOL-011 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-BOL-012 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Deja REQ-BOL-027 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T2-81.
 
 ## Fuentes
 
@@ -35,3 +37,4 @@ Comunicar a los trenes en circulación cada restricción nueva o levantada con e
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada en la revisión de la PR #53 (2026-11-27): cubre con su test el rechazo del DELETE en colaciones y copias, que crea, y deja REQ-BOL-027 en curso (lo cierra T2-81).

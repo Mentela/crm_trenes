@@ -5,7 +5,7 @@ etapa: 2
 modulo: modulos/trafico
 estado: lista
 depende: [T2-09, T2-15, T2-18]
-requisitos: [REQ-TRA-008, REQ-TRA-009]
+requisitos: [REQ-TRA-008, REQ-TRA-009, REQ-ACC-019]
 requiere_humano: false
 ---
 
@@ -20,6 +20,7 @@ Generar el programa del día desde los surcos vigentes, los planes de carga de a
 - Publica `trafico.programa.emitido` (línea, día, versión, trenes con operador, recorrido y horario) y `trafico.tren.programado` / `trafico.tren.cancelado`, documentados en `SPEC.md`, que usan boletines (T2-77) y STC (T2-67).
 - Un pedido de entrada de un tren no programado crea una circulación «no programada» con el tipo que declara; si su recorrido y su hora se cruzan con el detalle declarado de una zorra, publica `trafico.zorra.requiere-boletin` y no deja pasar la circulación a «lista para partir» hasta recibir `boletines.boletin-de-via.emitido` que la cubra (por nombre con esquema propio, lector tolerante, ADR 0009 §3: campos mínimos `boletin`, `linea`, `ramal`, `kmDesde`, `kmHasta`, `rigeDesde`, `motivo` y `origenId`, documentados en `SPEC.md`; boletines, T2-72 y T2-79, lo publica con al menos esos campos) (test REQ-TRA-009).
 - Un encarrilamiento de zorra declarado a menos de 10 minutos de la hora de pasada de un tren por ese punto se rechaza con el tren que lo impide (test REQ-TRA-009).
+- Se suscribe por nombre a `acceso.vinculado.designado` y `acceso.vinculado.revocado` (T2-07: usuario, `operador_empresa_id`, línea, `vigente_desde`, `vigente_hasta`) con esquema propio (lector tolerante, ADR 0009 §3) y proyecta los vinculados vigentes. Un vinculado que lee capacidad (T2-18) o programación no publicadas (programa del día o versión no emitidos, detalle por estación antes de su hora) recibe 403 y el intento queda auditado con `auditarConsulta` de `@crm/auditoria`; las lecturas permitidas de información no publicada también se registran con `auditarConsulta`, para el informe de accesos de T2-07 (test REQ-ACC-019).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
 - Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
 - Rutas con `config.permiso` y OpenAPI. Los listados filtran en SQL con `filtroDeAlcance` y las rutas por id cargan el recurso y llaman `exigir(usuario, accion, { tipo, id, empresa, linea, ramal })` antes de leer o escribir; el alta toma la empresa del usuario autenticado, nunca del cuerpo, y en una edición `empresa_id` no cambia y la ubicación nueva también pasa por `exigir`. Test de integración con un usuario de otra empresa que no ve nada ajeno en los listados y recibe 404 al leer o modificar por id.
@@ -27,6 +28,7 @@ Generar el programa del día desde los surcos vigentes, los planes de carga de a
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Pasa REQ-TRA-008 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-TRA-009 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Deja REQ-ACC-019 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T2-81.
 
 ## Fuentes
 
@@ -37,3 +39,4 @@ Generar el programa del día desde los surcos vigentes, los planes de carga de a
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada en la revisión de la PR #53 (2026-11-27): proyecta los vinculados de T2-07 y rechaza con `auditarConsulta` las lecturas de capacidad y programación no publicadas (REQ-ACC-019, lo cierra T2-81); no se agrega T2-07 a depende porque ya es ancestro por T2-18 y T2-14.
