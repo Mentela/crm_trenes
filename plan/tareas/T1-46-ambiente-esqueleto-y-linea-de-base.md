@@ -3,7 +3,7 @@ id: T1-46
 titulo: Ambiente: esqueleto y SPEC.md, puntos y pasivos de la línea de base con fotos, huella y hora de captura
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-01]
 requisitos: [REQ-AMB-001, REQ-AMB-002, REQ-AMB-021]
 requiere_humano: false
@@ -39,3 +39,20 @@ Crear `modulos/ambiente` con los puntos y pasivos de la línea de base, cada uno
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+
+### Plan (agente, modo autónomo)
+
+1. Esqueleto como `modulos/sucesos`: `package.json` (`@crm/ambiente`, `typecheck`, peers de React y TanStack Query iguales a `apps/web`), `tsconfig.json` con DOM y `jsx`, `src/css.d.ts`, `SPEC.md`, `src/worker.ts` y `src/web/index.ts` vacíos.
+2. Dominio puro con tests: lectura del EXIF de un JPEG (fecha original, desfase y GPS), regla de captura (archivo primero, dispositivo después, nunca la hora de carga), reglas de punto y pasivo (catálogo cerrado, «otro» con descripción, foto obligatoria, foto en la TdP o después rechazada, relevamiento anterior a la TdP) y fecha de conservación.
+3. Migraciones: `0001-inalterabilidad.sql` (`ambiente.rechazar_borrado()`) y `0002-linea-de-base.sql` (puntos, pasivos y fotos con `empresa_id`, `linea`, `ramal`, índices, `conservar_hasta`, triggers de DELETE/TRUNCATE, `empresa_id` inmutable, fotos sin UPDATE y grants a `crm_app`).
+4. Casos de uso (alta, lectura, listado, edición) con `exigir`/`filtroDeAlcance`, fotos al almacén antes de la transacción, auditoría y outbox en la transacción.
+5. Rutas con `config.permiso`, esquemas JSON y OpenAPI; tests de integración con PostgreSQL + PostGIS y MinIO reales.
+
+### Hecho
+
+- `modulos/ambiente` con `SPEC.md` (rutas, datos y los cuatro eventos con nombre, versión y forma), `crearPluginDeAmbiente({ db, almacen, concesion })` en `src/http/index.ts` y `suscriptores`/`tareas` vacíos en `src/worker.ts`.
+- Rutas `GET`/`POST /ambiente/linea-de-base/puntos`, `GET`/`PATCH /ambiente/linea-de-base/puntos/:id` y las mismas para `pasivos`. Las fotos van en base64 en el JSON (hasta 20, JPEG o PNG) y se suben a `@crm/archivos` antes de abrir la transacción (nada de terceros dentro). Coordenadas POSGAR 07 derivadas de `@crm/red` a la fecha del relevamiento; un ramal sin eje, de otra línea o un km fuera del eje no entran (422).
+- Supuestos: sin `OffsetTimeOriginal` en el EXIF se toma la hora argentina (UTC−3); la TdP y el fin de la concesión los inyecta la app (`concesion`), como pide T1-47 para el reloj de la TdP. La edición no toca las fotos (son evidencia; la base rechaza su UPDATE).
+- Tests: dominio (`exif.test.ts`, `lineaDeBase.test.ts`), esquema (`db/migraciones.test.ts`), contratos (`contratos.test.ts`), montaje (`http/plugin.test.ts`) e integración de las rutas (`http/lineaDeBase.test.ts`, con usuario de otra empresa, subcontratista de un ramal, CNRT, 409 por versión vieja y mover a un ramal fuera del alcance).
+- REQ-AMB-001 pasa a `hecho`; REQ-AMB-002 y REQ-AMB-021 quedan `en-curso` con tests que los nombran.
+- Fuera de alcance de esta tarea (otro módulo o archivos de control): montar el plugin en `apps/api/src/registro.ts`/`composicion.ts` (con el almacén y las fechas de la concesión desde la configuración) y las listas en `apps/worker/src/registro.ts`. Hace falta una tarea para eso. También: `plataforma/red` no expone una consulta de «línea de un ramal», así que `aplicacion/comun.ts` lee `red.ramales` directo (es un esquema de plataforma, no de otro módulo).
