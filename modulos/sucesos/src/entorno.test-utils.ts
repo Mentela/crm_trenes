@@ -1,6 +1,7 @@
 // Entorno de los tests de integración de las rutas del módulo (ADR 0006: PostgreSQL real, sin mocks): base efímera con
 // los esquemas de auditoría, eventos y sucesos migrados y la app de Fastify con identidad, OpenAPI y el plugin del
-// módulo, como la arma `apps/api`. La hora la fija el test con `relojFijo`.
+// módulo, como la arma `apps/api`. La hora la fija el test con `relojFijo`; la red ferroviaria es una implementación en
+// memoria del puerto `ConsultasDeRed` (ADR 0009 §2).
 import path from "node:path";
 import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -9,17 +10,25 @@ import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance, type LightMyRequestResponse } from "fastify";
-import type { DependenciasDelPlan } from "./aplicacion/index.ts";
 import type { TablasDeSucesos } from "./db/esquema.ts";
-import { crearPluginDeSucesos } from "./http/index.ts";
+import { crearPluginDeSucesos, type DependenciasDeSucesos } from "./http/index.ts";
+import { crearRedEnMemoria, type RedEnMemoria, tramo } from "./redEnMemoria.test-utils.ts";
 
 /** TdP a las 0 h del 1 de marzo de 2027 (hora argentina); la concesión termina 50 años después. */
 export const CONCESION = { tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"), finDeConcesion: "2077-02-28" };
 
+/**
+ * La red del escenario (ADR 0009 §2, en memoria): Belgrano C3 del km 0 al 600 y C14 del 0 al 300, concesionados desde
+ * la TdP. Más allá del km 600 de C3, o en otro ramal, la ubicación queda fuera de la concesión.
+ */
+export const RED_DEL_ESCENARIO = [tramo("c3", 0, 600), tramo("c14", 0, 300)];
+
 export type Entorno = {
   base: BaseDePrueba<TablasDeSucesos>;
   db: Kysely<TablasDeSucesos>;
-  dependencias: DependenciasDelPlan;
+  dependencias: DependenciasDeSucesos;
+  /** El puerto de red en memoria, con las consultas que recibió. */
+  red: RedEnMemoria;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
   pedir(
@@ -75,7 +84,7 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-export async function prepararEntorno(opciones: { reloj: Reloj }): Promise<Entorno> {
+export async function prepararEntorno(opciones: { reloj: Reloj; red?: RedEnMemoria }): Promise<Entorno> {
   const base = await crearBaseDePrueba<TablasDeSucesos>();
   const raiz = path.resolve(import.meta.dirname, "../../..");
   const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "sucesos"].includes(f.esquema));
@@ -85,7 +94,13 @@ export async function prepararEntorno(opciones: { reloj: Reloj }): Promise<Entor
   const db = crearDb<TablasDeSucesos>(base.pool);
 
   const emisor = await crearEmisorDePrueba();
-  const dependencias: DependenciasDelPlan = { db, concesion: CONCESION, reloj: opciones.reloj };
+  const red = opciones.red ?? crearRedEnMemoria(RED_DEL_ESCENARIO);
+  const dependencias: DependenciasDeSucesos = {
+    db,
+    concesion: CONCESION,
+    reloj: opciones.reloj,
+    consultasDeRed: red,
+  };
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
@@ -105,6 +120,7 @@ export async function prepararEntorno(opciones: { reloj: Reloj }): Promise<Entor
     base,
     db,
     dependencias,
+    red,
     app,
     token: (u) => emisor.tokenDe(u),
     async pedir(usuario, metodo, url, cuerpo) {
