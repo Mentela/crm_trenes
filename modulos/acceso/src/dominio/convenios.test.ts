@@ -23,7 +23,7 @@ const convenio = (cambios: Partial<DatosDeConvenio> = {}): DatosDeConvenio => ({
     peaje: "Cláusula 7: peaje según el cuadro vigente",
     resolucionDeConflictos: "Cláusula 12: resolución de conflictos ante la AR",
   },
-  modeloVersion: "modelo-2026-v1",
+  modeloVersionId: "ver_00000000-0000-4000-8000-000000000001",
   ...cambios,
 });
 
@@ -69,11 +69,11 @@ describe("contenido del convenio", () => {
     const errores = erroresDeConvenio(
       convenio({
         clausulas: { acceso: " ", seguridadYMantenimiento: "", peaje: "", resolucionDeConflictos: "" },
-        modeloVersion: "",
+        modeloVersionId: "",
       }),
       { aprobadaEn: APROBADA, hoy },
     );
-    expect(campos(errores)).toEqual([...CLAUSULAS_OBLIGATORIAS.map((c) => `clausulas.${c}`), "modeloVersion"]);
+    expect(campos(errores)).toEqual([...CLAUSULAS_OBLIGATORIAS.map((c) => `clausulas.${c}`), "modeloVersionId"]);
   });
 
   it("REQ-ACC-005: lo firman las dos partes, con fechas válidas, no antes de la aprobación ni en el futuro", () => {
