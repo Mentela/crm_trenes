@@ -2,7 +2,7 @@
   "_nota": "Sin chequeoRapido: el hook post-edición del plugin 0.2.0 arma el comando con comillas simples y lo corre con shell; en Windows (cmd.exe) un nombre de archivo con & o | se ejecuta. Biome corre igual en verificar. Volver a activarlo cuando el plugin lo ejecute sin shell.",
   "verificar": ["pnpm lint", "pnpm typecheck", "pnpm limites", "pnpm trazabilidad", "pnpm test:cobertura"],
   "verificarE2E": ["pnpm --filter @crm/web e2e"],
-  "disparadoresE2E": ["apps/web/**", "modulos/*/src/web/**"],
+  "disparadoresE2E": ["apps/web/**", "modulos/*/src/web/**", "plataforma/ui/**"],
   "revisionObligatoria": { "minLineas": 40 },
   "protegidos": [
     "**/*.generated.ts",

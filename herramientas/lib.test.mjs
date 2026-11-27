@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cambiosDeRequisitos,
+  ciclosEntrePaquetes,
   elegirTanda,
   esArchivoDeRequisitos,
   esDeControl,
@@ -13,6 +14,7 @@ import {
   parsearTarea,
   requisitosEnTests,
   resumenParaOrquestador,
+  violacionesDeContratos,
   violacionesDeEsquema,
   violacionesDeImport,
 } from "./lib.mjs";
@@ -779,5 +781,75 @@ describe("pr.mjs: argumentos de gh", () => {
       opciones: { input: "x" },
     });
     expect(separarOpciones(["pr", "view", "6"])).toEqual({ args: ["pr", "view", "6"], opciones: {} });
+  });
+});
+
+describe("contratos y ciclos entre módulos (ADR 0009)", () => {
+  const contratos = (especificador, archivo = "modulos/sucesos/src/contratos.ts") =>
+    violacionesDeContratos({ archivo, especificador, paquete: sucesos });
+
+  it("los contratos importan otros contratos y dominio/, nunca la implementación", () => {
+    expect(contratos("./dominio/catalogos.ts")).toEqual([]);
+    expect(contratos("./contratos/eventos.ts")).toEqual([]);
+    expect(contratos("../contratos.ts", "modulos/sucesos/src/contratos/eventos.ts")).toEqual([]);
+    expect(contratos("./consultas.ts")).toHaveLength(1);
+    expect(contratos("./aplicacion/alta.ts")).toHaveLength(1);
+    expect(contratos("../db/esquema.ts")).toHaveLength(1);
+  });
+
+  it("fuera de contratos, o en la plataforma, no aplica", () => {
+    expect(contratos("./consultas.ts", "modulos/sucesos/src/aplicacion/alta.ts")).toEqual([]);
+    expect(
+      violacionesDeContratos({
+        archivo: "plataforma/nucleo/src/contratos.ts",
+        especificador: "./x.ts",
+        paquete: nucleo,
+      }),
+    ).toEqual([]);
+  });
+
+  it("detecta ciclos directos e indirectos una sola vez", () => {
+    const aristas = new Map([
+      ["@crm/sucesos", new Set(["@crm/red-ferroviaria", "@crm/nucleo"])],
+      ["@crm/red-ferroviaria", new Set(["@crm/sucesos"])],
+      ["@crm/a", new Set(["@crm/b"])],
+      ["@crm/b", new Set(["@crm/c"])],
+      ["@crm/c", new Set(["@crm/a"])],
+      ["@crm/nucleo", new Set()],
+    ]);
+    expect(ciclosEntrePaquetes(aristas)).toEqual([
+      "@crm/a → @crm/b → @crm/c → @crm/a",
+      "@crm/red-ferroviaria → @crm/sucesos → @crm/red-ferroviaria",
+    ]);
+  });
+
+  it("sin ciclos no reporta nada", () => {
+    expect(
+      ciclosEntrePaquetes(
+        new Map([
+          ["@crm/a", new Set(["@crm/b"])],
+          ["@crm/b", new Set()],
+        ]),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("ids de tarea de tres dígitos", () => {
+  it("acepta T1-100 y rechaza T1-1000", () => {
+    const fm = (id) =>
+      `---
+id: ${id}
+titulo: X
+etapa: 1
+modulo: m
+estado: lista
+depende: []
+requisitos: []
+requiere_humano: false
+---
+`;
+    expect(parsearTarea(fm("T1-100")).id).toBe("T1-100");
+    expect(() => parsearTarea(fm("T1-1000"), "x.md")).toThrow(/inválido/);
   });
 });

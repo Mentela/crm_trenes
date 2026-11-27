@@ -3,17 +3,20 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  ciclosEntrePaquetes,
   EXTENSIONES_CODIGO,
   importsDe,
   listarArchivos,
   paquetesDelWorkspace,
   raiz,
+  violacionesDeContratos,
   violacionesDeEsquema,
   violacionesDeImport,
 } from "./lib.mjs";
 
 const paquetes = paquetesDelWorkspace();
 const violaciones = [];
+const aristas = new Map(paquetes.map((p) => [p.nombre, new Set()]));
 
 // pnpm también acepta package.yaml y package.json5: un paquete con esos manifiestos quedaría fuera de estos
 // controles. El repo solo usa package.json.
@@ -38,9 +41,19 @@ for (const paquete of paquetes) {
     if (archivo.endsWith(".sql")) continue;
     for (const especificador of importsDe(codigo)) {
       violaciones.push(...violacionesDeImport({ archivo, especificador, paquete, paquetes }));
+      // ADR 0010: la sesión (cliente global, token, cierre) solo la arma apps/web; un módulo que la importe
+      // podría reemplazar el cliente de toda la web.
+      if (/^@crm\/ui\/sesion(\/|$)/.test(especificador) && !["apps/web", "plataforma/ui"].includes(paquete.carpeta)) {
+        violaciones.push(`${archivo}: importa ${especificador}, que solo puede usar apps/web (ADR 0010)`);
+      }
+      violaciones.push(...violacionesDeContratos({ archivo, especificador, paquete }));
+      const destino = especificador.startsWith("@crm/") ? `@crm/${especificador.split("/")[1]}` : null;
+      if (destino && destino !== paquete.nombre && aristas.has(destino)) aristas.get(paquete.nombre).add(destino);
     }
   }
 }
+
+for (const ciclo of ciclosEntrePaquetes(aristas)) violaciones.push(`ciclo entre paquetes: ${ciclo} (ADR 0009)`);
 
 if (violaciones.length) {
   console.error(`límites: ${violaciones.length} violación(es)\n${violaciones.map((v) => `  - ${v}`).join("\n")}`);
