@@ -4,7 +4,7 @@ titulo: Tráfico: seguimiento de cada tren en tiempo real y velocidad máxima au
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-01, T2-02, T2-05]
+depende: [T2-01, T2-02, T2-05, T2-09]
 requisitos: [REQ-TRA-013, REQ-TRA-014]
 requiere_humano: false
 ---

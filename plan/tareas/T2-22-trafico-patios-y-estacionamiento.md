@@ -4,7 +4,7 @@ titulo: Tráfico: ocupación de patios, peticiones de estacionamiento y aviso a 
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-05]
+depende: [T2-05, T2-09]
 requisitos: [REQ-TRA-018]
 requiere_humano: false
 ---
