@@ -646,6 +646,7 @@ describe("contrato", () => {
       ["ambiente.reloj-del-sgas", "17 * * * *"],
       ["ambiente.vencimiento-de-documentos", "27 * * * *"],
       ["ambiente.remediacion-vencida", "37 * * * *"],
+      ["ambiente.accion-correctiva-vencida", "47 * * * *"],
     ]);
   });
 });

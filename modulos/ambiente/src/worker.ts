@@ -1,13 +1,16 @@
 // Lo que el módulo de ambiente aporta al worker: sus handlers de eventos y sus tareas programadas. `apps/worker` los
 // registra una sola vez (`apps/worker/src/registro.ts`). Las tareas que necesitan la configuración de la concesión
 // salen de `crearTareasDeAmbiente`, que la app llama con las fechas de su configuración (como `crearPluginDeAmbiente`).
-import type { Kysely } from "@crm/db";
+import type { Kysely, Transaction } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
+import { avisarAccionesVencidas } from "./aplicacion/accionesCorrectivas.ts";
+import { incidenteDesdeSuceso } from "./aplicacion/incidentes.ts";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
 import { avisarRemediacionesVencidas } from "./aplicacion/remediaciones.ts";
 import { avisarRelojesDelSgas, avisarVencimientos } from "./aplicacion/vencimientos.ts";
 import type { TablasDeAmbiente } from "./db/esquema.ts";
+import { EVENTOS_DE_SUCESOS_QUE_ABREN } from "./dominio/incidentes.ts";
 import type { Concesion } from "./dominio/lineaDeBase.ts";
 
 /**
@@ -23,7 +26,40 @@ export type TareaDeAmbiente = {
   manejar(contexto: { trabajoId: string; db: Kysely<object>; senal: AbortSignal }): Promise<void>;
 };
 
+/**
+ * Suscriptores que no dependen de la configuración. El de los incidentes desde los sucesos necesita el fin de la
+ * concesión (la fecha de conservación de cada incidente) y sale de `crearSuscriptoresDeAmbiente`, como las tareas.
+ */
 export const suscriptores: readonly Suscriptor[] = [];
+
+/** Nombre del suscriptor que abre los incidentes ambientales desde los eventos de sucesos (REQ-AMB-010). */
+export const INCIDENTES_DESDE_SUCESOS = "ambiente.incidentes-desde-sucesos";
+
+export type ConfiguracionDeSuscriptores = {
+  /** TdP y fin de la concesión, de la configuración de la app. */
+  concesion: Concesion;
+};
+
+/**
+ * Suscriptores del módulo con la configuración de la concesión, que `apps/worker` suma a los de `suscriptores`.
+ * `ambiente.incidentes-desde-sucesos` escucha el alta y los cambios del suceso por su nombre, sin importar
+ * `@crm/sucesos`, y los lee con un esquema propio (ADR 0009 §3); la plataforma lo corre una vez por evento (ADR 0003) y
+ * el caso de uso, además, nunca abre dos incidentes para un suceso.
+ */
+export function crearSuscriptoresDeAmbiente(configuracion: ConfiguracionDeSuscriptores): Suscriptor[] {
+  return [
+    ...suscriptores,
+    {
+      nombre: INCIDENTES_DESDE_SUCESOS,
+      tipos: [...EVENTOS_DE_SUCESOS_QUE_ABREN],
+      async manejar(evento, trx) {
+        await incidenteDesdeSuceso(trx as unknown as Transaction<TablasDeAmbiente>, evento, {
+          concesion: configuracion.concesion,
+        });
+      },
+    },
+  ];
+}
 
 /** Tareas que no dependen de la configuración. Las del reloj de la TdP salen de `crearTareasDeAmbiente`. */
 export const tareas: readonly TareaDeAmbiente[] = [];
@@ -50,9 +86,12 @@ export const VENCIMIENTO_DE_DOCUMENTOS = "ambiente.vencimiento-de-documentos";
 /** Nombre de la tarea de la alerta de las remediaciones con la fecha comprometida vencida (REQ-AMB-008). */
 export const REMEDIACION_VENCIDA = "ambiente.remediacion-vencida";
 
+/** Nombre de la tarea de la alerta de las acciones correctivas vencidas sin implementar (REQ-AMB-013). */
+export const ACCION_CORRECTIVA_VENCIDA = "ambiente.accion-correctiva-vencida";
+
 /**
  * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17,
- * 27 y 37, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
+ * 27, 37 y 47, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
  * comprometida).
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
@@ -102,6 +141,14 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
       zonaHoraria: "America/Argentina/Buenos_Aires",
       async manejar({ db }) {
         await avisarRemediacionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
+      },
+    },
+    {
+      nombre: ACCION_CORRECTIVA_VENCIDA,
+      cron: "47 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarAccionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
   ];

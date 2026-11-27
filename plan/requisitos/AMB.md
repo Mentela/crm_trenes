@@ -83,7 +83,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Cada inspección o monitoreo registra fecha, responsable, ubicación (ramal y km, obra u obrador), ámbito (obra, tráfico o mantenimiento), aspecto de un catálogo versionado (residuos, derrames, emisiones, ruido, agua, suelo, fauna y flora, comunidad, higiene y seguridad), resultado y evidencias con huella; un resultado «no conforme» abre un desvío (REQ-AMB-013); la inspección de una obra queda disponible para su libro de obra (módulo OBR) como evento
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-010 · Incidentes ambientales a partir de los sucesos
 
@@ -92,7 +92,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Aviso inmediato; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). Que el incidente ambiental nazca del evento del suceso es un diseño propio, no del pliego («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso de tipo incendio o derrame, o marcado con daño ambiental (evento del módulo SUC), abre un incidente ambiental vinculado, con evaluación del impacto, medidas de contención y cierre con evidencia; un derrame registrado deja el aviso a Seguridad del Trabajo con hora y constancia; el incidente no se cierra sin la evidencia de las medidas o el fundamento de que no hacían falta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-011 · Residuos y materiales peligrosos con disposición final
 
@@ -119,7 +119,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: El que fije cada acción; la matriz no le asigna multa propia y se toma la general de la cláusula 19: 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5) («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Una acción correctiva no se crea sin desvío de origen, análisis de causa, responsable y fecha de implementación; no pasa a «implementada» sin evidencia adjunta ni a «cerrada» sin una verificación de eficacia con fecha, autor y resultado; una verificación «no eficaz» la reabre; una acción vencida sin implementar genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-014 · Obligaciones ambientales de contratistas, proveedores y explotadores
 

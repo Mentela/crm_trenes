@@ -10,8 +10,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registrarJurisdiccion } from "./aplicacion/jurisdicciones.ts";
 import { registrarLimite } from "./aplicacion/limites.ts";
 import { cambiarProgresivas } from "./aplicacion/progresivas.ts";
+import { asignarResponsable } from "./aplicacion/responsables.ts";
+import { cambiarSituacion } from "./aplicacion/situacion.ts";
 import { registrarTramo } from "./aplicacion/tramos.ts";
-import { crearConsultasDeRed } from "./consultas.ts";
+import { crearAsignacionesDeRed, crearConsultasDeRed } from "./consultas.ts";
 import { type ConsultasDeRed, FUERA_DE_LA_CONCESION } from "./contratos.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
@@ -20,6 +22,20 @@ const ACTOR = { actor: "usuario:vyo-1" };
 let base: BaseDePrueba;
 let tramoId: string;
 const consultas = crearConsultasDeRed();
+
+/** El concesionario, responsable por defecto de los km de la troncal sin otra asignación (REQ-RED-006). */
+const POR_DEFECTO = {
+  porDefecto: true,
+  responsableId: null,
+  empresa: "concesionaria",
+  tipo: "concesionario",
+  instrumento: { acto: "Contrato de concesión, art. 21", fecha: null },
+  autorizacion: null,
+  kmDesde: 300,
+  kmHasta: 582.4,
+  vigenteDesde: "2026-01-01",
+  vigenteHasta: null,
+};
 
 /** Las tablas de un consumidor, que no tienen nada que ver con las de la red. */
 type TablasDelConsumidor = { "consumidor.sucesos": { id: string } };
@@ -122,6 +138,9 @@ describe("ConsultasDeRed.tramo", () => {
         vigenteDesde: "2026-01-01",
         vigenteHasta: null,
       },
+      // REQ-RED-005 y REQ-RED-006 (T1-06): sin situación registrada y con el concesionario por defecto.
+      situacion: null,
+      responsables: { mantenimiento: POR_DEFECTO, circulacion: POR_DEFECTO },
     });
     expect(Object.isFrozen(lugar)).toBe(true);
     expect(lugar.dentro && Object.isFrozen(lugar.tramo.origen)).toBe(true);
@@ -219,6 +238,87 @@ describe("ConsultasDeRed.jurisdiccion", () => {
   });
 });
 
+describe("ConsultasDeRed.tramo: situación y responsables", () => {
+  it("REQ-RED-005: el puerto devuelve la situación del tramo que regía en la fecha consultada", async () => {
+    await base.db.transaction().execute(async (trx) => {
+      await darDeAltaRamal(trx, { id: "u-federico", linea: "urquiza", nombre: "Federico Lacroze" });
+    });
+    const { tramoId: id } = await registrarTramo(
+      base.db,
+      {
+        ramal: "u-federico",
+        kmDesde: 0,
+        kmHasta: 30,
+        origen: { tipo: "anexo-i", linea: "urquiza", pagina: 21, fila: 1 },
+        vigenteDesde: "2026-01-01",
+      },
+      ACTOR,
+    );
+    const reloj = relojFijo("2027-03-10T15:00:00Z");
+    const comun = { tramoId: id, acto: "Nota AC 1/2027", fundamento: "Carga inicial" };
+    await cambiarSituacion(
+      base.db,
+      { ...comun, situacion: "en-operacion", causa: "Anexo I", actoFecha: "2027-01-01" },
+      ACTOR,
+      reloj,
+    );
+    await cambiarSituacion(
+      base.db,
+      { ...comun, situacion: "clausurado-transitorio", causa: "Intrusiones", actoFecha: "2027-02-01" },
+      ACTOR,
+      reloj,
+    );
+    const situacionEl = async (fecha: string) => {
+      const lugar = await consultas.tramo(base.db, { ramal: "u-federico", km: 10, fecha });
+      return lugar.dentro ? (lugar.situacion?.situacion ?? null) : lugar.situacion;
+    };
+    expect(await situacionEl("2026-06-01")).toBeNull();
+    expect(await situacionEl("2027-01-31")).toBe("en-operacion");
+    expect(await situacionEl("2027-02-01")).toBe("clausurado-transitorio");
+  });
+
+  it("REQ-RED-006: la consulta por ramal y km devuelve el responsable de mantenimiento y el de circulación", async () => {
+    await asignarResponsable(
+      base.db,
+      {
+        ramal: "u-troncal",
+        kmDesde: 450,
+        kmHasta: 582.4,
+        funcion: "mantenimiento",
+        empresa: "via-litoral",
+        tipo: "subcontratista",
+        acto: "Contrato de subcontratación 3/2027",
+        actoFecha: "2027-03-10",
+        autorizacion: { acto: "Resolución MT 12/2027", fecha: "2027-03-01" },
+      },
+      ACTOR,
+      relojFijo("2027-03-10T15:00:00Z"),
+    );
+    const lugar = await consultas.tramo(base.db, { ramal: "u-troncal", km: 500, fecha: "2027-06-01" });
+    expect(lugar).toMatchObject({
+      dentro: true,
+      responsables: {
+        mantenimiento: { porDefecto: false, empresa: "via-litoral", tipo: "subcontratista", kmDesde: 450 },
+        circulacion: POR_DEFECTO,
+      },
+    });
+    expect(lugar.dentro && Object.isFrozen(lugar.responsables?.mantenimiento)).toBe(true);
+    const otroConcesionario = crearConsultasDeRed({ empresaConcesionaria: "nuevo-concesionario" });
+    const enCorrientes = await otroConcesionario.tramo(base.db, { ramal: "u-troncal", km: 400, fecha: "2027-06-01" });
+    expect(enCorrientes.dentro && enCorrientes.responsables?.mantenimiento.empresa).toBe("nuevo-concesionario");
+  });
+
+  it("REQ-RED-006: crearAsignacionesDeRed da ramalesAsignados(conexion, { empresa, fecha }) con la firma de ADR 0009 §4", async () => {
+    const asignaciones = crearAsignacionesDeRed();
+    const consumidor = base.db as unknown as Kysely<TablasDelConsumidor>;
+    const ramales = await consumidor
+      .transaction()
+      .execute((trx) => asignaciones.ramalesAsignados(trx, { empresa: "via-litoral", fecha: "2027-06-01" }));
+    expect(ramales).toEqual([{ linea: "urquiza", ramal: "u-troncal" }]);
+    expect(await asignaciones.ramalesAsignados(base.db, { empresa: "via-litoral", fecha: "2027-03-09" })).toEqual([]);
+  });
+});
+
 describe("REQ-RED-035: la ficha de una ubicación empieza por el puerto", () => {
   it("REQ-RED-035: dados ramal, km y fecha, el puerto dice el tramo, si está dentro de la concesión y la provincia", async () => {
     const ubicacion = { ramal: "u-troncal", km: 582.4, fecha: "2026-06-01" };
@@ -235,7 +335,8 @@ describe("REQ-RED-035: la ficha de una ubicación empieza por el puerto", () => 
       const { rows } = await base.pool.query(
         `select (select count(*) from eventos.outbox) + (select count(*) from auditoria.registro)
               + (select count(*) from red_ferroviaria.tramos) + (select count(*) from red_ferroviaria.jurisdicciones)
-              + (select count(*) from red_ferroviaria.limites) as total`,
+              + (select count(*) from red_ferroviaria.limites) + (select count(*) from red_ferroviaria.situaciones)
+              + (select count(*) from red_ferroviaria.responsables) as total`,
       );
       return rows[0].total as string;
     };

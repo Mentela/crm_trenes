@@ -1,6 +1,7 @@
 // Esquemas JSON de las rutas del maestro de bienes: validan la forma de la entrada (ajv de Fastify) y alimentan el
 // OpenAPI que publica `apps/api` en `/api/openapi.json`. Las reglas del maestro (qué falta, la ubicación según el tipo)
 // las aplica el dominio, que informa todas las faltas juntas en un 422.
+import { ANEXOS, MOTIVOS_DEL_INFORME } from "../dominio/anexos.ts";
 import { CLASES_DE_BIEN, TIPOS_DE_BIEN } from "../dominio/bienes.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
@@ -147,6 +148,13 @@ export const bien = {
     autor: { type: "string" },
     vigenteDesde: { type: "string", format: "date-time" },
     vigenteHasta: { type: ["string", "null"], description: "ISO 8601, exclusive; null en la versión vigente" },
+    sinUbicar: {
+      type: "boolean",
+      const: true,
+      description:
+        "Solo en un bien de los anexos del PBCP que no se pudo ubicar (REQ-BIE-002): va por línea hasta que se le da " +
+        "una ubicación",
+    },
   },
 } as const;
 
@@ -194,5 +202,95 @@ export const filtroDeBienes = {
     tipo: { type: "string", enum: TIPOS_DE_BIEN },
     despuesDe: { type: "string", maxLength: 60 },
     limite: { type: "integer", minimum: 1, maximum: 200 },
+  },
+} as const;
+
+export const erroresDeImportacion = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite escribir"),
+  404: problema("La línea está fuera del alcance del usuario"),
+  422: problema("Entrada inválida, archivo sin el encabezado del anexo o línea que no está en la red"),
+} as const;
+
+export const nuevaImportacion = {
+  type: "object",
+  required: ["linea", "anexo", "archivo", "contenido"],
+  additionalProperties: false,
+  description: "Los bienes son de la empresa del usuario autenticado y de la línea indicada.",
+  properties: {
+    linea: { ...codigo, description: "Línea del PBCP: belgrano, san-martin o urquiza" },
+    anexo: { type: "integer", enum: ANEXOS, description: "1: vías; 2: inmuebles aledaños; 3: vehículos y máquinas" },
+    archivo: { type: "string", maxLength: 200, description: "De qué archivo sale la transcripción" },
+    contenido: {
+      type: "string",
+      maxLength: 1_000_000,
+      description:
+        "La planilla del anexo separada por punto y coma, con la página y la fila del PDF en las dos primeras " +
+        "columnas. Anexo 1: pagina;fila;ramal;entre;km_desde;km_hasta;situacion. Anexo 2: " +
+        "pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion (coordenadas en grados, minutos y " +
+        "segundos). Anexo 3: pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad.",
+    },
+  },
+} as const;
+
+const resumenDeFilas = {
+  type: "object",
+  required: ["leidas", "cargadas", "yaCargadas", "sinUbicar", "duplicadas", "excluidas", "rechazadas"],
+  properties: {
+    leidas: { type: "integer" },
+    cargadas: { type: "integer", description: "Bienes nuevos" },
+    yaCargadas: { type: "integer", description: "Filas que ya eran un bien: no se duplican" },
+    sinUbicar: { type: "integer" },
+    duplicadas: { type: "integer" },
+    excluidas: { type: "integer", description: "Filas de totales, que no son bienes" },
+    rechazadas: { type: "integer", description: "Ilegibles o ya cargadas con otros datos" },
+  },
+} as const;
+
+export const informeDeImportacion = {
+  type: "object",
+  required: ["importacionId", "empresaId", "linea", "anexo", "archivo", "huella", "filas", "bienes", "entradas"],
+  properties: {
+    importacionId: { type: "string" },
+    empresaId: { type: "string" },
+    linea: { type: "string" },
+    anexo: { type: "integer" },
+    archivo: { type: "string" },
+    huella: { type: "string", description: "SHA-256 del contenido" },
+    filas: resumenDeFilas,
+    bienes: {
+      type: "array",
+      description: "El bien de cada fila, en el orden del archivo",
+      items: {
+        type: "object",
+        required: ["pagina", "fila", "bienId", "nuevo"],
+        properties: {
+          pagina: { type: "integer" },
+          fila: { type: "integer" },
+          bienId: { type: "string" },
+          nuevo: { type: "boolean", description: "false si la fila ya era un bien" },
+        },
+      },
+    },
+    entradas: {
+      type: "array",
+      description:
+        "Filas rechazadas, excluidas u observadas (sin ubicar, duplicado, consulta 111), con su texto original",
+      items: {
+        type: "object",
+        required: ["lineaDelArchivo", "pagina", "fila", "texto", "estado", "motivo", "detalle"],
+        properties: {
+          lineaDelArchivo: { type: "integer" },
+          pagina: { type: ["integer", "null"] },
+          fila: { type: ["integer", "null"] },
+          texto: { type: "string" },
+          estado: { type: "string", enum: ["rechazada", "excluida", "observada"] },
+          motivo: { type: "string", enum: MOTIVOS_DEL_INFORME },
+          detalle: { type: "string" },
+          bienId: { type: "string" },
+        },
+      },
+    },
   },
 } as const;
