@@ -223,3 +223,5 @@ Trazas y métricas (T0-14): [plataforma/observabilidad/src/observabilidad.ts](..
 - Disponibilidad exigida al sistema de tráfico (técnico 9.2.2).
 - Texto de la Res. MEC 1984/2026 (neutralidad del acceso abierto).
 - Validación legal de la frontera con el ERP (técnico 9.3.1).
+
+Cierre de una carga que exige cobertura completa (T1-08, REQ-RED-021): la cobertura parcial no se rechaza al cargar (la carga es por partes) y se lista con una función pura del dominio sobre la red operativa a la fecha (`kmOperativosSinZona` de [modulos/red-ferroviaria/src/dominio/zonas.ts](../modulos/red-ferroviaria/src/dominio/zonas.ts), con `tramosOperativosALaFecha` de [redOperativa.ts](../modulos/red-ferroviaria/src/aplicacion/redOperativa.ts)); el caso de uso de cierre (`cerrarCargaDeZonas` de [aplicacion/zonas.ts](../modulos/red-ferroviaria/src/aplicacion/zonas.ts)) toma un candado por línea, recalcula el listado dentro de la transacción y, si falta algo, lanza un error 422 con el listado en `errores`; si no, guarda el cierre, audita y publica. Test contra la base: [zonas.test.ts](../modulos/red-ferroviaria/src/aplicacion/zonas.test.ts).

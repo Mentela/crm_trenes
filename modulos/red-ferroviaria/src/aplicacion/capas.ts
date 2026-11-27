@@ -69,6 +69,7 @@ type FilaDeSegmento = {
   valor: Record<string, unknown>;
   vigente_desde: string;
   vigente_hasta: string | null;
+  origen_tipo: "anexo-iii" | "activos-lineales" | null;
   origen_linea: string | null;
   origen_archivo: string | null;
   origen_pagina: number | null;
@@ -93,12 +94,12 @@ const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
     kmHasta: Number(f.km_hasta),
     valor: f.valor,
     origen:
-      f.origen_archivo === null
+      f.origen_tipo === null
         ? null
         : {
-            tipo: "anexo-iii",
+            tipo: f.origen_tipo,
             linea: f.origen_linea as string,
-            archivo: f.origen_archivo,
+            archivo: f.origen_archivo as string,
             pagina: f.origen_pagina as number,
             fila: f.origen_fila as number,
           },
@@ -114,19 +115,25 @@ const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
     },
   }) as SegmentoDeCapaDeLaRed;
 
-/** Los segmentos que cumplen `donde` (alias `s`), con su cambio y su fila del anexo III, por ramal, capa y km. */
+/**
+ * Los segmentos que cumplen `donde` (alias `s`), con su cambio y la fila de la que salen (anexo III o activos lineales),
+ * por ramal, capa y km.
+ */
 export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolean>): Promise<SegmentoDeCapaDeLaRed[]> {
   const { rows } = await sql<FilaDeSegmento>`
     select s.id::text as id, s.segmento_id::text as segmento_id, s.linea, s.ramal, s.capa, s.via,
            s.km_desde::text as km_desde, s.km_hasta::text as km_hasta, s.valor,
            s.vigente_desde::text as vigente_desde, s.vigente_hasta::text as vigente_hasta,
-           f.linea as origen_linea, f.archivo as origen_archivo, f.pagina as origen_pagina, f.fila as origen_fila,
+           case when f.id is not null then 'anexo-iii' when a.id is not null then 'activos-lineales' end as origen_tipo,
+           coalesce(f.linea, a.linea) as origen_linea, coalesce(f.archivo, a.archivo) as origen_archivo,
+           coalesce(f.pagina, a.pagina) as origen_pagina, coalesce(f.fila, a.fila) as origen_fila,
            c.vigente_desde::text as cambio_vigente_desde, c.acto as cambio_acto,
            c.acto_fecha::text as cambio_acto_fecha, c.fundamento as cambio_fundamento, c.autor as cambio_autor,
            c.retroactivo as cambio_retroactivo
       from red_ferroviaria.segmentos_de_capa s
       join red_ferroviaria.cambios c on c.id = s.cambio_id
       left join red_ferroviaria.filas_del_anexo_iii f on f.id = s.fila_del_anexo_iii_id
+      left join red_ferroviaria.filas_de_activos_lineales a on a.id = s.fila_de_activos_lineales_id
      where ${donde}
      order by s.ramal, s.capa, least(s.km_desde, s.km_hasta), s.via, s.vigente_desde, s.id`.execute(conexion);
   return rows.map(aSegmento);
@@ -259,15 +266,18 @@ export async function insertarSegmento(
     linea: string;
     cambioId: string;
     filaDelAnexoIIIId: string | null;
+    /** La fila del listado de activos lineales de la que sale (REQ-RED-011). */
+    filaDeActivosLinealesId?: string | null;
     segmentoId: string | null;
   },
 ): Promise<string> {
   const { rows } = await sql<{ id: string }>`
     insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
-           fila_del_anexo_iii_id, cambio_id, vigente_desde, vigente_hasta)
+           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta)
     values (${s.segmentoId}::bigint, ${s.linea}, ${s.ramal}, ${s.capa}, ${s.via}, ${s.kmDesde.toFixed(3)},
             ${s.kmHasta.toFixed(3)}, ${JSON.stringify(s.valor)}::jsonb, ${s.filaDelAnexoIIIId}::bigint,
-            ${s.cambioId}::bigint, ${s.vigenteDesde}::date, ${s.vigenteHasta}::date)
+            ${s.filaDeActivosLinealesId ?? null}::bigint, ${s.cambioId}::bigint, ${s.vigenteDesde}::date,
+            ${s.vigenteHasta}::date)
     returning id::text as id`.execute(trx);
   return (rows[0] as { id: string }).id;
 }

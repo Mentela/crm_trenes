@@ -54,13 +54,29 @@ export type SinDato = typeof SIN_DATO;
  */
 export type ValorDeClase = { recibida: ClaseDeVia | null; actual: ClaseDeVia | null; exigida: ClaseDeVia | null };
 
+/**
+ * Un campo de los activos lineales que el listado no informa («No Informa», «S/D» o la celda vacía): queda «sin dato»
+ * con el texto original (REQ-RED-011; contrato 5.2.7: lo que no está no se adivina).
+ */
+export type CampoSinDato = { sinDato: true; texto: string };
+
+export const esCampoSinDato = (valor: unknown): valor is CampoSinDato =>
+  typeof valor === "object" &&
+  valor !== null &&
+  (valor as CampoSinDato).sinDato === true &&
+  typeof (valor as CampoSinDato).texto === "string" &&
+  Object.keys(valor).length === 2;
+
 /** El valor de cada capa. */
 export type ValoresDeCapa = {
   clase: ValorDeClase;
   velocidad: { kmPorHora: number };
   "carga-por-eje": { toneladas: number };
-  /** Los campos de los activos lineales (durmiente, fijación, perfil, balasto…), como los imprime el anexo. */
-  superestructura: Record<string, string>;
+  /**
+   * Los campos de los activos lineales (durmiente, fijación, perfil, balasto…), como los imprime el anexo, o «sin dato»
+   * con el texto original (REQ-RED-011).
+   */
+  superestructura: Record<string, string | CampoSinDato>;
   intervencion: { intervencion: Intervencion };
   regimen: { regimen: Regimen };
 };
@@ -162,9 +178,12 @@ export function errorDelValor(capa: Capa, valor: unknown): string | null {
     case "superestructura": {
       const campos = Object.entries(valor);
       if (campos.length === 0) return "La superestructura trae al menos un campo";
-      return campos.every(([campo, texto]) => RE_CAMPO.test(campo) && typeof texto === "string" && texto.trim() !== "")
+      return campos.every(
+        ([campo, texto]) =>
+          RE_CAMPO.test(campo) && ((typeof texto === "string" && texto.trim() !== "") || esCampoSinDato(texto)),
+      )
         ? null
-        : "Cada campo de la superestructura tiene nombre en minúsculas y un texto";
+        : "Cada campo de la superestructura tiene nombre en minúsculas y un texto, o queda sin dato con su texto original";
     }
     case "intervencion":
       return esUno(INTERVENCIONES, valor.intervencion)
@@ -185,7 +204,12 @@ function valorDeLaCapa(capa: Capa, valor: Record<string, unknown>): Record<strin
     case "carga-por-eje":
       return { toneladas: valor.toneladas };
     case "superestructura":
-      return Object.fromEntries(Object.entries(valor).map(([campo, texto]) => [campo, String(texto).trim()]));
+      return Object.fromEntries(
+        Object.entries(valor).map(([campo, texto]) => [
+          campo,
+          esCampoSinDato(texto) ? { sinDato: true, texto: texto.texto } : String(texto).trim(),
+        ]),
+      );
     case "intervencion":
       return { intervencion: valor.intervencion };
     case "regimen":

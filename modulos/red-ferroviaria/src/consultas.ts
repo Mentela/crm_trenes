@@ -7,6 +7,7 @@ import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
 import { situacionesALaFecha } from "./aplicacion/situacion.ts";
+import { limitesDeZonaALaFecha } from "./aplicacion/zonas.ts";
 import type {
   AsignacionesDeRed,
   AtributoDelKm,
@@ -17,12 +18,14 @@ import type {
   SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
+  ZonaDelKm,
 } from "./contratos.ts";
 import { atributosEn, SIN_DATO } from "./dominio/capas.ts";
 import { jurisdiccionEn } from "./dominio/jurisdiccion.ts";
 import { normalizarKm } from "./dominio/km.ts";
 import { EMPRESA_CONCESIONARIA } from "./dominio/responsables.ts";
 import { situacionEnLaConcesion } from "./dominio/tramos.ts";
+import { zonaEn } from "./dominio/zonas.ts";
 
 /** Congela el objeto y todo lo que tiene adentro: el consumidor no puede modificar lo que devuelve el puerto. */
 function congelar<T>(valor: T): SoloLectura<T> {
@@ -64,6 +67,19 @@ async function tramo(
     await segmentosDeCapaALaFecha(conexion, { fecha, ramal, capa: ["clase", "velocidad", "carga-por-eje"] }),
     { ramal, km, fecha },
   );
+  // REQ-RED-021: la zona de vía en que cae el km a la fecha, para el registro de inspecciones.
+  const limite = zonaEn(await limitesDeZonaALaFecha(conexion, { fecha, ramal }), { ramal, km, fecha });
+  const zona: ZonaDelKm | null = limite
+    ? {
+        zonaId: limite.zonaId,
+        linea: limite.linea,
+        codigo: limite.codigo,
+        nombre: limite.nombre,
+        limite: { ramal: limite.ramal, kmDesde: limite.kmDesde, kmHasta: limite.kmHasta },
+        vigenteDesde: limite.vigenteDesde,
+        vigenteHasta: limite.vigenteHasta,
+      }
+    : null;
   return congelar({
     ramal,
     km,
@@ -75,6 +91,7 @@ async function tramo(
     clase: valorDelKm(atributos.clase),
     velocidad: valorDelKm(atributos.velocidad),
     cargaPorEje: valorDelKm(atributos["carga-por-eje"]),
+    zona,
   });
 }
 

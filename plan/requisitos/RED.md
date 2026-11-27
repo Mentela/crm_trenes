@@ -103,7 +103,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: La importación conserva todos los campos de los activos lineales de cada línea; un valor no reconocido («No Informa», celda vacía) queda «sin dato» con el texto original; el listado de segmentos operativos con superestructura sin dato sale por línea con sus km, para relevarlos en la transición
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-012 · Estaciones, apeaderos, puertos, patios y desvíos particulares
 
@@ -193,7 +193,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 3.000 UP por mes sin registro por zona y 2.000 UP por mes con registro deficiente (anexo IV 5.3.1), que controla MAN. El pliego no define la zona: se toma la división de cada línea como zona por defecto («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada km de la red operativa pertenece a exactamente una zona vigente; cambiar los límites de una zona deja la versión anterior con su fecha; un km operativo sin zona impide cerrar la carga y sale listado
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-022 · Inventario de inicio congelado como línea de base
 
