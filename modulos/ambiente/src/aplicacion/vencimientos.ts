@@ -3,6 +3,8 @@
 //   gestión ambiental de los legajos de terceros (REQ-AMB-014; contrato 21.4 y 10.3): avisa cuando entran en la
 //   anticipación configurada de cada documento y cuando vencen. Un documento renovado (otro posterior sobre el mismo
 //   objeto o del mismo tipo en el mismo legajo) no avisa: rige el nuevo.
+// - Vencimiento de los convenios y permisos de paso con la comunidad (REQ-AMB-012; contrato 19.6.8): igual, con la
+//   anticipación de cada uno.
 // - Reloj del SGAS hasta la TdP (REQ-AMB-004; contrato 19.1.2 y 19.6.1; anexo IV 5.5): por cada empresa con SGAS en
 //   curso (alguna versión) o configurada como obligada, vence en la TdP y avisa antes si no hay versión presentada.
 // Cada aviso queda una sola vez por documento (o empresa) y estado, auditado y publicado en el outbox para quien
@@ -31,7 +33,7 @@ export const ACTOR_DE_VENCIMIENTOS = "sistema:ambiente.vencimiento-de-documentos
 export const ACTOR_DEL_RELOJ_DEL_SGAS = "sistema:ambiente.reloj-del-sgas";
 
 type Candidato = {
-  clase: "licencia" | "documento_legajo";
+  clase: "licencia" | "documento_legajo" | "registro_social";
   id: string;
   empresa_id: string;
   linea: string | null;
@@ -65,11 +67,18 @@ async function candidatos(db: Db, hoy: string): Promise<Candidato[]> {
        and not exists (
          select 1 from ambiente.documentos_legajo r
           where r.legajo_id = d.legajo_id and r.tipo = d.tipo and r.vence_el > d.vence_el)
+    union all
+    select 'registro_social', g.id, g.empresa_id, g.linea, g.ramal, g.vence_el::text, g.aviso_dias_antes
+      from ambiente.registros_sociales g
+     where g.vence_el is not null
+       and g.vence_el - g.aviso_dias_antes <= ${hoy}::date
+       and not exists (
+         select 1 from ambiente.avisos_vencimiento a where a.documento_id = g.id and a.estado = 'vencido')
      order by 2`.execute(db);
   return rows;
 }
 
-/** Deja los avisos de vencimiento que falten (REQ-AMB-005 y REQ-AMB-014). Devuelve los avisos nuevos. */
+/** Deja los avisos de vencimiento que falten (REQ-AMB-005, REQ-AMB-012 y REQ-AMB-014). Devuelve los avisos nuevos. */
 export async function avisarVencimientos(deps: DependenciasDeLosAvisos): Promise<DatosVencimientoAvisado[]> {
   const hoy = fechaArgentina((deps.reloj ?? relojDelSistema).ahora());
   const nuevos: DatosVencimientoAvisado[] = [];

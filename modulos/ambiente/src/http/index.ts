@@ -59,6 +59,7 @@ import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
+import { registrarRutasDeResiduosYGestionSocial } from "./residuos.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, el almacén de las fotos y las fechas de la concesión. */
 export type DependenciasDeAmbiente = DependenciasDeLineaDeBase;
@@ -334,5 +335,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeInspecciones(app, dependencias);
     // Incidentes ambientales que nacen de los sucesos: evaluación, contención, aviso del derrame y cierre (T1-52).
     registrarRutasDeIncidentes(app, dependencias);
+    // Retiros de residuos hasta su disposición final y gestión social: reuniones, convenios, permisos y reclamos (T1-53).
+    registrarRutasDeResiduosYGestionSocial(app, dependencias);
   };
 }

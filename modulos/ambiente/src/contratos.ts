@@ -13,6 +13,12 @@ import type {
   TipoDeTercero,
 } from "./dominio/documentos.ts";
 import type {
+  CanalDeReclamo,
+  ClaseDeDocumentoSocial,
+  ClaseDeRegistroSocial,
+  EstadoDeReclamo,
+} from "./dominio/gestionSocial.ts";
+import type {
   ComponenteAfectado,
   EstadoDeIncidente,
   MagnitudDeImpacto,
@@ -22,6 +28,7 @@ import type {
 import type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
 import type { EstadoDeRemediacion } from "./dominio/remediacion.ts";
+import type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
 
 export type {
@@ -39,6 +46,12 @@ export type {
   Vigencia,
 } from "./dominio/documentos.ts";
 export type {
+  CanalDeReclamo,
+  ClaseDeDocumentoSocial,
+  ClaseDeRegistroSocial,
+  EstadoDeReclamo,
+} from "./dominio/gestionSocial.ts";
+export type {
   ComponenteAfectado,
   EstadoDeIncidente as EstadoDeIncidenteAmbiental,
   MagnitudDeImpacto,
@@ -48,6 +61,7 @@ export type {
 export type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 export type { Clasificacion as ClasificacionDePasivoDetectado } from "./dominio/pasivosDetectados.ts";
 export type { ClaseDeDocumentoDeCierre, EstadoDeRemediacion } from "./dominio/remediacion.ts";
+export type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -91,6 +105,15 @@ export const EVENTOS_DE_AMBIENTE = {
   medidaDeContencionRegistrada: { tipo: "ambiente.medida-de-contencion-registrada", version: 1 },
   derrameAvisado: { tipo: "ambiente.derrame-avisado-a-seguridad-del-trabajo", version: 1 },
   incidenteCerrado: { tipo: "ambiente.incidente-ambiental-cerrado", version: 1 },
+  retiroDeResiduoRegistrado: { tipo: "ambiente.retiro-de-residuo-registrado", version: 1 },
+  retiroDeResiduoActualizado: { tipo: "ambiente.retiro-de-residuo-actualizado", version: 1 },
+  retiroDeResiduoCerrado: { tipo: "ambiente.retiro-de-residuo-cerrado", version: 1 },
+  registroSocialRegistrado: { tipo: "ambiente.registro-social-registrado", version: 1 },
+  registroSocialActualizado: { tipo: "ambiente.registro-social-actualizado", version: 1 },
+  reclamoRecibido: { tipo: "ambiente.reclamo-de-la-comunidad-recibido", version: 1 },
+  reclamoActualizado: { tipo: "ambiente.reclamo-de-la-comunidad-actualizado", version: 1 },
+  reclamoRespondido: { tipo: "ambiente.reclamo-de-la-comunidad-respondido", version: 1 },
+  reclamoSinRespuesta: { tipo: "ambiente.reclamo-de-la-comunidad-sin-respuesta", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -287,7 +310,8 @@ export type DatosAsignacionDeLegajo = {
 };
 
 export type DatosVencimientoAvisado = {
-  clase: "licencia" | "documento_legajo";
+  /** `registro_social`: un convenio o un permiso de paso (REQ-AMB-012). */
+  clase: "licencia" | "documento_legajo" | "registro_social";
   documentoId: string;
   empresaId: string;
   linea: string | null;
@@ -550,3 +574,84 @@ export type EventoMedidaDeContencionRegistrada = Evento<
 >;
 export type EventoDerrameAvisado = Evento<"ambiente.derrame-avisado-a-seguridad-del-trabajo", DatosDerrameAvisado>;
 export type EventoIncidenteCerrado = Evento<"ambiente.incidente-ambiental-cerrado", DatosIncidenteCerrado>;
+
+/** Un retiro de residuos hasta su disposición final (REQ-AMB-011). */
+export type DatosRetiroDeResiduo = Alcance & {
+  retiroId: string;
+  km: number;
+  /** La obra o actividad de origen. */
+  obra: string;
+  /** Código del catálogo de tipos de residuo. */
+  tipo: string;
+  /** La marca de peligroso del catálogo al registrar el retiro. */
+  peligroso: boolean;
+  cantidad: number;
+  unidad: UnidadDeResiduo;
+  /** `AAAA-MM-DD`. */
+  retiradoEl: string;
+  transportista: string;
+  destino: string;
+  manifiesto: string | null;
+  estado: EstadoDeRetiro;
+  conservarHasta: string;
+};
+
+/** El cierre con la disposición final: un peligroso, siempre con la huella del certificado. */
+export type DatosRetiroDeResiduoCerrado = DatosRetiroDeResiduo & {
+  dispuestoEl: string;
+  certificadoHuella: string | null;
+};
+
+/** Una reunión, un convenio o un permiso de paso con su documento (REQ-AMB-012). */
+export type DatosRegistroSocial = Alcance & {
+  registroId: string;
+  clase: ClaseDeRegistroSocial;
+  km: number;
+  fecha: string;
+  venceEl: string | null;
+  avisoDiasAntes: number;
+  documentoClase: ClaseDeDocumentoSocial;
+  /** SHA-256 del documento. */
+  huella: string;
+  conservarHasta: string;
+};
+
+/** Un reclamo de la comunidad, sin los datos de quien reclama (REQ-AMB-012). */
+export type DatosReclamo = Alcance & {
+  reclamoId: string;
+  km: number;
+  recibidoEl: string;
+  canal: CanalDeReclamo;
+  estado: EstadoDeReclamo;
+  /** Último día para responder, `AAAA-MM-DD`. */
+  responderAntesDel: string;
+  /** `AAAA-MM-DD` de la respuesta, si la tiene. */
+  respondidoEl: string | null;
+  conservarHasta: string;
+};
+
+/** La alerta del reclamo sin respuesta pasado su plazo (REQ-AMB-012). */
+export type DatosReclamoSinRespuesta = Alcance & {
+  reclamoId: string;
+  recibidoEl: string;
+  responderAntesDel: string;
+};
+
+export type EventoRetiroDeResiduoRegistrado = Evento<"ambiente.retiro-de-residuo-registrado", DatosRetiroDeResiduo>;
+export type EventoRetiroDeResiduoActualizado = Evento<
+  "ambiente.retiro-de-residuo-actualizado",
+  DatosRetiroDeResiduo & Cambios
+>;
+export type EventoRetiroDeResiduoCerrado = Evento<"ambiente.retiro-de-residuo-cerrado", DatosRetiroDeResiduoCerrado>;
+export type EventoRegistroSocialRegistrado = Evento<"ambiente.registro-social-registrado", DatosRegistroSocial>;
+export type EventoRegistroSocialActualizado = Evento<
+  "ambiente.registro-social-actualizado",
+  DatosRegistroSocial & Cambios
+>;
+export type EventoReclamoRecibido = Evento<"ambiente.reclamo-de-la-comunidad-recibido", DatosReclamo>;
+export type EventoReclamoActualizado = Evento<"ambiente.reclamo-de-la-comunidad-actualizado", DatosReclamo & Cambios>;
+export type EventoReclamoRespondido = Evento<"ambiente.reclamo-de-la-comunidad-respondido", DatosReclamo>;
+export type EventoReclamoSinRespuesta = Evento<
+  "ambiente.reclamo-de-la-comunidad-sin-respuesta",
+  DatosReclamoSinRespuesta
+>;

@@ -6,12 +6,12 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`), lectura del evento de sucesos, evaluación, contención, aviso del derrame y cierre del incidente ambiental (`incidentes.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, `incidentes.ts`, con la subida de evidencias en `evidencias.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts`; las de los incidentes ambientales, en `incidentes.ts` con `esquemasDeIncidentes.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`), lectura del evento de sucesos, evaluación, contención, aviso del derrame y cierre del incidente ambiental (`incidentes.ts`), retiro de residuos y su cierre con certificado (`residuos.ts`), reuniones, convenios, permisos de paso y reclamos de la comunidad (`gestionSocial.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, `incidentes.ts`, `residuos.ts`, `gestionSocial.ts`, con la subida de evidencias en `evidencias.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts`; las de los incidentes ambientales, en `incidentes.ts` con `esquemasDeIncidentes.ts`; las de los retiros de residuos y la gestión social, en `residuos.ts` con `esquemasDeResiduos.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores`, `crearSuscriptoresDeAmbiente({ concesion })` (el suscriptor `ambiente.incidentes-desde-sucesos`), `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y las alertas de las remediaciones y las acciones correctivas vencidas), que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `crearSuscriptoresDeAmbiente({ concesion })` (el suscriptor `ambiente.incidentes-desde-sucesos`), `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y las alertas de las remediaciones y las acciones correctivas vencidas y de los reclamos sin respuesta), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -23,8 +23,9 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `concesion`: `{ tomaDePosesion, finDeConcesion }`. La TdP es un instante (`Date`); el fin de la concesión, una fecha `AAAA-MM-DD`. Salen de la configuración de la app.
 - `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
 - `toleranciaDeCoincidenciaKm` (opcional): la tolerancia en km con que se proponen las coincidencias de un pasivo detectado con la línea de base aprobada, entre 0 y 10 (0,1 km si no se pasa; «Interpretación: validar con el asesor»). `apps/api` todavía no la lee de su configuración: usa la de omisión.
+- `plazoDeRespuestaDeReclamosDias` (opcional): el plazo en días corridos para responder un reclamo de la comunidad, de 1 a 365 (15 si no se pasa; «Interpretación: validar con el asesor»). Cada reclamo guarda el que regía al recibirlo. `apps/api` todavía no lo lee de su configuración: usa el de omisión.
 
-El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) `ambiente.vencimiento-de-documentos` (`27 * * * *`) `ambiente.remediacion-vencida` (`37 * * * *`) y `ambiente.accion-correctiva-vencida` (`47 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
+El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` con la misma configuración: devuelve las tareas `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`), `ambiente.reloj-del-sgas` (`17 * * * *`) `ambiente.vencimiento-de-documentos` (`27 * * * *`) `ambiente.remediacion-vencida` (`37 * * * *`), `ambiente.accion-correctiva-vencida` (`47 * * * *`) y `ambiente.reclamo-sin-respuesta` (`57 * * * *`), todas en hora argentina. `avisoDiasAntes` es la anticipación del aviso de los relojes hasta la TdP (30 días si no se configura); `empresasConSgas`, las empresas obligadas a presentar el SGAS (el concesionario) aunque todavía no hayan cargado ninguna versión.
 
 ## Línea de base (REQ-AMB-001, REQ-AMB-002)
 
@@ -96,9 +97,24 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Cierre** (`POST …/:id/cierre` con `version`): necesita la evaluación; las medidas con su evidencia o, sin medidas, el `fundamento` de que no hacían falta; y, con derrame, el aviso. Si falta algo, 422 con el campo (`evaluacion`, `fundamento`, `avisoASeguridad`). Cerrado, nada cambia (409 `incidente-cerrado`).
 - **Alcance**: la lectura y cada escritura cargan el incidente y llaman `exigir` (404 si es de otra empresa o de un ramal fuera del alcance); el listado filtra el alcance en SQL. Una versión vieja da 409 `conflicto`.
 
+## Residuos y materiales peligrosos (REQ-AMB-011)
+
+- **Retiro** (técnico 21.4.1 y 21.4.2, 25.2.10.17, 25.3.14 y 25.3.26.1; `POST /ambiente/residuos/retiros`): tipo del catálogo `tipos_residuo` (`GET /ambiente/residuos/tipos`, con su marca `peligroso`; un tipo nuevo se agrega con una migración), cantidad (mayor que 0, hasta tres decimales) y unidad (`kg`, `t`, `m3`, `l`, `unidad`), origen (obra o actividad, línea, ramal y km en el eje del ramal a la fecha), `retiradoEl` (no futuro), transportista, destino de disposición final y, si lo hay, el manifiesto. Cada retiro guarda la marca de peligroso del catálogo. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance. Entra `abierto`. Qué tipos son peligrosos es lectura propia: el pliego no cita la ley de residuos peligrosos («Interpretación: validar con el asesor»).
+- **Edición** (`PATCH` con `version`): solo abierto; un tipo nuevo trae su marca de peligroso; si cambian la línea o el ramal, la ubicación nueva también pasa por `exigir`.
+- **Cierre** (`POST …/:id/cierre` con `version`): `dispuestoEl` (no anterior al retiro ni futuro) y el certificado de disposición final (PDF o imagen), que va al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo, bajo `ambiente/documentos/residuos/<id>/…`. Un retiro **peligroso no se cierra sin el certificado** (422 en `certificado`; la base también lo rechaza); uno no peligroso, con o sin él. El cierre es definitivo (409 `retiro-cerrado`; la base rechaza cualquier cambio).
+- **Totales** (`GET /ambiente/residuos/totales`): suma de la cantidad y cantidad de retiros por tipo, origen (línea, ramal y obra) y período (`periodo=mes` o `anio` del retiro), siempre por unidad (no se suman kilos con litros); `por` elige las dimensiones (todas si no se pasa). Filtra por `desde`, `hasta`, `linea`, `ramal`, `tipo` y `peligroso`, y por el alcance en SQL. Hasta 2.000 filas (`completo: false` si hubo más).
+
+## Gestión social (REQ-AMB-012)
+
+- **Reuniones, convenios y permisos de paso** (contrato 19.1.1, 19.3.1 y 19.6.8; `POST /ambiente/gestion-social/registros`): `clase` (`reunion`, `convenio`, `permiso_de_paso`), `fecha` (de la reunión o la firma, no futura), línea, ramal y km en el eje, `partes` (de 1 a 30, sin repetir), `asunto` y el documento con su `clase` (`acta` o `minuta` de una reunión, `convenio`, `permiso` o `convenio` de un permiso de paso), con huella en el almacén. Un convenio o un permiso de paso puede tener `venceEl` (posterior a la firma) y `avisoDiasAntes` (0 a 365, 30 por omisión): la lectura muestra su `vigencia` y la tarea `ambiente.vencimiento-de-documentos` avisa antes y al vencer. Una reunión no vence. La edición no cambia la clase ni el documento (la base lo rechaza).
+- **Reclamos de la comunidad** (normas de desempeño de la IFC, contrato 1.1.1.151; `POST /ambiente/gestion-social/reclamos`): `recibidoEl` (no futuro), línea, ramal y km en el eje, reclamante, contacto opcional, `canal` (`presencial`, `telefono`, `correo`, `nota`, `redes_sociales`, `otro`) y descripción. Al recibirlo queda su plazo (`plazoDias`, el configurado en `plazoDeRespuestaDeReclamosDias`) y `responderAntesDel`; ninguno se corrige.
+- **Estado**: `recibido` → `en_tratamiento` (a mano, `PATCH`) → `respondido` solo con la **respuesta fechada** (`POST …/:id/respuesta` con `respuesta` y `respondidoEl`, no anterior a la recepción ni futura; una sola vez, 409 si ya la tiene) → `cerrado` (a mano). Un cambio no permitido da 409 `estado-de-reclamo-no-permitido`; lo cerrado no cambia.
+- **Alerta**: sin respuesta desde el día siguiente a `responderAntesDel`, la lectura lo muestra `vencido` (el listado filtra `vencido` en SQL) y la tarea `ambiente.reclamo-sin-respuesta` deja la alerta una vez por reclamo y plazo (`avisos_reclamo`), auditada y publicada. El registro de reclamos y el plazo por omisión son lectura propia de las normas de la IFC, que el contrato adopta sin detallar («Interpretación: validar con el asesor»).
+- **Alcance**: la lectura y cada escritura cargan el registro o el reclamo y llaman `exigir` (404 si es de otra empresa o de un ramal fuera del alcance), también sobre la ubicación nueva si se mueve; los listados filtran el alcance en SQL. Lo publicado de un reclamo no lleva el reclamante ni el contacto.
+
 ## Avisos de vencimiento
 
-La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
+La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia, cada documento de legajo y cada convenio o permiso de paso con vencimiento que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
 
 ## Rutas
 
@@ -153,6 +169,19 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 | `POST /ambiente/incidentes/:id/medidas` | escribir `ambiente.incidente` | Medida de contención con evidencia con huella |
 | `POST /ambiente/incidentes/:id/aviso-a-seguridad` | escribir `ambiente.incidente` | Aviso del derrame a Seguridad del Trabajo con hora y constancia; uno por incidente |
 | `POST /ambiente/incidentes/:id/cierre` | escribir `ambiente.incidente` | Cierre con la evidencia de las medidas o el fundamento; con derrame, después del aviso |
+| `GET /ambiente/residuos/tipos` | leer `ambiente.retiro-residuo` | Catálogo de tipos de residuo con su marca de peligroso |
+| `GET /ambiente/residuos/totales` | leer `ambiente.retiro-residuo` | Totales por tipo, origen y período, por unidad, filtrados por el alcance en SQL |
+| `GET /ambiente/residuos/retiros` | leer `ambiente.retiro-residuo` | Retiros filtrados por el alcance en SQL y por `linea`, `ramal`, `tipo`, `peligroso`, `estado`, `desde` y `hasta`, paginados por id |
+| `POST /ambiente/residuos/retiros` | escribir `ambiente.retiro-residuo` | Alta; la empresa es la del usuario y la línea y el ramal tienen que estar en su alcance |
+| `GET`, `PATCH /ambiente/residuos/retiros/:id` | `ambiente.retiro-residuo` | Retiro con su disposición y su certificado; edición de uno abierto con `version` |
+| `POST /ambiente/residuos/retiros/:id/cierre` | escribir `ambiente.retiro-residuo` | Disposición final; el peligroso, con certificado con huella |
+| `GET /ambiente/gestion-social/registros` | leer `ambiente.registro-social` | Reuniones, convenios y permisos filtrados por el alcance en SQL y por `linea`, `ramal`, `clase`, `desde`, `hasta` y `vencenHasta`, paginados por id |
+| `POST /ambiente/gestion-social/registros` | escribir `ambiente.registro-social` | Alta con su documento; la empresa es la del usuario |
+| `GET`, `PATCH /ambiente/gestion-social/registros/:id` | `ambiente.registro-social` | Registro con su documento y su vigencia; edición con `version`, sin la clase ni el documento |
+| `GET /ambiente/gestion-social/reclamos` | leer `ambiente.reclamo` | Reclamos filtrados por el alcance en SQL y por `linea`, `ramal`, `estado`, `vencido`, `desde` y `hasta`, paginados por id |
+| `POST /ambiente/gestion-social/reclamos` | escribir `ambiente.reclamo` | Recepción con el plazo configurado; la empresa es la del usuario |
+| `GET`, `PATCH /ambiente/gestion-social/reclamos/:id` | `ambiente.reclamo` | Reclamo con su plazo y su respuesta; edición y estado a mano con `version` |
+| `POST /ambiente/gestion-social/reclamos/:id/respuesta` | escribir `ambiente.reclamo` | Respuesta fechada: pasa a `respondido` |
 
 ## Datos
 
@@ -165,6 +194,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 - La remediación (migración `0006-remediacion-de-pasivos.sql`): `remediaciones_pasivos` (una por pasivo detectado) y `avisos_remediacion` llevan `empresa_id`, `linea` y `ramal` con índice, y `evidencias_remediacion`, `empresa_id`. La base exige que «remediada» lleve fecha, autor y hora del cierre (y solo ella), que una foto de evidencia lleve su captura, un aviso por plan y fecha comprometida, rechaza el cambio de empresa, cualquier cambio de un plan remediado salvo seguir la línea y el ramal de su pasivo (`ambiente.remediacion_cerrada_inmutable()`) y cualquier `UPDATE` de la evidencia y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre los planes, y `select` e `insert` sobre el resto.
 - Las inspecciones, los desvíos y las acciones correctivas (migración `0007-inspecciones-y-desvios.sql`): `aspectos_inspeccion` es el catálogo versionado (una versión nueva se agrega con una migración, con su `vigente_desde`; nadie lo modifica). `inspecciones_ambientales`, `desvios_ambientales` (uno por inspección), `acciones_correctivas` y `avisos_accion_correctiva` llevan `empresa_id`, `linea` y `ramal` con índice; `evidencias_inspeccion`, `evidencias_accion_correctiva` y `verificaciones_eficacia` (una por acción y ronda), `empresa_id`. La base exige el aspecto del catálogo, el hallazgo de un «no conforme» y el nombre de una obra u obrador; rechaza el cambio de empresa, de lo constatado en una inspección (`ambiente.inspeccion_constatada_inmutable()`), de un desvío salvo su ubicación, «implementada» sin evidencia de la ronda, «cerrada» sin verificación eficaz y el cambio de una acción cerrada (`ambiente.accion_correctiva_con_respaldo()`), y cualquier `UPDATE` de evidencias, verificaciones y avisos. `crm_app` tiene `select` sobre el catálogo; `select`, `insert` y `update` sobre inspecciones, desvíos y acciones; y `select` e `insert` sobre el resto.
 - Los incidentes ambientales (migración `0008-incidentes-ambientales.sql`): `incidentes_ambientales` (uno por `suceso_id`, sin clave foránea al esquema de sucesos) lleva `empresa_id`, `linea` y `ramal` con índice, la evaluación (completa o ausente) y el cierre; `medidas_contencion`, `evidencias_medida_contencion` y `avisos_seguridad_trabajo` (uno por incidente), `empresa_id`. La base rechaza el cambio de empresa y de lo que vino del suceso (id, número, hora), que un origen se pierda, cualquier cambio de un incidente cerrado y el cierre sin evaluación, con una medida sin evidencia, sin medidas ni fundamento o, con derrame, sin el aviso (`ambiente.incidente_ambiental_con_respaldo()`), y cualquier `UPDATE` de medidas, evidencias y avisos. `crm_app` tiene `select`, `insert` y `update` sobre los incidentes, y `select` e `insert` sobre el resto.
+- Los residuos y la gestión social (migración `0009-residuos-y-gestion-social.sql`): `tipos_residuo` es el catálogo con la marca de peligroso (nadie lo modifica). `retiros_residuos`, `registros_sociales`, `reclamos_comunidad` y `avisos_reclamo` llevan `empresa_id`, `linea` y `ramal` con índice. La base exige el tipo del catálogo, el cierre completo y, en un retiro peligroso cerrado, el certificado (`peligroso_cerrado_con_certificado`); el documento de la clase que corresponde y el vencimiento solo en un convenio o permiso; la respuesta completa de un reclamo respondido y su plazo desde la recepción. Rechaza el cambio de empresa, de un retiro cerrado (`ambiente.retiro_cerrado_inmutable()`), de la clase o el documento de un registro social, de la recepción, el plazo o la respuesta de un reclamo y de un reclamo cerrado (`ambiente.reclamo_inmutable()`), y cualquier `UPDATE` de los avisos. `avisos_vencimiento` acepta la clase `registro_social`. `crm_app` tiene `select` sobre el catálogo; `select`, `insert` y `update` sobre retiros, registros y reclamos; y `select` e `insert` sobre los avisos.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -362,7 +392,7 @@ Reservados: ninguno.
 
 ### `ambiente.vencimiento-de-documento-avisado` · versión 1
 
-Lo publica la tarea `ambiente.vencimiento-de-documentos` cuando una licencia o un documento de legajo entra en su anticipación o vence (REQ-AMB-005 y REQ-AMB-014). Una vez por documento y estado. Datos: `clase` (`licencia` \| `documento_legajo`), `documentoId`, `empresaId`, `linea` y `ramal` (string \| null), `estado` (`por_vencer` \| `vencido`) y `venceEl` (`AAAA-MM-DD`).
+Lo publica la tarea `ambiente.vencimiento-de-documentos` cuando una licencia, un documento de legajo o un convenio o permiso de paso entra en su anticipación o vence (REQ-AMB-005, REQ-AMB-012 y REQ-AMB-014). Una vez por documento y estado. Datos: `clase` (`licencia` \| `documento_legajo` \| `registro_social`), `documentoId`, `empresaId`, `linea` y `ramal` (string \| null), `estado` (`por_vencer` \| `vencido`) y `venceEl` (`AAAA-MM-DD`).
 
 Reservados: ninguno.
 
@@ -557,5 +587,100 @@ Reservados: ninguno.
 ### `ambiente.incidente-ambiental-cerrado` · versión 1
 
 Lo publica el cierre. Datos: los de `ambiente.incidente-ambiental-abierto` con `estado` `cerrado`, más `cerradoEn` (ISO 8601), `conFundamento` (boolean: se cerró sin medidas, con el fundamento de que no hacían falta), `medidas` (number) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.retiro-de-residuo-registrado` · versión 1
+
+Lo publica el alta de un retiro de residuos (REQ-AMB-011). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `retiroId` | string | Id del retiro (`rre_…`) |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y origen |
+| `km` | number | Kilómetro de origen en el ramal |
+| `obra` | string | Obra o actividad de origen |
+| `tipo` | string | Código del catálogo de tipos de residuo |
+| `peligroso` | boolean | La marca del catálogo al registrar el retiro |
+| `cantidad` | number | Cantidad retirada, con hasta tres decimales |
+| `unidad` | `kg` \| `t` \| `m3` \| `l` \| `unidad` | Unidad de la cantidad |
+| `retiradoEl` | string | Fecha del retiro (`AAAA-MM-DD`) |
+| `transportista`, `destino` | string | Transportista y destino de disposición final |
+| `manifiesto` | string \| null | Manifiesto o remito de transporte |
+| `estado` | `abierto` \| `cerrado` | Estado |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.retiro-de-residuo-actualizado` · versión 1
+
+Lo publica la edición de un retiro abierto. Datos: los de `ambiente.retiro-de-residuo-registrado`, más `cambios` y `version`.
+
+Reservados: ninguno.
+
+### `ambiente.retiro-de-residuo-cerrado` · versión 1
+
+Lo publica el cierre con la disposición final (REQ-AMB-011). Datos: los de `ambiente.retiro-de-residuo-registrado` (con `estado: cerrado`), más `dispuestoEl` (`AAAA-MM-DD`) y `certificadoHuella` (SHA-256 del certificado de disposición final; siempre presente en un peligroso, `null` si uno no peligroso se cerró sin certificado).
+
+Reservados: ninguno.
+
+### `ambiente.registro-social-registrado` · versión 1
+
+Lo publica el alta de una reunión, un convenio o un permiso de paso (REQ-AMB-012). No lleva las partes ni el asunto, que pueden nombrar personas. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `registroId` | string | Id del registro (`rgs_…`) |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación |
+| `km` | number | Kilómetro en el ramal |
+| `clase` | `reunion` \| `convenio` \| `permiso_de_paso` | Qué es |
+| `fecha` | string | Fecha de la reunión o la firma (`AAAA-MM-DD`) |
+| `venceEl` | string \| null | Último día en que rige un convenio o permiso (`AAAA-MM-DD`) |
+| `avisoDiasAntes` | number | Anticipación del aviso de vencimiento |
+| `documentoClase` | `acta` \| `minuta` \| `convenio` \| `permiso` | El documento que lo respalda |
+| `huella` | string | SHA-256 del documento |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.registro-social-actualizado` · versión 1
+
+Lo publica la edición de un registro. Datos: los de `ambiente.registro-social-registrado`, más `cambios` y `version`.
+
+Reservados: ninguno.
+
+### `ambiente.reclamo-de-la-comunidad-recibido` · versión 1
+
+Lo publica la recepción de un reclamo (REQ-AMB-012). No lleva el reclamante ni el contacto. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `reclamoId` | string | Id del reclamo (`rcl_…`) |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación |
+| `km` | number | Kilómetro en el ramal |
+| `recibidoEl` | string | Fecha de recepción (`AAAA-MM-DD`) |
+| `canal` | `presencial` \| `telefono` \| `correo` \| `nota` \| `redes_sociales` \| `otro` | Cómo llegó |
+| `estado` | `recibido` \| `en_tratamiento` \| `respondido` \| `cerrado` | Estado |
+| `responderAntesDel` | string | Último día para responder (`AAAA-MM-DD`) |
+| `respondidoEl` | string \| null | Fecha de la respuesta (`AAAA-MM-DD`) |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.reclamo-de-la-comunidad-actualizado` · versión 1
+
+Lo publica la edición de un reclamo o el cambio de su estado a mano. Datos: los de `ambiente.reclamo-de-la-comunidad-recibido`, más `cambios` y `version`.
+
+Reservados: ninguno.
+
+### `ambiente.reclamo-de-la-comunidad-respondido` · versión 1
+
+Lo publica la respuesta fechada (REQ-AMB-012). Datos: los de `ambiente.reclamo-de-la-comunidad-recibido`, con `estado: respondido` y `respondidoEl`.
+
+Reservados: ninguno.
+
+### `ambiente.reclamo-de-la-comunidad-sin-respuesta` · versión 1
+
+La alerta de REQ-AMB-012: lo publica la tarea `ambiente.reclamo-sin-respuesta` cuando un reclamo sigue sin respuesta pasado su plazo, una vez por reclamo y plazo. Datos: `reclamoId`, `empresaId`, `linea`, `ramal`, `recibidoEl` y `responderAntesDel` (`AAAA-MM-DD`).
 
 Reservados: ninguno.

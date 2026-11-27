@@ -5,6 +5,7 @@ import type { Kysely, Transaction } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import { avisarAccionesVencidas } from "./aplicacion/accionesCorrectivas.ts";
+import { avisarReclamosSinRespuesta } from "./aplicacion/gestionSocial.ts";
 import { incidenteDesdeSuceso } from "./aplicacion/incidentes.ts";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
 import { avisarRemediacionesVencidas } from "./aplicacion/remediaciones.ts";
@@ -89,10 +90,13 @@ export const REMEDIACION_VENCIDA = "ambiente.remediacion-vencida";
 /** Nombre de la tarea de la alerta de las acciones correctivas vencidas sin implementar (REQ-AMB-013). */
 export const ACCION_CORRECTIVA_VENCIDA = "ambiente.accion-correctiva-vencida";
 
+/** Nombre de la tarea de la alerta de los reclamos de la comunidad sin respuesta pasado su plazo (REQ-AMB-012). */
+export const RECLAMO_SIN_RESPUESTA = "ambiente.reclamo-sin-respuesta";
+
 /**
  * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17,
- * 27, 37 y 47, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
- * comprometida).
+ * 27, 37, 47 y 57, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por
+ * fecha comprometida, o por plazo de respuesta).
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
   const comunes = {
@@ -149,6 +153,14 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
       zonaHoraria: "America/Argentina/Buenos_Aires",
       async manejar({ db }) {
         await avisarAccionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
+      },
+    },
+    {
+      nombre: RECLAMO_SIN_RESPUESTA,
+      cron: "57 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarReclamosSinRespuesta({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
   ];

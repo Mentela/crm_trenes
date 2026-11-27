@@ -647,6 +647,7 @@ describe("contrato", () => {
       ["ambiente.vencimiento-de-documentos", "27 * * * *"],
       ["ambiente.remediacion-vencida", "37 * * * *"],
       ["ambiente.accion-correctiva-vencida", "47 * * * *"],
+      ["ambiente.reclamo-sin-respuesta", "57 * * * *"],
     ]);
   });
 });
