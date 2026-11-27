@@ -30,6 +30,7 @@ describe("montaje del módulo", () => {
     const sgas = "ambiente.sgas";
     const licencias = "ambiente.licencia";
     const legajos = "ambiente.legajo";
+    const detectados = "ambiente.pasivo-detectado";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -59,6 +60,11 @@ describe("montaje del módulo", () => {
       `PATCH /ambiente/legajos/:id ${permiso("escribir", legajos)}`,
       `POST /ambiente/legajos/:id/documentos ${permiso("escribir", legajos)}`,
       `POST /ambiente/legajos/:id/asignaciones ${permiso("escribir", legajos)}`,
+      `GET /ambiente/pasivos-detectados ${permiso("leer", detectados)}`,
+      `POST /ambiente/pasivos-detectados ${permiso("escribir", detectados)}`,
+      `GET /ambiente/pasivos-detectados/:id ${permiso("leer", detectados)}`,
+      `PATCH /ambiente/pasivos-detectados/:id ${permiso("escribir", detectados)}`,
+      `POST /ambiente/pasivos-detectados/:id/clasificacion ${permiso("escribir", detectados)}`,
     ]);
     await app.close();
   });

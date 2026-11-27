@@ -5,6 +5,7 @@ export type { DependenciasDeLineaDeBase, Documento, DocumentoNuevo, Foto, FotoNu
 export * from "./legajos.ts";
 export * from "./licencias.ts";
 export * from "./pasivos.ts";
+export * from "./pasivosDetectados.ts";
 export * from "./puntos.ts";
 export * from "./reloj.ts";
 export * from "./sgas.ts";

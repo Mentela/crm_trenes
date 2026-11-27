@@ -11,6 +11,7 @@ import type {
   TipoDeDocumentoDeLegajo,
   TipoDeTercero,
 } from "./dominio/documentos.ts";
+import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
 
 export type { OrigenDeCaptura } from "./dominio/captura.ts";
@@ -22,6 +23,7 @@ export type {
   TipoDeTercero,
   Vigencia,
 } from "./dominio/documentos.ts";
+export type { Clasificacion as ClasificacionDePasivoDetectado } from "./dominio/pasivosDetectados.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -43,6 +45,9 @@ export const EVENTOS_DE_AMBIENTE = {
   legajoAsignado: { tipo: "ambiente.legajo-ambiental-asignado", version: 1 },
   terceroNoHabilitadoAsignado: { tipo: "ambiente.tercero-no-habilitado-asignado", version: 1 },
   vencimientoAvisado: { tipo: "ambiente.vencimiento-de-documento-avisado", version: 1 },
+  pasivoDetectadoRegistrado: { tipo: "ambiente.pasivo-detectado-registrado", version: 1 },
+  pasivoDetectadoActualizado: { tipo: "ambiente.pasivo-detectado-actualizado", version: 1 },
+  pasivoDetectadoClasificado: { tipo: "ambiente.pasivo-detectado-clasificado", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -264,3 +269,40 @@ export type EventoTerceroNoHabilitadoAsignado = Evento<
   DatosAsignacionDeLegajo
 >;
 export type EventoVencimientoAvisado = Evento<"ambiente.vencimiento-de-documento-avisado", DatosVencimientoAvisado>;
+
+/** Un pasivo ambiental detectado después de la TdP, con su clasificación si ya la tiene (REQ-AMB-006). */
+export type DatosPasivoDetectado = Alcance & {
+  pasivoDetectadoId: string;
+  kmInicio: number;
+  kmFin: number;
+  tipo: TipoDePasivo;
+  descripcion: string;
+  /** ISO 8601 con zona horaria. */
+  detectadoEn: string;
+  /** `null` mientras nadie lo clasificó. */
+  clasificacion: Clasificacion | null;
+  /** Solo de un «incluido en la línea de base»: el pasivo vinculado y la versión aprobada. */
+  pasivoLineaBaseId: string | null;
+  versionLineaBaseId: string | null;
+  /** Solo de un «preexistente no conocido»: vencimiento del aviso a la AC (REQ-AMB-007), ISO 8601. */
+  avisoVenceEn: string | null;
+  conservarHasta: string;
+};
+
+export type DatosPasivoDetectadoClasificado = DatosPasivoDetectado & {
+  clasificacion: Clasificacion;
+  /** La clasificación anterior, si se reclasificó. */
+  clasificacionAnterior: Clasificacion | null;
+  fundamento: string;
+  version: number;
+};
+
+export type EventoPasivoDetectadoRegistrado = Evento<"ambiente.pasivo-detectado-registrado", DatosPasivoDetectado>;
+export type EventoPasivoDetectadoActualizado = Evento<
+  "ambiente.pasivo-detectado-actualizado",
+  DatosPasivoDetectado & Cambios
+>;
+export type EventoPasivoDetectadoClasificado = Evento<
+  "ambiente.pasivo-detectado-clasificado",
+  DatosPasivoDetectadoClasificado
+>;
