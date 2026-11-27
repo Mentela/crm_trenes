@@ -3,7 +3,7 @@ id: T1-49
 titulo: Ambiente: pasivos detectados clasificados contra la línea de base aprobada y reloj de 20 días hábiles
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-47]
 requisitos: [REQ-AMB-006, REQ-AMB-007]
 requiere_humano: false
@@ -32,3 +32,12 @@ Registrar los pasivos detectados después de la TdP y clasificarlos contra la l�
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+- Hecha por T1-49 (agente autónomo). Plan seguido: dominio puro con tests → migración `0005-pasivos-detectados.sql` con sus restricciones → casos de uso con auditoría y outbox → rutas con esquemas → tests de integración contra PostgreSQL + PostGIS y S3 reales.
+  - Dominio (`modulos/ambiente/src/dominio/pasivosDetectados.ts`): datos del pasivo detectado (en la TdP o después, no futuro), tres clasificaciones con fundamento, coincidencias con la línea de base aprobada del mismo ramal dentro de la tolerancia (distancia entre tramos, 0 si se superponen) y reloj de 20 días hábiles con `@crm/plazos` (calendario administrativo sin asuetos cargados: solo fines de semana y feriados nacionales).
+  - Rutas `GET`/`POST /ambiente/pasivos-detectados`, `GET`/`PATCH /ambiente/pasivos-detectados/:id` y `POST …/:id/clasificacion`, con permiso `ambiente.pasivo-detectado`. El alta y la lectura devuelven `lineaDeBaseAprobada` (la última versión con acto «aprobada» de la empresa en la línea) y `coincidencias` de su contenido congelado. Eventos `ambiente.pasivo-detectado-registrado`, `-actualizado` y `-clasificado` (SPEC.md).
+  - Decisiones: el pasivo entra sin clasificar y la clasificación es una acción aparte que confirma una persona (se puede reclasificar con `version`; cada una queda auditada como `clasificar`). Un «incluido» vincula un pasivo de la versión aprobada del mismo ramal (no se exige que esté dentro de la tolerancia: la tolerancia solo propone) y no cambia de línea ni de ramal sin reclasificarlo. La descripción del pasivo detectado es obligatoria. Sin fotos: la comunicación con fotos y constancia es T1-79.
+  - Tolerancia por omisión 0,1 km (`toleranciaDeCoincidenciaKm` en las dependencias del plugin, entre 0 y 10; «Interpretación: validar con el asesor»). Pendiente fuera del módulo: que `apps/api` la lea de su configuración (otra tarea; hoy usa la de omisión).
+  - REQ-AMB-006 pasa a `hecho`; REQ-AMB-007 queda `en-curso` con sus tests (el reloj): lo cierra T1-79 con el aviso a la AC, el «cumplido tarde» y la «eximición en riesgo».
+  - `modulos/ambiente/src/http/plugin.test.ts` suma las cinco rutas nuevas a la lista exhaustiva de rutas y permisos (no se aflojó nada). `@crm/plazos` entra como dependencia del módulo (solo cambia su importer en `pnpm-lock.yaml`).
+  - Revisión: la sesión no tenía herramienta para lanzar subagentes, así que la revisión de código y seguridad de `delta4c-dev:revision` la hizo el mismo agente con los roles de `agents/revisor-codigo.md` y `agents/revisor-seguridad.md`; corrigió que una tolerancia mal configurada fallara recién en la primera lectura (ahora falla al montar el plugin).
+  - Verificación: `pnpm verificar` en verde con `DATABASE_URL=…/crm_t1_49`. Sin pantallas: no aplica e2e.

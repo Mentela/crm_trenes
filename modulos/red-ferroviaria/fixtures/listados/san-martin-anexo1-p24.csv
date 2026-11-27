@@ -1,0 +1,11 @@
+# Extracto del listado «Ramales objeto de la Concesión», PBCP San Martín anexo 1, p. 24 (licitación 504/2-0004-LPU26).
+# Fuente de los totales: docs/fuentes/hallazgos/12_PBCP_LSM.md (SM-22): 5.356,239 km de ramal y 5.551,277 km-vía, de
+# los cuales 2.381,675 en operación y 3.169,602 sin operación. Las filas con «cotejar» se armaron para mostrar el
+# número de vías y el km-vía; hay que cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion
+24;1;SM45;Once – Moreno (cotejar);0,000;36,500;36,500;2;73,000;en operación
+24;2;SB;Suipacha – Bragado (cotejar);127,000;210,000;83,000;1;83,000;sin operación
+24;40;TOTAL;km de ramal;;;5.356,239;;;
+24;41;TOTAL;km-vía;;;;;5.551,277;
+24;42;TOTAL;km-vía en operación;;;;;2.381,675;
+24;43;TOTAL;km-vía sin operación;;;;;3.169,602;

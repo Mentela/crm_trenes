@@ -8,25 +8,95 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`), cambio de progresivas (`progresivas.ts`), límites de la concesión (`limites.ts`), jurisdicción (`jurisdiccion.ts`), situación de los tramos (`situacion.ts`), responsables de mantenimiento y circulación (`responsables.ts`), lectura de planillas (`planilla.ts`), informe de carga (`informeDeCarga.ts`) y listados de ramales (`listadoDeRamales.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo`, `cambiarProgresivas`, `registrarLimite`, `registrarJurisdiccion`, `importarListadoDeRamales`, `cambiarSituacion`, `asignarResponsable` y `darDeBajaResponsable`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts`, `limitesALaFecha`, `jurisdiccionesALaFecha`, `huecosDeJurisdiccion`, `situacionesALaFecha`, `situacionesDelTramo`, `responsablesALaFecha` y `ramalesAsignados` |
 | `src/http/` | `crearPluginDeRedFerroviaria(dependencias)`: el plugin de Fastify que monta `apps/api` (sin rutas hasta T1-15) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` (sin páginas hasta T1-16) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
-| `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos y, desde T1-04, el puerto `ConsultasDeRed` |
+| `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos y la interfaz del puerto `ConsultasDeRed` |
+| `src/consultas.ts` | `crearConsultasDeRed()` y `crearAsignacionesDeRed()`: la implementación del puerto (export `@crm/red-ferroviaria/consultas`), que arman e inyectan las apps; `contratos.ts` nunca la reexporta |
 
 ## Datos
 
 - Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`red_ferroviaria.rechazar_borrado()`, migración `0001-inalterabilidad.sql`): se conserva durante la concesión y 10 años más (contrato 24.3.3). Una versión no se pisa: solo se le pone la baja, una vez (`red_ferroviaria.proteger_historia()`).
 - `tramos` (`0002-tramos.sql`, REQ-RED-001): línea y ramal (de `plataforma/red`), km desde y km hasta (progresivas globales del ramal en milésimas de km, que pueden ser descendentes), origen y vigencia (`vigente_desde` inclusive, `vigente_hasta` exclusive). El origen es la línea, página y fila del listado del anexo I del PBCP de la línea del ramal, o el acto de afectación posterior del Concedente con su fecha (el tramo no rige antes del acto). La base rechaza un tramo sin origen y dos tramos del mismo ramal que comparten km mientras rigen a la vez; los contiguos (que comparten solo un extremo) valen.
+- `cambios` (`0003-cambios-y-versiones-de-tramos.sql`, REQ-RED-033): todo cambio de un tramo, segmento o elemento de la red, con el recurso (`tramo/<tramoId>`) y el tipo (`progresivas`), la fecha de vigencia, el acto con su fecha o el fundamento (al menos uno), el autor y la marca `retroactivo` (rige desde antes del día en que se registró, en hora de Argentina: entonces exige fundamento). No se edita ni se borra: se corrige con otro cambio. La base rechaza un cambio sin acto ni fundamento, un acto sin fecha y uno retroactivo sin fundamento.
+- Versiones de un tramo (`0003`, REQ-RED-003): todas comparten `tramo_id` (el id de la primera, que es el `tramoId` de los eventos) y no rigen a la vez; desde la segunda, cada una apunta al cambio que la creó (`cambio_id`). Un cambio de progresivas le pone la baja a la versión vigente y crea otra con los km nuevos desde la fecha del cambio.
+- `limites` (`0004-limites-y-jurisdicciones.sql`, REQ-RED-007): línea, ramal, km, tipo (`fin-de-concesion`, `empalme`, `frontera`), fuente obligatoria, descripción opcional y vigencia. No hay dos límites en el mismo punto a la vez. Ningún tramo concesionado cruza un límite (el km del límite no puede quedar estrictamente dentro de un tramo que rige a la vez; terminar en él vale): lo controlan el dominio y la base, con un trigger sobre `tramos` y `limites` que toma un candado por ramal (`tramo_cruza_limite`, 23514), así dos altas en paralelo no lo saltean.
+- `jurisdicciones` (`0004`, REQ-RED-020): segmentos ramal + km desde + km hasta (pueden ser descendentes) con la provincia por su código ISO 3166-2:AR (`PROVINCIAS` de `src/contratos.ts`), departamento y municipio opcionales, fuente y vigencia. Dos segmentos del mismo ramal que comparten km mientras rigen a la vez se rechazan (exclusión; los contiguos valen). Los km concesionados sin segmento no se pueden rechazar (la carga es por partes): se listan con `huecosDeJurisdiccion`.
+- `importaciones` y `tramos_del_listado` (`0005-importacion-de-listados.sql`, REQ-RED-002 y REQ-RED-004): cada importación de un listado con la huella SHA-256 del archivo, la fecha de vigencia, el actor y su informe (`jsonb`); y cada fila cargada con lo que imprime el listado (código de ramal, entre, longitud, vías, km-vía, situación y el texto original), la longitud calculada (la base exige que sea la diferencia de progresivas y mayor que cero), el alcance (`concesion` con su `tramo_id`, o `fuera-de-la-concesion` sin tramo), el origen (archivo, página y fila) y sus observaciones. Una fila es una sola por línea, página y fila (única en la base). No se editan ni se borran.
+- `situaciones` (`0006-situacion-y-responsables.sql`, REQ-RED-005): la situación de cada tramo (por su `tramo_id`) con su causa, el cambio que la respalda (`cambio_id`, recurso `tramo/<tramoId>` y tipo `situacion`), la habilitación de la obra (obra, acto y fecha, completa o vacía) y su vigencia. Dos situaciones del mismo tramo no rigen a la vez (exclusión).
+- `responsables` (`0006`, REQ-RED-006): segmentos ramal + km desde + km hasta (pueden ser descendentes) por función (`mantenimiento`, `circulacion`) con la empresa, el tipo (`concesionario`, `subcontratista`, `operador-de-pasajeros`, `otra-concesion`, `adif`, `otra-linea`), la autorización del Concedente (acto y fecha; la base la exige a un subcontratista), el cambio que la respalda (recurso `ramal/<ramal>`, tipo `responsable`; su acto es el instrumento) y su vigencia. Dos segmentos de la misma función del mismo ramal no comparten km mientras rigen a la vez (exclusión). Sin clave foránea a `tramos` ni a `cambios`: nada de la red se borra y así su TRUNCATE sigue llegando a `rechazar_borrado()`.
 - REQ-RED-001 no pide una fecha de conservación propia: un tramo se conserva como todo registro y nunca se borra.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - La red no guarda datos personales reservados; ningún evento ni puerto los expone.
 
 ## Alcance de la concesión
 
-Dados un ramal, un km y una fecha, `situacionEnLaConcesion` (`src/dominio/tramos.ts`) devuelve el tramo concesionado vigente ese día que contiene el km (con sus extremos, comparando a la milésima) o la marca «fuera de la concesión» (`FUERA_DE_LA_CONCESION` de `src/contratos.ts`). Los demás módulos la van a recibir por el puerto `ConsultasDeRed` (T1-04).
+Dados un ramal, un km y una fecha, `situacionEnLaConcesion` (`src/dominio/tramos.ts`) devuelve el tramo concesionado vigente ese día que contiene el km (con sus extremos, comparando a la milésima) o la marca «fuera de la concesión» (`FUERA_DE_LA_CONCESION` de `src/contratos.ts`). Los demás módulos la reciben por el puerto `ConsultasDeRed`.
+
+## Límites de la concesión y jurisdicción
+
+- **Límites** (REQ-RED-007; PBCP Urquiza anexo 1, p. 22, 28, 33, 34 y 45; PBCP Belgrano anexo 1, mapa; circular 5, C62): `registrarLimite(db, { ramal, km, tipo, fuente, descripcion?, vigenteDesde, vigenteHasta? }, { actor })` guarda un punto ramal + km con su tipo y su fuente. Rechaza un límite inválido (`limite-invalido`, 422), un ramal que no está en la red (404), otro límite en el mismo punto a la vez (`limite-repetido`, 409) y uno que queda dentro de un tramo concesionado vigente (`tramo-cruza-limite`, 409). `registrarTramo` y `cambiarProgresivas` rechazan, con el mismo error, un tramo que seguiría del otro lado de un límite. Ejemplo: Urquiza termina en Garupá km 582,400 (`fin-de-concesion`); lo que sigue hasta Posadas km 598,199 queda «fuera de la concesión». `limitesALaFecha(conexion, { fecha, ramal? })` los lista.
+- **Jurisdicción** (REQ-RED-020; PBCP de cada línea, anexos 1 y 2; SO-PE-001 V.1.2 y V.2.3): `registrarJurisdiccion(db, { ramal, kmDesde, kmHasta, provincia, departamento?, municipio?, fuente, vigenteDesde, vigenteHasta? }, { actor })`. Rechaza un segmento inválido (`jurisdiccion-invalida`, 422), un ramal que no existe (404) y uno que da dos provincias al mismo km (`jurisdiccion-superpuesta`, 409). Cada segmento abarca sus km de menor a mayor con el menor incluido y el mayor excluido, así el km que comparten dos segmentos contiguos cae en uno solo (el que empieza ahí); el mayor de un segmento sin otro a continuación también es suyo (`jurisdiccionEn`). `huecosDeJurisdiccion(conexion, { fecha, ramal? })` lista los km de los tramos concesionados vigentes sin provincia; vacío quiere decir que cada km concesionado cae en exactamente una.
+
+## Situación de cada tramo
+
+REQ-RED-005; PBCP Belgrano anexo 1, p. 24; PBCP San Martín anexo 1, p. 22 y 26; técnico anexo III, p. 521, 525 y 531, y 2.3; contrato 7.4; técnico 5.3.1 inc. 3.
+
+- **Situaciones** (`SITUACIONES_DE_TRAMO` de `src/contratos.ts`): `en-operacion`, `a-la-demanda`, `sin-operacion`, `sin-circulacion`, `clausurado-transitorio`, `clausurado-definitivo` y `en-traspaso`. No operativas: sin operación, sin circulación y clausurado (transitorio o definitivo). «En traspaso» no cuenta como no operativa: el tramo sigue en servicio mientras se completa el traspaso y salir de él no pide obra («Interpretación: validar con el asesor»). Por eso un tramo no operativo que entra en traspaso pide la habilitación de la obra igual que si pasara a operar: si no, llegaría a «en operación» en dos cambios sin ninguna obra.
+- **Cambio** (`cambiarSituacion(db, { tramoId, situacion, causa, acto, actoFecha, vigenteDesde?, fundamento?, habilitacion? }, { actor }, reloj?)`): sigue el patrón de vigencia (REQ-RED-033) con el acto obligatorio; registra el cambio, le pone la baja a la situación vigente y crea la nueva. Rechaza un tramo que no existe (404); sin causa, acto o su fecha, retroactivo sin fundamento, que no cambia nada o que rige desde antes que la vigente (`cambio-invalido`, 422); una fecha en que el tramo no rige (`tramo-sin-vigencia`, 422); y un tramo no operativo que pasa a una situación operativa (en operación o a la demanda) o a «en traspaso» sin la habilitación de la obra que lo rehabilita (`habilitacion: { obra, acto, fecha }`, de esa fecha o anterior; `cambio-invalido`, 422). Dos cambios del mismo tramo se ordenan con un candado sobre el tramo (`situacion-concurrente`, 409, si la base ve el choque). La habilitación se registra con la situación; el módulo de obras la va a validar con su propio puerto cuando exista.
+- **Primera situación desde el listado**: la importación de los listados registra, por cada tramo concesionado que carga, la situación que imprime la fila (en operación o sin operación) desde la vigencia de la importación, con la causa «Listado de ramales del anexo I» y la fila (línea, página, fila y archivo) como fundamento. Un tramo dado de alta por un acto de afectación no tiene situación hasta su primer `cambiarSituacion`.
+- **Lecturas**: `situacionesALaFecha(conexion, { fecha, tramoIds? })` devuelve la que regía ese día en cada tramo; `situacionesDelTramo(conexion, { tramoId })`, toda su historia.
+
+## Responsables de mantenimiento y circulación
+
+REQ-RED-006; PBCP San Martín anexo 1, p. 24, notas 1 a 6; técnico anexo III, p. 523; PBCP Belgrano anexo 4; contrato 21.1 y 21.2.
+
+- **Por defecto**: cada km concesionado sin otra asignación de una función está a cargo del concesionario de la línea (`EMPRESA_CONCESIONARIA`, `"concesionaria"`, el identificador de empresa de la autorización; las apps pueden indicar otro con `crearConsultasDeRed({ empresaConcesionaria })`), con el contrato como instrumento («Contrato de concesión, art. 21») y la vigencia del tramo. Con la exclusión de la base, cada km tiene exactamente un responsable de mantenimiento y uno de circulación.
+- **Asignación** (`asignarResponsable(db, { ramal, kmDesde, kmHasta, funcion, empresa, tipo, acto, actoFecha, vigenteDesde?, vigenteHasta?, fundamento?, autorizacion? }, { actor }, reloj?)`): el acto y su fecha son el instrumento que la respalda (patrón de vigencia, REQ-RED-033). Un subcontratista exige la autorización del Concedente (`autorizacion: { acto, fecha }`, previa a la vigencia; contrato 21.1.1). Rechaza una asignación inválida (`cambio-invalido`, 422), un ramal que no existe (404), km que no son de la red concesionada que rige desde su inicio (`responsable-fuera-de-la-concesion`, 422) y otro responsable de la misma función en esos km a la vez (`responsable-superpuesto`, 409; también en paralelo, con un candado por ramal y la exclusión de la base). El tope del 30 % de REQ-RED-031 queda para su tarea.
+- **Baja** (`darDeBajaResponsable(db, { responsableId, acto?, actoFecha?, fundamento?, vigenteDesde? }, { actor }, reloj?)`): pone la baja desde esa fecha con su propio cambio (tipo `baja-de-responsable`); desde ahí los km vuelven al concesionario, salvo otra asignación. Una sola vez y después del inicio.
+- **Lecturas**: `responsablesALaFecha(conexion, { fecha, ramal? })` lista las asignaciones que rigen; `ramalesAsignados(conexion, { empresa, fecha })` (ADR 0009 §4, granularidad ramal) los `{ linea, ramal }` que la empresa mantiene u opera ese día: los ramales con una asignación suya y, para la concesionaria, también los que tienen km sin otra asignación en alguna función.
+
+## Importación de los listados de ramales
+
+PBCP Belgrano anexo 1, p. 22; PBCP San Martín anexo 1, p. 24; PBCP Urquiza anexo 1, p. 21–22; contrato 5.2.7; hallazgos 09, 10, 12 y 13. `importarListadoDeRamales(db, { linea, archivo, contenido, vigenteDesde }, { actor })` carga un listado de una línea y devuelve `{ importacionId, huella, informe, tramosNuevos }`. Rechaza una entrada inválida (`importacion-invalida`, 422), un archivo sin el encabezado del listado (`planilla-invalida`, 422) y una línea que no está en la red (404); las filas con problemas no frenan la carga: quedan en el informe.
+
+- **Formato** (`leerPlanilla`, `src/dominio/planilla.ts`): la transcripción del PDF a texto separado por punto y coma, con el encabezado `pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion` (`vias` y `km_via` vacías en las líneas que no los imprimen). Las líneas vacías y las que empiezan con `#` son notas. Las filas `TOTAL` traen los totales impresos: el concepto en `entre` (`en operación`, `sin operación`, `km de ramal` o vacío, `km-vía`, `km-vía en operación`, `km-vía sin operación`) y la cifra en `longitud` o `km_via`. Fixtures: `fixtures/listados/` (extractos; las filas marcadas «cotejar» se cotejan con el PDF).
+- **Cada fila** (REQ-RED-002): el código de ramal pasa a id de la red (`idDeRamal`: «C14» → `c14`); el ramal que falta se da de alta en la línea del listado. La longitud es la diferencia de progresivas en valor absoluto; si difiere de la impresa en más de 1 m la fila se carga observada (`longitud-distinta`) con las dos cifras; lo mismo con el km-vía impreso frente a vías × longitud (`km-via-distinto`). Los tramos de un ramal no se superponen: ni entre filas del archivo ni con los tramos ya cargados. El tramo que queda más allá de un límite de la concesión (del lado de las progresivas mayores; REQ-RED-007) se carga marcado «fuera de la concesión», sin tramo de la red, y queda observado en el informe; el que cruza un límite se rechaza. El tramo concesionado se registra con `registrarTramo` y origen `anexo-i` (línea, página y fila), con su primera situación (REQ-RED-005).
+- **Informe** (REQ-RED-004; `InformeDeListadoDeRamales` de `src/dominio/listadoDeRamales.ts`, con las entradas genéricas de `src/dominio/informeDeCarga.ts` que reutilizan las importaciones siguientes): `filas` (leídas, cargadas, observadas, rechazadas y de totales), `entradas` (cada fila rechazada u observada con archivo, página, fila, línea del archivo, estado, motivo, detalle y texto original, ordenadas por línea del archivo), `huecos` (km sin tramo entre dos tramos cargados de un ramal) y `totales` (en operación, sin operación, km de ramal, km-vía y km-vía por situación: el calculado con las filas cargadas dentro de la concesión, el impreso y la diferencia; sin el número de vías en todas las filas el km-vía es `null`: no se supone una vía). Motivos (`MOTIVOS_DE_CARGA`): `sin-ramal`, `longitud-cero`, `progresiva-invalida`, `duplicado`, `superposicion`, `celda-vacia`, `fila-desalineada`, `ubicacion-invalida`, `fila-repetida`, `numero-invalido`, `situacion-invalida`, `cruza-limite`, `ramal-de-otra-linea`, `fila-ya-cargada-con-otros-datos`, `longitud-distinta`, `km-via-distinto`, `fuera-de-la-concesion` y `total-desconocido`.
+- **Idempotencia** (REQ-RED-004): una fila es una sola por línea, página y fila. Volver a importar el mismo archivo no carga nada (`tramosNuevos: 0`) y da el mismo informe; una fila ya cargada que vuelve con otros datos se rechaza (`fila-ya-cargada-con-otros-datos`), no se pisa. Dos importaciones de la misma línea en paralelo se ordenan con un candado por línea.
+- La carga de producción, con los listados completos, es un paso operativo aparte.
+
+## Puerto de consulta `ConsultasDeRed`
+
+La interfaz está en `src/contratos.ts`; la implementación, `crearConsultasDeRed()`, en `src/consultas.ts` ([ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) §2). Los consumidores importan solo la interfaz (`@crm/red-ferroviaria/contratos`); las apps arman la implementación (`@crm/red-ferroviaria/consultas`) en su punto de composición y la inyectan al registrar a cada consumidor. Los consumidores se prueban con una implementación en memoria de la interfaz, escrita en sus propios tests.
+
+Cada método es `async`, recibe primero la `Conexion` del consumidor (`QueryExecutorProvider`: su `Kysely` o su `Transaction`, con las tablas que sea, para leer dentro de su transacción) y después un objeto con la **fecha de vigencia explícita** (`AAAA-MM-DD`, sin «ahora» implícito). Devuelve objetos planos congelados (`SoloLectura<…>`), sin tipos de Kysely ni filas de la base. Nunca escribe; la red no tiene datos reservados. Una fecha inválida se rechaza con `ubicacion-invalida` (400) y un km inválido con `km-invalido` (422).
+
+| Método | Recibe | Devuelve |
+| --- | --- | --- |
+| `tramo(conexion, { ramal, km, fecha })` | Ubicación por ramal y km a una fecha | `{ ramal, km, fecha, dentro: true, tramo }` con el tramo concesionado en la versión de progresivas de esa fecha (`TramoDeLaUbicacion`: `tramoId`, `versionId`, `linea`, `ramal`, `kmDesde`, `kmHasta`, `origen`, `vigenteDesde`, `vigenteHasta`), o `{ ramal, km, fecha, dentro: false, situacion: «fuera de la concesión» }` (REQ-RED-001) |
+| `jurisdiccion(conexion, { ramal, km, fecha })` | Ubicación por ramal y km a una fecha | `{ ramal, km, fecha, provincia: { codigo, nombre }, departamento, municipio, segmento: { jurisdiccionId, kmDesde, kmHasta, fuente } }`, o `null` si ese km no tiene jurisdicción cargada (REQ-RED-020) |
+
+Desde T1-06 la respuesta de `tramo` con `dentro: true` trae además dos campos (opcionales en la interfaz, así las implementaciones en memoria de los consumidores siguen valiendo):
+
+- `situacion`: la situación del tramo que regía en la fecha (`SituacionDelTramo`: `situacionId`, `tramoId`, `linea`, `ramal`, `situacion`, `causa`, `habilitacion`, `vigenteDesde`, `vigenteHasta`, `cambio`), o `null` si el tramo no tiene una registrada (REQ-RED-005). Con `dentro: false`, `situacion` sigue siendo la marca «fuera de la concesión».
+- `responsables`: `{ mantenimiento, circulacion }`, cada uno `ResponsableDelKm` (`porDefecto`, `responsableId`, `empresa`, `tipo`, `instrumento: { acto, fecha }`, `autorizacion`, `kmDesde`, `kmHasta`, `vigenteDesde`, `vigenteHasta`): la asignación que rige en ese km o el concesionario por defecto (REQ-RED-006).
+
+**Asignaciones de red** (ADR 0009 §4): `crearAsignacionesDeRed({ empresaConcesionaria? })` de `src/consultas.ts` devuelve `{ ramalesAsignados(conexion, { empresa, fecha }) }` con la forma exacta de la interfaz `AsignacionesDeRed` que define `plataforma/identidad` (T1-83) y que `apps/api` inyecta sin adaptador (T1-84). Devuelve `{ linea, ramal }[]` ordenada; una fecha inválida se rechaza con `ubicacion-invalida` (400) y una empresa con un identificador inválido no tiene ramales.
+
+**Estabilidad:** la interfaz crece agregando métodos o campos opcionales (la ficha completa de REQ-RED-035 llega con T1-14; la zona, los PaN y las OdA cercanas con las tareas que cargan cada dato). Quitar o cambiar un método o un campo es un cambio incompatible que actualiza a todos los consumidores en la misma tarea.
+
+## Progresivas y la red a una fecha
+
+- **Km de los listados** (REQ-RED-003; técnico 25.3.7.10): `normalizarKm` (`src/dominio/km.ts`) acepta un número o un texto con punto de miles, coma decimal, espacios y el prefijo «km» («7.165,092», «1 234,5», «km 12,345») y devuelve el km con sus milésimas exactas. Rechaza (`km-invalido`, 422) lo que no es un km, más precisión que el metro (salvo ceros de más) y lo ambiguo: sin coma, un punto solo con tres cifras detrás de un grupo de una a tres («1.200») puede ser de miles o decimal y no se adivina; con otro largo («12.5», «1234.567») es decimal.
+- **Progresivas descendentes** (técnico anexo III, ramal F1 de Belgrano): `longitudDelTramo` y `tramosEntre` (rango en cualquier orden) dan lo mismo para un ramal descendente que para uno ascendente, como ya lo hacían `situacionEnLaConcesion` y la superposición.
+- **Cambio de progresivas** (técnico 24.1.3): `cambiarProgresivas(db, { tramoId, kmDesde, kmHasta, acto, actoFecha, vigenteDesde?, fundamento? }, { actor }, reloj?)` exige el acto que lo ordena y su fecha (rige desde ella si no se dice otra), solo cambia la versión que rige sin baja y desde después de su inicio, y no deja que el tramo pase a superponerse con otro del ramal (`tramo-superpuesto`, 409). Devuelve la versión nueva (`VersionDeTramo` de `src/contratos.ts`).
+- **Patrón de vigencia** (REQ-RED-033): `validarCambio` (`src/dominio/vigencia.ts`) es la regla que siguen todos los cambios del módulo: fecha de vigencia, acto con fecha o fundamento, autor y, si rige desde antes de hoy, fundamento obligatorio y marca `retroactivo`. «Hoy» es la fecha de Argentina del `Reloj` inyectado. El cambio queda en `cambios`, en la versión que crea y en la auditoría de la plataforma (`antes` y `despues`).
+- **Traducción entre versiones** (REQ-RED-003): `traducirUbicacion(conexion, { ramal, km, fecha, aFecha })` lee la ubicación con la versión que regía en `fecha` y la lleva a la versión del mismo tramo que rige en `aFecha`. El punto de la vía no se mueve: conserva la fracción del recorrido desde el km desde (`traducirKm`), así un corrimiento suma lo mismo a cada km, una inversión de sentido lo refleja y una remedición lo reparte. Si no cae en un tramo o el tramo no rige en `aFecha`, queda «fuera de la concesión».
+- **La red a una fecha** (REQ-RED-033; anexo IV 5): `tramosALaFecha(conexion, { fecha, ramal? })` devuelve cada tramo en la versión que regía ese día, con el cambio que la creó; `versionesDelTramo` trae toda su historia.
 
 ## Eventos que publica
 
@@ -48,5 +118,117 @@ Lo publica el alta de un tramo concesionado (`registrarTramo`, T1-02). Lo usan l
 | `origen` | `{ tipo: "anexo-i", linea, pagina, fila }` \| `{ tipo: "acto-de-afectacion", acto, fecha }` | De dónde sale el tramo: la fila del listado del anexo I o el acto de afectación con su fecha |
 | `vigenteDesde` | string | Desde cuándo rige (inclusive) |
 | `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.limite-registrado` · versión 1
+
+Lo publica el alta de un límite de la concesión (`registrarLimite`, T1-04). Lo usan la carga de los listados (para marcar lo que queda más allá) y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `limiteId` | string | Id del límite |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `km` | number | Progresiva del límite |
+| `tipo` | `"fin-de-concesion"` \| `"empalme"` \| `"frontera"` | Qué clase de límite es |
+| `fuente` | string | El documento que lo fija |
+| `descripcion` | string \| null | Qué hay en el límite (Garupá, un puente internacional) |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.jurisdiccion-registrada` · versión 1
+
+Lo publica el alta de un segmento de jurisdicción (`registrarJurisdiccion`, T1-04). Lo usan los módulos que derivan avisos por provincia y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `jurisdiccionId` | string | Id del segmento |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `kmDesde` | number | Progresiva de inicio del segmento |
+| `kmHasta` | number | Progresiva de fin (puede ser menor que `kmDesde`) |
+| `provincia` | `{ codigo, nombre }` | Provincia, con su código ISO 3166-2:AR |
+| `departamento` | string \| null | Departamento, si está |
+| `municipio` | string \| null | Municipio, si está |
+| `fuente` | string | El documento del que sale |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.listado-importado` · versión 1
+
+Lo publica cada importación de un listado de ramales (`importarListadoDeRamales`, T1-05), también la que no carga nada nuevo. Lo usan la capa de la red y los tableros de la carga. Cada tramo concesionado que carga sale además en su `red-ferroviaria.tramo-registrado`. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `importacionId` | string | Id de la importación (su informe queda en el módulo) |
+| `linea` | string | Línea del listado |
+| `listado` | `"ramales"` | Qué listado del anexo I es |
+| `archivo` | string | Nombre del archivo |
+| `huella` | string | SHA-256 del contenido |
+| `vigenteDesde` | string | Desde cuándo rigen los tramos cargados |
+| `filas` | `{ leidas, cargadas, observadas, rechazadas, totales }` | La cuenta de filas del informe |
+| `tramosNuevos` | number | Filas que cargó esta importación (0 si el archivo ya estaba cargado) |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.situacion-cambiada` · versión 1
+
+Lo publica cada cambio de situación de un tramo (`cambiarSituacion`, T1-06), también la primera que registra la importación de un listado. Lo usan los módulos que dependen de si un tramo opera y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `tramoId` | string | Id del tramo (el de su primera versión) |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `anterior` | `SituacionDelTramo` \| null | La situación que deja de regir, con su baja (la fecha del cambio); `null` si es la primera |
+| `nueva` | `SituacionDelTramo` | La situación que rige desde la fecha del cambio: `situacionId`, `tramoId`, `linea`, `ramal`, `situacion`, `causa`, `habilitacion` (`{ obra, acto, fecha }` o `null`), `vigenteDesde`, `vigenteHasta` (`null`) y `cambio` (`{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }`) |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.responsable-asignado` · versión 1
+
+Lo publica la asignación de un responsable (`asignarResponsable`, T1-06). Lo usan la autorización de la plataforma (para refrescar el alcance de un subcontratista) y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `responsableId` | string | Id de la asignación |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `kmDesde` | number | Progresiva de inicio del segmento |
+| `kmHasta` | number | Progresiva de fin (puede ser menor que `kmDesde`) |
+| `funcion` | `"mantenimiento"` \| `"circulacion"` | Qué responsabilidad es |
+| `empresa` | string | Identificador de la empresa responsable |
+| `tipo` | `"concesionario"` \| `"subcontratista"` \| `"operador-de-pasajeros"` \| `"otra-concesion"` \| `"adif"` \| `"otra-linea"` | Quién es |
+| `instrumento` | `{ acto, fecha }` | El instrumento que respalda la asignación |
+| `autorizacion` | `{ acto, fecha }` \| null | La autorización del Concedente (obligatoria para un subcontratista) |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive); `null` mientras rige |
+| `cambio` | `{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }` | El cambio que la registró |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.responsable-dado-de-baja` · versión 1
+
+Lo publica la baja de una asignación (`darDeBajaResponsable`, T1-06). Datos: los mismos de `red-ferroviaria.responsable-asignado`, con `vigenteHasta` en la fecha de la baja, y `baja` (`{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }`), el cambio que la ordena.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.progresivas-cambiadas` · versión 1
+
+Lo publica el cambio de progresivas de un tramo (`cambiarProgresivas`, T1-03). Lo usan los módulos que guardan ubicaciones por km (para traducirlas o marcar que cambió la referencia) y la capa de la red. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `tramoId` | string | Id del tramo (el de su primera versión) |
+| `linea` | string | Línea del ramal |
+| `ramal` | string | Ramal |
+| `anterior` | `{ versionId, kmDesde, kmHasta, vigenteDesde, vigenteHasta }` | La versión que deja de regir, con su baja (la fecha del cambio) |
+| `nueva` | `{ versionId, kmDesde, kmHasta, vigenteDesde, vigenteHasta }` | La versión que rige desde la fecha del cambio (`vigenteHasta` es `null`) |
+| `cambio` | `{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }` | El acto que lo ordena con su fecha, el fundamento (obligatorio si es retroactivo), el autor y si rige desde antes del día en que se registró |
 
 Reservados: ninguno.

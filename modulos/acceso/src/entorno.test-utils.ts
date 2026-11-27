@@ -1,0 +1,137 @@
+// Entorno de los tests de integración del módulo (ADR 0006: PostgreSQL real, sin mocks): base efímera con los esquemas
+// red, auditoría, eventos y acceso migrados, líneas de la red sembradas, un reloj que el test fija y la app de Fastify
+// con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`.
+import path from "node:path";
+import { crearDb, descubrirFuentes, type Kysely, migrar, sql } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
+import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
+import swagger from "@fastify/swagger";
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import type { Concesion, DependenciasDeAcceso } from "./aplicacion/index.ts";
+import type { TablasDeAcceso } from "./db/esquema.ts";
+import { crearPluginDeAcceso } from "./http/index.ts";
+
+/** TdP a las 0 h del 1 de marzo de 2027 (hora argentina); la concesión termina 50 años después. */
+export const CONCESION: Concesion = {
+  empresa: "concesionaria",
+  tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"),
+  finDeConcesion: "2077-02-28",
+};
+
+const usuario = (id: string, empresa: string, roles: Usuario["roles"], alcance: Usuario["alcance"]): Usuario => ({
+  id,
+  nombre: id,
+  empresa,
+  roles,
+  alcance,
+});
+
+const todo = { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION } as const;
+const deLaEmpresa = (empresa: string, lineas: Usuario["alcance"]["lineas"] = SIN_RESTRICCION): Usuario["alcance"] => ({
+  empresas: [empresa],
+  lineas,
+  ramales: SIN_RESTRICCION,
+});
+
+export const USUARIOS = {
+  /** Dos usuarios del concesionario: la separación de funciones con la concesionaria como operador usa los dos. */
+  concesionarioA: usuario("u-conc-a", "concesionaria", ["concesionario"], todo),
+  concesionarioB: usuario("u-conc-b", "concesionaria", ["concesionario"], todo),
+  /** Operador de cargas que solo trabaja en Belgrano. */
+  operadorNorte: usuario("u-op-norte", "cargas-norte", ["operador"], deLaEmpresa("cargas-norte", ["belgrano"])),
+  /** Otro operador, en todas las líneas. */
+  operadorSur: usuario("u-op-sur", "cargas-sur", ["operador"], deLaEmpresa("cargas-sur")),
+  /** Un usuario con rol concesionario pero de la empresa de un operador: conflicto de interés. */
+  concesionarioDelOperador: usuario("u-conc-op", "cargas-norte", ["concesionario"], todo),
+  /** Subcontratista de un ramal: el acceso abierto no se asigna por ramal, no ve estos registros. */
+  subcontratista: usuario("u-sub", "via-norte", ["subcontratista"], {
+    empresas: ["via-norte", "concesionaria"],
+    lineas: ["belgrano"],
+    ramales: ["c3"],
+  }),
+  cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
+} as const;
+
+/** Reloj de los tests: la hora la fija cada test. */
+export type RelojDePrueba = Reloj & { fijar(instante: Date | string): void };
+
+function relojDePrueba(inicio: string): RelojDePrueba {
+  let actual = new Date(inicio);
+  return {
+    ahora: () => new Date(actual),
+    fijar: (instante) => {
+      actual = new Date(instante);
+    },
+  };
+}
+
+export type Entorno = {
+  base: BaseDePrueba;
+  db: Kysely<TablasDeAcceso>;
+  dependencias: DependenciasDeAcceso;
+  reloj: RelojDePrueba;
+  app: FastifyInstance;
+  token(usuario: Usuario): Promise<string>;
+  cerrar(): Promise<void>;
+};
+
+/** Normaliza los 4xx de Fastify como `apps/api/src/app.ts`: problem+json con los errores de validación. */
+function normalizar(error: unknown): unknown {
+  if (error instanceof ErrorDeDominio) return error;
+  const e = error as Partial<FastifyError>;
+  const estado = typeof e.statusCode === "number" ? e.statusCode : 0;
+  if (estado < 400 || estado > 499) return error;
+  return new ErrorDeDominio({
+    codigo: e.validation ? "validacion" : `http-${estado}`,
+    titulo: "Solicitud rechazada",
+    estado,
+    ...(e.validation
+      ? { errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })) }
+      : {}),
+  });
+}
+
+export async function prepararEntorno(): Promise<Entorno> {
+  const base = await crearBaseDePrueba();
+  const raiz = path.resolve(import.meta.dirname, "../../..");
+  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
+    ["red", "auditoria", "eventos", "acceso"].includes(f.esquema),
+  );
+  await migrar(base.pool, fuentes);
+  const db = crearDb<TablasDeAcceso>(base.pool);
+  await sql`insert into red.lineas (codigo, nombre) values ('belgrano', 'Belgrano'), ('urquiza', 'Urquiza')`.execute(
+    db,
+  );
+
+  const emisor = await crearEmisorDePrueba();
+  // 10 de junio de 2026, en la etapa de transición (antes de la TdP).
+  const reloj = relojDePrueba("2026-06-10T15:00:00-03:00");
+  const dependencias: DependenciasDeAcceso = { db, concesion: CONCESION, reloj };
+  const app = Fastify();
+  app.setErrorHandler((error, request, reply) => {
+    const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
+    reply.status(problema.status).type("application/problem+json").send(problema);
+  });
+  await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
+  await app.register(identidad, {
+    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    auditarConsulta: async () => {},
+  });
+  await app.register(crearPluginDeAcceso(dependencias));
+  await app.ready();
+
+  return {
+    base,
+    db,
+    dependencias,
+    reloj,
+    app,
+    token: (u) => emisor.tokenDe(u),
+    async cerrar() {
+      await app.close();
+      await base.cerrar();
+    },
+  };
+}

@@ -35,9 +35,21 @@ importers:
 
   apps/api:
     dependencies:
+      '@crm/acceso':
+        specifier: workspace:*
+        version: link:../../modulos/acceso
+      '@crm/ambiente':
+        specifier: workspace:*
+        version: link:../../modulos/ambiente
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
+      '@crm/bienes':
+        specifier: workspace:*
+        version: link:../../modulos/bienes
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
@@ -47,6 +59,15 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/peaje':
+        specifier: workspace:*
+        version: link:../../modulos/peaje
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
       '@fastify/swagger':
         specifier: 9.9.5
         version: 9.9.5
@@ -63,6 +84,9 @@ importers:
       '@apidevtools/swagger-parser':
         specifier: 13.1.0
         version: 13.1.0(openapi-types@12.1.3)
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
 
   apps/web:
     dependencies:
@@ -127,18 +151,71 @@ importers:
 
   apps/worker:
     dependencies:
+      '@crm/acceso':
+        specifier: workspace:*
+        version: link:../../modulos/acceso
+      '@crm/ambiente':
+        specifier: workspace:*
+        version: link:../../modulos/ambiente
+      '@crm/bienes':
+        specifier: workspace:*
+        version: link:../../modulos/bienes
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
       '@crm/eventos':
         specifier: workspace:*
         version: link:../../plataforma/eventos
+      '@crm/peaje':
+        specifier: workspace:*
+        version: link:../../modulos/peaje
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
       pg-boss:
         specifier: 12.38.1
         version: 12.38.1(@opentelemetry/api@1.10.0)
       pino:
         specifier: 10.4.0
         version: 10.4.0
+    devDependencies:
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
+
+  modulos/acceso:
+    dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      '@crm/plazos':
+        specifier: workspace:*
+        version: link:../../plataforma/plazos
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
 
   modulos/ambiente:
     dependencies:
@@ -160,9 +237,64 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/plazos':
+        specifier: workspace:*
+        version: link:../../plataforma/plazos
       '@crm/red':
         specifier: workspace:*
         version: link:../../plataforma/red
+      '@crm/ui':
+        specifier: workspace:*
+        version: link:../../plataforma/ui
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
+      '@tanstack/react-query':
+        specifier: 5.108.4
+        version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+
+  modulos/bienes:
+    dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../red-ferroviaria
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
@@ -268,18 +400,27 @@ importers:
 
   modulos/sucesos:
     dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
       '@crm/eventos':
         specifier: workspace:*
         version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
       '@crm/plazos':
         specifier: workspace:*
         version: link:../../plataforma/plazos
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../red-ferroviaria
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
@@ -290,6 +431,9 @@ importers:
         specifier: 0.29.9
         version: 0.29.9
     devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)

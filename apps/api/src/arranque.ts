@@ -53,6 +53,11 @@ export type OpcionesDeArranque = {
   configuracion: Configuracion;
   log: Logger;
   modulos?: readonly FastifyPluginAsync[];
+  /**
+   * Arma los plugins de los módulos con el pool de la API (`componerModulos` de composicion.ts): se suman después de
+   * `modulos`. El proceso real lo usa; los tests pueden pasar solo `modulos`.
+   */
+  componer?: (pool: ReturnType<typeof crearPool>) => readonly FastifyPluginAsync[];
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
 };
@@ -65,14 +70,20 @@ export type Api = {
   detener(): Promise<void>;
 };
 
-export async function iniciarApi({ configuracion, log, modulos = [], verificar }: OpcionesDeArranque): Promise<Api> {
+export async function iniciarApi({
+  configuracion,
+  log,
+  modulos = [],
+  componer,
+  verificar,
+}: OpcionesDeArranque): Promise<Api> {
   const pool = crearPool({ url: configuracion.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
   const db = crearDb<object>(pool);
   const app = crearApp({
     db,
     log,
-    modulos,
+    modulos: [...modulos, ...(componer?.(pool) ?? [])],
     verificar: verificar ?? crearVerificador(configuracion.oidc),
   });
   // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.

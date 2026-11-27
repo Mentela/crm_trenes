@@ -25,5 +25,119 @@ export type TablasDeRedFerroviaria = {
     /** La baja (exclusiva): solo se pone una vez. */
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+    /** El tramo del que es versión: el id de la primera (la base lo completa en la primera). */
+    tramo_id: ColumnType<string, string | undefined, never>;
+    /** El cambio que creó esta versión; `null` en la primera. */
+    cambio_id: ColumnType<string | null, string | null | undefined, never>;
+  };
+  /** Cambios de la red con su vigencia (REQ-RED-033): no se editan ni se borran. */
+  "red_ferroviaria.cambios": {
+    id: GeneratedAlways<string>;
+    recurso: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    acto: ColumnType<string | null, string | null, never>;
+    acto_fecha: ColumnType<Date | string | null, string | null, never>;
+    fundamento: ColumnType<string | null, string | null, never>;
+    autor: ColumnType<string, string, never>;
+    retroactivo: ColumnType<boolean, boolean, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Límites de la concesión (REQ-RED-007): ramal + km con su tipo y su fuente. */
+  "red_ferroviaria.limites": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    tipo: ColumnType<"fin-de-concesion" | "empalme" | "frontera", "fin-de-concesion" | "empalme" | "frontera", never>;
+    fuente: ColumnType<string, string, never>;
+    descripcion: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Jurisdicción por segmento ramal + km (REQ-RED-020): provincia ISO 3166-2:AR, departamento y municipio. */
+  "red_ferroviaria.jurisdicciones": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    provincia: ColumnType<string, string, never>;
+    departamento: ColumnType<string | null, string | null, never>;
+    municipio: ColumnType<string | null, string | null, never>;
+    fuente: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Importaciones de los listados del pliego con la huella del archivo y su informe (REQ-RED-004). */
+  "red_ferroviaria.importaciones": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    listado: ColumnType<"ramales", "ramales", never>;
+    archivo: ColumnType<string, string, never>;
+    huella: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    informe: ColumnType<unknown, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Filas cargadas de los listados de ramales: lo impreso, lo calculado y sus observaciones (REQ-RED-002). */
+  "red_ferroviaria.tramos_del_listado": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    codigo_de_ramal: ColumnType<string, string, never>;
+    entre: ColumnType<string | null, string | null, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    longitud: Km;
+    longitud_impresa: Km;
+    vias: ColumnType<number | null, number | null, never>;
+    km_via_impreso: ColumnType<string | null, string | number | null, never>;
+    situacion: ColumnType<"en-operacion" | "sin-operacion", "en-operacion" | "sin-operacion", never>;
+    alcance: ColumnType<"concesion" | "fuera-de-la-concesion", "concesion" | "fuera-de-la-concesion", never>;
+    tramo_id: ColumnType<string | null, string | null, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    observaciones: ColumnType<string[], string[], never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Situación de cada tramo con su causa y el cambio que la respalda (REQ-RED-005). */
+  "red_ferroviaria.situaciones": {
+    id: GeneratedAlways<string>;
+    tramo_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    situacion: ColumnType<string, string, never>;
+    causa: ColumnType<string, string, never>;
+    habilitacion_obra: ColumnType<string | null, string | null, never>;
+    habilitacion_acto: ColumnType<string | null, string | null, never>;
+    habilitacion_fecha: ColumnType<Date | string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Responsables de mantenimiento y de circulación por segmento ramal + km (REQ-RED-006). */
+  "red_ferroviaria.responsables": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    funcion: ColumnType<string, string, never>;
+    empresa: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    autorizacion_acto: ColumnType<string | null, string | null, never>;
+    autorizacion_fecha: ColumnType<Date | string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

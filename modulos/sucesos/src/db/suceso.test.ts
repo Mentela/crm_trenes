@@ -144,8 +144,11 @@ describe("tablas del suceso", () => {
   it("REQ-SUC-016: cada registro lleva su fecha de conservación obligatoria", async () => {
     const { rows } = await base.pool.query(
       `select table_name, is_nullable, data_type from information_schema.columns
-        where table_schema = 'sucesos' and column_name = 'conservar_hasta' order by table_name`,
+        where table_schema = 'sucesos' and column_name = 'conservar_hasta' and table_name = any($1)
+        order by table_name`,
+      [[...TABLAS]],
     );
+    // Las tablas del expediente (0003) las cubre expediente.test.ts, que además exige la columna en todo el esquema.
     expect(rows).toEqual([...TABLAS].sort().map((t) => ({ table_name: t, is_nullable: "NO", data_type: "date" })));
     const sinFecha = { ...suceso(OTRO_SUCESO, "BEL-2027-0002"), conservar_hasta: undefined };
     await expect(
@@ -312,13 +315,27 @@ describe("tablas del suceso", () => {
 describe("datos personales reservados del suceso", () => {
   const COLUMNAS_PERSONALES = ["nombre", "documento", "legajo", "contacto", "lesiones", "conductor", "jefe_tren"];
 
+  /** Las únicas tablas con datos personales, todas marcadas «reservado»: las del suceso y el padrón del PRE (T1-33). */
+  const TABLAS_RESERVADAS = ["personas_del_suceso", "personal_del_pre"];
+
   it("el suceso y las tablas generales no tienen columnas de datos personales", async () => {
     const { rows } = await base.pool.query(
       `select table_name, column_name from information_schema.columns
-        where table_schema = 'sucesos' and table_name <> 'personas_del_suceso' and column_name = any($1)`,
-      [COLUMNAS_PERSONALES],
+        where table_schema = 'sucesos' and table_name <> all($2) and column_name = any($1)`,
+      [COLUMNAS_PERSONALES, TABLAS_RESERVADAS],
     );
     expect(rows).toEqual([]);
+  });
+
+  it("cada tabla que guarda datos personales está marcada «reservado» para la exportación", async () => {
+    const { rows } = await base.pool.query(
+      `select c.relname as tabla, obj_description(c.oid, 'pg_class') as comentario from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'sucesos' and c.relname = any($1)
+        order by c.relname`,
+      [TABLAS_RESERVADAS],
+    );
+    expect(rows.map((r) => r.tabla)).toEqual([...TABLAS_RESERVADAS].sort());
+    for (const { comentario } of rows) expect(comentario).toMatch(/^reservado\b/);
   });
 
   it("van en una tabla aparte marcada «reservado»: una consulta general del suceso no los trae", async () => {
