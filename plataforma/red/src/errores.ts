@@ -33,3 +33,24 @@ export const ramalSinCalibrar = (ramal: string) =>
 /** Puntos fijos que no avanzan siempre en el mismo sentido sobre el eje, o con valores no finitos. */
 export const calibracionInvalida = (detalle: string) =>
   new ErrorDeDominio({ codigo: "calibracion-invalida", titulo: "Calibración del eje inválida", estado: 422, detalle });
+
+/** El ramal existe pero a esa fecha no tiene eje georreferenciado: solo se puede ubicar por km (ADR 0009 §1). */
+export const ramalSinEje = (ramal: string, fecha: string) =>
+  new ErrorDeDominio({
+    codigo: "ramal-sin-eje",
+    titulo: "El ramal no tiene eje georreferenciado",
+    estado: 422,
+    detalle: `El ramal ${ramal} no tiene eje vigente al ${fecha}: se ubica solo por km`,
+  });
+
+/**
+ * Una versión nueva tiene que empezar después de la última (y una baja, después del inicio de la versión que cierra):
+ * la historia de la red no se reescribe (REQ-RED-033).
+ */
+export const vigenciaSuperpuesta = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "vigencia-superpuesta",
+    titulo: "La vigencia se superpone con otra versión",
+    estado: 409,
+    detalle,
+  });

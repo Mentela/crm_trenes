@@ -1,0 +1,318 @@
+// Escritura de la red como punto de ubicación: líneas, ramales, versiones del eje, puntos fijos y estaciones (ADR 0009
+// §1). Cada función recibe la transacción del caso de uso que la llama (`modulos/red-ferroviaria`), no abre otra ni
+// audita ni publica eventos: eso lo hace el caso de uso en esa misma transacción, junto con el acto o fundamento y el
+// autor del cambio (REQ-RED-033). Un cambio nunca pisa la versión anterior: le pone la baja en la fecha del cambio y
+// crea otra, así una ubicación de antes se sigue leyendo con lo que regía su día.
+import { sql } from "@crm/db";
+import { conflicto, noEncontrado } from "@crm/nucleo";
+import type { RawBuilder } from "kysely";
+import { ubicacionInvalida, vigenciaSuperpuesta } from "./errores.ts";
+import { type FechaDeVigencia, validarFecha } from "./fechas.ts";
+import { type Coordenada, lineaWgs84, puntoDeCoordenada } from "./geometria.ts";
+import { type Conexion, exigirRamal, validarKm } from "./ubicacion.ts";
+
+/** La transacción del caso de uso (una `Transaction` de Kysely, con las tablas del módulo que sea). */
+export type Escritura = Conexion & { readonly isTransaction: boolean };
+
+type TablaVersionada = "ejes" | "puntos_fijos" | "km_de_estaciones";
+
+const RE_CODIGO = /^[a-z0-9][a-z0-9-]*$/;
+/** `numeric(9, 3)`: hasta 999.999,999 km. */
+const KM_MAXIMO = 1_000_000;
+
+function exigirTransaccion(trx: Escritura) {
+  if (!trx.isTransaction) {
+    throw new Error(
+      "Las escrituras de la red corren dentro de la transacción del caso de uso: pasá su Transaction, no el Kysely",
+    );
+  }
+}
+
+function validarCodigo(valor: string, campo: string) {
+  if (typeof valor !== "string" || !RE_CODIGO.test(valor)) {
+    throw ubicacionInvalida(`"${String(valor)}" no es un ${campo} válido`, [
+      { campo, mensaje: "Minúsculas, dígitos y guiones, empezando por letra o dígito" },
+    ]);
+  }
+}
+
+function validarNombre(nombre: string) {
+  if (typeof nombre !== "string" || nombre.trim() === "") {
+    throw ubicacionInvalida("Falta el nombre", [{ campo: "nombre", mensaje: "Indicá el nombre" }]);
+  }
+}
+
+/** Km validado y como texto con tres decimales (resolución de 1 m), para compararlo y guardarlo sin error de float. */
+function kmExacto(km: number) {
+  validarKm(km);
+  if (Math.abs(km) >= KM_MAXIMO) {
+    throw ubicacionInvalida(`${km} no es un km válido`, [
+      { campo: "km", mensaje: "El km va de -999999,999 a 999999,999" },
+    ]);
+  }
+  return km.toFixed(3);
+}
+
+/** Traduce a errores de dominio lo que solo detecta la base cuando dos casos de uso escriben a la vez. */
+async function traducirConflictos<T>(trabajo: () => Promise<T>, detalle: string): Promise<T> {
+  try {
+    return await trabajo();
+  } catch (error) {
+    const codigo = (error as { code?: unknown }).code;
+    if (codigo === "23P01") throw vigenciaSuperpuesta(detalle);
+    if (codigo === "23505") throw conflicto(detalle);
+    throw error;
+  }
+}
+
+/**
+ * Antes de una versión nueva que rige desde `desde`: pone la baja a la última versión si está abierta. La versión
+ * nueva tiene que empezar después del inicio de la última y no antes de su baja: la historia no se reescribe.
+ */
+async function cerrarUltimaVersion(
+  trx: Escritura,
+  tabla: TablaVersionada,
+  donde: RawBuilder<boolean>,
+  desde: FechaDeVigencia,
+  que: string,
+) {
+  const { rows } = await sql<{ id: string; posterior: boolean; abierta: boolean; solapa: boolean }>`
+    select id::text as id, vigente_desde >= ${desde}::date as posterior, vigente_hasta is null as abierta,
+           coalesce(vigente_hasta > ${desde}::date, true) as solapa
+      from ${sql.table(`red.${tabla}`)}
+     where ${donde}
+     order by vigente_desde desc
+     limit 1
+       for update`.execute(trx);
+  const ultima = rows[0];
+  if (!ultima) return;
+  if (ultima.posterior || (!ultima.abierta && ultima.solapa)) {
+    throw vigenciaSuperpuesta(`${que} ya tiene una versión que rige el ${desde} o después`);
+  }
+  if (ultima.abierta) {
+    await sql`update ${sql.table(`red.${tabla}`)} set vigente_hasta = ${desde}::date where id = ${ultima.id}`.execute(
+      trx,
+    );
+  }
+}
+
+/** Pone la baja, desde `desde`, a la versión abierta. */
+async function darDeBaja(
+  trx: Escritura,
+  tabla: TablaVersionada,
+  donde: RawBuilder<boolean>,
+  desde: FechaDeVigencia,
+  recurso: { nombre: string; id: string },
+) {
+  const { rows } = await sql<{ id: string; posterior: boolean }>`
+    select id::text as id, vigente_desde >= ${desde}::date as posterior
+      from ${sql.table(`red.${tabla}`)}
+     where ${donde} and vigente_hasta is null
+       for update`.execute(trx);
+  const abierta = rows[0];
+  if (!abierta) throw noEncontrado(recurso.nombre, recurso.id);
+  if (abierta.posterior) {
+    throw vigenciaSuperpuesta(`${recurso.nombre} ${recurso.id} rige desde el ${desde} o después: la baja va más tarde`);
+  }
+  await sql`update ${sql.table(`red.${tabla}`)} set vigente_hasta = ${desde}::date where id = ${abierta.id}`.execute(
+    trx,
+  );
+}
+
+/** Alta de una línea (Belgrano, San Martín, Urquiza). */
+export async function darDeAltaLinea(trx: Escritura, linea: { codigo: string; nombre: string }): Promise<void> {
+  exigirTransaccion(trx);
+  validarCodigo(linea.codigo, "codigo");
+  validarNombre(linea.nombre);
+  const detalle = `Ya hay una línea con el código ${linea.codigo} o el nombre ${linea.nombre}`;
+  const repetida = await sql`
+    select 1 from red.lineas where codigo = ${linea.codigo} or nombre = ${linea.nombre}`.execute(trx);
+  if (repetida.rows.length > 0) throw conflicto(detalle);
+  await traducirConflictos(
+    () => sql`insert into red.lineas (codigo, nombre) values (${linea.codigo}, ${linea.nombre})`.execute(trx),
+    `Ya hay una línea con el código ${linea.codigo} o el nombre ${linea.nombre}`,
+  );
+}
+
+/** Alta de un ramal, sin eje: se ubica por km desde ya y se georreferencia después con `registrarEje`. */
+export async function darDeAltaRamal(
+  trx: Escritura,
+  ramal: { id: string; linea: string; nombre: string },
+): Promise<void> {
+  exigirTransaccion(trx);
+  validarCodigo(ramal.id, "id");
+  validarNombre(ramal.nombre);
+  const linea = await sql`select 1 from red.lineas where codigo = ${ramal.linea}`.execute(trx);
+  if (linea.rows.length === 0) throw noEncontrado("Línea", ramal.linea);
+  const repetido = await sql`
+    select 1 from red.ramales where id = ${ramal.id} or (linea = ${ramal.linea} and nombre = ${ramal.nombre})`.execute(
+    trx,
+  );
+  if (repetido.rows.length > 0) {
+    throw conflicto(`Ya hay un ramal ${ramal.id} o un ramal llamado ${ramal.nombre} en la línea ${ramal.linea}`);
+  }
+  await traducirConflictos(
+    () =>
+      sql`insert into red.ramales (id, linea, nombre) values (${ramal.id}, ${ramal.linea}, ${ramal.nombre})`.execute(
+        trx,
+      ),
+    `Ya hay un ramal ${ramal.id} o un ramal llamado ${ramal.nombre} en la línea ${ramal.linea}`,
+  );
+}
+
+/**
+ * Eje georreferenciado del ramal desde `vigenteDesde` (técnico 25.2.14.2), en WGS84 `[lon, lat]`. Cierra la versión
+ * que regía y la base recalibra con los puntos fijos vigentes: ningún km guardado cambia.
+ */
+export async function registrarEje(
+  trx: Escritura,
+  eje: { ramal: string; vertices: readonly (readonly [number, number])[]; vigenteDesde: FechaDeVigencia },
+): Promise<{ id: string }> {
+  exigirTransaccion(trx);
+  validarFecha(eje.vigenteDesde, "vigenteDesde");
+  const linea = lineaWgs84(eje.vertices);
+  await exigirRamal(trx, eje.ramal);
+  const { rows } = await sql<{ valida: boolean }>`
+    select public.st_isvalid(g) and public.st_length(g) > 0 as valida from (select ${linea} as g) as eje`.execute(trx);
+  if (!rows[0]?.valida) throw ubicacionInvalida("El eje tiene que ser una línea válida de largo mayor que cero");
+  const que = `El eje del ramal ${eje.ramal}`;
+  await cerrarUltimaVersion(trx, "ejes", sql<boolean>`ramal = ${eje.ramal}`, eje.vigenteDesde, que);
+  return traducirConflictos(async () => {
+    const insertado = await sql<{ id: string }>`
+      insert into red.ejes (ramal, eje, vigente_desde) values (${eje.ramal}, ${linea}, ${eje.vigenteDesde}::date)
+      returning id::text as id`.execute(trx);
+    return insertado.rows[0] as { id: string };
+  }, `${que} ya tiene una versión que rige el ${eje.vigenteDesde} o después`);
+}
+
+/** Baja del eje del ramal desde `desde`: a partir de ese día el ramal se ubica solo por km. */
+export async function darDeBajaEje(trx: Escritura, baja: { ramal: string; desde: FechaDeVigencia }): Promise<void> {
+  exigirTransaccion(trx);
+  validarFecha(baja.desde, "desde");
+  await darDeBaja(trx, "ejes", sql<boolean>`ramal = ${baja.ramal}`, baja.desde, {
+    nombre: "Eje vigente del ramal",
+    id: baja.ramal,
+  });
+}
+
+/**
+ * Punto fijo de km conocido desde `vigenteDesde` (técnico 25.2.14.2: referido a POSGAR 07), en WGS84 o en POSGAR 07
+ * con la faja que indica su x. Si ya había uno en ese km, lo reemplaza desde esa fecha.
+ */
+export async function registrarPuntoFijo(
+  trx: Escritura,
+  punto: { ramal: string; km: number; ubicacion: Coordenada; vigenteDesde: FechaDeVigencia },
+): Promise<{ id: string }> {
+  exigirTransaccion(trx);
+  const km = kmExacto(punto.km);
+  validarFecha(punto.vigenteDesde, "vigenteDesde");
+  const ubicacion = puntoDeCoordenada(punto.ubicacion);
+  await exigirRamal(trx, punto.ramal);
+  const que = `El punto fijo del km ${km} del ramal ${punto.ramal}`;
+  await cerrarUltimaVersion(
+    trx,
+    "puntos_fijos",
+    sql<boolean>`ramal = ${punto.ramal} and km = ${km}::numeric`,
+    punto.vigenteDesde,
+    que,
+  );
+  return traducirConflictos(async () => {
+    const insertado = await sql<{ id: string }>`
+      insert into red.puntos_fijos (ramal, km, ubicacion, vigente_desde)
+      values (${punto.ramal}, ${km}::numeric, ${ubicacion}, ${punto.vigenteDesde}::date)
+      returning id::text as id`.execute(trx);
+    return insertado.rows[0] as { id: string };
+  }, `${que} ya tiene una versión que rige el ${punto.vigenteDesde} o después`);
+}
+
+/** Baja del punto fijo del km dado desde `desde`. */
+export async function darDeBajaPuntoFijo(
+  trx: Escritura,
+  baja: { ramal: string; km: number; desde: FechaDeVigencia },
+): Promise<void> {
+  exigirTransaccion(trx);
+  const km = kmExacto(baja.km);
+  validarFecha(baja.desde, "desde");
+  await darDeBaja(trx, "puntos_fijos", sql<boolean>`ramal = ${baja.ramal} and km = ${km}::numeric`, baja.desde, {
+    nombre: "Punto fijo vigente",
+    id: `${baja.ramal} km ${km}`,
+  });
+}
+
+/**
+ * Estación como punto de la red: ramal, nombre y su km desde `vigenteDesde`. Devuelve el id estable que usa
+ * `modulos/red-ferroviaria` para guardar sus atributos.
+ */
+export async function registrarEstacion(
+  trx: Escritura,
+  estacion: { ramal: string; nombre: string; km: number; vigenteDesde: FechaDeVigencia },
+): Promise<{ id: string }> {
+  exigirTransaccion(trx);
+  validarNombre(estacion.nombre);
+  const km = kmExacto(estacion.km);
+  validarFecha(estacion.vigenteDesde, "vigenteDesde");
+  await exigirRamal(trx, estacion.ramal);
+  const repetida = await sql`
+    select 1 from red.estaciones where ramal = ${estacion.ramal} and nombre = ${estacion.nombre}`.execute(trx);
+  const detalle = `Ya hay una estación ${estacion.nombre} en el ramal ${estacion.ramal}`;
+  if (repetida.rows.length > 0) throw conflicto(detalle);
+  return traducirConflictos(async () => {
+    const { rows } = await sql<{ id: string }>`
+      insert into red.estaciones (ramal, nombre) values (${estacion.ramal}, ${estacion.nombre})
+      returning id::text as id`.execute(trx);
+    const { id } = rows[0] as { id: string };
+    await sql`
+      insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde)
+      values (${id}::bigint, ${estacion.ramal}, ${km}::numeric, ${estacion.vigenteDesde}::date)`.execute(trx);
+    return { id };
+  }, detalle);
+}
+
+/** Ramal de la estación, o «no encontrada». */
+async function ramalDeLaEstacion(trx: Escritura, estacion: string) {
+  if (typeof estacion !== "string" || !/^\d{1,18}$/.test(estacion)) throw noEncontrado("Estación", String(estacion));
+  const { rows } = await sql<{ ramal: string }>`
+    select ramal from red.estaciones where id = ${estacion}::bigint`.execute(trx);
+  if (!rows[0]) throw noEncontrado("Estación", estacion);
+  return rows[0].ramal;
+}
+
+/** Km nuevo de la estación desde `vigenteDesde` (por ejemplo, por un cambio de progresivas). */
+export async function cambiarKmDeEstacion(
+  trx: Escritura,
+  cambio: { estacion: string; km: number; vigenteDesde: FechaDeVigencia },
+): Promise<void> {
+  exigirTransaccion(trx);
+  const km = kmExacto(cambio.km);
+  validarFecha(cambio.vigenteDesde, "vigenteDesde");
+  const ramal = await ramalDeLaEstacion(trx, cambio.estacion);
+  const que = `El km de la estación ${cambio.estacion}`;
+  await cerrarUltimaVersion(
+    trx,
+    "km_de_estaciones",
+    sql<boolean>`estacion = ${cambio.estacion}::bigint`,
+    cambio.vigenteDesde,
+    que,
+  );
+  await traducirConflictos(
+    () =>
+      sql`
+      insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde)
+      values (${cambio.estacion}::bigint, ${ramal}, ${km}::numeric, ${cambio.vigenteDesde}::date)`.execute(trx),
+    `${que} ya tiene una versión que rige el ${cambio.vigenteDesde} o después`,
+  );
+}
+
+/** Baja de la estación desde `desde`: a partir de ese día no está en la red. */
+export async function darDeBajaEstacion(
+  trx: Escritura,
+  baja: { estacion: string; desde: FechaDeVigencia },
+): Promise<void> {
+  exigirTransaccion(trx);
+  validarFecha(baja.desde, "desde");
+  await ramalDeLaEstacion(trx, baja.estacion);
+  await darDeBaja(trx, "km_de_estaciones", sql<boolean>`estacion = ${baja.estacion}::bigint`, baja.desde, {
+    nombre: "Estación vigente",
+    id: baja.estacion,
+  });
+}
