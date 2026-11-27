@@ -15,7 +15,7 @@ Puntos del pliego sin resolver que afectan a este módulo: la circular 5 (consul
 - Plazo y multa: Desde la adjudicación, porque los convenios que se firman en la transición ya tienen que respetarlo (REQ-ACC-005); sin multa propia
 - Criterio de aceptación: El peaje máximo inicial de cada línea se registra con el acto de adjudicación, en US$ por TKM con 5 decimales, y se rechaza si queda fuera del piso y el tope del art. 7 del PBCP de esa línea; cada valor posterior es un registro nuevo con vigencia desde una fecha, causa (actualización anual, suba por OO, recomposición, incremento temporal de tramo, ramal C-14), acto que lo aprueba y, para la recomposición, el componente de recomposición discriminado; para una línea, un tramo y una fecha se obtiene un único peaje máximo vigente; el valor de la UP a una fecha sale de 100 × ese peaje máximo; no se puede borrar ni editar un valor ya vigente; cada cambio publica un evento que leen ACC, WEB, REG y SUC
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-PEA-002 · Precio del peaje de cada convenio, sin superar el peaje máximo
 
