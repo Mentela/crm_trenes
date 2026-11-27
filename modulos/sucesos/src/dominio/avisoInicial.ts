@@ -151,6 +151,15 @@ export function validarAltaDelAviso(datos: DatosDelAviso): void {
   }
   if (!horaValida(datos.horaConocimiento)) {
     errores.push({ campo: "horaConocimiento", mensaje: "Falta la hora de conocimiento (ISO 8601 con zona horaria)" });
+  } else if (
+    horaValida(datos.horaSuceso) &&
+    Date.parse(datos.horaConocimiento as string) < Date.parse(datos.horaSuceso as string)
+  ) {
+    // Técnico 8.3.1: los relojes corren desde el conocimiento, que nunca es anterior al suceso (REQ-SUC-004).
+    errores.push({
+      campo: "horaConocimiento",
+      mensaje: "La hora de conocimiento no puede ser anterior a la del suceso",
+    });
   }
   if (!texto(datos.ramal)) errores.push({ campo: "ramal", mensaje: "Falta el ramal" });
   if (!kmValido(datos.km)) errores.push({ campo: "km", mensaje: "Falta el km (un número desde cero)" });

@@ -151,6 +151,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/plazos':
+        specifier: workspace:*
+        version: link:../../plataforma/plazos
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui

@@ -82,6 +82,18 @@ describe("aviso inicial", () => {
     }
   });
 
+  it("REQ-SUC-004: el alta rechaza una hora de conocimiento anterior a la del suceso (base de los relojes)", () => {
+    const error = errorDe(() =>
+      validarAltaDelAviso({
+        ...completo,
+        horaSuceso: "2026-11-16T09:30:00-03:00",
+        horaConocimiento: completo.horaSuceso,
+      }),
+    );
+    expect(error.errores?.map((e) => e.campo)).toEqual(["horaConocimiento"]);
+    expect(() => validarAltaDelAviso({ ...completo, horaConocimiento: completo.horaSuceso })).not.toThrow();
+  });
+
   it("REQ-SUC-001: un alta con los cuatro datos obligatorios pasa aunque falten otros de los once", () => {
     const minimo = { horaSuceso: completo.horaSuceso, horaConocimiento: completo.horaConocimiento, ramal: "F1", km: 3 };
     expect(() => validarAltaDelAviso(minimo)).not.toThrow();
