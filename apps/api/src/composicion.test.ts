@@ -1,0 +1,172 @@
+// Punto de composición de la API (ADR 0009 §2): monta los módulos de la etapa 1 con sus puertos, contra la base real.
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import SwaggerParser from "@apidevtools/swagger-parser";
+import type { BaseDePrueba } from "@crm/db/pruebas";
+import type { PermisoDeRuta } from "@crm/identidad";
+import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import type { FastifyInstance, FastifyPluginAsync, RouteOptions } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearApp } from "./app.ts";
+import { componerModulos, montarBajoSuPrefijo } from "./composicion.ts";
+import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { RUTA_OPENAPI } from "./openapi.ts";
+import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
+import { modulos } from "./registro.ts";
+
+/** Los módulos de la etapa 1 que no requieren a una persona (T1-60), cada uno con el prefijo de sus rutas. */
+const ESPERADOS = [
+  { nombre: "red-ferroviaria", prefijo: "/red" },
+  { nombre: "sucesos", prefijo: "/sucesos" },
+  { nombre: "bienes", prefijo: "/bienes" },
+  { nombre: "ambiente", prefijo: "/ambiente" },
+  { nombre: "peaje", prefijo: "/peaje" },
+  { nombre: "acceso", prefijo: "/acceso" },
+];
+
+/** Las rutas propias de la API, que no son de ningún módulo. */
+const DE_LA_API = ["/salud", RUTA_OPENAPI];
+
+let base: BaseDePrueba;
+let app: FastifyInstance;
+let token: string;
+const rutas: RouteOptions[] = [];
+
+beforeAll(async () => {
+  base = await baseMigrada();
+  await base.db.transaction().execute(async (trx) => {
+    await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+    await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C-3" });
+  });
+  const { verificar, emisor } = await identidadDePrueba();
+  token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
+  app = crearApp({
+    db: base.db,
+    verificar,
+    // La configuración de desarrollo: el almacén no se toca al montar (ninguna de estas pruebas sube un archivo).
+    modulos: componerModulos({ pool: base.pool, configuracion: leerConfiguracionDeLosModulos({}) }),
+  });
+  app.addHook("onRoute", (ruta) => void rutas.push(ruta));
+  await app.ready();
+}, 60_000);
+
+afterAll(async () => {
+  await app?.close();
+  await base?.cerrar();
+});
+
+const deModulo = () => rutas.filter((r) => !DE_LA_API.includes(r.url) && r.method !== "HEAD");
+const bajo = (prefijo: string, url: string) => url === prefijo || url.startsWith(`${prefijo}/`);
+
+describe("composición de la API (ADR 0009 §2)", () => {
+  it("registro.ts monta los seis módulos de la etapa 1, cada uno con su prefijo", () => {
+    expect(modulos.map(({ nombre, prefijo }) => ({ nombre, prefijo }))).toEqual(ESPERADOS);
+  });
+
+  it("cada ruta de un módulo queda bajo el prefijo de ese módulo y cada módulo con rutas las registra", () => {
+    const propias = deModulo();
+    expect(propias.length).toBeGreaterThan(0);
+    for (const ruta of propias) {
+      const duenos = ESPERADOS.filter((m) => bajo(m.prefijo, ruta.url));
+      expect(duenos, `${ruta.method} ${ruta.url}`).toHaveLength(1);
+    }
+    // Red ferroviaria todavía no tiene rutas (empiezan en T1-15): su plugin igual queda montado.
+    for (const { prefijo } of ESPERADOS.filter((m) => m.nombre !== "red-ferroviaria")) {
+      expect(
+        propias.some((r) => bajo(prefijo, r.url)),
+        prefijo,
+      ).toBe(true);
+    }
+    expect(app.printPlugins()).toContain("redFerroviaria");
+  });
+
+  it("una ruta fuera del prefijo de su módulo impide arrancar la API", async () => {
+    const { verificar } = await identidadDePrueba();
+    const desubicado: FastifyPluginAsync = async (instancia) => {
+      instancia.get("/otra-cosa", { config: { permiso: { accion: "leer", recurso: "peaje.peaje-maximo" } } }, () => []);
+    };
+    const otra = crearApp({
+      db: base.db,
+      verificar,
+      modulos: [montarBajoSuPrefijo({ nombre: "peaje", prefijo: "/peaje" }, desubicado)],
+    });
+    await expect(otra.ready()).rejects.toThrow(/GET \/otra-cosa del módulo peaje no está bajo su prefijo \/peaje/);
+    await otra.close().catch(() => {});
+  });
+
+  it("toda ruta de los módulos declara config.permiso con acción y recurso del módulo", () => {
+    for (const ruta of deModulo()) {
+      const permiso = ruta.config?.permiso as PermisoDeRuta | undefined;
+      expect(permiso, `${ruta.method} ${ruta.url}`).toBeDefined();
+      expect(permiso).not.toBe("publico");
+      const { recurso } = permiso as Exclude<PermisoDeRuta, "publico">;
+      const modulo = ESPERADOS.find((m) => bajo(m.prefijo, ruta.url));
+      expect(recurso.split(".")[0], `${ruta.method} ${ruta.url}`).toBe(modulo?.nombre);
+    }
+  });
+
+  it("el OpenAPI es válido e incluye las rutas de los módulos", async () => {
+    const respuesta = await app.inject({ method: "GET", url: RUTA_OPENAPI });
+    expect(respuesta.statusCode).toBe(200);
+    const documento = respuesta.json();
+    await expect(SwaggerParser.validate(structuredClone(documento))).resolves.toBeTruthy();
+    expect(Object.keys(documento.paths)).toEqual(
+      expect.arrayContaining([
+        "/sucesos",
+        "/bienes/inventario",
+        "/ambiente/linea-de-base/puntos",
+        "/peaje/peaje-maximo",
+        "/acceso/operadores",
+      ]),
+    );
+    for (const ruta of deModulo()) {
+      const camino = ruta.url.replace(/:([A-Za-z]+)/g, "{$1}");
+      expect(documento.paths[camino], camino).toBeDefined();
+    }
+  });
+
+  it("las rutas montadas atienden contra la base con el token del usuario", async () => {
+    const sinToken = await app.inject({ method: "GET", url: "/peaje/peaje-maximo" });
+    expect(sinToken.statusCode).toBe(401);
+    const autorizacion = { authorization: `Bearer ${token}` };
+    for (const url of ["/sucesos", "/bienes/inventario", "/peaje/peaje-maximo", "/acceso/operadores"]) {
+      const respuesta = await app.inject({ method: "GET", url, headers: autorizacion });
+      expect(respuesta.statusCode, `${url}: ${respuesta.body}`).toBe(200);
+    }
+  });
+
+  it("bienes recibe la implementación real de ConsultasDeRed: un km sin tramo del anexo I se rechaza", async () => {
+    const respuesta = await app.inject({
+      method: "POST",
+      url: "/bienes/inventario",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { clase: "transferido", linea: "belgrano", tipo: "otro", descripcion: "Galpón", ramal: "c3", km: 5 },
+    });
+    expect(respuesta.statusCode, respuesta.body).toBe(422);
+    expect(respuesta.json().codigo).toBe("fuera-del-anexo-i");
+  });
+});
+
+describe("revisión de imports del punto de composición (ADR 0009 §2)", () => {
+  const carpeta = import.meta.dirname;
+  const importsDe = async (archivo: string) =>
+    [...(await readFile(path.join(carpeta, archivo), "utf8")).matchAll(/from "(@crm\/[^"]+)"/g)].map((m) => m[1]);
+
+  it("solo composicion.ts arma la implementación de un puerto (`@crm/<módulo>/consultas`)", async () => {
+    const archivos = (await readdir(carpeta)).filter((a) => a.endsWith(".ts") && !a.endsWith(".test.ts"));
+    for (const archivo of archivos) {
+      const deConsultas = (await importsDe(archivo)).filter((i) => i?.endsWith("/consultas"));
+      if (archivo === "composicion.ts") expect(deConsultas).toEqual(["@crm/red-ferroviaria/consultas"]);
+      else expect(deConsultas, archivo).toEqual([]);
+    }
+  });
+
+  it("registro.ts usa solo la fábrica (`/http`) de cada módulo y los tipos de sus contratos", async () => {
+    const deModulos = (await importsDe("registro.ts")).filter((i) =>
+      ESPERADOS.some((m) => i?.startsWith(`@crm/${m.nombre}`)),
+    );
+    expect(deModulos.length).toBeGreaterThan(0);
+    for (const especificador of deModulos) expect(especificador).toMatch(/^@crm\/[a-z-]+\/(http|contratos)$/);
+  });
+});
