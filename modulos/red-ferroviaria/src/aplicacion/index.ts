@@ -4,6 +4,7 @@
 // (`redALaFecha.ts`) reciben el ejecutor del llamador y la fecha explícita.
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
+export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
 export { cambiarProgresivas } from "./progresivas.ts";
 export { traducirUbicacion, tramosALaFecha, type UbicacionTraducida, versionesDelTramo } from "./redALaFecha.ts";
 export { type ContextoDeEscritura, registrarTramo } from "./tramos.ts";

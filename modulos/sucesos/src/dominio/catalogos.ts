@@ -219,6 +219,14 @@ export const heridos = (v: Victimas) => v.heridosGraves + v.heridosLeves;
 export const conVictimas = (v: Victimas) => v.fatales > 0 || heridos(v) > 0;
 
 /**
+ * Marcas del suceso que publica su evento: incendio, derrame y daño ambiental (técnico 2.1.1.1 inc. 5; SO-001 III.1.3:
+ * el accidente grave puede incluir daño ambiental grave). Las usan ambiente (T1-52) y el boletín.
+ */
+export type Marcas = { incendio: boolean; derrame: boolean; danoAmbiental: boolean };
+
+export const SIN_MARCAS: Marcas = { incendio: false, derrame: false, danoAmbiental: false };
+
+/**
  * Lo que SO-001 III.2 distingue del incidente: el «no conforme» o «deficiencia de seguridad» es un riesgo latente,
  * no una incidencia (técnico 2.1.1.9). No entra al registro de incidencias y va al SGSO.
  */

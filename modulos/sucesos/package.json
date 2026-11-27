@@ -21,6 +21,7 @@
     "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "@crm/plazos": "workspace:*",
+    "@crm/red-ferroviaria": "workspace:*",
     "@crm/ui": "workspace:*",
     "fastify": "^5.12.8",
     "kysely": "0.29.9"

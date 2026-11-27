@@ -1,6 +1,6 @@
 // Rutas HTTP del módulo de sucesos. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en el punto
-// de composición (`crearPluginDeSucesos({ db, concesion })`; el puerto de red ferroviaria, ADR 0009 §2, entra con la
-// primera tarea que lo necesite), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
+// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed })`, con el puerto de red ferroviaria de ADR
+// 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
 // (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance sobre el recurso (empresa, línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe.
 import { usuarioDe } from "@crm/identidad";
@@ -11,25 +11,32 @@ import {
   type CambiosDeCapacitacion,
   type CambiosDePersonal,
   type CambiosDeSimulacro,
+  type CambiosDeSuceso,
   comunicarVersion,
-  type DependenciasDelPlan,
+  type DatosDeSuceso,
+  type DependenciasDeSucesos,
   editarCapacitacion,
   editarPersonal,
   editarSimulacro,
+  editarSuceso,
   exportarCapacitaciones,
   type FiltroDeCambios,
   type FiltroDeCapacitaciones,
   type FiltroDePersonal,
   type FiltroDeSimulacros,
+  type FiltroDeSucesos,
   type FiltroDeVersiones,
+  informarSuceso,
   leerCapacitacion,
   leerSimulacro,
+  leerSuceso,
   leerVersion,
   listarCambiosSignificativos,
   listarCapacitaciones,
   listarPersonal,
   listarSimulacros,
   listarSinCapacitacion,
+  listarSucesos,
   listarVersiones,
   type NuevaVersion,
   registrarCambioSignificativo,
@@ -37,6 +44,7 @@ import {
   registrarCoordinacion,
   registrarPersonal,
   registrarSimulacro,
+  registrarSuceso,
   registrarVersion,
   situacionDelPlan,
 } from "../aplicacion/index.ts";
@@ -86,8 +94,23 @@ import {
   versionDelPre,
 } from "./esquemas.ts";
 
-/** Puertos que el módulo recibe de las apps: la base y las fechas de la concesión. */
-export type DependenciasDeSucesos = DependenciasDelPlan;
+import {
+  cambiosDeSuceso,
+  erroresDeEscrituraDeSucesos,
+  erroresDeLecturaDeSucesos,
+  filtroDeSucesos,
+  nuevoSuceso,
+  paginaDeSucesos,
+  pedidoDeInforme,
+  suceso,
+  sucesoConRelojes,
+} from "./esquemasDeSucesos.ts";
+
+/** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
+export type { DependenciasDeSucesos } from "../aplicacion/index.ts";
+
+const SUCESOS = "/sucesos";
+const TAGS_DEL_SUCESO = ["Sucesos"];
 
 const PLAN = "/sucesos/plan-de-respuesta";
 const VERSIONES = `${PLAN}/versiones`;
@@ -117,6 +140,93 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     const escribirPersonal = { accion: "escribir", recurso: "sucesos.personal-del-pre" } as const;
     const leerCapacitaciones = { accion: "leer", recurso: "sucesos.capacitacion" } as const;
     const escribirCapacitaciones = { accion: "escribir", recurso: "sucesos.capacitacion" } as const;
+    const leerSucesos = { accion: "leer", recurso: "sucesos.suceso" } as const;
+    const escribirSucesos = { accion: "escribir", recurso: "sucesos.suceso" } as const;
+
+    // --- El suceso: alta, edición, informe, consulta y listado (REQ-SUC-001 y REQ-SUC-002) ----------------------
+
+    app.get<{ Querystring: FiltroDeSucesos }>(
+      SUCESOS,
+      {
+        config: { permiso: leerSucesos },
+        schema: {
+          summary: "Sucesos que el usuario puede ver (su empresa, línea y ramal)",
+          tags: TAGS_DEL_SUCESO,
+          querystring: filtroDeSucesos,
+          response: { 200: paginaDeSucesos, ...erroresDeLecturaDeSucesos },
+        },
+      },
+      (request) => listarSucesos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: DatosDeSuceso }>(
+      SUCESOS,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Alta de un suceso con su clasificación y los once datos del aviso inicial (REQ-SUC-001 y 002)",
+          description:
+            "Exige la hora del suceso, la hora de conocimiento, el ramal y el km; los otros datos de los once que " +
+            "falten quedan listados en el suceso. La empresa es la del usuario. Una ubicación fuera de la concesión " +
+            "se registra marcada. Abre los relojes del suceso y publica `sucesos.suceso-registrado`.",
+          tags: TAGS_DEL_SUCESO,
+          body: nuevoSuceso,
+          response: { 201: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      async (request, reply) => {
+        const creado = await registrarSuceso(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${SUCESOS}/${creado.id}`).send(creado);
+      },
+    );
+
+    app.get<ConId>(
+      `${SUCESOS}/:id`,
+      {
+        config: { permiso: leerSucesos },
+        schema: {
+          summary: "Un suceso, con sus relojes",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          response: { 200: sucesoConRelojes, ...erroresDeLecturaDeSucesos },
+        },
+      },
+      (request) => leerSuceso(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<ConId & { Body: CambiosDeSuceso }>(
+      `${SUCESOS}/:id`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Edición de un suceso: completar los once datos, reclasificar o corregir la ubicación",
+          description:
+            "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance. Un suceso " +
+            "informado no puede quedar con datos faltantes. Publica `sucesos.suceso-actualizado`.",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          body: cambiosDeSuceso,
+          response: { 200: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      (request) => editarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.post<ConId & { Body: { version: number } }>(
+      `${SUCESOS}/:id/informar`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Pasa el suceso a «informado» (REQ-SUC-001)",
+          description: "Solo sin datos faltantes de los once, o con cada uno marcado «no aplica» con su fundamento.",
+          tags: TAGS_DEL_SUCESO,
+          params: parametroId,
+          body: pedidoDeInforme,
+          response: { 200: suceso, ...erroresDeEscrituraDeSucesos },
+        },
+      },
+      (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 

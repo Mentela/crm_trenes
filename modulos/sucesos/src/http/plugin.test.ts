@@ -3,6 +3,7 @@ import type { Kysely } from "@crm/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeSucesos } from "../db/esquema.ts";
+import { crearRedEnMemoria } from "../redEnMemoria.test-utils.ts";
 import { crearTareasDeSucesos, RELOJES_DEL_PLAN, suscriptores, tareas } from "../worker.ts";
 import { crearPluginDeSucesos, type DependenciasDeSucesos } from "./index.ts";
 
@@ -10,10 +11,11 @@ import { crearPluginDeSucesos, type DependenciasDeSucesos } from "./index.ts";
 const dependencias: DependenciasDeSucesos = {
   db: {} as Kysely<TablasDeSucesos>,
   concesion: { tomaDePosesion: new Date("2027-03-01T03:00:00Z"), finDeConcesion: "2077-02-28" },
+  consultasDeRed: crearRedEnMemoria([]),
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso y del plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -27,7 +29,13 @@ describe("montaje del módulo", () => {
     const personal = "sucesos.personal-del-pre";
     const capacitacion = "sucesos.capacitacion";
     const base = "/sucesos/plan-de-respuesta";
+    const suceso = "sucesos.suceso";
     expect(rutas).toEqual([
+      `GET /sucesos ${permiso("leer", suceso)}`,
+      `POST /sucesos ${permiso("escribir", suceso)}`,
+      `GET /sucesos/:id ${permiso("leer", suceso)}`,
+      `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
+      `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,

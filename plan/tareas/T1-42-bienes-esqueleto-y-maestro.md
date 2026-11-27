@@ -3,7 +3,7 @@ id: T1-42
 titulo: Bienes: esqueleto y SPEC.md, maestro con las cinco clases, versiones y alcance del anexo I por ConsultasDeRed
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-04]
 requisitos: [REQ-BIE-001, REQ-BIE-008]
 requiere_humano: false
@@ -38,3 +38,11 @@ Crear `modulos/bienes` con el maestro de bienes versionado y su alta, que rechaz
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+- Hecha (agente autónomo, 2026-11-27). Plan seguido: dominio puro con tests → esquema y su test contra la base → casos de uso y rutas con tests de integración (PostgreSQL real, `ConsultasDeRed` en memoria) → SPEC.md → `pnpm verificar`.
+  - `modulos/bienes`: `package.json` (`@crm/bienes`, `typecheck`, peers de React y TanStack Query como `apps/web`), `tsconfig.json` con DOM y `jsx`, `src/css.d.ts`, `SPEC.md` con los eventos `bienes.bien-registrado` y `bienes.bien-modificado` (v1), `src/contratos.ts`, `src/http/index.ts` (`crearPluginDeBienes({ db, consultasDeRed, reloj? })`), `src/worker.ts` (`suscriptores` y `tareas` vacías), `src/web/index.ts` (`paginas` vacías) y `src/db/migraciones.ts`.
+  - Migraciones: `0001-inalterabilidad.sql` (`bienes.rechazar_borrado()`) y `0002-maestro-de-bienes.sql` (`bienes.bienes` y `bienes.versiones_bien`, con `empresa_id`, `linea` y `ramal` indexados; una sola versión vigente; una versión solo se cierra una vez; la empresa no cambia; ubicación según el tipo; `crm_app` sin DELETE).
+  - Rutas: `GET/POST /bienes/inventario` (listado vigente o a una `fecha`, alta), `GET/PATCH /bienes/inventario/:id` (lectura vigente o a una fecha, edición con `version`) y `GET /bienes/inventario/:id/versiones`.
+  - Decisiones dentro de lo que fija la arquitectura: catálogo de tipos con su forma de ubicación y caja de coordenadas de la Argentina continental (interpretación a validar con el asesor, anotada en SPEC.md); el inventario a una fecha es el que estaba al terminar ese día en la Argentina; la consulta al anexo I usa la fecha argentina de hoy; un inmueble ubicado solo por coordenadas o un bien por línea no consultan el anexo I (el puerto no ubica coordenadas). REQ-BIE-001 no pide fecha de conservación: no hay `conservar_hasta`.
+  - REQ-BIE-001 pasa a `hecho`; REQ-BIE-008 queda `en-curso` con sus tests (lo cierra T1-45 con la capa geográfica).
+  - Pendiente fuera del módulo (otra tarea): montar el plugin en `apps/api/src/registro.ts` con `crearConsultasDeRed()` desde el punto de composición, y los `suscriptores`/`tareas` en `apps/worker/src/registro.ts` (hoy las apps no montan ningún módulo). Los esquemas de la plataforma (`red`, `auditoria`, `eventos`) no otorgan nada a `crm_app`, así que los tests de rutas usan la conexión con privilegios como los demás módulos; lo que `crm_app` puede en `bienes` lo prueba `db/migraciones.test.ts`.
+  - Verificación: `pnpm verificar` en verde (174 archivos, 1688 tests; trazabilidad ok). Sin pantallas: no hay e2e.
