@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+import type { ColaSinConexion } from "@crm/ui";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { jpegConExif, jpegSinExif } from "../pruebas.test-utils.ts";
+import { CapturaDePasivo, CapturaDePunto, type Dispositivo } from "./Captura.tsx";
+import { RUTA_DE_PASIVOS, RUTA_DE_PUNTOS } from "./modelo.ts";
+import { CUADRILLA, conConexion, json, montar, type Responder, sinRed } from "./pruebas.test-utils.tsx";
+
+/** La hora del teléfono cuando se sacó la foto; el envío pasa días después. */
+const SACADA = Date.parse("2026-11-26T10:00:00Z");
+const AHORA = new Date("2026-11-27T13:30:00Z");
+
+const dispositivo: Dispositivo = { posicion: async () => ({ lat: -26.75, lon: -65.2 }), ahora: () => AHORA };
+
+const foto = (nombre = "IMG_0001.jpg", bytes: Uint8Array = jpegSinExif()) =>
+  new File([bytes as Uint8Array<ArrayBuffer>], nombre, { type: "image/jpeg", lastModified: SACADA });
+
+const sinPedidos: Responder = () => json({ puntos: [], pasivos: [], siguiente: null });
+
+const capturarPunto = (responder: Responder = sinPedidos, opciones?: Parameters<typeof montar>[2]) =>
+  montar((cola) => <CapturaDePunto params={{}} cola={cola} dispositivo={dispositivo} />, responder, opciones);
+
+async function completarPunto(usuario: ReturnType<typeof userEvent.setup>) {
+  await usuario.type(screen.getByRole("textbox", { name: "Ramal" }), "c3");
+  await usuario.type(screen.getByRole("textbox", { name: "Km" }), "12,4");
+  await usuario.type(screen.getByRole("textbox", { name: "Descripción" }), "Banquina con residuos de balasto");
+  await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+  await screen.findByRole("img", { name: "Foto 1: IMG_0001.jpg" });
+}
+
+const entradas = (cola: ColaSinConexion) => cola.entradasDe(CUADRILLA);
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("captura de campo de un punto de la línea de base", () => {
+  it("REQ-AMB-001: título, pestañas, grupos y campos con sus nombres accesibles", async () => {
+    capturarPunto();
+    expect(screen.getByRole("heading", { level: 1, name: "Capturar punto" })).toBeTruthy();
+    const pestanas = screen.getByRole("navigation", { name: "Secciones de campo" });
+    expect(within(pestanas).getByRole("link", { name: "Capturar punto" }).getAttribute("aria-current")).toBe("page");
+    const ubicacion = screen.getByRole("group", { name: "Ubicación" });
+    expect(within(ubicacion).getByRole("combobox", { name: "Línea" })).toBeTruthy();
+    expect(within(ubicacion).getByRole("textbox", { name: "Ramal" })).toBeTruthy();
+    expect(within(ubicacion).getByRole("textbox", { name: "Km" })).toBeTruthy();
+    expect((within(ubicacion).getByLabelText("Relevado el") as HTMLInputElement).value).toBe("2026-11-27");
+    expect(screen.getByRole("group", { name: "Fotos" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Guardar punto" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Nada pendiente de envío" })).toBeTruthy();
+  });
+
+  it("REQ-AMB-001: se recorre con el teclado en el orden en que se completa", async () => {
+    const usuario = userEvent.setup();
+    capturarPunto();
+    screen.getByRole("combobox", { name: "Línea" }).focus();
+    const orden: (string | null)[] = [];
+    for (let i = 0; i < 6; i++) {
+      await usuario.tab();
+      const activo = document.activeElement as HTMLElement;
+      orden.push(activo.getAttribute("name") ?? activo.textContent);
+    }
+    expect(orden).toEqual(["ramal", "km", "relevadoEl", "descripcion", "fotos", "Guardar punto"]);
+  });
+
+  it("REQ-AMB-001: sin completar, dice qué falta junto a cada campo y lleva el foco al primero", async () => {
+    const usuario = userEvent.setup();
+    const { escrituras } = capturarPunto();
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect(screen.getByRole("alert").textContent).toBe("Faltan corregir 4 datos antes de guardar.");
+    const ramal = screen.getByRole("textbox", { name: "Ramal" });
+    expect(document.activeElement).toBe(ramal);
+    expect(ramal.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Km" }).getAttribute("aria-describedby")).toMatch(/-error/);
+    expect(screen.getByText("Sumá al menos una foto: sin foto no entra a la línea de base.")).toBeTruthy();
+    expect(escrituras()).toEqual([]);
+  });
+
+  it("REQ-AMB-001: cada foto muestra la hora y la posición con que va a quedar, del archivo o del teléfono", async () => {
+    const usuario = userEvent.setup();
+    capturarPunto();
+    const conExif = jpegConExif({ fechaHora: "2026:11:20 09:15:00", posicion: { lat: -26.7, lon: -65.3 } });
+    await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), [foto("exif.jpg", conExif), foto()]);
+    const lista = await screen.findByRole("list", { name: "Fotos adjuntas" });
+    const [primera, segunda] = within(lista).getAllByRole("listitem");
+    expect(primera?.textContent).toContain("Tomada el 20/11 09:15 · hora de la foto");
+    expect(primera?.textContent).toContain("posición de la foto");
+    expect(segunda?.textContent).toContain("Tomada el 26/11 07:00 · hora del teléfono");
+    expect(segunda?.textContent).toContain("-26,75000; -65,20000 · posición del teléfono");
+    await usuario.click(screen.getByRole("button", { name: "Quitar exif.jpg" }));
+    expect(within(lista).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("REQ-AMB-001: sin conexión, queda en la cola como pendiente con la hora y la posición de la captura", async () => {
+    conConexion(false);
+    const usuario = userEvent.setup();
+    const { cola, escrituras } = capturarPunto();
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+
+    expect(await screen.findByText(/Sin conexión: quedó guardado en el teléfono como pendiente/)).toBeTruthy();
+    const pendientes = await screen.findByRole("list", { name: "Registros guardados en el teléfono" });
+    const item = within(pendientes).getByRole("listitem");
+    expect(item.textContent).toContain("Punto en el ramal c3, km 12,400");
+    expect(item.textContent).toContain("Pendiente de envío");
+    expect(escrituras()).toEqual([]);
+
+    const [entrada] = await entradas(cola);
+    expect(entrada?.ruta).toBe(RUTA_DE_PUNTOS);
+    expect(JSON.parse(entrada?.cuerpo ?? "{}").fotos[0].dispositivo).toEqual({
+      tomadaEn: new Date(SACADA).toISOString(),
+      posicion: { lat: -26.75, lon: -65.2 },
+    });
+    // El formulario queda listo para el próximo, en el mismo ramal.
+    expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("textbox", { name: "Ramal" }) as HTMLInputElement).value).toBe("c3");
+  });
+
+  it("REQ-AMB-001: al volver la conexión se envía una sola vez, con su clave de idempotencia y la hora de captura", async () => {
+    conConexion(false);
+    const usuario = userEvent.setup();
+    const { cola, escrituras } = capturarPunto(({ metodo }) =>
+      metodo === "POST" ? json({ id: "pt_1" }, 201) : json({}),
+    );
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    await screen.findByRole("list", { name: "Registros guardados en el teléfono" });
+    const [entrada] = await entradas(cola);
+
+    conConexion(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(await screen.findByRole("heading", { name: "Nada pendiente de envío" })).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(async () => expect(await entradas(cola)).toEqual([]));
+
+    expect(escrituras()).toHaveLength(1);
+    const [envio] = escrituras();
+    expect(envio?.url.pathname).toBe(RUTA_DE_PUNTOS);
+    expect(envio?.encabezados.get("idempotency-key")).toBe(entrada?.clave);
+    const cuerpo = envio?.cuerpo as { fotos: { dispositivo: { tomadaEn: string } }[] } | undefined;
+    expect(cuerpo?.fotos[0]?.dispositivo.tomadaEn).toBe(new Date(SACADA).toISOString());
+  });
+
+  it("REQ-AMB-001: un rechazo de la API al enviar se muestra junto al registro y se puede descartar", async () => {
+    conConexion(false);
+    const usuario = userEvent.setup();
+    const { cola } = capturarPunto(({ metodo }) =>
+      metodo === "POST"
+        ? json({ title: "El punto no cumple con la línea de base", detail: "km: el km no está en el ramal c3" }, 422)
+        : json({}),
+    );
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    await screen.findByRole("list", { name: "Registros guardados en el teléfono" });
+
+    conConexion(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    const rechazado = await screen.findByText("Rechazado");
+    const item = rechazado.closest("li") as HTMLElement;
+    expect(item.textContent).toContain("Punto en el ramal c3, km 12,400");
+    expect(item.textContent).toContain("La API lo rechazó (422): km: el km no está en el ramal c3");
+
+    await usuario.click(within(item).getByRole("button", { name: "Descartar «Punto en el ramal c3, km 12,400»" }));
+    expect(await screen.findByRole("heading", { name: "Nada pendiente de envío" })).toBeTruthy();
+    expect(await entradas(cola)).toEqual([]);
+  });
+
+  it("REQ-AMB-001: con conexión se registra en el momento y el formulario queda para el próximo", async () => {
+    const usuario = userEvent.setup();
+    const { escrituras, cola } = capturarPunto(({ metodo }) =>
+      metodo === "POST" ? json({ id: "pt_1" }, 201) : json({}),
+    );
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect(await screen.findByText("Punto registrado en la línea de base.")).toBeTruthy();
+    expect(escrituras()).toHaveLength(1);
+    expect(escrituras()[0]?.encabezados.get("idempotency-key")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Fotos adjuntas" })).toBeNull();
+    expect(await entradas(cola)).toEqual([]);
+  });
+
+  it("REQ-AMB-001: si la API rechaza el alta en línea, la falta queda junto al campo y lo escrito no se pierde", async () => {
+    const usuario = userEvent.setup();
+    capturarPunto(({ metodo }) =>
+      metodo === "POST"
+        ? json(
+            {
+              title: "El punto no cumple con la línea de base",
+              errores: [{ campo: "km", mensaje: "El km no está en el ramal c3" }],
+            },
+            422,
+          )
+        : json({}),
+    );
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "No se guardó. El punto no cumple con la línea de base",
+    );
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    expect(km.value).toBe("12,4");
+    expect(document.activeElement).toBe(km);
+    expect(screen.getByText("El km no está en el ramal c3")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Foto 1: IMG_0001.jpg" })).toBeTruthy();
+  });
+
+  it("REQ-AMB-001: si el servidor falla en línea, lo dice y conserva lo escrito", async () => {
+    const usuario = userEvent.setup();
+    capturarPunto(({ metodo }) => (metodo === "POST" ? json({ title: "Error" }, 503) : json({})));
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "No se guardó. El servidor no respondió. Probá de nuevo en un momento. Tus datos siguen acá.",
+    );
+    expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).value).toBe("12,4");
+  });
+
+  it("REQ-AMB-001: si la señal se corta en el envío, también queda pendiente", async () => {
+    const usuario = userEvent.setup();
+    const { cola } = capturarPunto(({ metodo }) => (metodo === "POST" ? sinRed() : json({})));
+    await completarPunto(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect(await screen.findByText(/Sin conexión: quedó guardado/)).toBeTruthy();
+    expect(await entradas(cola)).toHaveLength(1);
+  });
+
+  it("REQ-AMB-001: solo ofrece las líneas y los ramales del alcance del usuario", async () => {
+    capturarPunto(sinPedidos, { permitido: { lineas: ["belgrano"], ramales: ["c3", "c14"] } });
+    const linea = screen.getByRole("combobox", { name: "Línea" });
+    expect(
+      within(linea)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Belgrano"]);
+    const ramal = screen.getByRole("combobox", { name: "Ramal" });
+    expect(
+      within(ramal)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Elegí el ramal", "Ramal c3", "Ramal c14"]);
+  });
+
+  it("sin líneas asignadas, no ofrece el formulario y dice qué hacer", () => {
+    capturarPunto(sinPedidos, { permitido: { lineas: [], ramales: [] } });
+    expect(screen.getByRole("heading", { name: "No hay dónde relevar" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Guardar punto" })).toBeNull();
+  });
+});
+
+describe("captura de campo de un pasivo de la línea de base", () => {
+  const capturarPasivo = (responder: Responder = sinPedidos) =>
+    montar((cola) => <CapturaDePasivo params={{}} cola={cola} dispositivo={dispositivo} />, responder);
+
+  it("REQ-AMB-002: con «Otro» exige descripción y sin conexión deja el pasivo pendiente", async () => {
+    conConexion(false);
+    const usuario = userEvent.setup();
+    const { cola } = capturarPasivo();
+    expect(screen.getByRole("heading", { level: 1, name: "Capturar pasivo" })).toBeTruthy();
+    await usuario.type(screen.getByRole("textbox", { name: "Ramal" }), "c3");
+    await usuario.type(screen.getByRole("textbox", { name: "Km de inicio" }), "12,4");
+    await usuario.type(screen.getByRole("textbox", { name: "Km de fin" }), "12,65");
+    await usuario.selectOptions(screen.getByRole("combobox", { name: "Tipo" }), "Otro");
+    await usuario.type(screen.getByRole("textbox", { name: "Extensión estimada (m)" }), "250");
+    await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+    await screen.findByRole("img", { name: "Foto 1: IMG_0001.jpg" });
+    await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+
+    const descripcion = screen.getByRole("textbox", { name: "Descripción (obligatoria con el tipo «Otro»)" });
+    expect(document.activeElement).toBe(descripcion);
+    expect(screen.getByText("Con el tipo «Otro», describí el pasivo.")).toBeTruthy();
+
+    await usuario.type(descripcion, "Acopio de durmientes de quebracho");
+    await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+    expect(await screen.findByText("Pasivo (otro) en el ramal c3, km 12,400 a 12,650")).toBeTruthy();
+    const [entrada] = await entradas(cola);
+    expect(entrada?.ruta).toBe(RUTA_DE_PASIVOS);
+    expect(JSON.parse(entrada?.cuerpo ?? "{}")).toMatchObject({
+      linea: "belgrano",
+      ramal: "c3",
+      kmInicio: 12.4,
+      kmFin: 12.65,
+      tipo: "otro",
+      descripcion: "Acopio de durmientes de quebracho",
+      extensionEstimadaM: 250,
+      relevadoEl: "2026-11-27",
+    });
+  });
+});
+
+describe("lista de lo guardado en el teléfono", () => {
+  it("mientras lee la cola, anuncia la carga", () => {
+    const cola = {
+      entradasDe: () => new Promise(() => {}),
+      suscribir: () => () => {},
+      enviarPendientes: async () => ({}),
+    };
+    capturarPunto(sinPedidos, { cola: cola as unknown as ColaSinConexion });
+    expect(screen.getByText("Cargando lo guardado en el teléfono…").getAttribute("role")).toBe("status");
+  });
+
+  it("si el navegador no deja leerla, lo dice sin romper el formulario", async () => {
+    const cola = {
+      entradasDe: () => Promise.reject(new Error("IndexedDB bloqueado")),
+      suscribir: () => () => {},
+      enviarPendientes: () => Promise.reject(new Error("IndexedDB bloqueado")),
+    };
+    capturarPunto(sinPedidos, { cola: cola as unknown as ColaSinConexion });
+    expect(await screen.findByText("No pudimos leer lo guardado en el teléfono")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Guardar punto" })).toBeTruthy();
+  });
+});

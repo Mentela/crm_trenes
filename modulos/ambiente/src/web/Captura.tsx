@@ -1,0 +1,518 @@
+// Captura de campo de un punto o un pasivo de la línea de base (REQ-AMB-001 y REQ-AMB-002; contrato 19.4.1 a 19.4.3;
+// circular 5, consulta 68), pensada para el teléfono en la vía. Cada foto queda fijada al adjuntarla con la hora y la
+// posición del archivo o del dispositivo; el alta va a la API si hay señal y, si no, a la cola sin conexión de
+// @crm/ui, que la envía una sola vez al volver. La línea y el ramal salen del alcance del login; la API vuelve a
+// autorizar cada alta (contrato 7.2.10.2).
+import {
+  Boton,
+  Campo,
+  type ColaSinConexion,
+  clasesDeBoton,
+  EstadoVacio,
+  enviarOEncolar,
+  fechaHoraOficialCorta,
+  Panel,
+  type PropsDePagina,
+  useAlcancePermitido,
+  useUsuario,
+} from "@crm/ui";
+import { type FormEvent, useId, useMemo, useRef, useState } from "react";
+import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
+import { mensajeDeError } from "./api.ts";
+import { colaDeCampo } from "./cola.ts";
+import {
+  CampoDeSeleccion,
+  CampoDeTextoLargo,
+  Encabezado,
+  Pendientes,
+  rutaDe,
+  useAlcanceDeLaVista,
+  useEnvioAlVolver,
+} from "./comun.tsx";
+import {
+  capturaDeFoto,
+  escrituraDePasivo,
+  escrituraDePunto,
+  type Faltas,
+  type FormularioDePasivo,
+  type FormularioDePunto,
+  type FotoCapturada,
+  faltasDeProblema,
+  fotoCapturada,
+  hoyEnArgentina,
+  MAXIMO_DE_FOTOS,
+  NOMBRE_DE_TIPO_DE_PASIVO,
+  type Posicion,
+  TIPOS_DE_FOTO,
+  ubicacionesPermitidas,
+  validarPasivo,
+  validarPunto,
+} from "./modelo.ts";
+
+/** Lo que la captura le pide al teléfono: dónde está y qué hora es. Los tests lo reemplazan. */
+export type Dispositivo = { posicion: () => Promise<Posicion | null>; ahora: () => Date };
+
+const ESPERA_DE_POSICION_MS = 15_000;
+
+/** El GPS del teléfono, si lo hay y el usuario lo permite; si no, `null` y la posición tiene que venir en el EXIF. */
+export const dispositivoDelNavegador: Dispositivo = {
+  ahora: () => new Date(),
+  posicion: () =>
+    new Promise((resolver) => {
+      const gps = globalThis.navigator?.geolocation;
+      if (!gps) {
+        resolver(null);
+        return;
+      }
+      gps.getCurrentPosition(
+        (p) => resolver({ lat: p.coords.latitude, lon: p.coords.longitude }),
+        () => resolver(null),
+        { enableHighAccuracy: true, timeout: ESPERA_DE_POSICION_MS, maximumAge: 60_000 },
+      );
+    }),
+};
+
+export type Clase = "punto" | "pasivo";
+
+type Props = PropsDePagina & { clase: Clase; cola?: ColaSinConexion; dispositivo?: Dispositivo };
+
+type Formulario = FormularioDePunto & FormularioDePasivo;
+
+const TEXTOS = {
+  punto: {
+    titulo: "Capturar punto",
+    que: "Punto",
+    guardar: "Guardar punto",
+    registrado: "Punto registrado en la línea de base.",
+  },
+  pasivo: {
+    titulo: "Capturar pasivo",
+    que: "Pasivo",
+    guardar: "Guardar pasivo",
+    registrado: "Pasivo registrado en la línea de base.",
+  },
+} as const;
+
+/** Orden en que se recorren los campos: el foco va al primero con una falta. */
+const ORDEN_DE_CAMPOS = [
+  "linea",
+  "ramal",
+  "km",
+  "kmInicio",
+  "kmFin",
+  "relevadoEl",
+  "tipo",
+  "extensionEstimadaM",
+  "descripcion",
+  "fotos",
+] as const;
+
+const OPCIONES_DE_TIPO = TIPOS_DE_PASIVO.map((t) => ({ valor: t, texto: NOMBRE_DE_TIPO_DE_PASIVO[t] }));
+
+function leerArchivo(archivo: File): Promise<Uint8Array> {
+  return new Promise((resolver, rechazar) => {
+    const lector = new FileReader();
+    lector.onload = () => resolver(new Uint8Array(lector.result as ArrayBuffer));
+    lector.onerror = () => rechazar(lector.error ?? new Error("no se pudo leer la foto"));
+    lector.readAsArrayBuffer(archivo);
+  });
+}
+
+const coordenada = (n: number) => n.toFixed(5).replace(".", ",");
+const DE = { archivo: "de la foto", dispositivo: "del teléfono" } as const;
+
+function FotoDeLaLista({ foto, numero, alQuitar }: { foto: FotoCapturada; numero: number; alQuitar: () => void }) {
+  const captura = capturaDeFoto(foto);
+  return (
+    <li className="ambiente-foto">
+      <img
+        className="ambiente-foto__miniatura"
+        src={`data:${foto.tipo};base64,${foto.contenido}`}
+        alt={`Foto ${numero}: ${foto.nombre}`}
+      />
+      <div className="ambiente-foto__datos">
+        <span className="ambiente-foto__nombre">{foto.nombre}</span>
+        {captura.tomadaEn && captura.posicion && captura.origenFecha && captura.origenPosicion ? (
+          <>
+            <span>
+              Tomada el <span className="mono">{fechaHoraOficialCorta(captura.tomadaEn)}</span> · hora{" "}
+              {DE[captura.origenFecha]}
+            </span>
+            <span>
+              En{" "}
+              <span className="mono">
+                {coordenada(captura.posicion.lat)}; {coordenada(captura.posicion.lon)}
+              </span>{" "}
+              · posición {DE[captura.origenPosicion]}
+            </span>
+          </>
+        ) : (
+          captura.errores.map((e) => (
+            <span key={e} className="ambiente-foto__falta">
+              {e}
+            </span>
+          ))
+        )}
+      </div>
+      <Boton tamano="chico" variante="fantasma" onClick={alQuitar} aria-label={`Quitar ${foto.nombre}`}>
+        Quitar
+      </Boton>
+    </li>
+  );
+}
+
+export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDelNavegador }: Props) {
+  const cola = useMemo(() => colaRecibida ?? colaDeCampo(), [colaRecibida]);
+  useEnvioAlVolver(cola);
+  const usuario = useUsuario();
+  const permitido = useAlcancePermitido();
+  const vista = useAlcanceDeLaVista();
+  const ubicaciones = useMemo(() => ubicacionesPermitidas(permitido), [permitido]);
+  const textos = TEXTOS[clase];
+  const idFotos = useId();
+  const idResumen = useId();
+  const formulario = useRef<HTMLFormElement>(null);
+
+  const inicial = (): Formulario => ({
+    linea: vista.linea ?? ubicaciones.lineas[0]?.id ?? "",
+    ramal: vista.ramal ?? (ubicaciones.ramales?.length === 1 ? (ubicaciones.ramales[0] ?? "") : ""),
+    relevadoEl: hoyEnArgentina(dispositivo.ahora()),
+    km: "",
+    kmInicio: "",
+    kmFin: "",
+    tipo: "",
+    descripcion: "",
+    extensionEstimadaM: "",
+  });
+
+  const [datos, setDatos] = useState<Formulario>(inicial);
+  const [fotos, setFotos] = useState<FotoCapturada[]>([]);
+  const [leyendoFotos, setLeyendoFotos] = useState(false);
+  const [faltas, setFaltas] = useState<Faltas>({});
+  const [problema, setProblema] = useState("");
+  const [resultado, setResultado] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  if (ubicaciones.lineas.length === 0) {
+    return (
+      <>
+        <Encabezado titulo={textos.titulo} actual={clase} bajada="Tu usuario no tiene líneas asignadas." />
+        <EstadoVacio titulo="No hay dónde relevar" nivel={2}>
+          Tu login no tiene ninguna línea ni ramal asignados. Pedí a quien administra los accesos que te los asigne.
+        </EstadoVacio>
+      </>
+    );
+  }
+
+  const cambiar = (campo: keyof Formulario) => (valor: string) => {
+    setDatos((d) => ({ ...d, [campo]: valor }));
+    setResultado("");
+  };
+
+  const sumarFotos = async (archivos: FileList | null) => {
+    if (!archivos || archivos.length === 0) return;
+    setLeyendoFotos(true);
+    setResultado("");
+    try {
+      // La posición y la hora se toman ahora, al adjuntar: son las de la captura, no las del envío.
+      const posicion = await dispositivo.posicion();
+      const ahora = dispositivo.ahora();
+      const nuevas = await Promise.all(
+        [...archivos].map(async (archivo) =>
+          fotoCapturada(
+            { nombre: archivo.name, tipo: archivo.type, ultimaModificacion: archivo.lastModified },
+            await leerArchivo(archivo),
+            { posicion, ahora, id: crypto.randomUUID() },
+          ),
+        ),
+      );
+      setFotos((f) => [...f, ...nuevas]);
+      setFaltas(({ fotos: _, ...resto }) => resto);
+    } catch {
+      setFaltas((f) => ({ ...f, fotos: "No pudimos leer una de las fotos. Probá sacarla de nuevo." }));
+    } finally {
+      setLeyendoFotos(false);
+    }
+  };
+
+  const enfocarPrimeraFalta = (conFaltas: Faltas) => {
+    const campo = ORDEN_DE_CAMPOS.find((c) => conFaltas[c]);
+    if (!campo) return;
+    const elemento = formulario.current?.querySelector<HTMLElement>(`[name="${campo}"]`);
+    elemento?.focus();
+  };
+
+  const guardar = async (evento: FormEvent) => {
+    evento.preventDefault();
+    setResultado("");
+    setProblema("");
+    const nuevas = clase === "punto" ? validarPunto(datos, fotos) : validarPasivo(datos, fotos);
+    setFaltas(nuevas);
+    if (Object.keys(nuevas).length > 0) {
+      const cuantas = Object.keys(nuevas).length;
+      setProblema(
+        cuantas === 1
+          ? "Falta corregir 1 dato antes de guardar."
+          : `Faltan corregir ${cuantas} datos antes de guardar.`,
+      );
+      enfocarPrimeraFalta(nuevas);
+      return;
+    }
+    const escritura = clase === "punto" ? escrituraDePunto(datos, fotos) : escrituraDePasivo(datos, fotos);
+    setEnviando(true);
+    try {
+      const r = await enviarOEncolar(escritura, { cola, usuario });
+      if (r.estado === "encolado") {
+        limpiar("Sin conexión: quedó guardado en el teléfono como pendiente y se envía solo cuando vuelva la señal.");
+        return;
+      }
+      if (r.respuesta.ok) {
+        limpiar(textos.registrado);
+        return;
+      }
+      let cuerpo: Parameters<typeof faltasDeProblema>[0] = {};
+      try {
+        cuerpo = (await r.respuesta.json()) as typeof cuerpo;
+      } catch {
+        // Sin problem+json: el mensaje sale del estado.
+      }
+      if (r.respuesta.status >= 400 && r.respuesta.status < 500 && r.respuesta.status !== 401) {
+        const deLaApi = faltasDeProblema(cuerpo);
+        setFaltas(deLaApi.faltas);
+        setProblema(`No se guardó. ${deLaApi.mensaje}`);
+        enfocarPrimeraFalta(deLaApi.faltas);
+      } else {
+        setProblema(`No se guardó. ${mensajeDeError(r.respuesta.status, cuerpo.detail)} Tus datos siguen acá.`);
+      }
+    } catch (error) {
+      setProblema(`No se guardó. ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  const limpiar = (mensaje: string) => {
+    setDatos((d) => ({ ...inicial(), linea: d.linea, ramal: d.ramal, relevadoEl: d.relevadoEl }));
+    setFotos([]);
+    setFaltas({});
+    setResultado(mensaje);
+  };
+
+  const opcionesDeLinea = ubicaciones.lineas.map((l) => ({ valor: l.id, texto: l.nombre }));
+
+  return (
+    <>
+      <Encabezado
+        titulo={textos.titulo}
+        actual={clase}
+        bajada={
+          <>
+            {clase === "punto"
+              ? "Un punto de la línea de base ambiental con su estado y sus fotos"
+              : "Un pasivo ambiental anterior a la TdP (basural, rezago, derrame u otro) con sus fotos"}
+            , ubicado por <b>ramal y km</b>. La hora y la posición de cada foto salen de la foto o del teléfono al
+            sacarla, nunca del envío (contrato 19.4.1).
+          </>
+        }
+      />
+      <form
+        ref={formulario}
+        className="ambiente-captura"
+        noValidate
+        onSubmit={(e) => void guardar(e)}
+        aria-describedby={problema ? idResumen : undefined}
+      >
+        {problema && (
+          <p className="ambiente-captura__problema" id={idResumen} role="alert">
+            {problema}
+          </p>
+        )}
+        <p className="ambiente-captura__resultado" role="status">
+          {resultado}
+        </p>
+        <Panel titulo={`${textos.que} relevado`}>
+          <fieldset className="ambiente-grupo">
+            <legend className="ambiente-grupo__titulo">Ubicación</legend>
+            <div className="ambiente-grilla">
+              <CampoDeSeleccion
+                etiqueta="Línea"
+                name="linea"
+                opciones={opcionesDeLinea}
+                vacia={opcionesDeLinea.length > 1 ? "Elegí la línea" : undefined}
+                value={datos.linea}
+                error={faltas.linea}
+                onChange={(e) => cambiar("linea")(e.target.value)}
+              />
+              {ubicaciones.ramales ? (
+                <CampoDeSeleccion
+                  etiqueta="Ramal"
+                  name="ramal"
+                  opciones={ubicaciones.ramales.map((r) => ({ valor: r, texto: `Ramal ${r}` }))}
+                  vacia={ubicaciones.ramales.length > 1 ? "Elegí el ramal" : undefined}
+                  value={datos.ramal}
+                  error={faltas.ramal}
+                  onChange={(e) => cambiar("ramal")(e.target.value)}
+                />
+              ) : (
+                <Campo
+                  etiqueta="Ramal"
+                  name="ramal"
+                  ayuda="Código del ramal de la red, como c3."
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={datos.ramal}
+                  error={faltas.ramal}
+                  onChange={(e) => cambiar("ramal")(e.target.value)}
+                />
+              )}
+              {clase === "punto" ? (
+                <Campo
+                  etiqueta="Km"
+                  name="km"
+                  km
+                  inputMode="decimal"
+                  ayuda="Con hasta tres decimales, como 12,400."
+                  value={datos.km}
+                  error={faltas.km}
+                  onChange={(e) => cambiar("km")(e.target.value)}
+                />
+              ) : (
+                <>
+                  <Campo
+                    etiqueta="Km de inicio"
+                    name="kmInicio"
+                    km
+                    inputMode="decimal"
+                    value={datos.kmInicio}
+                    error={faltas.kmInicio}
+                    onChange={(e) => cambiar("kmInicio")(e.target.value)}
+                  />
+                  <Campo
+                    etiqueta="Km de fin"
+                    name="kmFin"
+                    km
+                    inputMode="decimal"
+                    value={datos.kmFin}
+                    error={faltas.kmFin}
+                    onChange={(e) => cambiar("kmFin")(e.target.value)}
+                  />
+                </>
+              )}
+              <Campo
+                etiqueta="Relevado el"
+                name="relevadoEl"
+                type="date"
+                value={datos.relevadoEl}
+                error={faltas.relevadoEl}
+                onChange={(e) => cambiar("relevadoEl")(e.target.value)}
+              />
+            </div>
+          </fieldset>
+
+          <fieldset className="ambiente-grupo">
+            <legend className="ambiente-grupo__titulo">{clase === "punto" ? "Estado relevado" : "Pasivo"}</legend>
+            <div className="ambiente-grilla">
+              {clase === "pasivo" && (
+                <>
+                  <CampoDeSeleccion
+                    etiqueta="Tipo"
+                    name="tipo"
+                    opciones={OPCIONES_DE_TIPO}
+                    vacia="Elegí el tipo"
+                    value={datos.tipo}
+                    error={faltas.tipo}
+                    onChange={(e) => cambiar("tipo")(e.target.value)}
+                  />
+                  <Campo
+                    etiqueta="Extensión estimada (m)"
+                    name="extensionEstimadaM"
+                    inputMode="decimal"
+                    value={datos.extensionEstimadaM}
+                    error={faltas.extensionEstimadaM}
+                    onChange={(e) => cambiar("extensionEstimadaM")(e.target.value)}
+                  />
+                </>
+              )}
+            </div>
+            <CampoDeTextoLargo
+              etiqueta={clase === "punto" ? "Descripción" : "Descripción (obligatoria con el tipo «Otro»)"}
+              name="descripcion"
+              rows={4}
+              value={datos.descripcion}
+              error={faltas.descripcion}
+              onChange={(e) => cambiar("descripcion")(e.target.value)}
+            />
+          </fieldset>
+
+          <fieldset
+            className="ambiente-grupo"
+            aria-describedby={`${idFotos}-ayuda${faltas.fotos ? ` ${idFotos}-error` : ""}`}
+          >
+            <legend className="ambiente-grupo__titulo">Fotos</legend>
+            <p className="campo__ayuda" id={`${idFotos}-ayuda`}>
+              Al menos una y hasta {MAXIMO_DE_FOTOS}, JPEG o PNG. Con la ubicación del teléfono activada, cada foto
+              lleva dónde se sacó.
+            </p>
+            <div className="ambiente-fotos__sumar">
+              <input
+                id={idFotos}
+                name="fotos"
+                type="file"
+                accept={TIPOS_DE_FOTO.join(",")}
+                capture="environment"
+                multiple
+                className="ambiente-fotos__entrada"
+                aria-invalid={faltas.fotos ? true : undefined}
+                onChange={(e) => {
+                  const lista = e.target.files;
+                  void sumarFotos(lista).then(() => {
+                    e.target.value = "";
+                  });
+                }}
+              />
+              <label htmlFor={idFotos} className={clasesDeBoton("secundario")}>
+                Sacar o elegir fotos
+              </label>
+              {leyendoFotos && <span role="status">Leyendo las fotos y la posición del teléfono…</span>}
+            </div>
+            {faltas.fotos && (
+              <p className="campo__error" id={`${idFotos}-error`}>
+                <span>{faltas.fotos}</span>
+              </p>
+            )}
+            {fotos.length > 0 && (
+              <ul className="ambiente-fotos" aria-label="Fotos adjuntas">
+                {fotos.map((f, i) => (
+                  <FotoDeLaLista
+                    key={f.id}
+                    foto={f}
+                    numero={i + 1}
+                    alQuitar={() => setFotos((todas) => todas.filter((x) => x.id !== f.id))}
+                  />
+                ))}
+              </ul>
+            )}
+          </fieldset>
+        </Panel>
+        <div className="ambiente-captura__acciones">
+          <Boton type="submit" variante="primario" cargando={enviando} disabled={leyendoFotos}>
+            {textos.guardar}
+          </Boton>
+          <a className={clasesDeBoton("fantasma")} href={rutaDe("campo")}>
+            Volver al relevamiento
+          </a>
+        </div>
+      </form>
+      <Pendientes cola={cola} />
+    </>
+  );
+}
+
+export function CapturaDePunto(props: PropsDePagina & { cola?: ColaSinConexion; dispositivo?: Dispositivo }) {
+  return <Captura {...props} clase="punto" />;
+}
+
+export function CapturaDePasivo(props: PropsDePagina & { cola?: ColaSinConexion; dispositivo?: Dispositivo }) {
+  return <Captura {...props} clase="pasivo" />;
+}
