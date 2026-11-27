@@ -21,6 +21,13 @@ afterEach(async () => {
   base = undefined;
 });
 
+/** Lo que los módulos necesitan en producción (configuracionDeLosModulos.ts). */
+const CONCESION_DE_PRODUCCION = {
+  CONCESION_EMPRESA: "concesionaria",
+  CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
+  CONCESION_FIN: "2077-02-28",
+};
+
 function lanzar(entorno: Record<string, string | undefined>) {
   // Sin las credenciales ni el modo del entorno de quien corre los tests: cada caso pone los suyos.
   const { DATABASE_URL: _, DATABASE_URL_MIGRACION: ___, NODE_ENV: __, ...heredado } = process.env;
@@ -61,9 +68,23 @@ describe("proceso del worker", () => {
     expect(salida.stderr).toContain("DATABASE_URL");
   }, 30_000);
 
+  it("en producción, sin la concesión, sale con 1 y nombra juntas las variables de las dos configuraciones", async () => {
+    const { proceso, salida } = lanzar({ NODE_ENV: "production", LOG_LEVEL: "verboso" });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    for (const variable of ["DATABASE_URL", "LOG_LEVEL", ...Object.keys(CONCESION_DE_PRODUCCION)]) {
+      expect(salida.stderr).toContain(variable);
+    }
+  }, 30_000);
+
   it("REQ-PLA-003: en producción, con migraciones pendientes, no migra, sale con 1 y dice cómo migrar", async () => {
     base = await crearBaseDePrueba();
-    const { proceso, salida } = lanzar({ DATABASE_URL: base.urlApp, NODE_ENV: "production", LOG_LEVEL: "info" });
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      DATABASE_URL: base.urlApp,
+      NODE_ENV: "production",
+      LOG_LEVEL: "info",
+    });
 
     const [codigo] = await once(proceso, "exit");
 

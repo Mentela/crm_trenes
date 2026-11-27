@@ -5,6 +5,8 @@
 import type { Evento } from "@crm/eventos";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
+import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
+import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
 export type { Anexo } from "./dominio/anexos.ts";
 export { ANEXOS } from "./dominio/anexos.ts";
@@ -16,12 +18,21 @@ export type {
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
+export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
+export type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
+export { EXISTENCIAS } from "./dominio/relevamiento.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_BIENES = {
   bienRegistrado: { tipo: "bienes.bien-registrado", version: 1 },
   bienModificado: { tipo: "bienes.bien-modificado", version: 1 },
   anexoImportado: { tipo: "bienes.anexo-importado", version: 1 },
+  relevamientoRegistrado: { tipo: "bienes.relevamiento-registrado", version: 1 },
+  relevamientoModificado: { tipo: "bienes.relevamiento-modificado", version: 1 },
+  ocupacionRegistrada: { tipo: "bienes.ocupacion-registrada", version: 1 },
+  ocupacionModificada: { tipo: "bienes.ocupacion-modificada", version: 1 },
+  informeConjuntoAvisado: { tipo: "bienes.informe-conjunto-avisado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -92,9 +103,72 @@ export type DatosAnexoImportado = {
   autor: string;
 };
 
+/** El relevamiento de un bien transferido para el informe conjunto (REQ-BIE-003), tal como se publica. */
+export type DatosRelevamiento = {
+  relevamientoId: string;
+  bienId: string;
+  empresaId: string;
+  /** 1 en el alta, uno más en cada cambio. */
+  version: number;
+  existencia: Existencia;
+  estadoFisico: string | null;
+  estadoJuridico: string | null;
+  contratosYGravamenes: ContratoOGravamen[];
+  /** AAAA-MM-DD del relevamiento. */
+  fecha: string | null;
+  responsable: string | null;
+  /** `usuario:<id>` de quien hizo el cambio. */
+  autor: string;
+};
+
+export type DatosRelevamientoModificado = DatosRelevamiento & { cambios: string[] };
+
+/**
+ * Una ocupación de un inmueble (REQ-BIE-004), tal como se publica. Nunca lleva la identidad del ocupante (dato
+ * personal, Ley 25.326).
+ */
+export type DatosOcupacion = {
+  ocupacionId: string;
+  bienId: string;
+  empresaId: string;
+  linea: string;
+  /** El ramal del tramo de la zona o, si la zona es un polígono, el del inmueble. */
+  ramal: string | null;
+  version: number;
+  zona: ZonaDeOcupacion;
+  caracter: CaracterDeOcupacion;
+  detalle: string | null;
+  desde: string | null;
+  liberadaEl: string | null;
+  autor: string;
+};
+
+/** `cambios` nombra `ocupante` cuando cambió la identidad, sin su valor. */
+export type DatosOcupacionModificada = DatosOcupacion & { cambios: string[] };
+
+/** Aviso del reloj del informe conjunto (REQ-BIE-003) para una empresa y una línea. */
+export type DatosAvisoDelInformeConjunto = {
+  empresaId: string;
+  linea: string;
+  estado: "por_vencer" | "vencido";
+  /** ISO 8601: fin del día 120 desde la firma del contrato (hora argentina). */
+  vence: string;
+  /** Bienes transferidos vigentes de la línea que siguen sin relevar. */
+  sinRelevar: number;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
 
-/** Rutas reservadas de cada evento (`reservados` de `publicar`): el maestro de bienes no tiene datos personales. */
+export type EventoRelevamientoRegistrado = Evento<"bienes.relevamiento-registrado", DatosRelevamiento>;
+export type EventoRelevamientoModificado = Evento<"bienes.relevamiento-modificado", DatosRelevamientoModificado>;
+export type EventoOcupacionRegistrada = Evento<"bienes.ocupacion-registrada", DatosOcupacion>;
+export type EventoOcupacionModificada = Evento<"bienes.ocupacion-modificada", DatosOcupacionModificada>;
+export type EventoInformeConjuntoAvisado = Evento<"bienes.informe-conjunto-avisado", DatosAvisoDelInformeConjunto>;
+
+/**
+ * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
+ * los ocupantes no se publica).
+ */
 export const RESERVADOS_DE_BIENES = {} as const;

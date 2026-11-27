@@ -152,7 +152,11 @@ describe("esquema bienes", () => {
       `select indexname, indexdef from pg_indexes
         where schemaname = 'bienes' and indexname like '%_por_alcance' order by indexname`,
     );
-    expect(rows.map((r) => r.indexname)).toEqual(["bienes_por_alcance", "versiones_bien_por_alcance"]);
+    expect(rows.map((r) => r.indexname)).toEqual([
+      "bienes_por_alcance",
+      "ocupaciones_por_alcance",
+      "versiones_bien_por_alcance",
+    ]);
     for (const r of rows) expect(r.indexdef).toContain("(empresa_id, linea, ramal)");
     const { rows: columnas } = await base.pool.query(
       `select table_name, column_name, is_nullable from information_schema.columns
@@ -160,12 +164,109 @@ describe("esquema bienes", () => {
         order by table_name, column_name`,
     );
     expect(columnas).toEqual([
+      // T1-44: los avisos del informe conjunto son de toda la línea; el relevamiento y el ocupante se autorizan a
+      // través de su bien y su ocupación.
+      { table_name: "avisos_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "avisos_informe_conjunto", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "bienes", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "ramal", is_nullable: "YES" },
+      { table_name: "ocupaciones", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
+      { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
+      { table_name: "ocupantes", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "relevamientos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "linea", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "ramal", is_nullable: "YES" },
     ]);
+  });
+});
+
+describe("relevamiento y ocupación (T1-44)", () => {
+  const ocu = (n: number) => `ocu_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const rlv = (n: number) => `rlv_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  const relevamiento = (n: number, bienN: number, extra: { existencia?: string; empresa?: string } = {}) =>
+    base.pool.query(
+      `insert into bienes.relevamientos (id, bien_id, empresa_id, existencia, registrado_por, registrado_en,
+         actualizado_por, actualizado_en)
+       values ($1, $2, $3, $4, 'usuario:u', now(), 'usuario:u', now())`,
+      [rlv(n), id(bienN), extra.empresa ?? "concesionaria", extra.existencia ?? "no_relevada"],
+    );
+
+  type Zona = { poligono?: string | null; ramal?: string | null; zonaRamal?: string | null; desde?: number | null };
+  const ocupacion = (n: number, bienN: number, zona: Zona = {}, caracter = "usurpacion") =>
+    base.pool.query(
+      `insert into bienes.ocupaciones (id, bien_id, empresa_id, linea, ramal, zona_poligono, zona_ramal, zona_km_desde,
+         zona_km_hasta, caracter, registrada_por, registrada_en, actualizada_por, actualizada_en)
+       values ($1, $2, 'concesionaria', 'belgrano', $3, $4, $5, $6, $7, $8, 'usuario:u', now(), 'usuario:u', now())`,
+      [
+        ocu(n),
+        id(bienN),
+        zona.ramal === undefined ? "c3" : zona.ramal,
+        zona.poligono === undefined ? '{"type":"Polygon","coordinates":[]}' : zona.poligono,
+        zona.zonaRamal ?? null,
+        zona.desde ?? null,
+        zona.desde === undefined || zona.desde === null ? null : zona.desde + 1,
+        caracter,
+      ],
+    );
+
+  beforeAll(async () => {
+    await bien(20);
+    await version({ bien: 20 });
+  });
+
+  it("REQ-BIE-003: un relevamiento por bien, de la empresa del bien; uno relevado sin estados, fecha ni responsable no entra", async () => {
+    await relevamiento(1, 20);
+    await expect(relevamiento(2, 20)).rejects.toMatchObject({ code: "23505" });
+    await bien(21);
+    await expect(relevamiento(3, 21, { empresa: "otra" })).rejects.toMatchObject({ code: "23503" });
+    await expect(relevamiento(4, 21, { existencia: "verificada" })).rejects.toMatchObject({ code: "23514" });
+    await expect(relevamiento(5, 21, { existencia: "faltante" })).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      base.pool.query("update bienes.relevamientos set empresa_id = 'otra' where id = $1", [rlv(1)]),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-004: una ocupación no se guarda sin zona ni carácter, y el ramal de un tramo es el suyo", async () => {
+    await ocupacion(1, 20);
+    await expect(ocupacion(2, 20, { poligono: null })).rejects.toMatchObject({ code: "23514" });
+    await expect(ocupacion(3, 20, {}, "desconocido")).rejects.toMatchObject({ code: "23514" });
+    await expect(ocupacion(4, 20, {}, "otra")).rejects.toMatchObject({ code: "23514" });
+    await expect(ocupacion(5, 20, { poligono: null, zonaRamal: "c14", desde: 1 })).rejects.toMatchObject({
+      code: "23514",
+    });
+    await ocupacion(6, 20, { poligono: null, ramal: "c14", zonaRamal: "c14", desde: 1 });
+  });
+
+  it("REQ-BIE-004: la identidad de los ocupantes vive en una tabla marcada reservado", async () => {
+    const { rows } = await base.pool.query("select obj_description('bienes.ocupantes'::regclass) as comentario");
+    expect(rows[0].comentario).toMatch(/^reservado: /);
+  });
+
+  it("REQ-BIE-003 y REQ-BIE-004: ningún registro se borra, y la aplicación ni siquiera tiene permiso de borrar", async () => {
+    // Un registro en cada tabla: el trigger por fila solo corre si hay filas que borrar.
+    await base.pool.query(
+      `insert into bienes.ocupantes (ocupacion_id, empresa_id, identidad, registrado_por, registrado_en,
+         actualizado_por, actualizado_en)
+       values ($1, 'concesionaria', 'Una persona', 'usuario:u', now(), 'usuario:u', now())`,
+      [ocu(1)],
+    );
+    await base.pool.query(
+      `insert into bienes.avisos_informe_conjunto (id, empresa_id, linea, estado, vence, sin_relevar, registrado_en)
+       values ('aic_00000000-0000-4000-8000-000000000001', 'concesionaria', 'belgrano', 'por_vencer', now(), 1, now())`,
+    );
+    await expect(base.pool.query("update bienes.avisos_informe_conjunto set sin_relevar = 0")).rejects.toMatchObject({
+      code: "42501",
+    });
+    for (const tabla of ["relevamientos", "ocupaciones", "ocupantes", "avisos_informe_conjunto"]) {
+      await expect(base.pool.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.pool.query(`truncate bienes.${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    }
+    const { rows } = await base.poolApp.query("select count(*)::int as n from bienes.ocupantes");
+    expect(rows).toEqual([{ n: 1 }]);
   });
 });

@@ -1,0 +1,93 @@
+// Configuración que el worker inyecta a los módulos desde su punto de composición (composicion.ts), solo del entorno
+// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos y ambiente. Son las mismas variables
+// que lee la API (`apps/api/src/configuracionDeLosModulos.ts`); el worker no usa el almacén de evidencias. Va aparte de
+// configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
+import { ErrorDeConfiguracion } from "./configuracion.ts";
+
+/** Datos de la concesión que usan las tareas y los suscriptores de los módulos. */
+export type ConcesionDelWorker = {
+  /** Empresa de la concesionaria en la identidad (`empresa` del token). */
+  empresa: string;
+  /** Instante de la toma de posesión: desde ahí corren los relojes del contrato (p. ej. contrato 7.6.2). */
+  tomaDePosesion: Date;
+  /** `AAAA-MM-DD`: fin de la concesión, para la conservación de los registros (contrato 24.3.3). */
+  finDeConcesion: string;
+  /** Códigos de las líneas concesionadas: en cada una la concesionaria está obligada al PRE (contrato 7.6.2). */
+  lineas: readonly string[];
+};
+
+export type ConfiguracionDeLosModulos = { concesion: ConcesionDelWorker };
+
+/** Valores de desarrollo, nunca de producción: la concesión de ejemplo que usan los tests de los módulos. */
+const CONCESION_DE_DESARROLLO = {
+  CONCESION_EMPRESA: "concesionaria",
+  CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
+  CONCESION_FIN: "2077-02-28",
+};
+
+/** Las tres líneas del pliego (Belgrano, San Martín y Urquiza), con los códigos de la red y del alcance. */
+const LINEAS_DE_LA_CONCESION = ["belgrano", "san-martin", "urquiza"];
+
+/** Sin valor por defecto en producción: una fecha de ejemplo ahí correría los relojes del contrato desde un día falso. */
+const OBLIGATORIAS_EN_PRODUCCION = ["CONCESION_EMPRESA", "CONCESION_TOMA_DE_POSESION", "CONCESION_FIN"] as const;
+
+const INSTANTE_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+const FECHA = /^(\d{4})-(\d{2})-(\d{2})$/;
+const CODIGO_DE_LINEA = /^[a-z][a-z0-9-]*$/;
+
+/** Una fecha civil que existe (rechaza el 30 de febrero). */
+function fechaValida(texto: string): boolean {
+  const partes = FECHA.exec(texto);
+  if (!partes) return false;
+  const [anio, mes, dia] = partes.slice(1).map(Number) as [number, number, number];
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+  return fecha.getUTCFullYear() === anio && fecha.getUTCMonth() === mes - 1 && fecha.getUTCDate() === dia;
+}
+
+const vacia = (valor: string | undefined) => valor === undefined || valor === "";
+
+export function leerConfiguracionDeLosModulos(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
+  const produccion = entorno.NODE_ENV === "production";
+  const problemas: string[] = [];
+
+  if (produccion) {
+    for (const variable of OBLIGATORIAS_EN_PRODUCCION) {
+      if (vacia(entorno[variable])) problemas.push(`${variable}: obligatoria en producción`);
+    }
+  }
+  const valor = (variable: keyof typeof CONCESION_DE_DESARROLLO) =>
+    vacia(entorno[variable]) ? (produccion ? undefined : CONCESION_DE_DESARROLLO[variable]) : entorno[variable];
+
+  const empresa = valor("CONCESION_EMPRESA");
+  if (empresa !== undefined && !/^\S+$/.test(empresa)) problemas.push("CONCESION_EMPRESA: no puede tener espacios");
+
+  const textoTdp = valor("CONCESION_TOMA_DE_POSESION");
+  const tomaDePosesion = textoTdp === undefined ? undefined : new Date(textoTdp);
+  const tdpValida = textoTdp !== undefined && INSTANTE_CON_ZONA.test(textoTdp) && fechaValida(textoTdp.slice(0, 10));
+  if (textoTdp !== undefined && (!tdpValida || Number.isNaN(tomaDePosesion?.getTime()))) {
+    problemas.push(
+      "CONCESION_TOMA_DE_POSESION: tiene que ser una fecha y hora ISO 8601 con zona horaria (2027-03-01T00:00:00-03:00)",
+    );
+  }
+
+  const finDeConcesion = valor("CONCESION_FIN");
+  if (finDeConcesion !== undefined && !fechaValida(finDeConcesion)) {
+    problemas.push("CONCESION_FIN: tiene que ser una fecha AAAA-MM-DD");
+  } else if (finDeConcesion !== undefined && tdpValida && finDeConcesion <= textoTdp.slice(0, 10)) {
+    problemas.push("CONCESION_FIN: tiene que ser posterior a la toma de posesión");
+  }
+
+  // Las líneas tienen valor por defecto también en producción: son las del pliego, no un dato de ejemplo.
+  const lineas = vacia(entorno.CONCESION_LINEAS)
+    ? LINEAS_DE_LA_CONCESION
+    : (entorno.CONCESION_LINEAS ?? "")
+        .split(",")
+        .map((linea) => linea.trim())
+        .filter(Boolean);
+  if (!lineas.length || !lineas.every((linea) => CODIGO_DE_LINEA.test(linea))) {
+    problemas.push("CONCESION_LINEAS: códigos de línea separados por coma (belgrano,san-martin,urquiza)");
+  }
+
+  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion) throw new ErrorDeConfiguracion(problemas);
+  return { concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)] } };
+}

@@ -5,6 +5,7 @@ import type { Kysely, Transaction } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import { avisarAccionesVencidas } from "./aplicacion/accionesCorrectivas.ts";
+import { avisarReclamosSinRespuesta } from "./aplicacion/gestionSocial.ts";
 import { incidenteDesdeSuceso } from "./aplicacion/incidentes.ts";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
 import { avisarRemediacionesVencidas } from "./aplicacion/remediaciones.ts";
@@ -80,7 +81,10 @@ export const RELOJ_DE_LA_TDP = "ambiente.reloj-de-la-linea-de-base";
 /** Nombre de la tarea del reloj del SGAS hasta la TdP (REQ-AMB-004). */
 export const RELOJ_DEL_SGAS = "ambiente.reloj-del-sgas";
 
-/** Nombre de la tarea de los avisos de vencimiento de licencias y documentos de legajos (REQ-AMB-005 y REQ-AMB-014). */
+/**
+ * Nombre de la tarea de los avisos de vencimiento de licencias, documentos de legajos y convenios y permisos de paso, y
+ * de la alerta de los reclamos de la comunidad sin respuesta pasado su plazo (REQ-AMB-005, REQ-AMB-012 y REQ-AMB-014).
+ */
 export const VENCIMIENTO_DE_DOCUMENTOS = "ambiente.vencimiento-de-documentos";
 
 /** Nombre de la tarea de la alerta de las remediaciones con la fecha comprometida vencida (REQ-AMB-008). */
@@ -92,7 +96,7 @@ export const ACCION_CORRECTIVA_VENCIDA = "ambiente.accion-correctiva-vencida";
 /**
  * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17,
  * 27, 37 y 47, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
- * comprometida).
+ * comprometida, o por plazo de respuesta). La de vencimientos también alerta los reclamos sin respuesta (REQ-AMB-012).
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
   const comunes = {
@@ -133,6 +137,9 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
       zonaHoraria: "America/Argentina/Buenos_Aires",
       async manejar({ db }) {
         await avisarVencimientos({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
+        // El plazo de respuesta de un reclamo también es un vencimiento (REQ-AMB-012): cada alerta queda una sola vez
+        // por reclamo y plazo, aunque la tarea corra muchas veces.
+        await avisarReclamosSinRespuesta({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
     {

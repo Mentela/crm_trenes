@@ -24,7 +24,8 @@ describe("montaje del módulo", () => {
     });
     await app.register(crearPluginDeBienes(dependencias));
     await app.ready();
-    const permiso = (accion: string) => JSON.stringify({ accion, recurso: "bienes.bien" });
+    const permisoDe = (accion: string, recurso: string) => JSON.stringify({ accion, recurso });
+    const permiso = (accion: string) => permisoDe(accion, "bienes.bien");
     expect(rutas).toEqual([
       `GET /bienes/inventario ${permiso("leer")}`,
       `POST /bienes/inventario ${permiso("escribir")}`,
@@ -32,6 +33,16 @@ describe("montaje del módulo", () => {
       `GET /bienes/inventario/:id/versiones ${permiso("leer")}`,
       `PATCH /bienes/inventario/:id ${permiso("escribir")}`,
       `POST /bienes/importaciones ${permiso("escribir")}`,
+      // T1-44: relevamiento para el informe conjunto (REQ-BIE-003) y ocupación de los inmuebles (REQ-BIE-004).
+      `GET /bienes/relevamientos ${permisoDe("leer", "bienes.relevamiento")}`,
+      `POST /bienes/relevamientos ${permisoDe("escribir", "bienes.relevamiento")}`,
+      `GET /bienes/relevamientos/:id ${permisoDe("leer", "bienes.relevamiento")}`,
+      `PATCH /bienes/relevamientos/:id ${permisoDe("escribir", "bienes.relevamiento")}`,
+      `GET /bienes/ocupaciones ${permisoDe("leer", "bienes.ocupacion")}`,
+      `POST /bienes/ocupaciones ${permisoDe("escribir", "bienes.ocupacion")}`,
+      `GET /bienes/ocupaciones/:id ${permisoDe("leer", "bienes.ocupacion")}`,
+      `PATCH /bienes/ocupaciones/:id ${permisoDe("escribir", "bienes.ocupacion")}`,
+      `GET /bienes/inventario/:id/ocupacion ${permisoDe("leer", "bienes.ocupacion")}`,
     ]);
     await app.close();
   });
