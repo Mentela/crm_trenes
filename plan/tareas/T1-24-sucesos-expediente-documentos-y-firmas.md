@@ -3,7 +3,7 @@ id: T1-24
 titulo: Sucesos: expediente con documentos, firmas, versiones y acta conjunta, reloj de 5 días hábiles y completitud
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-22, T1-23]
 requisitos: [REQ-SUC-008, REQ-SUC-011]
 requiere_humano: false
@@ -35,3 +35,16 @@ Casos de uso y rutas del expediente: cargar documentos de los formularios del SO
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): los documentos /03, /06, /07 y la denuncia son reservados (hallazgo: los datos reservados también vivían en documentos del expediente).
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): la auditoría de lo reservado no guarda un SHA-256 simple del valor (reversible por fuerza bruta).
+- Plan (T1-24, modo autónomo): 1) tests de integración de cada criterio en `src/http/expediente.test.ts` (REQ-SUC-008 y REQ-SUC-011 en el título) y de dominio en `src/dominio/expediente.test.ts`; 2) migración `0006-expediente-documentos-y-firmas.sql` con sus tests en `src/db/expediente.test.ts`; 3) reglas puras (`DOCUMENTOS_RESERVADOS`, `validarFirmante`); 4) casos de uso en `src/aplicacion/expediente.ts`; 5) rutas en `src/http/expediente.ts` con esquemas en `src/http/esquemasDelExpediente.ts`; 6) eventos en `contratos.ts` y `SPEC.md`; 7) `pnpm verificar` y revisión.
+- Hecho:
+  - Datos (`0006`): el expediente guarda `con_operador`, `con_danos`, `paso_a_nivel` (lo que `SucesoParaExpediente` necesita y el alta no registra) y `version`; una vez presentado la base no deja cambiarlo (`expediente_presentado_inmutable`, solo se extiende `conservar_hasta`). `documentos_del_suceso.reservado` lo pone la base con un trigger según el tipo (informe /03 y denuncia) y un check lo amarra al tipo; comentario `reservado` en la columna y en `versiones_de_documento.contenido` para la exportación (T1-56).
+  - Rutas (`config.permiso` `sucesos.expediente`, OpenAPI y errores RFC 9457): `GET /sucesos/expedientes`, `POST|GET|PATCH /sucesos/:id/expediente`, `POST /sucesos/:id/expediente/documentos`, `POST /sucesos/:id/expediente/presentar`, `GET /sucesos/documentos/:id`, `POST /sucesos/documentos/:id/versiones`, `POST /sucesos/documentos/:id/firmas` y `GET /sucesos/firmas/:id`. Cada caso de uso carga el suceso (directo o a través del documento o la firma) y llama `exigir`; el listado filtra con `condicionDe` (`filtroDeAlcance`) en SQL.
+  - Reloj: el de clave `expediente` en `relojes_del_suceso` (5 días hábiles administrativos desde el suceso, ya abierto por el alta de T1-22) se muestra en el expediente y se cumple al presentar. Presentar exige `validarExpediente` (422 con todos los faltantes) y la `version` del expediente; una sola vez.
+  - Firmas: solo el cargo que el formulario pide (`validarFirmante`, 422), una por cargo y versión (409), sobre la versión que se leyó (409 si ya no es la vigente; la carrera la resuelve el trigger de T1-23 y se responde 409). Las firmas de una versión anterior no cierran la vigente.
+  - Reservados: el /03 y la denuncia se ven como existentes (tipo, versión, firmas) y cuentan para la completitud; `contenido`, `huella` y `motivo` salen en null por todas las rutas y para todos los roles. Auditoría y eventos guardan solo ids (tampoco la huella SHA-256 del contenido).
+  - Eventos nuevos: `sucesos.expediente-abierto`, `-actualizado`, `-presentado`, `sucesos.documento-registrado`, `-corregido` y `-firmado` (en `SPEC.md`).
+  - `src/http/plugin.test.ts` enumera todas las rutas del plugin: se le sumaron las diez nuevas (no se aflojó nada).
+  - REQ-SUC-008 y REQ-SUC-011 pasan a `hecho`.
+- Decisiones: el expediente se abre explícitamente (`POST`) con los datos de operador, daños y paso a nivel, porque el alta del suceso no los registra; sin expediente abierto, cargar un documento responde 409. Después de presentado se pueden seguir agregando o corrigiendo documentos (los del cierre, T1-32), porque las versiones conservan lo que había al presentar.
+- Fuera de alcance: el pedido de informe /06 y el descargo /07 viven en sus tablas reservadas de T1-25, no en `documentos_del_suceso`. No hay archivos adjuntos a las versiones en esta tarea (`archivo_clave` queda sin uso; el módulo no depende de `@crm/archivos`). La demo `C:/Users/loren/Proyectos/demo_trenes/api/src/servicios/expediente.ts` no está disponible en este entorno. Sin pantallas (las hace T1-37), así que no hay e2e.
+- Revisión: la sesión no tenía herramienta para lanzar subagentes; se hizo la revisión con los roles de `revisor-codigo` y `revisor-seguridad` en esta misma sesión (ver la PR).
