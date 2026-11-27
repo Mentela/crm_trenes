@@ -14,6 +14,7 @@ import { cambiarProgresivas } from "./aplicacion/progresivas.ts";
 import { asignarResponsable } from "./aplicacion/responsables.ts";
 import { cambiarSituacion } from "./aplicacion/situacion.ts";
 import { registrarTramo } from "./aplicacion/tramos.ts";
+import { cambiarLimitesDeZona, registrarZona } from "./aplicacion/zonas.ts";
 import { crearAsignacionesDeRed, crearConsultasDeRed } from "./consultas.ts";
 import { type ConsultasDeRed, FUERA_DE_LA_CONCESION, SIN_DATO } from "./contratos.ts";
 
@@ -146,6 +147,8 @@ describe("ConsultasDeRed.tramo", () => {
       clase: SIN_DATO,
       velocidad: SIN_DATO,
       cargaPorEje: SIN_DATO,
+      // REQ-RED-021 (T1-08): sin zona cargada en ese km.
+      zona: null,
     });
     expect(Object.isFrozen(lugar)).toBe(true);
     expect(lugar.dentro && Object.isFrozen(lugar.tramo.origen)).toBe(true);
@@ -368,6 +371,48 @@ describe("ConsultasDeRed.tramo: clase, velocidad y carga por eje", () => {
     expect(hueco.dentro && hueco.velocidad).toBe(SIN_DATO);
     const antes = await consultas.tramo(base.db, { ramal: "u-troncal", km: 320, fecha: "2026-05-31" });
     expect(antes.dentro && antes.clase).toBe(SIN_DATO);
+  });
+});
+
+describe("ConsultasDeRed.tramo: zona de vía", () => {
+  it("REQ-RED-021: el puerto devuelve la zona del km a la fecha, en la versión de los límites que regía ese día", async () => {
+    const zona = await registrarZona(
+      base.db,
+      {
+        linea: "urquiza",
+        codigo: "division-5",
+        nombre: "División 5",
+        fuente: "PBCP Urquiza, divisiones",
+        limites: [{ ramal: "u-troncal", kmDesde: 300, kmHasta: 420 }],
+        vigenteDesde: "2026-06-01",
+      },
+      ACTOR,
+      relojFijo("2026-06-01T15:00:00Z"),
+    );
+    await cambiarLimitesDeZona(
+      base.db,
+      {
+        zonaId: zona.zonaId,
+        limites: [{ ramal: "u-troncal", kmDesde: 300, kmHasta: 400 }],
+        acto: "Resolución AC 9/2026",
+        actoFecha: "2026-08-01",
+      },
+      ACTOR,
+      relojFijo("2026-08-01T15:00:00Z"),
+    );
+    const antes = await consultas.tramo(base.db, { ramal: "u-troncal", km: 410, fecha: "2026-07-01" });
+    expect(antes.dentro && antes.zona).toEqual({
+      zonaId: zona.zonaId,
+      linea: "urquiza",
+      codigo: "division-5",
+      nombre: "División 5",
+      limite: { ramal: "u-troncal", kmDesde: 300, kmHasta: 420 },
+      vigenteDesde: "2026-06-01",
+      vigenteHasta: "2026-08-01",
+    });
+    expect(antes.dentro && Object.isFrozen(antes.zona)).toBe(true);
+    const despues = await consultas.tramo(base.db, { ramal: "u-troncal", km: 410, fecha: "2026-08-01" });
+    expect(despues.dentro && despues.zona).toBeNull();
   });
 });
 

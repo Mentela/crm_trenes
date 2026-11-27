@@ -53,7 +53,7 @@ const datosDeLaFila = (f: FilaDelAnexoIII) => ({
 });
 
 /** JSON con las claves ordenadas: dos objetos con los mismos datos dan el mismo texto (jsonb reordena las claves). */
-function canonico(valor: unknown): string {
+export function canonico(valor: unknown): string {
   if (Array.isArray(valor)) return `[${valor.map(canonico).join(",")}]`;
   if (typeof valor === "object" && valor !== null) {
     const entradas = Object.entries(valor).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

@@ -13,6 +13,14 @@ import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./domini
 import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
 export type {
+  CampoDeSuperestructura,
+  CampoDeSuperestructuraSinDato,
+  SuperestructuraSinDato,
+  SuperestructuraSinDatoPorLinea,
+} from "./dominio/activosLineales.ts";
+export { CAMPOS_DE_SUPERESTRUCTURA } from "./dominio/activosLineales.ts";
+export type {
+  CampoSinDato,
   Capa,
   ClaseDeVia,
   HuecoDeCapa,
@@ -57,6 +65,7 @@ export {
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
 export type { CambioConVigencia } from "./dominio/vigencia.ts";
+export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_RED_FERROVIARIA = {
@@ -71,6 +80,10 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   segmentoDeCapaRegistrado: { tipo: "red-ferroviaria.segmento-de-capa-registrado", version: 1 },
   claseDeViaCambiada: { tipo: "red-ferroviaria.clase-de-via-cambiada", version: 1 },
   anexoIIIImportado: { tipo: "red-ferroviaria.anexo-iii-importado", version: 1 },
+  activosLinealesImportados: { tipo: "red-ferroviaria.activos-lineales-importados", version: 1 },
+  zonaRegistrada: { tipo: "red-ferroviaria.zona-registrada", version: 1 },
+  limitesDeZonaCambiados: { tipo: "red-ferroviaria.limites-de-zona-cambiados", version: 1 },
+  cargaDeZonasCerrada: { tipo: "red-ferroviaria.carga-de-zonas-cerrada", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -242,8 +255,14 @@ export type EventoResponsableDadoDeBaja = Evento<
   DatosResponsableDadoDeBaja
 >;
 
-/** La fila del anexo III de la que sale un segmento. */
-export type OrigenDelSegmento = { tipo: "anexo-iii"; linea: string; archivo: string; pagina: number; fila: number };
+/** La fila del anexo III o del listado de activos lineales (REQ-RED-011) de la que sale un segmento. */
+export type OrigenDelSegmento = {
+  tipo: "anexo-iii" | "activos-lineales";
+  linea: string;
+  archivo: string;
+  pagina: number;
+  fila: number;
+};
 
 /**
  * Un segmento de una capa de atributos de la vía (REQ-RED-008) en una versión: ramal + km desde + km hasta, la vía (en
@@ -305,6 +324,77 @@ export type DatosAnexoIIIImportado = {
 
 export type EventoAnexoIIIImportado = Evento<"red-ferroviaria.anexo-iii-importado", DatosAnexoIIIImportado>;
 
+/** Una importación del listado de activos lineales de una línea (REQ-RED-011). */
+export type DatosActivosLinealesImportados = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Segmentos de superestructura que cargó esta vez (0 si el archivo ya estaba cargado). */
+  segmentosNuevos: number;
+};
+
+export type EventoActivosLinealesImportados = Evento<
+  "red-ferroviaria.activos-lineales-importados",
+  DatosActivosLinealesImportados
+>;
+
+/** Un límite de una zona: el ramal y sus km (pueden ser descendentes). */
+export type LimiteDeZona = { ramal: string; kmDesde: number; kmHasta: number };
+
+/**
+ * Una zona de vía para el registro de inspecciones (REQ-RED-021) en una versión de sus límites: la línea, el código y
+ * el nombre (la división, por defecto), la fuente, los límites por ramal y km, su vigencia y el cambio que la respalda
+ * (REQ-RED-033). Todas las versiones de una zona comparten `zonaId`.
+ */
+export type ZonaDeLaRed = {
+  zonaId: string;
+  linea: string;
+  codigo: string;
+  nombre: string;
+  fuente: string;
+  limites: LimiteDeZona[];
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosZonaRegistrada = ZonaDeLaRed;
+
+export type EventoZonaRegistrada = Evento<"red-ferroviaria.zona-registrada", DatosZonaRegistrada>;
+
+export type DatosLimitesDeZonaCambiados = {
+  zonaId: string;
+  linea: string;
+  /** La versión que deja de regir, con su baja (la fecha del cambio). */
+  anterior: ZonaDeLaRed;
+  nueva: ZonaDeLaRed;
+};
+
+export type EventoLimitesDeZonaCambiados = Evento<
+  "red-ferroviaria.limites-de-zona-cambiados",
+  DatosLimitesDeZonaCambiados
+>;
+
+/** El cierre de la carga de las zonas de una línea a una fecha: cada km operativo está en una zona (REQ-RED-021). */
+export type CierreDeZonas = {
+  cierreId: string;
+  linea: string;
+  fecha: FechaCivil;
+  /** Las zonas vigentes de la línea en esa fecha. */
+  zonas: number;
+  /** Los km operativos de la línea en esa fecha, todos con zona. */
+  kmOperativos: number;
+  actor: string;
+};
+
+export type DatosCargaDeZonasCerrada = CierreDeZonas;
+
+export type EventoCargaDeZonasCerrada = Evento<"red-ferroviaria.carga-de-zonas-cerrada", DatosCargaDeZonasCerrada>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -353,10 +443,24 @@ export type UbicacionEnLaRed = SoloLectura<
         velocidad?: AtributoDelKm<ValoresDeCapa["velocidad"]>;
         /** La carga por eje en ese km a la fecha (REQ-RED-008), o «sin dato». */
         cargaPorEje?: AtributoDelKm<ValoresDeCapa["carga-por-eje"]>;
+        /** La zona de vía en que cae el km a la fecha (REQ-RED-021); `null` si no tiene zona cargada. */
+        zona?: ZonaDelKm | null;
       }
     | { dentro: false; situacion: typeof FUERA_DE_LA_CONCESION }
   )
 >;
+
+/** La zona de vía de un km (REQ-RED-021): la zona y el límite que lo contiene, con su vigencia. */
+export type ZonaDelKm = {
+  zonaId: string;
+  linea: string;
+  codigo: string;
+  nombre: string;
+  /** El límite de la zona que contiene el km. */
+  limite: LimiteDeZona;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
 
 /** El valor de una capa en un km: el segmento que rige, con sus km, su vía y su vigencia. */
 export type ValorDelKm<V> = {

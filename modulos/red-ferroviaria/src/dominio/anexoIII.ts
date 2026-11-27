@@ -130,7 +130,7 @@ const normalizar = (texto: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const VIAS_ESCRITAS: Record<string, Via> = {
+const VIAS_ESCRITAS: Readonly<Record<string, Via>> = {
   "": "unica",
   unica: "unica",
   asc: "ascendente",
@@ -138,6 +138,10 @@ const VIAS_ESCRITAS: Record<string, Via> = {
   desc: "descendente",
   descendente: "descendente",
 };
+
+/** La vía como la escribe la planilla (vacía es la única), o `undefined` si no es única, ascendente ni descendente. */
+export const leerVia = (celda: string): Via | undefined =>
+  Object.hasOwn(VIAS_ESCRITAS, normalizar(celda)) ? VIAS_ESCRITAS[normalizar(celda)] : undefined;
 
 const INTERVENCIONES_ESCRITAS: Record<string, Intervencion> = {
   mant: "mantenimiento",
@@ -178,7 +182,8 @@ function leerIntervencion(celda: string): Lectura<Intervencion> {
   return intervencion ? { tipo: "valor", valor: intervencion } : { tipo: "no-reconocido" };
 }
 
-function leerKm(celda: string): number | undefined {
+/** El km de una celda, o `undefined` si no es un km (la fila se rechaza; no se adivina). */
+export function leerKm(celda: string): number | undefined {
   try {
     return normalizarKm(celda);
   } catch (error) {
@@ -246,7 +251,7 @@ export function analizarAnexoIII(entrada: { linea: string; archivo: string; cont
       );
       continue;
     }
-    const via = VIAS_ESCRITAS[normalizar(c.via)];
+    const via = leerVia(c.via);
     if (via === undefined) {
       entradas.push(
         rechazo(ubicacion, "valor-no-reconocido", `La vía «${c.via}» no es única, ascendente ni descendente`),

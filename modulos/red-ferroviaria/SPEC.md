@@ -8,8 +8,8 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`), cambio de progresivas (`progresivas.ts`), límites de la concesión (`limites.ts`), jurisdicción (`jurisdiccion.ts`), situación de los tramos (`situacion.ts`), responsables de mantenimiento y circulación (`responsables.ts`), lectura de planillas (`planilla.ts`), informe de carga (`informeDeCarga.ts`), listados de ramales (`listadoDeRamales.ts`), capas de atributos (`capas.ts`), clase de vía, meta y brecha (`claseDeVia.ts`) y tablas del anexo III (`anexoIII.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo`, `cambiarProgresivas`, `registrarLimite`, `registrarJurisdiccion`, `importarListadoDeRamales`, `cambiarSituacion`, `asignarResponsable`, `darDeBajaResponsable`, `registrarSegmentoDeCapa`, `cambiarClaseDeVia` e `importarAnexoIII`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts`, `limitesALaFecha`, `jurisdiccionesALaFecha`, `huecosDeJurisdiccion`, `situacionesALaFecha`, `situacionesDelTramo`, `responsablesALaFecha`, `ramalesAsignados`, `segmentosDeCapaALaFecha`, `versionesDelSegmento`, `atributosALaFecha`, `huecosDeCapasALaFecha` y `brechaDeClaseDeVia` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`), cambio de progresivas (`progresivas.ts`), límites de la concesión (`limites.ts`), jurisdicción (`jurisdiccion.ts`), situación de los tramos (`situacion.ts`), responsables de mantenimiento y circulación (`responsables.ts`), lectura de planillas (`planilla.ts`), informe de carga (`informeDeCarga.ts`), listados de ramales (`listadoDeRamales.ts`), capas de atributos (`capas.ts`), clase de vía, meta y brecha (`claseDeVia.ts`), tablas del anexo III (`anexoIII.ts`), activos lineales y superestructura sin dato (`activosLineales.ts`) y zonas de vía (`zonas.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo`, `cambiarProgresivas`, `registrarLimite`, `registrarJurisdiccion`, `importarListadoDeRamales`, `cambiarSituacion`, `asignarResponsable`, `darDeBajaResponsable`, `registrarSegmentoDeCapa`, `cambiarClaseDeVia`, `importarAnexoIII`, `importarActivosLineales`, `registrarZona`, `cambiarLimitesDeZona` y `cerrarCargaDeZonas`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts`, `limitesALaFecha`, `jurisdiccionesALaFecha`, `huecosDeJurisdiccion`, `situacionesALaFecha`, `situacionesDelTramo`, `responsablesALaFecha`, `ramalesAsignados`, `segmentosDeCapaALaFecha`, `versionesDelSegmento`, `atributosALaFecha`, `huecosDeCapasALaFecha`, `brechaDeClaseDeVia`, `superestructuraSinDato`, `zonasALaFecha`, `versionesDeZona`, `kmSinZonaALaFecha` y la red operativa a una fecha (`tramosOperativosALaFecha`, `redOperativa.ts`) |
 | `src/http/` | `crearPluginDeRedFerroviaria(dependencias)`: el plugin de Fastify que monta `apps/api` (sin rutas hasta T1-15) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` (sin páginas hasta T1-16) |
@@ -30,6 +30,8 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 - `responsables` (`0006`, REQ-RED-006): segmentos ramal + km desde + km hasta (pueden ser descendentes) por función (`mantenimiento`, `circulacion`) con la empresa, el tipo (`concesionario`, `subcontratista`, `operador-de-pasajeros`, `otra-concesion`, `adif`, `otra-linea`), la autorización del Concedente (acto y fecha; la base la exige a un subcontratista), el cambio que la respalda (recurso `ramal/<ramal>`, tipo `responsable`; su acto es el instrumento) y su vigencia. Dos segmentos de la misma función del mismo ramal no comparten km mientras rigen a la vez (exclusión). Sin clave foránea a `tramos` ni a `cambios`: nada de la red se borra y así su TRUNCATE sigue llegando a `rechazar_borrado()`.
 - `segmentos_de_capa` (`0007-capas-de-atributos.sql`, REQ-RED-008 y REQ-RED-009): cada atributo de la vía (`clase`, `velocidad`, `carga-por-eje`, `superestructura`, `intervencion`, `regimen`) es una capa de segmentos ramal + km desde + km hasta (pueden ser descendentes) con la vía (`unica`, `ascendente`, `descendente`), el valor de la capa (`jsonb`), la fila del anexo III de la que sale (si sale de ahí), el cambio que la respalda (REQ-RED-033) y su vigencia. Dos segmentos de la misma capa y el mismo ramal no comparten km de la misma vía mientras rigen a la vez (exclusión con `rango_de_via`: la vía única ocupa la ascendente y la descendente). Cada segmento es una versión: todas comparten `segmento_id` (el id de la primera). La base rechaza una clase fuera de I a IV y una versión nueva con otra clase exigida cuyo cambio no tiene acto (`clase_exigida_sin_acto`).
 - `filas_del_anexo_iii` (`0007`): cada fila cargada de las tablas de clase de vía con su texto, lo que se leyó (`datos`) y sus observaciones; una sola por línea, página y fila (REQ-RED-004). `importaciones.listado` suma `anexo-iii`.
+- `filas_de_activos_lineales` (`0008-superestructura-y-zonas.sql`, REQ-RED-011): cada fila cargada de los listados de activos lineales con su texto, lo que se leyó (`datos`) y sus observaciones; una sola por línea, página y fila (REQ-RED-004). Cada segmento de superestructura apunta a su fila (`segmentos_de_capa.fila_de_activos_lineales_id`; un segmento sale de una fila del anexo III o de una de activos lineales, no de las dos). `importaciones.listado` suma `activos-lineales`.
+- `zonas`, `limites_de_zona` y `cierres_de_zonas` (`0008`, REQ-RED-021): la zona (línea, código único en la línea, nombre y fuente); sus límites por ramal + km desde + km hasta (pueden ser descendentes), con el cambio que respalda la versión (REQ-RED-033) y su vigencia (todos los límites de una versión comparten el cambio y la vigencia); y cada cierre de la carga de las zonas de una línea a una fecha, con cuántas zonas y km operativos cubría. Dos límites del mismo ramal no comparten km mientras rigen a la vez, de la misma zona o de otra (exclusión): un km está en a lo sumo una zona vigente.
 - REQ-RED-001 no pide una fecha de conservación propia: un tramo se conserva como todo registro y nunca se borra.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - La red no guarda datos personales reservados; ningún evento ni puerto los expone.
@@ -72,6 +74,24 @@ REQ-RED-008 y REQ-RED-009; técnico anexo III, p. 511 a 531, 25.3.7.9, 26.2.6 y 
 - **Lecturas**: `atributosALaFecha(conexion, { ramal, km, fecha, via? })` devuelve el valor de cada capa en el km (los segmentos que rigen, uno por vía, o «sin dato» donde la capa tiene un hueco; nunca el valor de al lado); `huecosDeCapasALaFecha(conexion, { fecha, linea?, capas? })` lista por capa y por línea los km de los tramos concesionados sin segmento, con su total; `segmentosDeCapaALaFecha` y `versionesDelSegmento` dan los segmentos a una fecha y la historia de uno.
 - **Importación del anexo III** (`importarAnexoIII(db, { linea, archivo, contenido, vigenteDesde }, { actor }, reloj?)`): la planilla `pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;<columna exigida>`, con la columna de la clase exigida de la línea (`clase_concesionario` en Belgrano, `clase_minima` en San Martín y Urquiza); con otra, el archivo se rechaza (`planilla-invalida`, 422). Cada fila da un segmento por capa (clase, velocidad, carga por eje e intervención) desde la vigencia de la importación, con un cambio cuyo fundamento es el anexo. Usa el informe de carga de T1-05 (`importaciones`, entradas con archivo, página, fila, motivo y texto): una celda vacía queda «sin dato» (`sin-dato`, observada; la carga por eje vacía de Belgrano no, porque no la imprime) y un valor que no se reconoce («Según Mant. SOFSA») también, con su texto (`valor-no-reconocido`); se rechazan la fila sin ramal, de longitud cero, con progresivas inválidas, con una vía que no es única, ascendente ni descendente, sin ningún atributo, superpuesta (en el archivo o con lo ya cargado), con un ramal que no está en la red (`ramal-desconocido`) o es de otra línea, y la ya cargada con otros datos. Idempotente como la de los listados. Fixtures: `fixtures/anexo-iii/` (extractos; las filas marcadas «cotejar» se cotejan con el PDF).
 
+## Superestructura de los activos lineales
+
+REQ-RED-011; PBCP Belgrano anexo 1, p. 24; PBCP San Martín anexo 1, p. 26; PBCP Urquiza anexo 1, p. 24–25 («Listado de Activos Lineales»); técnico 26.2.6; hallazgos 10 (LB-27), 12 (SM-24) y 13.
+
+- **Importación** (`importarActivosLineales(db, { linea, archivo, contenido, vigenteDesde }, { actor }, reloj?)`): cada fila es un segmento de la capa `superestructura` desde la vigencia de la importación, con un cambio cuyo fundamento es el listado y la fila como origen (`origen.tipo: "activos-lineales"`). La planilla empieza por la ubicación (`pagina;fila;ramal;via;km_desde;km_hasta;longitud`: el código del ramal de la red y la vía, vacía si es única) y sigue con las columnas que imprime cada línea (`columnasDeActivosLineales`): Belgrano `tramo;situacion;tipo_durmiente;fijaciones;perfil_riel;largo_barra;balasto;toneladas_por_eje`; San Martín `division;tramo;situacion;tipo_durmiente;fijaciones;perfil_riel;largo_barra;balasto;toneladas_por_eje`; Urquiza `division;corredor;categoria;nombre;conservacion;balasto;perfil_riel;durmientes_por_km;toneladas_por_eje`. Con otro encabezado el archivo se rechaza (`planilla-invalida`, 422); una línea sin listado, con `importacion-invalida` (422).
+- **Todos los campos** se conservan en el valor del segmento, con el nombre de la columna en guiones (`tipo-durmiente`, `perfil-riel`, `toneladas-por-eje`…) y el texto como se imprime. Lo que el listado no informa («No Informa», «S/D», «-» o la celda vacía) queda «sin dato» con el texto original: `{ sinDato: true, texto: "No Informa" }` (`CampoSinDato`). Si es un campo de la línea de base (`CAMPOS_DE_SUPERESTRUCTURA`: tipo de durmiente, fijaciones, perfil de riel, largo de barra, balasto, toneladas por eje, durmientes por km y conservación), la fila se carga observada en el informe de carga de T1-05 (`sin-dato` si la celda está vacía, `valor-no-reconocido` con el texto si no). Se rechazan la fila sin ramal, con progresivas inválidas, de largo cero, con una vía que no es única, ascendente ni descendente, superpuesta con otra de superestructura (en el archivo o con lo ya cargado), con un ramal que no está en la red o es de otra línea, y la ya cargada con otros datos. Idempotente como la de los listados. Fixtures: `fixtures/activos-lineales/` (extractos; las filas marcadas «cotejar» se cotejan con el PDF).
+- **Superestructura sin dato** (`superestructuraSinDato(conexion, { fecha, linea? })`): por línea, los km de la red operativa (`tramosOperativosALaFecha`: los tramos que rigen y no están sin operación, sin circulación ni clausurados; uno sin situación registrada cuenta como operativo, «Interpretación: validar con el asesor») con algún campo de la línea de base sin dato (`motivo: "campos-sin-dato"`, con los campos y su texto) o sin segmento de superestructura (`"sin-segmento"`), con sus km y el total (`{ linea, km, segmentos }`; en doble vía cada vía cuenta sus km). Es el listado para relevar en la transición.
+
+## Zonas de vía
+
+REQ-RED-021; anexo IV 5.3.1 («Registro por zona»: 3.000 UP por mes sin registro y 2.000 UP por mes con registro deficiente, que controla MAN); PBCP San Martín anexo 1, p. 21–22 y PBCP Urquiza (divisiones).
+
+- **Qué es una zona**: el pliego no la define; por defecto es la división de cada línea («Interpretación: validar con el asesor»), con un código estable en la línea (`division-31`), su nombre, la fuente y sus límites por ramal y km. Cada km de la red operativa pertenece a exactamente una zona vigente: a lo sumo una por la exclusión de la base y el dominio; al menos una, por el cierre de la carga.
+- **Alta** (`registrarZona(db, { linea, codigo, nombre, fuente, limites: [{ ramal, kmDesde, kmHasta }], vigenteDesde, acto?, actoFecha?, fundamento? }, { actor }, reloj?)`): patrón de vigencia (REQ-RED-033), con la fuente como fundamento si no se da otro. Rechaza una zona inválida, con límites que se superponen entre sí o con un ramal de otra línea (`zona-invalida`, 422), un cambio inválido (`cambio-invalido`, 422), una línea o un ramal que no están en la red (404), otra zona con el mismo código (`zona-repetida`, 409) y límites que comparten km con otra zona vigente (`zona-superpuesta`, 409; también en paralelo, con un candado por línea y la exclusión de la base).
+- **Cambio de límites** (`cambiarLimitesDeZona(db, { zonaId, limites, vigenteDesde?, acto?, actoFecha?, fundamento? }, { actor }, reloj?)`): pide el acto o el fundamento; le pone la baja a la versión vigente en la fecha del cambio y crea otra con los límites nuevos, así la anterior queda con su fecha (`versionesDeZona`). Para pasar km de una zona a otra, primero se achica una y después se agranda la otra, con la misma fecha. Rechaza una zona que no existe (404), un cambio que rige desde el inicio de la vigente o antes (`cambio-invalido`, 422), límites que invaden otra zona (`zona-superpuesta`, 409) y otro cambio confirmado en paralelo (`zona-concurrente`, 409).
+- **Cierre de la carga** (`cerrarCargaDeZonas(db, { linea, fecha }, { actor })`): registra que cada km operativo de la línea en esa fecha tiene zona; si queda alguno sin zona se rechaza (`zonas-incompletas`, 422) con el listado en `errores` (ramal y km). Los km sin operación no frenan el cierre.
+- **Lecturas**: `zonasALaFecha(conexion, { fecha, linea? })` (cada zona en la versión de ese día), `versionesDeZona(conexion, { zonaId })` y `kmSinZonaALaFecha(conexion, { fecha, linea? })` (por línea, los km operativos sin zona con su total; vacío quiere decir que cada km operativo tiene zona).
+
 ## Importación de los listados de ramales
 
 PBCP Belgrano anexo 1, p. 22; PBCP San Martín anexo 1, p. 24; PBCP Urquiza anexo 1, p. 21–22; contrato 5.2.7; hallazgos 09, 10, 12 y 13. `importarListadoDeRamales(db, { linea, archivo, contenido, vigenteDesde }, { actor })` carga un listado de una línea y devuelve `{ importacionId, huella, informe, tramosNuevos }`. Rechaza una entrada inválida (`importacion-invalida`, 422), un archivo sin el encabezado del listado (`planilla-invalida`, 422) y una línea que no está en la red (404); las filas con problemas no frenan la carga: quedan en el informe.
@@ -97,11 +117,12 @@ Desde T1-06 la respuesta de `tramo` con `dentro: true` trae además dos campos (
 
 - `situacion`: la situación del tramo que regía en la fecha (`SituacionDelTramo`: `situacionId`, `tramoId`, `linea`, `ramal`, `situacion`, `causa`, `habilitacion`, `vigenteDesde`, `vigenteHasta`, `cambio`), o `null` si el tramo no tiene una registrada (REQ-RED-005). Con `dentro: false`, `situacion` sigue siendo la marca «fuera de la concesión».
 - `clase`, `velocidad` y `cargaPorEje` (desde T1-07, REQ-RED-008 y REQ-RED-009): cada uno `AtributoDelKm`, la lista de segmentos que rigen en ese km (uno por vía, dos en doble vía; `ValorDelKm`: `segmentoId`, `via`, `kmDesde`, `kmHasta`, `valor`, `vigenteDesde`, `vigenteHasta`) o «sin dato» (`SIN_DATO`). `clase.valor` es `{ recibida, actual, exigida }`, `velocidad.valor` `{ kmPorHora }` y `cargaPorEje.valor` `{ toneladas }`.
+- `zona` (desde T1-08, REQ-RED-021): la zona de vía del km a la fecha (`ZonaDelKm`: `zonaId`, `linea`, `codigo`, `nombre`, `limite: { ramal, kmDesde, kmHasta }`, `vigenteDesde`, `vigenteHasta`), en la versión de los límites que regía ese día, o `null` si el km no tiene zona. Dos zonas contiguas: el km que comparten es de la que empieza ahí.
 - `responsables`: `{ mantenimiento, circulacion }`, cada uno `ResponsableDelKm` (`porDefecto`, `responsableId`, `empresa`, `tipo`, `instrumento: { acto, fecha }`, `autorizacion`, `kmDesde`, `kmHasta`, `vigenteDesde`, `vigenteHasta`): la asignación que rige en ese km o el concesionario por defecto (REQ-RED-006).
 
 **Asignaciones de red** (ADR 0009 §4): `crearAsignacionesDeRed({ empresaConcesionaria? })` de `src/consultas.ts` devuelve `{ ramalesAsignados(conexion, { empresa, fecha }) }` con la forma exacta de la interfaz `AsignacionesDeRed` que define `plataforma/identidad` (T1-83) y que `apps/api` inyecta sin adaptador (T1-84). Devuelve `{ linea, ramal }[]` ordenada; una fecha inválida se rechaza con `ubicacion-invalida` (400) y una empresa con un identificador inválido no tiene ramales.
 
-**Estabilidad:** la interfaz crece agregando métodos o campos opcionales (la ficha completa de REQ-RED-035 llega con T1-14; la zona, los PaN y las OdA cercanas con las tareas que cargan cada dato). Quitar o cambiar un método o un campo es un cambio incompatible que actualiza a todos los consumidores en la misma tarea.
+**Estabilidad:** la interfaz crece agregando métodos o campos opcionales (la ficha completa de REQ-RED-035 llega con T1-14; los PaN y las OdA cercanas con las tareas que cargan cada dato). Quitar o cambiar un método o un campo es un cambio incompatible que actualiza a todos los consumidores en la misma tarea.
 
 ## Progresivas y la red a una fecha
 
@@ -262,7 +283,7 @@ Lo publica el alta de un segmento de una capa (`registrarSegmentoDeCapa`, T1-07)
 | `kmDesde` | number | Progresiva de inicio |
 | `kmHasta` | number | Progresiva de fin (puede ser menor que `kmDesde`) |
 | `valor` | object | El valor de la capa (ver «Capas de atributos y clase de vía») |
-| `origen` | `{ tipo: "anexo-iii", linea, archivo, pagina, fila }` \| null | La fila del anexo III de la que sale; `null` en un alta |
+| `origen` | `{ tipo: "anexo-iii" \| "activos-lineales", linea, archivo, pagina, fila }` \| null | La fila del anexo III o del listado de activos lineales (desde T1-08) de la que sale; `null` en un alta |
 | `vigenteDesde` | string | Desde cuándo rige (inclusive) |
 | `vigenteHasta` | string \| null | Su baja (exclusive) |
 | `cambio` | `{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }` | El cambio que lo respalda |
@@ -278,5 +299,41 @@ Reservados: ninguno.
 ### `red-ferroviaria.anexo-iii-importado` · versión 1
 
 Lo publica la importación de las tablas de clase de vía del anexo III (`importarAnexoIII`, T1-07). Datos: `importacionId`, `linea`, `archivo`, `huella` (SHA-256 del contenido), `vigenteDesde`, `filas` (`{ leidas, cargadas, observadas, rechazadas }`) y `segmentosNuevos` (los segmentos de todas las capas que cargó esta vez; 0 si el archivo ya estaba cargado). El informe completo queda en `importaciones`.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.activos-lineales-importados` · versión 1
+
+Lo publica la importación de un listado de activos lineales (`importarActivosLineales`, T1-08). Lo usan el plan de mantenimiento y los módulos que cachean la superestructura. Datos (`DatosActivosLinealesImportados` de `src/contratos.ts`): `importacionId`, `linea`, `archivo`, `huella` (SHA-256 del contenido), `vigenteDesde`, `filas` (`{ leidas, cargadas, observadas, rechazadas }`) y `segmentosNuevos` (los segmentos de superestructura que cargó esta vez; 0 si el archivo ya estaba cargado). El informe completo queda en `importaciones`.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.zona-registrada` · versión 1
+
+Lo publica el alta de una zona de vía (`registrarZona`, T1-08). Lo usa el registro de inspecciones de vía (MAN). Datos (`ZonaDeLaRed` de `src/contratos.ts`):
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `zonaId` | string | Id de la zona |
+| `linea` | string | Línea |
+| `codigo` | string | Código de la zona en la línea (`division-31`) |
+| `nombre` | string | Nombre (la división) |
+| `fuente` | string | De dónde sale la zona |
+| `limites` | `{ ramal, kmDesde, kmHasta }[]` | Los límites por ramal y km |
+| `vigenteDesde` | string | Desde cuándo rige (inclusive) |
+| `vigenteHasta` | string \| null | Su baja (exclusive) |
+| `cambio` | `{ vigenteDesde, acto, actoFecha, fundamento, autor, retroactivo }` | El cambio que la respalda |
+
+Reservados: ninguno.
+
+### `red-ferroviaria.limites-de-zona-cambiados` · versión 1
+
+Lo publica el cambio de los límites de una zona (`cambiarLimitesDeZona`, T1-08). Datos: `zonaId`, `linea`, `anterior` (la versión que deja de regir, con su baja) y `nueva` (la versión que rige desde la fecha del cambio, con el cambio que la respalda), ambas `ZonaDeLaRed`.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.carga-de-zonas-cerrada` · versión 1
+
+Lo publica el cierre de la carga de las zonas de una línea (`cerrarCargaDeZonas`, T1-08): desde ahí MAN puede tomar el registro por zona como completo a esa fecha. Datos (`CierreDeZonas` de `src/contratos.ts`): `cierreId`, `linea`, `fecha`, `zonas` (las zonas vigentes de la línea ese día), `kmOperativos` (los km operativos de la línea, todos con zona) y `actor`.
 
 Reservados: ninguno.

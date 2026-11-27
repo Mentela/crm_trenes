@@ -166,9 +166,56 @@ export type TablasDeRedFerroviaria = {
     km_hasta: Km;
     valor: ColumnType<unknown, string, never>;
     fila_del_anexo_iii_id: ColumnType<string | null, string | null | undefined, never>;
+    /** La fila del listado de activos lineales de la que sale el segmento de superestructura (REQ-RED-011). */
+    fila_de_activos_lineales_id: ColumnType<string | null, string | null | undefined, never>;
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Filas cargadas de los listados de activos lineales del anexo 1 de cada línea (REQ-RED-011). */
+  "red_ferroviaria.filas_de_activos_lineales": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    observaciones: ColumnType<string[], string[], never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Zonas de vía de cada línea para el registro de inspecciones (REQ-RED-021). */
+  "red_ferroviaria.zonas": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    codigo: ColumnType<string, string, never>;
+    nombre: ColumnType<string, string, never>;
+    fuente: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Límites por ramal y km de cada versión de una zona (REQ-RED-021). */
+  "red_ferroviaria.limites_de_zona": {
+    id: GeneratedAlways<string>;
+    zona_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Cierres de la carga de las zonas de una línea a una fecha (REQ-RED-021). */
+  "red_ferroviaria.cierres_de_zonas": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    fecha: Fecha;
+    zonas: ColumnType<number, number, never>;
+    km_operativos: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

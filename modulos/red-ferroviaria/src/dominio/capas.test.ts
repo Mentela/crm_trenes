@@ -104,6 +104,25 @@ describe("validarSegmentoDeCapa", () => {
   });
 });
 
+describe("validarSegmentoDeCapa: superestructura sin dato", () => {
+  it("REQ-RED-011: un campo de la superestructura puede quedar «sin dato» con su texto original, nunca vacío a secas", () => {
+    const valor = {
+      durmiente: "Madera",
+      balasto: { sinDato: true, texto: "No Informa" },
+      barra: { sinDato: true, texto: "" },
+    };
+    expect(
+      validarSegmentoDeCapa(datos({ capa: "superestructura", valor } as Partial<DatosDeSegmentoDeCapa>)).valor,
+    ).toEqual(valor);
+    for (const malo of [{ balasto: "" }, { balasto: { sinDato: false, texto: "x" } }, { balasto: { sinDato: true } }]) {
+      const error = errorDe(() =>
+        validarSegmentoDeCapa(datos({ capa: "superestructura", valor: malo } as Partial<DatosDeSegmentoDeCapa>)),
+      );
+      expect(error.errores?.map((e) => e.campo)).toEqual(["valor"]);
+    }
+  });
+});
+
 describe("buscarSegmentoSuperpuesto", () => {
   it("REQ-RED-008: dos segmentos vigentes de la misma capa no se superponen en un ramal; los contiguos valen", () => {
     const existentes = [segmento("velocidad", 0, 10)];
