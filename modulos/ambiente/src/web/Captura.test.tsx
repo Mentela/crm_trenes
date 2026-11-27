@@ -96,6 +96,20 @@ describe("captura de campo de un punto de la línea de base", () => {
     expect(within(lista).getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it("REQ-AMB-001: un archivo que no es JPEG ni PNG no se previsualiza y no deja guardar", async () => {
+    const usuario = userEvent.setup({ applyAccept: false });
+    capturarPunto();
+    const gif = new File([new Uint8Array([0x47, 0x49, 0x46])], "plano.gif", {
+      type: "image/gif",
+      lastModified: SACADA,
+    });
+    await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), gif);
+    const lista = await screen.findByRole("list", { name: "Fotos adjuntas" });
+    expect(within(lista).queryByRole("img")).toBeNull();
+    await usuario.click(screen.getByRole("button", { name: "Guardar punto" }));
+    expect(screen.getByText("plano.gif: tiene que ser una foto JPEG o PNG.")).toBeTruthy();
+  });
+
   it("REQ-AMB-001: sin conexión, queda en la cola como pendiente con la hora y la posición de la captura", async () => {
     conConexion(false);
     const usuario = userEvent.setup();

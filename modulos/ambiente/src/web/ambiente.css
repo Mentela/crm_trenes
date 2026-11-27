@@ -157,6 +157,7 @@
 }
 
 .ambiente-foto__miniatura {
+  display: block;
   width: var(--esp-18);
   height: var(--esp-18);
   object-fit: cover;
@@ -247,9 +248,11 @@
   color: var(--alerta-tinta);
 }
 
-/* Las regiones de estado están siempre en la página (para que se anuncien) y se ven solo con un mensaje. */
+/* Las regiones de estado están siempre en la página y en el árbol de accesibilidad (si no, el lector de pantalla no
+   anuncia el mensaje cuando llega); vacías, no ocupan lugar. */
 
 .ambiente-captura__resultado:empty,
 .ambiente-cola__estado:empty {
-  display: none;
+  padding: 0;
+  border: 0;
 }

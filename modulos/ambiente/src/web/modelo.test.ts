@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { EntradaDeCola } from "@crm/ui";
 import { describe, expect, it } from "vitest";
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
@@ -268,6 +270,32 @@ describe("modelo de la app de campo de la línea de base", () => {
     it("escribe las fechas como dd/mm/aaaa", () => {
       expect(fechaCorta("2026-11-27")).toBe("27/11/2026");
     });
+  });
+
+  it("de dominio/ solo importa reglas puras, que no arrastran node:crypto ni otros paquetes al navegador", () => {
+    const carpeta = import.meta.dirname;
+    const importados = (archivo: string) =>
+      [...readFileSync(archivo, "utf8").matchAll(/^import\s+(?!type\b)[^;]*?from\s+"([^"]+)"/gms)].map(
+        (m) => m[1] ?? "",
+      );
+    const fuentes = readdirSync(carpeta).filter((f) => /\.tsx?$/.test(f) && !/\.test(-utils)?\.tsx?$/.test(f));
+    const prohibidos: string[] = [];
+    const vistos = new Set<string>();
+    const revisarDominio = (archivo: string) => {
+      if (vistos.has(archivo)) return;
+      vistos.add(archivo);
+      for (const origen of importados(archivo)) {
+        if (origen.startsWith("./")) revisarDominio(path.join(path.dirname(archivo), origen));
+        else prohibidos.push(`${path.basename(archivo)}: ${origen}`);
+      }
+    };
+    for (const archivo of fuentes) {
+      for (const origen of importados(path.join(carpeta, archivo))) {
+        if (/^\.\.\/(aplicacion|db|http)\/|^@crm\/(?!ui$)/.test(origen)) prohibidos.push(`${archivo}: ${origen}`);
+        if (origen.startsWith("../dominio/")) revisarDominio(path.join(carpeta, origen));
+      }
+    }
+    expect(prohibidos).toEqual([]);
   });
 
   describe("ubicaciones que ofrece el formulario", () => {

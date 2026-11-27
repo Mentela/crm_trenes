@@ -118,6 +118,9 @@ function leerArchivo(archivo: File): Promise<Uint8Array> {
   });
 }
 
+/** Solo se previsualiza lo que es una foto de la línea de base (JPEG o PNG); el resto se rechaza al guardar. */
+const esFoto = (foto: FotoCapturada) => (TIPOS_DE_FOTO as readonly string[]).includes(foto.tipo);
+
 const coordenada = (n: number) => n.toFixed(5).replace(".", ",");
 const DE = { archivo: "de la foto", dispositivo: "del teléfono" } as const;
 
@@ -125,11 +128,15 @@ function FotoDeLaLista({ foto, numero, alQuitar }: { foto: FotoCapturada; numero
   const captura = capturaDeFoto(foto);
   return (
     <li className="ambiente-foto">
-      <img
-        className="ambiente-foto__miniatura"
-        src={`data:${foto.tipo};base64,${foto.contenido}`}
-        alt={`Foto ${numero}: ${foto.nombre}`}
-      />
+      {esFoto(foto) ? (
+        <img
+          className="ambiente-foto__miniatura"
+          src={`data:${foto.tipo};base64,${foto.contenido}`}
+          alt={`Foto ${numero}: ${foto.nombre}`}
+        />
+      ) : (
+        <span className="ambiente-foto__miniatura" aria-hidden="true" />
+      )}
       <div className="ambiente-foto__datos">
         <span className="ambiente-foto__nombre">{foto.nombre}</span>
         {captura.tomadaEn && captura.posicion && captura.origenFecha && captura.origenPosicion ? (
