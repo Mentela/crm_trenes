@@ -5,9 +5,11 @@
 import type { Evento } from "@crm/eventos";
 import type { OrigenDeCaptura } from "./dominio/captura.ts";
 import type { TipoDePasivo } from "./dominio/catalogos.ts";
+import type { ResultadoDeActo } from "./dominio/versiones.ts";
 
 export type { OrigenDeCaptura } from "./dominio/captura.ts";
 export type { TipoDePasivo } from "./dominio/catalogos.ts";
+export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_AMBIENTE = {
@@ -15,6 +17,9 @@ export const EVENTOS_DE_AMBIENTE = {
   puntoDeLineaDeBaseActualizado: { tipo: "ambiente.punto-de-linea-de-base-actualizado", version: 1 },
   pasivoDeLineaDeBaseRegistrado: { tipo: "ambiente.pasivo-de-linea-de-base-registrado", version: 1 },
   pasivoDeLineaDeBaseActualizado: { tipo: "ambiente.pasivo-de-linea-de-base-actualizado", version: 1 },
+  lineaDeBaseCongelada: { tipo: "ambiente.linea-de-base-congelada", version: 1 },
+  actoDeLaAcRegistrado: { tipo: "ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado", version: 1 },
+  relojDeLaLineaDeBaseAvisado: { tipo: "ambiente.reloj-de-la-linea-de-base-avisado", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -77,4 +82,52 @@ export type EventoPasivoDeLineaDeBaseRegistrado = Evento<
 export type EventoPasivoDeLineaDeBaseActualizado = Evento<
   "ambiente.pasivo-de-linea-de-base-actualizado",
   DatosPasivoDeLineaDeBase & Cambios
+>;
+
+/** Una versión congelada de la línea de base de una empresa en una línea (REQ-AMB-003). */
+export type DatosLineaDeBaseCongelada = {
+  versionId: string;
+  empresaId: string;
+  linea: string;
+  /** Número correlativo de la versión en la línea, desde 1. */
+  numero: number;
+  /** SHA-256 del JSON canónico de puntos, pasivos y fotos. */
+  huella: string;
+  cantidadDePuntos: number;
+  cantidadDePasivos: number;
+  cantidadDeFotos: number;
+  /** ISO 8601 con zona horaria. */
+  congeladaEn: string;
+  conservarHasta: string;
+};
+
+export type DatosActoDeLaAc = {
+  actoId: string;
+  versionId: string;
+  empresaId: string;
+  linea: string;
+  numero: number;
+  huella: string;
+  resultado: ResultadoDeActo;
+  /** `AAAA-MM-DD`: fecha del acto de la AC. */
+  fecha: string;
+  referencia: string;
+};
+
+export type DatosRelojDeLaLineaDeBase = {
+  empresaId: string;
+  linea: string;
+  estado: "por_vencer" | "vencido";
+  /** ISO 8601: la TdP configurada. */
+  vence: string;
+};
+
+export type EventoLineaDeBaseCongelada = Evento<"ambiente.linea-de-base-congelada", DatosLineaDeBaseCongelada>;
+export type EventoActoDeLaAcRegistrado = Evento<
+  "ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado",
+  DatosActoDeLaAc
+>;
+export type EventoRelojDeLaLineaDeBaseAvisado = Evento<
+  "ambiente.reloj-de-la-linea-de-base-avisado",
+  DatosRelojDeLaLineaDeBase
 >;

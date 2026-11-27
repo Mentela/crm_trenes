@@ -3,7 +3,7 @@
 import type { Almacen } from "@crm/archivos";
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, nuevoId, prohibido } from "@crm/nucleo";
+import { ErrorDeDominio, nuevoId, prohibido, type Reloj } from "@crm/nucleo";
 import { type Conexion, type Coordenadas, kmACoordenada, ramalSinEje } from "@crm/red";
 import type { FotoPublicada, OrigenDeCaptura } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -19,6 +19,8 @@ export type DependenciasDeLineaDeBase = {
   almacen: Almacen;
   /** TdP y fin de la concesión, de la configuración de la app. */
   concesion: Concesion;
+  /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
+  reloj?: Reloj;
 };
 
 /** Una foto tal como llega al caso de uso: su contenido y lo que mandó el dispositivo que la tomó. */
@@ -192,16 +194,19 @@ export async function fotosDe(db: Db | Trx, de: { puntoId: string } | { pasivoId
  * Condición SQL del alcance del usuario (empresa, línea y ramal; contrato 7.2.10.2), para filtrar un listado en la
  * consulta y no después. Una dimensión restringida a una lista vacía no deja ver nada.
  */
-export function condicionDeAlcance(alcance: Alcance, alias: string) {
+export function condicionDeAlcance(alcance: Alcance, alias: string, opciones: { sinRamal?: boolean } = {}) {
   const partes = (
     [
       [alcance.empresas, "empresa_id"],
       [alcance.lineas, "linea"],
       [alcance.ramales, "ramal"],
     ] as const
-  ).flatMap(([ambito, columna]) =>
-    ambito === SIN_RESTRICCION ? [] : [sql<boolean>`${sql.ref(`${alias}.${columna}`)} = any(${[...ambito]}::text[])`],
-  );
+  ).flatMap(([ambito, columna]) => {
+    if (ambito === SIN_RESTRICCION) return [];
+    // Un registro de toda la línea (sin ramal) no lo ve quien está restringido a algunos ramales, como en `exigir`.
+    if (columna === "ramal" && opciones.sinRamal) return [sql<boolean>`false`];
+    return [sql<boolean>`${sql.ref(`${alias}.${columna}`)} = any(${[...ambito]}::text[])`];
+  });
   return partes.length ? sql<boolean>`(${sql.join(partes, sql` and `)})` : sql<boolean>`true`;
 }
 
