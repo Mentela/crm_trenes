@@ -327,6 +327,16 @@ describe("datos personales reservados del suceso", () => {
     );
     expect(rows[0]?.comentario).toMatch(/^reservado\b/);
     const general = await base.dbApp.selectFrom("sucesos.sucesos").selectAll().where("id", "=", SUCESO).execute();
+    // El suceso está (no es un falso negativo de una consulta vacía), pero sin los datos de su conductor.
+    expect(general).toHaveLength(1);
+    expect(general[0]?.numero).toBe("BEL-2027-0001");
     expect(JSON.stringify(general)).not.toMatch(/Juan Pérez|20123456|L-4512/);
+    // Los datos siguen guardados, en su tabla reservada.
+    const reservados = await base.dbApp
+      .selectFrom("sucesos.personas_del_suceso")
+      .select(["rol", "legajo"])
+      .where("suceso_id", "=", SUCESO)
+      .execute();
+    expect(reservados).toEqual([{ rol: "conductor", legajo: "L-4512" }]);
   });
 });
