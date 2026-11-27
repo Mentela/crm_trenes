@@ -7,6 +7,7 @@ export {
   type ResultadoDeActivosLineales,
   superestructuraSinDato,
 } from "./activosLineales.ts";
+export { importarCoordenadasDelAnexo2, type ResultadoDelAnexo2 } from "./anexo2.ts";
 export { importarAnexoIII, type ResultadoDelAnexoIII } from "./anexoIII.ts";
 export {
   atributosALaFecha,
@@ -17,10 +18,12 @@ export {
   segmentosDeCapaALaFecha,
   versionesDelSegmento,
 } from "./capas.ts";
+export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
 export { cambiarProgresivas } from "./progresivas.ts";
+export { estacionesCercanas, puntosALaFecha, registrarPunto } from "./puntos.ts";
 export { traducirUbicacion, tramosALaFecha, type UbicacionTraducida, versionesDelTramo } from "./redALaFecha.ts";
 export { tramosOperativosALaFecha } from "./redOperativa.ts";
 export { type ContextoDeEscritura, registrarTramo } from "./tramos.ts";

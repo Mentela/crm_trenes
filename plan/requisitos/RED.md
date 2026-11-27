@@ -112,7 +112,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia (la publicación de los desvíos habilitados es de WEB)
 - Criterio de aceptación: Cada punto tiene tipo, nombre, ramal y km, y los patios sus km de inicio y fin de límite; un desvío particular tiene empalme (ramal y km), titular y fechas de habilitación y baja; la consulta «desvíos particulares habilitados a una fecha» devuelve solo los vigentes ese día; las coordenadas en grados, minutos y segundos del anexo 2 se convierten a decimales y se guardan junto a las originales
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-013 · Inventario de pasos a nivel
 

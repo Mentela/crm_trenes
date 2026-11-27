@@ -4,6 +4,7 @@
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
 import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
+import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
 import { situacionesALaFecha } from "./aplicacion/situacion.ts";
@@ -12,6 +13,7 @@ import type {
   AsignacionesDeRed,
   AtributoDelKm,
   Conexion,
+  ConsultaDeCercania,
   ConsultaDeUbicacion,
   ConsultasDeRed,
   JurisdiccionDeLaUbicacion,
@@ -132,12 +134,18 @@ async function jurisdiccion(
   });
 }
 
-/** La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`. */
-export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): ConsultasDeRed {
+/**
+ * La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`, con todos sus métodos
+ * (también los opcionales de la interfaz, como `estacionesCercanas`).
+ */
+export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Required<ConsultasDeRed> {
   const empresaConcesionaria = opciones.empresaConcesionaria ?? EMPRESA_CONCESIONARIA;
   return Object.freeze({
     tramo: (conexion: Conexion, consulta: ConsultaDeUbicacion) => tramo(conexion, consulta, empresaConcesionaria),
     jurisdiccion,
+    // REQ-RED-012: las estaciones, apeaderos, puertos y patios del ramal a menos de la distancia pedida.
+    estacionesCercanas: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
+      congelar(await estacionesCercanas(conexion, consulta)),
   });
 }
 

@@ -7,6 +7,8 @@ import type { ColumnType, Generated, GeneratedAlways } from "kysely";
 type Km = ColumnType<string, string | number, never>;
 /** `date`: se escribe 'AAAA-MM-DD'; se lee con `::text` para no pasar por la zona horaria. */
 type Fecha = ColumnType<Date | string, string, never>;
+/** Los listados del pliego que se importan (`importaciones.listado`). */
+type ListadoImportado = "ramales" | "anexo-iii" | "activos-lineales" | "anexo-2";
 
 export type TablasDeRedFerroviaria = {
   "red_ferroviaria.tramos": {
@@ -75,7 +77,7 @@ export type TablasDeRedFerroviaria = {
   "red_ferroviaria.importaciones": {
     id: GeneratedAlways<string>;
     linea: ColumnType<string, string, never>;
-    listado: ColumnType<"ramales" | "anexo-iii", "ramales" | "anexo-iii", never>;
+    listado: ColumnType<ListadoImportado, ListadoImportado, never>;
     archivo: ColumnType<string, string, never>;
     huella: ColumnType<string, string, never>;
     vigente_desde: Fecha;
@@ -216,6 +218,48 @@ export type TablasDeRedFerroviaria = {
     zonas: ColumnType<number, number, never>;
     km_operativos: ColumnType<string, string, never>;
     actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Atributos de las estaciones, apeaderos, puertos y patios de `red.estaciones` (REQ-RED-012). */
+  "red_ferroviaria.puntos_de_la_red": {
+    id: GeneratedAlways<string>;
+    estacion_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    patio_km_inicio: ColumnType<string | null, string | null, never>;
+    patio_km_fin: ColumnType<string | null, string | null, never>;
+    fuente: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Posición de cada estación del anexo 2, original y en grados decimales (REQ-RED-012). */
+  "red_ferroviaria.coordenadas_de_puntos": {
+    id: GeneratedAlways<string>;
+    estacion_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    latitud_original: ColumnType<string, string, never>;
+    longitud_original: ColumnType<string, string, never>;
+    latitud: ColumnType<string, string | number, never>;
+    longitud: ColumnType<string, string | number, never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Desvíos particulares: empalme, titular, habilitación y baja (REQ-RED-012). */
+  "red_ferroviaria.desvios_particulares": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    titular: ColumnType<string, string, never>;
+    descripcion: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

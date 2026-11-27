@@ -32,6 +32,8 @@ export const MOTIVOS_DE_CARGA = [
   "ramal-desconocido",
   "valor-no-reconocido",
   "sin-dato",
+  "coordenada-invalida",
+  "punto-desconocido",
 ] as const;
 export type MotivoDeCarga = (typeof MOTIVOS_DE_CARGA)[number];
 
