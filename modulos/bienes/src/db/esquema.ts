@@ -53,4 +53,62 @@ export type TablasDeBienes = {
     vigente_desde: Fija<Date | string>;
     vigente_hasta: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
   };
+  /** REQ-BIE-003: un relevamiento por bien transferido. La empresa y el bien no cambian. */
+  "bienes.relevamientos": {
+    id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    existencia: string;
+    estado_fisico: string | null;
+    estado_juridico: string | null;
+    contratos_y_gravamenes: ColumnType<unknown, string, string>;
+    fecha: ColumnType<string | null, string | null, string | null>;
+    responsable: string | null;
+    version: ColumnType<number, number | undefined, number>;
+    registrado_por: Fija<string>;
+    registrado_en: Fija<Date | string>;
+    actualizado_por: string;
+    actualizado_en: Instante;
+  };
+  /** REQ-BIE-004: una ocupación de un inmueble, con su zona y su carácter. */
+  "bienes.ocupaciones": {
+    id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: string;
+    ramal: string | null;
+    zona_poligono: ColumnType<unknown, string | null, string | null>;
+    zona_ramal: string | null;
+    zona_km_desde: ColumnType<string | null, number | null, number | null>;
+    zona_km_hasta: ColumnType<string | null, number | null, number | null>;
+    caracter: string;
+    detalle: string | null;
+    desde: ColumnType<string | null, string | null, string | null>;
+    liberada_el: ColumnType<string | null, string | null, string | null>;
+    version: ColumnType<number, number | undefined, number>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    actualizada_por: string;
+    actualizada_en: Instante;
+  };
+  /** REQ-BIE-004: la identidad del ocupante. Tabla `reservado` (Ley 25.326): ninguna ruta de T1-44 la lee. */
+  "bienes.ocupantes": {
+    ocupacion_id: Fija<string>;
+    empresa_id: Fija<string>;
+    identidad: string | null;
+    registrado_por: Fija<string>;
+    registrado_en: Fija<Date | string>;
+    actualizado_por: string;
+    actualizado_en: Instante;
+  };
+  /** REQ-BIE-003: avisos del reloj del informe conjunto, uno por empresa, línea y estado. */
+  "bienes.avisos_informe_conjunto": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    estado: Fija<string>;
+    vence: Fija<Date | string>;
+    sin_relevar: Fija<number>;
+    registrado_en: Fija<Date | string>;
+  };
 };
