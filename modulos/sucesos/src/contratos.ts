@@ -216,6 +216,8 @@ export type DatosExpediente = Recurso & {
   conOperador: boolean;
   conDanos: boolean;
   pasoANivel: "regular" | "cruce_irregular" | null;
+  /** Empresa operadora del tren: solo un usuario suyo firma por el operador (SO-PE-001 V.5). */
+  empresaOperadora: string | null;
   version: number;
 };
 

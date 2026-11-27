@@ -1,7 +1,7 @@
 // Documentos y firmas que exige el expediente de cada suceso y cuándo se puede presentar o cerrar, migrado de la
 // demo (domain/expediente.ts). Fuentes: SO-PE-001 V.1.6 a V.1.11, V.2.5, V.3.3, V.3.7, V.4 y V.5, formularios /02 a
 // /05; SO-001 IV.4.5; técnico 8.3.6. Las definiciones de campos de cada formulario (editor e impresión) no van acá.
-import { ErrorDeDominio } from "@crm/nucleo";
+import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { subtipo as buscarSubtipo, type Categoria, type Clase } from "./catalogos.ts";
 
 export type TipoDeDocumento =
@@ -175,6 +175,40 @@ export function validarFirmante(tipo: TipoDeDocumento, firmante: Firmante): void
       },
     ],
   });
+}
+
+/** Los cargos que firma el operador ferroviario; todos los demás los firma el concesionario. */
+export const CARGOS_DEL_OPERADOR: readonly Firmante[] = ["operador"];
+
+/** Quien pone la firma: su empresa y sus roles (los del token). */
+export type QuienFirma = { empresa: string; roles: readonly string[] };
+
+/** Las dos empresas del suceso: la dueña del suceso (el concesionario) y la operadora, si la registró el expediente. */
+export type PartesDelSuceso = { empresaDelSuceso: string; empresaOperadora: string | null };
+
+/**
+ * La firma queda atada a quien la pone, no solo al cargo que se declara (SO-001 IV.4.5 y SO-PE-001 V.5: el acta la
+ * firman los responsables de las dos empresas). El cargo del operador lo firma un usuario con rol `operador` de la
+ * empresa operadora que registró el expediente; los demás cargos, un usuario con rol `concesionario` de la empresa del
+ * suceso. Que cada cargo lo firme la persona que lo ocupa (los cuatro jefes del /02, el responsable del concesionario)
+ * pide roles funcionales que la identidad todavía no tiene: ADR 0013 (Propuesta).
+ */
+export function validarQuienFirma(firmante: Firmante, quien: QuienFirma, partes: PartesDelSuceso): void {
+  if (CARGOS_DEL_OPERADOR.includes(firmante)) {
+    if (partes.empresaOperadora === null) {
+      throw new ErrorDeDominio({
+        codigo: "expediente-sin-operadora",
+        titulo: "El expediente no registra la empresa operadora",
+        errores: [
+          { campo: "empresaOperadora", mensaje: "Registrá en el expediente la empresa operadora antes de que firme" },
+        ],
+      });
+    }
+    if (quien.roles.includes("operador") && quien.empresa === partes.empresaOperadora) return;
+    throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario de la empresa operadora del suceso`);
+  }
+  if (quien.roles.includes("concesionario") && quien.empresa === partes.empresaDelSuceso) return;
+  throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario del concesionario dueño del suceso`);
 }
 
 /** Lo que el expediente necesita saber del suceso. */

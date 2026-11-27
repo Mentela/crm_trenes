@@ -21,8 +21,10 @@ import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Categoria, Clase } from "../dominio/catalogos.ts";
 import {
+  CARGOS_DEL_OPERADOR,
   DOCUMENTOS_DEL_EXPEDIENTE,
   type Faltante,
+  FIRMANTES,
   type Firmante,
   faltantesDelExpediente,
   requisitosDelExpediente,
@@ -30,6 +32,7 @@ import {
   type TipoDeDocumento,
   validarExpediente,
   validarFirmante,
+  validarQuienFirma,
 } from "../dominio/expediente.ts";
 import {
   actorDe,
@@ -55,6 +58,8 @@ export type DatosDelExpediente = {
   conOperador: boolean;
   conDanos: boolean;
   pasoANivel: PasoANivel | null;
+  /** La empresa operadora del tren (SO-PE-001 V.5): solo un usuario suyo firma por el operador. */
+  empresaOperadora?: string | null;
 };
 
 export type CambiosDelExpediente = Partial<DatosDelExpediente> & { version: number };
@@ -112,6 +117,7 @@ export type RequisitoDelExpediente = {
 };
 
 export type Expediente = DatosDelExpediente & {
+  empresaOperadora: string | null;
   id: string;
   sucesoId: string;
   numero: string;
@@ -212,18 +218,58 @@ async function sucesoAutorizado(
   return suceso;
 }
 
-/** El suceso de un documento, autorizado; 404 si el documento no existe o es de otro alcance. */
-async function documentoAutorizado(db: Db | Trx, usuario: Usuario, accion: "leer" | "escribir", documentoId: string) {
+const es404 = (error: unknown) => error instanceof ErrorDeDominio && error.estado === 404;
+
+/** La empresa operadora que registró el expediente del suceso, si la hay. */
+async function empresaOperadoraDe(db: Db | Trx, sucesoId: string) {
+  const fila = await db
+    .selectFrom("sucesos.expedientes_del_suceso")
+    .select("empresa_operadora")
+    .where("suceso_id", "=", sucesoId)
+    .executeTakeFirst();
+  return fila?.empresa_operadora ?? null;
+}
+
+/**
+ * El suceso de un documento, autorizado; 404 si el documento no existe o es de otro alcance.
+ *
+ * Con `delOperador`, un usuario con rol `operador` de la empresa operadora que registró el expediente también llega a
+ * los documentos que llevan su firma (el acta conjunta y el informe conjunto final; SO-001 IV.4.5 y SO-PE-001 V.5),
+ * con su alcance de línea y ramal sobre el suceso. Al resto del suceso y del expediente no llega (contrato 7.2.10.2).
+ */
+async function documentoAutorizado(
+  db: Db | Trx,
+  usuario: Usuario,
+  accion: "leer" | "escribir",
+  documentoId: string,
+  opciones: { delOperador?: boolean } = {},
+) {
   const documento = await db
     .selectFrom("sucesos.documentos_del_suceso")
     .select(["id", "suceso_id", "tipo", "reservado", "registrado_por", "registrado_en"])
     .where("id", "=", documentoId)
     .executeTakeFirst();
   if (!documento) throw noEncontrado("Documento", documentoId);
-  const suceso = await sucesoAutorizado(db, usuario, accion, documento.suceso_id, {
-    tipo: "Documento",
-    id: documentoId,
-  });
+  const pedido = { tipo: "Documento", id: documentoId };
+  try {
+    return { documento, suceso: await sucesoAutorizado(db, usuario, accion, documento.suceso_id, pedido) };
+  } catch (error) {
+    const loFirmaElOperador = DOCUMENTOS_DEL_EXPEDIENTE[documento.tipo].firmas.some((f) =>
+      CARGOS_DEL_OPERADOR.includes(f),
+    );
+    if (!opciones.delOperador || !loFirmaElOperador || !usuario.roles.includes("operador") || !es404(error)) {
+      throw error;
+    }
+  }
+  const empresaOperadora = await empresaOperadoraDe(db, documento.suceso_id);
+  if (empresaOperadora === null || empresaOperadora !== usuario.empresa) throw noEncontrado(pedido.tipo, pedido.id);
+  const suceso = await consultaDelSuceso(db).where("s.id", "=", documento.suceso_id).executeTakeFirstOrThrow();
+  try {
+    exigir(usuario, accion, { ...alcanceDe(suceso), empresa: empresaOperadora });
+  } catch (error) {
+    if (es404(error)) throw noEncontrado(pedido.tipo, pedido.id);
+    throw error;
+  }
   return { documento, suceso };
 }
 
@@ -256,6 +302,7 @@ const consultaDelExpediente = (db: Db | Trx) =>
       "e.con_operador",
       "e.con_danos",
       "e.paso_a_nivel",
+      "e.empresa_operadora",
       "e.version",
       "e.presentado_en",
       "e.presentado_por",
@@ -413,6 +460,7 @@ async function armarExpediente(db: Db | Trx, s: SucesoDelExpediente, e: FilaDelE
     conOperador: e.con_operador,
     conDanos: e.con_danos,
     pasoANivel: e.paso_a_nivel,
+    empresaOperadora: e.empresa_operadora,
     version: e.version,
     presentadoEn: e.presentado_en ? iso(e.presentado_en) : null,
     presentadoPor: e.presentado_por,
@@ -464,6 +512,7 @@ const datosAuditados = (e: Expediente) => ({
   conOperador: e.conOperador,
   conDanos: e.conDanos,
   pasoANivel: e.pasoANivel,
+  empresaOperadora: e.empresaOperadora,
   version: e.version,
   presentadoEn: e.presentadoEn,
   presentadoPor: e.presentadoPor,
@@ -475,8 +524,19 @@ const datosDelEvento = (s: SucesoDelExpediente, e: Expediente) => ({
   conOperador: e.conOperador,
   conDanos: e.conDanos,
   pasoANivel: e.pasoANivel,
+  empresaOperadora: e.empresaOperadora,
   version: e.version,
 });
+
+/** La empresa operadora es otra que la del suceso: el concesionario no firma por el operador (SO-PE-001 V.5). */
+function validarEmpresaOperadora(suceso: SucesoDelExpediente, empresaOperadora: string | null | undefined) {
+  if (empresaOperadora === undefined || empresaOperadora === null || empresaOperadora !== suceso.empresa_id) return;
+  throw new ErrorDeDominio({
+    codigo: "empresa-operadora-invalida",
+    titulo: "La empresa operadora no puede ser la del suceso",
+    errores: [{ campo: "empresaOperadora", mensaje: "El acta conjunta la firman dos empresas distintas" }],
+  });
+}
 
 // --- Casos de uso del expediente ----------------------------------------------------------------------------------
 
@@ -489,6 +549,7 @@ export async function abrirExpediente(
 ): Promise<Expediente> {
   return enTransaccion(deps.db, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    validarEmpresaOperadora(suceso, datos.empresaOperadora);
     const id = nuevoId("exp");
     await sinDuplicado(
       trx
@@ -499,6 +560,7 @@ export async function abrirExpediente(
           con_operador: datos.conOperador,
           con_danos: datos.conDanos,
           paso_a_nivel: datos.pasoANivel,
+          empresa_operadora: datos.empresaOperadora ?? null,
           conservar_hasta: conservarDe(deps),
           registrado_por: actorDe(usuario),
         })
@@ -542,18 +604,38 @@ export async function editarExpediente(
     if (!fila) throw noEncontrado("Expediente del suceso", sucesoId);
     if (fila.presentado_en) throw yaPresentado();
     if (cambios.version !== fila.version) throw versionCambiada();
+    validarEmpresaOperadora(suceso, cambios.empresaOperadora);
     const anterior = await armarExpediente(trx, suceso, fila);
     const pedidos = definidos({
       conOperador: cambios.conOperador,
       conDanos: cambios.conDanos,
       pasoANivel: cambios.pasoANivel,
+      empresaOperadora: cambios.empresaOperadora,
     });
+    if (pedidos.empresaOperadora !== undefined && pedidos.empresaOperadora !== fila.empresa_operadora) {
+      // Lo que ya firmó el operador lo firmó esa empresa: no se le cambia la empresa por debajo.
+      const firmadoPorElOperador = await trx
+        .selectFrom("sucesos.firmas_de_documento")
+        .select("id")
+        .where("suceso_id", "=", sucesoId)
+        .where("firmante", "in", [...CARGOS_DEL_OPERADOR])
+        .executeTakeFirst();
+      if (firmadoPorElOperador) {
+        throw new ErrorDeDominio({
+          codigo: "conflicto",
+          titulo: "El operador ya firmó",
+          estado: 409,
+          detalle: "La empresa operadora no cambia después de que firmó: sus firmas son de esa empresa",
+        });
+      }
+    }
     await trx
       .updateTable("sucesos.expedientes_del_suceso")
       .set({
         ...(pedidos.conOperador === undefined ? {} : { con_operador: pedidos.conOperador }),
         ...(pedidos.conDanos === undefined ? {} : { con_danos: pedidos.conDanos }),
         ...(pedidos.pasoANivel === undefined ? {} : { paso_a_nivel: pedidos.pasoANivel }),
+        ...(pedidos.empresaOperadora === undefined ? {} : { empresa_operadora: pedidos.empresaOperadora }),
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
@@ -862,8 +944,14 @@ export async function firmarDocumento(
   entrada: { firmante: Firmante; version: number },
 ): Promise<FirmaRegistrada> {
   return enTransaccion(deps.db, async (trx) => {
-    const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId);
+    const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId, {
+      delOperador: true,
+    });
     validarFirmante(documento.tipo, entrada.firmante);
+    validarQuienFirma(entrada.firmante, usuario, {
+      empresaDelSuceso: suceso.empresa_id,
+      empresaOperadora: await empresaOperadoraDe(trx, suceso.id),
+    });
     const vigente = await documentoVigente(trx, documentoId);
     if (vigente.version !== entrada.version) {
       throw new ErrorDeDominio({
@@ -880,6 +968,13 @@ export async function firmarDocumento(
         .where("id", "=", vigente.versionId)
         .executeTakeFirstOrThrow()
     ).huella;
+    const yaFirmo = await trx
+      .selectFrom("sucesos.firmas_de_documento")
+      .select("firmante")
+      .where("version_id", "=", vigente.versionId)
+      .where("firmado_por", "=", actorDe(usuario))
+      .executeTakeFirst();
+    if (yaFirmo && yaFirmo.firmante !== entrada.firmante) throw firmoOtroCargo(yaFirmo.firmante);
     const id = nuevoId("fir");
     await sinDuplicado(
       conflictoSiNoEsVigente(
@@ -897,7 +992,7 @@ export async function firmarDocumento(
           })
           .execute(),
       ),
-      `La versión ${vigente.version} ya tiene la firma de ese cargo`,
+      `La versión ${vigente.version} ya tiene la firma de ese cargo, o ya la firmaste con otro`,
     );
     const fila = await trx
       .selectFrom("sucesos.firmas_de_documento")
@@ -919,6 +1014,15 @@ export async function firmarDocumento(
     return firma;
   });
 }
+
+/** Una persona firma un solo cargo por versión: el acta conjunta no la completa una sola persona (SO-PE-001 V.5). */
+const firmoOtroCargo = (cargo: Firmante) =>
+  new ErrorDeDominio({
+    codigo: "conflicto",
+    titulo: "Ya firmaste esta versión con otro cargo",
+    estado: 409,
+    detalle: `Firmaste esta versión como ${FIRMANTES[cargo]}: cada cargo lo firma una persona distinta`,
+  });
 
 /** La base rechaza una firma sobre una versión que dejó de ser la vigente (una corrección concurrente): 409. */
 async function conflictoSiNoEsVigente<T>(trabajo: Promise<T>): Promise<T> {
@@ -943,7 +1047,7 @@ export async function leerDocumento(
   usuario: Usuario,
   documentoId: string,
 ): Promise<DocumentoConVersiones> {
-  await documentoAutorizado(deps.db, usuario, "leer", documentoId);
+  await documentoAutorizado(deps.db, usuario, "leer", documentoId, { delOperador: true });
   const vigente = await documentoVigente(deps.db, documentoId);
   const versiones = await versionesDe(deps.db, [documentoId], false);
   const firmas = await firmasDe(

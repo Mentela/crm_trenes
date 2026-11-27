@@ -50,6 +50,14 @@ const datosDelExpediente = {
   conOperador: { type: "boolean", description: "Un tren de un operador: exige el acta conjunta (SO-001 IV.4.5)" },
   conDanos: { type: "boolean", description: "Hubo daños: con terceros o corte de vía, exige la planilla /04" },
   pasoANivel,
+  empresaOperadora: {
+    type: ["string", "null"],
+    minLength: 1,
+    maxLength: 100,
+    pattern: "\\S",
+    description:
+      "Empresa operadora del tren: solo un usuario suyo, con rol operador, firma por el operador (SO-PE-001 V.5)",
+  },
 } as const;
 
 export const nuevoExpediente = {
@@ -187,6 +195,7 @@ export const expediente = {
     conOperador: { type: "boolean" },
     conDanos: { type: "boolean" },
     pasoANivel: textoONulo,
+    empresaOperadora: textoONulo,
     version: { type: "integer" },
     presentadoEn: textoONulo,
     presentadoPor: textoONulo,

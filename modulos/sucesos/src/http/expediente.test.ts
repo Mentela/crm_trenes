@@ -6,7 +6,14 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  operadorDe,
+  prepararEntorno,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -85,6 +92,9 @@ const expediente = async (usuario: Usuario, sucesoId: string) => {
 const presentar = (usuario: Usuario, sucesoId: string, version: number) =>
   pedir(usuario, "POST", `/sucesos/${sucesoId}/expediente/presentar`, { version });
 
+/** Otra persona del mismo concesionario: cada cargo lo firma alguien distinto. */
+const colegaDe = (usuario: Usuario, quien: string): Usuario => ({ ...usuario, id: `${usuario.id}-${quien}` });
+
 const camposDe = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
   (respuesta.json().errores ?? []).map((e) => e.campo);
 
@@ -150,11 +160,12 @@ describe("completitud del expediente", () => {
     expect(camposDe(vacio)).toEqual(["informe_descarrilamiento", "planilla_recursos"]);
 
     const informe = await documento(usuario, id, "informe_descarrilamiento");
+    // Cada jefe es una persona distinta: una misma persona no firma dos cargos de la misma versión.
     for (const firmante of ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica"]) {
-      await firmar(usuario, informe.id, firmante);
+      await firmar(colegaDe(usuario, firmante), informe.id, firmante);
     }
     const planilla = await documento(usuario, id, "planilla_recursos");
-    await firmar(usuario, planilla.id, "jefe_up");
+    await firmar(colegaDe(usuario, "jefe_up"), planilla.id, "jefe_up");
 
     const sinUnaFirma = await presentar(usuario, id, 1);
     expect(sinUnaFirma.statusCode).toBe(422);
@@ -171,7 +182,7 @@ describe("completitud del expediente", () => {
       }),
     ]);
 
-    await firmar(usuario, informe.id, "jefe_up");
+    await firmar(colegaDe(usuario, "jefe_up"), informe.id, "jefe_up");
     expect((await expediente(usuario, id)).completo).toBe(true);
     const presentado = await presentar(usuario, id, 1);
     expect(presentado.statusCode, presentado.body).toBe(200);
@@ -235,7 +246,8 @@ describe("completitud del expediente", () => {
 
   it("REQ-SUC-011: con operador, el acta conjunta con una sola firma queda pendiente y bloquea la presentación", async () => {
     const usuario = concesionarioDe("emp-exp-acta");
-    const id = await suceso(usuario, incidente(), { conOperador: true });
+    const operador = operadorDe("emp-exp-acta-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const informe = await documento(usuario, id, "informe_incidente");
     await firmar(usuario, informe.id, "referente_so");
 
@@ -257,18 +269,117 @@ describe("completitud del expediente", () => {
     expect(conUnaFirma.statusCode).toBe(422);
     expect(camposDe(conUnaFirma)).toEqual(["acta_conjunta"]);
 
-    await firmar(usuario, acta.id, "operador");
+    // La firma del operador la pone un usuario de la empresa operadora, no el concesionario.
+    await firmar(operador, acta.id, "operador");
     expect((await presentar(usuario, id, 1)).statusCode).toBe(200);
+  });
+
+  it("REQ-SUC-011: el concesionario no firma el acta conjunta como operador, ni un subcontratista como concesionario", async () => {
+    const usuario = concesionarioDe("emp-exp-suplanta");
+    const operador = operadorDe("emp-exp-suplanta-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
+    const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
+    const porElOperador = await pedir(colegaDe(usuario, "otro"), "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "operador",
+      version: 1,
+    });
+    expect(porElOperador.statusCode).toBe(403);
+    const subcontratista = subcontratistaDe("emp-exp-suplanta", ["c3"]);
+    const porElConcesionario = await pedir(subcontratista, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "concesionario",
+      version: 1,
+    });
+    expect(porElConcesionario.statusCode).toBe(403);
+    // El operador tampoco firma por el concesionario.
+    const alReves = await pedir(operador, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "concesionario",
+      version: 1,
+    });
+    expect(alReves.statusCode).toBe(403);
+    expect((await expediente(usuario, id)).documentos[0].firmas).toEqual([]);
+  });
+
+  it("REQ-SUC-011: sin la empresa operadora registrada nadie firma por el operador, y no puede ser la del suceso", async () => {
+    const usuario = concesionarioDe("emp-exp-sin-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true });
+    const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
+    const sinOperadora = await pedir(operadorDe("emp-exp-sin-op-op"), "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "operador",
+      version: 1,
+    });
+    expect(sinOperadora.statusCode).toBe(404);
+    const porElConcesionario = await pedir(usuario, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "operador",
+      version: 1,
+    });
+    expect(porElConcesionario.statusCode).toBe(422);
+    const propia = await pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, {
+      version: 1,
+      empresaOperadora: usuario.empresa,
+    });
+    expect(propia.statusCode).toBe(422);
+  });
+
+  it("REQ-SUC-011: el operador registrado lee y firma el acta conjunta, pero no ve el resto del expediente; otro operador, nada", async () => {
+    const usuario = concesionarioDe("emp-exp-op-acceso");
+    const operador = operadorDe("emp-exp-op-acceso-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
+    const informe = await documento(usuario, id, "informe_incidente");
+    const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
+
+    const leida = await pedir(operador, "GET", `/sucesos/documentos/${acta.id}`);
+    expect(leida.statusCode, leida.body).toBe(200);
+    expect(leida.json().contenido).toEqual({ hecho: "h", mecanica: "m", causas: "c" });
+    const firma = await firmar(operador, acta.id, "operador");
+    expect(firma.firmadoPor).toBe(`usuario:${operador.id}`);
+
+    for (const ruta of [`/sucesos/${id}/expediente`, `/sucesos/documentos/${informe.id}`, `/sucesos/${id}`]) {
+      expect((await pedir(operador, "GET", ruta)).statusCode, ruta).toBe(404);
+    }
+    const informeAjeno = await pedir(operador, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+      firmante: "referente_so",
+      version: 1,
+    });
+    expect(informeAjeno.statusCode).toBe(404);
+
+    const otro = operadorDe("emp-exp-op-acceso-otro");
+    expect((await pedir(otro, "GET", `/sucesos/documentos/${acta.id}`)).statusCode).toBe(404);
+    const ajena = await pedir(otro, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+      firmante: "operador",
+      version: 1,
+    });
+    expect(ajena.statusCode).toBe(404);
+
+    // Con la firma del operador puesta, la empresa operadora ya no cambia.
+    const cambio = await pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, {
+      version: 1,
+      empresaOperadora: "emp-exp-op-acceso-otro",
+    });
+    expect(cambio.statusCode).toBe(409);
+  });
+
+  it("REQ-SUC-008: una misma persona no firma dos cargos de la misma versión", async () => {
+    const usuario = concesionarioDe("emp-exp-dos-cargos");
+    const id = await suceso(usuario, descarrilamiento());
+    const informe = await documento(usuario, id, "informe_descarrilamiento");
+    await firmar(usuario, informe.id, "jefe_via_y_obras");
+    const segunda = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+      firmante: "jefe_transporte",
+      version: 1,
+    });
+    expect(segunda.statusCode).toBe(409);
+    await firmar(colegaDe(usuario, "transporte"), informe.id, "jefe_transporte");
   });
 
   it("REQ-SUC-011: el acta conjunta sin el hecho, la mecánica o las causas no completa el expediente", async () => {
     const usuario = concesionarioDe("emp-exp-acta-campos");
-    const id = await suceso(usuario, incidente(), { conOperador: true });
+    const operador = operadorDe("emp-exp-acta-campos-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const informe = await documento(usuario, id, "informe_incidente");
     await firmar(usuario, informe.id, "referente_so");
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "Colisión en playa", causas: " " });
     await firmar(usuario, acta.id, "concesionario");
-    await firmar(usuario, acta.id, "operador");
+    await firmar(operador, acta.id, "operador");
     const leido = await expediente(usuario, id);
     expect(leido.faltantes).toEqual([
       expect.objectContaining({ tipo: "acta_conjunta", firmas: [], campos: ["mecanica", "causas"] }),

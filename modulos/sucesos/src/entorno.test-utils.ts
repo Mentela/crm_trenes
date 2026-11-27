@@ -60,6 +60,15 @@ export const subcontratistaDe = (empresa: string, ramales: string[]): Usuario =>
   alcance: { empresas: [empresa], lineas: ["belgrano"], ramales },
 });
 
+/** Usuario de una empresa operadora con acceso abierto (rol `operador`): su alcance es solo su propia empresa. */
+export const operadorDe = (empresa: string): Usuario => ({
+  id: `u-op-${empresa}`,
+  nombre: `operador ${empresa}`,
+  empresa,
+  roles: ["operador"],
+  alcance: { empresas: [empresa], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+});
+
 export const CNRT: Usuario = {
   id: "u-cnrt",
   nombre: "CNRT",

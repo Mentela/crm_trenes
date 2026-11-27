@@ -397,6 +397,14 @@ describe("documentos, versiones y firmas", () => {
     expect(rows.map((r) => r.def)).toContainEqual("UNIQUE (version_id, firmante)");
   });
 
+  it("REQ-SUC-011: una misma persona no firma dos cargos de la misma versión, aunque el código lo intentara", async () => {
+    const { rows } = await base.pool.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'sucesos.firmas_de_documento'::regclass and contype = 'u'`,
+    );
+    expect(rows.map((r) => r.def)).toContainEqual("UNIQUE (version_id, firmado_por)");
+  });
+
   it("un documento no cambia de tipo", async () => {
     await expect(
       base.dbApp

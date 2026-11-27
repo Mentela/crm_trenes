@@ -154,6 +154,8 @@ export type TablasDeSucesos = {
     /** SO-PE-001 V.3.7: con daños, la planilla /04. */
     con_danos: ColumnType<boolean, boolean | undefined, boolean>;
     paso_a_nivel: Opcional<"regular" | "cruce_irregular">;
+    /** La empresa operadora del suceso: solo un usuario suyo firma por el operador (SO-PE-001 V.5). */
+    empresa_operadora: Opcional<string>;
     version: ColumnType<number, number | undefined, number>;
     /** Una sola vez: después el expediente no cambia. */
     presentado_en: InstanteOpcional;

@@ -11,6 +11,7 @@ import {
   type TipoDeDocumento,
   validarExpediente,
   validarFirmante,
+  validarQuienFirma,
 } from "./expediente.ts";
 
 const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
@@ -293,5 +294,37 @@ describe("documentos reservados y firmas", () => {
     expect(error.estado).toBe(422);
     expect(error.errores).toEqual([{ campo: "firmante", mensaje: expect.stringContaining("Acta conjunta") }]);
     expect(() => validarFirmante("denuncia", "jefe_up")).toThrow(ErrorDeDominio);
+  });
+
+  describe("quién firma", () => {
+    const partes = { empresaDelSuceso: "emp-conc", empresaOperadora: "emp-op" };
+    const concesionario = { empresa: "emp-conc", roles: ["concesionario"] };
+    const operador = { empresa: "emp-op", roles: ["operador"] };
+
+    it("REQ-SUC-011: el cargo «operador» solo lo firma un usuario con rol operador de la empresa operadora del expediente", () => {
+      expect(() => validarQuienFirma("operador", operador, partes)).not.toThrow();
+      expect(errorDe(() => validarQuienFirma("operador", concesionario, partes)).estado).toBe(403);
+      expect(
+        errorDe(() => validarQuienFirma("operador", { empresa: "emp-otro-op", roles: ["operador"] }, partes)).estado,
+      ).toBe(403);
+      // Sin la empresa operadora registrada en el expediente, nadie firma por el operador.
+      const sinOperadora = errorDe(() =>
+        validarQuienFirma("operador", operador, { empresaDelSuceso: "emp-conc", empresaOperadora: null }),
+      );
+      expect(sinOperadora.estado).toBe(422);
+    });
+
+    it("REQ-SUC-011: los cargos del concesionario solo los firma un usuario con rol concesionario de la empresa del suceso", () => {
+      for (const cargo of ["concesionario", "jefe_via_y_obras", "jefe_up", "referente_so"] as const) {
+        expect(() => validarQuienFirma(cargo, concesionario, partes)).not.toThrow();
+        expect(errorDe(() => validarQuienFirma(cargo, operador, partes)).estado).toBe(403);
+        expect(
+          errorDe(() => validarQuienFirma(cargo, { empresa: "emp-conc", roles: ["subcontratista"] }, partes)).estado,
+        ).toBe(403);
+        expect(
+          errorDe(() => validarQuienFirma(cargo, { empresa: "emp-otra", roles: ["concesionario"] }, partes)).estado,
+        ).toBe(403);
+      }
+    });
   });
 });
