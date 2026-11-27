@@ -76,7 +76,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Cada atributo (clase, velocidad, carga por eje, superestructura, intervención, régimen) se guarda como capa de segmentos independiente; dos segmentos vigentes de la misma capa no se superponen en un ramal; la consulta por ramal y km devuelve el valor de cada capa y «sin dato» donde la capa tiene un hueco; el listado de huecos por capa y por línea sale con sus km
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-009 · Clase de vía por tramo: recibida, actual y exigida
 
@@ -85,7 +85,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 2 años desde la TdP; penalidades del anexo IV por no alcanzar la clase y causal de resolución (28.3.1.1 inc. 10). Donde la clase exigida es menor que la actual (≈542 km en Belgrano y tres sectores de Urquiza), llegar a la exigida no se trata como degradación de la cláusula 9.2.3 («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada segmento guarda la clase recibida (inventario inicial), la actual por velocidad y la exigida, más el tipo de intervención; la clase exigida se toma de la columna que corresponde a la línea y no se puede editar sin un acto de la AC; dada una fecha, el sistema devuelve la clase meta del segmento (recibida antes de TdP + 2 años o mientras haya OO u OP comprometida sin habilitar; exigida después) y la brecha en km por línea; el segmento sin velocidad ni clase actual (por ejemplo, Circunvalar Santa Fe en obra) queda «sin dato» y no se cuenta como cumplido
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-010 · Velocidad máxima y carga por eje vigentes por tramo
 

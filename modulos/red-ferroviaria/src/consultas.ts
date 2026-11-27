@@ -2,19 +2,23 @@
 // este archivo: las apps la arman con `crearConsultasDeRed()` en su punto de composición y la inyectan al registrar a
 // cada consumidor. Solo lee, con el ejecutor del consumidor (su `Kysely` o su transacción) y la fecha explícita, y
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
+import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
 import { situacionesALaFecha } from "./aplicacion/situacion.ts";
 import type {
   AsignacionesDeRed,
+  AtributoDelKm,
   Conexion,
   ConsultaDeUbicacion,
   ConsultasDeRed,
   JurisdiccionDeLaUbicacion,
+  SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
 } from "./contratos.ts";
+import { atributosEn, SIN_DATO } from "./dominio/capas.ts";
 import { jurisdiccionEn } from "./dominio/jurisdiccion.ts";
 import { normalizarKm } from "./dominio/km.ts";
 import { EMPRESA_CONCESIONARIA } from "./dominio/responsables.ts";
@@ -55,6 +59,11 @@ async function tramo(
   // REQ-RED-005 y REQ-RED-006: la situación del tramo y los responsables del km que regían en la fecha.
   const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
   const asignaciones = await responsablesALaFecha(conexion, { fecha, ramal });
+  // REQ-RED-008 y REQ-RED-009: la clase, la velocidad y la carga por eje que regían en ese km, o «sin dato».
+  const atributos = atributosEn(
+    await segmentosDeCapaALaFecha(conexion, { fecha, ramal, capa: ["clase", "velocidad", "carga-por-eje"] }),
+    { ramal, km, fecha },
+  );
   return congelar({
     ramal,
     km,
@@ -63,7 +72,24 @@ async function tramo(
     tramo: tramoDeLaUbicacion,
     situacion: situacion ?? null,
     responsables: responsablesDelKm(asignaciones, tramoDeLaUbicacion, { km, fecha }, empresaConcesionaria),
+    clase: valorDelKm(atributos.clase),
+    velocidad: valorDelKm(atributos.velocidad),
+    cargaPorEje: valorDelKm(atributos["carga-por-eje"]),
   });
+}
+
+/** Una capa en el km para el puerto: los segmentos (uno por vía) con su valor, sin el cambio ni el origen, o «sin dato». */
+function valorDelKm<V>(segmentos: SegmentoDeCapaDeLaRed[] | typeof SIN_DATO): AtributoDelKm<V> {
+  if (segmentos === SIN_DATO) return SIN_DATO;
+  return segmentos.map((s) => ({
+    segmentoId: s.segmentoId,
+    via: s.via,
+    kmDesde: s.kmDesde,
+    kmHasta: s.kmHasta,
+    valor: s.valor as V,
+    vigenteDesde: s.vigenteDesde,
+    vigenteHasta: s.vigenteHasta,
+  }));
 }
 
 async function jurisdiccion(

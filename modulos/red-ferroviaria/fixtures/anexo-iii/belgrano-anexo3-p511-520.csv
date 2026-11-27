@@ -1,0 +1,15 @@
+# Extracto de «Requisito de Mantenimiento de Clase de Vía de la Concesión», técnico anexo III, p. 511 a 520 (Belgrano).
+# Fuente de las cifras: docs/fuentes/hallazgos/09_PETG_p501-608.md, §2.2. Las filas reproducen los casos que cita el
+# hallazgo (intervención ML en Rosario de la Frontera – Metán y en el F1 descendente, la vía renovada del Circunvalar
+# Santa Fe sin velocidad ni clase actual, el C31 con solo «I», el C15 sin velocidad, el G con solo la longitud y una
+# fila sin código de ramal); las progresivas marcadas «cotejar» hay que cotejarlas con el PDF antes de usarlas como dato.
+# Belgrano no imprime toneladas por eje: la columna va vacía. La clase exigida es la «Clase de Vía Concesionario».
+pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_concesionario
+511;1;C;Rosario de la Frontera – Metán (cotejar);;973,140;976,203;3,063;;30;IV;ML;III
+511;2;C;Metán – Güemes (cotejar);;976,203;1.057,200;80,997;;20;II;ML;III
+512;1;F1;F1 km 11,630 – 0,211 (cotejar);;11,630;0,211;11,419;;15;II;ML;III
+512;2;F4;Circunvalar Santa Fe (cotejar);;0,000;6,500;6,500;;;;Vía Renovada;IV
+513;1;C31;Santa Fe – Puerto Santa Fe (cotejar);;0,000;4,100;4,100;;;I;;
+513;2;C15;Pichanal – Cnel. Cornejo (cotejar);;0,000;35,000;35,000;;;III;Mant.;III
+514;1;G;La Carolina – Empalme Norte FEPSA (cotejar);;0,000;1,290;1,29;;;;;
+514;2;;Fila sin código de ramal (cotejar);;10,000;20,000;10,000;;30;III;Mant.;III
