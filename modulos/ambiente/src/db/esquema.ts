@@ -196,4 +196,29 @@ export type TablasDeAmbiente = {
     avisado_en: Instante;
     conservar_hasta: Fecha;
   };
+  "ambiente.pasivos_detectados": {
+    id: string;
+    /** Inmutable: la base rechaza el cambio (contrato 7.2.10.2). */
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    km_inicio: Numero;
+    km_fin: Numero;
+    tipo: string;
+    descripcion: string;
+    detectado_en: Instante;
+    clasificacion: string | null;
+    fundamento: string | null;
+    pasivo_linea_base_id: string | null;
+    version_linea_base_id: string | null;
+    clasificado_por: string | null;
+    clasificado_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    /** Vencimiento del aviso a la AC del preexistente no conocido (REQ-AMB-007). */
+    aviso_vence_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Instante;
+    actualizado_en: Instante;
+  };
 };
