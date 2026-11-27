@@ -58,6 +58,7 @@ import {
 import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
+import { registrarRutasDePedidosYExportacion } from "./pedidos.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 import { registrarRutasDeResiduosYGestionSocial } from "./residuos.ts";
 
@@ -337,5 +338,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeIncidentes(app, dependencias);
     // Retiros de residuos hasta su disposición final y gestión social: reuniones, convenios, permisos y reclamos (T1-53).
     registrarRutasDeResiduosYGestionSocial(app, dependencias);
+    // Pedidos de información de la AC con su reloj y exportación de los antecedentes con sus huellas (T1-54).
+    registrarRutasDePedidosYExportacion(app, dependencias);
   };
 }

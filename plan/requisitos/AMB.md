@@ -155,7 +155,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: El plazo que fije la AC; 1.000 UP por día si la información no se presenta (anexo IV 5.5)
 - Criterio de aceptación: Cada pedido se registra con fecha, requirente y plazo, y abre un reloj; la respuesta se arma con documentos del repositorio del módulo (mapas, fotos, convenios, permisos, actas, minutas), cada uno con su huella, y sale con hora y constancia; un documento agregado a la respuesta queda vinculado al pedido y no se puede reemplazar después del envío
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-018 · EIA, DIA y seguro ambiental antes de cada obra
 
@@ -191,7 +191,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Plazo de vigencia (50 años) más 10 años; —
 - Criterio de aceptación: Línea de base con sus fotos, versiones del SGAS, licencias, EIA y DIA, inspecciones, incidentes, pasivos, reportes y auditorías no se pueden borrar: la base rechaza el DELETE; cada registro lleva su fecha de conservación (fin de la concesión más 10 años) y la exportación completa en formato abierto los incluye con sus huellas verificables
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-022 · Auditoría ambiental de cierre 12 meses antes de la reversión
 

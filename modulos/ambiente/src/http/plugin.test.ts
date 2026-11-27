@@ -39,6 +39,7 @@ describe("montaje del módulo", () => {
     const retiros = "ambiente.retiro-residuo";
     const registros = "ambiente.registro-social";
     const reclamos = "ambiente.reclamo";
+    const pedidos = "ambiente.pedido-informacion";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -114,6 +115,12 @@ describe("montaje del módulo", () => {
       `GET /ambiente/gestion-social/reclamos/:id ${permiso("leer", reclamos)}`,
       `PATCH /ambiente/gestion-social/reclamos/:id ${permiso("escribir", reclamos)}`,
       `POST /ambiente/gestion-social/reclamos/:id/respuesta ${permiso("escribir", reclamos)}`,
+      `GET /ambiente/pedidos-de-informacion ${permiso("leer", pedidos)}`,
+      `POST /ambiente/pedidos-de-informacion ${permiso("escribir", pedidos)}`,
+      `GET /ambiente/pedidos-de-informacion/:id ${permiso("leer", pedidos)}`,
+      `PATCH /ambiente/pedidos-de-informacion/:id ${permiso("escribir", pedidos)}`,
+      `POST /ambiente/pedidos-de-informacion/:id/documentos ${permiso("escribir", pedidos)}`,
+      `GET /ambiente/exportacion ${permiso("leer", "ambiente.exportacion")}`,
     ]);
     await app.close();
   });
