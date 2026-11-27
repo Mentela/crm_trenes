@@ -9,7 +9,7 @@ import {
   claveDeInmueble,
   claveDePatente,
   coordenadaDecimal,
-  equipoNoTransferido,
+  equipoNoConfirmado,
   idDeRamal,
   numeroImpreso,
 } from "./anexos.ts";
@@ -91,18 +91,21 @@ describe("cifras, ramales y claves", () => {
     expect(claveDeInmueble("", { lat: -24.67, lon: -65.048333 })).toBeNull();
   });
 
-  it("REQ-BIE-002: la consulta 111 no confirma guinche, zorras, vagones vivienda ni casillas", () => {
-    expect(equipoNoTransferido("GUINCHE PARA DESCARRILAMIENTOS")).toBe("guinche");
-    expect(equipoNoTransferido("Zorra de vía")).toBe("zorra");
-    expect(equipoNoTransferido("VAGÓN VIVIENDA")).toBe("vagón");
-    expect(equipoNoTransferido("casillas del personal")).toBe("casilla");
-    expect(equipoNoTransferido("CAMION BIVIAL IVECO")).toBeNull();
+  it("REQ-BIE-002: la consulta 111 no confirma guinche, zorras, vagones vivienda o para maquinaria ni casillas", () => {
+    expect(equipoNoConfirmado("GUINCHE PARA DESCARRILAMIENTOS")).toBe("guinche");
+    expect(equipoNoConfirmado("Zorra de vía")).toBe("zorra");
+    expect(equipoNoConfirmado("VAGÓN VIVIENDA")).toBe("vagón");
+    expect(equipoNoConfirmado("vagones para trasladar maquinaria")).toBe("vagón");
+    expect(equipoNoConfirmado("casillas del personal")).toBe("casilla");
+    // Un vagón cualquiera no es de la consulta, que pregunta solo por los vivienda y los de trasladar maquinaria.
+    expect(equipoNoConfirmado("VAGON TOLVA")).toBeNull();
+    expect(equipoNoConfirmado("CAMION BIVIAL IVECO")).toBeNull();
   });
 });
 
 describe("lectura de un anexo", () => {
   it("REQ-BIE-002: el anexo 2 da un inmueble por fila con su origen y las coordenadas impresas y en decimales", async () => {
-    const { filas, entradas } = analizarAnexo(2, await fixture("belgrano-anexo2-p97.csv"));
+    const { filas, entradas } = analizarAnexo(2, await fixture("belgrano-anexo2-p97.csv"), "belgrano");
     expect(filas).toHaveLength(6);
     const [guemes, metan, , sanCarlos, , pichanal] = filas;
     expect(guemes).toMatchObject({
@@ -137,14 +140,14 @@ describe("lectura de un anexo", () => {
   it("REQ-BIE-002: coordenadas legibles pero fuera de la Argentina también quedan sin ubicar", () => {
     const contenido =
       "pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion\n1;1;X;C;;;10°00' N;65°00' W;";
-    const [fila] = analizarAnexo(2, contenido).filas;
+    const [fila] = analizarAnexo(2, contenido, "belgrano").filas;
     expect(fila).toMatchObject({ coordenadas: null, sinUbicar: expect.stringContaining("fuera de la Argentina") });
     expect(fila?.clave).not.toBeNull();
     expect(fila?.descripcion).toBe("X (ramal C)");
   });
 
-  it("REQ-BIE-002: el anexo 3 da vehículos con patente y máquinas viales, y excluye lo de la consulta 111", async () => {
-    const { filas, entradas } = analizarAnexo(3, await fixture("belgrano-anexo3-p103-105.csv"));
+  it("REQ-BIE-002: el anexo 3 da vehículos con patente y máquinas viales", async () => {
+    const { filas, entradas } = analizarAnexo(3, await fixture("belgrano-anexo3-p103-105.csv"), "belgrano");
     expect(filas.map((f) => [f.pagina, f.fila, f.tipo, f.clave])).toEqual([
       [103, 1, "vehiculo", "patente:AA000AA"],
       [103, 2, "vehiculo", "patente:AB001BB"],
@@ -157,15 +160,42 @@ describe("lectura de un anexo", () => {
     expect(filas[4]?.descripcion).toBe("MOTONIVELADORA CAT 140K, 2 unidades sin número de serie");
     expect(filas[5]?.descripcion).toBe("RETROEXCAVADORA NEW HOLLAND B95B, 1 unidad sin número de serie");
     expect(filas.every((f) => f.ramal === null && f.km === null && f.coordenadas === null && !f.sinUbicar)).toBe(true);
-    expect(entradas.map((e) => [e.pagina, e.fila, e.estado, e.motivo])).toEqual([
-      [105, 3, "excluida", "no-figura-en-el-anexo"],
-      [105, 4, "excluida", "no-figura-en-el-anexo"],
+    expect(entradas).toEqual([]);
+  });
+
+  const conEquipos = [
+    "pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad",
+    "105;1;MAQUINAS VIALES;;;ZORRA MOTORIZADA;;ZORRA;1",
+    "105;2;MAQUINAS VIALES;;;GUINCHE;;GUINCHE PARA DESCARRILAMIENTOS;1",
+    "105;3;MAQUINAS VIALES;;CAT;140K;;MOTONIVELADORA;1",
+  ].join("\n");
+
+  it("REQ-BIE-002: lo que lista el anexo 3 se carga aunque nombre un equipo de la consulta 111, en cualquier línea", () => {
+    for (const linea of ["urquiza", "san-martin"]) {
+      const { filas, entradas } = analizarAnexo(3, conEquipos, linea);
+      expect(filas.map((f) => [f.fila, f.tipo])).toEqual([
+        [1, "maquina_vial"],
+        [2, "maquina_vial"],
+        [3, "maquina_vial"],
+      ]);
+      // La consulta 111 es solo de Belgrano: en las otras líneas no hay nada que observar.
+      expect(entradas).toEqual([]);
+    }
+  });
+
+  it("REQ-BIE-002: en Belgrano, el equipo de la consulta 111 que figura en el anexo 3 se carga, observado para conciliar", () => {
+    const { filas, entradas } = analizarAnexo(3, conEquipos, "belgrano");
+    expect(filas.map((f) => f.fila)).toEqual([1, 2, 3]);
+    expect(entradas.map((e) => [e.fila, e.estado, e.motivo])).toEqual([
+      [1, "observada", "consulta-111"],
+      [2, "observada", "consulta-111"],
     ]);
+    expect(entradas[0]?.detalle).toContain("zorra");
     expect(entradas[0]?.detalle).toContain("consulta 111");
   });
 
   it("REQ-BIE-002: el anexo 1 da una vía por fila, ubicada por ramal y km desde; el total no es un bien", async () => {
-    const { filas, entradas } = analizarAnexo(1, await fixture("belgrano-anexo1-p22.csv"));
+    const { filas, entradas } = analizarAnexo(1, await fixture("belgrano-anexo1-p22.csv"), "belgrano");
     expect(filas.map((f) => [f.fila, f.tipo, f.ramal, f.km, f.sinUbicar])).toEqual([
       [1, "via", "c14", 10, null],
       [2, "via", "c3", 150, null],
@@ -183,7 +213,7 @@ describe("lectura de un anexo", () => {
       "1;1;—;Sin ramal;1,000;2,000;en operación",
       "1;2;C3;Km ilegible;uno;2,000;",
     ].join("\n");
-    const { filas } = analizarAnexo(1, contenido);
+    const { filas } = analizarAnexo(1, contenido, "belgrano");
     expect(filas.map((f) => [f.ramal, f.km, f.sinUbicar === null])).toEqual([
       [null, null, false],
       [null, null, false],
@@ -203,7 +233,7 @@ describe("lectura de un anexo", () => {
       "1;4;OTRA COSA;AA000AD;IVECO;X;2017;CAMION;",
       "1;5;MAQUINAS VIALES;;CAT;D6R;;TOPADORA;",
     ].join("\r\n");
-    const { filas, entradas } = analizarAnexo(3, contenido);
+    const { filas, entradas } = analizarAnexo(3, contenido, "belgrano");
     expect(filas.map((f) => [f.fila, f.clave])).toEqual([
       [3, null],
       [5, null],
@@ -220,9 +250,9 @@ describe("lectura de un anexo", () => {
   });
 
   it("REQ-BIE-002: un archivo sin el encabezado del anexo se rechaza entero", () => {
-    const error = errorDe(() => analizarAnexo(2, "pagina;fila;patente\n1;1;AA000AA"));
+    const error = errorDe(() => analizarAnexo(2, "pagina;fila;patente\n1;1;AA000AA", "belgrano"));
     expect(error).toMatchObject({ codigo: "planilla-invalida", estado: 422 });
-    expect(errorDe(() => analizarAnexo(2, "# solo notas\n")).codigo).toBe("planilla-invalida");
+    expect(errorDe(() => analizarAnexo(2, "# solo notas\n", "belgrano")).codigo).toBe("planilla-invalida");
   });
 });
 

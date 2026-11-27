@@ -142,8 +142,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           description:
             "Cada fila queda como un bien transferido de la empresa del usuario y de la línea, con su origen (línea, " +
             "anexo, página y fila). Las filas que no se pueden ubicar y las que repiten otra (la misma patente, o el " +
-            "mismo nombre y coordenadas) entran marcadas; los equipos que no figuran en los anexos (circular 5, " +
-            "consulta 111) no se dan de alta. Importar dos veces el mismo archivo no duplica bienes.",
+            "mismo nombre y coordenadas) entran marcadas; en Belgrano, las del anexo 3 que nombran un equipo que la " +
+            "circular 5, consulta 111, no confirma también (se cargan: rige el anexo III). Importar dos veces el " +
+            "mismo archivo no duplica bienes.",
           tags: TAGS_DE_IMPORTACION,
           body: nuevaImportacion,
           response: { 201: informeDeImportacion, ...erroresDeImportacion },

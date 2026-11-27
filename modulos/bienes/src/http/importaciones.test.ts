@@ -254,12 +254,12 @@ describe("anexo 3: vehículos y máquinas viales", () => {
 
   it("REQ-BIE-002: los vehículos y las máquinas viales quedan por línea, con la misma patente marcada como duplicado", async () => {
     expect(informe.filas).toEqual({
-      leidas: 8,
+      leidas: 6,
       cargadas: 6,
       yaCargadas: 0,
       sinUbicar: 0,
       duplicadas: 1,
-      excluidas: 2,
+      excluidas: 0,
       rechazadas: 0,
     });
     expect(await leer(bienDe(informe, 103, 1))).toMatchObject({
@@ -276,17 +276,31 @@ describe("anexo 3: vehículos y máquinas viales", () => {
     });
   });
 
-  it("REQ-BIE-002: los equipos que no figuran en los anexos (consulta 111) no se dan de alta como transferidos", async () => {
-    expect(motivos(informe)).toEqual([
-      [103, 4, "observada", "duplicado"],
-      [105, 3, "excluida", "no-figura-en-el-anexo"],
-      [105, 4, "excluida", "no-figura-en-el-anexo"],
+  it("REQ-BIE-002: lo que lista el anexo 3 se da de alta como transferido aunque nombre un equipo de la consulta 111", async () => {
+    expect(motivos(informe)).toEqual([[103, 4, "observada", "duplicado"]]);
+    const contenido = [
+      "pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad",
+      "200;1;MAQUINAS VIALES;;;ZORRA MOTORIZADA;;ZORRA;1",
+      "200;2;MAQUINAS VIALES;;;GUINCHE;;GUINCHE PARA DESCARRILAMIENTOS;1",
+    ].join("\n");
+    // Belgrano: rige el anexo III, así que se cargan; la consulta 111 no los confirma y quedan observados.
+    const belgrano = await importar(3, "PBCP Belgrano anexo 3 (equipos)", contenido);
+    expect(belgrano.filas).toMatchObject({ leidas: 2, cargadas: 2, excluidas: 0, rechazadas: 0 });
+    expect(motivos(belgrano)).toEqual([
+      [200, 1, "observada", "consulta-111"],
+      [200, 2, "observada", "consulta-111"],
     ]);
-    expect(informe.bienes.map((b) => `${b.pagina}/${b.fila}`)).not.toContain("105/3");
-    const { rows } = await sql<{ n: string }>`
-      select count(*)::text as n from bienes.versiones_bien
-       where descripcion ilike '%guinche%' or descripcion ilike '%zorra%'`.execute(entorno.dbAdmin);
-    expect(rows[0]?.n).toBe("0");
+    expect(await leer(bienDe(belgrano, 200, 1))).toMatchObject({
+      clase: "transferido",
+      tipo: "maquina_vial",
+      linea: "belgrano",
+      descripcion: "ZORRA ZORRA MOTORIZADA, 1 unidad sin número de serie",
+    });
+    // Urquiza: la consulta 111 es solo de Belgrano; la fila del anexo se carga sin observación.
+    const urquiza = await importar(3, "PBCP Urquiza anexo 3", contenido, USUARIOS.concesionario, "urquiza");
+    expect(urquiza.filas).toMatchObject({ leidas: 2, cargadas: 2, excluidas: 0 });
+    expect(urquiza.entradas).toEqual([]);
+    expect(await leer(bienDe(urquiza, 200, 1))).toMatchObject({ clase: "transferido", linea: "urquiza" });
   });
 
   it("REQ-BIE-002: la misma patente en otro archivo de la empresa también es un duplicado", async () => {

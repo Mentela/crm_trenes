@@ -9,7 +9,8 @@
 //
 // Contrato 5.2.7: nada se descarta en silencio. Lo que no se puede ubicar entra por línea, marcado; lo que repite otra
 // fila entra con `duplicado_de`; lo que no se puede leer, lo ya cargado con otros datos y lo que no es un bien
-// transferido (los totales y los equipos de la consulta 111) quedan en el informe con su texto.
+// transferido (las filas de totales) quedan en el informe con su texto. Circular 5, consulta 111: rige el anexo III,
+// así que lo que lista se carga; en Belgrano, la fila que nombra un equipo no confirmado queda observada.
 //
 // Autorización por recurso (contrato 7.2.10.2): los bienes son de la empresa de quien importa y de la línea del anexo;
 // importar a una línea fuera de su alcance da 404 (`exigir` sobre la línea, sin ramal: quien está restringido a
@@ -148,7 +149,7 @@ export async function importarAnexo(
   const empresa = usuario.empresa;
   const importacionId = nuevoId("bim");
   exigir(usuario, "escribir", recursoDe(importacionId, empresa, { linea, ramal: null }));
-  const analizado = analizarAnexo(anexo, contenido);
+  const analizado = analizarAnexo(anexo, contenido, linea);
   const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
   const ahora = ahoraDe(deps);
   const hoy = fechaArgentina(ahora);

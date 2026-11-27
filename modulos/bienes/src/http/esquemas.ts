@@ -243,7 +243,7 @@ const resumenDeFilas = {
     yaCargadas: { type: "integer", description: "Filas que ya eran un bien: no se duplican" },
     sinUbicar: { type: "integer" },
     duplicadas: { type: "integer" },
-    excluidas: { type: "integer", description: "Totales y equipos de la circular 5, consulta 111" },
+    excluidas: { type: "integer", description: "Filas de totales, que no son bienes" },
     rechazadas: { type: "integer", description: "Ilegibles o ya cargadas con otros datos" },
   },
 } as const;
@@ -275,7 +275,8 @@ export const informeDeImportacion = {
     },
     entradas: {
       type: "array",
-      description: "Filas rechazadas, excluidas u observadas (sin ubicar, duplicado), con su texto original",
+      description:
+        "Filas rechazadas, excluidas u observadas (sin ubicar, duplicado, consulta 111), con su texto original",
       items: {
         type: "object",
         required: ["lineaDelArchivo", "pagina", "fila", "texto", "estado", "motivo", "detalle"],

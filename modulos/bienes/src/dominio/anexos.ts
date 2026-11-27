@@ -9,8 +9,13 @@
 //
 // Contrato 5.2.7: la información que entrega el Concedente no se da por exacta, así que nada se corrige en silencio ni
 // se descarta: una fila que no se puede ubicar o que repite otra entra igual, marcada; la que no se puede leer queda
-// en el informe con su texto. Circular 5, consulta 111: los equipos que no figuran en los anexos (guinche, zorras,
-// vagones vivienda) no se dan de alta como transferidos.
+// en el informe con su texto.
+//
+// Circular 5, consulta 111 (solo Belgrano): rige lo que lista el anexo III; el Concedente no confirma el guinche de
+// Güemes, las zorras, los vagones vivienda o para trasladar maquinaria ni las casillas del personal. Lo que el anexo 3
+// lista se transfiere, así que una fila del anexo nunca se excluye por nombrar uno de esos equipos: en Belgrano se
+// carga igual y queda observada, para conciliarla contra el anexo III cuando se reciba el inventario. Lo que no figura
+// en el anexo no está en la planilla, así que la importación no lo da de alta.
 import { ErrorDeDominio } from "@crm/nucleo";
 import { type Coordenadas, dentroDeLaArgentina, type TipoDeBien } from "./bienes.ts";
 
@@ -32,7 +37,8 @@ export const COLUMNAS_DEL_ANEXO = {
 
 /**
  * Por qué una fila queda en el informe. Rechazada: no se carga (no se puede leer, o ya está cargada con otros datos).
- * Excluida: no es un bien transferido (un total, o un equipo de la consulta 111). Observada: se carga, marcada.
+ * Excluida: no es un bien transferido (una fila de totales). Observada: se carga, marcada (celda vacía, sin ubicar,
+ * duplicado o, en Belgrano, un equipo de la consulta 111 que figura en el anexo 3).
  */
 export const MOTIVOS_DEL_INFORME = [
   "fila-desalineada",
@@ -41,8 +47,8 @@ export const MOTIVOS_DEL_INFORME = [
   "rubro-invalido",
   "fila-ya-cargada-con-otros-datos",
   "fila-de-total",
-  "no-figura-en-el-anexo",
   "celda-vacia",
+  "consulta-111",
   "sin-ubicar",
   "duplicado",
 ] as const;
@@ -170,19 +176,23 @@ export function claveDeInmueble(nombre: string, coordenadas: Coordenadas | null)
   return `inmueble:${limpio}|${coordenadas.lat.toFixed(5)}|${coordenadas.lon.toFixed(5)}`;
 }
 
-/** Circular 5, consulta 111: equipos de Belgrano que el Concedente no confirma como transferidos. */
+/** Circular 5, consulta 111: equipos de Belgrano por los que se preguntó y que el Concedente no confirma. */
 const EQUIPOS_DE_LA_CONSULTA_111 = [
   { patron: /\bguinches?\b/, nombre: "guinche" },
   { patron: /\bzorras?\b/, nombre: "zorra" },
-  { patron: /\bvagon(es)?\b/, nombre: "vagón" },
+  // La consulta pregunta por los vagones vivienda y los de trasladar maquinaria, no por cualquier vagón.
+  { patron: /\bvagon(es)?\b.*\b(vivienda|maquinarias?)\b/, nombre: "vagón" },
   { patron: /\bcasillas?\b/, nombre: "casilla" },
 ] as const;
 
+/** La línea a la que se refiere la consulta 111 (circular 5). */
+const LINEA_DE_LA_CONSULTA_111 = "belgrano";
+
 /**
  * El equipo de la consulta 111 que nombra el texto (guinche, zorra, vagón vivienda o para trasladar maquinaria,
- * casilla), o `null`. Esos equipos no figuran en el anexo 3: no se dan de alta como bienes transferidos.
+ * casilla), o `null`. El Concedente no confirma que existan ni que se transfieran; lo que lista el anexo III, sí.
  */
-export function equipoNoTransferido(texto: string): string | null {
+export function equipoNoConfirmado(texto: string): string | null {
   const limpio = normalizado(texto);
   return EQUIPOS_DE_LA_CONSULTA_111.find((e) => e.patron.test(limpio))?.nombre ?? null;
 }
@@ -316,20 +326,14 @@ function inmuebleDelAnexo2(f: FilaLeida<2>, base: Base): FilaDelAnexo {
 const RUBROS: Record<string, TipoDeBien> = { vehiculo: "vehiculo", maquina: "maquina_vial" };
 
 /** Anexo 3: vehículos de calle (con patente) y máquinas viales (por modelo y cantidad), por línea. */
-function vehiculoDelAnexo3(f: FilaLeida<3>, base: Base, informe: (e: Omit<EntradaDelInforme, keyof Base>) => void) {
+function vehiculoDelAnexo3(
+  f: FilaLeida<3>,
+  base: Base,
+  linea: string,
+  informe: (e: Omit<EntradaDelInforme, keyof Base>) => void,
+) {
   const { rubro, patente, marca, modelo, anio, tipo, cantidad } = f.celdas;
   const tipoDeBien = Object.entries(RUBROS).find(([palabra]) => normalizado(rubro).includes(palabra))?.[1];
-  const equipo = equipoNoTransferido(juntar([tipo, marca, modelo]));
-  if (equipo !== null) {
-    informe({
-      estado: "excluida",
-      motivo: "no-figura-en-el-anexo",
-      detalle:
-        `Un ${equipo} no figura en el anexo 3: la circular 5, consulta 111, no confirma que se transfiera; ` +
-        "se registra aparte como bien propio, no como transferido",
-    });
-    return null;
-  }
   if (tipoDeBien === undefined) {
     informe({
       estado: "rechazada",
@@ -353,6 +357,18 @@ function vehiculoDelAnexo3(f: FilaLeida<3>, base: Base, informe: (e: Omit<Entrad
     const cuantas = unidades === null ? null : `${unidades} ${unidades === 1 ? "unidad" : "unidades"}`;
     descripcion = `${modeloCompleto}, ${juntar([cuantas, "sin número de serie"])}`;
   }
+  // Circular 5, consulta 111: rige el anexo III. La fila figura en él, así que se carga; en Belgrano, si nombra un
+  // equipo que el Concedente no confirma, queda observada para conciliarla contra lo que se reciba.
+  const equipo = linea === LINEA_DE_LA_CONSULTA_111 ? equipoNoConfirmado(juntar([tipo, marca, modelo])) : null;
+  if (equipo !== null) {
+    informe({
+      estado: "observada",
+      motivo: "consulta-111",
+      detalle:
+        `Nombra un ${equipo}: figura en el anexo 3 y se carga como transferido, pero la circular 5, consulta 111, ` +
+        "no confirma ese equipo; conciliar contra el anexo III con el inventario recibido",
+    });
+  }
   return {
     ...base,
     ...sinUbicacion,
@@ -365,9 +381,10 @@ function vehiculoDelAnexo3(f: FilaLeida<3>, base: Base, informe: (e: Omit<Entrad
 /**
  * Lee un anexo y devuelve el bien de cada fila con su origen (página y fila), las coordenadas impresas y en
  * decimales, la marca de sin ubicar y la clave de duplicado, más lo que va al informe: las filas que no se pueden
- * leer, las que no son bienes transferidos y las observaciones. Rechaza el archivo sin el encabezado del anexo.
+ * leer, las que no son bienes transferidos y las observaciones. `linea` es la del PBCP: la consulta 111 es solo de
+ * Belgrano. Rechaza el archivo sin el encabezado del anexo.
  */
-export function analizarAnexo(anexo: Anexo, contenido: string): AnexoLeido {
+export function analizarAnexo(anexo: Anexo, contenido: string, linea: string): AnexoLeido {
   const leido = leerPlanilla(anexo, contenido);
   const entradas = [...leido.entradas];
   const filas: FilaDelAnexo[] = [];
@@ -379,7 +396,7 @@ export function analizarAnexo(anexo: Anexo, contenido: string): AnexoLeido {
         ? viaDelAnexo1(f as FilaLeida<1>, base, informe)
         : anexo === 2
           ? inmuebleDelAnexo2(f as FilaLeida<2>, base)
-          : vehiculoDelAnexo3(f as FilaLeida<3>, base, informe);
+          : vehiculoDelAnexo3(f as FilaLeida<3>, base, linea, informe);
     if (bien === null) continue;
     if (bien.sinUbicar !== null) informe({ estado: "observada", motivo: "sin-ubicar", detalle: bien.sinUbicar });
     filas.push(bien);

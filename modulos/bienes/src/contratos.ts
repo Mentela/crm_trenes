@@ -71,7 +71,7 @@ export type ResumenDeFilasDelAnexo = {
   /** De los bienes del archivo (nuevos o ya cargados), cuántos quedaron sin ubicar y cuántos repiten otro. */
   sinUbicar: number;
   duplicadas: number;
-  /** No son bienes transferidos: totales y equipos de la circular 5, consulta 111. */
+  /** No son bienes transferidos: las filas de totales. */
   excluidas: number;
   /** No se cargan: no se pueden leer o ya están cargadas con otros datos. */
   rechazadas: number;
