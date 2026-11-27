@@ -31,8 +31,10 @@ Registrar la velocidad máxima y la carga por eje permanentes de cada segmento c
 - [plan/requisitos/RED.md](../requisitos/RED.md)
 - Técnico anexo III y 25.2.14.2; anexo IV 5.2
 - [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+- [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) (contrato de eventos fijado por el consumidor)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): se agrega la separación de funciones (concesionario, o subcontratista en sus ramales) para que un operador no cambie velocidades ni cargas por eje.
+- Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor.

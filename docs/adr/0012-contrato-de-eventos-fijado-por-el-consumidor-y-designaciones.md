@@ -19,8 +19,8 @@ Al planificar la etapa 2 (T0-31), el plan tomó dos decisiones que ningún ADR c
    Los eventos alcanzados son los que enumera la decisión 3 de [T0-31](../../plan/tareas/T0-31-planificar-etapa-2.md).
 2. **Designaciones por módulo.** Cada módulo guarda sus designaciones, con usuario, función, línea y vigencia, auditadas. El caso de uso las exige además de `exigir`. Reglas comunes:
    - crear, revocar o cambiar la vigencia de una designación exige el rol `concesionario`;
-   - nadie puede designarse a sí mismo;
-   - un operador, un subcontratista y la autodesignación reciben 403 (con tests);
+   - nadie crea, revoca ni cambia la vigencia de una designación propia;
+   - un operador, un subcontratista, la autodesignación, la autorrevocación y el cambio de vigencia propio reciben 403 (con tests);
    - un módulo no lee las designaciones de otro: si las necesita, las proyecta desde un evento.
 
    En tráfico, el registro es de T2-13. STC (T2-69) y boletines (T2-70) tienen el suyo.

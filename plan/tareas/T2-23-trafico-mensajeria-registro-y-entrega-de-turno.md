@@ -32,7 +32,9 @@ Registrar los mensajes con los trenes y sus reportes tipados, el registro de tre
 - [plan/requisitos/TRA.md](../requisitos/TRA.md)
 - RO de Belgrano arts. 066 y 074; técnico 9.2
 - [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+- [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) (contrato de eventos fijado por el consumidor)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor.

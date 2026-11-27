@@ -32,8 +32,10 @@ Operar en modo de contingencia con AUV copiadas a mano y grabaciones asociadas, 
 - [plan/requisitos/TRA.md](../requisitos/TRA.md)
 - Técnico 9.2.2; ARO (STC) art. 6; RO de San Martín y Urquiza art. 116
 - [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+- [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) (contrato de eventos fijado por el consumidor y designaciones por módulo)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): declarar el modo de contingencia y cargar AUV a posteriori exigen controlador designado y escuchar grabaciones exige la designación de T2-13, sin crear otro registro.
+- Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor y las designaciones por módulo.

@@ -33,8 +33,10 @@ Recibir las ventanas asignadas por acceso, calcular la capacidad comprometida y 
 - [plan/requisitos/TRA.md](../requisitos/TRA.md)
 - Técnico 3.1, 9.2 y 11.2; contrato 7.3
 - [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+- [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) (designaciones por módulo)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): depende de T2-13 y usa su registro de designaciones para el agente de Vía y Obras, en lugar de crear otro.
+- Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda las designaciones por módulo.

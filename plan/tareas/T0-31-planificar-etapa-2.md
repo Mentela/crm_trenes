@@ -117,3 +117,16 @@ Queda para quien apruebe (no se cambió):
   - separación de funciones en bienes (T2-42 a T2-46) y en las tareas de pantallas que abren rutas (T2-29, T2-38, T2-41, T2-47);
   - test de dos operadores en T2-28.
 
+
+**Segunda ronda de revisión (2026-11-27):**
+
+- T2-17: aptitud, habilitación, rueda, compatibilidad y aceptar evidencia son solo del concesionario, porque no tienen ramal. El subcontratista solo verifica o inmoviliza con lugar en un ramal suyo y no levanta lo que puso otra empresa.
+- Designaciones: nadie crea, revoca ni cambia la vigencia de una designación propia. Un vinculado no gestiona designaciones de vinculados.
+- REQ-ACC-019: T2-07 publica también `acceso.operador.vinculado` (empresas vinculadas) y `acceso.publicacion.realizada` (qué está publicado). T2-20 y T2-81 los proyectan.
+- Contradicción con REQ-TRA-036 resuelta en T2-12: una hora adelantada se guarda con la marca de desfase y no reemplaza la posición.
+- La carga manual (CCT) es solo del concesionario.
+- Cancelar desde el programa (T2-20) pasa por la máquina de T2-05 con la designación de T2-13.
+- T2-81 depende de T2-76, T2-78 y T2-79 para el cierre de REQ-BOL-027.
+- Las tareas que aplican el ADR 0012 lo citan en sus Fuentes.
+
+**Condición para integrar:** el ADR 0012 está en `Propuesta` y las tareas que lo aplican nacen `lista`. Quien apruebe esta PR pasa el ADR a `Aceptada` antes de integrar. Si lo rechaza, no se integra y se reordena el plan como dice el propio ADR.

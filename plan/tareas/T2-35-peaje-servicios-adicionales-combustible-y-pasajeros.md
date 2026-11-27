@@ -34,8 +34,10 @@ Liquidar los servicios adicionales y el combustible a los operadores dentro de s
 - [plan/requisitos/PEA.md](../requisitos/PEA.md)
 - Contrato 7.2.4.1, 13 y 7.4.4 a 7.4.8; técnico 6.2; convenios de pasajeros del anexo 4; anexo IV 5.2
 - [ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) (puertos de consulta y suscripción por nombre)
+- [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) (contrato de eventos fijado por el consumidor)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): la separación de funciones admite al `subcontratista` con el ramal en su alcance (REQ-ACC-030), como T2-08, en lugar de remitir a T2-32, que no es ancestro y no hace falta para eso.
+- Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor.
