@@ -5,10 +5,23 @@
 import type { Evento } from "@crm/eventos";
 import type { OrigenDeCaptura } from "./dominio/captura.ts";
 import type { TipoDePasivo } from "./dominio/catalogos.ts";
+import type {
+  AlcanceDeLicencia,
+  DestinoDeAsignacion,
+  TipoDeDocumentoDeLegajo,
+  TipoDeTercero,
+} from "./dominio/documentos.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
 
 export type { OrigenDeCaptura } from "./dominio/captura.ts";
 export type { TipoDePasivo } from "./dominio/catalogos.ts";
+export type {
+  AlcanceDeLicencia,
+  DestinoDeAsignacion,
+  TipoDeDocumentoDeLegajo,
+  TipoDeTercero,
+  Vigencia,
+} from "./dominio/documentos.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -20,6 +33,16 @@ export const EVENTOS_DE_AMBIENTE = {
   lineaDeBaseCongelada: { tipo: "ambiente.linea-de-base-congelada", version: 1 },
   actoDeLaAcRegistrado: { tipo: "ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado", version: 1 },
   relojDeLaLineaDeBaseAvisado: { tipo: "ambiente.reloj-de-la-linea-de-base-avisado", version: 1 },
+  versionDelSgasRegistrada: { tipo: "ambiente.version-del-sgas-registrada", version: 1 },
+  relojDelSgasAvisado: { tipo: "ambiente.reloj-del-sgas-avisado", version: 1 },
+  licenciaRegistrada: { tipo: "ambiente.licencia-ambiental-registrada", version: 1 },
+  licenciaActualizada: { tipo: "ambiente.licencia-ambiental-actualizada", version: 1 },
+  legajoRegistrado: { tipo: "ambiente.legajo-ambiental-registrado", version: 1 },
+  legajoActualizado: { tipo: "ambiente.legajo-ambiental-actualizado", version: 1 },
+  documentoDeLegajoAgregado: { tipo: "ambiente.documento-de-legajo-agregado", version: 1 },
+  legajoAsignado: { tipo: "ambiente.legajo-ambiental-asignado", version: 1 },
+  terceroNoHabilitadoAsignado: { tipo: "ambiente.tercero-no-habilitado-asignado", version: 1 },
+  vencimientoAvisado: { tipo: "ambiente.vencimiento-de-documento-avisado", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -131,3 +154,113 @@ export type EventoRelojDeLaLineaDeBaseAvisado = Evento<
   "ambiente.reloj-de-la-linea-de-base-avisado",
   DatosRelojDeLaLineaDeBase
 >;
+
+// Documentos con vencimiento (REQ-AMB-004, REQ-AMB-005 y REQ-AMB-014). Ninguno lleva datos personales: ni el
+// responsable del SGAS ni la razón social o el CUIT del tercero (puede ser una persona humana).
+
+/** Una versión del SGAS (REQ-AMB-004). */
+export type DatosVersionDelSgas = {
+  versionId: string;
+  empresaId: string;
+  /** Correlativo en la empresa, desde 1. */
+  numero: number;
+  /** `AAAA-MM-DD`: desde cuándo rige. */
+  vigenteDesde: string;
+  normasDeReferencia: string[];
+  /** SHA-256 del documento de respaldo. */
+  huella: string;
+  conservarHasta: string;
+};
+
+export type DatosRelojDelSgas = {
+  empresaId: string;
+  estado: "por_vencer" | "vencido";
+  /** ISO 8601: la TdP configurada. */
+  vence: string;
+};
+
+/** Una licencia o permiso ambiental (REQ-AMB-005). */
+export type DatosLicenciaAmbiental = {
+  licenciaId: string;
+  empresaId: string;
+  linea: string;
+  /** `null` si cubre toda la línea. */
+  ramal: string | null;
+  alcance: AlcanceDeLicencia;
+  /** La obra, instalación o actividad que cubre. */
+  objeto: string;
+  autoridad: string;
+  numero: string;
+  /** `AAAA-MM-DD`. */
+  emitidaEl: string;
+  /** `AAAA-MM-DD`: el último día en que rige. */
+  venceEl: string;
+  avisoDiasAntes: number;
+  huella: string;
+  conservarHasta: string;
+};
+
+/** Un legajo ambiental de un tercero (REQ-AMB-014). */
+export type DatosLegajoAmbiental = {
+  legajoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  tipo: TipoDeTercero;
+  conservarHasta: string;
+};
+
+export type DatosDocumentoDeLegajo = {
+  documentoId: string;
+  legajoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  tipo: TipoDeDocumentoDeLegajo;
+  emitidoEl: string | null;
+  venceEl: string;
+  huella: string;
+  /** Si con este documento el tercero quedó habilitado ambientalmente. */
+  habilitado: boolean;
+};
+
+/** La asignación de un tercero a una obra, actividad o inmueble, con su habilitación ambiental en ese momento. */
+export type DatosAsignacionDeLegajo = {
+  asignacionId: string;
+  legajoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  destino: DestinoDeAsignacion;
+  objeto: string;
+  habilitado: boolean;
+  faltantes: TipoDeDocumentoDeLegajo[];
+  vencidos: TipoDeDocumentoDeLegajo[];
+};
+
+export type DatosVencimientoAvisado = {
+  clase: "licencia" | "documento_legajo";
+  documentoId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  estado: "por_vencer" | "vencido";
+  venceEl: string;
+};
+
+export type EventoVersionDelSgasRegistrada = Evento<"ambiente.version-del-sgas-registrada", DatosVersionDelSgas>;
+export type EventoRelojDelSgasAvisado = Evento<"ambiente.reloj-del-sgas-avisado", DatosRelojDelSgas>;
+export type EventoLicenciaRegistrada = Evento<"ambiente.licencia-ambiental-registrada", DatosLicenciaAmbiental>;
+export type EventoLicenciaActualizada = Evento<
+  "ambiente.licencia-ambiental-actualizada",
+  DatosLicenciaAmbiental & Cambios
+>;
+export type EventoLegajoRegistrado = Evento<"ambiente.legajo-ambiental-registrado", DatosLegajoAmbiental>;
+export type EventoLegajoActualizado = Evento<"ambiente.legajo-ambiental-actualizado", DatosLegajoAmbiental & Cambios>;
+export type EventoDocumentoDeLegajoAgregado = Evento<"ambiente.documento-de-legajo-agregado", DatosDocumentoDeLegajo>;
+export type EventoLegajoAsignado = Evento<"ambiente.legajo-ambiental-asignado", DatosAsignacionDeLegajo>;
+export type EventoTerceroNoHabilitadoAsignado = Evento<
+  "ambiente.tercero-no-habilitado-asignado",
+  DatosAsignacionDeLegajo
+>;
+export type EventoVencimientoAvisado = Evento<"ambiente.vencimiento-de-documento-avisado", DatosVencimientoAvisado>;

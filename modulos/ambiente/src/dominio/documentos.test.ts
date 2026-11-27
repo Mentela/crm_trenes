@@ -7,6 +7,7 @@ import {
   type DatosDeLegajo,
   type DatosDeLicencia,
   type DatosDeVersionDelSgas,
+  erroresDeAsignacion,
   erroresDeDocumentoDeLegajo,
   erroresDeLegajo,
   erroresDeLicencia,
@@ -166,13 +167,8 @@ describe("licencias y permisos", () => {
     expect(situacionDelObjeto([], "2027-03-01")).toBe("sin_permiso_vigente");
   });
 
-  it("REQ-AMB-005: el objeto de la licencia se agrupa sin distinguir mayúsculas ni espacios", () => {
-    expect(claveDelObjeto(licencia.alcance)).toBe(
-      claveDelObjeto({ ...licencia.alcance, objeto: "  renovación de VÍA km 2 a 5 " }),
-    );
-    expect(claveDelObjeto({ ...licencia.alcance, tipo: "linea", ramal: null })).toBe(
-      "belgrano||linea|renovación de vía km 2 a 5",
-    );
+  it("REQ-AMB-005: una renovación se reconoce por el objeto, sin distinguir mayúsculas ni espacios", () => {
+    expect(claveDelObjeto("  RENOVACIÓN de   vía km 2 ")).toBe("renovación de vía km 2");
   });
 });
 
@@ -240,6 +236,20 @@ describe("legajos ambientales de contratistas", () => {
       faltantes: ["seguro", "plan_de_gestion_ambiental"],
       vencidos: [],
     });
+  });
+});
+
+describe("asignaciones", () => {
+  it("REQ-AMB-014: un tercero se asigna a una obra, actividad o inmueble, con su línea y ramal si los tiene", () => {
+    const asignacion = { destino: "obra", objeto: "Puente km 3", linea: "belgrano", ramal: "c3" };
+    expect(erroresDeAsignacion(asignacion)).toEqual([]);
+    expect(erroresDeAsignacion({ ...asignacion, destino: "inmueble", linea: null, ramal: null })).toEqual([]);
+    expect(campos(erroresDeAsignacion({ destino: "fiesta", objeto: " ", linea: "B", ramal: "c3" }))).toEqual([
+      "destino",
+      "objeto",
+      "linea",
+    ]);
+    expect(campos(erroresDeAsignacion({ ...asignacion, linea: null }))).toEqual(["ramal"]);
   });
 });
 

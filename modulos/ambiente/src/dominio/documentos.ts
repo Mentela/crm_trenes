@@ -213,14 +213,11 @@ export function erroresDeLicencia(datos: DatosDeLicencia): ErrorDeCampo[] {
   return errores;
 }
 
-/** Lo que identifica a una obra, instalación o actividad en el tablero: línea, ramal, tipo y objeto normalizado. */
-export const claveDelObjeto = (alcance: AlcanceDeLaLicencia): string =>
-  [
-    alcance.linea,
-    alcance.ramal ?? "",
-    alcance.tipo,
-    alcance.objeto.trim().replace(/\s+/g, " ").toLocaleLowerCase("es"),
-  ].join("|");
+/**
+ * Clave de la obra, instalación o actividad que cubre una licencia, para reconocer sus renovaciones: el objeto sin
+ * espacios de más ni diferencias de mayúsculas.
+ */
+export const claveDelObjeto = (objeto: string): string => objeto.trim().replace(/\s+/g, " ").toLocaleLowerCase("es");
 
 /**
  * REQ-AMB-005: una obra o actividad está «sin permiso vigente» si ninguna de sus licencias rige hoy (todas vencidas, o
@@ -329,4 +326,29 @@ export function habilitacionAmbiental(
     else if (!deTipo.some((d) => d.venceEl >= hoy)) vencidos.push(tipo);
   }
   return { habilitado: faltantes.length === 0 && vencidos.length === 0, faltantes, vencidos };
+}
+
+export type DatosDeAsignacion = {
+  destino: string;
+  /** La obra, actividad o inmueble. */
+  objeto: string;
+  linea: string | null;
+  ramal: string | null;
+};
+
+export function erroresDeAsignacion(datos: DatosDeAsignacion): ErrorDeCampo[] {
+  const errores: ErrorDeCampo[] = [];
+  if (!incluido(DESTINOS_DE_ASIGNACION, datos.destino)) {
+    errores.push({ campo: "destino", mensaje: `Uno de: ${DESTINOS_DE_ASIGNACION.join(", ")}` });
+  }
+  if (!textoValido(datos.objeto)) {
+    errores.push({ campo: "objeto", mensaje: `Obra, actividad o inmueble, hasta ${LARGO_DE_TEXTO} caracteres` });
+  }
+  if (datos.linea !== null && !CODIGO.test(datos.linea)) {
+    errores.push({ campo: "linea", mensaje: "Código de línea de la red" });
+  }
+  if (datos.ramal !== null && (datos.linea === null || !CODIGO.test(datos.ramal))) {
+    errores.push({ campo: "ramal", mensaje: "Código de ramal de la red, con su línea" });
+  }
+  return errores;
 }
