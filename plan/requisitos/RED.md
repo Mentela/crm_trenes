@@ -49,7 +49,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia (la suspensión de un ramal por 30 días seguidos o 60 alternos en un año la controla TRA)
 - Criterio de aceptación: Cada tramo tiene una situación vigente con fecha desde, causa y acto; un tramo no operativo solo pasa a «en operación» con la habilitación de la obra que lo rehabilita registrada; la consulta de la situación a una fecha pasada devuelve la que regía ese día; cada cambio publica un evento con el tramo, la situación anterior y la nueva
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-006 · Quién mantiene y quién gestiona la circulación en cada tramo
 
@@ -58,7 +58,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada tiene exactamente un responsable de mantenimiento y uno de circulación vigentes (por defecto, el concesionario de la línea), con el instrumento que lo respalda y su vigencia; la consulta por ramal y km los devuelve; un tramo asignado a un subcontratista exige la autorización del Concedente registrada (REQ-RED-031); la autorización por recurso de la plataforma usa este dato para que un subcontratista vea solo sus ramales
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-007 · Límites de la concesión y puntos de frontera
 
