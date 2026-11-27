@@ -2,7 +2,8 @@
 // candado por línea: lee la planilla, decide con el dominio qué se carga, qué se observa y qué se rechaza, agrega los
 // rechazos que salen de la base (ramal de otra línea, superposición con un tramo ya cargado, fila ya cargada con otros
 // datos), guarda la importación con su informe, da de alta los ramales que faltan, registra cada tramo concesionado
-// con `registrarTramo` (que audita y publica `red-ferroviaria.tramo-registrado`), guarda cada fila cargada, audita la
+// con `registrarTramo` (que audita y publica `red-ferroviaria.tramo-registrado`) con su primera situación, la que
+// imprime el listado (REQ-RED-005, `red-ferroviaria.situacion-cambiada`), guarda cada fila cargada, audita la
 // importación y publica `red-ferroviaria.listado-importado`.
 //
 // Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del listado es una sola por su línea, página y
@@ -11,7 +12,7 @@ import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { darDeAltaRamal, type TablasDeRed } from "@crm/red";
 import { type DatosListadoImportado, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
@@ -25,7 +26,8 @@ import {
   type TramoDelListado,
 } from "../dominio/listadoDeRamales.ts";
 import { buscarSuperpuesto } from "../dominio/tramos.ts";
-import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
+import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { registrarSituacionDelListado } from "./situacion.ts";
 import { type ContextoDeEscritura, registrarTramo, tramosDelRamal } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -118,8 +120,10 @@ export async function importarListadoDeRamales<E>(
   db: Kysely<E> | Transaction<E>,
   entrada: DatosDeImportacion,
   contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
 ): Promise<ResultadoDeImportacion> {
   const { linea, archivo, contenido, vigenteDesde } = validar(entrada);
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
   const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
 
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
@@ -202,22 +206,29 @@ export async function importarListadoDeRamales<E>(
         lineaDeRamal.set(t.ramal, linea);
         ramalesNuevos.push(t.ramal);
       }
-      const tramoId =
-        t.alcance === "concesion"
-          ? (
-              await registrarTramo(
-                trx,
-                {
-                  ramal: t.ramal,
-                  kmDesde: t.kmDesde,
-                  kmHasta: t.kmHasta,
-                  origen: { tipo: "anexo-i", linea, pagina: t.origen.pagina, fila: t.origen.fila },
-                  vigenteDesde,
-                },
-                contexto,
-              )
-            ).tramoId
-          : null;
+      let tramoId: string | null = null;
+      if (t.alcance === "concesion") {
+        const origen = { tipo: "anexo-i" as const, linea, pagina: t.origen.pagina, fila: t.origen.fila };
+        tramoId = (
+          await registrarTramo(
+            trx,
+            { ramal: t.ramal, kmDesde: t.kmDesde, kmHasta: t.kmHasta, origen, vigenteDesde },
+            contexto,
+          )
+        ).tramoId;
+        // REQ-RED-005: el tramo nace con la situación que imprime el listado, con la fila como fundamento.
+        await registrarSituacionDelListado(
+          trx,
+          {
+            tramoId,
+            situacion: t.situacion,
+            vigenteDesde,
+            fundamento: `Listado de ramales, PBCP ${linea} anexo 1, p. ${origen.pagina}, fila ${origen.fila} (${archivo})`,
+            hoy,
+          },
+          contexto,
+        );
+      }
       await guardarFila(trx, linea, importacionId, t, tramoId);
       tramosNuevos += 1;
     }

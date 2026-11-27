@@ -4,7 +4,10 @@
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
+import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
+import { situacionesALaFecha } from "./aplicacion/situacion.ts";
 import type {
+  AsignacionesDeRed,
   Conexion,
   ConsultaDeUbicacion,
   ConsultasDeRed,
@@ -14,6 +17,7 @@ import type {
 } from "./contratos.ts";
 import { jurisdiccionEn } from "./dominio/jurisdiccion.ts";
 import { normalizarKm } from "./dominio/km.ts";
+import { EMPRESA_CONCESIONARIA } from "./dominio/responsables.ts";
 import { situacionEnLaConcesion } from "./dominio/tramos.ts";
 
 /** Congela el objeto y todo lo que tiene adentro: el consumidor no puede modificar lo que devuelve el puerto. */
@@ -32,13 +36,34 @@ const ubicacion = (consulta: ConsultaDeUbicacion) => ({
   fecha: consulta?.fecha,
 });
 
-async function tramo(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<UbicacionEnLaRed> {
+/** Opciones de las apps al armar el puerto. */
+export type OpcionesDeConsultasDeRed = {
+  /** La empresa del concesionario, responsable por defecto de cada km (`EMPRESA_CONCESIONARIA` si no se dice). */
+  empresaConcesionaria?: string;
+};
+
+async function tramo(
+  conexion: Conexion,
+  consulta: ConsultaDeUbicacion,
+  empresaConcesionaria: string,
+): Promise<UbicacionEnLaRed> {
   const { ramal, km, fecha } = ubicacion(consulta);
   // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
-  const situacion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), { ramal, km, fecha });
-  if (!situacion.dentro) return congelar({ ramal, km, fecha, dentro: false, situacion: situacion.situacion });
-  const { cambio: _cambio, ...tramoDeLaUbicacion } = situacion.tramo;
-  return congelar({ ramal, km, fecha, dentro: true, tramo: tramoDeLaUbicacion });
+  const enLaConcesion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), { ramal, km, fecha });
+  if (!enLaConcesion.dentro) return congelar({ ramal, km, fecha, dentro: false, situacion: enLaConcesion.situacion });
+  const { cambio: _cambio, ...tramoDeLaUbicacion } = enLaConcesion.tramo;
+  // REQ-RED-005 y REQ-RED-006: la situación del tramo y los responsables del km que regían en la fecha.
+  const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
+  const asignaciones = await responsablesALaFecha(conexion, { fecha, ramal });
+  return congelar({
+    ramal,
+    km,
+    fecha,
+    dentro: true,
+    tramo: tramoDeLaUbicacion,
+    situacion: situacion ?? null,
+    responsables: responsablesDelKm(asignaciones, tramoDeLaUbicacion, { km, fecha }, empresaConcesionaria),
+  });
 }
 
 async function jurisdiccion(
@@ -65,6 +90,23 @@ async function jurisdiccion(
 }
 
 /** La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`. */
-export function crearConsultasDeRed(): ConsultasDeRed {
-  return Object.freeze({ tramo, jurisdiccion });
+export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): ConsultasDeRed {
+  const empresaConcesionaria = opciones.empresaConcesionaria ?? EMPRESA_CONCESIONARIA;
+  return Object.freeze({
+    tramo: (conexion: Conexion, consulta: ConsultaDeUbicacion) => tramo(conexion, consulta, empresaConcesionaria),
+    jurisdiccion,
+  });
+}
+
+/**
+ * La consulta inversa de ADR 0009 §4 (`ramalesAsignados(conexion, { empresa, fecha })`), con la forma exacta de la
+ * interfaz `AsignacionesDeRed` de `plataforma/identidad`: las apps la inyectan al registrar el plugin de identidad.
+ * Devuelve una lista nueva de `{ linea, ramal }` en cada llamada (mutable, como la pide la interfaz de identidad).
+ */
+export function crearAsignacionesDeRed(opciones: OpcionesDeConsultasDeRed = {}): AsignacionesDeRed {
+  const empresaConcesionaria = opciones.empresaConcesionaria ?? EMPRESA_CONCESIONARIA;
+  return Object.freeze({
+    ramalesAsignados: (conexion: Conexion, consulta: { empresa: string; fecha: string }) =>
+      ramalesAsignados(conexion, consulta, empresaConcesionaria),
+  });
 }

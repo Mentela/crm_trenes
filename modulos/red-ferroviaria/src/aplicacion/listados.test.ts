@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registrarLimite } from "./limites.ts";
 import { importarListadoDeRamales } from "./listados.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
+import { situacionesALaFecha } from "./situacion.ts";
 import { registrarTramo } from "./tramos.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -134,6 +135,34 @@ describe("importarListadoDeRamales", () => {
       await contar(sql`select count(*)::int as cantidad from auditoria.registro
                         where recurso = ${`red-ferroviaria.importacion/${resultado.importacionId}`}`),
     ).toBe(1);
+  });
+
+  it("REQ-RED-005: cada tramo concesionado del listado nace con la situación que imprime, con la fila como fundamento", async () => {
+    const { rows } = await sql<{ tramo_id: string; situacion: string; pagina: number; fila: number }>`
+      select tramo_id::text as tramo_id, situacion, pagina, fila
+        from red_ferroviaria.tramos_del_listado
+       where linea = 'urquiza' and tramo_id is not null
+       order by pagina, fila`.execute(base.db);
+    expect(rows.length).toBeGreaterThan(0);
+    const situaciones = await situacionesALaFecha(base.db, { fecha: VIGENCIA, tramoIds: rows.map((r) => r.tramo_id) });
+    expect(situaciones.map((s) => [s.tramoId, s.situacion]).sort()).toEqual(
+      rows.map((r) => [r.tramo_id, r.situacion]).sort(),
+    );
+    const [primera] = rows;
+    expect(situaciones.find((s) => s.tramoId === primera?.tramo_id)).toMatchObject({
+      causa: "Listado de ramales del anexo I",
+      vigenteDesde: VIGENCIA,
+      vigenteHasta: null,
+      cambio: {
+        acto: null,
+        fundamento: `Listado de ramales, PBCP urquiza anexo 1, p. ${primera?.pagina}, fila ${primera?.fila} (PBCP Urquiza anexo 1, p. 21–22)`,
+        autor: ACTOR.actor,
+      },
+    });
+    const eventos = await contar(sql<{ cantidad: number }>`
+      select count(*)::int as cantidad from eventos.outbox
+       where tipo = 'red-ferroviaria.situacion-cambiada' and datos->>'linea' = 'urquiza'`);
+    expect(eventos).toBe(rows.length);
   });
 
   it("REQ-RED-002: el tramo más allá de un límite se carga marcado «fuera de la concesión», sin tramo de la red", async () => {
