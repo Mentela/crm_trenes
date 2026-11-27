@@ -394,4 +394,73 @@ export type TablasDeAmbiente = {
     avisado_en: Instante;
     conservar_hasta: Fecha;
   };
+  "ambiente.incidentes_ambientales": {
+    id: string;
+    /** Del evento del suceso; inmutable (contrato 7.2.10.2). */
+    empresa_id: string;
+    /** Los del suceso: lo siguen mientras el incidente está abierto. */
+    linea: string;
+    ramal: string;
+    km: Numero;
+    suceso_id: string;
+    suceso_numero: string;
+    hora_suceso: ColumnType<Date, Date | string, Date | string>;
+    origenes: string[];
+    estado: ColumnType<string, string | undefined, string>;
+    impacto_magnitud: string | null;
+    impacto_componentes: string[] | null;
+    impacto_descripcion: string | null;
+    evaluado_por: string | null;
+    evaluado_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    fundamento_cierre: string | null;
+    cerrado_por: string | null;
+    cerrado_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    suceso_actualizado_en: ColumnType<Date, Date | string, Date | string>;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    abierto_en: Instante;
+    actualizado_en: Instante;
+  };
+  "ambiente.medidas_contencion": {
+    id: string;
+    empresa_id: string;
+    incidente_id: string;
+    descripcion: string;
+    responsable: string;
+    aplicada_el: Fecha;
+    registrada_por: string;
+    conservar_hasta: Fecha;
+    registrada_en: Instante;
+  };
+  "ambiente.evidencias_medida_contencion": {
+    id: string;
+    empresa_id: string;
+    medida_id: string;
+    orden: number;
+    descripcion: string | null;
+    clave: string;
+    version_archivo: string;
+    huella: string;
+    tipo: string;
+    tamano: ColumnType<string, number, never>;
+    conservar_hasta: Fecha;
+    subida_en: Instante;
+  };
+  "ambiente.avisos_seguridad_trabajo": {
+    id: string;
+    empresa_id: string;
+    incidente_id: string;
+    avisado_en: ColumnType<Date, Date | string, never>;
+    destinatario: string;
+    medio: string;
+    constancia: string;
+    documento_clave: string | null;
+    documento_version: string | null;
+    documento_huella: string | null;
+    documento_tipo: string | null;
+    documento_tamano: ColumnType<string | null, number | null, never>;
+    registrado_por: string;
+    conservar_hasta: Fecha;
+    registrado_en: Instante;
+  };
 };
