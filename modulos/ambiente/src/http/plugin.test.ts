@@ -36,6 +36,9 @@ describe("montaje del módulo", () => {
     const desvios = "ambiente.desvio";
     const acciones = "ambiente.accion-correctiva";
     const incidentes = "ambiente.incidente";
+    const retiros = "ambiente.retiro-residuo";
+    const registros = "ambiente.registro-social";
+    const reclamos = "ambiente.reclamo";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -95,6 +98,22 @@ describe("montaje del módulo", () => {
       `POST /ambiente/incidentes/:id/medidas ${permiso("escribir", incidentes)}`,
       `POST /ambiente/incidentes/:id/aviso-a-seguridad ${permiso("escribir", incidentes)}`,
       `POST /ambiente/incidentes/:id/cierre ${permiso("escribir", incidentes)}`,
+      `GET /ambiente/residuos/tipos ${permiso("leer", retiros)}`,
+      `GET /ambiente/residuos/totales ${permiso("leer", retiros)}`,
+      `GET /ambiente/residuos/retiros ${permiso("leer", retiros)}`,
+      `POST /ambiente/residuos/retiros ${permiso("escribir", retiros)}`,
+      `GET /ambiente/residuos/retiros/:id ${permiso("leer", retiros)}`,
+      `PATCH /ambiente/residuos/retiros/:id ${permiso("escribir", retiros)}`,
+      `POST /ambiente/residuos/retiros/:id/cierre ${permiso("escribir", retiros)}`,
+      `GET /ambiente/gestion-social/registros ${permiso("leer", registros)}`,
+      `POST /ambiente/gestion-social/registros ${permiso("escribir", registros)}`,
+      `GET /ambiente/gestion-social/registros/:id ${permiso("leer", registros)}`,
+      `PATCH /ambiente/gestion-social/registros/:id ${permiso("escribir", registros)}`,
+      `GET /ambiente/gestion-social/reclamos ${permiso("leer", reclamos)}`,
+      `POST /ambiente/gestion-social/reclamos ${permiso("escribir", reclamos)}`,
+      `GET /ambiente/gestion-social/reclamos/:id ${permiso("leer", reclamos)}`,
+      `PATCH /ambiente/gestion-social/reclamos/:id ${permiso("escribir", reclamos)}`,
+      `POST /ambiente/gestion-social/reclamos/:id/respuesta ${permiso("escribir", reclamos)}`,
     ]);
     await app.close();
   });

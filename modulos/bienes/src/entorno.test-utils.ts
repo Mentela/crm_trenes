@@ -62,6 +62,12 @@ export const USUARIOS = {
     ramales: SIN_RESTRICCION,
   }),
   cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
+  /** Operador de pasajeros con alcance sobre lo de la concesionaria (otra empresa, rol operador). */
+  operador: usuario("u-operador", "operador-pasajeros", ["operador"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
 } as const;
 
 /** Un tramo del anexo I en la red de mentira: `[kmDesde, kmHasta)` de un ramal. */

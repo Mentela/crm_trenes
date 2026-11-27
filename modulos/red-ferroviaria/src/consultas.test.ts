@@ -7,6 +7,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { registrarSegmentoDeCapa } from "./aplicacion/capas.ts";
 import { registrarJurisdiccion } from "./aplicacion/jurisdicciones.ts";
 import { registrarLimite } from "./aplicacion/limites.ts";
 import { cambiarProgresivas } from "./aplicacion/progresivas.ts";
@@ -14,7 +15,7 @@ import { asignarResponsable } from "./aplicacion/responsables.ts";
 import { cambiarSituacion } from "./aplicacion/situacion.ts";
 import { registrarTramo } from "./aplicacion/tramos.ts";
 import { crearAsignacionesDeRed, crearConsultasDeRed } from "./consultas.ts";
-import { type ConsultasDeRed, FUERA_DE_LA_CONCESION } from "./contratos.ts";
+import { type ConsultasDeRed, FUERA_DE_LA_CONCESION, SIN_DATO } from "./contratos.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
 const ACTOR = { actor: "usuario:vyo-1" };
@@ -141,6 +142,10 @@ describe("ConsultasDeRed.tramo", () => {
       // REQ-RED-005 y REQ-RED-006 (T1-06): sin situación registrada y con el concesionario por defecto.
       situacion: null,
       responsables: { mantenimiento: POR_DEFECTO, circulacion: POR_DEFECTO },
+      // REQ-RED-008 y REQ-RED-009 (T1-07): sin segmentos cargados en ese km, cada capa queda «sin dato».
+      clase: SIN_DATO,
+      velocidad: SIN_DATO,
+      cargaPorEje: SIN_DATO,
     });
     expect(Object.isFrozen(lugar)).toBe(true);
     expect(lugar.dentro && Object.isFrozen(lugar.tramo.origen)).toBe(true);
@@ -316,6 +321,53 @@ describe("ConsultasDeRed.tramo: situación y responsables", () => {
       .execute((trx) => asignaciones.ramalesAsignados(trx, { empresa: "via-litoral", fecha: "2027-06-01" }));
     expect(ramales).toEqual([{ linea: "urquiza", ramal: "u-troncal" }]);
     expect(await asignaciones.ramalesAsignados(base.db, { empresa: "via-litoral", fecha: "2027-03-09" })).toEqual([]);
+  });
+});
+
+describe("ConsultasDeRed.tramo: clase, velocidad y carga por eje", () => {
+  it("REQ-RED-008: el puerto devuelve la clase, la velocidad y la carga por eje del km a la fecha, o «sin dato»", async () => {
+    const reloj = relojFijo("2026-06-01T15:00:00Z");
+    const segmento = (capa: "clase" | "velocidad", kmDesde: number, kmHasta: number, valor: object) =>
+      registrarSegmentoDeCapa(
+        base.db,
+        {
+          capa,
+          ramal: "u-troncal",
+          kmDesde,
+          kmHasta,
+          valor: valor as never,
+          vigenteDesde: "2026-06-01",
+          acto: "Técnico anexo III",
+          actoFecha: "2026-05-01",
+        },
+        ACTOR,
+        reloj,
+      );
+    const clase = await segmento("clase", 300, 400, { recibida: "II", actual: "III", exigida: "IV" });
+    await segmento("velocidad", 300, 350, { kmPorHora: 45 });
+
+    const lugar = await consultas.tramo(base.db, { ramal: "u-troncal", km: 320, fecha: "2026-06-01" });
+    if (!lugar.dentro) throw new Error("el km está dentro de la concesión");
+    expect(lugar.clase).toEqual([
+      {
+        segmentoId: clase.segmentoId,
+        via: "unica",
+        kmDesde: 300,
+        kmHasta: 400,
+        valor: { recibida: "II", actual: "III", exigida: "IV" },
+        vigenteDesde: "2026-06-01",
+        vigenteHasta: null,
+      },
+    ]);
+    expect(lugar.velocidad).toMatchObject([{ valor: { kmPorHora: 45 } }]);
+    expect(lugar.cargaPorEje).toBe(SIN_DATO);
+    expect(Object.isFrozen(lugar.clase)).toBe(true);
+
+    // En el km 360 la velocidad tiene un hueco; el día anterior no regía nada.
+    const hueco = await consultas.tramo(base.db, { ramal: "u-troncal", km: 360, fecha: "2026-06-01" });
+    expect(hueco.dentro && hueco.velocidad).toBe(SIN_DATO);
+    const antes = await consultas.tramo(base.db, { ramal: "u-troncal", km: 320, fecha: "2026-05-31" });
+    expect(antes.dentro && antes.clase).toBe(SIN_DATO);
   });
 });
 

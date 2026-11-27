@@ -1,0 +1,11 @@
+# Extracto de la tabla de clase de vía por sector y división, técnico anexo III, p. 523 a 524 (San Martín).
+# Fuente de las cifras: docs/fuentes/hallazgos/09_PETG_p501-608.md, §2.3. Pilar – D. Cabred (división 31/91) es doble
+# vía: la ascendente con la clase actual «Según Mant. SOFSA» (la mantiene el operador de pasajeros) y la descendente,
+# PK 223,023 – 112,500, «Vía Clausurada Transitoriamente» con ML y clase III. Las progresivas marcadas «cotejar» hay que
+# cotejarlas con el PDF. El ramal es el código de la red de la división (paso de la transcripción). La clase exigida es
+# la «Clase de Vía Mínima de la Concesión».
+pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_minima
+523;1;SM;Pilar – D. Cabred, div. 31/91 (cotejar);asc;112,500;223,023;110,523;20;40;Según Mant. SOFSA;Mant.;III
+523;2;SM;Pilar – D. Cabred, div. 31/91 (cotejar);desc;223,023;112,500;110,523;20;;Vía Clausurada Transitoriamente;ML;III
+523;3;SM;D. Cabred – Membrillar, div. 33 (cotejar);;223,023;317,100;94,077;18;30;II;MP;III
+524;1;SM;Membrillar – Rufino, div. 33 (cotejar);;317,100;420,000;102,900;19;20;I;Renov.;IV

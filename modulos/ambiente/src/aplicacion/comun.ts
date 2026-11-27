@@ -27,6 +27,12 @@ export type DependenciasDeLineaDeBase = {
    * 0,1 km si no se pasa. Interpretación: validar con el asesor.
    */
   toleranciaDeCoincidenciaKm?: number;
+  /**
+   * Plazo en días corridos para responder un reclamo de la comunidad (REQ-AMB-012), de 1 a 365; 15 si no se pasa
+   * (`PLAZO_DE_RESPUESTA_POR_DEFECTO_DIAS`). Cada reclamo guarda el que regía al recibirlo. Interpretación: validar con
+   * el asesor.
+   */
+  plazoDeRespuestaDeReclamosDias?: number;
 };
 
 /** Una foto tal como llega al caso de uso: su contenido y lo que mandó el dispositivo que la tomó. */
