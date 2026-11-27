@@ -22,7 +22,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición (la red real tiene que estar cargada para la TdP); sin multa propia
 - Criterio de aceptación: Importar los listados de ramales de las tres líneas deja un tramo por fila con todos sus campos; la longitud de cada tramo es la diferencia de sus progresivas en valor absoluto, y si difiere de la impresa en más de 1 m el tramo queda observado con las dos cifras; los tramos de un mismo ramal no se superponen y los huecos entre ellos se listan; los totales por línea (en operación, sin operación, km de ramal y km-vía) se calculan y se muestran junto a los impresos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-003 · Progresivas referenciales con versión
 
@@ -40,7 +40,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: La importación nunca corrige en silencio: cada fila rechazada u observada queda en un informe con el archivo, la página, la fila, el motivo (sin ramal, longitud cero, progresiva inválida, duplicado, superposición, celda vacía obligatoria) y el texto original; volver a importar el mismo archivo da el mismo resultado y no duplica tramos ni elementos
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-005 · Estado operativo y situación de cada tramo
 

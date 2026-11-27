@@ -71,4 +71,40 @@ export type TablasDeRedFerroviaria = {
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Importaciones de los listados del pliego con la huella del archivo y su informe (REQ-RED-004). */
+  "red_ferroviaria.importaciones": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    listado: ColumnType<"ramales", "ramales", never>;
+    archivo: ColumnType<string, string, never>;
+    huella: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    informe: ColumnType<unknown, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Filas cargadas de los listados de ramales: lo impreso, lo calculado y sus observaciones (REQ-RED-002). */
+  "red_ferroviaria.tramos_del_listado": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    codigo_de_ramal: ColumnType<string, string, never>;
+    entre: ColumnType<string | null, string | null, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    longitud: Km;
+    longitud_impresa: Km;
+    vias: ColumnType<number | null, number | null, never>;
+    km_via_impreso: ColumnType<string | null, string | number | null, never>;
+    situacion: ColumnType<"en-operacion" | "sin-operacion", "en-operacion" | "sin-operacion", never>;
+    alcance: ColumnType<"concesion" | "fuera-de-la-concesion", "concesion" | "fuera-de-la-concesion", never>;
+    tramo_id: ColumnType<string | null, string | null, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    observaciones: ColumnType<string[], string[], never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
 };

@@ -23,6 +23,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
+  listadoImportado: { tipo: "red-ferroviaria.listado-importado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -86,6 +87,25 @@ export type LimiteDeLaConcesion = {
 export type DatosLimiteRegistrado = LimiteDeLaConcesion;
 
 export type EventoLimiteRegistrado = Evento<"red-ferroviaria.limite-registrado", DatosLimiteRegistrado>;
+
+/**
+ * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas
+ * del informe y cuántas filas cargó esta vez (0 si el archivo ya estaba cargado). El informe completo queda en el
+ * módulo; los tramos concesionados que carga salen cada uno en su `red-ferroviaria.tramo-registrado`.
+ */
+export type DatosListadoImportado = {
+  importacionId: string;
+  linea: string;
+  listado: "ramales";
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; totales: number };
+  tramosNuevos: number;
+};
+
+export type EventoListadoImportado = Evento<"red-ferroviaria.listado-importado", DatosListadoImportado>;
 
 /** Una provincia, con su código ISO 3166-2:AR y su nombre. */
 export type Provincia = { codigo: CodigoDeProvincia; nombre: string };
