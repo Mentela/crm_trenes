@@ -5,9 +5,10 @@
 // concesión abarca los ramales y tramos del mapa y del listado del anexo I; lo que no figura ahí no es de la
 // concesión, salvo que el Concedente afecte otros bienes a pedido del concesionario (contrato 6.2.1).
 import { ErrorDeDominio } from "@crm/nucleo";
+import { enMetros, extremosEnMetros as extremos } from "./km.ts";
+import { esFechaCivil, type FechaCivil, rigeEn } from "./vigencia.ts";
 
-/** Fecha civil 'AAAA-MM-DD'. Una vigencia rige desde `vigenteDesde` inclusive hasta `vigenteHasta` exclusive. */
-export type FechaCivil = string;
+export { esFechaCivil, type FechaCivil } from "./vigencia.ts";
 
 /**
  * De dónde sale un tramo (REQ-RED-001): la fila del listado del anexo I del PBCP de su línea, o el acto posterior del
@@ -72,23 +73,12 @@ const ubicacionInvalida = (errores: ErrorDeCampo[]) =>
 
 /** Mismo formato que los ids de línea y ramal de `plataforma/red`. */
 const RE_CODIGO = /^[a-z0-9][a-z0-9-]*$/;
-const RE_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 /** Las progresivas se guardan como `numeric(9, 3)`: hasta 999.999,999 km. */
 const KM_MAXIMO = 1_000_000;
 
 const esCodigo = (valor: unknown): valor is string => typeof valor === "string" && RE_CODIGO.test(valor);
 
-/** Una fecha 'AAAA-MM-DD' que existe en el calendario (un 30 de febrero no). */
-export function esFechaCivil(valor: unknown): valor is FechaCivil {
-  if (typeof valor !== "string" || !RE_FECHA.test(valor)) return false;
-  const instante = Date.parse(`${valor}T12:00:00Z`);
-  return !Number.isNaN(instante) && new Date(instante).toISOString().slice(0, 10) === valor;
-}
-
 const esEnteroPositivo = (valor: unknown): valor is number => Number.isInteger(valor) && (valor as number) > 0;
-
-/** Km en metros enteros: se compara a la milésima de km, sin error de coma flotante. */
-const enMetros = (km: number) => Math.round(km * 1000);
 
 function kmValido(valor: unknown, campo: string, errores: ErrorDeCampo[]): number | undefined {
   if (typeof valor !== "number" || !Number.isFinite(valor)) {
@@ -181,17 +171,6 @@ export function validarTramo(entrada: DatosDeTramo): Tramo {
     vigenteHasta: hasta as FechaCivil | null,
   };
 }
-
-/** Extremos del tramo en metros, de menor a mayor (vale igual para progresivas descendentes). */
-const extremos = (t: ExtensionDeTramo): [number, number] => {
-  const a = enMetros(t.kmDesde);
-  const b = enMetros(t.kmHasta);
-  return a < b ? [a, b] : [b, a];
-};
-
-/** `fecha` cae en la vigencia del tramo. Las fechas 'AAAA-MM-DD' se ordenan como texto. */
-const rigeEn = (t: ExtensionDeTramo, fecha: FechaCivil) =>
-  t.vigenteDesde <= fecha && (t.vigenteHasta === null || fecha < t.vigenteHasta);
 
 /**
  * Dos tramos del mismo ramal se superponen si comparten km (más que un extremo: los contiguos no se superponen) y
