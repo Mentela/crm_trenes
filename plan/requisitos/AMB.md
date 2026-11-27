@@ -38,7 +38,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: El sistema registra cada versión del SGAS con fecha, responsable, normas de referencia y documento con huella; la presentación a la AC queda con fecha y constancia; sin versión presentada, un reloj que vence en la fecha de TdP configurada avisa antes; una versión nueva no borra las anteriores y se sabe cuál regía en cada fecha
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-005 · Licencias y permisos ambientales vigentes
 
@@ -47,7 +47,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 3.000 UP por incidente de no obtención de permisos o licencias (anexo IV 5.5, cl. 11.4)
 - Criterio de aceptación: Cada licencia o permiso tiene autoridad emisora, número, alcance (obra, instalación, línea o ramal), fecha de emisión y vencimiento y documento con huella; un reloj avisa antes del vencimiento con anticipación configurable; una obra o actividad vinculada a un permiso vencido o faltante figura como «sin permiso vigente» en el tablero del módulo
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-006 · Clasificar cada pasivo detectado contra la línea de base
 
@@ -128,7 +128,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Cada contratista, subcontratista, proveedor o explotador con actividad en la red tiene un legajo ambiental con sus permisos, seguros y plan de gestión ambiental, cada uno con vencimiento; con algún documento vencido o faltante figura «no habilitado ambientalmente» y asignarlo a una obra, actividad o inmueble genera una alerta; las inspecciones de REQ-AMB-009 se pueden filtrar por contratista
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-015 · Reporte mensual de calidad, seguridad e higiene y medio ambiente
 
