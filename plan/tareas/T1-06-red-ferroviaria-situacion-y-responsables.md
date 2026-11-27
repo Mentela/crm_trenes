@@ -39,4 +39,4 @@ Registrar la situación vigente de cada tramo (con su historia) y quién mantien
 - El test de T1-04 que compara la respuesta completa de `ConsultasDeRed.tramo` suma los dos campos nuevos al objeto esperado (sigue siendo `toEqual`, no se aflojó: la respuesta del puerto creció).
 - Fuera de alcance: el tope del 30 % y el estado «no vigente» de un subcontrato sin autorización (REQ-RED-031, etapa 2); la autorización por rango de km (ADR 0009 §4).
 - Revisión: la sesión no tiene herramienta para lanzar subagentes; la revisión de código y seguridad se hizo en la misma sesión con los roles de `agents/revisor-codigo.md` y `agents/revisor-seguridad.md`.
-- Verificación: `DATABASE_URL=postgres://crm:crm@localhost:5432/crm_t1_06 pnpm verificar` en verde (188 archivos, 1808 tests; trazabilidad ok). Sin pantallas: no corresponde e2e.
+- Verificación: `DATABASE_URL=postgres://crm:crm@localhost:5432/crm_t1_06 pnpm verificar` en verde, también después de traer `origin/desarrollo` con T1-51 (191 archivos, 1841 tests; límites y trazabilidad ok). Sin pantallas: no corresponde e2e.
