@@ -2,6 +2,7 @@
 // publica `apps/api` en `/api/openapi.json`.
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { MAXIMO_DE_FOTOS } from "../dominio/lineaDeBase.ts";
+import { ESTADOS_DE_VERSION, RESULTADOS_DE_ACTO } from "../dominio/versiones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -240,5 +241,149 @@ export const paginaDePasivos = {
       items: { type: "object", properties: { ...datosDePasivo, cantidadDeFotos: { type: "integer" } } },
     },
     siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+// Versiones congeladas de la línea de base y acto de la AC (REQ-AMB-003).
+
+export const nuevaVersion = {
+  type: "object",
+  required: ["linea"],
+  additionalProperties: false,
+  properties: { linea: codigo },
+} as const;
+
+export const filtroDeVersiones = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, ...paginado },
+} as const;
+
+export const nuevoActo = {
+  type: "object",
+  required: ["resultado", "fecha", "referencia", "version"],
+  additionalProperties: false,
+  properties: {
+    resultado: { type: "string", enum: RESULTADOS_DE_ACTO },
+    fecha: { ...fecha, description: "Fecha del acto de la AC" },
+    referencia: { type: "string", minLength: 1, maxLength: 200, description: "Nota o resolución de la AC" },
+    observaciones: { type: ["string", "null"], maxLength: 4000 },
+    version: { type: "integer", minimum: 1, description: "Versión del registro que se vio" },
+  },
+} as const;
+
+const fotoCongelada = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    huella: { type: "string" },
+    clave: { type: "string" },
+    version: { type: "string" },
+    tomadaEn: { type: "string", format: "date-time" },
+    posicion,
+  },
+} as const;
+
+const congelado = {
+  id: { type: "string" },
+  ramal: { type: "string" },
+  relevadoEl: { type: "string", format: "date" },
+  version: { type: "integer" },
+  fotos: { type: "array", items: fotoCongelada },
+} as const;
+
+const resumenDeVersion = {
+  id: { type: "string" },
+  empresaId: { type: "string" },
+  linea: { type: "string" },
+  numero: { type: "integer" },
+  huella: { type: "string", description: "SHA-256 del JSON canónico del contenido" },
+  estado: { type: "string", enum: ESTADOS_DE_VERSION },
+  cantidadDePuntos: { type: "integer" },
+  cantidadDePasivos: { type: "integer" },
+  cantidadDeFotos: { type: "integer" },
+  congeladaPor: { type: "string" },
+  congeladaEn: { type: "string", format: "date-time" },
+  presentadaEn: { type: ["string", "null"], format: "date-time" },
+  conservarHasta: { type: "string", format: "date" },
+  version: { type: "integer" },
+} as const;
+
+export const version = {
+  type: "object",
+  properties: {
+    ...resumenDeVersion,
+    acto: {
+      type: ["object", "null"],
+      properties: {
+        id: { type: "string" },
+        resultado: { type: "string", enum: RESULTADOS_DE_ACTO },
+        fecha: { type: "string", format: "date" },
+        referencia: { type: "string" },
+        observaciones: { type: ["string", "null"] },
+        registradoPor: { type: "string" },
+        registradoEn: { type: "string", format: "date-time" },
+      },
+    },
+    contenido: {
+      type: "object",
+      description: "Lo congelado: con el JSON canónico de esto se calcula la huella",
+      properties: {
+        empresaId: { type: "string" },
+        linea: { type: "string" },
+        puntos: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { ...congelado, km: { type: "number" }, descripcion: { type: "string" } },
+          },
+        },
+        pasivos: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              ...congelado,
+              kmInicio: { type: "number" },
+              kmFin: { type: "number" },
+              tipo: { type: "string" },
+              descripcion: { type: ["string", "null"] },
+              extensionEstimadaM: { type: "number" },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export const paginaDeVersiones = {
+  type: "object",
+  properties: {
+    versiones: { type: "array", items: { type: "object", properties: resumenDeVersion } },
+    siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+// Exportación de los pasivos (REQ-AMB-002).
+
+export const filtroDeExportacion = {
+  type: "object",
+  required: ["linea"],
+  additionalProperties: false,
+  properties: {
+    linea: codigo,
+    ramal: codigo,
+    formato: { type: "string", enum: ["json", "csv"], default: "json" },
+  },
+} as const;
+
+export const exportacionDePasivos = {
+  type: "object",
+  properties: {
+    linea: { type: "string" },
+    ramal: { type: ["string", "null"] },
+    generadaEn: { type: "string", format: "date-time" },
+    pasivos: { type: "array", items: pasivo },
   },
 } as const;

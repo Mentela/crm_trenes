@@ -1,0 +1,29 @@
+{
+  "name": "@crm/peaje",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Peaje y servicios: peaje máximo de cada línea con su historial, precio y liquidación del peaje, informe mensual y UP (contrato 13; PBCG 3.2.6 y 10.4; anexo IV 3)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/red": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5"
+  }
+}

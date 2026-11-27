@@ -5,7 +5,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
+import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPasivoDeLineaDeBase, EVENTOS_DE_AMBIENTE, type TipoDePasivo } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -329,4 +329,42 @@ export async function editarPasivo(
     });
     return pasivo;
   });
+}
+
+/** Tope de pasivos de una exportación: más que eso, se acota por ramal. */
+export const MAXIMO_DE_LA_EXPORTACION = 2000;
+
+export type FiltroDeExportacion = { linea: string; ramal?: string };
+
+/**
+ * Listado de pasivos de la línea de base de una línea (y, si se pide, un ramal) con sus fotos y las coordenadas de
+ * inicio y fin (REQ-AMB-002), para exportar. Filtra el alcance del usuario en la consulta: nada ajeno entra.
+ */
+export async function exportarPasivos(
+  deps: DependenciasDeLineaDeBase,
+  usuario: Usuario,
+  filtro: FiltroDeExportacion,
+): Promise<Pasivo[]> {
+  const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
+  let consulta = consultaDePasivos(deps.db)
+    .where(condicionDeAlcance(alcance, "p"))
+    .where("p.linea", "=", filtro.linea)
+    .orderBy("p.ramal")
+    .orderBy("p.km_inicio")
+    .orderBy("p.id")
+    .limit(MAXIMO_DE_LA_EXPORTACION + 1);
+  if (filtro.ramal) consulta = consulta.where("p.ramal", "=", filtro.ramal);
+  const filas = await consulta.execute();
+  if (filas.length > MAXIMO_DE_LA_EXPORTACION) {
+    throw new ErrorDeDominio({
+      codigo: "exportacion-demasiado-grande",
+      titulo: "Demasiados pasivos para una exportación",
+      estado: 422,
+      detalle: `Más de ${MAXIMO_DE_LA_EXPORTACION} pasivos: exportá de a un ramal`,
+      errores: [{ campo: "ramal", mensaje: "Elegí un ramal" }],
+    });
+  }
+  const pasivos: Pasivo[] = [];
+  for (const fila of filas) pasivos.push(await armar(deps.db, fila));
+  return pasivos;
 }
