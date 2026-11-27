@@ -1,0 +1,219 @@
+// Punto de composición del worker (ADR 0009 §2): registra los suscriptores y las tareas de los módulos de la etapa 1
+// con sus puertos. Los casos de arranque corren el worker real contra una base efímera de `pnpm infra` y pg-boss.
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { suscriptores as suscriptoresDeBienes } from "@crm/bienes/worker";
+import { sql } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import type { Suscriptor } from "@crm/eventos";
+import { tareas as tareasDePeaje } from "@crm/peaje/worker";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import pino from "pino";
+import { afterEach, describe, expect, it } from "vitest";
+import { componerModulos } from "./composicion.ts";
+import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { type ModuloDelWorker, modulos, type Puertos } from "./registro.ts";
+import type { TareaProgramada } from "./tareas.ts";
+import { crearWorker, type Worker } from "./worker.ts";
+
+/** Los módulos de la etapa 1 que no requieren a una persona (T1-62), en el orden en que se registran. */
+const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", "acceso"];
+
+/** Las tareas programadas que hoy registran los módulos (las que dependen de la concesión salen de sus fábricas). */
+const TAREAS_DE_LA_ETAPA_1 = [
+  "sucesos.relojes-del-plan-de-respuesta",
+  "ambiente.reloj-de-la-linea-de-base",
+  "ambiente.reloj-del-sgas",
+  "ambiente.vencimiento-de-documentos",
+  "ambiente.remediacion-vencida",
+  "ambiente.accion-correctiva-vencida",
+];
+
+const configuracion = leerConfiguracionDeLosModulos({});
+const tarea = (nombre: string): TareaProgramada => ({ nombre, cron: "0 3 * * *", async manejar() {} });
+const suscriptor = (nombre: string): Suscriptor => ({ nombre, tipos: ["*"], async manejar() {} });
+
+describe("registro del worker (ADR 0009 §2)", () => {
+  it("registro.ts registra los seis módulos de la etapa 1", () => {
+    expect(modulos.map((m) => m.nombre)).toEqual(ESPERADOS);
+  });
+
+  it("cada módulo registra sus listas: los suscriptores y las tareas de sus fábricas quedan compuestos", () => {
+    const { suscriptores, tareas } = componerModulos({ configuracion });
+    expect(tareas.map((t) => t.nombre)).toEqual(TAREAS_DE_LA_ETAPA_1);
+    expect(suscriptores.map((s) => s.nombre)).toEqual(["ambiente.incidentes-desde-sucesos"]);
+    for (const { nombre } of [...tareas, ...suscriptores]) {
+      expect(ESPERADOS, nombre).toContain(nombre.split(".")[0]);
+    }
+  });
+
+  it("composicion.ts arma crearConsultasDeRed() una vez y lo pasa a las fábricas que lo piden", () => {
+    const recibidos: Puertos[] = [];
+    const quePide = (nombre: string): ModuloDelWorker => ({
+      nombre,
+      suscriptores: (puertos) => {
+        recibidos.push(puertos);
+        return [];
+      },
+      tareas: ({ consultasDeRed }) => {
+        expect(typeof consultasDeRed.tramo).toBe("function");
+        return [];
+      },
+    });
+    componerModulos({ configuracion, modulos: [quePide("sucesos"), quePide("bienes")] });
+
+    expect(recibidos).toHaveLength(2);
+    const [deSucesos, deBienes] = recibidos;
+    expect(typeof deSucesos?.consultasDeRed.tramo).toBe("function");
+    expect(typeof deSucesos?.consultasDeRed.jurisdiccion).toBe("function");
+    expect(deBienes?.consultasDeRed).toBe(deSucesos?.consultasDeRed);
+    expect(deSucesos?.concesion).toEqual(configuracion.concesion);
+  });
+
+  it("los nombres de tarea son únicos entre módulos (validarTareas) y los de suscriptor también", () => {
+    expect(() =>
+      componerModulos({
+        configuracion,
+        modulos: [
+          { nombre: "peaje", tareas: () => [tarea("peaje.liquidacion")] },
+          { nombre: "peaje", tareas: () => [tarea("peaje.liquidacion")] },
+        ],
+      }),
+    ).toThrow("Tarea repetida: peaje.liquidacion");
+    expect(() =>
+      componerModulos({
+        configuracion,
+        modulos: [
+          { nombre: "bienes", suscriptores: () => [suscriptor("bienes.aviso")] },
+          { nombre: "bienes", suscriptores: () => [suscriptor("bienes.aviso")] },
+        ],
+      }),
+    ).toThrow("Suscriptor repetido: bienes.aviso");
+  });
+
+  it("una tarea o un suscriptor con el nombre de otro módulo no se registra", () => {
+    expect(() =>
+      componerModulos({ configuracion, modulos: [{ nombre: "peaje", tareas: () => [tarea("bienes.inventario")] }] }),
+    ).toThrow("La tarea bienes.inventario del módulo peaje tiene que llamarse peaje.<proposito>");
+    expect(() =>
+      componerModulos({ configuracion, modulos: [{ nombre: "bienes", suscriptores: () => [suscriptor("peaje.x")] }] }),
+    ).toThrow("El suscriptor peaje.x del módulo bienes tiene que llamarse bienes.<proposito>");
+  });
+
+  it("una tarea o un suscriptor que el módulo agregue después a su lista queda registrado sin tocar el worker", () => {
+    // Las listas del módulo son las que exporta su `./worker`: se les suma uno como lo haría una tarea siguiente.
+    const nuevaTarea = tarea("peaje.liquidacion-mensual");
+    const nuevoSuscriptor = suscriptor("bienes.inventario-desde-sucesos");
+    const deTareas = tareasDePeaje as TareaProgramada[];
+    const deSuscriptores = suscriptoresDeBienes as Suscriptor[];
+    deTareas.push(nuevaTarea);
+    deSuscriptores.push(nuevoSuscriptor);
+    try {
+      const { suscriptores, tareas } = componerModulos({ configuracion });
+      expect(tareas).toContain(nuevaTarea);
+      expect(suscriptores).toContain(nuevoSuscriptor);
+    } finally {
+      deTareas.splice(deTareas.indexOf(nuevaTarea), 1);
+      deSuscriptores.splice(deSuscriptores.indexOf(nuevoSuscriptor), 1);
+    }
+  });
+});
+
+describe("arranque del worker con los módulos compuestos", () => {
+  let base: BaseDePrueba | undefined;
+  let worker: Worker | undefined;
+
+  afterEach(async () => {
+    await worker?.detener();
+    await base?.cerrar();
+    worker = undefined;
+    base = undefined;
+  });
+
+  it("programa en pg-boss cada tarea de los módulos y despacha con sus suscriptores", async () => {
+    base = await crearBaseDePrueba();
+    const compuestos = componerModulos({ configuracion });
+    const iniciado: unknown[] = [];
+    const log = pino({ level: "info" }, { write: (linea: string) => void iniciado.push(JSON.parse(linea)) });
+    worker = crearWorker({
+      configuracion: {
+        produccion: false,
+        databaseUrl: base.url,
+        despachoCadaMs: 100,
+        sondeoSegundos: 0.5,
+        cronSegundos: 1,
+        apagadoMaxMs: 10_000,
+        nivelDeLog: "info",
+      },
+      ...compuestos,
+      log,
+    });
+    await worker.iniciar();
+
+    const { rows } = await sql<{ name: string }>`select name from pgboss.schedule order by name`.execute(base.db);
+    expect(rows.map((r) => r.name)).toEqual([...TAREAS_DE_LA_ETAPA_1].sort());
+    expect(iniciado).toContainEqual(expect.objectContaining({ msg: "worker iniciado", suscriptores: 1, tareas: 6 }));
+    // Toda tarea registrada se puede encolar a mano (la cola existe con su política singleton).
+    for (const nombre of TAREAS_DE_LA_ETAPA_1) await expect(worker.ejecutarAhora(nombre)).resolves.toBeTruthy();
+  }, 60_000);
+
+  it("el puerto de red que reciben las fábricas es la implementación real y lee la base del consumidor", async () => {
+    base = await crearBaseDePrueba();
+    let puertos: Puertos | undefined;
+    componerModulos({
+      configuracion,
+      modulos: [
+        {
+          nombre: "sucesos",
+          tareas: (recibidos) => {
+            puertos = recibidos;
+            return [];
+          },
+        },
+      ],
+    });
+    worker = crearWorker({
+      configuracion: {
+        produccion: false,
+        databaseUrl: base.url,
+        despachoCadaMs: 100,
+        sondeoSegundos: 0.5,
+        cronSegundos: 1,
+        apagadoMaxMs: 10_000,
+        nivelDeLog: "silent",
+      },
+      log: pino({ level: "silent" }),
+    });
+    // El arranque migra la base con todos los módulos (red ferroviaria incluida).
+    await worker.iniciar();
+    await base.db.transaction().execute(async (trx) => {
+      await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+      await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C-3" });
+    });
+
+    // Un km sin tramo del anexo I queda fuera de la concesión.
+    const ubicacion = await puertos?.consultasDeRed.tramo(base.db, { ramal: "c3", km: 5, fecha: "2027-03-01" });
+    expect(ubicacion).toMatchObject({ ramal: "c3", km: 5, dentro: false });
+  }, 60_000);
+});
+
+describe("revisión de imports del punto de composición del worker (ADR 0009 §2)", () => {
+  const carpeta = import.meta.dirname;
+  const importsDe = async (archivo: string) =>
+    [...(await readFile(path.join(carpeta, archivo), "utf8")).matchAll(/from "(@crm\/[^"]+)"/g)].map((m) => m[1]);
+
+  it("solo composicion.ts arma la implementación de un puerto (`@crm/<módulo>/consultas`)", async () => {
+    const archivos = (await readdir(carpeta)).filter((a) => a.endsWith(".ts") && !a.endsWith(".test.ts"));
+    for (const archivo of archivos) {
+      const deConsultas = (await importsDe(archivo)).filter((i) => i?.endsWith("/consultas"));
+      if (archivo === "composicion.ts") expect(deConsultas).toEqual(["@crm/red-ferroviaria/consultas"]);
+      else expect(deConsultas, archivo).toEqual([]);
+    }
+  });
+
+  it("registro.ts usa solo el `./worker` de cada módulo y los tipos de sus contratos", async () => {
+    const deModulos = (await importsDe("registro.ts")).filter((i) => ESPERADOS.some((m) => i?.startsWith(`@crm/${m}`)));
+    expect(deModulos.length).toBeGreaterThan(0);
+    for (const especificador of deModulos) expect(especificador).toMatch(/^@crm\/[a-z-]+\/(worker|contratos)$/);
+  });
+});
