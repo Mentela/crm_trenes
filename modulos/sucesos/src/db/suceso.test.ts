@@ -144,8 +144,11 @@ describe("tablas del suceso", () => {
   it("REQ-SUC-016: cada registro lleva su fecha de conservación obligatoria", async () => {
     const { rows } = await base.pool.query(
       `select table_name, is_nullable, data_type from information_schema.columns
-        where table_schema = 'sucesos' and column_name = 'conservar_hasta' order by table_name`,
+        where table_schema = 'sucesos' and column_name = 'conservar_hasta' and table_name = any($1)
+        order by table_name`,
+      [[...TABLAS]],
     );
+    // Las tablas del expediente (0003) las cubre expediente.test.ts, que además exige la columna en todo el esquema.
     expect(rows).toEqual([...TABLAS].sort().map((t) => ({ table_name: t, is_nullable: "NO", data_type: "date" })));
     const sinFecha = { ...suceso(OTRO_SUCESO, "BEL-2027-0002"), conservar_hasta: undefined };
     await expect(
