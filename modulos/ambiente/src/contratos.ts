@@ -12,6 +12,7 @@ import type {
   TipoDeTercero,
 } from "./dominio/documentos.ts";
 import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
+import type { EstadoDeRemediacion } from "./dominio/remediacion.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
 
 export type { OrigenDeCaptura } from "./dominio/captura.ts";
@@ -24,6 +25,7 @@ export type {
   Vigencia,
 } from "./dominio/documentos.ts";
 export type { Clasificacion as ClasificacionDePasivoDetectado } from "./dominio/pasivosDetectados.ts";
+export type { ClaseDeDocumentoDeCierre, EstadoDeRemediacion } from "./dominio/remediacion.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -48,6 +50,10 @@ export const EVENTOS_DE_AMBIENTE = {
   pasivoDetectadoRegistrado: { tipo: "ambiente.pasivo-detectado-registrado", version: 1 },
   pasivoDetectadoActualizado: { tipo: "ambiente.pasivo-detectado-actualizado", version: 1 },
   pasivoDetectadoClasificado: { tipo: "ambiente.pasivo-detectado-clasificado", version: 1 },
+  remediacionPlanificada: { tipo: "ambiente.remediacion-de-pasivo-planificada", version: 1 },
+  remediacionActualizada: { tipo: "ambiente.remediacion-de-pasivo-actualizada", version: 1 },
+  pasivoRemediado: { tipo: "ambiente.pasivo-remediado", version: 1 },
+  remediacionVencida: { tipo: "ambiente.remediacion-de-pasivo-vencida", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -306,3 +312,49 @@ export type EventoPasivoDetectadoClasificado = Evento<
   "ambiente.pasivo-detectado-clasificado",
   DatosPasivoDetectadoClasificado
 >;
+
+/**
+ * El plan de remediación de un pasivo a cargo del concesionario (REQ-AMB-008; contrato 19.5.2 a 19.5.4). Sin el
+ * responsable ni las acciones: el responsable puede ser una persona.
+ */
+export type DatosRemediacion = Alcance & {
+  remediacionId: string;
+  pasivoDetectadoId: string;
+  /** `AAAA-MM-DD`: el último día comprometido para remediar. */
+  fechaComprometida: string;
+  requiereInforme: boolean;
+  estado: EstadoDeRemediacion;
+  conservarHasta: string;
+};
+
+/** Lo que se publica de cada evidencia del cierre: su huella y, de una foto, cuándo se tomó; nunca el contenido. */
+export type EvidenciaPublicada = {
+  evidenciaId: string;
+  clase: "foto" | "informe" | "analisis";
+  huella: string;
+  /** Solo de una foto: ISO 8601 con zona horaria. */
+  tomadaEn: string | null;
+};
+
+export type DatosPasivoRemediado = DatosRemediacion & {
+  estado: "remediada";
+  /** `AAAA-MM-DD`. */
+  remediadoEl: string;
+  evidencias: EvidenciaPublicada[];
+  version: number;
+};
+
+/** La alerta de una fecha comprometida vencida sin remediar (REQ-AMB-008). */
+export type DatosRemediacionVencida = Alcance & {
+  remediacionId: string;
+  pasivoDetectadoId: string;
+  fechaComprometida: string;
+};
+
+export type EventoRemediacionPlanificada = Evento<"ambiente.remediacion-de-pasivo-planificada", DatosRemediacion>;
+export type EventoRemediacionActualizada = Evento<
+  "ambiente.remediacion-de-pasivo-actualizada",
+  DatosRemediacion & Cambios
+>;
+export type EventoPasivoRemediado = Evento<"ambiente.pasivo-remediado", DatosPasivoRemediado>;
+export type EventoRemediacionVencida = Evento<"ambiente.remediacion-de-pasivo-vencida", DatosRemediacionVencida>;

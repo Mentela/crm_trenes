@@ -221,4 +221,58 @@ export type TablasDeAmbiente = {
     registrado_en: Instante;
     actualizado_en: Instante;
   };
+  "ambiente.remediaciones_pasivos": {
+    id: string;
+    /** Inmutable: la base rechaza el cambio (contrato 7.2.10.2). */
+    empresa_id: string;
+    /** Los del pasivo detectado: lo siguen si se mueve. */
+    linea: string;
+    ramal: string;
+    pasivo_detectado_id: string;
+    responsable: string;
+    acciones: string;
+    fecha_comprometida: Fecha;
+    requiere_informe: boolean;
+    estado: ColumnType<string, string | undefined, string>;
+    /** Solo de una remediación «remediada»: lo remediado no cambia (lo rechaza la base). */
+    remediado_el: ColumnType<Date | string | null, string | null | undefined, string | null>;
+    observaciones_del_cierre: string | null;
+    cerrado_por: string | null;
+    cerrado_en: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Instante;
+    actualizado_en: Instante;
+  };
+  "ambiente.evidencias_remediacion": {
+    id: string;
+    empresa_id: string;
+    remediacion_id: string;
+    orden: number;
+    clase: string;
+    descripcion: string | null;
+    clave: string;
+    version_archivo: string;
+    huella: string;
+    tipo: string;
+    tamano: ColumnType<string, number, never>;
+    tomada_en: ColumnType<Date | null, Date | string | null, never>;
+    lat: number | null;
+    lon: number | null;
+    origen_fecha: Origen | null;
+    origen_posicion: Origen | null;
+    conservar_hasta: Fecha;
+    subida_en: Instante;
+  };
+  "ambiente.avisos_remediacion": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    remediacion_id: string;
+    fecha_comprometida: Fecha;
+    avisado_en: Instante;
+    conservar_hasta: Fecha;
+  };
 };
