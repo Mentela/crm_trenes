@@ -3,7 +3,7 @@ id: T0-42
 titulo: Auditoría: dueño propio, SECURITY DEFINER y la aplicación sin UPDATE ni DELETE
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T0-36, T0-40, T0-41, T0-43]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -32,3 +32,24 @@ Tercera parte del [ADR 0011](../../docs/adr/0011-roles-de-base-separados.md) y p
 
 - Creada por la sesión principal el 2026-11-26 al aceptar el ADR 0011.
 - Ajustada por la sesión principal el 2026-11-26 con la revisión adversarial de la PR #45 (T0-36): `search_path` de las funciones auxiliares.
+
+### Plan e implementación (agente T0-42, 2026-11-27)
+
+Plan (TDD, todo en `plataforma/auditoria`): 1) tests de cada criterio, como `crm_app` (`base.poolApp`) y como dueño (`set role crm_auditoria`); 2) migración `0003-dueno-propio.sql`; 3) `auditar()` toma la cabeza con `tomar_cabeza()`; 4) `pnpm verificar`; 5) línea en `docs/arquitectura.md`.
+
+Hecho:
+
+- `db/migraciones/0003-dueno-propio.sql`: las cinco auxiliares (`vuelve_al_double`, `numero_js`, `clave_utf16`, `json_canonico`, `huella_de`) fijan `search_path = pg_catalog, pg_temp`; `tomar_cabeza()` nueva (`SECURITY DEFINER`, `select … for update` sobre la cabeza y la devuelve); `encadenar()` y `crear_particiones()` pasan a `SECURITY DEFINER`; las tres con `set search_path = pg_catalog, auditoria, pg_temp` (se agregó `pg_temp` al final, la práctica de PostgreSQL para `SECURITY DEFINER`: sin él, `pg_temp` se busca primero para las relaciones); `proteger_cabeza()` (sigue `SECURITY INVOKER`, tiene que ver al que actúa) deja pasar solo `current_user = crm_auditoria` y conserva la marca de T0-36 y el anidamiento; el esquema, todas las tablas, particiones y funciones pasan a `crm_auditoria`; grants explícitos con `plataforma.otorgar_a_app` (INSERT y SELECT en `registro`) y `otorgar_ejecucion_a_app` (`tomar_cabeza`, `crear_particiones`, que además quita EXECUTE a PUBLIC); EXECUTE de `encadenar()` quitado a PUBLIC; nada en `cabeza`; sin privilegios por defecto.
+- `src/auditar.ts`: toma la cabeza con `auditoria.tomar_cabeza()`.
+- `src/auditoria.test.ts`: los tests migran como `crm_migrador` (`base.migrar`); bloque nuevo «roles separados» (dueños, `SECURITY DEFINER` y `search_path`, privilegios de `crm_app` con `has_table_privilege`/`has_function_privilege`, `auditar()` y paralelo como `crm_app`, `asegurarParticiones()` como `crm_app` con particiones de `crm_auditoria`, `proteger_cabeza` contra un rol temporal con UPDATE y la marca puesta desde un trigger anidado, y auxiliares contra un esquema `falso` con `sha256`, `encode`, `jsonb_typeof` y `length` falsos delante de `pg_catalog`).
+- Test «el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza»: **misma aserción** (la cadena verifica íntegra y solo el anclaje externo delata la reescritura); cambia el actor: antes un rol temporal que migraba y quedaba dueño (el modelo de un solo rol); ahora `crm_auditoria`, el único dueño, al que se llega con `set role` desde `crm_migrador` (es `NOLOGIN`). El helper afirma que actúa como `crm_auditoria` sin superusuario. Es la consecuencia que el ADR 0011 anticipa: el dueño (y quien tenga su membresía) sigue pudiendo apagar triggers; lo delata el anclaje.
+- `REQ-PLA-003` ya estaba `Estado: hecho`; no se tocó.
+
+Verificación: `pnpm exec vitest run plataforma/auditoria` 43/43 en verde, tres corridas seguidas. `pnpm verificar` con `DATABASE_URL=postgres://crm:crm@localhost:5432/crm_t0_42`: lint, tipos, límites y trazabilidad en verde; en la suite completa fallaron solo tests de tiempos de `plataforma/db` (`crear y borrar una base desde la plantilla tarda menos de 1 s`, `si una conexión no se cierra nunca…`, `db:migrar …` por timeout) mientras el PostgreSQL compartido estaba saturado por otros agentes (llegó a reiniciarse por «too many clients»; 460 bases, CPU ~190 %). Esos archivos pasan corridos solos. Ver la PR para la última corrida.
+
+Para la persona (antes de integrar; criterio «los roles ya existen en infra/, docker-compose.yml y CI»):
+
+- Hoy no existen `infra/`, ni roles en `docker-compose.yml` ni en `.github/workflows/ci.yml`. Los tests igual pasan en CI porque `@crm/db/pruebas` crea los roles con el superusuario del servicio, pero **esta migración falla en cualquier base cuyo servidor no tenga `crm_app` y `crm_auditoria`** (`alter … owner to crm_auditoria`, `grant … to crm_app`): la base `crm` de desarrollo de otra máquina, una base gestionada o un `pnpm dev` contra un PostgreSQL nuevo. Hay que aplicar antes el SQL de las Notas de T0-40 (roles y permisos de base, incluido `grant create on database … to crm_auditoria`, que `alter schema … owner` exige cuando migra `crm_migrador`).
+- `verificarCadena()` y `anclarCabeza()` leen `auditoria.cabeza`, y `crm_app` no tiene nada en ella (criterio de esta tarea): tienen que correr con otro rol (un auditor con SELECT en `cabeza` y `registro`). Si el worker los va a programar con la credencial de la aplicación, hace falta una tarea nueva (por ejemplo una `leer_cabeza()` `SECURITY DEFINER` de solo lectura, sin `for update`).
+- Migraciones futuras de `auditoria`: lo que cree `crm_migrador` queda suyo; tienen que pasarlo a `crm_auditoria` (`alter … owner`) o crearlo con `set local role crm_auditoria`.
+- `crear_particiones(desde, meses)` es ejecutable por `crm_app` y no acota `meses`: un valor enorme crearía muchas particiones. Si se quiere, un tope (p. ej. 120) en otra tarea.
