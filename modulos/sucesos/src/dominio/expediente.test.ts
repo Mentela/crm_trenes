@@ -9,6 +9,7 @@ import {
   requisitosDelExpediente,
   type SucesoParaExpediente,
   type TipoDeDocumento,
+  validarCambioDelExpediente,
   validarExpediente,
   validarFirmante,
   validarQuienFirma,
@@ -326,5 +327,47 @@ describe("documentos reservados y firmas", () => {
         ).toBe(403);
       }
     });
+  });
+});
+
+describe("cambios de los datos que deciden qué se exige", () => {
+  const conActa = incidente({ conOperador: true });
+  const operadora = (empresaOperadora: string | null, s = conActa) => ({ suceso: s, empresaOperadora });
+
+  it("REQ-SUC-011: con la empresa operadora registrada no se quita el operador ni se borra la empresa", () => {
+    for (const despues of [operadora("emp-op", incidente()), operadora(null, incidente()), operadora(null)]) {
+      const error = errorDe(() => validarCambioDelExpediente(operadora("emp-op"), despues, []));
+      expect(error.estado).toBe(409);
+    }
+    // Se puede cambiar por otra empresa (antes de que firme: lo controla el caso de uso), y sin empresa se quita.
+    expect(() => validarCambioDelExpediente(operadora("emp-op"), operadora("emp-otra"), [])).not.toThrow();
+    expect(() => validarCambioDelExpediente(operadora(null), operadora(null, incidente()), [])).not.toThrow();
+  });
+
+  it("REQ-SUC-011: sin operador no hay empresa operadora", () => {
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null, incidente()), operadora("emp-op", incidente()), []),
+    );
+    expect(error.estado).toBe(422);
+    expect(error.errores).toEqual([{ campo: "empresaOperadora", mensaje: expect.any(String) }]);
+  });
+
+  it("REQ-SUC-011: sin empresa registrada, el operador no se quita si ya hay un acta conjunta cargada", () => {
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null), operadora(null, incidente()), ["informe_incidente", "acta_conjunta"]),
+    );
+    expect(error.estado).toBe(409);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["acta_conjunta"]);
+  });
+
+  it("REQ-SUC-008: un dato que deja de exigir un documento ya cargado no se cambia; si no está cargado, sí", () => {
+    const conDanos = suceso({ categoria: "colision", subtipo: "zona_via", conTerceros: true, conDanos: true });
+    const sinDanos = { ...conDanos, conDanos: false };
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null, conDanos), operadora(null, sinDanos), ["planilla_recursos"]),
+    );
+    expect(error.estado).toBe(409);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["planilla_recursos"]);
+    expect(() => validarCambioDelExpediente(operadora(null, conDanos), operadora(null, sinDanos), [])).not.toThrow();
   });
 });

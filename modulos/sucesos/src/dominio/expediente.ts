@@ -375,3 +375,53 @@ export function validarExpediente(
     errores: faltantes.map((f) => ({ campo: f.tipo, mensaje: f.detalle })),
   });
 }
+
+/** Los datos del expediente que deciden qué documentos y firmas se exigen. */
+export type DatosQueDecidenLoExigido = { suceso: SucesoParaExpediente; empresaOperadora: string | null };
+
+/** SO-001 IV.4.5; SO-PE-001 V.5: la empresa operadora firma el acta conjunta, así que solo existe si hubo operador. */
+export function validarEmpresaOperadoraConOperador(conOperador: boolean, empresaOperadora: string | null): void {
+  if (conOperador || empresaOperadora === null) return;
+  throw new ErrorDeDominio({
+    codigo: "empresa-operadora-sin-operador",
+    titulo: "Sin un tren de un operador no hay empresa operadora",
+    errores: [{ campo: "empresaOperadora", mensaje: "La empresa operadora se registra solo si hubo un operador" }],
+  });
+}
+
+/**
+ * Un cambio de los datos del expediente no puede liberar a una parte de lo que tiene que presentar o firmar
+ * (REQ-SUC-008 y REQ-SUC-011). Con la empresa operadora registrada no se quita el operador ni se borra la empresa
+ * (SO-PE-001 V.5: el acta conjunta la firman las dos), y un dato no deja de exigir un documento que ya está cargado.
+ * Deshacer esos datos pide una decisión (quién y cómo) que este caso de uso no toma: responde 409.
+ */
+export function validarCambioDelExpediente(
+  antes: DatosQueDecidenLoExigido,
+  despues: DatosQueDecidenLoExigido,
+  cargados: readonly TipoDeDocumento[],
+): void {
+  if (antes.empresaOperadora !== null && (!despues.suceso.conOperador || despues.empresaOperadora === null)) {
+    throw new ErrorDeDominio({
+      codigo: "operador-registrado",
+      titulo: "La empresa operadora ya está registrada",
+      estado: 409,
+      detalle:
+        "Con la empresa operadora registrada no se quita el operador ni se borra la empresa: firma el acta conjunta",
+    });
+  }
+  validarEmpresaOperadoraConOperador(despues.suceso.conOperador, despues.empresaOperadora);
+  const siguen = new Set(requisitosDelExpediente(despues.suceso, "cierre").map((r) => r.tipo));
+  const seCaen = requisitosDelExpediente(antes.suceso, "cierre").filter(
+    (r) => !siguen.has(r.tipo) && cargados.includes(r.tipo),
+  );
+  if (!seCaen.length) return;
+  throw new ErrorDeDominio({
+    codigo: "documento-exigido-cargado",
+    titulo: "El cambio deja de exigir documentos que ya están cargados",
+    estado: 409,
+    errores: seCaen.map((r) => ({
+      campo: r.tipo,
+      mensaje: `${r.nombre} (${r.formulario}) ya está cargado: el dato que lo exige no se quita`,
+    })),
+  });
+}

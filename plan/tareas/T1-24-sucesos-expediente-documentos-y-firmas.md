@@ -6,7 +6,7 @@ modulo: modulos/sucesos
 estado: hecha
 depende: [T1-22, T1-23]
 requisitos: [REQ-SUC-008, REQ-SUC-011]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -50,3 +50,4 @@ Casos de uso y rutas del expediente: cargar documentos de los formularios del SO
 - Revisión: la sesión no tenía herramienta para lanzar subagentes; se hizo la revisión con los roles de `revisor-codigo` y `revisor-seguridad` en esta misma sesión (ver la PR).
 - Corrección por la revisión de la PR #86 (firmas sin atar a quien firma): el expediente registra `empresaOperadora` (migración `0007-firmas-atadas-a-quien-firma.sql`; distinta de la del suceso, y no cambia después de que firmó el operador). `validarQuienFirma` (dominio): el cargo `operador` lo firma solo un usuario con rol `operador` de esa empresa (422 si no está registrada, 403 si firma otro); los demás cargos, solo un usuario con rol `concesionario` de la empresa del suceso (403 para el operador, un subcontratista u otra empresa). El usuario de la empresa operadora llega solo a los documentos que llevan su firma (leer y firmar el acta conjunta y el informe conjunto final, con su alcance de línea y ramal); el resto del suceso le responde 404. Una misma persona no firma dos cargos de la misma versión (409; `unique (version_id, firmado_por)`). Los tests de `http/expediente.test.ts` que firmaban el acta conjunta y los cuatro cargos del /02 con un solo usuario del concesionario reproducían el defecto: ahora firma el operador con su usuario y cada jefe con el suyo, y se suman los tests de suplantación (403), de acceso del operador y de dos cargos por persona (409).
 - Queda para una decisión: que cada cargo lo firme quien lo ocupa (los cuatro jefes del /02, el responsable del concesionario) pide roles funcionales en `@crm/identidad`. ADR 0013 (Propuesta). Las firmas tienen efecto legal: la PR la aprueba una persona.
+- Corrección por la segunda revisión de la PR #86 (acta conjunta salteable con un PATCH): `editarExpediente` llama `validarCambioDelExpediente` (dominio). Con la empresa operadora registrada no se quita `conOperador` ni se borra la empresa (409), sin operador no se registra una empresa operadora (422, también al abrir), y un cambio de `conOperador`, `conDanos` o `pasoANivel` que deja de exigir un documento ya cargado responde 409. Los tipos cargados se leen con el expediente bloqueado (el alta de documentos toma FOR SHARE). Deshacer esos datos (quién y cómo) queda para una decisión. `requiere_humano: true`: las firmas tienen efecto legal y el ADR 0013 sigue en Propuesta; la PR la aprueba una persona.

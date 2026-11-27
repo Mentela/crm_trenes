@@ -403,6 +403,74 @@ describe("completitud del expediente", () => {
   });
 });
 
+describe("datos del expediente que deciden qué se exige", () => {
+  it("REQ-SUC-011: con la empresa operadora registrada no se quita el operador, ni se borra la empresa, y el acta sigue exigida", async () => {
+    const usuario = concesionarioDe("emp-exp-quita-op");
+    const operador = operadorDe("emp-exp-quita-op-op");
+    const subcontratista = subcontratistaDe("emp-exp-quita-op", ["c3"]);
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
+    const informe = await documento(subcontratista, id, "informe_incidente");
+    await firmar(usuario, informe.id, "referente_so");
+    expect(camposDe(await presentar(usuario, id, 1))).toEqual(["acta_conjunta"]);
+
+    for (const cambios of [
+      { conOperador: false },
+      { conOperador: false, empresaOperadora: null },
+      { empresaOperadora: null },
+    ]) {
+      for (const quien of [subcontratista, usuario]) {
+        const quitar = await pedir(quien, "PATCH", `/sucesos/${id}/expediente`, { version: 1, ...cambios });
+        expect(quitar.statusCode, JSON.stringify(cambios)).toBe(409);
+      }
+    }
+    const leido = await expediente(usuario, id);
+    expect(leido).toMatchObject({ conOperador: true, empresaOperadora: operador.empresa, version: 1 });
+    expect(leido.faltantes.map((f: { tipo: string }) => f.tipo)).toEqual(["acta_conjunta"]);
+    expect(camposDe(await presentar(subcontratista, id, 1))).toEqual(["acta_conjunta"]);
+    expect((await entorno.eventos("sucesos.expediente-actualizado", "sucesoId", id)).length).toBe(0);
+  });
+
+  it("REQ-SUC-011: sin operador no se registra una empresa operadora", async () => {
+    const usuario = concesionarioDe("emp-exp-op-incoherente");
+    const alta = await pedir(usuario, "POST", "/sucesos", incidente());
+    expect(alta.statusCode, alta.body).toBe(201);
+    const id = alta.json().id as string;
+    const abierto = await pedir(usuario, "POST", `/sucesos/${id}/expediente`, {
+      conOperador: false,
+      conDanos: false,
+      pasoANivel: null,
+      empresaOperadora: "emp-exp-op-incoherente-op",
+    });
+    expect(abierto.statusCode).toBe(422);
+    expect(camposDe(abierto)).toEqual(["empresaOperadora"]);
+    await suceso(usuario, incidente());
+    const otro = await suceso(usuario, incidente());
+    const cambio = await pedir(usuario, "PATCH", `/sucesos/${otro}/expediente`, {
+      version: 1,
+      empresaOperadora: "emp-exp-op-incoherente-op",
+    });
+    expect(cambio.statusCode).toBe(422);
+    expect(camposDe(cambio)).toEqual(["empresaOperadora"]);
+  });
+
+  it("REQ-SUC-008: un dato que deja de exigir un documento ya cargado no se cambia", async () => {
+    const usuario = concesionarioDe("emp-exp-quita-danos");
+    const id = await suceso(usuario, conTerceros(), { conDanos: true });
+    await documento(usuario, id, "planilla_recursos");
+    const quitar = await pedir(subcontratistaDe("emp-exp-quita-danos", ["c3"]), "PATCH", `/sucesos/${id}/expediente`, {
+      version: 1,
+      conDanos: false,
+    });
+    expect(quitar.statusCode).toBe(409);
+    expect(camposDe(quitar)).toEqual(["planilla_recursos"]);
+    expect((await expediente(usuario, id)).conDanos).toBe(true);
+    // Sin documentos cargados que dependan del dato, la corrección se puede hacer.
+    const otro = await suceso(usuario, conTerceros(), { conDanos: true });
+    const corregido = await pedir(usuario, "PATCH", `/sucesos/${otro}/expediente`, { version: 1, conDanos: false });
+    expect(corregido.statusCode, corregido.body).toBe(200);
+  });
+});
+
 describe("altas del expediente", () => {
   it("el expediente se abre una vez, y sin abrirlo no se cargan documentos", async () => {
     const usuario = concesionarioDe("emp-exp-abrir");

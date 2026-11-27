@@ -30,6 +30,8 @@ import {
   requisitosDelExpediente,
   type SucesoParaExpediente,
   type TipoDeDocumento,
+  validarCambioDelExpediente,
+  validarEmpresaOperadoraConOperador,
   validarExpediente,
   validarFirmante,
   validarQuienFirma,
@@ -550,6 +552,7 @@ export async function abrirExpediente(
   return enTransaccion(deps.db, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
     validarEmpresaOperadora(suceso, datos.empresaOperadora);
+    validarEmpresaOperadoraConOperador(datos.conOperador, datos.empresaOperadora ?? null);
     const id = nuevoId("exp");
     await sinDuplicado(
       trx
@@ -612,6 +615,27 @@ export async function editarExpediente(
       pasoANivel: cambios.pasoANivel,
       empresaOperadora: cambios.empresaOperadora,
     });
+    // REQ-SUC-008 y REQ-SUC-011: el cambio no libera a nadie de un documento cargado ni del acta con el operador.
+    // Los documentos se leen con el expediente bloqueado: un alta concurrente (FOR SHARE del expediente) espera.
+    const cargados = await trx
+      .selectFrom("sucesos.documentos_del_suceso")
+      .select("tipo")
+      .where("suceso_id", "=", sucesoId)
+      .execute();
+    const antesDelCambio = { suceso: paraExpediente(suceso, fila), empresaOperadora: fila.empresa_operadora };
+    validarCambioDelExpediente(
+      antesDelCambio,
+      {
+        suceso: {
+          ...antesDelCambio.suceso,
+          ...(pedidos.conOperador === undefined ? {} : { conOperador: pedidos.conOperador }),
+          ...(pedidos.conDanos === undefined ? {} : { conDanos: pedidos.conDanos }),
+          ...(pedidos.pasoANivel === undefined ? {} : { pasoANivel: pedidos.pasoANivel }),
+        },
+        empresaOperadora: pedidos.empresaOperadora === undefined ? fila.empresa_operadora : pedidos.empresaOperadora,
+      },
+      cargados.map((d) => d.tipo as TipoDeDocumento),
+    );
     if (pedidos.empresaOperadora !== undefined && pedidos.empresaOperadora !== fila.empresa_operadora) {
       // Lo que ya firmó el operador lo firmó esa empresa: no se le cambia la empresa por debajo.
       const firmadoPorElOperador = await trx
