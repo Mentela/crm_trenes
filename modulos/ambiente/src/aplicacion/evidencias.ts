@@ -1,5 +1,6 @@
-// Evidencias de las inspecciones (REQ-AMB-009) y de la implementación de las acciones correctivas (REQ-AMB-013): fotos o
-// documentos que se suben al almacén con bloqueo de objetos antes de abrir la transacción y quedan con su huella.
+// Evidencias de las inspecciones (REQ-AMB-009), de la implementación de las acciones correctivas (REQ-AMB-013) y de las
+// medidas de contención de los incidentes (REQ-AMB-010): fotos o documentos que se suben al almacén con bloqueo de
+// objetos antes de abrir la transacción y quedan con su huella.
 import type { Almacen } from "@crm/archivos";
 import { nuevoId } from "@crm/nucleo";
 import type { EvidenciaConHuella } from "../contratos.ts";
@@ -28,7 +29,7 @@ const EXTENSIONES: Record<string, string> = { "application/pdf": "pdf", "image/j
 export async function subirEvidencias(
   almacen: Almacen,
   carpeta: string,
-  prefijo: "evi" | "eac",
+  prefijo: "evi" | "eac" | "emc",
   evidencias: readonly EvidenciaNueva[],
 ): Promise<Evidencia[]> {
   const subidas: Evidencia[] = [];

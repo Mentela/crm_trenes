@@ -6,12 +6,12 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, con la subida de evidencias en `evidencias.ts`) |
-| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts` |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`), lectura del evento de sucesos, evaluación, contención, aviso del derrame y cierre del incidente ambiental (`incidentes.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, `incidentes.ts`, con la subida de evidencias en `evidencias.ts`) |
+| `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts`; las de los incidentes ambientales, en `incidentes.ts` con `esquemasDeIncidentes.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y las alertas de las remediaciones y las acciones correctivas vencidas), que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `crearSuscriptoresDeAmbiente({ concesion })` (el suscriptor `ambiente.incidentes-desde-sucesos`), `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasConSgas })` (los relojes de la TdP, los avisos de vencimiento y las alertas de las remediaciones y las acciones correctivas vencidas), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -86,6 +86,16 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Vencida**: abierta con la fecha de implementación pasada (desde el día siguiente, hora argentina). La lectura y el listado la muestran (`vencida`, filtro `vencida=true` en SQL). La tarea `ambiente.accion-correctiva-vencida` deja la alerta una vez por acción y fecha (`avisos_accion_correctiva`).
 - **Edición de la inspección** (`PATCH` con `version`): responsable, ubicación, ámbito y contratista. Lo constatado (fecha, aspecto, resultado y observaciones) y las evidencias no cambian (la base también lo rechaza). Si cambian la línea o el ramal, la ubicación nueva pasa por `exigir` y el desvío y sus acciones la siguen en la misma transacción, auditados y publicados.
 
+## Incidentes ambientales desde los sucesos (REQ-AMB-010)
+
+- **Origen** (técnico 2.1.1.1 inc. 5; SO-001 III.1.3; contrato 8.9.3 inc. 7): el suscriptor `ambiente.incidentes-desde-sucesos` (`crearSuscriptoresDeAmbiente({ concesion })` de `src/worker.ts`) escucha `sucesos.suceso-registrado` y `sucesos.suceso-actualizado` (versión 1) **por su nombre**, sin importar `@crm/sucesos`, y lee la foto del suceso con un esquema propio que tolera campos de más (`leerSucesoAmbiental` de `src/dominio/incidentes.ts`; ADR 0009 §3). Otra versión del evento se ignora. Un suceso de tipo `incendio_derrame`, o con la marca de incendio, derrame o daño ambiental, abre un incidente vinculado (`sucesoId`, `sucesoNumero`, `horaSuceso`) con la empresa, la línea, el ramal y el km del evento, y sus `origenes` (`incendio`, `derrame`, `dano_ambiental`, o `incendio_o_derrame` si el tipo no dice cuál). Que el incidente nazca del suceso es un diseño propio («Interpretación: validar con el asesor»).
+- **Idempotente**: uno por suceso (único en la base). El mismo evento otra vez no cambia nada; un cambio del suceso suma los orígenes nuevos (nunca se pierde uno) y, si el evento es más nuevo que el último aplicado y el incidente sigue abierto, sigue su línea, ramal y km. Un evento ambiental mal formado hace fallar el handler (la cola lo reintenta y lo muestra); uno sin nada ambiental no se lee. El alta y los cambios quedan auditados con el actor `sistema:ambiente.incidentes-desde-sucesos`. Un incidente cerrado no cambia.
+- **Evaluación del impacto** (`POST /ambiente/incidentes/:id/evaluacion` con `version`): magnitud (`baja`, `media`, `alta`; escala propia, «Interpretación: validar con el asesor»), componentes afectados y descripción, con quién y cuándo; se puede volver a evaluar mientras está abierto.
+- **Medidas de contención** (`POST …/:id/medidas`): descripción, responsable, `aplicadaEl` (desde el día del suceso, no futura) y al menos una evidencia (PDF, JPEG o PNG) que va al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo, bajo `ambiente/incidentes/<id>/medidas/<medida>/`. No se modifican.
+- **Aviso del derrame a Seguridad del Trabajo** (Disposiciones de Seguridad Operativa X.3.5; `POST …/:id/aviso-a-seguridad`): `avisadoEn` (ISO 8601 con zona, no futura ni anterior al suceso), destinatario, medio y constancia (y, opcional, el documento que la respalda, con huella). Uno por incidente (409 `aviso-ya-registrado`); no se modifica. Un incidente con derrame muestra `avisoPendiente` hasta que se registra; el listado filtra `avisoPendiente=true`.
+- **Cierre** (`POST …/:id/cierre` con `version`): necesita la evaluación; las medidas con su evidencia o, sin medidas, el `fundamento` de que no hacían falta; y, con derrame, el aviso. Si falta algo, 422 con el campo (`evaluacion`, `fundamento`, `avisoASeguridad`). Cerrado, nada cambia (409 `incidente-cerrado`).
+- **Alcance**: la lectura y cada escritura cargan el incidente y llaman `exigir` (404 si es de otra empresa o de un ramal fuera del alcance); el listado filtra el alcance en SQL. Una versión vieja da 409 `conflicto`.
+
 ## Avisos de vencimiento
 
 La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada documento de legajo que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
@@ -137,6 +147,12 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 | `GET`, `PATCH /ambiente/acciones-correctivas/:id` | `ambiente.accion-correctiva` | Acción con su evidencia y sus verificaciones; edición de una abierta con `version` |
 | `POST /ambiente/acciones-correctivas/:id/implementacion` | escribir `ambiente.accion-correctiva` | Pasa a `implementada` con evidencia de la ronda |
 | `POST /ambiente/acciones-correctivas/:id/verificacion` | escribir `ambiente.accion-correctiva` | Verificación de eficacia: `eficaz` la cierra, `no_eficaz` la reabre |
+| `GET /ambiente/incidentes` | leer `ambiente.incidente` | Incidentes ambientales filtrados por el alcance en SQL y por `linea`, `ramal`, `estado`, `origen`, `avisoPendiente` y `sucesoId`, paginados por id |
+| `GET /ambiente/incidentes/:id` | leer `ambiente.incidente` | Incidente con sus medidas, su evidencia y el aviso a Seguridad del Trabajo; 404 si no existe o es de otro alcance |
+| `POST /ambiente/incidentes/:id/evaluacion` | escribir `ambiente.incidente` | Evaluación del impacto con `version` |
+| `POST /ambiente/incidentes/:id/medidas` | escribir `ambiente.incidente` | Medida de contención con evidencia con huella |
+| `POST /ambiente/incidentes/:id/aviso-a-seguridad` | escribir `ambiente.incidente` | Aviso del derrame a Seguridad del Trabajo con hora y constancia; uno por incidente |
+| `POST /ambiente/incidentes/:id/cierre` | escribir `ambiente.incidente` | Cierre con la evidencia de las medidas o el fundamento; con derrame, después del aviso |
 
 ## Datos
 
@@ -148,6 +164,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia y cada docu
 - Los pasivos detectados (migración `0005-pasivos-detectados.sql`): `pasivos_detectados` lleva `empresa_id`, `linea` y `ramal` con índice, la clasificación con su fundamento, quién y cuándo, el pasivo y la versión vinculados y `aviso_vence_en`; la base exige que una clasificación lleve fundamento, que solo el «incluido» lleve pasivo vinculado y que solo el «preexistente no conocido» lleve vencimiento del aviso, y rechaza el cambio de empresa. `crm_app` tiene `select`, `insert` y `update`.
 - La remediación (migración `0006-remediacion-de-pasivos.sql`): `remediaciones_pasivos` (una por pasivo detectado) y `avisos_remediacion` llevan `empresa_id`, `linea` y `ramal` con índice, y `evidencias_remediacion`, `empresa_id`. La base exige que «remediada» lleve fecha, autor y hora del cierre (y solo ella), que una foto de evidencia lleve su captura, un aviso por plan y fecha comprometida, rechaza el cambio de empresa, cualquier cambio de un plan remediado salvo seguir la línea y el ramal de su pasivo (`ambiente.remediacion_cerrada_inmutable()`) y cualquier `UPDATE` de la evidencia y los avisos. `crm_app` tiene `select`, `insert` y `update` sobre los planes, y `select` e `insert` sobre el resto.
 - Las inspecciones, los desvíos y las acciones correctivas (migración `0007-inspecciones-y-desvios.sql`): `aspectos_inspeccion` es el catálogo versionado (una versión nueva se agrega con una migración, con su `vigente_desde`; nadie lo modifica). `inspecciones_ambientales`, `desvios_ambientales` (uno por inspección), `acciones_correctivas` y `avisos_accion_correctiva` llevan `empresa_id`, `linea` y `ramal` con índice; `evidencias_inspeccion`, `evidencias_accion_correctiva` y `verificaciones_eficacia` (una por acción y ronda), `empresa_id`. La base exige el aspecto del catálogo, el hallazgo de un «no conforme» y el nombre de una obra u obrador; rechaza el cambio de empresa, de lo constatado en una inspección (`ambiente.inspeccion_constatada_inmutable()`), de un desvío salvo su ubicación, «implementada» sin evidencia de la ronda, «cerrada» sin verificación eficaz y el cambio de una acción cerrada (`ambiente.accion_correctiva_con_respaldo()`), y cualquier `UPDATE` de evidencias, verificaciones y avisos. `crm_app` tiene `select` sobre el catálogo; `select`, `insert` y `update` sobre inspecciones, desvíos y acciones; y `select` e `insert` sobre el resto.
+- Los incidentes ambientales (migración `0008-incidentes-ambientales.sql`): `incidentes_ambientales` (uno por `suceso_id`, sin clave foránea al esquema de sucesos) lleva `empresa_id`, `linea` y `ramal` con índice, la evaluación (completa o ausente) y el cierre; `medidas_contencion`, `evidencias_medida_contencion` y `avisos_seguridad_trabajo` (uno por incidente), `empresa_id`. La base rechaza el cambio de empresa y de lo que vino del suceso (id, número, hora), que un origen se pierda, cualquier cambio de un incidente cerrado y el cierre sin evaluación, con una medida sin evidencia, sin medidas ni fundamento o, con derrame, sin el aviso (`ambiente.incidente_ambiental_con_respaldo()`), y cualquier `UPDATE` de medidas, evidencias y avisos. `crm_app` tiene `select`, `insert` y `update` sobre los incidentes, y `select` e `insert` sobre el resto.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -492,5 +509,53 @@ Reservados: ninguno.
 ### `ambiente.accion-correctiva-vencida` · versión 1
 
 La alerta de REQ-AMB-013: lo publica la tarea `ambiente.accion-correctiva-vencida` cuando la fecha de implementación de una acción abierta pasa sin implementarla, una vez por acción y fecha. Datos: `accionId`, `desvioId`, `empresaId`, `linea`, `ramal` y `fechaImplementacion` (`AAAA-MM-DD`).
+
+Reservados: ninguno.
+
+### `ambiente.incidente-ambiental-abierto` · versión 1
+
+Lo publica el suscriptor `ambiente.incidentes-desde-sucesos` cuando un suceso con incendio, derrame o daño ambiental abre el incidente (REQ-AMB-010). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `incidenteId` | string | Id del incidente (`iam_…`) |
+| `sucesoId`, `sucesoNumero` | string | El suceso de origen |
+| `empresaId`, `linea`, `ramal` | string | Empresa dueña y ubicación, las del suceso |
+| `km` | number | Kilómetro en el ramal |
+| `horaSuceso` | string | Hora del suceso (ISO 8601) |
+| `origenes` | (`incendio` \| `derrame` \| `dano_ambiental` \| `incendio_o_derrame`)[] | Por qué se abrió |
+| `requiereAvisoASeguridad` | boolean | Hubo derrame: va el aviso inmediato a Seguridad del Trabajo |
+| `estado` | `abierto` \| `cerrado` | Estado |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.incidente-ambiental-actualizado` · versión 1
+
+Lo publica el suscriptor cuando un cambio del suceso suma orígenes o mueve el incidente abierto. Datos: los mismos de `ambiente.incidente-ambiental-abierto`, ya con el cambio, más `cambios` (string[]: `linea`, `ramal`, `km`, `origenes`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.impacto-de-incidente-evaluado` · versión 1
+
+Lo publica cada evaluación del impacto. Sin la descripción. Datos: los de `ambiente.incidente-ambiental-abierto` más `magnitud` (`baja` \| `media` \| `alta`), `componentes` (string[]) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.medida-de-contencion-registrada` · versión 1
+
+Lo publica cada medida de contención. Sin la descripción ni el responsable. Datos: los de `ambiente.incidente-ambiental-abierto` más `medidaId`, `aplicadaEl` (`AAAA-MM-DD`), `evidencias` (`{ evidenciaId, huella }[]`) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.derrame-avisado-a-seguridad-del-trabajo` · versión 1
+
+Lo publica el registro del aviso a Seguridad del Trabajo (Disposiciones de Seguridad Operativa X.3.5). Sin el destinatario ni la constancia. Datos: los de `ambiente.incidente-ambiental-abierto` más `avisoId`, `avisadoEn` (ISO 8601), `medio` (`telefono` \| `correo` \| `radio` \| `nota` \| `presencial`), `documentoHuella` (string \| null) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.incidente-ambiental-cerrado` · versión 1
+
+Lo publica el cierre. Datos: los de `ambiente.incidente-ambiental-abierto` con `estado` `cerrado`, más `cerradoEn` (ISO 8601), `conFundamento` (boolean: se cerró sin medidas, con el fundamento de que no hacían falta), `medidas` (number) y `version` (number).
 
 Reservados: ninguno.

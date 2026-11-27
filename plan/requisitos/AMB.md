@@ -92,7 +92,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Aviso inmediato; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). Que el incidente ambiental nazca del evento del suceso es un diseño propio, no del pliego («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso de tipo incendio o derrame, o marcado con daño ambiental (evento del módulo SUC), abre un incidente ambiental vinculado, con evaluación del impacto, medidas de contención y cierre con evidencia; un derrame registrado deja el aviso a Seguridad del Trabajo con hora y constancia; el incidente no se cierra sin la evidencia de las medidas o el fundamento de que no hacían falta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-011 · Residuos y materiales peligrosos con disposición final
 
