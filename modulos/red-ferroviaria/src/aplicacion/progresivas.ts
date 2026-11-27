@@ -12,6 +12,7 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { type DatosDeCambioDeProgresivas, validarCambioDeProgresivas } from "../dominio/progresivas.ts";
 import { buscarSuperpuesto, tramoSuperpuesto } from "../dominio/tramos.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { rechazarCruceDeLimite, traducirCruceDeLimite } from "./cruces.ts";
 import { leerVersiones } from "./redALaFecha.ts";
 import { type ContextoDeEscritura, describir, tramosDelRamal } from "./tramos.ts";
 
@@ -57,6 +58,8 @@ export async function cambiarProgresivas<E>(
     const extension = { ramal: vigente.ramal, kmDesde, kmHasta, vigenteDesde: cambio.vigenteDesde, vigenteHasta: null };
     const superpuesto = buscarSuperpuesto(otros, extension);
     if (superpuesto) throw tramoSuperpuesto(`Con las progresivas nuevas se superpone con ${describir(superpuesto)}`);
+    // REQ-RED-007: con las progresivas nuevas el tramo tampoco cruza un límite de la concesión.
+    await rechazarCruceDeLimite(trx, extension, "Con las progresivas nuevas, el tramo");
 
     const { id: cambioId } = await trx
       .insertInto("red_ferroviaria.cambios")
@@ -140,6 +143,6 @@ async function insertarVersion(
         "Con las progresivas nuevas se superpone con otro tramo del ramal cargado al mismo tiempo",
       );
     }
-    throw error;
+    throw traducirCruceDeLimite(error);
   }
 }

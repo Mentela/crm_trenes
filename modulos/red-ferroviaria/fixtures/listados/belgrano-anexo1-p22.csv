@@ -1,0 +1,13 @@
+# Extracto del listado «Ramales objeto de la Concesión», PBCP Belgrano anexo 1, p. 22 (licitación 504/2-0004-LPU26).
+# Fuente de las cifras: docs/fuentes/hallazgos/10_PBCP_LB.md (LB-26, LB-33 y el cuadro de obras LGB 5 y 6). Los
+# totales impresos son los del listado: 4.166,919 km en operación y 2.998,173 km sin operación (suman 7.165,092) y un
+# total de 7480,563 que no es la suma. Las filas con «cotejar» usan progresivas citadas en los hallazgos; hay que
+# cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion
+22;1;C;Rosario de la Frontera – Metán (cotejar);973,140;976,203;3,063;;;en operación
+22;2;C;Metán – Güemes (cotejar);976,203;1.057,200;80,997;;;en operación
+22;3;CC;Bv. Los Granaderos – Alta Córdoba (cotejar);648,952;723,805;74,853;;;en operación
+22;4;CC7;Bv. Los Granaderos – Córdoba Mitre (cotejar);0,000;4,445;4,445;;;sin operación
+22;60;TOTAL;en operación;;;4.166,919;;;
+22;61;TOTAL;sin operación;;;2.998,173;;;
+22;62;TOTAL;;;;7480,563;;;

@@ -55,6 +55,10 @@ import {
   punto,
   version,
 } from "./esquemas.ts";
+import { registrarRutasDeIncidentes } from "./incidentes.ts";
+import { registrarRutasDeInspecciones } from "./inspecciones.ts";
+import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
+import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, el almacén de las fotos y las fechas de la concesión. */
 export type DependenciasDeAmbiente = DependenciasDeLineaDeBase;
@@ -322,5 +326,13 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
 
     // SGAS, licencias y permisos, y legajos ambientales de terceros (T1-48).
     registrarRutasDeDocumentos(app, dependencias);
+    // Pasivos detectados después de la TdP y su clasificación contra la línea de base aprobada (T1-49).
+    registrarRutasDePasivosDetectados(app, dependencias);
+    // Remediación de los pasivos a cargo del concesionario, con su cierre y el listado de abiertos (T1-50).
+    registrarRutasDeRemediaciones(app, dependencias);
+    // Inspecciones y monitoreo, desvíos y acciones correctivas con verificación de eficacia (T1-51).
+    registrarRutasDeInspecciones(app, dependencias);
+    // Incidentes ambientales que nacen de los sucesos: evaluación, contención, aviso del derrame y cierre (T1-52).
+    registrarRutasDeIncidentes(app, dependencias);
   };
 }

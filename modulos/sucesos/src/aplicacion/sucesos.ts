@@ -1,0 +1,831 @@
+// Alta, edición, informe, consulta y listado del suceso (T1-22; REQ-SUC-001 y REQ-SUC-002). Cada escritura, en una
+// transacción que valida la ubicación con el puerto `ConsultasDeRed` (ADR 0009 §2) a la fecha del suceso, abre los
+// relojes que corresponden, audita y publica el evento (outbox).
+//
+// Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige la línea y el ramal; la
+// consulta, la edición y el informe cargan el suceso y llaman `exigir`; si la edición cambia la línea o el ramal,
+// también se exige la ubicación nueva. La empresa no cambia nunca (la base tampoco lo deja).
+//
+// Datos personales reservados (Ley 25.326): el conductor y el jefe de tren van a `personas_del_suceso`; nunca salen en
+// la respuesta, la auditoría ni los eventos. Acá solo se pregunta si están, para el dato 3 del aviso.
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, sql } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { exigir, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { type Calendario, calendarioAdministrativo, fechaCivilAR } from "@crm/plazos";
+import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
+import {
+  type DatosNoConformidadRegistrada,
+  type EstadoDelSuceso,
+  EVENTOS_DE_SUCESOS,
+  type FotoDelSuceso,
+} from "../contratos.ts";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import {
+  DATOS_MINIMOS,
+  type DatoMinimoId,
+  type DatosDelAviso,
+  datosFaltantes,
+  type Magnitud,
+  type NoAplica,
+  validarAltaDelAviso,
+  validarNoAplica,
+} from "../dominio/avisoInicial.ts";
+import {
+  type Categoria,
+  type Clase,
+  type Gravedad,
+  type Marcas,
+  type NoConformidad,
+  SIN_MARCAS,
+  SIN_VICTIMAS,
+  type Victimas,
+} from "../dominio/catalogos.ts";
+import { type Registro, validarClasificacion } from "../dominio/clasificacion.ts";
+import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
+import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
+import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
+import {
+  actorDe,
+  camposCambiados,
+  comoTexto,
+  condicionDe,
+  conservarDe,
+  type Db,
+  type DependenciasDelPlan,
+  definidos,
+  exigirAlta,
+  iso,
+  limiteDeListado,
+  type Trx,
+  versionCambiada,
+} from "./comun.ts";
+
+const TIPO = "Suceso";
+const recurso = (id: string) => `sucesos.suceso/${id}`;
+
+/** Lo que el módulo recibe de las apps: la base, las fechas de la concesión y el puerto de la red (ADR 0009 §2). */
+export type DependenciasDeSucesos = DependenciasDelPlan & {
+  consultasDeRed: ConsultasDeRed;
+  /** Hábiles administrativos con feriados nacionales (por omisión, sin asuetos cargados). */
+  calendario?: Calendario;
+};
+
+/** Conductor o jefe de tren: dato reservado, con nombre o legajo. */
+export type PersonaDelAviso = { nombre?: string | null; legajo?: string | null };
+
+/** Lo que carga quien registra el suceso: ubicación, clasificación y los once datos del aviso inicial. */
+export type DatosDeSuceso = {
+  linea: string;
+  ramal?: string | null;
+  km?: number | null;
+  horaSuceso?: string | null;
+  horaConocimiento?: string | null;
+  clase: Clase;
+  categoria?: string | null;
+  subtipo?: string | null;
+  gravedad: string;
+  victimas?: Victimas;
+  conTerceros?: boolean;
+  noConformidad?: NoConformidad | null;
+  interrumpe: boolean;
+  afectaViaPrincipal?: boolean | null;
+  marcas?: Marcas;
+  tren?: string | null;
+  locomotora?: string | null;
+  conductor?: PersonaDelAviso | null;
+  jefeTren?: PersonaDelAviso | null;
+  origen?: string | null;
+  destino?: string | null;
+  magnitud?: Magnitud | null;
+  danosViaM?: number | null;
+  clima?: string | null;
+  accesoVehicular?: boolean | null;
+  otrosDatos?: string | null;
+  noAplica?: NoAplica[];
+};
+
+export type CambiosDeSuceso = Partial<DatosDeSuceso> & { version: number };
+
+export type RelojRegistrado = {
+  clave: string;
+  tipo: TipoDeReloj;
+  inicio: string;
+  vence: string;
+  cumplidoEn: string | null;
+  descartadoEn: string | null;
+};
+
+export type Suceso = {
+  id: string;
+  numero: string;
+  empresaId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  fueraDeLaConcesion: boolean;
+  tramoId: string | null;
+  estado: EstadoDelSuceso;
+  clase: Clase;
+  categoria: Categoria;
+  subtipo: string | null;
+  gravedad: Gravedad;
+  registro: Registro;
+  noConformidad: NoConformidad | null;
+  horaSuceso: string;
+  horaConocimiento: string;
+  conTerceros: boolean;
+  victimas: Victimas;
+  interrumpe: boolean;
+  afectaViaPrincipal: boolean | null;
+  marcas: Marcas;
+  tren: string | null;
+  locomotora: string | null;
+  origen: string | null;
+  destino: string | null;
+  magnitud: Magnitud | null;
+  danosViaM: number | null;
+  clima: string | null;
+  accesoVehicular: boolean | null;
+  otrosDatos: string | null;
+  noAplica: NoAplica[];
+  datosFaltantes: DatoMinimoId[];
+  motivosDeHechoRelevante: string[];
+  conservarHasta: string;
+  version: number;
+  registradoPor: string;
+  registradoEn: string;
+  actualizadoEn: string;
+};
+
+export type SucesoConRelojes = Suceso & { relojes: RelojRegistrado[] };
+
+function consultaDeSucesos(db: Db | Trx) {
+  return db
+    .selectFrom("sucesos.sucesos as s")
+    .select([
+      "s.id",
+      "s.numero",
+      "s.empresa_id",
+      "s.linea",
+      "s.ramal",
+      "s.km",
+      "s.fuera_de_la_concesion",
+      "s.tramo_id",
+      "s.estado",
+      "s.clase",
+      "s.categoria",
+      "s.subtipo",
+      "s.gravedad",
+      "s.registro",
+      "s.no_conformidad",
+      "s.hora_suceso",
+      "s.hora_conocimiento",
+      "s.con_terceros",
+      "s.victimas_fatales",
+      "s.heridos_graves",
+      "s.heridos_leves",
+      "s.interrumpe",
+      "s.afecta_via_principal",
+      "s.incendio",
+      "s.derrame",
+      "s.dano_ambiental",
+      "s.tren",
+      "s.locomotora",
+      "s.origen",
+      "s.destino",
+      "s.magnitud",
+      "s.danos_via_m",
+      "s.clima",
+      "s.acceso_vehicular",
+      "s.otros_datos",
+      "s.no_aplica",
+      "s.datos_faltantes",
+      "s.motivos_de_hecho_relevante",
+      "s.descarte_de_hecho_relevante",
+      "s.inicio_trabajos",
+      "s.normalizado_en",
+      comoTexto("s", "conservar_hasta"),
+      "s.version",
+      "s.registrado_por",
+      "s.registrado_en",
+      "s.actualizado_en",
+    ]);
+}
+
+type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeSucesos>["executeTakeFirstOrThrow"]>>;
+
+const sucesoDe = (f: Fila): Suceso => ({
+  id: f.id,
+  numero: f.numero,
+  empresaId: f.empresa_id,
+  linea: f.linea,
+  ramal: f.ramal,
+  km: Number(f.km),
+  fueraDeLaConcesion: f.fuera_de_la_concesion,
+  tramoId: f.tramo_id,
+  estado: f.estado,
+  clase: f.clase,
+  categoria: f.categoria,
+  subtipo: f.subtipo,
+  gravedad: f.gravedad,
+  registro: f.registro,
+  noConformidad: f.no_conformidad,
+  horaSuceso: iso(f.hora_suceso),
+  horaConocimiento: iso(f.hora_conocimiento),
+  conTerceros: f.con_terceros,
+  victimas: { fatales: f.victimas_fatales, heridosGraves: f.heridos_graves, heridosLeves: f.heridos_leves },
+  interrumpe: f.interrumpe,
+  afectaViaPrincipal: f.afecta_via_principal,
+  marcas: { incendio: f.incendio, derrame: f.derrame, danoAmbiental: f.dano_ambiental },
+  tren: f.tren,
+  locomotora: f.locomotora,
+  origen: f.origen,
+  destino: f.destino,
+  magnitud: (f.magnitud as Magnitud | null) ?? null,
+  danosViaM: f.danos_via_m === null ? null : Number(f.danos_via_m),
+  clima: f.clima,
+  accesoVehicular: f.acceso_vehicular,
+  otrosDatos: f.otros_datos,
+  noAplica: f.no_aplica as NoAplica[],
+  datosFaltantes: f.datos_faltantes,
+  motivosDeHechoRelevante: f.motivos_de_hecho_relevante,
+  conservarHasta: f.conservar_hasta,
+  version: f.version,
+  registradoPor: f.registrado_por,
+  registradoEn: iso(f.registrado_en),
+  actualizadoEn: iso(f.actualizado_en),
+});
+
+const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: string }) => ({
+  tipo: TIPO,
+  id: f.id,
+  empresa: f.empresa_id,
+  linea: f.linea,
+  ramal: f.ramal,
+});
+
+/** La foto que publican los eventos del suceso: sin datos personales (las víctimas van como cantidades). */
+const fotoDe = (s: Suceso): FotoDelSuceso => ({
+  sucesoId: s.id,
+  numero: s.numero,
+  empresaId: s.empresaId,
+  linea: s.linea,
+  ramal: s.ramal,
+  km: s.km,
+  fueraDeLaConcesion: s.fueraDeLaConcesion,
+  estado: s.estado,
+  clase: s.clase,
+  categoria: s.categoria,
+  subtipo: s.subtipo,
+  gravedad: s.gravedad,
+  registro: s.registro,
+  horaSuceso: s.horaSuceso,
+  horaConocimiento: s.horaConocimiento,
+  conTerceros: s.conTerceros,
+  victimas: s.victimas,
+  interrumpe: s.interrumpe,
+  afectaViaPrincipal: s.afectaViaPrincipal,
+  marcas: s.marcas,
+  datosFaltantes: s.datosFaltantes,
+  motivosDeHechoRelevante: s.motivosDeHechoRelevante,
+});
+
+/** SO-001 III.2: la no conformidad o deficiencia de seguridad va al SGSO como evento, sin número de suceso. */
+const noConformidadDe = (s: Suceso, tipo: NoConformidad): DatosNoConformidadRegistrada => ({
+  sucesoId: s.id,
+  empresaId: s.empresaId,
+  linea: s.linea,
+  ramal: s.ramal,
+  km: s.km,
+  tipo,
+  gravedad: s.gravedad as DatosNoConformidadRegistrada["gravedad"],
+  categoria: "incidencia",
+  subtipo: s.subtipo,
+  detectadaEn: s.horaSuceso,
+});
+
+const textoONulo = (v: string | null | undefined) => {
+  const t = typeof v === "string" ? v.trim() : "";
+  return t === "" ? null : t;
+};
+
+const personaONula = (p: PersonaDelAviso | null | undefined): PersonaDelAviso | null => {
+  const nombre = textoONulo(p?.nombre);
+  const legajo = textoONulo(p?.legajo);
+  return nombre || legajo ? { nombre, legajo } : null;
+};
+
+/** Normaliza lo que entra (espacios, vacíos como null, valores por omisión) antes de validar y guardar. */
+function normalizar(d: DatosDeSuceso): DatosDeSuceso {
+  return {
+    linea: d.linea,
+    ramal: textoONulo(d.ramal),
+    km: d.km ?? null,
+    horaSuceso: d.horaSuceso ?? null,
+    horaConocimiento: d.horaConocimiento ?? null,
+    clase: d.clase,
+    categoria: d.categoria ?? null,
+    subtipo: textoONulo(d.subtipo),
+    gravedad: d.gravedad,
+    victimas: d.victimas ?? SIN_VICTIMAS,
+    conTerceros: d.conTerceros ?? false,
+    noConformidad: d.noConformidad ?? null,
+    interrumpe: d.interrumpe,
+    afectaViaPrincipal: d.afectaViaPrincipal ?? null,
+    marcas: d.marcas ?? SIN_MARCAS,
+    tren: textoONulo(d.tren),
+    locomotora: textoONulo(d.locomotora),
+    origen: textoONulo(d.origen),
+    destino: textoONulo(d.destino),
+    magnitud: d.magnitud ?? null,
+    danosViaM: d.danosViaM ?? null,
+    clima: textoONulo(d.clima),
+    accesoVehicular: d.accesoVehicular ?? null,
+    otrosDatos: textoONulo(d.otrosDatos),
+    noAplica: (d.noAplica ?? []).map((m) => ({ dato: m.dato, fundamento: m.fundamento.trim() })),
+  };
+}
+
+/** Quién está cargado como conductor y jefe de tren (dato 3 del aviso), sin leer sus datos. */
+type Presentes = { conductor: boolean; jefeTren: boolean };
+
+/** Valida todo lo que entra y devuelve lo que se guarda: clasificación, datos faltantes y motivos. */
+function validarSuceso(d: DatosDeSuceso, presentes: Presentes) {
+  // REQ-SUC-001: sin hora del suceso, hora de conocimiento, ramal y km no hay alta.
+  validarAltaDelAviso({ horaSuceso: d.horaSuceso, horaConocimiento: d.horaConocimiento, ramal: d.ramal, km: d.km });
+  // REQ-SUC-002: técnico 2.1.1.1 y 2.1.1.9; SO-001 III.1 a III.3.
+  const clasificacion = validarClasificacion({
+    clase: d.clase,
+    categoria: d.categoria ?? null,
+    subtipo: d.subtipo ?? null,
+    gravedad: d.gravedad,
+    victimas: d.victimas ?? SIN_VICTIMAS,
+    conTerceros: d.conTerceros ?? false,
+    noConformidad: d.noConformidad ?? null,
+  });
+  const noAplica = d.noAplica ?? [];
+  validarNoAplica(noAplica);
+  const aviso: DatosDelAviso = {
+    ...d,
+    // El dato 3 es reservado: alcanza con saber que está.
+    conductor: presentes.conductor ? "cargado" : null,
+    jefeTren: presentes.jefeTren ? "cargado" : null,
+  };
+  const faltantes = datosFaltantes(aviso, noAplica).map((f) => f.id);
+  // Contrato 24.3.1: motivos sugeridos de hecho relevante.
+  const motivos = motivosDeHechoRelevante({
+    categoria: clasificacion.categoria,
+    gravedad: clasificacion.gravedad,
+    victimas: clasificacion.victimas,
+    interrumpe: d.interrumpe,
+    afectaViaPrincipal: d.afectaViaPrincipal ?? null,
+  });
+  return { clasificacion, faltantes, motivos };
+}
+
+type Validado = ReturnType<typeof validarSuceso>;
+
+const columnas = (d: DatosDeSuceso, v: Validado) => ({
+  linea: d.linea,
+  ramal: d.ramal as string,
+  clase: v.clasificacion.clase,
+  categoria: v.clasificacion.categoria,
+  subtipo: v.clasificacion.subtipo,
+  gravedad: v.clasificacion.gravedad,
+  registro: v.clasificacion.registro,
+  no_conformidad: v.clasificacion.noConformidad,
+  hora_suceso: d.horaSuceso as string,
+  hora_conocimiento: d.horaConocimiento as string,
+  con_terceros: v.clasificacion.conTerceros,
+  victimas_fatales: v.clasificacion.victimas.fatales,
+  heridos_graves: v.clasificacion.victimas.heridosGraves,
+  heridos_leves: v.clasificacion.victimas.heridosLeves,
+  interrumpe: d.interrumpe,
+  afecta_via_principal: d.afectaViaPrincipal ?? null,
+  incendio: (d.marcas ?? SIN_MARCAS).incendio,
+  derrame: (d.marcas ?? SIN_MARCAS).derrame,
+  dano_ambiental: (d.marcas ?? SIN_MARCAS).danoAmbiental,
+  tren: d.tren ?? null,
+  locomotora: d.locomotora ?? null,
+  origen: d.origen ?? null,
+  destino: d.destino ?? null,
+  magnitud: d.magnitud ? JSON.stringify(d.magnitud) : null,
+  danos_via_m: d.danosViaM ?? null,
+  clima: d.clima ?? null,
+  acceso_vehicular: d.accesoVehicular ?? null,
+  otros_datos: d.otrosDatos ?? null,
+  no_aplica: JSON.stringify(d.noAplica ?? []),
+  datos_faltantes: v.faltantes,
+  motivos_de_hecho_relevante: v.motivos,
+});
+
+/**
+ * Ubicación en la concesión a la fecha del suceso, dentro de la transacción (ADR 0009 §2; REQ-RED-001). Fuera de la
+ * concesión no se rechaza: el suceso ocurrió igual y queda marcado.
+ */
+async function ubicar(deps: DependenciasDeSucesos, trx: Trx, d: DatosDeSuceso) {
+  const ubicacion = await deps.consultasDeRed.tramo(trx, {
+    ramal: d.ramal as string,
+    km: d.km as number,
+    fecha: fechaCivilAR(new Date(d.horaSuceso as string)),
+  });
+  return {
+    km: ubicacion.km,
+    fuera_de_la_concesion: !ubicacion.dentro,
+    tramo_id: ubicacion.dentro ? ubicacion.tramo.tramoId : null,
+  };
+}
+
+/** Número correlativo por empresa, línea y año del suceso; el lock evita que dos altas tomen el mismo. */
+async function siguienteNumero(trx: Trx, empresa: string, linea: string, horaSuceso: string) {
+  const anio = Number(fechaCivilAR(new Date(horaSuceso)).slice(0, 4));
+  const prefijo = prefijoDeNumero(linea, anio);
+  await sql`select pg_advisory_xact_lock(hashtext(${`sucesos.numero:${empresa}:${prefijo}`}))`.execute(trx);
+  const { rows } = await sql<{ ultimo: number }>`
+    select coalesce(max(split_part(numero, '-', 3)::int), 0)::int as ultimo
+    from sucesos.sucesos
+    where empresa_id = ${empresa} and numero like ${`${prefijo}%`} and split_part(numero, '-', 3) ~ '^[0-9]{1,9}$'
+  `.execute(trx);
+  return numeroDeSuceso({ linea, anio, correlativo: (rows[0]?.ultimo ?? 0) + 1 });
+}
+
+/** Guarda o actualiza el conductor o el jefe de tren (uno por rol) en la tabla reservada. */
+async function guardarPersona(
+  deps: DependenciasDeSucesos,
+  trx: Trx,
+  usuario: Usuario,
+  sucesoId: string,
+  rol: "conductor" | "jefe_tren",
+  persona: PersonaDelAviso,
+) {
+  const datos = { nombre: persona.nombre ?? null, legajo: persona.legajo ?? null };
+  const actualizadas = await trx
+    .updateTable("sucesos.personas_del_suceso")
+    .set({ ...datos, actualizado_en: sql<Date>`now()` })
+    .where("suceso_id", "=", sucesoId)
+    .where("rol", "=", rol)
+    .executeTakeFirst();
+  if (Number(actualizadas.numUpdatedRows) > 0) return;
+  await trx
+    .insertInto("sucesos.personas_del_suceso")
+    .values({
+      id: nuevoId("per"),
+      suceso_id: sucesoId,
+      rol,
+      ...datos,
+      conservar_hasta: conservarDe(deps),
+      registrado_por: actorDe(usuario),
+    })
+    .execute();
+}
+
+async function presentesDe(trx: Db | Trx, sucesoId: string): Promise<Presentes> {
+  const filas = await trx
+    .selectFrom("sucesos.personas_del_suceso")
+    .select("rol")
+    .where("suceso_id", "=", sucesoId)
+    .where("rol", "in", ["conductor", "jefe_tren"])
+    .execute();
+  const roles = new Set(filas.map((f) => f.rol));
+  return { conductor: roles.has("conductor"), jefeTren: roles.has("jefe_tren") };
+}
+
+/**
+ * Los relojes que corren para el suceso (`dominio/relojes.ts`): se agregan los que faltan y se recalculan los abiertos.
+ * Uno abierto que la edición ya no abre (por ejemplo, el suceso dejó de interrumpir) queda descartado con ese
+ * fundamento; un reloj cumplido o descartado no se toca.
+ */
+async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila) {
+  const relojes = relojesDelSuceso(
+    {
+      clase: f.clase,
+      interrumpe: f.interrumpe,
+      motivosDeHechoRelevante: f.motivos_de_hecho_relevante,
+      descarteDeHechoRelevante: f.descarte_de_hecho_relevante ? { fundamento: f.descarte_de_hecho_relevante } : null,
+      horaSuceso: new Date(f.hora_suceso),
+      horaConocimiento: new Date(f.hora_conocimiento),
+      inicioTrabajos: f.inicio_trabajos ? new Date(f.inicio_trabajos) : null,
+      normalizacion: f.normalizado_en ? new Date(f.normalizado_en) : null,
+    },
+    deps.calendario ?? calendarioAdministrativo(),
+  );
+  for (const r of relojes) {
+    await trx
+      .insertInto("sucesos.relojes_del_suceso")
+      .values({
+        id: nuevoId("rel"),
+        suceso_id: f.id,
+        clave: r.id,
+        tipo: r.tipo,
+        inicio: r.reloj.inicio,
+        vence: r.reloj.vencimiento,
+        conservar_hasta: conservarDe(deps),
+      })
+      .onConflict((oc) =>
+        oc
+          .columns(["suceso_id", "clave"])
+          .doUpdateSet({ inicio: r.reloj.inicio, vence: r.reloj.vencimiento, actualizado_en: sql<Date>`now()` })
+          .where("sucesos.relojes_del_suceso.cumplido_en", "is", null)
+          .where("sucesos.relojes_del_suceso.descartado_en", "is", null),
+      )
+      .execute();
+  }
+  const vigentes = relojes.map((r) => r.id);
+  let sobrantes = trx
+    .updateTable("sucesos.relojes_del_suceso")
+    .set({
+      descartado_en: sql<Date>`now()`,
+      fundamento_del_descarte: "La edición del suceso ya no lo abre",
+      actualizado_en: sql<Date>`now()`,
+    })
+    .where("suceso_id", "=", f.id)
+    .where("cumplido_en", "is", null)
+    .where("descartado_en", "is", null);
+  if (vigentes.length) sobrantes = sobrantes.where("clave", "not in", vigentes);
+  await sobrantes.execute();
+}
+
+async function relojesDe(db: Db | Trx, sucesoId: string): Promise<RelojRegistrado[]> {
+  const filas = await db
+    .selectFrom("sucesos.relojes_del_suceso")
+    .select(["clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en"])
+    .where("suceso_id", "=", sucesoId)
+    // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
+    .orderBy("vence")
+    .orderBy("clave")
+    .execute();
+  return filas.map((r) => ({
+    clave: r.clave,
+    tipo: r.tipo,
+    inicio: iso(r.inicio),
+    vence: iso(r.vence),
+    cumplidoEn: r.cumplido_en ? iso(r.cumplido_en) : null,
+    descartadoEn: r.descartado_en ? iso(r.descartado_en) : null,
+  }));
+}
+
+const leerFila = (trx: Trx, id: string) => consultaDeSucesos(trx).where("s.id", "=", id).executeTakeFirstOrThrow();
+
+/** Alta del suceso (REQ-SUC-001 y REQ-SUC-002). La empresa es la del usuario; el cuerpo no la trae. */
+export async function registrarSuceso(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  entrada: DatosDeSuceso,
+): Promise<Suceso> {
+  const datos = normalizar(entrada);
+  const conductor = personaONula(entrada.conductor);
+  const jefeTren = personaONula(entrada.jefeTren);
+  const validado = validarSuceso(datos, { conductor: conductor !== null, jefeTren: jefeTren !== null });
+  const empresa = exigirAlta(usuario, { linea: datos.linea, ramal: datos.ramal as string });
+  return enTransaccion(deps.db, async (trx) => {
+    const id = nuevoId("suc");
+    const ubicacion = await ubicar(deps, trx, datos);
+    await trx
+      .insertInto("sucesos.sucesos")
+      .values({
+        id,
+        numero: await siguienteNumero(trx, empresa, datos.linea, datos.horaSuceso as string),
+        empresa_id: empresa,
+        ...columnas(datos, validado),
+        ...ubicacion,
+        conservar_hasta: conservarDe(deps),
+        registrado_por: actorDe(usuario),
+      })
+      .execute();
+    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
+    const fila = await leerFila(trx, id);
+    await sincronizarRelojes(deps, trx, fila);
+    const suceso = sucesoDe(fila);
+    await auditar<TablasDeSucesos>(trx, {
+      actor: actorDe(usuario),
+      accion: "crear",
+      recurso: recurso(id),
+      despues: suceso,
+    });
+    await publicar(trx, { ...EVENTOS_DE_SUCESOS.sucesoRegistrado, datos: fotoDe(suceso) });
+    if (validado.clasificacion.noConformidad) {
+      await publicar(trx, {
+        ...EVENTOS_DE_SUCESOS.noConformidadRegistrada,
+        datos: noConformidadDe(suceso, validado.clasificacion.noConformidad),
+      });
+    }
+    return suceso;
+  });
+}
+
+/** Un suceso por id, con sus relojes, si el usuario lo puede ver; si no existe o es de otro alcance, 404. */
+export async function leerSuceso(deps: DependenciasDeSucesos, usuario: Usuario, id: string): Promise<SucesoConRelojes> {
+  const fila = await consultaDeSucesos(deps.db).where("s.id", "=", id).executeTakeFirst();
+  if (!fila) throw noEncontrado(TIPO, id);
+  exigir(usuario, "leer", alcanceDe(fila));
+  return { ...sucesoDe(fila), relojes: await relojesDe(deps.db, id) };
+}
+
+export type FiltroDeSucesos = {
+  linea?: string;
+  ramal?: string;
+  estado?: EstadoDelSuceso;
+  despuesDe?: string;
+  limite?: number;
+};
+
+/** Los sucesos que el usuario puede ver: el alcance se filtra en la consulta (contrato 7.2.10.2). */
+export async function listarSucesos(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  filtro: FiltroDeSucesos = {},
+): Promise<{ sucesos: Suceso[]; siguiente: string | null }> {
+  const limite = limiteDeListado(filtro.limite);
+  let consulta = consultaDeSucesos(deps.db)
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .orderBy("s.id")
+    .limit(limite + 1);
+  if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
+  if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
+  if (filtro.estado) consulta = consulta.where("s.estado", "=", filtro.estado);
+  if (filtro.despuesDe) consulta = consulta.where("s.id", ">", filtro.despuesDe);
+  const filas = await consulta.execute();
+  const pagina = filas.slice(0, limite);
+  return {
+    sucesos: pagina.map(sucesoDe),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+  };
+}
+
+/** Los datos de entrada que representan a un suceso guardado, para fusionarlos con lo que pide la edición. */
+const datosDe = (s: Suceso): DatosDeSuceso => ({
+  linea: s.linea,
+  ramal: s.ramal,
+  km: s.km,
+  horaSuceso: s.horaSuceso,
+  horaConocimiento: s.horaConocimiento,
+  clase: s.clase,
+  categoria: s.categoria,
+  subtipo: s.subtipo,
+  gravedad: s.gravedad,
+  victimas: s.victimas,
+  conTerceros: s.conTerceros,
+  noConformidad: s.noConformidad,
+  interrumpe: s.interrumpe,
+  afectaViaPrincipal: s.afectaViaPrincipal,
+  marcas: s.marcas,
+  tren: s.tren,
+  locomotora: s.locomotora,
+  origen: s.origen,
+  destino: s.destino,
+  magnitud: s.magnitud,
+  danosViaM: s.danosViaM,
+  clima: s.clima,
+  accesoVehicular: s.accesoVehicular,
+  otrosDatos: s.otrosDatos,
+  noAplica: s.noAplica,
+});
+
+/** Lo que se compara para decir qué cambió: todo el suceso salvo lo que cambia solo con cada escritura. */
+const comparable = ({ version: _v, actualizadoEn: _a, ...resto }: Suceso) => resto;
+
+const faltantesComoError = (faltantes: readonly DatoMinimoId[], detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "datos-faltantes",
+    titulo: "Al aviso le faltan datos de los once",
+    detalle,
+    errores: faltantes.map((id) => ({
+      campo: id,
+      mensaje: `Falta «${DATOS_MINIMOS.find((d) => d.id === id)?.nombre ?? id}»: cargalo o marcá «no aplica» con su fundamento`,
+    })),
+  });
+
+/**
+ * Edición del suceso: completar o corregir los once datos, reclasificar, mover la ubicación. La empresa no cambia
+ * nunca; si cambian la línea o el ramal, el usuario también tiene que poder escribir en la ubicación nueva. Un suceso
+ * informado no puede quedar con datos faltantes. Con una versión vieja, 409.
+ */
+export async function editarSuceso(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  id: string,
+  cambios: CambiosDeSuceso,
+): Promise<Suceso> {
+  return enTransaccion(deps.db, async (trx) => {
+    const fila = await consultaDeSucesos(trx).where("s.id", "=", id).forUpdate().executeTakeFirst();
+    if (!fila) throw noEncontrado(TIPO, id);
+    exigir(usuario, "escribir", alcanceDe(fila));
+    if (cambios.version !== fila.version) throw versionCambiada();
+
+    const anterior = sucesoDe(fila);
+    const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;
+    const despues = normalizar({ ...datosDe(anterior), ...definidos(pedidos) });
+    const conductor = personaONula(conductorPedido);
+    const jefeTren = personaONula(jefePedido);
+    const presentes = await presentesDe(trx, id);
+    const validado = validarSuceso(despues, {
+      conductor: presentes.conductor || conductor !== null,
+      jefeTren: presentes.jefeTren || jefeTren !== null,
+    });
+    if (despues.linea !== anterior.linea || despues.ramal !== anterior.ramal) {
+      exigir(
+        usuario,
+        "escribir",
+        alcanceDe({ id, empresa_id: fila.empresa_id, linea: despues.linea, ramal: despues.ramal as string }),
+      );
+    }
+    if (fila.estado === "informado" && validado.faltantes.length > 0) {
+      throw faltantesComoError(validado.faltantes, "Un suceso informado no puede quedar con datos faltantes");
+    }
+
+    const reubicar =
+      despues.ramal !== anterior.ramal ||
+      despues.km !== anterior.km ||
+      fechaCivilAR(new Date(despues.horaSuceso as string)) !== fechaCivilAR(new Date(anterior.horaSuceso));
+    const ubicacion = reubicar
+      ? await ubicar(deps, trx, despues)
+      : { km: anterior.km, fuera_de_la_concesion: anterior.fueraDeLaConcesion, tramo_id: anterior.tramoId };
+    await trx
+      .updateTable("sucesos.sucesos")
+      .set({ ...columnas(despues, validado), ...ubicacion })
+      .where("id", "=", id)
+      .execute();
+    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
+
+    const intermedio = sucesoDe(await leerFila(trx, id));
+    const cambiados = [
+      ...camposCambiados(comparable(anterior), comparable(intermedio)),
+      ...(conductor ? ["conductor"] : []),
+      ...(jefeTren ? ["jefeTren"] : []),
+    ];
+    if (cambiados.length === 0) return anterior;
+
+    await trx
+      .updateTable("sucesos.sucesos")
+      .set({ version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
+      .where("id", "=", id)
+      .execute();
+    const nueva = await leerFila(trx, id);
+    await sincronizarRelojes(deps, trx, nueva);
+    const suceso = sucesoDe(nueva);
+    await auditar<TablasDeSucesos>(trx, {
+      actor: actorDe(usuario),
+      accion: "modificar",
+      recurso: recurso(id),
+      antes: anterior,
+      despues: suceso,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_SUCESOS.sucesoActualizado,
+      datos: { ...fotoDe(suceso), cambios: cambiados },
+    });
+    return suceso;
+  });
+}
+
+/**
+ * Paso a «informado» (REQ-SUC-001; SO-PE-001 V.1.1.1): solo sin datos faltantes, o con cada uno marcado «no aplica»
+ * con su fundamento. Si falta alguno, 422 con la lista.
+ */
+export async function informarSuceso(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  id: string,
+  pedido: { version: number },
+): Promise<Suceso> {
+  return enTransaccion(deps.db, async (trx) => {
+    const fila = await consultaDeSucesos(trx).where("s.id", "=", id).forUpdate().executeTakeFirst();
+    if (!fila) throw noEncontrado(TIPO, id);
+    exigir(usuario, "escribir", alcanceDe(fila));
+    if (pedido.version !== fila.version) throw versionCambiada();
+    if (fila.estado !== "registrado") {
+      throw new ErrorDeDominio({
+        codigo: "conflicto",
+        titulo: "El suceso ya fue informado",
+        estado: 409,
+        detalle: `Está ${fila.estado.replace("_", " ")}`,
+      });
+    }
+    if (fila.datos_faltantes.length > 0) {
+      throw faltantesComoError(fila.datos_faltantes, "El suceso no pasa a «informado» mientras falte un dato");
+    }
+    const anterior = sucesoDe(fila);
+    await trx
+      .updateTable("sucesos.sucesos")
+      .set({ estado: "informado", version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
+      .where("id", "=", id)
+      .execute();
+    const suceso = sucesoDe(await leerFila(trx, id));
+    await auditar<TablasDeSucesos>(trx, {
+      actor: actorDe(usuario),
+      accion: "modificar",
+      recurso: recurso(id),
+      antes: anterior,
+      despues: suceso,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_SUCESOS.sucesoActualizado,
+      datos: { ...fotoDe(suceso), cambios: ["estado"] },
+    });
+    return suceso;
+  });
+}
