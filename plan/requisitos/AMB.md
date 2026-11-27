@@ -38,7 +38,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: El sistema registra cada versión del SGAS con fecha, responsable, normas de referencia y documento con huella; la presentación a la AC queda con fecha y constancia; sin versión presentada, un reloj que vence en la fecha de TdP configurada avisa antes; una versión nueva no borra las anteriores y se sabe cuál regía en cada fecha
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-005 · Licencias y permisos ambientales vigentes
 
@@ -47,7 +47,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 3.000 UP por incidente de no obtención de permisos o licencias (anexo IV 5.5, cl. 11.4)
 - Criterio de aceptación: Cada licencia o permiso tiene autoridad emisora, número, alcance (obra, instalación, línea o ramal), fecha de emisión y vencimiento y documento con huella; un reloj avisa antes del vencimiento con anticipación configurable; una obra o actividad vinculada a un permiso vencido o faltante figura como «sin permiso vigente» en el tablero del módulo
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-006 · Clasificar cada pasivo detectado contra la línea de base
 
@@ -56,7 +56,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —; la clasificación decide quién carga con la remediación. El sistema propone la coincidencia con la línea de base por ramal y una tolerancia de km configurable, y una persona la confirma («Interpretación: validar con el asesor» qué tolerancia vale como «el mismo pasivo»)
 - Criterio de aceptación: Al registrar un pasivo detectado después de la TdP, el sistema muestra los pasivos de la línea de base aprobada del mismo ramal dentro de la tolerancia; la clasificación es una de tres («incluido en la línea de base», con el pasivo vinculado; «preexistente no conocido»; «generado por obras o servicios»), exige fundamento y queda en la auditoría; sin línea de base aprobada, nada se puede clasificar como «incluido en la línea de base»
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-007 · Informar el pasivo preexistente no conocido en 20 días hábiles
 
@@ -65,7 +65,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 20 DH desde la detección; sin el aviso a tiempo se pierde la eximición
 - Criterio de aceptación: Clasificar un pasivo como «preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil posterior a la fecha de detección, sin contar feriados nacionales; se cumple con la comunicación a la AC con hora y constancia (huella del texto y de las fotos enviadas); un aviso después del vencimiento queda «cumplido tarde» y el pasivo, marcado «eximición en riesgo»
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-008 · Remediación de los pasivos a cargo del concesionario
 
@@ -128,7 +128,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Cada contratista, subcontratista, proveedor o explotador con actividad en la red tiene un legajo ambiental con sus permisos, seguros y plan de gestión ambiental, cada uno con vencimiento; con algún documento vencido o faltante figura «no habilitado ambientalmente» y asignarlo a una obra, actividad o inmueble genera una alerta; las inspecciones de REQ-AMB-009 se pueden filtrar por contratista
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-015 · Reporte mensual de calidad, seguridad e higiene y medio ambiente
 

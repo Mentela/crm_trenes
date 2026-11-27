@@ -173,7 +173,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El sistema registra qué versión del PRE rige, desde qué fecha, con la constancia de comunicación a la CNRT y la de coordinación con cada operador; sin versión propia comunicada, la vigente es la del anexo 1
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-020 · Revisión anual del plan de respuesta
 
@@ -182,7 +182,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Anual y ante cambios significativos; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada revisión queda como versión del PRE con fecha, motivo y responsable; un reloj vence a los 12 meses de la última revisión y avisa antes; un cambio significativo registrado abre una revisión pendiente
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-021 · Simulacros con operadores y organismos públicos
 
@@ -191,7 +191,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Periódico sin frecuencia fija; se toma al menos uno por año («Interpretación: validar con el asesor»); 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada simulacro registra fecha, escenario, participantes (operadores y organismos), resultados y acciones derivadas con evidencia; pasados 12 meses sin simulacro se genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-022 · Capacitación anual en el plan de respuesta
 
@@ -200,7 +200,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Anual (año calendario); 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada capacitación registra fecha, contenido, instructor, asistentes y constancia; al cierre del año calendario el sistema lista a quienes del personal operativo y jerárquico no la tienen; el registro de cualquier año se exporta para la CNRT
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-023 · Recursos y contactos de emergencia por jurisdicción
 

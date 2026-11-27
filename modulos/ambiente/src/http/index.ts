@@ -32,6 +32,7 @@ import {
   registrarPunto,
 } from "../aplicacion/index.ts";
 import { pasivosEnCsv } from "../dominio/exportacion.ts";
+import { registrarRutasDeDocumentos } from "./documentos.ts";
 import {
   cambiosDePasivo,
   cambiosDePunto,
@@ -54,6 +55,7 @@ import {
   punto,
   version,
 } from "./esquemas.ts";
+import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, el almacén de las fotos y las fechas de la concesión. */
 export type DependenciasDeAmbiente = DependenciasDeLineaDeBase;
@@ -318,5 +320,10 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
       },
       (request) => registrarActoDeLaAc(dependencias, usuarioDe(request), request.params.id, request.body),
     );
+
+    // SGAS, licencias y permisos, y legajos ambientales de terceros (T1-48).
+    registrarRutasDeDocumentos(app, dependencias);
+    // Pasivos detectados después de la TdP y su clasificación contra la línea de base aprobada (T1-49).
+    registrarRutasDePasivosDetectados(app, dependencias);
   };
 }

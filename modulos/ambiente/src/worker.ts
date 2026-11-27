@@ -5,6 +5,7 @@ import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
+import { avisarRelojesDelSgas, avisarVencimientos } from "./aplicacion/vencimientos.ts";
 import type { TablasDeAmbiente } from "./db/esquema.ts";
 import type { Concesion } from "./dominio/lineaDeBase.ts";
 
@@ -29,19 +30,32 @@ export const tareas: readonly TareaDeAmbiente[] = [];
 export type ConfiguracionDeTareas = {
   /** TdP y fin de la concesión, de la configuración de la app. */
   concesion: Concesion;
-  /** Días antes de la TdP en que el reloj de la línea de base empieza a avisar. */
+  /** Días antes de la TdP en que los relojes de la línea de base y del SGAS empiezan a avisar. */
   avisoDiasAntes?: number;
+  /** Empresas obligadas a presentar el SGAS (el concesionario), aunque todavía no hayan cargado ninguna versión. */
+  empresasConSgas?: readonly string[];
   reloj?: Reloj;
 };
 
 /** Nombre de la tarea del reloj de la línea de base hasta la TdP (REQ-AMB-003). */
 export const RELOJ_DE_LA_TDP = "ambiente.reloj-de-la-linea-de-base";
 
+/** Nombre de la tarea del reloj del SGAS hasta la TdP (REQ-AMB-004). */
+export const RELOJ_DEL_SGAS = "ambiente.reloj-del-sgas";
+
+/** Nombre de la tarea de los avisos de vencimiento de licencias y documentos de legajos (REQ-AMB-005 y REQ-AMB-014). */
+export const VENCIMIENTO_DE_DOCUMENTOS = "ambiente.vencimiento-de-documentos";
+
 /**
- * Tareas programadas del módulo con la configuración de la concesión. El reloj de la línea de base corre cada hora (a
- * los 7 minutos, para no caer con el resto en la hora en punto) y deja cada aviso una sola vez por estado.
+ * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17 y
+ * 27, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado.
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
+  const comunes = {
+    concesion: configuracion.concesion,
+    ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),
+  };
+  const aviso = configuracion.avisoDiasAntes === undefined ? {} : { avisoDiasAntes: configuracion.avisoDiasAntes };
   return [
     {
       nombre: RELOJ_DE_LA_TDP,
@@ -54,6 +68,27 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
           ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),
           ...(configuracion.avisoDiasAntes === undefined ? {} : { avisoDiasAntes: configuracion.avisoDiasAntes }),
         });
+      },
+    },
+    {
+      nombre: RELOJ_DEL_SGAS,
+      cron: "17 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarRelojesDelSgas({
+          db: db as Kysely<TablasDeAmbiente>,
+          ...comunes,
+          ...aviso,
+          ...(configuracion.empresasConSgas ? { empresasConSgas: configuracion.empresasConSgas } : {}),
+        });
+      },
+    },
+    {
+      nombre: VENCIMIENTO_DE_DOCUMENTOS,
+      cron: "27 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarVencimientos({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
   ];

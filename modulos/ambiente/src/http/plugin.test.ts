@@ -15,7 +15,7 @@ const dependencias: DependenciasDeAmbiente = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas de la línea de base, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del módulo, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -27,6 +27,10 @@ describe("montaje del módulo", () => {
     const puntos = "ambiente.punto-linea-base";
     const pasivos = "ambiente.pasivo-linea-base";
     const versiones = "ambiente.version-linea-base";
+    const sgas = "ambiente.sgas";
+    const licencias = "ambiente.licencia";
+    const legajos = "ambiente.legajo";
+    const detectados = "ambiente.pasivo-detectado";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -41,6 +45,26 @@ describe("montaje del módulo", () => {
       `POST /ambiente/linea-de-base/versiones ${permiso("escribir", versiones)}`,
       `GET /ambiente/linea-de-base/versiones/:id ${permiso("leer", versiones)}`,
       `POST /ambiente/linea-de-base/versiones/:id/acto-de-la-ac ${permiso("escribir", versiones)}`,
+      `GET /ambiente/sgas/versiones ${permiso("leer", sgas)}`,
+      `POST /ambiente/sgas/versiones ${permiso("escribir", sgas)}`,
+      `GET /ambiente/sgas/versiones/vigente ${permiso("leer", sgas)}`,
+      `GET /ambiente/sgas/versiones/:id ${permiso("leer", sgas)}`,
+      `GET /ambiente/licencias ${permiso("leer", licencias)}`,
+      `POST /ambiente/licencias ${permiso("escribir", licencias)}`,
+      `GET /ambiente/licencias/tablero ${permiso("leer", licencias)}`,
+      `GET /ambiente/licencias/:id ${permiso("leer", licencias)}`,
+      `PATCH /ambiente/licencias/:id ${permiso("escribir", licencias)}`,
+      `GET /ambiente/legajos ${permiso("leer", legajos)}`,
+      `POST /ambiente/legajos ${permiso("escribir", legajos)}`,
+      `GET /ambiente/legajos/:id ${permiso("leer", legajos)}`,
+      `PATCH /ambiente/legajos/:id ${permiso("escribir", legajos)}`,
+      `POST /ambiente/legajos/:id/documentos ${permiso("escribir", legajos)}`,
+      `POST /ambiente/legajos/:id/asignaciones ${permiso("escribir", legajos)}`,
+      `GET /ambiente/pasivos-detectados ${permiso("leer", detectados)}`,
+      `POST /ambiente/pasivos-detectados ${permiso("escribir", detectados)}`,
+      `GET /ambiente/pasivos-detectados/:id ${permiso("leer", detectados)}`,
+      `PATCH /ambiente/pasivos-detectados/:id ${permiso("escribir", detectados)}`,
+      `POST /ambiente/pasivos-detectados/:id/clasificacion ${permiso("escribir", detectados)}`,
     ]);
     await app.close();
   });
