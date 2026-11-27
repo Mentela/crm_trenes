@@ -421,7 +421,8 @@ describe("autorización por recurso", () => {
 
     const otra = concesionarioDe("ajena-sa");
     const lista = (await pedir(otra, "GET", INCIDENTES)).json();
-    expect(lista.incidentes.map((i: { id: string }) => i.id)).not.toContain(id);
+    // La otra empresa no tiene incidentes propios: el listado viene vacío.
+    expect(lista.incidentes).toEqual([]);
     expect((await pedir(otra, "GET", `${INCIDENTES}/${id}`)).statusCode).toBe(404);
     expect((await pedir(otra, "POST", `${INCIDENTES}/${id}/evaluacion`, evaluacion(version))).statusCode).toBe(404);
     expect((await pedir(otra, "POST", `${INCIDENTES}/${id}/cierre`, { version, fundamento: "x" })).statusCode).toBe(
