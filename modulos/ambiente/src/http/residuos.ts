@@ -304,7 +304,7 @@ export function registrarRutasDeResiduosYGestionSocial(
         summary: "Recepción de un reclamo de la comunidad (REQ-AMB-012)",
         description:
           "La empresa es la del usuario autenticado. El plazo de respuesta es el configurado al recibirlo; sin " +
-          "respuesta pasado el plazo, la tarea `ambiente.reclamo-sin-respuesta` deja la alerta.",
+          "respuesta pasado el plazo, la tarea `ambiente.vencimiento-de-documentos` deja la alerta.",
         tags: TAGS_SOCIAL,
         body: nuevoReclamo,
         response: { 201: reclamo, ...erroresDeEscritura },

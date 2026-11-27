@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recibirReclamo } from "../aplicacion/index.ts";
 import { CONCESION, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { enBase64 } from "../pruebas.test-utils.ts";
-import { crearTareasDeAmbiente, RECLAMO_SIN_RESPUESTA, VENCIMIENTO_DE_DOCUMENTOS } from "../worker.ts";
+import { crearTareasDeAmbiente, VENCIMIENTO_DE_DOCUMENTOS } from "../worker.ts";
 
 let entorno: Entorno;
 let semilla = 0;
@@ -336,10 +336,10 @@ describe("reclamos de la comunidad", () => {
     expect(otros.reclamos.map((r: { id: string }) => r.id).sort()).toEqual([respondido.id, enPlazo.id].sort());
 
     const alertas = async (id: string) => eventos("ambiente.reclamo-de-la-comunidad-sin-respuesta", "reclamoId", id);
-    await correr(RECLAMO_SIN_RESPUESTA, "2027-05-06T23:00:00-03:00");
+    await correr(VENCIMIENTO_DE_DOCUMENTOS, "2027-05-06T23:00:00-03:00");
     expect(await alertas(corto.id)).toEqual([]);
-    await correr(RECLAMO_SIN_RESPUESTA, "2027-05-07T08:00:00-03:00");
-    await correr(RECLAMO_SIN_RESPUESTA, "2027-05-08T08:00:00-03:00");
+    await correr(VENCIMIENTO_DE_DOCUMENTOS, "2027-05-07T08:00:00-03:00");
+    await correr(VENCIMIENTO_DE_DOCUMENTOS, "2027-05-08T08:00:00-03:00");
     expect(await alertas(corto.id)).toEqual([
       {
         reclamoId: corto.id,
@@ -358,9 +358,19 @@ describe("reclamos de la comunidad", () => {
     expect(rows).toEqual([{ actor: "sistema:ambiente.reclamo-sin-respuesta" }]);
   });
 
-  it("REQ-AMB-012: el worker recibe la tarea de los reclamos sin respuesta, cada hora", () => {
-    const tarea = crearTareasDeAmbiente({ concesion: CONCESION }).find((t) => t.nombre === RECLAMO_SIN_RESPUESTA);
-    expect(tarea).toMatchObject({ cron: "57 * * * *", zonaHoraria: "America/Argentina/Buenos_Aires" });
+  it("REQ-AMB-012: la alerta corre cada hora con la tarea de vencimientos, sin sumar tareas al worker", () => {
+    const tareas = crearTareasDeAmbiente({ concesion: CONCESION });
+    expect(tareas.find((t) => t.nombre === VENCIMIENTO_DE_DOCUMENTOS)).toMatchObject({
+      cron: "27 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+    });
+    expect(tareas.map((t) => t.nombre)).toEqual([
+      "ambiente.reloj-de-la-linea-de-base",
+      "ambiente.reloj-del-sgas",
+      "ambiente.vencimiento-de-documentos",
+      "ambiente.remediacion-vencida",
+      "ambiente.accion-correctiva-vencida",
+    ]);
   });
 });
 

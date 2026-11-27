@@ -395,7 +395,7 @@ export type Reclamo = DatosDeReclamo & {
   plazoDias: number;
   /** Último día para responder (`AAAA-MM-DD`). */
   responderAntesDel: string;
-  /** Sin respuesta pasado el plazo: lo que alerta la tarea `ambiente.reclamo-sin-respuesta`. */
+  /** Sin respuesta pasado el plazo: lo que alerta la tarea `ambiente.vencimiento-de-documentos`. */
   vencido: boolean;
   respuesta: string | null;
   respondidoEl: string | null;
