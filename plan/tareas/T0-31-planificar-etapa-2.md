@@ -130,3 +130,14 @@ Queda para quien apruebe (no se cambió):
 - Las tareas que aplican el ADR 0012 lo citan en sus Fuentes.
 
 **Condición para integrar:** el ADR 0012 está en `Propuesta` y las tareas que lo aplican nacen `lista`. Quien apruebe esta PR pasa el ADR a `Aceptada` antes de integrar. Si lo rechaza, no se integra y se reordena el plan como dice el propio ADR.
+
+**Revisión final (2026-11-27), corregida y sin re-revisar:**
+
+- REQ-ACC-019:
+  - las empresas vinculadas salen de la marca de T1-59, sin un segundo registro;
+  - la empresa concesionaria queda fuera de la regla por empresa: para su personal vale solo la designación;
+  - `acceso.publicacion.realizada` lleva el período publicado, y un dato está publicado solo si lo cubre una publicación posterior a su última versión;
+  - en boletines, una restricción está publicada cuando su aviso se comunicó con constancia;
+  - un vinculado designado no registra publicaciones ni cambia la marca.
+- T2-12: un informe adelantado se ordena por hora de recepción para la posición actual.
+
