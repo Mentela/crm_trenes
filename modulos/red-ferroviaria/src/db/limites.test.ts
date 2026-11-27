@@ -79,6 +79,9 @@ describe("límites de la concesión en la base", () => {
         `insert into red_ferroviaria.limites (linea, ramal, km, tipo, fuente, vigente_desde)
          values ('urquiza', 'u3', 50, 'frontera', 'circular 5, C62', '2026-01-01')`,
       );
+      // El rechazo puede llegar mientras se espera el commit, antes de que `expect(...).rejects` lo tome: sin un
+      // manejador ya enganchado, Vitest lo cuenta como error no manejado. La aserción de abajo no cambia.
+      segundo.catch(() => undefined);
       await new Promise((r) => setTimeout(r, 100));
       await a.query("commit");
       await expect(segundo).rejects.toMatchObject({ constraint: "tramo_cruza_limite" });
