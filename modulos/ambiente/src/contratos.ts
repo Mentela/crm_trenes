@@ -12,6 +12,13 @@ import type {
   TipoDeDocumentoDeLegajo,
   TipoDeTercero,
 } from "./dominio/documentos.ts";
+import type {
+  ComponenteAfectado,
+  EstadoDeIncidente,
+  MagnitudDeImpacto,
+  MedioDeAviso,
+  OrigenDeIncidente,
+} from "./dominio/incidentes.ts";
 import type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
 import type { EstadoDeRemediacion } from "./dominio/remediacion.ts";
@@ -31,6 +38,13 @@ export type {
   TipoDeTercero,
   Vigencia,
 } from "./dominio/documentos.ts";
+export type {
+  ComponenteAfectado,
+  EstadoDeIncidente as EstadoDeIncidenteAmbiental,
+  MagnitudDeImpacto,
+  MedioDeAviso,
+  OrigenDeIncidente as OrigenDeIncidenteAmbiental,
+} from "./dominio/incidentes.ts";
 export type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 export type { Clasificacion as ClasificacionDePasivoDetectado } from "./dominio/pasivosDetectados.ts";
 export type { ClaseDeDocumentoDeCierre, EstadoDeRemediacion } from "./dominio/remediacion.ts";
@@ -71,6 +85,12 @@ export const EVENTOS_DE_AMBIENTE = {
   accionCorrectivaImplementada: { tipo: "ambiente.accion-correctiva-implementada", version: 1 },
   eficaciaVerificada: { tipo: "ambiente.eficacia-de-accion-correctiva-verificada", version: 1 },
   accionCorrectivaVencida: { tipo: "ambiente.accion-correctiva-vencida", version: 1 },
+  incidenteAbierto: { tipo: "ambiente.incidente-ambiental-abierto", version: 1 },
+  incidenteActualizado: { tipo: "ambiente.incidente-ambiental-actualizado", version: 1 },
+  impactoEvaluado: { tipo: "ambiente.impacto-de-incidente-evaluado", version: 1 },
+  medidaDeContencionRegistrada: { tipo: "ambiente.medida-de-contencion-registrada", version: 1 },
+  derrameAvisado: { tipo: "ambiente.derrame-avisado-a-seguridad-del-trabajo", version: 1 },
+  incidenteCerrado: { tipo: "ambiente.incidente-ambiental-cerrado", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -469,3 +489,64 @@ export type EventoEficaciaVerificada = Evento<
   DatosEficaciaVerificada
 >;
 export type EventoAccionCorrectivaVencida = Evento<"ambiente.accion-correctiva-vencida", DatosAccionCorrectivaVencida>;
+
+/** Un incidente ambiental abierto desde un suceso (REQ-AMB-010): el suceso de origen, la ubicación y por qué se abrió. */
+export type DatosIncidenteAmbiental = Alcance & {
+  incidenteId: string;
+  sucesoId: string;
+  sucesoNumero: string;
+  km: number;
+  /** ISO 8601: hora del suceso. */
+  horaSuceso: string;
+  origenes: OrigenDeIncidente[];
+  /** Hubo derrame: va el aviso inmediato a Seguridad del Trabajo (Disposiciones de Seguridad Operativa X.3.5). */
+  requiereAvisoASeguridad: boolean;
+  estado: EstadoDeIncidente;
+  conservarHasta: string;
+};
+
+export type DatosImpactoEvaluado = DatosIncidenteAmbiental & {
+  magnitud: MagnitudDeImpacto;
+  componentes: ComponenteAfectado[];
+  version: number;
+};
+
+export type DatosMedidaDeContencion = DatosIncidenteAmbiental & {
+  medidaId: string;
+  /** `AAAA-MM-DD`. */
+  aplicadaEl: string;
+  evidencias: EvidenciaConHuella[];
+  version: number;
+};
+
+export type DatosDerrameAvisado = DatosIncidenteAmbiental & {
+  avisoId: string;
+  /** ISO 8601: cuándo se avisó. */
+  avisadoEn: string;
+  medio: MedioDeAviso;
+  /** Huella del documento de la constancia, si se adjuntó. */
+  documentoHuella: string | null;
+  version: number;
+};
+
+export type DatosIncidenteCerrado = DatosIncidenteAmbiental & {
+  /** ISO 8601. */
+  cerradoEn: string;
+  /** Se cerró sin medidas, con el fundamento de que no hacían falta. */
+  conFundamento: boolean;
+  medidas: number;
+  version: number;
+};
+
+export type EventoIncidenteAbierto = Evento<"ambiente.incidente-ambiental-abierto", DatosIncidenteAmbiental>;
+export type EventoIncidenteActualizado = Evento<
+  "ambiente.incidente-ambiental-actualizado",
+  DatosIncidenteAmbiental & Cambios
+>;
+export type EventoImpactoEvaluado = Evento<"ambiente.impacto-de-incidente-evaluado", DatosImpactoEvaluado>;
+export type EventoMedidaDeContencionRegistrada = Evento<
+  "ambiente.medida-de-contencion-registrada",
+  DatosMedidaDeContencion
+>;
+export type EventoDerrameAvisado = Evento<"ambiente.derrame-avisado-a-seguridad-del-trabajo", DatosDerrameAvisado>;
+export type EventoIncidenteCerrado = Evento<"ambiente.incidente-ambiental-cerrado", DatosIncidenteCerrado>;

@@ -35,6 +35,7 @@ describe("montaje del módulo", () => {
     const inspecciones = "ambiente.inspeccion";
     const desvios = "ambiente.desvio";
     const acciones = "ambiente.accion-correctiva";
+    const incidentes = "ambiente.incidente";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -88,6 +89,12 @@ describe("montaje del módulo", () => {
       `PATCH /ambiente/acciones-correctivas/:id ${permiso("escribir", acciones)}`,
       `POST /ambiente/acciones-correctivas/:id/implementacion ${permiso("escribir", acciones)}`,
       `POST /ambiente/acciones-correctivas/:id/verificacion ${permiso("escribir", acciones)}`,
+      `GET /ambiente/incidentes ${permiso("leer", incidentes)}`,
+      `GET /ambiente/incidentes/:id ${permiso("leer", incidentes)}`,
+      `POST /ambiente/incidentes/:id/evaluacion ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/medidas ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/aviso-a-seguridad ${permiso("escribir", incidentes)}`,
+      `POST /ambiente/incidentes/:id/cierre ${permiso("escribir", incidentes)}`,
     ]);
     await app.close();
   });
