@@ -45,6 +45,8 @@ export type TablasDeAcceso = {
   };
   "acceso.solicitudes": Alcance & {
     descripcion: string;
+    /** Versión aprobada del procedimiento con la que se tramitó (REQ-ACC-002); `null` si no había ninguna. */
+    procedimiento_version_id: string | null;
     estado: Generated<string>;
     recibida_en: Instante;
     resuelta_por: string | null;
@@ -67,6 +69,40 @@ export type TablasDeAcceso = {
     clausula_peaje: string;
     clausula_resolucion_de_conflictos: string;
     modelo_version: string;
+    /** Versión del convenio modelo (REQ-ACC-003); `null` solo en convenios anteriores a la migración 0003. */
+    modelo_version_id: string | null;
+    registrado_en: Instante;
+  };
+  /** Versiones del procedimiento de solicitud y del convenio modelo, únicos de la concesión (sin operador ni línea). */
+  "acceso.versiones": {
+    id: string;
+    empresa_id: string;
+    documento: string;
+    numero: number;
+    titulo: string;
+    referencia: string;
+    cambios: string | null;
+    estado: Generated<string>;
+    presentada_el: FechaOpcional;
+    constancia_de_presentacion: string | null;
+    presentada_por: string | null;
+    silencio_vence_el: FechaOpcional;
+    aprobada_el: FechaOpcional;
+    acto_de_aprobacion: string | null;
+    aprobada_por: string | null;
+    reemplazada_en: InstanteOpcional;
+    reemplazada_por: string | null;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Instante;
+    actualizado_en: Instante;
+  };
+  "acceso.adendas": Alcance & {
+    convenio_id: string;
+    modelo_version_id: string;
+    firmada_el: Fecha;
+    referencia: string;
     registrado_en: Instante;
   };
 };
