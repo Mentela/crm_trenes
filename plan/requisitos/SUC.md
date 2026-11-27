@@ -101,7 +101,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: En el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Si el suceso involucra un tren de un operador, el expediente exige el acta conjunta con hecho, mecánica y causas y las firmas del concesionario y del operador; con una sola firma el acta queda pendiente y el expediente no se presenta
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-012 · Informe conjunto final con el operador
 
@@ -110,7 +110,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al cerrar la investigación; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso con operador no se cierra sin el informe conjunto con causas, responsables y medidas firmado por las dos partes; su presentación a la CNRT queda con hora y constancia, y el informe se adjunta a la fila del suceso en el registro de REQ-SUC-014
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-013 · Medidas correctivas con evidencia de eficacia
 
@@ -218,7 +218,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso con terceros no se presenta sin la denuncia o la exposición civil (comisaría, fecha y número); los datos personales de testigos, víctimas y lesiones se guardan en campos reservados que solo ven los roles autorizados, y cada consulta queda auditada (Ley 25.326)
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-025 · Confidencialidad y difusión validada
 
@@ -290,7 +290,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Después del accidente; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un accidente en un paso a nivel o cruce irregular publica el evento que abre la orden de relevamiento (o de cierre) en mantenimiento; el expediente no se presenta sin el relevamiento adjunto, y el cierre de un cruce irregular exige la constancia de escribano
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-033 · Precaución de velocidad por daños en la vía
 
