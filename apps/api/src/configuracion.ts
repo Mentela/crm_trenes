@@ -6,6 +6,11 @@ import { z } from "zod";
 export type Configuracion = {
   produccion: boolean;
   databaseUrl: string;
+  /**
+   * Credencial del migrador (DATABASE_URL_MIGRACION, ADR 0011). Solo la usa el arranque en desarrollo para migrar;
+   * en producción la API no migra aunque esté.
+   */
+  databaseUrlMigracion?: string | undefined;
   /** Puerto HTTP (PUERTO_API); 0 elige uno libre. */
   puerto: number;
   /** Interfaz en la que escucha (HOST_API). */
@@ -48,11 +53,12 @@ const entero = (minimo: number, maximo: number) => {
 };
 
 // Los mensajes son propios: los de zod pueden citar el valor recibido, y acá no se muestra.
+const urlPostgres = z.string().regex(/^postgres(ql)?:\/\/\S+$/, "tiene que ser una URL postgres:// o postgresql://");
+
 const esquema = z.object({
   NODE_ENV: opcional(z.string()),
-  DATABASE_URL: opcional(
-    z.string().regex(/^postgres(ql)?:\/\/\S+$/, "tiene que ser una URL postgres:// o postgresql://"),
-  ),
+  DATABASE_URL: opcional(urlPostgres),
+  DATABASE_URL_MIGRACION: opcional(urlPostgres),
   PUERTO_API: opcional(entero(0, 65_535)),
   HOST_API: opcional(z.string().regex(/^\S+$/, "no puede tener espacios")),
   OIDC_EMISOR: opcional(z.string().regex(/^https?:\/\/\S+$/, "tiene que ser una URL http:// o https://")),
@@ -78,6 +84,7 @@ export function leerConfiguracion(entorno: Record<string, string | undefined>): 
   return {
     produccion: e.NODE_ENV === "production",
     databaseUrl: e.DATABASE_URL ?? BASE_DE_DESARROLLO,
+    databaseUrlMigracion: e.DATABASE_URL_MIGRACION,
     puerto: e.PUERTO_API ?? 4100,
     host: e.HOST_API ?? "0.0.0.0",
     oidc: {
