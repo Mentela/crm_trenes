@@ -66,7 +66,7 @@ export type DatosDeCambioDeSituacion = {
   vigenteDesde?: FechaCivil;
   /** Obligatorio si rige desde antes de hoy (retroactivo). */
   fundamento?: string | null;
-  /** Obligatoria para pasar de una situación no operativa a una operativa. */
+  /** Obligatoria para pasar de una situación no operativa a una operativa o a «en traspaso». */
   habilitacion?: HabilitacionDeObra | null;
 };
 
@@ -91,15 +91,21 @@ export const tramoSinVigencia = (detalle: string) =>
 
 const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : "");
 
-/** El tramo deja de operar y vuelve a operar solo con la obra habilitada. */
+/**
+ * El tramo deja de operar y vuelve a operar solo con la obra habilitada (contrato 7.4). Entrar en traspaso desde una
+ * situación no operativa también la pide: el tramo opera durante el traspaso (PBCP San Martín anexo 1, p. 22 y 26) y
+ * salir de él a una operativa no la pide, así que sin esto llegaría a operar en dos cambios sin ninguna obra.
+ */
 export const necesitaHabilitacion = (anterior: SituacionAnterior | null, nueva: SituacionDeTramo) =>
-  anterior !== null && SITUACIONES_NO_OPERATIVAS.includes(anterior.situacion) && SITUACIONES_OPERATIVAS.includes(nueva);
+  anterior !== null &&
+  SITUACIONES_NO_OPERATIVAS.includes(anterior.situacion) &&
+  (SITUACIONES_OPERATIVAS.includes(nueva) || nueva === "en-traspaso");
 
 /**
  * Valida un cambio de situación de un tramo frente a la que rige (`null` si es la primera). Junta en un
  * `cambio-invalido` (422) los errores: la situación es una de las conocidas; la causa, el acto y su fecha son
  * obligatorios (y el fundamento si es retroactivo); la nueva rige después del inicio de la anterior y no es la misma;
- * y pasar de no operativo a operativo exige la habilitación de la obra, de esa fecha o anterior.
+ * y pasar de no operativo a operativo (o a «en traspaso») exige la habilitación de la obra, de esa fecha o anterior.
  */
 export function validarCambioDeSituacion(
   anterior: SituacionAnterior | null,

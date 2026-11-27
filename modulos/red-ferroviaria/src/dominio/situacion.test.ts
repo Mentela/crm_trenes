@@ -77,6 +77,21 @@ describe("validarCambioDeSituacion", () => {
     expect(rehabilitado.habilitacion).toEqual({ ...habilitacion, fecha: "2027-03-05" });
   });
 
+  it("REQ-RED-005: un tramo no operativo no entra en traspaso sin la obra, así no llega a operar en dos cambios", () => {
+    for (const situacion of ["sin-operacion", "clausurado-definitivo"] as const) {
+      const anterior: SituacionAnterior = { ...CLAUSURADO, situacion };
+      const sinObra = errorDe(() => validarCambioDeSituacion(anterior, datos({ situacion: "en-traspaso" }), OPCIONES));
+      expect(sinObra.errores).toEqual([expect.objectContaining({ campo: "habilitacion" })]);
+    }
+    const habilitacion = { obra: "OA-2027-004", acto: "Acta de habilitación 4/2027", fecha: "2027-03-05" };
+    const conObra = validarCambioDeSituacion(
+      { ...CLAUSURADO, situacion: "sin-operacion" },
+      datos({ situacion: "en-traspaso", habilitacion }),
+      OPCIONES,
+    );
+    expect(conObra.habilitacion).toEqual(habilitacion);
+  });
+
   it("REQ-RED-005: pasar a no operativo, salir de un traspaso o una primera situación no piden obra", () => {
     const enOperacion: SituacionAnterior = { situacion: "en-operacion", causa: "Anexo I", vigenteDesde: "2026-01-01" };
     expect(validarCambioDeSituacion(enOperacion, datos(), OPCIONES).habilitacion).toBeNull();
