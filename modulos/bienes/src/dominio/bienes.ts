@@ -57,6 +57,11 @@ export type DatosDeBien = {
   km: number | null;
   coordenadas: Coordenadas | null;
   actoDeAfectacion: ActoDeAfectacion | null;
+  /**
+   * REQ-BIE-002: una fila de los anexos 1 a 3 del PBCP que no se pudo ubicar entra igual, por línea y marcada, para no
+   * descartarla; solo está cuando es cierto (los bienes ubicados no llevan la clave). La quita darle una ubicación.
+   */
+  sinUbicar?: true;
 };
 
 /** Lo que llega de una carga: cualquier campo puede faltar; la validación los informa todos juntos. */
@@ -69,6 +74,8 @@ export type EntradaDeBien = {
   km?: number | null;
   coordenadas?: Coordenadas | null;
   actoDeAfectacion?: ActoDeAfectacion | null;
+  /** Solo la importación de los anexos (REQ-BIE-002): acepta el bien sin ubicación, marcado. */
+  sinUbicar?: boolean | null;
 };
 
 export type ErrorDeCampo = { campo: string; mensaje: string };
@@ -104,6 +111,21 @@ const vacio = (texto: string | null | undefined) => texto === null || texto === 
 const presente = <T>(valor: T | null | undefined): valor is T => valor !== null && valor !== undefined;
 const dentroDe = (valor: number, [min, max]: readonly [number, number]) =>
   Number.isFinite(valor) && valor >= min && valor <= max;
+
+/** Las coordenadas caen en la Argentina continental (interpretación: ataja latitud y longitud invertidas). */
+export const dentroDeLaArgentina = (coordenadas: Coordenadas) =>
+  dentroDe(coordenadas.lat, LATITUD) && dentroDe(coordenadas.lon, LONGITUD);
+
+/**
+ * REQ-BIE-002: el bien de un anexo queda sin ubicar si lo pide la importación, su tipo se ubica (un vehículo o una
+ * máquina vial van por línea: siempre tienen ubicación) y no trae ninguna.
+ */
+const quedaSinUbicar = (entrada: EntradaDeBien, tipo: TipoDeBien) =>
+  entrada.sinUbicar === true &&
+  ubicacionDelTipo(tipo) !== "linea" &&
+  !presente(entrada.ramal) &&
+  !presente(entrada.km) &&
+  !presente(entrada.coordenadas);
 
 const esClase = (valor: string): valor is ClaseDeBien => (CLASES_DE_BIEN as readonly string[]).includes(valor);
 const esTipo = (valor: string): valor is TipoDeBien => Object.hasOwn(UBICACION_POR_TIPO, valor);
@@ -175,7 +197,7 @@ export function erroresDeBien(entrada: EntradaDeBien, hoy: string): ErrorDeCampo
   if (vacio(descripcion) || (descripcion as string).trim().length > 4000) {
     errores.push({ campo: "descripcion", mensaje: "Qué bien es (hasta 4000 caracteres)" });
   }
-  if (tipoValido) erroresDeUbicacion(entrada, tipo, errores);
+  if (tipoValido && !quedaSinUbicar(entrada, tipo)) erroresDeUbicacion(entrada, tipo, errores);
   if (presente(entrada.actoDeAfectacion)) erroresDeActo(entrada.actoDeAfectacion, hoy, errores);
   return errores;
 }
@@ -202,6 +224,7 @@ export function validarBien(entrada: EntradaDeBien, hoy: string): DatosDeBien {
     km: presente(entrada.km) ? Math.round(entrada.km * 1000) / 1000 : null,
     coordenadas: entrada.coordenadas ? { lat: entrada.coordenadas.lat, lon: entrada.coordenadas.lon } : null,
     actoDeAfectacion: acto ? { referencia: acto.referencia.trim(), fecha: acto.fecha } : null,
+    ...(quedaSinUbicar(entrada, entrada.tipo as TipoDeBien) ? { sinUbicar: true as const } : {}),
   };
 }
 
@@ -226,8 +249,11 @@ export function exigirDentroDelAnexoI(
   });
 }
 
-/** Los campos de un bien cuyo valor cambió (los objetos se comparan por valor). */
+/**
+ * Los campos de un bien cuyo valor cambió (los objetos se comparan por valor). Mira las claves de los dos lados: la
+ * marca `sinUbicar` está solo mientras es cierta.
+ */
 export const camposCambiados = (antes: DatosDeBien, despues: DatosDeBien): string[] =>
-  (Object.keys(despues) as (keyof DatosDeBien)[]).filter(
+  ([...new Set([...Object.keys(despues), ...Object.keys(antes)])] as (keyof DatosDeBien)[]).filter(
     (campo) => JSON.stringify(antes[campo]) !== JSON.stringify(despues[campo]),
   );

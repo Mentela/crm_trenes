@@ -7,7 +7,7 @@
 // sobre la línea y el ramal; la lectura y la edición cargan el bien y llaman `exigir` antes de tocarlo; la edición
 // nunca cambia la empresa y exige también la ubicación nueva; los listados filtran el alcance en SQL.
 import { auditar } from "@crm/auditoria";
-import { condicionDeAlcance, enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
+import { condicionDeAlcance, enTransaccion, type Insertable, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Recurso, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -70,8 +70,8 @@ export type FiltroDeBienes = {
 
 const TIPO = "Bien";
 const recurso = (id: string) => `bienes.bien/${id}`;
-const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
-const ahoraDe = (deps: DependenciasDeBienes) => (deps.reloj ?? relojDelSistema).ahora();
+export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
+export const ahoraDe = (deps: DependenciasDeBienes) => (deps.reloj ?? relojDelSistema).ahora();
 
 function consultaDeVersiones(db: Db | Trx) {
   return db
@@ -91,6 +91,7 @@ function consultaDeVersiones(db: Db | Trx) {
       "v.acto_afectacion_referencia",
       sql<string | null>`v.acto_afectacion_fecha::text`.as("acto_afectacion_fecha"),
       "v.tramo_id",
+      "v.sin_ubicar",
       "v.autor",
       "v.vigente_desde",
       "v.vigente_hasta",
@@ -121,6 +122,7 @@ function bienDe(fila: Fila): Bien {
     autor: fila.autor,
     vigenteDesde: instante(fila.vigente_desde),
     vigenteHasta: fila.vigente_hasta === null ? null : instante(fila.vigente_hasta),
+    ...(fila.sin_ubicar ? { sinUbicar: true as const } : {}),
   };
 }
 
@@ -133,6 +135,7 @@ const datosDe = (bien: Bien): DatosDeBien => ({
   km: bien.km,
   coordenadas: bien.coordenadas,
   actoDeAfectacion: bien.actoDeAfectacion,
+  ...(bien.sinUbicar ? { sinUbicar: true as const } : {}),
 });
 
 const publicado = (bien: Bien): DatosBienRegistrado => ({
@@ -146,7 +149,11 @@ const publicado = (bien: Bien): DatosBienRegistrado => ({
 });
 
 /** El recurso que autoriza `exigir`: empresa, línea y, si lo hay, ramal (contrato 7.2.10.2). */
-const recursoDe = (id: string, empresa: string, ubicacion: { linea: string; ramal: string | null }): Recurso => ({
+export const recursoDe = (
+  id: string,
+  empresa: string,
+  ubicacion: { linea: string; ramal: string | null },
+): Recurso => ({
   tipo: TIPO,
   id,
   empresa,
@@ -189,6 +196,21 @@ const versionCambiada = () =>
     detalle: "Otra persona cambió el bien mientras lo editabas: volvé a cargarlo",
   });
 
+/** La línea tiene que estar en la red (`plataforma/red`); si no, un 422 `linea-inexistente`. */
+export async function exigirLineaDeLaRed(trx: Trx, linea: string): Promise<void> {
+  const { rows: lineas } = await sql<{ codigo: string }>`
+    select codigo from red.lineas where codigo = ${linea}`.execute(trx);
+  if (lineas.length === 0) {
+    throw new ErrorDeDominio({
+      codigo: "linea-inexistente",
+      titulo: "La línea no existe",
+      estado: 422,
+      detalle: `La línea ${linea} no está en la red`,
+      errores: [{ campo: "linea", mensaje: "Línea de la red" }],
+    });
+  }
+}
+
 /**
  * Comprueba la ubicación contra la red a la fecha: que la línea exista, que el ramal sea de la línea y, si hay km, que
  * caiga en un tramo del anexo I o tenga el acto de afectación del Concedente (REQ-BIE-008, según RED por el puerto
@@ -202,17 +224,7 @@ async function ubicarEnLaConcesion(
   datos: DatosDeBien,
   fecha: string,
 ): Promise<string | null> {
-  const { rows: lineas } = await sql<{ codigo: string }>`
-    select codigo from red.lineas where codigo = ${datos.linea}`.execute(trx);
-  if (lineas.length === 0) {
-    throw new ErrorDeDominio({
-      codigo: "linea-inexistente",
-      titulo: "La línea no existe",
-      estado: 422,
-      detalle: `La línea ${datos.linea} no está en la red`,
-      errores: [{ campo: "linea", mensaje: "Línea de la red" }],
-    });
-  }
+  await exigirLineaDeLaRed(trx, datos.linea);
   if (datos.ramal === null || datos.km === null) return null;
   const { rows } = await sql<{ linea: string }>`select linea from red.ramales where id = ${datos.ramal}`.execute(trx);
   if (rows[0]?.linea !== datos.linea) {
@@ -252,6 +264,7 @@ async function insertarVersion(
       acto_afectacion_referencia: datos.actoDeAfectacion?.referencia ?? null,
       acto_afectacion_fecha: datos.actoDeAfectacion?.fecha ?? null,
       tramo_id: extra.tramoId,
+      sin_ubicar: datos.sinUbicar === true,
       autor: extra.autor,
       vigente_desde: extra.desde,
     })
@@ -264,6 +277,67 @@ async function insertarVersion(
   );
 }
 
+/** Columnas de la identidad del bien que solo escribe la importación de los anexos (REQ-BIE-002). */
+export type OrigenEnElAnexo = Pick<
+  Insertable<TablasDeBienes["bienes.bienes"]>,
+  | "origen_linea"
+  | "origen_anexo"
+  | "origen_pagina"
+  | "origen_fila"
+  | "origen_archivo"
+  | "origen_texto"
+  | "latitud_impresa"
+  | "longitud_impresa"
+  | "clave_de_duplicado"
+  | "duplicado_de"
+  | "sin_ubicar_motivo"
+>;
+
+/**
+ * Da de alta un bien ya validado y ubicado, dentro de la transacción del caso de uso: la identidad (con su origen en
+ * los anexos, si viene de una importación), la versión 1, la auditoría y el evento `bienes.bien-registrado`.
+ */
+export async function darDeAltaEnLaTransaccion(
+  trx: Trx,
+  alta: {
+    id: string;
+    empresa: string;
+    usuario: Usuario;
+    datos: DatosDeBien;
+    tramoId: string | null;
+    ahora: Date;
+    origen?: OrigenEnElAnexo;
+  },
+): Promise<Bien> {
+  const { id, empresa, usuario, datos, tramoId, ahora } = alta;
+  await trx
+    .insertInto("bienes.bienes")
+    .values({
+      id,
+      empresa_id: empresa,
+      linea: datos.linea,
+      ramal: datos.ramal,
+      registrado_por: actorDe(usuario),
+      registrado_en: ahora,
+      actualizado_en: ahora,
+      ...alta.origen,
+    })
+    .execute();
+  const bien = await insertarVersion(trx, { id, empresaId: empresa, numero: 1 }, datos, {
+    tramoId,
+    autor: actorDe(usuario),
+    desde: ahora,
+  });
+  await auditar<TablasDeBienes>(trx, {
+    actor: actorDe(usuario),
+    accion: "crear",
+    recurso: recurso(id),
+    despues: alta.origen ? { ...bien, origen: alta.origen } : bien,
+  });
+  await publicar(trx, { ...EVENTOS_DE_BIENES.bienRegistrado, datos: publicado(bien) });
+  return bien;
+}
+
 /** Alta de un bien en el maestro (REQ-BIE-001), dentro del anexo I o con el acto de afectación (REQ-BIE-008). */
 export async function registrarBien(
   deps: DependenciasDeBienes,
@@ -272,7 +346,8 @@ export async function registrarBien(
 ): Promise<Bien> {
   const ahora = ahoraDe(deps);
   const hoy = fechaArgentina(ahora);
-  const datos = validarBien(entrada, hoy);
+  // La marca de sin ubicar es solo de la importación de los anexos (REQ-BIE-002): el alta exige la ubicación.
+  const datos = validarBien({ ...entrada, sinUbicar: null }, hoy);
   // La empresa es la del usuario, nunca la del cuerpo; la línea y el ramal tienen que estar en su alcance.
   const empresa = usuario.empresa;
   const id = nuevoId("bie");
@@ -280,31 +355,7 @@ export async function registrarBien(
 
   return enTransaccion(deps.db, async (trx) => {
     const tramoId = await ubicarEnLaConcesion(trx, deps.consultasDeRed, datos, hoy);
-    await trx
-      .insertInto("bienes.bienes")
-      .values({
-        id,
-        empresa_id: empresa,
-        linea: datos.linea,
-        ramal: datos.ramal,
-        registrado_por: actorDe(usuario),
-        registrado_en: ahora,
-        actualizado_en: ahora,
-      })
-      .execute();
-    const bien = await insertarVersion(trx, { id, empresaId: empresa, numero: 1 }, datos, {
-      tramoId,
-      autor: actorDe(usuario),
-      desde: ahora,
-    });
-    await auditar<TablasDeBienes>(trx, {
-      actor: actorDe(usuario),
-      accion: "crear",
-      recurso: recurso(id),
-      despues: bien,
-    });
-    await publicar(trx, { ...EVENTOS_DE_BIENES.bienRegistrado, datos: publicado(bien) });
-    return bien;
+    return darDeAltaEnLaTransaccion(trx, { id, empresa, usuario, datos, tramoId, ahora });
   });
 }
 
@@ -333,7 +384,7 @@ export async function editarBien(
         .where(sql<boolean>`v.vigente_hasta is null`)
         .executeTakeFirstOrThrow(),
     );
-    const { version: _, ...pedidos } = cambios;
+    const { version: _, sinUbicar: __, ...pedidos } = cambios;
     const definidos = Object.fromEntries(Object.entries(pedidos).filter(([, valor]) => valor !== undefined));
     const despues = validarBien({ ...datosDe(anterior), ...definidos }, hoy);
     const cambiados = camposCambiados(datosDe(anterior), despues);
