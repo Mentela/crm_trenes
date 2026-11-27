@@ -85,6 +85,11 @@ describe("derivación de avisos", () => {
       (d) => d.destino === "policia",
     );
     expect(soloProvincia?.jurisdiccion).toBe("Salta");
+    // Una jurisdicción sin ningún nombre cargado vale lo mismo que no tenerla: el aviso no sale sin destino.
+    const vacia = derivaciones(contexto({ jurisdiccion: { provincia: " ", municipio: null } })).find(
+      (d) => d.destino === "policia",
+    );
+    expect(vacia?.jurisdiccion).toBe("Jurisdicción sin determinar (ramal F1, km 138,420)");
     // Los avisos internos no llevan jurisdicción territorial.
     expect(derivaciones(contexto()).find((d) => d.destino === "jefe_up")?.jurisdiccion).toBeNull();
   });

@@ -100,8 +100,8 @@ const formatoKm = (km: number) => km.toFixed(3).replace(".", ",");
 
 function nombreDeJurisdiccion(c: ContextoDeDerivacion): string {
   const j = c.jurisdiccion;
-  if (!j) return `Jurisdicción sin determinar (ramal ${c.ubicacion.ramal}, km ${formatoKm(c.ubicacion.km)})`;
-  return [j.municipio, j.departamento, j.provincia].filter((p): p is string => !!p?.trim()).join(", ");
+  const nombre = j ? [j.municipio, j.departamento, j.provincia].filter((p): p is string => !!p?.trim()).join(", ") : "";
+  return nombre || `Jurisdicción sin determinar (ramal ${c.ubicacion.ramal}, km ${formatoKm(c.ubicacion.km)})`;
 }
 
 /**

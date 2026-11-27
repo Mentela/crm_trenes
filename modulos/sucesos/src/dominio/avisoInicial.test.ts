@@ -76,6 +76,10 @@ describe("aviso inicial", () => {
     expect(errorDe(() => validarAltaDelAviso({ ...completo, km: Number.NaN })).errores?.[0]?.campo).toBe("km");
     expect(errorDe(() => validarAltaDelAviso({ ...completo, ramal: "  " })).errores?.[0]?.campo).toBe("ramal");
     expect(() => validarAltaDelAviso({ ...completo, horaSuceso: "2026-11-16T09:00:00-03:00" })).not.toThrow();
+    // Una fecha que no existe no se corre al día siguiente.
+    for (const horaSuceso of ["2026-02-30T10:00:00Z", "2026-13-01T10:00:00Z", "2026-11-16T24:30:00Z"]) {
+      expect(errorDe(() => validarAltaDelAviso({ ...completo, horaSuceso })).errores?.[0]?.campo).toBe("horaSuceso");
+    }
   });
 
   it("REQ-SUC-001: un alta con los cuatro datos obligatorios pasa aunque falten otros de los once", () => {

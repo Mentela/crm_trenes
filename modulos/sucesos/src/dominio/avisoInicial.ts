@@ -55,9 +55,15 @@ export type DatoMinimo = {
 
 const texto = (v: string | null | undefined) => typeof v === "string" && v.trim() !== "";
 const definido = (v: boolean | null | undefined) => typeof v === "boolean";
-const ISO_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
-const horaValida = (v: string | null | undefined) =>
-  typeof v === "string" && ISO_CON_ZONA.test(v) && Number.isFinite(Date.parse(v));
+const ISO_CON_ZONA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+/** ISO 8601 con zona y una fecha que existe: el 30 de febrero no se corre al 2 de marzo. */
+function horaValida(v: string | null | undefined): boolean {
+  const m = typeof v === "string" ? v.match(ISO_CON_ZONA) : null;
+  if (!m || !Number.isFinite(Date.parse(v as string))) return false;
+  const [anio, mes, dia, hora, minuto] = m.slice(1, 6).map(Number) as [number, number, number, number, number];
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+  return fecha.getUTCMonth() === mes - 1 && fecha.getUTCDate() === dia && hora < 24 && minuto < 60;
+}
 const kmValido = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 /** SO-PE-001 V.1.1.1: los once datos mínimos del aviso de la conducción al centro de control, en su orden. */
