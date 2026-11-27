@@ -422,6 +422,28 @@ describe("alertas del plan", () => {
     const alertas = await entorno.eventos("sucesos.alerta-del-pre", "empresaId", "alerta-revision-sa");
     expect(alertas.filter((a) => a.tipo === "revision").map((a) => a.estado)).toEqual(["por_vencer", "vencido"]);
   });
+
+  it("REQ-SUC-020 y REQ-SUC-021: una línea obligada sin ningún registro avisa a los 12 meses de la toma de posesión", async () => {
+    const concesion = { ...CONCESION, obligadasAlPlan: [{ empresa: "sin-plan-sa", linea: "urquiza" }] };
+    const tarea = crearTareasDeSucesos({ concesion, reloj: relojFijo("2028-03-02T08:00:00-03:00") }).find(
+      (t) => t.nombre === RELOJES_DEL_PLAN,
+    );
+    const contexto = {
+      trabajoId: "t2",
+      db: entorno.db as unknown as Kysely<object>,
+      senal: new AbortController().signal,
+    };
+    await tarea?.manejar(contexto);
+    await tarea?.manejar(contexto);
+
+    // Sin versión ni simulacro, los dos relojes corren desde la TdP: la tarea avisa aunque la empresa no cargó nada.
+    const vence = new Date("2028-03-01T23:59:59.999-03:00").toISOString();
+    const alertas = await entorno.eventos("sucesos.alerta-del-pre", "empresaId", "sin-plan-sa");
+    expect(alertas).toEqual([
+      expect.objectContaining({ linea: "urquiza", tipo: "revision", estado: "vencido", vence }),
+      expect.objectContaining({ linea: "urquiza", tipo: "simulacro", estado: "vencido", vence }),
+    ]);
+  });
 });
 
 describe("autorización por recurso (contrato 7.2.10.2)", () => {

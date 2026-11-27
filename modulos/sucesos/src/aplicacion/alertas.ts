@@ -12,14 +12,17 @@ import { type DatosAlertaDelPre, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { MESES_ENTRE_REVISIONES, MESES_ENTRE_SIMULACROS, relojAnual } from "../dominio/planDeRespuesta.ts";
 import { personalSinCapacitacion } from "./capacitaciones.ts";
-import { ahoraDe, conservarDe, type Db, type DependenciasDelPlan, hoyDe } from "./comun.ts";
+import { ahoraDe, type Concesion, conservarDe, type Db, type DependenciasDelPlan, hoyDe } from "./comun.ts";
 import { ultimosRegistros } from "./versiones.ts";
 
 /** Quién escribe los avisos en la auditoría. */
 export const ACTOR_DE_LAS_ALERTAS = "sistema:sucesos.relojes-del-plan";
 
-/** Empresas y líneas con algún registro del plan de respuesta: las que tienen relojes que mirar. */
-async function lineasConPlan(db: Db) {
+/**
+ * Empresas y líneas con relojes que mirar: las obligadas por la concesión (aunque no hayan cargado nada: ese es el
+ * incumplimiento total, contrato 7.6.2.3 y 7.6.2.4) y las que tienen algún registro del plan de respuesta.
+ */
+async function lineasConPlan(db: Db, obligadas: Concesion["obligadasAlPlan"] = []) {
   const { rows } = await sql<{ empresa_id: string; linea: string }>`
     select empresa_id, linea from sucesos.versiones_del_pre
     union select empresa_id, linea from sucesos.cambios_significativos_del_pre
@@ -27,7 +30,12 @@ async function lineasConPlan(db: Db) {
     union select empresa_id, linea from sucesos.personal_del_pre
     union select empresa_id, linea from sucesos.capacitaciones_del_pre
     order by 1, 2`.execute(db);
-  return rows;
+  const clave = (empresa: string, linea: string) => JSON.stringify([empresa, linea]);
+  const todas = new Map(rows.map((r) => [clave(r.empresa_id, r.linea), r]));
+  for (const { empresa, linea } of obligadas) todas.set(clave(empresa, linea), { empresa_id: empresa, linea });
+  return [...todas.values()].sort((a, b) =>
+    a.empresa_id === b.empresa_id ? a.linea.localeCompare(b.linea) : a.empresa_id.localeCompare(b.empresa_id),
+  );
 }
 
 /** Deja el aviso si todavía no está; devuelve si es nuevo. */
@@ -73,7 +81,7 @@ export async function avisarRelojesDelPlan(deps: DependenciasDelPlan): Promise<D
     ...(deps.avisoDiasAntes === undefined ? {} : { avisoDiasAntes: deps.avisoDiasAntes }),
   };
   const nuevos: DatosAlertaDelPre[] = [];
-  for (const { empresa_id: empresa, linea } of await lineasConPlan(deps.db)) {
+  for (const { empresa_id: empresa, linea } of await lineasConPlan(deps.db, deps.concesion.obligadasAlPlan)) {
     const { revision, simulacro } = await ultimosRegistros(deps.db, empresa, linea);
     const relojes = [
       { tipo: "revision" as const, ultima: revision?.revisada_el ?? null, meses: MESES_ENTRE_REVISIONES },

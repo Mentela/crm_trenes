@@ -17,6 +17,12 @@ export type Concesion = {
   /** `AAAA-MM-DD`: fin de la concesión, para la conservación (contrato 24.3.3). */
   finDeConcesion: string;
   aniosDeConservacion?: number;
+  /**
+   * Empresas y líneas obligadas a tener PRE (contrato 7.6.2): la concesionaria en cada línea de la concesión. Sus
+   * relojes de revisión y simulacro corren desde la TdP aunque no hayan cargado nada (contrato 7.6.2.3 y 7.6.2.4),
+   * así que la tarea de alertas las mira siempre, además de las que ya tienen algún registro del plan.
+   */
+  obligadasAlPlan?: readonly { empresa: string; linea: string }[];
 };
 
 export type DependenciasDelPlan = {
