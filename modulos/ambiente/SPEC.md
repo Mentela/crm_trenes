@@ -6,12 +6,12 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), CSV de la exportación (`exportacion.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`) |
 | `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente` |
-| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
+| `src/worker.ts` | `suscriptores`, `tareas` y `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` (el reloj de la TdP), que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
@@ -21,6 +21,9 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - `db`: el Kysely de la base única.
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las fotos.
 - `concesion`: `{ tomaDePosesion, finDeConcesion }`. La TdP es un instante (`Date`); el fin de la concesión, una fecha `AAAA-MM-DD`. Salen de la configuración de la app.
+- `reloj` (opcional): la hora actual (`relojDelSistema` de `@crm/nucleo` si no se pasa).
+
+El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes })` con la misma configuración: devuelve la tarea `ambiente.reloj-de-la-linea-de-base` (cron `7 * * * *`, hora argentina). `avisoDiasAntes` es la anticipación del aviso (30 días si no se configura).
 
 ## Línea de base (REQ-AMB-001, REQ-AMB-002)
 
@@ -28,6 +31,13 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 - **Pasivo**: tipo de un catálogo cerrado (`basural`, `rezago_de_infraestructura`, `derrame`, `otro`; `otro` con descripción obligatoria), línea, ramal, km de inicio y fin, extensión estimada en metros, fecha del relevamiento y al menos una foto.
 - **Fotos**: JPEG o PNG, hasta 20 por alta, en base64 en el cuerpo JSON. Se suben al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo en modo compliance; el registro guarda clave, versión, huella, tamaño y la captura. La fecha, hora y posición de captura salen del EXIF del archivo (DateTimeOriginal, OffsetTimeOriginal o, si falta, hora argentina, y GPS) y lo que el archivo no trae, de `dispositivo` (lo que manda la PWA); nunca de la hora de carga. Sin fecha o sin posición, la foto no entra. Una foto tomada en la TdP o después se rechaza para la línea de base. Las fotos no se editan.
 - Las faltas salen todas juntas en un 422 `linea-de-base-invalida` con `errores[]` por campo.
+
+## Versiones de la línea de base (REQ-AMB-003)
+
+- **Versión**: la línea de base de una empresa en una línea (todos sus ramales) congelada. Guarda el contenido (puntos, pasivos y sus fotos con huella, clave y versión en el almacén) en JSON canónico y su huella SHA-256: cualquiera la verifica con el `contenido` que devuelve la ruta. Congelar sin cambios devuelve la última versión (200); con cambios crea la siguiente (`numero` correlativo, 201) y la anterior queda como estaba. La base rechaza cambiar lo congelado.
+- **Estados**: `congelada` → `presentada` (la presentación con constancia es T1-78) → `aprobada` u `observada`. Solo el **acto de la AC** (resultado, fecha, referencia y observaciones) pasa una versión a `aprobada` u `observada`, una vez por versión; la fecha no puede ser anterior al congelamiento ni futura. Una versión observada se corrige con una versión nueva.
+- **Reloj de la TdP**: por cada empresa y línea con línea de base en curso (algún punto, pasivo o versión), vence en la TdP configurada y avisa `avisoDiasAntes` días antes si no hay versión presentada. Se cumple con la primera presentación; una versión sobre la que la AC ya se expidió cuenta como presentada a más tardar al final del día del acto. Cada aviso (`por_vencer`, `vencido`) queda una sola vez en `avisos_reloj_linea_base`, auditado y publicado.
+- Una versión no tiene ramal: un usuario restringido a algunos ramales no la congela ni la ve.
 
 ## Rutas
 
@@ -38,12 +48,17 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 | `GET /ambiente/linea-de-base/puntos/:id` | leer `ambiente.punto-linea-base` | Detalle con fotos y coordenadas; 404 si no existe o es de otro alcance |
 | `PATCH /ambiente/linea-de-base/puntos/:id` | escribir `ambiente.punto-linea-base` | Edición con `version` (409 si es vieja); la empresa no cambia y la ubicación nueva también pasa por `exigir` |
 | `GET`, `POST /ambiente/linea-de-base/pasivos`, `GET`, `PATCH /ambiente/linea-de-base/pasivos/:id` | `ambiente.pasivo-linea-base` | Lo mismo para los pasivos; el listado también filtra por `tipo` |
+| `GET /ambiente/linea-de-base/pasivos/exportacion` | leer `ambiente.pasivo-linea-base` | Exportación por `linea` (obligatoria) y `ramal`, filtrada por el alcance en SQL, con las coordenadas de inicio y fin y las fotos (huella, clave, versión, hora y posición). `formato=csv` da un CSV con una fila por foto; hasta 2.000 pasivos |
+| `GET /ambiente/linea-de-base/versiones` | leer `ambiente.version-linea-base` | Versiones sin el contenido, filtradas por el alcance en SQL y por `linea`, paginadas por id |
+| `POST /ambiente/linea-de-base/versiones` | escribir `ambiente.version-linea-base` | Congela la línea `linea` de la empresa del usuario (201 nueva, 200 si no cambió nada, 422 si está vacía) |
+| `GET /ambiente/linea-de-base/versiones/:id` | leer `ambiente.version-linea-base` | Versión con su contenido congelado y el acto de la AC; 404 si no existe o es de otro alcance |
+| `POST /ambiente/linea-de-base/versiones/:id/acto-de-la-ac` | escribir `ambiente.version-linea-base` | Acto de la AC con `version` (409 si es vieja o si la AC ya se expidió) |
 
 ## Datos
 
 - Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`ambiente.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3, REQ-AMB-021). Cada tabla nueva de registros lleva los dos triggers y esa columna.
 - Cada tabla lleva `empresa_id` y, puntos y pasivos, `linea` y `ramal`, con índice (contrato 7.2.10.2). La base rechaza el cambio de `empresa_id` (`ambiente.empresa_inmutable()`) y cualquier `UPDATE` de una foto (`ambiente.rechazar_cambio()`).
-- `crm_app` tiene `select`, `insert` y `update` sobre puntos y pasivos, y `select` e `insert` sobre fotos.
+- `crm_app` tiene `select`, `insert` y `update` sobre puntos, pasivos y versiones, y `select` e `insert` sobre fotos, actos de la AC y avisos del reloj. Las versiones, los actos y los avisos llevan `empresa_id` y `linea`, con índice; la base rechaza cambiar el contenido congelado de una versión, el estado de una versión sobre la que la AC ya se expidió y cualquier `UPDATE` de un acto o un aviso (migración `0003-versiones-de-la-linea-de-base.sql`).
 
 ## Eventos que publica
 
@@ -98,5 +113,53 @@ Reservados: ninguno.
 ### `ambiente.pasivo-de-linea-de-base-actualizado` · versión 1
 
 Lo publica cada edición de un pasivo. Datos: los mismos de `ambiente.pasivo-de-linea-de-base-registrado`, ya con el cambio, más `cambios` (string[]) y `version` (number).
+
+Reservados: ninguno.
+
+### `ambiente.linea-de-base-congelada` · versión 1
+
+Lo publica cada versión nueva de la línea de base (REQ-AMB-003). Lo usa la presentación a la AC (T1-78). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `versionId` | string | Id de la versión (`vlb_…`) |
+| `empresaId` | string | Empresa dueña |
+| `linea` | string | Línea (la versión abarca todos sus ramales) |
+| `numero` | number | Número correlativo de la versión en la línea, desde 1 |
+| `huella` | string | SHA-256 del JSON canónico del contenido |
+| `cantidadDePuntos`, `cantidadDePasivos`, `cantidadDeFotos` | number | Lo que se congeló |
+| `congeladaEn` | string | ISO 8601 con zona horaria |
+| `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
+
+Reservados: ninguno.
+
+### `ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado` · versión 1
+
+Lo publica el registro del acto de la AC sobre una versión (REQ-AMB-003). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `actoId` | string | Id del acto (`aac_…`) |
+| `versionId` | string | Versión sobre la que se expidió |
+| `empresaId` | string | Empresa dueña |
+| `linea` | string | Línea |
+| `numero` | number | Número de la versión |
+| `huella` | string | Huella de la versión |
+| `resultado` | `aprobada` \| `observada` | Lo que resolvió la AC |
+| `fecha` | string | Fecha del acto (`AAAA-MM-DD`) |
+| `referencia` | string | Nota o resolución de la AC |
+
+Reservados: ninguno.
+
+### `ambiente.reloj-de-la-linea-de-base-avisado` · versión 1
+
+Lo publica la tarea `ambiente.reloj-de-la-linea-de-base` cuando la línea de base de una empresa en una línea llega al aviso o a la TdP sin versión presentada (REQ-AMB-003; anexo IV 5.5). Una vez por estado. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `empresaId` | string | Empresa dueña |
+| `linea` | string | Línea |
+| `estado` | `por_vencer` \| `vencido` | Estado del reloj al avisar |
+| `vence` | string | La TdP configurada (ISO 8601) |
 
 Reservados: ninguno.

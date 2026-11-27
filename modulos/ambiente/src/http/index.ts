@@ -9,35 +9,50 @@ import type { FastifyPluginAsync } from "fastify";
 import {
   type CambiosDePasivo,
   type CambiosDePunto,
+  congelarLineaDeBase,
   type DependenciasDeLineaDeBase,
   editarPasivo,
   editarPunto,
+  exportarPasivos,
   type FiltroDePasivos,
   type FiltroDePuntos,
+  type FiltroDeVersiones,
   type FotoNueva,
   leerPasivo,
   leerPunto,
+  leerVersion,
   listarPasivos,
   listarPuntos,
+  listarVersiones,
+  type NuevoActo,
   type NuevoPasivo,
   type NuevoPunto,
+  registrarActoDeLaAc,
   registrarPasivo,
   registrarPunto,
 } from "../aplicacion/index.ts";
+import { pasivosEnCsv } from "../dominio/exportacion.ts";
 import {
   cambiosDePasivo,
   cambiosDePunto,
   erroresDeEscritura,
   erroresDeLectura,
+  exportacionDePasivos,
+  filtroDeExportacion,
   filtroDePasivos,
   filtroDePuntos,
+  filtroDeVersiones,
+  nuevaVersion,
+  nuevoActo,
   nuevoPasivo,
   nuevoPunto,
   paginaDePasivos,
   paginaDePuntos,
+  paginaDeVersiones,
   parametroId,
   pasivo,
   punto,
+  version,
 } from "./esquemas.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, el almacén de las fotos y las fechas de la concesión. */
@@ -48,6 +63,7 @@ const LIMITE_DEL_CUERPO = 96 * 1024 * 1024;
 
 const PUNTOS = "/ambiente/linea-de-base/puntos";
 const PASIVOS = "/ambiente/linea-de-base/pasivos";
+const VERSIONES = "/ambiente/linea-de-base/versiones";
 const TAGS = ["Ambiente · línea de base"];
 
 type FotoEnCuerpo = Omit<FotoNueva, "contenido"> & { contenido: string };
@@ -61,6 +77,8 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     const escribirPuntos = { accion: "escribir", recurso: "ambiente.punto-linea-base" } as const;
     const leerPasivos = { accion: "leer", recurso: "ambiente.pasivo-linea-base" } as const;
     const escribirPasivos = { accion: "escribir", recurso: "ambiente.pasivo-linea-base" } as const;
+    const leerVersiones = { accion: "leer", recurso: "ambiente.version-linea-base" } as const;
+    const escribirVersiones = { accion: "escribir", recurso: "ambiente.version-linea-base" } as const;
 
     app.get<{ Querystring: FiltroDePuntos }>(
       PUNTOS,
@@ -197,6 +215,108 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
         },
       },
       (request) => editarPasivo(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.get<{ Querystring: { linea: string; ramal?: string; formato?: "json" | "csv" } }>(
+      `${PASIVOS}/exportacion`,
+      {
+        config: { permiso: leerPasivos },
+        schema: {
+          summary: "Exportación de los pasivos de la línea de base por línea y ramal, con fotos y coordenadas",
+          description:
+            "REQ-AMB-002. `formato=csv` devuelve un CSV (text/csv) con una fila por foto: el pasivo, las coordenadas " +
+            "WGS84 y POSGAR 07 de inicio y fin y la foto con su huella, clave, versión, hora y posición de captura.",
+          tags: TAGS,
+          querystring: filtroDeExportacion,
+          response: { 200: exportacionDePasivos, ...erroresDeLectura },
+        },
+      },
+      async (request, reply) => {
+        const { linea, ramal, formato } = request.query;
+        const pasivos = await exportarPasivos(dependencias, usuarioDe(request), {
+          linea,
+          ...(ramal ? { ramal } : {}),
+        });
+        if (formato === "csv") {
+          const nombre = `pasivos-linea-de-base-${linea}${ramal ? `-${ramal}` : ""}.csv`;
+          return reply
+            .type("text/csv; charset=utf-8")
+            .header("content-disposition", `attachment; filename="${nombre}"`)
+            .send(pasivosEnCsv(pasivos));
+        }
+        const generadaEn = (dependencias.reloj?.ahora() ?? new Date()).toISOString();
+        return { linea, ramal: ramal ?? null, generadaEn, pasivos };
+      },
+    );
+
+    app.get<{ Querystring: FiltroDeVersiones }>(
+      VERSIONES,
+      {
+        config: { permiso: leerVersiones },
+        schema: {
+          summary: "Versiones congeladas de la línea de base que el usuario puede ver (REQ-AMB-003)",
+          tags: TAGS,
+          querystring: filtroDeVersiones,
+          response: { 200: paginaDeVersiones, ...erroresDeLectura },
+        },
+      },
+      (request) => listarVersiones(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: { linea: string } }>(
+      VERSIONES,
+      {
+        config: { permiso: escribirVersiones },
+        schema: {
+          summary: "Congela la línea de base de una línea con la huella de su contenido (REQ-AMB-003)",
+          description:
+            "La empresa es la del usuario autenticado y la línea tiene que estar en su alcance (toda la línea: un " +
+            "usuario restringido a algunos ramales no congela). Si nada cambió desde la última versión, devuelve esa " +
+            "con 200; si cambió, crea la siguiente con 201 y la anterior queda como estaba.",
+          tags: TAGS,
+          body: nuevaVersion,
+          response: { 200: version, 201: version, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const { version: congelada, nueva } = await congelarLineaDeBase(dependencias, usuarioDe(request), request.body);
+        return reply
+          .status(nueva ? 201 : 200)
+          .header("location", `${VERSIONES}/${congelada.id}`)
+          .send(congelada);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${VERSIONES}/:id`,
+      {
+        config: { permiso: leerVersiones },
+        schema: {
+          summary: "Una versión de la línea de base con su contenido congelado y el acto de la AC",
+          tags: TAGS,
+          params: parametroId,
+          response: { 200: version, ...erroresDeLectura },
+        },
+      },
+      (request) => leerVersion(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.post<{ Params: { id: string }; Body: NuevoActo }>(
+      `${VERSIONES}/:id/acto-de-la-ac`,
+      {
+        config: { permiso: escribirVersiones },
+        schema: {
+          summary: "Registra el acto de la AC que aprueba u observa la versión (REQ-AMB-003)",
+          description:
+            "Solo así la versión pasa a «aprobada» u «observada», con la fecha del acto (no anterior al congelamiento " +
+            "ni futura). Una vez por versión: una observada se corrige con una versión nueva.",
+          tags: TAGS,
+          params: parametroId,
+          body: nuevoActo,
+          response: { 200: version, ...erroresDeEscritura },
+        },
+      },
+      (request) => registrarActoDeLaAc(dependencias, usuarioDe(request), request.params.id, request.body),
     );
   };
 }

@@ -26,6 +26,7 @@ describe("montaje del módulo", () => {
     const permiso = (accion: string, recurso: string) => JSON.stringify({ accion, recurso });
     const puntos = "ambiente.punto-linea-base";
     const pasivos = "ambiente.pasivo-linea-base";
+    const versiones = "ambiente.version-linea-base";
     expect(rutas).toEqual([
       `GET /ambiente/linea-de-base/puntos ${permiso("leer", puntos)}`,
       `POST /ambiente/linea-de-base/puntos ${permiso("escribir", puntos)}`,
@@ -35,6 +36,11 @@ describe("montaje del módulo", () => {
       `POST /ambiente/linea-de-base/pasivos ${permiso("escribir", pasivos)}`,
       `GET /ambiente/linea-de-base/pasivos/:id ${permiso("leer", pasivos)}`,
       `PATCH /ambiente/linea-de-base/pasivos/:id ${permiso("escribir", pasivos)}`,
+      `GET /ambiente/linea-de-base/pasivos/exportacion ${permiso("leer", pasivos)}`,
+      `GET /ambiente/linea-de-base/versiones ${permiso("leer", versiones)}`,
+      `POST /ambiente/linea-de-base/versiones ${permiso("escribir", versiones)}`,
+      `GET /ambiente/linea-de-base/versiones/:id ${permiso("leer", versiones)}`,
+      `POST /ambiente/linea-de-base/versiones/:id/acto-de-la-ac ${permiso("escribir", versiones)}`,
     ]);
     await app.close();
   });

@@ -20,7 +20,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5). Lo que no quede registrado es responsabilidad del concesionario (consulta 68)
 - Criterio de aceptación: Cada pasivo de la línea de base tiene un tipo de un catálogo cerrado (basural, rezago de infraestructura, derrame, otro con descripción obligatoria), ubicación por ramal y km de inicio y fin, extensión estimada y fotos con huella; el listado de pasivos de la línea de base por línea y ramal se exporta con sus fotos y coordenadas
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-003 · Presentación y aprobación de la línea de base
 
@@ -29,7 +29,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición (120 días como máximo, contrato 5.1.3 y circular 2, consulta 67); 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Presentar la línea de base la congela como una versión con la huella de su contenido (puntos, pasivos y fotos); un cambio posterior crea una versión nueva y conserva la presentada; la presentación queda con fecha y constancia, y la versión pasa a «aprobada» u «observada» solo al registrar el acto de la AC con su fecha; un reloj vence en la fecha de TdP configurada y avisa antes si no hay versión presentada
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-AMB-004 · SGAS conforme a la Ley 25.675 y la IFC, presentado en la transición
 
