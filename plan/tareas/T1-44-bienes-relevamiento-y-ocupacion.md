@@ -3,7 +3,7 @@ id: T1-44
 titulo: Bienes: relevamiento de existencia y estado con reloj de 120 días y ocupación de los inmuebles
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-42]
 requisitos: [REQ-BIE-003, REQ-BIE-004]
 requiere_humano: false
@@ -36,3 +36,14 @@ Registrar el relevamiento de cada bien transferido y la ocupación de los inmueb
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): la auditoría no copia el valor y REQ-BIE-004 lo cierra T1-88.
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): la auditoría de lo reservado no guarda un SHA-256 simple del valor (reversible por fuerza bruta).
+- Plan (T1-44, sesión autónoma):
+  1. Migración `0004-relevamiento-y-ocupacion.sql`: `bienes.relevamientos` (uno por bien, con `empresa_id` y clave foránea compuesta al bien; se autoriza por la línea y el ramal actuales del bien), `bienes.ocupaciones` (`empresa_id`, `linea`, `ramal` propios con índice; zona por polígono o por tramo de ramal y km; carácter), `bienes.ocupantes` (identidad del ocupante, tabla con el comentario `reservado`) y `bienes.avisos_informe_conjunto` (un aviso por empresa, línea y estado). Ninguna se borra.
+  2. Dominio puro: `dominio/relevamiento.ts` (existencia, estados, contratos y gravámenes, fecha y responsable; reloj de 120 días desde la firma con aviso 30 días antes sobre `@crm/plazos`) y `dominio/ocupacion.ts` (zona, carácter, estado libre u ocupado del inmueble).
+  3. Casos de uso en `aplicacion/relevamientos.ts`, `aplicacion/ocupaciones.ts` y `aplicacion/informeConjunto.ts` (tarea del reloj), con `exigir` a través del bien y `filtroDeAlcance` en SQL; la identidad del ocupante solo se escribe y se audita por id.
+  4. Rutas `/bienes/relevamientos` y `/bienes/ocupaciones` (alta, lectura, edición y listado) y `GET /bienes/inventario/:id/ocupacion`; `crearTareasDeBienes({ firmaDelContrato })` en `src/worker.ts`.
+  5. Tests de integración por criterio, con REQ-BIE-003 y REQ-BIE-004 en el título.
+- Hecho (T1-44): migración `0004-relevamiento-y-ocupacion.sql` (relevamientos, ocupaciones con línea y ramal propios, `ocupantes` marcada `reservado`, avisos del informe conjunto; nada se borra), dominio (`relevamiento.ts`, `ocupacion.ts`), casos de uso (`relevamientos.ts`, `ocupaciones.ts`, `informeConjunto.ts`, `comun.ts`), nueve rutas con `config.permiso` y OpenAPI, y `crearTareasDeBienes({ firmaDelContrato })` en `src/worker.ts`. Tests de integración con REQ-BIE-003 y REQ-BIE-004 en el título; los dos requisitos quedan `en-curso` (los cierran T1-76 y T1-88).
+- Decisiones: un relevamiento por bien transferido, editable con `version` y auditado con antes y después (el informe cerrado y versionado es T1-76). El estado libre u ocupado del inmueble se deriva (ocupado con alguna ocupación sin liberar; libre si no y está verificado o se liberaron todas). La línea y el ramal de una ocupación son los de su tramo, o los del inmueble si la zona es solo un polígono; la autorización mira el inmueble y esa ubicación. El alta exige que la empresa del usuario sea la del bien (si no, 404). La auditoría de la identidad del ocupante guarda solo el id de la ocupación. El 404 de un registro de otro alcance no nombra su bien.
+- Pendiente fuera del módulo: `apps/worker/src/registro.ts` todavía no registra las tareas de ningún módulo; hace falta una tarea que monte `crearTareasDeBienes({ firmaDelContrato })` con la fecha de firma de la configuración de la app. Si un inmueble cambia de ramal, el ramal de sus ocupaciones por polígono queda el de cuando se cargaron (la autorización igual pasa por el inmueble).
+- Se extendieron (sin aflojar) dos tests que enumeran todo lo del módulo: las rutas con su permiso (`http/plugin.test.ts`) y los índices y columnas de alcance (`db/migraciones.test.ts`).
+- La revisión se hizo en esta sesión con los criterios de los roles `revisor-codigo` y `revisor-seguridad` (la sesión no tiene herramienta para lanzar subagentes); el único hallazgo (el 404 de un relevamiento o una ocupación ajenos nombraba el id del bien) se corrigió con test.
