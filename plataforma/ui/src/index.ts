@@ -77,3 +77,26 @@ export {
   type RolWeb,
   type UsuarioWeb,
 } from "./sesion/usuario.ts";
+export {
+  type ColaSinConexion,
+  crearColaSinConexion,
+  type DescriptorDeEscritura,
+  type EntradaDeCola,
+  ErrorDeCola,
+  type EstadoDeEntrada,
+  METODOS_DE_ESCRITURA,
+  type MetodoDeEscritura,
+  type MotivoDeDetencion,
+  type OpcionesDeCola,
+  type OpcionesDeEnvio,
+  type ResultadoDeEnvio,
+} from "./sinConexion/cola.ts";
+export {
+  ErrorSinConexion,
+  enviarOEncolar,
+  escucharReconexion,
+  type OpcionesDeEscritura,
+  prepararCierreDeSesion,
+  type ResultadoDeEscritura,
+} from "./sinConexion/escritura.ts";
+export { type EstadoDeLaCola, useColaSinConexion } from "./sinConexion/useColaSinConexion.ts";

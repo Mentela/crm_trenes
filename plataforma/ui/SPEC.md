@@ -23,6 +23,7 @@ La entrada pública nunca expone el token. Mientras `limites` no controle quién
 - **Sesión de lectura** (`src/sesion/`): el tipo `UsuarioWeb`, `ROLES_WEB`, `puedeEscribir`, `<ProveedorSesion>` con `useUsuario` y `useAlcancePermitido`, la guarda `<Escritura>` y `exigirEscritura` para las rutas de escritura. Cómo se arma el usuario a partir de los claims de Keycloak (`usuarioDesdeToken`, `alcanceDesdeToken`) queda en `apps/web`, que es quien le pasa a `<ProveedorSesion>` una `FuenteDeSesion`.
 - **Alcance** (`src/alcance/`): la línea › ramal elegida (`<ProveedorAlcance>`, `useAlcance`), que solo ofrece lo que permite el login y recuerda lo último elegido por usuario. Es **solo un filtro de vista**: la API autoriza siempre con el token.
 - **Descriptor de página** (`src/pagina.ts`): ver abajo.
+- **Cola de escritura sin conexión** (`src/sinConexion/`, ADR 0005, T1-57): ver abajo.
 
 ## Cómo exporta sus páginas un módulo
 
@@ -41,6 +42,34 @@ export const paginas = definirPaginas([
 - `componente` carga diferido un módulo con el componente como export por defecto. El componente recibe `params` (los parámetros de la ruta) y no importa el router.
 - `permiso: "escribir"`: la CNRT no ve la página (técnico 10.2); `puedeVerPagina` y `exigirEscritura` lo deciden en la interfaz y la API vuelve a autorizar cada pedido.
 
+## Cola de escritura sin conexión
+
+Las pantallas de campo (PWA) guardan en IndexedDB lo que capturan sin señal y lo envían, en orden, al volver la conexión.
+
+```ts
+import { crearColaSinConexion, enviarOEncolar, useColaSinConexion, useUsuario } from "@crm/ui";
+
+export const cola = crearColaSinConexion(); // una por app; la crea y la comparte la web
+
+const punto = {
+  ruta: "/api/ambiente/puntos",
+  metodo: "POST",
+  cuerpo: { ramal: "C3", km: 12.4 },
+  descripcion: "Punto relevado en C3 km 12,4",
+  sinConexion: true, // opt-in: sin esta marca no se encola
+} as const;
+const usuario = useUsuario(); // en el componente: la cola guarda quién capturó
+const resultado = await enviarOEncolar(punto, { cola, usuario }); // { estado: "enviado", respuesta } | { estado: "encolado", entrada }
+const { pendientes, rechazados } = useColaSinConexion(cola); // solo lo del usuario de la sesión
+```
+
+- **Opt-in:** solo se encola un descriptor con `sinConexion: true`; sin la marca, `encolar` falla con `ErrorDeCola` y `enviarOEncolar` sin conexión falla con `ErrorSinConexion`. **Ningún formulario con datos reservados** (testigos, víctimas, legajos de salud; Ley 25.326) lo declara: esos datos no quedan en el teléfono. Lo controla la revisión.
+- **Sin token:** la cola guarda ruta, método, cuerpo (JSON), descripción y quién capturó; nunca encabezados. El token lo adjunta `pedir` al enviar.
+- **Atada a quien capturó:** cada entrada guarda el `sub` (`UsuarioWeb.id`) y la empresa. Solo se envía y solo se ve con esa misma sesión; para otro usuario del mismo teléfono queda retenida. Si la sesión cambia en medio de un envío, se detiene.
+- **Idempotencia:** cada pedido lleva `Idempotency-Key` con su clave, la misma en cada reintento (y la del envío que se cortó, si `enviarOEncolar` lo encola tras un corte).
+- **Reintentos:** `escucharReconexion({ cola, usuario, alCambiarSesion })` envía al arrancar con conexión, en cada evento `online` y, con `alCambiarSesion` (el `suscribir` de la sesión), cuando entra alguien, para que lo retenido salga apenas vuelve quien lo capturó. Un 2xx sale de la cola; un 4xx es un **rechazo definitivo**: queda visible con el motivo del problem+json y no frena al resto; red caída, 5xx, 408, 425, 429 o sesión vencida (401 tras renovar) detienen el envío sin alterar el orden.
+- **Cierre de sesión a propósito:** `prepararCierreDeSesion(cola, usuario, confirmar)` pregunta con la cantidad de pendientes y, si confirma, los borra; si no, devuelve `false` y la web no cierra. Una sesión que vence sola no borra nada.
+
 ## Dependencias
 
 `react`, `react-dom` y `@tanstack/react-query` son `peerDependencies` con la misma versión que `apps/web` (los contextos solo funcionan con una sola instancia de React); `src/paquete.test.ts` lo verifica. `lucide-react` (íconos de los componentes) es dependencia directa.
@@ -52,4 +81,5 @@ Vitest desde la raíz. Los tests de componentes llevan `// @vitest-environment j
 ## Pendiente
 
 - `apps/web` todavía usa sus propias copias: pasarlo a `@crm/ui` y borrarlas es T0-39.
-- La cola de escritura sin conexión de la PWA (ADR 0005) vendrá más adelante.
+- La web todavía no monta la cola: crearla una vez, `escucharReconexion` en el arranque, `prepararCierreDeSesion` con un diálogo en «Cerrar sesión» y la lista de pendientes y rechazos (T1-68 o una tarea de `apps/web`).
+- La API todavía no deduplica por `Idempotency-Key`: hasta que lo haga, un pedido cuya respuesta se perdió puede registrarse dos veces.
