@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import { definirPaginas, type PropsDePagina, ProveedorSesion, type UsuarioWeb } from "@crm/ui";
 import {
   createMemoryHistory,
@@ -108,8 +109,14 @@ const migas = () => screen.getByRole("navigation", { name: "Migas" }).textConten
 const ancho = () => screen.getByRole("main").getAttribute("data-ancho");
 
 describe("montaje de las páginas de los módulos (ADR 0010)", () => {
-  it("la web arranca sin módulos con pantallas: la lista de montaje está vacía", () => {
-    expect(MODULOS_CON_PANTALLAS).toEqual([]);
+  it("monta las páginas de bienes bajo /modulos/bienes: inventario de portada, relevamiento y capa (T1-67)", () => {
+    const bienes = MODULOS_CON_PANTALLAS.find((m) => m.slug === "bienes");
+    expect(bienes?.paginas).toBe(paginasDeBienes);
+    expect(bienes?.paginas.map((p) => [p.ruta, p.miga, p.permiso])).toEqual([
+      ["/", "Inventario", "leer"],
+      ["/relevamiento", "Relevamiento", "leer"],
+      ["/capa", "Capa de bienes", "leer"],
+    ]);
   });
 
   it("registra cada página bajo /modulos/<slug> y le pasa al componente los parámetros de su ruta", async () => {
