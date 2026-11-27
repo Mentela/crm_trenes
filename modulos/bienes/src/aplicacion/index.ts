@@ -4,6 +4,7 @@
 export type { DatosDeBien, EntradaDeBien } from "../dominio/bienes.ts";
 export * from "./anexos.ts";
 export * from "./bienes.ts";
+export * from "./capa.ts";
 export * from "./informeConjunto.ts";
 export * from "./ocupaciones.ts";
 export * from "./relevamientos.ts";

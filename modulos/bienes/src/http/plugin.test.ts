@@ -32,6 +32,8 @@ describe("montaje del módulo", () => {
       `GET /bienes/inventario/:id ${permiso("leer")}`,
       `GET /bienes/inventario/:id/versiones ${permiso("leer")}`,
       `PATCH /bienes/inventario/:id ${permiso("escribir")}`,
+      // T1-45: la capa geográfica de bienes (REQ-BIE-008).
+      `GET /bienes/capa ${permiso("leer")}`,
       `POST /bienes/importaciones ${permiso("escribir")}`,
       // T1-44: relevamiento para el informe conjunto (REQ-BIE-003) y ocupación de los inmuebles (REQ-BIE-004).
       `GET /bienes/relevamientos ${permisoDe("leer", "bienes.relevamiento")}`,
@@ -51,9 +53,9 @@ describe("montaje del módulo", () => {
     expect(crearPluginDeBienes(dependencias)).not.toBe(crearPluginDeBienes(dependencias));
   });
 
-  it("el worker recibe las listas de suscriptores y tareas del módulo, y la web sus páginas, vacías por ahora", () => {
+  it("el worker recibe las listas de suscriptores y tareas del módulo, vacías por ahora, y la web sus páginas (T1-45)", () => {
     expect(suscriptores).toEqual([]);
     expect(tareas).toEqual([]);
-    expect(paginas).toEqual([]);
+    expect(paginas.map((p) => p.ruta)).toEqual(["/", "/relevamiento", "/capa"]);
   });
 });

@@ -10,6 +10,7 @@ import {
   type CambiosDeBien,
   type CambiosDeOcupacion,
   type CambiosDeRelevamiento,
+  capaDeBienes,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
   type EntradaDeBien,
@@ -17,6 +18,7 @@ import {
   editarOcupacion,
   editarRelevamiento,
   type FiltroDeBienes,
+  type FiltroDeLaCapa,
   type FiltroDeOcupaciones,
   type FiltroDeRelevamientos,
   importarAnexo,
@@ -43,10 +45,12 @@ import {
   erroresDeLectura,
   versionesDeBien as esquemaDeVersiones,
   filtroDeBienes,
+  filtroDeLaCapa,
   informeDeImportacion,
   nuevaImportacion,
   nuevoBien,
   paginaDeBienes,
+  paginaDeLaCapa,
   parametroId,
 } from "./esquemas.ts";
 import {
@@ -69,6 +73,8 @@ import {
 export type DependenciasDelModuloDeBienes = DependenciasDeBienes;
 
 const INVENTARIO = "/bienes/inventario";
+const CAPA = "/bienes/capa";
+const TAGS_DE_LA_CAPA = ["Bienes · capa geográfica"];
 const TAGS = ["Bienes · maestro"];
 const IMPORTACIONES = "/bienes/importaciones";
 const TAGS_DE_IMPORTACION = ["Bienes · anexos del PBCP"];
@@ -165,6 +171,24 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         },
       },
       (request) => editarBien(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.get<{ Querystring: FiltroDeLaCapa }>(
+      CAPA,
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Capa geográfica de bienes: cada bien por ramal y km con el estado de su tramo (REQ-BIE-008)",
+          description:
+            "Circular 5, consulta 62: el tramo del anexo I en que cae cada bien y su estado según RED a la fecha (en " +
+            "operación, sin operación, en traspaso, fuera de la concesión o sin situación registrada). Los bienes sin " +
+            "km (por línea o solo por coordenadas) no entran. Filtra por el alcance en la consulta; paginado por id.",
+          tags: TAGS_DE_LA_CAPA,
+          querystring: filtroDeLaCapa,
+          response: { 200: paginaDeLaCapa, ...erroresDeLectura },
+        },
+      },
+      (request) => capaDeBienes(dependencias, usuarioDe(request), request.query),
     );
 
     app.post<{ Body: DatosDeImportacionDeAnexo }>(
