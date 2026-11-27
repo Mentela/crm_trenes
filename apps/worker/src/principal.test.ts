@@ -22,7 +22,8 @@ afterEach(async () => {
 });
 
 function lanzar(entorno: Record<string, string | undefined>) {
-  const { DATABASE_URL: _, NODE_ENV: __, ...heredado } = process.env;
+  // Sin las credenciales ni el modo del entorno de quien corre los tests: cada caso pone los suyos.
+  const { DATABASE_URL: _, DATABASE_URL_MIGRACION: ___, NODE_ENV: __, ...heredado } = process.env;
   const proceso = spawn(process.execPath, ["--import", "tsx", "src/principal.ts"], {
     cwd: carpeta,
     env: { ...heredado, ...entorno },
@@ -59,4 +60,18 @@ describe("proceso del worker", () => {
     expect(codigo).toBe(1);
     expect(salida.stderr).toContain("DATABASE_URL");
   }, 30_000);
+
+  it("REQ-PLA-003: en producción, con migraciones pendientes, no migra, sale con 1 y dice cómo migrar", async () => {
+    base = await crearBaseDePrueba();
+    const { proceso, salida } = lanzar({ DATABASE_URL: base.urlApp, NODE_ENV: "production", LOG_LEVEL: "info" });
+
+    const [codigo] = await once(proceso, "exit");
+
+    expect(codigo).toBe(1);
+    const linea = salida.stdout.split("\n").find((l) => l.includes("no está al día"));
+    expect(JSON.parse(linea ?? "{}")).toMatchObject({ proceso: "worker", level: 50 });
+    expect(linea).toContain("pnpm --filter @crm/db db:migrar");
+    const { rows } = await base.pool.query("select to_regnamespace('eventos') as esquema");
+    expect(rows).toEqual([{ esquema: null }]);
+  }, 60_000);
 });

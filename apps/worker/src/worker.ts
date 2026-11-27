@@ -1,18 +1,20 @@
 // El worker (ADR 0003 y 0008): un proceso aparte de la API, del mismo código y sobre la misma base, que
-//  - migra la base al arrancar (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
+//  - deja la base lista al arrancar (esquema.ts, ADR 0011): en producción solo comprueba que el despliegue ya
+//    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
 //  - levanta pg-boss con su cron y su mantenimiento,
 //  - corre el despachador del outbox de @crm/eventos con los handlers (`Suscriptor`) de cada módulo,
 //  - y las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts).
 // Nada de estado de negocio en memoria: pasar a dos instancias es solo levantar otra.
 import { fileURLToPath } from "node:url";
-import { crearDb, crearPool, migrarMonorepo } from "@crm/db";
+import { crearDb, crearPool } from "@crm/db";
 import { crearDespachador, type Despachador, type Suscriptor } from "@crm/eventos";
 import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
+import { prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
 import { registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 
-const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
+export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
 export type OpcionesDeWorker = {
   configuracion: Configuracion;
@@ -56,8 +58,7 @@ export function crearWorker({ configuracion, suscriptores = [], tareas = [], log
     pool = crearPool({ url: configuracion.databaseUrl, max: 5 });
     pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
     const db = crearDb<object>(pool);
-    const aplicadas = await migrarMonorepo(pool, RAIZ_DEL_MONOREPO);
-    if (aplicadas.length) log.info({ migraciones: aplicadas.length }, "migraciones aplicadas");
+    await prepararEsquema({ configuracion, pool, raiz: RAIZ_DEL_MONOREPO, log });
 
     const cronSegundos = configuracion.cronSegundos;
     boss = new PgBoss({

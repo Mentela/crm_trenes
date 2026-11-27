@@ -14,15 +14,8 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseDocument, visit } from "yaml";
-import {
-  esArchivoDeRequisitos,
-  esDeControl,
-  evaluarPR,
-  parchesPorArchivo,
-  parsearTarea,
-  raiz,
-  separarOpciones,
-} from "./lib.mjs";
+import { crearCliente, numeroDePR } from "./github.mjs";
+import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
@@ -75,12 +68,10 @@ const DIFF = [
 
 try {
   // 0. Solo PRs de este repo: el número o la URL del origin.
-  const repo = JSON.parse(correr("gh", ["repo", "view", "--json", "url,nameWithOwner"]));
-  const numero = /^\d+$/.test(entrada ?? "")
-    ? entrada
-    : entrada?.startsWith(`${repo.url}/pull/`) && /^\d+$/.test(entrada.slice(`${repo.url}/pull/`.length))
-      ? entrada.slice(`${repo.url}/pull/`.length)
-      : null;
+  // API REST (github.mjs): en la nube los subcomandos de gh que usan GraphQL (gh pr, gh repo view) dan 403.
+  const github = crearCliente();
+  const repo = { url: github.url, nameWithOwner: github.repo };
+  const numero = numeroDePR(entrada, github.repo);
   if (!numero)
     salir(
       {
@@ -91,11 +82,6 @@ try {
     );
   if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
     salir({ ok: false, error: "--integrar exige --revisado <sha de 40>" }, 2);
-  const gh = (...a) => {
-    const { args: argumentos, opciones } = separarOpciones(a);
-    return correr("gh", [...argumentos, "--repo", repo.nameWithOwner], opciones);
-  };
-
   // 1. Confianza: este código tiene que ser el de origin/desarrollo.
   git("fetch", "origin", "desarrollo", "--quiet");
   const limpio = git("status", "--porcelain", "--", "herramientas").trim() === "";
@@ -113,13 +99,12 @@ try {
   }
 
   // 2. Datos de la PR (mergeable puede venir UNKNOWN justo después de otro merge: se reconsulta).
-  const campos = "number,url,baseRefName,headRefName,headRefOid,labels,state,isDraft,mergeable,isCrossRepository";
-  let datos = JSON.parse(gh("pr", "view", numero, "--json", campos));
+  let datos = github.pr(numero);
   for (let i = 0; i < 6 && datos.mergeable === "UNKNOWN"; i++) {
     await esperar(5000);
-    datos = JSON.parse(gh("pr", "view", numero, "--json", campos));
+    datos = github.pr(numero);
   }
-  const id = datos.headRefName.match(/^tarea\/(T\d+-\d{2})$/)?.[1];
+  const id = datos.headRefName.match(/^tarea\/(T\d+-\d{2,3})$/)?.[1];
   if (!id)
     salir({
       ok: true,
@@ -240,10 +225,10 @@ try {
     salir({ ...resumen, integrada: false, reevaluar: true, motivo: "el commit de la PR no es el que se revisó" });
   if (evaluacion.bloqueante.length) salir({ ...resumen, integrada: false, motivo: evaluacion.bloqueante.join("; ") });
   if (evaluacion.requiereHumano.length) {
-    gh("label", "create", "requiere-humano", "--color", "B60205", "--description", "La integra una persona", "--force");
-    gh("pr", "edit", String(datos.number), "--add-label", "requiere-humano");
+    github.asegurarEtiqueta("requiere-humano", "B60205", "La integra una persona");
+    github.etiquetar(datos.number, "requiere-humano");
     const cuerpo = `No se integra sola: necesita aprobación de una persona.\n\n${evaluacion.requiereHumano.map((m) => `- ${m}`).join("\n")}\n\n_Evaluación de herramientas/pr.mjs sobre ${cabeza}._`;
-    gh("pr", "comment", String(datos.number), "--body-file", "-", { input: cuerpo });
+    github.comentar(datos.number, cuerpo);
     salir({ ...resumen, integrada: false, motivo: `requiere humano: ${evaluacion.requiereHumano.join("; ")}` });
   }
   if (resumen.conflictos)
@@ -257,32 +242,29 @@ try {
     });
   if (datos.isDraft) salir({ ...resumen, integrada: false, motivo: "la PR es un borrador" });
 
-  // Checks obligatorios por nombre: verificar siempre; e2e si la PR tiene la web con Playwright.
+  // Jobs obligatorios del workflow ci (.github/workflows/ci.yml) sobre este commit y esta rama: verificar
+  // siempre; e2e si la PR tiene la web con Playwright. Un check con el mismo nombre de otro workflow no cuenta.
   const conWeb = mostrar(cabeza, "apps/web/playwright.config.ts") !== undefined;
   const requeridos = conWeb ? ["verificar", "e2e"] : ["verificar"];
   const leerChecks = () => {
     try {
-      return JSON.parse(gh("pr", "checks", String(datos.number), "--json", "name,bucket,state"));
-    } catch (e) {
-      // gh sale con código distinto de 0 con checks fallidos o pendientes; la salida igual trae el JSON
-      try {
-        return JSON.parse(e.stdout || "[]");
-      } catch {
-        return [];
-      }
+      return github.checks({ headRefOid: cabeza, headRefName: datos.headRefName });
+    } catch {
+      return [];
     }
   };
+  const esFalla = (c) =>
+    ["fail", "cancel"].includes(c.bucket) || (requeridos.includes(c.name) && c.bucket === "neutral");
   const inicio = Date.now();
   let checks = leerChecks();
   const estadoDe = (nombre) => checks.find((c) => c.name === nombre)?.bucket;
   while (Date.now() - inicio < ESPERA_MAXIMA_MS) {
     const pendientes = requeridos.filter((n) => !estadoDe(n) || estadoDe(n) === "pending");
-    const fallados = checks.filter((c) => ["fail", "cancel"].includes(c.bucket));
-    if (fallados.length || pendientes.length === 0) break;
+    if (checks.some(esFalla) || pendientes.length === 0) break;
     await esperar(20_000);
     checks = leerChecks();
   }
-  const fallados = checks.filter((c) => ["fail", "cancel"].includes(c.bucket));
+  const fallados = checks.filter(esFalla);
   if (fallados.length)
     salir({
       ...resumen,
@@ -295,9 +277,10 @@ try {
     salir({ ...resumen, integrada: false, esperandoCI: true, motivo: `CI todavía no terminó: ${faltan.join(", ")}` });
 
   try {
-    gh("pr", "merge", String(datos.number), "--squash", "--match-head-commit", cabeza);
+    // PUT /pulls/N/merge con sha: GitHub rechaza (409) si la cabeza ya no es la revisada.
+    github.integrar(datos.number, cabeza);
   } catch (e) {
-    const despues = JSON.parse(gh("pr", "view", String(datos.number), "--json", "state,mergeable"));
+    const despues = github.pr(datos.number);
     if (despues.state === "MERGED") salir({ ...resumen, integrada: true });
     if (despues.mergeable === "CONFLICTING")
       salir({ ...resumen, integrada: false, conflictos: true, motivo: "aparecieron conflictos al integrar" });
@@ -305,7 +288,7 @@ try {
       ...resumen,
       integrada: false,
       reevaluar: true,
-      motivo: `gh pr merge falló: ${String(e.stderr || e.message).slice(0, 500)}`,
+      motivo: `la integración por la API falló: ${String(e.stderr || e.message).slice(0, 500)}`,
     });
   }
   try {

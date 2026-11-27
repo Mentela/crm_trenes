@@ -1,0 +1,313 @@
+// Documentos y firmas que exige el expediente de cada suceso y cuándo se puede presentar o cerrar, migrado de la
+// demo (domain/expediente.ts). Fuentes: SO-PE-001 V.1.6 a V.1.11, V.2.5, V.3.3, V.3.7, V.4 y V.5, formularios /02 a
+// /05; SO-001 IV.4.5; técnico 8.3.6. Las definiciones de campos de cada formulario (editor e impresión) no van acá.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { subtipo as buscarSubtipo, type Categoria, type Clase } from "./catalogos.ts";
+
+export type TipoDeDocumento =
+  | "informe_descarrilamiento"
+  | "informe_tercero"
+  | "planilla_recursos"
+  | "informe_incidente"
+  | "acta_conjunta"
+  | "denuncia"
+  | "relevamiento"
+  | "informe_conjunto_final"
+  | "constancia_escribano";
+
+/** Quién firma cada documento. */
+export type Firmante =
+  | "jefe_via_y_obras"
+  | "jefe_transporte"
+  | "jefe_mecanica"
+  | "jefe_up"
+  | "referente_so"
+  | "concesionario"
+  | "operador";
+
+export const FIRMANTES: Record<Firmante, string> = {
+  jefe_via_y_obras: "Jefe de Vía y Obras",
+  jefe_transporte: "Jefe de Transporte",
+  jefe_mecanica: "Jefe de Mecánica",
+  jefe_up: "Jefe de UP",
+  referente_so: "Referente de Seguridad Operacional",
+  concesionario: "Responsable del concesionario",
+  operador: "Responsable del operador ferroviario",
+};
+
+/** «presentacion»: el expediente a Seguridad Operacional (5 DH, REQ-SUC-008); «cierre»: el cierre del suceso. */
+export type Momento = "presentacion" | "cierre";
+
+export type CampoObligatorio = { clave: string; etiqueta: string };
+
+export type DefinicionDeDocumento = {
+  tipo: TipoDeDocumento;
+  nombre: string;
+  formulario: string;
+  norma: string;
+  /** Firmas que lo cierran, en orden. */
+  firmas: readonly Firmante[];
+  /** Contenido sin el cual el documento no está completo. */
+  campos: readonly CampoObligatorio[];
+};
+
+export const DOCUMENTOS_DEL_EXPEDIENTE: Record<TipoDeDocumento, DefinicionDeDocumento> = {
+  informe_descarrilamiento: {
+    tipo: "informe_descarrilamiento",
+    nombre: "Informe sectorial de descarrilamiento",
+    formulario: "SO-PE-001/02",
+    // SO-PE-001 V.1.6 a V.1.10: lo redacta el Referente de SO de la UP y lo firman cuatro jefes.
+    norma: "SO-PE-001 V.1.6 a V.1.10 y formulario /02",
+    firmas: ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica", "jefe_up"],
+    campos: [],
+  },
+  informe_tercero: {
+    tipo: "informe_tercero",
+    nombre: "Informe de accidente con terceros",
+    formulario: "SO-PE-001/03",
+    // SO-PE-001 V.3.7 y V.4: lo redacta el Referente de SO y lo firma el Jefe de UP.
+    norma: "SO-PE-001 V.3.7, V.4 y formulario /03",
+    firmas: ["jefe_up"],
+    campos: [],
+  },
+  planilla_recursos: {
+    tipo: "planilla_recursos",
+    nombre: "Planilla de utilización de recursos",
+    formulario: "SO-PE-001/04",
+    // SO-PE-001 V.1.10 (la firma el Jefe de UP) y V.3.7 (se agrega si hubo daños).
+    norma: "SO-PE-001 V.1.10, V.3.7 y formulario /04",
+    firmas: ["jefe_up"],
+    campos: [],
+  },
+  informe_incidente: {
+    tipo: "informe_incidente",
+    nombre: "Informe de incidente",
+    formulario: "SO-PE-001/05",
+    // SO-PE-001 V.2.5: lo redacta y firma el Referente de SO.
+    norma: "SO-PE-001 V.2.5 y formulario /05",
+    firmas: ["referente_so"],
+    campos: [],
+  },
+  acta_conjunta: {
+    tipo: "acta_conjunta",
+    nombre: "Acta conjunta con el operador",
+    formulario: "Acta conjunta",
+    // SO-001 IV.4.5 y SO-PE-001 V.5: hecho, mecánica y causas, firmada por las dos empresas.
+    norma: "SO-001 IV.4.5; SO-PE-001 V.5",
+    firmas: ["concesionario", "operador"],
+    campos: [
+      { clave: "hecho", etiqueta: "Hecho" },
+      { clave: "mecanica", etiqueta: "Mecánica" },
+      { clave: "causas", etiqueta: "Causas" },
+    ],
+  },
+  denuncia: {
+    tipo: "denuncia",
+    nombre: "Denuncia policial o exposición civil",
+    formulario: "Denuncia o exposición civil",
+    // SO-PE-001 V.2.1 y V.3.3.7-8: denuncia en todos los casos; exposición civil si la policía no la toma.
+    norma: "SO-PE-001 V.2.1 y V.3.3.7 a V.3.3.8; SO-001 IV.3.1.2 b",
+    firmas: [],
+    campos: [
+      { clave: "comisaria", etiqueta: "Comisaría" },
+      { clave: "fecha", etiqueta: "Fecha" },
+      { clave: "numero", etiqueta: "Número" },
+    ],
+  },
+  relevamiento: {
+    tipo: "relevamiento",
+    nombre: "Relevamiento del paso a nivel o cruce",
+    formulario: "Relevamiento adjunto",
+    // SO-PE-001 V.3.3.3: Infraestructura releva el paso a nivel con el mayor detalle posible.
+    norma: "SO-PE-001 V.3.3.2 a V.3.3.4",
+    firmas: [],
+    campos: [],
+  },
+  informe_conjunto_final: {
+    tipo: "informe_conjunto_final",
+    nombre: "Informe conjunto final con el operador",
+    formulario: "Informe conjunto",
+    // Técnico 8.3.6: la investigación concluye con un informe conjunto del operador y el concesionario.
+    norma: "Técnico 8.3.6 y 8.4.1",
+    firmas: ["concesionario", "operador"],
+    campos: [
+      { clave: "causas", etiqueta: "Causas" },
+      { clave: "responsables", etiqueta: "Responsables" },
+      { clave: "medidas", etiqueta: "Medidas" },
+    ],
+  },
+  constancia_escribano: {
+    tipo: "constancia_escribano",
+    nombre: "Constancia de escribano del cierre del cruce irregular",
+    formulario: "Acta de escribano",
+    // SO-PE-001 V.3.3.4: el cierre cuenta con un escribano público que deja constancia de lo actuado.
+    norma: "SO-PE-001 V.3.3.4",
+    firmas: [],
+    campos: [{ clave: "escribano", etiqueta: "Escribano" }],
+  },
+};
+
+/** Lo que el expediente necesita saber del suceso. */
+export type SucesoParaExpediente = {
+  clase: Clase;
+  categoria: Categoria;
+  subtipo: string | null;
+  conTerceros: boolean;
+  /** Involucra un tren de un operador ferroviario (no de operación propia). */
+  conOperador: boolean;
+  /** Hubo daños materiales (vía, material o terceros). */
+  conDanos: boolean;
+  /** Formulario /03: paso a nivel regular o clandestino (cruce irregular). */
+  pasoANivel: "regular" | "cruce_irregular" | null;
+};
+
+export type DocumentoDelExpediente = {
+  id: string;
+  tipo: TipoDeDocumento;
+  /** Firmas puestas hasta ahora. */
+  firmas: readonly Firmante[];
+  contenido: Readonly<Record<string, string | null | undefined>>;
+};
+
+export type Requisito = DefinicionDeDocumento & { momento: Momento; motivo: string };
+
+export type Faltante = {
+  tipo: TipoDeDocumento;
+  nombre: string;
+  formulario: string;
+  /** «falta»: no hay documento de ese tipo; «incompleto»: lo hay, pero le faltan firmas o contenido. */
+  motivo: "falta" | "incompleto";
+  /** El documento más avanzado de ese tipo, si hay alguno. */
+  documentoId: string | null;
+  firmas: Firmante[];
+  campos: string[];
+  detalle: string;
+};
+
+function enPasoANivel(s: SucesoParaExpediente): boolean {
+  return s.pasoANivel !== null || Boolean(buscarSubtipo(s.categoria, s.subtipo)?.enPasoANivel);
+}
+
+/** Los documentos que exige el expediente del suceso, en orden. El cierre suma los suyos a los de la presentación. */
+export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Momento = "presentacion"): Requisito[] {
+  const requisitos: Requisito[] = [];
+  const exigir = (tipo: TipoDeDocumento, motivo: string, en: Momento = "presentacion") =>
+    requisitos.push({ ...DOCUMENTOS_DEL_EXPEDIENTE[tipo], momento: en, motivo });
+
+  if (s.clase === "incidente") {
+    // SO-PE-001 V.2.5: el expediente del incidente lleva el informe /05.
+    exigir("informe_incidente", "Incidente");
+  } else {
+    const descarrilamiento = s.categoria === "descarrilamiento";
+    // SO-PE-001 V.4: el corte de vía se informa con el formulario de accidentes con terceros.
+    const corteDeVia = s.categoria === "otros" && s.subtipo === "corte_via";
+    if (descarrilamiento) exigir("informe_descarrilamiento", "Descarrilamiento");
+    if (s.conTerceros || corteDeVia)
+      exigir("informe_tercero", s.conTerceros ? "Accidente con terceros" : "Corte de vía");
+    // SO-PE-001 V.1.10: la /04 va siempre en el descarrilamiento; V.3.7: en los demás, si hubo daños.
+    if (descarrilamiento || ((s.conTerceros || corteDeVia) && s.conDanos)) {
+      exigir("planilla_recursos", descarrilamiento ? "Descarrilamiento" : "Hubo daños");
+    }
+  }
+
+  // SO-001 IV.4.5; SO-PE-001 V.5: con un tren de un operador, acta conjunta firmada por las dos empresas.
+  if (s.conOperador) exigir("acta_conjunta", "Tren de un operador");
+  // SO-PE-001 V.2.1 y V.3.3.7-8: la denuncia se hace en todos los casos con terceros.
+  if (s.conTerceros) exigir("denuncia", "Suceso con terceros");
+  // SO-PE-001 V.3.3.2 a V.3.3.4: después de un accidente en un paso a nivel o cruce irregular, el relevamiento.
+  const accidenteEnPaso = s.clase === "accidente" && enPasoANivel(s);
+  if (accidenteEnPaso) exigir("relevamiento", "Accidente en un paso a nivel o cruce");
+
+  if (momento === "cierre") {
+    // Técnico 8.3.6: la investigación con operador concluye con el informe conjunto final.
+    if (s.conOperador) exigir("informe_conjunto_final", "Tren de un operador", "cierre");
+    // SO-PE-001 V.3.3.4: el cierre del cruce irregular con constancia de escribano.
+    if (accidenteEnPaso && s.pasoANivel === "cruce_irregular") {
+      exigir("constancia_escribano", "Accidente en un cruce irregular", "cierre");
+    }
+  }
+  return requisitos;
+}
+
+const lleno = (valor: string | null | undefined) => typeof valor === "string" && valor.trim() !== "";
+
+function pendientesDe(req: DefinicionDeDocumento, doc: DocumentoDelExpediente) {
+  return {
+    firmas: req.firmas.filter((f) => !doc.firmas.includes(f)),
+    campos: req.campos.filter((c) => !lleno(doc.contenido[c.clave])).map((c) => c.clave),
+  };
+}
+
+function detalleDe(req: DefinicionDeDocumento, firmas: Firmante[], campos: string[]): string {
+  const partes = [
+    ...(campos.length
+      ? [`falta ${campos.map((c) => req.campos.find((x) => x.clave === c)?.etiqueta ?? c).join(", ")}`]
+      : []),
+    ...(firmas.length ? [`falta la firma de ${firmas.map((f) => FIRMANTES[f]).join(", ")}`] : []),
+  ];
+  return `${req.nombre} (${req.formulario}): ${partes.join("; ")}`;
+}
+
+/**
+ * Lo que le falta al expediente para el momento pedido: la lista vacía quiere decir que está completo. Entre varios
+ * documentos del mismo tipo vale el más avanzado.
+ */
+export function faltantesDelExpediente(
+  s: SucesoParaExpediente,
+  documentos: readonly DocumentoDelExpediente[],
+  momento: Momento = "presentacion",
+): Faltante[] {
+  const faltantes: Faltante[] = [];
+  for (const req of requisitosDelExpediente(s, momento)) {
+    const candidatos = documentos
+      .filter((d) => d.tipo === req.tipo)
+      .map((d) => ({ doc: d, ...pendientesDe(req, d) }))
+      .sort((a, b) => a.firmas.length + a.campos.length - (b.firmas.length + b.campos.length));
+    const mejor = candidatos[0];
+    if (!mejor) {
+      faltantes.push({
+        tipo: req.tipo,
+        nombre: req.nombre,
+        formulario: req.formulario,
+        motivo: "falta",
+        documentoId: null,
+        firmas: [],
+        campos: [],
+        detalle: `Falta ${req.nombre} (${req.formulario}): ${req.motivo.toLowerCase()}`,
+      });
+    } else if (mejor.firmas.length || mejor.campos.length) {
+      faltantes.push({
+        tipo: req.tipo,
+        nombre: req.nombre,
+        formulario: req.formulario,
+        motivo: "incompleto",
+        documentoId: mejor.doc.id,
+        firmas: mejor.firmas,
+        campos: mejor.campos,
+        detalle: detalleDe(req, mejor.firmas, mejor.campos),
+      });
+    }
+  }
+  return faltantes;
+}
+
+/**
+ * El expediente no se presenta (ni el suceso se cierra) con algún documento o firma faltante (REQ-SUC-008, 011, 012,
+ * 024 y 032). Lanza un ErrorDeDominio 422 con todos los faltantes juntos.
+ */
+export function validarExpediente(
+  s: SucesoParaExpediente,
+  documentos: readonly DocumentoDelExpediente[],
+  momento: Momento = "presentacion",
+): void {
+  const faltantes = faltantesDelExpediente(s, documentos, momento);
+  if (!faltantes.length) return;
+  throw new ErrorDeDominio({
+    codigo: "expediente-incompleto",
+    titulo:
+      momento === "cierre"
+        ? "El suceso no se puede cerrar: el expediente está incompleto"
+        : "El expediente está incompleto y no se puede presentar",
+    errores: faltantes.map((f) => ({ campo: f.tipo, mensaje: f.detalle })),
+  });
+}

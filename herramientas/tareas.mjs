@@ -3,7 +3,6 @@
 //   node herramientas/tareas.mjs --orquestador 6 [--excluir T0-03,T0-06] [--excluir-prs-abiertas]
 //                                                JSON para construir-etapa: etapa en curso, si está completa y
 //                                                hasta 6 tareas listas de módulos distintos y sin PR abierta
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { listarArchivos, parsearTarea, raiz, resumenParaOrquestador, tareasListas } from "./lib.mjs";
@@ -44,22 +43,14 @@ if (args.includes("--orquestador")) {
     console.error("tareas: --orquestador necesita un número de 1 a 6");
     process.exit(2);
   }
-  const RE_ID = /^T\d+-\d{2}$/;
+  const RE_ID = /^T\d+-\d{2,3}$/;
   const excluir = (valor("--excluir") ?? "").split(",").filter((x) => RE_ID.test(x));
   let conPRAbierta = [];
   if (args.includes("--excluir-prs-abiertas")) {
-    // gh lo consulta este script, no un agente: los nombres de rama se filtran con RE_ID.
-    const ramas = JSON.parse(
-      execFileSync(
-        "gh",
-        ["pr", "list", "--state", "open", "--base", "desarrollo", "--limit", "500", "--json", "headRefName"],
-        {
-          cwd: raiz,
-          encoding: "utf8",
-        },
-      ),
-    );
-    conPRAbierta = ramas.map((r) => r.headRefName.match(/^tarea\/(T\d+-\d{2})$/)?.[1]).filter(Boolean);
+    // GitHub lo consulta este script (API REST, github.mjs), no un agente: los nombres de rama se filtran con RE_ID.
+    const { crearCliente } = await import("./github.mjs");
+    const ramas = crearCliente().prsAbiertas("desarrollo");
+    conPRAbierta = ramas.map((r) => r.headRefName.match(/^tarea\/(T\d+-\d{2,3})$/)?.[1]).filter(Boolean);
   }
   const resumen = resumenParaOrquestador(tareas, max, { excluir: [...excluir, ...conPRAbierta] });
   console.log(JSON.stringify({ ok: true, ...resumen, conPRAbierta }, null, 2));

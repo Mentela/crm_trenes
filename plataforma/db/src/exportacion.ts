@@ -1,0 +1,408 @@
+// Exportación de un esquema en formato abierto con manifiesto de huellas (técnico 9.2.6: al final de la concesión se
+// entregan datos, configuraciones y bases; REQ-PLA-011). Cada tabla sale en un archivo CSV o JSON y `manifiesto.json`
+// lista tabla, filas y la huella SHA-256 de cada archivo, para que quien recibe pueda verificar que nada cambió.
+//
+// - Filtro obligatorio: cada tabla exportada necesita su filtro, armado con `condicionDeAlcance` (la misma semántica
+//   que `dentroDeAlcance` de @crm/identidad, sin importarlo) sobre sus columnas o sobre la raíz a la que llega por un
+//   camino de uniones. Exportar todo es otra función, `exportarEsquemaCompleto`, no una opción (contrato 7.2.10.2:
+//   cada empresa ve solo lo suyo).
+// - Datos personales reservados (Ley 25.326): las tablas y columnas con el comentario `reservado` en su migración, más
+//   las que pase el llamador, quedan fuera salvo `incluirReservados: true`, que el llamador audita.
+// - Determinista: cada valor sale con su representación de texto de PostgreSQL (zona horaria y estilos fijos) y las
+//   filas en el orden de la clave primaria; los mismos datos dan las mismas huellas.
+// - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de `tamanoDeLote` filas por vez.
+import { createHash } from "node:crypto";
+import { mkdir, open, readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+
+export class ErrorDeExportacion extends Error {
+  constructor(mensaje: string) {
+    super(mensaje);
+    this.name = "ErrorDeExportacion";
+  }
+}
+
+/** Una dimensión del alcance sin restricción; el mismo valor que `SIN_RESTRICCION` de @crm/identidad. */
+export const SIN_RESTRICCION = "sin-restriccion";
+
+/** Valores planos del alcance (la forma de `Alcance` de @crm/identidad, que este paquete no importa). */
+export type AlcanceDeExportacion = {
+  empresas: typeof SIN_RESTRICCION | readonly string[];
+  lineas: typeof SIN_RESTRICCION | readonly string[];
+  ramales: typeof SIN_RESTRICCION | readonly string[];
+};
+
+/** Columnas de la tabla raíz que guardan cada dimensión; una que falta cuenta como dato ausente. */
+export type ColumnasDeAlcance = { empresa?: string; linea?: string; ramal?: string };
+
+/** Condición de alcance lista para aplicar a una tabla con el alias que le dé la consulta. */
+export type CondicionDeAlcance = { enAlias(alias: string): RawBuilder<boolean> };
+
+/**
+ * Traduce el alcance a SQL con la misma semántica que `cubre()` de @crm/identidad: una dimensión sin restricción deja
+ * pasar todo; una restringida exige que la fila tenga el dato (no NULL) y que esté en la lista. `null` (lo que
+ * devuelve `filtroDeAlcance` cuando ningún rol permite la acción) no deja pasar nada.
+ */
+export function condicionDeAlcance(
+  alcance: AlcanceDeExportacion | null,
+  columnas: ColumnasDeAlcance,
+): CondicionDeAlcance {
+  return {
+    enAlias(alias) {
+      if (!alcance) return sql<boolean>`false`;
+      const dimensiones = [
+        [alcance.empresas, columnas.empresa],
+        [alcance.lineas, columnas.linea],
+        [alcance.ramales, columnas.ramal],
+      ] as const;
+      const partes = dimensiones.map(([ambito, columna]) => {
+        if (ambito === SIN_RESTRICCION) return sql<boolean>`true`;
+        // Sin la columna no se puede comprobar: con la dimensión restringida, queda fuera.
+        if (!columna) return sql<boolean>`false`;
+        const ref = sql.ref(`${alias}.${columna}`);
+        return sql<boolean>`(${ref} is not null and ${ref}::text = any(${[...ambito]}::text[]))`;
+      });
+      return sql<boolean>`coalesce(${sql.join(partes, sql` and `)}, false)`;
+    },
+  };
+}
+
+/** Un paso del camino de uniones: `columna` de la tabla anterior apunta a `tabla.referencia` (por defecto, `id`). */
+export type PasoDeUnion = { tabla: string; columna: string; referencia?: string };
+
+/**
+ * Cómo filtrar una tabla: la condición sobre sus propias columnas, o el camino de uniones hasta la tabla raíz (del
+ * mismo esquema) que tiene `empresa_id`, `linea` y `ramal`, con la condición sobre esa raíz.
+ */
+export type FiltroDeTabla = { condicion: CondicionDeAlcance; camino?: readonly PasoDeUnion[] };
+
+export type FormatoDeExportacion = "csv" | "json";
+
+type OpcionesComunes = {
+  esquema: string;
+  /** Carpeta donde se escriben los archivos y `manifiesto.json`; se crea si no existe. */
+  destino: string;
+  formato?: FormatoDeExportacion;
+  /** Tablas y columnas reservadas además de las que el esquema marca con el comentario `reservado`. */
+  reservados?: { tablas?: readonly string[]; columnas?: readonly `${string}.${string}`[] };
+  /** Incluye los datos reservados. El llamador tiene que auditar la exportación (Ley 25.326). */
+  incluirReservados?: boolean;
+  /** Filas por lote leído de la base (por defecto, 1000). */
+  tamanoDeLote?: number;
+  /** Se llama después de leer cada lote; sirve para observar la lectura. */
+  alLeerLote?: (tabla: string, filas: number) => void;
+};
+
+export type OpcionesDeExportacion = OpcionesComunes & {
+  /** Filtro de cada tabla que se exporta. Una tabla sin filtro hace fallar la exportación. */
+  filtros: Readonly<Record<string, FiltroDeTabla>>;
+};
+
+export type TablaExportada = { tabla: string; archivo: string; filas: number; huella: string; columnas: string[] };
+
+export type Manifiesto = {
+  esquema: string;
+  formato: FormatoDeExportacion;
+  /** `true` si la exportación incluye datos reservados (y por eso tiene que estar auditada). */
+  incluyeReservados: boolean;
+  tablas: TablaExportada[];
+  /** Lo que quedó fuera por reservado: tablas y columnas como `tabla.columna`. */
+  excluidos: { tablas: string[]; columnas: string[] };
+};
+
+export const ARCHIVO_DE_MANIFIESTO = "manifiesto.json";
+
+const IDENTIFICADOR = /^[a-z_][a-z0-9_]{0,62}$/;
+const MARCA_DE_RESERVADO = /^\s*reservado\b/i;
+
+type Columna = { nombre: string; reservada: boolean };
+type Tabla = { nombre: string; reservada: boolean; columnas: Columna[]; clave: string[] };
+
+// biome-ignore lint/suspicious/noExplicitAny: la exportación lee cualquier esquema, sin tipos de Kysely.
+type Db = Kysely<any>;
+
+/** Exporta las tablas de `esquema` con el filtro de cada una. Devuelve el manifiesto que también escribe. */
+export function exportarEsquema(db: Db, opciones: OpcionesDeExportacion): Promise<Manifiesto> {
+  return exportar(db, opciones, opciones.filtros);
+}
+
+/**
+ * Exporta TODAS las filas de `esquema`, sin filtro de alcance. Solo para la entrega completa al final de la concesión
+ * (T1-61); cualquier otra exportación usa `exportarEsquema` con el filtro de cada tabla.
+ */
+export function exportarEsquemaCompleto(db: Db, opciones: OpcionesComunes): Promise<Manifiesto> {
+  return exportar(db, opciones, null);
+}
+
+async function exportar(
+  db: Db,
+  opciones: OpcionesComunes,
+  filtros: Readonly<Record<string, FiltroDeTabla>> | null,
+): Promise<Manifiesto> {
+  const { esquema, destino, formato = "csv", incluirReservados = false, tamanoDeLote = 1000 } = opciones;
+  if (!IDENTIFICADOR.test(esquema)) throw new ErrorDeExportacion(`Esquema inválido "${esquema}"`);
+  if (!Number.isInteger(tamanoDeLote) || tamanoDeLote < 1) {
+    throw new ErrorDeExportacion("tamanoDeLote tiene que ser un entero positivo");
+  }
+
+  // Una sola foto de la base para todas las tablas: REPEATABLE READ y solo lectura.
+  return db
+    .transaction()
+    .setIsolationLevel("repeatable read")
+    .setAccessMode("read only")
+    .execute(async (trx) => {
+      // Representación de texto estable, sin depender de la configuración de la sesión.
+      await sql`set local timezone = 'UTC'; set local datestyle = 'ISO, YMD'; set local intervalstyle = 'postgres'; set local extra_float_digits = 1`.execute(
+        trx,
+      );
+      const tablas = marcarReservados(await leerCatalogo(trx, esquema), opciones.reservados);
+      const aExportar = tablas.filter((t) => incluirReservados || !t.reservada);
+      if (filtros) validarFiltros(tablas, aExportar, filtros);
+
+      await mkdir(destino, { recursive: true });
+      const exportadas: TablaExportada[] = [];
+      for (const tabla of aExportar) {
+        const columnas = tabla.columnas.filter((c) => incluirReservados || !c.reservada).map((c) => c.nombre);
+        exportadas.push(
+          await exportarTabla(trx, {
+            esquema,
+            tabla,
+            columnas,
+            filtro: filtros?.[tabla.nombre] ?? null,
+            formato,
+            destino,
+            tamanoDeLote,
+            alLeerLote: opciones.alLeerLote,
+          }),
+        );
+      }
+
+      const manifiesto: Manifiesto = {
+        esquema,
+        formato,
+        incluyeReservados: incluirReservados,
+        tablas: exportadas,
+        excluidos: incluirReservados
+          ? { tablas: [], columnas: [] }
+          : {
+              tablas: tablas.filter((t) => t.reservada).map((t) => t.nombre),
+              columnas: tablas
+                .filter((t) => !t.reservada)
+                .flatMap((t) => t.columnas.filter((c) => c.reservada).map((c) => `${t.nombre}.${c.nombre}`))
+                .sort(),
+            },
+      };
+      const handle = await open(path.join(destino, ARCHIVO_DE_MANIFIESTO), "w");
+      try {
+        await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
+      } finally {
+        await handle.close();
+      }
+      return manifiesto;
+    });
+}
+
+async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise<Tabla[]> {
+  const { rows } = await sql<{
+    tabla: string;
+    comentario_tabla: string | null;
+    columna: string;
+    comentario_columna: string | null;
+    en_clave: number | null;
+  }>`
+    select c.relname as tabla,
+           obj_description(c.oid, 'pg_class') as comentario_tabla,
+           a.attname as columna,
+           col_description(c.oid, a.attnum) as comentario_columna,
+           array_position(i.indkey::int2[], a.attnum) as en_clave
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    left join pg_index i on i.indrelid = c.oid and i.indisprimary
+    where n.nspname = ${esquema} and c.relkind in ('r', 'p') and not c.relispartition
+    order by c.relname, a.attnum
+  `.execute(trx);
+
+  const tablas = new Map<string, Tabla>();
+  const claves = new Map<string, [number, string][]>();
+  for (const fila of rows) {
+    let tabla = tablas.get(fila.tabla);
+    if (!tabla) {
+      tabla = {
+        nombre: fila.tabla,
+        reservada: MARCA_DE_RESERVADO.test(fila.comentario_tabla ?? ""),
+        columnas: [],
+        clave: [],
+      };
+      tablas.set(fila.tabla, tabla);
+      claves.set(fila.tabla, []);
+    }
+    tabla.columnas.push({ nombre: fila.columna, reservada: MARCA_DE_RESERVADO.test(fila.comentario_columna ?? "") });
+    if (fila.en_clave !== null) claves.get(fila.tabla)?.push([fila.en_clave, fila.columna]);
+  }
+  for (const tabla of tablas.values()) {
+    if (!IDENTIFICADOR.test(tabla.nombre)) {
+      throw new ErrorDeExportacion(`La tabla "${esquema}.${tabla.nombre}" no tiene un nombre exportable`);
+    }
+    tabla.clave = (claves.get(tabla.nombre) ?? []).sort(([a], [b]) => a - b).map(([, columna]) => columna);
+  }
+  return [...tablas.values()];
+}
+
+function marcarReservados(tablas: Tabla[], reservados: OpcionesComunes["reservados"]): Tabla[] {
+  const porNombre = new Map(tablas.map((t) => [t.nombre, t]));
+  for (const nombre of reservados?.tablas ?? []) {
+    const tabla = porNombre.get(nombre);
+    if (!tabla) throw new ErrorDeExportacion(`La tabla reservada "${nombre}" no existe en el esquema`);
+    tabla.reservada = true;
+  }
+  for (const nombre of reservados?.columnas ?? []) {
+    const [tabla, columna] = nombre.split(".");
+    const encontrada = porNombre.get(tabla ?? "")?.columnas.find((c) => c.nombre === columna);
+    if (!encontrada) throw new ErrorDeExportacion(`La columna reservada "${nombre}" no existe en el esquema`);
+    encontrada.reservada = true;
+  }
+  return tablas;
+}
+
+function validarFiltros(tablas: Tabla[], aExportar: Tabla[], filtros: Readonly<Record<string, FiltroDeTabla>>) {
+  const existentes = new Set(tablas.map((t) => t.nombre));
+  const desconocidas = Object.keys(filtros).filter((t) => !existentes.has(t));
+  if (desconocidas.length > 0) {
+    throw new ErrorDeExportacion(`Hay filtros para tablas que no existen: ${desconocidas.join(", ")}`);
+  }
+  const sinFiltro = aExportar.filter((t) => !Object.hasOwn(filtros, t.nombre)).map((t) => t.nombre);
+  if (sinFiltro.length > 0) {
+    throw new ErrorDeExportacion(
+      `Tablas sin filtro de alcance: ${sinFiltro.join(", ")}. Pasá su filtro o usá exportarEsquemaCompleto`,
+    );
+  }
+  for (const [tabla, filtro] of Object.entries(filtros)) {
+    for (const paso of filtro.camino ?? []) {
+      if (!existentes.has(paso.tabla)) {
+        throw new ErrorDeExportacion(`El camino de "${tabla}" pasa por "${paso.tabla}", que no existe en el esquema`);
+      }
+    }
+  }
+}
+
+/** Condición WHERE de la tabla `t`: la propia o un EXISTS por el camino de uniones hasta la raíz. */
+function condicionDeFiltro(esquema: string, filtro: FiltroDeTabla): RawBuilder<boolean> {
+  const camino = filtro.camino ?? [];
+  if (camino.length === 0) return filtro.condicion.enAlias("t");
+  const uniones = camino.map((paso, i) => {
+    const alias = `u${i}`;
+    const anterior = i === 0 ? "t" : `u${i - 1}`;
+    return {
+      tabla: sql`${sql.table(`${esquema}.${paso.tabla}`)} as ${sql.id(alias)}`,
+      igualdad: sql`${sql.ref(`${anterior}.${paso.columna}`)} = ${sql.ref(`${alias}.${paso.referencia ?? "id"}`)}`,
+    };
+  });
+  return sql<boolean>`exists (
+    select 1 from ${sql.join(uniones.map((u) => u.tabla))}
+    where ${sql.join([...uniones.map((u) => u.igualdad), filtro.condicion.enAlias(`u${camino.length - 1}`)], sql` and `)}
+  )`;
+}
+
+async function exportarTabla(
+  trx: Transaction<unknown>,
+  {
+    esquema,
+    tabla,
+    columnas,
+    filtro,
+    formato,
+    destino,
+    tamanoDeLote,
+    alLeerLote,
+  }: {
+    esquema: string;
+    tabla: Tabla;
+    columnas: string[];
+    filtro: FiltroDeTabla | null;
+    formato: FormatoDeExportacion;
+    destino: string;
+    tamanoDeLote: number;
+    alLeerLote: OpcionesComunes["alLeerLote"];
+  },
+): Promise<TablaExportada> {
+  const archivo = `${tabla.nombre}.${formato}`;
+  const seleccion = sql.join(columnas.map((c) => sql`${sql.ref(`t.${c}`)}::text as ${sql.id(c)}`));
+  // Orden total y estable: la clave primaria, o la fila entera como texto si la tabla no tiene.
+  const orden = tabla.clave.length > 0 ? sql.join(tabla.clave.map((c) => sql.ref(`t.${c}`))) : sql`t::text collate "C"`;
+  const donde = filtro ? condicionDeFiltro(esquema, filtro) : sql`true`;
+
+  const hash = createHash("sha256");
+  const handle = await open(path.join(destino, archivo), "w");
+  let filas = 0;
+  try {
+    const escribir = async (texto: string) => {
+      hash.update(texto);
+      await handle.write(texto);
+    };
+    await escribir(formato === "csv" ? `${columnas.map(campoCsv).join(",")}\n` : "[");
+
+    await sql`declare crm_exportacion no scroll cursor for
+      select ${seleccion} from ${sql.table(`${esquema}.${tabla.nombre}`)} as t where ${donde} order by ${orden}`.execute(
+      trx,
+    );
+    for (;;) {
+      const { rows } = await sql<
+        Record<string, string | null>
+      >`fetch forward ${sql.lit(tamanoDeLote)} from crm_exportacion`.execute(trx);
+      if (rows.length === 0) break;
+      alLeerLote?.(tabla.nombre, rows.length);
+      let bloque = "";
+      for (const fila of rows) {
+        if (formato === "csv") {
+          bloque += `${columnas.map((c) => (fila[c] === null ? "" : campoCsv(fila[c] as string))).join(",")}\n`;
+        } else {
+          const objeto = Object.fromEntries(columnas.map((c) => [c, fila[c] ?? null]));
+          bloque += `${filas === 0 ? "\n" : ",\n"}${JSON.stringify(objeto)}`;
+        }
+        filas++;
+      }
+      await escribir(bloque);
+      if (rows.length < tamanoDeLote) break;
+    }
+    await sql`close crm_exportacion`.execute(trx);
+    if (formato === "json") await escribir(filas === 0 ? "]\n" : "\n]\n");
+  } catch (error) {
+    await handle.close();
+    await rm(path.join(destino, archivo), { force: true });
+    throw error;
+  }
+  await handle.close();
+  return { tabla: tabla.nombre, archivo, filas, huella: hash.digest("hex"), columnas };
+}
+
+/**
+ * Campo CSV (RFC 4180): entre comillas si tiene coma, comillas o fin de línea, y siempre el texto vacío, así un campo
+ * vacío sin comillas es NULL y `""` es el texto vacío.
+ */
+function campoCsv(valor: string): string {
+  return valor === "" || /[",\r\n]/.test(valor) ? `"${valor.replaceAll('"', '""')}"` : valor;
+}
+
+export type ResultadoDeVerificacion = { valida: boolean; alterados: string[]; faltantes: string[] };
+
+/** Recalcula la huella de cada archivo del manifiesto de `carpeta` y dice cuáles cambiaron o faltan. */
+export async function verificarExportacion(carpeta: string): Promise<ResultadoDeVerificacion> {
+  const manifiesto = JSON.parse(await readFile(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
+  const alterados: string[] = [];
+  const faltantes: string[] = [];
+  for (const { archivo, huella } of manifiesto.tablas) {
+    if (path.basename(archivo) !== archivo)
+      throw new ErrorDeExportacion(`Archivo inválido en el manifiesto: ${archivo}`);
+    let contenido: Buffer;
+    try {
+      contenido = await readFile(path.join(carpeta, archivo));
+    } catch {
+      faltantes.push(archivo);
+      continue;
+    }
+    if (createHash("sha256").update(contenido).digest("hex") !== huella) alterados.push(archivo);
+  }
+  return { valida: alterados.length === 0 && faltantes.length === 0, alterados, faltantes };
+}

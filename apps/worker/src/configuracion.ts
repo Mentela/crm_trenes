@@ -1,10 +1,15 @@
 // Configuración del worker, solo desde el entorno (ADR 0008: configuración por entorno, sin estado en memoria).
-// Falla al arrancar con todas las variables inválidas juntas y sin mostrar sus valores (DATABASE_URL lleva la
-// clave de la base).
+// Falla al arrancar con todas las variables inválidas juntas y sin mostrar sus valores (DATABASE_URL y
+// DATABASE_URL_MIGRACION llevan la clave de la base).
 
 export type Configuracion = {
   produccion: boolean;
   databaseUrl: string;
+  /**
+   * Credencial del migrador (DATABASE_URL_MIGRACION, ADR 0011). Solo la usa el worker de desarrollo para migrar
+   * al arrancar; en producción migrar es un paso del despliegue y el worker la ignora.
+   */
+  databaseUrlMigracion?: string | undefined;
   /** Cada cuánto barre el outbox el despachador (WORKER_DESPACHO_MS). */
   despachoCadaMs: number;
   /** Sondeo de las colas de pg-boss, en segundos (WORKER_SONDEO_S). */
@@ -19,6 +24,8 @@ export type Configuracion = {
 
 /** La base de `pnpm infra` (docker-compose.yml): la que usa `pnpm --filter @crm/worker dev` sin DATABASE_URL. */
 export const BASE_DE_DESARROLLO = "postgres://crm:crm@localhost:5432/crm";
+
+const URL_POSTGRES = /^postgres(ql)?:\/\/[^\s]+$/;
 
 const NIVELES = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
 
@@ -52,8 +59,13 @@ export function leerConfiguracion(entorno: Entorno): Configuracion {
   if (!databaseUrl) {
     if (produccion) problemas.push("DATABASE_URL: obligatoria en producción");
     databaseUrl = BASE_DE_DESARROLLO;
-  } else if (!/^postgres(ql)?:\/\/[^\s]+$/.test(databaseUrl)) {
+  } else if (!URL_POSTGRES.test(databaseUrl)) {
     problemas.push("DATABASE_URL: tiene que ser una URL postgres:// o postgresql://");
+  }
+
+  const databaseUrlMigracion = entorno.DATABASE_URL_MIGRACION || undefined;
+  if (databaseUrlMigracion && !URL_POSTGRES.test(databaseUrlMigracion)) {
+    problemas.push("DATABASE_URL_MIGRACION: tiene que ser una URL postgres:// o postgresql://");
   }
 
   const despachoCadaMs = numero("WORKER_DESPACHO_MS", 1000, 50);
@@ -65,5 +77,14 @@ export function leerConfiguracion(entorno: Entorno): Configuracion {
   if (!NIVELES.includes(nivelDeLog)) problemas.push(`LOG_LEVEL: tiene que ser uno de ${NIVELES.join(", ")}`);
 
   if (problemas.length) throw new ErrorDeConfiguracion(problemas);
-  return { produccion, databaseUrl, despachoCadaMs, sondeoSegundos, cronSegundos, apagadoMaxMs, nivelDeLog };
+  return {
+    produccion,
+    databaseUrl,
+    databaseUrlMigracion,
+    despachoCadaMs,
+    sondeoSegundos,
+    cronSegundos,
+    apagadoMaxMs,
+    nivelDeLog,
+  };
 }

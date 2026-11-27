@@ -6,8 +6,9 @@ import { publicar, type Suscriptor, type TablasDeEventos } from "@crm/eventos";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Configuracion } from "./configuracion.ts";
+import { EsquemaDesactualizado } from "./esquema.ts";
 import type { TareaProgramada } from "./tareas.ts";
-import { crearWorker, type Worker } from "./worker.ts";
+import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const log = pino({ level: "silent" });
 const bases: BaseDePrueba[] = [];
@@ -286,6 +287,47 @@ describe("worker", () => {
       where datname = current_database() and pid <> pg_backend_pid()`.execute(base.db);
     expect(rows).toEqual([{ conexiones: 0 }]);
     await expect(worker.iniciar()).rejects.toThrow(/deteniendo/);
+  });
+});
+
+// ADR 0011: en producción migrar es un paso del despliegue (`pnpm --filter @crm/db db:migrar` con la credencial
+// del migrador), nunca del worker.
+describe("arranque en producción", () => {
+  const migraciones = async (base: BaseDePrueba) =>
+    (await base.pool.query<{ n: number }>("select count(*)::int as n from plataforma.migraciones")).rows[0]?.n;
+
+  it("REQ-PLA-003: con migraciones pendientes no arranca, lo dice y no migra ni deja nada abierto", async () => {
+    const base = await nuevaBase();
+    const worker = nuevoWorker(base, { configuracion: { produccion: true, databaseUrl: base.urlApp } });
+
+    await expect(worker.iniciar()).rejects.toBeInstanceOf(EsquemaDesactualizado);
+    await expect(worker.detener()).resolves.toBeUndefined();
+
+    const { rows } = await base.pool.query<{ esquema: string }>(
+      "select schema_name as esquema from information_schema.schemata where schema_name in ('plataforma', 'eventos', 'pgboss')",
+    );
+    expect(rows).toEqual([]);
+    const conexiones = await base.pool.query<{ n: number }>(
+      "select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()",
+    );
+    expect(conexiones.rows).toEqual([{ n: 0 }]);
+  });
+
+  it("REQ-PLA-003: con el esquema ya migrado por el despliegue, arranca sin migrar", async () => {
+    const base = await nuevaBase();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const antes = await migraciones(base);
+    // Con la credencial de administración de la base de prueba: pg-boss instala su esquema al arrancar y crm_app
+    // todavía no tiene permisos sobre `eventos` ni `pgboss` (ver Notas de T0-41).
+    const worker = nuevoWorker(base, { configuracion: { produccion: true } });
+
+    await worker.iniciar();
+
+    expect(await migraciones(base)).toBe(antes);
+    const { rows } = await base.pool.query<{ n: number }>(
+      "select count(*)::int as n from information_schema.schemata where schema_name = 'pgboss'",
+    );
+    expect(rows).toEqual([{ n: 1 }]);
   });
 });
 
