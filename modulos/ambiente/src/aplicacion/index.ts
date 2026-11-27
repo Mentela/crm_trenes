@@ -8,6 +8,7 @@ export * from "./pasivos.ts";
 export * from "./pasivosDetectados.ts";
 export * from "./puntos.ts";
 export * from "./reloj.ts";
+export * from "./remediaciones.ts";
 export * from "./sgas.ts";
 export * from "./vencimientos.ts";
 export * from "./versiones.ts";

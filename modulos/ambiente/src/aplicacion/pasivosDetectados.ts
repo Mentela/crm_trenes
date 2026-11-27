@@ -31,6 +31,7 @@ import {
   toleranciaValida,
   vencimientoDelAviso,
 } from "../dominio/pasivosDetectados.ts";
+import { aCargoDelConcesionario } from "../dominio/remediacion.ts";
 import type { ContenidoDeLineaDeBase, PasivoCongelado } from "../dominio/versiones.ts";
 import {
   actorDe,
@@ -44,6 +45,7 @@ import {
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { seguirAlPasivo, tienePlanDeRemediacion } from "./remediaciones.ts";
 
 const TIPO = "Pasivo detectado";
 const recurso = (id: string) => `ambiente.pasivo-detectado/${id}`;
@@ -417,6 +419,11 @@ export async function editarPasivoDetectado(
       })
       .where("id", "=", id)
       .execute();
+    // REQ-AMB-008: su plan de remediación, si lo tiene, lo sigue a la ubicación nueva.
+    if (mueve) {
+      const ubicacion = { linea: despues.linea, ramal: despues.ramal };
+      await seguirAlPasivo(trx, usuario, id, ubicacion, fechaArgentina(ahora));
+    }
     const nueva = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
     const pasivo = await armar(deps, trx, nueva, ahora);
     await auditar<TablasDeAmbiente>(trx, {
@@ -462,6 +469,15 @@ export async function clasificarPasivoDetectado(
       }),
     );
     const clasificacion = pedido.clasificacion as Clasificacion;
+    // REQ-AMB-008: un pasivo con plan de remediación no sale de «a cargo del concesionario» por una reclasificación.
+    if (!aCargoDelConcesionario(clasificacion) && (await tienePlanDeRemediacion(trx, id))) {
+      exigirSinFaltas([
+        {
+          campo: "clasificacion",
+          mensaje: "Tiene plan de remediación a cargo del concesionario: no se reclasifica fuera de su cargo",
+        },
+      ]);
+    }
     const incluido = clasificacion === "incluido_en_linea_de_base";
 
     const anterior = resumenDe(fila, ahora);

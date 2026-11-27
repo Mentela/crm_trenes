@@ -5,6 +5,7 @@ import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import { avisarRelojesDeLaTdp } from "./aplicacion/reloj.ts";
+import { avisarRemediacionesVencidas } from "./aplicacion/remediaciones.ts";
 import { avisarRelojesDelSgas, avisarVencimientos } from "./aplicacion/vencimientos.ts";
 import type { TablasDeAmbiente } from "./db/esquema.ts";
 import type { Concesion } from "./dominio/lineaDeBase.ts";
@@ -46,9 +47,13 @@ export const RELOJ_DEL_SGAS = "ambiente.reloj-del-sgas";
 /** Nombre de la tarea de los avisos de vencimiento de licencias y documentos de legajos (REQ-AMB-005 y REQ-AMB-014). */
 export const VENCIMIENTO_DE_DOCUMENTOS = "ambiente.vencimiento-de-documentos";
 
+/** Nombre de la tarea de la alerta de las remediaciones con la fecha comprometida vencida (REQ-AMB-008). */
+export const REMEDIACION_VENCIDA = "ambiente.remediacion-vencida";
+
 /**
- * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17 y
- * 27, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado.
+ * Tareas programadas del módulo con la configuración de la concesión. Corren cada hora, cada una en su minuto (7, 17,
+ * 27 y 37, para no caer con el resto en la hora en punto), y dejan cada aviso una sola vez por estado (o por fecha
+ * comprometida).
  */
 export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): TareaDeAmbiente[] {
   const comunes = {
@@ -89,6 +94,14 @@ export function crearTareasDeAmbiente(configuracion: ConfiguracionDeTareas): Tar
       zonaHoraria: "America/Argentina/Buenos_Aires",
       async manejar({ db }) {
         await avisarVencimientos({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
+      },
+    },
+    {
+      nombre: REMEDIACION_VENCIDA,
+      cron: "37 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        await avisarRemediacionesVencidas({ db: db as Kysely<TablasDeAmbiente>, ...comunes });
       },
     },
   ];

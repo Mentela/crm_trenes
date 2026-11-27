@@ -74,7 +74,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Antes del acta de reversión; si no, ejecución de la garantía de la segunda fase (19.5.4)
 - Criterio de aceptación: Un pasivo a cargo del concesionario tiene responsable, plan de remediación con fecha comprometida y estado; no pasa a «remediado» sin evidencia de cierre (fotos con huella y, si corresponde, informe o análisis); una fecha comprometida vencida sin remediar genera una alerta; el listado de pasivos abiertos a cargo del concesionario se emite por línea con fecha de corte
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-AMB-009 · Seguimiento y monitoreo ambiental y social
 
