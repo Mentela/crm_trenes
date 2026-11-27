@@ -10,9 +10,18 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@crm/acceso": "workspace:*",
+    "@crm/ambiente": "workspace:*",
+    "@crm/bienes": "workspace:*",
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",
+    "@crm/peaje": "workspace:*",
+    "@crm/red-ferroviaria": "workspace:*",
+    "@crm/sucesos": "workspace:*",
     "pg-boss": "12.38.1",
     "pino": "10.4.0"
+  },
+  "devDependencies": {
+    "@crm/red": "workspace:*"
   }
 }

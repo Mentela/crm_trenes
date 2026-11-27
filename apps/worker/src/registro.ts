@@ -1,13 +1,78 @@
-// Lo que corre el worker: los handlers de eventos (`Suscriptor` de @crm/eventos) y las tareas programadas de
-// cada módulo. Cada módulo exporta los suyos y se suman acá, uno por línea:
-//
-//   import { suscriptores as deRegulatorio, tareas as tareasDeRegulatorio } from "@crm/regulatorio/worker";
-//   export const suscriptores = [...deRegulatorio];
-//
-// Todavía no hay módulos (etapa 0): el worker igual despacha el outbox a las suscripciones externas (webhooks).
+// Lo que corre el worker de cada módulo, uno por entrada: su nombre y las fábricas de sus handlers de eventos
+// (`Suscriptor` de @crm/eventos) y de sus tareas programadas, con los puertos que piden. Los puertos los arma
+// composicion.ts (ADR 0009 §2), el único lugar que conoce la implementación de un módulo; acá solo se elige qué recibe
+// cada fábrica. Cada fábrica devuelve la lista que exporta el `./worker` del módulo (más las de sus fábricas con
+// configuración): un suscriptor o una tarea que el módulo agregue después queda registrado sin tocar este archivo.
+// Un módulo se registra una vez.
+import { suscriptores as suscriptoresDeAcceso, tareas as tareasDeAcceso } from "@crm/acceso/worker";
+import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeAmbiente } from "@crm/ambiente/worker";
+import { suscriptores as suscriptoresDeBienes, tareas as tareasDeBienes } from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
+import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
+import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
+import {
+  suscriptores as suscriptoresDeRedFerroviaria,
+  tareas as tareasDeRedFerroviaria,
+} from "@crm/red-ferroviaria/worker";
+import {
+  crearTareasDeSucesos,
+  suscriptores as suscriptoresDeSucesos,
+  tareas as tareasDeSucesos,
+} from "@crm/sucesos/worker";
+import type { ConcesionDelWorker } from "./configuracionDeLosModulos.ts";
 import type { TareaProgramada } from "./tareas.ts";
 
-export const suscriptores: readonly Suscriptor[] = [];
+/** Lo que el punto de composición pone a disposición de las fábricas. */
+export type Puertos = {
+  concesion: ConcesionDelWorker;
+  /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
+  consultasDeRed: ConsultasDeRed;
+};
 
-export const tareas: readonly TareaProgramada[] = [];
+export type ModuloDelWorker = {
+  /** Nombre del módulo: toda tarea y todo suscriptor suyo se llama `<nombre>.<proposito>`. */
+  nombre: string;
+  suscriptores?(puertos: Puertos): readonly Suscriptor[];
+  tareas?(puertos: Puertos): readonly TareaProgramada[];
+};
+
+export const modulos: readonly ModuloDelWorker[] = [
+  {
+    nombre: "red-ferroviaria",
+    suscriptores: () => suscriptoresDeRedFerroviaria,
+    tareas: () => tareasDeRedFerroviaria,
+  },
+  {
+    nombre: "sucesos",
+    suscriptores: () => suscriptoresDeSucesos,
+    tareas: ({ concesion }) => [
+      ...tareasDeSucesos,
+      ...crearTareasDeSucesos({
+        concesion: {
+          tomaDePosesion: concesion.tomaDePosesion,
+          finDeConcesion: concesion.finDeConcesion,
+          // Contrato 7.6.2: la concesionaria tiene PRE en cada línea; sus relojes corren desde la TdP aunque no
+          // haya cargado nada todavía.
+          obligadasAlPlan: concesion.lineas.map((linea) => ({ empresa: concesion.empresa, linea })),
+        },
+      }),
+    ],
+  },
+  { nombre: "bienes", suscriptores: () => suscriptoresDeBienes, tareas: () => tareasDeBienes },
+  {
+    nombre: "ambiente",
+    // `crearSuscriptoresDeAmbiente` ya incluye los `suscriptores` del módulo; `crearTareasDeAmbiente`, no.
+    suscriptores: ({ concesion }) => crearSuscriptoresDeAmbiente({ concesion: fechasDe(concesion) }),
+    tareas: ({ concesion }) => [
+      ...tareasDeAmbiente,
+      // El SGAS lo presenta la concesionaria: su reloj corre aunque no haya cargado ninguna versión.
+      ...crearTareasDeAmbiente({ concesion: fechasDe(concesion), empresasConSgas: [concesion.empresa] }),
+    ],
+  },
+  { nombre: "peaje", suscriptores: () => suscriptoresDePeaje, tareas: () => tareasDePeaje },
+  { nombre: "acceso", suscriptores: () => suscriptoresDeAcceso, tareas: () => tareasDeAcceso },
+];
+
+function fechasDe({ tomaDePosesion, finDeConcesion }: ConcesionDelWorker) {
+  return { tomaDePosesion, finDeConcesion };
+}
