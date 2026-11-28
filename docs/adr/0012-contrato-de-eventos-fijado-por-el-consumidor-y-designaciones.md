@@ -1,6 +1,6 @@
 # 0012. Contrato de eventos fijado por el consumidor y designaciones por módulo
 
-Estado: Propuesta · Fecha: 2026-11-27 · Decide: Lorenzo (se acepta o se rechaza al aprobar la PR #53, plan de la etapa 2) · Origen: T0-31
+Estado: Aceptada · Fecha: 2026-11-27 · Aceptada: 2026-11-28 por Lorenzo (registrado en T1-97) · Decide: Lorenzo (se acepta o se rechaza al aprobar la PR #53, plan de la etapa 2) · Origen: T0-31
 
 ## Contexto
 
