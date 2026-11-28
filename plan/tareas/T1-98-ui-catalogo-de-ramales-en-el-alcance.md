@@ -1,5 +1,5 @@
 ---
-id: T1-90
+id: T1-98
 titulo: UI: catálogo de ramales por línea en el contexto de alcance (ADR 0014)
 etapa: 1
 modulo: plataforma/ui
@@ -29,4 +29,4 @@ Que el selector de alcance pueda ofrecer los ramales reales de cada línea sin q
 
 ## Notas
 
-- Creada por T1-89 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
+- Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.

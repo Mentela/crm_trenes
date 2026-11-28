@@ -1,5 +1,5 @@
 ---
-id: T1-93
+id: T1-101
 titulo: Red ferroviaria: tira en lote, accesibilidad y estados de error de las pantallas de red
 etapa: 1
 modulo: modulos/red-ferroviaria
@@ -29,4 +29,4 @@ Dejar las pantallas de red (T1-16 y T1-17) listas para usar con ramales reales y
 
 ## Notas
 
-- Creada por T1-89 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
+- Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.

@@ -1,10 +1,10 @@
 ---
-id: T1-95
+id: T1-103
 titulo: API: empresa concesionaria en el verificador de tokens y motivo en la auditoría de las rutas reservadas
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-86, T1-91]
+depende: [T1-86, T1-99]
 requisitos: []
 requiere_humano: true
 ---
@@ -25,4 +25,4 @@ Completar en la API lo que T1-86 deja listo en identidad: sin la empresa concesi
 
 ## Notas
 
-- Creada por T1-89 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
+- Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.

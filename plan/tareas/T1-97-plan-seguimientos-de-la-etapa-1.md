@@ -1,5 +1,5 @@
 ---
-id: T1-89
+id: T1-97
 titulo: Plan: seguimientos de la revisión de la etapa 1 (ADR 0014, ramales en el alcance, montaje de red y ajustes al pliego)
 etapa: 1
 modulo: plan/tareas
@@ -15,9 +15,9 @@ Registrar en el plan las decisiones que el dueño tomó el 2026-11-28 en la sesi
 
 ## Criterio de aceptación
 
-- ADR 0014 pasa a Aceptada con la opción A, y T1-63 vuelve a `lista` dependiendo de T1-90 y T1-91.
+- ADR 0014 pasa a Aceptada con la opción A, y T1-63 vuelve a `lista` dependiendo de T1-98 y T1-99.
 - T1-86 amplía su alcance a `plataforma/ui/src/sesion/usuario.ts` (test espejo REQ-PLA-006).
-- Tareas nuevas: T1-90 (catálogo de ramales en `@crm/ui`), T1-91 (montar red ferroviaria en la API), T1-92 (ajustes al pliego en red ferroviaria), T1-93 (pantallas de red accesibles), T1-94 (capa de bienes accesible) y T1-95 (empresa concesionaria en el verificador).
+- Tareas nuevas: T1-98 (catálogo de ramales en `@crm/ui`), T1-99 (montar red ferroviaria en la API), T1-100 (ajustes al pliego en red ferroviaria), T1-101 (pantallas de red accesibles), T1-102 (capa de bienes accesible) y T1-103 (empresa concesionaria en el verificador).
 - `pnpm tareas` y `pnpm trazabilidad` pasan.
 
 ## Fuentes
@@ -28,4 +28,4 @@ Registrar en el plan las decisiones que el dueño tomó el 2026-11-28 en la sesi
 ## Notas
 
 - Queda para una persona, porque es archivo de control: pasar al worker las variables `CONCESION_*` en `infra/` (lo anotó T1-62).
-- REQ-RED-018: se toma la lectura literal del requisito («la última anterior a ese día») en lugar de la inclusiva que implementó T1-12. La corrige T1-92.
+- REQ-RED-018: se toma la lectura literal del requisito («la última anterior a ese día») en lugar de la inclusiva que implementó T1-12. La corrige T1-100.

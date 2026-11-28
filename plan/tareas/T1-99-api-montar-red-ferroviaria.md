@@ -1,5 +1,5 @@
 ---
-id: T1-91
+id: T1-99
 titulo: API: montar red ferroviaria con la base, la toma de posesión y la empresa concesionaria
 etapa: 1
 modulo: apps/api
@@ -27,4 +27,4 @@ Que las rutas de red ferroviaria (T1-15) respondan en la API real y que la ficha
 
 ## Notas
 
-- Creada por T1-89 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
+- Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.

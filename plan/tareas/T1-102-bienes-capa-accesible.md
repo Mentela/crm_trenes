@@ -1,5 +1,5 @@
 ---
-id: T1-94
+id: T1-102
 titulo: Bienes: capa geográfica accesible y bienes fuera de la concesión por km
 etapa: 1
 modulo: modulos/bienes
@@ -26,4 +26,4 @@ Corregir la capa geográfica de bienes (T1-45) para que se lea sin depender del 
 
 ## Notas
 
-- Creada por T1-89 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
+- Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.
