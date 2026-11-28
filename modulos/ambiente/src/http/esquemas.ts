@@ -3,6 +3,7 @@
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { MAXIMO_DE_FOTOS } from "../dominio/lineaDeBase.ts";
 import { ESTADOS_DE_VERSION, RESULTADOS_DE_ACTO } from "../dominio/versiones.ts";
+import { presentacion } from "./esquemasDePresentaciones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -325,6 +326,7 @@ export const version = {
         registradoEn: { type: "string", format: "date-time" },
       },
     },
+    presentacion,
     contenido: {
       type: "object",
       description: "Lo congelado: con el JSON canónico de esto se calcula la huella",

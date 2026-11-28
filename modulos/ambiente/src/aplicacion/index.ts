@@ -15,6 +15,7 @@ export * from "./licencias.ts";
 export * from "./pasivos.ts";
 export * from "./pasivosDetectados.ts";
 export * from "./pedidos.ts";
+export type { PedidoDePresentacion, PresentacionALaAc } from "./presentaciones.ts";
 export * from "./puntos.ts";
 export * from "./reloj.ts";
 export * from "./remediaciones.ts";
