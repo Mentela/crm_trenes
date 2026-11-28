@@ -462,11 +462,69 @@ describe("GET /red/relevar/*", () => {
   });
 });
 
+describe("GET /red/capa", () => {
+  type Tramo = { tramoId: string; ramal: string; operativo: boolean; motivo?: string };
+  type Capa = {
+    type: string;
+    fecha: string;
+    sistema: { nombre: string; epsg: number };
+    features: { type: string; geometry: { type: string; coordinates: [number, number][] }; properties: Tramo }[];
+    sinGeometria: Tramo[];
+  };
+  const ramalesCon = (capa: Capa) => capa.features.map((f) => f.properties.ramal).sort();
+  const ramalesSin = (capa: Capa) => capa.sinGeometria.map((t) => [t.ramal, t.motivo]).sort();
+
+  it("REQ-RED-024: la capa de la concesión a la fecha en WGS 84, con el estado de cada tramo y los que no tienen eje", async () => {
+    const capa: Capa = await ok(USUARIOS.concesionario, `/red/capa?fecha=${MARZO}`);
+    expect(capa).toMatchObject({ type: "FeatureCollection", fecha: MARZO, sistema: { nombre: "wgs84", epsg: 4326 } });
+    expect(ramalesCon(capa)).toEqual(["u-concordia", "u-troncal"]);
+    const troncal = capa.features.find((f) => f.properties.ramal === "u-troncal");
+    expect(troncal?.properties).toMatchObject({
+      tramoId: tramos["u-troncal"],
+      kmDesde: 200,
+      kmHasta: 290,
+      operativo: true,
+    });
+    expect(troncal?.geometry.type).toBe("LineString");
+    expect(troncal?.geometry.coordinates[0]?.[0]).toBeCloseTo(-58, 6);
+    expect(ramalesSin(capa)).toEqual([
+      ["c14", "sin-eje"],
+      ["c3", "sin-eje"],
+    ]);
+  });
+
+  it("REQ-RED-024: filtra por la línea pedida y por el alcance del usuario, en la consulta", async () => {
+    const urquiza: Capa = await ok(USUARIOS.concesionario, `/red/capa?fecha=${MARZO}&linea=urquiza`);
+    expect(ramalesCon(urquiza)).toEqual(["u-concordia", "u-troncal"]);
+    expect(urquiza.sinGeometria).toEqual([]);
+    const belgrano: Capa = await ok(USUARIOS.soloBelgrano, `/red/capa?fecha=${MARZO}`);
+    expect(belgrano.features).toEqual([]);
+    expect(ramalesSin(belgrano)).toEqual([
+      ["c14", "sin-eje"],
+      ["c3", "sin-eje"],
+    ]);
+    const c3: Capa = await ok(USUARIOS.subcontratistaC3, `/red/capa?fecha=${MARZO}`);
+    expect(ramalesSin(c3)).toEqual([["c3", "sin-eje"]]);
+    expect(c3.features).toEqual([]);
+  });
+
+  it("una línea ajena responde 404 y una fecha inválida o ausente 400", async () => {
+    await problema(USUARIOS.soloBelgrano, `/red/capa?fecha=${MARZO}&linea=urquiza`, 404);
+    await problema(USUARIOS.concesionario, "/red/capa", 400);
+    expect(await problema(USUARIOS.concesionario, "/red/capa?fecha=2026-02-30", 400)).toMatchObject({
+      codigo: "ubicacion-invalida",
+    });
+    await problema(null, `/red/capa?fecha=${MARZO}`, 401);
+    await problema(USUARIOS.sinRol, `/red/capa?fecha=${MARZO}`, 403);
+  });
+});
+
 describe("OpenAPI", () => {
   it("cada ruta del módulo aparece con su resumen, sus parámetros y sus errores problem+json", () => {
     const documento = app.swagger() as unknown as { paths: Record<string, Record<string, Record<string, unknown>>> };
     const rutas = Object.keys(documento.paths).filter((r) => r.startsWith("/red/"));
     expect(rutas.sort()).toEqual([
+      "/red/capa",
       "/red/ficha",
       "/red/importaciones",
       "/red/importaciones/{importacionId}",

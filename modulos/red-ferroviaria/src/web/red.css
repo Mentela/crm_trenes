@@ -405,3 +405,235 @@
     transition: none;
   }
 }
+
+/* ---------- Mapa de la red (T1-17) ---------- */
+
+.red-mapa__leyenda {
+  margin-bottom: var(--esp-4);
+}
+
+.red-mapa__muestra {
+  display: inline-block;
+  width: var(--esp-6);
+  height: 0;
+  border-top: var(--borde-grueso) solid var(--regla);
+}
+
+.red-mapa__muestra--no-operativo {
+  border-top: var(--borde-grueso) dashed var(--alerta);
+}
+
+.red-mapa {
+  display: grid;
+  gap: var(--esp-2);
+  margin: 0;
+}
+
+/* El lienzo toma el ancho del panel y una altura acotada: una línea larga de norte a sur no empuja la página. */
+.red-mapa__lienzo {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(var(--esp-18) * 8);
+  background: var(--superficie-2);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r);
+}
+
+.red-mapa__tramo,
+.red-mapa__toque {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.red-mapa__toque {
+  stroke: transparent;
+  stroke-width: var(--area-tactil);
+}
+
+.red-mapa__tramo {
+  stroke-width: var(--esp-1);
+  transition: stroke-width var(--dur-rapida) var(--curva-salida);
+}
+
+.red-mapa__tramo--operativo {
+  stroke: var(--regla);
+}
+
+/* No opera: rojo y cortado, para no depender solo del color. */
+.red-mapa__tramo--no-operativo {
+  stroke: var(--alerta);
+  stroke-dasharray: var(--esp-2) var(--esp-1-5);
+}
+
+.red-mapa__enlace {
+  cursor: pointer;
+}
+
+.red-mapa__enlace:hover .red-mapa__tramo {
+  stroke-width: var(--esp-2);
+}
+
+.red-mapa__enlace:focus {
+  outline: none;
+}
+
+/* Foco: un halo azul de acción bajo el trazo (un contorno no se dibuja sobre un camino de SVG). */
+.red-mapa__enlace:focus-visible .red-mapa__toque {
+  stroke: var(--accion);
+  stroke-width: var(--esp-3);
+}
+
+.red-mapa__enlace:focus-visible .red-mapa__tramo {
+  stroke-width: var(--esp-2);
+}
+
+.red-mapa__pie {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+  max-width: var(--medida-lectura);
+}
+
+.red-mapa__ramal {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--esp-1-5);
+  white-space: nowrap;
+}
+
+.red-mapa__linea {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+/* ---------- Informe de carga (T1-17) ---------- */
+
+.red-carga__cifras {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--ancho-ficha) * 0.75), 1fr));
+  gap: var(--esp-3);
+  margin: 0;
+}
+
+.red-carga__cifra {
+  display: grid;
+  gap: var(--esp-0-5);
+  padding: var(--esp-3);
+  background: var(--superficie-2);
+  border-radius: var(--r);
+}
+
+.red-carga__cifra dt {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.red-carga__cifra dd {
+  margin: 0;
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-dato-grande);
+  font-variant-numeric: tabular-nums;
+  color: var(--tinta);
+}
+
+.red-carga__datos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1) var(--esp-6);
+  margin: var(--esp-4) 0 0;
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+}
+
+.red-carga__datos div {
+  display: flex;
+  gap: var(--esp-1-5);
+}
+
+.red-carga__datos dt {
+  color: var(--tenue);
+}
+
+.red-carga__datos dd {
+  margin: 0;
+}
+
+.red-carga__filtro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2) var(--esp-4);
+  margin: 0;
+  padding: var(--esp-3) var(--esp-4);
+  border: 0;
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.red-carga__filtro legend {
+  float: left;
+  margin-right: var(--esp-2);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.red-carga__opcion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-1-5);
+  min-height: var(--area-tactil);
+  font-size: var(--texto-control);
+  color: var(--tinta);
+  cursor: pointer;
+}
+
+.red-carga__opcion input {
+  accent-color: var(--accion);
+}
+
+.red-carga__texto {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-dato-chico);
+  color: var(--tinta-2);
+  overflow-wrap: anywhere;
+}
+
+.red-carga__que {
+  display: grid;
+  gap: var(--esp-0-5);
+}
+
+.red-carga__requisito {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.red-carga__detalle summary {
+  cursor: pointer;
+  color: var(--accion-tinta);
+  min-height: var(--area-tactil);
+  display: flex;
+  align-items: center;
+}
+
+.red-carga__detalle ul {
+  display: grid;
+  gap: var(--esp-1);
+  margin: var(--esp-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--texto-etiqueta);
+}
+
+.red-carga__mas {
+  display: flex;
+  justify-content: center;
+  padding: var(--esp-3);
+  border-top: var(--borde) solid var(--filete);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .red-mapa__tramo {
+    transition: none;
+  }
+}

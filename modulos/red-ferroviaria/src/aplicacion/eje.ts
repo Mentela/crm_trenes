@@ -152,18 +152,27 @@ function motivoDe(error: unknown): MotivoSinGeometria {
  * Capa geográfica de la concesión a `fecha` (circular 5, C62; PBCG 2.1.1.85 a 2.1.1.87): un `Feature` por cada tramo
  * del alcance vigente ese día (REQ-RED-001), con la geometría del eje entre sus km, y la lista de los tramos que no
  * la tienen (sin eje, sin calibrar o con km fuera del eje). En WGS 84 por omisión o en POSGAR 07: en la faja pedida o,
- * si no se pide, en la que corresponde al centro de la capa (toda la capa en una sola faja). Rechaza una fecha
- * (`ubicacion-invalida`) o un sistema inválidos (`sistema-de-coordenadas-invalido`), los dos 400.
+ * si no se pide, en la que corresponde al centro de la capa (toda la capa en una sola faja). Con `ramales`, solo los
+ * tramos de esos ramales (el alcance del usuario, en las lecturas HTTP). Rechaza una fecha (`ubicacion-invalida`) o un
+ * sistema inválidos (`sistema-de-coordenadas-invalido`), los dos 400.
  */
 export async function capaDeLaConcesion(
   conexion: Conexion,
-  consulta: { fecha: FechaCivil; linea?: string; sistema?: SistemaDeCoordenadas; faja?: FajaPosgar07 },
+  consulta: {
+    fecha: FechaCivil;
+    linea?: string;
+    ramales?: ReadonlySet<string>;
+    sistema?: SistemaDeCoordenadas;
+    faja?: FajaPosgar07;
+  },
 ): Promise<CapaDeLaConcesion> {
   if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
   const { fecha } = consulta;
   const pedido = validarSistema(consulta.sistema, consulta.faja);
   const tramos = (await tramosALaFecha(conexion, { fecha })).filter(
-    (t) => consulta.linea === undefined || t.linea === consulta.linea,
+    (t) =>
+      (consulta.linea === undefined || t.linea === consulta.linea) &&
+      (consulta.ramales === undefined || consulta.ramales.has(t.ramal)),
   );
   const situaciones =
     tramos.length === 0 ? [] : await situacionesALaFecha(conexion, { fecha, tramoIds: tramos.map((t) => t.tramoId) });
