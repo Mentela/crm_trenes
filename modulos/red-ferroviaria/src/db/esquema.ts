@@ -8,7 +8,7 @@ type Km = ColumnType<string, string | number, never>;
 /** `date`: se escribe 'AAAA-MM-DD'; se lee con `::text` para no pasar por la zona horaria. */
 type Fecha = ColumnType<Date | string, string, never>;
 /** Los listados del pliego que se importan (`importaciones.listado`). */
-type ListadoImportado = "ramales" | "anexo-iii" | "activos-lineales" | "anexo-2";
+type ListadoImportado = "ramales" | "anexo-iii" | "activos-lineales" | "anexo-2" | "pasos-a-nivel";
 
 export type TablasDeRedFerroviaria = {
   "red_ferroviaria.tramos": {
@@ -258,6 +258,39 @@ export type TablasDeRedFerroviaria = {
     km: Km;
     titular: ColumnType<string, string, never>;
     descripcion: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Pasos a nivel del anexo 1: lo que no cambia (REQ-RED-013). `null` es «sin dato», con su texto en `sin_dato`. */
+  "red_ferroviaria.pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    denominacion: ColumnType<string | null, string | null, never>;
+    provincia: ColumnType<string | null, string | null, never>;
+    tipo: ColumnType<string | null, string | null, never>;
+    caracter: ColumnType<string | null, string | null, never>;
+    sin_dato: ColumnType<unknown, string, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Protección, zona urbana y señales P.1 y P.3 de cada PaN, versionadas (REQ-RED-013). */
+  "red_ferroviaria.atributos_de_pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    proteccion: ColumnType<string | null, string | null, never>;
+    zona_urbana: ColumnType<boolean | null, boolean | null, never>;
+    senal_p1: ColumnType<boolean | null, boolean | null, never>;
+    senal_p3: ColumnType<boolean | null, boolean | null, never>;
+    sin_dato: ColumnType<unknown, string, never>;
+    cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
