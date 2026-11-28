@@ -10,6 +10,14 @@ export {
 export { importarCoordenadasDelAnexo2, type ResultadoDelAnexo2 } from "./anexo2.ts";
 export { importarAnexoIII, type ResultadoDelAnexoIII } from "./anexoIII.ts";
 export {
+  asignarAutoridadVialDePaso,
+  autoridadesVialesALaFecha,
+  reclamoPorAutoridadVial,
+  registrarSenalColocada,
+  versionesDeAutoridadVial,
+} from "./autoridadVial.ts";
+export { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
+export {
   atributosALaFecha,
   brechaDeClaseDeVia,
   cambiarClaseDeVia,
@@ -18,6 +26,13 @@ export {
   segmentosDeCapaALaFecha,
   versionesDelSegmento,
 } from "./capas.ts";
+export {
+  cambiarCondicionLegalDePasoANivel,
+  condicionesLegalesALaFecha,
+  historiaLegalDelPasoANivel,
+  pasosNoAutorizadosExpuestos,
+  registrarAccionLegalDePaso,
+} from "./condicionLegal.ts";
 export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
