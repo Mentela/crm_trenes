@@ -301,7 +301,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Toda la concesión; sin multa propia
 - Criterio de aceptación: Todo cambio de un tramo, segmento o elemento deja fecha de vigencia, acto o fundamento y autor, y queda en la auditoría de la plataforma; la consulta de la red a una fecha pasada devuelve exactamente lo que regía ese día; un cambio con vigencia retroactiva exige fundamento y queda marcado como tal
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-034 · La red en el inventario anual y en el final
 
@@ -319,4 +319,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Dados un ramal, un km y una fecha (o una coordenada, que se proyecta al eje), la consulta devuelve el tramo, si está dentro de la concesión, la situación, los responsables de mantenimiento y circulación, la clase (recibida, actual, exigida y meta), la velocidad y la carga por eje, la provincia, la zona y los PaN, OdA y estaciones a menos de la distancia pedida, con sus km
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
