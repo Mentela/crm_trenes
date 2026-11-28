@@ -12,6 +12,7 @@ import {
   UNIDADES_DE_PLAZO,
 } from "../dominio/pedidos.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
+import { respuesta } from "./esquemasDeComunicaciones.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -20,7 +21,7 @@ export const erroresDeEscrituraDePedidos = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite escribir"),
   404: problema("No existe, o el pedido, el documento o la ubicación están fuera del alcance del usuario"),
-  409: problema("Otra persona lo cambió (versión vieja), o el documento ya está en la respuesta"),
+  409: problema("Otra persona lo cambió (versión vieja), el documento ya está en la respuesta o ya se respondió"),
   413: problema("Documento demasiado grande"),
   415: problema("Tipo de documento no permitido"),
   422: problema("No cumple con las reglas (faltas en `errores`)"),
@@ -108,7 +109,10 @@ export const filtroDePedidos = {
   properties: {
     linea: codigo,
     ramal: codigo,
-    vencido: { type: "boolean", description: "Solo los de plazo vencido (`true`) o en curso (`false`)" },
+    vencido: {
+      type: "boolean",
+      description: "Solo los de plazo vencido sin respuesta (`true`), o los en curso o respondidos (`false`)",
+    },
     despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
   },
@@ -160,6 +164,7 @@ export const pedido = {
       },
     },
     documentos: { type: "array", items: documentoDePedido },
+    respuesta,
     registradoPor: { type: "string" },
     registradoEn: instante,
     actualizadoEn: instante,

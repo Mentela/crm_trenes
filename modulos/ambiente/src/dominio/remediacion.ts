@@ -24,8 +24,9 @@ export type ClaseDeDocumentoDeCierre = (typeof CLASES_DE_DOCUMENTO_DE_CIERRE)[nu
 
 /**
  * Contrato 19.5.2 y 19.5.3: el pasivo generado por las obras o servicios del concesionario es siempre suyo. El
- * preexistente no conocido pasa a serlo si no se informa a la AC en 20 días hábiles (19.5.1; consulta 68): esa
- * comunicación con constancia es T1-79, que lo suma acá cuando la eximición se pierde.
+ * preexistente no conocido pasa a serlo si no se informa a la AC en 20 días hábiles (19.5.1; consulta 68): la
+ * comunicación con constancia lo marca «eximición en riesgo» (`comunicaciones.ts`), pero que la eximición se pierda lo
+ * decide una persona; hasta esa decisión no se suma acá.
  */
 export const CLASIFICACIONES_A_CARGO: readonly Clasificacion[] = ["generado_por_obras_o_servicios"];
 

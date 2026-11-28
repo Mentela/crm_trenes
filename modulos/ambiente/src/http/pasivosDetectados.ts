@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import {
   type CambiosDePasivoDetectado,
   clasificarPasivoDetectado,
+  comunicarPasivoALaAc,
   type DependenciasDeLineaDeBase,
   editarPasivoDetectado,
   type FiltroDePasivosDetectados,
@@ -14,10 +15,12 @@ import {
   listarPasivosDetectados,
   type NuevoPasivoDetectado,
   type PedidoDeClasificacion,
+  type PedidoDeEnvio,
   registrarPasivoDetectado,
 } from "../aplicacion/index.ts";
 import { toleranciaValida } from "../dominio/pasivosDetectados.ts";
 import { erroresDeLectura, parametroId } from "./esquemas.ts";
+import { nuevaComunicacion } from "./esquemasDeComunicaciones.ts";
 import {
   cambiosDePasivoDetectado,
   erroresDeEscrituraDePasivosDetectados as erroresDeEscritura,
@@ -29,6 +32,11 @@ import {
 } from "./esquemasDePasivosDetectados.ts";
 
 const PASIVOS_DETECTADOS = "/ambiente/pasivos-detectados";
+
+/** Hasta 20 fotos de la comunicación en base64 (un tercio más que los bytes); el almacén aplica su propio tope. */
+const LIMITE_DEL_CUERPO = 96 * 1024 * 1024;
+
+type ComunicacionEnCuerpo = PedidoDeEnvio & { fotos?: { tipo: string; contenido: string }[] };
 const TAGS = ["Ambiente · pasivos detectados"];
 
 export function registrarRutasDePasivosDetectados(app: FastifyInstance, dependencias: DependenciasDeLineaDeBase): void {
@@ -123,5 +131,35 @@ export function registrarRutasDePasivosDetectados(app: FastifyInstance, dependen
       },
     },
     (request) => clasificarPasivoDetectado(dependencias, usuarioDe(request), request.params.id, request.body),
+  );
+
+  app.post<{ Params: { id: string }; Body: ComunicacionEnCuerpo }>(
+    `${PASIVOS_DETECTADOS}/:id/comunicacion`,
+    {
+      config: { permiso: escribir },
+      bodyLimit: LIMITE_DEL_CUERPO,
+      schema: {
+        summary: "Comunica a la AC el pasivo preexistente no conocido con hora y constancia (REQ-AMB-007)",
+        description:
+          "Registra cuándo salió, por qué medio y con qué constancia (número de nota o expediente), y fija la huella " +
+          "del texto, la de cada foto (al almacén con bloqueo) y la del conjunto. Cumple el reloj de 20 días hábiles: " +
+          "enviada después del vencimiento queda «cumplido tarde» y el pasivo, «eximición en riesgo». Una vez por " +
+          "pasivo (409 si ya salió o si no es preexistente no conocido); después no cambian la detección ni la clase.",
+        tags: TAGS,
+        params: parametroId,
+        body: nuevaComunicacion,
+        response: { 200: pasivoDetectado, ...erroresDeEscritura },
+      },
+    },
+    (request) => {
+      const { fotos, ...resto } = request.body;
+      return comunicarPasivoALaAc(dependencias, usuarioDe(request), request.params.id, {
+        ...resto,
+        fotos: (fotos ?? []).map((f) => ({
+          tipo: f.tipo,
+          contenido: new Uint8Array(Buffer.from(f.contenido, "base64")),
+        })),
+      });
+    },
   );
 }
