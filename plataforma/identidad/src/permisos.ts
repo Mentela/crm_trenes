@@ -1,6 +1,8 @@
 // Permisos por rol y alcance por empresa, línea y ramal (ADR 0004).
 // Contrato 7.2.10.2: cada empresa (concesionario, subcontratistas, operadores) ve solo lo suyo.
 // Técnico 10.2: la CNRT accede a los sistemas de tráfico y mantenimiento, en solo lectura y con cada consulta auditada.
+// Técnico 9.2.6 y Ley 25.326: la exportación completa y los datos personales protegidos se reservan a roles que se
+// exigen por nombre (`administracion`, `datos_reservados`) y que no dan acceso por sí solos a ningún recurso.
 
 import { noEncontrado, prohibido } from "@crm/nucleo";
 
@@ -28,11 +30,38 @@ export const ROLES = {
   },
   operador: { nombre: "Operador con acceso abierto", acciones: ACCIONES, soloLectura: false, consultaAuditada: false },
   cnrt: { nombre: "CNRT (solo lectura)", acciones: ["leer"], soloLectura: true, consultaAuditada: true },
+  // Sin acciones: solo habilitan las rutas que los exigen por nombre, sumados al rol que permite la acción.
+  administracion: {
+    nombre: "Administración de la concesión",
+    acciones: [],
+    soloLectura: false,
+    consultaAuditada: false,
+  },
+  datos_reservados: {
+    nombre: "Datos personales reservados (Ley 25.326)",
+    acciones: [],
+    soloLectura: false,
+    consultaAuditada: false,
+  },
 } as const satisfies Record<string, DefinicionDeRol>;
 
 export type Rol = keyof typeof ROLES;
 
 export const esRol = (valor: string): valor is Rol => Object.hasOwn(ROLES, valor);
+
+/** Roles que una ruta exige por nombre (`config.permiso: { rol, recurso }`). */
+export const ROLES_RESERVADOS = ["administracion", "datos_reservados"] as const;
+
+export type RolReservado = (typeof ROLES_RESERVADOS)[number];
+
+export const esRolReservado = (valor: unknown): valor is RolReservado =>
+  (ROLES_RESERVADOS as readonly unknown[]).includes(valor);
+
+/**
+ * Roles que no pueden convivir con uno reservado: los datos reservados y la administración de toda la concesión son
+ * del concesionario, nunca de un subcontratista, un operador o la CNRT (contrato 7.2.10.2, Ley 25.326).
+ */
+export const ROLES_VEDADOS_A_RESERVADOS: readonly Rol[] = ["subcontratista", "operador", "cnrt"];
 
 /** Una dimensión del alcance sin restricción (en Keycloak, el valor `*` del atributo). */
 export const SIN_RESTRICCION = "sin-restriccion";
@@ -64,6 +93,11 @@ function cubre(ambito: Ambito, valor: string | undefined): boolean {
 export function dentroDeAlcance(usuario: Usuario, recurso: Recurso): boolean {
   const { empresas, lineas, ramales } = usuario.alcance;
   return cubre(empresas, recurso.empresa) && cubre(lineas, recurso.linea) && cubre(ramales, recurso.ramal);
+}
+
+/** El usuario tiene el rol, por nombre. Para los casos de uso que exigen un rol reservado; no reemplaza a `exigir`. */
+export function tieneRol(usuario: Usuario, rol: Rol): boolean {
+  return usuario.roles.includes(rol);
 }
 
 /** Algún rol del usuario permite la acción, y ningún rol de solo lectura la impide si es escribir. */

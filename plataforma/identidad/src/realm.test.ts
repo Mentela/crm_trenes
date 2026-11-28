@@ -50,6 +50,25 @@ describe("realm de desarrollo crm", () => {
     for (const rol of Object.keys(ROLES)) expect(roles).toContain(rol);
   });
 
+  it("los roles de administración y de datos reservados documentan quién los asigna y a quién no", () => {
+    const roles = realm.roles.realm as { name: string; description?: string }[];
+    for (const nombre of ["administracion", "datos_reservados"]) {
+      const descripcion = roles.find((r) => r.name === nombre)?.description ?? "";
+      expect(descripcion, nombre).toMatch(/Lo asigna/);
+      expect(descripcion, nombre).toMatch(/subcontratista/);
+      expect(descripcion, nombre).toMatch(/operador/);
+      expect(descripcion, nombre).toMatch(/cnrt/);
+    }
+  });
+
+  it("ningún usuario de ejemplo combina un rol reservado con subcontratista, operador o cnrt", () => {
+    for (const usuario of realm.users) {
+      const reservado = usuario.realmRoles.some((r) => r === "administracion" || r === "datos_reservados");
+      const vedado = usuario.realmRoles.some((r) => ["subcontratista", "operador", "cnrt"].includes(r));
+      expect(reservado && vedado, usuario.username).toBe(false);
+    }
+  });
+
   it("el cliente web emite en el access token los claims que lee el verificador", () => {
     const emitidos = mappersDeLaWeb
       .filter((m) => m.config["access.token.claim"] === "true")
