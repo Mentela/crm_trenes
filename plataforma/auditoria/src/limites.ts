@@ -94,6 +94,29 @@ export function bytesDeJsonb(valor: unknown, hasta = Number.POSITIVE_INFINITY): 
 }
 
 /**
+ * ¿Algún texto o clave tiene U+0000 o un surrogate sin pareja? PostgreSQL no los admite en `jsonb` (22P05 y 22P02):
+ * llegarían al INSERT con la cabeza ya tomada. Sin recursión.
+ */
+function tieneTextoQueLaBaseNoAdmite(valor: unknown): boolean {
+  const invalido = (texto: string) => texto.includes("\u0000") || !texto.isWellFormed();
+  const pendientes: unknown[] = [valor];
+  while (pendientes.length > 0) {
+    const actual = pendientes.pop();
+    if (typeof actual === "string") {
+      if (invalido(actual)) return true;
+    } else if (Array.isArray(actual)) {
+      for (const elemento of actual) pendientes.push(elemento);
+    } else if (actual !== null && typeof actual === "object") {
+      for (const [clave, elemento] of Object.entries(actual)) {
+        if (invalido(clave)) return true;
+        pendientes.push(elemento);
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Lleva `valor` a JSON puro como `normalizar()` y lo rechaza con un error del núcleo (RFC 9457) si pasa los
  * límites, incluido el tope de la base sobre el texto de `jsonb` (estimado con `bytesDeJsonb()`). No toca la base:
  * se llama antes de tomar la cabeza.
@@ -118,6 +141,9 @@ export function acotar(campo: Campo, valor: unknown): unknown {
   const puro = JSON.parse(json) as unknown;
   if (bytesDeJsonb(puro, BYTES_DE_JSONB_EN_LA_BASE) > BYTES_DE_JSONB_EN_LA_BASE) {
     throw fueraDeLimite(campo, `tiene más de ${BYTES_DE_JSONB_EN_LA_BASE} bytes en el texto de jsonb`);
+  }
+  if (tieneTextoQueLaBaseNoAdmite(puro)) {
+    throw fueraDeLimite(campo, "tiene un texto con U+0000 o un surrogate sin pareja, que jsonb no admite");
   }
   return puro;
 }

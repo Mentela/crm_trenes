@@ -280,6 +280,42 @@ describe("el texto de jsonb, que mide la base, antes de tomar la cabeza (revisi�
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 2 });
   });
 
+  it("REQ-PLA-003: auditar() rechaza con 422, sin tomar la cabeza, textos y claves con U+0000 o un surrogate sin pareja, que la base no admite en jsonb", async () => {
+    const base = await baseMigrada();
+    await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
+    const invalidos: [string, unknown][] = [
+      ["U+0000 en un texto", { nota: "a\u0000b" }],
+      ["surrogate alto suelto", { nota: "\ud800" }],
+      ["surrogate bajo suelto", ["a\udc00"]],
+      ["U+0000 en una clave", { "cla\u0000ve": 1 }],
+      ["surrogate suelto en una clave anidada", { a: [{ "\ud83d": true }] }],
+    ];
+    // La base los rechaza al convertirlos a jsonb: llegarían al INSERT con la cabeza ya tomada.
+    for (const [nombre, valor] of invalidos) {
+      await expect(base.pool.query("select $1::jsonb", [JSON.stringify(valor)]), nombre).rejects.toThrow();
+    }
+
+    await otraAuditaMientras(base, async () => {
+      for (const [nombre, valor] of invalidos) {
+        const error = await auditar(base.db, {
+          actor: "usuario:a",
+          accion: "modificar",
+          recurso: "x/1",
+          despues: valor,
+        }).catch((e: unknown) => e);
+        expect(error, nombre).toBeInstanceOf(ErrorDeDominio);
+        expect(aProblema(error), nombre).toMatchObject({
+          status: 422,
+          codigo: "auditoria-fuera-de-limite",
+          errores: [{ campo: "despues", mensaje: expect.stringMatching(/U\+0000 o un surrogate sin pareja/) }],
+        });
+      }
+    });
+    // Un emoji bien formado (par de surrogates) sí se audita.
+    await auditar(base.db, { actor: "usuario:a", accion: "modificar", recurso: "x/1", despues: { nota: "🚆" } });
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 3 });
+  });
+
   it("REQ-PLA-003: con la cabeza tomada por otra transacción, auditar() rechaza rápido un valor fuera de límite en vez de esperar el lock", async () => {
     const base = await baseMigrada();
     await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
