@@ -29,3 +29,4 @@ Registrar en el plan las decisiones que el dueño tomó el 2026-11-28 en la sesi
 
 - Queda para una persona, porque es archivo de control: pasar al worker las variables `CONCESION_*` en `infra/` (lo anotó T1-62).
 - REQ-RED-018: se toma la lectura literal del requisito («la última anterior a ese día») en lugar de la inclusiva que implementó T1-12. La corrige T1-100.
+- Ampliada (2026-11-28): registra el ADR 0012 como aceptado, la decisión de dominio de T1-95 y el registro de decisiones `plan/decisiones.md`, con la regla de fundamentos que fijó Lorenzo.
