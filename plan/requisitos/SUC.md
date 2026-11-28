@@ -290,7 +290,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Después del accidente; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un accidente en un paso a nivel o cruce irregular publica el evento que abre la orden de relevamiento (o de cierre) en mantenimiento; el expediente no se presenta sin el relevamiento adjunto, y el cierre de un cruce irregular exige la constancia de escribano
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-033 · Precaución de velocidad por daños en la vía
 
