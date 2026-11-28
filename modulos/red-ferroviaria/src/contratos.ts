@@ -7,6 +7,7 @@ import type { QueryExecutorProvider } from "kysely";
 import type { Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
@@ -47,6 +48,22 @@ export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdicc
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
 export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
+export type {
+  AtributosDelPaso,
+  CampoDePaso,
+  CampoDePasoANivel,
+  CampoDePasoSinDato,
+  CaracterDePaso,
+  DatosFijosDelPaso,
+  ProteccionDePaso,
+  TipoDePaso,
+} from "./dominio/pasosANivel.ts";
+export {
+  CAMPOS_DE_PASO_A_NIVEL,
+  CARACTERES_DE_PASO,
+  PROTECCIONES_DE_PASO,
+  TIPOS_DE_PASO,
+} from "./dominio/pasosANivel.ts";
 export type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 export { TIPOS_DE_PUNTO } from "./dominio/puntos.ts";
 export type {
@@ -91,6 +108,8 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   coordenadasDelAnexo2Importadas: { tipo: "red-ferroviaria.coordenadas-del-anexo-2-importadas", version: 1 },
   desvioParticularRegistrado: { tipo: "red-ferroviaria.desvio-particular-registrado", version: 1 },
   desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
+  pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
+  atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -487,6 +506,72 @@ export type EventoDesvioParticularDadoDeBaja = Evento<
   DatosDesvioParticularDadoDeBaja
 >;
 
+/** Una importación del listado de pasos a nivel de una línea (REQ-RED-013 y REQ-RED-004). */
+export type DatosPasosANivelImportados = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
+  pasosNuevos: number;
+};
+
+export type EventoPasosANivelImportados = Evento<
+  "red-ferroviaria.pasos-a-nivel-importados",
+  DatosPasosANivelImportados
+>;
+
+/**
+ * Una versión de la protección, la zona urbana y las señales P.1 y P.3 de un PaN (REQ-RED-013; anexo IV 5.3.3), con
+ * su vigencia y el cambio que la respalda (REQ-RED-033). Cada campo es su valor o «sin dato» con el texto del anexo.
+ */
+export type VersionDeAtributosDePaso = AtributosDelPaso & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/**
+ * Un paso a nivel (REQ-RED-013): ramal y km, lo que fija el anexo (denominación, provincia por su código ISO, tipo y
+ * carácter), la fila del anexo de la que sale y la versión de sus atributos que rige en la fecha consultada.
+ */
+export type PasoANivelDeLaRed = DatosFijosDelPaso & {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+  atributos: VersionDeAtributosDePaso;
+};
+
+/** Un PaN con los campos que hay que relevar (REQ-RED-013: el listado de lo que el anexo no trae). */
+export type PasoANivelSinDato = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  denominacion: PasoANivelDeLaRed["denominacion"];
+  campos: CampoDePasoSinDato[];
+};
+
+/** El cambio de los atributos de un PaN: la versión que deja de regir (con su baja) y la nueva. */
+export type DatosAtributosDePasoANivelCambiados = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeAtributosDePaso;
+  nueva: VersionDeAtributosDePaso;
+};
+
+export type EventoAtributosDePasoANivelCambiados = Evento<
+  "red-ferroviaria.atributos-de-paso-a-nivel-cambiados",
+  DatosAtributosDePasoANivelCambiados
+>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -638,6 +723,23 @@ export type EstacionCercana = {
   vigenteHasta: FechaCivil | null;
 };
 
+/**
+ * Un paso a nivel del ramal cerca de la ubicación consultada (REQ-RED-013; lo usa SUC para la recurrencia), con su
+ * distancia sobre las progresivas y los atributos que regían en la fecha. Cada campo es su valor o «sin dato».
+ */
+export type PasoANivelCercano = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  denominacion: PasoANivelDeLaRed["denominacion"];
+  tipo: PasoANivelDeLaRed["tipo"];
+  caracter: PasoANivelDeLaRed["caracter"];
+  proteccion: AtributosDelPaso["proteccion"];
+  zonaUrbana: AtributosDelPaso["zonaUrbana"];
+};
+
 /** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
 export interface ConsultasDeRed {
   /**
@@ -658,4 +760,11 @@ export interface ConsultasDeRed {
    * o `km-invalido`).
    */
   estacionesCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<EstacionCercana[]>>;
+  /**
+   * Los pasos a nivel del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), del más
+   * cercano al más lejano, con la protección y la zona urbana que regían ese día (REQ-RED-013; SUC los usa para la
+   * recurrencia). Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()`
+   * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
+   */
+  pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
 }

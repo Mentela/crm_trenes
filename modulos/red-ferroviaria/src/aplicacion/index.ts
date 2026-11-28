@@ -22,6 +22,15 @@ export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDes
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
+export {
+  cambiarAtributosDePasoANivel,
+  importarPasosANivel,
+  pasosANivelALaFecha,
+  pasosANivelCercanos,
+  pasosANivelSinDato,
+  type ResultadoDePasosANivel,
+  versionesDelPasoANivel,
+} from "./pasosANivel.ts";
 export { cambiarProgresivas } from "./progresivas.ts";
 export { estacionesCercanas, puntosALaFecha, registrarPunto } from "./puntos.ts";
 export { traducirUbicacion, tramosALaFecha, type UbicacionTraducida, versionesDelTramo } from "./redALaFecha.ts";

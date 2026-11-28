@@ -161,9 +161,9 @@ const coordenadasDe = (f: FilaDePunto): PuntoDeLaRed["coordenadas"] =>
       };
 
 /** La distancia más grande que se puede pedir: más que el ramal más largo de las tres líneas. */
-const DISTANCIA_MAXIMA_KM = 1000;
+export const DISTANCIA_MAXIMA_KM = 1000;
 
-const distanciaInvalida = () =>
+export const distanciaInvalida = () =>
   new ErrorDeDominio({
     codigo: "ubicacion-invalida",
     titulo: "Ubicación inválida",
