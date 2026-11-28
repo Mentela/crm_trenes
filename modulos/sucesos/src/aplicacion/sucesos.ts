@@ -62,6 +62,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 
 const TIPO = "Suceso";
 const recurso = (id: string) => `sucesos.suceso/${id}`;
@@ -499,6 +500,14 @@ async function presentesDe(trx: Db | Trx, sucesoId: string): Promise<Presentes> 
  * fundamento; un reloj cumplido o descartado no se toca.
  */
 async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila) {
+  // Los pedidos de informe ya notificados siguen corriendo (REQ-SUC-007): solo sus horas, nunca lo reservado.
+  const pedidos = await trx
+    .selectFrom("sucesos.pedidos_de_informe as p")
+    .leftJoin("sucesos.descargos_de_pedido as d", "d.pedido_id", "p.id")
+    .select(["p.id", "p.notificado_en", "d.recibido_en"])
+    .where("p.suceso_id", "=", f.id)
+    .orderBy("p.id")
+    .execute();
   const relojes = relojesDelSuceso(
     {
       clase: f.clase,
@@ -509,6 +518,11 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
       horaConocimiento: new Date(f.hora_conocimiento),
       inicioTrabajos: f.inicio_trabajos ? new Date(f.inicio_trabajos) : null,
       normalizacion: f.normalizado_en ? new Date(f.normalizado_en) : null,
+      pedidosDeInforme: pedidos.map((p) => ({
+        id: p.id,
+        notificadoEn: new Date(p.notificado_en),
+        descargoEn: p.recibido_en ? new Date(p.recibido_en) : null,
+      })),
     },
     deps.calendario ?? calendarioAdministrativo(),
   );
@@ -613,6 +627,8 @@ export async function registrarSuceso(
         datos: noConformidadDe(suceso, validado.clasificacion.noConformidad),
       });
     }
+    // SO-PE-001 V.3.3.2 a V.3.3.4: un accidente en un paso a nivel abre la orden de relevamiento (REQ-SUC-032).
+    await emitirOrdenesDePaso(deps, trx, usuario, id);
     return suceso;
   });
 }
@@ -826,6 +842,8 @@ export async function editarSuceso(
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,
       datos: { ...fotoDe(suceso), cambios: cambiados },
     });
+    // Una reclasificación puede dejar ver que fue en un paso a nivel (REQ-SUC-032).
+    await emitirOrdenesDePaso(deps, trx, usuario, id);
     return suceso;
   });
 }

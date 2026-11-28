@@ -577,6 +577,9 @@ importers:
       '@crm/db':
         specifier: workspace:*
         version: link:../db
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
 
   plataforma/db:
     dependencies:
