@@ -1,0 +1,324 @@
+/* Pantallas de sucesos: el aviso nuevo, un formulario largo que se completa bajo presión, en el escritorio del CCT o
+   con una mano en el teléfono. Todo valor sale de los tokens de @crm/ui (ADR 0010); el alto táctil de campos y
+   botones lo pone el propio sistema en pantallas táctiles o angostas. */
+
+/* ---------- Aviso nuevo ---------- */
+
+.sucesos-aviso {
+  display: grid;
+  gap: var(--esp-4);
+  margin-bottom: var(--esp-6);
+  grid-template-areas:
+    "problema"
+    "campos"
+    "lista"
+    "acciones";
+}
+
+.sucesos-aviso__problema {
+  grid-area: problema;
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-aviso__campos {
+  grid-area: campos;
+  display: grid;
+  gap: var(--esp-4);
+  min-width: 0;
+}
+
+.sucesos-aviso__lista {
+  grid-area: lista;
+  align-self: start;
+  padding: var(--esp-4) var(--esp-4-5);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-panel);
+  background: var(--superficie);
+}
+
+/* Las acciones quedan al alcance del pulgar: pegadas abajo mientras se recorre el formulario. */
+.sucesos-aviso__acciones {
+  grid-area: acciones;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  padding: var(--esp-3) 0;
+  border-top: var(--borde) solid var(--filete);
+  background: var(--fondo);
+}
+
+.sucesos-aviso__acciones > .boton {
+  flex: 1 1 auto;
+}
+
+.sucesos-aviso__acciones--fijas {
+  position: static;
+}
+
+@media (min-width: 960px) {
+  .sucesos-aviso {
+    grid-template-columns: minmax(0, 1fr) var(--ancho-aside);
+    grid-template-areas:
+      "problema problema"
+      "campos lista"
+      "acciones lista";
+    align-items: start;
+  }
+
+  .sucesos-aviso__lista {
+    position: sticky;
+    top: var(--esp-4);
+  }
+
+  .sucesos-aviso__acciones {
+    position: static;
+    border-top: 0;
+  }
+
+  .sucesos-aviso__acciones > .boton {
+    flex: 0 0 auto;
+  }
+}
+
+.sucesos-grilla {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ancho-columna-amplia)), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+/* Lo que va dentro de un panel, uno debajo del otro con el mismo aire. */
+.sucesos-pila {
+  display: grid;
+  gap: var(--esp-4);
+}
+
+.sucesos-grilla--cantidades {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sucesos-grupo {
+  display: grid;
+  gap: var(--esp-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* La hora con su atajo «Ahora» debajo, al alcance del pulgar. */
+.sucesos-hora {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--esp-1);
+}
+
+.sucesos-hora > .campo {
+  align-self: stretch;
+}
+
+.sucesos-seleccion {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.sucesos-texto-largo {
+  height: auto;
+  min-height: calc(var(--alto-campo) * 2);
+  padding-block: var(--esp-2);
+  resize: vertical;
+  line-height: var(--interlinea);
+}
+
+/* ---------- Casillas y sí o no ---------- */
+
+.sucesos-casillas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1) var(--esp-4);
+}
+
+.sucesos-opcion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  min-height: var(--area-tactil);
+  font-size: var(--texto-cuerpo);
+  color: var(--tinta);
+  cursor: pointer;
+}
+
+.sucesos-opcion input {
+  width: var(--icono);
+  height: var(--icono);
+  margin: 0;
+  accent-color: var(--accion);
+  cursor: pointer;
+}
+
+.sucesos-si-no {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sucesos-si-no__opciones {
+  display: flex;
+  gap: var(--esp-6);
+}
+
+/* ---------- Los once datos ---------- */
+
+.sucesos-datos {
+  display: grid;
+}
+
+.sucesos-dato {
+  padding: var(--esp-4) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-dato__grupo {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sucesos-dato:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-dato:last-child {
+  padding-bottom: 0;
+}
+
+.sucesos-dato__titulo {
+  display: flex;
+  align-items: baseline;
+  gap: var(--esp-2);
+  padding: 0;
+  margin-bottom: var(--esp-3);
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.sucesos-dato__numero,
+.sucesos-lista__numero {
+  min-width: var(--esp-6);
+  color: var(--tenue);
+  font-size: var(--texto-dato-chico);
+}
+
+.sucesos-no-aplica {
+  display: grid;
+  gap: var(--esp-2);
+}
+
+/* ---------- Estado de los once ---------- */
+
+.sucesos-lista__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.sucesos-lista__resumen {
+  margin-top: var(--esp-1);
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-lista {
+  display: grid;
+  margin: var(--esp-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-lista__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-2);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-lista__enlace {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--esp-2);
+  min-width: 0;
+  min-height: var(--area-tactil);
+  color: var(--tinta-2);
+  text-decoration: none;
+}
+
+.sucesos-lista__item--falta .sucesos-lista__nombre {
+  color: var(--tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-lista__enlace:hover .sucesos-lista__nombre {
+  text-decoration: underline;
+}
+
+/* ---------- Resultado ---------- */
+
+.sucesos-resultado {
+  display: grid;
+  gap: var(--esp-4);
+  max-width: var(--medida-lectura);
+  padding: var(--esp-6);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-panel);
+  background: var(--superficie);
+}
+
+.sucesos-resultado__titulo {
+  font-size: var(--texto-titulo);
+  font-weight: var(--peso-fuerte);
+  color: var(--titulo);
+}
+
+.sucesos-resultado__datos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-3) var(--esp-6);
+  margin: 0;
+}
+
+.sucesos-resultado__datos dt {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-resultado__datos dd {
+  margin: var(--esp-1) 0 0;
+  font-size: var(--texto-cuerpo);
+  color: var(--tinta);
+}
+
+.sucesos-resultado__nota,
+.sucesos-resultado__faltantes {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--trigo-suave);
+  color: var(--trigo-tinta);
+}
+
+.sucesos-resultado__faltantes ul {
+  margin: var(--esp-2) 0 0;
+  padding-left: var(--esp-4-5);
+}
