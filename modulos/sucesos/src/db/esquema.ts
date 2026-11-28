@@ -1,5 +1,5 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
-// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql y 0006-expediente-documentos-y-firmas.sql). `numeric` llega de pg como
+// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql y 0008-pedidos-de-informe-y-cruces.sql). `numeric` llega de pg como
 // texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
 // admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -194,6 +194,50 @@ export type TablasDeSucesos = {
     huella: string;
     firmado_por: string;
     firmado_en: Automatico;
+  };
+  /** Pedido de informe al agente (SO-PE-001/06): solo id y notificación; lo reservado va aparte. Inalterable. */
+  "sucesos.pedidos_de_informe": DelSuceso & {
+    notificado_en: Instante;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Reservada (Ley 25.326): el agente y lo que se le pregunta. Ninguna ruta la lee (T1-87). */
+  "sucesos.pedidos_de_informe_reservados": Conservacion & {
+    pedido_id: string;
+    suceso_id: string;
+    agente_nombre: Opcional<string>;
+    agente_legajo: Opcional<string>;
+    contenido: Json<Record<string, unknown>>;
+    huella: string;
+  };
+  /** Descargo firmado del agente (SO-PE-001/07): solo ids y horas. Uno por pedido; inalterable. */
+  "sucesos.descargos_de_pedido": DelSuceso & {
+    pedido_id: string;
+    firmado_en: Instante;
+    recibido_en: Instante;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Reservada (Ley 25.326): lo que responde el agente. Ninguna ruta la lee (T1-87). */
+  "sucesos.descargos_reservados": Conservacion & {
+    descargo_id: string;
+    suceso_id: string;
+    contenido: Json<Record<string, unknown>>;
+    huella: string;
+  };
+  /** Orden de relevamiento o de cierre después de un accidente en el paso (SO-PE-001 V.3.3.2 a V.3.3.4). */
+  "sucesos.ordenes_de_paso_del_suceso": DelSuceso & {
+    orden: "relevamiento" | "cierre";
+    emitida_en: Automatico;
+    registrado_por: string;
+  };
+  /** Cierre del cruce irregular con su constancia de escribano (SO-PE-001 V.3.3.4). Uno por suceso. */
+  "sucesos.cierres_de_cruce_del_suceso": DelSuceso & {
+    cruce_id: Opcional<string>;
+    cerrado_en: Instante;
+    documento_id: string;
+    registrado_por: string;
+    registrado_en: Automatico;
   };
   "sucesos.medidas_del_suceso": DelSuceso & {
     origen: OrigenDeMedida;

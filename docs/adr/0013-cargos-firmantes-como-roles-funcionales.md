@@ -1,6 +1,6 @@
 # 0013. Cargos firmantes de los documentos del suceso como roles funcionales
 
-Estado: Propuesta · Fecha: 2026-11-27 · Decide: Lorenzo · Origen: revisión de la PR #86 (T1-24)
+Estado: Aceptada (opción A) · Fecha: 2026-11-27 · Aceptada: 2026-11-28 · Decide: Lorenzo · Origen: revisión de la PR #86 (T1-24)
 
 ## Contexto
 
@@ -26,7 +26,7 @@ Queda sin resolver que **cada cargo lo firme quien lo ocupa**. Hoy cuatro usuari
 
 ## Decisión
 
-Pendiente. Se propone la **opción A**, con el cargo como atributo del token separado de los roles de base (un cargo no da acciones ni alcance: solo habilita a firmar por él), y con el alcance de línea o ramal del cargo cuando corresponda (un Jefe de Vía y Obras de una línea no firma por otra).
+**Opción A**, aceptada por Lorenzo el 2026-11-28. Se implementa en T1-90 (`plataforma/identidad`) y T1-91 (`modulos/sucesos`), con el cargo como atributo del token separado de los roles de base (un cargo no da acciones ni alcance: solo habilita a firmar por él), y con el alcance de línea o ramal del cargo cuando corresponda (un Jefe de Vía y Obras de una línea no firma por otra).
 
 ## Consecuencias (si se elige A)
 
