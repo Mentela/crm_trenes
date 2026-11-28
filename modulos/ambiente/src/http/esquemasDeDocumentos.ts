@@ -9,6 +9,7 @@ import {
   TIPOS_DE_TERCERO,
 } from "../dominio/documentos.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
+import { presentacion } from "./esquemasDePresentaciones.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -87,6 +88,7 @@ export const versionDelSgas = {
     normasDeReferencia: { type: "array", items: { type: "string" } },
     documento,
     presentadaEn: { type: ["string", "null"], format: "date-time" },
+    presentacion,
     registradaPor: { type: "string" },
     registradaEn: { type: "string", format: "date-time" },
     conservarHasta: { type: "string", format: "date" },
