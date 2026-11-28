@@ -16,9 +16,11 @@ La cabeza de la cadena (`auditoria.cabeza`) es un lock global: mientras una tran
 | --- | --- | --- | --- |
 | Niveles de anidamiento por campo (`[]` y `{}` cuentan 1; un escalar, 0) | 32 | `auditar()` (`LIMITES_DE_AUDITORIA.profundidad`) y `auditoria.encadenar()` | `ErrorDeDominio` `auditoria-fuera-de-limite` (422, RFC 9457) con el campo; en la base, `check_violation` |
 | Bytes por campo, del JSON que se guarda (`JSON.stringify`, UTF-8) | 131072 (128 KiB) | `auditar()` (`LIMITES_DE_AUDITORIA.bytes`) | ídem |
-| Bytes por campo, del texto de `jsonb` | 262144 (el doble) | `auditoria.encadenar()`, red para el INSERT directo | `check_violation` |
+| Bytes por campo, del texto de `jsonb` | 262144 (el doble) | `auditar()` lo estima (`bytesDeJsonb()`, `BYTES_DE_JSONB_EN_LA_BASE`) y `auditoria.encadenar()` lo mide; la base es la red para el INSERT directo | en `auditar()`, el mismo `ErrorDeDominio`; en la base, `check_violation` |
 
 Son holgados: los registros reales de los módulos son objetos planos de pocos niveles y pocos KB. Con 128 KiB, la huella en la base (`auditoria.json_canonico()`) tarda menos de medio segundo aun si el campo es solo números; sin límite, un millón de números la retenía unos 40 s y unos 600 niveles desbordaban la pila. La base mide el texto de `jsonb`, que suma espacios y escribe los números sin exponente, por eso su tope es el doble.
+
+Como el texto de `jsonb` puede pasar el doble aun con un JSON de JS chico (mil `1e300` ocupan 6 KB en JS y unos 300 KB en `jsonb`, porque `numeric` escribe `1` y 300 ceros), `auditar()` también estima ese texto antes de tomar la cabeza: separadores `", "` y `": "`, textos escapados como `JSON.stringify` en UTF-8 y cada número sin exponente, con los decimales de la entrada (`1e-7` → `0.0000001`). La estimación nunca es menor que `octet_length(valor::text)` de la base, así que lo que pasa `auditar()` no lo rechaza `encadenar()`.
 
 ## Hora del registro
 
