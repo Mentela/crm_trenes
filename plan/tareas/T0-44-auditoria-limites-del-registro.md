@@ -3,7 +3,7 @@ id: T0-44
 titulo: Auditoría: límite de profundidad y tamaño antes de tomar la cabeza y registrado_en en milisegundos
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T0-42]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -27,3 +27,11 @@ Cerrar dos observaciones bajas de la revisión adversarial de la PR #45 (T0-36).
 ## Notas
 
 - Creada por la sesión principal el 2026-11-26. `requiere_humano: true` por ser de `plataforma/auditoria`; depende de T0-42 para no pisar el módulo mientras esa tarea cambia los dueños.
+- Hecha el 2026-11-28 (agente autónomo). Plan: (1) tests de cada criterio en `plataforma/auditoria/src/limites.test.ts`; (2) `acotar()` en `src/limites.ts`, que `auditar()` llama antes de abrir la transacción y tomar la cabeza; (3) migración `0004-limites-del-registro.sql` con los mismos controles en `encadenar()` antes del `for update`; (4) `SPEC.md` del paquete con los valores.
+- Límites (`LIMITES_DE_AUDITORIA`): 32 niveles y 131072 bytes (128 KiB) por campo, sobre el JSON de `JSON.stringify` en UTF-8. Error `ErrorDeDominio` `auditoria-fuera-de-limite` (422, RFC 9457) con el campo en `errores`. Medido en la base: la huella de 256 KiB de números tarda unos 0,9 s; con 128 KiB, menos de medio segundo. Los registros reales de los módulos (ambiente, consultas de la CNRT) son de pocos KB.
+- En la base, `auditoria.acotar(jsonb, text)` (dueño `crm_auditoria`, sin EXECUTE para PUBLIC, search_path fijo) mide el texto de `jsonb` con tope 262144 bytes (el doble: `jsonb` suma espacios y escribe los números sin exponente) y la profundidad con `jsonb_path_exists(…, 'strict $.**{32} ? …')`, que no recursa más allá del nivel 32. Rechaza con `check_violation`.
+- El control de milisegundos va en `encadenar()` después del de «sigue a la cabeza», junto a los otros de `registrado_en`: es barato, y así el test existente de INSERT fuera de orden (que usa `now()`, con microsegundos) sigue probando lo suyo.
+- `@crm/auditoria` ahora depende de `@crm/nucleo` (por `ErrorDeDominio`); en `pnpm-lock.yaml` cambia solo su importer.
+- REQ-PLA-003 ya estaba en `Estado: hecho`; no se tocó.
+- Revisión: en esta sesión no había herramienta para lanzar subagentes, así que la revisión con los roles de `revisor-codigo` y `revisor-seguridad` la hizo el mismo agente sobre el diff (sin hallazgos críticos ni altos); queda la revisión humana (`requiere_humano: true`).
+- Verificación: `pnpm verificar` en verde (273 archivos de test, 2519 tests).
