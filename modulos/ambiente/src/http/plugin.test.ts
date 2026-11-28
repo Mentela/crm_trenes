@@ -121,6 +121,8 @@ describe("montaje del módulo", () => {
       `PATCH /ambiente/pedidos-de-informacion/:id ${permiso("escribir", pedidos)}`,
       `POST /ambiente/pedidos-de-informacion/:id/documentos ${permiso("escribir", pedidos)}`,
       `GET /ambiente/exportacion ${permiso("leer", "ambiente.exportacion")}`,
+      `POST /ambiente/linea-de-base/versiones/:id/presentacion ${permiso("escribir", versiones)}`,
+      `POST /ambiente/sgas/versiones/:id/presentacion ${permiso("escribir", sgas)}`,
     ]);
     await app.close();
   });

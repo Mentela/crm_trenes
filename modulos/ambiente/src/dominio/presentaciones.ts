@@ -1,0 +1,90 @@
+// Presentación a la AC de la línea de base y del SGAS, con fecha y constancia (REQ-AMB-003 y REQ-AMB-004; contrato
+// 19.1.1, 19.1.2, 19.4.1 a 19.4.3 y 19.6.1; anexo IV 5.5). Las dos se presentan en la etapa de transición: la
+// presentación registra cuándo se entregó, por qué medio y con qué constancia (número de nota o expediente de la
+// entrega), y fija la huella de lo presentado (la del paquete congelado de la línea de base o la del documento del SGAS).
+// Con ella se cumple el reloj de la TdP.
+import { ErrorDeDominio } from "@crm/nucleo";
+import type { ErrorDeCampo } from "./captura.ts";
+import type { EstadoDeVersion } from "./versiones.ts";
+
+/** Cómo se entregó a la AC: por mesa de entradas (en papel), en un expediente electrónico o por correo electrónico. */
+export const MEDIOS_DE_PRESENTACION = ["mesa_de_entradas", "expediente_electronico", "correo_electronico"] as const;
+export type MedioDePresentacion = (typeof MEDIOS_DE_PRESENTACION)[number];
+
+export const LARGO_MAXIMO_DE_LA_REFERENCIA = 200;
+
+export type DatosDePresentacion = {
+  /** ISO 8601 con zona horaria: cuándo se entregó a la AC. */
+  presentadaEn: string;
+  medio: string;
+  /** La constancia de la entrega: número de nota, de expediente o del registro de mesa de entradas. */
+  referencia: string;
+};
+
+const ISO_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Faltas de la presentación: fecha y hora con zona, que no sea futura ni anterior a `desde` (el congelamiento de la
+ * versión de la línea de base: no se presenta lo que todavía no existía), el medio del catálogo y la constancia.
+ */
+export function erroresDePresentacion(
+  datos: DatosDePresentacion,
+  contexto: { ahora: Date; desde: string | null },
+): ErrorDeCampo[] {
+  const errores: ErrorDeCampo[] = [];
+  const presentada = ISO_CON_ZONA.test(datos.presentadaEn) ? new Date(datos.presentadaEn) : null;
+  if (!presentada || Number.isNaN(presentada.getTime())) {
+    errores.push({ campo: "presentadaEn", mensaje: "Fecha y hora ISO 8601 con zona horaria" });
+  } else if (presentada.getTime() > contexto.ahora.getTime()) {
+    errores.push({ campo: "presentadaEn", mensaje: "La presentación no puede ser futura" });
+  } else if (contexto.desde !== null && presentada.getTime() < new Date(contexto.desde).getTime()) {
+    errores.push({ campo: "presentadaEn", mensaje: "No puede ser anterior al congelamiento de la versión" });
+  }
+  if (!(MEDIOS_DE_PRESENTACION as readonly string[]).includes(datos.medio)) {
+    errores.push({ campo: "medio", mensaje: `Uno de: ${MEDIOS_DE_PRESENTACION.join(", ")}` });
+  }
+  const referencia = datos.referencia.trim();
+  if (referencia === "" || referencia.length > LARGO_MAXIMO_DE_LA_REFERENCIA) {
+    errores.push({
+      campo: "referencia",
+      mensaje: `Número de nota o expediente de la entrega, hasta ${LARGO_MAXIMO_DE_LA_REFERENCIA} caracteres`,
+    });
+  }
+  return errores;
+}
+
+const conflicto = (codigo: string, titulo: string, detalle: string) =>
+  new ErrorDeDominio({ codigo, titulo, estado: 409, detalle });
+
+/**
+ * Contrato 19.4.1 y 19.1.2: se presenta una vez cada versión, la última (una reemplazada por otra posterior ya no es
+ * lo que rige), y de la línea de base solo una congelada: sobre una aprobada u observada la AC ya se expidió.
+ */
+export function exigirPresentable(datos: {
+  presentada: boolean;
+  /** Solo la línea de base tiene estado. */
+  estado?: EstadoDeVersion;
+  reemplazada: boolean;
+}): void {
+  if (datos.presentada) {
+    throw conflicto("version-ya-presentada", "La versión ya se presentó a la AC", "Cada versión se presenta una vez");
+  }
+  if (datos.estado === "aprobada" || datos.estado === "observada") {
+    throw conflicto(
+      "version-ya-resuelta",
+      "La AC ya se expidió sobre esta versión",
+      `La versión está ${datos.estado}: un cambio se congela como versión nueva y se presenta esa`,
+    );
+  }
+  if (datos.reemplazada) {
+    throw conflicto(
+      "version-reemplazada",
+      "Hay una versión posterior",
+      "Se presenta la última versión: la posterior reemplaza a esta",
+    );
+  }
+}
+
+/** Anexo IV 5.5: la presentación cumple el reloj a tiempo si se entregó antes de la TdP, que cierra la transición. */
+export const presentadaATiempo = (presentadaEn: Date, tomaDePosesion: Date): boolean =>
+  presentadaEn.getTime() < tomaDePosesion.getTime();

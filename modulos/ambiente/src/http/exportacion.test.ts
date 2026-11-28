@@ -179,6 +179,7 @@ describe("exportación de los antecedentes ambientales", () => {
         "fotos_linea_base",
         "versiones_linea_base",
         "actos_ac_linea_base",
+        "presentaciones_ac",
         "versiones_sgas",
         "licencias",
         "legajos_ambientales",
