@@ -71,7 +71,7 @@ export function FichaDeModulo({ slug, paginas = [] }: { slug: string; paginas?: 
               </ul>
             ) : (
               <EstadoVacio titulo="Estas pantallas son de carga" icono={Icono ? <Icono /> : undefined}>
-                Tu acceso es de solo lectura: lo que se carga acá lo vas a ver en las consultas del módulo.
+                Tu acceso es de solo lectura y, por ahora, las pantallas de {modulo.nombre} son para cargar datos.
               </EstadoVacio>
             )}
           </Panel>
