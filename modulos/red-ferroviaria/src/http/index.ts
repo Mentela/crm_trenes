@@ -1,13 +1,212 @@
 // Rutas HTTP del módulo de red ferroviaria. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
-// `config.permiso` (ADR 0004) y escribe por `../aplicacion/`, nunca directo a la base.
+// `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
+// ramal; contrato 7.2.10.2) y es la única que escribe. Todas leen a una fecha explícita: la red no tiene «ahora».
+import { usuarioDe } from "@crm/identidad";
+// Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
+import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
+import {
+  type ConsultaDeCalibracion,
+  type ConsultaDeFichaHttp,
+  type ConsultaParaRelevar,
+  calibracionParaRelevar,
+  type FiltroDeImportaciones,
+  type FiltroDeTramos,
+  fichaDelUsuario,
+  huecosParaRelevar,
+  importacionDelUsuario,
+  importacionesDelUsuario,
+  ramalesPorLinea,
+  sinDatoParaRelevar,
+  tramosDelUsuario,
+  versionesDelTramoDelUsuario,
+} from "../aplicacion/lecturas.ts";
+import { crearConsultasDeRed } from "../consultas.ts";
+import type { Conexion } from "../contratos.ts";
+import * as esquemas from "./esquemas.ts";
 
-/** Puertos que el módulo recibe de las apps. Crece con las tareas que los usan; por ahora no necesita ninguno. */
-export type DependenciasDeRedFerroviaria = Record<never, never>;
+/** Puertos que el módulo recibe de las apps. */
+export type DependenciasDeRedFerroviaria = {
+  /**
+   * La base (un `Kysely` sobre el pool de la app). Sin ella el plugin no monta rutas: así sigue `apps/api` hasta que su
+   * registro se la pase (`crearPluginDeRedFerroviaria({ db: db() })`).
+   */
+  db?: Conexion;
+  /** La toma de posesión de la concesión, para la clase meta de la ficha (técnico 26.2.6), si se conoce. */
+  tomaDePosesion?: string;
+  /** La empresa del concesionario, responsable por defecto de cada km. */
+  empresaConcesionaria?: string;
+};
 
-export function crearPluginDeRedFerroviaria(_dependencias: DependenciasDeRedFerroviaria = {}): FastifyPluginAsync {
-  return async function redFerroviaria() {
-    // Sin rutas todavía: las del módulo empiezan en T1-15.
+const TAGS_DE_LA_RED = ["Red ferroviaria · red a una fecha"];
+const TAGS_DE_LA_CARGA = ["Red ferroviaria · informe de carga"];
+const TAGS_PARA_RELEVAR = ["Red ferroviaria · listados para relevar"];
+
+export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerroviaria = {}): FastifyPluginAsync {
+  return async function redFerroviaria(app) {
+    const { db } = dependencias;
+    if (!db) return;
+    const consultas = crearConsultasDeRed({
+      ...(dependencias.tomaDePosesion === undefined ? {} : { tomaDePosesion: dependencias.tomaDePosesion }),
+      ...(dependencias.empresaConcesionaria === undefined
+        ? {}
+        : { empresaConcesionaria: dependencias.empresaConcesionaria }),
+    });
+    const leer = { accion: "leer", recurso: "red-ferroviaria.red" } as const;
+
+    app.get(
+      "/red/ramales",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Ramales por línea que el usuario puede ver",
+          description:
+            "Los ramales de la red agrupados por línea, filtrados en la consulta por la línea y el ramal del alcance " +
+            "del usuario. Es lo que ofrece el selector de alcance de la web. Sin paginar: tres líneas y decenas de ramales.",
+          tags: TAGS_DE_LA_RED,
+          response: { 200: esquemas.ramalesPorLinea, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => ramalesPorLinea(db, usuarioDe(request)),
+    );
+
+    app.get<{ Querystring: FiltroDeTramos }>(
+      "/red/tramos",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Tramos concesionados que regían a una fecha (REQ-RED-001 y REQ-RED-033)",
+          description:
+            "Cada tramo en la versión de progresivas de ese día, con su origen en el anexo I o el acto de afectación y " +
+            "el cambio que la creó (sin su autor). De una línea, de un ramal o de todo lo que el usuario ve; ordenados " +
+            "por ramal y km y paginados con cursor.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.filtroDeTramos,
+          response: { 200: esquemas.paginaDeTramos, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => tramosDelUsuario(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Params: { tramoId: string } }>(
+      "/red/tramos/:tramoId",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Las versiones de un tramo, de la primera a la vigente (REQ-RED-003 y REQ-RED-033)",
+          tags: TAGS_DE_LA_RED,
+          params: esquemas.parametroTramo,
+          response: { 200: esquemas.versionesDeTramo, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId),
+    );
+
+    app.get<{ Querystring: ConsultaDeFichaHttp }>(
+      "/red/ficha",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Ficha de una ubicación a una fecha, por ramal y km o por coordenada (REQ-RED-035)",
+          description:
+            "Todo lo que hay y regía en ese punto ese día (técnico 9.2.1 inc. 2 y 25.3.7.10; anexo IV 5): tramo, " +
+            "situación, responsables, clase, velocidad, carga por eje, jurisdicción, zona y lo cercano. La coordenada " +
+            "(lon y lat en WGS 84, o x e y en POSGAR 07) se proyecta al eje del ramal pedido o del más cercano.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDeFicha,
+          response: { 200: esquemas.ficha, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) =>
+        fichaDelUsuario(db, usuarioDe(request), request.query, (conexion, consulta) =>
+          consultas.ficha(conexion, consulta),
+        ),
+    );
+
+    app.get<{ Querystring: FiltroDeImportaciones }>(
+      "/red/importaciones",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Importaciones de los listados del pliego con el resumen de su informe de carga (REQ-RED-004)",
+          description:
+            "De la más nueva a la más vieja, paginadas con cursor. Un informe es de una línea entera: lo ve quien tiene " +
+            "la línea en su alcance sin restricción de ramal.",
+          tags: TAGS_DE_LA_CARGA,
+          querystring: esquemas.filtroDeImportaciones,
+          response: { 200: esquemas.paginaDeImportaciones, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => importacionesDelUsuario(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Params: { importacionId: string } }>(
+      "/red/importaciones/:importacionId",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Una importación con su informe de carga completo (REQ-RED-004)",
+          description:
+            "Cada fila rechazada u observada con el archivo, la página, la fila, el motivo y el texto original " +
+            "(contrato 5.2.7: la carga nunca corrige en silencio), y lo que sume el listado (totales, huecos).",
+          tags: TAGS_DE_LA_CARGA,
+          params: esquemas.parametroImportacion,
+          response: { 200: esquemas.importacion, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => importacionDelUsuario(db, usuarioDe(request), request.params.importacionId),
+    );
+
+    app.get<{ Querystring: ConsultaParaRelevar }>(
+      "/red/relevar/huecos",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Huecos de la carga a una fecha: capas, jurisdicción y zonas de vía",
+          description:
+            "Los km de la red que rige ese día sin segmento de cada capa (REQ-RED-008), sin jurisdicción " +
+            "(REQ-RED-020) y, de la red operativa, sin zona de vía (REQ-RED-021). Solo los ramales que el usuario ve.",
+          tags: TAGS_PARA_RELEVAR,
+          querystring: esquemas.consultaParaRelevar,
+          response: { 200: esquemas.huecosParaRelevar, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => huecosParaRelevar(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaParaRelevar }>(
+      "/red/relevar/sin-dato",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Lo que el pliego dejó sin dato a una fecha: superestructura, PaN y OdA",
+          description:
+            "Los km operativos con la superestructura sin dato (REQ-RED-011), los PaN con algún atributo sin dato " +
+            "(REQ-RED-013) y las OdA con algún dato por relevar (REQ-RED-017). Solo los ramales que el usuario ve.",
+          tags: TAGS_PARA_RELEVAR,
+          querystring: esquemas.consultaParaRelevar,
+          response: { 200: esquemas.sinDatoParaRelevar, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => sinDatoParaRelevar(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaDeCalibracion }>(
+      "/red/relevar/calibracion",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Control del eje contra las estaciones del anexo 2 a una fecha (REQ-RED-024)",
+          description:
+            "La distancia entre la posición que imprime el anexo 2 y la que da el km de cada estación sobre el eje " +
+            "calibrado; las que superan `umbralM` salen para calibrar. Contrato 5.2.7: nada se corrige solo.",
+          tags: TAGS_PARA_RELEVAR,
+          querystring: esquemas.consultaDeCalibracion,
+          response: { 200: esquemas.controlDeCalibracion, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => calibracionParaRelevar(db, usuarioDe(request), request.query),
+    );
   };
 }
