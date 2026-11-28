@@ -4,7 +4,7 @@ titulo: API: inyectar AsignacionesDeRed en identidad y montar STC y tráfico con
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-06, T1-61, T1-81, T1-82, T1-83]
+depende: [T1-06, T1-61, T1-81, T1-82, T1-83, T1-92, T1-93]
 requisitos: [REQ-RED-006, REQ-STC-002]
 requiere_humano: true
 ---
@@ -30,3 +30,4 @@ Completar la composición de `apps/api` con lo que requiere a una persona: inyec
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la sesión de revisión el 2026-11-28: depende también de T1-92 y T1-93 (seguimientos de las PR #74 y #70), para montar tráfico y el control del arranque sobre lo corregido.
