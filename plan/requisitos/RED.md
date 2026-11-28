@@ -67,7 +67,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia. Los listados de Urquiza incluyen obras de arte y estaciones más allá de Garupá km 582,400, donde corta la tabla de ramales; se toma ese km como límite y lo que queda después como fuera de la concesión («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada límite es un punto ramal + km con su tipo (fin de concesión, empalme con otra red, frontera) y su fuente; un elemento importado más allá de un límite se carga marcado «fuera de la concesión» y aparece en el informe de la carga (REQ-RED-004); ningún tramo concesionado cruza un límite
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-008 · Atributos por segmento con su propia partición
 
@@ -157,7 +157,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; deficiencias estructurales sin medidas de prevención: 2.500 a 10.000 UP por obra de arte, × 1,5 si el tablero es abierto (anexo IV 5.3.1), que controla MAN
 - Criterio de aceptación: Cada OdA tiene ramal, km, tipo, longitud o luz y material; un puente sin el dato de tablero abierto o cerrado sale en el listado para relevar, porque cambia la multa; los códigos de estado de los anexos (B, R, M, MB y los de Belgrano: EA, CB, FB, CR, ES) se guardan con su significado; las filas de «eje de estación» de Urquiza se usan como referencia y no se cargan como OdA
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-018 · Calificación de cada obra de arte con fecha
 
@@ -166,7 +166,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Según la norma y lo que pida la AC; multa del anexo IV 5.3.1.2 (ver REQ-RED-017)
 - Criterio de aceptación: La calificación se guarda con fecha, origen (inventario inicial o inspección) e inspector; la vigente a una fecha es la última anterior a ese día; la calificación del inventario inicial no se pisa; «MB» del anexo de San Martín se toma como «bueno» («Interpretación: validar con el asesor»: el pliego solo usa tres niveles) y se conserva el valor original
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-019 · Otros activos de la infraestructura ubicados por ramal y km
 
@@ -175,7 +175,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Un activo se registra con su clase (de la taxonomía del 26.1.1), ramal y km (puntual) o km desde y hasta (lineal), y opcionalmente vinculado a otro (la barrera a su PaN, el ADV a su patio); una clase sin listado en el pliego aparece en el tablero de la carga con cero elementos y la marca «pendiente de relevamiento»
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-020 · Jurisdicción de cada tramo
 
@@ -184,7 +184,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada cae en exactamente una provincia; la consulta por ramal y km devuelve la provincia (y el municipio si está cargado); un PaN u OdA cuya provincia en el anexo no coincide con la del tramo sale en el informe de la carga
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-021 · Zonas de vía para el registro de inspecciones
 
