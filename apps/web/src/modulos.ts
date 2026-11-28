@@ -68,10 +68,30 @@ export function conLaCola(
   }));
 }
 
+/** Una página del módulo que la ficha puede enlazar: sin parámetros en la ruta y con un tramo de migas fijo. */
+export type PaginaDeLaFicha = { href: string; titulo: string; escritura: boolean };
+
 export type OpcionesDeMontaje = {
-  /** Lo que se ve en `/modulos/<slug>` si el módulo no declara su página `/` (la ficha del módulo). */
-  portada: ComponentType<{ slug: string }>;
+  /**
+   * Lo que se ve en `/modulos/<slug>` si el módulo no declara su página `/` (la ficha del módulo), con las páginas que
+   * puede enlazar: así se llega a ellas desde la navegación.
+   */
+  portada: ComponentType<{ slug: string; paginas: readonly PaginaDeLaFicha[] }>;
 };
+
+function paginasDeLaFicha(slug: string, paginas: readonly DescriptorDePagina[]): PaginaDeLaFicha[] {
+  return paginas.flatMap((p) =>
+    p.ruta.includes("$") || typeof p.miga !== "string"
+      ? []
+      : [
+          {
+            href: `/modulos/${slug}${p.ruta === "/" ? "" : p.ruta}`,
+            titulo: p.miga,
+            escritura: p.permiso === "escribir",
+          },
+        ],
+  );
+}
 
 /** Lo que el montaje lee del contexto del router: el usuario de la sesión, para la guarda de escritura. */
 type ContextoDeMontaje = { sesion: { usuario: () => UsuarioWeb | null } };
@@ -101,11 +121,12 @@ export function rutasDeModulos(
     const hijas: AnyRoute[] = paginas.map((pagina) => rutaDePagina(raizDelModulo, slug, pagina));
     if (!paginas.some((p) => p.ruta === "/")) {
       const Portada = opciones.portada;
+      const enlaces = paginasDeLaFicha(slug, paginas);
       hijas.push(
         createRoute({
           getParentRoute: () => raizDelModulo,
           path: "/",
-          component: () => createElement(Portada, { slug }),
+          component: () => createElement(Portada, { slug, paginas: enlaces }),
         }),
       );
     }

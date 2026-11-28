@@ -22,7 +22,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { FunctionComponent } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "./logica/migas.ts";
-import { conLaCola, MODULOS_CON_PANTALLAS, type ModuloConPantallas, rutasDeModulos } from "./modulos.ts";
+import {
+  conLaCola,
+  MODULOS_CON_PANTALLAS,
+  type ModuloConPantallas,
+  type PaginaDeLaFicha,
+  rutasDeModulos,
+} from "./modulos.ts";
 import { colaDeLaWeb } from "./pwa/cola.ts";
 
 afterEach(cleanup);
@@ -98,8 +104,19 @@ function ConCola({ params, cola }: PropsDePagina & { cola?: ColaSinConexion }) {
   return <h1>{`Captura ${params.id} ${cola === colaDePrueba ? "con la cola de la web" : "sin cola"}`}</h1>;
 }
 
-function Portada({ slug }: { slug: string }) {
-  return <h1>Ficha de {slug}</h1>;
+function Portada({ slug, paginas }: { slug: string; paginas: readonly PaginaDeLaFicha[] }) {
+  return (
+    <>
+      <h1>Ficha de {slug}</h1>
+      <ul aria-label="Páginas del módulo">
+        {paginas.map((p) => (
+          <li key={p.href} data-escritura={p.escritura}>
+            <a href={p.href}>{p.titulo}</a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
 }
 
 function montar(url: string, usuario: UsuarioWeb, modulos: readonly ModuloConPantallas[] = [sucesos]) {
@@ -220,6 +237,22 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
     montar("/modulos/sucesos", concesionario, [soloAlta]);
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Ficha de sucesos");
     expect(migas()).toBe("Todas las líneas › Sucesos y emergencias");
+  });
+
+  it("la ficha de un módulo sin portada enlaza sus páginas sin parámetros, con su miga y si son de escritura", async () => {
+    const sinPortada: ModuloConPantallas = {
+      slug: "sucesos",
+      paginas: sucesos.paginas.filter((p) => p.ruta !== "/"),
+    };
+    montar("/modulos/sucesos", concesionario, [sinPortada]);
+    const lista = await screen.findByRole("list", { name: "Páginas del módulo" });
+    const enlaces = [...lista.querySelectorAll("li")].map((li) => [
+      li.textContent,
+      li.querySelector("a")?.getAttribute("href"),
+      li.getAttribute("data-escritura"),
+    ]);
+    // El expediente pide un id: no se puede enlazar desde la ficha.
+    expect(enlaces).toEqual([["Nuevo suceso", "/modulos/sucesos/nuevo", "true"]]);
   });
 
   it("rechaza un módulo que no está en el catálogo o que se monta dos veces", () => {

@@ -1,7 +1,18 @@
-import { clasesDeBoton, Escritura, EstadoVacio, Insignia, Panel, textoDeMiga, useAlcance } from "@crm/ui";
+import {
+  clasesDeBoton,
+  Escritura,
+  EstadoVacio,
+  Insignia,
+  Panel,
+  puedeEscribir,
+  textoDeMiga,
+  useAlcance,
+  useUsuario,
+} from "@crm/ui";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { AREAS, etapaPorNumero, moduloPorSlug } from "../logica/catalogo.ts";
+import type { PaginaDeLaFicha } from "../modulos.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import { ICONO_DE_MODULO } from "../shell/iconos.ts";
 import "./paginas.css";
@@ -17,15 +28,58 @@ export function PaginaModulo() {
   return <FichaDeModulo slug={slug} />;
 }
 
-/** La ficha de un módulo por su slug: la usa también el montaje (modulos.ts) si el módulo no declara su portada. */
-export function FichaDeModulo({ slug }: { slug: string }) {
+/**
+ * La ficha de un módulo por su slug: la usa también el montaje (modulos.ts) si el módulo no declara su portada. Un
+ * módulo montado sin portada (ambiente, con su app de campo) la recibe con las páginas que se pueden enlazar: la ficha
+ * las lista en lugar del estado vacío, para que se llegue a ellas desde la navegación.
+ */
+export function FichaDeModulo({ slug, paginas = [] }: { slug: string; paginas?: readonly PaginaDeLaFicha[] }) {
   const alcance = textoDeMiga(useAlcance().actual);
+  const escribe = puedeEscribir(useUsuario());
   // La ruta ya rechazó los slugs que no existen (rutas.tsx): acá el módulo siempre está.
   const modulo = moduloPorSlug(slug);
   if (!modulo) return null;
   const etapa = etapaPorNumero(modulo.etapa);
   const area = AREAS.find((a) => a.id === modulo.area);
   const Icono = ICONO_DE_MODULO[modulo.codigo];
+
+  if (paginas.length > 0) {
+    // La CNRT no ve las páginas de carga: la ruta igual le mostraría «solo lectura» (REQ-PLA-006).
+    const visibles = paginas.filter((p) => escribe || !p.escritura);
+    return (
+      <>
+        <EncabezadoPagina
+          titulo={modulo.nombre}
+          bajada={
+            <>
+              {area?.nombre}. Sus pantallas muestran lo de <b>{alcance}</b>, el alcance elegido en la barra.
+            </>
+          }
+        />
+        <div className="modulo">
+          <Panel titulo="Pantallas" alRas>
+            {visibles.length > 0 ? (
+              <ul className="pantallas" aria-label={`Pantallas de ${modulo.nombre}`}>
+                {visibles.map((p) => (
+                  <li key={p.href}>
+                    <a className="pantallas__enlace" href={p.href}>
+                      <span>{p.titulo}</span>
+                      <ChevronRight aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EstadoVacio titulo="Estas pantallas son de carga" icono={Icono ? <Icono /> : undefined}>
+                Tu acceso es de solo lectura: lo que se carga acá lo vas a ver en las consultas del módulo.
+              </EstadoVacio>
+            )}
+          </Panel>
+          <FichaTecnica slug={slug} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -68,27 +122,36 @@ export function FichaDeModulo({ slug }: { slug: string }) {
             cada cambio.
           </EstadoVacio>
         </Panel>
-        <Panel titulo="Ficha del módulo">
-          <dl className="ficha">
-            <div className="ficha__fila">
-              <dt>Código</dt>
-              <dd className="mono">{modulo.codigo}</dd>
-            </div>
-            <div className="ficha__fila">
-              <dt>Fuente principal</dt>
-              <dd>{modulo.fuente}</dd>
-            </div>
-            <div className="ficha__fila">
-              <dt>Desde la demo</dt>
-              <dd>{modulo.desdeLaDemo ?? "Nada: se construye de cero"}</dd>
-            </div>
-            <div className="ficha__fila">
-              <dt>Carpeta</dt>
-              <dd className="mono">{modulo.carpeta}</dd>
-            </div>
-          </dl>
-        </Panel>
+        <FichaTecnica slug={slug} />
       </div>
     </>
+  );
+}
+
+/** De dónde sale el módulo: código, fuente, demo y carpeta. */
+function FichaTecnica({ slug }: { slug: string }) {
+  const modulo = moduloPorSlug(slug);
+  if (!modulo) return null;
+  return (
+    <Panel titulo="Ficha del módulo">
+      <dl className="ficha">
+        <div className="ficha__fila">
+          <dt>Código</dt>
+          <dd className="mono">{modulo.codigo}</dd>
+        </div>
+        <div className="ficha__fila">
+          <dt>Fuente principal</dt>
+          <dd>{modulo.fuente}</dd>
+        </div>
+        <div className="ficha__fila">
+          <dt>Desde la demo</dt>
+          <dd>{modulo.desdeLaDemo ?? "Nada: se construye de cero"}</dd>
+        </div>
+        <div className="ficha__fila">
+          <dt>Carpeta</dt>
+          <dd className="mono">{modulo.carpeta}</dd>
+        </div>
+      </dl>
+    </Panel>
   );
 }

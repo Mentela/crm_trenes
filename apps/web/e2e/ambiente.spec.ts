@@ -84,8 +84,17 @@ test("journey de campo: capturar un punto con foto sin conexión, verlo pendient
 }) => {
   const { api, token } = await ingresarComo(page, "concesionario");
 
-  // 1. La portada del relevamiento, con conexión: nada relevado ni pendiente todavía.
-  await page.goto("/modulos/ambiente/campo");
+  // 1. Desde la página del módulo, que lista sus pantallas, a la portada del relevamiento, con conexión: nada
+  // relevado ni pendiente todavía.
+  await page.goto("/modulos/ambiente");
+  await expect(titulo(page)).toHaveText("Ambiente y social");
+  const pantallas = page.getByRole("list", { name: "Pantallas de Ambiente y social" });
+  await expect(pantallas.getByRole("link")).toHaveText(["Relevamiento de campo", "Capturar punto", "Capturar pasivo"]);
+  await expect(page.getByText("todavía no tiene pantallas")).toHaveCount(0);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  await pantallas.getByRole("link", { name: "Relevamiento de campo" }).click();
+  await expect(page).toHaveURL(/\/modulos\/ambiente\/campo$/);
   await expect(titulo(page)).toHaveText("Relevamiento de campo");
   await expect(page).toHaveTitle("Relevamiento de campo · CRM ferroviario");
   await expect(pestanas(page).getByRole("link", { name: "Relevamiento de campo" })).toHaveAttribute(
@@ -176,8 +185,15 @@ test("si la API rechaza lo capturado sin conexión, el motivo queda junto al reg
   expect(api.altasDePuntos()).toHaveLength(1);
 });
 
-test("la CNRT no captura: las páginas de campo le muestran «solo lectura»", async ({ page }) => {
+test("la CNRT no captura: la página del módulo no le ofrece las de campo, y estas le muestran «solo lectura»", async ({
+  page,
+}) => {
   await ingresarComo(page, "cnrt");
+  await page.goto("/modulos/ambiente");
+  await expect(titulo(page)).toHaveText("Ambiente y social");
+  await expect(page.getByRole("heading", { name: "Estas pantallas son de carga" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Capturar punto" })).toHaveCount(0);
+  await sinViolacionesDeAxe(page);
   for (const ruta of ["/modulos/ambiente/campo", "/modulos/ambiente/campo/punto", "/modulos/ambiente/campo/pasivo"]) {
     await page.goto(ruta);
     await expect(titulo(page)).toHaveText("Tu acceso es de solo lectura");
