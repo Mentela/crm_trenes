@@ -3,7 +3,7 @@ id: T1-59
 titulo: Acceso: esqueleto y SPEC.md, operadores del RNOF, solicitudes y convenios con reloj de 60 días
 etapa: 1
 modulo: modulos/acceso
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-ACC-001, REQ-ACC-005]
 requiere_humano: false
@@ -40,3 +40,9 @@ Crear `modulos/acceso` con los operadores, sus solicitudes de acceso y los conve
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): separación de funciones (hallazgo confirmado: un operador podía aprobar su propia solicitud o cambiar su vinculación).
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): el concesionario inscripto como operador se aprueba con un usuario distinto de quien lo solicitó.
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): el concesionario inscripto como operador se trata con dos usuarios distintos en todas las acciones, no solo en la aprobación.
+- Implementada por el agente de T1-59 (modo autónomo). Plan seguido: dominio puro con tests (alta, marca e inscripción vigente; separación de funciones; reloj y contenido del convenio) → migraciones con triggers de inalterabilidad → casos de uso con auditoría y outbox → rutas con OpenAPI → tests de integración contra PostgreSQL real.
+- Qué quedó: `modulos/acceso` con `SPEC.md`, `src/dominio`, `src/aplicacion`, `src/http` (`crearPluginDeAcceso({ db, concesion, reloj? })`), `src/db`, `src/contratos.ts` (7 eventos versión 1) y `src/worker.ts` (listas vacías). Esquema `acceso` con `operadores`, `vinculaciones` (historial de la marca), `solicitudes` y `convenios`; DELETE y TRUNCATE rechazados, `conservar_hasta` en cada fila, `empresa_id`, `operador_empresa_id` y `linea` inmutables e indexados.
+- Decisiones de la sesión: (1) la autorización por recurso usa `operador_empresa_id` como la empresa del recurso (así el operador ve lo suyo) y `empresa_id` es la del usuario que registró; el acceso abierto no se asigna por ramal, así que un usuario restringido a ramales no ve estos registros. (2) «La concesionaria es el operador» se detecta con `concesion.empresa` (dato nuevo de las dependencias, de la configuración de la app), no con la empresa del usuario. (3) El alta de la concesionaria como operador es de dos pasos: la carga un usuario concesionario y la confirma otro (`POST /acceso/operadores/:id/confirmacion`); hasta entonces sus solicitudes no se aprueban. (4) Una solicitud de una empresa sin alta, con el alta sin confirmar o con la inscripción fuera de vigencia se recibe; aprobarla es un 422 y el rechazo lleva el motivo `sin-inscripcion-vigente` con la falta en el fundamento. (5) El reloj de 60 días se da por cumplido al final del día de la firma de la segunda parte (a tiempo si es hasta el día 60). (6) Las cláusulas se guardan como texto (referencia y síntesis) y la versión del modelo como dato libre hasta T1-80.
+- Para que una persona valide en la PR: la regla de conflicto de interés de la separación de funciones (`modulos/acceso/src/dominio/separacion.ts`).
+- Fuera del alcance de esta tarea (otro módulo): montar el plugin en `apps/api/src/registro.ts` y sumar `concesion.empresa` a la configuración de `apps/api` y `apps/worker`.
+- Verificación: `DATABASE_URL=…/crm_t1_59 pnpm verificar` en verde (lint, tipos, límites, trazabilidad y 1205 tests). Sin pantallas, sin e2e. La revisión con subagentes no se pudo lanzar (la sesión no tiene herramienta de subagentes): se hizo una autorrevisión con los criterios de `revisor-codigo` y `revisor-seguridad`.

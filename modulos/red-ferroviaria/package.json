@@ -6,6 +6,7 @@
   "description": "Red ferroviaria de la concesión: tramos concesionados con su origen en el anexo I, alcance, situación, responsables, capas de atributos, pasos a nivel, obras de arte, jurisdicción e importación de los listados del pliego (PBCG 3.2.2.1; PBCP de cada línea, anexo 1; ADR 0009)",
   "exports": {
     "./contratos": "./src/contratos.ts",
+    "./consultas": "./src/consultas.ts",
     "./http": "./src/http/index.ts",
     "./worker": "./src/worker.ts",
     "./web": "./src/web/index.ts",
@@ -18,6 +19,7 @@
     "@crm/auditoria": "workspace:*",
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "@crm/red": "workspace:*",
     "@crm/ui": "workspace:*",
@@ -30,9 +32,13 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@fastify/swagger": "9.9.5",
     "@tanstack/react-query": "5.108.4",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

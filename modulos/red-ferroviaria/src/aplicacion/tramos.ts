@@ -1,6 +1,7 @@
 // Alta de un tramo concesionado (REQ-RED-001). En una sola transacción: lee la línea del ramal de `plataforma/red`,
-// rechaza un tramo sin origen o superpuesto, lo guarda, lo audita y publica `red-ferroviaria.tramo-registrado`. Si
-// recibe la transacción de otro caso de uso la reusa (`enTransaccion`): todo se confirma o se revierte junto.
+// rechaza un tramo sin origen, superpuesto o que cruza un límite de la concesión, lo guarda, lo audita y publica
+// `red-ferroviaria.tramo-registrado`. Si recibe la transacción de otro caso de uso la reusa (`enTransaccion`): todo
+// se confirma o se revierte junto.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -17,6 +18,7 @@ import {
   tramoSuperpuesto,
   validarTramo,
 } from "../dominio/tramos.ts";
+import { rechazarCruceDeLimite, traducirCruceDeLimite } from "./cruces.ts";
 
 /** Quién escribe: `usuario:<id>`, `sistema:<proceso>` (lo que queda en la auditoría). */
 export type ContextoDeEscritura = { actor: string };
@@ -33,7 +35,10 @@ type FilaDeTramo = {
 };
 
 /** Tramos del ramal, con o sin baja, para buscar superposiciones con el dominio. */
-async function tramosDelRamal(trx: Transaction<Tablas>, ramal: string): Promise<(ExtensionDeTramo & { id: string })[]> {
+export async function tramosDelRamal(
+  trx: Transaction<Tablas>,
+  ramal: string,
+): Promise<(ExtensionDeTramo & { id: string })[]> {
   const { rows } = await sql<FilaDeTramo>`
     select id::text as id, ramal, km_desde::text as km_desde, km_hasta::text as km_hasta,
            vigente_desde::text as vigente_desde, vigente_hasta::text as vigente_hasta
@@ -50,7 +55,7 @@ async function tramosDelRamal(trx: Transaction<Tablas>, ramal: string): Promise<
   }));
 }
 
-const describir = (t: ExtensionDeTramo & { id: string }) =>
+export const describir = (t: ExtensionDeTramo & { id: string }) =>
   `el tramo ${t.id} del ramal ${t.ramal} (km ${t.kmDesde} a ${t.kmHasta}, vigente desde el ${t.vigenteDesde}` +
   `${t.vigenteHasta ? ` hasta el ${t.vigenteHasta}` : ""})`;
 
@@ -80,6 +85,8 @@ export async function registrarTramo<E>(
 
     const superpuesto = buscarSuperpuesto(await tramosDelRamal(trx, tramo.ramal), tramo);
     if (superpuesto) throw tramoSuperpuesto(`Se superpone con ${describir(superpuesto)}`);
+    // REQ-RED-007: ningún tramo concesionado cruza un límite de la concesión.
+    await rechazarCruceDeLimite(trx, tramo);
 
     const id = await insertar(trx, ramal.linea, tramo);
     const registrado: TramoConcesionado = { tramoId: id, linea: ramal.linea, ...tramo };
@@ -121,6 +128,6 @@ async function insertar(trx: Transaction<Tablas>, linea: string, tramo: Tramo): 
     if ((error as { code?: unknown }).code === "23P01") {
       throw tramoSuperpuesto(`Se superpone con otro tramo del ramal ${tramo.ramal} cargado al mismo tiempo`);
     }
-    throw error;
+    throw traducirCruceDeLimite(error);
   }
 }

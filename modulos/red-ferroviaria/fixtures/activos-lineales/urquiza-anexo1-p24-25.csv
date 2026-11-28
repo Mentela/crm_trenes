@@ -1,0 +1,11 @@
+# Extracto del «Listado de Activos Lineales», PBCP Urquiza anexo 1, p. 24–25 (licitación 504/2-0004-LPU26).
+# Fuente de los campos y valores: docs/fuentes/hallazgos/13_PBCP_LU.md (activos lineales): división, corredor, ramal,
+# categoría (U.(B), U.(C), U.34…), km, nombre, conservación (Muy Bueno / Bueno / Regular / Malo), balasto, riel
+# (kg/m), durmientes por km (1.500 a 1.700) y capacidad (14 a 20 t/eje o «No Informa»). La columna `ramal` lleva el
+# código del ramal de la red. Las filas con «cotejar» se armaron con las progresivas del listado de ramales: hay que
+# cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;via;km_desde;km_hasta;longitud;division;corredor;categoria;nombre;conservacion;balasto;perfil_riel;durmientes_por_km;toneladas_por_eje
+24;1;UC;;231,000;350,000;119,000;5;Troncal;U.(B);Concordia – Federal (cotejar);Bueno;Piedra;42,18;1.500;20
+24;2;UC;;350,000;500,000;150,000;5;Troncal;U.(B);Federal – Santo Tomé (cotejar);Regular;Piedra;37;1.500;No Informa
+25;1;U2;;3,350;22,028;18,678;3;Salto Grande;U.(C);Concordia – Salto Grande (cotejar);;Ripio;32,27;;14
+25;2;U34;;45,200;45,200;0,000;3;Ramal;U.34;Fila de longitud cero (cotejar);Malo;Tierra;27,28;1.500;14

@@ -1,0 +1,29 @@
+{
+  "name": "@crm/acceso",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Acceso abierto: operadores inscriptos en el RNOF con su marca de vinculación, solicitudes de acceso y convenios de circulación con el reloj de 60 días (contrato 7.2.1.1, 7.2.3.4 y 7.2.5.1)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/plazos": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5"
+  }
+}

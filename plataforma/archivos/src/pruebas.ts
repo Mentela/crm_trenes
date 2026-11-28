@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setTimeout as esperar } from "node:timers/promises";
 import { promisify } from "node:util";
+import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 
 const ejecutar = promisify(execFile);
 
@@ -33,16 +34,34 @@ type Opciones = {
   entorno?: Record<string, string | undefined>;
   /** Ejecutable de Docker (para probar el error sin Docker). */
   docker?: string;
-  /** Cuánto esperar a que MinIO responda /minio/health/ready, sin contar la descarga de la imagen. */
+  /** Cuánto esperar a que MinIO responda /minio/health/ready y acepte un pedido firmado, sin contar la descarga de la imagen. */
   esperaMs?: number;
 };
 
-async function listo(endpoint: string): Promise<boolean> {
+// /minio/health/ready puede responder 200 antes de que MinIO termine de cargar las credenciales del root: en un
+// runner cargado (CI corre muchas suites a la vez) el primer pedido firmado falla con un error que el SDK no
+// reconoce (UnknownError). Por eso MinIO queda listo recién cuando, además, acepta un pedido firmado.
+async function listo(endpoint: string, accessKeyId: string, secretAccessKey: string): Promise<boolean> {
   try {
     const respuesta = await fetch(`${endpoint}/minio/health/ready`);
-    return respuesta.ok;
+    if (!respuesta.ok) return false;
   } catch {
     return false;
+  }
+  const s3 = new S3Client({
+    endpoint,
+    region: "us-east-1",
+    forcePathStyle: true,
+    credentials: { accessKeyId, secretAccessKey },
+    maxAttempts: 1,
+  });
+  try {
+    await s3.send(new ListBucketsCommand({}));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    s3.destroy();
   }
 }
 
@@ -106,7 +125,8 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
   const endpoint = `http://${puerto.trim().split(/\r?\n/)[0]}`;
   const limite = Date.now() + esperaMs;
   while (Date.now() < limite) {
-    if (await listo(endpoint)) return { endpoint, accessKeyId, secretAccessKey, contenedor, detener };
+    if (await listo(endpoint, accessKeyId, secretAccessKey))
+      return { endpoint, accessKeyId, secretAccessKey, contenedor, detener };
     await esperar(250);
   }
 

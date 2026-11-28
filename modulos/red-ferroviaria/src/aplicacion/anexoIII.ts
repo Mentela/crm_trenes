@@ -1,0 +1,237 @@
+// Importación de las tablas de clase de vía del anexo III del técnico (REQ-RED-008 y REQ-RED-009), con el informe de
+// carga de los listados (REQ-RED-004, T1-05). En una sola transacción, con un candado por línea y uno por cada ramal
+// que toca: lee la planilla con la columna de la clase exigida que corresponde a la línea, decide con el dominio qué se
+// carga, qué se observa y qué se rechaza, agrega los rechazos que salen de la base (ramal que no está en la red o es de
+// otra línea, superposición con un segmento ya cargado, fila ya cargada con otros datos), guarda la importación con su
+// informe, registra un cambio con la fila del anexo como fundamento (REQ-RED-033), guarda cada fila y sus segmentos
+// por capa, audita y publica `red-ferroviaria.anexo-iii-importado`.
+//
+// Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del anexo es una sola por línea, página y fila;
+// volver a importar el mismo archivo no carga nada nuevo y da el mismo informe.
+import { createHash } from "node:crypto";
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { TablasDeRed } from "@crm/red";
+import { type DatosAnexoIIIImportado, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import {
+  analizarAnexoIII,
+  cerrarInformeDelAnexoIII,
+  type FilaDelAnexoIII,
+  type InformeDelAnexoIII,
+} from "../dominio/anexoIII.ts";
+import { type Capa, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
+import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos } from "./capas.ts";
+import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
+import type { ContextoDeEscritura } from "./tramos.ts";
+
+type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
+
+export type ResultadoDelAnexoIII = {
+  importacionId: string;
+  /** SHA-256 del contenido. */
+  huella: string;
+  informe: InformeDelAnexoIII;
+  /** Segmentos de todas las capas cargados por esta importación (0 si el archivo ya estaba cargado). */
+  segmentosNuevos: number;
+};
+
+/** Lo que identifica a una fila del anexo III cargada: con esto se reconoce la misma fila en otra importación. */
+const datosDeLaFila = (f: FilaDelAnexoIII) => ({
+  codigoDeRamal: f.codigoDeRamal,
+  ramal: f.ramal,
+  sector: f.sector,
+  via: f.via,
+  kmDesde: f.kmDesde,
+  kmHasta: f.kmHasta,
+  longitudImpresa: f.longitudImpresa,
+  valores: f.valores,
+});
+
+/** JSON con las claves ordenadas: dos objetos con los mismos datos dan el mismo texto (jsonb reordena las claves). */
+export function canonico(valor: unknown): string {
+  if (Array.isArray(valor)) return `[${valor.map(canonico).join(",")}]`;
+  if (typeof valor === "object" && valor !== null) {
+    const entradas = Object.entries(valor).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entradas.map(([k, v]) => `${JSON.stringify(k)}:${canonico(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(valor);
+}
+
+/** Los segmentos de una fila, uno por capa, desde la vigencia de la importación. */
+const segmentosDeLaFila = (f: FilaDelAnexoIII, vigenteDesde: string) =>
+  (Object.entries(f.valores) as [Capa, SegmentoDeCapa["valor"]][]).map(
+    ([capa, valor]) =>
+      ({
+        capa,
+        ramal: f.ramal,
+        via: f.via,
+        kmDesde: f.kmDesde,
+        kmHasta: f.kmHasta,
+        valor,
+        vigenteDesde,
+        vigenteHasta: null,
+      }) as SegmentoDeCapa,
+  );
+
+/**
+ * Importa las tablas de clase de vía del anexo III de una línea y devuelve el informe de la carga. Rechaza una entrada
+ * inválida o una línea sin tabla en el anexo (`importacion-invalida`, 422), un archivo sin el encabezado de la línea
+ * (`planilla-invalida`, 422) y una línea que no está en la red (404). Las filas con problemas no frenan la importación:
+ * quedan en el informe.
+ */
+export async function importarAnexoIII<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDeImportacion,
+  contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
+): Promise<ResultadoDelAnexoIII> {
+  const { linea, archivo, contenido, vigenteDesde } = validarImportacion(entrada);
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
+
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    // Dos importaciones de la misma línea en paralelo se ordenan: la segunda ve lo que confirmó la primera.
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.importacion/${linea}`}, 0))`.execute(
+      trx,
+    );
+    const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
+    if (!existe) throw noEncontrado("Línea", linea);
+
+    const analizado = analizarAnexoIII({ linea, archivo, contenido });
+    const ramales = [...new Set(analizado.filas.map((f) => f.ramal))].sort();
+    const lineaDeRamal = new Map<string, string>();
+    if (ramales.length > 0) {
+      for (const r of await trx
+        .selectFrom("red.ramales")
+        .select(["id", "linea"])
+        .where("id", "in", ramales)
+        .execute()) {
+        lineaDeRamal.set(r.id, r.linea);
+      }
+    }
+    // Los ramales de la línea se bloquean en orden (sin abrazo mortal con un alta de segmento en paralelo).
+    for (const ramal of ramales) if (lineaDeRamal.get(ramal) === linea) await bloquearCapasDelRamal(trx, ramal);
+    const yaCargadas = await filasYaCargadas(trx, linea);
+
+    const posteriores: RechazoPosterior[] = [];
+    const rechazar = (f: FilaDelAnexoIII, motivo: RechazoPosterior["motivo"], detalle: string) =>
+      posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
+    const nuevas = new Set<number>();
+    const segmentosCargados = new Map<string, Awaited<ReturnType<typeof leerSegmentos>>>();
+    for (const f of analizado.filas) {
+      const lineaDelRamal = lineaDeRamal.get(f.ramal);
+      if (lineaDelRamal === undefined) {
+        rechazar(f, "ramal-desconocido", `El ramal ${f.ramal} no está en la red: se carga con el listado de ramales`);
+        continue;
+      }
+      if (lineaDelRamal !== linea) {
+        rechazar(f, "ramal-de-otra-linea", `El ramal ${f.ramal} es de la línea ${lineaDelRamal}, no de ${linea}`);
+        continue;
+      }
+      const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada) {
+        if (cargada.datos !== canonico(datosDeLaFila(f))) {
+          rechazar(
+            f,
+            "fila-ya-cargada-con-otros-datos",
+            `La fila ${f.origen.fila} de la página ${f.origen.pagina} ya está cargada (importación ` +
+              `${cargada.importacion_id}) con otros datos`,
+          );
+        }
+        continue;
+      }
+      // REQ-RED-008: dos segmentos de la misma capa no se superponen, tampoco con los ya cargados.
+      if (!segmentosCargados.has(f.ramal)) {
+        segmentosCargados.set(f.ramal, await leerSegmentos(trx, sql<boolean>`s.ramal = ${f.ramal}`));
+      }
+      const existentes = segmentosCargados.get(f.ramal) ?? [];
+      const superpuesto = existentes.find((s) =>
+        segmentosDeLaFila(f, vigenteDesde).some((n) => seSuperponenSegmentos(s, n)),
+      );
+      if (superpuesto) {
+        rechazar(
+          f,
+          "superposicion",
+          `Se superpone con el segmento ${superpuesto.segmentoId} de ${superpuesto.capa} del ramal ${f.ramal} ya ` +
+            `cargado (km ${formatearKm(superpuesto.kmDesde)} a ${formatearKm(superpuesto.kmHasta)})`,
+        );
+        continue;
+      }
+      nuevas.add(f.lineaDelArchivo);
+    }
+
+    const { filas, informe } = cerrarInformeDelAnexoIII(analizado, posteriores);
+    const importacion = await sql<{ id: string }>`
+      insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
+      values (${linea}, 'anexo-iii', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,
+              ${contexto.actor})
+      returning id::text as id`.execute(trx);
+    const importacionId = importacion.rows[0]?.id as string;
+
+    let segmentosNuevos = 0;
+    let cambioId: string | null = null;
+    for (const f of filas) {
+      if (!nuevas.has(f.lineaDelArchivo)) continue;
+      // REQ-RED-033: los segmentos de la importación se respaldan en el anexo III (un cambio por importación).
+      cambioId ??= await insertarCambio(trx, `importacion/${importacionId}`, "anexo-iii", {
+        vigenteDesde,
+        acto: null,
+        actoFecha: null,
+        fundamento: `Técnico anexo III, tablas de clase de vía de ${linea} (${archivo})`,
+        autor: contexto.actor,
+        retroactivo: vigenteDesde < hoy,
+      });
+      const filaId = await guardarFila(trx, linea, importacionId, f);
+      for (const segmento of segmentosDeLaFila(f, vigenteDesde)) {
+        await insertarSegmento(trx, { ...segmento, linea, cambioId, filaDelAnexoIIIId: filaId, segmentoId: null });
+        segmentosNuevos += 1;
+      }
+    }
+
+    const datos: DatosAnexoIIIImportado = {
+      importacionId,
+      linea,
+      archivo,
+      huella,
+      vigenteDesde,
+      filas: informe.filas,
+      segmentosNuevos,
+    };
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "crear",
+      recurso: `red-ferroviaria.importacion/${importacionId}`,
+      despues: datos,
+    });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.anexoIIIImportado, datos });
+    return { importacionId, huella, informe, segmentosNuevos };
+  });
+}
+
+async function filasYaCargadas(
+  trx: Transaction<Tablas>,
+  linea: string,
+): Promise<Map<string, { datos: string; importacion_id: string }>> {
+  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
+    select pagina, fila, datos, importacion_id::text as importacion_id
+      from red_ferroviaria.filas_del_anexo_iii
+     where linea = ${linea}`.execute(trx);
+  return new Map(
+    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
+  );
+}
+
+async function guardarFila(trx: Transaction<Tablas>, linea: string, importacionId: string, f: FilaDelAnexoIII) {
+  const { rows } = await sql<{ id: string }>`
+    insert into red_ferroviaria.filas_del_anexo_iii (linea, archivo, pagina, fila, texto, datos, observaciones,
+           importacion_id)
+    values (${linea}, ${f.origen.archivo}, ${f.origen.pagina}, ${f.origen.fila}, ${f.texto},
+            ${JSON.stringify(datosDeLaFila(f))}::jsonb, ${f.observaciones}::text[], ${importacionId}::bigint)
+    returning id::text as id`.execute(trx);
+  return (rows[0] as { id: string }).id;
+}

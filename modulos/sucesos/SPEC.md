@@ -8,7 +8,7 @@ Paquete `@crm/sucesos`, esquema `sucesos`. Registra los accidentes e incidencias
 | --- | --- |
 | `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos y clasificación (`catalogos.ts`, `clasificacion.ts`), once datos del aviso inicial (`avisoInicial.ts`), derivación de avisos (`derivacion.ts`) y motivos de hecho relevante (`hechoRelevante.ts`) |
 | `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento |
-| `src/http/` | `crearPluginDeSucesos(dependencias)`: el plugin de Fastify que monta `apps/api` |
+| `src/http/` | `crearPluginDeSucesos(dependencias)`: el plugin de Fastify que monta `apps/api`. Las dependencias (`DependenciasDeSucesos`) son la base, las fechas de la concesión y el puerto `consultasDeRed` de red ferroviaria (ADR 0009 §2), más un calendario administrativo opcional |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/sucesos` |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
@@ -18,6 +18,9 @@ Paquete `@crm/sucesos`, esquema `sucesos`. Registra los accidentes e incidencias
 
 - Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`sucesos.rechazar_borrado()`, migración `0001-inalterabilidad.sql`): se conserva durante la concesión y 10 años más (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y su fecha de conservación: `conservar_hasta`, que calcula `conservarHasta({ finDeConcesion, aniosDeConservacion })` de `src/dominio/conservacion.ts` (10 años o más, de la configuración de la app) y que la base deja extender pero no acortar.
 - Tablas (`db/migraciones/0002-suceso.sql`, tipos en `src/db/esquema.ts`): `sucesos` (la raíz, con `empresa_id`, `linea`, `ramal` y `km`, índice por los tres primeros y número único por empresa), y las que cuelgan de ella por `suceso_id`: `personas_del_suceso`, `relojes_del_suceso`, `avisos_del_suceso` y `comunicaciones_del_suceso`. Las hijas no repiten empresa ni ubicación: se autorizan cargando el suceso, y la base no deja pasarlas a otro suceso ni cambiar la empresa del suceso. Una comunicación no cambia lo comunicado: solo se completan una vez la hora de envío y la constancia.
+- Alta y edición (`db/migraciones/0005-alta-del-suceso.sql`, T1-22; casos de uso en `src/aplicacion/sucesos.ts`): el suceso guarda además si la ubicación cae fuera de la concesión a la fecha del suceso (`fuera_de_la_concesion`, con `tramo_id` si está dentro; lo responde `ConsultasDeRed.tramo` dentro de la transacción, y fuera de la concesión no se rechaza), las marcas de incendio, derrame y daño ambiental, la no conformidad o deficiencia de seguridad (va al registro `sgso`; nunca un accidente) y los datos faltantes de los once (`datos_faltantes`). La base no deja un suceso «informado» con datos faltantes. El número visible es correlativo por empresa, línea y año del suceso (`BEL-2027-0001`, `dominio/numeracion.ts`). El conductor y el jefe de tren van a `personas_del_suceso` (uno por rol). Los relojes que corren (`dominio/relojes.ts`) quedan en `relojes_del_suceso`; una edición recalcula los abiertos y descarta, con ese fundamento, los que ya no corresponden.
+- Expediente (`db/migraciones/0003-expediente.sql`): `expedientes_del_suceso` (uno por suceso), `documentos_del_suceso` (el tipo de `dominio/expediente.ts`, inalterable), `versiones_de_documento` (contenido y huella SHA-256, numeradas 1, 2, 3… sin saltos; la corrección desde la segunda dice su motivo), `firmas_de_documento` (cargo que firma y huella de lo firmado; una por cargo y versión, siempre sobre la vigente), `medidas_del_suceso` (origen, responsable, vencimiento y estado; «verificada» exige la evaluación de eficacia) y `evidencias_del_suceso` (clave y versión en `@crm/archivos`, huella SHA-256, autor como identificador, hora de captura con su origen y hora de carga). Todas cuelgan del suceso por `suceso_id`, con clave foránea compuesta cuando además cuelgan de un documento, una versión o una medida. Una versión firmada no se modifica: corregir es agregar la siguiente y la anterior queda con sus firmas. Documentos, firmas y evidencias no admiten ningún UPDATE salvo extender `conservar_hasta`.
+- Plan de respuesta ante emergencias (`db/migraciones/0004-plan-de-respuesta.sql`, T1-33; reglas en `src/dominio/planDeRespuesta.ts`, casos de uso en `src/aplicacion/`): `versiones_del_pre` (cada revisión es una versión numerada por empresa y línea, con fecha, motivo, responsable y vigencia; la comunicación a la CNRT y su constancia se completan una sola vez y lo revisado no cambia), `coordinaciones_del_pre` (una por operador y versión, con constancia; inalterable), `cambios_significativos_del_pre` (abren una revisión pendiente hasta que una versión los nombra en `cambios_atendidos`; inalterables), `simulacros_del_pre` (ramal y km, escenario, participantes, resultados y acciones derivadas con evidencia), `personal_del_pre` (padrón del personal operativo y jerárquico, marcado `reservado`), `capacitaciones_del_pre` (asistentes como legajos, columna `reservado`) y `avisos_del_pre` (los avisos de los relojes, uno por empresa, línea, tipo, estado y referencia). Son registros de toda la línea (`empresa_id` y `linea`) salvo el simulacro, que lleva además `ramal` y `km`. Sin versión propia comunicada rige el PRE del anexo 1 (SO-001 y SO-PE-001). La revisión y el simulacro vencen a los 12 meses del último (o de la toma de posesión) y avisan 30 días antes (configurable); al cerrar el año sale el aviso del personal sin capacitación. Lo corre la tarea `sucesos.relojes-del-plan-de-respuesta` de `crearTareasDeSucesos` (`src/worker.ts`). La tarea mira las empresas y líneas con algún registro del plan y, además, las obligadas que la app pasa en `concesion.obligadasAlPlan` (la concesionaria en cada línea): una línea obligada sin ningún registro también recibe los avisos de revisión y simulacro desde la TdP.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - Los datos personales reservados (testigos, víctimas, legajos de salud; Ley 25.326) van en `personas_del_suceso` (comentario `reservado`, fuera de la exportación general; el conductor y el jefe de tren también), nunca en el suceso, y nunca salen en un evento salvo en una ruta declarada en `reservados`.
 
@@ -58,6 +61,8 @@ Lo publica el alta (T1-22). Lo usan el boletín de novedades (BOL, REQ-SUC-003),
 | `victimas` | `{ fatales, heridosGraves, heridosLeves }` (enteros) | Cantidades, sin identidades |
 | `interrumpe` | boolean | Interrumpe la circulación |
 | `afectaViaPrincipal` | boolean \| null | Dato 6 del aviso; null si todavía no se sabe |
+| `fueraDeLaConcesion` | boolean | La ubicación cae fuera de la concesión a la fecha del suceso (según red ferroviaria, REQ-RED-001) |
+| `marcas` | `{ incendio, derrame, danoAmbiental }` (booleanos) | Marcas del suceso; las usan ambiente y el boletín |
 | `datosFaltantes` | string[] | Ids de los once datos mínimos que faltan (`fecha_hora`, `tren`, `conductor`, `origen_destino`, `lugar`, `via_principal`, `magnitud`, `danos_via`, `clima`, `acceso_vehicular`, `otros_datos`) |
 | `motivosDeHechoRelevante` | string[] | Motivos sugeridos de hecho relevante (contrato 24.3.1) |
 
@@ -69,7 +74,7 @@ Lo publica cada cambio del suceso (edición, paso a informado, reclasificación)
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
-| `cambios` | string[] | Campos de la foto que cambiaron |
+| `cambios` | string[] | Campos del suceso que cambiaron (de la foto o de los once datos del aviso; `conductor` y `jefeTren` solo por nombre de campo, nunca con su valor) |
 
 Reservados: ninguno.
 
@@ -120,3 +125,87 @@ Lo publica un suceso de colisión con persona con el conductor identificado (REQ
 | `conductor` | `{ legajo }` | Legajo del conductor |
 
 Reservados: `conductor`. Los handlers internos lo reciben; una entrega externa (webhook) nunca.
+
+### `sucesos.version-del-pre-registrada` · versión 1
+
+Lo publica el alta de una versión del PRE: cada revisión (REQ-SUC-020; contrato 7.6.2.3). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `versionId` | string | Id de la versión |
+| `empresaId`, `linea` | string | Empresa y línea del PRE |
+| `numero` | integer | 1, 2, 3… por empresa y línea |
+| `revisadaEl`, `vigenteDesde` | string | `AAAA-MM-DD` |
+| `motivo`, `responsable` | string | De la revisión |
+| `cambiosAtendidos` | string[] | Cambios significativos que la revisión atiende |
+
+Reservados: ninguno.
+
+### `sucesos.version-del-pre-comunicada` · versión 1
+
+Lo publica la comunicación de una versión a la CNRT (REQ-SUC-019; contrato 7.6.2.1): desde ahí puede regir. Datos: `versionId`, `empresaId`, `linea`, `numero`, `comunicadaEl` y `vigenteDesde` (`AAAA-MM-DD`). Reservados: ninguno.
+
+### `sucesos.coordinacion-del-pre-registrada` · versión 1
+
+Lo publica la coordinación de una versión con un operador (REQ-SUC-019; contrato 7.6.2.2). Datos: `versionId`, `coordinacionId`, `empresaId`, `linea`, `operador` y `coordinadaEl`. Reservados: ninguno.
+
+### `sucesos.cambio-significativo-registrado` · versión 1
+
+Lo publica el registro de un cambio significativo en la infraestructura o la operación, que abre una revisión pendiente del PRE (REQ-SUC-020; técnico 8.1.4). Datos: `cambioId`, `empresaId`, `linea`, `tipo` (`infraestructura` \| `operacion`) y `ocurridoEl`. Reservados: ninguno.
+
+### `sucesos.simulacro-registrado` · versión 1
+
+Lo publica el alta de un simulacro (REQ-SUC-021; contrato 7.6.2.4). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `simulacroId` | string | Id del simulacro |
+| `empresaId`, `linea`, `ramal` | string | Empresa y ubicación |
+| `km` | number | Kilómetro |
+| `fecha` | string | `AAAA-MM-DD` |
+| `escenario` | string | Lo que se simuló |
+| `participantes` | `{ tipo, nombre }[]` | Operadores, organismos o personal propio, como empresas u organismos, nunca personas |
+| `accionesPendientes` | integer | Acciones derivadas sin cumplir |
+| `version` | integer | Versión del registro |
+
+Reservados: ninguno.
+
+### `sucesos.simulacro-actualizado` · versión 1
+
+Lo publica cada edición de un simulacro. Datos: los de `sucesos.simulacro-registrado` más `cambios` (campos que cambiaron). Reservados: ninguno.
+
+### `sucesos.personal-del-pre-actualizado` · versión 1
+
+Lo publican el alta y cada cambio del padrón del personal alcanzado por la capacitación (REQ-SUC-022). Sin legajo ni nombre. Datos: `personalId`, `empresaId`, `linea`, `categoria` (`operativo` \| `jerarquico`), `activo` y `version`. Reservados: ninguno.
+
+### `sucesos.capacitacion-registrada` · versión 1
+
+Lo publica el alta de una capacitación en el PRE (REQ-SUC-022; técnico 8.1.7 inc. 3). Los asistentes van como cantidad, nunca sus legajos. Datos: `capacitacionId`, `empresaId`, `linea`, `fecha`, `contenido`, `instructor`, `cantidadDeAsistentes` y `version`. Reservados: ninguno.
+
+### `sucesos.capacitacion-actualizada` · versión 1
+
+Lo publica cada edición de una capacitación. Datos: los de `sucesos.capacitacion-registrada` más `cambios`. Reservados: ninguno.
+
+### `sucesos.alerta-del-pre` · versión 1
+
+Lo publica la tarea programada de los relojes del plan, una sola vez por empresa, línea, tipo, estado y referencia: revisión anual o simulacro por vencer o vencidos (REQ-SUC-020 y REQ-SUC-021) y, cerrado el año calendario, personal sin capacitación (REQ-SUC-022). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `empresaId`, `linea` | string | Empresa y línea |
+| `tipo` | `revision` \| `simulacro` \| `capacitacion` | Qué reloj |
+| `estado` | `por_vencer` \| `vencido` \| `sin_capacitacion` | Estado que se avisa |
+| `vence` | string \| null | Vencimiento del reloj (revisión y simulacro) |
+| `anio` | integer \| null | Año cerrado (capacitación) |
+| `sinCapacitacion` | integer \| null | Cuántas personas no tuvieron capacitación ese año; la lista sale de `GET /sucesos/plan-de-respuesta/capacitaciones/faltantes` |
+
+Reservados: ninguno.
+
+## Rutas del suceso
+
+Bajo `/sucesos` (T1-22), con `config.permiso` `sucesos.suceso`: `GET /sucesos` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `estado`, `despuesDe` y `limite`), `POST /sucesos` (alta), `GET /sucesos/:id` (con sus relojes), `PATCH /sucesos/:id` (edición con `version`; 409 si cambió) y `POST /sucesos/:id/informar` (paso a «informado», 422 con los datos faltantes). El alta exige hora del suceso, hora de conocimiento, ramal y km (422 con todo lo que falta), toma la empresa del usuario y rechaza una línea o un ramal fuera de su alcance (404). La consulta, la edición y el informe cargan el suceso y llaman `exigir`: otra empresa u otro ramal reciben 404. En la edición la empresa no cambia nunca, y una línea o un ramal nuevos también pasan por `exigir`. El conductor y el jefe de tren entran por el cuerpo (`{ nombre, legajo }`) pero nunca salen en la respuesta.
+
+## Rutas del plan de respuesta
+
+Bajo `/sucesos/plan-de-respuesta` (T1-33), cada una con `config.permiso` (`sucesos.plan-de-respuesta`, `sucesos.simulacro`, `sucesos.personal-del-pre` y `sucesos.capacitacion`): `GET situacion?linea=` (qué PRE rige, relojes y revisiones pendientes), `versiones` (listado, alta, lectura, `POST :id/comunicacion` y `POST :id/coordinaciones`), `cambios-significativos`, `simulacros` (listado, alta, lectura y edición), `personal` (padrón: listado, alta y edición) y `capacitaciones` (listado, alta, lectura, edición, `GET faltantes?anio=` y `GET exportacion?anio=&formato=csv`). El alta toma la empresa del usuario; leer o escribir un registro de otra empresa, línea o ramal responde 404; la exportación del registro anual lleva datos personales y queda en la auditoría.
+

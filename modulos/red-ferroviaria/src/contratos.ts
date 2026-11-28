@@ -1,16 +1,173 @@
 // Lo único que otro módulo puede importar de red ferroviaria (ADR 0001 y 0009): los eventos que publica, con su
-// nombre, versión y forma, y los tipos públicos de los tramos. Solo tipos, constantes, interfaces de puertos y
-// funciones puras de `dominio/`; nunca la implementación (el puerto `ConsultasDeRed` llega con T1-04). La
-// documentación de cada evento está en SPEC.md.
+// nombre, versión y forma, los tipos públicos de la red y el puerto de consulta `ConsultasDeRed` (ADR 0009 §2). Solo
+// tipos, constantes, interfaces de puertos y funciones puras de `dominio/`; nunca la implementación, que está en
+// `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
-import type { FechaCivil, OrigenDelTramo } from "./dominio/tramos.ts";
+import type { Coordenada, Coordenadas } from "@crm/red";
+import type { QueryExecutorProvider } from "kysely";
+import type { CategoriaDeActivo, ClaseDeActivo, UbicacionDelActivo, Vinculo } from "./dominio/activos.ts";
+import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
+import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
+import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
+import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
+import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
+import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
+import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
+import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
+import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
+import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
+import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
+export type {
+  CategoriaDeActivo,
+  ClaseDeActivo,
+  FilaDelTablero,
+  TipoDeVinculo,
+  UbicacionDelActivo,
+  Vinculo,
+} from "./dominio/activos.ts";
+export {
+  CATEGORIAS_DE_ACTIVO,
+  CLASES_DE_ACTIVO,
+  CLASES_REGISTRABLES,
+  TAXONOMIA_DE_ACTIVOS,
+  TIPOS_DE_VINCULO,
+} from "./dominio/activos.ts";
+export type {
+  CampoDeSuperestructura,
+  CampoDeSuperestructuraSinDato,
+  SuperestructuraSinDato,
+  SuperestructuraSinDatoPorLinea,
+} from "./dominio/activosLineales.ts";
+export { CAMPOS_DE_SUPERESTRUCTURA } from "./dominio/activosLineales.ts";
+export type { AutoridadVial, NivelDeAutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
+export { NIVELES_DE_AUTORIDAD_VIAL, SENALES_DEL_PASO } from "./dominio/autoridadVial.ts";
+export type {
+  CampoSinDato,
+  Capa,
+  ClaseDeVia,
+  HuecoDeCapa,
+  HuecosDeCapaPorLinea,
+  Intervencion,
+  Regimen,
+  SinDato,
+  ValorDeClase,
+  ValoresDeCapa,
+  Via,
+} from "./dominio/capas.ts";
+export { CAPAS, CLASES_DE_VIA, INTERVENCIONES, REGIMENES, SIN_DATO, VIAS } from "./dominio/capas.ts";
+export type {
+  BrechaDeClase,
+  ClaseMeta,
+  CriterioDeLaMeta,
+  EstadoDeLaClase,
+  EstadoDelSegmento,
+  ObraComprometida,
+} from "./dominio/claseDeVia.ts";
+export { plazoParaLaClaseExigida } from "./dominio/claseDeVia.ts";
+export type { CondicionLegal, CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/condicionLegal.ts";
+export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
+export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
+export type { TipoDeLimite } from "./dominio/limites.ts";
+export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
+export type {
+  AlcanceDeLaObra,
+  Calificacion,
+  CalificacionFechada,
+  CampoDeObra,
+  CampoDeObraDeArte,
+  CampoDeObraSinDato,
+  CodigoDeEstado,
+  ComponenteDeObra,
+  DatosDeObraDeArte,
+  EstadoDeComponente,
+  OrigenDeCalificacion,
+  Tablero,
+  TipoDeObraDeArte,
+} from "./dominio/obrasDeArte.ts";
+export {
+  CALIFICACIONES,
+  CAMPOS_DE_OBRA_DE_ARTE,
+  CODIGOS_DE_ESTADO,
+  COMPONENTES_DE_OBRA,
+  ORIGENES_DE_CALIFICACION,
+  TABLEROS,
+  TIPOS_DE_OBRA_DE_ARTE,
+} from "./dominio/obrasDeArte.ts";
+export type {
+  AtributosDelPaso,
+  CampoDePaso,
+  CampoDePasoANivel,
+  CampoDePasoSinDato,
+  CaracterDePaso,
+  DatosFijosDelPaso,
+  ProteccionDePaso,
+  TipoDePaso,
+} from "./dominio/pasosANivel.ts";
+export {
+  CAMPOS_DE_PASO_A_NIVEL,
+  CARACTERES_DE_PASO,
+  PROTECCIONES_DE_PASO,
+  TIPOS_DE_PASO,
+} from "./dominio/pasosANivel.ts";
+export type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
+export { TIPOS_DE_PUNTO } from "./dominio/puntos.ts";
+export type {
+  AutorizacionDelConcedente,
+  FuncionDeResponsable,
+  TipoDeResponsable,
+} from "./dominio/responsables.ts";
+export {
+  EMPRESA_CONCESIONARIA,
+  FUNCIONES_DE_RESPONSABLE,
+  TIPOS_DE_RESPONSABLE,
+} from "./dominio/responsables.ts";
+export type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
+export {
+  SITUACIONES_DE_TRAMO,
+  SITUACIONES_NO_OPERATIVAS,
+  SITUACIONES_OPERATIVAS,
+} from "./dominio/situacion.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
+export type { CambioConVigencia } from "./dominio/vigencia.ts";
+export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
+  progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
+  limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
+  jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
+  listadoImportado: { tipo: "red-ferroviaria.listado-importado", version: 1 },
+  situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
+  responsableAsignado: { tipo: "red-ferroviaria.responsable-asignado", version: 1 },
+  responsableDadoDeBaja: { tipo: "red-ferroviaria.responsable-dado-de-baja", version: 1 },
+  segmentoDeCapaRegistrado: { tipo: "red-ferroviaria.segmento-de-capa-registrado", version: 1 },
+  claseDeViaCambiada: { tipo: "red-ferroviaria.clase-de-via-cambiada", version: 1 },
+  anexoIIIImportado: { tipo: "red-ferroviaria.anexo-iii-importado", version: 1 },
+  activosLinealesImportados: { tipo: "red-ferroviaria.activos-lineales-importados", version: 1 },
+  zonaRegistrada: { tipo: "red-ferroviaria.zona-registrada", version: 1 },
+  limitesDeZonaCambiados: { tipo: "red-ferroviaria.limites-de-zona-cambiados", version: 1 },
+  cargaDeZonasCerrada: { tipo: "red-ferroviaria.carga-de-zonas-cerrada", version: 1 },
+  puntoRegistrado: { tipo: "red-ferroviaria.punto-registrado", version: 1 },
+  coordenadasDelAnexo2Importadas: { tipo: "red-ferroviaria.coordenadas-del-anexo-2-importadas", version: 1 },
+  desvioParticularRegistrado: { tipo: "red-ferroviaria.desvio-particular-registrado", version: 1 },
+  desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
+  pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
+  atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
+  condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
+  accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
+  pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
+  autoridadVialDePasoAsignada: { tipo: "red-ferroviaria.autoridad-vial-de-paso-asignada", version: 1 },
+  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 1 },
+  obrasDeArteImportadas: { tipo: "red-ferroviaria.obras-de-arte-importadas", version: 1 },
+  obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
+  activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
+  ejeRegistrado: { tipo: "red-ferroviaria.eje-registrado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -31,5 +188,993 @@ export type DatosTramoRegistrado = TramoConcesionado;
 
 export type EventoTramoRegistrado = Evento<"red-ferroviaria.tramo-registrado", DatosTramoRegistrado>;
 
+/**
+ * Una versión de un tramo (REQ-RED-003 y REQ-RED-033): todas las de un tramo comparten `tramoId` (el id de la
+ * primera) y no rigen a la vez. `cambio` es el cambio que la creó, con su acto o fundamento, autor y marca de
+ * retroactivo; `null` en la primera versión, que sale del alta (su origen es el anexo I o el acto de afectación).
+ */
+export type VersionDeTramo = TramoConcesionado & {
+  versionId: string;
+  cambio: CambioConVigencia | null;
+};
+
+/** Progresivas de una versión, en los datos de `red-ferroviaria.progresivas-cambiadas`. */
+export type ProgresivasDeVersion = Pick<
+  VersionDeTramo,
+  "versionId" | "kmDesde" | "kmHasta" | "vigenteDesde" | "vigenteHasta"
+>;
+
+export type DatosProgresivasCambiadas = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  anterior: ProgresivasDeVersion;
+  nueva: ProgresivasDeVersion;
+  cambio: CambioConVigencia;
+};
+
+export type EventoProgresivasCambiadas = Evento<"red-ferroviaria.progresivas-cambiadas", DatosProgresivasCambiadas>;
+
+/** Un límite de la concesión (REQ-RED-007): un punto ramal + km con su tipo y la fuente que lo fija. */
+export type LimiteDeLaConcesion = {
+  limiteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  tipo: TipoDeLimite;
+  fuente: string;
+  descripcion: string | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+export type DatosLimiteRegistrado = LimiteDeLaConcesion;
+
+export type EventoLimiteRegistrado = Evento<"red-ferroviaria.limite-registrado", DatosLimiteRegistrado>;
+
+/**
+ * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas
+ * del informe y cuántas filas cargó esta vez (0 si el archivo ya estaba cargado). El informe completo queda en el
+ * módulo; los tramos concesionados que carga salen cada uno en su `red-ferroviaria.tramo-registrado`.
+ */
+export type DatosListadoImportado = {
+  importacionId: string;
+  linea: string;
+  listado: "ramales";
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; totales: number };
+  tramosNuevos: number;
+};
+
+export type EventoListadoImportado = Evento<"red-ferroviaria.listado-importado", DatosListadoImportado>;
+
+/** Una provincia, con su código ISO 3166-2:AR y su nombre. */
+export type Provincia = { codigo: CodigoDeProvincia; nombre: string };
+
+/** Un segmento de jurisdicción de la red (REQ-RED-020): provincia y, si están, departamento y municipio. */
+export type JurisdiccionDeLaRed = {
+  jurisdiccionId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  provincia: Provincia;
+  departamento: string | null;
+  municipio: string | null;
+  fuente: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+export type DatosJurisdiccionRegistrada = JurisdiccionDeLaRed;
+
+export type EventoJurisdiccionRegistrada = Evento<
+  "red-ferroviaria.jurisdiccion-registrada",
+  DatosJurisdiccionRegistrada
+>;
+
+/**
+ * La situación de un tramo durante una vigencia (REQ-RED-005): la situación, su causa, el cambio que la respalda (fecha
+ * desde y acto o fundamento) y, si lo volvió a poner en operación, la habilitación de la obra que lo rehabilitó.
+ */
+export type SituacionDelTramo = {
+  situacionId: string;
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  situacion: SituacionDeTramo;
+  causa: string;
+  habilitacion: HabilitacionDeObra | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosSituacionCambiada = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  /** La situación que deja de regir, con su baja (la fecha del cambio); `null` si es la primera del tramo. */
+  anterior: SituacionDelTramo | null;
+  nueva: SituacionDelTramo;
+};
+
+export type EventoSituacionCambiada = Evento<"red-ferroviaria.situacion-cambiada", DatosSituacionCambiada>;
+
+/** El instrumento que respalda a un responsable: el acto del cambio y su fecha. */
+export type InstrumentoDelResponsable = { acto: string; fecha: FechaCivil | null };
+
+/**
+ * Un responsable asignado a un segmento ramal + km para una función (REQ-RED-006), con el instrumento que lo respalda,
+ * la autorización del Concedente si es un subcontratista y su vigencia.
+ */
+export type ResponsableDeLaRed = {
+  responsableId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  funcion: FuncionDeResponsable;
+  empresa: string;
+  tipo: TipoDeResponsable;
+  instrumento: InstrumentoDelResponsable;
+  autorizacion: AutorizacionDelConcedente | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosResponsableAsignado = ResponsableDeLaRed;
+
+export type EventoResponsableAsignado = Evento<"red-ferroviaria.responsable-asignado", DatosResponsableAsignado>;
+
+/** La asignación con su baja y el cambio que se la puso. */
+export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & { baja: CambioConVigencia };
+
+export type EventoResponsableDadoDeBaja = Evento<
+  "red-ferroviaria.responsable-dado-de-baja",
+  DatosResponsableDadoDeBaja
+>;
+
+/** La fila del anexo III o del listado de activos lineales (REQ-RED-011) de la que sale un segmento. */
+export type OrigenDelSegmento = {
+  tipo: "anexo-iii" | "activos-lineales";
+  linea: string;
+  archivo: string;
+  pagina: number;
+  fila: number;
+};
+
+/**
+ * Un segmento de una capa de atributos de la vía (REQ-RED-008) en una versión: ramal + km desde + km hasta, la vía (en
+ * doble vía, la ascendente y la descendente son segmentos distintos), el valor de la capa, la fila del anexo III de la
+ * que sale (si sale de ahí), su vigencia y el cambio que la respalda. Todas las versiones de un segmento comparten
+ * `segmentoId` (el id de la primera).
+ */
+export type SegmentoDeCapaDeLaRed = {
+  [C in Capa]: {
+    segmentoId: string;
+    versionId: string;
+    linea: string;
+    ramal: string;
+    capa: C;
+    via: Via;
+    kmDesde: number;
+    kmHasta: number;
+    valor: ValoresDeCapa[C];
+    origen: OrigenDelSegmento | null;
+    vigenteDesde: FechaCivil;
+    vigenteHasta: FechaCivil | null;
+    cambio: CambioConVigencia;
+  };
+}[Capa];
+
+export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed;
+
+export type EventoSegmentoDeCapaRegistrado = Evento<
+  "red-ferroviaria.segmento-de-capa-registrado",
+  DatosSegmentoDeCapaRegistrado
+>;
+
+/** Un segmento de la capa de clase de vía (REQ-RED-009). */
+export type SegmentoDeClaseDeLaRed = Extract<SegmentoDeCapaDeLaRed, { capa: "clase" }>;
+
+export type DatosClaseDeViaCambiada = {
+  segmentoId: string;
+  linea: string;
+  ramal: string;
+  /** La versión que deja de regir, con su baja (la fecha del cambio). */
+  anterior: SegmentoDeClaseDeLaRed;
+  nueva: SegmentoDeClaseDeLaRed;
+};
+
+export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-cambiada", DatosClaseDeViaCambiada>;
+
+/** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */
+export type DatosAnexoIIIImportado = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Segmentos de todas las capas que cargó esta vez (0 si el archivo ya estaba cargado). */
+  segmentosNuevos: number;
+};
+
+export type EventoAnexoIIIImportado = Evento<"red-ferroviaria.anexo-iii-importado", DatosAnexoIIIImportado>;
+
+/** Una importación del listado de activos lineales de una línea (REQ-RED-011). */
+export type DatosActivosLinealesImportados = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Segmentos de superestructura que cargó esta vez (0 si el archivo ya estaba cargado). */
+  segmentosNuevos: number;
+};
+
+export type EventoActivosLinealesImportados = Evento<
+  "red-ferroviaria.activos-lineales-importados",
+  DatosActivosLinealesImportados
+>;
+
+/** Un límite de una zona: el ramal y sus km (pueden ser descendentes). */
+export type LimiteDeZona = { ramal: string; kmDesde: number; kmHasta: number };
+
+/**
+ * Una zona de vía para el registro de inspecciones (REQ-RED-021) en una versión de sus límites: la línea, el código y
+ * el nombre (la división, por defecto), la fuente, los límites por ramal y km, su vigencia y el cambio que la respalda
+ * (REQ-RED-033). Todas las versiones de una zona comparten `zonaId`.
+ */
+export type ZonaDeLaRed = {
+  zonaId: string;
+  linea: string;
+  codigo: string;
+  nombre: string;
+  fuente: string;
+  limites: LimiteDeZona[];
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosZonaRegistrada = ZonaDeLaRed;
+
+export type EventoZonaRegistrada = Evento<"red-ferroviaria.zona-registrada", DatosZonaRegistrada>;
+
+export type DatosLimitesDeZonaCambiados = {
+  zonaId: string;
+  linea: string;
+  /** La versión que deja de regir, con su baja (la fecha del cambio). */
+  anterior: ZonaDeLaRed;
+  nueva: ZonaDeLaRed;
+};
+
+export type EventoLimitesDeZonaCambiados = Evento<
+  "red-ferroviaria.limites-de-zona-cambiados",
+  DatosLimitesDeZonaCambiados
+>;
+
+/** El cierre de la carga de las zonas de una línea a una fecha: cada km operativo está en una zona (REQ-RED-021). */
+export type CierreDeZonas = {
+  cierreId: string;
+  linea: string;
+  fecha: FechaCivil;
+  /** Las zonas vigentes de la línea en esa fecha. */
+  zonas: number;
+  /** Los km operativos de la línea en esa fecha, todos con zona. */
+  kmOperativos: number;
+  actor: string;
+};
+
+export type DatosCargaDeZonasCerrada = CierreDeZonas;
+
+export type EventoCargaDeZonasCerrada = Evento<"red-ferroviaria.carga-de-zonas-cerrada", DatosCargaDeZonasCerrada>;
+
+/** La posición de una estación del anexo 2 (REQ-RED-012): tal como la imprime y en grados decimales (WGS 84). */
+export type CoordenadasDelPunto = {
+  latitud: number;
+  longitud: number;
+  latitudOriginal: string;
+  longitudOriginal: string;
+  /** La fila del anexo 2 de la que sale. */
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+};
+
+/**
+ * Una estación, apeadero, puerto o patio de la red (REQ-RED-012). El punto (ramal, nombre y km con su vigencia) es el
+ * de `red.estaciones` de `plataforma/red`, con su id (`estacionId`); el módulo le suma el tipo, los límites del patio,
+ * la fuente y la posición del anexo 2 (ADR 0009 §1).
+ */
+export type PuntoDeLaRed = {
+  estacionId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDePunto;
+  nombre: string;
+  km: number;
+  /** Solo un patio: los km de inicio y fin de su límite sobre la vía principal. */
+  limitesDePatio: LimitesDePatio | null;
+  fuente: string;
+  /** La vigencia del km del punto en la red. */
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  coordenadas: CoordenadasDelPunto | null;
+  /**
+   * REQ-RED-007 (desde T1-12): `fuera-de-la-concesion` si el punto queda más allá de un límite de la concesión de su
+   * ramal que rige en la fecha consultada (Posadas km 598,199, más allá de Garupá km 582,400). Lo traen las lecturas a
+   * una fecha.
+   */
+  alcance?: "concesion" | "fuera-de-la-concesion";
+};
+
+export type DatosPuntoRegistrado = Omit<PuntoDeLaRed, "coordenadas" | "vigenteHasta">;
+
+export type EventoPuntoRegistrado = Evento<"red-ferroviaria.punto-registrado", DatosPuntoRegistrado>;
+
+/** Una importación de las coordenadas del anexo 2 de una línea (REQ-RED-012 y REQ-RED-004). */
+export type DatosCoordenadasDelAnexo2Importadas = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** Estaciones con posición cargada por esta importación (0 si el archivo ya estaba cargado). */
+  coordenadasNuevas: number;
+};
+
+export type EventoCoordenadasDelAnexo2Importadas = Evento<
+  "red-ferroviaria.coordenadas-del-anexo-2-importadas",
+  DatosCoordenadasDelAnexo2Importadas
+>;
+
+/**
+ * Un desvío particular (REQ-RED-012; técnico 5.5.1 inc. 7 y 8): el empalme con la red (ramal y km), el titular, la
+ * habilitación (desde cuándo rige, con su acto) y la baja (exclusiva, con su acto; `null` mientras está habilitado).
+ */
+export type DesvioParticular = {
+  desvioId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  titular: string;
+  descripcion: string | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  habilitacion: CambioConVigencia;
+  baja: CambioConVigencia | null;
+};
+
+export type DatosDesvioParticularRegistrado = DesvioParticular;
+
+export type EventoDesvioParticularRegistrado = Evento<
+  "red-ferroviaria.desvio-particular-registrado",
+  DatosDesvioParticularRegistrado
+>;
+
+/** El desvío con su baja y el cambio que se la puso. */
+export type DatosDesvioParticularDadoDeBaja = DesvioParticular & { baja: CambioConVigencia; vigenteHasta: FechaCivil };
+
+export type EventoDesvioParticularDadoDeBaja = Evento<
+  "red-ferroviaria.desvio-particular-dado-de-baja",
+  DatosDesvioParticularDadoDeBaja
+>;
+
+/** Una importación del listado de pasos a nivel de una línea (REQ-RED-013 y REQ-RED-004). */
+export type DatosPasosANivelImportados = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
+  pasosNuevos: number;
+};
+
+export type EventoPasosANivelImportados = Evento<
+  "red-ferroviaria.pasos-a-nivel-importados",
+  DatosPasosANivelImportados
+>;
+
+/**
+ * Una versión de la protección, la zona urbana y las señales P.1 y P.3 de un PaN (REQ-RED-013; anexo IV 5.3.3), con
+ * su vigencia y el cambio que la respalda (REQ-RED-033). Cada campo es su valor o «sin dato» con el texto del anexo.
+ */
+export type VersionDeAtributosDePaso = AtributosDelPaso & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/**
+ * Un paso a nivel (REQ-RED-013): ramal y km, lo que fija el anexo (denominación, provincia por su código ISO, tipo y
+ * carácter), la fila del anexo de la que sale y la versión de sus atributos que rige en la fecha consultada.
+ */
+export type PasoANivelDeLaRed = DatosFijosDelPaso & {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+  atributos: VersionDeAtributosDePaso;
+};
+
+/** Un PaN con los campos que hay que relevar (REQ-RED-013: el listado de lo que el anexo no trae). */
+export type PasoANivelSinDato = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  denominacion: PasoANivelDeLaRed["denominacion"];
+  campos: CampoDePasoSinDato[];
+};
+
+/** El cambio de los atributos de un PaN: la versión que deja de regir (con su baja) y la nueva. */
+export type DatosAtributosDePasoANivelCambiados = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeAtributosDePaso;
+  nueva: VersionDeAtributosDePaso;
+};
+
+export type EventoAtributosDePasoANivelCambiados = Evento<
+  "red-ferroviaria.atributos-de-paso-a-nivel-cambiados",
+  DatosAtributosDePasoANivelCambiados
+>;
+
+/**
+ * Una versión de la condición legal de un cruce (REQ-RED-014): autorizado con su antecedente o no autorizado, con su
+ * vigencia y el cambio que la respalda (REQ-RED-033). Sin versión en una fecha, la condición es «sin dato».
+ */
+export type VersionDeCondicionLegal = CondicionLegalDePaso & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/** Una acción legal iniciada por un cruce (REQ-RED-014; anexo IV 5.3.3), con fecha, tipo, constancia y autor. */
+export type AccionLegalDePaso = {
+  accionId: string;
+  pasoANivelId: string;
+  fecha: FechaCivil;
+  tipo: string;
+  constancia: string;
+  autor: string;
+};
+
+/** Lo que identifica a un PaN en los listados de la condición legal y la autoridad vial. */
+export type PasoANivelResumido = Pick<
+  PasoANivelDeLaRed,
+  "pasoANivelId" | "linea" | "ramal" | "km" | "denominacion" | "tipo"
+>;
+
+/** Un PaN que rige en la fecha con su condición legal de ese día o «sin dato» (REQ-RED-014). */
+export type PasoANivelConCondicionLegal = PasoANivelResumido & {
+  condicionLegal: VersionDeCondicionLegal | CampoSinDato;
+};
+
+/**
+ * Un paso vehicular no autorizado sin acción legal iniciada hasta la fecha: la exposición del anexo IV 5.3.3, con la
+ * multa en UP (REQ-RED-014).
+ */
+export type PasoNoAutorizadoExpuesto = PasoANivelResumido & {
+  condicionLegal: VersionDeCondicionLegal;
+  multaUP: number;
+  articulo: string;
+};
+
+/**
+ * Toda la historia legal de un PaN (REQ-RED-014): las versiones de su condición, las acciones legales y, si la tiene,
+ * su baja (que conserva todo lo anterior).
+ */
+export type HistoriaLegalDelPaso = {
+  pasoANivelId: string;
+  vigenteHasta: FechaCivil | null;
+  condiciones: VersionDeCondicionLegal[];
+  acciones: AccionLegalDePaso[];
+  baja: CambioConVigencia | null;
+};
+
+/** El cambio de la condición legal de un cruce: la versión que deja de regir (con su baja, si había) y la nueva. */
+export type DatosCondicionLegalDePasoCambiada = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeCondicionLegal | null;
+  nueva: VersionDeCondicionLegal;
+};
+
+export type EventoCondicionLegalDePasoCambiada = Evento<
+  "red-ferroviaria.condicion-legal-de-paso-cambiada",
+  DatosCondicionLegalDePasoCambiada
+>;
+
+export type DatosAccionLegalDePasoRegistrada = AccionLegalDePaso & { linea: string; ramal: string };
+
+export type EventoAccionLegalDePasoRegistrada = Evento<
+  "red-ferroviaria.accion-legal-de-paso-registrada",
+  DatosAccionLegalDePasoRegistrada
+>;
+
+/** La baja de un PaN: desde cuándo deja de regir y el cambio que la respalda. */
+export type DatosPasoANivelDadoDeBaja = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  vigenteHasta: FechaCivil;
+  baja: CambioConVigencia;
+};
+
+export type EventoPasoANivelDadoDeBaja = Evento<"red-ferroviaria.paso-a-nivel-dado-de-baja", DatosPasoANivelDadoDeBaja>;
+
+/**
+ * Una versión de la autoridad vial de un PaN (REQ-RED-015; técnico 27.10.4): nivel y nombre, con su vigencia y el
+ * cambio que la respalda. Sin versión en una fecha, la autoridad es «sin dato».
+ */
+export type VersionDeAutoridadVial = AutoridadVial & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/** Una señal P.1 o P.3 colocada por el concesionario en un PaN, con su fecha y constancia (REQ-RED-015). */
+export type SenalColocada = {
+  colocacionId: string;
+  pasoANivelId: string;
+  senal: SenalDelPaso;
+  fecha: FechaCivil;
+  constancia: string;
+  autor: string;
+};
+
+/** Un PaN vehicular que rige en la fecha con su autoridad vial de ese día o «sin dato» (REQ-RED-015). */
+export type PasoANivelConAutoridadVial = PasoANivelResumido & {
+  autoridadVial: VersionDeAutoridadVial | CampoSinDato;
+};
+
+/**
+ * Una autoridad vial (o «sin dato») con sus PaN vehiculares y las señales P.1 y P.3 que colocó el concesionario hasta
+ * la fecha: la base del reclamo de pago del técnico 27.10.4 (REQ-RED-015).
+ */
+export type ReclamoPorAutoridadVial = {
+  autoridadVial: AutoridadVial | CampoSinDato;
+  pasos: (PasoANivelResumido & { senales: SenalColocada[] })[];
+};
+
+export type DatosAutoridadVialDePasoAsignada = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeAutoridadVial | null;
+  nueva: VersionDeAutoridadVial;
+};
+
+export type EventoAutoridadVialDePasoAsignada = Evento<
+  "red-ferroviaria.autoridad-vial-de-paso-asignada",
+  DatosAutoridadVialDePasoAsignada
+>;
+
+export type DatosSenalDePasoColocada = SenalColocada & { linea: string; ramal: string };
+
+export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-colocada", DatosSenalDePasoColocada>;
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
+// ---------------------------------------------------------------------------------------------------------------------
+// Obras de arte (REQ-RED-017 y REQ-RED-018) y otros activos (REQ-RED-019), desde T1-12.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Una importación del listado de obras de arte de una línea (REQ-RED-017 y REQ-RED-004). */
+export type DatosObrasDeArteImportadas = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  /** `referencias`: las filas de «eje de estación», que no se cargan como OdA. */
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; referencias: number };
+  /** OdA cargadas por esta importación (0 si el archivo ya estaba cargado). */
+  obrasNuevas: number;
+};
+
+export type EventoObrasDeArteImportadas = Evento<
+  "red-ferroviaria.obras-de-arte-importadas",
+  DatosObrasDeArteImportadas
+>;
+
+/** Una calificación de una OdA (REQ-RED-018; técnico 27.9.1), con su fecha, origen, inspector y valor original. */
+export type CalificacionDeObraDeArte = CalificacionFechada & {
+  calificacionId: string;
+  observaciones: string | null;
+};
+
+/**
+ * Una obra de arte (REQ-RED-017): ramal y km, lo que fija el anexo (cada campo su valor o «sin dato» con el texto),
+ * si queda dentro o fuera de la concesión (REQ-RED-007), la fila del anexo de la que sale y la calificación vigente en
+ * la fecha consultada (REQ-RED-018), o `null` si no tiene una hasta ese día.
+ */
+export type ObraDeArteDeLaRed = DatosDeObraDeArte & {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  alcance: "concesion" | "fuera-de-la-concesion";
+  vigenteDesde: FechaCivil;
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+  calificacion: CalificacionDeObraDeArte | null;
+};
+
+/** Una OdA con los campos que hay que relevar (REQ-RED-017: el puente sin el dato del tablero, entre otros). */
+export type ObraDeArteParaRelevar = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  tipo: ObraDeArteDeLaRed["tipo"];
+  campos: CampoDeObraSinDato[];
+};
+
+/** Una calificación nueva de una OdA, con la OdA a la que corresponde. */
+export type DatosObraDeArteCalificada = CalificacionDeObraDeArte & {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+};
+
+export type EventoObraDeArteCalificada = Evento<"red-ferroviaria.obra-de-arte-calificada", DatosObraDeArteCalificada>;
+
+/**
+ * Un activo de la infraestructura (REQ-RED-019): su clase de la taxonomía del técnico 26.1.1, su ubicación puntual o
+ * lineal en el ramal y, si lo tiene, el elemento al que está vinculado (la barrera a su PaN, el ADV a su patio).
+ */
+export type ActivoDeLaRed = {
+  activoId: string;
+  linea: string;
+  ramal: string;
+  clase: ClaseDeActivo;
+  categoria: CategoriaDeActivo;
+  ubicacion: UbicacionDelActivo;
+  descripcion: string;
+  fuente: string;
+  vinculo: Vinculo | null;
+  vigenteDesde: FechaCivil;
+};
+
+export type DatosActivoRegistrado = ActivoDeLaRed;
+
+export type EventoActivoRegistrado = Evento<"red-ferroviaria.activo-registrado", DatosActivoRegistrado>;
+
+/**
+ * El eje georreferenciado de un ramal que rige desde `vigenteDesde` (REQ-RED-024; técnico 25.2.14.2), con el km de su
+ * primer y su último vértice y el cambio que lo registró. La geometría queda en `plataforma/red` (`red.ejes`).
+ */
+export type EjeDelRamal = {
+  ejeId: string;
+  linea: string;
+  ramal: string;
+  kmInicial: number;
+  kmFinal: number;
+  vigenteDesde: FechaCivil;
+  cambio: CambioConVigencia;
+};
+
+export type DatosEjeRegistrado = EjeDelRamal;
+
+export type EventoEjeRegistrado = Evento<"red-ferroviaria.eje-registrado", DatosEjeRegistrado>;
+
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Puerto de consulta (ADR 0009 §2). Lo implementa `crearConsultasDeRed()` de `src/consultas.ts`; las apps lo inyectan al
+// registrar a cada consumidor. Crece agregando métodos o campos opcionales: quitar o cambiar uno es incompatible.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * El ejecutor de la consulta: el `Kysely` o la `Transaction` del consumidor, con las tablas que sea (el mismo tipo que
+ * usa `@crm/red`). Así una validación de alta lee dentro de su propia transacción.
+ */
+export type Conexion = QueryExecutorProvider;
+
+/** Un objeto de solo lectura en todos sus niveles. */
+export type SoloLectura<T> = T extends object ? { readonly [K in keyof T]: SoloLectura<T[K]> } : T;
+
+/** Una ubicación por ramal y km, con la fecha de vigencia explícita (sin «ahora» implícito). */
+export type ConsultaDeUbicacion = {
+  ramal: string;
+  /** Progresiva global del ramal; se compara a la milésima. */
+  km: number;
+  /** AAAA-MM-DD: la red que regía ese día. */
+  fecha: FechaCivil;
+};
+
+/** El tramo concesionado que contiene la ubicación, en la versión de progresivas que regía en la fecha consultada. */
+export type TramoDeLaUbicacion = TramoConcesionado & { versionId: string };
+
+/**
+ * Respuesta de `tramo` (REQ-RED-001): la ubicación consultada (con el km normalizado) y si cae dentro de la concesión,
+ * con su tramo, o queda marcada «fuera de la concesión».
+ */
+export type UbicacionEnLaRed = SoloLectura<
+  { ramal: string; km: number; fecha: FechaCivil } & (
+    | {
+        dentro: true;
+        tramo: TramoDeLaUbicacion;
+        /** La situación del tramo que regía en la fecha (REQ-RED-005); `null` si el tramo no tiene una registrada. */
+        situacion?: SituacionDelTramo | null;
+        /** Quién mantiene y quién gestiona la circulación en ese km a la fecha (REQ-RED-006). */
+        responsables?: ResponsablesDelKm;
+        /** La clase de vía recibida, actual y exigida en ese km a la fecha (REQ-RED-009), o «sin dato». */
+        clase?: AtributoDelKm<ValorDeClase>;
+        /** La velocidad del sector en ese km a la fecha (REQ-RED-008), o «sin dato». */
+        velocidad?: AtributoDelKm<ValoresDeCapa["velocidad"]>;
+        /** La carga por eje en ese km a la fecha (REQ-RED-008), o «sin dato». */
+        cargaPorEje?: AtributoDelKm<ValoresDeCapa["carga-por-eje"]>;
+        /** La zona de vía en que cae el km a la fecha (REQ-RED-021); `null` si no tiene zona cargada. */
+        zona?: ZonaDelKm | null;
+      }
+    | { dentro: false; situacion: typeof FUERA_DE_LA_CONCESION }
+  )
+>;
+
+/** La zona de vía de un km (REQ-RED-021): la zona y el límite que lo contiene, con su vigencia. */
+export type ZonaDelKm = {
+  zonaId: string;
+  linea: string;
+  codigo: string;
+  nombre: string;
+  /** El límite de la zona que contiene el km. */
+  limite: LimiteDeZona;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/** El valor de una capa en un km: el segmento que rige, con sus km, su vía y su vigencia. */
+export type ValorDelKm<V> = {
+  segmentoId: string;
+  via: Via;
+  kmDesde: number;
+  kmHasta: number;
+  valor: V;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * Una capa en un km (REQ-RED-008): los segmentos que rigen, uno por vía (dos en doble vía), o «sin dato» si la capa
+ * tiene un hueco ahí. Nunca se completa con el valor de al lado.
+ */
+export type AtributoDelKm<V> = typeof SIN_DATO | ValorDelKm<V>[];
+
+/**
+ * El responsable de una función en un km: la asignación que rige o, si no hay, el concesionario de la línea por
+ * defecto (`porDefecto: true`, sin `responsableId`, con el contrato como instrumento y la vigencia del tramo).
+ */
+export type ResponsableDelKm = {
+  porDefecto: boolean;
+  responsableId: string | null;
+  empresa: string;
+  tipo: TipoDeResponsable;
+  instrumento: InstrumentoDelResponsable;
+  autorizacion: AutorizacionDelConcedente | null;
+  kmDesde: number;
+  kmHasta: number;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/** Exactamente un responsable de mantenimiento y uno de circulación por km (REQ-RED-006). */
+export type ResponsablesDelKm = { mantenimiento: ResponsableDelKm; circulacion: ResponsableDelKm };
+
+/** Un ramal de una línea, la granularidad de la autorización por responsables (ADR 0009 §4). */
+export type RamalAsignado = { linea: string; ramal: string };
+
+/**
+ * La consulta inversa de ADR 0009 §4, con la misma forma que la interfaz `AsignacionesDeRed` que define
+ * `plataforma/identidad`: los ramales que una empresa mantiene u opera a una fecha. La implementa
+ * `crearAsignacionesDeRed()` de `src/consultas.ts`; las apps la inyectan al registrar el plugin de identidad.
+ */
+export interface AsignacionesDeRed {
+  ramalesAsignados(conexion: Conexion, consulta: { empresa: string; fecha: FechaCivil }): Promise<RamalAsignado[]>;
+}
+
+/** Respuesta de `jurisdiccion` (REQ-RED-020): la provincia del km y, si están cargados, el departamento y el municipio. */
+export type JurisdiccionDeLaUbicacion = SoloLectura<{
+  ramal: string;
+  km: number;
+  fecha: FechaCivil;
+  provincia: Provincia;
+  departamento: string | null;
+  municipio: string | null;
+  /** El segmento de jurisdicción que la contiene y su fuente. */
+  segmento: { jurisdiccionId: string; kmDesde: number; kmHasta: number; fuente: string };
+}>;
+
+/** Una ubicación con la distancia de búsqueda, en km sobre las progresivas del ramal. */
+export type ConsultaDeCercania = ConsultaDeUbicacion & {
+  /** Mayor o igual que 0 y hasta 1.000 km; se compara a la milésima. */
+  distanciaKm: number;
+};
+
+/**
+ * Una estación (o apeadero, puerto o patio) del ramal cerca de la ubicación consultada (REQ-RED-012), con su km a la
+ * fecha y su distancia sobre las progresivas. `tipo` es `null` si la estación está en la red sin sus atributos.
+ */
+export type EstacionCercana = {
+  estacionId: string;
+  nombre: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  tipo: TipoDePunto | null;
+  /** La posición del anexo 2 en grados decimales, si está cargada. */
+  coordenadas: { latitud: number; longitud: number } | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * Un paso a nivel del ramal cerca de la ubicación consultada (REQ-RED-013; lo usa SUC para la recurrencia), con su
+ * distancia sobre las progresivas y los atributos que regían en la fecha. Cada campo es su valor o «sin dato».
+ */
+export type PasoANivelCercano = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  denominacion: PasoANivelDeLaRed["denominacion"];
+  tipo: PasoANivelDeLaRed["tipo"];
+  caracter: PasoANivelDeLaRed["caracter"];
+  proteccion: AtributosDelPaso["proteccion"];
+  zonaUrbana: AtributosDelPaso["zonaUrbana"];
+};
+
+/**
+ * Una obra de arte del ramal cerca de la ubicación consultada (REQ-RED-017), con su distancia sobre las progresivas, si
+ * queda fuera de la concesión y la calificación vigente en la fecha (REQ-RED-018). Cada campo es su valor o «sin dato».
+ */
+export type ObraDeArteCercana = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  tipo: ObraDeArteDeLaRed["tipo"];
+  tablero: ObraDeArteDeLaRed["tablero"];
+  alcance: ObraDeArteDeLaRed["alcance"];
+  calificacion: Pick<CalificacionFechada, "calificacion" | "valorOriginal" | "fecha" | "origen"> | null;
+};
+
+/**
+ * Lo que pide la ficha de una ubicación (REQ-RED-035): un ramal y un km, o una coordenada que se proyecta al eje (al del
+ * ramal pedido o, sin ramal, al del ramal más cercano con eje vigente ese día), la fecha y la distancia de búsqueda de
+ * lo que hay cerca.
+ */
+export type ConsultaDeFicha = {
+  /** AAAA-MM-DD: la red que regía ese día. */
+  fecha: FechaCivil;
+  /** Mayor o igual que 0 y hasta 1.000 km, sobre las progresivas: hasta dónde buscar PaN, OdA y estaciones. */
+  distanciaKm: number;
+  /**
+   * La toma de posesión, para la clase meta (técnico 26.2.6); si no viene, la que configuraron las apps al armar el
+   * puerto. Sin ninguna de las dos, la meta queda `null`.
+   */
+  tomaDePosesion?: FechaCivil;
+  /** Las OO y OP comprometidas que conoce quien consulta, para la clase meta (REQ-RED-009). */
+  obras?: readonly ObraComprometida[];
+} & (
+  | { ramal: string; km: number; coordenada?: undefined }
+  | {
+      /** En WGS 84 (`{ wgs84: { lon, lat } }`) o en POSGAR 07 (`{ posgar07: { x, y } }`, la faja sale de x). */
+      coordenada: Coordenada;
+      /** Si viene, se proyecta sobre el eje de ese ramal; si no, sobre el del ramal más cercano. */
+      ramal?: string;
+      km?: undefined;
+    }
+);
+
+/** La proyección de la coordenada consultada sobre el eje: el punto del eje y la distancia a él, en metros. */
+export type ProyeccionAlEje = {
+  coordenada: Coordenada;
+  enEje: Coordenadas;
+  /** Al centímetro. */
+  desvioM: number;
+};
+
+/** La situación del tramo en la ficha: la de `SituacionDelTramo` sin el cambio (que dice quién la cargó). */
+export type SituacionDeLaFicha = Omit<SituacionDelTramo, "cambio">;
+
+/** La clase de un km en la ficha: cada segmento con la clase meta a la fecha (`null` si no se conoce la TdP). */
+export type ClaseDelKm = typeof SIN_DATO | (ValorDelKm<ValorDeClase> & { meta: ClaseMeta | null })[];
+
+/**
+ * La ficha de una ubicación a una fecha (REQ-RED-035; técnico 9.2.1 inc. 2 y 25.3.7.10): qué hay y qué rige en ese
+ * punto. Es exactamente lo que regía ese día (REQ-RED-033). Fuera de la concesión no tiene tramo ni responsables, pero
+ * sigue diciendo lo que hay cargado y cerca. Nunca trae datos personales: ni quién cargó un cambio ni quién inspeccionó.
+ */
+export type FichaDeUbicacion = SoloLectura<{
+  ramal: string;
+  /** Normalizado a la milésima; el de la proyección si se consultó por coordenada. */
+  km: number;
+  fecha: FechaCivil;
+  distanciaKm: number;
+  /** `null` si se consultó por km. */
+  proyeccion: ProyeccionAlEje | null;
+  dentro: boolean;
+  tramo: TramoDeLaUbicacion | null;
+  /** La situación del tramo (REQ-RED-005), `null` si no tiene, o la marca «fuera de la concesión». */
+  situacion: SituacionDeLaFicha | typeof FUERA_DE_LA_CONCESION | null;
+  /** Mantenimiento y circulación (REQ-RED-006); `null` fuera de la concesión. */
+  responsables: ResponsablesDelKm | null;
+  /** Recibida, actual, exigida y meta (REQ-RED-009). */
+  clase: ClaseDelKm;
+  velocidad: AtributoDelKm<ValoresDeCapa["velocidad"]>;
+  cargaPorEje: AtributoDelKm<ValoresDeCapa["carga-por-eje"]>;
+  /** La provincia, y el departamento y el municipio si están (REQ-RED-020); `null` sin jurisdicción cargada. */
+  jurisdiccion: Omit<JurisdiccionDeLaUbicacion, "ramal" | "km" | "fecha"> | null;
+  zona: ZonaDelKm | null;
+  /** A menos de `distanciaKm`, del más cercano al más lejano (REQ-RED-012, REQ-RED-013 y REQ-RED-017). */
+  estaciones: EstacionCercana[];
+  pasosANivel: PasoANivelCercano[];
+  obrasDeArte: ObraDeArteCercana[];
+}>;
+
+/** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
+export interface ConsultasDeRed {
+  /**
+   * El tramo concesionado que contiene la ubicación a la fecha, o la marca «fuera de la concesión» (REQ-RED-001). Una
+   * fecha o un km inválidos se rechazan con `ubicacion-invalida` o `km-invalido`.
+   */
+  tramo(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<UbicacionEnLaRed>;
+  /**
+   * La provincia (y departamento y municipio, si están) en que cae la ubicación a la fecha (REQ-RED-020), o `null` si
+   * ese km no tiene jurisdicción cargada.
+   */
+  jurisdiccion(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<JurisdiccionDeLaUbicacion | null>;
+  /**
+   * Las estaciones, apeaderos, puertos y patios del ramal a menos de `distanciaKm` del km a la fecha (la distancia
+   * justa cuenta), del más cercano al más lejano (REQ-RED-012). Opcional en la interfaz para que las implementaciones
+   * en memoria de los consumidores sigan valiendo (ADR 0009 §2: el puerto crece con métodos opcionales); la de
+   * `crearConsultasDeRed()` siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida`
+   * o `km-invalido`).
+   */
+  estacionesCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<EstacionCercana[]>>;
+  /**
+   * Los pasos a nivel del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), del más
+   * cercano al más lejano, con la protección y la zona urbana que regían ese día (REQ-RED-013; SUC los usa para la
+   * recurrencia). Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()`
+   * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
+   */
+  pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
+  /**
+   * Las obras de arte del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), de la más
+   * cercana a la más lejana, con su tablero, su alcance y la calificación vigente ese día (REQ-RED-017 y REQ-RED-018).
+   * Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()` siempre lo trae.
+   * Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
+   */
+  obrasDeArteCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<ObraDeArteCercana[]>>;
+  /**
+   * La ficha de una ubicación a la fecha (REQ-RED-035 y REQ-RED-033): por ramal y km o por una coordenada que se
+   * proyecta al eje. Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()`
+   * siempre la trae. Rechaza una fecha, un km, una distancia o una coordenada inválidos (`ubicacion-invalida` o
+   * `km-invalido`), y una coordenada sin eje vigente a la fecha (`red-sin-eje` o `ramal-sin-eje`, 422).
+   */
+  ficha?(conexion: Conexion, consulta: ConsultaDeFicha): Promise<FichaDeUbicacion>;
+}

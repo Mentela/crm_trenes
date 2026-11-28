@@ -1,0 +1,99 @@
+// Lo único que otro módulo puede importar de acceso (ADR 0001 y 0009): los eventos que publica, con su nombre, versión
+// y forma, y los tipos públicos de los operadores, las solicitudes y los convenios. Solo tipos y constantes: nada de
+// implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
+// nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
+import type { Evento } from "@crm/eventos";
+import type { CausaDeVinculacion, MotivoDeRechazo } from "./dominio/catalogos.ts";
+
+export type { CausaDeVinculacion, EstadoDeSolicitud, MotivoDeRechazo } from "./dominio/catalogos.ts";
+
+/** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
+export const EVENTOS_DE_ACCESO = {
+  operadorRegistrado: { tipo: "acceso.operador-registrado", version: 1 },
+  altaDeOperadorConfirmada: { tipo: "acceso.alta-de-operador-confirmada", version: 1 },
+  vinculacionCambiada: { tipo: "acceso.vinculacion-cambiada", version: 1 },
+  solicitudRecibida: { tipo: "acceso.solicitud-recibida", version: 1 },
+  solicitudAprobada: { tipo: "acceso.solicitud-aprobada", version: 1 },
+  solicitudRechazada: { tipo: "acceso.solicitud-rechazada", version: 1 },
+  convenioRegistrado: { tipo: "acceso.convenio-registrado", version: 1 },
+} as const;
+
+/** Empresas y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). */
+type Alcance = {
+  /** Empresa del usuario que registró el recurso. */
+  empresaId: string;
+  /** Empresa del operador: el operador ve lo suyo. */
+  operadorEmpresaId: string;
+  linea: string;
+};
+
+/** Marca de vinculación (contrato 7.2.3.4). */
+export type MarcaDeVinculacion = {
+  vinculado: boolean;
+  causa: CausaDeVinculacion | null;
+  /** `AAAA-MM-DD`. */
+  vigenteDesde: string;
+  fundamento: string;
+};
+
+export type DatosOperadorRegistrado = Alcance & {
+  operadorId: string;
+  razonSocial: string;
+  inscripcion: { numero: string; inscriptoEl: string; venceEl: string | null };
+  vinculacion: MarcaDeVinculacion;
+  esLaConcesionaria: boolean;
+  /** `false` mientras el alta de la concesionaria como operador espera la confirmación de otro usuario. */
+  altaConfirmada: boolean;
+  conservarHasta: string;
+};
+
+export type DatosAltaDeOperadorConfirmada = Alcance & { operadorId: string; confirmadaEn: string };
+
+export type DatosVinculacionCambiada = Alcance & {
+  operadorId: string;
+  anterior: Pick<MarcaDeVinculacion, "vinculado" | "causa" | "vigenteDesde">;
+  vinculacion: MarcaDeVinculacion;
+  /** Versión del operador después del cambio. */
+  version: number;
+};
+
+export type DatosSolicitudRecibida = Alcance & { solicitudId: string; recibidaEn: string; conservarHasta: string };
+
+export type DatosSolicitudAprobada = Alcance & {
+  solicitudId: string;
+  aprobadaEn: string;
+  /** `AAAA-MM-DD`: último día de los 60 corridos para firmar el convenio (técnico 5.4.2.1). */
+  convenioVenceEl: string;
+};
+
+export type DatosSolicitudRechazada = Alcance & {
+  solicitudId: string;
+  rechazadaEn: string;
+  motivo: MotivoDeRechazo;
+  fundamento: string;
+};
+
+export type DatosConvenioRegistrado = Alcance & {
+  convenioId: string;
+  solicitudId: string;
+  operadorId: string;
+  /** `AAAA-MM-DD` de la firma de la segunda parte. */
+  firmadoEl: string;
+  /** `AAAA-MM-DD`: la TdP si se firmó en la transición (contrato 5.2.4). */
+  vigenteDesde: string;
+  modeloVersion: string;
+  /** Si se firmó dentro de los 60 días desde la aprobación. */
+  firmadoATiempo: boolean;
+  conservarHasta: string;
+};
+
+export type EventoOperadorRegistrado = Evento<"acceso.operador-registrado", DatosOperadorRegistrado>;
+export type EventoAltaDeOperadorConfirmada = Evento<
+  "acceso.alta-de-operador-confirmada",
+  DatosAltaDeOperadorConfirmada
+>;
+export type EventoVinculacionCambiada = Evento<"acceso.vinculacion-cambiada", DatosVinculacionCambiada>;
+export type EventoSolicitudRecibida = Evento<"acceso.solicitud-recibida", DatosSolicitudRecibida>;
+export type EventoSolicitudAprobada = Evento<"acceso.solicitud-aprobada", DatosSolicitudAprobada>;
+export type EventoSolicitudRechazada = Evento<"acceso.solicitud-rechazada", DatosSolicitudRechazada>;
+export type EventoConvenioRegistrado = Evento<"acceso.convenio-registrado", DatosConvenioRegistrado>;

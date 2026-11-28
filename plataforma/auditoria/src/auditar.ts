@@ -34,10 +34,12 @@ function unica<T>(filas: T[]): T {
  */
 export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<RegistroDeAuditoria> {
   return enTransaccion(db, async (trx) => {
+    // tomar_cabeza() (SECURITY DEFINER de crm_auditoria) bloquea la cabeza: la aplicación no tiene UPDATE sobre
+    // auditoria.cabeza, que un `select … for update` exigiría (ADR 0011).
     const cabeza = unica(
       (
         await sql<{ secuencia: string; huella: string }>`
-          select secuencia, huella from auditoria.cabeza for update`.execute(trx)
+          select secuencia, huella from auditoria.tomar_cabeza()`.execute(trx)
       ).rows,
     );
     // La hora la pone la base, después de tomar la cabeza: la secuencia y la hora avanzan juntas (el trigger

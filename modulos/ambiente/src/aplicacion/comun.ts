@@ -3,12 +3,13 @@
 import type { Almacen } from "@crm/archivos";
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, nuevoId, prohibido } from "@crm/nucleo";
+import { ErrorDeDominio, nuevoId, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { type Conexion, type Coordenadas, kmACoordenada, ramalSinEje } from "@crm/red";
 import type { FotoPublicada, OrigenDeCaptura } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import type { Captura, DatosDelDispositivo } from "../dominio/captura.ts";
-import type { Concesion } from "../dominio/lineaDeBase.ts";
+import { TIPOS_DE_DOCUMENTO } from "../dominio/documentos.ts";
+import { type Concesion, fechaArgentina } from "../dominio/lineaDeBase.ts";
 
 export type Db = Kysely<TablasDeAmbiente>;
 export type Trx = Transaction<TablasDeAmbiente>;
@@ -19,6 +20,19 @@ export type DependenciasDeLineaDeBase = {
   almacen: Almacen;
   /** TdP y fin de la concesión, de la configuración de la app. */
   concesion: Concesion;
+  /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
+  reloj?: Reloj;
+  /**
+   * Tolerancia en km para proponer las coincidencias de un pasivo detectado con la línea de base aprobada (REQ-AMB-006);
+   * 0,1 km si no se pasa. Interpretación: validar con el asesor.
+   */
+  toleranciaDeCoincidenciaKm?: number;
+  /**
+   * Plazo en días corridos para responder un reclamo de la comunidad (REQ-AMB-012), de 1 a 365; 15 si no se pasa
+   * (`PLAZO_DE_RESPUESTA_POR_DEFECTO_DIAS`). Cada reclamo guarda el que regía al recibirlo. Interpretación: validar con
+   * el asesor.
+   */
+  plazoDeRespuestaDeReclamosDias?: number;
 };
 
 /** Una foto tal como llega al caso de uso: su contenido y lo que mandó el dispositivo que la tomó. */
@@ -192,16 +206,25 @@ export async function fotosDe(db: Db | Trx, de: { puntoId: string } | { pasivoId
  * Condición SQL del alcance del usuario (empresa, línea y ramal; contrato 7.2.10.2), para filtrar un listado en la
  * consulta y no después. Una dimensión restringida a una lista vacía no deja ver nada.
  */
-export function condicionDeAlcance(alcance: Alcance, alias: string) {
+export function condicionDeAlcance(
+  alcance: Alcance,
+  alias: string,
+  opciones: { sinRamal?: boolean; sinLinea?: boolean } = {},
+) {
   const partes = (
     [
       [alcance.empresas, "empresa_id"],
       [alcance.lineas, "linea"],
       [alcance.ramales, "ramal"],
     ] as const
-  ).flatMap(([ambito, columna]) =>
-    ambito === SIN_RESTRICCION ? [] : [sql<boolean>`${sql.ref(`${alias}.${columna}`)} = any(${[...ambito]}::text[])`],
-  );
+  ).flatMap(([ambito, columna]) => {
+    if (ambito === SIN_RESTRICCION) return [];
+    // Un registro de toda la línea (sin ramal) no lo ve quien está restringido a algunos ramales, como en `exigir`.
+    if (columna === "ramal" && (opciones.sinRamal || opciones.sinLinea)) return [sql<boolean>`false`];
+    // Lo mismo con un registro de toda la empresa (sin línea) para quien está restringido a algunas líneas.
+    if (columna === "linea" && opciones.sinLinea) return [sql<boolean>`false`];
+    return [sql<boolean>`${sql.ref(`${alias}.${columna}`)} = any(${[...ambito]}::text[])`];
+  });
   return partes.length ? sql<boolean>`(${sql.join(partes, sql` and `)})` : sql<boolean>`true`;
 }
 
@@ -229,3 +252,103 @@ export const comoTexto = (alias: string, columna: "relevado_el" | "conservar_has
 /** Cambios de un registro: los campos cuyo valor nuevo difiere del anterior. */
 export const camposCambiados = <T extends Record<string, unknown>>(antes: T, despues: T): string[] =>
   Object.keys(despues).filter((campo) => antes[campo] !== despues[campo]);
+
+/** Un documento de respaldo tal como llega al caso de uso (PDF o imagen). */
+export type DocumentoNuevo = { tipo: string; contenido: Uint8Array };
+
+/** El archivo de respaldo guardado: clave y versión en el almacén, huella SHA-256, tipo y tamaño. */
+export type Documento = { clave: string; version: string; huella: string; tipo: string; tamano: number };
+
+const EXTENSIONES_DE_DOCUMENTO: Record<string, string> = { "application/pdf": "pdf", ...EXTENSIONES };
+
+/**
+ * Sube el documento de respaldo al almacén antes de abrir la transacción, con una clave única que el almacén bloquea
+ * en modo compliance. El almacén rechaza un tipo no permitido o un contenido que no coincide con el tipo (415).
+ */
+export async function subirDocumento(almacen: Almacen, carpeta: string, documento: DocumentoNuevo): Promise<Documento> {
+  if (!(TIPOS_DE_DOCUMENTO as readonly string[]).includes(documento.tipo)) {
+    throw new ErrorDeDominio({
+      codigo: "tipo-no-permitido",
+      titulo: "Tipo de documento no permitido",
+      estado: 415,
+      detalle: `El tipo ${documento.tipo} no está permitido`,
+      errores: [{ campo: "documento.tipo", mensaje: `Uno de: ${TIPOS_DE_DOCUMENTO.join(", ")}` }],
+    });
+  }
+  const guardado = await almacen.subir({
+    clave: `ambiente/documentos/${carpeta}.${EXTENSIONES_DE_DOCUMENTO[documento.tipo]}`,
+    tipo: documento.tipo,
+    contenido: documento.contenido,
+  });
+  return {
+    clave: guardado.clave,
+    version: guardado.version,
+    huella: guardado.huella,
+    tipo: guardado.tipo,
+    tamano: guardado.tamano,
+  };
+}
+
+/** Columnas del documento de respaldo para el INSERT. */
+export const columnasDeDocumento = (documento: Documento) => ({
+  documento_clave: documento.clave,
+  documento_version: documento.version,
+  documento_huella: documento.huella,
+  documento_tipo: documento.tipo,
+  documento_tamano: documento.tamano,
+});
+
+/** El documento de respaldo de una fila. */
+export const documentoDe = (fila: {
+  documento_clave: string;
+  documento_version: string;
+  documento_huella: string;
+  documento_tipo: string;
+  documento_tamano: string | number;
+}): Documento => ({
+  clave: fila.documento_clave,
+  version: fila.documento_version,
+  huella: fila.documento_huella,
+  tipo: fila.documento_tipo,
+  tamano: Number(fila.documento_tamano),
+});
+
+/** Fecha argentina de hoy, para las reglas de vigencia. */
+export const hoyEnArgentina = (reloj: Reloj | undefined) => fechaArgentina((reloj ?? relojDelSistema).ahora());
+
+/** Una columna `date` (o `date` nullable) leída como texto `AAAA-MM-DD`. */
+export const fechaComoTexto = <C extends string>(alias: string, columna: C) =>
+  sql<string>`${sql.ref(`${alias}.${columna}`)}::text`.as(columna);
+
+/**
+ * Comprueba que la línea existe en la red y, si hay ramal, que es de esa línea. Sin km: los documentos se ubican por
+ * línea y ramal (la obra o instalación, por su descripción).
+ */
+export async function verificarLineaYRamal(
+  db: Conexion,
+  ubicacion: { linea: string | null; ramal: string | null; campos?: { linea: string; ramal: string } },
+): Promise<void> {
+  const { linea, ramal } = ubicacion;
+  const campos = ubicacion.campos ?? { linea: "linea", ramal: "ramal" };
+  if (linea === null) return;
+  if (ramal === null) {
+    const { rows } = await sql<{ codigo: string }>`select codigo from red.lineas where codigo = ${linea}`.execute(db);
+    if (rows.length > 0) return;
+    throw new ErrorDeDominio({
+      codigo: "linea-inexistente",
+      titulo: "La línea no existe",
+      estado: 422,
+      detalle: `La línea ${linea} no está en la red`,
+      errores: [{ campo: campos.linea, mensaje: "Línea de la red" }],
+    });
+  }
+  const { rows } = await sql<{ linea: string }>`select linea from red.ramales where id = ${ramal}`.execute(db);
+  if (rows[0]?.linea === linea) return;
+  throw new ErrorDeDominio({
+    codigo: "ramal-fuera-de-la-linea",
+    titulo: "El ramal no es de esa línea",
+    estado: 422,
+    detalle: `El ramal ${ramal} no está en la línea ${linea} de la red`,
+    errores: [{ campo: campos.ramal, mensaje: "Ramal de la línea indicada" }],
+  });
+}

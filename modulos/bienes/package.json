@@ -1,0 +1,46 @@
+{
+  "name": "@crm/bienes",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Bienes e inmuebles: maestro de los bienes concesionados con sus cinco clases, versiones e inventario a una fecha, y alcance territorial del anexo I (contrato 1.1.1.20, 1.1.1.21, 1.1.1.73, 1.1.1.78 y 6.2.1; circular 5, consulta 62)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./web": "./src/web/index.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/plazos": "workspace:*",
+    "@crm/red": "workspace:*",
+    "@crm/red-ferroviaria": "workspace:*",
+    "@crm/ui": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5",
+    "@tanstack/react-query": "5.108.4",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

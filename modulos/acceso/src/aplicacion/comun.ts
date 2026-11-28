@@ -1,0 +1,87 @@
+// Piezas que comparten los casos de uso del acceso abierto: dependencias, fecha de hoy con el reloj inyectable, filtro
+// de alcance en SQL, línea de la red y conversiones de fechas.
+import { type Kysely, sql, type Transaction } from "@crm/db";
+import { type Alcance, SIN_RESTRICCION } from "@crm/identidad";
+import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
+import type { TablasDeAcceso } from "../db/esquema.ts";
+
+export type Db = Kysely<TablasDeAcceso>;
+export type Trx = Transaction<TablasDeAcceso>;
+
+/** Datos de la concesión que usan las reglas; salen de la configuración de la app. */
+export type Concesion = {
+  /** Empresa de la concesionaria en la identidad (`empresa` del token): si se inscribe como operador, es vinculada. */
+  empresa: string;
+  /** Instante de la TdP: un convenio firmado antes rige desde ella (contrato 5.2.4). */
+  tomaDePosesion: Date;
+  /** `AAAA-MM-DD`: fin de la concesión, para la conservación (contrato 24.3.3). */
+  finDeConcesion: string;
+};
+
+export type DependenciasDeAcceso = {
+  db: Db;
+  concesion: Concesion;
+  /** Hora actual inyectable (los tests fijan la fecha); por omisión, la del sistema. */
+  reloj?: Reloj;
+};
+
+export const ahora = (deps: DependenciasDeAcceso) => (deps.reloj ?? relojDelSistema).ahora();
+
+/** Fecha argentina `AAAA-MM-DD` de hoy. */
+export const hoy = (deps: DependenciasDeAcceso) => fechaCivilAR(ahora(deps));
+
+/**
+ * Condición SQL del alcance del usuario sobre un registro del acceso abierto, para filtrar un listado en la consulta
+ * y no después (contrato 7.2.10.2). La empresa que cuenta es la del operador: así el operador ve lo suyo. Una
+ * dimensión restringida a una lista vacía no deja ver nada; el acceso abierto no se asigna por ramal, así que un
+ * usuario restringido a ramales no ve estos registros.
+ */
+export function condicionDeAlcance(alcance: Alcance, alias: string) {
+  const partes = [
+    ...(alcance.empresas === SIN_RESTRICCION
+      ? []
+      : [sql<boolean>`${sql.ref(`${alias}.operador_empresa_id`)} = any(${[...alcance.empresas]}::text[])`]),
+    ...(alcance.lineas === SIN_RESTRICCION
+      ? []
+      : [sql<boolean>`${sql.ref(`${alias}.linea`)} = any(${[...alcance.lineas]}::text[])`]),
+    ...(alcance.ramales === SIN_RESTRICCION ? [] : [sql<boolean>`false`]),
+  ];
+  return partes.length ? sql<boolean>`(${sql.join(partes, sql` and `)})` : sql<boolean>`true`;
+}
+
+/** Alcance para leer un listado, o 403 si ningún rol lo permite (el permiso de la ruta ya lo frena antes). */
+export function alcanceDeLectura(filtro: Alcance | null): Alcance {
+  if (!filtro) throw prohibido();
+  return filtro;
+}
+
+/** Límite de un listado: 50 por omisión, hasta 200. */
+export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);
+
+/** Columnas `date` leídas como texto `AAAA-MM-DD`, sin pasar por la zona horaria del proceso. */
+export const comoTexto = <C extends string>(alias: string, columna: C) =>
+  sql<string>`${sql.ref(`${alias}.${columna}`)}::text`.as(columna);
+
+export const comoTextoOpcional = <C extends string>(alias: string, columna: C) =>
+  sql<string | null>`${sql.ref(`${alias}.${columna}`)}::text`.as(columna);
+
+export const iso = (instante: Date | string) => new Date(instante).toISOString();
+export const isoOpcional = (instante: Date | string | null) => (instante === null ? null : iso(instante));
+
+/** La línea existe en la red (`plataforma/red`); si no, 422 en el campo `linea`. */
+export async function exigirLineaDeLaRed(db: Db | Trx, linea: string) {
+  const { rows } = await sql<{ codigo: string }>`select codigo from red.lineas where codigo = ${linea}`.execute(db);
+  if (rows.length === 0) {
+    throw new ErrorDeDominio({
+      codigo: "linea-inexistente",
+      titulo: "La línea no está en la red",
+      estado: 422,
+      detalle: `La línea ${linea} no está dada de alta en la red`,
+      errores: [{ campo: "linea", mensaje: "Línea de la red" }],
+    });
+  }
+}
+
+/** Error de PostgreSQL por violar una restricción de unicidad. */
+export const esDuplicado = (error: unknown) => (error as { code?: string } | null)?.code === "23505";

@@ -1,0 +1,12 @@
+# Extracto del listado de pasos a nivel, PBCP San Martín anexo 1, p. 35–77 (fuente del pliego: «Itinerario de Servicio
+# N° 5 – Ferrocarril San Martín»). Campos: docs/fuentes/hallazgos/12_PBCP_LSM.md (SM-26): división, estación, km,
+# nombre (calle, ruta, «Público», «Circunvalación») y tipo de protección (señalización pasiva, barrera manual, barrera
+# automática, fonoluminosa). No trae la provincia, el tipo ni el carácter del paso, si es urbano ni las señales P.1 y
+# P.3: esas columnas van vacías y quedan «sin dato». La columna `ramal` lleva el código del ramal de la red. Las filas
+# con «cotejar» se armaron con las progresivas del listado de ramales: hay que cotejarlas con el PDF.
+pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3
+35;1;SM45;12,300;Calle Rivadavia (cotejar);;;;Barrera automática;;;
+35;2;SM45;30,100;Calle Ceballos (cotejar);;;;Barrera semiautomática;;;
+36;1;SB;128,500;Público (cotejar);;;;Señalización pasiva;;;
+36;2;SB;133,000;Circunvalación (cotejar);;;;Fonoluminosa;;;
+36;3;SB;140,250;Ruta Provincial 46 (cotejar);;;;Barrera manual;;;

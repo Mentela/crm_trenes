@@ -1,7 +1,8 @@
 import { aProblema, relojFijo } from "@crm/nucleo";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { exigir } from "./permisos.ts";
+import type { AsignacionesDeRed, Conexion, RamalAsignado } from "./asignaciones.ts";
+import { exigir, type Usuario } from "./permisos.ts";
 import { type ConsultaAuditable, identidad, usuarioDe } from "./plugin.ts";
 import { crearEmisorDePrueba, type EmisorDePrueba, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { crearVerificador } from "./verificador.ts";
@@ -259,5 +260,171 @@ describe("autorización", () => {
     instancia.get("/publica", { config: { permiso: "publico" } }, async (request) => usuarioDe(request));
     const respuesta = await instancia.inject({ method: "GET", url: "/publica" });
     expect(respuesta.statusCode).toBe(500);
+  });
+});
+
+describe("alcance por ramal derivado de la red (ADR 0009 §4)", () => {
+  type Consulta = { conexion: Conexion; empresa: string; fecha: Date };
+
+  /** Implementación en memoria de la interfaz, como pide ADR 0009 §2 para los consumidores. */
+  function asignacionesEnMemoria(
+    porEmpresa: Record<string, RamalAsignado[]>,
+    opciones: { falla?: boolean } = {},
+  ): AsignacionesDeRed & { consultas: Consulta[] } {
+    const consultas: Consulta[] = [];
+    return {
+      consultas,
+      async ramalesAsignados(conexion, { empresa, fecha }) {
+        consultas.push({ conexion, empresa, fecha });
+        if (opciones.falla) throw new Error("red ferroviaria caída");
+        return porEmpresa[empresa] ?? [];
+      },
+    };
+  }
+
+  const CONEXION: Conexion = { getExecutor: () => ({}) };
+  const AHORA = new Date("2026-11-27T12:00:00Z");
+
+  async function crearAppConRed(asignaciones: AsignacionesDeRed, timeoutMs?: number) {
+    const instancia = Fastify();
+    app = instancia;
+    instancia.setErrorHandler((error, request, reply) => {
+      const problema = aProblema(error, { instance: request.url.split("?")[0] ?? request.url });
+      reply.status(problema.status).type("application/problem+json").send(problema);
+    });
+    await instancia.register(identidad, {
+      verificar: crearVerificador({ emisor: EMISOR, audiencia: emisor.audiencia, claves: emisor.claves }),
+      auditarConsulta: async () => {},
+      asignacionesDeRed: {
+        asignaciones,
+        conexion: CONEXION,
+        reloj: relojFijo(AHORA),
+        ...(timeoutMs ? { timeoutMs } : {}),
+      },
+    });
+    instancia.get("/alcance", { config: { permiso: { accion: "leer", recurso: "alcance" } } }, async (request) => {
+      // Dos lecturas del usuario en la misma request: la red se consulta una sola vez.
+      usuarioDe(request);
+      return usuarioDe(request).alcance;
+    });
+    instancia.get<{ Params: { ramal: string } }>(
+      "/sucesos/:ramal",
+      { config: { permiso: { accion: "leer", recurso: "suceso" } } },
+      async (request) => {
+        exigir(usuarioDe(request), "leer", {
+          tipo: "Suceso",
+          id: "suc-1",
+          empresa: "concesionaria",
+          linea: "belgrano",
+          ramal: request.params.ramal,
+        });
+        return { id: "suc-1" };
+      },
+    );
+    instancia.get("/publica", { config: { permiso: "publico" } }, async () => ({ ok: true }));
+    return instancia;
+  }
+
+  const subcontratistaAmplio: Usuario = {
+    ...USUARIOS_DE_EJEMPLO.subcontratista,
+    alcance: { empresas: ["via-norte", "concesionaria"], lineas: ["belgrano"], ramales: ["C3", "C14"] },
+  };
+
+  it("REQ-RED-006: el subcontratista ve solo los ramales que le asigna la red, consultada una vez por request", async () => {
+    const asignaciones = asignacionesEnMemoria({ "via-norte": [{ linea: "belgrano", ramal: "C3" }] });
+    const instancia = await crearAppConRed(asignaciones);
+    const token = await emisor.tokenDe(subcontratistaAmplio);
+
+    const alcance = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+    expect(alcance.statusCode).toBe(200);
+    expect(alcance.json()).toEqual({
+      empresas: ["via-norte", "concesionaria"],
+      lineas: ["belgrano"],
+      ramales: ["C3"],
+    });
+    expect(asignaciones.consultas).toEqual([{ conexion: CONEXION, empresa: "via-norte", fecha: AHORA }]);
+
+    const propio = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    expect(propio.statusCode).toBe(200);
+    const ajeno = await instancia.inject({ method: "GET", url: "/sucesos/C14", headers: conToken(token) });
+    expect(ajeno.statusCode).toBe(404);
+    expect(asignaciones.consultas).toHaveLength(3);
+  });
+
+  it("REQ-RED-006: lo que asigna la red nunca amplía el alcance del token", async () => {
+    const asignaciones = asignacionesEnMemoria({
+      "via-norte": [
+        { linea: "belgrano", ramal: "C3" },
+        { linea: "belgrano", ramal: "C15" },
+        { linea: "urquiza", ramal: "U1" },
+      ],
+    });
+    const instancia = await crearAppConRed(asignaciones);
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
+    const respuesta = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+    expect(respuesta.json()).toEqual({
+      empresas: ["via-norte", "concesionaria"],
+      lineas: ["belgrano"],
+      ramales: ["C3"],
+    });
+    const otro = await instancia.inject({ method: "GET", url: "/sucesos/C15", headers: conToken(token) });
+    expect(otro.statusCode).toBe(404);
+  });
+
+  it("REQ-RED-006: si la consulta a la red falla, el alcance queda vacío y no ve nada", async () => {
+    const asignaciones = asignacionesEnMemoria({ "via-norte": [{ linea: "belgrano", ramal: "C3" }] }, { falla: true });
+    const instancia = await crearAppConRed(asignaciones);
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
+    const alcance = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+    expect(alcance.statusCode).toBe(200);
+    expect(alcance.json()).toEqual({ empresas: [], lineas: [], ramales: [] });
+    expect(alcance.body).not.toContain("caída");
+    const suceso = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    expect(suceso.statusCode).toBe(404);
+  });
+
+  it("REQ-RED-006: si la red no responde a tiempo, el alcance queda vacío y la request no se cuelga", async () => {
+    const asignaciones: AsignacionesDeRed = { ramalesAsignados: () => new Promise(() => {}) };
+    const instancia = await crearAppConRed(asignaciones, 20);
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
+    const alcance = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+    expect(alcance.statusCode).toBe(200);
+    expect(alcance.json()).toEqual({ empresas: [], lineas: [], ramales: [] });
+  });
+
+  it("REQ-RED-006: una respuesta mal formada de la red también deja el alcance vacío", async () => {
+    const asignaciones: AsignacionesDeRed = {
+      ramalesAsignados: async () => [{ linea: "belgrano", ramal: 3 } as unknown as RamalAsignado],
+    };
+    const instancia = await crearAppConRed(asignaciones);
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
+    const alcance = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+    expect(alcance.json()).toEqual({ empresas: [], lineas: [], ramales: [] });
+  });
+
+  it("REQ-RED-006: el alcance de quien no es subcontratista de ramal no se deriva de la red", async () => {
+    const asignaciones = asignacionesEnMemoria({});
+    const instancia = await crearAppConRed(asignaciones);
+    for (const usuario of [USUARIOS_DE_EJEMPLO.concesionario, USUARIOS_DE_EJEMPLO.operador, USUARIOS_DE_EJEMPLO.cnrt]) {
+      const token = await emisor.tokenDe(usuario);
+      const respuesta = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
+      expect(respuesta.json()).toEqual(usuario.alcance);
+    }
+    expect(asignaciones.consultas).toHaveLength(0);
+  });
+
+  it("REQ-RED-006: las rutas públicas y las requests sin token no consultan la red", async () => {
+    const asignaciones = asignacionesEnMemoria({ "via-norte": [{ linea: "belgrano", ramal: "C3" }] });
+    const instancia = await crearAppConRed(asignaciones);
+    expect((await instancia.inject({ method: "GET", url: "/publica" })).statusCode).toBe(200);
+    expect((await instancia.inject({ method: "GET", url: "/alcance" })).statusCode).toBe(401);
+    expect(asignaciones.consultas).toHaveLength(0);
+  });
+
+  it("sin asignaciones de red configuradas, el alcance es el del token", async () => {
+    const instancia = await crearApp();
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
+    const respuesta = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    expect(respuesta.statusCode).toBe(200);
   });
 });

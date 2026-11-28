@@ -1,0 +1,61 @@
+// Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez con sus puertos, y las listas del
+// worker que `apps/worker` registra.
+import type { Kysely } from "@crm/db";
+import Fastify from "fastify";
+import { describe, expect, it } from "vitest";
+import type { TablasDeBienes } from "../db/esquema.ts";
+import { consultasDeRedEnMemoria } from "../entorno.test-utils.ts";
+import { paginas } from "../web/index.ts";
+import { suscriptores, tareas } from "../worker.ts";
+import { crearPluginDeBienes, type DependenciasDelModuloDeBienes } from "./index.ts";
+
+// El montaje no toca la base: solo registra las rutas.
+const dependencias: DependenciasDelModuloDeBienes = {
+  db: {} as Kysely<TablasDeBienes>,
+  consultasDeRed: consultasDeRedEnMemoria().implementacion,
+};
+
+describe("montaje del módulo", () => {
+  it("REQ-BIE-001: la fábrica recibe { consultasDeRed } y devuelve el plugin con las rutas del maestro y de la importación de los anexos, cada una con su permiso", async () => {
+    const app = Fastify();
+    const rutas: string[] = [];
+    app.addHook("onRoute", (ruta) => {
+      if (ruta.method !== "HEAD") rutas.push(`${ruta.method} ${ruta.url} ${JSON.stringify(ruta.config?.permiso)}`);
+    });
+    await app.register(crearPluginDeBienes(dependencias));
+    await app.ready();
+    const permisoDe = (accion: string, recurso: string) => JSON.stringify({ accion, recurso });
+    const permiso = (accion: string) => permisoDe(accion, "bienes.bien");
+    expect(rutas).toEqual([
+      `GET /bienes/inventario ${permiso("leer")}`,
+      `POST /bienes/inventario ${permiso("escribir")}`,
+      `GET /bienes/inventario/:id ${permiso("leer")}`,
+      `GET /bienes/inventario/:id/versiones ${permiso("leer")}`,
+      `PATCH /bienes/inventario/:id ${permiso("escribir")}`,
+      // T1-45: la capa geográfica de bienes (REQ-BIE-008).
+      `GET /bienes/capa ${permiso("leer")}`,
+      `POST /bienes/importaciones ${permiso("escribir")}`,
+      // T1-44: relevamiento para el informe conjunto (REQ-BIE-003) y ocupación de los inmuebles (REQ-BIE-004).
+      `GET /bienes/relevamientos ${permisoDe("leer", "bienes.relevamiento")}`,
+      `POST /bienes/relevamientos ${permisoDe("escribir", "bienes.relevamiento")}`,
+      `GET /bienes/relevamientos/:id ${permisoDe("leer", "bienes.relevamiento")}`,
+      `PATCH /bienes/relevamientos/:id ${permisoDe("escribir", "bienes.relevamiento")}`,
+      `GET /bienes/ocupaciones ${permisoDe("leer", "bienes.ocupacion")}`,
+      `POST /bienes/ocupaciones ${permisoDe("escribir", "bienes.ocupacion")}`,
+      `GET /bienes/ocupaciones/:id ${permisoDe("leer", "bienes.ocupacion")}`,
+      `PATCH /bienes/ocupaciones/:id ${permisoDe("escribir", "bienes.ocupacion")}`,
+      `GET /bienes/inventario/:id/ocupacion ${permisoDe("leer", "bienes.ocupacion")}`,
+    ]);
+    await app.close();
+  });
+
+  it("cada llamada a la fábrica da un plugin nuevo, para montarlo con sus dependencias", () => {
+    expect(crearPluginDeBienes(dependencias)).not.toBe(crearPluginDeBienes(dependencias));
+  });
+
+  it("el worker recibe las listas de suscriptores y tareas del módulo, vacías por ahora, y la web sus páginas (T1-45)", () => {
+    expect(suscriptores).toEqual([]);
+    expect(tareas).toEqual([]);
+    expect(paginas.map((p) => p.ruta)).toEqual(["/", "/relevamiento", "/capa"]);
+  });
+});

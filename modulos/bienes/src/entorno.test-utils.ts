@@ -1,0 +1,245 @@
+// Entorno de los tests de integración del módulo (ADR 0006: PostgreSQL real, sin mocks de la base): base efímera con
+// los esquemas red, auditoría, eventos y bienes migrados como `crm_migrador`; líneas y ramales sembrados con
+// `@crm/red`; la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`. `ConsultasDeRed` es una implementación en memoria de la interfaz (ADR 0009 §2): el dueño
+// prueba la suya contra la base.
+import path from "node:path";
+import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
+import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import {
+  type ConsultasDeRed,
+  FUERA_DE_LA_CONCESION,
+  type SituacionDelTramo,
+  type SituacionDeTramo,
+  type TramoDeLaUbicacion,
+  type UbicacionEnLaRed,
+} from "@crm/red-ferroviaria/contratos";
+import swagger from "@fastify/swagger";
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import type { DependenciasDeBienes } from "./aplicacion/index.ts";
+import type { TablasDeBienes } from "./db/esquema.ts";
+import { crearPluginDeBienes } from "./http/index.ts";
+
+const usuario = (id: string, empresa: string, roles: Usuario["roles"], alcance: Usuario["alcance"]): Usuario => ({
+  id,
+  nombre: id,
+  empresa,
+  roles,
+  alcance,
+});
+
+const todo = { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION } as const;
+
+export const USUARIOS = {
+  concesionario: usuario("u-concesionario", "concesionaria", ["concesionario"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Otro usuario de la misma concesionaria. */
+  colega: usuario("u-colega", "concesionaria", ["concesionario"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Concesionario de otra empresa: ve y escribe solo lo de su empresa, en cualquier línea. */
+  otraEmpresa: usuario("u-otra", "otra-concesionaria", ["concesionario"], {
+    empresas: ["otra-concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Subcontratista de la concesionaria restringido al ramal C-3 de Belgrano. */
+  subcontratistaC3: usuario("u-sub-c3", "concesionaria", ["subcontratista"], {
+    empresas: ["concesionaria"],
+    lineas: ["belgrano"],
+    ramales: ["c3"],
+  }),
+  /** Un usuario de la concesionaria que solo ve la línea Urquiza. */
+  soloUrquiza: usuario("u-urquiza", "concesionaria", ["concesionario"], {
+    empresas: ["concesionaria"],
+    lineas: ["urquiza"],
+    ramales: SIN_RESTRICCION,
+  }),
+  cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
+  /** Operador de pasajeros con alcance sobre lo de la concesionaria (otra empresa, rol operador). */
+  operador: usuario("u-operador", "operador-pasajeros", ["operador"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+} as const;
+
+/**
+ * Un tramo del anexo I en la red de mentira: `[kmDesde, kmHasta)` de un ramal. Con `situacion`, la respuesta del puerto
+ * la trae (REQ-RED-005; `null` si el tramo no tiene una registrada); sin la clave, no viene (como antes de T1-06).
+ */
+export type TramoDePrueba = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  situacion?: SituacionDeTramo | null;
+};
+
+/** Tramos concesionados de la red de mentira: el C-3 hasta el km 100, el C-14 entero y el U-1 hasta el km 50. */
+export const TRAMOS: readonly TramoDePrueba[] = [
+  { tramoId: "trm_c3", linea: "belgrano", ramal: "c3", kmDesde: 0, kmHasta: 100 },
+  { tramoId: "trm_c14", linea: "belgrano", ramal: "c14", kmDesde: 0, kmHasta: 500 },
+  { tramoId: "trm_u1", linea: "urquiza", ramal: "u1", kmDesde: 0, kmHasta: 50 },
+];
+
+/**
+ * `ConsultasDeRed` en memoria: un km está dentro si cae en uno de los tramos; si no, «fuera de la concesión». Guarda
+ * cada consulta para comprobar que el caso de uso pregunta con la fecha y dentro de su transacción.
+ */
+export function consultasDeRedEnMemoria(tramos: readonly TramoDePrueba[] = TRAMOS) {
+  const consultas: { ramal: string; km: number; fecha: string; enTransaccion: boolean }[] = [];
+  const implementacion: ConsultasDeRed = {
+    async tramo(conexion, { ramal, km, fecha }) {
+      consultas.push({
+        ramal,
+        km,
+        fecha,
+        enTransaccion: (conexion as { isTransaction?: boolean }).isTransaction === true,
+      });
+      const tramo = tramos.find((t) => t.ramal === ramal && km >= t.kmDesde && km < t.kmHasta);
+      if (!tramo) return { ramal, km, fecha, dentro: false, situacion: FUERA_DE_LA_CONCESION } as UbicacionEnLaRed;
+      const { situacion, ...datosDelTramo } = tramo;
+      const encontrado: TramoDeLaUbicacion = {
+        ...datosDelTramo,
+        versionId: `${tramo.tramoId}_v1`,
+        origen: { tipo: "anexo-i", linea: tramo.linea, pagina: 1, fila: 1 },
+        vigenteDesde: "2027-01-01",
+        vigenteHasta: null,
+      };
+      if (situacion === undefined) return { ramal, km, fecha, dentro: true, tramo: encontrado } as UbicacionEnLaRed;
+      return {
+        ramal,
+        km,
+        fecha,
+        dentro: true,
+        tramo: encontrado,
+        situacion: situacion === null ? null : situacionDePrueba(tramo, situacion),
+      } as UbicacionEnLaRed;
+    },
+    async jurisdiccion() {
+      return null;
+    },
+  };
+  return { implementacion, consultas };
+}
+
+function situacionDePrueba(tramo: TramoDePrueba, situacion: SituacionDeTramo): SituacionDelTramo {
+  return {
+    situacionId: `sit_${tramo.tramoId}`,
+    tramoId: tramo.tramoId,
+    linea: tramo.linea,
+    ramal: tramo.ramal,
+    situacion,
+    causa: "Situación de prueba",
+    habilitacion: null,
+    vigenteDesde: "2027-01-01",
+    vigenteHasta: null,
+    cambio: {
+      vigenteDesde: "2027-01-01",
+      acto: "Acta de toma de posesión",
+      actoFecha: "2027-01-01",
+      fundamento: null,
+      autor: "usuario:red",
+      retroactivo: false,
+    },
+  };
+}
+
+export type Entorno = {
+  base: BaseDePrueba;
+  db: Kysely<TablasDeBienes>;
+  /** El mismo Kysely, para inspeccionar auditoría y outbox. */
+  dbAdmin: Kysely<TablasDeBienes>;
+  dependencias: DependenciasDeBienes;
+  reloj: ReturnType<typeof relojFijo>;
+  consultas: ReturnType<typeof consultasDeRedEnMemoria>["consultas"];
+  app: FastifyInstance;
+  token(usuario: Usuario): Promise<string>;
+  cerrar(): Promise<void>;
+};
+
+/** Normaliza los 4xx de Fastify como `apps/api/src/app.ts`: problem+json con los errores de validación. */
+function normalizar(error: unknown): unknown {
+  if (error instanceof ErrorDeDominio) return error;
+  const e = error as Partial<FastifyError>;
+  const estado = typeof e.statusCode === "number" ? e.statusCode : 0;
+  if (estado < 400 || estado > 499) return error;
+  return new ErrorDeDominio({
+    codigo: e.validation ? "validacion" : `http-${estado}`,
+    titulo: "Solicitud rechazada",
+    estado,
+    ...(e.validation
+      ? { errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })) }
+      : {}),
+  });
+}
+
+/**
+ * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
+ * red de mentira, si el test necesita otra (por omisión, `TRAMOS`).
+ */
+export async function prepararEntorno(
+  inicio = "2027-03-01T12:00:00-03:00",
+  opciones: { tramos?: readonly TramoDePrueba[] } = {},
+): Promise<Entorno> {
+  const base = await crearBaseDePrueba();
+  const raiz = path.resolve(import.meta.dirname, "../../..");
+  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
+    ["red", "auditoria", "eventos", "bienes"].includes(f.esquema),
+  );
+  await base.migrar(fuentes);
+  const dbAdmin = crearDb<TablasDeBienes>(base.pool);
+  await dbAdmin.transaction().execute(async (trx) => {
+    await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+    await darDeAltaLinea(trx, { codigo: "urquiza", nombre: "Urquiza" });
+    await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C-3" });
+    await darDeAltaRamal(trx, { id: "c14", linea: "belgrano", nombre: "Ramal C-14" });
+    await darDeAltaRamal(trx, { id: "u1", linea: "urquiza", nombre: "Ramal U-1" });
+  });
+  // Como los demás módulos: los esquemas de la plataforma (red, auditoría, eventos) todavía no otorgan nada a crm_app,
+  // así que la app de los tests usa la conexión con privilegios. Lo que crm_app puede en `bienes` lo prueba
+  // `db/migraciones.test.ts`.
+  const db = dbAdmin;
+
+  const reloj = relojFijo(inicio);
+  const red = consultasDeRedEnMemoria(opciones.tramos);
+  const dependencias: DependenciasDeBienes = { db, consultasDeRed: red.implementacion, reloj };
+  const emisor = await crearEmisorDePrueba();
+  const app = Fastify();
+  app.setErrorHandler((error, request, reply) => {
+    const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
+    reply.status(problema.status).type("application/problem+json").send(problema);
+  });
+  await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
+  await app.register(identidad, {
+    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    auditarConsulta: async () => {},
+  });
+  await app.register(crearPluginDeBienes(dependencias));
+  await app.ready();
+
+  return {
+    base,
+    db,
+    dbAdmin,
+    dependencias,
+    reloj,
+    consultas: red.consultas,
+    app,
+    token: (u) => emisor.tokenDe(u),
+    async cerrar() {
+      await app.close();
+      await base.cerrar();
+    },
+  };
+}

@@ -1,0 +1,13 @@
+# Extracto del «Listado de Activos Lineales», PBCP Belgrano anexo 1, p. 24 (licitación 504/2-0004-LPU26).
+# Fuente de los campos y valores: docs/fuentes/hallazgos/10_PBCP_LB.md (LB-27): tipo de durmiente (madera u hormigón),
+# fijaciones (tirafondo, clavo, Pandrol, Vossloh W14/W21, Pandrol Fast Clip), perfil de riel (25 a 50,6 kg/m y
+# UIC54E1), largo de barra (10 a 50 m o RLS), balasto (piedra, piedra colmatada, ripio, tierra) y Tn/Eje (14,5; 17; 20;
+# 22). La columna `ramal` lleva el código del ramal de la red y `via` la vía (vacía: única); los demás campos van como
+# los imprime el listado. Las filas con «cotejar» se armaron con las progresivas de los listados de ramales: hay que
+# cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;via;km_desde;km_hasta;longitud;tramo;situacion;tipo_durmiente;fijaciones;perfil_riel;largo_barra;balasto;toneladas_por_eje
+24;1;C;;973,140;976,203;3,063;Rosario de la Frontera – Metán (cotejar);Operativo;Hormigón;Vossloh W14;UIC54E1;RLS;Piedra;22
+24;2;C;;976,203;1.057,200;80,997;Metán – Güemes (cotejar);Operativo;Madera;Tirafondo;37,2 kg/m;No Informa;Piedra colmatada;20
+24;3;CC;;648,952;723,805;74,853;Bv. Los Granaderos – Alta Córdoba (cotejar);Operativo;Madera;Clavo;;18 m;Ripio;17
+24;4;CC7;;0,000;4,445;4,445;Bv. Los Granaderos – Córdoba Mitre (cotejar);Ramal Clausurado;Madera;Clavo;25 kg/m;10 m;Tierra;14,5
+24;5;;;10,000;20,000;10,000;Fila sin código de ramal (cotejar);Operativo;Madera;Clavo;25 kg/m;10 m;Tierra;14,5

@@ -1,0 +1,7 @@
+# Extracto del «Listado de cruces ferroviales oficiales», PBCP Belgrano anexo 1, p. 25 y ss. Las páginas del listado
+# quedaron fuera de la extracción de las fuentes (docs/fuentes/hallazgos/10_PBCP_LB.md y 17_OCR_PBCP_LB_p007-170.md:
+# solo el título): las columnas que imprime se completan al transcribir el PDF. Lo que no imprima va vacío y queda
+# «sin dato». Todas las filas son de ejemplo («cotejar») y se cotejan con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3
+25;1;C;974,500;Ruta Nacional 9 (cotejar);Salta;Vehicular;Público;;;;
+25;2;C;1.001,200;Calle Güemes (cotejar);Salta;Peatonal;Público;;;;

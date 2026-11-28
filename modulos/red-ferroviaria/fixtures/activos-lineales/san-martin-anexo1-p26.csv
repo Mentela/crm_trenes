@@ -1,0 +1,10 @@
+# Extracto del «Listado de Activos Lineales», PBCP San Martín anexo 1, p. 26 (licitación 504/2-0004-LPU26).
+# Fuente de los campos: docs/fuentes/hallazgos/12_PBCP_LSM.md (SM-24): división, vía, tramo, progresiva de inicio y de
+# fin, situación (Operativo / Clausurada / Sin Operación), tipo de durmiente, fijaciones, perfil de riel, largo de
+# barra, balasto y Tn/Eje. La columna `ramal` lleva el código del ramal de la red y `via` la vía (asc o desc en doble
+# vía); el listado no imprime la longitud. Las filas con «cotejar» se armaron para mostrar la doble vía y un dato que
+# falta: hay que cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;via;km_desde;km_hasta;longitud;division;tramo;situacion;tipo_durmiente;fijaciones;perfil_riel;largo_barra;balasto;toneladas_por_eje
+26;1;SM45;asc;0,000;36,500;;31;Once – Moreno (cotejar);Operativo;Hormigón;Vossloh W14;54E1;RLS;Piedra;20
+26;2;SM45;desc;0,000;36,500;;31;Once – Moreno (cotejar);Operativo;Hormigón;Vossloh W14;54E1;RLS;Piedra;20
+26;3;SB;;127,000;210,000;;33;Suipacha – Bragado (cotejar);Sin Operación;Madera;Clavo;S/D;;Tierra;

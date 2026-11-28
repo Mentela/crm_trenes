@@ -1,10 +1,14 @@
-// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql). `numeric` llega de pg como
+// Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
+// 0004-plan-de-respuesta.sql y 0005-alta-del-suceso.sql). `numeric` llega de pg como
 // texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
 // admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
-import type { Categoria, Clase, Gravedad } from "../dominio/catalogos.ts";
+import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
+import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
+import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
+import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { TipoDeReloj } from "../dominio/relojes.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -26,6 +30,10 @@ type TipoDeComunicacion =
   | "fuerza_mayor_notificacion"
   | "fuerza_mayor_informe"
   | "aseguradora";
+
+type OrigenDeMedida = "investigacion" | "cnrt" | "jst" | "otra_autoridad";
+type EstadoDeMedida = "pendiente" | "cumplida" | "verificada";
+type OrigenDeCaptura = "archivo" | "dispositivo" | "declarada";
 
 /** Fecha de conservación (fin de la concesión más 10 años, `dominio/conservacion.ts`): se extiende, nunca se acorta. */
 type Conservacion = { conservar_hasta: Fecha };
@@ -72,6 +80,16 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
+    /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
+    fuera_de_la_concesion: Generated<boolean>;
+    /** Tramo concesionado que contiene la ubicación a la fecha del suceso; null si está fuera. */
+    tramo_id: Opcional<string>;
+    incendio: Generated<boolean>;
+    derrame: Generated<boolean>;
+    dano_ambiental: Generated<boolean>;
+    no_conformidad: Opcional<NoConformidad>;
+    /** Ids de los once datos mínimos que faltan sin «no aplica» fundado (REQ-SUC-001). */
+    datos_faltantes: ColumnType<DatoMinimoId[], DatoMinimoId[] | undefined, DatoMinimoId[]>;
     version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;
@@ -128,5 +146,174 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
+  };
+  /** Uno por suceso: lo que se presenta a Seguridad Operacional (REQ-SUC-008). */
+  "sucesos.expedientes_del_suceso": DelSuceso & {
+    presentado_en: InstanteOpcional;
+    presentado_por: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: el tipo no cambia; el contenido va en sus versiones. */
+  "sucesos.documentos_del_suceso": DelSuceso & {
+    tipo: TipoDeDocumento;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Consecutivas desde 1; una versión con firmas no se modifica (corregir es agregar la siguiente). */
+  "sucesos.versiones_de_documento": DelSuceso & {
+    documento_id: string;
+    numero: number;
+    contenido: Json<Record<string, unknown>>;
+    /** SHA-256 del contenido o del archivo: lo que firman las firmas. */
+    huella: string;
+    archivo_clave: Opcional<string>;
+    archivo_version: Opcional<string>;
+    /** Obligatorio desde la segunda versión. */
+    motivo: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: sobre la versión vigente y con su huella. */
+  "sucesos.firmas_de_documento": DelSuceso & {
+    version_id: string;
+    firmante: Firmante;
+    huella: string;
+    firmado_por: string;
+    firmado_en: Automatico;
+  };
+  "sucesos.medidas_del_suceso": DelSuceso & {
+    origen: OrigenDeMedida;
+    /** Obligatoria si el origen es «otra_autoridad». */
+    autoridad: Opcional<string>;
+    descripcion: string;
+    responsable: string;
+    vence: Fecha;
+    estado: ColumnType<EstadoDeMedida, EstadoDeMedida | undefined, EstadoDeMedida>;
+    cumplida_en: InstanteOpcional;
+    verificada_en: InstanteOpcional;
+    evaluacion_de_eficacia: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: el archivo está en `@crm/archivos`; acá su referencia exacta, su huella y su origen. */
+  "sucesos.evidencias_del_suceso": DelSuceso & {
+    documento_id: Opcional<string>;
+    medida_id: Opcional<string>;
+    clave: string;
+    version_archivo: string;
+    huella: string;
+    tipo: string;
+    tamano: ColumnType<string, string | number, string | number>;
+    nombre_de_archivo: Opcional<string>;
+    descripcion: Opcional<string>;
+    /** Identificador (`usuario:…`, `dispositivo:…`), nunca un nombre. */
+    autor: string;
+    capturada_en: Instante;
+    origen_de_captura: OrigenDeCaptura;
+    cargada_por: string;
+    cargada_en: Automatico;
+  };
+  /** Cada revisión del PRE es una versión (REQ-SUC-019 y REQ-SUC-020): lo revisado no cambia, la comunicación se completa una vez. */
+  "sucesos.versiones_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    numero: number;
+    titulo: string;
+    referencia_documento: string;
+    revisada_el: Fecha;
+    motivo: string;
+    responsable: string;
+    vigente_desde: Fecha;
+    cambios_atendidos: ColumnType<string[], string[] | undefined, string[]>;
+    comunicada_el: ColumnType<Date | string | null, string | null | undefined, string | null>;
+    constancia_cnrt: Opcional<string>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: la constancia de la coordinación con un operador. */
+  "sucesos.coordinaciones_del_pre": Conservacion & {
+    id: string;
+    version_id: string;
+    empresa_id: string;
+    linea: string;
+    operador: string;
+    coordinada_el: Fecha;
+    constancia: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Inalterable: pendiente de revisión mientras ninguna versión lo atienda. */
+  "sucesos.cambios_significativos_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: TipoDeCambio;
+    descripcion: string;
+    ocurrido_el: Fecha;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  "sucesos.simulacros_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    km: Numero;
+    fecha: Fecha;
+    escenario: string;
+    participantes: Json<Participante[]>;
+    resultados: string;
+    acciones: Json<AccionDerivada[]>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Reservada (Ley 25.326): padrón del personal operativo y jerárquico que se capacita en el PRE. */
+  "sucesos.personal_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    legajo: string;
+    nombre: string;
+    categoria: CategoriaDePersonal;
+    activo: ColumnType<boolean, boolean | undefined, boolean>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  "sucesos.capacitaciones_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    fecha: Fecha;
+    contenido: string;
+    instructor: string;
+    /** Legajos (reservado). */
+    asistentes: string[];
+    constancia: string;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: uno por empresa, línea, tipo, estado y referencia. */
+  "sucesos.avisos_del_pre": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: "revision" | "simulacro" | "capacitacion";
+    estado: "por_vencer" | "vencido" | "sin_capacitacion";
+    referencia: string;
+    detalle: Json<Record<string, unknown>>;
+    registrado_en: Automatico;
   };
 };

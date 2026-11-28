@@ -1,0 +1,258 @@
+/* Pantallas de campo de la línea de base: formulario de captura pensado para el teléfono, fotos adjuntas y la lista de
+   lo guardado sin conexión. Todo valor sale de los tokens de @crm/ui (ADR 0005 y 0010). */
+
+/* ---------- Portada ---------- */
+
+.ambiente-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+}
+
+.ambiente-portada {
+  display: grid;
+  gap: var(--esp-6);
+}
+
+.ambiente-celda {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-1);
+  white-space: nowrap;
+}
+
+.ambiente-nota {
+  padding: var(--esp-3) var(--esp-4-5);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* ---------- Captura ---------- */
+
+.ambiente-captura {
+  display: grid;
+  gap: var(--esp-4);
+  margin-bottom: var(--esp-6);
+}
+
+.ambiente-captura__problema {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.ambiente-captura__resultado {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--accion-suave);
+  color: var(--accion-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.ambiente-captura__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-3);
+}
+
+.ambiente-grupo {
+  display: grid;
+  gap: var(--esp-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 var(--esp-4-5);
+  border: 0;
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.ambiente-grupo + .ambiente-grupo {
+  padding-top: var(--esp-4-5);
+}
+
+.ambiente-grupo:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.ambiente-grupo__titulo {
+  padding: 0;
+  margin-bottom: var(--esp-3);
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.ambiente-grilla {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+.ambiente-grilla:empty {
+  display: none;
+}
+
+.ambiente-seleccion {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.ambiente-texto-largo {
+  height: auto;
+  min-height: calc(var(--alto-campo) * 3);
+  padding-block: var(--esp-2);
+  resize: vertical;
+  line-height: var(--interlinea);
+}
+
+/* ---------- Fotos ---------- */
+
+.ambiente-fotos__sumar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-3);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+/* La entrada de archivos queda oculta a la vista pero enfocable: su etiqueta tiene forma de botón y lleva el foco. */
+.ambiente-fotos__entrada {
+  position: absolute;
+  width: var(--borde);
+  height: var(--borde);
+  opacity: 0;
+  overflow: hidden;
+}
+
+.ambiente-fotos__sumar label {
+  cursor: pointer;
+}
+
+.ambiente-fotos__entrada:focus-visible + label {
+  outline: var(--foco-ancho) solid var(--accion);
+  outline-offset: var(--foco-separacion);
+}
+
+.ambiente-fotos {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.ambiente-foto {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--esp-3);
+  padding: var(--esp-3) 0;
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.ambiente-foto__miniatura {
+  display: block;
+  width: var(--esp-18);
+  height: var(--esp-18);
+  object-fit: cover;
+  border-radius: var(--r-chico);
+  background: var(--superficie-2);
+}
+
+.ambiente-foto__datos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-1);
+  min-width: 0;
+  font-size: var(--texto-leyenda);
+  color: var(--tinta-2);
+}
+
+.ambiente-foto__nombre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--texto-control);
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.ambiente-foto__falta {
+  color: var(--alerta-tinta);
+}
+
+/* ---------- Pendientes de envío ---------- */
+
+.ambiente-cola {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ambiente-cola__estado {
+  padding: var(--esp-3) var(--esp-4-5);
+  border-bottom: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+}
+
+.ambiente-cola__item {
+  display: grid;
+  gap: var(--esp-1-5);
+  padding: var(--esp-3) var(--esp-4-5);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.ambiente-cola__item:last-child {
+  border-bottom: 0;
+}
+
+.ambiente-cola__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-2);
+}
+
+.ambiente-cola__descripcion {
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.ambiente-cola__detalle,
+.ambiente-cola__nota {
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.ambiente-cola__rechazo {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-2);
+  padding: var(--esp-3);
+  border-radius: var(--r);
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-size: var(--texto-etiqueta);
+}
+
+.ambiente-cola__rechazo .ambiente-cola__nota {
+  color: var(--alerta-tinta);
+}
+
+/* Las regiones de estado están siempre en la página y en el árbol de accesibilidad (si no, el lector de pantalla no
+   anuncia el mensaje cuando llega); vacías, no ocupan lugar. */
+
+.ambiente-captura__resultado:empty,
+.ambiente-cola__estado:empty {
+  padding: 0;
+  border: 0;
+}

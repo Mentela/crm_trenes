@@ -1,0 +1,18 @@
+# Extracto del listado de obras de arte, PBCP Urquiza anexo 1, p. 30–38 (licitación 504/2-0004-LPU26).
+# Fuente de los campos: docs/fuentes/hallazgos/13_PBCP_LU.md (obras de arte): división, ramal, km, tipo («obra de arte»
+# o «eje de estación»), provincia y longitud en m (o «Solo menores a 10 mt»). No trae la clase de la obra, el tablero, la
+# luz, el material ni los estados: esas columnas van vacías y quedan «sin dato». Las filas de «eje de estación» son
+# referencias y no se cargan como OdA (REQ-RED-017). I3 e I6 del hallazgo: el «Pte Intern C Brasil» del km 251,400 y lo
+# que está más allá de Garupá km 582,400 («Puente con Paraguay», Posadas km 598,199). La columna `ramal` lleva el código
+# del ramal de la red. Las filas con «cotejar» se armaron con las progresivas del listado de ramales: hay que cotejarlas
+# con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones
+30;1;UC;236,900;Obra de arte;;12,50;;;Entre Ríos;;;;;Arroyo (cotejar)
+30;2;UC;245,300;Obra de arte;;Solo menores a 10 mt;;;Entre Ríos;;;;;(cotejar)
+30;3;UC;262,000;Eje de estación;;;;;Corrientes;;;;;Estación (cotejar)
+31;1;UC;265,400;Obra de arte;;30,00;;;Entre Ríos;;;;;(cotejar)
+31;2;;100,000;Obra de arte;;8,00;;;Entre Ríos;;;;;Fila sin ramal (cotejar)
+31;3;UC;236,900;Obra de arte;;12,50;;;Entre Ríos;;;;;Arroyo repetido (cotejar)
+33;1;U17;251,400;Eje de estación;;;;;Corrientes;;;;;Pte Intern C Brasil
+34;1;UC;590,000;Obra de arte;;45,00;;;Misiones;;;;;Puente con Paraguay (cotejar)
+34;2;UC;598,199;Eje de estación;;;;;Misiones;;;;;Posadas

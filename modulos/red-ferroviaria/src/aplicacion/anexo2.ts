@@ -1,0 +1,228 @@
+// Importación de las coordenadas de las estaciones del anexo 2 de cada línea (REQ-RED-012), con el informe de carga de
+// los listados (REQ-RED-004). En una sola transacción, con el candado de importación de la línea: lee la planilla,
+// convierte cada coordenada de grados, minutos y segundos a decimales con el dominio, busca la estación por ramal y
+// nombre entre las de `plataforma/red` (el anexo 2 no trae km), agrega los rechazos que salen de la base (ramal que no
+// está en la red o es de otra línea, estación desconocida, estación con posición de otra fila, fila ya cargada con
+// otros datos), guarda la importación con su informe y cada posición junto a su texto original, audita y publica
+// `red-ferroviaria.coordenadas-del-anexo-2-importadas`.
+//
+// Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del anexo es una sola por línea, página y fila;
+// volver a importar el mismo archivo no carga nada nuevo y da el mismo informe.
+import { createHash } from "node:crypto";
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { noEncontrado } from "@crm/nucleo";
+import type { TablasDeRed } from "@crm/red";
+import { type DatosCoordenadasDelAnexo2Importadas, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import {
+  analizarAnexo2,
+  cerrarInformeDelAnexo2,
+  type FilaDelAnexo2,
+  type InformeDelAnexo2,
+  nombreComparable,
+} from "../dominio/anexo2.ts";
+import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import { canonico } from "./anexoIII.ts";
+import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
+import type { ContextoDeEscritura } from "./tramos.ts";
+
+type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas" | "red.estaciones">;
+
+export type ResultadoDelAnexo2 = {
+  importacionId: string;
+  /** SHA-256 del contenido. */
+  huella: string;
+  informe: InformeDelAnexo2;
+  /** Estaciones con posición cargada por esta importación (0 si el archivo ya estaba cargado). */
+  coordenadasNuevas: number;
+};
+
+/** Lo que identifica a una fila cargada: con esto se reconoce la misma fila en otra importación. */
+const datosDeLaFila = (f: FilaDelAnexo2) => ({
+  nombre: f.nombre,
+  codigoDeRamal: f.codigoDeRamal,
+  ramal: f.ramal,
+  latitud: f.latitud.original,
+  longitud: f.longitud.original,
+});
+
+/**
+ * Importa las coordenadas del anexo 2 de una línea y devuelve el informe de la carga. Rechaza una entrada inválida
+ * (`importacion-invalida`, 422), un archivo sin el encabezado (`planilla-invalida`, 422) y una línea que no está en la
+ * red (404). Las filas con problemas no frenan la importación: quedan en el informe.
+ */
+export async function importarCoordenadasDelAnexo2<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDeImportacion,
+  contexto: ContextoDeEscritura,
+): Promise<ResultadoDelAnexo2> {
+  const { linea, archivo, contenido, vigenteDesde } = validarImportacion(entrada);
+  const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
+
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    // Dos importaciones de la misma línea en paralelo se ordenan: la segunda ve lo que confirmó la primera.
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.importacion/${linea}`}, 0))`.execute(
+      trx,
+    );
+    const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
+    if (!existe) throw noEncontrado("Línea", linea);
+
+    const analizado = analizarAnexo2({ linea, archivo, contenido });
+    const ramales = [...new Set(analizado.filas.map((f) => f.ramal))].sort();
+    const lineaDeRamal = new Map<string, string>();
+    const estacionesDelRamal = new Map<string, { id: string; nombre: string }[]>();
+    if (ramales.length > 0) {
+      for (const r of await trx
+        .selectFrom("red.ramales")
+        .select(["id", "linea"])
+        .where("id", "in", ramales)
+        .execute()) {
+        lineaDeRamal.set(r.id, r.linea);
+      }
+      for (const e of await trx
+        .selectFrom("red.estaciones")
+        .select([sql<string>`id::text`.as("id"), "ramal", "nombre"])
+        .where("ramal", "in", ramales)
+        .execute()) {
+        estacionesDelRamal.set(e.ramal, [...(estacionesDelRamal.get(e.ramal) ?? []), e]);
+      }
+    }
+    const yaCargadas = await filasYaCargadas(trx, linea);
+    const conPosicion = await estacionesConPosicion(trx, ramales);
+
+    const posteriores: RechazoPosterior[] = [];
+    const rechazar = (f: FilaDelAnexo2, motivo: RechazoPosterior["motivo"], detalle: string) =>
+      posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
+    const nuevas = new Map<number, string>();
+    for (const f of analizado.filas) {
+      const lineaDelRamal = lineaDeRamal.get(f.ramal);
+      if (lineaDelRamal === undefined) {
+        rechazar(f, "ramal-desconocido", `El ramal ${f.codigoDeRamal} no está en la red`);
+        continue;
+      }
+      if (lineaDelRamal !== linea) {
+        rechazar(
+          f,
+          "ramal-de-otra-linea",
+          `El ramal ${f.codigoDeRamal} es de la línea ${lineaDelRamal}, no de ${linea}`,
+        );
+        continue;
+      }
+      const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada) {
+        if (cargada.datos !== canonico(datosDeLaFila(f))) {
+          rechazar(
+            f,
+            "fila-ya-cargada-con-otros-datos",
+            `La fila ${f.origen.fila} de la página ${f.origen.pagina} ya está cargada (importación ` +
+              `${cargada.importacion_id}) con otros datos`,
+          );
+        }
+        continue;
+      }
+      // El anexo 2 no trae km: la estación se busca por su nombre entre las del ramal, sin adivinar entre dos.
+      const buscado = nombreComparable(f.nombre);
+      const candidatas = (estacionesDelRamal.get(f.ramal) ?? []).filter((e) => nombreComparable(e.nombre) === buscado);
+      if (candidatas.length !== 1) {
+        rechazar(
+          f,
+          "punto-desconocido",
+          candidatas.length === 0
+            ? `La estación ${f.nombre} no está cargada en el ramal ${f.codigoDeRamal}: se carga primero con su km`
+            : `Hay ${candidatas.length} estaciones del ramal ${f.codigoDeRamal} que se llaman como ${f.nombre}`,
+        );
+        continue;
+      }
+      const estacion = candidatas[0] as { id: string };
+      const anterior = conPosicion.get(estacion.id);
+      if (anterior) {
+        rechazar(
+          f,
+          "duplicado",
+          `La estación ${f.nombre} ya tiene posición, de la fila ${anterior.fila} de la página ${anterior.pagina}`,
+        );
+        continue;
+      }
+      nuevas.set(f.lineaDelArchivo, estacion.id);
+    }
+
+    const { filas, informe } = cerrarInformeDelAnexo2(analizado, posteriores);
+    const importacion = await sql<{ id: string }>`
+      insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
+      values (${linea}, 'anexo-2', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,
+              ${contexto.actor})
+      returning id::text as id`.execute(trx);
+    const importacionId = importacion.rows[0]?.id as string;
+
+    let coordenadasNuevas = 0;
+    for (const f of filas) {
+      const estacionId = nuevas.get(f.lineaDelArchivo);
+      if (estacionId === undefined) continue;
+      await trx
+        .insertInto("red_ferroviaria.coordenadas_de_puntos")
+        .values({
+          estacion_id: estacionId,
+          linea,
+          archivo: f.origen.archivo,
+          pagina: f.origen.pagina,
+          fila: f.origen.fila,
+          texto: f.texto,
+          datos: JSON.stringify(datosDeLaFila(f)),
+          latitud_original: f.latitud.original,
+          longitud_original: f.longitud.original,
+          latitud: f.latitud.decimal.toFixed(6),
+          longitud: f.longitud.decimal.toFixed(6),
+          importacion_id: importacionId,
+        })
+        .execute();
+      coordenadasNuevas += 1;
+    }
+
+    const datos: DatosCoordenadasDelAnexo2Importadas = {
+      importacionId,
+      linea,
+      archivo,
+      huella,
+      vigenteDesde,
+      filas: informe.filas,
+      coordenadasNuevas,
+    };
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "crear",
+      recurso: `red-ferroviaria.importacion/${importacionId}`,
+      despues: datos,
+    });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.coordenadasDelAnexo2Importadas, datos });
+    return { importacionId, huella, informe, coordenadasNuevas };
+  });
+}
+
+async function filasYaCargadas(
+  trx: Transaction<Tablas>,
+  linea: string,
+): Promise<Map<string, { datos: string; importacion_id: string }>> {
+  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
+    select pagina, fila, datos, importacion_id::text as importacion_id
+      from red_ferroviaria.coordenadas_de_puntos
+     where linea = ${linea}`.execute(trx);
+  return new Map(
+    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
+  );
+}
+
+/** Las estaciones de esos ramales que ya tienen posición, con la página y la fila de la que sale. */
+async function estacionesConPosicion(
+  trx: Transaction<Tablas>,
+  ramales: readonly string[],
+): Promise<Map<string, { pagina: number; fila: number }>> {
+  if (ramales.length === 0) return new Map();
+  const { rows } = await sql<{ estacion_id: string; pagina: number; fila: number }>`
+    select c.estacion_id::text as estacion_id, c.pagina, c.fila
+      from red_ferroviaria.coordenadas_de_puntos c
+      join red.estaciones e on e.id = c.estacion_id
+     where e.ramal in (${sql.join(ramales)})`.execute(trx);
+  return new Map(rows.map((f) => [f.estacion_id, { pagina: f.pagina, fila: f.fila }]));
+}

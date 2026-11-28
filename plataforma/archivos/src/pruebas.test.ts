@@ -2,6 +2,7 @@
 // y la imagen minio/minio de docker-compose.yml ya no se puede descargar. Por eso cada corrida levanta el suyo.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 import { describe, expect, it } from "vitest";
 import { levantarS3DePrueba } from "./pruebas.ts";
 
@@ -38,6 +39,24 @@ describe("S3 de prueba", () => {
     }
 
     expect(await existeContenedor(s3.contenedor ?? "")).toBe(false);
+  }, 120_000);
+
+  it("queda listo recién cuando acepta pedidos firmados: el primer pedido con sus credenciales no falla", async () => {
+    const s3DePrueba = await levantarS3DePrueba({ entorno: {} });
+    const cliente = new S3Client({
+      endpoint: s3DePrueba.endpoint,
+      region: "us-east-1",
+      forcePathStyle: true,
+      credentials: { accessKeyId: s3DePrueba.accessKeyId, secretAccessKey: s3DePrueba.secretAccessKey },
+      maxAttempts: 1,
+    });
+    try {
+      const respuesta = await cliente.send(new ListBucketsCommand({}));
+      expect(respuesta.$metadata.httpStatusCode).toBe(200);
+    } finally {
+      cliente.destroy();
+      await s3DePrueba.detener();
+    }
   }, 120_000);
 
   it("si MinIO no queda listo a tiempo, borra el contenedor y falla diciendo por qué", async () => {
