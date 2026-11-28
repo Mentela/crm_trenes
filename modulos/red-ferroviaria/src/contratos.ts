@@ -165,6 +165,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   obrasDeArteImportadas: { tipo: "red-ferroviaria.obras-de-arte-importadas", version: 1 },
   obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
   activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
+  ejeRegistrado: { tipo: "red-ferroviaria.eje-registrado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -857,6 +858,24 @@ export type ActivoDeLaRed = {
 export type DatosActivoRegistrado = ActivoDeLaRed;
 
 export type EventoActivoRegistrado = Evento<"red-ferroviaria.activo-registrado", DatosActivoRegistrado>;
+
+/**
+ * El eje georreferenciado de un ramal que rige desde `vigenteDesde` (REQ-RED-024; técnico 25.2.14.2), con el km de su
+ * primer y su último vértice y el cambio que lo registró. La geometría queda en `plataforma/red` (`red.ejes`).
+ */
+export type EjeDelRamal = {
+  ejeId: string;
+  linea: string;
+  ramal: string;
+  kmInicial: number;
+  kmFinal: number;
+  vigenteDesde: FechaCivil;
+  cambio: CambioConVigencia;
+};
+
+export type DatosEjeRegistrado = EjeDelRamal;
+
+export type EventoEjeRegistrado = Evento<"red-ferroviaria.eje-registrado", DatosEjeRegistrado>;
 
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
