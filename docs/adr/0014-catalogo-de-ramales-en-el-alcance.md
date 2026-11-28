@@ -1,6 +1,6 @@
 # 0014. De dónde saca el contexto de alcance de `@crm/ui` los ramales de cada línea
 
-Estado: Propuesta · Fecha: 2026-11-28 · Origen: T1-63 (bloqueada) · Decide: una persona (revisable con un ADR nuevo)
+Estado: Aceptada (opción A) · Fecha: 2026-11-28 · Aceptada: 2026-11-28 por el dueño del proyecto, en la sesión del orquestador (T1-89) · Origen: T1-63 (bloqueada) · Decide: una persona (revisable con un ADR nuevo)
 
 ## Contexto
 
