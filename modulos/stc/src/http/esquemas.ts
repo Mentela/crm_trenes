@@ -1,0 +1,135 @@
+// Esquemas JSON de las rutas del sistema conectado: validan la entrada (ajv de Fastify) y alimentan el OpenAPI que
+// publica `apps/api` en `/api/openapi.json`.
+import { TIPOS_DE_INSTRUMENTO, TIPOS_DE_SISTEMA } from "../dominio/catalogos.ts";
+import { LARGO_MAXIMO } from "../dominio/sistemaConectado.ts";
+
+/** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
+export const esquemaDeProblema = {
+  type: "object",
+  required: ["type", "title", "status", "codigo"],
+  properties: {
+    type: { type: "string" },
+    title: { type: "string" },
+    status: { type: "integer" },
+    detail: { type: "string" },
+    instance: { type: "string" },
+    codigo: { type: "string" },
+    traceId: { type: "string" },
+    errores: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["campo", "mensaje"],
+        properties: { campo: { type: "string" }, mensaje: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+export const erroresDeLectura = {
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite leer"),
+  404: problema("No existe o es de otra empresa o línea"),
+} as const;
+
+export const erroresDeEscritura = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite escribir"),
+  404: problema("No existe, o la línea está fuera del alcance del usuario"),
+  409: problema("La línea ya tiene un sistema conectado, u otra persona lo cambió (versión vieja)"),
+  422: problema("El sistema conectado no es válido (todas las faltas en `errores`)"),
+} as const;
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
+const texto = { type: "string", maxLength: LARGO_MAXIMO + 50 } as const;
+
+const instrumento = {
+  type: ["object", "null"],
+  description: "Licencia o contrato que respalda el sistema (contrato 7.7.2); null solo para el simulador",
+  required: ["tipo", "referencia", "vigenteDesde", "venceEl"],
+  additionalProperties: false,
+  properties: {
+    tipo: { type: "string", enum: TIPOS_DE_INSTRUMENTO },
+    referencia: texto,
+    vigenteDesde: fecha,
+    venceEl: { ...fecha, description: "Último día de vigencia" },
+  },
+} as const;
+
+const campos = {
+  linea: { ...codigo, description: "belgrano, san-martin o urquiza" },
+  tipo: { type: "string", enum: TIPOS_DE_SISTEMA },
+  nombre: texto,
+  instrumento,
+  rigeDesde: { ...fecha, description: "Desde cuándo rige esta configuración en la línea" },
+} as const;
+
+export const parametroId = {
+  type: "object",
+  required: ["id"],
+  properties: { id: { type: "string", maxLength: 100 } },
+} as const;
+
+export const filtroDeSistemas = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    linea: codigo,
+    despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
+    limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+  },
+} as const;
+
+export const nuevoSistema = {
+  type: "object",
+  required: ["linea", "tipo", "nombre", "instrumento", "rigeDesde"],
+  additionalProperties: false,
+  properties: campos,
+} as const;
+
+export const cambiosDeSistema = {
+  type: "object",
+  required: ["version"],
+  additionalProperties: false,
+  properties: { version: { type: "integer", minimum: 1 }, ...campos },
+} as const;
+
+// Respuestas.
+
+export const sistema = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    empresaId: { type: "string" },
+    linea: { type: "string" },
+    tipo: { type: "string", enum: TIPOS_DE_SISTEMA },
+    nombre: { type: "string" },
+    instrumento: {
+      type: ["object", "null"],
+      properties: {
+        tipo: { type: "string", enum: TIPOS_DE_INSTRUMENTO },
+        referencia: { type: "string" },
+        vigenteDesde: { type: "string", format: "date" },
+        venceEl: { type: "string", format: "date" },
+      },
+    },
+    rigeDesde: { type: "string", format: "date" },
+    conservarHasta: { type: "string", format: "date", description: "Fin de la concesión más 10 años" },
+    version: { type: "integer" },
+    registradoPor: { type: "string" },
+    registradoEn: { type: "string", format: "date-time" },
+    actualizadoEn: { type: "string", format: "date-time" },
+  },
+} as const;
+
+export const paginaDeSistemas = {
+  type: "object",
+  properties: {
+    sistemas: { type: "array", items: sistema },
+    siguiente: { type: ["string", "null"], description: "`despuesDe` de la página siguiente; null si no hay" },
+  },
+} as const;

@@ -15,6 +15,13 @@ import { crearPluginDeSucesos } from "@crm/sucesos/http";
 import type { FastifyPluginAsync } from "fastify";
 import type { ConcesionDeLaApi } from "./configuracionDeLosModulos.ts";
 
+/**
+ * Lo que la red ferroviaria toma de la concesión: la toma de posesión como fecha civil `AAAA-MM-DD` (clase meta de la
+ * ficha, técnico 26.2.6) y la empresa concesionaria, responsable por defecto de cada km. composicion.ts la arma una vez
+ * y la usa para el puerto y para el plugin, así las dos lecturas de la red coinciden.
+ */
+export type ConcesionDeLaRed = { tomaDePosesion: string; empresaConcesionaria: string };
+
 /** Lo que el punto de composición pone a disposición de las fábricas. */
 export type Puertos = {
   /** La base única, tipada con las tablas del módulo que la pide (todas comparten el pool de la API). */
@@ -22,6 +29,7 @@ export type Puertos = {
   /** Almacén con bloqueo de objetos para las evidencias (`@crm/archivos`). */
   almacen: Almacen;
   concesion: ConcesionDeLaApi;
+  concesionDeLaRed: ConcesionDeLaRed;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
 };
@@ -34,7 +42,11 @@ export type ModuloDeLaApi = {
 };
 
 export const modulos: readonly ModuloDeLaApi[] = [
-  { nombre: "red-ferroviaria", prefijo: "/red", plugin: () => crearPluginDeRedFerroviaria() },
+  {
+    nombre: "red-ferroviaria",
+    prefijo: "/red",
+    plugin: ({ db, concesionDeLaRed }) => crearPluginDeRedFerroviaria({ db: db(), ...concesionDeLaRed }),
+  },
   {
     nombre: "sucesos",
     prefijo: "/sucesos",

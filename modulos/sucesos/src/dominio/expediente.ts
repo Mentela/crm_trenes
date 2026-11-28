@@ -1,7 +1,7 @@
 // Documentos y firmas que exige el expediente de cada suceso y cuándo se puede presentar o cerrar, migrado de la
 // demo (domain/expediente.ts). Fuentes: SO-PE-001 V.1.6 a V.1.11, V.2.5, V.3.3, V.3.7, V.4 y V.5, formularios /02 a
 // /05; SO-001 IV.4.5; técnico 8.3.6. Las definiciones de campos de cada formulario (editor e impresión) no van acá.
-import { ErrorDeDominio } from "@crm/nucleo";
+import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { subtipo as buscarSubtipo, type Categoria, type Clase } from "./catalogos.ts";
 
 export type TipoDeDocumento =
@@ -147,6 +147,70 @@ export const DOCUMENTOS_DEL_EXPEDIENTE: Record<TipoDeDocumento, DefinicionDeDocu
   },
 };
 
+/**
+ * Documentos con datos personales reservados (Ley 25.326): el informe /03 lleva los datos de testigos y víctimas
+ * (SO-PE-001 V.3.7 y formulario /03) y la denuncia o exposición civil, los del denunciante y los involucrados
+ * (SO-PE-001 V.2.1 y V.3.3.7-8). Se guardan marcados `reservado`: el expediente muestra que existen y cuentan para la
+ * completitud, pero su contenido no sale por ninguna ruta general (su lectura auditada es T1-87). El pedido de
+ * informe /06 y el descargo /07 también son reservados y viven en sus propias tablas (T1-25).
+ */
+export const DOCUMENTOS_RESERVADOS: readonly TipoDeDocumento[] = ["informe_tercero", "denuncia"];
+
+export const esReservado = (tipo: TipoDeDocumento) => DOCUMENTOS_RESERVADOS.includes(tipo);
+
+/** Solo firma un documento el cargo que su formulario pide (SO-PE-001 V.1.6 a V.1.10, V.2.5, V.3.7 y V.5). */
+export function validarFirmante(tipo: TipoDeDocumento, firmante: Firmante): void {
+  const definicion = DOCUMENTOS_DEL_EXPEDIENTE[tipo];
+  if (definicion.firmas.includes(firmante)) return;
+  const pedidas = definicion.firmas.map((f) => FIRMANTES[f]).join(", ");
+  throw new ErrorDeDominio({
+    codigo: "firmante-no-pedido",
+    titulo: "Ese cargo no firma este documento",
+    errores: [
+      {
+        campo: "firmante",
+        mensaje: `${definicion.nombre} (${definicion.formulario}) ${
+          pedidas ? `lo firman: ${pedidas}` : "no lleva firmas"
+        }; no ${FIRMANTES[firmante]}`,
+      },
+    ],
+  });
+}
+
+/** Los cargos que firma el operador ferroviario; todos los demás los firma el concesionario. */
+export const CARGOS_DEL_OPERADOR: readonly Firmante[] = ["operador"];
+
+/** Quien pone la firma: su empresa y sus roles (los del token). */
+export type QuienFirma = { empresa: string; roles: readonly string[] };
+
+/** Las dos empresas del suceso: la dueña del suceso (el concesionario) y la operadora, si la registró el expediente. */
+export type PartesDelSuceso = { empresaDelSuceso: string; empresaOperadora: string | null };
+
+/**
+ * La firma queda atada a quien la pone, no solo al cargo que se declara (SO-001 IV.4.5 y SO-PE-001 V.5: el acta la
+ * firman los responsables de las dos empresas). El cargo del operador lo firma un usuario con rol `operador` de la
+ * empresa operadora que registró el expediente; los demás cargos, un usuario con rol `concesionario` de la empresa del
+ * suceso. Que cada cargo lo firme la persona que lo ocupa (los cuatro jefes del /02, el responsable del concesionario)
+ * pide roles funcionales que la identidad todavía no tiene: ADR 0013 (Propuesta).
+ */
+export function validarQuienFirma(firmante: Firmante, quien: QuienFirma, partes: PartesDelSuceso): void {
+  if (CARGOS_DEL_OPERADOR.includes(firmante)) {
+    if (partes.empresaOperadora === null) {
+      throw new ErrorDeDominio({
+        codigo: "expediente-sin-operadora",
+        titulo: "El expediente no registra la empresa operadora",
+        errores: [
+          { campo: "empresaOperadora", mensaje: "Registrá en el expediente la empresa operadora antes de que firme" },
+        ],
+      });
+    }
+    if (quien.roles.includes("operador") && quien.empresa === partes.empresaOperadora) return;
+    throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario de la empresa operadora del suceso`);
+  }
+  if (quien.roles.includes("concesionario") && quien.empresa === partes.empresaDelSuceso) return;
+  throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario del concesionario dueño del suceso`);
+}
+
 /** Lo que el expediente necesita saber del suceso. */
 export type SucesoParaExpediente = {
   clase: Clase;
@@ -188,6 +252,11 @@ function enPasoANivel(s: SucesoParaExpediente): boolean {
   return s.pasoANivel !== null || Boolean(buscarSubtipo(s.categoria, s.subtipo)?.enPasoANivel);
 }
 
+/** SO-PE-001 V.3.3.2 a V.3.3.4: un accidente (no un incidente) en un paso a nivel o un cruce irregular. */
+export function accidenteEnPasoANivel(s: SucesoParaExpediente): boolean {
+  return s.clase === "accidente" && enPasoANivel(s);
+}
+
 /** Los documentos que exige el expediente del suceso, en orden. El cierre suma los suyos a los de la presentación. */
 export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Momento = "presentacion"): Requisito[] {
   const requisitos: Requisito[] = [];
@@ -215,7 +284,7 @@ export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Moment
   // SO-PE-001 V.2.1 y V.3.3.7-8: la denuncia se hace en todos los casos con terceros.
   if (s.conTerceros) exigir("denuncia", "Suceso con terceros");
   // SO-PE-001 V.3.3.2 a V.3.3.4: después de un accidente en un paso a nivel o cruce irregular, el relevamiento.
-  const accidenteEnPaso = s.clase === "accidente" && enPasoANivel(s);
+  const accidenteEnPaso = accidenteEnPasoANivel(s);
   if (accidenteEnPaso) exigir("relevamiento", "Accidente en un paso a nivel o cruce");
 
   if (momento === "cierre") {
@@ -309,5 +378,55 @@ export function validarExpediente(
         ? "El suceso no se puede cerrar: el expediente está incompleto"
         : "El expediente está incompleto y no se puede presentar",
     errores: faltantes.map((f) => ({ campo: f.tipo, mensaje: f.detalle })),
+  });
+}
+
+/** Los datos del expediente que deciden qué documentos y firmas se exigen. */
+export type DatosQueDecidenLoExigido = { suceso: SucesoParaExpediente; empresaOperadora: string | null };
+
+/** SO-001 IV.4.5; SO-PE-001 V.5: la empresa operadora firma el acta conjunta, así que solo existe si hubo operador. */
+export function validarEmpresaOperadoraConOperador(conOperador: boolean, empresaOperadora: string | null): void {
+  if (conOperador || empresaOperadora === null) return;
+  throw new ErrorDeDominio({
+    codigo: "empresa-operadora-sin-operador",
+    titulo: "Sin un tren de un operador no hay empresa operadora",
+    errores: [{ campo: "empresaOperadora", mensaje: "La empresa operadora se registra solo si hubo un operador" }],
+  });
+}
+
+/**
+ * Un cambio de los datos del expediente no puede liberar a una parte de lo que tiene que presentar o firmar
+ * (REQ-SUC-008 y REQ-SUC-011). Con la empresa operadora registrada no se quita el operador ni se borra la empresa
+ * (SO-PE-001 V.5: el acta conjunta la firman las dos), y un dato no deja de exigir un documento que ya está cargado.
+ * Deshacer esos datos pide una decisión (quién y cómo) que este caso de uso no toma: responde 409.
+ */
+export function validarCambioDelExpediente(
+  antes: DatosQueDecidenLoExigido,
+  despues: DatosQueDecidenLoExigido,
+  cargados: readonly TipoDeDocumento[],
+): void {
+  if (antes.empresaOperadora !== null && (!despues.suceso.conOperador || despues.empresaOperadora === null)) {
+    throw new ErrorDeDominio({
+      codigo: "operador-registrado",
+      titulo: "La empresa operadora ya está registrada",
+      estado: 409,
+      detalle:
+        "Con la empresa operadora registrada no se quita el operador ni se borra la empresa: firma el acta conjunta",
+    });
+  }
+  validarEmpresaOperadoraConOperador(despues.suceso.conOperador, despues.empresaOperadora);
+  const siguen = new Set(requisitosDelExpediente(despues.suceso, "cierre").map((r) => r.tipo));
+  const seCaen = requisitosDelExpediente(antes.suceso, "cierre").filter(
+    (r) => !siguen.has(r.tipo) && cargados.includes(r.tipo),
+  );
+  if (!seCaen.length) return;
+  throw new ErrorDeDominio({
+    codigo: "documento-exigido-cargado",
+    titulo: "El cambio deja de exigir documentos que ya están cargados",
+    estado: 409,
+    errores: seCaen.map((r) => ({
+      campo: r.tipo,
+      mensaje: `${r.nombre} (${r.formulario}) ya está cargado: el dato que lo exige no se quita`,
+    })),
   });
 }

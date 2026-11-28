@@ -1,0 +1,73 @@
+// Lo único que otro módulo puede importar de stc (ADR 0001 y 0009): los eventos que publica, con su nombre, versión y
+// forma, los tipos públicos del sistema conectado y la regla pura del arranque. Nada de implementación. La
+// documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por nombre con su propio
+// esquema y tolera campos de más (ADR 0009 §3).
+import type { Evento } from "@crm/eventos";
+import type { TipoDeInstrumento, TipoDeSistema } from "./dominio/catalogos.ts";
+import type { Instrumento } from "./dominio/sistemaConectado.ts";
+
+export {
+  type EvaluacionDeArranque,
+  evaluarArranque,
+  type MotivoQueImpideArrancar,
+  type ProblemaDeArranque,
+  type SistemaParaArranque,
+} from "./dominio/arranque.ts";
+export {
+  LINEAS_DE_LA_CONCESION,
+  type LineaDeLaConcesion,
+  type TipoDeInstrumento,
+  type TipoDeSistema,
+} from "./dominio/catalogos.ts";
+export type { Instrumento } from "./dominio/sistemaConectado.ts";
+
+/** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
+export const EVENTOS_DE_STC = {
+  sistemaConectadoRegistrado: { tipo: "stc.sistema-conectado-registrado", version: 1 },
+  sistemaConectadoActualizado: { tipo: "stc.sistema-conectado-actualizado", version: 1 },
+  licenciaPorVencer: { tipo: "stc.licencia-por-vencer", version: 1 },
+} as const;
+
+export type DatosSistemaConectado = {
+  sistemaId: string;
+  /** Empresa dueña del registro (contrato 7.2.10.2). */
+  empresaId: string;
+  linea: string;
+  tipo: TipoDeSistema;
+  nombre: string;
+  /** `null` solo para el simulador. */
+  instrumento: Instrumento | null;
+  /** `AAAA-MM-DD`: desde cuándo rige la configuración. */
+  rigeDesde: string;
+  /** `AAAA-MM-DD`: fin de la concesión más 10 años (contrato 24.3.3). */
+  conservarHasta: string;
+};
+
+export type DatosSistemaConectadoActualizado = DatosSistemaConectado & {
+  /** Campos que cambiaron respecto de la versión anterior. */
+  cambios: string[];
+  /** Versión del registro después del cambio. */
+  version: number;
+};
+
+export type DatosLicenciaPorVencer = {
+  avisoId: string;
+  sistemaId: string;
+  empresaId: string;
+  linea: string;
+  tipoDeInstrumento: TipoDeInstrumento;
+  referencia: string;
+  /** `AAAA-MM-DD`: último día de vigencia. */
+  venceEl: string;
+  /** 90 o 30: el aviso que se emite. */
+  umbralDias: number;
+  /** Días civiles que faltan para el vencimiento al emitir el aviso. */
+  restanteDias: number;
+};
+
+export type EventoSistemaConectadoRegistrado = Evento<"stc.sistema-conectado-registrado", DatosSistemaConectado>;
+export type EventoSistemaConectadoActualizado = Evento<
+  "stc.sistema-conectado-actualizado",
+  DatosSistemaConectadoActualizado
+>;
+export type EventoLicenciaPorVencer = Evento<"stc.licencia-por-vencer", DatosLicenciaPorVencer>;

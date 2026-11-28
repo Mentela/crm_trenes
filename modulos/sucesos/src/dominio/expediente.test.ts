@@ -2,12 +2,17 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENTOS_DEL_EXPEDIENTE,
+  DOCUMENTOS_RESERVADOS,
   type DocumentoDelExpediente,
+  esReservado,
   faltantesDelExpediente,
   requisitosDelExpediente,
   type SucesoParaExpediente,
   type TipoDeDocumento,
+  validarCambioDelExpediente,
   validarExpediente,
+  validarFirmante,
+  validarQuienFirma,
 } from "./expediente.ts";
 
 const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
@@ -270,5 +275,99 @@ describe("denuncia, paso a nivel y cruce irregular", () => {
     expect(
       tipos(incidente({ subtipo: "cruce_no_autorizado", conTerceros: true, pasoANivel: "cruce_irregular" })),
     ).toEqual(["informe_incidente", "denuncia"]);
+  });
+});
+
+describe("documentos reservados y firmas", () => {
+  it("el informe /03 (testigos y víctimas) y la denuncia son reservados; los demás no", () => {
+    expect([...DOCUMENTOS_RESERVADOS].sort()).toEqual(["denuncia", "informe_tercero"]);
+    expect(esReservado("informe_tercero")).toBe(true);
+    expect(esReservado("denuncia")).toBe(true);
+    for (const tipo of Object.keys(DOCUMENTOS_DEL_EXPEDIENTE) as TipoDeDocumento[]) {
+      if (!DOCUMENTOS_RESERVADOS.includes(tipo)) expect(esReservado(tipo)).toBe(false);
+    }
+  });
+
+  it("REQ-SUC-011: el acta conjunta la firman el concesionario y el operador, y nadie más", () => {
+    expect(() => validarFirmante("acta_conjunta", "concesionario")).not.toThrow();
+    expect(() => validarFirmante("acta_conjunta", "operador")).not.toThrow();
+    const error = errorDe(() => validarFirmante("acta_conjunta", "jefe_up"));
+    expect(error.estado).toBe(422);
+    expect(error.errores).toEqual([{ campo: "firmante", mensaje: expect.stringContaining("Acta conjunta") }]);
+    expect(() => validarFirmante("denuncia", "jefe_up")).toThrow(ErrorDeDominio);
+  });
+
+  describe("quién firma", () => {
+    const partes = { empresaDelSuceso: "emp-conc", empresaOperadora: "emp-op" };
+    const concesionario = { empresa: "emp-conc", roles: ["concesionario"] };
+    const operador = { empresa: "emp-op", roles: ["operador"] };
+
+    it("REQ-SUC-011: el cargo «operador» solo lo firma un usuario con rol operador de la empresa operadora del expediente", () => {
+      expect(() => validarQuienFirma("operador", operador, partes)).not.toThrow();
+      expect(errorDe(() => validarQuienFirma("operador", concesionario, partes)).estado).toBe(403);
+      expect(
+        errorDe(() => validarQuienFirma("operador", { empresa: "emp-otro-op", roles: ["operador"] }, partes)).estado,
+      ).toBe(403);
+      // Sin la empresa operadora registrada en el expediente, nadie firma por el operador.
+      const sinOperadora = errorDe(() =>
+        validarQuienFirma("operador", operador, { empresaDelSuceso: "emp-conc", empresaOperadora: null }),
+      );
+      expect(sinOperadora.estado).toBe(422);
+    });
+
+    it("REQ-SUC-011: los cargos del concesionario solo los firma un usuario con rol concesionario de la empresa del suceso", () => {
+      for (const cargo of ["concesionario", "jefe_via_y_obras", "jefe_up", "referente_so"] as const) {
+        expect(() => validarQuienFirma(cargo, concesionario, partes)).not.toThrow();
+        expect(errorDe(() => validarQuienFirma(cargo, operador, partes)).estado).toBe(403);
+        expect(
+          errorDe(() => validarQuienFirma(cargo, { empresa: "emp-conc", roles: ["subcontratista"] }, partes)).estado,
+        ).toBe(403);
+        expect(
+          errorDe(() => validarQuienFirma(cargo, { empresa: "emp-otra", roles: ["concesionario"] }, partes)).estado,
+        ).toBe(403);
+      }
+    });
+  });
+});
+
+describe("cambios de los datos que deciden qué se exige", () => {
+  const conActa = incidente({ conOperador: true });
+  const operadora = (empresaOperadora: string | null, s = conActa) => ({ suceso: s, empresaOperadora });
+
+  it("REQ-SUC-011: con la empresa operadora registrada no se quita el operador ni se borra la empresa", () => {
+    for (const despues of [operadora("emp-op", incidente()), operadora(null, incidente()), operadora(null)]) {
+      const error = errorDe(() => validarCambioDelExpediente(operadora("emp-op"), despues, []));
+      expect(error.estado).toBe(409);
+    }
+    // Se puede cambiar por otra empresa (antes de que firme: lo controla el caso de uso), y sin empresa se quita.
+    expect(() => validarCambioDelExpediente(operadora("emp-op"), operadora("emp-otra"), [])).not.toThrow();
+    expect(() => validarCambioDelExpediente(operadora(null), operadora(null, incidente()), [])).not.toThrow();
+  });
+
+  it("REQ-SUC-011: sin operador no hay empresa operadora", () => {
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null, incidente()), operadora("emp-op", incidente()), []),
+    );
+    expect(error.estado).toBe(422);
+    expect(error.errores).toEqual([{ campo: "empresaOperadora", mensaje: expect.any(String) }]);
+  });
+
+  it("REQ-SUC-011: sin empresa registrada, el operador no se quita si ya hay un acta conjunta cargada", () => {
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null), operadora(null, incidente()), ["informe_incidente", "acta_conjunta"]),
+    );
+    expect(error.estado).toBe(409);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["acta_conjunta"]);
+  });
+
+  it("REQ-SUC-008: un dato que deja de exigir un documento ya cargado no se cambia; si no está cargado, sí", () => {
+    const conDanos = suceso({ categoria: "colision", subtipo: "zona_via", conTerceros: true, conDanos: true });
+    const sinDanos = { ...conDanos, conDanos: false };
+    const error = errorDe(() =>
+      validarCambioDelExpediente(operadora(null, conDanos), operadora(null, sinDanos), ["planilla_recursos"]),
+    );
+    expect(error.estado).toBe(409);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["planilla_recursos"]);
+    expect(() => validarCambioDelExpediente(operadora(null, conDanos), operadora(null, sinDanos), [])).not.toThrow();
   });
 });

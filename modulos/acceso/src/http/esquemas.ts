@@ -3,6 +3,7 @@
 // 422 que junta todas las faltas; acá solo la forma.
 import { CAUSAS_DE_VINCULACION, ESTADOS_DE_SOLICITUD, MOTIVOS_DE_RECHAZO } from "../dominio/catalogos.ts";
 import { CLAUSULAS_OBLIGATORIAS } from "../dominio/convenios.ts";
+import { DOCUMENTOS, ESTADOS_DE_VERSION, ESTADOS_DEL_SILENCIO, RESULTADOS_DE_RESPUESTA } from "../dominio/versiones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -134,14 +135,22 @@ export const nuevoConvenio = {
       description: "Técnico 2.1.1.8 y 5.4.2.3: las cuatro son obligatorias",
       properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, texto])),
     },
-    modeloVersion: { type: "string", maxLength: 100, description: "Versión del convenio modelo (REQ-ACC-003)" },
+    modeloVersionId: {
+      type: "string",
+      maxLength: 100,
+      description: "Id de una versión existente del convenio modelo (REQ-ACC-003)",
+    },
   },
 } as const;
 
 export const filtroDeConvenios = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, ...paginado },
+  properties: {
+    linea: codigo,
+    aAjustar: { type: "boolean", description: "Solo los convenios a ajustar al modelo aprobado (REQ-ACC-003)" },
+    ...paginado,
+  },
 } as const;
 
 // Respuestas.
@@ -229,6 +238,11 @@ export const solicitud = {
     operadorEmpresaId: { type: "string" },
     linea: { type: "string" },
     descripcion: { type: "string" },
+    procedimientoVersion: {
+      type: ["object", "null"],
+      description: "Versión aprobada del procedimiento con la que se tramita (REQ-ACC-002)",
+      properties: { id: { type: "string" }, numero: { type: "integer" } },
+    },
     estado: { type: "string", enum: ESTADOS_DE_SOLICITUD },
     recibidaEn: { type: "string", format: "date-time" },
     resueltaPor: { type: ["string", "null"] },
@@ -267,8 +281,31 @@ export const convenio = {
       type: "object",
       properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, { type: "string" }])),
     },
-    modeloVersion: { type: "string" },
+    modeloVersionId: { type: ["string", "null"] },
+    modeloVersion: { type: "string", description: "Número de la versión del modelo (v1, v2…)" },
     plazo,
+    ajuste: {
+      type: ["object", "null"],
+      description: "Firmado con una versión del modelo no aprobada y con otra aprobada: la diferencia hasta la adenda",
+      properties: {
+        firmadoCon: { type: "object", properties: { id: { type: "string" }, numero: { type: "integer" } } },
+        aprobado: { type: "object", properties: { id: { type: "string" }, numero: { type: "integer" } } },
+      },
+    },
+    adendas: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          modeloVersionId: { type: "string" },
+          firmadaEl: { type: "string", format: "date" },
+          referencia: { type: "string" },
+          registradoPor: { type: "string" },
+          registradoEn: { type: "string", format: "date-time" },
+        },
+      },
+    },
     conservarHasta: { type: "string", format: "date" },
     registradoPor: { type: "string" },
     registradoEn: { type: "string", format: "date-time" },
@@ -278,4 +315,179 @@ export const convenio = {
 export const paginaDeConvenios = {
   type: "object",
   properties: { convenios: { type: "array", items: convenio }, siguiente: { type: ["string", "null"] } },
+} as const;
+
+// Versiones del procedimiento de solicitud y del convenio modelo (REQ-ACC-002 y REQ-ACC-003).
+
+export const nuevaVersion = {
+  type: "object",
+  required: ["titulo", "referencia"],
+  additionalProperties: false,
+  properties: {
+    titulo: texto,
+    referencia: { ...texto, description: "Dónde está el texto: expediente, archivo o enlace" },
+    cambios: { ...texto, description: "Qué cambia respecto de la versión anterior" },
+  },
+} as const;
+
+export const presentacion = {
+  type: "object",
+  required: ["presentadaEl", "constancia"],
+  additionalProperties: false,
+  properties: {
+    presentadaEl: fecha,
+    constancia: { ...texto, description: "Constancia de la presentación ante la AR (nota, expediente o cargo)" },
+    correccion: {
+      ...texto,
+      description:
+        "Motivo, si corrige la fecha mal cargada de la presentada pendiente: la reemplaza desde su propia presentación",
+    },
+  },
+} as const;
+
+export const respuestaDeLaAR = {
+  type: "object",
+  required: ["resultado", "respondidaEl", "constancia"],
+  additionalProperties: false,
+  properties: {
+    resultado: { type: "string", enum: RESULTADOS_DE_RESPUESTA, description: "La AR observa o rechaza la versión" },
+    respondidaEl: { ...fecha, description: "Fecha de la respuesta de la AR (AAAA-MM-DD)" },
+    constancia: { ...texto, description: "Constancia de la respuesta (nota o expediente de la AR)" },
+  },
+} as const;
+
+export const aprobacion = {
+  type: "object",
+  required: ["aprobadaEl", "acto"],
+  additionalProperties: false,
+  properties: {
+    aprobadaEl: { ...fecha, description: "Fecha del acto de aprobación de la AR (AAAA-MM-DD)" },
+    acto: { ...texto, description: "Acto de aprobación (resolución o nota de la AR)" },
+  },
+} as const;
+
+export const filtroDeVersiones = {
+  type: "object",
+  additionalProperties: false,
+  properties: { estado: { type: "string", enum: ESTADOS_DE_VERSION }, ...paginado },
+} as const;
+
+export const version = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    empresaId: { type: "string" },
+    documento: { type: "string", enum: DOCUMENTOS },
+    numero: { type: "integer" },
+    titulo: { type: "string" },
+    referencia: { type: "string" },
+    cambios: { type: ["string", "null"] },
+    estado: { type: "string", enum: ESTADOS_DE_VERSION },
+    presentacion: {
+      type: ["object", "null"],
+      properties: {
+        presentadaEl: { type: "string", format: "date" },
+        constancia: { type: "string" },
+        presentadaPor: { type: "string" },
+      },
+    },
+    aprobacion: {
+      type: ["object", "null"],
+      properties: {
+        aprobadaEl: { type: "string", format: "date" },
+        acto: { type: "string" },
+        aprobadaPor: { type: "string" },
+      },
+    },
+    respuesta: {
+      type: ["object", "null"],
+      description: "Respuesta de la AR que observa o rechaza la versión presentada (técnico 5.4.2.3)",
+      properties: {
+        resultado: { type: "string", enum: RESULTADOS_DE_RESPUESTA },
+        respondidaEl: { type: "string", format: "date" },
+        constancia: { type: "string" },
+        respondidaPor: { type: "string" },
+      },
+    },
+    reemplazo: {
+      type: ["object", "null"],
+      properties: {
+        reemplazadaEl: {
+          type: "string",
+          format: "date",
+          description:
+            "Presentación o aprobación ante la AR de la versión que la reemplaza: con ella se cuenta el silencio",
+        },
+        reemplazadaEn: { type: "string", format: "date-time", description: "Cuándo se cargó el reemplazo" },
+        reemplazadaPor: { type: "string" },
+        correccion: { type: ["string", "null"], description: "Motivo, si se la reemplazó por una fecha mal cargada" },
+      },
+    },
+    silencio: {
+      type: ["object", "null"],
+      description: "Reloj de 15 días hábiles de la AR sobre el convenio modelo (técnico 5.4.2.3)",
+      properties: {
+        presentadaEl: { type: "string", format: "date" },
+        venceEl: { type: "string", format: "date" },
+        estado: { type: "string", enum: ESTADOS_DEL_SILENCIO },
+        utilizableDesde: { type: ["string", "null"], format: "date" },
+      },
+    },
+    vigente: { type: "boolean", description: "Rige hoy: aprobada o, del modelo, utilizable por silencio" },
+    conservarHasta: { type: "string", format: "date" },
+    version: { type: "integer" },
+    registradoPor: { type: "string" },
+    registradoEn: { type: "string", format: "date-time" },
+  },
+} as const;
+
+export const paginaDeVersiones = {
+  type: "object",
+  properties: { versiones: { type: "array", items: version }, siguiente: { type: ["string", "null"] } },
+} as const;
+
+export const nuevaAdenda = {
+  type: "object",
+  required: ["modeloVersionId", "firmadaEl", "referencia"],
+  additionalProperties: false,
+  properties: {
+    modeloVersionId: { type: "string", maxLength: 100, description: "La versión aprobada vigente del modelo" },
+    firmadaEl: fecha,
+    referencia: { ...texto, description: "Referencia de la adenda firmada" },
+  },
+} as const;
+
+export const pendientesDeTransicion = {
+  type: "object",
+  properties: {
+    pendientes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          documento: { type: "string", enum: DOCUMENTOS },
+          nombre: { type: "string" },
+          fuente: { type: "string" },
+          ultimaVersion: {
+            type: ["object", "null"],
+            properties: {
+              id: { type: "string" },
+              numero: { type: "integer" },
+              estado: { type: "string", enum: ESTADOS_DE_VERSION },
+            },
+          },
+          atraso: {
+            type: ["object", "null"],
+            description: "Desde la TdP sin presentación: 1.000 UP por día (anexo IV 5.5)",
+            properties: {
+              desde: { type: "string", format: "date" },
+              dias: { type: "integer" },
+              upPorDia: { type: "integer" },
+              exposicionUP: { type: "integer" },
+            },
+          },
+        },
+      },
+    },
+  },
 } as const;

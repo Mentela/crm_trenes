@@ -92,6 +92,15 @@ describe("acto de la AC sobre una versión", () => {
     expect(futura.map((e) => e.campo)).toEqual(["fecha"]);
   });
 
+  it("REQ-AMB-003: el acto sobre una versión presentada no puede ser anterior a la presentación", () => {
+    const presentada = { ...contexto, presentadaEl: "2027-02-05" };
+    const antes = erroresDeActo({ resultado: "aprobada", fecha: "2027-02-04", referencia: "N" }, presentada);
+    expect(antes).toEqual([
+      { campo: "fecha", mensaje: "El acto no puede ser anterior a la presentación de la versión" },
+    ]);
+    expect(erroresDeActo({ resultado: "aprobada", fecha: "2027-02-05", referencia: "N" }, presentada)).toEqual([]);
+  });
+
   it("REQ-AMB-003: una versión ya aprobada u observada no recibe otro acto (409)", () => {
     expect(() => exigirActoPosible("congelada")).not.toThrow();
     expect(() => exigirActoPosible("presentada")).not.toThrow();

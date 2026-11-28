@@ -4,8 +4,10 @@
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { CausaDeVinculacion, MotivoDeRechazo } from "./dominio/catalogos.ts";
+import type { Documento, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 export type { CausaDeVinculacion, EstadoDeSolicitud, MotivoDeRechazo } from "./dominio/catalogos.ts";
+export type { Documento, EstadoDeVersion, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_ACCESO = {
@@ -16,6 +18,11 @@ export const EVENTOS_DE_ACCESO = {
   solicitudAprobada: { tipo: "acceso.solicitud-aprobada", version: 1 },
   solicitudRechazada: { tipo: "acceso.solicitud-rechazada", version: 1 },
   convenioRegistrado: { tipo: "acceso.convenio-registrado", version: 1 },
+  versionCreada: { tipo: "acceso.version-creada", version: 1 },
+  versionPresentada: { tipo: "acceso.version-presentada", version: 1 },
+  versionAprobada: { tipo: "acceso.version-aprobada", version: 1 },
+  versionRespondida: { tipo: "acceso.version-respondida", version: 1 },
+  adendaRegistrada: { tipo: "acceso.adenda-registrada", version: 1 },
 } as const;
 
 /** Empresas y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). */
@@ -57,7 +64,13 @@ export type DatosVinculacionCambiada = Alcance & {
   version: number;
 };
 
-export type DatosSolicitudRecibida = Alcance & { solicitudId: string; recibidaEn: string; conservarHasta: string };
+export type DatosSolicitudRecibida = Alcance & {
+  solicitudId: string;
+  recibidaEn: string;
+  /** Versión aprobada del procedimiento con la que se tramita (REQ-ACC-002), o `null` si no había ninguna. */
+  procedimientoVersionId: string | null;
+  conservarHasta: string;
+};
 
 export type DatosSolicitudAprobada = Alcance & {
   solicitudId: string;
@@ -82,8 +95,51 @@ export type DatosConvenioRegistrado = Alcance & {
   /** `AAAA-MM-DD`: la TdP si se firmó en la transición (contrato 5.2.4). */
   vigenteDesde: string;
   modeloVersion: string;
+  /** Versión del convenio modelo que usa (REQ-ACC-003). */
+  modeloVersionId: string;
   /** Si se firmó dentro de los 60 días desde la aprobación. */
   firmadoATiempo: boolean;
+  conservarHasta: string;
+};
+
+/** Versión del procedimiento de solicitud o del convenio modelo: de toda la concesión, sin operador ni línea. */
+type DeVersion = { versionId: string; empresaId: string; documento: Documento; numero: number };
+
+export type DatosVersionCreada = DeVersion & { conservarHasta: string };
+
+export type DatosVersionPresentada = DeVersion & {
+  /** `AAAA-MM-DD` de la presentación ante la AR. */
+  presentadaEl: string;
+  /** Del modelo: último día de los 15 DH de la AR (técnico 5.4.2.3); del procedimiento, `null`. */
+  silencioVenceEl: string | null;
+  /** La presentada pendiente que esta reemplaza, si había. */
+  reemplazaA: string[];
+  /** Motivo, si corrige la fecha mal cargada de la presentada que reemplaza; si no, `null`. */
+  correccion: string | null;
+};
+
+export type DatosVersionAprobada = DeVersion & {
+  /** `AAAA-MM-DD` del acto de aprobación. */
+  aprobadaEl: string;
+  /** La aprobada anterior, que queda reemplazada. */
+  reemplazaA: string | null;
+};
+
+export type DatosVersionRespondida = DeVersion & {
+  /** La AR observó o rechazó la versión presentada (técnico 5.4.2.3). */
+  resultado: ResultadoDeRespuesta;
+  /** `AAAA-MM-DD` de la respuesta de la AR. */
+  respondidaEl: string;
+  /** Del modelo: si llegó dentro de los 15 DH y cortó el silencio; del procedimiento, `null`. */
+  enPlazo: boolean | null;
+};
+
+export type DatosAdendaRegistrada = Alcance & {
+  adendaId: string;
+  convenioId: string;
+  /** Versión aprobada del modelo a la que se ajusta el convenio. */
+  modeloVersionId: string;
+  firmadaEl: string;
   conservarHasta: string;
 };
 
@@ -97,3 +153,8 @@ export type EventoSolicitudRecibida = Evento<"acceso.solicitud-recibida", DatosS
 export type EventoSolicitudAprobada = Evento<"acceso.solicitud-aprobada", DatosSolicitudAprobada>;
 export type EventoSolicitudRechazada = Evento<"acceso.solicitud-rechazada", DatosSolicitudRechazada>;
 export type EventoConvenioRegistrado = Evento<"acceso.convenio-registrado", DatosConvenioRegistrado>;
+export type EventoVersionCreada = Evento<"acceso.version-creada", DatosVersionCreada>;
+export type EventoVersionPresentada = Evento<"acceso.version-presentada", DatosVersionPresentada>;
+export type EventoVersionAprobada = Evento<"acceso.version-aprobada", DatosVersionAprobada>;
+export type EventoVersionRespondida = Evento<"acceso.version-respondida", DatosVersionRespondida>;
+export type EventoAdendaRegistrada = Evento<"acceso.adenda-registrada", DatosAdendaRegistrada>;

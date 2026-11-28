@@ -24,7 +24,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Etapa de transición (120 días); 1.000 UP por día de atraso en las condiciones para la TdP (anexo IV 5.5). El reloj de la multa corre desde la TdP mientras no conste la presentación; la aprobación no condiciona la TdP (contrato 5.2.3) («Interpretación: validar con el asesor»: el anexo no dice si cuenta la presentación o la aprobación)
 - Criterio de aceptación: El procedimiento tiene versiones con estado (borrador, presentado, aprobado, reemplazado), fecha y constancia de presentación y fecha del acto de aprobación; hay a lo sumo una versión aprobada vigente; un cambio crea una versión nueva que no rige hasta tener su aprobación; cada solicitud guarda la versión con la que se tramitó; la lista de pendientes de la transición muestra el procedimiento hasta registrar su presentación, y desde la TdP sin presentación muestra la exposición de 1.000 UP por día
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-ACC-003 · Convenio de circulación modelo con silencio de 15 días hábiles
 
@@ -33,7 +33,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Etapa de transición; 15 DH para la AR desde la presentación; 1.000 UP por día de atraso en las condiciones para la TdP (anexo IV 5.5)
 - Criterio de aceptación: Presentar una versión del modelo abre un reloj de 15 DH, sin contar feriados nacionales; si vence sin respuesta, la versión queda «utilizable por silencio» con la fecha; un convenio firmado con una versión no aprobada queda marcado «a ajustar» cuando se aprueba un modelo distinto, y el listado de convenios a ajustar muestra cada uno con la diferencia de versión hasta registrar la adenda
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-ACC-004 · Contenido mínimo de la solicitud, estructurado y comparable
 
@@ -51,7 +51,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Antes de la TdP; luego 60 días desde la aprobación de la solicitud. Sin multa propia; si vencen los 120 días de la transición sin cumplir la cl. 5.2.2 por causa del concesionario, el plazo de la concesión corre igual, con penalidades del anexo IV o resolución (5.2.4)
 - Criterio de aceptación: Aprobar una solicitud abre un reloj de 60 días corridos que se cumple al registrar el convenio firmado por las dos partes con su fecha; el convenio no se registra sin las cláusulas de acceso, estándares de seguridad y mantenimiento, peaje y resolución de conflictos, ni sin la versión del modelo que usa (REQ-ACC-003); un convenio firmado en la transición queda con vigencia desde la fecha de la TdP
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-ACC-006 · Convenios vigentes y continuidad de los servicios de pasajeros
 

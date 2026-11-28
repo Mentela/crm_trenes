@@ -1,7 +1,7 @@
 // Las tablas del expediente del suceso (documentos con sus versiones, firmas, evidencias y medidas) contra una base
 // efímera real (ADR 0006), como crm_app y con los tipos de Kysely del módulo: un documento firmado no se modifica
 // (corregirlo es otra versión), nada se borra, todo lleva su fecha de conservación y cuelga del suceso por su id.
-import type { Insertable } from "@crm/db";
+import { type Insertable, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { conservarHasta } from "../dominio/conservacion.ts";
@@ -397,6 +397,14 @@ describe("documentos, versiones y firmas", () => {
     expect(rows.map((r) => r.def)).toContainEqual("UNIQUE (version_id, firmante)");
   });
 
+  it("REQ-SUC-011: una misma persona no firma dos cargos de la misma versión, aunque el código lo intentara", async () => {
+    const { rows } = await base.pool.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'sucesos.firmas_de_documento'::regclass and contype = 'u'`,
+    );
+    expect(rows.map((r) => r.def)).toContainEqual("UNIQUE (version_id, firmado_por)");
+  });
+
   it("un documento no cambia de tipo", async () => {
     await expect(
       base.dbApp
@@ -555,5 +563,70 @@ describe("medidas", () => {
         .where("id", "=", MEDIDA)
         .execute(),
     ).rejects.toMatchObject({ code: "23514" });
+  });
+});
+
+describe("presentación y documentos reservados (T1-24)", () => {
+  it("el informe /03 y la denuncia quedan marcados reservados por la base, y la marca no se cambia", async () => {
+    const tercero = "doc_00000000-0000-4000-8000-000000000031";
+    const denuncia = "doc_00000000-0000-4000-8000-000000000032";
+    const otro = "doc_00000000-0000-4000-8000-000000000033";
+    const documentos = [
+      { id: tercero, tipo: "informe_tercero" },
+      { id: denuncia, tipo: "denuncia" },
+      { id: otro, tipo: "planilla_recursos" },
+    ] as const;
+    await base.dbApp
+      .insertInto("sucesos.documentos_del_suceso")
+      .values(
+        documentos.map((d) => ({
+          ...d,
+          suceso_id: OTRO_SUCESO,
+          conservar_hasta: CONSERVAR,
+          registrado_por: "usuario:referente",
+        })),
+      )
+      .execute();
+    const filas = await base.dbApp
+      .selectFrom("sucesos.documentos_del_suceso")
+      .select(["id", "reservado"])
+      .where("id", "in", [tercero, denuncia, otro])
+      .orderBy("id")
+      .execute();
+    expect(filas).toEqual([
+      { id: tercero, reservado: true },
+      { id: denuncia, reservado: true },
+      { id: otro, reservado: false },
+    ]);
+    await expect(
+      sql`update sucesos.documentos_del_suceso set reservado = false where id = ${tercero}`.execute(base.dbApp),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("un expediente presentado no cambia: solo se extiende su conservación", async () => {
+    const presentado = "exp_00000000-0000-4000-8000-000000000031";
+    await base.dbApp
+      .insertInto("sucesos.expedientes_del_suceso")
+      .values({
+        id: presentado,
+        suceso_id: OTRO_SUCESO,
+        con_operador: true,
+        presentado_en: "2027-04-12T10:00:00-03:00",
+        presentado_por: "usuario:referente",
+        conservar_hasta: CONSERVAR,
+        registrado_por: "usuario:referente",
+      })
+      .execute();
+    const cambios = [{ con_operador: false }, { presentado_en: null, presentado_por: null }, { version: 2 }];
+    for (const cambio of cambios) {
+      await expect(
+        base.dbApp.updateTable("sucesos.expedientes_del_suceso").set(cambio).where("id", "=", presentado).execute(),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+    await base.dbApp
+      .updateTable("sucesos.expedientes_del_suceso")
+      .set({ conservar_hasta: "2090-01-01" })
+      .where("id", "=", presentado)
+      .execute();
   });
 });

@@ -49,8 +49,16 @@ const RAICES = [
   "pedidos_informacion",
 ] as const;
 
-/** Registros de toda una línea (sin ramal): un usuario restringido a algunos ramales no los ve, como en la lectura. */
-const DE_LINEA = ["versiones_linea_base", "actos_ac_linea_base", "avisos_reloj_linea_base"] as const;
+/**
+ * Registros de toda una línea (sin ramal): un usuario restringido a algunos ramales no los ve, como en la lectura. Las
+ * presentaciones a la AC van acá: la del SGAS no tiene línea, y solo la ve quien ve toda la empresa, como al SGAS.
+ */
+const DE_LINEA = [
+  "versiones_linea_base",
+  "actos_ac_linea_base",
+  "avisos_reloj_linea_base",
+  "presentaciones_ac",
+] as const;
 
 /** Registros de toda la empresa (sin línea ni ramal): el SGAS y su reloj. */
 const DE_EMPRESA = ["versiones_sgas", "avisos_reloj_sgas"] as const;

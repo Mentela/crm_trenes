@@ -41,6 +41,21 @@ describe("montaje del módulo", () => {
       `GET /acceso/convenios ${permiso("leer", cnv)}`,
       `POST /acceso/convenios ${permiso("escribir", cnv)}`,
       `GET /acceso/convenios/:id ${permiso("leer", cnv)}`,
+      `POST /acceso/convenios/:id/adendas ${permiso("escribir", cnv)}`,
+      ...(
+        [
+          ["/acceso/procedimiento/versiones", "acceso.procedimiento"],
+          ["/acceso/convenio-modelo/versiones", "acceso.convenio-modelo"],
+        ] as const
+      ).flatMap(([ruta, recurso]) => [
+        `GET ${ruta} ${permiso("leer", recurso)}`,
+        `POST ${ruta} ${permiso("escribir", recurso)}`,
+        `GET ${ruta}/:id ${permiso("leer", recurso)}`,
+        `POST ${ruta}/:id/presentacion ${permiso("escribir", recurso)}`,
+        `POST ${ruta}/:id/aprobacion ${permiso("escribir", recurso)}`,
+        `POST ${ruta}/:id/respuesta ${permiso("escribir", recurso)}`,
+      ]),
+      `GET /acceso/pendientes-de-transicion ${permiso("leer", "acceso.transicion")}`,
     ]);
     await app.close();
   });

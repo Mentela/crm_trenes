@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso y del plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, los pedidos de informe, el paso a nivel y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -30,12 +30,34 @@ describe("montaje del módulo", () => {
     const capacitacion = "sucesos.capacitacion";
     const base = "/sucesos/plan-de-respuesta";
     const suceso = "sucesos.suceso";
+    const expediente = "sucesos.expediente";
+    const pedido = "sucesos.pedido-de-informe";
+    const paso = "sucesos.paso-a-nivel";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
+      `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
+      `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
+      `PATCH /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
+      `POST /sucesos/:id/expediente/presentar ${permiso("escribir", expediente)}`,
+      `POST /sucesos/:id/expediente/documentos ${permiso("escribir", expediente)}`,
+      `GET /sucesos/documentos/:id ${permiso("leer", expediente)}`,
+      `POST /sucesos/documentos/:id/versiones ${permiso("escribir", expediente)}`,
+      `POST /sucesos/documentos/:id/firmas ${permiso("escribir", expediente)}`,
+      `GET /sucesos/firmas/:id ${permiso("leer", expediente)}`,
+      `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,
+      `POST /sucesos/:id/pedidos-de-informe ${permiso("escribir", pedido)}`,
+      `GET /sucesos/pedidos-de-informe/:id ${permiso("leer", pedido)}`,
+      `POST /sucesos/pedidos-de-informe/:id/descargo ${permiso("escribir", pedido)}`,
+      `GET /sucesos/descargos/:id ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/paso-a-nivel ${permiso("leer", paso)}`,
+      `POST /sucesos/:id/paso-a-nivel/cierre ${permiso("escribir", paso)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,

@@ -214,6 +214,27 @@ const armar = ({ inicio, plazo, umbral, cumplidoEn, ...resto }: Definicion): Rel
 });
 
 /**
+ * SO-PE-001 V.1.11 y V.3.4 a V.3.7: el agente responde por escrito dentro de las 48 h de notificado el pedido
+ * (formularios /06 y /07), y lo cumple la recepción del descargo firmado. Un reloj por pedido, es decir, por agente.
+ * Sin el nombre del agente: es un dato reservado (REQ-SUC-007).
+ */
+export const relojDePedidoDeInforme = (p: PedidoDeInforme): RelojDelSuceso =>
+  armar({
+    id: `pedido_de_informe:${p.id}`,
+    tipo: "pedido_de_informe",
+    nombre: "Descargo del agente",
+    descripcion:
+      "El agente informa por escrito las circunstancias y causas dentro de las 48 h de notificado el pedido.",
+    norma: "SO-PE-001 V.1.11 y V.3.4 a V.3.7; formularios SO-PE-001/06 y /07",
+    caracter: "obligatorio",
+    hito: "Recibir el descargo firmado (SO-PE-001/07)",
+    multa: MULTAS_DE_REFERENCIA.planDeRespuesta,
+    inicio: p.notificadoEn,
+    plazo: horas(48),
+    cumplidoEn: p.descargoEn,
+  });
+
+/**
  * Los relojes que corren para un suceso, en un orden estable. Sin umbral explícito avisan al consumir las tres
  * cuartas partes del plazo (umbral por defecto de @crm/plazos, como la demo). Lanza un 422 si los datos no cierran.
  */
@@ -303,26 +324,7 @@ export function relojesDelSuceso(e: EntradaDeRelojes, calendario: Calendario): R
     }),
   );
 
-  for (const p of e.pedidosDeInforme ?? []) {
-    // SO-PE-001 V.1.11 y V.3.4 a V.3.7: el agente responde por escrito dentro de las 48 h de notificado el pedido
-    // (formularios /06 y /07). Sin el nombre del agente: es un dato reservado (REQ-SUC-007).
-    relojes.push(
-      armar({
-        id: `pedido_de_informe:${p.id}`,
-        tipo: "pedido_de_informe",
-        nombre: "Descargo del agente",
-        descripcion:
-          "El agente informa por escrito las circunstancias y causas dentro de las 48 h de notificado el pedido.",
-        norma: "SO-PE-001 V.1.11 y V.3.4 a V.3.7; formularios SO-PE-001/06 y /07",
-        caracter: "obligatorio",
-        hito: "Recibir el descargo firmado (SO-PE-001/07)",
-        multa: MULTAS_DE_REFERENCIA.planDeRespuesta,
-        inicio: p.notificadoEn,
-        plazo: horas(48),
-        cumplidoEn: p.descargoEn,
-      }),
-    );
-  }
+  for (const p of e.pedidosDeInforme ?? []) relojes.push(relojDePedidoDeInforme(p));
 
   for (const d of e.demandas ?? []) {
     // Convenios con SOFSE (anexo 4 de los PBCP): avisar en forma fehaciente toda demanda o reclamo en 48 h o 2 días

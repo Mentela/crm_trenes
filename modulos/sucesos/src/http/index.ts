@@ -105,6 +105,8 @@ import {
   suceso,
   sucesoConRelojes,
 } from "./esquemasDeSucesos.ts";
+import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
 export type { DependenciasDeSucesos } from "../aplicacion/index.ts";
@@ -227,6 +229,15 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       },
       (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
     );
+
+    // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
+
+    rutasDelExpediente(app, dependencias);
+
+    // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
+
+    rutasDePedidosDeInforme(app, dependencias);
+    rutasDelPasoANivel(app, dependencias);
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 
