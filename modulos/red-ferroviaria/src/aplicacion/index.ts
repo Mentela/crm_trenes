@@ -2,6 +2,7 @@
 // (`auditar` de @crm/auditoria) y publica el evento en el outbox (`publicar` de @crm/eventos), con los eventos y sus
 // formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual. Las lecturas de la red a una fecha
 // (`redALaFecha.ts`) reciben el ejecutor del llamador y la fecha explícita.
+export { activosALaFecha, registrarActivo, tableroDeLaCarga } from "./activos.ts";
 export {
   importarActivosLineales,
   type ResultadoDeActivosLineales,
@@ -37,6 +38,15 @@ export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDes
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
+export {
+  calificacionesDeObraDeArte,
+  calificarObraDeArte,
+  importarObrasDeArte,
+  obrasDeArteALaFecha,
+  obrasDeArteCercanas,
+  obrasDeArteParaRelevar,
+  type ResultadoDeObrasDeArte,
+} from "./obrasDeArte.ts";
 export {
   cambiarAtributosDePasoANivel,
   importarPasosANivel,
