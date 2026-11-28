@@ -4,6 +4,7 @@
 // y la guarda de su permiso, y carga su código recién cuando alguien la visita. El módulo no conoce el router ni la
 // web; la web no conoce sus pantallas.
 
+import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import {
   AccesoDeSoloLectura,
   type DescriptorDePagina,
@@ -31,11 +32,14 @@ export type ModuloConPantallas = {
 };
 
 /**
- * Los módulos cuyas pantallas monta la web. Vacía hasta que un módulo tenga su `src/web`: entonces se suma acá con
- * `{ slug: "sucesos", paginas }` (importando `paginas` de `@crm/<módulo>/web`) y su e2e entra en `apps/web/e2e`.
- * Mientras un módulo no está, `/modulos/<slug>` muestra su ficha.
+ * Los módulos cuyas pantallas monta la web. Un módulo se suma cuando tiene su `src/web`: `{ slug, paginas }`, importando
+ * `paginas` de `@crm/<módulo>/web`, y su e2e entra en `apps/web/e2e`. Mientras un módulo no está, `/modulos/<slug>`
+ * muestra su ficha.
  */
-export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [];
+export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
+  // Inventario a una fecha (portada), relevamiento de los bienes transferidos y capa geográfica (T1-45, T1-67).
+  { slug: "bienes", paginas: paginasDeBienes },
+];
 
 export type OpcionesDeMontaje = {
   /** Lo que se ve en `/modulos/<slug>` si el módulo no declara su página `/` (la ficha del módulo). */

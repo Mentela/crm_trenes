@@ -90,6 +90,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@crm/bienes':
+        specifier: workspace:*
+        version: link:../../modulos/bienes
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
