@@ -71,8 +71,8 @@ describe("composición de la API (ADR 0009 §2)", () => {
       const duenos = ESPERADOS.filter((m) => bajo(m.prefijo, ruta.url));
       expect(duenos, `${ruta.method} ${ruta.url}`).toHaveLength(1);
     }
-    // Red ferroviaria todavía no tiene rutas (empiezan en T1-15): su plugin igual queda montado.
-    for (const { prefijo } of ESPERADOS.filter((m) => m.nombre !== "red-ferroviaria")) {
+    // Red ferroviaria también: registro.ts le pasa la base (T1-99), sin la que su plugin no monta rutas.
+    for (const { prefijo } of ESPERADOS) {
       expect(
         propias.some((r) => bajo(prefijo, r.url)),
         prefijo,
@@ -113,6 +113,8 @@ describe("composición de la API (ADR 0009 §2)", () => {
     await expect(SwaggerParser.validate(structuredClone(documento))).resolves.toBeTruthy();
     expect(Object.keys(documento.paths)).toEqual(
       expect.arrayContaining([
+        "/red/ramales",
+        "/red/ficha",
         "/sucesos",
         "/bienes/inventario",
         "/ambiente/linea-de-base/puntos",
