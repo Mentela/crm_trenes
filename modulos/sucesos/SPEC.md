@@ -20,6 +20,8 @@ Paquete `@crm/sucesos`, esquema `sucesos`. Registra los accidentes e incidencias
 - Tablas (`db/migraciones/0002-suceso.sql`, tipos en `src/db/esquema.ts`): `sucesos` (la raíz, con `empresa_id`, `linea`, `ramal` y `km`, índice por los tres primeros y número único por empresa), y las que cuelgan de ella por `suceso_id`: `personas_del_suceso`, `relojes_del_suceso`, `avisos_del_suceso` y `comunicaciones_del_suceso`. Las hijas no repiten empresa ni ubicación: se autorizan cargando el suceso, y la base no deja pasarlas a otro suceso ni cambiar la empresa del suceso. Una comunicación no cambia lo comunicado: solo se completan una vez la hora de envío y la constancia.
 - Alta y edición (`db/migraciones/0005-alta-del-suceso.sql`, T1-22; casos de uso en `src/aplicacion/sucesos.ts`): el suceso guarda además si la ubicación cae fuera de la concesión a la fecha del suceso (`fuera_de_la_concesion`, con `tramo_id` si está dentro; lo responde `ConsultasDeRed.tramo` dentro de la transacción, y fuera de la concesión no se rechaza), las marcas de incendio, derrame y daño ambiental, la no conformidad o deficiencia de seguridad (va al registro `sgso`; nunca un accidente) y los datos faltantes de los once (`datos_faltantes`). La base no deja un suceso «informado» con datos faltantes. El número visible es correlativo por empresa, línea y año del suceso (`BEL-2027-0001`, `dominio/numeracion.ts`). El conductor y el jefe de tren van a `personas_del_suceso` (uno por rol). Los relojes que corren (`dominio/relojes.ts`) quedan en `relojes_del_suceso`; una edición recalcula los abiertos y descarta, con ese fundamento, los que ya no corresponden.
 - Expediente (`db/migraciones/0003-expediente.sql`): `expedientes_del_suceso` (uno por suceso), `documentos_del_suceso` (el tipo de `dominio/expediente.ts`, inalterable), `versiones_de_documento` (contenido y huella SHA-256, numeradas 1, 2, 3… sin saltos; la corrección desde la segunda dice su motivo), `firmas_de_documento` (cargo que firma y huella de lo firmado; una por cargo y versión, siempre sobre la vigente), `medidas_del_suceso` (origen, responsable, vencimiento y estado; «verificada» exige la evaluación de eficacia) y `evidencias_del_suceso` (clave y versión en `@crm/archivos`, huella SHA-256, autor como identificador, hora de captura con su origen y hora de carga). Todas cuelgan del suceso por `suceso_id`, con clave foránea compuesta cuando además cuelgan de un documento, una versión o una medida. Una versión firmada no se modifica: corregir es agregar la siguiente y la anterior queda con sus firmas. Documentos, firmas y evidencias no admiten ningún UPDATE salvo extender `conservar_hasta`.
+- Documentos y firmas del expediente (`db/migraciones/0006-expediente-documentos-y-firmas.sql`, T1-24; casos de uso en `src/aplicacion/expediente.ts`): el expediente guarda además si hubo un tren de un operador, si hubo daños y si fue en un paso a nivel o cruce irregular (lo que decide los documentos exigidos con `requisitosDelExpediente`), y su `version`. Se presenta una sola vez y solo completo (`validarExpediente`): después la base no deja cambiarlo. La presentación cumple el reloj `expediente` de `relojes_del_suceso` (5 días hábiles administrativos desde el suceso). Las firmas de una versión anterior no cierran la vigente. `documentos_del_suceso.reservado` lo pone la base según el tipo (informe /03 y denuncia, Ley 25.326) y su contenido, en `versiones_de_documento`, no sale por ninguna ruta general.
+- Firmas atadas a quien firma (`db/migraciones/0007-firmas-atadas-a-quien-firma.sql`, revisión de la PR #86; `validarQuienFirma` de `dominio/expediente.ts`): el expediente registra `empresa_operadora` (distinta de la del suceso; no cambia después de que firmó el operador). El cargo `operador` lo firma solo un usuario con rol `operador` de esa empresa (422 si el expediente no la registra, 403 si firma otro); los demás cargos, solo un usuario con rol `concesionario` de la empresa del suceso (403 para el operador, un subcontratista u otra empresa). Una misma persona (`firmado_por`) no firma dos cargos de la misma versión (409; `unique (version_id, firmado_por)`). Que cada cargo lo firme quien lo ocupa (los cuatro jefes del /02, el responsable del concesionario) pide roles funcionales: ADR 0013 (Propuesta).
 - Plan de respuesta ante emergencias (`db/migraciones/0004-plan-de-respuesta.sql`, T1-33; reglas en `src/dominio/planDeRespuesta.ts`, casos de uso en `src/aplicacion/`): `versiones_del_pre` (cada revisión es una versión numerada por empresa y línea, con fecha, motivo, responsable y vigencia; la comunicación a la CNRT y su constancia se completan una sola vez y lo revisado no cambia), `coordinaciones_del_pre` (una por operador y versión, con constancia; inalterable), `cambios_significativos_del_pre` (abren una revisión pendiente hasta que una versión los nombra en `cambios_atendidos`; inalterables), `simulacros_del_pre` (ramal y km, escenario, participantes, resultados y acciones derivadas con evidencia), `personal_del_pre` (padrón del personal operativo y jerárquico, marcado `reservado`), `capacitaciones_del_pre` (asistentes como legajos, columna `reservado`) y `avisos_del_pre` (los avisos de los relojes, uno por empresa, línea, tipo, estado y referencia). Son registros de toda la línea (`empresa_id` y `linea`) salvo el simulacro, que lleva además `ramal` y `km`. Sin versión propia comunicada rige el PRE del anexo 1 (SO-001 y SO-PE-001). La revisión y el simulacro vencen a los 12 meses del último (o de la toma de posesión) y avisan 30 días antes (configurable); al cerrar el año sale el aviso del personal sin capacitación. Lo corre la tarea `sucesos.relojes-del-plan-de-respuesta` de `crearTareasDeSucesos` (`src/worker.ts`). La tarea mira las empresas y líneas con algún registro del plan y, además, las obligadas que la app pasa en `concesion.obligadasAlPlan` (la concesionaria en cada línea): una línea obligada sin ningún registro también recibe los avisos de revisión y simulacro desde la TdP.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - Los datos personales reservados (testigos, víctimas, legajos de salud; Ley 25.326) van en `personas_del_suceso` (comentario `reservado`, fuera de la exportación general; el conductor y el jefe de tren también), nunca en el suceso, y nunca salen en un evento salvo en una ruta declarada en `reservados`.
@@ -201,9 +203,60 @@ Lo publica la tarea programada de los relojes del plan, una sola vez por empresa
 
 Reservados: ninguno.
 
+### `sucesos.expediente-abierto` · versión 1
+
+Lo publica la apertura del expediente del suceso (T1-24, REQ-SUC-008). Datos: los campos comunes más:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `expedienteId` | string | Id del expediente |
+| `conOperador` | boolean | Involucra un tren de un operador: exige el acta conjunta (REQ-SUC-011) |
+| `conDanos` | boolean | Hubo daños: con terceros o corte de vía, exige la planilla /04 |
+| `pasoANivel` | `regular` \| `cruce_irregular` \| null | Paso a nivel o cruce irregular (SO-PE-001 V.3.3) |
+| `empresaOperadora` | string \| null | Empresa operadora del tren: solo un usuario suyo firma por el operador (SO-PE-001 V.5) |
+| `version` | integer | Versión del expediente |
+
+Reservados: ninguno.
+
+### `sucesos.expediente-actualizado` · versión 1
+
+Lo publica un cambio de los datos del expediente antes de presentarlo. Datos: los de `sucesos.expediente-abierto` más `cambios` (string[]: `conOperador`, `conDanos`, `pasoANivel`, `empresaOperadora`). Reservados: ninguno.
+
+### `sucesos.expediente-presentado` · versión 1
+
+Lo publica la presentación del expediente completo a Seguridad Operacional (técnico 8.3.2 y 8.3.3; REQ-SUC-008 y REQ-SUC-011), que cumple el reloj de 5 días hábiles. Datos: los campos comunes más `expedienteId`, `presentadoEn`, `vence` (string \| null: vencimiento del reloj) y `enPlazo` (boolean). Reservados: ninguno.
+
+### `sucesos.documento-registrado` · versión 1
+
+Lo publica el alta de un documento del expediente con su versión 1. Datos: los campos comunes más:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `documentoId` | string | Id del documento |
+| `tipo` | string | `TipoDeDocumento` de `src/dominio/expediente.ts` |
+| `reservado` | boolean | El informe /03 y la denuncia: con datos personales (Ley 25.326) |
+| `versionId` | string | Id de la versión |
+| `version` | integer | Número de la versión (1 en el alta) |
+
+Nunca lleva el contenido, el motivo ni la huella de la versión: la de un contenido chico se recupera probando candidatos. Reservados: ninguno.
+
+### `sucesos.documento-corregido` · versión 1
+
+Lo publica una corrección: la versión siguiente del documento, que se vuelve a firmar. Datos: los de `sucesos.documento-registrado`, con la versión nueva. Reservados: ninguno.
+
+### `sucesos.documento-firmado` · versión 1
+
+Lo publica cada firma de la versión vigente de un documento. Datos: los de `sucesos.documento-registrado` (con la versión firmada) más `firmaId` y `firmante` (el cargo: `jefe_via_y_obras`, `jefe_transporte`, `jefe_mecanica`, `jefe_up`, `referente_so`, `concesionario` u `operador`). Reservados: ninguno.
+
 ## Rutas del suceso
 
-Bajo `/sucesos` (T1-22), con `config.permiso` `sucesos.suceso`: `GET /sucesos` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `estado`, `despuesDe` y `limite`), `POST /sucesos` (alta), `GET /sucesos/:id` (con sus relojes), `PATCH /sucesos/:id` (edición con `version`; 409 si cambió) y `POST /sucesos/:id/informar` (paso a «informado», 422 con los datos faltantes). El alta exige hora del suceso, hora de conocimiento, ramal y km (422 con todo lo que falta), toma la empresa del usuario y rechaza una línea o un ramal fuera de su alcance (404). La consulta, la edición y el informe cargan el suceso y llaman `exigir`: otra empresa u otro ramal reciben 404. En la edición la empresa no cambia nunca, y una línea o un ramal nuevos también pasan por `exigir`. El conductor y el jefe de tren entran por el cuerpo (`{ nombre, legajo }`) pero nunca salen en la respuesta.
+Bajo `/sucesos` (T1-22), con `config.permiso` `sucesos.suceso`: `GET /sucesos` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `estado`, `despuesDe` y `limite`), `POST /sucesos` (alta), `GET /sucesos/:id` (con sus relojes), `PATCH /sucesos/:id` (edición con `version`; 409 si cambió, o si con el expediente abierto una reclasificación de `clase`, `categoria`, `subtipo` o `conTerceros` deja de exigir un documento que ya está cargado) y `POST /sucesos/:id/informar` (paso a «informado», 422 con los datos faltantes). El alta exige hora del suceso, hora de conocimiento, ramal y km (422 con todo lo que falta), toma la empresa del usuario y rechaza una línea o un ramal fuera de su alcance (404). La consulta, la edición y el informe cargan el suceso y llaman `exigir`: otra empresa u otro ramal reciben 404. En la edición la empresa no cambia nunca, y una línea o un ramal nuevos también pasan por `exigir`. El conductor y el jefe de tren entran por el cuerpo (`{ nombre, legajo }`) pero nunca salen en la respuesta.
+
+## Rutas del expediente
+
+Bajo `/sucesos` (T1-24, `src/http/expediente.ts`), con `config.permiso` `sucesos.expediente`: `GET /sucesos/expedientes` (listado filtrado en SQL por el alcance, con `estado` pendiente o presentado, `linea`, `ramal`, `despuesDe` y `limite`), `POST /sucesos/:id/expediente` (abre el expediente con `conOperador`, `conDanos` y `pasoANivel`), `GET /sucesos/:id/expediente` (la descarga: reloj, requisitos, faltantes y documentos con su versión vigente y sus firmas), `PATCH /sucesos/:id/expediente` (con `version`, hasta presentarlo; 409 si quita el operador o borra la empresa operadora ya registrada, o si un dato deja de exigir un documento que ya está cargado; 422 si registra una empresa operadora sin operador, también en `POST`), `POST /sucesos/:id/expediente/documentos` (documento nuevo con su versión 1), `POST /sucesos/:id/expediente/presentar` (con `version`; 422 con todos los faltantes, 409 si ya se presentó), `GET /sucesos/documentos/:id` (con todas sus versiones y firmas), `POST /sucesos/documentos/:id/versiones` (corrección con motivo), `POST /sucesos/documentos/:id/firmas` (`firmante` y la `version` que se leyó; 409 si ya no es la vigente o si esa persona ya firmó la versión con otro cargo, 422 si el formulario no pide ese cargo, 403 si quien firma no es de la empresa que ese cargo representa) y `GET /sucesos/firmas/:id`. Cada caso de uso carga el suceso del que cuelga (por su id, o el del documento o la firma) y llama `exigir`: otra empresa u otro ramal reciben 404. La excepción es el operador registrado en el expediente (`empresaOperadora`, en `POST` y `PATCH`): un usuario suyo con rol `operador` lee (`GET /sucesos/documentos/:id`) y firma los documentos que llevan su firma (acta conjunta e informe conjunto final), con su alcance de línea y ramal; el resto del suceso y del expediente le responde 404.
+
+Los documentos reservados (informe /03 y denuncia; `DOCUMENTOS_RESERVADOS` de `src/dominio/expediente.ts`) se ven como existentes, con su tipo, número de versión y firmas, y cuentan para la completitud; su `contenido`, su `huella` y su `motivo` salen en null por todas las rutas, para todos los roles. La auditoría y los eventos de lo reservado guardan solo ids. Su lectura auditada es T1-87.
 
 ## Rutas del plan de respuesta
 
