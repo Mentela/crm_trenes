@@ -279,6 +279,8 @@ export type TablasDeRedFerroviaria = {
     texto: ColumnType<string, string, never>;
     datos: ColumnType<unknown, string, never>;
     importacion_id: ColumnType<string, string, never>;
+    /** Baja del PaN (exclusive; `null` mientras rige), que conserva su historia (REQ-RED-014). */
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Protección, zona urbana y señales P.1 y P.3 de cada PaN, versionadas (REQ-RED-013). */
@@ -293,6 +295,48 @@ export type TablasDeRedFerroviaria = {
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Condición legal de cada cruce, versionada (REQ-RED-014). Sin versión, «sin dato». */
+  "red_ferroviaria.condiciones_legales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    condicion: ColumnType<string, string, never>;
+    antecedente: ColumnType<string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Acciones legales por un cruce no autorizado (REQ-RED-014; anexo IV 5.3.3). Solo se agregan. */
+  "red_ferroviaria.acciones_legales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    fecha: ColumnType<Date | string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    constancia: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Autoridad vial de cada PaN vehicular, versionada (REQ-RED-015). Sin versión, «sin dato». */
+  "red_ferroviaria.autoridades_viales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    nivel: ColumnType<string, string, never>;
+    nombre: ColumnType<string, string, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Señales P.1 y P.3 colocadas por el concesionario (REQ-RED-015; técnico 27.10.4). Solo se agregan. */
+  "red_ferroviaria.senales_colocadas_en_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    senal: ColumnType<string, string, never>;
+    fecha: ColumnType<Date | string, string, never>;
+    constancia: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

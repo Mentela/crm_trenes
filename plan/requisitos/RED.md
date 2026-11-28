@@ -130,7 +130,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde que se conoce el paso; 10.000 UP por paso vehicular no autorizado sin acciones legales iniciadas (anexo IV 5.3.3). Se trata el «cruce irregular» del SO-PE-001 como un paso no autorizado («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada cruce tiene condición legal (autorizado con su antecedente, no autorizado o sin dato); un paso vehicular no autorizado sin acción legal registrada (fecha, tipo y constancia) aparece en el listado de exposición con 10.000 UP; registrar la acción lo saca del listado; el cierre de un cruce irregular (REQ-SUC-032) lo da de baja con fecha y conserva su historia
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-RED-015 · Autoridad vial de cada paso a nivel
 
@@ -139,7 +139,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; falta de la señal P.3: 2.500 UP (anexo IV 5.3.3, que también la muestra con 15.000 UP en pasos peatonales)
 - Criterio de aceptación: Cada PaN vehicular tiene su autoridad vial o «sin dato»; el listado por autoridad vial devuelve los PaN con las señales P.1 y P.3 colocadas por el concesionario y la fecha de colocación, que es la base del reclamo de pago
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-016 · Registro, relevamiento e inspección de los pasos a nivel en obra
 
