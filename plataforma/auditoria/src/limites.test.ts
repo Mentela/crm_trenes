@@ -7,6 +7,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, describe, expect, it } from "vitest";
 import { auditar, huellaDeRegistro, LIMITES_DE_AUDITORIA, type RegistroDeAuditoria, verificarCadena } from "./index.ts";
+import { bytesDeJsonb } from "./limites.ts";
 
 const carpeta = fileURLToPath(new URL("../db/migraciones", import.meta.url));
 const abiertas: BaseDePrueba[] = [];
@@ -217,5 +218,99 @@ describe("registrado_en en milisegundos", () => {
     // El mismo registro en milisegundos encadena.
     await base.pool.query(INSERTAR, parametros(r));
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 2 });
+  });
+});
+
+describe("el texto de jsonb, que mide la base, antes de tomar la cabeza (revisión de la PR #112)", () => {
+  // La base mide el texto de jsonb (números sin exponente, separadores ", " y ": "): lo que pasa el control de JS
+  // no puede llegar a la base y caerse ahí con un check_violation crudo (500), con la cabeza ya tomada.
+  const valores: [string, unknown][] = [
+    ["números con exponente grande", [1e300, -1.5e300, 1.2345e21, 1e21, 123e-20]],
+    ["números con exponente chico", [1e-300, -1e-7, 1.2345e-7, 5e-324, Number.MIN_VALUE]],
+    ["negativos y decimales", [-1, -0, 0, 0.5, -0.000001, 3.25, 1.7976931348623157e308, -123456789.125]],
+    ["enteros grandes", [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, 1e20, 2 ** 70]],
+    ["textos con escapes", ['comillas " y barra \\', "\n\r\t\b\f", "\u0001\u001f\u007f", "</script>", "a/b"]],
+    ["UTF-8 multibyte", ["ñandú", "€", "𝄞 clave de sol", "日本語", "  "]],
+    ["objetos anidados", { b: { a: [1, { c: null, d: true }], e: [] }, a: {}, 'clave con "comillas"': [[[]]] }],
+    ["escalares", null],
+    ["un booleano", false],
+    ["un texto", "hola"],
+    ["un número", 1e300],
+    ["vacíos", [[], {}, ""]],
+  ];
+
+  it("REQ-PLA-003: la estimación del texto de jsonb nunca es menor que lo que mide la base (octet_length)", async () => {
+    const base = await baseMigrada();
+    for (const [nombre, valor] of valores) {
+      const { rows } = await base.pool.query<{ bytes: number }>(
+        "select octet_length($1::jsonb::text)::integer as bytes",
+        [JSON.stringify(valor)],
+      );
+      const [fila] = rows;
+      expect(bytesDeJsonb(valor), nombre).toBeGreaterThanOrEqual(fila?.bytes ?? Number.POSITIVE_INFINITY);
+    }
+  });
+
+  it("REQ-PLA-003: auditar() rechaza con 422, sin tomar la cabeza, mil números que el texto de jsonb lleva a más de 2·M bytes", async () => {
+    const base = await baseMigrada();
+    await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
+
+    await otraAuditaMientras(base, async () => {
+      for (const numero of [1e300, 1e-300]) {
+        const valor = Array(1_000).fill(numero);
+        // Pasa el control del JSON de JS: el problema es solo el texto de jsonb.
+        expect(Buffer.byteLength(JSON.stringify(valor))).toBeLessThan(M);
+        for (const campo of ["antes", "despues"] as const) {
+          const error = await auditar(base.db, {
+            actor: "usuario:a",
+            accion: "modificar",
+            recurso: "x/1",
+            [campo]: valor,
+          }).catch((e: unknown) => e);
+          expect(error, `${numero} ${campo}`).toBeInstanceOf(ErrorDeDominio);
+          expect(aProblema(error), `${numero} ${campo}`).toMatchObject({
+            status: 422,
+            codigo: "auditoria-fuera-de-limite",
+            errores: [{ campo, mensaje: expect.stringMatching(/más de 262144 bytes en el texto de jsonb/) }],
+          });
+        }
+      }
+    });
+    // El primero y el de la otra transacción.
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 2 });
+  });
+
+  it("REQ-PLA-003: con la cabeza tomada por otra transacción, auditar() rechaza rápido un valor fuera de límite en vez de esperar el lock", async () => {
+    const base = await baseMigrada();
+    await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
+
+    const fueraDeLimite: [string, unknown][] = [
+      ["700 niveles", anidado(700)],
+      ["M+1 bytes", deBytes(M + 1)],
+      ["mil números de 1e300", Array(1_000).fill(1e300)],
+    ];
+    const cliente = await base.pool.connect();
+    const pendientes: Promise<unknown>[] = [];
+    try {
+      await cliente.query("begin");
+      await cliente.query("select * from auditoria.tomar_cabeza()");
+      for (const [nombre, valor] of fueraDeLimite) {
+        const intento = auditar(base.db, { actor: "usuario:a", accion: "modificar", recurso: "x/1", despues: valor });
+        const resultado = intento.catch((e: unknown) => e);
+        pendientes.push(resultado);
+        let reloj: NodeJS.Timeout | undefined;
+        const espera = new Promise<string>((resolver) => {
+          reloj = setTimeout(() => resolver("quedó esperando la cabeza"), 2_000);
+        });
+        const error = await Promise.race([resultado, espera]).finally(() => clearTimeout(reloj));
+        expect(error, nombre).toBeInstanceOf(ErrorDeDominio);
+        expect(aProblema(error), nombre).toMatchObject({ status: 422, codigo: "auditoria-fuera-de-limite" });
+      }
+    } finally {
+      await cliente.query("rollback");
+      cliente.release();
+      await Promise.all(pendientes);
+    }
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 1 });
   });
 });
