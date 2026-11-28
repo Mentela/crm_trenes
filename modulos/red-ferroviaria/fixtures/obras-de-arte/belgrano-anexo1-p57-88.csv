@@ -1,0 +1,11 @@
+# Extracto del listado de obras de arte, PBCP Belgrano anexo 1, p. 57–88. Las páginas del listado quedaron fuera de la
+# extracción de las fuentes (docs/fuentes/hallazgos/10_PBCP_LB.md); 17_OCR_PBCP_LB_p007-170.md trae el título (p. 57)
+# y la leyenda de los códigos de estado (p. 88): EA (eliminar anclas), CB (completar perfil de balasto), FB (falta de
+# balasto en cabeceras), CR (material corroído) y ES (escurrimiento de balasto). Las columnas que imprime se completan
+# al transcribir el PDF; lo que no imprima va vacío y queda «sin dato». Todas las filas son de ejemplo («cotejar») y se
+# cotejan con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones
+57;1;C;980,300;Puente metálico;Abierto;;20,00;Acero;Salta;B EA;B;R;B;(cotejar)
+57;2;C;985,000;Alcantarilla;;;1,50;Hormigón;Salta;CB;B;B;R;(cotejar)
+58;1;C;990,700;Puente metálico;Abierto;;30,00;Acero;Salta;CR, FB;R;R;R;(cotejar)
+58;2;C;995,000;Puente de hormigón;Cerrado;;10,00;Hormigón;Salta;ES;B;B;B;(cotejar)

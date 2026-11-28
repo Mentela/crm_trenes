@@ -1,0 +1,12 @@
+# Extracto del listado de obras de arte, PBCP San Martín anexo 1, p. 28–33 (≈430 filas en ≈40 divisiones).
+# Fuente de los campos: docs/fuentes/hallazgos/12_PBCP_LSM.md (SM-25): kilometraje, descripción (puente metálico, de
+# hormigón, abierto o cerrado, alcantarilla, viaducto, túnel), luz en m, material, estado del tramo, de los pilares y de
+# las alas y estribos, estado general (B, R, M, MB) y observaciones. La descripción se transcribe en dos columnas (tipo y
+# tablero). No trae la provincia ni la longitud: esas columnas van vacías y quedan «sin dato». La columna `ramal` lleva
+# el código del ramal de la red. Las filas con «cotejar» se armaron con las progresivas del listado de ramales: hay que
+# cotejarlas con el PDF antes de usar el extracto como dato.
+pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones
+28;1;SB;130,200;Puente metálico;Abierto;;18,00;Acero;;B;R;R;R;Corrosión en cajones longitudinales (cotejar)
+28;2;SB;131,050;Alcantarilla;;;2,00;Hormigón;;B;B;B;MB;(cotejar)
+29;1;SB;135,700;Puente de hormigón;;;12,00;Hormigón armado;;M;M;R;M;Pilares y alas fisurados (cotejar)
+29;2;SM45;40,000;Puente metálico;Cerrado;;25,00;Acero;;R;B;B;X;Faltan bulones de anclaje (cotejar)
