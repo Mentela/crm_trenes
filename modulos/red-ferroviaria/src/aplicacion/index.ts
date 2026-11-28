@@ -35,6 +35,13 @@ export {
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
 export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
+export {
+  type CapaDeLaConcesion,
+  type ControlDeCalibracion,
+  calibracionContraEstaciones,
+  capaDeLaConcesion,
+  registrarEjeDeRamal,
+} from "./eje.ts";
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";

@@ -220,7 +220,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; sin multa propia
 - Criterio de aceptación: Cada tramo en operación tiene geometría del eje; la capa geográfica de la concesión se genera solo con los tramos del alcance vigente (REQ-RED-001); para cada estación con coordenadas del anexo 2 se calcula la distancia entre su posición y la que da su km sobre el eje, y las que superan el umbral configurado salen listadas para calibrar; las coordenadas se pueden pedir en POSGAR 07 (faja que corresponda) y en WGS 84
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-025 · Puntos fijos cada 500 metros
 
