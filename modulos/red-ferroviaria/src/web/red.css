@@ -479,13 +479,14 @@
   outline: none;
 }
 
+/* Foco: un halo azul de acción bajo el trazo (un contorno no se dibuja sobre un camino de SVG). */
 .red-mapa__enlace:focus-visible .red-mapa__toque {
-  stroke: var(--accion-suave);
+  stroke: var(--accion);
+  stroke-width: var(--esp-3);
 }
 
 .red-mapa__enlace:focus-visible .red-mapa__tramo {
   stroke-width: var(--esp-2);
-  outline: var(--foco-ancho) solid var(--accion);
 }
 
 .red-mapa__pie {
