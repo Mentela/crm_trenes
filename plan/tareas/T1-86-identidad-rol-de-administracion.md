@@ -3,7 +3,7 @@ id: T1-86
 titulo: Identidad: roles de administración y de datos reservados, vedados a subcontratistas, operadores y la CNRT
 etapa: 1
 modulo: plataforma/identidad
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: true
@@ -32,3 +32,6 @@ Definir en `@crm/identidad` un rol de administración para las operaciones sobre
 
 - Creada por la revisión de la PR #40 (seguimiento de la etapa 1, primer id libre después de T1-85). `requiere_humano: true` por ser de `plataforma/identidad`; la única tarea que depende de ella, T1-61, también es `requiere_humano`.
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): suma el rol `datos_reservados` (hallazgo confirmado: «los roles autorizados» de T1-25, T1-29, T1-37 y T1-44 no existían). Dependen de ella T1-61, T1-87 y T1-88, todas `requiere_humano`.
+- Hecha. En `@crm/identidad`: roles `administracion` y `datos_reservados` en `ROLES` sin acciones (no dan acceso por sí solos; `rolPermite` y `exigir` no cambian para los roles actuales), permiso de ruta por nombre (`config.permiso: { rol, recurso, accion? }`) comprobado en el plugin, `tieneRol(usuario, rol)`, rechazo en el verificador de los tokens que combinan un rol reservado con `subcontratista`, `operador` o `cnrt` o cuya empresa no es la del concesionario (opción `empresaConcesionaria`; sin ella, el rol reservado se rechaza), auditoría de cada uso con usuario, ruta y hora, y los roles documentados en el realm de desarrollo.
+- El alcance se amplió a `plataforma/ui/src/sesion` por decisión del dueño (T1-89, PR #115): `ROLES_WEB` espeja el catálogo con los dos roles nuevos y `puedeEscribir` exige un rol que escriba, igual que `rolPermite`, así que un usuario con solo `administracion` o `datos_reservados` no ve acciones de escritura; `nombreDeRoles` lo dice («· sin acceso a los módulos»).
+- Pasar `empresaConcesionaria` al verificador en `apps/api` queda para T1-95: mientras tanto, la API rechaza todo token con un rol reservado.
