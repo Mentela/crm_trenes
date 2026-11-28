@@ -53,6 +53,7 @@ describe("montaje del módulo", () => {
         `GET ${ruta}/:id ${permiso("leer", recurso)}`,
         `POST ${ruta}/:id/presentacion ${permiso("escribir", recurso)}`,
         `POST ${ruta}/:id/aprobacion ${permiso("escribir", recurso)}`,
+        `POST ${ruta}/:id/respuesta ${permiso("escribir", recurso)}`,
       ]),
       `GET /acceso/pendientes-de-transicion ${permiso("leer", "acceso.transicion")}`,
     ]);

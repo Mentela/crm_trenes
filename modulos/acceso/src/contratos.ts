@@ -4,10 +4,10 @@
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { CausaDeVinculacion, MotivoDeRechazo } from "./dominio/catalogos.ts";
-import type { Documento } from "./dominio/versiones.ts";
+import type { Documento, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 export type { CausaDeVinculacion, EstadoDeSolicitud, MotivoDeRechazo } from "./dominio/catalogos.ts";
-export type { Documento, EstadoDeVersion } from "./dominio/versiones.ts";
+export type { Documento, EstadoDeVersion, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_ACCESO = {
@@ -21,6 +21,7 @@ export const EVENTOS_DE_ACCESO = {
   versionCreada: { tipo: "acceso.version-creada", version: 1 },
   versionPresentada: { tipo: "acceso.version-presentada", version: 1 },
   versionAprobada: { tipo: "acceso.version-aprobada", version: 1 },
+  versionRespondida: { tipo: "acceso.version-respondida", version: 1 },
   adendaRegistrada: { tipo: "acceso.adenda-registrada", version: 1 },
 } as const;
 
@@ -113,6 +114,8 @@ export type DatosVersionPresentada = DeVersion & {
   silencioVenceEl: string | null;
   /** La presentada pendiente que esta reemplaza, si había. */
   reemplazaA: string[];
+  /** Motivo, si corrige la fecha mal cargada de la presentada que reemplaza; si no, `null`. */
+  correccion: string | null;
 };
 
 export type DatosVersionAprobada = DeVersion & {
@@ -120,6 +123,15 @@ export type DatosVersionAprobada = DeVersion & {
   aprobadaEl: string;
   /** La aprobada anterior, que queda reemplazada. */
   reemplazaA: string | null;
+};
+
+export type DatosVersionRespondida = DeVersion & {
+  /** La AR observó o rechazó la versión presentada (técnico 5.4.2.3). */
+  resultado: ResultadoDeRespuesta;
+  /** `AAAA-MM-DD` de la respuesta de la AR. */
+  respondidaEl: string;
+  /** Del modelo: si llegó dentro de los 15 DH y cortó el silencio; del procedimiento, `null`. */
+  enPlazo: boolean | null;
 };
 
 export type DatosAdendaRegistrada = Alcance & {
@@ -144,4 +156,5 @@ export type EventoConvenioRegistrado = Evento<"acceso.convenio-registrado", Dato
 export type EventoVersionCreada = Evento<"acceso.version-creada", DatosVersionCreada>;
 export type EventoVersionPresentada = Evento<"acceso.version-presentada", DatosVersionPresentada>;
 export type EventoVersionAprobada = Evento<"acceso.version-aprobada", DatosVersionAprobada>;
+export type EventoVersionRespondida = Evento<"acceso.version-respondida", DatosVersionRespondida>;
 export type EventoAdendaRegistrada = Evento<"acceso.adenda-registrada", DatosAdendaRegistrada>;

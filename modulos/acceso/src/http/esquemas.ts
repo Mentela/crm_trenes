@@ -3,7 +3,7 @@
 // 422 que junta todas las faltas; acá solo la forma.
 import { CAUSAS_DE_VINCULACION, ESTADOS_DE_SOLICITUD, MOTIVOS_DE_RECHAZO } from "../dominio/catalogos.ts";
 import { CLAUSULAS_OBLIGATORIAS } from "../dominio/convenios.ts";
-import { DOCUMENTOS, ESTADOS_DE_VERSION } from "../dominio/versiones.ts";
+import { DOCUMENTOS, ESTADOS_DE_VERSION, ESTADOS_DEL_SILENCIO, RESULTADOS_DE_RESPUESTA } from "../dominio/versiones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -337,6 +337,22 @@ export const presentacion = {
   properties: {
     presentadaEl: fecha,
     constancia: { ...texto, description: "Constancia de la presentación ante la AR (nota, expediente o cargo)" },
+    correccion: {
+      ...texto,
+      description:
+        "Motivo, si corrige la fecha mal cargada de la presentada pendiente: la reemplaza desde su propia presentación",
+    },
+  },
+} as const;
+
+export const respuestaDeLaAR = {
+  type: "object",
+  required: ["resultado", "respondidaEl", "constancia"],
+  additionalProperties: false,
+  properties: {
+    resultado: { type: "string", enum: RESULTADOS_DE_RESPUESTA, description: "La AR observa o rechaza la versión" },
+    respondidaEl: { ...fecha, description: "Fecha de la respuesta de la AR (AAAA-MM-DD)" },
+    constancia: { ...texto, description: "Constancia de la respuesta (nota o expediente de la AR)" },
   },
 } as const;
 
@@ -383,9 +399,29 @@ export const version = {
         aprobadaPor: { type: "string" },
       },
     },
+    respuesta: {
+      type: ["object", "null"],
+      description: "Respuesta de la AR que observa o rechaza la versión presentada (técnico 5.4.2.3)",
+      properties: {
+        resultado: { type: "string", enum: RESULTADOS_DE_RESPUESTA },
+        respondidaEl: { type: "string", format: "date" },
+        constancia: { type: "string" },
+        respondidaPor: { type: "string" },
+      },
+    },
     reemplazo: {
       type: ["object", "null"],
-      properties: { reemplazadaEn: { type: "string", format: "date-time" }, reemplazadaPor: { type: "string" } },
+      properties: {
+        reemplazadaEl: {
+          type: "string",
+          format: "date",
+          description:
+            "Presentación o aprobación ante la AR de la versión que la reemplaza: con ella se cuenta el silencio",
+        },
+        reemplazadaEn: { type: "string", format: "date-time", description: "Cuándo se cargó el reemplazo" },
+        reemplazadaPor: { type: "string" },
+        correccion: { type: ["string", "null"], description: "Motivo, si se la reemplazó por una fecha mal cargada" },
+      },
     },
     silencio: {
       type: ["object", "null"],
@@ -393,10 +429,7 @@ export const version = {
       properties: {
         presentadaEl: { type: "string", format: "date" },
         venceEl: { type: "string", format: "date" },
-        estado: {
-          type: "string",
-          enum: ["en_curso", "aprobada_en_plazo", "reemplazada_en_plazo", "utilizable_por_silencio"],
-        },
+        estado: { type: "string", enum: ESTADOS_DEL_SILENCIO },
         utilizableDesde: { type: ["string", "null"], format: "date" },
       },
     },
