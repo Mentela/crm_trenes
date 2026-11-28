@@ -4,11 +4,13 @@
 // `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
 import type { QueryExecutorProvider } from "kysely";
+import type { CategoriaDeActivo, ClaseDeActivo, UbicacionDelActivo, Vinculo } from "./dominio/activos.ts";
 import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
+import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
 import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
@@ -16,6 +18,21 @@ import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.t
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
 import type { CambioConVigencia } from "./dominio/vigencia.ts";
 
+export type {
+  CategoriaDeActivo,
+  ClaseDeActivo,
+  FilaDelTablero,
+  TipoDeVinculo,
+  UbicacionDelActivo,
+  Vinculo,
+} from "./dominio/activos.ts";
+export {
+  CATEGORIAS_DE_ACTIVO,
+  CLASES_DE_ACTIVO,
+  CLASES_REGISTRABLES,
+  TAXONOMIA_DE_ACTIVOS,
+  TIPOS_DE_VINCULO,
+} from "./dominio/activos.ts";
 export type {
   CampoDeSuperestructura,
   CampoDeSuperestructuraSinDato,
@@ -54,6 +71,30 @@ export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdicc
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
 export { TIPOS_DE_LIMITE } from "./dominio/limites.ts";
+export type {
+  AlcanceDeLaObra,
+  Calificacion,
+  CalificacionFechada,
+  CampoDeObra,
+  CampoDeObraDeArte,
+  CampoDeObraSinDato,
+  CodigoDeEstado,
+  ComponenteDeObra,
+  DatosDeObraDeArte,
+  EstadoDeComponente,
+  OrigenDeCalificacion,
+  Tablero,
+  TipoDeObraDeArte,
+} from "./dominio/obrasDeArte.ts";
+export {
+  CALIFICACIONES,
+  CAMPOS_DE_OBRA_DE_ARTE,
+  CODIGOS_DE_ESTADO,
+  COMPONENTES_DE_OBRA,
+  ORIGENES_DE_CALIFICACION,
+  TABLEROS,
+  TIPOS_DE_OBRA_DE_ARTE,
+} from "./dominio/obrasDeArte.ts";
 export type {
   AtributosDelPaso,
   CampoDePaso,
@@ -121,6 +162,9 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
   autoridadVialDePasoAsignada: { tipo: "red-ferroviaria.autoridad-vial-de-paso-asignada", version: 1 },
   senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 1 },
+  obrasDeArteImportadas: { tipo: "red-ferroviaria.obras-de-arte-importadas", version: 1 },
+  obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
+  activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -461,6 +505,12 @@ export type PuntoDeLaRed = {
   vigenteDesde: FechaCivil;
   vigenteHasta: FechaCivil | null;
   coordenadas: CoordenadasDelPunto | null;
+  /**
+   * REQ-RED-007 (desde T1-12): `fuera-de-la-concesion` si el punto queda más allá de un límite de la concesión de su
+   * ramal que rige en la fecha consultada (Posadas km 598,199, más allá de Garupá km 582,400). Lo traen las lecturas a
+   * una fecha.
+   */
+  alcance?: "concesion" | "fuera-de-la-concesion";
 };
 
 export type DatosPuntoRegistrado = Omit<PuntoDeLaRed, "coordenadas" | "vigenteHasta">;
@@ -723,6 +773,91 @@ export type DatosSenalDePasoColocada = SenalColocada & { linea: string; ramal: s
 export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-colocada", DatosSenalDePasoColocada>;
 
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
+// ---------------------------------------------------------------------------------------------------------------------
+// Obras de arte (REQ-RED-017 y REQ-RED-018) y otros activos (REQ-RED-019), desde T1-12.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Una importación del listado de obras de arte de una línea (REQ-RED-017 y REQ-RED-004). */
+export type DatosObrasDeArteImportadas = {
+  importacionId: string;
+  linea: string;
+  archivo: string;
+  /** SHA-256 del contenido del archivo. */
+  huella: string;
+  vigenteDesde: FechaCivil;
+  /** `referencias`: las filas de «eje de estación», que no se cargan como OdA. */
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; referencias: number };
+  /** OdA cargadas por esta importación (0 si el archivo ya estaba cargado). */
+  obrasNuevas: number;
+};
+
+export type EventoObrasDeArteImportadas = Evento<
+  "red-ferroviaria.obras-de-arte-importadas",
+  DatosObrasDeArteImportadas
+>;
+
+/** Una calificación de una OdA (REQ-RED-018; técnico 27.9.1), con su fecha, origen, inspector y valor original. */
+export type CalificacionDeObraDeArte = CalificacionFechada & {
+  calificacionId: string;
+  observaciones: string | null;
+};
+
+/**
+ * Una obra de arte (REQ-RED-017): ramal y km, lo que fija el anexo (cada campo su valor o «sin dato» con el texto),
+ * si queda dentro o fuera de la concesión (REQ-RED-007), la fila del anexo de la que sale y la calificación vigente en
+ * la fecha consultada (REQ-RED-018), o `null` si no tiene una hasta ese día.
+ */
+export type ObraDeArteDeLaRed = DatosDeObraDeArte & {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  alcance: "concesion" | "fuera-de-la-concesion";
+  vigenteDesde: FechaCivil;
+  origen: { linea: string; archivo: string; pagina: number; fila: number };
+  calificacion: CalificacionDeObraDeArte | null;
+};
+
+/** Una OdA con los campos que hay que relevar (REQ-RED-017: el puente sin el dato del tablero, entre otros). */
+export type ObraDeArteParaRelevar = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  tipo: ObraDeArteDeLaRed["tipo"];
+  campos: CampoDeObraSinDato[];
+};
+
+/** Una calificación nueva de una OdA, con la OdA a la que corresponde. */
+export type DatosObraDeArteCalificada = CalificacionDeObraDeArte & {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+};
+
+export type EventoObraDeArteCalificada = Evento<"red-ferroviaria.obra-de-arte-calificada", DatosObraDeArteCalificada>;
+
+/**
+ * Un activo de la infraestructura (REQ-RED-019): su clase de la taxonomía del técnico 26.1.1, su ubicación puntual o
+ * lineal en el ramal y, si lo tiene, el elemento al que está vinculado (la barrera a su PaN, el ADV a su patio).
+ */
+export type ActivoDeLaRed = {
+  activoId: string;
+  linea: string;
+  ramal: string;
+  clase: ClaseDeActivo;
+  categoria: CategoriaDeActivo;
+  ubicacion: UbicacionDelActivo;
+  descripcion: string;
+  fuente: string;
+  vinculo: Vinculo | null;
+  vigenteDesde: FechaCivil;
+};
+
+export type DatosActivoRegistrado = ActivoDeLaRed;
+
+export type EventoActivoRegistrado = Evento<"red-ferroviaria.activo-registrado", DatosActivoRegistrado>;
+
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -890,6 +1025,22 @@ export type PasoANivelCercano = {
   zonaUrbana: AtributosDelPaso["zonaUrbana"];
 };
 
+/**
+ * Una obra de arte del ramal cerca de la ubicación consultada (REQ-RED-017), con su distancia sobre las progresivas, si
+ * queda fuera de la concesión y la calificación vigente en la fecha (REQ-RED-018). Cada campo es su valor o «sin dato».
+ */
+export type ObraDeArteCercana = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  distanciaKm: number;
+  tipo: ObraDeArteDeLaRed["tipo"];
+  tablero: ObraDeArteDeLaRed["tablero"];
+  alcance: ObraDeArteDeLaRed["alcance"];
+  calificacion: Pick<CalificacionFechada, "calificacion" | "valorOriginal" | "fecha" | "origen"> | null;
+};
+
 /** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
 export interface ConsultasDeRed {
   /**
@@ -917,4 +1068,11 @@ export interface ConsultasDeRed {
    * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
    */
   pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
+  /**
+   * Las obras de arte del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), de la más
+   * cercana a la más lejana, con su tablero, su alcance y la calificación vigente ese día (REQ-RED-017 y REQ-RED-018).
+   * Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()` siempre lo trae.
+   * Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
+   */
+  obrasDeArteCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<ObraDeArteCercana[]>>;
 }

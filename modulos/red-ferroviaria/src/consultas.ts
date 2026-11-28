@@ -4,6 +4,7 @@
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
 import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
+import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
 import { pasosANivelCercanos } from "./aplicacion/pasosANivel.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
@@ -137,7 +138,7 @@ async function jurisdiccion(
 
 /**
  * La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`, con todos sus métodos
- * (también los opcionales de la interfaz, como `estacionesCercanas` y `pasosANivelCercanos`).
+ * (también los opcionales de la interfaz, como `estacionesCercanas`, `pasosANivelCercanos` y `obrasDeArteCercanas`).
  */
 export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Required<ConsultasDeRed> {
   const empresaConcesionaria = opciones.empresaConcesionaria ?? EMPRESA_CONCESIONARIA;
@@ -150,6 +151,9 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-013: los pasos a nivel del ramal a menos de la distancia pedida, con sus atributos de la fecha.
     pasosANivelCercanos: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
       congelar(await pasosANivelCercanos(conexion, consulta)),
+    // REQ-RED-017 y REQ-RED-018: las obras de arte del ramal a menos de la distancia pedida, con su calificación.
+    obrasDeArteCercanas: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
+      congelar(await obrasDeArteCercanas(conexion, consulta)),
   });
 }
 

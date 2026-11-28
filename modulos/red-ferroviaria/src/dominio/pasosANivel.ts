@@ -299,7 +299,7 @@ export function analizarPasosANivel(entrada: {
  * trae la provincia.
  */
 export function provinciaDistinta(
-  fila: Pick<FilaDePasoANivel, "km" | "codigoDeRamal" | "fijos">,
+  fila: Pick<FilaDePasoANivel, "km" | "codigoDeRamal"> & { fijos: Pick<DatosFijosDelPaso, "provincia"> },
   jurisdiccion: { provincia: { codigo: CodigoDeProvincia; nombre: string } } | undefined,
 ): string | null {
   const provincia = fila.fijos.provincia;
