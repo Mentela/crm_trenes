@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
+import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
-import { definirPaginas, type PropsDePagina, ProveedorSesion, type UsuarioWeb } from "@crm/ui";
+import {
+  type ColaSinConexion,
+  crearColaSinConexion,
+  definirPaginas,
+  type PropsDePagina,
+  ProveedorSesion,
+  type UsuarioWeb,
+} from "@crm/ui";
 import {
   createMemoryHistory,
   createRootRouteWithContext,
@@ -11,9 +19,11 @@ import {
   useMatches,
 } from "@tanstack/react-router";
 import { cleanup, render, screen } from "@testing-library/react";
+import type { FunctionComponent } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { anchoDeRuta, type Coincidencia, migasDeRuta } from "./logica/migas.ts";
-import { MODULOS_CON_PANTALLAS, type ModuloConPantallas, rutasDeModulos } from "./modulos.ts";
+import { conLaCola, MODULOS_CON_PANTALLAS, type ModuloConPantallas, rutasDeModulos } from "./modulos.ts";
+import { colaDeLaWeb } from "./pwa/cola.ts";
 
 afterEach(cleanup);
 
@@ -82,6 +92,12 @@ function MarcoDePrueba() {
   );
 }
 
+/** Una página que captura sin conexión: dice si recibió la cola de prueba. */
+const colaDePrueba = crearColaSinConexion();
+function ConCola({ params, cola }: PropsDePagina & { cola?: ColaSinConexion }) {
+  return <h1>{`Captura ${params.id} ${cola === colaDePrueba ? "con la cola de la web" : "sin cola"}`}</h1>;
+}
+
 function Portada({ slug }: { slug: string }) {
   return <h1>Ficha de {slug}</h1>;
 }
@@ -117,6 +133,51 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
       ["/relevamiento", "Relevamiento", "leer"],
       ["/capa", "Capa de bienes", "leer"],
     ]);
+  });
+
+  it("monta la app de campo de ambiente bajo /modulos/ambiente: relevamiento y captura de punto y de pasivo (T1-69)", () => {
+    const ambiente = MODULOS_CON_PANTALLAS.find((m) => m.slug === "ambiente");
+    expect(ambiente?.paginas.map((p) => [p.ruta, p.miga, p.ancho, p.permiso])).toEqual(
+      paginasDeAmbiente.map((p) => [p.ruta, p.miga, p.ancho, p.permiso]),
+    );
+    expect(ambiente?.paginas.map((p) => [p.ruta, p.miga, p.permiso])).toEqual([
+      ["/campo", "Relevamiento de campo", "escribir"],
+      ["/campo/punto", "Capturar punto", "escribir"],
+      ["/campo/pasivo", "Capturar pasivo", "escribir"],
+    ]);
+  });
+
+  it("le pasa a cada página de ambiente la cola sin conexión de la web: una sola cola envía al volver la señal", async () => {
+    const recibidas: (ColaSinConexion | undefined)[] = [];
+    for (const pagina of MODULOS_CON_PANTALLAS.find((m) => m.slug === "ambiente")?.paginas ?? []) {
+      const { default: Pagina } = await pagina.componente();
+      // Se llama al envoltorio sin montar la página real: alcanza con ver qué cola le entrega.
+      const envoltorio = Pagina as FunctionComponent<PropsDePagina>;
+      const elemento = envoltorio({ params: {} }) as { props: { cola?: ColaSinConexion } };
+      recibidas.push(elemento.props.cola);
+    }
+    expect(recibidas).toHaveLength(3);
+    expect(recibidas.every((c) => c === colaDeLaWeb)).toBe(true);
+  });
+
+  it("conLaCola: la página montada recibe la cola dada, además de los parámetros de su ruta", async () => {
+    const campo: ModuloConPantallas = {
+      slug: "ambiente",
+      paginas: conLaCola(
+        definirPaginas([
+          {
+            ruta: "/campo/$id",
+            miga: "Captura",
+            ancho: "lectura",
+            permiso: "escribir",
+            componente: async () => ({ default: ConCola }),
+          },
+        ]),
+        colaDePrueba,
+      ),
+    };
+    montar("/modulos/ambiente/campo/7", concesionario, [campo]);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Captura 7 con la cola de la web");
   });
 
   it("registra cada página bajo /modulos/<slug> y le pasa al componente los parámetros de su ruta", async () => {

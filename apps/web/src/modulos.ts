@@ -4,12 +4,15 @@
 // y la guarda de su permiso, y carga su código recién cuando alguien la visita. El módulo no conoce el router ni la
 // web; la web no conoce sus pantallas.
 
+import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import {
   AccesoDeSoloLectura,
+  type ColaSinConexion,
   type DescriptorDePagina,
   exigirEscritura,
   type ParametrosDeRuta,
+  type PropsDePagina,
   type UsuarioWeb,
 } from "@crm/ui";
 import {
@@ -24,6 +27,7 @@ import {
 import { type ComponentType, createElement, type ReactElement } from "react";
 import { moduloPorSlug } from "./logica/catalogo.ts";
 import { SoloLecturaDeModulo } from "./paginas/SoloLectura.tsx";
+import { colaDeLaWeb } from "./pwa/cola.ts";
 
 export type ModuloConPantallas = {
   /** El slug del módulo en el catálogo (`logica/catalogo.ts`): sus páginas cuelgan de `/modulos/<slug>`. */
@@ -39,7 +43,30 @@ export type ModuloConPantallas = {
 export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
   // Inventario a una fecha (portada), relevamiento de los bienes transferidos y capa geográfica (T1-45, T1-67).
   { slug: "bienes", paginas: paginasDeBienes },
+  // App de campo de la línea de base: relevamiento y captura de puntos y pasivos sin conexión (T1-55, T1-69). Sin
+  // portada propia: /modulos/ambiente sigue mostrando la ficha del módulo.
+  { slug: "ambiente", paginas: conLaCola(paginasDeAmbiente, colaDeLaWeb) },
 ];
+
+/**
+ * Las páginas que capturan sin conexión reciben la cola de la web como prop `cola` (T1-55 la acepta). Así una sola
+ * cola por pestaña guarda, muestra y reenvía lo pendiente: la misma que escucha la reconexión en main.tsx, la que
+ * cuenta la franja «Sin conexión» y la que se vacía al cerrar la sesión. Con una cola por módulo, dos instancias
+ * mandarían el mismo pendiente a la vez al volver la señal y cada una avisaría solo a sus pantallas.
+ */
+export function conLaCola(
+  paginas: readonly DescriptorDePagina[],
+  cola: ColaSinConexion,
+): readonly DescriptorDePagina[] {
+  return paginas.map((pagina) => ({
+    ...pagina,
+    componente: async () => {
+      const { default: Pagina } = await pagina.componente();
+      const ConCola = Pagina as ComponentType<PropsDePagina & { cola: ColaSinConexion }>;
+      return { default: (props: PropsDePagina) => createElement(ConCola, { ...props, cola }) };
+    },
+  }));
+}
 
 export type OpcionesDeMontaje = {
   /** Lo que se ve en `/modulos/<slug>` si el módulo no declara su página `/` (la ficha del módulo). */
