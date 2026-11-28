@@ -35,6 +35,10 @@ import { kmSinZonaALaFecha } from "./zonas.ts";
 function alcanceDeLaRed(usuario: Usuario): Alcance {
   const alcance = filtroDeAlcance(usuario, "leer");
   if (!alcance) throw prohibido();
+  // Un alcance sin ninguna empresa no ve nada (se niega, nunca se abre): tampoco la red.
+  if (alcance.empresas !== SIN_RESTRICCION && alcance.empresas.length === 0) {
+    return { empresas: SIN_RESTRICCION, lineas: [], ramales: [] };
+  }
   return { ...alcance, empresas: SIN_RESTRICCION };
 }
 

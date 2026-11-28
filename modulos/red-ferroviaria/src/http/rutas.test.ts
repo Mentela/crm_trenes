@@ -46,6 +46,8 @@ const USUARIOS = {
   subcontratistaC3: usuario("u-sub-c3", ["subcontratista"], { lineas: ["belgrano"], ramales: ["c3"] }),
   cnrt: usuario("u-cnrt", ["cnrt"], { empresas: SIN_RESTRICCION }),
   sinRol: usuario("u-sin-rol", [], {}),
+  /** Un alcance sin ninguna empresa: no ve nada, tampoco la red. */
+  sinEmpresas: usuario("u-sin-empresas", ["concesionario"], { empresas: [] }),
 } as const;
 
 let base: BaseDePrueba;
@@ -228,6 +230,14 @@ describe("GET /red/ramales", () => {
   it("sin token responde 401 y sin rol que lea 403, como problem+json", async () => {
     expect(await problema(null, "/red/ramales", 401)).toMatchObject({ status: 401 });
     expect(await problema(USUARIOS.sinRol, "/red/ramales", 403)).toMatchObject({ codigo: "prohibido" });
+  });
+
+  it("la empresa no restringe la red (datos maestros, ADR 0009 §2), pero un alcance sin empresas no ve nada", async () => {
+    const otra = usuario("u-otra", ["operador"], { empresas: ["otra-empresa"] });
+    expect((await ok(otra, "/red/ramales")).lineas).toHaveLength(2);
+    expect(await ok(USUARIOS.sinEmpresas, "/red/ramales")).toEqual({ lineas: [] });
+    expect((await ok(USUARIOS.sinEmpresas, `/red/tramos?fecha=${MARZO}`)).tramos).toEqual([]);
+    await problema(USUARIOS.sinEmpresas, `/red/ficha?fecha=${MARZO}&ramal=u-troncal&km=250`, 404);
   });
 
   it("la CNRT lee toda la red y cada consulta suya queda auditada (técnico 10.2)", async () => {
