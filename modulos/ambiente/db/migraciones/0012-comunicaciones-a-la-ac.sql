@@ -16,8 +16,9 @@ create table comunicaciones_pasivo (
   empresa_id text not null check (empresa_id <> ''),
   linea text not null check (linea ~ '^[a-z0-9][a-z0-9-]*$'),
   ramal text not null check (ramal ~ '^[a-z0-9][a-z0-9-]*$'),
-  -- Una comunicación por pasivo.
-  pasivo_detectado_id text not null unique references pasivos_detectados (id),
+  -- Una comunicación por pasivo. Sin clave foránea, como la remediación: con ella, el TRUNCATE de los pasivos
+  -- fallaría por la referencia antes de llegar al trigger que lo rechaza (y lo audita como 42501).
+  pasivo_detectado_id text not null unique check (pasivo_detectado_id ~ '^pdt_[0-9a-f-]{36}$'),
   texto text not null check (btrim(texto) <> '' and length(texto) <= 8000),
   texto_huella text not null check (texto_huella ~ '^[0-9a-f]{64}$'),
   -- Las fotos enviadas, en orden: [{ clave, version, huella, tipo, tamano }], cada una en el almacén con bloqueo.
