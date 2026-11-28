@@ -121,7 +121,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición; 1.000 a 15.000 UP según la falla (anexo IV 5.3.3), que controla MAN; las infracciones de barreras automáticas solo rigen en zona urbana
 - Criterio de aceptación: Cada PaN tiene ramal, km, denominación, provincia, tipo, protección, zona urbana sí o no y presencia de P.1 y P.3; los datos que el anexo no trae (por ejemplo, la protección en Urquiza) quedan «sin dato» y salen en un listado para relevar; el listado de PaN de un tramo devuelve los que caen entre dos km; la protección y la zona se versionan con fecha para que MAN sepa qué régimen de multa aplica a cada día
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-014 · Pasos no autorizados y acciones legales
 
