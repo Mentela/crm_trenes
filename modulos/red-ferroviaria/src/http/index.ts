@@ -8,9 +8,11 @@ import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
   type ConsultaDeCalibracion,
+  type ConsultaDeCapa,
   type ConsultaDeFichaHttp,
   type ConsultaParaRelevar,
   calibracionParaRelevar,
+  capaDelUsuario,
   type FiltroDeImportaciones,
   type FiltroDeTramos,
   fichaDelUsuario,
@@ -122,6 +124,24 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         fichaDelUsuario(db, usuarioDe(request), request.query, (conexion, consulta) =>
           consultas.ficha(conexion, consulta),
         ),
+    );
+
+    app.get<{ Querystring: ConsultaDeCapa }>(
+      "/red/capa",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Capa geográfica de la concesión a una fecha, en GeoJSON WGS 84 (REQ-RED-024)",
+          description:
+            "Un `Feature` por tramo concesionado que regía ese día con la geometría del eje entre sus km y su estado " +
+            "operativo (REQ-RED-005), y aparte los tramos sin geometría con el motivo (circular 5, C62; PBCG 2.1.1.85 " +
+            "a 2.1.1.87). Solo los ramales que el usuario ve; de una línea, si se pide.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDeCapa,
+          response: { 200: esquemas.capa, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => capaDelUsuario(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: FiltroDeImportaciones }>(

@@ -281,3 +281,65 @@ export const controlDeCalibracion = {
     sinPosicionSobreElEje: lista("Las que tienen coordenadas pero su km no cae sobre el eje a la fecha"),
   },
 } as const;
+
+export const consultaDeCapa = {
+  type: "object",
+  required: ["fecha"],
+  additionalProperties: false,
+  properties: { fecha, linea: codigo },
+} as const;
+
+const tramoDeLaCapa = {
+  tramoId: { type: "string" },
+  linea: { type: "string" },
+  ramal: { type: "string" },
+  kmDesde: { type: "number" },
+  kmHasta: { type: "number" },
+  operativo: { type: "boolean", description: "REQ-RED-005: falso si la situación a la fecha es una que no opera" },
+} as const;
+
+export const capa = {
+  type: "object",
+  required: ["type", "fecha", "sistema", "features", "sinGeometria"],
+  properties: {
+    type: { type: "string", enum: ["FeatureCollection"] },
+    fecha,
+    sistema: abierto,
+    features: {
+      type: "array",
+      description: "Un tramo con geometría por `Feature`: LineString en WGS 84 `[lon, lat]`, de `kmDesde` a `kmHasta`",
+      items: {
+        type: "object",
+        required: ["type", "geometry", "properties"],
+        properties: {
+          type: { type: "string", enum: ["Feature"] },
+          geometry: {
+            type: "object",
+            required: ["type", "coordinates"],
+            properties: {
+              type: { type: "string", enum: ["LineString"] },
+              coordinates: { type: "array", items: { type: "array", items: { type: "number" } } },
+            },
+          },
+          properties: {
+            type: "object",
+            required: [...Object.keys(tramoDeLaCapa), "longitudM"],
+            properties: { ...tramoDeLaCapa, longitudM: { type: "number" } },
+          },
+        },
+      },
+    },
+    sinGeometria: {
+      type: "array",
+      description: "Los tramos del alcance sin geometría a la fecha y por qué: sin eje, sin calibrar o fuera del eje",
+      items: {
+        type: "object",
+        required: [...Object.keys(tramoDeLaCapa), "motivo"],
+        properties: {
+          ...tramoDeLaCapa,
+          motivo: { type: "string", enum: ["sin-eje", "sin-calibrar", "km-fuera-del-eje"] },
+        },
+      },
+    },
+  },
+} as const;
