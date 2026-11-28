@@ -45,6 +45,9 @@ export const EVENTOS_DE_SUCESOS = {
   documentoRegistrado: { tipo: "sucesos.documento-registrado", version: 1 },
   documentoCorregido: { tipo: "sucesos.documento-corregido", version: 1 },
   documentoFirmado: { tipo: "sucesos.documento-firmado", version: 1 },
+  pedidoDeInformeNotificado: { tipo: "sucesos.pedido-de-informe-notificado", version: 1 },
+  descargoRecibido: { tipo: "sucesos.descargo-recibido", version: 1 },
+  ordenDePasoANivelEmitida: { tipo: "sucesos.orden-de-paso-a-nivel-emitida", version: 1 },
 } as const;
 
 /**
@@ -247,6 +250,43 @@ export type DatosDocumento = Recurso & {
 
 export type DatosDocumentoFirmado = DatosDocumento & { firmaId: string; firmante: Firmante };
 
+/**
+ * Un pedido de informe notificado a un agente (SO-PE-001/06; REQ-SUC-007): abre su reloj de 48 h. Solo ids y horas:
+ * nunca el agente, lo que se le pregunta ni la huella (Ley 25.326).
+ */
+export type DatosPedidoDeInformeNotificado = Recurso & {
+  pedidoId: string;
+  /** ISO 8601: notificación al agente, inicio del reloj. */
+  notificadoEn: string;
+  /** ISO 8601: 48 h después. */
+  vence: string;
+};
+
+/** El descargo firmado del agente (SO-PE-001/07): cumple el reloj de su pedido. Sin su contenido ni su huella. */
+export type DatosDescargoRecibido = Recurso & {
+  pedidoId: string;
+  descargoId: string;
+  /** ISO 8601. */
+  recibidoEn: string;
+  vence: string;
+  enPlazo: boolean;
+};
+
+/**
+ * Orden que abre mantenimiento después de un accidente en un paso a nivel o un cruce irregular (SO-PE-001 V.3.3.2 a
+ * V.3.3.4; REQ-SUC-032): el relevamiento (Infraestructura) y, en un cruce irregular, el cierre (Vía y Obras).
+ */
+export type DatosOrdenDePasoANivelEmitida = Recurso & {
+  ordenId: string;
+  orden: "relevamiento" | "cierre";
+  area: "infraestructura" | "via_y_obras";
+  /** null si solo lo dice el subtipo del suceso (paso a nivel) y el expediente todavía no lo registró. */
+  pasoANivel: "regular" | "cruce_irregular" | null;
+  /** ISO 8601. */
+  horaSuceso: string;
+  norma: string;
+};
+
 /** Rutas reservadas de cada evento (`reservados` de `publicar`). */
 export const RESERVADOS_DE_SUCESOS = {
   arrollamientoRegistrado: ["conductor"],
@@ -283,3 +323,12 @@ export type EventoExpedientePresentado = Evento<"sucesos.expediente-presentado",
 export type EventoDocumentoRegistrado = Evento<"sucesos.documento-registrado", DatosDocumento>;
 export type EventoDocumentoCorregido = Evento<"sucesos.documento-corregido", DatosDocumento>;
 export type EventoDocumentoFirmado = Evento<"sucesos.documento-firmado", DatosDocumentoFirmado>;
+export type EventoPedidoDeInformeNotificado = Evento<
+  "sucesos.pedido-de-informe-notificado",
+  DatosPedidoDeInformeNotificado
+>;
+export type EventoDescargoRecibido = Evento<"sucesos.descargo-recibido", DatosDescargoRecibido>;
+export type EventoOrdenDePasoANivelEmitida = Evento<
+  "sucesos.orden-de-paso-a-nivel-emitida",
+  DatosOrdenDePasoANivelEmitida
+>;
