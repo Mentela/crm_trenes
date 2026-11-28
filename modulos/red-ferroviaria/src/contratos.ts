@@ -3,10 +3,12 @@
 // tipos, constantes, interfaces de puertos y funciones puras de `dominio/`; nunca la implementación, que está en
 // `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
+import type { Coordenada, Coordenadas } from "@crm/red";
 import type { QueryExecutorProvider } from "kysely";
 import type { CategoriaDeActivo, ClaseDeActivo, UbicacionDelActivo, Vinculo } from "./dominio/activos.ts";
 import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
+import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
@@ -1060,6 +1062,80 @@ export type ObraDeArteCercana = {
   calificacion: Pick<CalificacionFechada, "calificacion" | "valorOriginal" | "fecha" | "origen"> | null;
 };
 
+/**
+ * Lo que pide la ficha de una ubicación (REQ-RED-035): un ramal y un km, o una coordenada que se proyecta al eje (al del
+ * ramal pedido o, sin ramal, al del ramal más cercano con eje vigente ese día), la fecha y la distancia de búsqueda de
+ * lo que hay cerca.
+ */
+export type ConsultaDeFicha = {
+  /** AAAA-MM-DD: la red que regía ese día. */
+  fecha: FechaCivil;
+  /** Mayor o igual que 0 y hasta 1.000 km, sobre las progresivas: hasta dónde buscar PaN, OdA y estaciones. */
+  distanciaKm: number;
+  /**
+   * La toma de posesión, para la clase meta (técnico 26.2.6); si no viene, la que configuraron las apps al armar el
+   * puerto. Sin ninguna de las dos, la meta queda `null`.
+   */
+  tomaDePosesion?: FechaCivil;
+  /** Las OO y OP comprometidas que conoce quien consulta, para la clase meta (REQ-RED-009). */
+  obras?: readonly ObraComprometida[];
+} & (
+  | { ramal: string; km: number; coordenada?: undefined }
+  | {
+      /** En WGS 84 (`{ wgs84: { lon, lat } }`) o en POSGAR 07 (`{ posgar07: { x, y } }`, la faja sale de x). */
+      coordenada: Coordenada;
+      /** Si viene, se proyecta sobre el eje de ese ramal; si no, sobre el del ramal más cercano. */
+      ramal?: string;
+      km?: undefined;
+    }
+);
+
+/** La proyección de la coordenada consultada sobre el eje: el punto del eje y la distancia a él, en metros. */
+export type ProyeccionAlEje = {
+  coordenada: Coordenada;
+  enEje: Coordenadas;
+  /** Al centímetro. */
+  desvioM: number;
+};
+
+/** La situación del tramo en la ficha: la de `SituacionDelTramo` sin el cambio (que dice quién la cargó). */
+export type SituacionDeLaFicha = Omit<SituacionDelTramo, "cambio">;
+
+/** La clase de un km en la ficha: cada segmento con la clase meta a la fecha (`null` si no se conoce la TdP). */
+export type ClaseDelKm = typeof SIN_DATO | (ValorDelKm<ValorDeClase> & { meta: ClaseMeta | null })[];
+
+/**
+ * La ficha de una ubicación a una fecha (REQ-RED-035; técnico 9.2.1 inc. 2 y 25.3.7.10): qué hay y qué rige en ese
+ * punto. Es exactamente lo que regía ese día (REQ-RED-033). Fuera de la concesión no tiene tramo ni responsables, pero
+ * sigue diciendo lo que hay cargado y cerca. Nunca trae datos personales: ni quién cargó un cambio ni quién inspeccionó.
+ */
+export type FichaDeUbicacion = SoloLectura<{
+  ramal: string;
+  /** Normalizado a la milésima; el de la proyección si se consultó por coordenada. */
+  km: number;
+  fecha: FechaCivil;
+  distanciaKm: number;
+  /** `null` si se consultó por km. */
+  proyeccion: ProyeccionAlEje | null;
+  dentro: boolean;
+  tramo: TramoDeLaUbicacion | null;
+  /** La situación del tramo (REQ-RED-005), `null` si no tiene, o la marca «fuera de la concesión». */
+  situacion: SituacionDeLaFicha | typeof FUERA_DE_LA_CONCESION | null;
+  /** Mantenimiento y circulación (REQ-RED-006); `null` fuera de la concesión. */
+  responsables: ResponsablesDelKm | null;
+  /** Recibida, actual, exigida y meta (REQ-RED-009). */
+  clase: ClaseDelKm;
+  velocidad: AtributoDelKm<ValoresDeCapa["velocidad"]>;
+  cargaPorEje: AtributoDelKm<ValoresDeCapa["carga-por-eje"]>;
+  /** La provincia, y el departamento y el municipio si están (REQ-RED-020); `null` sin jurisdicción cargada. */
+  jurisdiccion: Omit<JurisdiccionDeLaUbicacion, "ramal" | "km" | "fecha"> | null;
+  zona: ZonaDelKm | null;
+  /** A menos de `distanciaKm`, del más cercano al más lejano (REQ-RED-012, REQ-RED-013 y REQ-RED-017). */
+  estaciones: EstacionCercana[];
+  pasosANivel: PasoANivelCercano[];
+  obrasDeArte: ObraDeArteCercana[];
+}>;
+
 /** Lecturas sincrónicas de los datos maestros de la red para otros módulos (ADR 0009 §2). Nunca escriben. */
 export interface ConsultasDeRed {
   /**
@@ -1094,4 +1170,11 @@ export interface ConsultasDeRed {
    * Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
    */
   obrasDeArteCercanas?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<ObraDeArteCercana[]>>;
+  /**
+   * La ficha de una ubicación a la fecha (REQ-RED-035 y REQ-RED-033): por ramal y km o por una coordenada que se
+   * proyecta al eje. Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()`
+   * siempre la trae. Rechaza una fecha, un km, una distancia o una coordenada inválidos (`ubicacion-invalida` o
+   * `km-invalido`), y una coordenada sin eje vigente a la fecha (`red-sin-eje` o `ramal-sin-eje`, 422).
+   */
+  ficha?(conexion: Conexion, consulta: ConsultaDeFicha): Promise<FichaDeUbicacion>;
 }
