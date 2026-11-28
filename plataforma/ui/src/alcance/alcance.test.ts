@@ -225,20 +225,34 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
     expect(new Set(opciones.map((o) => o.clave)).size).toBe(opciones.length);
   });
 
-  it("sin catálogo se comporta igual que hoy", () => {
-    const permitidos: AlcancePermitido[] = [
-      TODO,
-      alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista),
-      alcanceDe(USUARIOS_DE_EJEMPLO.operador),
-      { lineas: ["urquiza"], ramales: ["U1", "U2"] },
-      SIN_ALCANCE,
+  it("sin catálogo ofrece lo mismo que antes del catálogo: los ramales del claim", () => {
+    const esperado: [AlcancePermitido, string[]][] = [
+      [
+        TODO,
+        [
+          "Todas las líneas · Todos los ramales",
+          "Belgrano · Todos los ramales",
+          "San Martín · Todos los ramales",
+          "Urquiza · Todos los ramales",
+        ],
+      ],
+      [alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), ["Belgrano · Ramal C3"]],
+      [
+        alcanceDe(USUARIOS_DE_EJEMPLO.operador),
+        ["Todas tus líneas · Todos los ramales", "Belgrano · Todos los ramales", "Urquiza · Todos los ramales"],
+      ],
+      [
+        { lineas: ["urquiza"], ramales: ["U1", "U2"] },
+        ["Urquiza · Todos tus ramales", "Urquiza · Ramal U1", "Urquiza · Ramal U2"],
+      ],
+      [SIN_ALCANCE, []],
     ];
-    for (const permitido of permitidos) {
-      expect(opcionesDeAlcance(permitido, undefined)).toEqual(opcionesDeAlcance(permitido));
+    for (const [permitido, opciones] of esperado) {
+      expect(leerCon(permitido, undefined)).toEqual(opciones);
     }
   });
 
-  it("mientras carga o si falló, ofrece cada línea con todos sus ramales y ningún ramal suelto", () => {
+  it("REQ-PLA-006: mientras carga o si falló, quien ve todos los ramales elige la línea entera, sin ramales sueltos", () => {
     const catalogos: CatalogoDeRamales[] = [
       { estado: "cargando", lineas: [] },
       { estado: "error", lineas: [], motivo: "Sin conexión" },
@@ -247,10 +261,25 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
       expect(leerCon({ lineas: ["belgrano"], ramales: SIN_RESTRICCION }, catalogo)).toEqual([
         "Belgrano · Todos los ramales",
       ]);
-      expect(leerCon(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), catalogo)).toEqual([
-        "Belgrano · Todos tus ramales",
-      ]);
       expect(opcionesDeAlcance(TODO, catalogo).ramalesPendientes).toBe(false);
+    }
+  });
+
+  it("REQ-PLA-006: mientras carga o si falló, quien tiene ramales asignados los sigue eligiendo desde el claim", () => {
+    const catalogos: CatalogoDeRamales[] = [
+      { estado: "cargando", lineas: [] },
+      { estado: "error", lineas: [], motivo: "Sin conexión" },
+    ];
+    for (const catalogo of catalogos) {
+      // Como sin catálogo: el subcontratista no pierde su ramal mientras la red no responde.
+      const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), catalogo);
+      expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal C3"]);
+      expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "C3", sigla: "LB" });
+      expect(leerCon({ lineas: ["urquiza"], ramales: ["U1", "U2"] }, catalogo)).toEqual([
+        "Urquiza · Todos tus ramales",
+        "Urquiza · Ramal U1",
+        "Urquiza · Ramal U2",
+      ]);
     }
   });
 });
@@ -294,6 +323,14 @@ describe("estado de los ramales del selector (ADR 0014)", () => {
       estado: "sin-ramales",
       motivo: "Red sin cargar",
     });
+  });
+
+  it("REQ-PLA-006: sin líneas asignadas lo dice, en lugar de culpar a la red o a los ramales", () => {
+    const esperado = { estado: "sin-ramales", motivo: "Sin líneas asignadas" };
+    expect(estadoDeRamales(SIN_ALCANCE, CATALOGO)).toEqual(esperado);
+    expect(estadoDeRamales({ lineas: [], ramales: SIN_RESTRICCION }, CATALOGO)).toEqual(esperado);
+    expect(estadoDeRamales({ lineas: [], ramales: ["C3"] }, CATALOGO)).toEqual(esperado);
+    expect(estadoDeRamales(SIN_ALCANCE, { estado: "listo", lineas: [], motivo: "Red sin cargar" })).toEqual(esperado);
   });
 });
 

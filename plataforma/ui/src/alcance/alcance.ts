@@ -87,15 +87,13 @@ function ramalesDelCatalogo(
   for (const linea of lineas) {
     const vistos = new Set<string>();
     const permitidos: RamalDelCatalogo[] = [];
-    if (catalogo.estado === "listo") {
-      for (const del of catalogo.lineas) {
-        if (del.codigo !== linea.id) continue;
-        for (const ramal of del.ramales) {
-          if (vistos.has(ramal.id)) continue;
-          if (ramales !== SIN_RESTRICCION && !ramales.includes(ramal.id)) continue;
-          vistos.add(ramal.id);
-          permitidos.push(ramal);
-        }
+    for (const del of catalogo.lineas) {
+      if (del.codigo !== linea.id) continue;
+      for (const ramal of del.ramales) {
+        if (vistos.has(ramal.id)) continue;
+        if (ramales !== SIN_RESTRICCION && !ramales.includes(ramal.id)) continue;
+        vistos.add(ramal.id);
+        permitidos.push(ramal);
       }
     }
     porLinea.set(linea.id, permitidos);
@@ -107,8 +105,9 @@ const lineasDe = (lineas: Ambito) =>
   lineas === SIN_RESTRICCION ? LINEAS : LINEAS.filter((l) => lineas.includes(l.id));
 
 /**
- * Las opciones del selector para el alcance del login, en el orden en que se muestran. Con `catalogo` (ADR 0014),
- * cada línea ofrece sus ramales del catálogo que el claim permite; sin él, los ramales del claim, como antes.
+ * Las opciones del selector para el alcance del login, en el orden en que se muestran. Con `catalogo` listo (ADR
+ * 0014), cada línea ofrece sus ramales del catálogo que el claim permite; sin él, o mientras carga o si falló, los
+ * ramales del claim, como antes.
  */
 export function opcionesDeAlcance(
   { lineas, ramales }: AlcancePermitido,
@@ -130,16 +129,19 @@ export function opcionesDeAlcance(
     sigla: linea?.sigla ?? "Todas",
   });
 
-  // Sin catálogo, los ramales del claim valen para cada línea (no se sabe de qué línea es cada uno).
+  // Sin catálogo listo (no hay, carga o falló), los ramales del claim valen para cada línea (no se sabe de qué línea
+  // es cada uno): quien tiene ramales asignados no los pierde mientras la red no responde. Quien ve todos los ramales
+  // no tiene ramales sueltos hasta que llega el catálogo.
   const delClaim = (todosLosRamales ? [] : ramales).map((id) => ({ id, nombre: id }));
-  const porLinea = catalogo
+  const conCatalogo = catalogo?.estado === "listo";
+  const porLinea = conCatalogo
     ? ramalesDelCatalogo(lineasPermitidas, ramales, catalogo)
     : new Map(lineasPermitidas.map((l) => [l.id, delClaim]));
   const ramalesDe = (linea: Linea) => porLinea.get(linea.id) ?? [];
 
   // Con un solo ramal asignado, «todos tus ramales» y ese ramal son lo mismo: se ofrece solo el ramal. Con catálogo,
   // además, ese ramal tiene que estar en la red de alguna de sus líneas.
-  const ofrecidos = catalogo ? lineasPermitidas.flatMap(ramalesDe) : delClaim;
+  const ofrecidos = conCatalogo ? lineasPermitidas.flatMap(ramalesDe) : delClaim;
   const ramalUnico = delClaim.length === 1 && ofrecidos.length === 1 ? (ofrecidos[0] ?? null) : null;
 
   const opciones: OpcionDeAlcance[] = [];
@@ -166,7 +168,10 @@ export function estadoDeRamales({ lineas, ramales }: AlcancePermitido, catalogo?
   if (catalogo.estado === "error") {
     return { estado: "error", motivo: catalogo.motivo ?? "No se pudo cargar el listado de ramales." };
   }
-  const porLinea = ramalesDelCatalogo(lineasDe(lineas), ramales, catalogo);
+  const lineasPermitidas = lineasDe(lineas);
+  // Sin líneas no hay ramales que mostrar, pero no por la red ni por los ramales asignados (REQ-PLA-006).
+  if (lineasPermitidas.length === 0) return { estado: "sin-ramales", motivo: "Sin líneas asignadas" };
+  const porLinea = ramalesDelCatalogo(lineasPermitidas, ramales, catalogo);
   if ([...porLinea.values()].some((r) => r.length > 0)) return { estado: "listo" };
   const motivo =
     catalogo.motivo ??

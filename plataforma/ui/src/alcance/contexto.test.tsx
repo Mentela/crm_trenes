@@ -160,6 +160,20 @@ describe("contexto de alcance con el catálogo de ramales (ADR 0014)", () => {
     expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
   });
 
+  it("REQ-PLA-006: con ramales asignados, mientras carga o si falló, lo guardado sigue rigiendo desde el claim", () => {
+    const subcontratista: UsuarioWeb = { id: "u-4", nombre: "Vía Norte", empresa: "v", roles: ["subcontratista"] };
+    guardarAlcance(subcontratista.id, { linea: "belgrano", ramal: "C3" });
+    const { fuente } = sesionDePrueba(subcontratista, { lineas: ["belgrano"], ramales: ["C3"] });
+    const { result, rerender } = montarConCatalogo(fuente, { estado: "cargando", lineas: [] });
+    expect(result.current.opciones.map((o) => o.ramal)).toEqual(["C3"]);
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3", detalle: "Ramal C3" });
+    rerender({ catalogo: { estado: "error", lineas: [], motivo: "La red no responde" } });
+    expect(result.current.ramales).toEqual({ estado: "error", motivo: "La red no responde" });
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+    rerender({ catalogo: CATALOGO });
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+  });
+
   it("si el catálogo falló o no hay ramales, expone el motivo", () => {
     const { fuente } = sesionDePrueba(concesionario, TODO);
     const { result, rerender } = montarConCatalogo(fuente, {
