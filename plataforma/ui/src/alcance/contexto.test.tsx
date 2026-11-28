@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FuenteDeSesion, ProveedorSesion } from "../sesion/contexto.tsx";
 import type { UsuarioWeb } from "../sesion/usuario.ts";
-import { type AlcancePermitido, SIN_RESTRICCION } from "./alcance.ts";
+import { type AlcancePermitido, type CatalogoDeRamales, SIN_RESTRICCION } from "./alcance.ts";
 import { ProveedorAlcance, useAlcance } from "./contexto.tsx";
 import { alcanceGuardado, claveDeAlcance, guardarAlcance } from "./guardado.ts";
 
@@ -38,6 +38,35 @@ function montar(fuente: FuenteDeSesion) {
   );
   return renderHook(() => useAlcance(), { wrapper: envoltorio });
 }
+
+/** Con el catálogo de ramales como prop, que el test puede cambiar (cargando → listo), como hará apps/web. */
+function montarConCatalogo(fuente: FuenteDeSesion, inicial: CatalogoDeRamales) {
+  let catalogo = inicial;
+  const envoltorio = ({ children }: { children: ReactNode }) => (
+    <ProveedorSesion sesion={fuente}>
+      <ProveedorAlcance catalogo={catalogo}>{children}</ProveedorAlcance>
+    </ProveedorSesion>
+  );
+  const montado = renderHook(() => useAlcance(), { wrapper: envoltorio });
+  const rerender = ({ catalogo: nuevo }: { catalogo: CatalogoDeRamales }) => {
+    catalogo = nuevo;
+    montado.rerender();
+  };
+  return { result: montado.result, rerender };
+}
+
+const CATALOGO: CatalogoDeRamales = {
+  estado: "listo",
+  lineas: [
+    {
+      codigo: "belgrano",
+      ramales: [
+        { id: "C3", nombre: "C3" },
+        { id: "F1", nombre: "F1" },
+      ],
+    },
+  ],
+};
 
 const TODO: AlcancePermitido = { lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION };
 
@@ -97,6 +126,78 @@ describe("contexto de alcance (línea › ramal)", () => {
   it("fuera de <ProveedorAlcance> avisa dónde va", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => renderHook(() => useAlcance())).toThrow("useAlcance va dentro de <ProveedorAlcance>");
+  });
+});
+
+describe("contexto de alcance con el catálogo de ramales (ADR 0014)", () => {
+  it("sin catálogo expone que no hay listado de la red", () => {
+    const { fuente } = sesionDePrueba(concesionario, TODO);
+    expect(montar(fuente).result.current.ramales).toEqual({ estado: "sin-catalogo" });
+  });
+
+  it("REQ-PLA-006: con el catálogo listo ofrece los ramales de cada línea y elegir uno rige y se guarda", () => {
+    const { fuente } = sesionDePrueba(concesionario, TODO);
+    const { result } = montarConCatalogo(fuente, CATALOGO);
+    expect(result.current.ramales).toEqual({ estado: "listo" });
+    expect(result.current.ramalesPendientes).toBe(false);
+    expect(result.current.opciones.filter((o) => o.linea === "belgrano").map((o) => o.detalle)).toEqual([
+      "Todos los ramales",
+      "Ramal C3",
+      "Ramal F1",
+    ]);
+    act(() => result.current.elegir({ linea: "belgrano", ramal: "F1" }));
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "F1" });
+    expect(alcanceGuardado(concesionario.id)).toEqual({ linea: "belgrano", ramal: "F1" });
+  });
+
+  it("mientras carga, lo guardado espera y rige cuando llega el catálogo", () => {
+    guardarAlcance(concesionario.id, { linea: "belgrano", ramal: "C3" });
+    const { fuente } = sesionDePrueba(concesionario, TODO);
+    const { result, rerender } = montarConCatalogo(fuente, { estado: "cargando", lineas: [] });
+    expect(result.current.ramales).toEqual({ estado: "cargando" });
+    expect(result.current.actual?.ramal).toBeNull();
+    rerender({ catalogo: CATALOGO });
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+  });
+
+  it("REQ-PLA-006: con ramales asignados, mientras carga o si falló, lo guardado sigue rigiendo desde el claim", () => {
+    const subcontratista: UsuarioWeb = { id: "u-4", nombre: "Vía Norte", empresa: "v", roles: ["subcontratista"] };
+    guardarAlcance(subcontratista.id, { linea: "belgrano", ramal: "C3" });
+    const { fuente } = sesionDePrueba(subcontratista, { lineas: ["belgrano"], ramales: ["C3"] });
+    const { result, rerender } = montarConCatalogo(fuente, { estado: "cargando", lineas: [] });
+    expect(result.current.opciones.map((o) => o.ramal)).toEqual(["C3"]);
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3", detalle: "Ramal C3" });
+    rerender({ catalogo: { estado: "error", lineas: [], motivo: "La red no responde" } });
+    expect(result.current.ramales).toEqual({ estado: "error", motivo: "La red no responde" });
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+    rerender({ catalogo: CATALOGO });
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+  });
+
+  it("si el catálogo falló o no hay ramales, expone el motivo", () => {
+    const { fuente } = sesionDePrueba(concesionario, TODO);
+    const { result, rerender } = montarConCatalogo(fuente, {
+      estado: "error",
+      lineas: [],
+      motivo: "La red no responde",
+    });
+    expect(result.current.ramales).toEqual({ estado: "error", motivo: "La red no responde" });
+    rerender({ catalogo: { estado: "listo", lineas: [] } });
+    expect(result.current.ramales).toEqual({
+      estado: "sin-ramales",
+      motivo: "Todavía no hay ramales cargados en la red de tus líneas.",
+    });
+  });
+
+  it("REQ-PLA-006: un ramal del catálogo que el login no permite no rige, aunque esté guardado", () => {
+    const subcontratista: UsuarioWeb = { id: "u-3", nombre: "Vía Norte", empresa: "v", roles: ["subcontratista"] };
+    guardarAlcance(subcontratista.id, { linea: "belgrano", ramal: "F1" });
+    const { fuente } = sesionDePrueba(subcontratista, { lineas: ["belgrano"], ramales: ["C3"] });
+    const { result } = montarConCatalogo(fuente, CATALOGO);
+    expect(result.current.opciones.map((o) => o.ramal)).toEqual(["C3"]);
+    expect(result.current.actual).toMatchObject({ linea: "belgrano", ramal: "C3" });
+    act(() => result.current.elegir({ linea: "belgrano", ramal: "F1" }));
+    expect(result.current.actual?.ramal).toBe("C3");
   });
 });
 
