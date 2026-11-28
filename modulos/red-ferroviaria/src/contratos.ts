@@ -4,7 +4,9 @@
 // `consultas.ts` y la inyectan las apps. La documentación de cada evento y del puerto está en SPEC.md.
 import type { Evento } from "@crm/eventos";
 import type { QueryExecutorProvider } from "kysely";
-import type { Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
+import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
+import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
+import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
@@ -21,6 +23,8 @@ export type {
   SuperestructuraSinDatoPorLinea,
 } from "./dominio/activosLineales.ts";
 export { CAMPOS_DE_SUPERESTRUCTURA } from "./dominio/activosLineales.ts";
+export type { AutoridadVial, NivelDeAutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
+export { NIVELES_DE_AUTORIDAD_VIAL, SENALES_DEL_PASO } from "./dominio/autoridadVial.ts";
 export type {
   CampoSinDato,
   Capa,
@@ -44,6 +48,8 @@ export type {
   ObraComprometida,
 } from "./dominio/claseDeVia.ts";
 export { plazoParaLaClaseExigida } from "./dominio/claseDeVia.ts";
+export type { CondicionLegal, CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/condicionLegal.ts";
 export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
@@ -110,6 +116,11 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
   pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
   atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
+  condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
+  accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
+  pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
+  autoridadVialDePasoAsignada: { tipo: "red-ferroviaria.autoridad-vial-de-paso-asignada", version: 1 },
+  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -571,6 +582,145 @@ export type EventoAtributosDePasoANivelCambiados = Evento<
   "red-ferroviaria.atributos-de-paso-a-nivel-cambiados",
   DatosAtributosDePasoANivelCambiados
 >;
+
+/**
+ * Una versión de la condición legal de un cruce (REQ-RED-014): autorizado con su antecedente o no autorizado, con su
+ * vigencia y el cambio que la respalda (REQ-RED-033). Sin versión en una fecha, la condición es «sin dato».
+ */
+export type VersionDeCondicionLegal = CondicionLegalDePaso & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/** Una acción legal iniciada por un cruce (REQ-RED-014; anexo IV 5.3.3), con fecha, tipo, constancia y autor. */
+export type AccionLegalDePaso = {
+  accionId: string;
+  pasoANivelId: string;
+  fecha: FechaCivil;
+  tipo: string;
+  constancia: string;
+  autor: string;
+};
+
+/** Lo que identifica a un PaN en los listados de la condición legal y la autoridad vial. */
+export type PasoANivelResumido = Pick<
+  PasoANivelDeLaRed,
+  "pasoANivelId" | "linea" | "ramal" | "km" | "denominacion" | "tipo"
+>;
+
+/** Un PaN que rige en la fecha con su condición legal de ese día o «sin dato» (REQ-RED-014). */
+export type PasoANivelConCondicionLegal = PasoANivelResumido & {
+  condicionLegal: VersionDeCondicionLegal | CampoSinDato;
+};
+
+/**
+ * Un paso vehicular no autorizado sin acción legal iniciada hasta la fecha: la exposición del anexo IV 5.3.3, con la
+ * multa en UP (REQ-RED-014).
+ */
+export type PasoNoAutorizadoExpuesto = PasoANivelResumido & {
+  condicionLegal: VersionDeCondicionLegal;
+  multaUP: number;
+  articulo: string;
+};
+
+/**
+ * Toda la historia legal de un PaN (REQ-RED-014): las versiones de su condición, las acciones legales y, si la tiene,
+ * su baja (que conserva todo lo anterior).
+ */
+export type HistoriaLegalDelPaso = {
+  pasoANivelId: string;
+  vigenteHasta: FechaCivil | null;
+  condiciones: VersionDeCondicionLegal[];
+  acciones: AccionLegalDePaso[];
+  baja: CambioConVigencia | null;
+};
+
+/** El cambio de la condición legal de un cruce: la versión que deja de regir (con su baja, si había) y la nueva. */
+export type DatosCondicionLegalDePasoCambiada = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeCondicionLegal | null;
+  nueva: VersionDeCondicionLegal;
+};
+
+export type EventoCondicionLegalDePasoCambiada = Evento<
+  "red-ferroviaria.condicion-legal-de-paso-cambiada",
+  DatosCondicionLegalDePasoCambiada
+>;
+
+export type DatosAccionLegalDePasoRegistrada = AccionLegalDePaso & { linea: string; ramal: string };
+
+export type EventoAccionLegalDePasoRegistrada = Evento<
+  "red-ferroviaria.accion-legal-de-paso-registrada",
+  DatosAccionLegalDePasoRegistrada
+>;
+
+/** La baja de un PaN: desde cuándo deja de regir y el cambio que la respalda. */
+export type DatosPasoANivelDadoDeBaja = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  vigenteHasta: FechaCivil;
+  baja: CambioConVigencia;
+};
+
+export type EventoPasoANivelDadoDeBaja = Evento<"red-ferroviaria.paso-a-nivel-dado-de-baja", DatosPasoANivelDadoDeBaja>;
+
+/**
+ * Una versión de la autoridad vial de un PaN (REQ-RED-015; técnico 27.10.4): nivel y nombre, con su vigencia y el
+ * cambio que la respalda. Sin versión en una fecha, la autoridad es «sin dato».
+ */
+export type VersionDeAutoridadVial = AutoridadVial & {
+  versionId: string;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  cambio: CambioConVigencia;
+};
+
+/** Una señal P.1 o P.3 colocada por el concesionario en un PaN, con su fecha y constancia (REQ-RED-015). */
+export type SenalColocada = {
+  colocacionId: string;
+  pasoANivelId: string;
+  senal: SenalDelPaso;
+  fecha: FechaCivil;
+  constancia: string;
+  autor: string;
+};
+
+/** Un PaN vehicular que rige en la fecha con su autoridad vial de ese día o «sin dato» (REQ-RED-015). */
+export type PasoANivelConAutoridadVial = PasoANivelResumido & {
+  autoridadVial: VersionDeAutoridadVial | CampoSinDato;
+};
+
+/**
+ * Una autoridad vial (o «sin dato») con sus PaN vehiculares y las señales P.1 y P.3 que colocó el concesionario hasta
+ * la fecha: la base del reclamo de pago del técnico 27.10.4 (REQ-RED-015).
+ */
+export type ReclamoPorAutoridadVial = {
+  autoridadVial: AutoridadVial | CampoSinDato;
+  pasos: (PasoANivelResumido & { senales: SenalColocada[] })[];
+};
+
+export type DatosAutoridadVialDePasoAsignada = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeAutoridadVial | null;
+  nueva: VersionDeAutoridadVial;
+};
+
+export type EventoAutoridadVialDePasoAsignada = Evento<
+  "red-ferroviaria.autoridad-vial-de-paso-asignada",
+  DatosAutoridadVialDePasoAsignada
+>;
+
+export type DatosSenalDePasoColocada = SenalColocada & { linea: string; ramal: string };
+
+export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-colocada", DatosSenalDePasoColocada>;
 
 /** Rutas reservadas de cada evento (`reservados` de `publicar`): la red no tiene datos personales. */
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
