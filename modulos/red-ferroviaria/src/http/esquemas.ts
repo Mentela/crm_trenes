@@ -1,0 +1,283 @@
+// Esquemas JSON de las rutas de la red: validan la forma de la entrada (ajv de Fastify) y alimentan el OpenAPI que
+// publica `apps/api`. Las reglas (la fecha civil, el km a la milésima, la coordenada) las aplica el dominio. Las
+// respuestas declaran sus campos de primer nivel; lo anidado que ya describe `contratos.ts` va como objeto abierto, para
+// que el serializador no descarte nada.
+
+/** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
+export const esquemaDeProblema = {
+  type: "object",
+  required: ["type", "title", "status", "codigo"],
+  properties: {
+    type: { type: "string" },
+    title: { type: "string" },
+    status: { type: "integer" },
+    detail: { type: "string" },
+    instance: { type: "string" },
+    codigo: { type: "string" },
+    traceId: { type: "string" },
+    errores: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["campo", "mensaje"],
+        properties: { campo: { type: "string" }, mensaje: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+export const erroresDeLectura = {
+  400: problema("Consulta mal formada: una fecha que no es AAAA-MM-DD, un número fuera de rango o un cursor inválido"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite leer"),
+  404: problema("No existe, o es de una línea o un ramal fuera del alcance del usuario"),
+  422: problema("La consulta no se puede responder (km inválido, sin eje para proyectar la coordenada)"),
+} as const;
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "AAAA-MM-DD" } as const;
+const fechaONulo = { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" } as const;
+const limite = { type: "integer", minimum: 1, maximum: 500, description: "Por omisión, 100" } as const;
+const cursor = {
+  type: "string",
+  maxLength: 400,
+  description: "El `siguiente` de la página anterior",
+} as const;
+const siguiente = {
+  type: ["string", "null"],
+  description: "Cursor de la página siguiente; `null` si no hay más",
+} as const;
+const abierto = { type: "object", additionalProperties: true } as const;
+const lista = (description: string) => ({ type: "array", description, items: abierto }) as const;
+
+export const ramalesPorLinea = {
+  type: "object",
+  required: ["lineas"],
+  properties: {
+    lineas: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["codigo", "nombre", "ramales"],
+        properties: {
+          codigo: { type: "string" },
+          nombre: { type: "string" },
+          ramales: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "nombre"],
+              properties: { id: { type: "string" }, nombre: { type: "string" } },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export const filtroDeTramos = {
+  type: "object",
+  required: ["fecha"],
+  additionalProperties: false,
+  properties: { fecha, linea: codigo, ramal: codigo, limite, cursor },
+} as const;
+
+const cambio = {
+  type: ["object", "null"],
+  description: "El cambio que creó la versión (acto, fundamento y vigencia), sin su autor",
+  properties: {
+    vigenteDesde: fecha,
+    acto: { type: ["string", "null"] },
+    actoFecha: { type: ["string", "null"] },
+    fundamento: { type: ["string", "null"] },
+    retroactivo: { type: "boolean" },
+  },
+} as const;
+
+const tramo = {
+  type: "object",
+  required: ["tramoId", "versionId", "linea", "ramal", "kmDesde", "kmHasta", "origen", "vigenteDesde"],
+  properties: {
+    tramoId: { type: "string" },
+    versionId: { type: "string" },
+    linea: { type: "string" },
+    ramal: { type: "string" },
+    kmDesde: { type: "number", description: "Progresiva global del ramal, a la milésima" },
+    kmHasta: { type: "number" },
+    origen: { ...abierto, description: "Fila del anexo I (línea, página, fila) o acto de afectación con su fecha" },
+    vigenteDesde: fecha,
+    vigenteHasta: fechaONulo,
+    cambio,
+  },
+} as const;
+
+export const paginaDeTramos = {
+  type: "object",
+  required: ["fecha", "tramos", "siguiente"],
+  properties: { fecha, tramos: { type: "array", items: tramo }, siguiente },
+} as const;
+
+export const parametroTramo = {
+  type: "object",
+  required: ["tramoId"],
+  properties: { tramoId: { type: "string", pattern: "^\\d{1,18}$" } },
+} as const;
+
+export const versionesDeTramo = {
+  type: "object",
+  required: ["tramoId", "versiones"],
+  properties: { tramoId: { type: "string" }, versiones: { type: "array", items: tramo } },
+} as const;
+
+export const consultaDeFicha = {
+  type: "object",
+  required: ["fecha"],
+  additionalProperties: false,
+  properties: {
+    fecha,
+    distanciaKm: {
+      type: "number",
+      minimum: 0,
+      maximum: 1000,
+      default: 1,
+      description: "Hasta cuántos km buscar estaciones, PaN y OdA (por omisión, 1)",
+    },
+    ramal: codigo,
+    km: { type: "number", description: "Progresiva global del ramal; va con `ramal`" },
+    lon: { type: "number", minimum: -180, maximum: 180, description: "WGS 84; va con `lat`" },
+    lat: { type: "number", minimum: -90, maximum: 90, description: "WGS 84; va con `lon`" },
+    x: { type: "number", description: "POSGAR 07 (la faja sale de x); va con `y`" },
+    y: { type: "number", description: "POSGAR 07; va con `x`" },
+    tomaDePosesion: { ...fecha, description: "AAAA-MM-DD, para la clase meta (técnico 26.2.6)" },
+  },
+} as const;
+
+export const ficha = {
+  type: "object",
+  required: ["ramal", "km", "fecha", "distanciaKm", "dentro"],
+  description: "`FichaDeUbicacion` de contratos.ts: todo lo que regía en ese punto a la fecha",
+  properties: {
+    ramal: { type: "string" },
+    km: { type: "number" },
+    fecha,
+    distanciaKm: { type: "number" },
+    proyeccion: { type: ["object", "null"], additionalProperties: true },
+    dentro: { type: "boolean" },
+    tramo: { type: ["object", "null"], additionalProperties: true },
+    situacion: { description: "La situación del tramo, `null` o «fuera de la concesión»" },
+    responsables: { type: ["object", "null"], additionalProperties: true },
+    clase: { description: "Segmentos de clase con su meta, o «sin dato»" },
+    velocidad: { description: "Segmentos de velocidad, o «sin dato»" },
+    cargaPorEje: { description: "Segmentos de carga por eje, o «sin dato»" },
+    jurisdiccion: { type: ["object", "null"], additionalProperties: true },
+    zona: { type: ["object", "null"], additionalProperties: true },
+    estaciones: lista("Estaciones, apeaderos, puertos y patios cercanos"),
+    pasosANivel: lista("Pasos a nivel cercanos con sus atributos a la fecha"),
+    obrasDeArte: lista("Obras de arte cercanas con su calificación"),
+  },
+} as const;
+
+const LISTADOS = ["ramales", "anexo-iii", "activos-lineales", "anexo-2", "pasos-a-nivel", "obras-de-arte"];
+
+export const filtroDeImportaciones = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, listado: { type: "string", enum: LISTADOS }, limite, cursor },
+} as const;
+
+const camposDeImportacion = {
+  importacionId: { type: "string" },
+  linea: { type: "string" },
+  listado: { type: "string", enum: LISTADOS },
+  archivo: { type: "string" },
+  huella: { type: "string", description: "SHA-256 del archivo" },
+  vigenteDesde: fecha,
+  registradoEn: { type: "string", format: "date-time" },
+  filas: {
+    type: "object",
+    additionalProperties: { type: "integer" },
+    description: "Leídas, cargadas, observadas y rechazadas",
+  },
+} as const;
+
+export const paginaDeImportaciones = {
+  type: "object",
+  required: ["importaciones", "siguiente"],
+  properties: {
+    importaciones: { type: "array", items: { type: "object", properties: camposDeImportacion } },
+    siguiente,
+  },
+} as const;
+
+export const parametroImportacion = {
+  type: "object",
+  required: ["importacionId"],
+  properties: { importacionId: { type: "string", pattern: "^\\d{1,18}$" } },
+} as const;
+
+export const importacion = {
+  type: "object",
+  properties: {
+    ...camposDeImportacion,
+    informe: {
+      ...abierto,
+      description: "El informe de carga: filas rechazadas y observadas con archivo, página, fila, motivo y texto",
+    },
+  },
+} as const;
+
+export const consultaParaRelevar = {
+  type: "object",
+  required: ["fecha"],
+  additionalProperties: false,
+  properties: { fecha, linea: codigo },
+} as const;
+
+export const huecosParaRelevar = {
+  type: "object",
+  required: ["fecha", "capas", "jurisdiccion", "zonas"],
+  properties: {
+    fecha,
+    capas: lista("REQ-RED-008: por capa y línea, los km concesionados sin segmento, con su total"),
+    jurisdiccion: lista("REQ-RED-020: los km concesionados sin jurisdicción"),
+    zonas: lista("REQ-RED-021: por línea, los km operativos sin zona de vía, con su total"),
+  },
+} as const;
+
+export const sinDatoParaRelevar = {
+  type: "object",
+  required: ["fecha", "superestructura", "pasosANivel", "obrasDeArte"],
+  properties: {
+    fecha,
+    superestructura: lista("REQ-RED-011: por línea, los km operativos con la superestructura sin dato"),
+    pasosANivel: lista("REQ-RED-013: los PaN con algún atributo sin dato"),
+    obrasDeArte: lista("REQ-RED-017: las OdA con algún dato por relevar"),
+  },
+} as const;
+
+export const consultaDeCalibracion = {
+  type: "object",
+  required: ["fecha", "umbralM"],
+  additionalProperties: false,
+  properties: {
+    fecha,
+    umbralM: { type: "number", exclusiveMinimum: 0, description: "Metros: desde cuánto una estación sale a calibrar" },
+    linea: codigo,
+    ramal: codigo,
+  },
+} as const;
+
+export const controlDeCalibracion = {
+  type: "object",
+  required: ["fecha", "umbralM", "estaciones", "paraCalibrar", "sinPosicionSobreElEje"],
+  properties: {
+    fecha,
+    umbralM: { type: "number" },
+    estaciones: lista("Las estaciones del anexo 2 medidas sobre el eje"),
+    paraCalibrar: lista("Las que superan el umbral, de la más lejana a la más cercana"),
+    sinPosicionSobreElEje: lista("Las que tienen coordenadas pero su km no cae sobre el eje a la fecha"),
+  },
+} as const;

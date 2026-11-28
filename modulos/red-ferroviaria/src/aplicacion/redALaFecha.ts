@@ -37,11 +37,14 @@ export type FilaDeVersion = {
   cambio_retroactivo: boolean | null;
 };
 
-/** Las versiones de tramo que cumplen `donde` (alias `t`), con su cambio, ordenadas por ramal, km y vigencia. */
+/**
+ * Las versiones de tramo que cumplen `donde` (alias `t`), con su cambio, ordenadas por ramal, km y vigencia (con
+ * `limite`, solo las primeras; no se combina con `ultima`, que ya trae una).
+ */
 export async function leerVersiones(
   conexion: Conexion,
   donde: RawBuilder<boolean>,
-  opciones: { bloquear?: boolean; ultima?: boolean } = {},
+  opciones: { bloquear?: boolean; ultima?: boolean; limite?: number } = {},
 ): Promise<VersionDeTramo[]> {
   const orden = opciones.ultima
     ? sql`order by t.vigente_desde desc limit 1`
@@ -58,6 +61,7 @@ export async function leerVersiones(
       left join red_ferroviaria.cambios c on c.id = t.cambio_id
      where ${donde}
      ${orden}
+     ${opciones.limite === undefined ? sql`` : sql`limit ${opciones.limite}`}
      ${opciones.bloquear ? sql`for update of t` : sql``}`.execute(conexion);
   return rows.map(aVersion);
 }
