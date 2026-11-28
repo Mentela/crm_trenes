@@ -3,7 +3,7 @@ id: T1-81
 titulo: STC: esqueleto y SPEC.md, sistema conectado por línea y su licencia
 etapa: 1
 modulo: modulos/stc
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-STC-002]
 requiere_humano: true
@@ -35,3 +35,8 @@ Crear `modulos/stc` con la configuración del sistema conectado de cada línea y
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
+- Implementada (agente autónomo). Plan seguido: dominio puro con tests (catálogos, validación del sistema conectado, avisos de la licencia con `crearReloj`/`evaluarReloj` de `@crm/plazos`, regla del arranque, conservación) → migraciones (`0001-inalterabilidad.sql`, `0002-sistemas-conectados.sql`) con su test → casos de uso en `aplicacion/` (alta, lectura, listado, edición, avisos y lectura para el arranque) → rutas `GET/POST /stc/sistemas-conectados` y `GET/PATCH /stc/sistemas-conectados/:id` → `worker.ts` con la tarea `stc.avisos-de-licencia` → SPEC.md.
+- Decisiones: el sistema conectado es de la línea entera, sin ramal (la obligación del contrato 7.7.2 es por línea); por eso un usuario restringido a ramales (subcontratista) no lo ve ni lo escribe, igual que `exigir` con un recurso sin ramal. El test de «mover a un ramal fuera del alcance» queda como «mover a una línea fuera del alcance» (404). Un sistema por empresa y línea (`unique`): cambiar de sistema o renovar la licencia es una edición con versión, auditada con antes y después. Los avisos a 90 y 30 días se guardan en `stc.avisos_de_licencia` con clave única (sistema, referencia, vencimiento, umbral): correr la tarea de nuevo no repite, y una licencia renovada vuelve a avisar; el aviso hereda el `conservar_hasta` del sistema, así la tarea no necesita configuración. La regla del arranque vive en `dominio/arranque.ts` (también en `contratos.ts`) y la lectura para `apps/api` sale por la entrada `@crm/stc/arranque` (`evaluarConfiguracionDeArranque`), para T1-84.
+- Para T1-84 y T1-85: montar `crearPluginDeStc({ db, concesion: { finDeConcesion } })` y registrar `tareas` de `@crm/stc/worker`. `pnpm-lock.yaml` cambia solo por el paquete nuevo.
+- REQ-STC-002 queda en `Estado: en-curso` con tests que lo nombran; lo pasa a `hecho` T1-85.
+- Verificación: `pnpm verificar` en verde (lint, tipos, límites, trazabilidad y 1196 tests con cobertura). Sin pantallas: no hay e2e. La revisión de `delta4c-dev:revision` se hizo en la misma sesión (no había herramienta para lanzar subagentes), sin hallazgos críticos ni altos.

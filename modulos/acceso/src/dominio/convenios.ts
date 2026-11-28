@@ -26,8 +26,8 @@ export type DatosDeConvenio = {
   firmadoPorConcesionarioEl: string;
   /** Referencia y síntesis de cada cláusula obligatoria. */
   clausulas: Record<Clausula, string>;
-  /** Versión del convenio modelo que usa (REQ-ACC-003), como dato hasta que T1-80 versione el modelo. */
-  modeloVersion: string;
+  /** Id de la versión del convenio modelo que usa (REQ-ACC-003); el caso de uso comprueba que exista. */
+  modeloVersionId: string;
 };
 
 /**
@@ -102,8 +102,8 @@ export function erroresDeConvenio(datos: DatosDeConvenio, contexto: { aprobadaEn
       });
     }
   }
-  if (datos.modeloVersion.trim() === "" || datos.modeloVersion.length > 100) {
-    errores.push({ campo: "modeloVersion", mensaje: "Versión del convenio modelo que usa (REQ-ACC-003)" });
+  if (datos.modeloVersionId.trim() === "" || datos.modeloVersionId.length > 100) {
+    errores.push({ campo: "modeloVersionId", mensaje: "Versión del convenio modelo que usa (REQ-ACC-003)" });
   }
   return errores;
 }

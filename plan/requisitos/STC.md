@@ -22,7 +22,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición (120 días); 1.000 UP por día de atraso si falta para la TdP (anexo IV 5.5, condiciones de la cl. 5.2.1)
 - Criterio de aceptación: Cada línea tiene configurado un sistema conectado (STC de BCyL, sistema alternativo o simulador) con el instrumento que lo respalda (licencia o contrato), su vigencia y la fecha desde la que rige; el arranque en producción falla si una línea tiene el simulador o una licencia vencida; una licencia avisa con 90 y 30 días de anticipación a su vencimiento (reloj de REQ-PLA-005); cada cambio de configuración queda auditado
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-STC-003 · Simulador del STC
 

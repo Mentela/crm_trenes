@@ -74,7 +74,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 5 DH desde el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: El reloj vence al final del quinto día hábil posterior al suceso, sin contar feriados nacionales; el expediente exige los documentos que pide el tipo de suceso (descarrilamiento: informe sectorial /02 con las cuatro firmas y planilla de recursos /04; accidente con terceros o corte de vía: informe /03, con la /04 si hubo daños; incidente: informe /05) y no se puede presentar si falta alguno o alguna firma
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-009 · Informe de investigación con causas, medidas y cronograma
 
@@ -101,7 +101,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: En el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Si el suceso involucra un tren de un operador, el expediente exige el acta conjunta con hecho, mecánica y causas y las firmas del concesionario y del operador; con una sola firma el acta queda pendiente y el expediente no se presenta
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-012 · Informe conjunto final con el operador
 

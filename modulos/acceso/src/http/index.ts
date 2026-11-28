@@ -6,31 +6,49 @@
 import { usuarioDe } from "@crm/identidad";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import {
   aprobarSolicitud,
+  aprobarVersion,
   type CambioDeMarca,
   cambiarVinculacion,
   confirmarAltaDeOperador,
+  crearVersion,
   type DependenciasDeAcceso,
   type FiltroDeConvenios,
   type FiltroDeOperadores,
   type FiltroDeSolicitudes,
+  type FiltroDeVersiones,
   leerConvenio,
   leerOperador,
   leerSolicitud,
+  leerVersion,
   listarConvenios,
   listarOperadores,
   listarSolicitudes,
+  listarVersiones,
+  type NuevaAdenda,
   type NuevaSolicitud,
   type NuevoConvenio,
   type NuevoOperador,
+  pendientesDeLaTransicion,
+  presentarVersion,
   rechazarSolicitud,
+  registrarAdenda,
   registrarConvenio,
   registrarOperador,
   registrarSolicitud,
 } from "../aplicacion/index.ts";
 import {
+  type Aprobacion,
+  type DatosDeNuevaVersion,
+  DOCUMENTOS,
+  type Documento,
+  NOMBRES_DE_DOCUMENTO,
+  type Presentacion,
+} from "../dominio/versiones.ts";
+import {
+  aprobacion,
   cambioDeVinculacion,
   convenio,
   erroresDeEscritura,
@@ -38,16 +56,23 @@ import {
   filtroDeConvenios,
   filtroDeOperadores,
   filtroDeSolicitudes,
+  filtroDeVersiones,
+  nuevaAdenda,
   nuevaSolicitud,
+  nuevaVersion,
   nuevoConvenio,
   nuevoOperador,
   operador,
   paginaDeConvenios,
   paginaDeOperadores,
   paginaDeSolicitudes,
+  paginaDeVersiones,
   parametroId,
+  pendientesDeTransicion,
+  presentacion,
   rechazo,
   solicitud,
+  version,
 } from "./esquemas.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, los datos de la concesión y, en los tests, el reloj. */
@@ -269,7 +294,7 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
       {
         config: { permiso: leerConvenios },
         schema: {
-          summary: "Un convenio de circulación con su plazo",
+          summary: "Un convenio de circulación con su plazo, su ajuste al modelo aprobado y sus adendas",
           tags: TAGS,
           params: parametroId,
           response: { 200: convenio, ...erroresDeLectura },
@@ -277,5 +302,140 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
       },
       (request) => leerConvenio(dependencias, usuarioDe(request), request.params.id),
     );
+
+    app.post<PorId & { Body: NuevaAdenda }>(
+      `${CONVENIOS}/:id/adendas`,
+      {
+        config: { permiso: escribirConvenios },
+        schema: {
+          summary: "Adenda que ajusta un convenio «a ajustar» al convenio modelo aprobado (REQ-ACC-003)",
+          description: "La registra el concesionario; el convenio sale del listado de convenios a ajustar.",
+          tags: TAGS,
+          params: parametroId,
+          body: nuevaAdenda,
+          response: { 201: convenio, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const ajustado = await registrarAdenda(dependencias, usuarioDe(request), request.params.id, request.body);
+        return reply.status(201).header("location", `${CONVENIOS}/${ajustado.id}`).send(ajustado);
+      },
+    );
+
+    for (const documento of DOCUMENTOS) rutasDeVersiones(app, dependencias, documento);
+
+    app.get(
+      "/acceso/pendientes-de-transicion",
+      {
+        config: { permiso: permiso("leer", "acceso.transicion") },
+        schema: {
+          summary: "Pendientes de la transición del acceso abierto (REQ-ACC-002 y REQ-ACC-003)",
+          description:
+            "El procedimiento de solicitud y el convenio modelo siguen en la lista hasta registrar su presentación " +
+            "ante la AR; desde la TdP sin presentación, con la exposición de 1.000 UP por día (anexo IV 5.5). Solo " +
+            "el concesionario.",
+          tags: TAGS,
+          response: { 200: pendientesDeTransicion, ...erroresDeLectura },
+        },
+      },
+      (request) => pendientesDeLaTransicion(dependencias, usuarioDe(request)),
+    );
   };
+}
+
+const RUTAS_DE_DOCUMENTO: Record<Documento, { ruta: string; recurso: string }> = {
+  procedimiento: { ruta: "/acceso/procedimiento/versiones", recurso: "acceso.procedimiento" },
+  convenio_modelo: { ruta: "/acceso/convenio-modelo/versiones", recurso: "acceso.convenio-modelo" },
+};
+
+/** Rutas de las versiones de un documento de la concesión: listado, alta, lectura, presentación y aprobación. */
+function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcceso, documento: Documento) {
+  const { ruta, recurso } = RUTAS_DE_DOCUMENTO[documento];
+  const nombre = NOMBRES_DE_DOCUMENTO[documento];
+  const leer = { accion: "leer" as const, recurso };
+  const escribir = { accion: "escribir" as const, recurso };
+  const requisito = documento === "procedimiento" ? "REQ-ACC-002" : "REQ-ACC-003";
+
+  app.get<{ Querystring: FiltroDeVersiones }>(
+    ruta,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: `Versiones del ${nombre.toLowerCase()} (${requisito})`,
+        description: "El concesionario ve todas; cualquier otro usuario, solo la vigente.",
+        tags: TAGS,
+        querystring: filtroDeVersiones,
+        response: { 200: paginaDeVersiones, ...erroresDeLectura },
+      },
+    },
+    (request) => listarVersiones(dependencias, usuarioDe(request), documento, request.query),
+  );
+
+  app.post<{ Body: DatosDeNuevaVersion }>(
+    ruta,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: `Versión nueva del ${nombre.toLowerCase()}, en borrador (${requisito})`,
+        description: "Solo el concesionario. No rige hasta su aprobación.",
+        tags: TAGS,
+        body: nuevaVersion,
+        response: { 201: version, ...erroresDeEscritura },
+      },
+    },
+    async (request, reply) => {
+      const creada = await crearVersion(dependencias, usuarioDe(request), documento, request.body);
+      return reply.status(201).header("location", `${ruta}/${creada.id}`).send(creada);
+    },
+  );
+
+  app.get<PorId>(
+    `${ruta}/:id`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: `Una versión del ${nombre.toLowerCase()}`,
+        description: "La vigente la lee cualquier usuario autenticado; las demás, solo el concesionario (404).",
+        tags: TAGS,
+        params: parametroId,
+        response: { 200: version, ...erroresDeLectura },
+      },
+    },
+    (request) => leerVersion(dependencias, usuarioDe(request), documento, request.params.id),
+  );
+
+  app.post<PorId & { Body: Presentacion }>(
+    `${ruta}/:id/presentacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: `Presentación de un borrador del ${nombre.toLowerCase()} ante la AR, con fecha y constancia`,
+        description:
+          documento === "convenio_modelo"
+            ? "Abre el reloj de 15 días hábiles de la AR (técnico 5.4.2.3). Reemplaza a la presentada pendiente."
+            : "Reemplaza a la presentada pendiente.",
+        tags: TAGS,
+        params: parametroId,
+        body: presentacion,
+        response: { 200: version, ...erroresDeEscritura },
+      },
+    },
+    (request) => presentarVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
+  );
+
+  app.post<PorId & { Body: Aprobacion }>(
+    `${ruta}/:id/aprobacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: `Aprobación de una versión presentada del ${nombre.toLowerCase()}, con el acto de la AR`,
+        description: "Pasa a ser la única aprobada vigente; la anterior queda reemplazada.",
+        tags: TAGS,
+        params: parametroId,
+        body: aprobacion,
+        response: { 200: version, ...erroresDeEscritura },
+      },
+    },
+    (request) => aprobarVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
+  );
 }

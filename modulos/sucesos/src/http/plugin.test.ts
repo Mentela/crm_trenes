@@ -30,12 +30,23 @@ describe("montaje del módulo", () => {
     const capacitacion = "sucesos.capacitacion";
     const base = "/sucesos/plan-de-respuesta";
     const suceso = "sucesos.suceso";
+    const expediente = "sucesos.expediente";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
+      `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
+      `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
+      `PATCH /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
+      `POST /sucesos/:id/expediente/presentar ${permiso("escribir", expediente)}`,
+      `POST /sucesos/:id/expediente/documentos ${permiso("escribir", expediente)}`,
+      `GET /sucesos/documentos/:id ${permiso("leer", expediente)}`,
+      `POST /sucesos/documentos/:id/versiones ${permiso("escribir", expediente)}`,
+      `POST /sucesos/documentos/:id/firmas ${permiso("escribir", expediente)}`,
+      `GET /sucesos/firmas/:id ${permiso("leer", expediente)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,

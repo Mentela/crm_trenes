@@ -43,6 +43,7 @@ import {
   type Victimas,
 } from "../dominio/catalogos.ts";
 import { type Registro, validarClasificacion } from "../dominio/clasificacion.ts";
+import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpediente } from "../dominio/expediente.ts";
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
@@ -699,6 +700,52 @@ const faltantesComoError = (faltantes: readonly DatoMinimoId[], detalle: string)
   });
 
 /**
+ * REQ-SUC-008 (SO-PE-001 V.5): lo que el expediente exige depende también de la clase, la categoría, el subtipo y los
+ * terceros del suceso. Reclasificarlo no puede dejar de exigir un documento que ya está cargado, igual que un cambio de
+ * los datos del expediente (`validarCambioDelExpediente`): 409. La fila del expediente se bloquea para que un alta de
+ * documentos concurrente (FOR SHARE del expediente) espere.
+ */
+async function validarReclasificacionDelExpediente(
+  trx: Trx,
+  id: string,
+  anterior: Suceso,
+  nueva: Pick<Suceso, "clase" | "categoria" | "subtipo" | "conTerceros">,
+): Promise<void> {
+  const expediente = await trx
+    .selectFrom("sucesos.expedientes_del_suceso")
+    .select(["con_operador", "con_danos", "paso_a_nivel", "empresa_operadora"])
+    .where("suceso_id", "=", id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!expediente) return;
+  const cargados = await trx
+    .selectFrom("sucesos.documentos_del_suceso")
+    .select("tipo")
+    .where("suceso_id", "=", id)
+    .execute();
+  const delExpediente = {
+    conOperador: expediente.con_operador,
+    conDanos: expediente.con_danos,
+    pasoANivel: expediente.paso_a_nivel as SucesoParaExpediente["pasoANivel"],
+  };
+  const comoQuedaria = (s: Pick<Suceso, "clase" | "categoria" | "subtipo" | "conTerceros">) => ({
+    suceso: {
+      clase: s.clase,
+      categoria: s.categoria,
+      subtipo: s.subtipo,
+      conTerceros: s.conTerceros,
+      ...delExpediente,
+    },
+    empresaOperadora: expediente.empresa_operadora,
+  });
+  validarCambioDelExpediente(
+    comoQuedaria(anterior),
+    comoQuedaria(nueva),
+    cargados.map((d) => d.tipo as TipoDeDocumento),
+  );
+}
+
+/**
  * Edición del suceso: completar o corregir los once datos, reclasificar, mover la ubicación. La empresa no cambia
  * nunca; si cambian la línea o el ramal, el usuario también tiene que poder escribir en la ubicación nueva. Un suceso
  * informado no puede quedar con datos faltantes. Con una versión vieja, 409.
@@ -735,6 +782,7 @@ export async function editarSuceso(
     if (fila.estado === "informado" && validado.faltantes.length > 0) {
       throw faltantesComoError(validado.faltantes, "Un suceso informado no puede quedar con datos faltantes");
     }
+    await validarReclasificacionDelExpediente(trx, id, anterior, validado.clasificacion);
 
     const reubicar =
       despues.ramal !== anterior.ramal ||

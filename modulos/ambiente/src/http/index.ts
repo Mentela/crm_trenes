@@ -59,6 +59,7 @@ import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 import { registrarRutasDePedidosYExportacion } from "./pedidos.ts";
+import { registrarRutasDePresentaciones } from "./presentaciones.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 import { registrarRutasDeResiduosYGestionSocial } from "./residuos.ts";
 
@@ -340,5 +341,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeResiduosYGestionSocial(app, dependencias);
     // Pedidos de información de la AC con su reloj y exportación de los antecedentes con sus huellas (T1-54).
     registrarRutasDePedidosYExportacion(app, dependencias);
+    // Presentación a la AC con fecha y constancia de la línea de base y del SGAS (T1-78).
+    registrarRutasDePresentaciones(app, dependencias);
   };
 }

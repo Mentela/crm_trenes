@@ -94,9 +94,13 @@ export type DatosDeActo = { resultado: string; fecha: string; referencia: string
 
 /**
  * Faltas del acto de la AC: resultado del catálogo, fecha válida que no sea anterior al congelamiento de la versión
- * (la AC no se expide sobre algo que todavía no existía) ni futura, y la referencia del acto (nota o resolución).
+ * (la AC no se expide sobre algo que todavía no existía) ni a su presentación, si la hay, ni futura, y la referencia
+ * del acto (nota o resolución).
  */
-export function erroresDeActo(acto: DatosDeActo, contexto: { congeladaEl: string; hoy: string }): ErrorDeCampo[] {
+export function erroresDeActo(
+  acto: DatosDeActo,
+  contexto: { congeladaEl: string; hoy: string; presentadaEl?: string | null },
+): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   if (!esResultadoDeActo(acto.resultado)) {
     errores.push({ campo: "resultado", mensaje: `Uno de: ${RESULTADOS_DE_ACTO.join(", ")}` });
@@ -105,6 +109,9 @@ export function erroresDeActo(acto: DatosDeActo, contexto: { congeladaEl: string
     errores.push({ campo: "fecha", mensaje: "Fecha del acto como AAAA-MM-DD" });
   } else if (acto.fecha < contexto.congeladaEl) {
     errores.push({ campo: "fecha", mensaje: "El acto no puede ser anterior al congelamiento de la versión" });
+  } else if (contexto.presentadaEl && acto.fecha < contexto.presentadaEl) {
+    // Contrato 19.4.1: la AC resuelve sobre lo que se le presentó, no antes.
+    errores.push({ campo: "fecha", mensaje: "El acto no puede ser anterior a la presentación de la versión" });
   } else if (acto.fecha > contexto.hoy) {
     errores.push({ campo: "fecha", mensaje: "El acto no puede tener fecha futura" });
   }

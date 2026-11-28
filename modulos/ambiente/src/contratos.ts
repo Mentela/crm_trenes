@@ -28,6 +28,7 @@ import type {
 import type { AmbitoDeInspeccion, ResultadoDeInspeccion, SitioDeInspeccion } from "./dominio/inspecciones.ts";
 import type { Clasificacion } from "./dominio/pasivosDetectados.ts";
 import type { ClaseDeDocumentoDePedido, OrigenDeDocumento, PlazoDelPedido } from "./dominio/pedidos.ts";
+import type { MedioDePresentacion } from "./dominio/presentaciones.ts";
 import type { EstadoDeRemediacion } from "./dominio/remediacion.ts";
 import type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 import type { ResultadoDeActo } from "./dominio/versiones.ts";
@@ -67,6 +68,7 @@ export type {
   PlazoDelPedido,
   UnidadDePlazo as UnidadDePlazoDelPedido,
 } from "./dominio/pedidos.ts";
+export type { MedioDePresentacion } from "./dominio/presentaciones.ts";
 export type { ClaseDeDocumentoDeCierre, EstadoDeRemediacion } from "./dominio/remediacion.ts";
 export type { EstadoDeRetiro, UnidadDeResiduo } from "./dominio/residuos.ts";
 export type { EstadoDeVersion, ResultadoDeActo } from "./dominio/versiones.ts";
@@ -82,6 +84,8 @@ export const EVENTOS_DE_AMBIENTE = {
   relojDeLaLineaDeBaseAvisado: { tipo: "ambiente.reloj-de-la-linea-de-base-avisado", version: 1 },
   versionDelSgasRegistrada: { tipo: "ambiente.version-del-sgas-registrada", version: 1 },
   relojDelSgasAvisado: { tipo: "ambiente.reloj-del-sgas-avisado", version: 1 },
+  lineaDeBasePresentada: { tipo: "ambiente.linea-de-base-presentada-a-la-ac", version: 1 },
+  sgasPresentado: { tipo: "ambiente.sgas-presentado-a-la-ac", version: 1 },
   licenciaRegistrada: { tipo: "ambiente.licencia-ambiental-registrada", version: 1 },
   licenciaActualizada: { tipo: "ambiente.licencia-ambiental-actualizada", version: 1 },
   legajoRegistrado: { tipo: "ambiente.legajo-ambiental-registrado", version: 1 },
@@ -240,6 +244,35 @@ export type EventoRelojDeLaLineaDeBaseAvisado = Evento<
 // responsable del SGAS ni la razón social o el CUIT del tercero (puede ser una persona humana).
 
 /** Una versión del SGAS (REQ-AMB-004). */
+/** La presentación a la AC con fecha y constancia (contrato 19.1.2 y 19.4.1). */
+export type DatosPresentacionALaAc = {
+  presentacionId: string;
+  /** ISO 8601 con zona horaria: cuándo se entregó a la AC. */
+  presentadaEn: string;
+  medio: MedioDePresentacion;
+  /** La constancia de la entrega: número de nota o expediente. */
+  referencia: string;
+  /** Huella de lo presentado: la del contenido congelado o la del documento del SGAS. */
+  huella: string;
+  /** Si se presentó antes de la TdP. */
+  aTiempo: boolean;
+  /** Huella del acuse de recibo, si se adjuntó. */
+  documentoHuella: string | null;
+};
+
+export type DatosLineaDeBasePresentada = DatosPresentacionALaAc & {
+  versionId: string;
+  empresaId: string;
+  linea: string;
+  numero: number;
+};
+
+export type DatosSgasPresentado = DatosPresentacionALaAc & {
+  versionId: string;
+  empresaId: string;
+  numero: number;
+};
+
 export type DatosVersionDelSgas = {
   versionId: string;
   empresaId: string;
@@ -331,6 +364,11 @@ export type DatosVencimientoAvisado = {
 };
 
 export type EventoVersionDelSgasRegistrada = Evento<"ambiente.version-del-sgas-registrada", DatosVersionDelSgas>;
+export type EventoLineaDeBasePresentada = Evento<
+  "ambiente.linea-de-base-presentada-a-la-ac",
+  DatosLineaDeBasePresentada
+>;
+export type EventoSgasPresentado = Evento<"ambiente.sgas-presentado-a-la-ac", DatosSgasPresentado>;
 export type EventoRelojDelSgasAvisado = Evento<"ambiente.reloj-del-sgas-avisado", DatosRelojDelSgas>;
 export type EventoLicenciaRegistrada = Evento<"ambiente.licencia-ambiental-registrada", DatosLicenciaAmbiental>;
 export type EventoLicenciaActualizada = Evento<

@@ -114,6 +114,28 @@ export type TablasDeAmbiente = {
     version: Generated<number>;
     actualizado_en: Instante;
   };
+  /** Presentaciones a la AC de una versión de la línea de base o del SGAS: inalterables (0011-presentaciones-a-la-ac.sql). */
+  "ambiente.presentaciones_ac": {
+    id: string;
+    empresa_id: string;
+    objeto: "linea_de_base" | "sgas";
+    linea: string | null;
+    version_linea_base_id: string | null;
+    version_sgas_id: string | null;
+    numero: number;
+    huella: string;
+    presentada_en: Instante;
+    medio: string;
+    referencia: string;
+    documento_clave: string | null;
+    documento_version: string | null;
+    documento_huella: string | null;
+    documento_tipo: string | null;
+    documento_tamano: ColumnType<string | null, number | null | undefined, never>;
+    registrada_por: string;
+    registrada_en: Instante;
+    conservar_hasta: Fecha;
+  };
   "ambiente.licencias": Archivo & {
     id: string;
     empresa_id: string;

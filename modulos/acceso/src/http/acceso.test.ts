@@ -65,7 +65,7 @@ const nuevoConvenio = (solicitudId: string, cambios: Record<string, unknown> = {
     peaje: "Cláusula 7: peaje",
     resolucionDeConflictos: "Cláusula 12: resolución de conflictos",
   },
-  modeloVersion: "modelo-2026-v1",
+  modeloVersionId: modeloDePrueba.id,
   ...cambios,
 });
 
@@ -90,8 +90,17 @@ async function auditados(recurso: string) {
 
 let operadorDelNorte: { id: string };
 
+/** Versión 1 del convenio modelo (REQ-ACC-003): el convenio solo se registra con una versión existente. */
+let modeloDePrueba: { id: string };
+
 beforeAll(async () => {
   entorno = await prepararEntorno();
+  const modelo = await pedir(concesionarioA, "POST", "/acceso/convenio-modelo/versiones", {
+    titulo: "Convenio de circulación modelo",
+    referencia: "EX-2026-0001",
+  });
+  expect(modelo.statusCode, modelo.body).toBe(201);
+  modeloDePrueba = modelo.json();
   operadorDelNorte = await altaDeOperador("cargas-norte");
   // cargas-sur está inscripto, pero su inscripción venció antes de la transición.
   await altaDeOperador("cargas-sur", {
@@ -363,14 +372,15 @@ describe("aprobación y convenio de circulación", () => {
       firmadoEl: "2026-07-03",
       // Contrato 5.2.4: firmado en la transición, rige desde la TdP.
       vigenteDesde: "2027-03-01",
-      modeloVersion: "modelo-2026-v1",
+      modeloVersionId: modeloDePrueba.id,
+      modeloVersion: "v1",
       plazo: { venceEl: "2026-08-09", estado: "cumplido", cumplidoEl: "2026-07-03", aTiempo: true },
       conservarHasta: "2087-02-28",
     });
     const leida = (await pedir(operadorNorte, "GET", `${SOLICITUDES}/${solicitud.id}`)).json();
     expect(leida).toMatchObject({ convenioId: convenio.id, plazoDelConvenio: { estado: "cumplido", aTiempo: true } });
     expect(await eventos("acceso.convenio-registrado", "convenioId", convenio.id)).toMatchObject([
-      { firmadoEl: "2026-07-03", vigenteDesde: "2027-03-01", firmadoATiempo: true, modeloVersion: "modelo-2026-v1" },
+      { firmadoEl: "2026-07-03", vigenteDesde: "2027-03-01", firmadoATiempo: true, modeloVersion: "v1" },
     ]);
     expect(await auditados(`acceso.convenio/${convenio.id}`)).toMatchObject([
       { accion: "crear", actor: "usuario:u-conc-b" },
@@ -396,7 +406,7 @@ describe("aprobación y convenio de circulación", () => {
       "clausulas.seguridadYMantenimiento",
       "clausulas.peaje",
       "clausulas.resolucionDeConflictos",
-      "modeloVersion",
+      "modeloVersionId",
     ]);
     const listado = (await pedir(concesionarioA, "GET", CONVENIOS)).json();
     expect(listado.convenios.some((c: { solicitudId: string }) => c.solicitudId === solicitud.id)).toBe(false);
@@ -612,6 +622,16 @@ describe("contrato OpenAPI", () => {
         "/acceso/solicitudes/{id}/rechazo",
         "/acceso/convenios",
         "/acceso/convenios/{id}",
+        "/acceso/convenios/{id}/adendas",
+        "/acceso/procedimiento/versiones",
+        "/acceso/procedimiento/versiones/{id}",
+        "/acceso/procedimiento/versiones/{id}/presentacion",
+        "/acceso/procedimiento/versiones/{id}/aprobacion",
+        "/acceso/convenio-modelo/versiones",
+        "/acceso/convenio-modelo/versiones/{id}",
+        "/acceso/convenio-modelo/versiones/{id}/presentacion",
+        "/acceso/convenio-modelo/versiones/{id}/aprobacion",
+        "/acceso/pendientes-de-transicion",
       ]),
     );
   });
