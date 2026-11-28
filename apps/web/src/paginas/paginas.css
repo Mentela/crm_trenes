@@ -44,6 +44,41 @@
   align-items: start;
 }
 
+/* Las pantallas de un módulo montado sin portada propia: una fila por página, toda la fila es el enlace. */
+.pantallas {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pantallas li + li {
+  border-top: var(--borde) solid var(--filete);
+}
+
+.pantallas__enlace {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-3);
+  min-height: var(--alto-banda-movil);
+  padding: var(--esp-2) var(--esp-4);
+  color: var(--accion-tinta);
+  font-weight: var(--peso-medio);
+  text-decoration: none;
+}
+
+.pantallas__enlace:hover {
+  background: var(--accion-suave);
+}
+
+.pantallas__enlace svg {
+  flex: none;
+  width: var(--icono);
+  height: var(--icono);
+  stroke-width: var(--icono-trazo);
+  color: var(--sutil);
+}
+
 .ficha {
   display: grid;
   margin: 0;

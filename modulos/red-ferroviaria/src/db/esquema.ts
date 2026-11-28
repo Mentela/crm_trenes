@@ -8,7 +8,7 @@ type Km = ColumnType<string, string | number, never>;
 /** `date`: se escribe 'AAAA-MM-DD'; se lee con `::text` para no pasar por la zona horaria. */
 type Fecha = ColumnType<Date | string, string, never>;
 /** Los listados del pliego que se importan (`importaciones.listado`). */
-type ListadoImportado = "ramales" | "anexo-iii" | "activos-lineales" | "anexo-2";
+type ListadoImportado = "ramales" | "anexo-iii" | "activos-lineales" | "anexo-2" | "pasos-a-nivel";
 
 export type TablasDeRedFerroviaria = {
   "red_ferroviaria.tramos": {
@@ -260,6 +260,138 @@ export type TablasDeRedFerroviaria = {
     descripcion: ColumnType<string | null, string | null, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Pasos a nivel del anexo 1: lo que no cambia (REQ-RED-013). `null` es «sin dato», con su texto en `sin_dato`. */
+  "red_ferroviaria.pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    denominacion: ColumnType<string | null, string | null, never>;
+    provincia: ColumnType<string | null, string | null, never>;
+    tipo: ColumnType<string | null, string | null, never>;
+    caracter: ColumnType<string | null, string | null, never>;
+    sin_dato: ColumnType<unknown, string, never>;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    importacion_id: ColumnType<string, string, never>;
+    /** Baja del PaN (exclusive; `null` mientras rige), que conserva su historia (REQ-RED-014). */
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Protección, zona urbana y señales P.1 y P.3 de cada PaN, versionadas (REQ-RED-013). */
+  "red_ferroviaria.atributos_de_pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    proteccion: ColumnType<string | null, string | null, never>;
+    zona_urbana: ColumnType<boolean | null, boolean | null, never>;
+    senal_p1: ColumnType<boolean | null, boolean | null, never>;
+    senal_p3: ColumnType<boolean | null, boolean | null, never>;
+    sin_dato: ColumnType<unknown, string, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Condición legal de cada cruce, versionada (REQ-RED-014). Sin versión, «sin dato». */
+  "red_ferroviaria.condiciones_legales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    condicion: ColumnType<string, string, never>;
+    antecedente: ColumnType<string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Acciones legales por un cruce no autorizado (REQ-RED-014; anexo IV 5.3.3). Solo se agregan. */
+  "red_ferroviaria.acciones_legales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    fecha: ColumnType<Date | string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    constancia: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Autoridad vial de cada PaN vehicular, versionada (REQ-RED-015). Sin versión, «sin dato». */
+  "red_ferroviaria.autoridades_viales_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    nivel: ColumnType<string, string, never>;
+    nombre: ColumnType<string, string, never>;
+    cambio_id: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Señales P.1 y P.3 colocadas por el concesionario (REQ-RED-015; técnico 27.10.4). Solo se agregan. */
+  "red_ferroviaria.senales_colocadas_en_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    senal: ColumnType<string, string, never>;
+    fecha: ColumnType<Date | string, string, never>;
+    constancia: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Obras de arte del anexo 1 (REQ-RED-017). `null` es «sin dato», con su texto en `sin_dato`. */
+  "red_ferroviaria.obras_de_arte": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km: Km;
+    tipo: ColumnType<string | null, string | null, never>;
+    tablero: ColumnType<string | null, string | null, never>;
+    longitud_m: ColumnType<string | null, string | null, never>;
+    luz_m: ColumnType<string | null, string | null, never>;
+    material: ColumnType<string | null, string | null, never>;
+    provincia: ColumnType<string | null, string | null, never>;
+    estados: ColumnType<unknown, string, never>;
+    observaciones: ColumnType<string | null, string | null, never>;
+    alcance: ColumnType<"concesion" | "fuera-de-la-concesion", "concesion" | "fuera-de-la-concesion", never>;
+    sin_dato: ColumnType<unknown, string, never>;
+    vigente_desde: Fecha;
+    archivo: ColumnType<string, string, never>;
+    pagina: ColumnType<number, number, never>;
+    fila: ColumnType<number, number, never>;
+    texto: ColumnType<string, string, never>;
+    datos: ColumnType<unknown, string, never>;
+    importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Calificación de cada OdA con fecha, origen e inspector (REQ-RED-018). Solo se agregan. */
+  "red_ferroviaria.calificaciones_de_obras_de_arte": {
+    id: GeneratedAlways<string>;
+    obra_de_arte_id: ColumnType<string, string, never>;
+    calificacion: ColumnType<string, string, never>;
+    valor_original: ColumnType<string, string, never>;
+    fecha: ColumnType<Date | string, string, never>;
+    origen: ColumnType<string, string, never>;
+    inspector: ColumnType<string | null, string | null, never>;
+    observaciones: ColumnType<string | null, string | null, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Otros activos por clase del técnico 26.1.1, ramal y km (REQ-RED-019). Solo se agregan. */
+  "red_ferroviaria.activos": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    clase: ColumnType<string, string, never>;
+    km: ColumnType<string | null, string | null, never>;
+    km_desde: ColumnType<string | null, string | null, never>;
+    km_hasta: ColumnType<string | null, string | null, never>;
+    descripcion: ColumnType<string, string, never>;
+    fuente: ColumnType<string, string, never>;
+    vinculo_tipo: ColumnType<string | null, string | null, never>;
+    vinculo_id: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

@@ -1,0 +1,614 @@
+// Inventario de pasos a nivel (REQ-RED-013), con el informe de carga de los listados (REQ-RED-004) y el control de la
+// provincia contra la jurisdicción del km (REQ-RED-020).
+//
+// La importación, en una sola transacción y con el candado de importación de la línea: lee la planilla con el dominio,
+// agrega los rechazos que salen de la base (ramal que no está en la red o es de otra línea, PaN ya cargado de otra
+// fila, fila ya cargada con otros datos) y las observaciones (provincia del anexo distinta de la jurisdicción del km),
+// guarda la importación con su informe, cada PaN con su fila de origen y la primera versión de sus atributos con un
+// cambio cuyo fundamento es el listado (REQ-RED-033), audita y publica `red-ferroviaria.pasos-a-nivel-importados`.
+// Idempotente: una fila del anexo es una sola por línea, página y fila; volver a importar el mismo archivo no carga nada
+// y da el mismo informe.
+//
+// Anexo IV 5.3.3: las multas de un PaN dependen de su protección y las de barreras automáticas solo rigen en zona
+// urbana; por eso la protección, la zona urbana y las señales P.1 y P.3 cambian con fecha (`cambiarAtributosDePasoANivel`)
+// y cada lectura recibe la fecha explícita: devuelve la versión que regía ese día.
+import { createHash } from "node:crypto";
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { TablasDeRed } from "@crm/red";
+import type { RawBuilder } from "kysely";
+import {
+  type Conexion,
+  type ConsultaDeCercania,
+  type DatosAtributosDePasoANivelCambiados,
+  type DatosPasosANivelImportados,
+  EVENTOS_DE_RED_FERROVIARIA,
+  type PasoANivelCercano,
+  type PasoANivelDeLaRed,
+  type PasoANivelSinDato,
+  type VersionDeAtributosDePaso,
+} from "../contratos.ts";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import type { CampoSinDato } from "../dominio/capas.ts";
+import { jurisdiccionEn } from "../dominio/jurisdiccion.ts";
+import { normalizarKm } from "../dominio/km.ts";
+import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import {
+  type AtributosDelPaso,
+  analizarPasosANivel,
+  type CambioDeAtributos,
+  type CampoDePaso,
+  camposSinDato,
+  cerrarInformeDePasosANivel,
+  claveDePaso,
+  type DatosFijosDelPaso,
+  type FilaDePasoANivel,
+  type InformeDePasosANivel,
+  pasosANivelEntre,
+  provinciaDistinta,
+  validarCambioDeAtributos,
+} from "../dominio/pasosANivel.ts";
+import { puntosAMenosDe } from "../dominio/puntos.ts";
+import {
+  cambioInvalido,
+  type DatosDelCambio,
+  esFechaCivil,
+  type FechaCivil,
+  fechaCivilEnArgentina,
+  validarCambio,
+} from "../dominio/vigencia.ts";
+import { canonico } from "./anexoIII.ts";
+import { insertarCambio } from "./capas.ts";
+import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
+import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
+import { DISTANCIA_MAXIMA_KM, distanciaInvalida, fechaInvalida } from "./puntos.ts";
+import type { ContextoDeEscritura } from "./tramos.ts";
+
+type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
+
+const RE_ID = /^\d{1,18}$/;
+const recurso = (pasoANivelId: string) => `paso-a-nivel/${pasoANivelId}`;
+
+export type ResultadoDePasosANivel = {
+  importacionId: string;
+  /** SHA-256 del contenido. */
+  huella: string;
+  informe: InformeDePasosANivel;
+  /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
+  pasosNuevos: number;
+};
+
+/** Lo que identifica a una fila cargada: con esto se reconoce la misma fila en otra importación. */
+const datosDeLaFila = (f: FilaDePasoANivel) => ({
+  codigoDeRamal: f.codigoDeRamal,
+  ramal: f.ramal,
+  km: f.km,
+  fijos: f.fijos,
+  atributos: f.atributos,
+});
+
+const esSinDato = (valor: unknown): valor is CampoSinDato =>
+  typeof valor === "object" && valor !== null && (valor as CampoSinDato).sinDato === true;
+
+/** El valor de la columna (`null` si es «sin dato») y, aparte, los textos de los campos sin dato. */
+function enColumnas<C extends Record<string, unknown>>(campos: C) {
+  const columnas: Record<string, unknown> = {};
+  const sinDato: Record<string, string> = {};
+  for (const [campo, valor] of Object.entries(campos)) {
+    if (esSinDato(valor)) {
+      columnas[campo] = null;
+      sinDato[campo] = valor.texto;
+    } else {
+      columnas[campo] = valor;
+    }
+  }
+  return { columnas: columnas as { [K in keyof C]: Exclude<C[K], CampoSinDato> | null }, sinDato };
+}
+
+/** El campo leído de la base: el valor o «sin dato» con el texto del anexo. */
+const campo = <T>(valor: T | null, sinDato: Record<string, string>, nombre: string): CampoDePaso<T> =>
+  valor === null ? { sinDato: true, texto: sinDato[nombre] ?? "" } : valor;
+
+/**
+ * Importa el listado de pasos a nivel del anexo 1 de una línea y devuelve el informe de la carga. Rechaza una entrada
+ * inválida (`importacion-invalida`, 422), un archivo sin el encabezado (`planilla-invalida`, 422) y una línea que no
+ * está en la red (404). Las filas con problemas no frenan la importación: quedan en el informe.
+ */
+export async function importarPasosANivel<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDeImportacion,
+  contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
+): Promise<ResultadoDePasosANivel> {
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const { linea, archivo, contenido, vigenteDesde } = validarImportacion(entrada);
+  const huella = createHash("sha256").update(contenido, "utf8").digest("hex");
+
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    // Dos importaciones de la misma línea en paralelo se ordenan: la segunda ve lo que confirmó la primera.
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.importacion/${linea}`}, 0))`.execute(
+      trx,
+    );
+    const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
+    if (!existe) throw noEncontrado("Línea", linea);
+
+    const analizado = analizarPasosANivel({ linea, archivo, contenido });
+    const ramales = [...new Set(analizado.filas.map((f) => f.ramal))].sort();
+    const lineaDeRamal = new Map<string, string>();
+    if (ramales.length > 0) {
+      for (const r of await trx
+        .selectFrom("red.ramales")
+        .select(["id", "linea"])
+        .where("id", "in", ramales)
+        .execute()) {
+        lineaDeRamal.set(r.id, r.linea);
+      }
+    }
+    const yaCargadas = await filasYaCargadas(trx, linea);
+    const cargados = await pasosCargados(trx, ramales);
+    // REQ-RED-020: la jurisdicción de cada km a la vigencia de la importación.
+    const jurisdicciones = await jurisdiccionesALaFecha(trx, { fecha: vigenteDesde });
+
+    const rechazos: RechazoPosterior[] = [];
+    const observaciones: RechazoPosterior[] = [];
+    const nuevas = new Set<number>();
+    for (const f of analizado.filas) {
+      const rechazar = (motivo: RechazoPosterior["motivo"], detalle: string) =>
+        rechazos.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
+      const lineaDelRamal = lineaDeRamal.get(f.ramal);
+      if (lineaDelRamal === undefined) {
+        rechazar("ramal-desconocido", `El ramal ${f.codigoDeRamal} no está en la red`);
+        continue;
+      }
+      if (lineaDelRamal !== linea) {
+        rechazar("ramal-de-otra-linea", `El ramal ${f.codigoDeRamal} es de la línea ${lineaDelRamal}, no de ${linea}`);
+        continue;
+      }
+      const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada && cargada.datos !== canonico(datosDeLaFila(f))) {
+        rechazar(
+          "fila-ya-cargada-con-otros-datos",
+          `La fila ${f.origen.fila} de la página ${f.origen.pagina} ya está cargada (importación ` +
+            `${cargada.importacion_id}) con otros datos`,
+        );
+        continue;
+      }
+      if (!cargada) {
+        const otro = cargados.get(claveDePaso({ ramal: f.ramal, km: f.km, denominacion: f.fijos.denominacion }));
+        if (otro) {
+          rechazar(
+            "duplicado",
+            `El PaN ya está cargado, de la fila ${otro.fila} de la página ${otro.pagina} (importación ` +
+              `${otro.importacion_id})`,
+          );
+          continue;
+        }
+        nuevas.add(f.lineaDelArchivo);
+      }
+      // También con la fila ya cargada: así importar dos veces da el mismo informe.
+      const detalle = provinciaDistinta(
+        f,
+        jurisdiccionEn(jurisdicciones, { ramal: f.ramal, km: f.km, fecha: vigenteDesde }),
+      );
+      if (detalle !== null) {
+        observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "provincia-distinta", detalle });
+      }
+    }
+
+    const { filas, informe } = cerrarInformeDePasosANivel(analizado, rechazos, observaciones);
+    const importacion = await sql<{ id: string }>`
+      insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
+      values (${linea}, 'pasos-a-nivel', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,
+              ${contexto.actor})
+      returning id::text as id`.execute(trx);
+    const importacionId = importacion.rows[0]?.id as string;
+
+    let cambioId: string | null = null;
+    let pasosNuevos = 0;
+    for (const f of filas) {
+      if (!nuevas.has(f.lineaDelArchivo)) continue;
+      // REQ-RED-033: la primera versión de los atributos se respalda en el listado (un cambio por importación).
+      cambioId ??= await insertarCambio(trx, `importacion/${importacionId}`, "pasos-a-nivel", {
+        vigenteDesde,
+        acto: null,
+        actoFecha: null,
+        fundamento: `PBCP de ${linea}, anexo 1, listado de pasos a nivel (${archivo})`,
+        autor: contexto.actor,
+        retroactivo: vigenteDesde < hoy,
+      });
+      const fijos = enColumnas(f.fijos);
+      const { rows } = await sql<{ id: string }>`
+        insert into red_ferroviaria.pasos_a_nivel (linea, ramal, km, denominacion, provincia, tipo, caracter, sin_dato,
+               archivo, pagina, fila, texto, datos, importacion_id)
+        values (${linea}, ${f.ramal}, ${f.km.toFixed(3)}, ${fijos.columnas.denominacion}, ${fijos.columnas.provincia},
+                ${fijos.columnas.tipo}, ${fijos.columnas.caracter}, ${JSON.stringify(fijos.sinDato)}::jsonb,
+                ${f.origen.archivo}, ${f.origen.pagina}, ${f.origen.fila}, ${f.texto},
+                ${JSON.stringify(datosDeLaFila(f))}::jsonb, ${importacionId}::bigint)
+        returning id::text as id`.execute(trx);
+      await insertarVersion(trx, (rows[0] as { id: string }).id, f.atributos, cambioId, vigenteDesde);
+      pasosNuevos += 1;
+    }
+
+    const datos: DatosPasosANivelImportados = {
+      importacionId,
+      linea,
+      archivo,
+      huella,
+      vigenteDesde,
+      filas: informe.filas,
+      pasosNuevos,
+    };
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "crear",
+      recurso: `red-ferroviaria.importacion/${importacionId}`,
+      despues: datos,
+    });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.pasosANivelImportados, datos });
+    return { importacionId, huella, informe, pasosNuevos };
+  });
+}
+
+const pasoANivelConcurrente = (pasoANivelId: string) =>
+  new ErrorDeDominio({
+    codigo: "paso-a-nivel-concurrente",
+    titulo: "El paso a nivel cambió al mismo tiempo",
+    estado: 409,
+    detalle: `Otro cambio del paso a nivel ${pasoANivelId} se registró al mismo tiempo: volvé a leerlo`,
+  });
+
+async function insertarVersion(
+  trx: Conexion,
+  pasoANivelId: string,
+  atributos: AtributosDelPaso,
+  cambioId: string,
+  vigenteDesde: FechaCivil,
+): Promise<string> {
+  const { columnas, sinDato } = enColumnas(atributos);
+  try {
+    const { rows } = await sql<{ id: string }>`
+      insert into red_ferroviaria.atributos_de_pasos_a_nivel (paso_a_nivel_id, proteccion, zona_urbana, senal_p1,
+             senal_p3, sin_dato, cambio_id, vigente_desde)
+      values (${pasoANivelId}::bigint, ${columnas.proteccion}, ${columnas.zonaUrbana}, ${columnas.senalP1},
+              ${columnas.senalP3}, ${JSON.stringify(sinDato)}::jsonb, ${cambioId}::bigint, ${vigenteDesde}::date)
+      returning id::text as id`.execute(trx);
+    return (rows[0] as { id: string }).id;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "23P01") throw pasoANivelConcurrente(pasoANivelId);
+    throw error;
+  }
+}
+
+const CAMPOS_VERSIONADOS = ["proteccion", "zonaUrbana", "senalP1", "senalP3"] as const;
+
+/**
+ * Cambia la protección, la zona urbana o la presencia de las señales P.1 y P.3 de un PaN desde `vigenteDesde` (o la
+ * fecha del acto), con el patrón de vigencia (REQ-RED-033): le pone la baja a la versión vigente y crea otra, así la
+ * anterior queda con su fecha. Devuelve la versión nueva. Rechaza un PaN que no existe (404), un cambio inválido
+ * (`paso-a-nivel-invalido` o `cambio-invalido`, 422), uno que no cambia nada o que rige desde el inicio de la vigente
+ * o antes (`cambio-invalido`, 422) y otro cambio confirmado a la vez que la base ve (`paso-a-nivel-concurrente`, 409).
+ */
+export async function cambiarAtributosDePasoANivel<E>(
+  db: Kysely<E> | Transaction<E>,
+  entrada: DatosDelCambio & CambioDeAtributos & { pasoANivelId: string },
+  contexto: ContextoDeEscritura,
+  reloj: Reloj = relojDelSistema,
+): Promise<VersionDeAtributosDePaso> {
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const pasoANivelId = String(entrada?.pasoANivelId ?? "");
+  if (!RE_ID.test(pasoANivelId)) throw noEncontrado("Paso a nivel", pasoANivelId);
+  const atributos = validarCambioDeAtributos(entrada);
+  const cambio = validarCambio(entrada, { autor: contexto.actor, hoy });
+  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    const paso = (
+      await sql<{ linea: string; ramal: string }>`
+        select linea, ramal from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
+    ).rows[0];
+    if (!paso) throw noEncontrado("Paso a nivel", pasoANivelId);
+    // Dos cambios del mismo PaN se ordenan: el segundo lee la versión que dejó el primero.
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso(pasoANivelId)}`}, 0))`.execute(
+      trx,
+    );
+    const vigente = (await versionesDelPasoANivel(trx, { pasoANivelId })).find((v) => v.vigenteHasta === null);
+    if (!vigente) {
+      throw cambioInvalido([
+        { campo: "pasoANivelId", mensaje: `El paso a nivel ${pasoANivelId} no tiene versión vigente` },
+      ]);
+    }
+    if (cambio.vigenteDesde <= vigente.vigenteDesde) {
+      throw cambioInvalido([
+        {
+          campo: "vigenteDesde",
+          mensaje: `El cambio tiene que regir después del inicio de la versión vigente (${vigente.vigenteDesde})`,
+        },
+      ]);
+    }
+    if (CAMPOS_VERSIONADOS.every((c) => atributos[c] === undefined || atributos[c] === vigente[c])) {
+      throw cambioInvalido([{ campo: "proteccion", mensaje: "El cambio no cambia nada de la versión vigente" }]);
+    }
+    const valores: AtributosDelPaso = {
+      proteccion: atributos.proteccion ?? vigente.proteccion,
+      zonaUrbana: atributos.zonaUrbana ?? vigente.zonaUrbana,
+      senalP1: atributos.senalP1 ?? vigente.senalP1,
+      senalP3: atributos.senalP3 ?? vigente.senalP3,
+    };
+
+    const cambioId = await insertarCambio(trx, recurso(pasoANivelId), "atributos-de-paso-a-nivel", cambio);
+    const baja = await sql`
+      update red_ferroviaria.atributos_de_pasos_a_nivel set vigente_hasta = ${cambio.vigenteDesde}::date
+       where id = ${vigente.versionId}::bigint and vigente_hasta is null`.execute(trx);
+    if (Number(baja.numAffectedRows ?? 0) !== 1) throw pasoANivelConcurrente(pasoANivelId);
+    const versionId = await insertarVersion(trx, pasoANivelId, valores, cambioId, cambio.vigenteDesde);
+
+    const anterior: VersionDeAtributosDePaso = { ...vigente, vigenteHasta: cambio.vigenteDesde };
+    const nueva: VersionDeAtributosDePaso = {
+      ...valores,
+      versionId,
+      vigenteDesde: cambio.vigenteDesde,
+      vigenteHasta: null,
+      cambio,
+    };
+    // REQ-RED-033: el cambio queda en la auditoría con la versión de antes y la de después.
+    await auditar<Tablas>(trx, {
+      actor: contexto.actor,
+      accion: "cambiar-atributos-de-paso-a-nivel",
+      recurso: `red-ferroviaria.${recurso(pasoANivelId)}`,
+      antes: anterior,
+      despues: nueva,
+    });
+    const datos: DatosAtributosDePasoANivelCambiados = {
+      pasoANivelId,
+      linea: paso.linea,
+      ramal: paso.ramal,
+      anterior,
+      nueva,
+    };
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.atributosDePasoANivelCambiados, datos });
+    return nueva;
+  });
+}
+
+type FilaDeVersion = {
+  version_id: string;
+  proteccion: AtributosDelPaso["proteccion"] | null;
+  zona_urbana: boolean | null;
+  senal_p1: boolean | null;
+  senal_p3: boolean | null;
+  version_sin_dato: Record<string, string>;
+  vigente_desde: string;
+  vigente_hasta: string | null;
+  cambio_vigente_desde: string;
+  acto: string | null;
+  acto_fecha: string | null;
+  fundamento: string | null;
+  autor: string;
+  retroactivo: boolean;
+};
+
+const COLUMNAS_DE_VERSION = sql`
+  a.id::text as version_id, a.proteccion, a.zona_urbana, a.senal_p1, a.senal_p3, a.sin_dato as version_sin_dato,
+  a.vigente_desde::text as vigente_desde, a.vigente_hasta::text as vigente_hasta,
+  c.vigente_desde::text as cambio_vigente_desde, c.acto, c.acto_fecha::text as acto_fecha, c.fundamento, c.autor,
+  c.retroactivo`;
+
+const aVersion = (f: FilaDeVersion): VersionDeAtributosDePaso => ({
+  versionId: f.version_id,
+  proteccion: campo(
+    f.proteccion as Exclude<AtributosDelPaso["proteccion"], CampoSinDato> | null,
+    f.version_sin_dato,
+    "proteccion",
+  ),
+  zonaUrbana: campo(f.zona_urbana, f.version_sin_dato, "zonaUrbana"),
+  senalP1: campo(f.senal_p1, f.version_sin_dato, "senalP1"),
+  senalP3: campo(f.senal_p3, f.version_sin_dato, "senalP3"),
+  vigenteDesde: f.vigente_desde,
+  vigenteHasta: f.vigente_hasta,
+  cambio: {
+    vigenteDesde: f.cambio_vigente_desde,
+    acto: f.acto,
+    actoFecha: f.acto_fecha,
+    fundamento: f.fundamento,
+    autor: f.autor,
+    retroactivo: f.retroactivo,
+  },
+});
+
+/** La historia de los atributos de un PaN, de la primera versión a la última (vacía si no existe). */
+export async function versionesDelPasoANivel(
+  conexion: Conexion,
+  consulta: { pasoANivelId: string },
+): Promise<VersionDeAtributosDePaso[]> {
+  if (typeof consulta?.pasoANivelId !== "string" || !RE_ID.test(consulta.pasoANivelId)) return [];
+  const { rows } = await sql<FilaDeVersion>`
+    select ${COLUMNAS_DE_VERSION}
+      from red_ferroviaria.atributos_de_pasos_a_nivel a
+      join red_ferroviaria.cambios c on c.id = a.cambio_id
+     where a.paso_a_nivel_id = ${consulta.pasoANivelId}::bigint
+     order by a.vigente_desde, a.id`.execute(conexion);
+  return rows.map(aVersion);
+}
+
+type FilaDePaso = FilaDeVersion & {
+  id: string;
+  linea: string;
+  ramal: string;
+  km: string;
+  denominacion: string | null;
+  provincia: DatosFijosDelPaso["provincia"] | null;
+  tipo: DatosFijosDelPaso["tipo"] | null;
+  caracter: DatosFijosDelPaso["caracter"] | null;
+  sin_dato: Record<string, string>;
+  archivo: string;
+  pagina: number;
+  fila: number;
+};
+
+/** Los PaN con la versión de sus atributos que rige en `fecha`, que cumplen `donde` (alias `p`), por ramal y km. */
+async function leerPasos(
+  conexion: Conexion,
+  fecha: FechaCivil,
+  donde: RawBuilder<boolean>,
+): Promise<PasoANivelDeLaRed[]> {
+  const { rows } = await sql<FilaDePaso>`
+    select p.id::text as id, p.linea, p.ramal, p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter,
+           p.sin_dato, p.archivo, p.pagina, p.fila, ${COLUMNAS_DE_VERSION}
+      from red_ferroviaria.pasos_a_nivel p
+      join red_ferroviaria.atributos_de_pasos_a_nivel a
+        on a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${fecha}::date
+      join red_ferroviaria.cambios c on c.id = a.cambio_id
+     where ${donde}
+     order by p.linea, p.ramal, p.km, p.id`.execute(conexion);
+  return rows.map((f) => ({
+    pasoANivelId: f.id,
+    linea: f.linea,
+    ramal: f.ramal,
+    km: Number(f.km),
+    denominacion: campo(f.denominacion, f.sin_dato, "denominacion"),
+    provincia: campo(
+      f.provincia as Exclude<DatosFijosDelPaso["provincia"], CampoSinDato> | null,
+      f.sin_dato,
+      "provincia",
+    ),
+    tipo: campo(f.tipo as Exclude<DatosFijosDelPaso["tipo"], CampoSinDato> | null, f.sin_dato, "tipo"),
+    caracter: campo(f.caracter as Exclude<DatosFijosDelPaso["caracter"], CampoSinDato> | null, f.sin_dato, "caracter"),
+    origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
+    atributos: aVersion(f),
+  }));
+}
+
+/**
+ * Los PaN que rigen en `fecha` (de una línea, un ramal o toda la red), cada uno con la versión de sus atributos de ese
+ * día; con `kmDesde` y `kmHasta`, los que caen entre los dos km (REQ-RED-013: el listado de un tramo; con los extremos y
+ * en cualquier orden). Rechaza una fecha inválida (`ubicacion-invalida`, 400) y un km inválido (`km-invalido`, 422).
+ */
+export async function pasosANivelALaFecha(
+  conexion: Conexion,
+  consulta: {
+    fecha: FechaCivil;
+    linea?: string;
+    ramal?: string;
+    kmDesde?: number | string;
+    kmHasta?: number | string;
+  },
+): Promise<PasoANivelDeLaRed[]> {
+  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
+  const condiciones: RawBuilder<boolean>[] = [sql<boolean>`true`];
+  if (consulta.linea !== undefined) condiciones.push(sql<boolean>`p.linea = ${consulta.linea}`);
+  if (consulta.ramal !== undefined) condiciones.push(sql<boolean>`p.ramal = ${consulta.ramal}`);
+  const conRango = consulta.kmDesde !== undefined || consulta.kmHasta !== undefined;
+  if (!conRango) return leerPasos(conexion, consulta.fecha, sql.join(condiciones, sql` and `));
+  const kmDesde = normalizarKm(consulta.kmDesde as number | string, "kmDesde");
+  const kmHasta = normalizarKm(consulta.kmHasta as number | string, "kmHasta");
+  condiciones.push(
+    sql<boolean>`p.km between ${Math.min(kmDesde, kmHasta).toFixed(3)}::numeric and ${Math.max(kmDesde, kmHasta).toFixed(3)}::numeric`,
+  );
+  const pasos = await leerPasos(conexion, consulta.fecha, sql.join(condiciones, sql` and `));
+  // La base filtra con su índice por ramal y km; el dominio fija la regla de los extremos.
+  return consulta.ramal === undefined ? pasos : pasosANivelEntre(pasos, { ramal: consulta.ramal, kmDesde, kmHasta });
+}
+
+/**
+ * El listado para relevar (REQ-RED-013): los PaN que rigen en `fecha` con algún campo que el anexo no trae (o que no
+ * se reconoció), con esos campos y su texto, por línea, ramal y km.
+ */
+export async function pasosANivelSinDato(
+  conexion: Conexion,
+  consulta: { fecha: FechaCivil; linea?: string },
+): Promise<PasoANivelSinDato[]> {
+  const pasos = await pasosANivelALaFecha(conexion, { fecha: consulta?.fecha, linea: consulta?.linea });
+  return pasos.flatMap((p) => {
+    const campos = camposSinDato({ ...p, ...p.atributos });
+    return campos.length === 0
+      ? []
+      : [
+          {
+            pasoANivelId: p.pasoANivelId,
+            linea: p.linea,
+            ramal: p.ramal,
+            km: p.km,
+            denominacion: p.denominacion,
+            campos,
+          },
+        ];
+  });
+}
+
+/**
+ * Los PaN del ramal a menos de `distanciaKm` del km en `fecha` (la distancia justa cuenta), del más cercano al más
+ * lejano, con su distancia sobre las progresivas y los atributos de ese día (REQ-RED-013; la usa el puerto
+ * `ConsultasDeRed` para la recurrencia de SUC). Rechaza una fecha o una distancia inválidas (`ubicacion-invalida`, 400)
+ * y un km inválido (`km-invalido`, 422).
+ */
+export async function pasosANivelCercanos(
+  conexion: Conexion,
+  consulta: ConsultaDeCercania,
+): Promise<PasoANivelCercano[]> {
+  const ramal = String(consulta?.ramal ?? "");
+  const km = normalizarKm(consulta?.km);
+  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
+  const distanciaKm = consulta.distanciaKm;
+  if (typeof distanciaKm !== "number" || !Number.isFinite(distanciaKm) || distanciaKm < 0) throw distanciaInvalida();
+  if (distanciaKm > DISTANCIA_MAXIMA_KM) throw distanciaInvalida();
+  const candidatos = await leerPasos(
+    conexion,
+    consulta.fecha,
+    sql<boolean>`p.ramal = ${ramal} and p.km between ${km - distanciaKm - 0.001} and ${km + distanciaKm + 0.001}`,
+  );
+  return puntosAMenosDe(candidatos, { ramal, km, distanciaKm }).map((p) => ({
+    pasoANivelId: p.pasoANivelId,
+    linea: p.linea,
+    ramal: p.ramal,
+    km: p.km,
+    distanciaKm: p.distanciaKm,
+    denominacion: p.denominacion,
+    tipo: p.tipo,
+    caracter: p.caracter,
+    proteccion: p.atributos.proteccion,
+    zonaUrbana: p.atributos.zonaUrbana,
+  }));
+}
+
+async function filasYaCargadas(
+  trx: Transaction<Tablas>,
+  linea: string,
+): Promise<Map<string, { datos: string; importacion_id: string }>> {
+  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
+    select pagina, fila, datos, importacion_id::text as importacion_id
+      from red_ferroviaria.pasos_a_nivel
+     where linea = ${linea}`.execute(trx);
+  return new Map(
+    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
+  );
+}
+
+/** Los PaN ya cargados de esos ramales, por su clave (ramal, km y denominación), con la fila de la que salen. */
+async function pasosCargados(
+  trx: Transaction<Tablas>,
+  ramales: readonly string[],
+): Promise<Map<string, { pagina: number; fila: number; importacion_id: string }>> {
+  if (ramales.length === 0) return new Map();
+  const { rows } = await sql<{
+    ramal: string;
+    km: string;
+    denominacion: string | null;
+    sin_dato: Record<string, string>;
+    pagina: number;
+    fila: number;
+    importacion_id: string;
+  }>`
+    select ramal, km::text as km, denominacion, sin_dato, pagina, fila, importacion_id::text as importacion_id
+      from red_ferroviaria.pasos_a_nivel
+     where ramal in (${sql.join(ramales)})`.execute(trx);
+  return new Map(
+    rows.map((f) => [
+      claveDePaso({
+        ramal: f.ramal,
+        km: Number(f.km),
+        denominacion: campo(f.denominacion, f.sin_dato, "denominacion"),
+      }),
+      { pagina: f.pagina, fila: f.fila, importacion_id: f.importacion_id },
+    ]),
+  );
+}

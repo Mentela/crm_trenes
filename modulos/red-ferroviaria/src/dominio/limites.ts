@@ -128,6 +128,23 @@ export function cruzaElLimite(tramo: ExtensionDeTramo, limite: ExtensionDeLimite
   return desde < km && km < hasta;
 }
 
+/** Un límite de la concesión para ubicar un punto (una OdA, una estación): su ramal y su km. */
+export type LimiteParaElPunto = { ramal: string; km: number };
+
+/**
+ * El límite que un punto deja atrás (REQ-RED-007): el más cercano de su ramal con el km estrictamente menor que el del
+ * punto. Lo que queda del lado de las progresivas mayores está fuera de la concesión (como en la carga del listado de
+ * ramales: Garupá km 582,400 en la troncal UC de Urquiza, con Posadas km 598,199 más allá); un punto justo en el límite
+ * todavía es de la concesión (el puente internacional de la frontera). `undefined` si el punto está dentro.
+ */
+export function limiteSuperado<L extends LimiteParaElPunto>(
+  limites: readonly L[],
+  punto: { ramal: string; km: number },
+): L | undefined {
+  const km = enMetros(punto.km);
+  return limites.filter((l) => l.ramal === punto.ramal && enMetros(l.km) < km).sort((a, b) => b.km - a.km)[0];
+}
+
 /** El primer límite de `limites` que cruza `tramo`, si hay. */
 export function buscarLimiteCruzado<L extends ExtensionDeLimite>(
   limites: readonly L[],

@@ -19,6 +19,7 @@ import {
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { normalizarKm } from "../dominio/km.ts";
+import { limiteSuperado } from "../dominio/limites.ts";
 import {
   type DatosDePunto,
   puntosAMenosDe,
@@ -27,6 +28,7 @@ import {
   validarPunto,
 } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
+import { limitesALaFecha } from "./limites.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
@@ -161,9 +163,9 @@ const coordenadasDe = (f: FilaDePunto): PuntoDeLaRed["coordenadas"] =>
       };
 
 /** La distancia más grande que se puede pedir: más que el ramal más largo de las tres líneas. */
-const DISTANCIA_MAXIMA_KM = 1000;
+export const DISTANCIA_MAXIMA_KM = 1000;
 
-const distanciaInvalida = () =>
+export const distanciaInvalida = () =>
   new ErrorDeDominio({
     codigo: "ubicacion-invalida",
     titulo: "Ubicación inválida",
@@ -217,8 +219,8 @@ export async function estacionesCercanas(conexion: Conexion, consulta: ConsultaD
 
 /**
  * Los puntos de la red (estaciones, apeaderos, puertos y patios con sus atributos) que rigen en `fecha`, de un ramal,
- * una línea o un tipo, con el km de ese día y su posición del anexo 2 si está. Rechaza una fecha inválida
- * (`ubicacion-invalida`, 400).
+ * una línea o un tipo, con el km de ese día, su posición del anexo 2 si está y si queda más allá de un límite de la
+ * concesión que rige ese día (`alcance`, REQ-RED-007). Rechaza una fecha inválida (`ubicacion-invalida`, 400).
  */
 export async function puntosALaFecha(
   conexion: Conexion,
@@ -233,6 +235,8 @@ export async function puntosALaFecha(
     condiciones.push(sql<boolean>`p.tipo = ${consulta.tipo}`);
   }
   const filas = await leerPuntos(conexion, consulta.fecha, sql.join(condiciones, sql` and `), true);
+  // REQ-RED-007: el punto más allá de un límite que rige ese día sale marcado «fuera de la concesión».
+  const limites = await limitesALaFecha(conexion, { fecha: consulta.fecha });
   return filas.map((f) => ({
     estacionId: f.estacion_id,
     linea: f.linea as string,
@@ -248,5 +252,6 @@ export async function puntosALaFecha(
     vigenteDesde: f.vigente_desde,
     vigenteHasta: f.vigente_hasta,
     coordenadas: coordenadasDe(f),
+    alcance: limiteSuperado(limites, { ramal: f.ramal, km: Number(f.km) }) ? "fuera-de-la-concesion" : "concesion",
   }));
 }

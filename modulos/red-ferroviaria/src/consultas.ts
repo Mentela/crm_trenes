@@ -2,8 +2,12 @@
 // este archivo: las apps la arman con `crearConsultasDeRed()` en su punto de composición y la inyectan al registrar a
 // cada consumidor. Solo lee, con el ejecutor del consumidor (su `Kysely` o su transacción) y la fecha explícita, y
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
+import { ubicacionInvalida } from "@crm/red";
 import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
+import { ubicacionDeLaFicha } from "./aplicacion/ficha.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
+import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
+import { pasosANivelCercanos } from "./aplicacion/pasosANivel.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
@@ -12,21 +16,26 @@ import { limitesDeZonaALaFecha } from "./aplicacion/zonas.ts";
 import type {
   AsignacionesDeRed,
   AtributoDelKm,
+  ClaseDelKm,
   Conexion,
   ConsultaDeCercania,
+  ConsultaDeFicha,
   ConsultaDeUbicacion,
   ConsultasDeRed,
+  FichaDeUbicacion,
   JurisdiccionDeLaUbicacion,
   SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
   ZonaDelKm,
 } from "./contratos.ts";
-import { atributosEn, SIN_DATO } from "./dominio/capas.ts";
+import { atributosEn, SIN_DATO, type ValorDeClase } from "./dominio/capas.ts";
+import { claseMeta } from "./dominio/claseDeVia.ts";
 import { jurisdiccionEn } from "./dominio/jurisdiccion.ts";
 import { normalizarKm } from "./dominio/km.ts";
 import { EMPRESA_CONCESIONARIA } from "./dominio/responsables.ts";
 import { situacionEnLaConcesion } from "./dominio/tramos.ts";
+import { esFechaCivil } from "./dominio/vigencia.ts";
 import { zonaEn } from "./dominio/zonas.ts";
 
 /** Congela el objeto y todo lo que tiene adentro: el consumidor no puede modificar lo que devuelve el puerto. */
@@ -49,7 +58,33 @@ const ubicacion = (consulta: ConsultaDeUbicacion) => ({
 export type OpcionesDeConsultasDeRed = {
   /** La empresa del concesionario, responsable por defecto de cada km (`EMPRESA_CONCESIONARIA` si no se dice). */
   empresaConcesionaria?: string;
+  /** La toma de posesión de la concesión, para la clase meta de la ficha (técnico 26.2.6), si se conoce. */
+  tomaDePosesion?: string;
 };
+
+/**
+ * El tramo concesionado del km a la fecha (REQ-RED-001), con la situación (REQ-RED-005) y los responsables
+ * (REQ-RED-006) que regían ese día, o la marca «fuera de la concesión». Sin las capas: las suman `tramo` y la ficha.
+ */
+async function tramoDelKm(
+  conexion: Conexion,
+  ubicacion: { ramal: string; km: number; fecha: string },
+  empresaConcesionaria: string,
+) {
+  const { ramal, km, fecha } = ubicacion;
+  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
+  const enLaConcesion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), ubicacion);
+  if (!enLaConcesion.dentro) return { dentro: false as const, situacion: enLaConcesion.situacion };
+  const { cambio: _cambio, ...tramoDeLaUbicacion } = enLaConcesion.tramo;
+  const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
+  const asignaciones = await responsablesALaFecha(conexion, { fecha, ramal });
+  return {
+    dentro: true as const,
+    tramo: tramoDeLaUbicacion,
+    situacion: situacion ?? null,
+    responsables: responsablesDelKm(asignaciones, tramoDeLaUbicacion, { km, fecha }, empresaConcesionaria),
+  };
+}
 
 async function tramo(
   conexion: Conexion,
@@ -57,17 +92,28 @@ async function tramo(
   empresaConcesionaria: string,
 ): Promise<UbicacionEnLaRed> {
   const { ramal, km, fecha } = ubicacion(consulta);
-  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
-  const enLaConcesion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), { ramal, km, fecha });
-  if (!enLaConcesion.dentro) return congelar({ ramal, km, fecha, dentro: false, situacion: enLaConcesion.situacion });
-  const { cambio: _cambio, ...tramoDeLaUbicacion } = enLaConcesion.tramo;
-  // REQ-RED-005 y REQ-RED-006: la situación del tramo y los responsables del km que regían en la fecha.
-  const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
-  const asignaciones = await responsablesALaFecha(conexion, { fecha, ramal });
+  const lugar = await tramoDelKm(conexion, { ramal, km, fecha }, empresaConcesionaria);
+  if (!lugar.dentro) return congelar({ ramal, km, fecha, ...lugar });
+  const { clase, velocidad, cargaPorEje, zona } = await capasDelKm(conexion, { ramal, km, fecha });
+  return congelar({
+    ramal,
+    km,
+    fecha,
+    ...lugar,
+    clase: valorDelKm<ValorDeClase>(clase),
+    velocidad: valorDelKm(velocidad),
+    cargaPorEje: valorDelKm(cargaPorEje),
+    zona,
+  });
+}
+
+/** Las capas del km a la fecha: los segmentos de clase, velocidad y carga por eje (o «sin dato») y la zona de vía. */
+async function capasDelKm(conexion: Conexion, ubicacion: { ramal: string; km: number; fecha: string }) {
+  const { ramal, km, fecha } = ubicacion;
   // REQ-RED-008 y REQ-RED-009: la clase, la velocidad y la carga por eje que regían en ese km, o «sin dato».
   const atributos = atributosEn(
     await segmentosDeCapaALaFecha(conexion, { fecha, ramal, capa: ["clase", "velocidad", "carga-por-eje"] }),
-    { ramal, km, fecha },
+    ubicacion,
   );
   // REQ-RED-021: la zona de vía en que cae el km a la fecha, para el registro de inspecciones.
   const limite = zonaEn(await limitesDeZonaALaFecha(conexion, { fecha, ramal }), { ramal, km, fecha });
@@ -82,19 +128,96 @@ async function tramo(
         vigenteHasta: limite.vigenteHasta,
       }
     : null;
+  return {
+    clase: atributos.clase,
+    velocidad: atributos.velocidad,
+    cargaPorEje: atributos["carga-por-eje"],
+    zona,
+  };
+}
+
+/**
+ * La ficha de una ubicación a la fecha (REQ-RED-035; técnico 9.2.1 inc. 2 y 25.3.7.10): todo lo que hay y rige en ese
+ * punto, leído con la fecha explícita, así que una fecha pasada devuelve exactamente lo que regía ese día (REQ-RED-033;
+ * anexo IV 5). ADR 0009 §2: nunca sale un dato personal; por eso la situación va sin su cambio (que dice quién la cargó)
+ * y las OdA con su calificación sin el inspector, y no hay filtro por usuario: autorizar es del consumidor.
+ */
+async function ficha(
+  conexion: Conexion,
+  consulta: ConsultaDeFicha,
+  opciones: { empresaConcesionaria: string; tomaDePosesion?: string },
+): Promise<FichaDeUbicacion> {
+  // Técnico 26.2.6: sin la TdP no se puede decir la meta; no se inventa.
+  const tomaDePosesion = consulta?.tomaDePosesion ?? opciones.tomaDePosesion;
+  if (tomaDePosesion !== undefined && !esFechaCivil(tomaDePosesion)) {
+    throw ubicacionInvalida("La toma de posesión va como AAAA-MM-DD", [
+      { campo: "tomaDePosesion", mensaje: "La fecha va como AAAA-MM-DD" },
+    ]);
+  }
+  if (consulta?.obras !== undefined && !Array.isArray(consulta.obras)) {
+    throw ubicacionInvalida("Las obras comprometidas van en una lista", [
+      { campo: "obras", mensaje: "Indicá las obras comprometidas como una lista" },
+    ]);
+  }
+  const { ramal, km, fecha, distanciaKm, proyeccion } = await ubicacionDeLaFicha(conexion, consulta);
+  const ubicacion = { ramal, km, fecha };
+  const cercania = { ...ubicacion, distanciaKm };
+  const [lugar, provincia, capas, estaciones, pasosANivel, obrasDeArte] = await Promise.all([
+    tramoDelKm(conexion, ubicacion, opciones.empresaConcesionaria),
+    jurisdiccion(conexion, ubicacion),
+    capasDelKm(conexion, ubicacion),
+    estacionesCercanas(conexion, cercania),
+    pasosANivelCercanos(conexion, cercania),
+    obrasDeArteCercanas(conexion, cercania),
+  ]);
+  const segmentosDeClase = valorDelKm<ValorDeClase>(capas.clase);
+  const clase: ClaseDelKm =
+    segmentosDeClase === SIN_DATO
+      ? SIN_DATO
+      : segmentosDeClase.map((s) => ({
+          ...s,
+          meta:
+            tomaDePosesion === undefined
+              ? null
+              : claseMeta(
+                  { ramal, kmDesde: s.kmDesde, kmHasta: s.kmHasta, valor: s.valor },
+                  { fecha, tomaDePosesion, obras: consulta.obras ?? [] },
+                ),
+        }));
+  let situacion: FichaDeUbicacion["situacion"];
+  if (!lugar.dentro) situacion = lugar.situacion;
+  else if (!lugar.situacion) situacion = null;
+  else {
+    const { cambio: _cambio, ...sinCambio } = lugar.situacion;
+    situacion = sinCambio;
+  }
+  const jurisdiccionDeLaFicha = provincia
+    ? {
+        provincia: provincia.provincia,
+        departamento: provincia.departamento,
+        municipio: provincia.municipio,
+        segmento: provincia.segmento,
+      }
+    : null;
   return congelar({
     ramal,
     km,
     fecha,
-    dentro: true,
-    tramo: tramoDeLaUbicacion,
-    situacion: situacion ?? null,
-    responsables: responsablesDelKm(asignaciones, tramoDeLaUbicacion, { km, fecha }, empresaConcesionaria),
-    clase: valorDelKm(atributos.clase),
-    velocidad: valorDelKm(atributos.velocidad),
-    cargaPorEje: valorDelKm(atributos["carga-por-eje"]),
-    zona,
-  });
+    distanciaKm,
+    proyeccion,
+    dentro: lugar.dentro,
+    tramo: lugar.dentro ? lugar.tramo : null,
+    situacion,
+    responsables: lugar.dentro ? lugar.responsables : null,
+    clase,
+    velocidad: valorDelKm(capas.velocidad),
+    cargaPorEje: valorDelKm(capas.cargaPorEje),
+    jurisdiccion: jurisdiccionDeLaFicha,
+    zona: capas.zona,
+    estaciones,
+    pasosANivel,
+    obrasDeArte,
+  }) as FichaDeUbicacion;
 }
 
 /** Una capa en el km para el puerto: los segmentos (uno por vía) con su valor, sin el cambio ni el origen, o «sin dato». */
@@ -136,7 +259,7 @@ async function jurisdiccion(
 
 /**
  * La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`, con todos sus métodos
- * (también los opcionales de la interfaz, como `estacionesCercanas`).
+ * (también los opcionales de la interfaz, como `estacionesCercanas`, `pasosANivelCercanos` y `obrasDeArteCercanas`).
  */
 export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Required<ConsultasDeRed> {
   const empresaConcesionaria = opciones.empresaConcesionaria ?? EMPRESA_CONCESIONARIA;
@@ -146,6 +269,15 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-012: las estaciones, apeaderos, puertos y patios del ramal a menos de la distancia pedida.
     estacionesCercanas: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
       congelar(await estacionesCercanas(conexion, consulta)),
+    // REQ-RED-013: los pasos a nivel del ramal a menos de la distancia pedida, con sus atributos de la fecha.
+    pasosANivelCercanos: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
+      congelar(await pasosANivelCercanos(conexion, consulta)),
+    // REQ-RED-017 y REQ-RED-018: las obras de arte del ramal a menos de la distancia pedida, con su calificación.
+    obrasDeArteCercanas: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
+      congelar(await obrasDeArteCercanas(conexion, consulta)),
+    // REQ-RED-035 y REQ-RED-033: la ficha de una ubicación con todo lo que regía en ese punto a la fecha.
+    ficha: (conexion: Conexion, consulta: ConsultaDeFicha) =>
+      ficha(conexion, consulta, { empresaConcesionaria, tomaDePosesion: opciones.tomaDePosesion }),
   });
 }
 

@@ -1,5 +1,8 @@
 // Informe de la carga de los listados del pliego (REQ-RED-004). Lo arma la importación de los listados de ramales y lo
-// reutilizan las importaciones siguientes del módulo (atributos, estaciones, PaN, OdA).
+// reutilizan las importaciones siguientes del módulo (atributos, estaciones, PaN, OdA). `provincia-distinta` (T1-10,
+// REQ-RED-020): el PaN u OdA cuya provincia en el anexo no es la de la jurisdicción del km; se carga observado.
+// `eje-de-estacion` (T1-12, REQ-RED-017): la fila de «eje de estación» del listado de OdA de Urquiza, que es una
+// referencia y no se carga como OdA.
 //
 // Contrato 5.2.7: la información de los bienes que entrega el Concedente es «completa, verificable y utilizable», sin
 // garantía de exactitud; hallazgos 09, 10, 12 y 13: los anexos tienen filas sin ramal, de longitud cero, con celdas
@@ -34,6 +37,8 @@ export const MOTIVOS_DE_CARGA = [
   "sin-dato",
   "coordenada-invalida",
   "punto-desconocido",
+  "provincia-distinta",
+  "eje-de-estacion",
 ] as const;
 export type MotivoDeCarga = (typeof MOTIVOS_DE_CARGA)[number];
 
