@@ -1,0 +1,407 @@
+/* Pantallas de la red: filtros, la tira del ramal (los tramos por km y las marcas de lo que hay a lo largo) y la ficha de
+   una ubicación. Todo valor sale de los tokens de @crm/ui (ADR 0005 y 0010). */
+
+/* ---------- Filtros ---------- */
+
+.red-filtros {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+.red-selector {
+  appearance: auto;
+  cursor: pointer;
+}
+
+/* ---------- Leyendas ---------- */
+
+.red-tira__leyendas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2) var(--esp-6);
+  margin-bottom: var(--esp-4);
+}
+
+.red-tira__leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2) var(--esp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+}
+
+.red-tira__leyenda li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-1-5);
+}
+
+.red-tira__muestra {
+  display: inline-block;
+  width: var(--esp-4);
+  height: var(--cinta-alto);
+  border-radius: var(--r-pildora);
+}
+
+/* ---------- La tira ---------- */
+
+.red-tira {
+  display: grid;
+  gap: var(--esp-2);
+  margin: 0;
+}
+
+/* El dibujo y los botones de los tramos ocupan la misma celda: los botones quedan sobre la pista. */
+.red-tira__lienzo {
+  display: grid;
+}
+
+.red-tira__dibujo,
+.red-tira__botones {
+  grid-area: 1 / 1;
+}
+
+.red-tira__dibujo {
+  display: grid;
+  gap: var(--esp-1);
+}
+
+/* El carril de las marcas: una por estación, paso a nivel u obra de arte, en su lugar por km. */
+.red-tira__carril {
+  position: relative;
+  height: var(--esp-5);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.red-tira__marca {
+  position: absolute;
+  bottom: 0;
+  left: var(--en);
+  transform: translateX(-50%);
+}
+
+/* La forma, no solo el color, distingue cada marca. */
+.red-tira__marca--estacion {
+  width: var(--esp-2);
+  height: var(--esp-4);
+  border-radius: var(--r-chico);
+  background: var(--titulo);
+}
+
+.red-tira__marca--paso-a-nivel {
+  width: var(--borde-grueso);
+  height: var(--esp-3);
+  background: var(--trigo-tinta);
+}
+
+.red-tira__marca--obra-de-arte {
+  bottom: var(--esp-0-5);
+  width: var(--esp-2);
+  height: var(--esp-2);
+  background: var(--tinta-2);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+/* En la leyenda y en la tabla, la marca va en línea con el texto. */
+.red-tira__marca--muestra {
+  position: static;
+  display: inline-block;
+  flex: none;
+  transform: none;
+}
+
+.red-tira__marca--muestra.red-tira__marca--obra-de-arte {
+  transform: rotate(45deg);
+}
+
+/* La pista: hundida, con los tramos encima en su lugar por km. */
+.red-tira__pista {
+  position: relative;
+  height: var(--esp-6);
+  border-radius: var(--r-pildora);
+  background: var(--superficie-3);
+}
+
+.red-tira__tramo,
+.red-tira__boton {
+  position: absolute;
+  left: var(--desde);
+  width: max(var(--largo), var(--esp-1));
+}
+
+.red-tira__tramo {
+  top: var(--esp-1-5);
+  bottom: var(--esp-1-5);
+  border-radius: var(--r-pildora);
+  background: var(--sutil);
+}
+
+/* Los botones cubren el alto de la pista y, en el teléfono, el área táctil mínima. */
+.red-tira__botones {
+  position: relative;
+  align-self: end;
+  height: var(--esp-6);
+}
+
+.red-tira__boton {
+  top: 0;
+  bottom: 0;
+  min-width: var(--esp-6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pildora);
+  background: transparent;
+  cursor: pointer;
+  transition: box-shadow var(--dur-rapida) var(--curva-salida);
+}
+
+.red-tira__boton:hover {
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--tinta);
+}
+
+/* Situaciones: verde opera, rojo está cortado, azul es un régimen o un cambio en curso; los rayados ayudan a no
+   depender solo del color, y el texto está en la leyenda y en el nombre de cada tramo. */
+.red-tira__tramo--en-operacion {
+  background: var(--regla);
+}
+
+.red-tira__tramo--a-la-demanda {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--regla) 0 var(--esp-1),
+    var(--regla-suave) var(--esp-1) var(--esp-2)
+  );
+  box-shadow: inset 0 0 0 var(--borde) var(--regla);
+}
+
+.red-tira__tramo--en-traspaso {
+  background: var(--accion);
+}
+
+.red-tira__tramo--sin-operacion,
+.red-tira__tramo--sin-circulacion {
+  background: var(--alerta);
+}
+
+.red-tira__tramo--clausurado-transitorio {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--alerta) 0 var(--esp-1),
+    var(--alerta-suave) var(--esp-1) var(--esp-2)
+  );
+  box-shadow: inset 0 0 0 var(--borde) var(--alerta);
+}
+
+.red-tira__tramo--clausurado-definitivo {
+  background: var(--alerta-tinta);
+}
+
+.red-tira__tramo--sin-situacion {
+  background: var(--superficie);
+  box-shadow: inset 0 0 0 var(--borde) var(--filete-2);
+}
+
+.red-tira__tramo--fuera-de-la-concesion {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--tenue) 0 var(--esp-0-5),
+    transparent var(--esp-0-5) var(--esp-1-5)
+  );
+  box-shadow: inset 0 0 0 var(--borde) var(--tenue);
+}
+
+.red-tira__escala {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--esp-2);
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.red-tira__escala .mono {
+  white-space: nowrap;
+}
+
+.red-tira__sentido {
+  text-align: center;
+}
+
+/* ---------- Ir a un km ---------- */
+
+.red-tira__ir {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--esp-3);
+  margin-top: var(--esp-5);
+  padding-top: var(--esp-4);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.red-tira__ir .campo {
+  flex: 0 1 var(--ancho-aside);
+}
+
+/* El botón queda a la altura del control, no de la etiqueta. */
+.red-tira__ir .boton {
+  margin-top: calc(var(--texto-etiqueta) * var(--interlinea) + var(--esp-1-5));
+}
+
+/* ---------- Tabla de lo que hay a lo largo ---------- */
+
+.red-tira__km {
+  min-height: var(--esp-6);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accion-tinta);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: var(--esp-0-5);
+  cursor: pointer;
+}
+
+.red-tira__km:hover {
+  color: var(--accion-hover);
+}
+
+.red-tira__tipo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  white-space: nowrap;
+}
+
+/* ---------- La ficha abierta desde la tira ---------- */
+
+.red-tira__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1);
+}
+
+.red-tira__ficha .panel__titulo:focus {
+  outline: none;
+}
+
+/* ---------- Ficha de una ubicación ---------- */
+
+.red-ficha {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ancho-aside)), 1fr));
+  gap: var(--esp-6) var(--esp-8);
+}
+
+.red-ficha__seccion {
+  display: grid;
+  align-content: start;
+  gap: var(--esp-3);
+}
+
+.red-ficha__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--titulo);
+}
+
+.red-ficha__datos {
+  display: grid;
+  gap: var(--esp-2);
+  margin: 0;
+}
+
+.red-ficha__dato {
+  display: grid;
+  grid-template-columns: var(--ancho-ficha) 1fr;
+  gap: var(--esp-3);
+  padding-bottom: var(--esp-2);
+  border-bottom: var(--borde) solid var(--filete);
+}
+
+.red-ficha__dato dt {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.red-ficha__dato dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1);
+  margin: 0;
+  color: var(--tinta);
+}
+
+.red-ficha__segmento {
+  flex-basis: 100%;
+}
+
+.red-ficha__aviso {
+  margin: 0;
+}
+
+.red-ficha__nota {
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+  max-width: var(--medida-lectura);
+}
+
+.red-ficha__cercanos {
+  display: grid;
+  gap: var(--esp-4);
+}
+
+.red-ficha__grupo {
+  display: grid;
+  gap: var(--esp-1-5);
+}
+
+.red-ficha__subtitulo {
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+.red-ficha__lista {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.red-ficha__cercano {
+  padding-left: var(--esp-3);
+  border-left: var(--borde-grueso) solid var(--filete-2);
+}
+
+.red-ficha__cercano--estacion {
+  border-left-color: var(--titulo);
+}
+
+.red-ficha__cercano--paso-a-nivel {
+  border-left-color: var(--trigo-tinta);
+}
+
+.red-ficha__cercano--obra-de-arte {
+  border-left-color: var(--tinta-2);
+}
+
+@media (max-width: 639px) {
+  .red-ficha__dato {
+    grid-template-columns: 1fr;
+    gap: var(--esp-0-5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .red-tira__boton {
+    transition: none;
+  }
+}
