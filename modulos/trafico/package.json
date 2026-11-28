@@ -1,0 +1,31 @@
+{
+  "name": "@crm/trafico",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Planificación y supervisión del tráfico: decisión y comunicación del sistema de tráfico de cada línea en la transición y matriz de cumplimiento del técnico 9.2 y 9.3 (contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; PBCG 3.2.11)",
+  "exports": {
+    "./contratos": "./src/contratos.ts",
+    "./http": "./src/http/index.ts",
+    "./worker": "./src/worker.ts",
+    "./migraciones": "./src/db/migraciones.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "matriz": "node src/matriz.ts"
+  },
+  "dependencies": {
+    "@crm/archivos": "workspace:*",
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/plazos": "workspace:*",
+    "fastify": "^5.12.8",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5"
+  }
+}

@@ -1,0 +1,52 @@
+// Piezas que comparten los casos de uso de tráfico: dependencias, filtro de alcance en SQL y conflictos.
+import type { Almacen } from "@crm/archivos";
+import { condicionDeAlcance, type Kysely, type Transaction } from "@crm/db";
+import type { Alcance, Usuario } from "@crm/identidad";
+import { conflicto, prohibido, type Reloj } from "@crm/nucleo";
+import type { TablasDeTrafico } from "../db/esquema.ts";
+
+export type Db = Kysely<TablasDeTrafico>;
+export type Trx = Transaction<TablasDeTrafico>;
+
+export type DependenciasDeTrafico = {
+  db: Db;
+  /** Almacén con bloqueo de objetos donde quedan las constancias (`crearAlmacen` de @crm/archivos; REQ-PLA-008). */
+  almacen: Almacen;
+  /** De dónde sale «hoy» (la fecha máxima de una comunicación y el estado de los hitos); por defecto, el del sistema. */
+  reloj?: Reloj;
+};
+
+export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
+
+/**
+ * Condición SQL del alcance del usuario para un registro de línea entera (empresa y línea; contrato 7.2.10.2), para
+ * filtrar un listado en la consulta y no después. El registro no tiene ramal: un usuario restringido a ciertos ramales
+ * no lo ve, igual que en `exigir` (sin el dato en el recurso, la dimensión restringida lo deja fuera).
+ */
+export const condicionDeLinea = (alcance: Alcance, alias: string) =>
+  condicionDeAlcance(alcance, { empresa: "empresa_id", linea: "linea" }).enAlias(alias);
+
+/** Alcance para leer un listado, o 403 si ningún rol lo permite (el permiso de la ruta ya lo frena antes). */
+export function alcanceDeLectura(filtro: Alcance | null): Alcance {
+  if (!filtro) throw prohibido();
+  return filtro;
+}
+
+/** Límite de un listado: 50 por omisión, hasta 200. */
+export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);
+
+export const versionCambiada = () => conflicto("Otra persona lo cambió mientras lo editabas: volvé a cargarlo");
+
+/** Una violación de unicidad de la base (23505) es un 409; cualquier otro error sigue su curso. */
+export async function conflictoSiDuplicado<T>(promesa: Promise<T>, detalle: string): Promise<T> {
+  try {
+    return await promesa;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "23505") throw conflicto(detalle);
+    throw error;
+  }
+}
+
+/** Cambios de un registro: los campos cuyo valor nuevo difiere del anterior. */
+export const camposCambiados = <T extends Record<string, unknown>>(antes: T, despues: T): string[] =>
+  Object.keys(despues).filter((campo) => antes[campo] !== despues[campo]);
