@@ -1,12 +1,12 @@
 # @crm/auditoria
 
-Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; técnico 9.1.4 y 9.2.5; contrato 7.2.9.1). Esquema `auditoria`, de `crm_auditoria` (ADR 0011); la aplicación (`crm_app`) solo inserta y lee el registro y ejecuta `tomar_cabeza()` y `crear_particiones()`.
+Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; técnico 9.1.4 y 9.2.5; contrato 7.2.9.1). Esquema `auditoria`, de `crm_auditoria` (ADR 0011); la aplicación (`crm_app`) solo inserta y lee el registro y ejecuta `tomar_cabeza()` y `asegurar_particiones_siguientes()`. `crear_particiones(desde, meses)` es solo del dueño (migraciones y tests, T1-94).
 
 ## Entradas
 
 - `auditar(db, entrada)` y `auditarConsulta(db, consulta)`: agregan un registro al final de la cadena, en la transacción del llamador.
 - `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican la cabeza fuera de la base.
-- `asegurarParticiones(db, desde, meses)`: particiones mensuales por adelantado.
+- `asegurarParticiones(db)`: particiones mensuales por adelantado, las del mes actual de la base (UTC) y los 12 siguientes; la aplicación no elige desde cuándo ni cuántas.
 
 ## Límites de un registro
 

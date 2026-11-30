@@ -64,6 +64,35 @@ async function saltandoTriggers(base: BaseDePrueba, sentencia: string) {
   }
 }
 
+/** Corre `sentencia` como crm_auditoria (NOLOGIN): `set role` desde el superusuario de la base de prueba. */
+async function comoDueno<F extends Record<string, unknown> = Record<string, unknown>>(
+  base: BaseDePrueba,
+  sentencia: string,
+  parametros: unknown[] = [],
+) {
+  const cliente = await base.pool.connect();
+  try {
+    await cliente.query(`set role ${ROLES.auditoria}`);
+    return await cliente.query<F>(sentencia, parametros);
+  } finally {
+    await cliente.query("reset role");
+    cliente.release();
+  }
+}
+
+/**
+ * `crear_particiones(desde, meses)` como su dueño, con el mes UTC de `desde` como lo pasaba `asegurarParticiones()`
+ * antes de T1-94: la aplicación ya no la ejecuta (solo `asegurar_particiones_siguientes()`).
+ */
+async function crearParticionesComoDueno(base: BaseDePrueba, desde: Date, meses: number) {
+  const { rows } = await comoDueno<{ fallidas: string[] }>(
+    base,
+    "select auditoria.crear_particiones($1::date, $2::integer) as fallidas",
+    [desde.toISOString().slice(0, 10), meses],
+  );
+  return rows[0]?.fallidas;
+}
+
 /**
  * Corre `sentencia` desde un trigger sobre una tabla temporal (pg_trigger_depth() = 2), como lo haría
  * cualquier trigger anidado: lo que el `pg_trigger_depth() > 1` de la versión anterior dejaba pasar.
@@ -793,11 +822,11 @@ describe("consultas de la CNRT", () => {
 });
 
 describe("particiones", () => {
-  it("asegurarParticiones crea por adelantado las particiones mensuales (en UTC) y es idempotente", async () => {
+  it("crear_particiones (como dueño) crea por adelantado las particiones mensuales (en UTC) y es idempotente", async () => {
     const base = await baseMigrada();
 
-    await asegurarParticiones(base.db, new Date("2031-12-31T23:30:00-03:00"), 3);
-    await asegurarParticiones(base.db, new Date("2032-01-15T00:00:00Z"), 2);
+    await crearParticionesComoDueno(base, new Date("2031-12-31T23:30:00-03:00"), 3);
+    await crearParticionesComoDueno(base, new Date("2032-01-15T00:00:00Z"), 2);
 
     const { rows } = await base.pool.query<{ nombre: string; limites: string }>(
       `select c.relname as nombre, pg_get_expr(c.relpartbound, c.oid) as limites
@@ -824,7 +853,7 @@ describe("particiones", () => {
     );
     expect((await filas(base)).map((f) => f.particion)).toEqual(["auditoria.registro_fuera_de_rango"]);
 
-    const fallidas = await asegurarParticiones(base.db, new Date("2020-02-10T00:00:00Z"), 4);
+    const fallidas = await crearParticionesComoDueno(base, new Date("2020-02-10T00:00:00Z"), 4);
 
     expect(fallidas).toEqual(["registro_2020_03"]);
     const { rows } = await base.pool.query<{ nombre: string }>(
@@ -877,7 +906,7 @@ const NEGADO = /permission denied|must be owner/;
 describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011)", () => {
   it("REQ-PLA-003: crm_auditoria es dueño del esquema, las tablas, las particiones, los índices y las funciones", async () => {
     const base = await baseMigrada();
-    await asegurarParticiones(base.dbApp, new Date("2033-01-01T00:00:00Z"), 1);
+    await crearParticionesComoDueno(base, new Date("2033-01-01T00:00:00Z"), 1);
 
     const { rows } = await base.pool.query<{ objeto: string; dueno: string }>(
       `select 'esquema auditoria' as objeto, nspowner::regrole::text as dueno from pg_namespace where nspname = 'auditoria'
@@ -898,13 +927,14 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
         "relación registro_2033_01",
         "función auditoria.tomar_cabeza()",
         "función auditoria.crear_particiones(date,integer)",
+        "función auditoria.asegurar_particiones_siguientes()",
         "función auditoria.encadenar()",
       ]),
     );
     expect(rows.filter((r) => r.dueno !== ROLES.auditoria)).toEqual([]);
   });
 
-  it("REQ-PLA-003: tomar_cabeza, crear_particiones y encadenar son SECURITY DEFINER con search_path fijo; las auxiliares fijan el suyo", async () => {
+  it("REQ-PLA-003: tomar_cabeza, crear_particiones, asegurar_particiones_siguientes y encadenar son SECURITY DEFINER con search_path fijo; las auxiliares fijan el suyo", async () => {
     const base = await baseMigrada();
     const { rows } = await base.pool.query<{ funcion: string; definer: boolean; config: string[] | null }>(
       `select proname as funcion, prosecdef as definer, proconfig as config
@@ -913,11 +943,12 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     const de = (nombre: string) => rows.find((r) => r.funcion === nombre);
 
     expect(rows.filter((r) => r.definer).map((r) => r.funcion)).toEqual([
+      "asegurar_particiones_siguientes",
       "crear_particiones",
       "encadenar",
       "tomar_cabeza",
     ]);
-    for (const nombre of ["crear_particiones", "encadenar", "tomar_cabeza"]) {
+    for (const nombre of ["asegurar_particiones_siguientes", "crear_particiones", "encadenar", "tomar_cabeza"]) {
       expect(de(nombre)?.config, nombre).toEqual(["search_path=pg_catalog, auditoria, pg_temp"]);
     }
     // proteger_cabeza mira current_user: si fuera SECURITY DEFINER, siempre vería a crm_auditoria.
@@ -927,7 +958,7 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     }
   });
 
-  it("REQ-PLA-003: crm_app tiene solo INSERT y SELECT en registro y EXECUTE en tomar_cabeza y crear_particiones; nada en cabeza", async () => {
+  it("REQ-PLA-003: crm_app tiene solo INSERT y SELECT en registro y EXECUTE en tomar_cabeza y asegurar_particiones_siguientes (no en crear_particiones); nada en cabeza", async () => {
     const base = await baseMigrada();
 
     const { rows: tablas } = await base.poolApp.query<{ objeto: string; privilegio: string }>(
@@ -952,6 +983,7 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
               has_schema_privilege('auditoria', 'CREATE') as crear,
               has_function_privilege('auditoria.tomar_cabeza()', 'EXECUTE') as tomar_cabeza,
               has_function_privilege('auditoria.crear_particiones(date, integer)', 'EXECUTE') as crear_particiones,
+              has_function_privilege('auditoria.asegurar_particiones_siguientes()', 'EXECUTE') as asegurar_siguientes,
               has_function_privilege('auditoria.encadenar()', 'EXECUTE') as encadenar`,
     );
     expect(permisos[0]).toEqual({
@@ -963,7 +995,8 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
       uso: true,
       crear: false,
       tomar_cabeza: true,
-      crear_particiones: true,
+      crear_particiones: false,
+      asegurar_siguientes: true,
       encadenar: false,
     });
 
@@ -1013,26 +1046,39 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     expect(await verificarCadena(base.db, { lote: 5 })).toMatchObject({ integra: true, registros: 24 });
   });
 
-  it("REQ-PLA-003: asegurarParticiones funciona como crm_app y las particiones nuevas nacen de crm_auditoria", async () => {
+  it("REQ-PLA-003: como crm_app, asegurarParticiones() crea el mes actual de la base y los 12 siguientes, de crm_auditoria, y nada más", async () => {
     const base = await baseMigrada();
+    // Los meses (UTC) según la hora de la base: el actual y los 12 siguientes, más el decimocuarto que no va.
+    const { rows: meses } = await base.pool.query<{ nombre: string }>(
+      `select format('registro_%s', to_char(date_trunc('month', now() at time zone 'UTC') + make_interval(months => i), 'YYYY_MM')) as nombre
+         from generate_series(0, 13) i order by i`,
+    );
+    const esperadas = meses.slice(0, 13).map((m) => m.nombre);
+    const decimocuarto = meses[13]?.nombre;
+    // La migración ya dejó creados esos 13: se borran el actual y el último para ver que la función los repone.
+    await base.pool.query(`drop table auditoria.${esperadas[0]}, auditoria.${esperadas[12]}`);
 
-    expect(await asegurarParticiones(base.dbApp, new Date("2034-05-10T00:00:00Z"), 2)).toEqual([]);
+    expect(await asegurarParticiones(base.dbApp)).toEqual([]);
+    expect(await asegurarParticiones(base.dbApp)).toEqual([]);
 
     const { rows } = await base.pool.query<{ nombre: string; dueno: string }>(
       `select c.relname as nombre, c.relowner::regrole::text as dueno
          from pg_inherits i join pg_class c on c.oid = i.inhrelid
-        where i.inhparent = 'auditoria.registro'::regclass and c.relname like 'registro_2034%' order by 1`,
+        where i.inhparent = 'auditoria.registro'::regclass and c.relname <> 'registro_fuera_de_rango' order by 1`,
     );
-    expect(rows).toEqual([
-      { nombre: "registro_2034_05", dueno: ROLES.auditoria },
-      { nombre: "registro_2034_06", dueno: ROLES.auditoria },
-    ]);
+    expect(rows).toEqual(esperadas.map((nombre) => ({ nombre, dueno: ROLES.auditoria })));
+    expect(rows.map((r) => r.nombre)).not.toContain(decimocuarto);
     const { rows: app } = await base.poolApp.query<{ puede: boolean }>(
-      `select has_table_privilege('auditoria.registro_2034_05', 'UPDATE')
-           or has_table_privilege('auditoria.registro_2034_05', 'DELETE') as puede`,
+      `select has_table_privilege('auditoria.${esperadas[0]}', 'UPDATE')
+           or has_table_privilege('auditoria.${esperadas[0]}', 'DELETE') as puede`,
     );
     expect(app[0]?.puede).toBe(false);
-    await expect(base.pool.query("truncate auditoria.registro_2034_05")).rejects.toThrow(/inalterable/);
+    await expect(base.pool.query(`truncate auditoria.${esperadas[12]}`)).rejects.toThrow(/inalterable/);
+
+    // La aplicación no elige desde cuándo ni cuántas: crear_particiones(desde, meses) ya no es suya.
+    await expect(base.poolApp.query("select auditoria.crear_particiones('2040-01-01', 1)")).rejects.toThrow(NEGADO);
+    const { rows: lejana } = await base.pool.query("select to_regclass('auditoria.registro_2040_01') as r");
+    expect(lejana).toEqual([{ r: null }]);
   });
 
   it("REQ-PLA-003: proteger_cabeza solo deja mover la cabeza a crm_auditoria: un rol con UPDATE y la marca de encadenar() es rechazado por el trigger", async () => {
@@ -1138,7 +1184,7 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
     }
   });
 
-  it("REQ-PLA-003: ninguna función de auditoria queda ejecutable por PUBLIC; crm_app solo ejecuta tomar_cabeza y crear_particiones", async () => {
+  it("REQ-PLA-003: ninguna función de auditoria queda ejecutable por PUBLIC; crm_app solo ejecuta tomar_cabeza y asegurar_particiones_siguientes", async () => {
     const base = await baseMigrada();
 
     const { rows: publicas } = await base.pool.query<{ funcion: string }>(
@@ -1155,13 +1201,14 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
         order by 1`,
     );
     expect(ejecutables.map((r) => r.funcion)).toEqual([
-      "auditoria.crear_particiones(date,integer)",
+      "auditoria.asegurar_particiones_siguientes()",
       "auditoria.tomar_cabeza()",
     ]);
   });
 
-  it("REQ-PLA-003: como crm_app, crear_particiones rechaza meses fuera de 1 a 24 y fechas no finitas o antes de Cristo sin crear ninguna partición", async () => {
+  it("REQ-PLA-003: como dueño, crear_particiones rechaza meses fuera de 1 a 24 y fechas no finitas o antes de Cristo sin crear ninguna partición", async () => {
     const base = await baseMigrada();
+    // Desde T1-94 crm_app no ejecuta crear_particiones: la llama el dueño (migraciones y tests).
     const cuantas = async () =>
       Number(
         (
@@ -1174,22 +1221,21 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
 
     for (const meses of [0, -1, 25, 10_000]) {
       await expect(
-        base.poolApp.query("select auditoria.crear_particiones('2040-01-01', $1)", [meses]),
+        comoDueno(base, "select auditoria.crear_particiones('2040-01-01', $1)", [meses]),
         String(meses),
       ).rejects.toThrow(/meses tiene que estar entre 1 y 24/);
     }
-    await expect(base.poolApp.query("select auditoria.crear_particiones('2040-01-01', null)")).rejects.toThrow(
+    await expect(comoDueno(base, "select auditoria.crear_particiones('2040-01-01', null)")).rejects.toThrow(
       /meses tiene que estar entre 1 y 24/,
     );
     // Una fecha antes de Cristo da el mismo nombre (to_char 'YYYY_MM') que el mes real y lo dejaría ocupado.
     for (const desde of ["2040-03-01 BC", "infinity", "-infinity"]) {
-      await expect(
-        base.poolApp.query("select auditoria.crear_particiones($1::date, 1)", [desde]),
-        desde,
-      ).rejects.toThrow(/desde tiene que ser una fecha finita desde el año 1/);
+      await expect(comoDueno(base, "select auditoria.crear_particiones($1::date, 1)", [desde]), desde).rejects.toThrow(
+        /desde tiene que ser una fecha finita desde el año 1/,
+      );
     }
     expect(await cuantas()).toBe(antes);
-    expect(await asegurarParticiones(base.dbApp, new Date("2040-01-01T00:00:00Z"), 24)).toEqual([]);
+    expect(await crearParticionesComoDueno(base, new Date("2040-01-01T00:00:00Z"), 24)).toEqual([]);
     expect(await cuantas()).toBe(antes + 24);
   });
 });
