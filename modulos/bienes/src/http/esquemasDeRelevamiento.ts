@@ -149,7 +149,7 @@ export const paginaDeRelevamientos = {
       description: "Bienes transferidos vigentes, con su relevamiento o «no relevada» si no lo tienen",
       items: {
         type: "object",
-        required: ["bienId", "linea", "ramal", "tipo", "descripcion", "existencia", "relevamiento"],
+        required: ["bienId", "linea", "ramal", "tipo", "descripcion", "existencia", "relevamiento", "enDiscrepancia"],
         additionalProperties: false,
         properties: {
           bienId: { type: "string" },
@@ -159,6 +159,10 @@ export const paginaDeRelevamientos = {
           descripcion: { type: "string" },
           existencia: { type: "string", enum: EXISTENCIAS },
           relevamiento: { ...relevamiento, type: ["object", "null"] },
+          enDiscrepancia: {
+            type: "boolean",
+            description: "Tiene alguna observación del concesionario sobre su estado (REQ-BIE-005; contrato 6.1.5)",
+          },
         },
       },
     },

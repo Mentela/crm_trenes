@@ -66,6 +66,8 @@ export type BienDelInforme = {
   descripcion: string;
   existencia: Existencia;
   relevamiento: Relevamiento | null;
+  /** REQ-BIE-005: el bien tiene alguna observación del concesionario (contrato 6.1.5). */
+  enDiscrepancia: boolean;
 };
 
 const TIPO = "Relevamiento";
@@ -140,6 +142,20 @@ const leerPorId = async (db: Db | Trx, id: string) => {
   const fila = await consultaDeRelevamientos(db).where("r.id", "=", id).executeTakeFirst();
   return fila ? relevamientoDe(fila) : null;
 };
+
+/** Los relevamientos de unos bienes de una empresa (para el informe conjunto, T1-76). */
+export async function relevamientosDeBienes(
+  db: Db | Trx,
+  empresa: string,
+  bienIds: readonly string[],
+): Promise<Relevamiento[]> {
+  if (bienIds.length === 0) return [];
+  const filas = await consultaDeRelevamientos(db)
+    .where("r.empresa_id", "=", empresa)
+    .where("r.bien_id", "in", [...bienIds])
+    .execute();
+  return filas.map(relevamientoDe);
+}
 
 /**
  * Alta del relevamiento de un bien transferido (REQ-BIE-003): existencia, estado físico y jurídico, contratos y
@@ -285,6 +301,11 @@ export async function listarRelevamientos(
       j.onRef("r.bien_id", "=", "v.bien_id").onRef("r.empresa_id", "=", "v.empresa_id"),
     )
     .select(["v.bien_id", "v.linea", "v.ramal", "v.tipo", "v.descripcion", "r.id as relevamiento_id"])
+    .select(
+      sql<boolean>`exists (select 1 from bienes.observaciones o where o.bien_id = v.bien_id and o.empresa_id = v.empresa_id)`.as(
+        "en_discrepancia",
+      ),
+    )
     .where(sql<boolean>`v.vigente_hasta is null`)
     .where("v.clase", "=", "transferido")
     .where(alcanceDeLectura(usuario).enAlias("v"))
@@ -317,6 +338,7 @@ export async function listarRelevamientos(
       descripcion: f.descripcion,
       existencia: relevamiento?.existencia ?? "no_relevada",
       relevamiento,
+      enDiscrepancia: f.en_discrepancia,
     };
   });
   return { bienes, siguiente: filas.length > limite ? (pagina.at(-1)?.bien_id ?? null) : null };

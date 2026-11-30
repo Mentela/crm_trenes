@@ -2,7 +2,7 @@
 // dentro de la transición, hasta 120 días desde la firma del contrato). Lo corre la tarea programada de `src/worker.ts`:
 // desde 30 días antes del vencimiento, cada empresa y línea con bienes transferidos recibe un aviso «por vencer» y, al
 // vencer, uno «vencido», cada uno una sola vez (la tarea es idempotente), auditado y publicado en el outbox para quien
-// notifique. El cierre del informe, que cumple el reloj, es T1-76.
+// notifique. El cierre del informe (T1-76, `informesConjuntos.ts`) cumple el reloj: una línea cerrada no avisa más.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -30,6 +30,10 @@ async function lineasConBienesTransferidos(db: Db) {
       from bienes.versiones_bien v
       left join bienes.relevamientos r on r.bien_id = v.bien_id and r.empresa_id = v.empresa_id
      where v.vigente_hasta is null and v.clase = 'transferido'
+       -- El cierre del informe de la línea cumple el reloj (T1-76): ya no se avisa.
+       and not exists (
+         select 1 from bienes.informes_conjuntos i where i.empresa_id = v.empresa_id and i.linea = v.linea
+       )
      group by v.empresa_id, v.linea
      order by v.empresa_id, v.linea`.execute(db);
   return rows;

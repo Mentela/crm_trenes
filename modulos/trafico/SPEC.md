@@ -45,7 +45,7 @@ Las fechas de la transición no son configuración de la app: se cargan por lín
 | `PATCH /trafico/decisiones-de-sistema/:id` | escribir `trafico.decision-de-sistema` | Edición con `version` (409 si es vieja); la empresa no cambia y la línea nueva también pasa por `exigir`; una decisión ya comunicada a la AC no cambia de línea (409) |
 | `POST /trafico/decisiones-de-sistema/:id/comunicaciones` | escribir `trafico.decision-de-sistema` | Comunicación a la AC con la constancia en base64; una nota con fecha anterior a la de la última comunicación de la decisión, 422 |
 
-Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, el rol `concesionario` (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`). Un operador o un subcontratista que ve la decisión, aun en su propia empresa, recibe 403; fuera de su alcance sigue siendo 404.
+Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, que el usuario sea el concesionario dueño de la decisión (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`): rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la misma empresa que la decisión. Un operador o un subcontratista que ve la decisión, aun en su propia empresa, un usuario que suma alguno de esos roles al de concesionario y un concesionario de otra empresa con la decisión en su alcance reciben 403; fuera de su alcance sigue siendo 404. En el alta, el alcance y el rol se controlan antes que el cuerpo (`preValidation` con `exigirPermisoDeAlta`): quien no puede registrar recibe 404 o 403, nunca un 400 o un 422.
 
 ## Datos
 

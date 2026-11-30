@@ -99,7 +99,8 @@ export function claimsDe(usuario: Usuario): JWTPayload {
     lineas: comoAtributo(usuario.alcance.lineas),
     ramales: comoAtributo(usuario.alcance.ramales),
     realm_access: { roles: [...usuario.roles] },
-    // Keycloak no emite el claim de un atributo vacío.
+    // Keycloak no emite el claim de un atributo vacío. `textoDeCargo` rechaza un ramal sin línea: el emisor nunca
+    // convierte un cargo de un ramal en uno de toda la concesión.
     ...(usuario.cargos?.length ? { [CLAIM_CARGOS]: usuario.cargos.map(textoDeCargo) } : {}),
   };
 }
@@ -122,5 +123,5 @@ export async function crearEmisorDePrueba(
       .setExpirationTime(firma.expiraEn ?? "5m")
       .sign(privateKey);
 
-  return { emisor, audiencia, claves, firmar, tokenDe: (usuario, firma) => firmar(claimsDe(usuario), firma) };
+  return { emisor, audiencia, claves, firmar, tokenDe: async (usuario, firma) => firmar(claimsDe(usuario), firma) };
 }

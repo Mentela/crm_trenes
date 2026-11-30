@@ -31,7 +31,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Dentro de la transición (hasta 120 días desde la firma del contrato); es condición de la TdP, y su incumplimiento puede dar 1.000 UP por día de atraso (anexo IV 5.5, condiciones de la TdP de la cl. 5.2.1) («Interpretación: validar con el asesor»: la matriz no le asigna multa propia)
 - Criterio de aceptación: Cada bien transferido tiene en el informe su existencia (verificada, faltante o no relevada), su estado físico y jurídico, los contratos y gravámenes asociados y la fecha y el responsable del relevamiento; el informe no se puede cerrar con bienes «no relevados»; un reloj vence a los 120 días de la firma del contrato y avisa 30 días antes
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-BIE-004 · Relevamiento de la ocupación de los inmuebles
 
@@ -49,7 +49,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Hasta el cierre del informe inicial; pasada esa oportunidad no se puede pedir la desafectación por disconformidad con el estado (6.3.5)
 - Criterio de aceptación: Una observación se guarda por bien con texto, fotos (con huella SHA-256, autor y hora de captura) y dato del anexo que contradice; un bien con observación queda «en discrepancia» y sale así en el inventario firmado; después de cerrar el informe inicial, el sistema rechaza una observación nueva de estado sobre un bien transferido
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-006 · Inventario firmado en el Acta de TdP
 
