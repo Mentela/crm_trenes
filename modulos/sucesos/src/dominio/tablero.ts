@@ -131,9 +131,12 @@ const SIN_RELOJES: Record<EstadoDelReloj, number> = {
   cumplido_tarde: 0,
 };
 
-/** Por vencimiento y, a igual vencimiento, por clave: un orden estable. */
+/** Por código de carácter, sin la colación del entorno (Intl): el informe sale igual en cualquier máquina. */
+const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Por vencimiento y, a igual vencimiento, por clave: un orden estable. Los instantes son ISO 8601 en UTC. */
 const porVencimiento = (a: { vence: string; clave: string }, b: { vence: string; clave: string }) =>
-  a.vence.localeCompare(b.vence) || a.clave.localeCompare(b.clave);
+  comparar(a.vence, b.vence) || comparar(a.clave, b.clave);
 
 /**
  * Estado de situación de la línea a la fecha de corte (SO-001 IV.4.8): cada suceso abierto con sus relojes evaluados
@@ -185,9 +188,9 @@ export function estadoDeSituacion(entrada: {
     if (a.proximoVencimiento !== b.proximoVencimiento) {
       if (a.proximoVencimiento === null) return 1;
       if (b.proximoVencimiento === null) return -1;
-      return a.proximoVencimiento.localeCompare(b.proximoVencimiento);
+      return comparar(a.proximoVencimiento, b.proximoVencimiento);
     }
-    return a.numero.localeCompare(b.numero);
+    return comparar(a.numero, b.numero);
   });
   return {
     empresa: entrada.empresa,

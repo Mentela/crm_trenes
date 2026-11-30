@@ -114,11 +114,12 @@ const relojDe = (s: SucesoDelTablero | undefined, clave: string) => s?.relojes.f
 describe("tablero de seguimiento", () => {
   const empresa = "emp-tablero";
   const usuario = concesionarioDe(empresa);
-  const ids: Record<"viejo" | "reciente" | "accidente" | "cerrado", string> = {
+  const ids: Record<"viejo" | "reciente" | "accidente" | "cerrado" | "otra", string> = {
     viejo: "",
     reciente: "",
     accidente: "",
     cerrado: "",
+    otra: "",
   };
 
   beforeAll(async () => {
@@ -139,7 +140,7 @@ describe("tablero de seguimiento", () => {
     expect(normalizado.statusCode, normalizado.body).toBe(201);
     ids.cerrado = (await alta(usuario, incidente({ km: 300 }))).id;
     await cerrar(ids.cerrado);
-    await alta(concesionarioDe("emp-tablero-otra"), incidente());
+    ids.otra = (await alta(concesionarioDe("emp-tablero-otra"), incidente())).id;
   });
 
   it("REQ-SUC-034: el tablero lista los sucesos abiertos con sus relojes en estado, ordenados por el vencimiento más próximo", async () => {
@@ -194,12 +195,14 @@ describe("tablero de seguimiento", () => {
 
     const malo = await pedir(usuario, "GET", `${TABLERO}?despuesDe=cualquiera`);
     expect(malo.statusCode).toBe(400);
+    // Un cursor armado a mano con una fecha que la base no entiende tampoco llega a la consulta.
+    const armado = Buffer.from(`1|${ids.viejo}`).toString("base64url");
+    expect((await pedir(usuario, "GET", `${TABLERO}?despuesDe=${armado}`)).statusCode).toBe(400);
   });
 
   it("REQ-SUC-034: el alcance va en la consulta: otra empresa no ve los sucesos y un subcontratista ve solo su ramal", async () => {
     const otra = await tablero(concesionarioDe("emp-tablero-otra"));
-    expect(otra.sucesos).toHaveLength(1);
-    expect(otra.sucesos.map((s) => s.id)).not.toContain(ids.viejo);
+    expect(otra.sucesos.map((s) => s.id)).toEqual([ids.otra]);
 
     const sub = await tablero(subcontratistaDe(empresa, ["c14"]));
     expect(sub.sucesos.map((s) => s.id)).toEqual([ids.reciente]);

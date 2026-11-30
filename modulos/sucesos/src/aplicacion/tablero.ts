@@ -63,6 +63,9 @@ export type PaginaDelTablero = { calculadoEn: string; sucesos: SucesoDelTablero[
 /** Sin relojes pendientes, el suceso va al final: su clave de orden es «infinity». */
 const SIN_PENDIENTES = "infinity";
 
+/** Solo la forma de `toISOString`: otra cadena podría no ser un `timestamptz` válido para la base. */
+const INSTANTE_DEL_CURSOR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /** El cursor es el próximo vencimiento (o «infinity») y el id del último suceso de la página. */
 const cursorDe = (s: { proximo: Date | null; id: string }) =>
   Buffer.from(`${s.proximo ? s.proximo.toISOString() : SIN_PENDIENTES}|${s.id}`).toString("base64url");
@@ -73,7 +76,7 @@ function leerCursor(cursor: string): { orden: string; id: string } {
     resto.length === 0 &&
     typeof id === "string" &&
     /^suc_[0-9a-f-]{36}$/.test(id) &&
-    (orden === SIN_PENDIENTES || (typeof orden === "string" && !Number.isNaN(Date.parse(orden))));
+    (orden === SIN_PENDIENTES || (typeof orden === "string" && INSTANTE_DEL_CURSOR.test(orden)));
   if (!valido) {
     throw new ErrorDeDominio({
       codigo: "cursor-invalido",
