@@ -193,6 +193,19 @@ describe("selector de alcance con los ramales de la red", () => {
     expect(screen.getByRole("listbox", { name: "Líneas y ramales" })).toBeTruthy();
   });
 
+  it("con el teclado: Tab llega a «Reintentar», que no cierra el selector, y Esc ahí cierra y devuelve el foco", async () => {
+    const { cliente } = api({ estado: 503 });
+    montar(USUARIOS_DE_EJEMPLO.concesionario, cliente);
+    await userEvent.click(disparador());
+    await screen.findByRole("button", { name: "Reintentar" });
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reintentar" }));
+    expect(screen.getByRole("listbox", { name: "Líneas y ramales" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(document.activeElement).toBe(disparador());
+  });
+
   it("con el rol sin permiso para la red, el motivo lo dice", async () => {
     const { cliente } = api({ estado: 403 });
     montar(USUARIOS_DE_EJEMPLO.concesionario, cliente);

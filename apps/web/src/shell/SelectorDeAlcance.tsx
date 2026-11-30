@@ -44,7 +44,11 @@ export function SelectorDeAlcance({ colapsada }: Props) {
 
   const visibles = useMemo(() => opcionesALaVista(opciones, actual, consulta), [opciones, actual, consulta]);
   const hayResultados = visibles.length > 0;
-  const aviso = avisoDeRamales(ramales, permitido, actual);
+  const hayRamalesOcultos = useMemo(
+    () => opcionesALaVista(opciones, actual, "").length < opciones.length,
+    [opciones, actual],
+  );
+  const aviso = avisoDeRamales(ramales, permitido, actual, hayRamalesOcultos);
   // Sin listado de la red, «Todos los ramales» deshabilitado acompaña la lista completa o una búsqueda de ramales.
   const avisarRamales = aviso?.tipo === "deshabilitado" && coincide("Todos los ramales", consulta);
   // El resto de los avisos va debajo de la lista; invitar a elegir una línea, solo sin búsqueda.
@@ -261,6 +265,13 @@ export function SelectorDeAlcance({ colapsada }: Props) {
                   icono={<RotateCw aria-hidden="true" />}
                   aria-busy={reintento.reintentando}
                   onClick={reintento.reintentar}
+                  onKeyDown={(e) => {
+                    // Esc cierra el selector como desde el buscador, sin cerrar el panel del teléfono.
+                    if (e.key !== "Escape") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cerrar(true);
+                  }}
                   onBlur={alPerderFoco}
                 >
                   Reintentar

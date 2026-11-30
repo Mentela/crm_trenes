@@ -84,11 +84,15 @@ export type AvisoDeRamales = {
   texto: string;
 };
 
-/** Lo que el selector dice de los ramales debajo de la lista, o `null` si no hay nada que decir. */
+/**
+ * Lo que el selector dice de los ramales debajo de la lista, o `null` si no hay nada que decir. `hayRamalesOcultos`:
+ * `opcionesALaVista` dejó ramales fuera de la lista (si cada línea es su único ramal, no hay a qué invitar).
+ */
 export function avisoDeRamales(
   ramales: EstadoDeRamales,
   permitido: AlcancePermitido,
   actual: AlcanceElegido | null,
+  hayRamalesOcultos = true,
 ): AvisoDeRamales | null {
   switch (ramales.estado) {
     case "sin-catalogo":
@@ -105,7 +109,7 @@ export function avisoDeRamales(
     case "sin-ramales":
       return { tipo: "sin-ramales", texto: ramales.motivo };
     case "listo":
-      return actual && actual.linea === null
+      return actual && actual.linea === null && hayRamalesOcultos
         ? { tipo: "elegir-linea", texto: "Elegí una línea para ver sus ramales, o buscá el ramal por su nombre." }
         : null;
   }

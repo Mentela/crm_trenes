@@ -153,4 +153,9 @@ describe("aviso de los ramales", () => {
     });
     expect(avisoDeRamales({ estado: "listo" }, TODO, { linea: "belgrano", ramal: null })).toBeNull();
   });
+
+  it("con todas las líneas pero sin ramales ocultos (cada línea es su único ramal), no invita a nada", () => {
+    const restringido = { lineas: ["belgrano", "urquiza"], ramales: ["C3", "U1"] };
+    expect(avisoDeRamales({ estado: "listo" }, restringido, { linea: null, ramal: null }, false)).toBeNull();
+  });
 });
