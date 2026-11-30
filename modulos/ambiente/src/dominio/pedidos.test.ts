@@ -1,3 +1,4 @@
+import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
 import {
   claseDelOrigen,
@@ -57,6 +58,16 @@ describe("pedido de información de la AC", () => {
     // de mayo, hora argentina.
     const vence = vencimientoDelPedido(new Date("2027-05-03T10:00:00-03:00"), { cantidad: 10, unidad: "dias_habiles" });
     expect(vence.toISOString()).toBe("2027-05-18T02:59:59.999Z");
+  });
+
+  it("REQ-AMB-017: cuenta con el calendario de hábiles que recibe: un asueto cargado corre el vencimiento", () => {
+    const conAsueto = calendarioAdministrativo([
+      { anio: 2027, inhabilesAdministrativos: [{ fecha: "2027-05-12", nombre: "Asueto administrativo" }] },
+    ]);
+    const recibido = new Date("2027-05-03T10:00:00-03:00");
+    const plazo = { cantidad: 10, unidad: "dias_habiles" } as const;
+    expect(vencimientoDelPedido(recibido, plazo, conAsueto).toISOString()).toBe("2027-05-19T02:59:59.999Z");
+    expect(estadoDelPedido(recibido, plazo, new Date("2027-05-18T12:00:00-03:00"), conAsueto)).toBe("por_vencer");
   });
 
   it("REQ-AMB-017: el plazo en días corridos que cae en un inhábil pasa al hábil siguiente (contrato 1.2.1.15)", () => {
