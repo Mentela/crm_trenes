@@ -169,3 +169,15 @@ export function relojDeLaTdp(
   const estado = t >= vence.getTime() ? "vencido" : t >= avisoDesde.getTime() ? "por_vencer" : "en_curso";
   return { vence, avisoDesde, estado, aTiempo: null };
 }
+
+/**
+ * Qué aviso corresponde a un reloj de la TdP, si alguno: «por vencer» o «vencido» sin presentación, y también
+ * «vencido» con una presentación posterior a la TdP. Anexo IV 5.5 (5.000 UP por infracción y 1.000 UP por día sin
+ * subsanar): presentar tarde subsana, pero no oculta el incumplimiento, aunque el reloj corra después de la
+ * presentación (T1-95).
+ */
+export function estadoDelAviso(reloj: RelojDeLaTdp): "por_vencer" | "vencido" | null {
+  if (reloj.estado === "por_vencer" || reloj.estado === "vencido") return reloj.estado;
+  if (reloj.estado === "cumplido" && reloj.aTiempo === false) return "vencido";
+  return null;
+}

@@ -1,8 +1,11 @@
 // Entorno de los tests de integración de las rutas del módulo (ADR 0006: PostgreSQL real, sin mocks): base efímera con
 // los esquemas de auditoría, eventos y sucesos migrados y la app de Fastify con identidad, OpenAPI y el plugin del
 // módulo, como la arma `apps/api`. La hora la fija el test con `relojFijo`; la red ferroviaria es una implementación en
-// memoria del puerto `ConsultasDeRed` (ADR 0009 §2).
+// memoria del puerto `ConsultasDeRed` (ADR 0009 §2). Con `conAlmacen`, el almacén de evidencias es un MinIO real
+// levantado para la corrida (`levantarS3DePrueba` de @crm/archivos).
 import path from "node:path";
+import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { levantarS3DePrueba, type S3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
@@ -29,11 +32,13 @@ export type Entorno = {
   dependencias: DependenciasDeSucesos;
   /** El puerto de red en memoria, con las consultas que recibió. */
   red: RedEnMemoria;
+  /** El almacén de evidencias, si se pidió `conAlmacen`. */
+  almacen: Almacen | undefined;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
   pedir(
     usuario: Usuario,
-    metodo: "GET" | "POST" | "PATCH",
+    metodo: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     url: string,
     cuerpo?: unknown,
   ): Promise<LightMyRequestResponse>;
@@ -93,7 +98,26 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-export async function prepararEntorno(opciones: { reloj: Reloj; red?: RedEnMemoria }): Promise<Entorno> {
+export async function prepararEntorno(opciones: {
+  reloj: Reloj;
+  red?: RedEnMemoria;
+  conAlmacen?: boolean;
+}): Promise<Entorno> {
+  let s3: S3DePrueba | undefined;
+  let almacen: Almacen | undefined;
+  if (opciones.conAlmacen) {
+    s3 = await levantarS3DePrueba();
+    almacen = crearAlmacen(
+      configuracionDesdeEntorno({
+        ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+        ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+        ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+        ARCHIVOS_S3_BUCKET: "crm-pruebas-sucesos",
+        ARCHIVOS_RETENCION_DIAS: "1",
+      }),
+    );
+    await almacen.prepararBucket();
+  }
   const base = await crearBaseDePrueba<TablasDeSucesos>();
   const raiz = path.resolve(import.meta.dirname, "../../..");
   const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "sucesos"].includes(f.esquema));
@@ -109,6 +133,7 @@ export async function prepararEntorno(opciones: { reloj: Reloj; red?: RedEnMemor
     concesion: CONCESION,
     reloj: opciones.reloj,
     consultasDeRed: red,
+    ...(almacen ? { almacen } : {}),
   };
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
@@ -130,6 +155,7 @@ export async function prepararEntorno(opciones: { reloj: Reloj; red?: RedEnMemor
     db,
     dependencias,
     red,
+    almacen,
     app,
     token: (u) => emisor.tokenDe(u),
     async pedir(usuario, metodo, url, cuerpo) {
@@ -153,6 +179,7 @@ export async function prepararEntorno(opciones: { reloj: Reloj; red?: RedEnMemor
     async cerrar() {
       await app.close();
       await base.cerrar();
+      await s3?.detener();
     },
   };
 }

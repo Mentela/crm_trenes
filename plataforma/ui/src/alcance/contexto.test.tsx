@@ -82,7 +82,9 @@ describe("contexto de alcance (línea › ramal)", () => {
     const { result } = montar(fuente);
     expect(result.current.opciones.map((o) => o.texto)).toEqual(["Todas tus líneas", "Belgrano", "Urquiza"]);
     expect(result.current.actual?.texto).toBe("Todas tus líneas");
-    expect(result.current.ramalesPendientes).toBe(true);
+    expect(result.current.ramales).toEqual({ estado: "sin-catalogo" });
+    // Sobre los ramales, el contexto expone solo su estado (ADR 0014, T1-110).
+    expect(Object.keys(result.current).sort()).toEqual(["actual", "elegir", "opciones", "ramales"]);
   });
 
   it("elegir cambia el alcance que rige y lo guarda para ese usuario en este navegador", () => {
@@ -139,7 +141,6 @@ describe("contexto de alcance con el catálogo de ramales (ADR 0014)", () => {
     const { fuente } = sesionDePrueba(concesionario, TODO);
     const { result } = montarConCatalogo(fuente, CATALOGO);
     expect(result.current.ramales).toEqual({ estado: "listo" });
-    expect(result.current.ramalesPendientes).toBe(false);
     expect(result.current.opciones.filter((o) => o.linea === "belgrano").map((o) => o.detalle)).toEqual([
       "Todos los ramales",
       "Ramal C3",

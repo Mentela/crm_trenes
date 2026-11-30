@@ -7,6 +7,7 @@
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
+import { paginas as paginasDeSucesos } from "@crm/sucesos/web";
 import {
   AccesoDeSoloLectura,
   type ColaSinConexion,
@@ -50,6 +51,9 @@ export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
   // App de campo de la línea de base: relevamiento y captura de puntos y pasivos sin conexión (T1-55, T1-69). Sin
   // portada propia: /modulos/ambiente sigue mostrando la ficha del módulo.
   { slug: "ambiente", paginas: conLaCola(paginasDeAmbiente, colaDeLaWeb) },
+  // Aviso nuevo (T1-26, montado por T1-65): crea sucesos, así que es de escritura y la CNRT ve «solo lectura» (técnico
+  // 10.2). Sin portada propia hasta el tablero (T1-38): /modulos/sucesos muestra la ficha con el enlace al aviso.
+  { slug: "sucesos", paginas: paginasDeSucesos },
 ];
 
 /**

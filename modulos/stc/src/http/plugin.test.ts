@@ -27,6 +27,8 @@ describe("montaje del módulo", () => {
       `POST /stc/sistemas-conectados ${permiso("escribir")}`,
       `GET /stc/sistemas-conectados/:id ${permiso("leer")}`,
       `PATCH /stc/sistemas-conectados/:id ${permiso("escribir")}`,
+      `POST /stc/sistemas-conectados/:id/renovaciones ${permiso("escribir")}`,
+      `PATCH /stc/sistemas-conectados/:id/renovaciones/:renovacionId ${permiso("escribir")}`,
     ]);
     await app.close();
   });

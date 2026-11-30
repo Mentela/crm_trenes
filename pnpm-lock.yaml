@@ -99,6 +99,9 @@ importers:
       '@crm/red-ferroviaria':
         specifier: workspace:*
         version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
@@ -479,6 +482,9 @@ importers:
 
   modulos/sucesos:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria

@@ -1,6 +1,7 @@
 // Reloj de la línea de base hasta la TdP (REQ-AMB-003; contrato 19.4.1 y anexo IV 5.5: 5.000 UP por infracción y
 // 1.000 UP por día sin subsanar). La línea de base se presenta en la etapa de transición: el reloj de cada empresa y
-// línea con línea de base en curso vence en la TdP configurada y avisa antes si no hay versión presentada. Lo corre la
+// línea con línea de base en curso vence en la TdP configurada y avisa antes si no hay versión presentada; una
+// presentación posterior a la TdP no oculta el incumplimiento: avisa «vencido» igual (T1-95). Lo corre la
 // tarea programada de `src/worker.ts`; cada aviso queda una sola vez por estado (la tarea es idempotente), auditado y
 // publicado en el outbox para quien notifique.
 import { auditar } from "@crm/auditoria";
@@ -11,7 +12,7 @@ import { type DatosRelojDeLaLineaDeBase, EVENTOS_DE_AMBIENTE } from "../contrato
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import type { Concesion } from "../dominio/lineaDeBase.ts";
-import { relojDeLaTdp } from "../dominio/versiones.ts";
+import { estadoDelAviso, relojDeLaTdp } from "../dominio/versiones.ts";
 import type { Db } from "./comun.ts";
 
 export type DependenciasDelReloj = {
@@ -66,11 +67,12 @@ export async function avisarRelojesDeLaTdp(deps: DependenciasDelReloj): Promise<
       },
       ahora,
     );
-    if (reloj.estado !== "por_vencer" && reloj.estado !== "vencido") continue;
+    const estado = estadoDelAviso(reloj);
+    if (estado === null) continue;
     const aviso: AvisoDelReloj = {
       empresaId: linea.empresa_id,
       linea: linea.linea,
-      estado: reloj.estado,
+      estado,
       vence: reloj.vence.toISOString(),
     };
     const avisado = await enTransaccion(deps.db, async (trx) => {
