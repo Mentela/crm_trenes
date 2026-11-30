@@ -441,3 +441,26 @@ export function evaluarRelojDelSuceso(r: RelojDelSuceso, ahora: Date): Evaluacio
   if (evaluacion.estado === "vencido") return { ...evaluacion, retrasoMs: -(evaluacion.restanteMs ?? 0) };
   return { ...evaluacion, retrasoMs: null };
 }
+
+/** Los relojes de 24 h del suceso: iniciar la restitución, procurar restablecer e informar el hecho relevante. */
+export const RELOJES_DE_24_HORAS = [
+  "restitucion",
+  "restablecimiento",
+  "hecho_relevante",
+] as const satisfies readonly TipoDeReloj[];
+
+export type AlertaDeReloj = "por_vencer" | "vencido";
+
+/** Horas antes del vencimiento en que avisa un reloj de 24 h: a la hora 18 (REQ-SUC-004 y REQ-SUC-006). */
+export const HORAS_DE_AVISO_DE_24_HORAS = 6;
+
+/**
+ * Qué alerta corresponde a un reloj de 24 h abierto: «por vencer» desde 6 h antes del vencimiento (la hora 18, como la
+ * restitución, técnico 8.3.1, y el hecho relevante, contrato 24.3.1) y «vencido» pasado el vencimiento; null si
+ * todavía no avisa. Igual que `evaluarReloj` de @crm/plazos con `{ horasAntes: 6 }`.
+ */
+export function alertaDeRelojDe24Horas(r: { vence: Date }, ahora: Date): AlertaDeReloj | null {
+  const restante = r.vence.getTime() - ahora.getTime();
+  if (restante < 0) return "vencido";
+  return restante <= HORAS_DE_AVISO_DE_24_HORAS * 3_600_000 ? "por_vencer" : null;
+}

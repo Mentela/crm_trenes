@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
+import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
 import {
   type ColaSinConexion,
   crearColaSinConexion,
@@ -149,6 +150,20 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
       ["/", "Inventario", "leer"],
       ["/relevamiento", "Relevamiento", "leer"],
       ["/capa", "Capa de bienes", "leer"],
+    ]);
+  });
+
+  it("monta las páginas de red bajo /modulos/red: tira del ramal de portada, ficha, mapa e informe de carga (T1-63)", () => {
+    const red = MODULOS_CON_PANTALLAS.find((m) => m.slug === "red");
+    expect(red?.paginas).toBe(paginasDeRed);
+    expect(
+      red?.paginas.map((p) => [p.ruta, typeof p.miga === "string" ? p.miga : "(según la ruta)", p.permiso]),
+    ).toEqual([
+      ["/", "Tira del ramal", "leer"],
+      ["/ficha/$fecha/$ramal/$km", "(según la ruta)", "leer"],
+      ["/mapa", "Mapa de la red", "leer"],
+      ["/carga", "Informe de carga", "leer"],
+      ["/carga/$importacionId", "(según la ruta)", "leer"],
     ]);
   });
 

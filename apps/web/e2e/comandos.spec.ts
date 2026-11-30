@@ -144,6 +144,9 @@ test("sin resultados lo dice con lo buscado y sugiere qué probar", async ({ pag
 test("Recientes recuerda los últimos destinos, sin el de la pantalla, también al recargar", async ({ page }) => {
   await ingresarComo(page);
   await page.goto("/modulos/red");
+  // Desde T1-63 /modulos/red es la tira del ramal, que se carga recién al visitarla: la visita cuenta cuando la página
+  // llegó (antes, la ficha genérica del módulo estaba lista al terminar de cargar el documento).
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tira del ramal");
   await page.goto("/modulos/trafico");
   await page.goto("/");
   await page.keyboard.press("Control+k");

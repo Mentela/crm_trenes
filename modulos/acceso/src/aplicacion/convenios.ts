@@ -3,7 +3,8 @@
 // con las cuatro cláusulas obligatorias y una versión existente del convenio modelo; su firma cumple el reloj de 60
 // días y, si fue en la transición, rige desde la TdP. Lo registra el concesionario (separación de funciones) y no se
 // modifica. Si la versión del modelo con la que se firmó nunca se aprobó y se aprueba otra, el convenio queda «a
-// ajustar» hasta registrar la adenda que lo lleva al modelo aprobado (técnico 5.4.2.3).
+// ajustar» hasta registrar la adenda que lo lleva al modelo aprobado (técnico 5.4.2.3); si esa versión fue utilizable
+// por silencio, solo contra una aprobada posterior.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -92,13 +93,25 @@ const recurso = (id: string) => `acceso.convenio/${id}`;
 /** Hay una adenda registrada sobre el convenio `c`. */
 const conAdenda = sql<boolean>`exists (select 1 from acceso.adendas a where a.convenio_id = c.id)`;
 
+/**
+ * La versión `mv` fue utilizable por silencio a la fecha `dia` (la regla de `silencioDeLaAR`): sus 15 DH vencieron
+ * sin que la AR la aprobara, observara o rechazara ni otra la reemplazara dentro del plazo (técnico 5.4.2.3).
+ */
+const modeloUtilizablePorSilencio = (dia: string) => sql<boolean>`(mv.silencio_vence_el is not null
+  and mv.silencio_vence_el < ${dia}::date
+  and (mv.aprobada_el is null or mv.aprobada_el > mv.silencio_vence_el)
+  and (mv.respondida_el is null or mv.respondida_el > mv.silencio_vence_el)
+  and (mv.reemplazada_el is null or mv.reemplazada_el > mv.silencio_vence_el))`;
+
 /** La regla de `necesitaAjuste` en SQL, para filtrar el listado de convenios a ajustar en la consulta. */
-const aAjustar = sql<boolean>`(mv.id is not null and mv.aprobada_el is null and va.id is not null
-  and va.id <> mv.id and not ${conAdenda})`;
+const aAjustar = (dia: string) => sql<boolean>`(mv.id is not null and mv.aprobada_el is null and va.id is not null
+  and va.id <> mv.id and not ${conAdenda}
+  and not (${modeloUtilizablePorSilencio(dia)} and va.numero < mv.numero))`;
 
 type AdendaGuardada = Adenda;
 
-function consultaDeConvenios(db: Db | Trx) {
+/** Convenios con su versión del modelo y la aprobada vigente; `dia` es la fecha con que se evalúa el silencio. */
+function consultaDeConvenios(db: Db | Trx, dia: string) {
   return db
     .selectFrom("acceso.convenios as c")
     .innerJoin("acceso.solicitudes as s", "s.id", "c.solicitud_id")
@@ -128,6 +141,7 @@ function consultaDeConvenios(db: Db | Trx) {
       "c.modelo_version_id",
       "mv.numero as modelo_numero",
       comoTextoOpcional("mv", "aprobada_el"),
+      modeloUtilizablePorSilencio(dia).as("modelo_utilizable_por_silencio"),
       "va.id as aprobado_id",
       "va.numero as aprobado_numero",
       comoTexto("c", "conservar_hasta"),
@@ -149,7 +163,12 @@ function ajusteDe(fila: Fila): Convenio["ajuste"] {
   const firmadoCon =
     fila.modelo_version_id === null || fila.modelo_numero === null
       ? null
-      : { id: fila.modelo_version_id, numero: fila.modelo_numero, aprobadaEl: fila.aprobada_el };
+      : {
+          id: fila.modelo_version_id,
+          numero: fila.modelo_numero,
+          aprobadaEl: fila.aprobada_el,
+          utilizablePorSilencio: fila.modelo_utilizable_por_silencio,
+        };
   const aprobado =
     fila.aprobado_id === null || fila.aprobado_numero === null
       ? null
@@ -291,7 +310,7 @@ export async function registrarConvenio(
         .execute();
       const convenio = convenioDe(
         deps,
-        await consultaDeConvenios(trx).where("c.id", "=", id).executeTakeFirstOrThrow(),
+        await consultaDeConvenios(trx, hoy(deps)).where("c.id", "=", id).executeTakeFirstOrThrow(),
       );
       await auditar<TablasDeAcceso>(trx, { actor, accion: "crear", recurso: recurso(id), despues: convenio });
       await publicar(trx, {
@@ -321,7 +340,7 @@ export async function registrarConvenio(
 
 /** Un convenio por id, si el usuario lo puede ver; si no existe o es de otro operador, 404. */
 export async function leerConvenio(deps: DependenciasDeAcceso, usuario: Usuario, id: string): Promise<Convenio> {
-  const fila = await consultaDeConvenios(deps.db).where("c.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeConvenios(deps.db, hoy(deps)).where("c.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
   return convenioDe(deps, fila);
@@ -343,13 +362,14 @@ export async function listarConvenios(
 ): Promise<{ convenios: Convenio[]; siguiente: string | null }> {
   const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
   const limite = limiteDeListado(filtro.limite);
-  let consulta = consultaDeConvenios(deps.db)
+  const dia = hoy(deps);
+  let consulta = consultaDeConvenios(deps.db, dia)
     .where(condicionDeAlcance(alcance, "c"))
     .orderBy("c.id")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("c.linea", "=", filtro.linea);
   if (filtro.aAjustar !== undefined) {
-    consulta = consulta.where(filtro.aAjustar ? aAjustar : sql<boolean>`not ${aAjustar}`);
+    consulta = consulta.where(filtro.aAjustar ? aAjustar(dia) : sql<boolean>`not ${aAjustar(dia)}`);
   }
   if (filtro.despuesDe) consulta = consulta.where("c.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
@@ -401,7 +421,7 @@ export async function registrarAdenda(
   return enTransaccion(deps.db, async (trx) => {
     // Los convenios no admiten UPDATE (ni su bloqueo FOR UPDATE para crm_app): un lock consultivo ordena dos adendas.
     await sql`select pg_advisory_xact_lock(hashtext(${`acceso.convenio:${convenioId}`}))`.execute(trx);
-    const fila = await consultaDeConvenios(trx).where("c.id", "=", convenioId).executeTakeFirst();
+    const fila = await consultaDeConvenios(trx, hoy(deps)).where("c.id", "=", convenioId).executeTakeFirst();
     if (!fila) throw noEncontrado(TIPO, convenioId);
     exigir(usuario, "escribir", alcanceDe(fila));
     exigirSeparacionDeFunciones({
@@ -444,7 +464,7 @@ export async function registrarAdenda(
       .execute();
     const despues = convenioDe(
       deps,
-      await consultaDeConvenios(trx).where("c.id", "=", convenioId).executeTakeFirstOrThrow(),
+      await consultaDeConvenios(trx, hoy(deps)).where("c.id", "=", convenioId).executeTakeFirstOrThrow(),
     );
     await auditar<TablasDeAcceso>(trx, { actor, accion: "ajustar", recurso: recurso(convenioId), antes, despues });
     await publicar(trx, {

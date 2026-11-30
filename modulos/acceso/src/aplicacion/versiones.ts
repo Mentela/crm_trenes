@@ -1,8 +1,9 @@
 // Casos de uso de las versiones del procedimiento de solicitud de acceso y del convenio de circulación modelo
 // (REQ-ACC-002 y REQ-ACC-003; contrato 5.2.1 inc. 5, 7.2.3.1 y 7.2.3.2; técnico 2.1.1.8 y 5.4.2.3). Los dos documentos
-// son únicos de la concesión. Crear, presentar y aprobar una versión es del concesionario (separación de funciones: un
-// operador no escribe las reglas con las que se lo trata); cualquier usuario autenticado lee la versión vigente (la
-// aprobada o, del modelo, la utilizable por silencio de la AR), y los borradores y las presentadas solo el concesionario.
+// son únicos de la concesión. Crear, presentar, aprobar y registrar la respuesta de la AR que observa o rechaza una
+// versión es del concesionario (separación de funciones: un operador no escribe las reglas con las que se lo trata);
+// cualquier usuario autenticado lee la versión vigente (la aprobada o, del modelo, la utilizable por silencio de la
+// AR), y las demás solo el concesionario.
 // Son textos con efecto legal: el sistema registra su trámite, el contenido lo aprueba una persona.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -26,8 +27,11 @@ import {
   erroresDeAprobacion,
   erroresDeNuevaVersion,
   erroresDePresentacion,
+  erroresDeRespuesta,
   NOMBRES_DE_DOCUMENTO,
   type Presentacion,
+  type Respuesta,
+  type ResultadoDeRespuesta,
   type SilencioDeLaAR,
   silencioDeLaAR,
   vencimientoDelSilencio,
@@ -58,7 +62,18 @@ export type VersionDeDocumento = {
   estado: EstadoDeVersion;
   presentacion: { presentadaEl: string; constancia: string; presentadaPor: string } | null;
   aprobacion: { aprobadaEl: string; acto: string; aprobadaPor: string } | null;
-  reemplazo: { reemplazadaEn: string; reemplazadaPor: string } | null;
+  /** Respuesta de la AR que observa o rechaza la versión presentada (técnico 5.4.2.3). */
+  respuesta: {
+    resultado: ResultadoDeRespuesta;
+    respondidaEl: string;
+    constancia: string;
+    respondidaPor: string;
+  } | null;
+  /**
+   * `reemplazadaEl`: presentación (o aprobación) de la versión que la reemplaza ante la AR, con la que se calcula el
+   * silencio; `reemplazadaEn`: cuándo se cargó. `correccion`: motivo, si se la reemplazó por una fecha mal cargada.
+   */
+  reemplazo: { reemplazadaEl: string; reemplazadaEn: string; reemplazadaPor: string; correccion: string | null } | null;
   /** Reloj de los 15 DH de la AR: solo del modelo presentado (técnico 5.4.2.3). */
   silencio: SilencioDeLaAR | null;
   /** Rige hoy: la aprobada o, del modelo, la presentada que quedó utilizable por silencio. */
@@ -95,8 +110,14 @@ export function consultaDeVersiones(db: Db | Trx) {
       comoTextoOpcional("v", "aprobada_el"),
       "v.acto_de_aprobacion",
       "v.aprobada_por",
+      comoTextoOpcional("v", "respondida_el"),
+      "v.resultado_de_respuesta",
+      "v.constancia_de_respuesta",
+      "v.respondida_por",
       "v.reemplazada_en",
       "v.reemplazada_por",
+      comoTextoOpcional("v", "reemplazada_el"),
+      "v.correccion",
       comoTexto("v", "conservar_hasta"),
       "v.version",
       "v.registrado_por",
@@ -140,7 +161,24 @@ const versionDe = (deps: DependenciasDeAcceso, fila: Fila): VersionDeDocumento =
       fila.aprobada_el === null
         ? null
         : { aprobadaEl: fila.aprobada_el, acto: fila.acto_de_aprobacion ?? "", aprobadaPor: fila.aprobada_por ?? "" },
-    reemplazo: reemplazadaEn === null ? null : { reemplazadaEn, reemplazadaPor: fila.reemplazada_por ?? "" },
+    respuesta:
+      fila.respondida_el === null
+        ? null
+        : {
+            resultado: fila.resultado_de_respuesta as ResultadoDeRespuesta,
+            respondidaEl: fila.respondida_el,
+            constancia: fila.constancia_de_respuesta ?? "",
+            respondidaPor: fila.respondida_por ?? "",
+          },
+    reemplazo:
+      reemplazadaEn === null
+        ? null
+        : {
+            reemplazadaEl: fila.reemplazada_el ?? fechaCivilAR(new Date(reemplazadaEn)),
+            reemplazadaEn,
+            reemplazadaPor: fila.reemplazada_por ?? "",
+            correccion: fila.correccion,
+          },
     silencio:
       fila.presentada_el === null || fila.silencio_vence_el === null
         ? null
@@ -149,7 +187,14 @@ const versionDe = (deps: DependenciasDeAcceso, fila: Fila): VersionDeDocumento =
               presentadaEl: fila.presentada_el,
               silencioVenceEl: fila.silencio_vence_el,
               aprobadaEl: fila.aprobada_el,
-              reemplazadaEl: fila.reemplazada_en === null ? null : fechaCivilAR(new Date(fila.reemplazada_en)),
+              reemplazadaEl: fila.reemplazada_el,
+              respuesta:
+                fila.respondida_el === null
+                  ? null
+                  : {
+                      resultado: fila.resultado_de_respuesta as ResultadoDeRespuesta,
+                      respondidaEl: fila.respondida_el,
+                    },
             },
             dia,
           ),
@@ -264,13 +309,19 @@ async function paraCambiar(deps: DependenciasDeAcceso, trx: Trx, usuario: Usuari
   return fila;
 }
 
-/** Marca como reemplazadas por `id` las versiones del documento en ese estado, y audita cada una. */
+/**
+ * Marca como reemplazadas por `id` las versiones del documento en ese estado, y audita cada una. `desde` es la fecha
+ * del acto ante la AR que las reemplaza (la presentación o la aprobación de la nueva), no la de la carga; con
+ * `correccion`, cada una queda reemplazada desde su propia presentación, que fue mal cargada.
+ */
 async function reemplazar(
   deps: DependenciasDeAcceso,
   trx: Trx,
   usuario: Usuario,
   fila: Fila,
   estado: "presentada" | "aprobada",
+  desde: string,
+  correccion: string | null = null,
 ): Promise<string[]> {
   const anteriores = await consultaDeVersiones(trx)
     .where("v.empresa_id", "=", fila.empresa_id)
@@ -286,6 +337,8 @@ async function reemplazar(
         estado: "reemplazada",
         reemplazada_en: ahora(deps),
         reemplazada_por: fila.id,
+        reemplazada_el: correccion === null ? desde : anterior.presentada_el,
+        correccion,
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
@@ -305,7 +358,8 @@ async function reemplazar(
 
 /**
  * Registra la presentación de un borrador ante la AR con su fecha y constancia (contrato 7.2.3.2). Del modelo, abre
- * el reloj de 15 DH (técnico 5.4.2.3). Una presentación nueva reemplaza a la presentada que seguía pendiente.
+ * el reloj de 15 DH (técnico 5.4.2.3). Una presentación nueva reemplaza a la presentada que seguía pendiente desde su
+ * fecha de presentación; si corrige la fecha mal cargada de aquella, la deja sin efecto desde su propia presentación.
  */
 export async function presentarVersion(
   deps: DependenciasDeAcceso,
@@ -315,13 +369,29 @@ export async function presentarVersion(
   entrada: Presentacion,
 ): Promise<VersionDeDocumento> {
   exigirRolConcesionario(usuario);
-  const datos = { presentadaEl: entrada.presentadaEl ?? "", constancia: entrada.constancia?.trim() ?? "" };
+  const datos = {
+    presentadaEl: entrada.presentadaEl ?? "",
+    constancia: entrada.constancia?.trim() ?? "",
+    correccion: entrada.correccion == null ? null : entrada.correccion.trim(),
+  };
   return enTransaccion(deps.db, async (trx) => {
     await bloquearDocumento(trx, deps.concesion.empresa, documento);
     const fila = await paraCambiar(deps, trx, usuario, documento, id);
     if (fila.estado !== "borrador") throw conflicto(`La versión ya está ${fila.estado}: solo se presenta un borrador`);
-    exigirSinErrores(erroresDePresentacion(datos, hoy(deps)), "La presentación", "presentacion-invalida");
-    const reemplazadas = await reemplazar(deps, trx, usuario, fila, "presentada");
+    const pendiente = await consultaDeVersiones(trx)
+      .where("v.empresa_id", "=", fila.empresa_id)
+      .where("v.documento", "=", documento)
+      .where("v.estado", "=", "presentada")
+      .executeTakeFirst();
+    if (datos.correccion !== null && !pendiente) {
+      throw conflicto("No hay una presentación pendiente del documento cuya fecha corregir");
+    }
+    exigirSinErrores(
+      erroresDePresentacion(datos, hoy(deps), pendiente?.presentada_el ?? null),
+      "La presentación",
+      "presentacion-invalida",
+    );
+    const reemplazadas = await reemplazar(deps, trx, usuario, fila, "presentada", datos.presentadaEl, datos.correccion);
     const silencioVenceEl = documento === "convenio_modelo" ? vencimientoDelSilencio(datos.presentadaEl) : null;
     await trx
       .updateTable("acceso.versiones")
@@ -351,6 +421,7 @@ export async function presentarVersion(
         presentadaEl: datos.presentadaEl,
         silencioVenceEl,
         reemplazaA: reemplazadas,
+        correccion: datos.correccion,
       },
     });
     return version;
@@ -390,7 +461,7 @@ export async function aprobarVersion(
       "La aprobación",
       "aprobacion-invalida",
     );
-    const [reemplazaA = null] = await reemplazar(deps, trx, usuario, fila, "aprobada");
+    const [reemplazaA = null] = await reemplazar(deps, trx, usuario, fila, "aprobada", datos.aprobadaEl);
     await trx
       .updateTable("acceso.versiones")
       .set({
@@ -414,6 +485,72 @@ export async function aprobarVersion(
     await publicar(trx, {
       ...EVENTOS_DE_ACCESO.versionAprobada,
       datos: { ...datosPublicados(version), aprobadaEl: datos.aprobadaEl, reemplazaA },
+    });
+    return version;
+  });
+}
+
+/**
+ * Registra la respuesta de la AR que observa o rechaza una versión presentada, con su fecha y su constancia (técnico
+ * 5.4.2.3; contrato 7.2.3.2). Del modelo, si llega dentro de los 15 DH corta el silencio: la versión no queda
+ * utilizable ni rige. Si llega después, no borra que fue utilizable por silencio (los convenios firmados mientras tanto
+ * usaron un modelo que regía), pero la versión deja de regir desde la respuesta («Interpretación: validar con el
+ * asesor»: el pliego no dice qué efecto tiene una respuesta tardía). Una observada o rechazada no se aprueba: el cambio
+ * es una versión nueva.
+ */
+export async function responderVersion(
+  deps: DependenciasDeAcceso,
+  usuario: Usuario,
+  documento: Documento,
+  id: string,
+  entrada: Respuesta,
+): Promise<VersionDeDocumento> {
+  exigirRolConcesionario(usuario);
+  const datos: Respuesta = {
+    resultado: entrada.resultado,
+    respondidaEl: entrada.respondidaEl ?? "",
+    constancia: entrada.constancia?.trim() ?? "",
+  };
+  return enTransaccion(deps.db, async (trx) => {
+    await bloquearDocumento(trx, deps.concesion.empresa, documento);
+    const fila = await paraCambiar(deps, trx, usuario, documento, id);
+    if (fila.estado !== "presentada" || fila.presentada_el === null) {
+      throw conflicto(`La versión está ${fila.estado}: la AR responde sobre una versión presentada`);
+    }
+    exigirSinErrores(
+      erroresDeRespuesta(datos, { presentadaEl: fila.presentada_el, hoy: hoy(deps) }),
+      "La respuesta de la AR",
+      "respuesta-invalida",
+    );
+    await trx
+      .updateTable("acceso.versiones")
+      .set({
+        estado: datos.resultado,
+        respondida_el: datos.respondidaEl,
+        resultado_de_respuesta: datos.resultado,
+        constancia_de_respuesta: datos.constancia,
+        respondida_por: actorDe(usuario),
+        version: sql<number>`version + 1`,
+        actualizado_en: sql<Date>`now()`,
+      })
+      .where("id", "=", id)
+      .execute();
+    const version = versionDe(deps, await consultaDeVersiones(trx).where("v.id", "=", id).executeTakeFirstOrThrow());
+    await auditar<TablasDeAcceso>(trx, {
+      actor: actorDe(usuario),
+      accion: "responder",
+      recurso: recurso(documento, id),
+      antes: versionDe(deps, fila),
+      despues: version,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_ACCESO.versionRespondida,
+      datos: {
+        ...datosPublicados(version),
+        resultado: datos.resultado,
+        respondidaEl: datos.respondidaEl,
+        enPlazo: fila.silencio_vence_el === null ? null : datos.respondidaEl <= fila.silencio_vence_el,
+      },
     });
     return version;
   });

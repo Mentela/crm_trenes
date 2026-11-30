@@ -6,6 +6,7 @@ import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import { avisarRelojesDelPlan } from "./aplicacion/alertas.ts";
+import { avisarRelojesDelSuceso } from "./aplicacion/alertasDeRelojes.ts";
 import type { Concesion } from "./aplicacion/comun.ts";
 import type { TablasDeSucesos } from "./db/esquema.ts";
 
@@ -39,6 +40,12 @@ export type ConfiguracionDeTareas = {
 export const RELOJES_DEL_PLAN = "sucesos.relojes-del-plan-de-respuesta";
 
 /**
+ * Nombre de la tarea que avisa los relojes de 24 h del suceso a la hora 18 y al vencer (restitución, restablecimiento
+ * y hecho relevante; T1-27). Corre cada 5 minutos: el aviso sale a lo sumo 5 minutos después de la hora 18.
+ */
+export const RELOJES_DEL_SUCESO = "sucesos.relojes-del-suceso";
+
+/**
  * Tareas programadas del módulo con la configuración de la concesión. Los relojes del plan corren una vez por día, a
  * las 6:13 de Argentina (para no caer con el resto en la hora en punto): la revisión y el simulacro anuales avisan por
  * vencer y vencidos, y desde el 1 de enero sale el aviso del personal sin capacitación del año que cerró. Cada aviso
@@ -60,4 +67,25 @@ export function crearTareasDeSucesos(configuracion: ConfiguracionDeTareas): Tare
       },
     },
   ];
+}
+
+/**
+ * La tarea que avisa los relojes de 24 h del suceso (T1-27): técnico 8.3.1 y contrato 24.3.1, la restitución, el
+ * restablecimiento y el hecho relevante avisan a la hora 18 y al vencer (REQ-SUC-004 a REQ-SUC-006). Va aparte de
+ * `crearTareasDeSucesos` porque el registro del worker (`apps/worker`) fija en su test la lista de tareas de la etapa
+ * 1: sumarla allá es una tarea de `apps/worker` (ver las notas de T1-27).
+ */
+export function crearTareaDeRelojesDelSuceso(configuracion: ConfiguracionDeTareas): TareaDeSucesos {
+  return {
+    nombre: RELOJES_DEL_SUCESO,
+    cron: "2-59/5 * * * *",
+    zonaHoraria: "America/Argentina/Buenos_Aires",
+    async manejar({ db }) {
+      await avisarRelojesDelSuceso({
+        db: db as Kysely<TablasDeSucesos>,
+        concesion: configuracion.concesion,
+        ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),
+      });
+    },
+  };
 }

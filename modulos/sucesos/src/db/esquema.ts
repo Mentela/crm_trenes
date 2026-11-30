@@ -7,6 +7,7 @@ import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
+import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "../dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { TipoDeReloj } from "../dominio/relojes.ts";
@@ -129,6 +130,8 @@ export type TablasDeSucesos = {
     canal: Opcional<string>;
     enviado_en: InstanteOpcional;
     huella: Opcional<string>;
+    /** La validación de Seguridad Operacional que cita un aviso externo que no va a una autoridad (0009). */
+    validacion_id: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
@@ -370,5 +373,53 @@ export type TablasDeSucesos = {
     referencia: string;
     detalle: Json<Record<string, unknown>>;
     registrado_en: Automatico;
+  };
+  /** Inalterable (0009, T1-27): la validación de Seguridad Operacional de un texto para un destino externo. */
+  "sucesos.validaciones_de_difusion": DelSuceso & {
+    destino: string;
+    huella: string;
+    validado_por: string;
+    validado_en: Automatico;
+  };
+  /** Datos maestros por empresa, línea y ramal (0009, T1-27; REQ-SUC-023). */
+  "sucesos.contactos_de_emergencia": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    tipo: TipoDeContacto;
+    /** El servicio u oficina: institucional, nunca una persona. */
+    denominacion: string;
+    telefono: string;
+    canal_alternativo: Opcional<string>;
+    provincia: Opcional<string>;
+    departamento: Opcional<string>;
+    municipio: Opcional<string>;
+    activo: Generated<boolean>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  "sucesos.recursos_de_auxilio": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    tipo: TipoDeRecurso;
+    descripcion: string;
+    base: string;
+    base_km: Numero;
+    estado: EstadoDeRecurso;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: una por reloj de 24 h y estado. */
+  "sucesos.alertas_de_reloj_del_suceso": DelSuceso & {
+    reloj_id: string;
+    estado: "por_vencer" | "vencido";
+    avisado_en: Automatico;
   };
 };

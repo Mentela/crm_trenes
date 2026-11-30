@@ -1,7 +1,7 @@
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { errors } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
-import { SIN_RESTRICCION } from "./permisos.ts";
+import { type Rol, SIN_RESTRICCION, type Usuario } from "./permisos.ts";
 import { claimsDe, crearEmisorDePrueba, type EmisorDePrueba, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { crearVerificador, usuarioDesdeClaims } from "./verificador.ts";
 
@@ -95,6 +95,59 @@ describe("verificación del token del realm crm", () => {
     });
     const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
     await expect(verificar(token)).rejects.toBeInstanceOf(errors.JWKSTimeout);
+  });
+});
+
+describe("roles reservados: administración y datos reservados", () => {
+  // Contrato 7.2.10.2 y Ley 25.326: la exportación completa y los datos personales protegidos son del concesionario.
+  const conEmpresa = () =>
+    crearVerificador({
+      emisor: EMISOR,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: "concesionaria",
+    });
+  const concesionario = USUARIOS_DE_EJEMPLO.concesionario;
+  const con = (base: Usuario, ...roles: Rol[]): Usuario => ({ ...base, roles: [...base.roles, ...roles] });
+
+  it("un usuario del concesionario con administración y datos reservados se acepta", async () => {
+    const usuario = con(concesionario, "administracion", "datos_reservados");
+    await expect(conEmpresa()(await emisor.tokenDe(usuario))).resolves.toEqual(usuario);
+  });
+
+  for (const reservado of ["administracion", "datos_reservados"] as const) {
+    for (const vedado of ["subcontratista", "operador", "cnrt"] as const) {
+      it(`un token que combina ${reservado} con ${vedado} se rechaza con 401`, async () => {
+        const usuario = con(concesionario, reservado, vedado);
+        await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({
+          estado: 401,
+          codigo: "no-autenticado",
+        });
+      });
+
+      it(`${reservado} en un usuario de ${vedado} (otra empresa) se rechaza con 401`, async () => {
+        const usuario = con(USUARIOS_DE_EJEMPLO[vedado], reservado);
+        await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+      });
+    }
+
+    it(`${reservado} en un usuario de una empresa que no es la del concesionario se rechaza, aunque no tenga otro rol`, async () => {
+      const usuario: Usuario = { ...concesionario, empresa: "via-norte", roles: [reservado] };
+      await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+    });
+
+    it(`sin la empresa del concesionario configurada, un token con ${reservado} se rechaza (se cierra, no se abre)`, async () => {
+      const usuario = con(concesionario, reservado);
+      await expect(verificador()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+    });
+  }
+
+  it("los tokens sin roles reservados no cambian, con o sin la empresa del concesionario configurada", async () => {
+    for (const usuario of Object.values(USUARIOS_DE_EJEMPLO)) {
+      const token = await emisor.tokenDe(usuario);
+      await expect(conEmpresa()(token)).resolves.toEqual(usuario);
+      await expect(verificador()(token)).resolves.toEqual(usuario);
+    }
   });
 });
 

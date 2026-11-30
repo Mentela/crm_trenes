@@ -38,6 +38,7 @@ import {
   registrarConvenio,
   registrarOperador,
   registrarSolicitud,
+  responderVersion,
 } from "../aplicacion/index.ts";
 import {
   type Aprobacion,
@@ -46,6 +47,7 @@ import {
   type Documento,
   NOMBRES_DE_DOCUMENTO,
   type Presentacion,
+  type Respuesta,
 } from "../dominio/versiones.ts";
 import {
   aprobacion,
@@ -71,6 +73,7 @@ import {
   pendientesDeTransicion,
   presentacion,
   rechazo,
+  respuestaDeLaAR,
   solicitud,
   version,
 } from "./esquemas.ts";
@@ -348,7 +351,10 @@ const RUTAS_DE_DOCUMENTO: Record<Documento, { ruta: string; recurso: string }> =
   convenio_modelo: { ruta: "/acceso/convenio-modelo/versiones", recurso: "acceso.convenio-modelo" },
 };
 
-/** Rutas de las versiones de un documento de la concesión: listado, alta, lectura, presentación y aprobación. */
+/**
+ * Rutas de las versiones de un documento de la concesión: listado, alta, lectura, presentación, aprobación y respuesta
+ * de la AR que la observa o la rechaza.
+ */
 function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcceso, documento: Documento) {
   const { ruta, recurso } = RUTAS_DE_DOCUMENTO[documento];
   const nombre = NOMBRES_DE_DOCUMENTO[documento];
@@ -437,5 +443,24 @@ function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcce
       },
     },
     (request) => aprobarVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
+  );
+
+  app.post<PorId & { Body: Respuesta }>(
+    `${ruta}/:id/respuesta`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: `Respuesta de la AR que observa o rechaza una versión presentada del ${nombre.toLowerCase()}`,
+        description:
+          documento === "convenio_modelo"
+            ? "Con fecha y constancia. Dentro de los 15 días hábiles corta el silencio (técnico 5.4.2.3); la versión no rige ni se aprueba."
+            : "Con fecha y constancia. La versión no rige ni se aprueba: el cambio es una versión nueva.",
+        tags: TAGS,
+        params: parametroId,
+        body: respuestaDeLaAR,
+        response: { 200: version, ...erroresDeEscritura },
+      },
+    },
+    (request) => responderVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
   );
 }

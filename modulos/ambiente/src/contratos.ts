@@ -6,6 +6,7 @@ import type { Evento } from "@crm/eventos";
 import type { EstadoDeAccion, ResultadoDeVerificacion } from "./dominio/accionesCorrectivas.ts";
 import type { OrigenDeCaptura } from "./dominio/captura.ts";
 import type { TipoDePasivo } from "./dominio/catalogos.ts";
+import type { Cumplimiento } from "./dominio/comunicaciones.ts";
 import type {
   AlcanceDeLicencia,
   DestinoDeAsignacion,
@@ -40,6 +41,7 @@ export type {
 } from "./dominio/accionesCorrectivas.ts";
 export type { OrigenDeCaptura } from "./dominio/captura.ts";
 export type { TipoDePasivo } from "./dominio/catalogos.ts";
+export type { Cumplimiento as CumplimientoDelEnvio } from "./dominio/comunicaciones.ts";
 export type {
   AlcanceDeLicencia,
   DestinoDeAsignacion,
@@ -128,6 +130,8 @@ export const EVENTOS_DE_AMBIENTE = {
   pedidoDeInformacionRegistrado: { tipo: "ambiente.pedido-de-informacion-registrado", version: 1 },
   pedidoDeInformacionActualizado: { tipo: "ambiente.pedido-de-informacion-actualizado", version: 1 },
   documentoAgregadoAlPedido: { tipo: "ambiente.documento-agregado-al-pedido-de-informacion", version: 1 },
+  pasivoComunicadoALaAc: { tipo: "ambiente.pasivo-preexistente-comunicado-a-la-ac", version: 1 },
+  respuestaAPedidoEnviada: { tipo: "ambiente.respuesta-a-pedido-de-informacion-enviada", version: 1 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -746,4 +750,56 @@ export type EventoPedidoDeInformacionActualizado = Evento<
 export type EventoDocumentoAgregadoAlPedido = Evento<
   "ambiente.documento-agregado-al-pedido-de-informacion",
   DatosDocumentoDePedido
+>;
+
+// Envíos a la AC con hora y constancia (T1-79). Solo huellas: ni el texto enviado ni el contenido de las fotos.
+
+/** La constancia de un envío a la AC: cuándo salió, por qué medio, con qué nota y la huella de lo enviado. */
+type ConstanciaDeEnvio = {
+  /** ISO 8601 con zona horaria: cuándo salió hacia la AC. */
+  enviadaEn: string;
+  medio: MedioDePresentacion;
+  /** La constancia de la entrega: número de nota o expediente. */
+  referencia: string;
+  /** SHA-256 del conjunto enviado (el texto y cada foto o documento). */
+  huella: string;
+  /** SHA-256 del texto enviado. */
+  textoHuella: string;
+  /** `cumplido` si salió hasta el vencimiento; si no, `cumplido_tarde`. */
+  cumplimiento: Cumplimiento;
+};
+
+/** La comunicación a la AC del pasivo preexistente no conocido (REQ-AMB-007; contrato 19.5.1). */
+export type DatosPasivoComunicado = Alcance &
+  ConstanciaDeEnvio & {
+    pasivoDetectadoId: string;
+    comunicacionId: string;
+    /** SHA-256 de cada foto enviada, en orden. */
+    fotos: string[];
+    /** ISO 8601: el vencimiento del aviso (20 días hábiles desde la detección). */
+    avisoVenceEn: string;
+    /** Si el aviso salió tarde: la eximición del contrato 19.5.1 queda en riesgo (la decide una persona). */
+    eximicionEnRiesgo: boolean;
+  };
+
+/** La respuesta a un pedido de información de la AC (REQ-AMB-017; contrato 19.6.8 y 24.1.5). */
+export type DatosRespuestaAPedido = ConstanciaDeEnvio & {
+  pedidoId: string;
+  respuestaId: string;
+  empresaId: string;
+  linea: string | null;
+  ramal: string | null;
+  /** Los documentos vinculados al pedido que salieron con la respuesta, con su huella. */
+  documentos: { documentoId: string; huella: string }[];
+  /** ISO 8601: el vencimiento del plazo que fijó la AC. */
+  venceEn: string;
+};
+
+export type EventoPasivoComunicadoALaAc = Evento<
+  "ambiente.pasivo-preexistente-comunicado-a-la-ac",
+  DatosPasivoComunicado
+>;
+export type EventoRespuestaAPedidoEnviada = Evento<
+  "ambiente.respuesta-a-pedido-de-informacion-enviada",
+  DatosRespuestaAPedido
 >;
