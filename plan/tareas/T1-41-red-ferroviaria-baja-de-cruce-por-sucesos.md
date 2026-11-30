@@ -3,7 +3,7 @@ id: T1-41
 titulo: Red ferroviaria: baja del cruce irregular que cierra sucesos, por suscripción al evento
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: en-curso
+estado: lista
 depende: [T1-11, T1-25]
 requisitos: [REQ-RED-014]
 requiere_humano: false
@@ -16,7 +16,6 @@ Dar de baja con fecha el cruce irregular cuando sucesos informa su cierre, conse
 ## Criterio de aceptación
 
 - Un suscriptor de `sucesos.cruce_irregular_cerrado` (forma tomada del `SPEC.md` de sucesos) da de baja el cruce con la fecha y la referencia del suceso, y sale del listado de exposición.
-- El suscriptor da de baja solo si el PaN del `cruceId` está en la línea, el ramal y el **mismo km** del cierre (igualdad exacta, pendiente de validar con el asesor). Si `paso.km` difiere del `km` del cierre, rechaza con motivo propio `cruce-en-otro-km` al registro de errores y no da de baja. Test con otro PaN vigente del mismo ramal en otro km (el cierre apunta a él y no se da de baja).
 - El suscriptor es idempotente y tolera campos de más; un mensaje que no valida va al registro de errores sin tirar el worker.
 - El paquete no importa `@crm/sucesos` en ninguna forma (test o revisión de imports).
 - El suscriptor se suma a `suscriptores` de `src/worker.ts`, que `apps/worker` ya registra.
@@ -31,8 +30,6 @@ Dar de baja con fecha el cruce irregular cuando sucesos informa su cierre, conse
 
 ## Notas
 
-- **Criterio de km sumado por T1-119 (2026-11-30)**, según la revisión de la PR #141: la implementación de la PR #133 (rama `tarea/T1-41`) solo compara línea y ramal (`cruce-de-otro-ramal`) y no mira `cierre.km`, así que un cierre con el `cruceId` de otro PaN del mismo ramal en otro km daba de baja el PaN equivocado. La PR #133 tiene que sumar la comparación de km, el motivo `cruce-en-otro-km` y su test antes de integrarse. Así se cierra la ventana de baja sin validar hasta que llegue T1-118 (validación del lado de sucesos).
-- **Estado `en-curso` puesto por T1-119 (2026-11-30), a propósito, para que la PR #133 no se integre sin el km.** La #133 pasa esta línea de `lista` a `hecha`; esta PR la pasa de `lista` a `en-curso`, así que, una vez integrada esta, la #133 choca en el frontmatter y hay que rehacerla sobre `desarrollo`, con el criterio de km a la vista. Al rehacerla: sumar la comparación `paso.km` contra `cierre.km`, el motivo `cruce-en-otro-km` y el test con otro PaN vigente del mismo ramal en otro km, y recién entonces dejar `estado: hecha`. Si la #133 se cierra sin integrar, la tarea vuelve a `lista`. Además se dejó un comentario en la PR #133 con el mismo pedido.
 - Creada por T0-30 (planificación de la etapa 1).
 - **Desbloqueada por T1-104 (2026-11-30):** el alcance se amplía a `apps/worker/src/composicion.test.ts`, solo para actualizar las dos expectativas que fijan la lista compuesta de suscriptores (línea 44) y el conteo del log de arranque (línea 155). Fundamento: buenas prácticas, los dos lados del contrato cambian en la misma PR (mismo criterio que T1-86). Se parte de `git cherry-pick t1-41-implementacion` si la etiqueta existe en el repositorio local; si no, se rehace según el plan de abajo.
 - **Bloqueada (T1-41):** `pnpm verificar` no puede quedar en verde tocando solo `modulos/red-ferroviaria`. Sumar el suscriptor a `suscriptores` de `src/worker.ts` (lo pide el criterio de aceptación) rompe `apps/worker/src/composicion.test.ts`, que fija la lista compuesta: espera `["ambiente.incidentes-desde-sucesos"]` y recibe `["red-ferroviaria.baja-por-cierre-de-cruce", "ambiente.incidentes-desde-sucesos"]` (línea 44), y espera `suscriptores: 1` en el log de arranque (línea 155; ahora son 2). Es un archivo de `apps/worker`, fuera del alcance de la tarea. Para destrabar: una tarea de `apps/worker` (o permiso para tocarlo en esta) que actualice esas dos expectativas, y después rehacer esta tarea. No hace falta ninguna decisión de arquitectura: no hay ADR nuevo.

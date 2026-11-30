@@ -4,7 +4,7 @@ titulo: Red ferroviaria: inventario de inicio congelado en el acta de TdP y disc
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T1-17, T1-41]
+depende: [T1-17, T1-41, T1-120]
 requisitos: [REQ-RED-022, REQ-RED-023]
 requiere_humano: true
 ---
