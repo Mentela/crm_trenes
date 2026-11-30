@@ -8,6 +8,7 @@ import type { Reloj } from "@crm/nucleo";
 import { avisarRelojesDelPlan } from "./aplicacion/alertas.ts";
 import { avisarRelojesDelSuceso } from "./aplicacion/alertasDeRelojes.ts";
 import type { Concesion } from "./aplicacion/comun.ts";
+import { avisarMedidasVencidas } from "./aplicacion/medidas.ts";
 import type { TablasDeSucesos } from "./db/esquema.ts";
 
 /**
@@ -82,6 +83,31 @@ export function crearTareaDeRelojesDelSuceso(configuracion: ConfiguracionDeTarea
     zonaHoraria: "America/Argentina/Buenos_Aires",
     async manejar({ db }) {
       await avisarRelojesDelSuceso({
+        db: db as Kysely<TablasDeSucesos>,
+        concesion: configuracion.concesion,
+        ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),
+      });
+    },
+  };
+}
+
+/** Nombre de la tarea que avisa las medidas correctivas vencidas sin cumplir (REQ-SUC-013; T1-30). */
+export const MEDIDAS_VENCIDAS = "sucesos.medidas-vencidas";
+
+/**
+ * La tarea que avisa las medidas vencidas sin cumplir (T1-30): técnico 8.2.1 y 8.3.5, contrato 7.6.3.1 y 7.6.4.4, la
+ * medida vence al terminar el día de su vencimiento (hora argentina) y avisa una sola vez (REQ-SUC-013). Corre a las
+ * 0:07 y a las 12:07 de Argentina: la segunda corrida recupera la alerta si la primera no corrió. Va aparte de
+ * `crearTareasDeSucesos` por lo mismo que la de los relojes del suceso: sumarla al registro de `apps/worker` es una
+ * tarea de esa app (ver las notas de T1-30).
+ */
+export function crearTareaDeMedidasVencidas(configuracion: ConfiguracionDeTareas): TareaDeSucesos {
+  return {
+    nombre: MEDIDAS_VENCIDAS,
+    cron: "7 0,12 * * *",
+    zonaHoraria: "America/Argentina/Buenos_Aires",
+    async manejar({ db }) {
+      await avisarMedidasVencidas({
         db: db as Kysely<TablasDeSucesos>,
         concesion: configuracion.concesion,
         ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),

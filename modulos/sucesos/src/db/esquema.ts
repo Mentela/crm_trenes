@@ -1,7 +1,7 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
-// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql y
-// 0011-evidencias-y-personas.sql). `numeric`
+// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
+// 0011-evidencias-y-personas.sql y 0012-investigacion-y-medidas.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -90,6 +90,9 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
+    /** Técnico 8.3: cierre del suceso (T1-30); cerrado, el suceso no cambia más. */
+    cerrado_en: InstanteOpcional;
+    cerrado_por: Opcional<string>;
     /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
     fuera_de_la_concesion: Generated<boolean>;
     /** Tramo concesionado que contiene la ubicación a la fecha del suceso; null si está fuera. */
@@ -264,6 +267,9 @@ export type TablasDeSucesos = {
     cumplida_en: InstanteOpcional;
     verificada_en: InstanteOpcional;
     evaluacion_de_eficacia: Opcional<string>;
+    /** El informe de investigación del que sale (solo las de origen «investigacion»; 0012, T1-30). */
+    informe_id: Opcional<string>;
+    version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
@@ -447,5 +453,26 @@ export type TablasDeSucesos = {
     fundamento_sin_precaucion: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
+  };
+  /**
+   * Informe de la investigación interna, uno por suceso (0012, T1-30; REQ-SUC-009): firmado no cambia más.
+   * `causas` es un arreglo de textos.
+   */
+  "sucesos.informes_de_investigacion": DelSuceso & {
+    causas: Json<string[]>;
+    conclusiones: Opcional<string>;
+    fundamento_sin_medidas: Opcional<string>;
+    version: Generated<number>;
+    firmado_por: Opcional<string>;
+    firmado_en: InstanteOpcional;
+    huella: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
+  "sucesos.alertas_de_medida": DelSuceso & {
+    medida_id: string;
+    avisado_en: Automatico;
   };
 };
