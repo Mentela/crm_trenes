@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   erroresDePresentacion,
   exigirPresentable,
+  exigirPresentadaParaResolver,
   MEDIOS_DE_PRESENTACION,
   presentadaATiempo,
 } from "./presentaciones.ts";
@@ -80,5 +81,48 @@ describe("presentación a la AC", () => {
   it("REQ-AMB-004: la presentación cumple el reloj a tiempo solo antes de la TdP", () => {
     expect(presentadaATiempo(new Date("2027-02-28T23:59:59-03:00"), TDP)).toBe(true);
     expect(presentadaATiempo(TDP, TDP)).toBe(false);
+  });
+
+  it("REQ-AMB-003: una fecha u hora que no existe en el calendario no es una presentación válida", () => {
+    // `new Date` corre al día siguiente el 31 de noviembre y las 24:00: se valida cada parte de la fecha y la hora.
+    const desde = "2026-01-01T00:00:00-03:00";
+    for (const presentadaEn of [
+      "2026-11-31T10:00:00-03:00",
+      "2027-02-29T10:00:00-03:00",
+      "2026-13-01T10:00:00-03:00",
+      "2026-11-30T24:00:00-03:00",
+      "2026-11-30T10:60:00-03:00",
+      "2026-11-30T10:00:60-03:00",
+      "2026-11-30T10:00:00-24:00",
+      "2026-11-30T10:00:00+14:30",
+    ]) {
+      expect(
+        campos(erroresDePresentacion(presentacion({ presentadaEn }), { ahora: AHORA, desde })),
+        presentadaEn,
+      ).toEqual(["presentadaEn"]);
+    }
+    expect(
+      erroresDePresentacion(presentacion({ presentadaEn: "2026-11-30T23:59:59.999Z" }), { ahora: AHORA, desde }),
+    ).toEqual([]);
+  });
+
+  it("REQ-AMB-003: sobre una versión ya resuelta por la AC responde que está resuelta aunque también esté presentada", () => {
+    try {
+      exigirPresentable({ presentada: true, estado: "aprobada", reemplazada: false });
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toMatchObject({ codigo: "version-ya-resuelta", estado: 409 });
+    }
+  });
+
+  it("REQ-AMB-003: la AC no resuelve una versión que no se le presentó por el CRM", () => {
+    expect(() => exigirPresentadaParaResolver({ presentada: true })).not.toThrow();
+    try {
+      exigirPresentadaParaResolver({ presentada: false });
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ErrorDeDominio);
+      expect(e).toMatchObject({ codigo: "version-sin-presentar", estado: 409 });
+    }
   });
 });
