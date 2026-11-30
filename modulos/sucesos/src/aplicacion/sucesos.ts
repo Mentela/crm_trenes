@@ -536,12 +536,20 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
         tipo: r.tipo,
         inicio: r.reloj.inicio,
         vence: r.reloj.vencimiento,
+        // El hito que lo cumple sale del propio suceso (inicio de trabajos, normalización): queda guardado para que la
+        // tarea de alertas no lo tome por abierto (técnico 8.3.1; contrato 7.6.4.1).
+        cumplido_en: r.reloj.cumplidoEn,
         conservar_hasta: conservarDe(deps),
       })
       .onConflict((oc) =>
         oc
           .columns(["suceso_id", "clave"])
-          .doUpdateSet({ inicio: r.reloj.inicio, vence: r.reloj.vencimiento, actualizado_en: sql<Date>`now()` })
+          .doUpdateSet({
+            inicio: r.reloj.inicio,
+            vence: r.reloj.vencimiento,
+            cumplido_en: r.reloj.cumplidoEn,
+            actualizado_en: sql<Date>`now()`,
+          })
           .where("sucesos.relojes_del_suceso.cumplido_en", "is", null)
           .where("sucesos.relojes_del_suceso.descartado_en", "is", null),
       )

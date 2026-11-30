@@ -4,8 +4,11 @@
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
+import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
+import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
@@ -48,6 +51,14 @@ export const EVENTOS_DE_SUCESOS = {
   pedidoDeInformeNotificado: { tipo: "sucesos.pedido-de-informe-notificado", version: 1 },
   descargoRecibido: { tipo: "sucesos.descargo-recibido", version: 1 },
   ordenDePasoANivelEmitida: { tipo: "sucesos.orden-de-paso-a-nivel-emitida", version: 1 },
+  avisoRegistrado: { tipo: "sucesos.aviso-registrado", version: 1 },
+  difusionValidada: { tipo: "sucesos.difusion-validada", version: 1 },
+  hechoRelevanteDescartado: { tipo: "sucesos.hecho-relevante-descartado", version: 1 },
+  alertaDeReloj: { tipo: "sucesos.alerta-de-reloj", version: 1 },
+  contactoDeEmergenciaRegistrado: { tipo: "sucesos.contacto-de-emergencia-registrado", version: 1 },
+  contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
+  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
+  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
 } as const;
 
 /**
@@ -332,3 +343,76 @@ export type EventoOrdenDePasoANivelEmitida = Evento<
   "sucesos.orden-de-paso-a-nivel-emitida",
   DatosOrdenDePasoANivelEmitida
 >;
+
+/**
+ * `sucesos.aviso-registrado`: un aviso del suceso enviado, con su hora y canal (REQ-SUC-003; SO-PE-001 V.1.3 y V.2). Lo
+ * usa el boletín de novedades (BOL). Sin el destinatario, el texto ni su huella (SO-001 IV.3.1.3, REQ-SUC-025).
+ */
+export type DatosAvisoRegistrado = Recurso & {
+  avisoId: string;
+  tipo: TipoDeAviso;
+  /** Destino de la derivación (`DESTINOS` de `src/dominio/derivacion.ts`). */
+  destino: Destino;
+  ambito: Ambito;
+  canal: Canal;
+  enviadoEn: string;
+  obligatorio: boolean;
+  /** Si citó la validación de Seguridad Operacional (destino externo que no es autoridad). */
+  validado: boolean;
+};
+
+/** `sucesos.difusion-validada`: Seguridad Operacional validó un texto para un destino externo (REQ-SUC-025). */
+export type DatosDifusionValidada = Recurso & {
+  validacionId: string;
+  destino: Destino;
+  validadaEn: string;
+};
+
+/** `sucesos.hecho-relevante-descartado`: se descartó con fundamento (el fundamento va solo a la auditoría). */
+export type DatosHechoRelevanteDescartado = Recurso & {
+  descartadoEn: string;
+  motivos: string[];
+};
+
+/** `sucesos.alerta-de-reloj`: un reloj de 24 h por vencer (la hora 18) o vencido, una sola vez por reloj y estado. */
+export type DatosAlertaDeReloj = Recurso & {
+  relojId: string;
+  tipo: "restitucion" | "restablecimiento" | "hecho_relevante";
+  estado: "por_vencer" | "vencido";
+  vence: string;
+};
+
+/** Contacto de emergencia del ramal (REQ-SUC-023): institucional; sin el teléfono. */
+export type DatosContactoDeEmergencia = {
+  contactoId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDeContacto;
+  provincia: string | null;
+  departamento: string | null;
+  municipio: string | null;
+  activo: boolean;
+  version: number;
+};
+
+/** Recurso de auxilio del ramal (REQ-SUC-023) con su base y estado. */
+export type DatosRecursoDeAuxilio = {
+  recursoId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDeRecurso;
+  base: string;
+  baseKm: number;
+  estado: EstadoDeRecurso;
+  version: number;
+};
+
+export type EventoAvisoRegistrado = Evento<"sucesos.aviso-registrado", DatosAvisoRegistrado>;
+export type EventoDifusionValidada = Evento<"sucesos.difusion-validada", DatosDifusionValidada>;
+export type EventoHechoRelevanteDescartado = Evento<
+  "sucesos.hecho-relevante-descartado",
+  DatosHechoRelevanteDescartado
+>;
+export type EventoAlertaDeReloj = Evento<"sucesos.alerta-de-reloj", DatosAlertaDeReloj>;
