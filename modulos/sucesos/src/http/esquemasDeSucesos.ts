@@ -220,6 +220,8 @@ export const suceso = {
     },
     datosFaltantes: { type: "array", items: { type: "string" }, description: "Ids de los once que faltan" },
     motivosDeHechoRelevante: { type: "array", items: { type: "string" } },
+    inicioTrabajos: { ...tiposDeRespuesta.textoONulo, description: "Inicio de los trabajos de restitución (8.3.1)" },
+    normalizadoEn: { ...tiposDeRespuesta.textoONulo, description: "Hora real de la normalización (7.6.4.1)" },
     conservarHasta: { type: "string" },
     version: { type: "integer" },
     registradoPor: { type: "string" },

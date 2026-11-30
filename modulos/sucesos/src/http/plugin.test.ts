@@ -36,12 +36,19 @@ describe("montaje del módulo", () => {
     const aviso = "sucesos.aviso";
     const contacto = "sucesos.contacto-de-emergencia";
     const recurso = "sucesos.recurso-de-auxilio";
+    const normalizacion = "sucesos.normalizacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      `POST /sucesos/:id/inicio-de-trabajos ${permiso("escribir", suceso)}`,
+      `POST /sucesos/:id/normalizacion ${permiso("escribir", normalizacion)}`,
+      `GET /sucesos/:id/normalizacion ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/normalizaciones ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/normalizaciones/:id ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/interrupciones-por-ramal ${permiso("leer", normalizacion)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
