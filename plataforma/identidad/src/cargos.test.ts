@@ -1,3 +1,4 @@
+import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import { CARGOS, type CargoOcupado, cargosDesdeClaim, esCargo, ocupaCargo, textoDeCargo } from "./cargos.ts";
 import { exigir, filtroDeAlcance, puede, type Recurso, rolPermite, SIN_RESTRICCION, type Usuario } from "./permisos.ts";
@@ -102,6 +103,22 @@ describe("cargos en el claim del token", () => {
       { cargo: "jefe_up", linea: "belgrano", ramal: "C3" },
     ];
     expect(cargosDesdeClaim(cargos.map(textoDeCargo))).toEqual(cargos);
+  });
+});
+
+describe("un cargo con ramal exige su línea", () => {
+  it("el tipo no admite un cargo con ramal y sin línea", () => {
+    // @ts-expect-error: un ramal sin su línea no dice dónde se ocupa el cargo.
+    const sinLinea: CargoOcupado = { cargo: "jefe_up", ramal: "C3" };
+    expect(sinLinea.ramal).toBe("C3");
+    const conLinea: CargoOcupado = { cargo: "jefe_up", linea: "belgrano", ramal: "C3" };
+    expect(textoDeCargo(conLinea)).toBe("jefe_up@belgrano/C3");
+  });
+
+  it("textoDeCargo rechaza un cargo con ramal y sin línea en vez de ampliarlo a toda la concesión", () => {
+    const sinLinea = { cargo: "jefe_up", ramal: "C3" } as unknown as CargoOcupado;
+    expect(() => textoDeCargo(sinLinea)).toThrow(ErrorDeDominio);
+    expect(() => textoDeCargo(sinLinea)).toThrow(expect.objectContaining({ codigo: "cargo-sin-linea" }));
   });
 });
 

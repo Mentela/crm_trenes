@@ -5,6 +5,7 @@
 import type { Evento } from "@crm/eventos";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
+import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
@@ -18,6 +19,7 @@ export type {
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
 export type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
@@ -33,6 +35,9 @@ export const EVENTOS_DE_BIENES = {
   ocupacionRegistrada: { tipo: "bienes.ocupacion-registrada", version: 1 },
   ocupacionModificada: { tipo: "bienes.ocupacion-modificada", version: 1 },
   informeConjuntoAvisado: { tipo: "bienes.informe-conjunto-avisado", version: 1 },
+  observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 1 },
+  observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 1 },
+  informeConjuntoCerrado: { tipo: "bienes.informe-conjunto-cerrado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -157,6 +162,38 @@ export type DatosAvisoDelInformeConjunto = {
   sinRelevar: number;
 };
 
+/**
+ * Una observación del concesionario sobre el estado de un bien transferido (REQ-BIE-005; contrato 6.1.3 y 6.1.5), tal
+ * como se publica. En `bienes.observacion-ampliada`, `fotos` son solo las que se sumaron.
+ */
+export type DatosObservacion = {
+  observacionId: string;
+  bienId: string;
+  empresaId: string;
+  texto: string;
+  /** El dato del anexo del PBCP que la observación contradice. */
+  datoDelAnexo: DatoDelAnexo;
+  /** Contrato 6.1.3: si pide la desafectación del bien por no servir. */
+  pideDesafectacion: boolean;
+  fotos: FotoDeObservacion[];
+  /** `usuario:<id>` de quien la cargó o sumó las fotos. */
+  autor: string;
+};
+
+/** El cierre del informe conjunto de una empresa y una línea (REQ-BIE-003). Sin la identidad de los ocupantes. */
+export type DatosInformeConjuntoCerrado = {
+  informeId: string;
+  empresaId: string;
+  linea: string;
+  /** Cuántos bienes transferidos tiene el informe. */
+  bienes: number;
+  /** Los bienes con alguna observación: quedan «en discrepancia» (contrato 6.1.5). */
+  bienesEnDiscrepancia: string[];
+  /** ISO 8601 del cierre. */
+  cerradoEn: string;
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -166,6 +203,9 @@ export type EventoRelevamientoModificado = Evento<"bienes.relevamiento-modificad
 export type EventoOcupacionRegistrada = Evento<"bienes.ocupacion-registrada", DatosOcupacion>;
 export type EventoOcupacionModificada = Evento<"bienes.ocupacion-modificada", DatosOcupacionModificada>;
 export type EventoInformeConjuntoAvisado = Evento<"bienes.informe-conjunto-avisado", DatosAvisoDelInformeConjunto>;
+export type EventoObservacionRegistrada = Evento<"bienes.observacion-registrada", DatosObservacion>;
+export type EventoObservacionAmpliada = Evento<"bienes.observacion-ampliada", DatosObservacion>;
+export type EventoInformeConjuntoCerrado = Evento<"bienes.informe-conjunto-cerrado", DatosInformeConjuntoCerrado>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de

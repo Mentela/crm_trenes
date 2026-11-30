@@ -3,6 +3,7 @@
 // `filtroDeAlcance` solo miran `roles` y `alcance`). Su línea o ramal dice dónde lo ocupa: un Jefe de Vía y Obras de
 // una línea no firma por otra.
 
+import { ErrorDeDominio } from "@crm/nucleo";
 import type { Usuario } from "./permisos.ts";
 
 type DefinicionDeCargo = {
@@ -33,8 +34,14 @@ export type Cargo = keyof typeof CARGOS;
 
 export const esCargo = (valor: string): valor is Cargo => Object.hasOwn(CARGOS, valor);
 
-/** Un cargo que ocupa el usuario. Sin línea, en toda la concesión; con ramal, solo en ese ramal de la línea. */
-export type CargoOcupado = { readonly cargo: Cargo; readonly linea?: string; readonly ramal?: string };
+/**
+ * Un cargo que ocupa el usuario. Sin línea, en toda la concesión; con ramal, solo en ese ramal de la línea.
+ * Un ramal sin su línea no existe: el texto del cargo (`cargo@linea/ramal`) no lo puede expresar y se leería como un
+ * cargo de toda la concesión. El tipo lo impide y `textoDeCargo` lo rechaza si llega igual.
+ */
+export type CargoOcupado =
+  | { readonly cargo: Cargo; readonly linea?: string; readonly ramal?: undefined }
+  | { readonly cargo: Cargo; readonly linea: string; readonly ramal: string };
 
 /** Dónde se firma: la línea y el ramal del recurso (el suceso). */
 export type Ubicacion = { linea?: string; ramal?: string };
@@ -47,11 +54,22 @@ const UBICACION = /^[\p{L}\p{N}_.-]+$/u;
 
 /** El cargo como valor del atributo de Keycloak: `cargo`, `cargo@linea` o `cargo@linea/ramal`. */
 export function textoDeCargo(ocupado: CargoOcupado): string {
-  if (ocupado.linea === undefined) return ocupado.cargo;
+  if (ocupado.linea === undefined) {
+    // Perder el ramal convertiría un cargo de un ramal en uno de toda la concesión: se rechaza.
+    if (ocupado.ramal !== undefined) throw cargoSinLinea(ocupado.cargo, ocupado.ramal);
+    return ocupado.cargo;
+  }
   return ocupado.ramal === undefined
     ? `${ocupado.cargo}@${ocupado.linea}`
     : `${ocupado.cargo}@${ocupado.linea}/${ocupado.ramal}`;
 }
+
+const cargoSinLinea = (cargo: Cargo, ramal: string) =>
+  new ErrorDeDominio({
+    codigo: "cargo-sin-linea",
+    titulo: "Cargo con ramal y sin línea",
+    detalle: `El cargo ${cargo} del ramal ${ramal} no dice de qué línea es`,
+  });
 
 function cargoDesdeTexto(valor: unknown): CargoOcupado | null {
   if (typeof valor !== "string") return null;
