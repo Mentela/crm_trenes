@@ -245,7 +245,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al ocurrir; la producción del daño es incumplimiento sancionable (contrato 9.3.5 y cláusula 25)
 - Criterio de aceptación: Un suceso de daño por terceros registra los bienes afectados por ramal y km, los recursos y costos por área de la planilla /04 y el estado de la reconstrucción hasta su cierre; al firmarse la planilla se publica el evento de costos del suceso para el ERP
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-028 · Accidentes con trenes de pasajeros: estadísticas e informe
 

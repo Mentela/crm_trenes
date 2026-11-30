@@ -48,6 +48,7 @@ import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpedi
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
+import { exigirLegajoDelArrollamiento, registrarArrollamientoSiCorresponde } from "./arrollamientos.ts";
 import {
   actorDe,
   camposCambiados,
@@ -649,6 +650,8 @@ export async function registrarSuceso(
     }
     // SO-PE-001 V.3.3.2 a V.3.3.4: un accidente en un paso a nivel abre la orden de relevamiento (REQ-SUC-032).
     await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // CCT LF art. 34: un arrollamiento con el conductor identificado abre su seguimiento en personal (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }
@@ -841,7 +844,10 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (conductor) {
+      await exigirLegajoDelArrollamiento(trx, id, conductor.legajo ?? null);
+      await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    }
     if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
 
     const intermedio = sucesoDe(await leerFila(trx, id));
@@ -873,6 +879,8 @@ export async function editarSuceso(
     });
     // Una reclasificación puede dejar ver que fue en un paso a nivel (REQ-SUC-032).
     await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // O un arrollamiento, o completar el legajo del conductor (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }

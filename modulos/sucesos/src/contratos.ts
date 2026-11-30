@@ -7,6 +7,7 @@ import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
@@ -23,6 +24,7 @@ export type {
   Victimas,
 } from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
+export type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
@@ -68,6 +70,7 @@ export const EVENTOS_DE_SUCESOS = {
   medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
   sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
+  planillaDeCostosFirmada: { tipo: "sucesos.planilla-de-costos-firmada", version: 1 },
 } as const;
 
 /**
@@ -511,3 +514,34 @@ export type EventoMedidaRegistrada = Evento<"sucesos.medida-registrada", DatosMe
 export type EventoMedidaActualizada = Evento<"sucesos.medida-actualizada", DatosMedidaActualizada>;
 export type EventoAlertaDeMedida = Evento<"sucesos.alerta-de-medida", DatosAlertaDeMedida>;
 export type EventoSucesoCerrado = Evento<"sucesos.suceso-cerrado", DatosSucesoCerrado>;
+
+/** Un renglón de la planilla /04 en el evento de costos: importes en pesos, texto con dos decimales. */
+export type CostoFirmado = {
+  costoId: string;
+  area: AreaDeLaPlanilla;
+  rubro: string;
+  cantidad: number;
+  unidad: string;
+  precioUnitario: string;
+  total: string;
+};
+
+/**
+ * `sucesos.planilla-de-costos-firmada` (REQ-SUC-027; contrato 9.3.3 y SO-PE-001/04): los costos del daño por terceros,
+ * firmados, para el ERP y el reclamo al tercero o a la aseguradora. Sin datos personales.
+ */
+export type DatosPlanillaDeCostosFirmada = Recurso & {
+  danoId: string;
+  firmadoEn: string;
+  /** Inicio y fin de los trabajos (ISO 8601). */
+  inicio: string;
+  fin: string;
+  /** SHA-256 de lo firmado. */
+  huella: string;
+  moneda: "ARS";
+  total: string;
+  porArea: { area: AreaDeLaPlanilla; total: string }[];
+  costos: CostoFirmado[];
+};
+
+export type EventoPlanillaDeCostosFirmada = Evento<"sucesos.planilla-de-costos-firmada", DatosPlanillaDeCostosFirmada>;

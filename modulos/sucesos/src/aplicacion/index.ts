@@ -4,12 +4,15 @@
 // (T1-22), los del expediente (T1-24), los pedidos de informe y el paso a nivel (T1-25), los del plan de respuesta ante emergencias (T1-33)
 // y los avisos, la difusión validada, el hecho relevante, los contactos y recursos de emergencia y las alertas de los
 // relojes de 24 h (T1-27), el inicio de los trabajos y la normalización (T1-28), y las evidencias, la verificación del expediente y las
-// personas del suceso (T1-29), y el informe de investigación, las medidas correctivas y el cierre del suceso (T1-30).
+// personas del suceso (T1-29), el informe de investigación, las medidas correctivas y el cierre del suceso (T1-30), y los
+// daños de terceros con la planilla /04 y la reconstrucción y los arrollamientos (T1-31).
 export * from "./alertas.ts";
 export * from "./alertasDeRelojes.ts";
+export * from "./arrollamientos.ts";
 export * from "./avisos.ts";
 export * from "./capacitaciones.ts";
 export type { Concesion, DependenciasDelPlan } from "./comun.ts";
+export * from "./danos.ts";
 export * from "./emergencias.ts";
 export * from "./evidencias.ts";
 export * from "./expediente.ts";

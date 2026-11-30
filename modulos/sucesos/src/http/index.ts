@@ -58,6 +58,7 @@ import {
   type DatosDeSimulacro,
 } from "../dominio/planDeRespuesta.ts";
 import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
+import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
 import {
   cambioSignificativo,
   cambiosDeCapacitacion,
@@ -250,6 +251,11 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDeInvestigacion(app, dependencias);
     rutasDeMedidas(app, dependencias);
+
+    // --- Daños de terceros con la planilla /04 y la reconstrucción (REQ-SUC-027); arrollamientos (REQ-SUC-026) ------
+
+    rutasDeDanos(app, dependencias);
+    rutasDeArrollamientos(app, dependencias);
 
     // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
 
