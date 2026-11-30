@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -40,6 +40,8 @@ describe("montaje del módulo", () => {
     const recurso = "sucesos.recurso-de-auxilio";
     const dano = "sucesos.dano-de-terceros";
     const arrollamiento = "sucesos.arrollamiento";
+    const convenio = "sucesos.convenio-de-pasajeros";
+    const demanda = "sucesos.demanda";
     const normalizacion = "sucesos.normalizacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
@@ -96,6 +98,16 @@ describe("montaje del módulo", () => {
       `POST /sucesos/:id/arrollamiento ${permiso("escribir", arrollamiento)}`,
       `GET /sucesos/:id/arrollamiento ${permiso("leer", arrollamiento)}`,
       `GET /sucesos/arrollamientos/:id ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/convenios-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/estadistica ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/vinculos ${permiso("leer", convenio)}`,
+      `POST /sucesos/:id/convenio-de-pasajeros ${permiso("escribir", convenio)}`,
+      `GET /sucesos/:id/convenio-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/demandas ${permiso("leer", demanda)}`,
+      `POST /sucesos/:id/demandas ${permiso("escribir", demanda)}`,
+      `GET /sucesos/:id/demandas ${permiso("leer", demanda)}`,
+      `GET /sucesos/demandas/:id ${permiso("leer", demanda)}`,
+      `POST /sucesos/demandas/:id/aviso ${permiso("escribir", demanda)}`,
       `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,

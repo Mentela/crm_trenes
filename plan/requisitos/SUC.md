@@ -263,7 +263,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 48 h o 2 días (hábiles según el convenio) desde la recepción; sin multa del anexo IV, pero sin citación se pierde el derecho a reembolso
 - Criterio de aceptación: Una demanda o reclamo vinculado a un suceso con operador de pasajeros abre un reloj con el plazo y el calendario del convenio (48 h corridas o 2 días hábiles) y se cumple con el aviso enviado con copia adjunta y constancia
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-030 · Denuncia del siniestro a la aseguradora en 24 horas
 
