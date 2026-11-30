@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CARGOS, CLAIM_CARGOS } from "./cargos.ts";
 import { ROLES } from "./permisos.ts";
-import { USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
+import { USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { CLAIMS_DE_ALCANCE, usuarioDesdeClaims } from "./verificador.ts";
 
 // El realm de desarrollo (keycloak/realm-crm.json) es lo que importa Keycloak en `docker compose`. Este test lo
@@ -84,6 +85,30 @@ describe("realm de desarrollo crm", () => {
   it("REQ-PLA-006: los usuarios de ejemplo (concesionario, subcontratista de ramal, operador, CNRT) dan el usuario esperado", () => {
     const porNombre = Object.fromEntries(realm.users.map((u) => [u.username, u]));
     for (const [nombre, esperado] of Object.entries(USUARIOS_DE_EJEMPLO)) {
+      const delRealm = porNombre[nombre];
+      expect(delRealm, `falta el usuario ${nombre} en el realm`).toBeDefined();
+      if (delRealm) expect(usuarioDesdeClaims(claimsDe(delRealm))).toEqual(esperado);
+    }
+  });
+
+  it("el cliente web emite los cargos en un claim multivaluado propio, que lee el verificador (ADR 0013)", () => {
+    const mapper = mappersDeLaWeb.find((m) => m.config["claim.name"] === CLAIM_CARGOS);
+    expect(mapper?.protocolMapper).toBe("oidc-usermodel-attribute-mapper");
+    expect(mapper?.config).toMatchObject({
+      "user.attribute": "cargos",
+      multivalued: "true",
+      "access.token.claim": "true",
+    });
+  });
+
+  it("los cargos no son roles del realm: ningún rol se llama como un cargo", () => {
+    const roles = realm.roles.realm.map((r) => r.name);
+    for (const cargo of Object.keys(CARGOS)) expect(roles).not.toContain(cargo);
+  });
+
+  it("los usuarios de ejemplo con cargo dan el usuario esperado, con su cargo y su línea", () => {
+    const porNombre = Object.fromEntries(realm.users.map((u) => [u.username, u]));
+    for (const [nombre, esperado] of Object.entries(USUARIOS_CON_CARGO)) {
       const delRealm = porNombre[nombre];
       expect(delRealm, `falta el usuario ${nombre} en el realm`).toBeDefined();
       if (delRealm) expect(usuarioDesdeClaims(claimsDe(delRealm))).toEqual(esperado);

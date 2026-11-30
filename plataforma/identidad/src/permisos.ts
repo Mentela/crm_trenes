@@ -5,6 +5,7 @@
 // exigen por nombre (`administracion`, `datos_reservados`) y que no dan acceso por sí solos a ningún recurso.
 
 import { noEncontrado, prohibido } from "@crm/nucleo";
+import type { CargoOcupado } from "./cargos.ts";
 
 export type Accion = "leer" | "escribir";
 
@@ -78,6 +79,11 @@ export type Usuario = {
   empresa: string;
   roles: readonly Rol[];
   alcance: Alcance;
+  /**
+   * Cargos funcionales que ocupa (ADR 0013), aparte de los roles: no dan acciones ni alcance, solo habilitan a firmar
+   * por el cargo (`ocupaCargo`). El verificador siempre los trae; es opcional para los usuarios armados a mano.
+   */
+  cargos?: readonly CargoOcupado[];
 };
 
 /** Lo mínimo que hace falta saber de un recurso para autorizar: de qué empresa es y dónde está. */
