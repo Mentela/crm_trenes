@@ -12,6 +12,8 @@ import { colaDeLaWeb } from "./pwa/cola.ts";
 import { registrarServiceWorker } from "./pwa/registro.ts";
 import { avisarVersionNueva } from "./pwa/version.ts";
 import { alVencerLaSesion, router } from "./rutas.tsx";
+import { sesionDelCliente } from "./sesion/cliente.ts";
+import { olvidarRolNoHabilitado } from "./sesion/rolNoHabilitado.ts";
 import { configuracionDelEntorno, crearGestor, Sesion } from "./sesion/sesion.ts";
 
 const clienteDeConsultas = new QueryClient({
@@ -22,17 +24,15 @@ async function arrancar(raiz: HTMLElement) {
   // La sesión se carga antes del primer render: las guardas de ruta la leen al resolver la primera dirección.
   const sesion = await Sesion.crear(crearGestor(configuracionDelEntorno()));
 
-  conectarSesion({
-    token: () => sesion.tokenDeAcceso(),
-    renovar: () => sesion.renovar(),
-    alVencer: () => void sesion.vencer(),
-  });
+  // El 401 que no se renueva vence la sesión; el 403 de rol reservado no habilitado solo avisa (T1-109).
+  conectarSesion(sesionDelCliente(sesion));
 
   sesion.suscribir((evento) => {
     // Sin sesión no queda nada en caché (ni avisos a la vista) que otra cuenta pueda ver en esta pestaña.
     if (!sesion.usuario()) {
       clienteDeConsultas.clear();
       limpiarAvisos();
+      olvidarRolNoHabilitado();
     }
     if (evento === "vencida") void alVencerLaSesion();
   });
