@@ -96,12 +96,13 @@ test("login con el usuario de ejemplo del concesionario y logout", async ({ page
 });
 
 test("REQ-PLA-006: el usuario CNRT no ve acciones de escritura", async ({ page }) => {
-  await page.goto("/modulos/sucesos");
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
+  await page.goto("/modulos/erp");
   await ingresarComo(page, "cnrt");
 
   // Vuelve a la ruta que había pedido, sin la acción de alta.
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Integración con el ERP");
   await expect(page.getByText("Sin habilitar")).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo registro" })).toHaveCount(0);
   const usuario = await quienSoy(page);
@@ -110,22 +111,22 @@ test("REQ-PLA-006: el usuario CNRT no ve acciones de escritura", async ({ page }
   if (esTelefono(page)) await page.keyboard.press("Escape");
 
   // Aunque llegue a la ruta de escritura con un enlace, la guarda por rol le muestra solo lectura.
-  await page.goto("/modulos/sucesos/nuevo");
+  await page.goto("/modulos/erp/nuevo");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tu acceso es de solo lectura");
   await expect(page.getByText(/técnico 10\.2/)).toBeVisible();
   await page.getByRole("link", { name: "Volver al módulo" }).click();
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 });
 
 test("REQ-PLA-006: el concesionario ve la acción de alta y llega a su ruta", async ({ page }) => {
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   await ingresarComo(page, "concesionario");
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
   await page.getByRole("link", { name: "Nuevo registro" }).click();
-  await expect(page).toHaveURL(/\/modulos\/sucesos\/nuevo$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nuevo registro · Sucesos y emergencias");
+  await expect(page).toHaveURL(/\/modulos\/erp\/nuevo$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nuevo registro · Integración con el ERP");
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 });

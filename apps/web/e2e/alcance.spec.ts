@@ -57,8 +57,9 @@ const migas = (page: Page) => page.getByRole("navigation", { name: "Ruta de nave
 const habilitadas = (page: Page) => lista(page).locator('[role="option"]:not([aria-disabled="true"])');
 
 test("se elige línea con el teclado, lo leen las migas y la página, y se recuerda al recargar", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await ingresarComo(page, "concesionario");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   let lateral = await barra(page);
   const boton = disparador(lateral);
   await expect(boton).toHaveAccessibleName("Alcance: Todas las líneas Todos los ramales");
@@ -96,7 +97,7 @@ test("se elige línea con el teclado, lo leen las migas y la página, y se recue
   // La página y las migas leen el mismo alcance.
   await expect(page.getByRole("main")).toContainText("Va a mostrar lo de San Martín");
   if (!esTelefono(page)) {
-    await expect(migas(page).getByRole("listitem")).toHaveText(["San Martín", "Sucesos y emergencias"]);
+    await expect(migas(page).getByRole("listitem")).toHaveText(["San Martín", "Integración con el ERP"]);
   }
 
   await page.reload();
@@ -139,7 +140,7 @@ test("REQ-PLA-006: la CNRT ve las tres líneas y, sin el listado de la red, el m
 
 test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal C3", async ({ page }) => {
   await ingresarComo(page, "subcontratista");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   const boton = disparador(await barra(page));
   await expect(boton).toHaveAccessibleName("Alcance: Belgrano Ramal C3");
   await boton.click();
