@@ -28,6 +28,14 @@ export {
   versionesDelSegmento,
 } from "./capas.ts";
 export {
+  BAJA_POR_CIERRE_DE_CRUCE,
+  bajaPorCierreDeCruce,
+  type MensajeRechazado,
+  type MotivoDeRechazo,
+  mensajesRechazados,
+  type ResultadoDelCierre,
+} from "./cierreDeCruce.ts";
+export {
   cambiarCondicionLegalDePasoANivel,
   condicionesLegalesALaFecha,
   historiaLegalDelPasoANivel,
