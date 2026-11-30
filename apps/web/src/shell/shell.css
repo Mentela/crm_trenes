@@ -417,6 +417,29 @@
   color: var(--tenue);
 }
 
+/* El aviso de los ramales debajo de la lista (T1-63): cargando, error con «Reintentar», sin ramales o elegir línea. */
+.selector__aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1);
+  padding-top: var(--esp-1-5);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.selector__aviso .selector__motivo {
+  flex: 1 1 100%;
+  padding-left: var(--esp-2);
+}
+
+.selector__aviso--error .selector__motivo {
+  color: var(--tinta-2);
+}
+
+.selector__reintentar {
+  margin: 0 var(--esp-2) var(--esp-1-5);
+}
+
 .selector__vacio {
   margin: 0;
   padding: var(--esp-2) var(--esp-2) var(--esp-1-5);
