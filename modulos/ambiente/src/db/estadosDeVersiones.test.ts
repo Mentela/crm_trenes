@@ -156,4 +156,63 @@ describe("ciclo de una versión de la línea de base en la base", () => {
     });
     await resolver(version, "aprobada", "2027-02-08");
   });
+
+  /** Registra la presentación de la versión sin pasarla a «presentada» (lo que haría un SQL a mano). */
+  const soloLaPresentacion = (version: string, presentadaEn = PRESENTADA_EN) =>
+    base.pool.query(
+      `insert into ambiente.presentaciones_ac
+         (id, empresa_id, objeto, linea, version_linea_base_id, numero, huella, presentada_en, medio, referencia,
+          registrada_por, conservar_hasta)
+       values ($1, $2, 'linea_de_base', 'belgrano', $3, 1, repeat('a', 64), $4, 'mesa_de_entradas', 'Nota 1/27',
+         'usuario:u', '2087-02-28')`,
+      [`pre_${uuid()}`, `empresa-${version}`, version, presentadaEn],
+    );
+
+  const presentadaEnDe = async (version: string) =>
+    (await base.pool.query("select presentada_en from ambiente.versiones_linea_base where id = $1", [version])).rows[0]
+      ?.presentada_en;
+
+  it("REQ-AMB-003: el acto de la AC exige la versión «presentada», no solo la presentación registrada (T1-122)", async () => {
+    const version = await congelada();
+    await soloLaPresentacion(version);
+    await expect(resolver(version, "aprobada")).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("no está presentada"),
+    });
+    expect(await estadoDe(version)).toBe("congelada");
+  });
+
+  it("REQ-AMB-003: la fecha de presentación se fija solo al pasar la versión a «presentada» (T1-122)", async () => {
+    // Con la presentación registrada pero sin cambiar el estado: la versión seguiría «congelada» con fecha.
+    const version = await congelada();
+    await soloLaPresentacion(version);
+    await expect(
+      base.pool.query("update ambiente.versiones_linea_base set presentada_en = $2 where id = $1", [
+        version,
+        PRESENTADA_EN,
+      ]),
+    ).rejects.toMatchObject({ code: "23514", message: expect.stringContaining("al presentar la versión") });
+    expect(await presentadaEnDe(version)).toBeNull();
+
+    // Tampoco «presentada» sin la fecha.
+    await expect(cambiarEstado(version, "presentada")).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("al presentar la versión"),
+    });
+    expect(await estadoDe(version)).toBe("congelada");
+  });
+
+  it("REQ-AMB-003: la fecha de presentación, una vez fijada, no se borra ni cambia (T1-122)", async () => {
+    const version = await congelada();
+    await presentar(version);
+    await expect(
+      base.pool.query("update ambiente.versiones_linea_base set presentada_en = null where id = $1", [version]),
+    ).rejects.toMatchObject({ code: "42501", message: expect.stringContaining("ya se presentó") });
+    await resolver(version, "observada");
+    await cambiarEstado(version, "observada");
+    await expect(
+      base.pool.query("update ambiente.versiones_linea_base set presentada_en = null where id = $1", [version]),
+    ).rejects.toMatchObject({ code: "42501" });
+    expect(await presentadaEnDe(version)).not.toBeNull();
+  });
 });

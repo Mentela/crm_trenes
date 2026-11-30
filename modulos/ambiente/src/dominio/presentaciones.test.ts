@@ -43,6 +43,19 @@ describe("presentación a la AC", () => {
     ).toEqual(["presentadaEn"]);
   });
 
+  it("REQ-AMB-003: la zona horaria va de -12:00 a +14:00, mirando el signo (T1-122)", () => {
+    // Mismo día de entrega en distintas zonas; ninguno futuro ni anterior al congelamiento.
+    const contexto = { ahora: AHORA, desde: "2027-02-01T09:00:00-03:00" };
+    const faltas = (presentadaEn: string) => campos(erroresDePresentacion(presentacion({ presentadaEn }), contexto));
+    expect(faltas("2027-02-05T10:30:00-12:00")).toEqual([]);
+    expect(faltas("2027-02-05T10:30:00+14:00")).toEqual([]);
+    expect(faltas("2027-02-05T10:30:00-13:00")).toEqual(["presentadaEn"]);
+    expect(faltas("2027-02-05T10:30:00-14:00")).toEqual(["presentadaEn"]);
+    expect(faltas("2027-02-05T10:30:00-12:01")).toEqual(["presentadaEn"]);
+    expect(faltas("2027-02-05T10:30:00+15:00")).toEqual(["presentadaEn"]);
+    expect(faltas("2027-02-05T10:30:00+14:01")).toEqual(["presentadaEn"]);
+  });
+
   it("REQ-AMB-004: sin el medio del catálogo ni la constancia (número de nota o expediente) no se registra", () => {
     const errores = erroresDePresentacion(presentacion({ medio: "paloma", referencia: "  " }), {
       ahora: AHORA,

@@ -23,7 +23,7 @@ export type DatosDePresentacion = {
 };
 
 const ISO_CON_ZONA =
-  /^(?<fecha>\d{4}-\d{2}-\d{2})T(?<hora>\d{2}):(?<minuto>\d{2})(:(?<segundo>\d{2})(\.\d+)?)?(Z|[+-](?<zonaHora>\d{2}):(?<zonaMinuto>\d{2}))$/;
+  /^(?<fecha>\d{4}-\d{2}-\d{2})T(?<hora>\d{2}):(?<minuto>\d{2})(:(?<segundo>\d{2})(\.\d+)?)?(Z|(?<zonaSigno>[+-])(?<zonaHora>\d{2}):(?<zonaMinuto>\d{2}))$/;
 
 /**
  * El instante de una fecha y hora ISO 8601 con zona que existe en el calendario, o null. `new Date` corre al día
@@ -34,10 +34,11 @@ function instanteValido(texto: string): Date | null {
   if (!partes?.fecha || !fechaValida(partes.fecha)) return null;
   const menorQue = (valor: string | undefined, tope: number) => valor === undefined || Number(valor) < tope;
   if (!(menorQue(partes.hora, 24) && menorQue(partes.minuto, 60) && menorQue(partes.segundo, 60))) return null;
-  // Las zonas horarias van de -12:00 a +14:00.
-  if (!menorQue(partes.zonaMinuto, 60) || Number(partes.zonaHora ?? 0) * 60 + Number(partes.zonaMinuto ?? 0) > 840) {
-    return null;
-  }
+  // Las zonas horarias van de -12:00 a +14:00, con su signo (T1-122).
+  if (!menorQue(partes.zonaMinuto, 60)) return null;
+  const desfase =
+    (partes.zonaSigno === "-" ? -1 : 1) * (Number(partes.zonaHora ?? 0) * 60 + Number(partes.zonaMinuto ?? 0));
+  if (desfase < -12 * 60 || desfase > 14 * 60) return null;
   const instante = new Date(texto);
   return Number.isNaN(instante.getTime()) ? null : instante;
 }
