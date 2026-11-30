@@ -1,17 +1,42 @@
 // Plugin de Fastify de identidad (ADR 0004). Toda ruta declara su permiso en `config.permiso`:
 //   app.get("/sucesos/:id", { config: { permiso: { accion: "leer", recurso: "suceso" } } }, handler)
 //   app.get("/salud", { config: { permiso: "publico" } }, handler)
+//   app.get("/exportacion", { config: { permiso: { rol: "administracion", recurso: "exportacion" } } }, handler)
 // Una ruta sin permiso declarado lanza al registrarse. El plugin autentica (401), comprueba que algún rol permite
-// la acción (403) y audita las consultas de los roles con consulta auditada (CNRT, técnico 10.2). El alcance sobre
+// la acción (403) y audita las consultas de los roles con consulta auditada (CNRT, técnico 10.2). Una ruta que exige
+// un rol reservado por nombre (`administracion`, `datos_reservados`) pide además ese rol (403) y audita cada uso,
+// con cualquier acción (técnico 9.2.6, Ley 25.326); la acción, si no se declara, es leer. El alcance sobre
 // el recurso concreto (empresa, línea y ramal) lo aplica la capa de aplicación con `exigir()` o `filtroDeAlcance()`.
+// Con `asignacionesDeRed`, el alcance por ramal de los subcontratistas de ramal se achica a lo que les asigna la red
+// ferroviaria, consultada una vez por request al armar `usuario.alcance` (ADR 0009 §4, REQ-RED-006).
 
-import { aProblema, ErrorDeDominio, prohibido } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
-import { ACCIONES, type Accion, consultaAuditada, rolPermite, type Usuario } from "./permisos.ts";
+import {
+  ALCANCE_VACIO,
+  type AsignacionesDeRed,
+  alcanceSegunRed,
+  type Conexion,
+  sonRamalesAsignados,
+} from "./asignaciones.ts";
+import {
+  ACCIONES,
+  type Accion,
+  consultaAuditada,
+  esRolReservado,
+  type RolReservado,
+  rolPermite,
+  tieneRol,
+  type Usuario,
+} from "./permisos.ts";
 import type { Verificador } from "./verificador.ts";
 import { noAutenticado } from "./verificador.ts";
 
-export type PermisoDeRuta = "publico" | { accion: Accion; recurso: string };
+export type PermisoDeRuta =
+  | "publico"
+  | { accion: Accion; recurso: string }
+  /** Ruta reservada: exige el rol por nombre además de uno que permita la acción (por omisión, leer). */
+  | { rol: RolReservado; accion?: Accion; recurso: string };
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -23,7 +48,13 @@ declare module "fastify" {
   }
 }
 
-/** Lo que se audita de cada consulta de la CNRT. `url` va sin query string: no se guardan datos que viajen ahí. */
+/** Por qué se audita: una consulta de la CNRT o el uso de una ruta reservada. */
+export type MotivoDeAuditoria = "consulta-cnrt" | RolReservado;
+
+/**
+ * Lo que se audita de cada consulta de la CNRT y de cada uso de una ruta reservada. `url` va sin query string: no se
+ * guardan datos que viajen ahí. `momento` es la hora del uso.
+ */
 export type ConsultaAuditable = {
   usuario: Usuario;
   metodo: string;
@@ -31,20 +62,81 @@ export type ConsultaAuditable = {
   url: string;
   recurso: string;
   traceId: string;
+  motivo: MotivoDeAuditoria;
+  momento: Date;
 };
 
 export type OpcionesIdentidad = {
   verificar: Verificador;
   /** Obligatoria: la app la conecta con la auditoría. Si falla, la consulta no se responde. */
   auditarConsulta: (consulta: ConsultaAuditable) => Promise<void>;
+  /** Alcance por ramal derivado de la red (ADR 0009 §4). Sin esto, el alcance es el del token. */
+  asignacionesDeRed?: OpcionesAsignacionesDeRed;
+  /** De dónde sale el `momento` de lo auditado. Por omisión, el reloj del sistema. */
+  reloj?: Reloj;
 };
+
+export type OpcionesAsignacionesDeRed = {
+  /** La implementación de `modulos/red-ferroviaria`, inyectada por la app. */
+  asignaciones: AsignacionesDeRed;
+  /** El ejecutor con el que la implementación lee (el `Kysely` de la app). */
+  conexion: Conexion;
+  /** De dónde sale la fecha de vigencia de la consulta. Por omisión, el reloj del sistema. */
+  reloj?: Reloj;
+  /** Tope de espera de la consulta; al vencer, el alcance queda vacío. Por omisión, 2 segundos. */
+  timeoutMs?: number;
+};
+
+/**
+ * Empresas cuyo alcance por ramal se deriva de la red: los subcontratistas de ramal (contrato 21.1 y 21.2). Con
+ * otro rol además, igual se deriva: la red solo achica el alcance, así que ante la duda se restringe.
+ */
+const alcanceDeRedPara = (usuario: Usuario) => usuario.roles.includes("subcontratista");
+
+/** Achica el alcance del usuario a lo que le asigna la red. Si la consulta falla, el alcance queda vacío. */
+async function conAlcanceDeRed(
+  request: FastifyRequest,
+  usuario: Usuario,
+  opciones: OpcionesAsignacionesDeRed,
+): Promise<Usuario> {
+  const fecha = (opciones.reloj ?? relojDelSistema).ahora();
+  let tope: NodeJS.Timeout | undefined;
+  try {
+    const vencida = new Promise<never>((_, rechazarTope) => {
+      tope = setTimeout(
+        () => rechazarTope(new Error("las asignaciones de red no respondieron a tiempo")),
+        opciones.timeoutMs ?? 2000,
+      );
+    });
+    const consulta = opciones.asignaciones.ramalesAsignados(opciones.conexion, { empresa: usuario.empresa, fecha });
+    const asignados: unknown = await Promise.race([consulta, vencida]);
+    if (!sonRamalesAsignados(asignados)) throw new Error("respuesta mal formada de las asignaciones de red");
+    return { ...usuario, alcance: alcanceSegunRed(usuario.alcance, asignados) };
+  } catch (error) {
+    // Se niega, nunca se abre: sin la red no se sabe qué ramales le tocan.
+    request.log.error({ err: error, empresa: usuario.empresa }, "no se pudo derivar el alcance de la red");
+    return { ...usuario, alcance: ALCANCE_VACIO };
+  } finally {
+    clearTimeout(tope);
+  }
+}
 
 function esPermisoValido(permiso: unknown): permiso is PermisoDeRuta {
   if (permiso === "publico") return true;
   if (typeof permiso !== "object" || permiso === null) return false;
-  const { accion, recurso } = permiso as Record<string, unknown>;
-  return ACCIONES.includes(accion as Accion) && typeof recurso === "string" && recurso.length > 0;
+  const { accion, recurso, rol } = permiso as Record<string, unknown>;
+  if (typeof recurso !== "string" || recurso.length === 0) return false;
+  // Por nombre solo se exigen los roles reservados; el resto se expresa con la acción.
+  if (Object.hasOwn(permiso, "rol")) return esRolReservado(rol) && (accion === undefined || esAccion(accion));
+  return esAccion(accion);
 }
+
+const esAccion = (valor: unknown): valor is Accion => ACCIONES.includes(valor as Accion);
+
+const accionDe = (permiso: Exclude<PermisoDeRuta, "publico">): Accion => permiso.accion ?? "leer";
+
+const rolDe = (permiso: Exclude<PermisoDeRuta, "publico">): RolReservado | undefined =>
+  "rol" in permiso ? permiso.rol : undefined;
 
 const sinQuery = (url: string) => url.split("?")[0] ?? url;
 
@@ -66,7 +158,7 @@ const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
     if (!esPermisoValido(permiso)) {
       throw new Error(
         `La ruta ${String(ruta.method)} ${ruta.url} no declara un permiso válido en config.permiso ` +
-          `("publico" o { accion, recurso }) (ADR 0004)`,
+          `("publico", { accion, recurso } o { rol: "administracion" | "datos_reservados", accion?, recurso }) (ADR 0004)`,
       );
     }
   });
@@ -92,10 +184,19 @@ const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
       if (error instanceof ErrorDeDominio) return rechazar(request, reply, error, true);
       throw error;
     }
-    if (!rolPermite(usuario, permiso.accion)) return rechazar(request, reply, prohibido(), true);
+    const accion = accionDe(permiso);
+    const rolExigido = rolDe(permiso);
+    if (!rolPermite(usuario, accion)) return rechazar(request, reply, prohibido(), true);
+    if (rolExigido && !tieneRol(usuario, rolExigido)) return rechazar(request, reply, prohibido(), true);
+    if (opciones.asignacionesDeRed && alcanceDeRedPara(usuario)) {
+      usuario = await conAlcanceDeRed(request, usuario, opciones.asignacionesDeRed);
+    }
 
     request.usuario = usuario;
-    if (permiso.accion === "leer" && consultaAuditada(usuario)) {
+    // Una ruta reservada se audita en cada uso; si además es una consulta de la CNRT, una sola vez.
+    const motivo: MotivoDeAuditoria | undefined =
+      rolExigido ?? (accion === "leer" && consultaAuditada(usuario) ? "consulta-cnrt" : undefined);
+    if (motivo) {
       await opciones.auditarConsulta({
         usuario,
         metodo: request.method,
@@ -103,6 +204,8 @@ const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
         url: sinQuery(request.url),
         recurso: permiso.recurso,
         traceId: request.id,
+        motivo,
+        momento: (opciones.reloj ?? relojDelSistema).ahora(),
       });
     }
   });

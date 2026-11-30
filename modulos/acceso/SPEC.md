@@ -1,13 +1,13 @@
 # Módulo de acceso abierto y operadores
 
-Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en el RNOF con su marca de vinculación, sus solicitudes de acceso a la red y los convenios de circulación que las instrumentan, con el reloj de 60 días para firmarlos. Después suma el procedimiento y el convenio modelo versionados (T1-80), la capacidad, las ventanas y la fiscalización de los operadores. Requisitos: [plan/requisitos/ACC.md](../../plan/requisitos/ACC.md). Fuentes: contrato 1.1.1.115, 5.2.2, 5.2.4, 7.2.1.1, 7.2.3.4 y 7.2.5.1; técnico 2.1.1.8 y 5.1 a 5.4; circular 4, modificación 1.
+Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en el RNOF con su marca de vinculación, sus solicitudes de acceso a la red y los convenios de circulación que las instrumentan, con el reloj de 60 días para firmarlos; el procedimiento de solicitud y el convenio modelo versionados ante la AR, con el silencio de 15 días hábiles, los convenios a ajustar y la lista de pendientes de la transición (T1-80). Después suma la capacidad, las ventanas y la fiscalización de los operadores. Requisitos: [plan/requisitos/ACC.md](../../plan/requisitos/ACC.md). Fuentes: contrato 1.1.1.115, 5.2.2, 5.2.4, 7.2.1.1, 7.2.3.4 y 7.2.5.1; técnico 2.1.1.8 y 5.1 a 5.4; circular 4, modificación 1.
 
 ## Estructura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`) y conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`) y conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`) |
 | `src/http/` | `crearPluginDeAcceso(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías por ahora) |
@@ -28,7 +28,12 @@ Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en e
 - **Inscripción vigente**: rige desde `inscriptoEl` hasta `venceEl` inclusive. Una solicitud de una empresa sin operador dado de alta, con el alta sin confirmar o sin inscripción vigente a la fecha **se recibe**, pero aprobarla es un 422 `operador-sin-inscripcion-vigente`; su rechazo lleva el motivo `sin-inscripcion-vigente` y el fundamento cita la falta.
 - **Solicitud** (técnico 5.4.1): la presenta un usuario con rol `operador` (o `concesionario`, si la concesionaria se inscribió como operador). La empresa del operador sale del usuario autenticado, nunca del cuerpo; la línea tiene que estar en su alcance (404 si no) y en la red. Se aprueba o se rechaza una sola vez (409 después); la base no deja que una solicitud resuelta cambie.
 - **Reloj de 60 días** (técnico 5.4.2.1): aprobar abre un reloj de 60 días corridos (`@crm/plazos`, vence al final del día 60 en hora argentina). Lo cumple el registro del convenio, con la fecha de la firma de la segunda parte: firmado hasta el día 60, a tiempo; después, cumplido tarde. La solicitud lo muestra en `plazoDelConvenio` (`en_curso`, `por_vencer`, `vencido` o `cumplido`, y `aTiempo`).
-- **Convenio** (contrato 7.2.5.1; técnico 2.1.1.8 y 5.4.2.3): de una solicitud aprobada, uno solo, firmado por las dos partes con su fecha (no antes de la aprobación ni después de hoy), con las cláusulas de acceso, seguridad y mantenimiento, peaje y resolución de conflictos, y la versión del convenio modelo que usa (`modeloVersion`, un dato hasta que T1-80 versione el modelo). Las faltas salen juntas en un 422 `convenio-invalido`. Firmado en la transición (antes de la TdP), rige desde la TdP (contrato 5.2.2 inc. 4 y 5.2.4); si no, desde su firma. La base no deja modificarlo.
+- **Convenio** (contrato 7.2.5.1; técnico 2.1.1.8 y 5.4.2.3): de una solicitud aprobada, uno solo, firmado por las dos partes con su fecha (no antes de la aprobación ni después de hoy), con las cláusulas de acceso, seguridad y mantenimiento, peaje y resolución de conflictos, y una versión existente del convenio modelo (`modeloVersionId`; la respuesta trae además `modeloVersion`, `v1`, `v2`…). Las faltas salen juntas en un 422 `convenio-invalido`. Firmado en la transición (antes de la TdP), rige desde la TdP (contrato 5.2.2 inc. 4 y 5.2.4); si no, desde su firma. La base no deja modificarlo.
+- **Procedimiento de solicitud y convenio modelo** (REQ-ACC-002 y REQ-ACC-003; contrato 5.2.1 inc. 5, 7.2.3.1 y 7.2.3.2; técnico 2.1.1.8 y 5.4.2.3): dos documentos únicos de la concesión (no por operador ni por línea), con versiones numeradas por documento: `borrador` → `presentada` (fecha y constancia de la presentación ante la AR, no posterior a hoy) → `aprobada` (fecha y acto de aprobación, no antes de la presentación ni después de hoy) → `reemplazada`; o, desde `presentada`, `observada` o `rechazada` (respuesta de la AR con su fecha, no antes de la presentación ni después de hoy, y su constancia), que son finales: no rigen ni se aprueban, y el cambio es una versión nueva. Hay a lo sumo una aprobada y una presentada por documento: aprobar una versión reemplaza a la aprobada anterior y presentar una reemplaza a la presentada pendiente. Un cambio es una versión nueva que no rige hasta su aprobación; el contenido de una versión (título, referencia del texto y resumen de cambios) no cambia. Son textos con efecto legal: el sistema registra su trámite y el texto lo aprueba una persona.
+- **Silencio de la AR** (técnico 5.4.2.3): presentar una versión del modelo abre un reloj de 15 días hábiles (calendario administrativo de `@crm/plazos`: sin fines de semana ni feriados nacionales), contados desde el día siguiente; su último día se guarda al presentar (`silencio_vence_el`). Una aprobación, una observación o un rechazo de la AR hasta el último día cortan el silencio (`aprobada_en_plazo`, `observada_en_plazo`, `rechazada_en_plazo`), y también un reemplazo, que cuenta desde la presentación de la versión nueva ante la AR (`reemplazo.reemplazadaEl`), no desde el día en que se cargó (`reemplazo.reemplazadaEn`). Vencido sin nada de eso, la versión queda «utilizable por silencio» desde el día siguiente (`silencio.estado = utilizable_por_silencio`, `silencio.utilizableDesde`), y lo sigue siendo como hecho aunque después se apruebe, se observe, se rechace o se reemplace. Una versión rige (`vigente`) si está aprobada o, del modelo, si está presentada con el silencio vencido: una respuesta tardía de la AR la deja de hacer regir desde que se registra («Interpretación: validar con el asesor»: el pliego no dice qué efecto tiene). Una fecha de presentación mal cargada no se edita: se presenta una versión nueva con `correccion` (el motivo), que reemplaza a la presentada pendiente desde la propia presentación de esta, así que nunca fue utilizable por silencio; sin presentada pendiente, 409.
+- **Solicitud y procedimiento**: cada solicitud guarda la versión aprobada vigente del procedimiento al recibirla (`procedimientoVersion`, o `null` si no había ninguna aprobada).
+- **Convenios a ajustar** (técnico 5.4.2.3): un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando hay otra aprobada, salvo que su versión haya sido utilizable por silencio y la aprobada sea anterior (de número menor): se firmó con el modelo que regía y solo se ajusta al que se apruebe después; trae `ajuste` (`firmadoCon` y `aprobado`, con id y número) y sale en `GET /acceso/convenios?aAjustar=true` hasta registrar la adenda (`POST /acceso/convenios/:id/adendas`), que lleva la versión aprobada vigente, su fecha (no antes del convenio ni de la aprobación del modelo, ni después de hoy) y su referencia. Un convenio que no está a ajustar no admite la adenda (409).
+- **Pendientes de la transición** (anexo IV 5.5): `GET /acceso/pendientes-de-transicion` lista el procedimiento y el modelo hasta registrar la presentación de alguna versión; desde la TdP sin presentación, cada uno trae `atraso` con los días (cada día empezado, el de la TdP incluido) y la exposición de 1.000 UP por día («Interpretación: validar con el asesor»: el anexo no dice si cuenta la presentación o la aprobación; se toma la presentación, porque la aprobación no condiciona la TdP, contrato 5.2.3).
 
 ## Separación de funciones
 
@@ -41,6 +46,8 @@ Si el operador es la propia concesionaria (`operadorEmpresaId` igual a `concesio
 - aprobar, rechazar y registrar el convenio de una solicitud los hace un usuario concesionario distinto de quien la cargó (403 `misma-persona`).
 
 Es una regla de conflicto de interés en el acceso abierto: la valida una persona en la PR de T1-59.
+
+Las versiones del procedimiento y del modelo las crea, presenta, aprueba y responde un usuario con rol `concesionario` de la empresa de la concesionaria (un operador o un subcontratista reciben 403, y un usuario concesionario de otra empresa con la concesionaria en su alcance, también). La versión vigente la lee cualquier usuario autenticado; un borrador, una presentada sin silencio vencido o una reemplazada, solo un concesionario con la concesionaria en su alcance, sin restricción de línea ni ramal (si no, 404). La adenda de ajuste sigue la misma separación de funciones que el convenio. La lista de pendientes de la transición es del concesionario (403 para los demás roles).
 
 ## Rutas
 
@@ -56,9 +63,18 @@ Es una regla de conflicto de interés en el acceso abierto: la valida una person
 | `GET /acceso/solicitudes/:id` | leer `acceso.solicitud` | Detalle con el reloj de 60 días; 404 si es de otro operador |
 | `POST /acceso/solicitudes/:id/aprobacion` | escribir `acceso.solicitud` | Aprueba y abre el reloj |
 | `POST /acceso/solicitudes/:id/rechazo` | escribir `acceso.solicitud` | Rechaza con su motivo (`fundamento` en el cuerpo) |
-| `GET /acceso/convenios` | leer `acceso.convenio` | Listado por alcance y `linea`, paginado por id |
+| `GET /acceso/convenios` | leer `acceso.convenio` | Listado por alcance, `linea` y `aAjustar`, paginado por id |
 | `POST /acceso/convenios` | escribir `acceso.convenio` | Registra el convenio firmado de una solicitud aprobada |
-| `GET /acceso/convenios/:id` | leer `acceso.convenio` | Detalle con su plazo; 404 si es de otro operador |
+| `GET /acceso/convenios/:id` | leer `acceso.convenio` | Detalle con su plazo, su ajuste y sus adendas; 404 si es de otro operador |
+| `POST /acceso/convenios/:id/adendas` | escribir `acceso.convenio` | Adenda que ajusta el convenio al modelo aprobado |
+| `GET /acceso/procedimiento/versiones` | leer `acceso.procedimiento` | Versiones por `estado`, paginadas por id (los demás roles, solo la vigente) |
+| `POST /acceso/procedimiento/versiones` | escribir `acceso.procedimiento` | Versión nueva en borrador |
+| `GET /acceso/procedimiento/versiones/:id` | leer `acceso.procedimiento` | Una versión; 404 si no es vigente y el usuario no es el concesionario |
+| `POST /acceso/procedimiento/versiones/:id/presentacion` | escribir `acceso.procedimiento` | Presentación ante la AR con fecha y constancia |
+| `POST /acceso/procedimiento/versiones/:id/aprobacion` | escribir `acceso.procedimiento` | Aprobación con fecha y acto |
+| `POST /acceso/procedimiento/versiones/:id/respuesta` | escribir `acceso.procedimiento` | Respuesta de la AR que observa o rechaza la presentada, con fecha y constancia |
+| `… /acceso/convenio-modelo/versiones …` | `acceso.convenio-modelo` | Las mismas seis rutas para el convenio modelo; la presentación abre el silencio de 15 DH |
+| `GET /acceso/pendientes-de-transicion` | leer `acceso.transicion` | Procedimiento y modelo sin presentar, con el atraso desde la TdP |
 
 Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_id` y `linea` (contrato 7.2.10.2): el operador ve lo suyo. El acceso abierto no se asigna por ramal, así que un usuario restringido a ramales no ve estos registros. Las rutas por id cargan el registro y llaman `exigir(usuario, accion, { tipo, id, empresa: operadorEmpresaId, linea })` antes de leer o escribir.
 
@@ -66,7 +82,8 @@ Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_i
 
 - Toda tabla rechaza `DELETE` y `TRUNCATE` en la base (`acceso.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y esa columna.
 - Cada tabla lleva `empresa_id` (empresa del usuario que registró), `operador_empresa_id` y `linea`, con índice (contrato 7.2.10.2). La base rechaza el cambio de cualquiera de los tres (`acceso.empresas_inmutables()`), el cambio de una solicitud resuelta (`acceso.solicitud_resuelta_inmutable()`) y cualquier `UPDATE` del historial de la marca o de un convenio (`acceso.rechazar_cambio()`). Las reglas de la marca (causa si y solo si vinculado; la concesionaria, vinculada por ser el concesionario) y las cláusulas del convenio también están como `check`.
-- `crm_app` tiene `select`, `insert` y `update` sobre operadores y solicitudes, y `select` e `insert` sobre vinculaciones y convenios.
+- `acceso.versiones` (migración `0003-procedimiento-y-convenio-modelo.sql`) lleva `empresa_id` con índice, sin operador ni línea porque los documentos son de toda la concesión; la base rechaza cambiar su contenido o los datos ya puestos de su presentación, aprobación o reemplazo, y que el estado retroceda (`acceso.version_inmutable()`), y no admite dos aprobadas ni dos presentadas del mismo documento (índices únicos parciales). `solicitudes.procedimiento_version_id` y `convenios.modelo_version_id` apuntan a ella; un convenio nuevo sin versión del modelo no entra (`modelo_versionado`, `not valid` para los anteriores a la migración). La migración `0004-respuesta-de-la-ar-y-fecha-del-reemplazo.sql` suma la respuesta de la AR (`respondida_el`, `resultado_de_respuesta`, `constancia_de_respuesta`, `respondida_por`), la fecha efectiva del reemplazo (`reemplazada_el`, completada para los reemplazos anteriores con la presentación o la aprobación de la versión nueva) y el motivo de una corrección (`correccion`); `version_inmutable()` también rechaza cambiarlos una vez puestos. `acceso.adendas` repite la empresa del operador y la línea de su convenio con una clave foránea compuesta y no admite `UPDATE`.
+- `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes y versiones, y `select` e `insert` sobre vinculaciones, convenios y adendas.
 
 ## Eventos que publica
 
@@ -102,7 +119,7 @@ Reservados: ninguno.
 
 ### `acceso.solicitud-recibida` · versión 1
 
-Lo publica cada solicitud de acceso. Datos: los campos comunes más `solicitudId`, `recibidaEn` y `conservarHasta`.
+Lo publica cada solicitud de acceso. Datos: los campos comunes más `solicitudId`, `recibidaEn`, `procedimientoVersionId` (la versión aprobada del procedimiento con la que se tramita, o `null`; campo agregado por T1-80, compatible) y `conservarHasta`.
 
 Reservados: ninguno.
 
@@ -120,6 +137,40 @@ Reservados: ninguno.
 
 ### `acceso.convenio-registrado` · versión 1
 
-Lo publica el registro de un convenio de circulación firmado (REQ-ACC-005). Lo usan el peaje y la programación del tráfico. Datos: los campos comunes más `convenioId`, `solicitudId`, `operadorId`, `firmadoEl`, `vigenteDesde`, `modeloVersion`, `firmadoATiempo` (boolean: dentro de los 60 días) y `conservarHasta`.
+Lo publica el registro de un convenio de circulación firmado (REQ-ACC-005). Lo usan el peaje y la programación del tráfico. Datos: los campos comunes más `convenioId`, `solicitudId`, `operadorId`, `firmadoEl`, `vigenteDesde`, `modeloVersion` (`v1`, `v2`…), `modeloVersionId` (agregado por T1-80, compatible), `firmadoATiempo` (boolean: dentro de los 60 días) y `conservarHasta`.
+
+Reservados: ninguno.
+
+### Eventos de las versiones del procedimiento y del convenio modelo
+
+Las versiones son de toda la concesión: en lugar de los campos comunes llevan `versionId`, `empresaId` (la concesionaria), `documento` (`procedimiento` \| `convenio_modelo`) y `numero`.
+
+### `acceso.version-creada` · versión 1
+
+Lo publica el alta de una versión en borrador (REQ-ACC-002 y REQ-ACC-003). Datos: los de la versión más `conservarHasta`.
+
+Reservados: ninguno.
+
+### `acceso.version-presentada` · versión 1
+
+Lo publica la presentación de una versión ante la AR. Lo usan los avisos de la transición y del silencio de la AR. Datos: los de la versión más `presentadaEl`, `silencioVenceEl` (del modelo, el último de los 15 DH; del procedimiento, `null`) `reemplazaA` (ids de la presentada pendiente que reemplaza) y `correccion` (motivo, si corrige la fecha mal cargada de esa presentada; si no, `null`).
+
+Reservados: ninguno.
+
+### `acceso.version-aprobada` · versión 1
+
+Lo publica el registro del acto de aprobación. Lo usan los convenios a ajustar y la publicación de los textos vigentes. Datos: los de la versión más `aprobadaEl` y `reemplazaA` (la aprobada anterior, o `null`).
+
+Reservados: ninguno.
+
+### `acceso.version-respondida` · versión 1
+
+Lo publica el registro de la respuesta de la AR que observa o rechaza una versión presentada (REQ-ACC-003). Lo usan el seguimiento del convenio modelo y la publicación de los textos vigentes. Datos: los de la versión más `resultado` (`observada` o `rechazada`), `respondidaEl` y `enPlazo` (del modelo, si llegó dentro de los 15 días hábiles y cortó el silencio; del procedimiento, `null`).
+
+Reservados: ninguno.
+
+### `acceso.adenda-registrada` · versión 1
+
+Lo publica la adenda que ajusta un convenio al modelo aprobado (REQ-ACC-003). Datos: los campos comunes más `adendaId`, `convenioId`, `modeloVersionId`, `firmadaEl` y `conservarHasta`.
 
 Reservados: ninguno.

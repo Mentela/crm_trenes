@@ -24,7 +24,12 @@ import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
 import { superestructuraSinDato } from "./activosLineales.ts";
 import { huecosDeCapasALaFecha } from "./capas.ts";
-import { type ControlDeCalibracion, calibracionContraEstaciones } from "./eje.ts";
+import {
+  type CapaDeLaConcesion,
+  type ControlDeCalibracion,
+  calibracionContraEstaciones,
+  capaDeLaConcesion,
+} from "./eje.ts";
 import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
@@ -281,6 +286,31 @@ export async function fichaDelUsuario(
   const resultado = await ficha(conexion, pedida);
   if (pedida.ramal === undefined) await exigirRamal(conexion, usuario, resultado.ramal);
   return resultado;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Capa geográfica
+
+export type ConsultaDeCapa = { fecha: FechaCivil; linea?: string };
+
+/**
+ * La capa de la concesión a la fecha en WGS 84 (REQ-RED-024; circular 5, C62), solo con los tramos de los ramales que
+ * el usuario ve: un `Feature` por tramo con geometría, con su estado operativo (REQ-RED-005), y los tramos sin eje,
+ * sin calibrar o fuera del eje aparte. Una línea ajena responde 404.
+ */
+export async function capaDelUsuario(
+  conexion: Conexion,
+  usuario: Usuario,
+  consulta: ConsultaDeCapa,
+): Promise<CapaDeLaConcesion> {
+  exigirFecha(consulta?.fecha);
+  if (consulta.linea !== undefined) exigirLinea(usuario, consulta.linea);
+  const ramales = new Set((await ramalesVisibles(conexion, usuario, consulta.linea)).keys());
+  return capaDeLaConcesion(conexion, {
+    fecha: consulta.fecha,
+    ramales,
+    ...(consulta.linea === undefined ? {} : { linea: consulta.linea }),
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------

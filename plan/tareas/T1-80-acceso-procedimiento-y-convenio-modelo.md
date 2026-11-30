@@ -3,7 +3,7 @@ id: T1-80
 titulo: Acceso: procedimiento de solicitud y convenio modelo versionados, silencio de 15 días hábiles y convenios a ajustar
 etapa: 1
 modulo: modulos/acceso
-estado: lista
+estado: hecha
 depende: [T1-59]
 requisitos: [REQ-ACC-002, REQ-ACC-003, REQ-ACC-005]
 requiere_humano: true
@@ -35,3 +35,30 @@ Versionar el procedimiento de solicitud de acceso y el convenio modelo con su pr
 - Ajustada por la segunda revisión de la PR #40 (sesión principal): en la edición, `empresa_id` inmutable y la ubicación nueva también pasa por `exigir`.
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): separación de funciones (hallazgo: un operador podía crear y aprobar su propia versión del procedimiento).
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): el operador lee la versión aprobada vigente y no los borradores.
+
+### Plan (T1-80, sesión autónoma)
+
+1. Dominio puro (`dominio/versiones.ts`): estados, 15 DH con el calendario administrativo de `@crm/plazos`, «utilizable por silencio», validación de presentación y aprobación, regla de «a ajustar» y atraso desde la TdP (1.000 UP por día). Tests unitarios primero.
+2. Migración `0003`: tabla `versiones` (empresa, documento, número, estado, presentación, aprobación, reemplazo, `silencio_vence_el`), índices únicos parciales (una presentada y una aprobada por documento), trigger que congela el contenido y solo deja avanzar el estado; `solicitudes.procedimiento_version_id`; `convenios.modelo_version_id` con `check … not valid`; tabla `adendas`.
+3. Casos de uso (`aplicacion/versiones.ts`, cambios en `solicitudes.ts` y `convenios.ts`) con auditoría y evento en la transacción; rutas y esquemas; tests de integración (`http/versiones.test.ts`) contra la base real.
+4. SPEC.md, eventos en `contratos.ts`, `docs/arquitectura.md`, `pnpm verificar`.
+
+### Qué se hizo
+
+- Versiones del procedimiento (`/acceso/procedimiento/versiones`) y del convenio modelo (`/acceso/convenio-modelo/versiones`): alta en borrador, presentación con fecha y constancia, aprobación con fecha y acto; a lo sumo una aprobada vigente (la anterior queda reemplazada) y una presentada pendiente (una presentación nueva reemplaza a la pendiente). Crear, presentar y aprobar exigen el rol `concesionario` y la empresa de la concesionaria (403); la vigente la lee cualquier usuario autenticado y las demás solo el concesionario con la concesionaria en su alcance (404).
+- Modelo: presentar abre el reloj de 15 DH (sin fines de semana ni feriados nacionales); vencido sin aprobación queda «utilizable por silencio» con la fecha, y es vigente.
+- Cada solicitud guarda la versión aprobada del procedimiento con la que se tramitó (`procedimientoVersion`). El convenio se registra con `modeloVersionId`, que tiene que existir (antes era el texto libre `modeloVersion`; la respuesta sigue trayendo `modeloVersion` como `v1`, `v2`…). Un convenio firmado con una versión nunca aprobada queda «a ajustar» cuando hay otra aprobada: sale en `GET /acceso/convenios?aAjustar=true` con `ajuste` (firmado con / aprobado) hasta registrar la adenda (`POST /acceso/convenios/:id/adendas`).
+- `GET /acceso/pendientes-de-transicion` (solo concesionario): procedimiento y modelo hasta registrar su presentación; desde la TdP sin presentación, `atraso` con días y exposición en UP.
+- Eventos nuevos: `acceso.version-creada`, `acceso.version-presentada`, `acceso.version-aprobada` y `acceso.adenda-registrada`; campos agregados compatibles en `acceso.solicitud-recibida` (`procedimientoVersionId`) y `acceso.convenio-registrado` (`modeloVersionId`).
+- Requisitos REQ-ACC-002, REQ-ACC-003 y REQ-ACC-005 en `hecho`, con tests que los nombran (`dominio/versiones.test.ts`, `http/versiones.test.ts`, `db/migraciones.test.ts`).
+- Verificación: `DATABASE_URL=…/crm_t1_80 pnpm verificar` en verde (lint, tipos, límites, trazabilidad y 159 archivos de test). Sin pantallas: no aplica e2e.
+
+### Decisiones e interpretaciones (para quien revisa la PR, `requiere_humano`)
+
+- Las versiones no se editan: un cambio es siempre una versión nueva. Por eso el criterio general de «edición» (empresa inmutable, mover a un ramal fuera del alcance) no aplica: los documentos son de toda la concesión, sin línea ni ramal, y la base rechaza cambiar el contenido de una versión (test en `db/migraciones.test.ts`).
+- Presentar una versión nueva reemplaza a la presentada pendiente (si no, una AR que no responde trabaría todo cambio). La que ya fue utilizable por silencio lo sigue siendo como hecho, y los convenios firmados con ella quedan a ajustar cuando se apruebe otra.
+- «A ajustar» se calcula al leer: firmado con una versión que nunca se aprobó, con otra aprobada vigente y sin adenda. Si la versión con la que se firmó se aprueba después, no se ajusta. El convenio solo exige que la versión exista (cualquier estado, también borrador), como dice el criterio; restringirlo a presentadas o aprobadas lo decide una persona.
+- Exposición de 1.000 UP por día: cuenta cada día empezado desde la fecha de la TdP inclusive y cuenta la presentación, no la aprobación («Interpretación: validar con el asesor», REQ-ACC-002).
+- La lista de pendientes vive en este módulo (`GET /acceso/pendientes-de-transicion`) porque todavía no hay una lista de la transición común; cuando exista, la puede armar con los eventos `acceso.version-presentada`.
+- El vencimiento del silencio se guarda al presentar: si después se carga un feriado puente de ese período (`CargaAnual`), no se recalcula.
+- La revisión de `/delta4c-dev:revision` se hizo con las listas de los roles `revisor-codigo` y `revisor-seguridad` en la misma sesión, porque esta sesión no tiene herramienta de subagentes. Corregido: la aprobación no puede tener fecha anterior a la de la versión aprobada vigente que reemplaza.

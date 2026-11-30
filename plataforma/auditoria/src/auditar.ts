@@ -1,7 +1,8 @@
 // Escritura de la auditoría (técnico 9.1.4 y 9.2.5; contrato 7.2.9.1). Corre en la transacción del caso de
 // uso que audita: si el cambio se revierte, el registro también, y viceversa.
 import { enTransaccion, type Kysely, sql } from "@crm/db";
-import { type ContenidoDeRegistro, huellaDeRegistro, normalizar } from "./huella.ts";
+import { type ContenidoDeRegistro, huellaDeRegistro } from "./huella.ts";
+import { acotar } from "./limites.ts";
 
 export type EntradaDeAuditoria = {
   /** Quién hizo el cambio: `usuario:<id>`, `cnrt:<id>`, `sistema:<proceso>`. */
@@ -32,12 +33,18 @@ function unica<T>(filas: T[]): T {
  * audite a la vez espera y encadena después (en READ COMMITTED) o falla con error de serialización (en
  * REPEATABLE READ o SERIALIZABLE, y entonces se reintenta el caso de uso); nunca bifurca la cadena.
  */
-export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<RegistroDeAuditoria> {
+export async function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<RegistroDeAuditoria> {
+  // Antes de tomar la cabeza, que frena a todas las escrituras auditadas mientras dura la transacción: un antes o
+  // despues fuera de LIMITES_DE_AUDITORIA se rechaza sin tocar la base (T0-44).
+  const antes = acotar("antes", entrada.antes);
+  const despues = acotar("despues", entrada.despues);
   return enTransaccion(db, async (trx) => {
+    // tomar_cabeza() (SECURITY DEFINER de crm_auditoria) bloquea la cabeza: la aplicación no tiene UPDATE sobre
+    // auditoria.cabeza, que un `select … for update` exigiría (ADR 0011).
     const cabeza = unica(
       (
         await sql<{ secuencia: string; huella: string }>`
-          select secuencia, huella from auditoria.cabeza for update`.execute(trx)
+          select secuencia, huella from auditoria.tomar_cabeza()`.execute(trx)
       ).rows,
     );
     // La hora la pone la base, después de tomar la cabeza: la secuencia y la hora avanzan juntas (el trigger
@@ -53,8 +60,8 @@ export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<
       actor: entrada.actor,
       accion: entrada.accion,
       recurso: entrada.recurso,
-      antes: normalizar(entrada.antes),
-      despues: normalizar(entrada.despues),
+      antes,
+      despues,
       huellaAnterior: cabeza.huella,
     };
     const registro = { ...contenido, huella: huellaDeRegistro(contenido) };

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { crearDb, crearPool, enTransaccion, type Kysely, migrar } from "@crm/db";
-import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { crearDb, crearPool, enTransaccion, type Kysely } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   ACCION_CONSULTA,
@@ -23,7 +23,8 @@ const abiertas: BaseDePrueba[] = [];
 async function baseMigrada() {
   const base = await crearBaseDePrueba();
   abiertas.push(base);
-  await migrar(base.pool, [{ esquema: "auditoria", carpeta }]);
+  // Como crm_migrador (ADR 0011): la migración 0003 le pasa la propiedad a crm_auditoria, de la que es miembro.
+  await base.migrar([{ esquema: "auditoria", carpeta }]);
   return base;
 }
 
@@ -545,34 +546,27 @@ describe("verificarCadena", () => {
 });
 
 /**
- * Base migrada por un rol sin superusuario, que queda dueño de la auditoría: lo que hoy es el rol de la
- * aplicación (una sola DATABASE_URL para migrar y para el pool). Devuelve un pool conectado como ese rol.
+ * Base migrada por crm_migrador con un pool que actúa como crm_auditoria (`set role`), el único dueño de las tablas
+ * de la auditoría desde T0-42 (ADR 0011). crm_auditoria no tiene LOGIN: se llega con la membresía del migrador.
  */
 async function baseConDuenoSinSuperusuario() {
   const base = await crearBaseDePrueba();
-  const rol = `dueno_${randomBytes(6).toString("hex")}`;
-  const clave = randomBytes(12).toString("hex");
-  await base.pool.query(`create role ${rol} login nosuperuser nocreatedb nocreaterole password '${clave}'`);
-  await base.pool.query(`grant create on database "${base.nombre}" to ${rol}`);
-  const url = new URL(base.url);
-  url.username = rol;
-  url.password = clave;
-  const pool = crearPool({ url: url.toString(), max: 2 });
+  const pool = crearPool({ url: base.urlMigrador, max: 2 });
+  pool.on("connect", (cliente) => {
+    cliente.query(`set role ${ROLES.auditoria}`).catch(() => undefined);
+  });
   abiertas.push({
     ...base,
     async cerrar() {
       await pool.end();
       await base.cerrar();
-      // El rol es de todo el servidor: se borra después de la base, que era lo único que tenía.
-      const administrador = crearPool({ max: 1 });
-      try {
-        await administrador.query(`drop role if exists ${rol}`);
-      } finally {
-        await administrador.end();
-      }
     },
   });
-  await migrar(pool, [{ esquema: "auditoria", carpeta }]);
+  await base.migrar([{ esquema: "auditoria", carpeta }]);
+  const { rows } = await pool.query<{ rol: string; superusuario: boolean }>(
+    "select current_user as rol, (select rolsuper from pg_roles where rolname = current_user) as superusuario",
+  );
+  expect(rows[0]).toEqual({ rol: ROLES.auditoria, superusuario: false });
   return { base, comoDueno: pool, db: crearDb<Record<string, never>>(pool) };
 }
 
@@ -619,7 +613,7 @@ async function reescribirDesde(comoDueno: Pool, secuencia: number, despues: unkn
 }
 
 describe("anclaje de la cabeza fuera de la base", () => {
-  it("REQ-PLA-003: el dueño de las tablas, sin superusuario, reescribe la cadena y la cabeza; solo un anclaje externo lo detecta", async () => {
+  it("REQ-PLA-003: el dueño de las tablas (crm_auditoria), sin superusuario, reescribe la cadena y la cabeza; solo un anclaje externo lo detecta", async () => {
     const { db, comoDueno } = await baseConDuenoSinSuperusuario();
     await cargarTres({ db });
     const publicados: Anclaje[] = [];
@@ -850,5 +844,352 @@ describe("particiones", () => {
       cliente.release();
     }
     expect(avisos).toEqual([{ severidad: "WARNING", mensaje: expect.stringMatching(/registro_2020_03/) }]);
+  });
+});
+
+/** Un rol de login propio del test, borrado después de la base (los roles son de todo el servidor). */
+async function rolDePrueba(base: BaseDePrueba, prefijo: string) {
+  const rol = `${prefijo}_${randomBytes(6).toString("hex")}`;
+  const clave = randomBytes(12).toString("hex");
+  await base.pool.query(`create role ${rol} login nosuperuser nocreatedb nocreaterole password '${clave}'`);
+  const url = new URL(base.url);
+  url.username = rol;
+  url.password = clave;
+  const pool = crearPool({ url: url.toString(), max: 2 });
+  abiertas[abiertas.indexOf(base)] = {
+    ...base,
+    async cerrar() {
+      await pool.end();
+      await base.cerrar();
+      const administrador = crearPool({ max: 1 });
+      try {
+        await administrador.query(`drop role if exists ${rol}`);
+      } finally {
+        await administrador.end();
+      }
+    },
+  };
+  return { rol, pool };
+}
+
+const NEGADO = /permission denied|must be owner/;
+
+describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011)", () => {
+  it("REQ-PLA-003: crm_auditoria es dueño del esquema, las tablas, las particiones, los índices y las funciones", async () => {
+    const base = await baseMigrada();
+    await asegurarParticiones(base.dbApp, new Date("2033-01-01T00:00:00Z"), 1);
+
+    const { rows } = await base.pool.query<{ objeto: string; dueno: string }>(
+      `select 'esquema auditoria' as objeto, nspowner::regrole::text as dueno from pg_namespace where nspname = 'auditoria'
+       union all
+       select 'relación ' || c.relname, c.relowner::regrole::text
+         from pg_class c where c.relnamespace = 'auditoria'::regnamespace
+       union all
+       select 'función ' || p.oid::regprocedure::text, p.proowner::regrole::text
+         from pg_proc p where p.pronamespace = 'auditoria'::regnamespace`,
+    );
+
+    expect(rows.map((r) => r.objeto)).toEqual(
+      expect.arrayContaining([
+        "esquema auditoria",
+        "relación registro",
+        "relación cabeza",
+        "relación registro_fuera_de_rango",
+        "relación registro_2033_01",
+        "función auditoria.tomar_cabeza()",
+        "función auditoria.crear_particiones(date,integer)",
+        "función auditoria.encadenar()",
+      ]),
+    );
+    expect(rows.filter((r) => r.dueno !== ROLES.auditoria)).toEqual([]);
+  });
+
+  it("REQ-PLA-003: tomar_cabeza, crear_particiones y encadenar son SECURITY DEFINER con search_path fijo; las auxiliares fijan el suyo", async () => {
+    const base = await baseMigrada();
+    const { rows } = await base.pool.query<{ funcion: string; definer: boolean; config: string[] | null }>(
+      `select proname as funcion, prosecdef as definer, proconfig as config
+         from pg_proc where pronamespace = 'auditoria'::regnamespace order by 1`,
+    );
+    const de = (nombre: string) => rows.find((r) => r.funcion === nombre);
+
+    expect(rows.filter((r) => r.definer).map((r) => r.funcion)).toEqual([
+      "crear_particiones",
+      "encadenar",
+      "tomar_cabeza",
+    ]);
+    for (const nombre of ["crear_particiones", "encadenar", "tomar_cabeza"]) {
+      expect(de(nombre)?.config, nombre).toEqual(["search_path=pg_catalog, auditoria, pg_temp"]);
+    }
+    // proteger_cabeza mira current_user: si fuera SECURITY DEFINER, siempre vería a crm_auditoria.
+    expect(de("proteger_cabeza")).toMatchObject({ definer: false });
+    for (const nombre of ["vuelve_al_double", "numero_js", "clave_utf16", "json_canonico", "huella_de"]) {
+      expect(de(nombre)?.config, nombre).toEqual(["search_path=pg_catalog, pg_temp"]);
+    }
+  });
+
+  it("REQ-PLA-003: crm_app tiene solo INSERT y SELECT en registro y EXECUTE en tomar_cabeza y crear_particiones; nada en cabeza", async () => {
+    const base = await baseMigrada();
+
+    const { rows: tablas } = await base.poolApp.query<{ objeto: string; privilegio: string }>(
+      `select t.objeto, p.privilegio
+         from unnest(array['auditoria.registro', 'auditoria.cabeza', 'auditoria.registro_fuera_de_rango']) t(objeto)
+        cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p(privilegio)
+        where has_table_privilege(t.objeto, p.privilegio)
+        order by 1, 2`,
+    );
+    expect(tablas).toEqual([
+      { objeto: "auditoria.registro", privilegio: "INSERT" },
+      { objeto: "auditoria.registro", privilegio: "SELECT" },
+    ]);
+
+    const { rows: permisos } = await base.poolApp.query<Record<string, boolean | string>>(
+      `select current_user as rol,
+              has_table_privilege('auditoria.registro', 'UPDATE') as update_registro,
+              has_table_privilege('auditoria.registro', 'DELETE') as delete_registro,
+              has_table_privilege('auditoria.cabeza', 'UPDATE') as update_cabeza,
+              has_table_privilege('auditoria.cabeza', 'DELETE') as delete_cabeza,
+              has_schema_privilege('auditoria', 'USAGE') as uso,
+              has_schema_privilege('auditoria', 'CREATE') as crear,
+              has_function_privilege('auditoria.tomar_cabeza()', 'EXECUTE') as tomar_cabeza,
+              has_function_privilege('auditoria.crear_particiones(date, integer)', 'EXECUTE') as crear_particiones,
+              has_function_privilege('auditoria.encadenar()', 'EXECUTE') as encadenar`,
+    );
+    expect(permisos[0]).toEqual({
+      rol: ROLES.app,
+      update_registro: false,
+      delete_registro: false,
+      update_cabeza: false,
+      delete_cabeza: false,
+      uso: true,
+      crear: false,
+      tomar_cabeza: true,
+      crear_particiones: true,
+      encadenar: false,
+    });
+
+    // Sin privilegios por defecto en el esquema: solo grants explícitos (precisión del ADR 0011).
+    const { rows: porDefecto } = await base.pool.query(
+      "select 1 from pg_default_acl where defaclnamespace = 'auditoria'::regnamespace",
+    );
+    expect(porDefecto).toEqual([]);
+  });
+
+  it("REQ-PLA-003: como crm_app auditar() encadena; UPDATE, DELETE, TRUNCATE, tomar la cabeza a mano o apagar triggers se niegan", async () => {
+    const base = await baseMigrada();
+    const registros = await cargarTres({ db: base.dbApp });
+
+    expect(registros.map((r) => r.secuencia)).toEqual([1, 2, 3]);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 3, cabeza: registros[2]?.huella });
+
+    for (const sentencia of [
+      "update auditoria.registro set actor = 'otro'",
+      "delete from auditoria.registro",
+      "truncate auditoria.registro",
+      "update auditoria.cabeza set secuencia = 0",
+      "delete from auditoria.cabeza",
+      "select secuencia from auditoria.cabeza for update",
+      "alter table auditoria.registro disable trigger rechazar_cambios",
+      "alter table auditoria.cabeza disable trigger proteger",
+    ]) {
+      await expect(base.poolApp.query(sentencia), sentencia).rejects.toThrow(NEGADO);
+    }
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 3 });
+  });
+
+  it("REQ-PLA-003: como crm_app muchas transacciones en paralelo encadenan sin huecos: tomar_cabeza() bloquea la cabeza", async () => {
+    const base = await baseMigrada();
+
+    await Promise.all(
+      Array.from({ length: 8 }, (_, t) =>
+        enTransaccion(base.dbApp, async (trx) => {
+          for (let i = 0; i < 3; i++) {
+            await auditar(trx, { actor: `usuario:${t}`, accion: "modificar", recurso: `x/${t}`, despues: { i } });
+          }
+        }),
+      ),
+    );
+
+    expect((await filas(base)).map((f) => Number(f.secuencia))).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    expect(await verificarCadena(base.db, { lote: 5 })).toMatchObject({ integra: true, registros: 24 });
+  });
+
+  it("REQ-PLA-003: asegurarParticiones funciona como crm_app y las particiones nuevas nacen de crm_auditoria", async () => {
+    const base = await baseMigrada();
+
+    expect(await asegurarParticiones(base.dbApp, new Date("2034-05-10T00:00:00Z"), 2)).toEqual([]);
+
+    const { rows } = await base.pool.query<{ nombre: string; dueno: string }>(
+      `select c.relname as nombre, c.relowner::regrole::text as dueno
+         from pg_inherits i join pg_class c on c.oid = i.inhrelid
+        where i.inhparent = 'auditoria.registro'::regclass and c.relname like 'registro_2034%' order by 1`,
+    );
+    expect(rows).toEqual([
+      { nombre: "registro_2034_05", dueno: ROLES.auditoria },
+      { nombre: "registro_2034_06", dueno: ROLES.auditoria },
+    ]);
+    const { rows: app } = await base.poolApp.query<{ puede: boolean }>(
+      `select has_table_privilege('auditoria.registro_2034_05', 'UPDATE')
+           or has_table_privilege('auditoria.registro_2034_05', 'DELETE') as puede`,
+    );
+    expect(app[0]?.puede).toBe(false);
+    await expect(base.pool.query("truncate auditoria.registro_2034_05")).rejects.toThrow(/inalterable/);
+  });
+
+  it("REQ-PLA-003: proteger_cabeza solo deja mover la cabeza a crm_auditoria: un rol con UPDATE y la marca de encadenar() es rechazado por el trigger", async () => {
+    const base = await baseMigrada();
+    await cargarTres(base);
+    const [, segundo] = await filas(base);
+    const { rol, pool } = await rolDePrueba(base, "intruso");
+    await base.pool.query(`
+      grant usage on schema auditoria to ${rol};
+      grant select, update, delete on auditoria.cabeza to ${rol};
+      create table public.disparador (secuencia bigint, huella text);
+      grant insert on public.disparador to ${rol};
+      -- Desde un trigger (pg_trigger_depth() > 1) y con la marca exacta que fija encadenar(): lo que T0-36 dejaba pasar.
+      create function public.mover_cabeza() returns trigger language plpgsql as $$
+      begin
+        perform set_config('auditoria.marca_de_encadenar',
+          format('%s/%s/%s', pg_current_xact_id(), new.secuencia, new.huella), true);
+        update auditoria.cabeza set secuencia = new.secuencia, huella = new.huella;
+        return new;
+      end $$;
+      create trigger mover before insert on public.disparador for each row execute function public.mover_cabeza();`);
+
+    const { rows } = await pool.query<{ puede: boolean }>(
+      "select has_table_privilege('auditoria.cabeza', 'UPDATE') and has_table_privilege('auditoria.cabeza', 'DELETE') as puede",
+    );
+    expect(rows[0]?.puede).toBe(true); // no lo frena la falta de privilegio: lo frena el trigger
+
+    const ERROR_DEL_TRIGGER = /auditoria\.cabeza solo avanza al insertar en auditoria\.registro/;
+    await expect(pool.query("insert into public.disparador values (2, $1)", [segundo?.huella])).rejects.toThrow(
+      ERROR_DEL_TRIGGER,
+    );
+    await expect(pool.query("update auditoria.cabeza set secuencia = 2")).rejects.toThrow(ERROR_DEL_TRIGGER);
+    await expect(pool.query("delete from auditoria.cabeza")).rejects.toThrow(ERROR_DEL_TRIGGER);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 3 });
+  });
+
+  it("REQ-PLA-003: las funciones auxiliares de la huella no usan funciones falsas del search_path de quien las llama", async () => {
+    const base = await baseMigrada();
+    await base.pool.query(`
+      create schema falso;
+      create function falso.sha256(bytea) returns bytea language sql immutable as $$ select '\\x00'::bytea $$;
+      create function falso.encode(bytea, text) returns text language sql immutable as $$ select 'falso' $$;
+      create function falso.jsonb_typeof(jsonb) returns text language sql immutable as $$ select 'null' $$;
+      create function falso.length(bytea) returns integer language sql immutable as $$ select 0 $$;
+      create function falso.length(text) returns integer language sql immutable as $$ select 0 $$;`);
+    const contenido = {
+      secuencia: 1,
+      registradoEn: new Date("2026-11-27T12:00:00.123Z"),
+      actor: "usuario:ana",
+      accion: "crear",
+      recurso: "x/1",
+      antes: null,
+      despues: { b: "ñ", a: [1.5, 0.1, 1e21], "": true },
+      huellaAnterior: GENESIS,
+    };
+
+    const cliente = await base.pool.connect();
+    try {
+      // Quien llama pone su esquema antes que pg_catalog: sin search_path propio, las auxiliares usarían lo falso.
+      await cliente.query("set search_path = falso, pg_catalog");
+      const { rows } = await cliente.query<{ huella: string; numero: string; clave: string }>(
+        `select auditoria.huella_de($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) as huella,
+                auditoria.numero_js(0.1) as numero,
+                pg_catalog.encode(auditoria.clave_utf16(U&'\\E000'), 'hex') as clave`,
+        [
+          contenido.secuencia,
+          contenido.registradoEn,
+          contenido.actor,
+          contenido.accion,
+          contenido.recurso,
+          null,
+          JSON.stringify(contenido.despues),
+          contenido.huellaAnterior,
+        ],
+      );
+      expect(rows[0]).toEqual({ huella: huellaDeRegistro(contenido), numero: "0.1", clave: "f58080" });
+    } finally {
+      await cliente.query("reset search_path");
+      cliente.release();
+    }
+  });
+
+  it("REQ-PLA-003: json_canonico y vuelve_al_double, llamadas directo, tampoco usan funciones falsas del search_path de quien llama", async () => {
+    const base = await baseMigrada();
+    await base.pool.query(`
+      create schema falso;
+      create function falso.jsonb_typeof(jsonb) returns text language sql immutable as $$ select 'null' $$;
+      create function falso.length(text) returns integer language sql immutable as $$ select 0 $$;`);
+
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("set search_path = falso, pg_catalog");
+      // Con el jsonb_typeof falso, json_canonico devolvería el texto de jsonb (con espacios); con el length falso,
+      // 1000e306 no se reconocería fuera del rango de float8 y el cast daría error en lugar de false.
+      const { rows } = await cliente.query<{ json: string; vuelve: boolean }>(
+        `select auditoria.json_canonico('{"b": 1, "a": [2, "x"]}'::jsonb) as json,
+                auditoria.vuelve_al_double(1000, 306, 1) as vuelve`,
+      );
+      expect(rows[0]).toEqual({ json: '{"a":[2,"x"],"b":1}', vuelve: false });
+    } finally {
+      await cliente.query("reset search_path");
+      cliente.release();
+    }
+  });
+
+  it("REQ-PLA-003: ninguna función de auditoria queda ejecutable por PUBLIC; crm_app solo ejecuta tomar_cabeza y crear_particiones", async () => {
+    const base = await baseMigrada();
+
+    const { rows: publicas } = await base.pool.query<{ funcion: string }>(
+      `select p.oid::regprocedure::text as funcion
+         from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        where p.pronamespace = 'auditoria'::regnamespace and a.grantee = 0
+        order by 1`,
+    );
+    expect(publicas).toEqual([]);
+
+    const { rows: ejecutables } = await base.poolApp.query<{ funcion: string }>(
+      `select p.oid::regprocedure::text as funcion from pg_proc p
+        where p.pronamespace = 'auditoria'::regnamespace and has_function_privilege(p.oid, 'EXECUTE')
+        order by 1`,
+    );
+    expect(ejecutables.map((r) => r.funcion)).toEqual([
+      "auditoria.crear_particiones(date,integer)",
+      "auditoria.tomar_cabeza()",
+    ]);
+  });
+
+  it("REQ-PLA-003: como crm_app, crear_particiones rechaza meses fuera de 1 a 24 y fechas no finitas o antes de Cristo sin crear ninguna partición", async () => {
+    const base = await baseMigrada();
+    const cuantas = async () =>
+      Number(
+        (
+          await base.pool.query<{ n: string }>(
+            "select count(*) as n from pg_inherits where inhparent = 'auditoria.registro'::regclass",
+          )
+        ).rows[0]?.n,
+      );
+    const antes = await cuantas();
+
+    for (const meses of [0, -1, 25, 10_000]) {
+      await expect(
+        base.poolApp.query("select auditoria.crear_particiones('2040-01-01', $1)", [meses]),
+        String(meses),
+      ).rejects.toThrow(/meses tiene que estar entre 1 y 24/);
+    }
+    await expect(base.poolApp.query("select auditoria.crear_particiones('2040-01-01', null)")).rejects.toThrow(
+      /meses tiene que estar entre 1 y 24/,
+    );
+    // Una fecha antes de Cristo da el mismo nombre (to_char 'YYYY_MM') que el mes real y lo dejaría ocupado.
+    for (const desde of ["2040-03-01 BC", "infinity", "-infinity"]) {
+      await expect(
+        base.poolApp.query("select auditoria.crear_particiones($1::date, 1)", [desde]),
+        desde,
+      ).rejects.toThrow(/desde tiene que ser una fecha finita desde el año 1/);
+    }
+    expect(await cuantas()).toBe(antes);
+    expect(await asegurarParticiones(base.dbApp, new Date("2040-01-01T00:00:00Z"), 24)).toEqual([]);
+    expect(await cuantas()).toBe(antes + 24);
   });
 });

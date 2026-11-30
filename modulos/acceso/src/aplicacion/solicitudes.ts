@@ -32,6 +32,7 @@ import {
   type Trx,
 } from "./comun.ts";
 import { consultaDeOperadores, operadorDe } from "./operadores.ts";
+import { aprobadaVigente } from "./versiones.ts";
 
 export type NuevaSolicitud = { linea: string; descripcion: string };
 
@@ -43,6 +44,8 @@ export type Solicitud = {
   operadorEmpresaId: string;
   linea: string;
   descripcion: string;
+  /** Versión aprobada del procedimiento con la que se tramita (REQ-ACC-002); `null` si no había ninguna aprobada. */
+  procedimientoVersion: { id: string; numero: number } | null;
   estado: EstadoDeSolicitud;
   recibidaEn: string;
   resueltaPor: string | null;
@@ -63,12 +66,15 @@ function consultaDeSolicitudes(db: Db | Trx) {
   return db
     .selectFrom("acceso.solicitudes as s")
     .leftJoin("acceso.convenios as c", "c.solicitud_id", "s.id")
+    .leftJoin("acceso.versiones as p", "p.id", "s.procedimiento_version_id")
     .select([
       "s.id",
       "s.empresa_id",
       "s.operador_empresa_id",
       "s.linea",
       "s.descripcion",
+      "s.procedimiento_version_id",
+      "p.numero as procedimiento_numero",
       "s.estado",
       "s.recibida_en",
       "s.resuelta_por",
@@ -91,6 +97,10 @@ const solicitudDe = (deps: DependenciasDeAcceso, fila: Fila): Solicitud => ({
   operadorEmpresaId: fila.operador_empresa_id,
   linea: fila.linea,
   descripcion: fila.descripcion,
+  procedimientoVersion:
+    fila.procedimiento_version_id === null || fila.procedimiento_numero === null
+      ? null
+      : { id: fila.procedimiento_version_id, numero: fila.procedimiento_numero },
   estado: fila.estado as EstadoDeSolicitud,
   recibidaEn: iso(fila.recibida_en),
   resueltaPor: fila.resuelta_por,
@@ -150,10 +160,13 @@ export async function registrarSolicitud(
   const id = nuevoId("sol");
   const actor = actorDe(usuario);
   return enTransaccion(deps.db, async (trx) => {
+    // Contrato 7.2.3.2: la solicitud se tramita con el procedimiento aprobado vigente al recibirla.
+    const procedimiento = await aprobadaVigente(deps, trx, "procedimiento");
     await trx
       .insertInto("acceso.solicitudes")
       .values({
         id,
+        procedimiento_version_id: procedimiento?.id ?? null,
         empresa_id: usuario.empresa,
         operador_empresa_id: operadorEmpresaId,
         linea: entrada.linea,
@@ -173,6 +186,7 @@ export async function registrarSolicitud(
       datos: {
         ...publicadaBase(solicitud),
         recibidaEn: solicitud.recibidaEn,
+        procedimientoVersionId: solicitud.procedimientoVersion?.id ?? null,
         conservarHasta: solicitud.conservarHasta,
       },
     });

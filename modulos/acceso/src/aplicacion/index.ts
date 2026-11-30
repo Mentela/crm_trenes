@@ -5,3 +5,4 @@ export type { Concesion, DependenciasDeAcceso } from "./comun.ts";
 export * from "./convenios.ts";
 export * from "./operadores.ts";
 export * from "./solicitudes.ts";
+export * from "./versiones.ts";

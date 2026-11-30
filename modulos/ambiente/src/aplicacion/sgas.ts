@@ -7,8 +7,8 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
-import { type DatosVersionDelSgas, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
+import { noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import { type DatosSgasPresentado, type DatosVersionDelSgas, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
@@ -18,6 +18,7 @@ import {
   fechaValida,
   versionVigenteEn,
 } from "../dominio/documentos.ts";
+import { exigirPresentable } from "../dominio/presentaciones.ts";
 import {
   actorDe,
   alcanceDeLectura,
@@ -33,7 +34,18 @@ import {
   limiteDeListado,
   subirDocumento,
   type Trx,
+  versionCambiada,
 } from "./comun.ts";
+import {
+  insertarPresentacion,
+  nuevoIdDePresentacion,
+  type PedidoDePresentacion,
+  type PresentacionALaAc,
+  presentacionesDe,
+  presentacionPublicada,
+  subirAcuse,
+  validarPresentacion,
+} from "./presentaciones.ts";
 
 const TIPO = "Versión del SGAS";
 const recurso = (id: string) => `ambiente.version-sgas/${id}`;
@@ -52,6 +64,8 @@ export type VersionDelSgas = {
   documento: Documento;
   /** La registra la presentación a la AC con constancia (T1-78). */
   presentadaEn: string | null;
+  /** La presentación a la AC con fecha y constancia, si ya se presentó. */
+  presentacion: PresentacionALaAc | null;
   registradaPor: string;
   registradaEn: string;
   conservarHasta: string;
@@ -83,7 +97,7 @@ function consultaDeVersiones(db: Db | Trx) {
 
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeVersiones>["executeTakeFirstOrThrow"]>>;
 
-const versionDe = (fila: Fila): VersionDelSgas => ({
+const versionDe = (fila: Fila, presentacion: PresentacionALaAc | null): VersionDelSgas => ({
   id: fila.id,
   empresaId: fila.empresa_id,
   numero: fila.numero,
@@ -92,11 +106,18 @@ const versionDe = (fila: Fila): VersionDelSgas => ({
   normasDeReferencia: fila.normas_de_referencia,
   documento: documentoDe(fila),
   presentadaEn: fila.presentada_en ? new Date(fila.presentada_en).toISOString() : null,
+  presentacion,
   registradaPor: fila.registrada_por,
   registradaEn: new Date(fila.registrada_en).toISOString(),
   conservarHasta: fila.conservar_hasta,
   version: fila.version,
 });
+
+/** La versión con su presentación a la AC, si la tiene. */
+async function conPresentacion(deps: DependenciasDeLineaDeBase, db: Db | Trx, fila: Fila): Promise<VersionDelSgas> {
+  const presentaciones = await presentacionesDe(db, "sgas", [fila.id], deps.concesion.tomaDePosesion);
+  return versionDe(fila, presentaciones.get(fila.id) ?? null);
+}
 
 const alcanceDe = (fila: { id: string; empresa_id: string }) => ({ tipo: TIPO, id: fila.id, empresa: fila.empresa_id });
 
@@ -166,7 +187,7 @@ export async function registrarVersionDelSgas(
         conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
       })
       .execute();
-    const version = versionDe(await consultaDeVersiones(trx).where("s.id", "=", id).executeTakeFirstOrThrow());
+    const version = versionDe(await consultaDeVersiones(trx).where("s.id", "=", id).executeTakeFirstOrThrow(), null);
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
@@ -187,7 +208,7 @@ export async function leerVersionDelSgas(
   const fila = await consultaDeVersiones(deps.db).where("s.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
-  return versionDe(fila);
+  return conPresentacion(deps, deps.db, fila);
 }
 
 export type FiltroDeVersionesDelSgas = { despuesDe?: string; limite?: number };
@@ -213,8 +234,14 @@ export async function listarVersionesDelSgas(
   }
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
+  const presentaciones = await presentacionesDe(
+    deps.db,
+    "sgas",
+    pagina.map((f) => f.id),
+    deps.concesion.tomaDePosesion,
+  );
   return {
-    versiones: pagina.map(versionDe),
+    versiones: pagina.map((f) => versionDe(f, presentaciones.get(f.id) ?? null)),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -245,4 +272,86 @@ export async function versionDelSgasVigente(
   const vigente = versionVigenteEn(candidatas, fecha);
   if (!vigente) throw noEncontrado(TIPO, `${empresa}@${fecha}`);
   return leerVersionDelSgas(deps, usuario, vigente.id);
+}
+
+/**
+ * Presenta a la AC una versión del SGAS con fecha, medio y constancia (REQ-AMB-004; contrato 19.1.2 y 19.6.1): la
+ * presentación fija la huella de su documento. Una vez por versión y la última (una posterior la reemplaza); con ella
+ * se cumple el reloj de la TdP.
+ */
+export async function presentarVersionDelSgas(
+  deps: DependenciasDeLineaDeBase,
+  usuario: Usuario,
+  id: string,
+  pedido: PedidoDePresentacion,
+): Promise<VersionDelSgas> {
+  const ahora = (deps.reloj ?? relojDelSistema).ahora();
+  const controlar = async (db: Db | Trx, fila: Fila | undefined): Promise<Fila> => {
+    if (!fila) throw noEncontrado(TIPO, id);
+    exigir(usuario, "escribir", alcanceDe(fila));
+    if (pedido.version !== fila.version) throw versionCambiada();
+    const ultima = await ultimaVersion(db, fila.empresa_id);
+    exigirPresentable({
+      presentada: fila.presentada_en !== null,
+      reemplazada: (ultima?.numero ?? fila.numero) > fila.numero,
+    });
+    return fila;
+  };
+  const actual = await controlar(deps.db, await consultaDeVersiones(deps.db).where("s.id", "=", id).executeTakeFirst());
+  // El SGAS se registra con su documento cuando ya existe: puede haberse presentado antes de cargarlo acá.
+  const datos = validarPresentacion(pedido, { ahora, desde: null });
+  const presentacionId = nuevoIdDePresentacion();
+  const documento = await subirAcuse(deps, presentacionId, pedido.documento);
+
+  return enTransaccion(deps.db, async (trx) => {
+    // Como el registro: nadie agrega otra versión de la empresa mientras se presenta esta (la empresa no cambia).
+    await sql`select pg_advisory_xact_lock(hashtext(${`ambiente.sgas:${actual.empresa_id}`}))`.execute(trx);
+    const bloqueada = await controlar(
+      trx,
+      await consultaDeVersiones(trx).where("s.id", "=", id).forUpdate().executeTakeFirst(),
+    );
+    const anterior = await conPresentacion(deps, trx, bloqueada);
+    await insertarPresentacion(trx, {
+      id: presentacionId,
+      objeto: "sgas",
+      versionId: id,
+      empresaId: bloqueada.empresa_id,
+      linea: null,
+      numero: bloqueada.numero,
+      huella: bloqueada.documento_huella,
+      presentacion: datos,
+      documento,
+      registradaPor: actorDe(usuario),
+      conservarHasta: bloqueada.conservar_hasta,
+    });
+    await trx
+      .updateTable("ambiente.versiones_sgas")
+      .set({
+        presentada_en: new Date(datos.presentadaEn),
+        version: sql<number>`version + 1`,
+        actualizado_en: sql<Date>`now()`,
+      })
+      .where("id", "=", id)
+      .execute();
+    const version = await conPresentacion(
+      deps,
+      trx,
+      await consultaDeVersiones(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
+    );
+    await auditar<TablasDeAmbiente>(trx, {
+      actor: actorDe(usuario),
+      accion: "presentar",
+      recurso: recurso(id),
+      antes: anterior,
+      despues: version,
+    });
+    const datosDelEvento: DatosSgasPresentado = {
+      ...presentacionPublicada(version.presentacion as PresentacionALaAc),
+      versionId: id,
+      empresaId: version.empresaId,
+      numero: version.numero,
+    };
+    await publicar(trx, { ...EVENTOS_DE_AMBIENTE.sgasPresentado, datos: datosDelEvento });
+    return version;
+  });
 }

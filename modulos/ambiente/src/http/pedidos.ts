@@ -20,9 +20,12 @@ import {
   listarPedidos,
   type NuevoDocumentoDePedido,
   type NuevoPedido,
+  type PedidoDeEnvio,
   registrarPedido,
+  responderPedido,
 } from "../aplicacion/index.ts";
 import { erroresDeLectura, parametroId } from "./esquemas.ts";
+import { nuevaRespuesta } from "./esquemasDeComunicaciones.ts";
 import {
   cambiosDePedido,
   erroresDeEscrituraDePedidos as erroresDeEscritura,
@@ -147,6 +150,26 @@ export function registrarRutasDePedidosYExportacion(app: FastifyInstance, depend
       });
       return reply.status(201).send(actualizado);
     },
+  );
+
+  app.post<{ Params: { id: string }; Body: PedidoDeEnvio }>(
+    `${PEDIDOS}/:id/respuesta`,
+    {
+      config: { permiso: escribirPedidos },
+      schema: {
+        summary: "Envía a la AC la respuesta al pedido con hora y constancia (REQ-AMB-017)",
+        description:
+          "Registra cuándo salió, por qué medio y con qué constancia (número de nota o expediente), con la huella del " +
+          "texto, la de cada documento vinculado y la del conjunto. Cumple el reloj (`cumplido` o `cumplido_tarde`) y " +
+          "cierra la respuesta: después no se vinculan ni reemplazan documentos, ni cambian la recepción ni el plazo. " +
+          "Una vez por pedido (409) y con al menos un documento (422).",
+        tags: TAGS_PEDIDOS,
+        params: parametroId,
+        body: nuevaRespuesta,
+        response: { 200: pedido, ...erroresDeEscritura },
+      },
+    },
+    (request) => responderPedido(dependencias, usuarioDe(request), request.params.id, request.body),
   );
 
   app.get<{ Querystring: { formato?: "csv" | "json" } }>(

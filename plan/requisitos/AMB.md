@@ -29,7 +29,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición (120 días como máximo, contrato 5.1.3 y circular 2, consulta 67); 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: Presentar la línea de base la congela como una versión con la huella de su contenido (puntos, pasivos y fotos); un cambio posterior crea una versión nueva y conserva la presentada; la presentación queda con fecha y constancia, y la versión pasa a «aprobada» u «observada» solo al registrar el acto de la AC con su fecha; un reloj vence en la fecha de TdP configurada y avisa antes si no hay versión presentada
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-004 · SGAS conforme a la Ley 25.675 y la IFC, presentado en la transición
 
@@ -38,7 +38,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Etapa de transición; 5.000 UP por infracción y 1.000 UP por día sin subsanar (anexo IV 5.5)
 - Criterio de aceptación: El sistema registra cada versión del SGAS con fecha, responsable, normas de referencia y documento con huella; la presentación a la AC queda con fecha y constancia; sin versión presentada, un reloj que vence en la fecha de TdP configurada avisa antes; una versión nueva no borra las anteriores y se sabe cuál regía en cada fecha
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-005 · Licencias y permisos ambientales vigentes
 
@@ -65,7 +65,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 20 DH desde la detección; sin el aviso a tiempo se pierde la eximición
 - Criterio de aceptación: Clasificar un pasivo como «preexistente no conocido» abre un reloj que vence al final del vigésimo día hábil posterior a la fecha de detección, sin contar feriados nacionales; se cumple con la comunicación a la AC con hora y constancia (huella del texto y de las fotos enviadas); un aviso después del vencimiento queda «cumplido tarde» y el pasivo, marcado «eximición en riesgo»
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-008 · Remediación de los pasivos a cargo del concesionario
 
@@ -155,7 +155,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: El plazo que fije la AC; 1.000 UP por día si la información no se presenta (anexo IV 5.5)
 - Criterio de aceptación: Cada pedido se registra con fecha, requirente y plazo, y abre un reloj; la respuesta se arma con documentos del repositorio del módulo (mapas, fotos, convenios, permisos, actas, minutas), cada uno con su huella, y sale con hora y constancia; un documento agregado a la respuesta queda vinculado al pedido y no se puede reemplazar después del envío
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-AMB-018 · EIA, DIA y seguro ambiental antes de cada obra
 

@@ -9,6 +9,7 @@ import {
   type Recurso,
   rolPermite,
   SIN_RESTRICCION,
+  tieneRol,
   type Usuario,
 } from "./permisos.ts";
 
@@ -116,6 +117,41 @@ describe("filtro de alcance para las consultas", () => {
 
   it("REQ-PLA-006: sin la acción permitida no hay filtro posible", () => {
     expect(filtroDeAlcance(cnrt, "escribir")).toBeNull();
+  });
+});
+
+describe("roles de administración y de datos reservados", () => {
+  const concesionario: Usuario = {
+    id: "u-con",
+    nombre: "Centro de Control",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: ["C3"] },
+  };
+
+  it("tieneRol dice si el usuario tiene el rol por nombre", () => {
+    const administrador: Usuario = { ...concesionario, roles: ["concesionario", "administracion"] };
+    expect(tieneRol(administrador, "administracion")).toBe(true);
+    expect(tieneRol(administrador, "datos_reservados")).toBe(false);
+    expect(tieneRol(concesionario, "administracion")).toBe(false);
+  });
+
+  it("el rol de administración no da por sí solo acceso a los recursos de cada módulo", () => {
+    for (const rol of ["administracion", "datos_reservados"] as const) {
+      const solo: Usuario = { ...concesionario, roles: [rol] };
+      expect(rolPermite(solo, "leer")).toBe(false);
+      expect(rolPermite(solo, "escribir")).toBe(false);
+      expect(capturar(() => exigir(solo, "leer", deRamal("C3")))).toMatchObject({ estado: 403 });
+      expect(filtroDeAlcance(solo, "leer")).toBeNull();
+    }
+  });
+
+  it("sumado al rol del concesionario, no cambia lo que este permite ni amplía su alcance", () => {
+    const conReservados: Usuario = { ...concesionario, roles: ["concesionario", "administracion", "datos_reservados"] };
+    expect(rolPermite(conReservados, "escribir")).toBe(true);
+    expect(() => exigir(conReservados, "escribir", deRamal("C3"))).not.toThrow();
+    expect(capturar(() => exigir(conReservados, "leer", deRamal("C4")))).toMatchObject({ estado: 404 });
+    expect(consultaAuditada(conReservados)).toBe(false);
   });
 });
 

@@ -2,6 +2,8 @@
 // usuario ve, los tramos de un ramal a una fecha y la ficha de una ubicación. La API autoriza cada pedido con el token
 // (`filtroDeAlcance`); el ramal que mandan las pantallas es solo lo que eligió el usuario.
 import { ErrorDeApi, type Pedir, pedir } from "@crm/ui";
+import type { HuecosParaRelevar, ImportacionConInforme, ResumenDeImportacion, SinDatoParaRelevar } from "./carga.ts";
+import type { CapaDeLaConcesion } from "./mapa.ts";
 import {
   armarTira,
   type ClaveDeSituacion,
@@ -117,4 +119,53 @@ export async function obtenerTira(
     if (ficha) porTramo[t.tramoId] = claveDeSituacion(ficha.situacion);
   });
   return armarTira({ ramal, tramos, situaciones: porTramo, cercanos: cercanos as FichaDeUbicacion });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mapa e informe de carga (T1-17)
+
+/** La capa de la concesión a la fecha en WGS 84, de los ramales del alcance (REQ-RED-024); de una línea si se pide. */
+export function obtenerCapa(
+  fecha: string,
+  linea: string | null,
+  senal?: AbortSignal,
+  cliente: Pedir = pedir,
+): Promise<CapaDeLaConcesion> {
+  return leer<CapaDeLaConcesion>(cliente, `${BASE}/capa${consultaDe({ fecha, linea })}`, senal);
+}
+
+/** Importaciones por página: el listado es corto (seis listados por línea y sus recargas). */
+const IMPORTACIONES_POR_PAGINA = 50;
+
+/** Una página de importaciones con el resumen de su informe, de la más nueva a la más vieja (REQ-RED-004). */
+export function obtenerImportaciones(
+  filtro: { linea: string | null; cursor: string | null },
+  senal?: AbortSignal,
+  cliente: Pedir = pedir,
+): Promise<{ importaciones: ResumenDeImportacion[]; siguiente: string | null }> {
+  return leer(cliente, `${BASE}/importaciones${consultaDe({ ...filtro, limite: IMPORTACIONES_POR_PAGINA })}`, senal);
+}
+
+/** Una importación con su informe completo (REQ-RED-004). */
+export function obtenerImportacion(
+  importacionId: string,
+  senal?: AbortSignal,
+  cliente: Pedir = pedir,
+): Promise<ImportacionConInforme> {
+  return leer(cliente, `${BASE}/importaciones/${encodeURIComponent(importacionId)}`, senal);
+}
+
+/** Los listados para relevar a la fecha: los huecos de la carga y lo que el pliego dejó sin dato, en paralelo. */
+export async function obtenerParaRelevar(
+  fecha: string,
+  linea: string | null,
+  senal?: AbortSignal,
+  cliente: Pedir = pedir,
+): Promise<{ huecos: HuecosParaRelevar; sinDato: SinDatoParaRelevar }> {
+  const consulta = consultaDe({ fecha, linea });
+  const [huecos, sinDato] = await Promise.all([
+    leer<HuecosParaRelevar>(cliente, `${BASE}/relevar/huecos${consulta}`, senal),
+    leer<SinDatoParaRelevar>(cliente, `${BASE}/relevar/sin-dato${consulta}`, senal),
+  ]);
+  return { huecos, sinDato };
 }
