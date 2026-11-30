@@ -3,7 +3,7 @@ id: T1-126
 titulo: Worker: trabajo de exportación completa con el rol de exportación, empaquetado en streaming y auditado
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: bloqueada
 depende: [T1-124, T1-125]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -33,3 +33,5 @@ Tercera consecuencia del ADR 0015: el worker atiende el pedido de exportación q
 
 - Creada por T1-123 (2026-11-30). La integra una persona porque maneja todos los datos reservados de la concesión.
 - Revisión de la PR #143: antes de tomarla falta definir dónde vive la tabla del pedido de exportación (pedido, estado, clave, versión, manifiesto, motivo de falla) y el contrato del trabajo (nombre y payload en un `contratos`). `apps/` no tiene migraciones, así que va en un paquete de `plataforma/*` o `modulos/*`, en otra tarea de la que dependan esta y T1-61; la abre el orquestador.
+- Revisión de la PR #143 (segunda vuelta): pasa a `bloqueada` en vez de `lista`, porque cuando se integren T1-124 y T1-125 quedaría tomable sin la tabla del pedido ni el contrato del trabajo. Motivo del bloqueo: falta decidir (una persona, no este plan) en qué paquete de `plataforma/*` o `modulos/*` vive la tabla del pedido de exportación (pedido, dueño y empresa, estado, clave, versión, manifiesto, motivo de falla, con sus grants a `crm_app`) y su contrato `{ pedidoId }`, y falta la tarea que lo hace. Cuando el orquestador la abra, se suma a `depende` de esta tarea y de T1-61 y las dos vuelven a `lista`.
+- Pendiente para la misma decisión (no se puede cerrar dentro de `apps/worker`): que la cadena verificada sea la del archivo entregado (hoy `exportarEsquemaCompleto` abre una transacción por esquema y `verificarCadena` otra, sin foto compartida; hace falta que `@crm/db` acepte una transacción o un snapshot, o verificar sobre los archivos exportados de `auditoria`), y que las credenciales como `eventos.suscripciones.secreto` queden fuera siempre, aun con `incluirReservados` (hace falta una opción o marca en `@crm/db`). Las dos son tareas de `plataforma/db` o `plataforma/auditoria`; la auditoría del pedido se escribe antes de exportar `auditoria`.
