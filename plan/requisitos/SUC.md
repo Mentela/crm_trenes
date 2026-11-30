@@ -317,7 +317,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; —
 - Criterio de aceptación: Los indicadores cuentan sucesos por tipo, gravedad, línea, ramal y período; un suceso en un km o paso a nivel con sucesos previos en los últimos 12 meses queda marcado como recurrente con sus antecedentes
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-036 · Exposición de referencia a multas
 
@@ -326,4 +326,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —. Asociar un reloj vencido a una multa del anexo IV es lectura propia; se muestra como «exposición de referencia», nunca como monto exigible («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada reloj vencido muestra la multa de referencia en UP y su valor en US$ con el peaje máximo del escenario elegido; cambiar el peaje máximo recalcula el valor y no cambia las UP
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
