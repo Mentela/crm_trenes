@@ -21,7 +21,7 @@ import {
   Tabla,
   useAhora,
 } from "@crm/ui";
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { leer, leerSiExiste } from "./api.ts";
 import { Encabezado } from "./comun.tsx";
@@ -44,6 +44,7 @@ import {
   ubicacionDe,
 } from "./detalle.ts";
 import { RUTA_DE_SUCESOS } from "./modelo.ts";
+import { Fila, mensajeDe, PROHIBIDO, Seccion, sePuedeReintentar } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
   /** La hora con que se evalúan los relojes (los tests la fijan); sin ella, corre sola cada 30 s. */
@@ -51,15 +52,6 @@ type Props = PropsDePagina & {
   /** El cliente HTTP (los tests lo reemplazan). */
   cliente?: Pedir;
 };
-
-const PROHIBIDO = "Tu rol no permite ver esta información.";
-
-const mensajeDe = (error: unknown) =>
-  error instanceof ErrorDeApi ? error.message : "Algo falló al pedir los datos. Probá de nuevo.";
-
-/** Sin sesión o sin permiso, reintentar da lo mismo: no se ofrece. */
-const sePuedeReintentar = (error: unknown) =>
-  !(error instanceof ErrorDeApi && (error.estado === 401 || error.estado === 403));
 
 export default function DetalleDelSuceso({ params, ahora, cliente = pedir }: Props) {
   const id = params.id ?? "";
@@ -187,35 +179,6 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
       )}
     </Panel>
   );
-}
-
-// --- Una sección que carga sola -----------------------------------------------------------------------------------
-
-/** Los estados de una sección: cargando, error con reintento o su contenido. */
-function Seccion<T>({
-  consulta,
-  carga,
-  error,
-  children,
-}: {
-  consulta: UseQueryResult<T>;
-  carga: string;
-  error: string;
-  children: (datos: T) => ReactNode;
-}) {
-  if (consulta.isPending) return <Cargando etiqueta={carga} lineas={3} />;
-  if (consulta.isError) {
-    return (
-      <EstadoError
-        titulo={error}
-        {...(sePuedeReintentar(consulta.error) && { alReintentar: () => void consulta.refetch() })}
-        reintentando={consulta.isFetching}
-      >
-        {mensajeDe(consulta.error)}
-      </EstadoError>
-    );
-  }
-  return <>{children(consulta.data)}</>;
 }
 
 type PropsDeSeccion = { ruta: string; cliente: Pedir };
@@ -443,15 +406,6 @@ function Convenio({ ruta, cliente }: PropsDeSeccion) {
 }
 
 // --- Datos del suceso ---------------------------------------------------------------------------------------------
-
-function Fila({ termino, dato = false, children }: { termino: string; dato?: boolean; children: ReactNode }) {
-  return (
-    <div className="sucesos-ficha__fila">
-      <dt>{termino}</dt>
-      <dd className={dato ? "sucesos-mono" : undefined}>{children}</dd>
-    </div>
-  );
-}
 
 function DatosDelSuceso({ suceso }: { suceso: SucesoDelDetalle }) {
   const faltan = faltantesDe(suceso);

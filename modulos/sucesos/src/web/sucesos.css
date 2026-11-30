@@ -523,6 +523,146 @@
   color: var(--accion-hover);
 }
 
+/* ---------- Expediente del suceso ---------- */
+
+/* El enlace de vuelta al suceso: texto de acción con área táctil completa. */
+.sucesos-enlace {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--area-tactil);
+  color: var(--accion-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-enlace:hover {
+  color: var(--accion-hover);
+}
+
+/* El estado en una insignia y lo que quiere decir al lado, en una línea que baja si no entra. */
+.sucesos-expediente__estado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2);
+  margin: 0;
+  color: var(--tinta-2);
+}
+
+/* Una aclaración debajo de un dato: el detalle de un faltante, la descripción de una evidencia. */
+.sucesos-expediente__detalle {
+  display: block;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-detalle__faltan .sucesos-expediente__detalle {
+  color: inherit;
+}
+
+.sucesos-detalle__faltan p {
+  margin: 0;
+}
+
+.sucesos-detalle__faltan li + li {
+  margin-top: var(--esp-2);
+}
+
+.sucesos-expediente__causas {
+  margin: 0;
+  padding-left: var(--esp-4-5);
+}
+
+/* La región que anuncia la verificación existe siempre, así el lector de pantalla oye el resultado. */
+.sucesos-expediente__vivo:empty {
+  display: none;
+}
+
+/* El resultado de la verificación: verde si todas las huellas coinciden, rojo si alguna no (nunca solo el color: el
+   título lo dice). */
+.sucesos-verificacion {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+}
+
+.sucesos-verificacion p {
+  margin: 0;
+}
+
+.sucesos-verificacion--integra {
+  background: var(--regla-suave);
+  color: var(--regla-tinta);
+}
+
+.sucesos-verificacion--alterada {
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+}
+
+.sucesos-verificacion__titulo {
+  font-weight: var(--peso-fuerte);
+}
+
+/* Documentos y versiones: renglones con filete, el nombre y el formulario arriba, firmas y huella debajo. */
+.sucesos-documentos,
+.sucesos-versiones {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-documentos__documento,
+.sucesos-versiones__version {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-documentos__documento:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-versiones {
+  margin-top: var(--esp-2);
+  padding-left: var(--esp-4);
+  border-left: var(--borde-grueso) solid var(--filete);
+}
+
+.sucesos-documentos__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-3);
+}
+
+.sucesos-documentos__nombre {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+  color: var(--tinta);
+}
+
+.sucesos-documentos__version {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-documentos__linea {
+  margin: 0;
+  color: var(--tinta-2);
+  overflow-wrap: anywhere;
+}
+
+.sucesos-documentos__pendiente {
+  margin: 0;
+  color: var(--trigo-tinta);
+  font-weight: var(--peso-medio);
+}
+
 /* ---------- Tablero de sucesos ---------- */
 
 /* Cada suceso es un renglón del informe con filete: número, estado y recurrencia arriba; lugar debajo; y sus relojes

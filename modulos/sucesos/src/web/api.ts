@@ -26,12 +26,18 @@ export type OpcionesDeLectura = {
   cliente?: Pedir;
   /** Lo que se dice con un 403, si la lectura tiene un motivo propio. */
   prohibido?: string;
+  /** POST para una consulta que no cambia datos pero se pide así (la verificación de huellas, REQ-SUC-010). */
+  metodo?: "POST";
 };
 
-async function pedirLectura(ruta: string, { senal, cliente = pedir, prohibido }: OpcionesDeLectura, ausente: boolean) {
+async function pedirLectura(
+  ruta: string,
+  { senal, cliente = pedir, prohibido, metodo }: OpcionesDeLectura,
+  ausente: boolean,
+) {
   let respuesta: Response;
   try {
-    respuesta = await cliente(ruta, { signal: senal ?? null });
+    respuesta = await cliente(ruta, { signal: senal ?? null, ...(metodo && { method: metodo }) });
   } catch (error) {
     if ((error as { name?: string }).name === "AbortError") throw error;
     throw new ErrorDeApi(0, mensajeDeError(0));
