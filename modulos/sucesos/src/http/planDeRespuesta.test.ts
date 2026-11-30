@@ -567,6 +567,98 @@ describe("autorización por recurso (contrato 7.2.10.2)", () => {
   });
 });
 
+describe("la CNRT consulta el plan de otra empresa (contrato 7.6.2)", () => {
+  // Base propia: la lista de empresas con plan en la línea tiene que ser exacta.
+  let conConcesionaria: Entorno;
+  const CONCESIONARIA = "conce-sa";
+
+  beforeAll(async () => {
+    conConcesionaria = await prepararEntorno({
+      reloj: relojFijo(HOY),
+      concesion: { ...CONCESION, empresa: CONCESIONARIA },
+    });
+  });
+
+  afterAll(() => conConcesionaria?.cerrar());
+
+  async function registrarComunicada(usuario: Usuario) {
+    const alta = await conConcesionaria.pedir(usuario, "POST", VERSIONES, {
+      linea: "belgrano",
+      titulo: "Plan de respuesta ante emergencias de Belgrano",
+      documento: "PRE-BEL rev. 2",
+      revisadaEl: "2027-04-01",
+      motivo: "Versión propia",
+      responsable: "Gerencia de Seguridad Operacional",
+      vigenteDesde: "2027-04-10",
+    });
+    expect(alta.statusCode, alta.body).toBe(201);
+    const comunicada = await conConcesionaria.pedir(usuario, "POST", `${VERSIONES}/${alta.json().id}/comunicacion`, {
+      comunicadaEl: "2027-04-05",
+      constancia: "Nota CNRT 77/27",
+      version: 1,
+    });
+    expect(comunicada.statusCode, comunicada.body).toBe(200);
+    return comunicada.json();
+  }
+
+  it("REQ-SUC-019: sin pedir empresa, la CNRT ve el PRE de la concesionaria y las empresas con plan en la línea", async () => {
+    await registrarComunicada(concesionarioDe(CONCESIONARIA));
+    await registrarComunicada(concesionarioDe("otro-op-sa"));
+
+    const situacion = await conConcesionaria.pedir(CNRT, "GET", `${SITUACION}?linea=belgrano`);
+    expect(situacion.statusCode, situacion.body).toBe(200);
+    expect(situacion.json()).toMatchObject({
+      empresaId: CONCESIONARIA,
+      empresas: [CONCESIONARIA, "otro-op-sa"],
+      vigente: { origen: "propio", version: { empresaId: CONCESIONARIA, numero: 1 } },
+    });
+
+    // Con alcance restringido a una empresa, ve la de su alcance (y no un 404 por la empresa «cnrt»).
+    const restringida: Usuario = { ...CNRT, alcance: { ...CNRT.alcance, empresas: ["otro-op-sa"] } };
+    const suya = await conConcesionaria.pedir(restringida, "GET", `${SITUACION}?linea=belgrano`);
+    expect(suya.statusCode, suya.body).toBe(200);
+    expect(suya.json()).toMatchObject({ empresaId: "otro-op-sa", empresas: ["otro-op-sa"] });
+
+    // Quien tiene plan propio sigue viendo el suyo, y la lista no le muestra empresas fuera de su alcance.
+    const propia = (
+      await conConcesionaria.pedir(concesionarioDe("otro-op-sa"), "GET", `${SITUACION}?linea=belgrano`)
+    ).json();
+    expect(propia).toMatchObject({ empresaId: "otro-op-sa", empresas: ["otro-op-sa"] });
+  });
+
+  it("REQ-SUC-019: los listados del plan se filtran por la empresa elegida", async () => {
+    await registrarComunicada(concesionarioDe("filtro-a-sa"));
+    await registrarComunicada(concesionarioDe("filtro-b-sa"));
+    const listado = await conConcesionaria.pedir(CNRT, "GET", `${VERSIONES}?linea=belgrano&empresa=filtro-a-sa`);
+    expect(listado.statusCode, listado.body).toBe(200);
+    const empresas = listado.json().versiones.map((v: { empresaId: string }) => v.empresaId);
+    expect(empresas).toEqual(["filtro-a-sa"]);
+    for (const empresa of ["filtro-a-sa", "filtro-b-sa"]) {
+      const alta = await conConcesionaria.pedir(concesionarioDe(empresa), "POST", SIMULACROS, {
+        linea: "belgrano",
+        ramal: "c3",
+        km: 10,
+        fecha: "2027-05-10",
+        escenario: "Evacuación de formación",
+        participantes: [{ tipo: "organismo", nombre: "Bomberos voluntarios" }],
+        resultados: "Sin observaciones",
+        acciones: [],
+      });
+      expect(alta.statusCode, alta.body).toBe(201);
+    }
+    const simulacros = await conConcesionaria.pedir(CNRT, "GET", `${SIMULACROS}?linea=belgrano&empresa=filtro-a-sa`);
+    expect(simulacros.statusCode, simulacros.body).toBe(200);
+    expect(simulacros.json().simulacros.map((s: { empresaId: string }) => s.empresaId)).toEqual(["filtro-a-sa"]);
+    for (const url of [
+      `${BASE}/capacitaciones?linea=belgrano&anio=2027&empresa=filtro-a-sa`,
+      `${BASE}/personal?linea=belgrano&empresa=filtro-a-sa`,
+    ]) {
+      const respuesta = await conConcesionaria.pedir(CNRT, "GET", url);
+      expect(respuesta.statusCode, `${url}: ${respuesta.body}`).toBe(200);
+    }
+  });
+});
+
 describe("OpenAPI", () => {
   it("cada ruta del plan de respuesta tiene su esquema en el contrato publicado", async () => {
     const documento = entorno.app.swagger() as { paths: Record<string, Record<string, unknown>> };

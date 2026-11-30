@@ -381,6 +381,20 @@ describe("contenido del registro semestral", () => {
     expect(anterior.json().codigo).toBe("corte-anterior-al-semestre");
     expect((await pedir(usuario, "GET", `/sucesos/registro-semestral?semestre=0&corte=${HOY}`)).statusCode).toBe(400);
   });
+
+  it("REQ-SUC-014: los semestres de la concesión hasta hoy, el más reciente primero, para elegir cuál consultar", async () => {
+    // TdP 1/3/2027 y hoy 10/9/2027: el primer semestre cerró el 31/8 y el segundo está en curso.
+    const semestres = await ok(pedir(usuario, "GET", "/sucesos/registro-semestral/semestres"));
+    expect(semestres).toEqual({
+      hoy: "2027-09-10",
+      semestres: [
+        { numero: 2, desde: "2027-09-01", hasta: "2028-02-29", cerrado: false },
+        { numero: 1, desde: "2027-03-01", hasta: "2027-08-31", cerrado: true },
+      ],
+    });
+    // La CNRT también consulta el registro (técnico 10.2).
+    expect((await pedir(CNRT, "GET", "/sucesos/registro-semestral/semestres")).statusCode).toBe(200);
+  });
 });
 
 describe("tareas programadas de la remisión", () => {

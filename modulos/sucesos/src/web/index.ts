@@ -41,8 +41,43 @@ const expediente: DescriptorDePagina = {
   componente: () => import("./ExpedienteDelSuceso.tsx"),
 };
 
+// Las consultas del parte diario, del registro semestral y del plan de respuesta (T1-40) son de lectura: la CNRT
+// también las ve (técnico 10.2). El parte y el registro van a todo el ancho por sus tablas; el plan, a ancho de lectura.
+// El envío con constancia del parte y del registro es de T1-72.
+const parteDiario: DescriptorDePagina = {
+  ruta: "/parte-diario",
+  miga: "Parte diario",
+  ancho: "completo",
+  permiso: "leer",
+  componente: () => import("./ParteDiario.tsx"),
+};
+
+const registroSemestral: DescriptorDePagina = {
+  ruta: "/registro-semestral",
+  miga: "Registro semestral",
+  ancho: "completo",
+  permiso: "leer",
+  componente: () => import("./RegistroSemestral.tsx"),
+};
+
+const planDeRespuesta: DescriptorDePagina = {
+  ruta: "/plan-de-respuesta",
+  miga: "Plan de respuesta",
+  ancho: "lectura",
+  permiso: "leer",
+  componente: () => import("./PlanDeRespuesta.tsx"),
+};
+
 /** Todas las páginas del módulo. */
-export const paginasDelModulo = definirPaginas([tablero, avisoNuevo, detalle, expediente]);
+export const paginasDelModulo = definirPaginas([
+  tablero,
+  avisoNuevo,
+  detalle,
+  expediente,
+  parteDiario,
+  registroSemestral,
+  planDeRespuesta,
+]);
 
 /** Las que `apps/web` monta hoy (T1-65). */
 export const paginas = definirPaginas([avisoNuevo]);

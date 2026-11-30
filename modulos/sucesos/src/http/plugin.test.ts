@@ -68,6 +68,7 @@ describe("montaje del módulo", () => {
       `GET /sucesos/:id/recurrencia ${permiso("leer", suceso)}`,
       `GET /sucesos/parte-diario ${permiso("leer", parte)}`,
       `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
+      `GET /sucesos/registro-semestral/semestres ${permiso("leer", registro)}`,
       `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,

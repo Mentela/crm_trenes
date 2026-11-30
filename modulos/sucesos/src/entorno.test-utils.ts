@@ -102,6 +102,8 @@ export async function prepararEntorno(opciones: {
   reloj: Reloj;
   red?: RedEnMemoria;
   conAlmacen?: boolean;
+  /** Otra concesión (por ejemplo, con la empresa concesionaria); por omisión, `CONCESION`. */
+  concesion?: DependenciasDeSucesos["concesion"];
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -132,7 +134,7 @@ export async function prepararEntorno(opciones: {
   const red = opciones.red ?? crearRedEnMemoria(RED_DEL_ESCENARIO);
   const dependencias: DependenciasDeSucesos = {
     db,
-    concesion: CONCESION,
+    concesion: opciones.concesion ?? CONCESION,
     reloj: opciones.reloj,
     consultasDeRed: red,
     ...(almacen ? { almacen } : {}),

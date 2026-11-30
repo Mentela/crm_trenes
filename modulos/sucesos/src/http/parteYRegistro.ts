@@ -11,10 +11,12 @@ import {
   filaDelSucesoEnElRegistro,
   type PedidoDeParte,
   type PedidoDeRegistro,
+  semestresDelRegistro,
 } from "../aplicacion/index.ts";
 import { parametroId } from "./esquemas.ts";
 import {
   erroresDeLaFila,
+  erroresDeLosSemestres,
   erroresDelParte,
   erroresDelRegistro,
   filaDelSuceso,
@@ -23,6 +25,7 @@ import {
   pedidoDelRegistro,
   contenidoDelParte as respuestaDelParte,
   contenidoDelRegistro as respuestaDelRegistro,
+  semestresElegibles,
 } from "./esquemasDeParteYRegistro.ts";
 
 const TAGS = ["Sucesos · parte y registro"];
@@ -68,6 +71,22 @@ export function rutasDelParteYElRegistro(app: FastifyInstance, dependencias: Dep
       },
     },
     (request) => contenidoDelRegistro(dependencias, usuarioDe(request), request.query),
+  );
+
+  app.get(
+    "/sucesos/registro-semestral/semestres",
+    {
+      config: { permiso: leerRegistro },
+      schema: {
+        summary: "Los semestres de la concesión hasta hoy, para elegir cuál consultar en el registro (REQ-SUC-014)",
+        description:
+          "Contados desde la TdP, el más reciente primero; el que está en curso va con `cerrado: false`. Antes de " +
+          "la TdP, ninguno. Contrato 7.6.5.1.",
+        tags: TAGS,
+        response: { 200: semestresElegibles, ...erroresDeLosSemestres },
+      },
+    },
+    () => semestresDelRegistro(dependencias),
   );
 
   app.get<{ Params: { id: string }; Querystring: { corte: string } }>(
