@@ -27,3 +27,4 @@ Cargar en el plan los seguimientos que mandó la sesión de revisión sobre las 
 ## Notas
 
 - Creada por la sesión del orquestador el 2026-11-30.
+- Revisión de la PR #141 (corregido): la nota de T1-118 afirmaba que T1-41 ya comparaba el km, y no era cierto (ni su criterio ni la implementación de la PR #133). Se suma a T1-41 el criterio «mismo km o rechazo `cruce-en-otro-km`, sin baja, con test» y se corrige la nota y el criterio de T1-118, que además suma el caso «PaN de otro ramal con el mismo km» y fija la fecha del cierre para la consulta. T1-121 pasa a cubrir REQ-STC-002 y T1-84 depende de ella, para que T1-85 (que cierra el requisito) la tenga como ancestro.

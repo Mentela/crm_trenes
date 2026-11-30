@@ -5,13 +5,13 @@ etapa: 1
 modulo: modulos/stc
 estado: lista
 depende: [T1-93]
-requisitos: []
+requisitos: [REQ-STC-002]
 requiere_humano: true
 ---
 
 ## Objetivo
 
-Seguimientos de la revisión de la PR #137 (T1-93). Toca el STC, así que la integra una persona. Conviene hacerla antes que T1-84.
+Seguimientos de la revisión de la PR #137 (T1-93). Toca el STC, así que la integra una persona. Va antes que T1-84, que depende de ella.
 
 ## Criterio de aceptación
 
@@ -26,3 +26,4 @@ Seguimientos de la revisión de la PR #137 (T1-93). Toca el STC, así que la int
 ## Notas
 
 - Creada por T1-119 (2026-11-30).
+- Deja REQ-STC-002 en `en-curso`; lo pasa a `hecho` T1-85, que la tiene como ancestro por T1-84 (revisión de la #141).
