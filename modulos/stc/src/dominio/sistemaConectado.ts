@@ -48,17 +48,18 @@ const texto = (valor: string, campo: string, que: string): ErrorDeCampo[] => {
 const fecha = (valor: string, campo: string): ErrorDeCampo[] =>
   esFechaCivil(valor) ? [] : [{ campo, mensaje: "Fecha AAAA-MM-DD válida" }];
 
-function erroresDeInstrumento(instrumento: Instrumento): ErrorDeCampo[] {
+/** Las faltas de una licencia o un contrato; `prefijo` antecede cada campo (`instrumento.` en el alta del sistema). */
+export function erroresDeInstrumento(instrumento: Instrumento, prefijo = ""): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   if (!esTipoDeInstrumento(instrumento.tipo)) {
-    errores.push({ campo: "instrumento.tipo", mensaje: "Licencia o contrato (contrato 7.7.2)" });
+    errores.push({ campo: `${prefijo}tipo`, mensaje: "Licencia o contrato (contrato 7.7.2)" });
   }
-  errores.push(...texto(instrumento.referencia, "instrumento.referencia", "Referencia del instrumento"));
-  const desde = fecha(instrumento.vigenteDesde, "instrumento.vigenteDesde");
-  const hasta = fecha(instrumento.venceEl, "instrumento.venceEl");
+  errores.push(...texto(instrumento.referencia, `${prefijo}referencia`, "Referencia del instrumento"));
+  const desde = fecha(instrumento.vigenteDesde, `${prefijo}vigenteDesde`);
+  const hasta = fecha(instrumento.venceEl, `${prefijo}venceEl`);
   errores.push(...desde, ...hasta);
   if (desde.length === 0 && hasta.length === 0 && instrumento.venceEl <= instrumento.vigenteDesde) {
-    errores.push({ campo: "instrumento.venceEl", mensaje: "Vencimiento posterior al inicio de la vigencia" });
+    errores.push({ campo: `${prefijo}venceEl`, mensaje: "Vencimiento posterior al inicio de la vigencia" });
   }
   return errores;
 }
@@ -83,7 +84,7 @@ export function erroresDeSistema(datos: DatosDeSistema): ErrorDeCampo[] {
     if (datos.instrumento === null) {
       errores.push({ campo: "instrumento", mensaje: "Licencia o contrato que respalda el sistema (contrato 7.7.2)" });
     } else {
-      errores.push(...erroresDeInstrumento(datos.instrumento));
+      errores.push(...erroresDeInstrumento(datos.instrumento, "instrumento."));
     }
   }
   return errores;

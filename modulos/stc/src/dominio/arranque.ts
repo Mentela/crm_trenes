@@ -4,9 +4,15 @@
 // lo hace `apps/api` al arrancar (T1-84); acá solo está la regla, pura.
 import { fechaCivilAR } from "@crm/plazos";
 import { LINEAS_DE_LA_CONCESION } from "./catalogos.ts";
-import type { DatosDeSistema } from "./sistemaConectado.ts";
+import type { DatosDeSistema, Instrumento } from "./sistemaConectado.ts";
 
-export type SistemaParaArranque = Pick<DatosDeSistema, "linea" | "tipo" | "instrumento" | "rigeDesde">;
+/**
+ * Una configuración de la línea con su historial de instrumentos: el que se cargó con el alta (`instrumento`) y las
+ * renovaciones cargadas después, que pueden empezar a regir en el futuro sin tocar el vigente (contrato 7.7.2).
+ */
+export type SistemaParaArranque = Pick<DatosDeSistema, "linea" | "tipo" | "instrumento" | "rigeDesde"> & {
+  renovaciones?: readonly Instrumento[];
+};
 
 export type MotivoQueImpideArrancar = "sin-sistema" | "simulador" | "instrumento-vencido" | "instrumento-no-vigente";
 
@@ -14,31 +20,75 @@ export type ProblemaDeArranque = { linea: string; motivo: MotivoQueImpideArranca
 
 export type EvaluacionDeArranque = { permite: boolean; problemas: ProblemaDeArranque[] };
 
-function problemaDe(sistema: SistemaParaArranque, hoy: string): ProblemaDeArranque | null {
-  const { linea, instrumento } = sistema;
-  if (sistema.tipo === "simulador" || instrumento === null) {
-    return { linea, motivo: "simulador", detalle: `La línea ${linea} tiene configurado el simulador del STC` };
-  }
-  if (hoy > instrumento.venceEl) {
-    return {
-      linea,
-      motivo: "instrumento-vencido",
-      detalle: `La ${instrumento.tipo} ${instrumento.referencia} de la línea ${linea} venció el ${instrumento.venceEl}`,
-    };
-  }
-  if (hoy < instrumento.vigenteDesde) {
-    return {
-      linea,
-      motivo: "instrumento-no-vigente",
-      detalle: `La ${instrumento.tipo} ${instrumento.referencia} de la línea ${linea} rige desde el ${instrumento.vigenteDesde}`,
-    };
-  }
-  return null;
+/** Todos los instrumentos de una configuración: el del alta y sus renovaciones. */
+export const instrumentosDe = (sistema: SistemaParaArranque): Instrumento[] => [
+  ...(sistema.instrumento ? [sistema.instrumento] : []),
+  ...(sistema.renovaciones ?? []),
+];
+
+/**
+ * La configuración que rige en la línea el día `hoy` (`AAAA-MM-DD`): la de `rigeDesde` más reciente que ya empezó. Un
+ * cambio de sistema cargado con `rigeDesde` futuro no reemplaza al actual hasta esa fecha.
+ */
+export function sistemaQueRige<S extends SistemaParaArranque>(
+  sistemas: readonly S[],
+  linea: string,
+  hoy: string,
+): S | undefined {
+  return sistemas
+    .filter((s) => s.linea === linea && s.rigeDesde <= hoy)
+    .sort((a, b) => b.rigeDesde.localeCompare(a.rigeDesde))[0];
 }
 
 /**
- * Evalúa, a la fecha civil argentina de `ahora`, el sistema que rige en cada línea exigida (el de `rigeDesde` más
- * reciente que ya empezó). Falla si una línea no tiene sistema, tiene el simulador o su instrumento no está vigente.
+ * El instrumento vigente el día `hoy` (ambas puntas inclusive). Si se superponen (la renovación empezó antes de que
+ * venza el anterior), manda el que vence más tarde.
+ */
+export function instrumentoVigente(instrumentos: readonly Instrumento[], hoy: string): Instrumento | undefined {
+  return instrumentos
+    .filter((i) => i.vigenteDesde <= hoy && hoy <= i.venceEl)
+    .sort((a, b) => b.venceEl.localeCompare(a.venceEl))[0];
+}
+
+function problemaDe(sistema: SistemaParaArranque, hoy: string): ProblemaDeArranque | null {
+  const { linea } = sistema;
+  const instrumentos = instrumentosDe(sistema);
+  if (sistema.tipo === "simulador" || instrumentos.length === 0) {
+    return { linea, motivo: "simulador", detalle: `La línea ${linea} tiene configurado el simulador del STC` };
+  }
+  if (instrumentoVigente(instrumentos, hoy)) return null;
+  const vencido = instrumentos.filter((i) => i.venceEl < hoy).sort((a, b) => b.venceEl.localeCompare(a.venceEl))[0];
+  if (vencido) {
+    return {
+      linea,
+      motivo: "instrumento-vencido",
+      detalle: `La ${vencido.tipo} ${vencido.referencia} de la línea ${linea} venció el ${vencido.venceEl}`,
+    };
+  }
+  const proximo = [...instrumentos].sort((a, b) => a.vigenteDesde.localeCompare(b.vigenteDesde))[0] as Instrumento;
+  return {
+    linea,
+    motivo: "instrumento-no-vigente",
+    detalle: `La ${proximo.tipo} ${proximo.referencia} de la línea ${linea} rige desde el ${proximo.vigenteDesde}`,
+  };
+}
+
+/** Lo que impide operar la línea el día `hoy` (`AAAA-MM-DD`), o `null` si su configuración sirve (contrato 7.7.2). */
+export function problemaDeLinea(
+  sistemas: readonly SistemaParaArranque[],
+  linea: string,
+  hoy: string,
+): ProblemaDeArranque | null {
+  const rige = sistemaQueRige(sistemas, linea, hoy);
+  if (!rige) {
+    return { linea, motivo: "sin-sistema", detalle: `La línea ${linea} no tiene un sistema conectado vigente` };
+  }
+  return problemaDe(rige, hoy);
+}
+
+/**
+ * Evalúa, a la fecha civil argentina de `ahora`, el sistema que rige en cada línea exigida y su instrumento vigente a
+ * esa fecha. Falla si una línea no tiene sistema, tiene el simulador o ningún instrumento la cubre ese día.
  */
 export function evaluarArranque(
   sistemas: readonly SistemaParaArranque[],
@@ -46,21 +96,6 @@ export function evaluarArranque(
   lineas: readonly string[] = LINEAS_DE_LA_CONCESION,
 ): EvaluacionDeArranque {
   const hoy = fechaCivilAR(ahora);
-  const problemas: ProblemaDeArranque[] = [];
-  for (const linea of lineas) {
-    const rige = sistemas
-      .filter((s) => s.linea === linea && s.rigeDesde <= hoy)
-      .sort((a, b) => b.rigeDesde.localeCompare(a.rigeDesde))[0];
-    if (!rige) {
-      problemas.push({
-        linea,
-        motivo: "sin-sistema",
-        detalle: `La línea ${linea} no tiene un sistema conectado vigente`,
-      });
-      continue;
-    }
-    const problema = problemaDe(rige, hoy);
-    if (problema) problemas.push(problema);
-  }
+  const problemas = lineas.flatMap((linea) => problemaDeLinea(sistemas, linea, hoy) ?? []);
   return { permite: problemas.length === 0, problemas };
 }
