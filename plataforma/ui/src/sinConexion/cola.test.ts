@@ -1,6 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { crearClienteHttp, type Pedir } from "../http.ts";
+import { CODIGO_ROL_RESERVADO_NO_HABILITADO, crearClienteHttp, type Pedir } from "../http.ts";
 import type { UsuarioWeb } from "../sesion/usuario.ts";
 import {
   type ColaSinConexion,
@@ -319,6 +319,63 @@ describe("cola sin conexión: enviar al volver la conexión", () => {
       detenido: "sesion-vencida",
     });
     expect((await cola.entradasDe(cuadrilla))[0]?.estado).toBe("pendiente");
+  });
+
+  it("con un rol reservado no habilitado (403 rol-reservado-no-habilitado) se detiene y retiene todo pendiente", async () => {
+    const { cola } = nuevaCola();
+    await cola.encolar(punto(1), cuadrilla);
+    await cola.encolar(punto(2), cuadrilla);
+    const { pedir, llamadas } = api(
+      () =>
+        new Response(JSON.stringify({ status: 403, codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO }), {
+          status: 403,
+          headers: { "content-type": "application/problem+json" },
+        }),
+    );
+    expect(await cola.enviarPendientes({ usuario: () => cuadrilla, pedir })).toEqual({
+      enviados: 0,
+      rechazados: 0,
+      pendientes: 2,
+      detenido: "rol-reservado-no-habilitado",
+    });
+    expect(llamadas).toHaveLength(1);
+    const entradas = await cola.entradasDe(cuadrilla);
+    expect(entradas.map((e) => [e.estado, e.rechazo, e.intentos])).toEqual([
+      ["pendiente", null, 1],
+      ["pendiente", null, 0],
+    ]);
+
+    // Cuando corrigen la asignación de roles, lo retenido sale en orden.
+    const vuelta = api(() => ok());
+    expect(await cola.enviarPendientes({ usuario: () => cuadrilla, pedir: vuelta.pedir })).toMatchObject({
+      enviados: 2,
+      pendientes: 0,
+      detenido: null,
+    });
+  });
+
+  it("un 403 con otro código sí es un rechazo definitivo y no frena al resto", async () => {
+    const { cola } = nuevaCola();
+    await cola.encolar(punto(1), cuadrilla);
+    await cola.encolar(punto(2), cuadrilla);
+    const { pedir } = api((_, n) =>
+      n === 1
+        ? new Response(JSON.stringify({ status: 403, codigo: "sin-permiso", detail: "No podés cargar en C3" }), {
+            status: 403,
+          })
+        : ok(),
+    );
+    expect(await cola.enviarPendientes({ usuario: () => cuadrilla, pedir })).toEqual({
+      enviados: 1,
+      rechazados: 1,
+      pendientes: 0,
+      detenido: null,
+    });
+    const [rechazada] = await cola.entradasDe(cuadrilla);
+    expect(rechazada).toMatchObject({
+      estado: "rechazado",
+      rechazo: { estado: 403, mensaje: "No podés cargar en C3" },
+    });
   });
 
   it("dos envíos a la vez no mandan dos veces el mismo pedido", async () => {
