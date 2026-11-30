@@ -2,6 +2,7 @@
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
+import { paginas as paginasDeSucesos } from "@crm/sucesos/web";
 import {
   type ColaSinConexion,
   crearColaSinConexion,
@@ -176,6 +177,14 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
       ["/campo", "Relevamiento de campo", "escribir"],
       ["/campo/punto", "Capturar punto", "escribir"],
       ["/campo/pasivo", "Capturar pasivo", "escribir"],
+    ]);
+  });
+
+  it("monta las páginas de sucesos bajo /modulos/sucesos: el aviso nuevo, de escritura y sin portada (T1-65)", () => {
+    const montado = MODULOS_CON_PANTALLAS.find((m) => m.slug === "sucesos");
+    expect(montado?.paginas).toBe(paginasDeSucesos);
+    expect(montado?.paginas.map((p) => [p.ruta, p.miga, p.ancho, p.permiso])).toEqual([
+      ["/nuevo", "Aviso nuevo", "completo", "escribir"],
     ]);
   });
 

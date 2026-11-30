@@ -92,7 +92,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada evidencia se guarda con su huella SHA-256, autor, hora de carga y hora de captura; un intento de reemplazarla o borrarla falla; corregir un documento firmado crea una versión nueva y conserva la anterior; la verificación del expediente recalcula las huellas y detecta una alterada
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-011 · Acta conjunta con el operador en el suceso
 

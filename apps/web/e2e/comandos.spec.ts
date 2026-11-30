@@ -38,9 +38,10 @@ async function activa(page: Page) {
 const grupos = (page: Page) => lista(page).getByRole("group");
 
 test("Ctrl+K abre el menú desde la página, Esc lo cierra y el foco vuelve a donde estaba", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await ingresarComo(page);
   await page.goto("/");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   const enlace = page.getByRole("main").getByRole("link", { name: "Ver el panorama" });
   await enlace.focus();
 
@@ -161,7 +162,7 @@ test("Recientes recuerda los últimos destinos, sin el de la pantalla, también 
 
 test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   await page.keyboard.press("Control+k");
   const alcance = lista(page).getByRole("group", { name: "Alcance" });
   await expect(alcance.getByRole("option", { name: /Todas las líneas/ })).toContainText("Actual");
