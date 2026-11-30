@@ -160,6 +160,50 @@ describe("portada de la app de campo de la línea de base", () => {
     expect(screen.getByRole("button", { name: "Enviar ahora" }).hasAttribute("disabled")).toBe(true);
   });
 
+  it("ante el 403 de rol reservado no habilitado, avisa que revisen la asignación de roles y retiene lo pendiente", async () => {
+    const usuario = userEvent.setup();
+    const cola = nuevaCola();
+    await cola.encolar(altaDePrueba, CUADRILLA);
+    const rolNoHabilitado = () =>
+      json({ title: "Rol no habilitado", status: 403, codigo: "rol-reservado-no-habilitado" }, 403);
+    const { escrituras } = mostrar(
+      (pedido) => (pedido.metodo === "POST" ? rolNoHabilitado() : listados([], [])(pedido)),
+      { cola },
+    );
+    await screen.findByRole("list", { name: "Registros guardados en el teléfono" });
+    await waitFor(() => expect(escrituras()).toHaveLength(1));
+
+    await usuario.click(screen.getByRole("button", { name: "Enviar ahora" }));
+    const estado = await screen.findByText(/asignación de roles/);
+    expect(estado.textContent).toBe(
+      "Tu usuario tiene un rol que no corresponde a tu empresa: pedí que revisen tu asignación de roles. Lo pendiente queda guardado en el teléfono.",
+    );
+    expect(estado.textContent).not.toContain("rechaz");
+    // No es un rechazo del registro: sigue pendiente, sin motivo ni «Descartar».
+    const item = within(screen.getByRole("list", { name: "Registros guardados en el teléfono" })).getByRole("listitem");
+    expect(item.textContent).toContain("Pendiente de envío");
+    expect(within(item).queryByRole("button", { name: /Descartar/ })).toBeNull();
+  });
+
+  it("un 403 con otro código sigue siendo un rechazo con su motivo junto al registro", async () => {
+    const cola = nuevaCola();
+    await cola.encolar(altaDePrueba, CUADRILLA);
+    const { escrituras } = mostrar(
+      (pedido) =>
+        pedido.metodo === "POST"
+          ? json({ title: "Fuera de alcance", status: 403, codigo: "fuera-de-alcance" }, 403)
+          : listados([], [])(pedido),
+      { cola },
+    );
+    // La pantalla intenta sola al abrir con conexión; ese 403 es un rechazo definitivo del registro.
+    await waitFor(() => expect(escrituras()).toHaveLength(1));
+    await screen.findByText("Rechazado");
+    const item = within(screen.getByRole("list", { name: "Registros guardados en el teléfono" })).getByRole("listitem");
+    expect(item.textContent).toContain("La API lo rechazó (403)");
+    expect(within(item).getByRole("button", { name: /Descartar/ })).toBeTruthy();
+    expect(screen.queryByText(/asignación de roles/)).toBeNull();
+  });
+
   it("se recorre con el teclado: las acciones de captura, las pestañas y las tablas", async () => {
     const usuario = userEvent.setup();
     mostrar(listados([punto], [pasivo]));
