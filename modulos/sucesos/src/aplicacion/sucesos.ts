@@ -797,6 +797,15 @@ export async function editarSuceso(
     if (!fila) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(fila));
     if (cambios.version !== fila.version) throw versionCambiada();
+    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más; la base también lo rechaza.
+    if (fila.estado === "cerrado") {
+      throw new ErrorDeDominio({
+        codigo: "conflicto",
+        titulo: "El suceso está cerrado",
+        estado: 409,
+        detalle: "Un suceso cerrado no se edita",
+      });
+    }
 
     const anterior = sucesoDe(fila);
     const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;

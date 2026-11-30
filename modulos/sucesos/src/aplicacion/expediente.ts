@@ -429,6 +429,28 @@ async function filaDelExpediente(db: Db | Trx, sucesoId: string, bloquear = fals
   return consulta.executeTakeFirst();
 }
 
+/**
+ * Técnico 8.3: lo que el cierre del suceso (T1-30) necesita saber de su expediente: si se presentó y qué le falta para
+ * el cierre (`faltantesDelExpediente(…, "cierre")`: el informe conjunto final con el operador, la constancia de
+ * escribano del cruce irregular). Bloquea el expediente y sus documentos: una corrección concurrente espera al cierre.
+ * Null si el suceso no tiene expediente.
+ */
+export async function expedienteParaElCierre(trx: Trx, suceso: SucesoDelExpediente) {
+  const fila = await filaDelExpediente(trx, suceso.id, true);
+  if (!fila) return null;
+  await trx
+    .selectFrom("sucesos.documentos_del_suceso")
+    .select("id")
+    .where("suceso_id", "=", suceso.id)
+    .forShare()
+    .execute();
+  const { paraCompletitud } = await documentosDe(trx, suceso.id);
+  return {
+    presentado: fila.presentado_en !== null,
+    faltantes: faltantesDelExpediente(paraExpediente(suceso, fila), paraCompletitud, "cierre"),
+  };
+}
+
 const sinExpediente = (sucesoId: string) =>
   new ErrorDeDominio({
     codigo: "expediente-sin-abrir",
