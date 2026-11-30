@@ -100,9 +100,14 @@ async function relojCumplido(db: Db | Trx, sucesoId: string, clave: string): Pro
     .where("suceso_id", "=", sucesoId)
     .where("clave", "=", clave)
     .executeTakeFirst();
-  if (!reloj?.cumplido_en) return null;
-  const vence = new Date(reloj.vence);
-  const cumplido = new Date(reloj.cumplido_en);
+  return relojCumplidoDe(reloj?.vence ?? null, reloj?.cumplido_en ?? null);
+}
+
+/** Un reloj cumplido, a tiempo o tarde; null si no existe o sigue abierto. */
+function relojCumplidoDe(venceEn: Date | string | null, cumplidoEn: Date | string | null): RelojCumplido | null {
+  if (!venceEn || !cumplidoEn) return null;
+  const vence = new Date(venceEn);
+  const cumplido = new Date(cumplidoEn);
   return {
     vence: iso(vence),
     cumplidoEn: iso(cumplido),
@@ -169,6 +174,10 @@ const consultaDeNormalizaciones = (db: Db | Trx) =>
   db
     .selectFrom("sucesos.normalizaciones_del_suceso as n")
     .innerJoin("sucesos.sucesos as s", "s.id", "n.suceso_id")
+    // El reloj objetivo de restablecimiento del suceso, en la misma consulta (sin una por fila en los listados).
+    .leftJoin("sucesos.relojes_del_suceso as r", (j) =>
+      j.onRef("r.suceso_id", "=", "n.suceso_id").on("r.clave", "=", "restablecimiento"),
+    )
     .select([
       "n.id",
       "n.suceso_id",
@@ -185,11 +194,13 @@ const consultaDeNormalizaciones = (db: Db | Trx) =>
       "s.linea",
       "s.ramal",
       "s.version",
+      "r.vence as restablecimiento_vence",
+      "r.cumplido_en as restablecimiento_cumplido_en",
     ]);
 
 type FilaDeNormalizacion = Awaited<ReturnType<ReturnType<typeof consultaDeNormalizaciones>["executeTakeFirstOrThrow"]>>;
 
-async function normalizacionDe(db: Db | Trx, f: FilaDeNormalizacion): Promise<NormalizacionDelSuceso> {
+function normalizacionDe(f: FilaDeNormalizacion): NormalizacionDelSuceso {
   return {
     id: f.id,
     sucesoId: f.suceso_id,
@@ -204,7 +215,7 @@ async function normalizacionDe(db: Db | Trx, f: FilaDeNormalizacion): Promise<No
     danosEnLaVia: f.danos_en_la_via,
     boletinDePrecaucion: f.boletin_de_precaucion,
     fundamentoSinPrecaucion: f.fundamento_sin_precaucion,
-    restablecimiento: await relojCumplido(db, f.suceso_id, "restablecimiento"),
+    restablecimiento: relojCumplidoDe(f.restablecimiento_vence, f.restablecimiento_cumplido_en),
     version: f.version,
     registradoPor: f.registrado_por,
     registradoEn: iso(f.registrado_en),
@@ -274,8 +285,7 @@ export async function normalizarSuceso(
       .execute();
     await cumplirReloj(trx, sucesoId, "restablecimiento", normalizacion.normalizadoEn);
     const suceso = sucesoDe(await consultaDeSucesos(trx).where("s.id", "=", sucesoId).executeTakeFirstOrThrow());
-    const registrada = await normalizacionDe(
-      trx,
+    const registrada = normalizacionDe(
       await consultaDeNormalizaciones(trx).where("n.id", "=", id).executeTakeFirstOrThrow(),
     );
     // La constancia fundada de que no hace falta precaución queda en la auditoría (anexo IV 5.2).
@@ -320,7 +330,7 @@ export async function normalizacionDelSuceso(
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
   const fila = await consultaDeNormalizaciones(deps.db).where("n.suceso_id", "=", sucesoId).executeTakeFirst();
   if (!fila) throw noEncontrado(NORMALIZACION, sucesoId);
-  return normalizacionDe(deps.db, fila);
+  return normalizacionDe(fila);
 }
 
 /** Una normalización por su id: se carga el suceso del que cuelga y se autoriza antes de devolverla. */
@@ -332,7 +342,7 @@ export async function leerNormalizacion(
   const fila = await consultaDeNormalizaciones(deps.db).where("n.id", "=", normalizacionId).executeTakeFirst();
   if (!fila) throw noEncontrado(NORMALIZACION, normalizacionId);
   await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: NORMALIZACION, id: normalizacionId });
-  return normalizacionDe(deps.db, fila);
+  return normalizacionDe(fila);
 }
 
 export type FiltroDeNormalizaciones = {
@@ -363,9 +373,10 @@ export async function listarNormalizaciones(
   if (filtro.despuesDe) consulta = consulta.where("n.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
-  const normalizaciones: NormalizacionDelSuceso[] = [];
-  for (const f of pagina) normalizaciones.push(await normalizacionDe(deps.db, f));
-  return { normalizaciones, siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null };
+  return {
+    normalizaciones: pagina.map(normalizacionDe),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+  };
 }
 
 /** Un filtro de fecha que el esquema dejó pasar pero no es un instante (por ejemplo, el 31 de febrero): 422. */

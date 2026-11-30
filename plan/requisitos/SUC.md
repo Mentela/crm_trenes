@@ -38,7 +38,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h; 10.000 UP por infracción al PRE (anexo IV 5.2). Base del reloj: la hora de conocimiento, que nunca es anterior a la del suceso («Interpretación: validar con el asesor»: el pliego admite las dos horas y se toma la más tardía)
 - Criterio de aceptación: Un accidente que interrumpe la circulación abre un reloj obligatorio que vence 24 h después de la hora de conocimiento, avisa a las 18 h y se cumple al registrar la hora de inicio de los trabajos; un inicio registrado después del vencimiento queda como «cumplido tarde»
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-005 · Procurar restablecer la circulación en 24 horas
 
@@ -47,7 +47,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h, obligación de medios («procurando»); sin multa propia. Es un reloj distinto del de REQ-SUC-004 («Interpretación: validar con el asesor»: el técnico obliga a iniciar; el contrato pide procurar restablecer)
 - Criterio de aceptación: Un suceso que interrumpe la circulación abre un reloj marcado «objetivo», separado del de inicio de la restitución, que se cumple al normalizar el tramo; la normalización registra la hora real y la duración de la interrupción por ramal
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-006 · Informar el hecho relevante en 24 horas
 
@@ -299,7 +299,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al normalizar; 5.000 UP por tramo y por día si no se establece (anexo IV 5.2). Vincular la precaución al suceso es lectura propia del anexo («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso con daños en la vía no se normaliza sin el número del boletín de precaución emitido (módulo BOL) o la constancia fundada de que no hace falta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-034 · Tablero de seguimiento hasta el cierre
 
