@@ -394,4 +394,26 @@ export type TablasDeRedFerroviaria = {
     actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Baja de un PaN por el cierre de un cruce irregular que informó sucesos (REQ-RED-014). Solo se agregan. */
+  "red_ferroviaria.bajas_por_cierre_de_cruce": {
+    id: GeneratedAlways<string>;
+    suceso_id: ColumnType<string, string, never>;
+    suceso_numero: ColumnType<string, string, never>;
+    acta_de_cierre: ColumnType<string | null, string | null, never>;
+    cerrado_en: ColumnType<Date, Date | string, never>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    evento_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Registro de errores de los suscriptores del módulo (REQ-RED-014). Solo se agregan. */
+  "red_ferroviaria.mensajes_rechazados": {
+    id: GeneratedAlways<string>;
+    suscriptor: ColumnType<string, string, never>;
+    evento_id: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    version: ColumnType<number, number, never>;
+    motivo: ColumnType<string, string, never>;
+    errores: ColumnType<{ campo: string; mensaje: string }[], string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
 };
