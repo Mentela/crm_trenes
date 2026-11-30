@@ -227,8 +227,9 @@ async function documentoAutorizado(
 const canonico = (contenido: Record<string, string>) =>
   JSON.stringify(Object.fromEntries(Object.entries(contenido).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 
-/** SHA-256 del contenido: lo que firman las firmas (REQ-SUC-010). */
-const huellaDe = (contenido: Record<string, string>) => createHash("sha256").update(canonico(contenido)).digest("hex");
+/** SHA-256 del contenido: lo que firman las firmas y lo que recalcula la verificación del expediente (REQ-SUC-010). */
+export const huellaDe = (contenido: Record<string, string>) =>
+  createHash("sha256").update(canonico(contenido)).digest("hex");
 
 // --- Lectura del expediente y sus documentos ----------------------------------------------------------------------
 

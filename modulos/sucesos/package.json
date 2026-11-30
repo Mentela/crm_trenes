@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@crm/archivos": "workspace:*",
     "@crm/auditoria": "workspace:*",
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",

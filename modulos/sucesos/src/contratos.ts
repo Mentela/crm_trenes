@@ -48,6 +48,8 @@ export const EVENTOS_DE_SUCESOS = {
   documentoRegistrado: { tipo: "sucesos.documento-registrado", version: 1 },
   documentoCorregido: { tipo: "sucesos.documento-corregido", version: 1 },
   documentoFirmado: { tipo: "sucesos.documento-firmado", version: 1 },
+  evidenciaRegistrada: { tipo: "sucesos.evidencia-registrada", version: 1 },
+  personaRegistrada: { tipo: "sucesos.persona-registrada", version: 1 },
   pedidoDeInformeNotificado: { tipo: "sucesos.pedido-de-informe-notificado", version: 1 },
   descargoRecibido: { tipo: "sucesos.descargo-recibido", version: 1 },
   ordenDePasoANivelEmitida: { tipo: "sucesos.orden-de-paso-a-nivel-emitida", version: 1 },
@@ -267,6 +269,28 @@ export type DatosDocumento = Recurso & {
 export type DatosDocumentoFirmado = DatosDocumento & { firmaId: string; firmante: Firmante };
 
 /**
+ * Una evidencia del suceso preservada en el almacén (técnico 8.3.4; REQ-SUC-010): su id, la huella SHA-256 del archivo
+ * y sus horas. Nunca el archivo, su nombre ni su descripción.
+ */
+export type DatosEvidenciaRegistrada = Recurso & {
+  evidenciaId: string;
+  huella: string;
+  tipo: string;
+  /** ISO 8601: captura (dispositivo o declarada) y carga. */
+  capturadaEn: string;
+  cargadaEn: string;
+};
+
+/**
+ * Una persona del suceso registrada (testigo, víctima, conductor de un vehículo, quien socorrió o personal; REQ-SUC-024):
+ * solo su id y su rol. Nunca el nombre, el documento, el domicilio, el contacto ni las lesiones (Ley 25.326).
+ */
+export type DatosPersonaRegistrada = Recurso & {
+  personaId: string;
+  rol: "testigo" | "victima" | "conductor_vehiculo" | "socorrista" | "personal";
+};
+
+/**
  * Un pedido de informe notificado a un agente (SO-PE-001/06; REQ-SUC-007): abre su reloj de 48 h. Solo ids y horas:
  * nunca el agente, lo que se le pregunta ni la huella (Ley 25.326).
  */
@@ -339,6 +363,8 @@ export type EventoExpedientePresentado = Evento<"sucesos.expediente-presentado",
 export type EventoDocumentoRegistrado = Evento<"sucesos.documento-registrado", DatosDocumento>;
 export type EventoDocumentoCorregido = Evento<"sucesos.documento-corregido", DatosDocumento>;
 export type EventoDocumentoFirmado = Evento<"sucesos.documento-firmado", DatosDocumentoFirmado>;
+export type EventoEvidenciaRegistrada = Evento<"sucesos.evidencia-registrada", DatosEvidenciaRegistrada>;
+export type EventoPersonaRegistrada = Evento<"sucesos.persona-registrada", DatosPersonaRegistrada>;
 export type EventoPedidoDeInformeNotificado = Evento<
   "sucesos.pedido-de-informe-notificado",
   DatosPedidoDeInformeNotificado
