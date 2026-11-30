@@ -6,6 +6,7 @@
 
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
+import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
 import {
   AccesoDeSoloLectura,
   type ColaSinConexion,
@@ -41,6 +42,9 @@ export type ModuloConPantallas = {
  * muestra su ficha.
  */
 export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
+  // Tira del ramal a una fecha (portada), ficha de una ubicación por ramal y km, mapa de la red e informe de carga
+  // (T1-16, T1-17, T1-63). Todas de lectura: la CNRT las ve.
+  { slug: "red", paginas: paginasDeRed },
   // Inventario a una fecha (portada), relevamiento de los bienes transferidos y capa geográfica (T1-45, T1-67).
   { slug: "bienes", paginas: paginasDeBienes },
   // App de campo de la línea de base: relevamiento y captura de puntos y pasivos sin conexión (T1-55, T1-69). Sin

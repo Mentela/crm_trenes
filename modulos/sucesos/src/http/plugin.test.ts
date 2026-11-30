@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, los pedidos de informe, el paso a nivel y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -33,6 +33,9 @@ describe("montaje del módulo", () => {
     const expediente = "sucesos.expediente";
     const pedido = "sucesos.pedido-de-informe";
     const paso = "sucesos.paso-a-nivel";
+    const aviso = "sucesos.aviso";
+    const contacto = "sucesos.contacto-de-emergencia";
+    const recurso = "sucesos.recurso-de-auxilio";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
@@ -58,6 +61,19 @@ describe("montaje del módulo", () => {
       `GET /sucesos/descargos/:id ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/paso-a-nivel ${permiso("leer", paso)}`,
       `POST /sucesos/:id/paso-a-nivel/cierre ${permiso("escribir", paso)}`,
+      `GET /sucesos/avisos ${permiso("leer", aviso)}`,
+      `GET /sucesos/:id/avisos ${permiso("leer", aviso)}`,
+      `POST /sucesos/:id/avisos ${permiso("escribir", aviso)}`,
+      `GET /sucesos/avisos/:id ${permiso("leer", aviso)}`,
+      `POST /sucesos/:id/validaciones-de-difusion ${permiso("escribir", "sucesos.difusion")}`,
+      `POST /sucesos/:id/hecho-relevante/descarte ${permiso("escribir", "sucesos.hecho-relevante")}`,
+      `GET /sucesos/emergencias ${permiso("leer", contacto)}`,
+      `GET /sucesos/contactos-de-emergencia ${permiso("leer", contacto)}`,
+      `POST /sucesos/contactos-de-emergencia ${permiso("escribir", contacto)}`,
+      `PATCH /sucesos/contactos-de-emergencia/:id ${permiso("escribir", contacto)}`,
+      `GET /sucesos/recursos-de-auxilio ${permiso("leer", recurso)}`,
+      `POST /sucesos/recursos-de-auxilio ${permiso("escribir", recurso)}`,
+      `PATCH /sucesos/recursos-de-auxilio/:id ${permiso("escribir", recurso)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,
