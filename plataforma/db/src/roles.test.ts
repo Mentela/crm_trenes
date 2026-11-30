@@ -210,9 +210,13 @@ describe("roles de base separados en las bases de prueba", () => {
     }
   });
 
-  it("las contraseñas de prueba salen de CRM_CLAVE_APP y CRM_CLAVE_MIGRADOR, y los nombres se validan", async () => {
-    expect(clavesDePrueba({ CRM_CLAVE_APP: "a", CRM_CLAVE_MIGRADOR: "m" })).toEqual({ app: "a", migrador: "m" });
-    expect(clavesDePrueba({})).toEqual({ app: "crm_app", migrador: "crm_migrador" });
+  it("las contraseñas de prueba salen de CRM_CLAVE_APP, CRM_CLAVE_MIGRADOR y CRM_CLAVE_EXPORTACION, y los nombres se validan", async () => {
+    expect(clavesDePrueba({ CRM_CLAVE_APP: "a", CRM_CLAVE_MIGRADOR: "m", CRM_CLAVE_EXPORTACION: "e" })).toEqual({
+      app: "a",
+      migrador: "m",
+      exportacion: "e",
+    });
+    expect(clavesDePrueba({})).toEqual({ app: "crm_app", migrador: "crm_migrador", exportacion: "crm_exportacion" });
     await expect(
       asegurarRolesDePrueba(urlBase, { app: 'x"; drop role crm; --', migrador: "m", auditoria: "a" }),
     ).rejects.toThrow(/inválido/);

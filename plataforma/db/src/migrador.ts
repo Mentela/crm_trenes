@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type pg from "pg";
+import { otorgarLecturaDeExportacion } from "./lecturaDeExportacion.ts";
 import { FIRMA_DE_OTORGAMIENTOS, SQL_DE_LECTURA_DE_MIGRACIONES, SQL_DE_OTORGAMIENTOS } from "./otorgamientos.ts";
 
 export type FuenteDeMigraciones = {
@@ -149,6 +150,7 @@ async function prepararRegistro(cliente: pg.PoolClient) {
 /**
  * Aplica, en el orden de `fuentes` y por nombre dentro de cada una, las migraciones que falten.
  * Antes verifica que ninguna migración ya aplicada de esos esquemas haya cambiado. Devuelve las que aplicó.
+ * Después, en cada corrida, da lectura a crm_exportacion sobre esos esquemas si el rol existe (lecturaDeExportacion.ts).
  * El pool tiene que ser el del migrador (ADR 0011: `urlDeMigracion()`), dueño de los esquemas.
  */
 export async function migrar(pool: pg.Pool, fuentes: FuenteDeMigraciones[]): Promise<MigracionAplicada[]> {
@@ -164,6 +166,10 @@ export async function migrar(pool: pg.Pool, fuentes: FuenteDeMigraciones[]): Pro
         await aplicar(cliente, archivo);
         aplicadas.push(sinContenido(archivo));
       }
+      await otorgarLecturaDeExportacion(cliente, plan.esquemas).catch((error: unknown) => {
+        const motivo = error instanceof Error ? error.message : String(error);
+        throw new ErrorDeMigracion(`La lectura de crm_exportacion no se otorgó: ${motivo}`, { cause: error });
+      });
       return aplicadas;
     } finally {
       await cliente.query("select pg_advisory_unlock($1)", [CLAVE_DEL_LOCK]);
