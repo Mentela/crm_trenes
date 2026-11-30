@@ -102,6 +102,8 @@ export async function prepararEntorno(opciones: {
   reloj: Reloj;
   red?: RedEnMemoria;
   conAlmacen?: boolean;
+  /** Otra concesión (por ejemplo, con la empresa concesionaria); por omisión, `CONCESION`. */
+  concesion?: DependenciasDeSucesos["concesion"];
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -120,7 +122,9 @@ export async function prepararEntorno(opciones: {
   }
   const base = await crearBaseDePrueba<TablasDeSucesos>();
   const raiz = path.resolve(import.meta.dirname, "../../..");
-  const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "sucesos"].includes(f.esquema));
+  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
+    ["auditoria", "eventos", "informes", "sucesos"].includes(f.esquema),
+  );
   await base.migrar(fuentes);
   // Con la credencial dueña, como los demás módulos: auditoría y eventos todavía no otorgan nada a crm_app (ADR 0011).
   // Que la aplicación no borre ni altere lo inalterable lo prueban `db/*.test.ts` como crm_app.
@@ -130,7 +134,7 @@ export async function prepararEntorno(opciones: {
   const red = opciones.red ?? crearRedEnMemoria(RED_DEL_ESCENARIO);
   const dependencias: DependenciasDeSucesos = {
     db,
-    concesion: CONCESION,
+    concesion: opciones.concesion ?? CONCESION,
     reloj: opciones.reloj,
     consultasDeRed: red,
     ...(almacen ? { almacen } : {}),

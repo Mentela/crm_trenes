@@ -2,9 +2,9 @@
 // fotos, convenios, permisos de paso, actas de reuniones, minutas y otros; 24.1.5: la información que pida la AC, en el
 // plazo que fije). El incumplimiento cuesta 1.000 UP por día (anexo IV 5.5): por eso cada pedido abre un reloj. Lo
 // cumple el envío de la respuesta con hora y constancia (`comunicaciones.ts`).
-import { calendarioAdministrativo, crearReloj, type EstadoReloj, evaluarReloj, type Plazo } from "@crm/plazos";
+import { type Calendario, crearReloj, type EstadoReloj, evaluarReloj } from "@crm/plazos";
 import type { ErrorDeCampo } from "./captura.ts";
-import { instanteValido } from "./pasivosDetectados.ts";
+import { CALENDARIO_ADMINISTRATIVO_POR_DEFECTO, instanteValido } from "./pasivosDetectados.ts";
 
 /** Contrato 19.6.8: lo que la respuesta puede llevar. */
 export const CLASES_DE_DOCUMENTO_DE_PEDIDO = ["mapa", "foto", "convenio", "permiso", "acta", "minuta", "otro"] as const;
@@ -79,25 +79,26 @@ export function erroresDePedido(datos: DatosDePedido, ahora: Date): ErrorDeCampo
 }
 
 /**
- * Hábiles administrativos sin asuetos cargados (lunes a viernes salvo feriados nacionales). En días corridos, si el
- * último cae en un inhábil, el plazo pasa al hábil siguiente (contrato 1.2.1.15).
+ * Hábiles administrativos del calendario que recibe (por omisión, lunes a viernes salvo feriados nacionales). En días
+ * corridos, si el último cae en un inhábil, el plazo pasa al hábil siguiente (contrato 1.2.1.15).
  */
-const plazoDe = ({ cantidad, unidad }: PlazoDelPedido): Plazo => ({
-  unidad,
-  cantidad,
-  calendario: calendarioAdministrativo(),
-});
-
-const relojDelPedido = (recibidoEn: Date, plazo: PlazoDelPedido) =>
-  crearReloj({ inicio: recibidoEn, plazo: plazoDe(plazo) });
+const relojDelPedido = (recibidoEn: Date, { cantidad, unidad }: PlazoDelPedido, calendario: Calendario) =>
+  crearReloj({ inicio: recibidoEn, plazo: { unidad, cantidad, calendario } });
 
 /** Último instante dentro del plazo: el final del último día (hora argentina). */
-export const vencimientoDelPedido = (recibidoEn: Date, plazo: PlazoDelPedido): Date =>
-  relojDelPedido(recibidoEn, plazo).vencimiento;
+export const vencimientoDelPedido = (
+  recibidoEn: Date,
+  plazo: PlazoDelPedido,
+  calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
+): Date => relojDelPedido(recibidoEn, plazo, calendario).vencimiento;
 
 /** Estado del reloj a una hora: en curso, por vencer (último cuarto del plazo) o vencido. */
-export const estadoDelPedido = (recibidoEn: Date, plazo: PlazoDelPedido, ahora: Date): EstadoReloj =>
-  evaluarReloj(relojDelPedido(recibidoEn, plazo), ahora).estado;
+export const estadoDelPedido = (
+  recibidoEn: Date,
+  plazo: PlazoDelPedido,
+  ahora: Date,
+  calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
+): EstadoReloj => evaluarReloj(relojDelPedido(recibidoEn, plazo, calendario), ahora).estado;
 
 /** La clase de un documento tomado del repositorio del módulo sale de su origen. */
 export function claseDelOrigen(

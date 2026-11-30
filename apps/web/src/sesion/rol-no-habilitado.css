@@ -1,0 +1,32 @@
+/* Aviso de asignación de roles (T1-109). Franja bajo la cabecera, en el ancho de la columna, como la de «Sin conexión»
+   (pwa.css), pero en tono alerta: la API rechaza lo que pide quien opera hasta que corrijan sus roles. Ícono y texto
+   dicen el estado; el color no es lo único que lo marca. */
+
+.rol-no-habilitado {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-1-5) var(--esp-3);
+  padding: var(--esp-2) var(--esp-5);
+  border-bottom: var(--borde) solid color-mix(in srgb, var(--alerta) 40%, var(--filete));
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-size: var(--texto-leyenda);
+  line-height: var(--interlinea);
+}
+
+.rol-no-habilitado__icono {
+  flex: none;
+  width: var(--icono);
+  height: var(--icono);
+  stroke-width: var(--icono-trazo);
+}
+
+.rol-no-habilitado__texto {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.rol-no-habilitado__texto b {
+  font-weight: var(--peso-fuerte);
+}

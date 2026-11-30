@@ -83,7 +83,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al cerrar la investigación; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso no se cierra sin un informe de investigación firmado que tenga al menos una causa y una medida correctiva con responsable y fecha, o el fundamento de por qué no hacen falta medidas
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-010 · Preservar las evidencias
 
@@ -119,7 +119,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: El que fije la autoridad; si no lo fija, uno razonable que carga quien registra la medida («Interpretación: validar con el asesor» qué plazo es razonable); 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada medida tiene origen (investigación propia, CNRT, JST u otra autoridad), responsable y vencimiento; no pasa a «cumplida» sin evidencia adjunta ni a «verificada» sin la evaluación de eficacia; una medida vencida sin cumplir genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-014 · Registro semestral de accidentes e incidencias
 
@@ -128,7 +128,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Semestral; 100 UP por día de demora (anexo IV 5.5, informes de la cláusula 24); incompleto cuenta como no presentado. El contrato no fija el día de remisión: semestres contados desde la toma de posesión y fecha de remisión configurable («Interpretación: validar con el asesor»)
 - Criterio de aceptación: El registro de un semestre incluye todos los accidentes e incidencias con fecha dentro del período, con los siete campos por fila; se emite con fecha de corte y regenerarlo con la misma versión y corte da el mismo archivo; un reloj avisa antes de la fecha de remisión y se cumple con el envío con constancia
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-015 · Forma del registro fijada por la CNRT o la JST
 
@@ -164,7 +164,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Diario; —
 - Criterio de aceptación: El parte del día D incluye los sucesos con fecha D, los anteriores todavía abiertos, sus ampliaciones y los cortes de vía vigentes; su envío queda con hora y constancia; un día sin parte enviado genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-019 · Plan de respuesta vigente comunicado en la transición
 
@@ -245,7 +245,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al ocurrir; la producción del daño es incumplimiento sancionable (contrato 9.3.5 y cláusula 25)
 - Criterio de aceptación: Un suceso de daño por terceros registra los bienes afectados por ramal y km, los recursos y costos por área de la planilla /04 y el estado de la reconstrucción hasta su cierre; al firmarse la planilla se publica el evento de costos del suceso para el ERP
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-028 · Accidentes con trenes de pasajeros: estadísticas e informe
 
@@ -263,7 +263,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 48 h o 2 días (hábiles según el convenio) desde la recepción; sin multa del anexo IV, pero sin citación se pierde el derecho a reembolso
 - Criterio de aceptación: Una demanda o reclamo vinculado a un suceso con operador de pasajeros abre un reloj con el plazo y el calendario del convenio (48 h corridas o 2 días hábiles) y se cumple con el aviso enviado con copia adjunta y constancia
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-030 · Denuncia del siniestro a la aseguradora en 24 horas
 
@@ -308,7 +308,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Durante todo el suceso; —
 - Criterio de aceptación: El tablero lista los sucesos abiertos con sus relojes en estado (en curso, por vencer, vencido, cumplido, cumplido tarde), ordenados por el vencimiento más próximo; el informe de estado de situación de una línea se emite con fecha de corte
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-035 · Indicadores y recurrencia
 
@@ -317,7 +317,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; —
 - Criterio de aceptación: Los indicadores cuentan sucesos por tipo, gravedad, línea, ramal y período; un suceso en un km o paso a nivel con sucesos previos en los últimos 12 meses queda marcado como recurrente con sus antecedentes
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-036 · Exposición de referencia a multas
 
@@ -326,4 +326,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: —. Asociar un reloj vencido a una multa del anexo IV es lectura propia; se muestra como «exposición de referencia», nunca como monto exigible («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada reloj vencido muestra la multa de referencia en UP y su valor en US$ con el peaje máximo del escenario elegido; cambiar el peaje máximo recalcula el valor y no cambia las UP
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho

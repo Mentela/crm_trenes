@@ -213,23 +213,84 @@ export function erroresDeAprobacion(
 }
 
 /**
- * Técnico 5.4.2.3: un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando hay
- * otra aprobada, hasta registrar la adenda. Si su versión se aprobó (antes o después de la firma), no se ajusta. Si
- * su versión fue utilizable por silencio, se firmó con el modelo que regía: solo se ajusta al que se apruebe después
- * (de número mayor), no a una aprobada anterior.
+ * Técnico 5.4.2.3: un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando se
+ * aprueba otro modelo, hasta registrar la adenda. Si su versión se aprobó (antes o después de la firma), no se ajusta.
+ * Cuenta el orden de las fechas, no el número de versión: firmado con una versión utilizable por silencio, solo se
+ * ajusta a una aprobada después de la firma (`firmadoEl`), porque una aprobada antes ya regía cuando se firmó y nada
+ * cambió después. Si la versión no era utilizable al firmar (`utilizableDesde` nulo o posterior: un convenio cargado
+ * antes de exigir el modelo vigente), nunca rigió y se ajusta a la aprobada. Sin las fechas no se puede saber qué
+ * regía al firmar, y también se marca a ajustar.
  */
 export function necesitaAjuste(entrada: {
-  firmadoCon: { id: string; aprobadaEl: string | null; numero?: number; utilizablePorSilencio?: boolean } | null;
-  aprobado: { id: string; numero?: number } | null;
+  firmadoCon: { id: string; aprobadaEl: string | null; utilizableDesde?: string | null } | null;
+  aprobado: { id: string; aprobadaEl?: string | null } | null;
+  /** Firma de la segunda parte (`AAAA-MM-DD`). */
+  firmadoEl?: string;
   conAdenda: boolean;
 }): boolean {
-  const { firmadoCon, aprobado, conAdenda } = entrada;
+  const { firmadoCon, aprobado, firmadoEl, conAdenda } = entrada;
   if (!firmadoCon || !aprobado || conAdenda) return false;
   if (firmadoCon.aprobadaEl !== null || firmadoCon.id === aprobado.id) return false;
-  if (firmadoCon.utilizablePorSilencio && firmadoCon.numero !== undefined && aprobado.numero !== undefined) {
-    return aprobado.numero > firmadoCon.numero;
-  }
-  return true;
+  const aprobadoEl = aprobado.aprobadaEl ?? null;
+  if (firmadoEl === undefined || aprobadoEl === null) return true;
+  const { utilizableDesde } = firmadoCon;
+  if (utilizableDesde !== undefined && (utilizableDesde === null || utilizableDesde > firmadoEl)) return true;
+  return aprobadoEl > firmadoEl;
+}
+
+/** Hechos de una versión que deciden si regía en una fecha. */
+export type HechosDeVersion = {
+  presentadaEl: string | null;
+  /** Solo del modelo presentado: último día de los 15 DH de la AR. */
+  silencioVenceEl: string | null;
+  aprobadaEl: string | null;
+  /** Fecha del acto ante la AR que la reemplazó (presentación o aprobación de la nueva). */
+  reemplazadaEl: string | null;
+  respuesta?: { resultado: ResultadoDeRespuesta; respondidaEl: string } | null;
+};
+
+/**
+ * La versión regía el día `fecha` (`AAAA-MM-DD`): aprobada desde su aprobación (contrato 7.2.3.2), o del modelo,
+ * utilizable por silencio desde el día siguiente a los 15 DH (técnico 5.4.2.3); en los dos casos hasta el día en que
+ * otra la reemplazó, y la utilizable por silencio también hasta la respuesta tardía de la AR que la observa o rechaza.
+ * Un borrador, una presentada en curso o una observada o rechazada dentro del plazo no rigen nunca.
+ */
+export function vigenteALaFecha(version: HechosDeVersion, fecha: string): boolean {
+  const { presentadaEl, silencioVenceEl, aprobadaEl, reemplazadaEl } = version;
+  const respuesta = version.respuesta ?? null;
+  if (reemplazadaEl !== null && reemplazadaEl <= fecha) return false;
+  if (aprobadaEl !== null && aprobadaEl <= fecha) return true;
+  if (presentadaEl === null || silencioVenceEl === null) return false;
+  if (respuesta !== null && respuesta.respondidaEl <= fecha) return false;
+  const { utilizableDesde } = silencioDeLaAR(
+    { presentadaEl, silencioVenceEl, aprobadaEl, reemplazadaEl, respuesta },
+    fecha,
+  );
+  return utilizableDesde !== null && utilizableDesde <= fecha;
+}
+
+/** Datos del texto de una versión: la corrección de una fecha no los cambia. */
+export type TextoDeVersion = { titulo: string; referencia: string; cambios: string | null };
+
+/**
+ * Técnico 5.4.2.3: la versión que corrige la fecha mal cargada de la presentada pendiente solo corrige la fecha; es
+ * el mismo texto, con el mismo título, la misma referencia y los mismos cambios. Si no, es otra versión del modelo y
+ * no puede dejar sin efecto el silencio de aquella.
+ */
+export function erroresDeCorreccion(correctora: TextoDeVersion, pendiente: TextoDeVersion): ErrorDeCampo[] {
+  const iguales =
+    correctora.titulo === pendiente.titulo &&
+    correctora.referencia === pendiente.referencia &&
+    (correctora.cambios ?? null) === (pendiente.cambios ?? null);
+  return iguales
+    ? []
+    : [
+        {
+          campo: "correccion",
+          mensaje:
+            "La corrección solo cambia la fecha: la versión que corrige tiene el mismo título, referencia y cambios que la pendiente",
+        },
+      ];
 }
 
 export type AtrasoDesdeLaTdP = { desde: string; dias: number; upPorDia: number; exposicionUP: number };

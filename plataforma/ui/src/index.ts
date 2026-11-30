@@ -50,7 +50,13 @@ export { RelojDePlazo } from "./componentes/RelojDePlazo.tsx";
 export { type Columna, type EstadoTabla, Tabla } from "./componentes/Tabla.tsx";
 export { useAhora } from "./componentes/useAhora.ts";
 export { useVueltaDeCache } from "./componentes/useVueltaDeCache.ts";
-export { ErrorDeApi, type Pedir, pedir } from "./http.ts";
+export {
+  CODIGO_ROL_RESERVADO_NO_HABILITADO,
+  ErrorDeApi,
+  esRolReservadoNoHabilitado,
+  type Pedir,
+  pedir,
+} from "./http.ts";
 export * from "./logica/hora.ts";
 export * from "./logica/plazo.ts";
 export { coincide, normalizar, palabrasDe } from "./logica/texto.ts";

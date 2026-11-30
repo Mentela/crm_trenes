@@ -4,7 +4,7 @@ titulo: Red ferroviaria: declaración de las condiciones de vía con versión, h
 etapa: 2
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T2-01, T2-02, T2-03, T2-04]
+depende: [T2-01, T2-02, T2-03, T2-04, T1-120]
 requisitos: [REQ-RED-029]
 requiere_humano: true
 ---

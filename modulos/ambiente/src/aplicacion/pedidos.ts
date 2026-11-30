@@ -12,7 +12,7 @@ import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
-import type { EstadoReloj } from "@crm/plazos";
+import type { Calendario } from "@crm/plazos";
 import {
   type DatosDocumentoDePedido,
   type DatosPedidoDeInformacion,
@@ -20,7 +20,14 @@ import {
   EVENTOS_DE_AMBIENTE,
 } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
-import { exigirRespondible, huellaDeRespuesta, huellaDeTexto } from "../dominio/comunicaciones.ts";
+import {
+  type EstadoDelRelojDeEnvio,
+  estadoDelRelojConEnvio,
+  exigirRespondible,
+  exigirVencimientoIntacto,
+  huellaDeRespuesta,
+  huellaDeTexto,
+} from "../dominio/comunicaciones.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinFaltas } from "../dominio/documentos.ts";
 import {
@@ -38,6 +45,7 @@ import {
 import {
   actorDe,
   alcanceDeLectura,
+  calendarioDe,
   camposCambiados,
   columnasDeDocumento,
   condicionDeAlcance,
@@ -101,8 +109,11 @@ export type DocumentoDePedido = {
 export type Pedido = DatosDePedido & {
   id: string;
   empresaId: string;
-  /** El reloj del plazo: vence al final del último día; lo cumple el envío de la respuesta. */
-  reloj: { venceEn: string; estado: EstadoReloj };
+  /**
+   * El reloj del plazo: vence al final del último día; lo cumple el envío de la respuesta, a tiempo («cumplido») o fuera
+   * de plazo («cumplido tarde»).
+   */
+  reloj: { venceEn: string; estado: EstadoDelRelojDeEnvio };
   documentos: DocumentoDePedido[];
   /** La respuesta enviada a la AC con hora y constancia, si ya salió. */
   respuesta: RespuestaALaAc | null;
@@ -189,6 +200,7 @@ const pedidoDe = (
   documentos: DocumentoDePedido[],
   respuesta: RespuestaALaAc | null,
   ahora: Date,
+  calendario: Calendario,
 ): Pedido => {
   const datos = datosDelPedido(fila);
   return {
@@ -197,8 +209,11 @@ const pedidoDe = (
     ...datos,
     reloj: {
       venceEn: iso(fila.vence_en),
-      // La respuesta enviada cumple el reloj (a tiempo o tarde: lo dice su `cumplimiento`).
-      estado: respuesta ? "cumplido" : estadoDelPedido(new Date(fila.recibido_en), datos.plazo, ahora),
+      // Contrato 19.6.8: la respuesta enviada cumple el reloj, a tiempo o tarde; sin ella, corre desde la recepción.
+      estado: estadoDelRelojConEnvio(
+        respuesta?.cumplimiento ?? null,
+        estadoDelPedido(new Date(fila.recibido_en), datos.plazo, ahora, calendario),
+      ),
     },
     documentos,
     respuesta,
@@ -210,7 +225,7 @@ const pedidoDe = (
   };
 };
 
-async function cargar(db: Db | Trx, id: string, ahora: Date): Promise<Pedido | undefined> {
+async function cargar(db: Db | Trx, id: string, ahora: Date, calendario: Calendario): Promise<Pedido | undefined> {
   const fila = await consultaDePedidos(db).where("p.id", "=", id).executeTakeFirst();
   if (!fila) return undefined;
   return pedidoDe(
@@ -218,6 +233,7 @@ async function cargar(db: Db | Trx, id: string, ahora: Date): Promise<Pedido | u
     (await documentosDe(db, [id])).get(id) ?? [],
     (await respuestasDe(db, [id])).get(id) ?? null,
     ahora,
+    calendario,
   );
 }
 
@@ -294,12 +310,12 @@ export async function registrarPedido(
         asunto: datos.asunto,
         plazo_cantidad: datos.plazo.cantidad,
         plazo_unidad: datos.plazo.unidad,
-        vence_en: vencimientoDelPedido(new Date(datos.recibidoEn), datos.plazo),
+        vence_en: vencimientoDelPedido(new Date(datos.recibidoEn), datos.plazo, calendarioDe(deps)),
         conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
         registrado_por: actorDe(usuario),
       })
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
@@ -313,7 +329,7 @@ export async function registrarPedido(
 
 /** Un pedido con su reloj y los documentos de la respuesta, si el usuario lo puede ver; si no, 404. */
 export async function leerPedido(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string): Promise<Pedido> {
-  const pedido = await cargar(deps.db, id, ahoraDe(deps));
+  const pedido = await cargar(deps.db, id, ahoraDe(deps), calendarioDe(deps));
   if (!pedido) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", ubicacionDe(TIPO, pedido.empresaId, pedido, id));
   return pedido;
@@ -359,20 +375,22 @@ export async function listarPedidos(
   const documentos = await documentosDe(deps.db, ids);
   const respuestas = await respuestasDe(deps.db, ids);
   return {
-    pedidos: pagina.map((f) => pedidoDe(f, documentos.get(f.id) ?? [], respuestas.get(f.id) ?? null, ahora)),
+    pedidos: pagina.map((f) =>
+      pedidoDe(f, documentos.get(f.id) ?? [], respuestas.get(f.id) ?? null, ahora, calendarioDe(deps)),
+    ),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
 
 /** Bloquea el pedido para escribir y lo carga: 404 si no existe o está fuera del alcance del usuario. */
-async function bloquear(trx: Trx, usuario: Usuario, id: string, ahora: Date): Promise<Pedido> {
+async function bloquear(trx: Trx, usuario: Usuario, id: string, ahora: Date, calendario: Calendario): Promise<Pedido> {
   const existe = await trx
     .selectFrom("ambiente.pedidos_informacion")
     .select("id")
     .where("id", "=", id)
     .forUpdate()
     .executeTakeFirst();
-  const pedido = existe ? await cargar(trx, id, ahora) : undefined;
+  const pedido = existe ? await cargar(trx, id, ahora, calendario) : undefined;
   if (!pedido) throw noEncontrado(TIPO, id);
   exigir(usuario, "escribir", ubicacionDe(TIPO, pedido.empresaId, pedido, id));
   return pedido;
@@ -391,7 +409,7 @@ export async function editarPedido(
 ): Promise<Pedido> {
   const ahora = ahoraDe(deps);
   return enTransaccion(deps.db, async (trx) => {
-    const anterior = await bloquear(trx, usuario, id, ahora);
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
     if (cambios.version !== anterior.version) throw versionCambiada();
 
     const antes: DatosDePedido = {
@@ -415,6 +433,14 @@ export async function editarPedido(
       throw yaRespondido("Ni la recepción ni el plazo de un pedido respondido cambian");
     }
 
+    const venceEn = vencimientoDelPedido(new Date(despues.recibidoEn), despues.plazo, calendarioDe(deps));
+    // Contrato 19.6.8: respondido, el vencimiento con el que se juzgó la respuesta no cambia (p. ej. por un feriado).
+    exigirVencimientoIntacto({
+      enviado: anterior.respuesta !== null,
+      vigente: new Date(anterior.reloj.venceEn),
+      recalculado: venceEn,
+    });
+
     // La ubicación nueva también tiene que estar en el alcance (contrato 7.2.10.2).
     if (despues.linea !== antes.linea || despues.ramal !== antes.ramal) {
       exigir(usuario, "escribir", ubicacionDe(TIPO, anterior.empresaId, despues, id));
@@ -432,13 +458,13 @@ export async function editarPedido(
         asunto: despues.asunto,
         plazo_cantidad: despues.plazo.cantidad,
         plazo_unidad: despues.plazo.unidad,
-        vence_en: vencimientoDelPedido(new Date(despues.recibidoEn), despues.plazo),
+        vence_en: venceEn,
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
       .where("id", "=", id)
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
@@ -590,7 +616,7 @@ export async function agregarDocumentoAlPedido(
       : null;
 
   return enTransaccion(deps.db, async (trx) => {
-    const anterior = await bloquear(trx, usuario, id, ahora);
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
     if (anterior.respuesta) throw yaRespondido(DESPUES_DEL_ENVIO);
     let clase: ClaseDeDocumentoDePedido;
     let documento: Documento;
@@ -645,7 +671,7 @@ export async function agregarDocumentoAlPedido(
         vinculado_por: actorDe(usuario),
       })
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     const agregado = pedido.documentos.find((d) => d.id === documentoId) as DocumentoDePedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
@@ -683,7 +709,7 @@ export async function responderPedido(
 ): Promise<Pedido> {
   const ahora = ahoraDe(deps);
   return enTransaccion(deps.db, async (trx) => {
-    const anterior = await bloquear(trx, usuario, id, ahora);
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
     if (pedido.version !== anterior.version) throw versionCambiada();
     exigirRespondible({ respondido: anterior.respuesta !== null, cantidadDeDocumentos: anterior.documentos.length });
     const envio = validarEnvio(pedido, { ahora, desde: new Date(anterior.recibidoEn) });
@@ -717,7 +743,7 @@ export async function responderPedido(
         conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
       })
       .execute();
-    const respondido = (await cargar(trx, id, ahora)) as Pedido;
+    const respondido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     const respuesta = respondido.respuesta as RespuestaALaAc;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),

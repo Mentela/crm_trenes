@@ -9,8 +9,10 @@
 //     lo registre dos veces si la respuesta se perdió.
 //   - Un rechazo definitivo de la API (4xx) queda visible con su motivo y no frena al resto; un error pasajero (red,
 //     5xx, 429, 408, sesión vencida) detiene el envío para no alterar el orden y se reintenta después.
+//   - El 403 `rol-reservado-no-habilitado` (T1-113) no es un rechazo del pedido sino de la asignación de roles de quien
+//     envía: detiene el envío y retiene todo, como la sesión vencida, hasta que la corrijan.
 
-import { type Pedir, pedir as pedirDeLaSesion } from "../http.ts";
+import { esRolReservadoNoHabilitado, type Pedir, pedir as pedirDeLaSesion } from "../http.ts";
 import type { UsuarioWeb } from "../sesion/usuario.ts";
 
 export const NOMBRE_DE_LA_BASE = "crm-cola-sin-conexion";
@@ -60,7 +62,13 @@ export type EntradaDeCola = {
 };
 
 /** Por qué se detuvo un envío antes de terminar (todo lo que quedó sigue pendiente, en orden). */
-export type MotivoDeDetencion = "sin-conexion" | "servidor" | "sesion-vencida" | "cambio-de-sesion";
+export type MotivoDeDetencion =
+  | "sin-conexion"
+  | "servidor"
+  | "sesion-vencida"
+  | "cambio-de-sesion"
+  /** La API respondió 403 `rol-reservado-no-habilitado`: la asignación de roles está mal, no el pedido. */
+  | "rol-reservado-no-habilitado";
 
 export type ResultadoDeEnvio = {
   enviados: number;
@@ -271,6 +279,12 @@ export function crearColaSinConexion(opciones: OpcionesDeCola = {}): ColaSinCone
         if (respuesta.status === 401 || esPasajero(respuesta.status)) {
           await guardar(intentada);
           resultado.detenido = respuesta.status === 401 ? "sesion-vencida" : "servidor";
+          break;
+        }
+        // Con un rol reservado mal asignado la API rechaza todas las rutas: marcarlo rechazado perdería lo capturado.
+        if (await esRolReservadoNoHabilitado(respuesta)) {
+          await guardar(intentada);
+          resultado.detenido = "rol-reservado-no-habilitado";
           break;
         }
         const rechazo = { estado: respuesta.status, mensaje: await motivoDeRechazo(respuesta) };

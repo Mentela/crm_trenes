@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -38,7 +38,14 @@ describe("montaje del módulo", () => {
     const aviso = "sucesos.aviso";
     const contacto = "sucesos.contacto-de-emergencia";
     const recurso = "sucesos.recurso-de-auxilio";
+    const dano = "sucesos.dano-de-terceros";
+    const arrollamiento = "sucesos.arrollamiento";
+    const convenio = "sucesos.convenio-de-pasajeros";
+    const demanda = "sucesos.demanda";
     const normalizacion = "sucesos.normalizacion";
+    const situacion = "sucesos.estado-de-situacion";
+    const parte = "sucesos.parte-diario";
+    const registro = "sucesos.registro-semestral";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
@@ -51,6 +58,18 @@ describe("montaje del módulo", () => {
       `GET /sucesos/normalizaciones ${permiso("leer", normalizacion)}`,
       `GET /sucesos/normalizaciones/:id ${permiso("leer", normalizacion)}`,
       `GET /sucesos/interrupciones-por-ramal ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/tablero ${permiso("leer", suceso)}`,
+      `GET /sucesos/estado-de-situacion ${permiso("leer", situacion)}`,
+      `POST /sucesos/estado-de-situacion ${permiso("escribir", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id ${permiso("leer", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id/pdf ${permiso("leer", situacion)}`,
+      `GET /sucesos/indicadores ${permiso("leer", suceso)}`,
+      `GET /sucesos/escenarios-de-peaje ${permiso("leer", suceso)}`,
+      `GET /sucesos/:id/recurrencia ${permiso("leer", suceso)}`,
+      `GET /sucesos/parte-diario ${permiso("leer", parte)}`,
+      `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
+      `GET /sucesos/registro-semestral/semestres ${permiso("leer", registro)}`,
+      `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
@@ -68,6 +87,42 @@ describe("montaje del módulo", () => {
       `POST /sucesos/:id/expediente/verificacion ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/personas ${permiso("escribir", persona)}`,
       `GET /sucesos/:id/personas/cantidad ${permiso("leer", persona)}`,
+      `GET /sucesos/investigaciones ${permiso("leer", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/investigacion ${permiso("escribir", "sucesos.investigacion")}`,
+      `GET /sucesos/:id/investigacion ${permiso("leer", "sucesos.investigacion")}`,
+      `GET /sucesos/investigaciones/:id ${permiso("leer", "sucesos.investigacion")}`,
+      `PATCH /sucesos/investigaciones/:id ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/investigaciones/:id/firma ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/cierre ${permiso("escribir", suceso)}`,
+      `GET /sucesos/medidas ${permiso("leer", "sucesos.medida")}`,
+      `GET /sucesos/:id/medidas ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/:id/medidas ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/medidas/:id ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/evidencias ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/cumplimiento ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/verificacion ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/danos ${permiso("leer", dano)}`,
+      `POST /sucesos/:id/dano ${permiso("escribir", dano)}`,
+      `GET /sucesos/:id/dano ${permiso("leer", dano)}`,
+      `GET /sucesos/danos/:id ${permiso("leer", dano)}`,
+      `POST /sucesos/danos/:id/bienes ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/costos ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/planilla/firma ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/reconstruccion ${permiso("escribir", dano)}`,
+      `GET /sucesos/arrollamientos ${permiso("leer", arrollamiento)}`,
+      `POST /sucesos/:id/arrollamiento ${permiso("escribir", arrollamiento)}`,
+      `GET /sucesos/:id/arrollamiento ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/arrollamientos/:id ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/convenios-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/estadistica ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/vinculos ${permiso("leer", convenio)}`,
+      `POST /sucesos/:id/convenio-de-pasajeros ${permiso("escribir", convenio)}`,
+      `GET /sucesos/:id/convenio-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/demandas ${permiso("leer", demanda)}`,
+      `POST /sucesos/:id/demandas ${permiso("escribir", demanda)}`,
+      `GET /sucesos/:id/demandas ${permiso("leer", demanda)}`,
+      `GET /sucesos/demandas/:id ${permiso("leer", demanda)}`,
+      `POST /sucesos/demandas/:id/aviso ${permiso("escribir", demanda)}`,
       `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,

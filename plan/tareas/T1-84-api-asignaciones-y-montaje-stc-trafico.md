@@ -4,7 +4,7 @@ titulo: API: inyectar AsignacionesDeRed en identidad y montar STC y tráfico con
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-06, T1-61, T1-81, T1-82, T1-83, T1-92, T1-93]
+depende: [T1-06, T1-61, T1-81, T1-82, T1-83, T1-92, T1-93, T1-121]
 requisitos: [REQ-RED-006, REQ-STC-002]
 requiere_humano: true
 ---

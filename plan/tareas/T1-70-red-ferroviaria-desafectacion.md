@@ -4,7 +4,7 @@ titulo: Red ferroviaria: desafectación y afectación de tramos con reloj de 30 
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T1-17, T1-41]
+depende: [T1-17, T1-41, T1-120]
 requisitos: [REQ-RED-032]
 requiere_humano: true
 ---

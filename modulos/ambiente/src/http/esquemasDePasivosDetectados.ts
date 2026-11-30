@@ -109,7 +109,11 @@ const resumen = {
       "desde la detección, sin feriados nacionales",
     properties: {
       venceEn: { type: "string", format: "date-time" },
-      estado: { type: "string", enum: ["en_curso", "por_vencer", "vencido", "cumplido"] },
+      estado: {
+        type: "string",
+        enum: ["en_curso", "por_vencer", "vencido", "cumplido", "cumplido_tarde"],
+        description: "Con el envío hecho, `cumplido` si salió hasta el vencimiento; si no, `cumplido_tarde`",
+      },
     },
   },
   comunicacion,
