@@ -1,25 +1,38 @@
 // @vitest-environment jsdom
 import { migaDePagina, puedeVerPagina } from "@crm/ui";
 import { describe, expect, it } from "vitest";
-import { paginas } from "./index.ts";
+import { paginas, paginasDelModulo } from "./index.ts";
+
+const pagina = (ruta: string) => {
+  const encontrada = paginasDelModulo.find((p) => p.ruta === ruta);
+  if (!encontrada) throw new Error(`falta la página ${ruta}`);
+  return encontrada;
+};
 
 describe("páginas que exporta el módulo de sucesos (ADR 0010)", () => {
-  it("REQ-SUC-001: declara el aviso nuevo, de escritura y a todo el ancho", () => {
-    expect(paginas.map((p) => [p.ruta, migaDePagina(p, {}), p.ancho, p.permiso])).toEqual([
+  it("REQ-SUC-001: declara el aviso nuevo, de escritura y a todo el ancho, y el detalle, de lectura", () => {
+    expect(paginasDelModulo.map((p) => [p.ruta, migaDePagina(p, {}), p.ancho, p.permiso])).toEqual([
       ["/nuevo", "Aviso nuevo", "completo", "escribir"],
+      ["/$id", "Detalle del suceso", "lectura", "leer"],
     ]);
   });
 
-  it("la CNRT no la ve (técnico 10.2) y el centro de control sí", () => {
+  it("la web monta hoy el aviso nuevo (T1-65); el detalle queda declarado para que lo monte apps/web", () => {
+    expect(paginas.map((p) => p.ruta)).toEqual(["/nuevo"]);
+    expect(paginas[0]).toBe(pagina("/nuevo"));
+  });
+
+  it("la CNRT no ve el aviso nuevo (técnico 10.2) pero sí el detalle; el centro de control ve los dos", () => {
     const cnrt = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
     const cct = { id: "u-cct", nombre: "CCT", empresa: "concesionaria", roles: ["concesionario"] as const };
-    expect(paginas.every((p) => !puedeVerPagina(cnrt, p))).toBe(true);
-    expect(paginas.every((p) => puedeVerPagina(cct, p))).toBe(true);
+    expect(puedeVerPagina(cnrt, pagina("/nuevo"))).toBe(false);
+    expect(puedeVerPagina(cnrt, pagina("/$id"))).toBe(true);
+    expect(paginasDelModulo.every((p) => puedeVerPagina(cct, p))).toBe(true);
   });
 
   it("cada página carga su componente de forma diferida, como export por defecto", async () => {
-    for (const pagina of paginas) {
-      const { default: Componente } = await pagina.componente();
+    for (const p of paginasDelModulo) {
+      const { default: Componente } = await p.componente();
       expect(typeof Componente).toBe("function");
     }
   });
