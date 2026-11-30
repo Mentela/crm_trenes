@@ -17,7 +17,15 @@
       { "name": "concesionario", "description": "Concesionario" },
       { "name": "subcontratista", "description": "Subcontratista de ramal" },
       { "name": "operador", "description": "Operador con acceso abierto" },
-      { "name": "cnrt", "description": "CNRT (solo lectura, cada consulta auditada)" }
+      { "name": "cnrt", "description": "CNRT (solo lectura, cada consulta auditada)" },
+      {
+        "name": "administracion",
+        "description": "Administración de toda la concesión (exportación completa, técnico 9.2.6). Lo asigna solo el administrador del realm, a pedido escrito del responsable del concesionario, a usuarios con atributo empresa del concesionario y junto al rol concesionario. Nunca a un subcontratista, operador o cnrt: la API rechaza ese token. No da acceso por sí solo; cada uso queda auditado."
+      },
+      {
+        "name": "datos_reservados",
+        "description": "Lectura de datos personales protegidos por la Ley 25.326 (testigos, víctimas, lesiones, descargos, ocupantes). Lo asigna solo el administrador del realm, a pedido escrito del responsable de protección de datos del concesionario, a usuarios con atributo empresa del concesionario y junto al rol concesionario. Nunca a un subcontratista, operador o cnrt: la API rechaza ese token. No amplía el alcance por empresa, línea y ramal; cada uso queda auditado."
+      }
     ]
   },
   "clients": [

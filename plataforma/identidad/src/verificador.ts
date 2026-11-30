@@ -2,7 +2,14 @@
 
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { createRemoteJWKSet, errors, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from "jose";
-import { type Ambito, esRol, SIN_RESTRICCION, type Usuario } from "./permisos.ts";
+import {
+  type Ambito,
+  esRol,
+  esRolReservado,
+  ROLES_VEDADOS_A_RESERVADOS,
+  SIN_RESTRICCION,
+  type Usuario,
+} from "./permisos.ts";
 
 /** Claims que agrega el scope `alcance` del realm (atributos del usuario en Keycloak). */
 export const CLAIM_EMPRESA = "empresa";
@@ -28,6 +35,11 @@ export type OpcionesVerificador = {
   /** Claves públicas. Por omisión, el JWKS del realm (`/protocol/openid-connect/certs`), con caché de jose. */
   claves?: JWTVerifyGetKey;
   reloj?: Reloj;
+  /**
+   * Empresa del concesionario (en las apps, `CONCESION_EMPRESA`). Los roles reservados (`administracion`,
+   * `datos_reservados`) solo se aceptan en usuarios de esta empresa. Sin ella, un token con un rol reservado se rechaza.
+   */
+  empresaConcesionaria?: string;
 };
 
 export type Verificador = (token: string) => Promise<Usuario>;
@@ -54,12 +66,29 @@ export function crearVerificador(opciones: OpcionesVerificador): Verificador {
     }
     // Keycloak marca el access token con typ "Bearer"; un ID token ("ID") o de refresco no autoriza llamadas.
     if (claims.typ !== undefined && claims.typ !== "Bearer") throw noAutenticado();
+    let usuario: Usuario;
     try {
-      return usuarioDesdeClaims(claims);
+      usuario = usuarioDesdeClaims(claims);
     } catch {
       throw noAutenticado("El token no trae los datos de identidad que hacen falta");
     }
+    if (!rolesReservadosValidos(usuario, opciones.empresaConcesionaria)) {
+      throw noAutenticado("El token combina un rol reservado con un rol o una empresa que no lo admiten");
+    }
+    return usuario;
   };
+}
+
+/**
+ * Un rol reservado (administración, datos reservados) solo vale en un usuario de la empresa del concesionario y sin
+ * roles de subcontratista, operador o CNRT (contrato 7.2.10.2, Ley 25.326). Un token así revela un error de
+ * asignación en Keycloak: se rechaza entero en vez de quitar el rol en silencio. Sin `empresaConcesionaria`, ningún
+ * rol reservado es válido: se cierra, no se abre.
+ */
+export function rolesReservadosValidos(usuario: Usuario, empresaConcesionaria: string | undefined): boolean {
+  if (!usuario.roles.some(esRolReservado)) return true;
+  if (empresaConcesionaria === undefined || usuario.empresa !== empresaConcesionaria) return false;
+  return !usuario.roles.some((rol) => ROLES_VEDADOS_A_RESERVADOS.includes(rol));
 }
 
 /**
