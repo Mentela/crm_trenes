@@ -4,8 +4,12 @@
 import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
-import { relojFijo } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { calendarioAdministrativo } from "@crm/plazos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { DependenciasDeLineaDeBase } from "../aplicacion/comun.ts";
+import { editarPasivoDetectado } from "../aplicacion/pasivosDetectados.ts";
+import { editarPedido } from "../aplicacion/pedidos.ts";
 import { huellaDeComunicacion, huellaDeRespuesta } from "../dominio/comunicaciones.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { enBase64, jpegConExif } from "../pruebas.test-utils.ts";
@@ -191,7 +195,7 @@ describe("comunicación a la AC del pasivo preexistente no conocido", () => {
     const respuesta = await comunicar(usuario, pasivo, { enviadaEn: "2027-04-16T09:00:00-03:00" });
     expect(respuesta.statusCode, respuesta.body).toBe(200);
     expect(respuesta.json()).toMatchObject({
-      reloj: { estado: "cumplido" },
+      reloj: { estado: "cumplido_tarde" },
       comunicacion: { cumplimiento: "cumplido_tarde", fotos: [] },
       eximicionEnRiesgo: true,
     });
@@ -442,7 +446,7 @@ describe("respuesta a un pedido de información de la AC", () => {
     const respuesta = await responder(usuario, pedido);
     expect(respuesta.statusCode, respuesta.body).toBe(200);
     expect(respuesta.json()).toMatchObject({
-      reloj: { estado: "cumplido" },
+      reloj: { estado: "cumplido_tarde" },
       respuesta: { cumplimiento: "cumplido_tarde" },
     });
     const ids = (url: string) =>
@@ -455,6 +459,107 @@ describe("respuesta a un pedido de información de la AC", () => {
     const { pedido } = await pedidoConDocumentos(concesionarioDe("ajeno-resp-sa"));
     const ajeno = await responder(USUARIOS.otraEmpresa, pedido);
     expect(ajeno.statusCode).toBe(404);
+  });
+});
+
+describe("el reloj de un envío fuera de plazo, leído después", () => {
+  it("REQ-AMB-007: el pasivo comunicado tarde sigue mostrando el reloj «cumplido tarde» al leerlo y en el listado", async () => {
+    const usuario = concesionarioDe("lee-tarde-sa");
+    // Detectado el lunes 15/3/2027: vence el jueves 15/4; se comunica el viernes 16/4.
+    const pasivo = await preexistente(usuario, "2027-03-15T10:00:00-03:00");
+    expect((await comunicar(usuario, pasivo, { enviadaEn: "2027-04-16T09:00:00-03:00" })).statusCode).toBe(200);
+    const leido = (await pedir(usuario, "GET", `${DETECTADOS}/${pasivo.id}`)).json();
+    expect(leido).toMatchObject({
+      reloj: { estado: "cumplido_tarde" },
+      comunicacion: { cumplimiento: "cumplido_tarde" },
+    });
+    const listado = (await pedir(usuario, "GET", DETECTADOS)).json();
+    expect(listado.pasivos.find((p: { id: string }) => p.id === pasivo.id)).toMatchObject({
+      reloj: { estado: "cumplido_tarde" },
+    });
+  });
+
+  it("REQ-AMB-017: el pedido respondido tarde sigue mostrando el reloj «cumplido tarde» al leerlo y en el listado", async () => {
+    const usuario = concesionarioDe("lee-resp-tarde-sa");
+    const { pedido } = await pedidoConDocumentos(usuario, {
+      recibidoEn: "2027-04-26T09:00:00-03:00",
+      plazo: { cantidad: 5, unidad: "dias_corridos" },
+    });
+    expect((await responder(usuario, pedido)).statusCode).toBe(200);
+    const leido = (await pedir(usuario, "GET", `${PEDIDOS}/${pedido.id}`)).json();
+    expect(leido).toMatchObject({ reloj: { estado: "cumplido_tarde" }, respuesta: { cumplimiento: "cumplido_tarde" } });
+    const listado = (await pedir(usuario, "GET", PEDIDOS)).json();
+    expect(listado.pedidos.find((p: { id: string }) => p.id === pedido.id)).toMatchObject({
+      reloj: { estado: "cumplido_tarde" },
+    });
+  });
+});
+
+describe("corrección después del envío con el calendario de hábiles inyectado", () => {
+  /** Las dependencias del módulo con un asueto administrativo cargado después del envío. */
+  const conAsueto = (fecha: string): DependenciasDeLineaDeBase => ({
+    ...entorno.dependencias,
+    calendarioAdministrativo: calendarioAdministrativo([
+      { anio: 2027, inhabilesAdministrativos: [{ fecha, nombre: "Asueto administrativo" }] },
+    ]),
+  });
+
+  const rechazo = async (accion: Promise<unknown>) => {
+    try {
+      await accion;
+    } catch (error) {
+      expect(error).toBeInstanceOf(ErrorDeDominio);
+      return { estado: (error as ErrorDeDominio).estado, codigo: (error as ErrorDeDominio).codigo };
+    }
+    return null;
+  };
+
+  it("REQ-AMB-017: si el vencimiento recalculado de un pedido respondido cambia, la edición responde 409 con motivo propio", async () => {
+    const usuario = concesionarioDe("asueto-resp-sa");
+    // Recibido el lunes 10/5/2027, 10 hábiles: vence el lunes 24/5; un asueto el 14/5 lo correría al 26/5.
+    const { pedido } = await pedidoConDocumentos(usuario);
+    const respondido = (await responder(usuario, pedido)).json();
+    const cambio = { version: respondido.version, asunto: "Mapas y actas del ramal C3" };
+    expect(await rechazo(editarPedido(conAsueto("2027-05-14"), usuario, pedido.id, cambio))).toEqual({
+      estado: 409,
+      codigo: "vencimiento-recalculado",
+    });
+    // Nada cambió, ni el vencimiento con el que se juzgó la respuesta.
+    const leido = (await pedir(usuario, "GET", `${PEDIDOS}/${pedido.id}`)).json();
+    expect(leido).toMatchObject({ asunto: pedido.asunto, version: respondido.version, reloj: respondido.reloj });
+    // Un asueto fuera del plazo no cambia el vencimiento: la corrección sale.
+    const editado = await editarPedido(conAsueto("2027-07-14"), usuario, pedido.id, cambio);
+    expect(editado).toMatchObject({ asunto: cambio.asunto, reloj: { venceEn: respondido.reloj.venceEn } });
+  });
+
+  it("REQ-AMB-017: sin respuesta enviada, la edición recalcula el vencimiento con el calendario que recibe", async () => {
+    const usuario = concesionarioDe("asueto-pend-sa");
+    const { pedido } = await pedidoConDocumentos(usuario);
+    const editado = await editarPedido(conAsueto("2027-05-14"), usuario, pedido.id, {
+      version: pedido.version,
+      asunto: "Mapas de la traza",
+    });
+    expect(editado.reloj.venceEn).toBe(new Date("2027-05-26T23:59:59.999-03:00").toISOString());
+    expect(pedido.reloj.venceEn).toBe(new Date("2027-05-24T23:59:59.999-03:00").toISOString());
+  });
+
+  it("REQ-AMB-007: si el vencimiento recalculado de un pasivo comunicado cambia, la edición responde 409 con motivo propio", async () => {
+    const usuario = concesionarioDe("asueto-com-sa");
+    const pasivo = await preexistente(usuario, "2027-05-03T10:00:00-03:00");
+    const comunicado = (await comunicar(usuario, pasivo)).json();
+    const cambio = { version: comunicado.version, descripcion: "Basural" };
+    expect(await rechazo(editarPasivoDetectado(conAsueto("2027-05-14"), usuario, pasivo.id, cambio))).toEqual({
+      estado: 409,
+      codigo: "vencimiento-recalculado",
+    });
+    const leido = (await pedir(usuario, "GET", `${DETECTADOS}/${pasivo.id}`)).json();
+    expect(leido).toMatchObject({
+      descripcion: comunicado.descripcion,
+      version: comunicado.version,
+      reloj: comunicado.reloj,
+    });
+    const editado = await editarPasivoDetectado(conAsueto("2027-07-14"), usuario, pasivo.id, cambio);
+    expect(editado).toMatchObject({ descripcion: "Basural", reloj: { venceEn: comunicado.reloj.venceEn } });
   });
 });
 

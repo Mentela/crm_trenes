@@ -1,4 +1,5 @@
 import { ErrorDeDominio } from "@crm/nucleo";
+import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
 import type { Concesion } from "./lineaDeBase.ts";
 import {
@@ -221,6 +222,17 @@ describe("reloj del preexistente no conocido", () => {
     expect(vencimientoDelAviso(new Date("2027-03-15T10:00:00-03:00")).toISOString()).toBe(
       new Date("2027-04-15T23:59:59.999-03:00").toISOString(),
     );
+  });
+
+  it("REQ-AMB-007: cuenta con el calendario de hábiles que recibe: un asueto cargado corre el vencimiento", () => {
+    const conAsueto = calendarioAdministrativo([
+      { anio: 2027, inhabilesAdministrativos: [{ fecha: "2027-04-05", nombre: "Asueto administrativo" }] },
+    ]);
+    const detectado = new Date("2027-03-15T10:00:00-03:00");
+    expect(vencimientoDelAviso(detectado, conAsueto).toISOString()).toBe(
+      new Date("2027-04-16T23:59:59.999-03:00").toISOString(),
+    );
+    expect(estadoDelAviso(detectado, new Date("2027-04-16T12:00:00-03:00"), conAsueto)).toBe("por_vencer");
   });
 
   it("REQ-AMB-007: el día de la detección no cuenta, aunque sea a última hora", () => {
