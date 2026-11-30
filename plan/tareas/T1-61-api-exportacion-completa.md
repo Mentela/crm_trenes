@@ -4,7 +4,7 @@ titulo: API: exportación completa en formato abierto con la cadena de auditorí
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-56, T1-60, T1-86]
+depende: [T1-56, T1-60, T1-86, T1-103, T1-126]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
 ---
@@ -29,6 +29,8 @@ Exponer la entrega de datos del final de la concesión: todos los esquemas expor
 - `plataforma/auditoria/src/verificar.ts`
 
 ## Notas
+
+- T1-123 (2026-11-30): ADR 0015 aceptado (opción A). La exportación la corre `apps/worker` con el rol `crm_exportacion` (T1-124, T1-126) y el archivo va al almacén de exportaciones cifrado y sin bloqueo (T1-125). Acá queda la ruta de pedido con el rol `administracion`, el estado del pedido, la descarga por `urlFirmada` solo para quien la pidió y la auditoría de cada descarga.
 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: depende del rol de administración de T1-86 (`plataforma/identidad`, que aprueba una persona). Pasa a `requiere_humano: true` porque las tareas `requiere_humano` son hojas (T0-30, regla 9: ninguna tarea automática depende de ellas) y porque entrega los datos personales reservados de toda la concesión. T1-84, que depende de ella, ya es `requiere_humano`.
