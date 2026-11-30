@@ -323,11 +323,18 @@ export async function verificarExpediente(
       actor: actorDe(usuario),
       accion: "verificar-integridad",
       recurso: `sucesos.suceso/${sucesoId}`,
-      // Solo ids y estados: nunca el contenido de un documento ni su huella.
+      // Solo cantidades y los ids de lo que no está íntegro: nunca el contenido de un documento ni su huella. Lo íntegro
+      // no se enumera, así el registro no crece con el expediente (LIMITES_DE_AUDITORIA de @crm/auditoria).
       despues: {
         integro,
-        evidencias: evidencias.map(({ id, estado }) => ({ id, estado })),
-        documentos: documentos.map(({ documentoId, version, estado }) => ({ documentoId, version, estado })),
+        evidencias: evidencias.length,
+        versiones: documentos.length,
+        noIntegras: [
+          ...evidencias.filter((e) => e.estado !== "integra").map(({ id, estado }) => ({ id, estado })),
+          ...documentos
+            .filter((d) => d.estado !== "integra")
+            .map(({ documentoId, version, estado }) => ({ id: documentoId, version, estado })),
+        ],
       },
     }),
   );
