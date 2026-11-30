@@ -36,7 +36,7 @@ create table mensajes_rechazados (
   version integer not null,
   motivo text not null check (motivo in (
     'no-valida', 'version-desconocida', 'sin-cruce', 'cruce-inexistente', 'cruce-de-otro-ramal', 'cruce-en-otro-km',
-    'baja-rechazada'
+    'cruce-no-irregular', 'baja-rechazada'
   )),
   errores jsonb not null default '[]'::jsonb check (jsonb_typeof(errores) = 'array'),
   registrado_en timestamptz not null default now(),

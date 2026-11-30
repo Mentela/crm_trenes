@@ -248,8 +248,9 @@ describe("suscriptor de sucesos.cruce-irregular-cerrado", () => {
       );
     });
 
-    it("REQ-RED-014: con exactamente un PaN sin baja en ese ramal y km exacto, lo da de baja como con cruceId", async () => {
+    it("REQ-RED-014: con exactamente un PaN no autorizado sin baja en ese ramal y km exacto, lo da de baja como con cruceId", async () => {
       const paso = await idEn("u2", 8);
+      await noAutorizado(paso);
       const datos = datosDelCierre({ cruceId: null, ramal: "u2", km: 8 });
       const e = evento(datos);
       await recibir(e);
@@ -276,17 +277,116 @@ describe("suscriptor de sucesos.cruce-irregular-cerrado", () => {
       expect(await bajasDe(cercano)).toEqual({ eventos: 0, auditorias: 0 });
     });
 
-    it("REQ-RED-014: con más de un PaN sin baja en ese ramal y km, queda sin-cruce y no da de baja ninguno", async () => {
+    it("REQ-RED-014: con más de un PaN no autorizado sin baja en ese ramal y km, queda sin-cruce y no da de baja ninguno", async () => {
       const pasos = (
         await pasosANivelALaFecha(base.db, { fecha: "2026-01-01", ramal: "u2", kmDesde: 7, kmHasta: 7 })
       ).map((p) => p.pasoANivelId);
       expect(pasos).toHaveLength(2);
+      for (const paso of pasos) await noAutorizado(paso);
       const e = evento(datosDelCierre({ cruceId: null, ramal: "u2", km: 7 }));
       await recibir(e);
       expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
         { motivo: "sin-cruce", errores: [{ campo: "cruceId", mensaje: expect.stringContaining("hay 2") }] },
       ]);
       for (const paso of pasos) expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+  });
+
+  describe("solo da de baja un cruce irregular (no autorizado el día del cierre)", () => {
+    // Quien escribe un suceso no puede dar de baja en el maestro un PaN legalmente autorizado: la baja automática es
+    // solo la del cruce irregular de SO-PE-001 V.3.3.4. Autorizado o sin dato va a revisión manual.
+    beforeAll(async () => {
+      const contenido = [
+        "pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3",
+        "61;1;U2;20,000;Calle D (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "61;2;U2;21,000;Calle E (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "61;3;U2;22,000;Calle F (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "61;4;U2;23,000;Calle G (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "61;5;U2;24,000;Calle H (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "61;6;U2;24,000;Calle I (prueba);Entre Ríos;Vehicular;Público;;;;",
+      ].join("\n");
+      await importarPasosANivel(
+        base.db,
+        { linea: "urquiza", archivo: "urquiza-prueba-p61.csv", contenido, vigenteDesde: "2026-01-01" },
+        ACTOR,
+        relojDel("2026-01-01"),
+      );
+    });
+
+    const autorizado = (pasoANivelId: string, vigenteDesde = "2026-02-01") =>
+      cambiarCondicionLegalDePasoANivel(
+        base.db,
+        {
+          pasoANivelId,
+          condicion: "autorizado",
+          antecedente: "Convenio 12/1998 con la municipalidad",
+          vigenteDesde,
+          fundamento: "Relevamiento de cruces",
+        },
+        ACTOR,
+        relojDel(vigenteDesde),
+      );
+
+    it("REQ-RED-014: un cruceId de un PaN autorizado no lo da de baja: queda en el registro como cruce-no-irregular", async () => {
+      const paso = await idEn("u2", 20);
+      await autorizado(paso);
+      const e = evento(datosDelCierre({ cruceId: paso, ramal: "u2", km: 20 }));
+      await expect(recibir(e)).resolves.toBeUndefined();
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
+        {
+          motivo: "cruce-no-irregular",
+          errores: [{ campo: "cruceId", mensaje: expect.stringContaining("autorizado") }],
+        },
+      ]);
+      expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+      expect(await idEn("u2", 20, "2026-03-02")).toBe(paso);
+    });
+
+    it("REQ-RED-014: un cruceId de un PaN sin condición legal registrada tampoco lo da de baja", async () => {
+      const paso = await idEn("u2", 21);
+      const e = evento(datosDelCierre({ cruceId: paso, ramal: "u2", km: 21 }));
+      await recibir(e);
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
+        { motivo: "cruce-no-irregular", errores: [{ campo: "cruceId", mensaje: expect.stringContaining("sin dato") }] },
+      ]);
+      expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+
+    it("REQ-RED-014: mira la condición que rige el día del cierre: no autorizado antes pero autorizado ese día no se da de baja", async () => {
+      const paso = await idEn("u2", 23);
+      await noAutorizado(paso);
+      await autorizado(paso, "2026-02-20");
+      const e = evento(datosDelCierre({ cruceId: paso, ramal: "u2", km: 23 }));
+      await recibir(e);
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([{ motivo: "cruce-no-irregular" }]);
+      expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+
+    it("REQ-RED-014: sin cruceId, el único PaN del km autorizado no se toma: queda sin-cruce y no da de baja nada", async () => {
+      const paso = await idEn("u2", 22);
+      await autorizado(paso);
+      const e = evento(datosDelCierre({ cruceId: null, ramal: "u2", km: 22 }));
+      await recibir(e);
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
+        {
+          motivo: "sin-cruce",
+          errores: [{ campo: "cruceId", mensaje: expect.stringContaining("ninguno no autorizado") }],
+        },
+      ]);
+      expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+
+    it("REQ-RED-014: sin cruceId, entre un PaN autorizado y uno no autorizado del mismo km, da de baja solo el no autorizado", async () => {
+      const [uno, otro] = (
+        await pasosANivelALaFecha(base.db, { fecha: "2026-01-01", ramal: "u2", kmDesde: 24, kmHasta: 24 })
+      ).map((p) => p.pasoANivelId) as [string, string];
+      await autorizado(uno);
+      await noAutorizado(otro);
+      const e = evento(datosDelCierre({ cruceId: null, ramal: "u2", km: 24 }));
+      await recibir(e);
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toEqual([]);
+      expect(await bajasDe(otro)).toEqual({ eventos: 1, auditorias: 1 });
+      expect(await bajasDe(uno)).toEqual({ eventos: 0, auditorias: 0 });
     });
   });
 

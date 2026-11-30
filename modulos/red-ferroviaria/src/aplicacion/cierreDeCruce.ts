@@ -21,7 +21,7 @@ import {
   leerCierreDeCruce,
   VERSION_DEL_CIERRE_DE_CRUCE,
 } from "../dominio/cierreDeCruce.ts";
-import { cambioInvalido, type ErrorDeCampo } from "../dominio/vigencia.ts";
+import { cambioInvalido, type ErrorDeCampo, type FechaCivil } from "../dominio/vigencia.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
 import { idDePaso, pasoParaCambiar } from "./condicionLegal.ts";
 
@@ -37,6 +37,7 @@ export type MotivoDeRechazo =
   | "cruce-inexistente"
   | "cruce-de-otro-ramal"
   | "cruce-en-otro-km"
+  | "cruce-no-irregular"
   | "baja-rechazada";
 
 export type ResultadoDelCierre =
@@ -82,17 +83,33 @@ async function rechazar(
 /** Igualdad exacta de km: el maestro guarda `numeric(9, 3)`; un km del suceso con más decimales no coincide. */
 const mismoKm = (kmDelPaso: number, kmDelSuceso: number) => kmDelPaso === kmDelSuceso;
 
+/** El día del cierre en Argentina: desde ahí rige la baja y a ese día se mira la condición legal del cruce. */
+const diaDelCierre = (cierre: CierreDeCruce): FechaCivil => bajaPorCierre(cierre).vigenteDesde;
+
+/** La condición legal que rige el PaN en `fecha` (REQ-RED-033), o null si no tiene ninguna registrada ese día. */
+async function condicionLegalALaFecha(trx: Trx, pasoANivelId: string, fecha: FechaCivil): Promise<string | null> {
+  const { rows } = await sql<{ condicion: string }>`
+    select condicion from red_ferroviaria.condiciones_legales_de_pasos
+     where paso_a_nivel_id = ${pasoANivelId}::bigint
+       and daterange(vigente_desde, vigente_hasta) @> ${fecha}::date`.execute(trx);
+  return rows[0]?.condicion ?? null;
+}
+
 /**
  * Sin `cruceId`, sucesos dice que vale el ramal y km (su SPEC.md): los PaN sin baja de esa línea y ramal en ese mismo
- * km exacto (no cercano). Solo sirve si hay exactamente uno.
+ * km exacto (no cercano), con la condición legal que rige el día del cierre. Solo se toma uno no autorizado, y si hay
+ * exactamente uno.
  */
-async function pasosEnElKm(trx: Trx, cierre: CierreDeCruce): Promise<string[]> {
-  const { rows } = await sql<{ id: string }>`
-    select id::text as id from red_ferroviaria.pasos_a_nivel
-     where linea = ${cierre.linea} and ramal = ${cierre.ramal} and km = ${String(cierre.km)}::numeric
-       and vigente_hasta is null
-     order by id`.execute(trx);
-  return rows.map((r) => r.id);
+async function pasosEnElKm(trx: Trx, cierre: CierreDeCruce): Promise<{ id: string; condicion: string | null }[]> {
+  const { rows } = await sql<{ id: string; condicion: string | null }>`
+    select p.id::text as id, c.condicion
+      from red_ferroviaria.pasos_a_nivel p
+      left join red_ferroviaria.condiciones_legales_de_pasos c
+        on c.paso_a_nivel_id = p.id and daterange(c.vigente_desde, c.vigente_hasta) @> ${diaDelCierre(cierre)}::date
+     where p.linea = ${cierre.linea} and p.ramal = ${cierre.ramal} and p.km = ${String(cierre.km)}::numeric
+       and p.vigente_hasta is null
+     order by p.id`.execute(trx);
+  return rows;
 }
 
 /** Los errores de un ErrorDeDominio por campo; sin campos, su mensaje bajo `pasoANivelId`. */
@@ -129,6 +146,22 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
         },
       ]);
     }
+    // SO-PE-001 V.3.3.4: lo que se cierra es un cruce irregular (no autorizado). Un PaN autorizado, o sin condición
+    // registrada el día del cierre, no se da de baja por un suceso: quien escribe sucesos no tiene permiso sobre el
+    // maestro de red. Va a revisión manual. Uno que ya tiene su baja sigue de largo y lo rechaza la baja.
+    if (paso.vigenteHasta === null) {
+      const dia = diaDelCierre(cierre);
+      const condicion = await condicionLegalALaFecha(trx, pasoANivelId, dia);
+      if (condicion !== "no-autorizado") {
+        await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
+        return rechazar(trx, evento, "cruce-no-irregular", [
+          {
+            campo: "cruceId",
+            mensaje: `El paso a nivel ${pasoANivelId} está ${condicion ?? "sin dato de condición legal"} el ${dia}: la baja automática es solo para un cruce no autorizado; hay que revisarlo a mano`,
+          },
+        ]);
+      }
+    }
     await darDeBajaPasoANivel(
       trx,
       { pasoANivelId, ...bajaPorCierre(cierre) },
@@ -157,8 +190,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
 
 /**
  * REQ-RED-014: lo que hace el suscriptor con `sucesos.cruce-irregular-cerrado`. Con la versión 1 válida y el PaN
- * identificado (por `cruceId` o, sin él, el único sin baja en el ramal y km del suceso), en la línea, el ramal y el km
- * del suceso y sin baja, lo da de baja desde el día del cierre con el suceso y el
+ * identificado (por `cruceId` o, sin él, el único no autorizado sin baja en el ramal y km del suceso), en la línea, el
+ * ramal y el km del suceso, sin baja y no autorizado el día del cierre (cruce irregular), lo da de baja desde el día del cierre con el suceso y el
  * acta como acto y fundamento, conserva su historia y lo saca del listado de exposición. Cualquier otro caso queda en
  * `mensajes_rechazados` (una vez por evento) y el handler termina bien.
  */
@@ -191,15 +224,19 @@ export async function bajaPorCierreDeCruce(
 
   if (cierre.cruceId !== null) return aplicar(trx, evento, cierre, cierre.cruceId, reloj);
 
-  const candidatos = await pasosEnElKm(trx, cierre);
+  const enElKm = await pasosEnElKm(trx, cierre);
+  const candidatos = enElKm.filter((p) => p.condicion === "no-autorizado").map((p) => p.id);
   if (candidatos.length === 1) return aplicar(trx, evento, cierre, candidatos[0] as string, reloj);
+  const donde = `${cierre.linea}/${cierre.ramal} km ${cierre.km}`;
   return rechazar(trx, evento, "sin-cruce", [
     {
       campo: "cruceId",
       mensaje:
-        candidatos.length === 0
-          ? `Sucesos no identificó el paso a nivel del cierre y no hay ninguno sin baja en ${cierre.linea}/${cierre.ramal} km ${cierre.km}: hay que darlo de baja a mano`
-          : `Sucesos no identificó el paso a nivel del cierre y hay ${candidatos.length} sin baja en ${cierre.linea}/${cierre.ramal} km ${cierre.km} (${candidatos.join(", ")}): hay que darlo de baja a mano`,
+        enElKm.length === 0
+          ? `Sucesos no identificó el paso a nivel del cierre y no hay ninguno sin baja en ${donde}: hay que darlo de baja a mano`
+          : candidatos.length === 0
+            ? `Sucesos no identificó el paso a nivel del cierre y hay ${enElKm.length} sin baja en ${donde} (${enElKm.map((p) => p.id).join(", ")}), ninguno no autorizado el ${diaDelCierre(cierre)}: hay que revisarlo a mano`
+            : `Sucesos no identificó el paso a nivel del cierre y hay ${candidatos.length} no autorizados sin baja en ${donde} (${candidatos.join(", ")}): hay que darlo de baja a mano`,
     },
   ]);
 }
