@@ -1,6 +1,6 @@
-// Pantallas del módulo de sucesos (ADR 0010): el aviso nuevo (T1-26), que crea sucesos y por eso es de escritura (la
-// CNRT no la ve: técnico 10.2), y el detalle del suceso (T1-37), de lectura: la CNRT también lo consulta. Las
-// siguientes las suman las tareas de pantallas (tablero T1-38, expediente T1-39). Cada componente se carga recién
+// Pantallas del módulo de sucesos (ADR 0010): el tablero (T1-38), portada del módulo y de lectura, a todo el ancho
+// porque es un panorama; el aviso nuevo (T1-26), que crea sucesos y por eso es de escritura (la CNRT no la ve: técnico
+// 10.2), y el detalle del suceso (T1-37), de lectura: la CNRT también lo consulta. El expediente lo suma T1-39. Cada componente se carga recién
 // cuando alguien visita su página.
 //
 // `apps/web` monta `paginas` bajo `/modulos/sucesos` (T1-65) y fija ese inventario en su test. Montar una página nueva
@@ -16,6 +16,14 @@ const avisoNuevo: DescriptorDePagina = {
   componente: () => import("./AvisoNuevo.tsx"),
 };
 
+const tablero: DescriptorDePagina = {
+  ruta: "/",
+  miga: "Tablero",
+  ancho: "completo",
+  permiso: "leer",
+  componente: () => import("./TableroDeSucesos.tsx"),
+};
+
 const detalle: DescriptorDePagina = {
   ruta: "/$id",
   miga: "Detalle del suceso",
@@ -25,7 +33,7 @@ const detalle: DescriptorDePagina = {
 };
 
 /** Todas las páginas del módulo. */
-export const paginasDelModulo = definirPaginas([avisoNuevo, detalle]);
+export const paginasDelModulo = definirPaginas([tablero, avisoNuevo, detalle]);
 
 /** Las que `apps/web` monta hoy (T1-65). */
 export const paginas = definirPaginas([avisoNuevo]);
