@@ -1,8 +1,9 @@
 // Esquemas JSON de las rutas del relevamiento de los bienes transferidos (REQ-BIE-003) y de la ocupación de los
 // inmuebles (REQ-BIE-004): validan la forma de la entrada y alimentan el OpenAPI. Las reglas (qué falta según la
 // existencia, la zona y el carácter) las aplica el dominio, que informa todas las faltas juntas en un 422. Ninguna
-// respuesta lleva la identidad del ocupante: el esquema de salida no la tiene y fast-json-stringify descarta lo demás.
-import { CARACTERES_DE_OCUPACION } from "../dominio/ocupacion.ts";
+// respuesta lleva la identidad del ocupante (el esquema de salida no la tiene y fast-json-stringify descarta lo demás),
+// salvo `identidadDelOcupante`, la de la lectura auditada con el rol de datos reservados (T1-88).
+import { CARACTERES_DE_OCUPACION, MOTIVO_MAXIMO } from "../dominio/ocupacion.ts";
 import { EXISTENCIAS, TIPOS_DE_CARGA } from "../dominio/relevamiento.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
@@ -316,4 +317,38 @@ export const ocupacionDelInmueble = {
     },
     ocupaciones: { type: "array", items: ocupacion },
   },
+} as const;
+
+// Lectura auditada de la identidad del ocupante (T1-88; Ley 25.326): la única respuesta que la lleva.
+
+export const pedidoDeLecturaDelOcupante = {
+  type: "object",
+  additionalProperties: false,
+  required: ["motivo"],
+  properties: {
+    motivo: {
+      type: "string",
+      maxLength: MOTIVO_MAXIMO,
+      description: "Para qué se lee (obligatorio): queda en la auditoría junto con el usuario y la ocupación",
+    },
+  },
+} as const;
+
+export const identidadDelOcupante = {
+  type: "object",
+  additionalProperties: false,
+  required: ["ocupacionId", "bienId", "identidad"],
+  properties: {
+    ocupacionId: { type: "string" },
+    bienId: { type: "string" },
+    identidad: textoONulo(1000, "Identidad del ocupante (dato personal, Ley 25.326); null si no se cargó"),
+  },
+} as const;
+
+export const erroresDeLecturaDelOcupante = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Sin el rol de datos reservados, o ningún rol permite leer"),
+  404: problema("No existe o su bien es de otra empresa, línea o ramal"),
+  422: problema("Falta el motivo de la lectura"),
 } as const;
