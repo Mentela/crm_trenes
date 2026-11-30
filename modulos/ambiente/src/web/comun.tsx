@@ -219,6 +219,12 @@ export function textoDelEnvio(r: ResultadoDeEnvio): string {
   else if (r.detenido === "servidor") partes.push("El servidor no respondió: lo pendiente se reintenta solo.");
   else if (r.detenido === "sesion-vencida") partes.push("Tu sesión venció: ingresá de nuevo y se envía.");
   else if (r.detenido === "cambio-de-sesion") partes.push("Cambió la sesión: lo de otro usuario queda guardado.");
+  // Contrato del 403 de rol reservado no habilitado (plataforma/ui/SPEC.md, T1-113): no es un rechazo del registro sino
+  // de la asignación de roles; la cola lo retiene y se dice lo mismo que el aviso de la web.
+  else if (r.detenido === "rol-reservado-no-habilitado")
+    partes.push(
+      "Tu usuario tiene un rol que no corresponde a tu empresa: pedí que revisen tu asignación de roles. Lo pendiente queda guardado en el teléfono.",
+    );
   if (partes.length === 0) partes.push("No había nada para enviar.");
   return partes.join(" ");
 }

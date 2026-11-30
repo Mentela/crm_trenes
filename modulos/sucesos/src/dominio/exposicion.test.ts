@@ -1,9 +1,16 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
-import { exposicionDeReferencia, ROTULO_DE_EXPOSICION } from "./exposicion.ts";
+import {
+  escenarioPorOmision,
+  exposicionDelRelojGuardado,
+  exposicionDeReferencia,
+  MULTA_DEL_RELOJ,
+  ROTULO_DE_EXPOSICION,
+} from "./exposicion.ts";
 import { ESCENARIOS_DE_PEAJE, escenarioDePeaje, MULTAS_DE_REFERENCIA, valorDeLaUP } from "./penalidades.ts";
 import { type EntradaDeRelojes, type RelojDelSuceso, relojesDelSuceso, type TipoDeReloj } from "./relojes.ts";
+import type { RelojGuardado } from "./tablero.ts";
 
 const HORA = 3_600_000;
 const conocido = new Date("2026-11-16T09:10:00-03:00");
@@ -139,5 +146,60 @@ describe("exposición de referencia", () => {
     const r = reloj("fuerza_mayor_notificacion", { fuerzaMayor: { notificacionEn: null, informeEn: null } });
     expect(r.multa).toBeNull();
     expect(r.descripcion).toMatch(/eximición/);
+  });
+});
+
+describe("exposición de un reloj guardado (tablero)", () => {
+  const guardado = (tipo: TipoDeReloj, horas: number, cumplidoEn: Date | null = null): RelojGuardado => ({
+    clave: tipo,
+    tipo,
+    inicio: conocido,
+    vence: mas(conocido, horas),
+    cumplidoEn,
+    descartadoEn: null,
+  });
+
+  it("REQ-SUC-036: cada tipo de reloj guardado lleva la misma multa que le pone `relojesDelSuceso`", () => {
+    const entrada: Partial<EntradaDeRelojes> = {
+      primerParteDiarioEn: conocido,
+      pedidosDeInforme: [{ id: "p1", notificadoEn: conocido, descargoEn: null }],
+      demandas: [{ id: "d1", recibidaEn: conocido, plazo: "48_horas_corridas", avisoEn: null }],
+      fuerzaMayor: { notificacionEn: mas(conocido, 2), informeEn: null },
+    };
+    const abiertos = relojesDelSuceso({ ...base, ...entrada }, calendarioAdministrativo());
+    const tipos = new Set(abiertos.map((r) => r.tipo));
+    expect([...tipos].sort()).toEqual(Object.keys(MULTA_DEL_RELOJ).sort());
+    for (const r of abiertos) expect(MULTA_DEL_RELOJ[r.tipo], r.tipo).toEqual(r.multa);
+  });
+
+  it("REQ-SUC-036: un reloj vencido del tablero muestra la multa en UP y US$; el escenario cambia los US$ y no las UP", () => {
+    const r = guardado("restitucion", 24);
+    const conTope = exposicionDelRelojGuardado(r, mas(conocido, 30), topeBelgrano);
+    const conPiso = exposicionDelRelojGuardado(r, mas(conocido, 30), pisoBelgrano);
+    expect(conTope).toMatchObject({ rotulo: ROTULO_DE_EXPOSICION, exigible: false, up: 10_000, usd: 21_630 });
+    expect(conPiso).toMatchObject({ up: 10_000, usd: 7_550 });
+    // Por día de demora: 3 días empezados del hecho relevante con el piso de San Martín.
+    const informe = guardado("hecho_relevante", 24);
+    expect(
+      exposicionDelRelojGuardado(informe, mas(conocido, 72 + 1 / 60), escenarioDePeaje("san_martin_piso")),
+    ).toMatchObject({ dias: 3, up: 300, usd: 212.4 });
+  });
+
+  it("REQ-SUC-036: cumplido tarde expone hasta el cumplimiento; en curso, a tiempo, descartado o sin multa, no", () => {
+    const tarde = guardado("hecho_relevante", 24, mas(conocido, 50));
+    expect(exposicionDelRelojGuardado(tarde, mas(conocido, 200), topeBelgrano)).toMatchObject({ dias: 2, up: 200 });
+    expect(exposicionDelRelojGuardado(guardado("restitucion", 24), mas(conocido, 10), topeBelgrano)).toBeNull();
+    const aTiempo = guardado("restitucion", 24, mas(conocido, 3));
+    expect(exposicionDelRelojGuardado(aTiempo, mas(conocido, 30), topeBelgrano)).toBeNull();
+    const descartado = { ...guardado("restitucion", 24), descartadoEn: mas(conocido, 2) };
+    expect(exposicionDelRelojGuardado(descartado, mas(conocido, 30), topeBelgrano)).toBeNull();
+    expect(exposicionDelRelojGuardado(guardado("restablecimiento", 24), mas(conocido, 30), topeBelgrano)).toBeNull();
+  });
+
+  it("REQ-SUC-036: sin escenario elegido, cada suceso usa el tope del peaje de su línea", () => {
+    expect(escenarioPorOmision("urquiza").id).toBe("urquiza_tope");
+    expect(escenarioPorOmision("san_martin").id).toBe("san_martin_tope");
+    // Una línea que no es de la concesión toma el tope más alto: la exposición no se subestima.
+    expect(escenarioPorOmision("mitre").id).toBe("urquiza_tope");
   });
 });

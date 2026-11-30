@@ -6,7 +6,7 @@
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, type Usuario } from "@crm/identidad";
+import { dentroDeAlcance, exigir, SIN_RESTRICCION, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
@@ -246,7 +246,7 @@ export async function leerVersion(deps: DependenciasDelPlan, usuario: Usuario, i
   return version as VersionDelPre;
 }
 
-export type FiltroDeVersiones = { linea?: string; despuesDe?: string; limite?: number };
+export type FiltroDeVersiones = { linea?: string; empresa?: string; despuesDe?: string; limite?: number };
 
 /** Versiones que el usuario puede ver, filtradas por su alcance en la consulta, por id y de a páginas. */
 export async function listarVersiones(
@@ -260,6 +260,7 @@ export async function listarVersiones(
     .orderBy("v.id")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("v.linea", "=", filtro.linea);
+  if (filtro.empresa) consulta = consulta.where("v.empresa_id", "=", filtro.empresa);
   if (filtro.despuesDe) consulta = consulta.where("v.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
@@ -518,6 +519,8 @@ type EstadoDelReloj = {
 
 export type SituacionDelPlan = {
   empresaId: string;
+  /** Empresas cuyo plan en la línea puede consultar el usuario (incluida la de `empresaId`), ordenadas. */
+  empresas: string[];
   linea: string;
   /** Fecha a la que se evalúa, `AAAA-MM-DD`. */
   fecha: string;
@@ -562,17 +565,84 @@ export async function ultimosRegistros(db: Db | Trx, empresa: string, linea: str
   return { revision: revision ?? null, simulacro: simulacro ?? null };
 }
 
+const TIPO_DE_SITUACION = "Plan de respuesta";
+
+/**
+ * Las empresas cuyo plan en la línea puede consultar el usuario: las que tienen algún registro del plan dentro de su
+ * alcance y la concesionaria, obligada a tener PRE aunque no haya cargado nada (contrato 7.6.2). Ordenadas.
+ */
+async function empresasConPlan(deps: DependenciasDelPlan, usuario: Usuario, linea: string): Promise<string[]> {
+  const db = deps.db;
+  const filas = await db
+    .selectFrom("sucesos.versiones_del_pre as v")
+    .select("v.empresa_id")
+    .where("v.linea", "=", linea)
+    .where(condicionDe(usuario, "leer", "v"))
+    .union(
+      db
+        .selectFrom("sucesos.cambios_significativos_del_pre as c")
+        .select("c.empresa_id")
+        .where("c.linea", "=", linea)
+        .where(condicionDe(usuario, "leer", "c")),
+    )
+    .union(
+      db
+        .selectFrom("sucesos.simulacros_del_pre as s")
+        .select("s.empresa_id")
+        .where("s.linea", "=", linea)
+        .where(condicionDe(usuario, "leer", "s", { ramal: true })),
+    )
+    .union(
+      db
+        .selectFrom("sucesos.personal_del_pre as p")
+        .select("p.empresa_id")
+        .where("p.linea", "=", linea)
+        .where(condicionDe(usuario, "leer", "p")),
+    )
+    .union(
+      db
+        .selectFrom("sucesos.capacitaciones_del_pre as k")
+        .select("k.empresa_id")
+        .where("k.linea", "=", linea)
+        .where(condicionDe(usuario, "leer", "k")),
+    )
+    .execute();
+  const empresas = new Set(filas.map((f) => f.empresa_id));
+  const concesionaria = deps.concesion.empresa;
+  if (concesionaria && dentroDeAlcance(usuario, { tipo: TIPO_DE_SITUACION, empresa: concesionaria, linea })) {
+    empresas.add(concesionaria);
+  }
+  return [...empresas].sort();
+}
+
+/**
+ * La empresa cuyo plan se muestra si no se pide una: la del usuario. La CNRT controla el PRE pero no tiene uno propio
+ * (contrato 7.6.2), así que ve el de la concesionaria; si su alcance no la cubre, el de una empresa que sí cubre.
+ */
+function empresaPorOmision(deps: DependenciasDelPlan, usuario: Usuario, linea: string, conPlan: readonly string[]) {
+  if (!tieneRol(usuario, "cnrt")) return usuario.empresa;
+  const concesionaria = deps.concesion.empresa;
+  if (concesionaria && dentroDeAlcance(usuario, { tipo: TIPO_DE_SITUACION, empresa: concesionaria, linea })) {
+    return concesionaria;
+  }
+  const { empresas } = usuario.alcance;
+  return conPlan[0] ?? (empresas === SIN_RESTRICCION ? undefined : empresas[0]) ?? usuario.empresa;
+}
+
 /**
  * Qué PRE rige hoy en una línea, con sus relojes de revisión y de simulacro y las revisiones pendientes. La empresa es
- * la del usuario salvo que pida otra (la CNRT, el concesionario con varias): igual pasa por `exigir`.
+ * la pedida o, si no se pide, la de `empresaPorOmision`; igual pasa por `exigir`. Trae también las empresas cuyo plan
+ * puede elegir el usuario en esa línea.
  */
 export async function situacionDelPlan(
   deps: DependenciasDelPlan,
   usuario: Usuario,
   consulta: { linea: string; empresa?: string },
 ): Promise<SituacionDelPlan> {
-  const empresa = consulta.empresa ?? usuario.empresa;
-  exigir(usuario, "leer", { tipo: "Plan de respuesta", id: consulta.linea, empresa, linea: consulta.linea });
+  const conPlan = await empresasConPlan(deps, usuario, consulta.linea);
+  const empresa = consulta.empresa ?? empresaPorOmision(deps, usuario, consulta.linea, conPlan);
+  exigir(usuario, "leer", { tipo: TIPO_DE_SITUACION, id: consulta.linea, empresa, linea: consulta.linea });
+  const empresas = conPlan.includes(empresa) ? conPlan : [...conPlan, empresa].sort();
   const hoy = hoyDe(deps);
   const ahora = ahoraDe(deps);
   const filas = await consultaDeVersiones(deps.db)
@@ -601,6 +671,7 @@ export async function situacionDelPlan(
     .filter((c) => c.pendiente);
   return {
     empresaId: empresa,
+    empresas,
     linea: consulta.linea,
     fecha: hoy,
     vigente:

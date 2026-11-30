@@ -1,0 +1,442 @@
+// Convenios con el operador de pasajeros: vínculo del suceso, demandas con su reloj y aviso, y estadística por convenio
+// (T1-32; REQ-SUC-028 y REQ-SUC-029) contra PostgreSQL real (ADR 0006), con `fastify.inject`. Cada escenario usa su
+// propia empresa.
+import type { Usuario } from "@crm/identidad";
+import { relojFijo } from "@crm/nucleo";
+import type { LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+
+let entorno: Entorno;
+
+// Lunes 12 de julio de 2027, mediodía (el viernes 9 fue feriado: Día de la Independencia).
+const HOY = "2027-07-12T12:00:00-03:00";
+const reloj = relojFijo(HOY);
+
+beforeAll(async () => {
+  entorno = await prepararEntorno({ reloj });
+});
+
+afterAll(() => entorno?.cerrar());
+
+const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
+const iso = (fecha: string) => new Date(fecha).toISOString();
+const camposDe = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
+  (respuesta.json().errores ?? []).map((e) => e.campo);
+const HUELLA = "a".repeat(64);
+
+/** Un descarrilamiento en Belgrano C3 con los once datos del aviso completos. */
+const suceso = (cambios: Record<string, unknown> = {}) => ({
+  linea: "belgrano",
+  ramal: "c3",
+  km: 210.5,
+  horaSuceso: "2027-07-06T10:00:00-03:00",
+  horaConocimiento: "2027-07-06T10:10:00-03:00",
+  clase: "accidente",
+  categoria: "descarrilamiento",
+  gravedad: "accidente_leve",
+  victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+  conTerceros: false,
+  interrumpe: false,
+  afectaViaPrincipal: true,
+  marcas: { incendio: false, derrame: false, danoAmbiental: false },
+  tren: "Tren 101",
+  locomotora: "CSR 0012",
+  conductor: { legajo: "L-1234" },
+  jefeTren: { legajo: "L-5678" },
+  origen: "Güemes",
+  destino: "Campo Quijano",
+  magnitud: { vagones: [], detalle: "Coche 2 descarrilado" },
+  danosViaM: 10,
+  clima: "Despejado",
+  accesoVehicular: true,
+  otrosDatos: "Tren de pasajeros regional",
+  ...cambios,
+});
+
+async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
+  const r = await respuesta;
+  expect(r.statusCode, r.body).toBe(estado);
+  return r.json();
+}
+
+const alta = async (usuario: Usuario, datos = suceso()) =>
+  (await ok(pedir(usuario, "POST", "/sucesos", datos), 201)) as { id: string; version: number; numero: string };
+
+const vincular = (usuario: Usuario, sucesoId: string, convenio = "salta-2025", tren = "Tren 101") =>
+  ok(pedir(usuario, "POST", `/sucesos/${sucesoId}/convenio-de-pasajeros`, { convenio, tren }), 201);
+
+const demanda = (cambios: Record<string, unknown> = {}) => ({
+  tipo: "demanda",
+  referencia: "Expte. 1234/2027, Juzgado Civil 3 de Salta",
+  recibidaEn: "2027-07-08T09:00:00-03:00",
+  ...cambios,
+});
+
+const aviso = (cambios: Record<string, unknown> = {}) => ({
+  enviadoEn: "2027-07-12T10:00:00-03:00",
+  medio: "carta_documento",
+  destinatario: "SOFSE · Gerencia de Asuntos Jurídicos",
+  copia: { nombre: "demanda-1234.pdf", huella: HUELLA },
+  constancia: { referencia: "CD 123456789", huella: "b".repeat(64) },
+  ...cambios,
+});
+
+describe("vínculo del suceso con su convenio", () => {
+  it("REQ-SUC-028: el catálogo trae cada convenio del anexo 4 con su plazo y su calendario", async () => {
+    const { convenios } = await ok(
+      pedir(concesionarioDe("emp-cvp-catalogo"), "GET", "/sucesos/convenios-de-pasajeros"),
+    );
+    expect(convenios.map((c: { id: string }) => c.id)).toEqual([
+      "acuerdo-marco-sofse-2014",
+      "retiro-rufino",
+      "cabred-rufino",
+      "cordoba-2014",
+      "salta-2025",
+      "chaco-2025",
+      "garupa-encarnacion",
+    ]);
+    expect(convenios.find((c: { id: string }) => c.id === "retiro-rufino")).toMatchObject({
+      operador: "SOFSE",
+      lineas: ["san-martin"],
+      plazoDeAviso: "48_horas_corridas",
+      calendario: "corrido",
+      norma: expect.stringContaining("cl. 7"),
+    });
+    expect(convenios.find((c: { id: string }) => c.id === "garupa-encarnacion")).toMatchObject({
+      plazoDeAviso: "2_dias_habiles",
+      calendario: "habiles_administrativos",
+    });
+  });
+
+  it("REQ-SUC-028: un suceso con un tren de pasajeros queda vinculado a su convenio, una sola vez, auditado y con su evento", async () => {
+    const usuario = concesionarioDe("emp-cvp-vinculo");
+    const { id, numero } = await alta(usuario);
+
+    const vinculo = await vincular(usuario, id);
+    expect(vinculo).toMatchObject({
+      id: expect.stringMatching(/^vcp_/),
+      sucesoId: id,
+      numero,
+      linea: "belgrano",
+      ramal: "c3",
+      tren: "Tren 101",
+      convenio: {
+        id: "salta-2025",
+        operador: "SOFSE",
+        plazoDeAviso: "2_dias_habiles",
+        calendario: "habiles_administrativos",
+        norma: expect.stringContaining("cl. 8"),
+      },
+      registradoPor: `usuario:${usuario.id}`,
+      registradoEn: iso(HOY),
+    });
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${id}/convenio-de-pasajeros`))).toEqual({
+      ...vinculo,
+      demandas: [],
+    });
+
+    const [evento] = await entorno.eventos("sucesos.convenio-de-pasajeros-vinculado", "sucesoId", id);
+    expect(evento).toMatchObject({
+      sucesoId: id,
+      empresaId: "emp-cvp-vinculo",
+      linea: "belgrano",
+      ramal: "c3",
+      vinculoId: vinculo.id,
+      convenio: "salta-2025",
+      operador: "SOFSE",
+      tren: "Tren 101",
+    });
+    expect(await entorno.auditados(`sucesos.vinculo-con-convenio/${vinculo.id}`)).toEqual([
+      { accion: "crear", actor: `usuario:${usuario.id}` },
+    ]);
+
+    // Uno por suceso.
+    const otraVez = await pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, {
+      convenio: "chaco-2025",
+      tren: "Tren 7",
+    });
+    expect(otraVez.statusCode, otraVez.body).toBe(409);
+
+    const listado = await ok(pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros/vinculos"));
+    expect(listado.vinculos.map((v: { id: string }) => v.id)).toEqual([vinculo.id]);
+    expect(
+      (await ok(pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros/vinculos?convenio=chaco-2025"))).vinculos,
+    ).toEqual([]);
+  });
+
+  it("REQ-SUC-028: el convenio tiene que regir en la línea del suceso y estar en el catálogo, y el tren es obligatorio", async () => {
+    const usuario = concesionarioDe("emp-cvp-linea");
+    const { id } = await alta(usuario);
+    const deOtraLinea = await pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, {
+      convenio: "retiro-rufino",
+      tren: "Tren 565",
+    });
+    expect(deOtraLinea.statusCode, deOtraLinea.body).toBe(422);
+    expect(camposDe(deOtraLinea)).toEqual(["convenio"]);
+    const desconocido = await pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, {
+      convenio: "otro",
+      tren: "Tren 1",
+    });
+    expect(desconocido.statusCode, desconocido.body).toBe(400);
+    const sinTren = await pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, {
+      convenio: "salta-2025",
+      tren: "   ",
+    });
+    expect(sinTren.statusCode, sinTren.body).toBe(422);
+    expect(camposDe(sinTren)).toEqual(["tren"]);
+    // Sin vínculo, la consulta responde 404.
+    expect((await pedir(usuario, "GET", `/sucesos/${id}/convenio-de-pasajeros`)).statusCode).toBe(404);
+  });
+});
+
+describe("demandas y reclamos al operador", () => {
+  it("REQ-SUC-029: una demanda en un suceso sin convenio se rechaza", async () => {
+    const usuario = concesionarioDe("emp-cvp-sin-convenio");
+    const { id } = await alta(usuario);
+    const r = await pedir(usuario, "POST", `/sucesos/${id}/demandas`, demanda());
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().codigo).toBe("suceso-sin-convenio");
+  });
+
+  it("REQ-SUC-029: una demanda vinculada abre el reloj de 2 días hábiles del convenio y se cumple con el aviso enviado con copia adjunta y constancia", async () => {
+    const usuario = concesionarioDe("emp-cvp-demanda");
+    const { id } = await alta(usuario);
+    await vincular(usuario, id, "salta-2025");
+
+    const registrada = await ok(pedir(usuario, "POST", `/sucesos/${id}/demandas`, demanda()), 201);
+    // Jueves 8 a las 9; el viernes 9 es feriado: cuentan el lunes 12 y el martes 13.
+    expect(registrada).toMatchObject({
+      id: expect.stringMatching(/^dem_/),
+      sucesoId: id,
+      convenio: "salta-2025",
+      tipo: "demanda",
+      referencia: "Expte. 1234/2027, Juzgado Civil 3 de Salta",
+      recibidaEn: iso("2027-07-08T09:00:00-03:00"),
+      plazo: "2_dias_habiles",
+      calendario: "habiles_administrativos",
+      vence: iso("2027-07-13T23:59:59.999-03:00"),
+      estado: "en_curso",
+      aviso: null,
+    });
+    const leido = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
+    expect(leido.relojes).toContainEqual(
+      expect.objectContaining({
+        clave: `demanda:${registrada.id}`,
+        tipo: "demanda",
+        vence: iso("2027-07-13T23:59:59.999-03:00"),
+        cumplidoEn: null,
+      }),
+    );
+    const [registradoEvento] = await entorno.eventos("sucesos.demanda-registrada", "demandaId", registrada.id);
+    expect(registradoEvento).toMatchObject({ sucesoId: id, convenio: "salta-2025", vence: registrada.vence });
+    expect(
+      (await ok(pedir(usuario, "GET", "/sucesos/demandas?pendientes=true"))).demandas.map((d: { id: string }) => d.id),
+    ).toEqual([registrada.id]);
+
+    // Editar el suceso no descarta el reloj de la demanda.
+    await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { version: 1, clima: "Lluvia" }));
+    const editado = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
+    expect(editado.relojes.find((r: { clave: string }) => r.clave === `demanda:${registrada.id}`)).toMatchObject({
+      descartadoEn: null,
+      cumplidoEn: null,
+    });
+
+    // Sin la copia adjunta o la constancia, no se cumple.
+    const incompleto = await pedir(usuario, "POST", `/sucesos/demandas/${registrada.id}/aviso`, {
+      ...aviso(),
+      constancia: { referencia: "", huella: "nada" },
+    });
+    expect(incompleto.statusCode, incompleto.body).toBe(422);
+    expect(camposDe(incompleto)).toEqual(["constancia.referencia", "constancia.huella"]);
+
+    const avisada = await ok(pedir(usuario, "POST", `/sucesos/demandas/${registrada.id}/aviso`, aviso()), 201);
+    expect(avisada).toMatchObject({
+      id: registrada.id,
+      estado: "cumplido",
+      aviso: {
+        enviadoEn: iso("2027-07-12T10:00:00-03:00"),
+        medio: "carta_documento",
+        destinatario: "SOFSE · Gerencia de Asuntos Jurídicos",
+        copia: { nombre: "demanda-1234.pdf", huella: HUELLA },
+        constancia: { referencia: "CD 123456789", huella: "b".repeat(64) },
+        enPlazo: true,
+        registradoPor: `usuario:${usuario.id}`,
+      },
+    });
+    expect(await ok(pedir(usuario, "GET", `/sucesos/demandas/${registrada.id}`))).toEqual(avisada);
+    const conAviso = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
+    expect(conAviso.relojes.find((r: { clave: string }) => r.clave === `demanda:${registrada.id}`)).toMatchObject({
+      cumplidoEn: iso("2027-07-12T10:00:00-03:00"),
+    });
+    const [avisadoEvento] = await entorno.eventos("sucesos.demanda-avisada", "demandaId", registrada.id);
+    expect(avisadoEvento).toMatchObject({ sucesoId: id, enPlazo: true, copiaHuella: HUELLA });
+    expect(await entorno.auditados(`sucesos.demanda/${registrada.id}`)).toEqual([
+      { accion: "crear", actor: `usuario:${usuario.id}` },
+      { accion: "actualizar", actor: `usuario:${usuario.id}` },
+    ]);
+
+    // El aviso se registra una sola vez.
+    const otraVez = await pedir(usuario, "POST", `/sucesos/demandas/${registrada.id}/aviso`, aviso());
+    expect(otraVez.statusCode, otraVez.body).toBe(409);
+    expect((await ok(pedir(usuario, "GET", "/sucesos/demandas?pendientes=true"))).demandas).toEqual([]);
+    expect((await ok(pedir(usuario, "GET", `/sucesos/${id}/demandas`))).demandas).toEqual([avisada]);
+  });
+
+  it("REQ-SUC-029: con un convenio de 48 h corridas el reloj vence aunque haya feriados, y un aviso tardío queda cumplido fuera de plazo", async () => {
+    const usuario = concesionarioDe("emp-cvp-48h");
+    const { id } = await alta(usuario);
+    await vincular(usuario, id, "acuerdo-marco-sofse-2014");
+    const registrada = await ok(
+      pedir(usuario, "POST", `/sucesos/${id}/demandas`, demanda({ tipo: "reclamo", referencia: "Reclamo 77" })),
+      201,
+    );
+    expect(registrada).toMatchObject({
+      plazo: "48_horas_corridas",
+      calendario: "corrido",
+      vence: iso("2027-07-10T09:00:00-03:00"),
+      estado: "vencido",
+    });
+    const tarde = await ok(pedir(usuario, "POST", `/sucesos/demandas/${registrada.id}/aviso`, aviso()), 201);
+    expect(tarde).toMatchObject({ estado: "cumplido_tarde", aviso: { enPlazo: false } });
+
+    // La demanda no puede ser anterior al suceso ni el aviso anterior a la demanda.
+    const antes = await pedir(
+      usuario,
+      "POST",
+      `/sucesos/${id}/demandas`,
+      demanda({ recibidaEn: "2027-07-05T09:00:00-03:00" }),
+    );
+    expect(antes.statusCode, antes.body).toBe(422);
+    expect(camposDe(antes)).toEqual(["recibidaEn"]);
+    const otra = await ok(pedir(usuario, "POST", `/sucesos/${id}/demandas`, demanda()), 201);
+    const avisoAntes = await pedir(
+      usuario,
+      "POST",
+      `/sucesos/demandas/${otra.id}/aviso`,
+      aviso({ enviadoEn: "2027-07-08T08:00:00-03:00" }),
+    );
+    expect(avisoAntes.statusCode, avisoAntes.body).toBe(422);
+    expect(camposDe(avisoAntes)).toEqual(["enviadoEn"]);
+  });
+});
+
+describe("autorización por recurso", () => {
+  it("REQ-SUC-029: otra empresa y otro ramal reciben 404 al vincular el suceso a un convenio o registrar una demanda, y no ven nada en los listados", async () => {
+    const duenio = concesionarioDe("emp-cvp-alcance");
+    const { id } = await alta(duenio);
+    const sinVinculo = await alta(duenio);
+    const vinculo = await vincular(duenio, id);
+    const registrada = await ok(pedir(duenio, "POST", `/sucesos/${id}/demandas`, demanda()), 201);
+
+    const ajenos = [concesionarioDe("emp-cvp-ajena"), subcontratistaDe("emp-cvp-alcance", ["c14"])];
+    for (const ajeno of ajenos) {
+      const pedidos: [Parameters<Entorno["pedir"]>[1], string, unknown?][] = [
+        ["POST", `/sucesos/${sinVinculo.id}/convenio-de-pasajeros`, { convenio: "salta-2025", tren: "Tren 1" }],
+        ["POST", `/sucesos/${id}/convenio-de-pasajeros`, { convenio: "salta-2025", tren: "Tren 1" }],
+        ["GET", `/sucesos/${id}/convenio-de-pasajeros`],
+        ["POST", `/sucesos/${id}/demandas`, demanda()],
+        ["GET", `/sucesos/${id}/demandas`],
+        ["GET", `/sucesos/demandas/${registrada.id}`],
+        ["POST", `/sucesos/demandas/${registrada.id}/aviso`, aviso()],
+      ];
+      for (const [metodo, url, cuerpo] of pedidos) {
+        const r = await pedir(ajeno, metodo, url, cuerpo);
+        expect(r.statusCode, `${ajeno.id} ${metodo} ${url}: ${r.body}`).toBe(404);
+        expect(r.body).not.toContain("Expte. 1234");
+      }
+      // El 404 de una demanda no nombra el suceso.
+      expect((await pedir(ajeno, "GET", `/sucesos/demandas/${registrada.id}`)).body).not.toContain(id);
+      expect((await ok(pedir(ajeno, "GET", "/sucesos/convenios-de-pasajeros/vinculos"))).vinculos).toEqual([]);
+      expect((await ok(pedir(ajeno, "GET", "/sucesos/demandas"))).demandas).toEqual([]);
+      const estadistica = await ok(
+        pedir(ajeno, "GET", "/sucesos/convenios-de-pasajeros/estadistica?desde=2027-07-01&hasta=2027-07-31"),
+      );
+      expect(estadistica.total.sucesos).toBe(0);
+    }
+
+    // Nada cambió.
+    expect(await ok(pedir(duenio, "GET", `/sucesos/demandas/${registrada.id}`))).toMatchObject({ aviso: null });
+    expect((await pedir(duenio, "GET", `/sucesos/${sinVinculo.id}/convenio-de-pasajeros`)).statusCode).toBe(404);
+    expect(
+      (await ok(pedir(duenio, "GET", `/sucesos/${id}/demandas`))).demandas.map((d: { id: string }) => d.id),
+    ).toEqual([registrada.id]);
+    expect(await entorno.eventos("sucesos.convenio-de-pasajeros-vinculado", "sucesoId", sinVinculo.id)).toEqual([]);
+    // La CNRT lee todo.
+    expect((await ok(pedir(CNRT, "GET", `/sucesos/${id}/convenio-de-pasajeros`))).id).toBe(vinculo.id);
+  });
+});
+
+describe("estadística por convenio", () => {
+  it("REQ-SUC-028: la estadística de accidentes por convenio y período sale reproducible: con el mismo período y corte da lo mismo y la misma huella, aunque después se carguen más", async () => {
+    const usuario = concesionarioDe("emp-cvp-estadistica");
+    const grave = await alta(
+      usuario,
+      suceso({ gravedad: "accidente_grave", victimas: { fatales: 1, heridosGraves: 2, heridosLeves: 0 } }),
+    );
+    const incidente = await alta(
+      usuario,
+      suceso({
+        clase: "incidente",
+        categoria: "incidencia",
+        subtipo: null,
+        gravedad: "incidente",
+        horaSuceso: "2027-07-10T08:00:00-03:00",
+        horaConocimiento: "2027-07-10T08:05:00-03:00",
+      }),
+    );
+    const deJunio = await alta(
+      usuario,
+      suceso({ horaSuceso: "2027-06-30T23:00:00-03:00", horaConocimiento: "2027-06-30T23:30:00-03:00" }),
+    );
+    await alta(usuario); // sin convenio: no cuenta
+    await vincular(usuario, grave.id, "salta-2025");
+    await vincular(usuario, incidente.id, "salta-2025");
+    await vincular(usuario, deJunio.id, "chaco-2025");
+    const dem = await ok(pedir(usuario, "POST", `/sucesos/${grave.id}/demandas`, demanda()), 201);
+    await ok(pedir(usuario, "POST", `/sucesos/demandas/${dem.id}/aviso`, aviso()), 201);
+    // Otra empresa no suma.
+    const ajena = concesionarioDe("emp-cvp-estadistica-ajena");
+    await vincular(ajena, (await alta(ajena)).id, "salta-2025");
+
+    reloj.avanzar(60_000);
+    const corte = reloj.ahora().toISOString();
+    const url = `/sucesos/convenios-de-pasajeros/estadistica?desde=2027-07-01&hasta=2027-07-31&corte=${corte}`;
+    const primera = await ok(pedir(usuario, "GET", url));
+    expect(primera).toMatchObject({ periodo: { desde: "2027-07-01", hasta: "2027-07-31" }, corte });
+    expect(primera.convenios.find((c: { convenio: string }) => c.convenio === "salta-2025")).toMatchObject({
+      sucesos: 2,
+      accidentes: 1,
+      incidentes: 1,
+      porGravedad: { accidente_grave: 1, accidente_leve: 0, incidente_grave: 0, incidente: 1 },
+      victimasFatales: 1,
+      heridosGraves: 2,
+      heridosLeves: 0,
+      demandas: 1,
+      demandasAvisadas: 1,
+      demandasAvisadasEnPlazo: 1,
+    });
+    // El 30 de junio a las 23 (hora argentina) es de junio.
+    expect(primera.convenios.find((c: { convenio: string }) => c.convenio === "chaco-2025").sucesos).toBe(0);
+    expect(primera.total.sucesos).toBe(2);
+    expect(primera.huella).toMatch(/^[0-9a-f]{64}$/);
+
+    // Después del corte se vincula otro suceso del período: con el mismo corte, la estadística no cambia.
+    reloj.avanzar(60_000);
+    await vincular(usuario, (await alta(usuario)).id, "salta-2025");
+    const segunda = await ok(pedir(usuario, "GET", url));
+    expect(segunda).toEqual(primera);
+    const alDia = await ok(
+      pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros/estadistica?desde=2027-07-01&hasta=2027-07-31"),
+    );
+    expect(alDia.total.sucesos).toBe(3);
+    expect(alDia.huella).not.toBe(primera.huella);
+
+    const alReves = await pedir(
+      usuario,
+      "GET",
+      "/sucesos/convenios-de-pasajeros/estadistica?desde=2027-07-31&hasta=2027-07-01",
+    );
+    expect(alReves.statusCode, alReves.body).toBe(422);
+  });
+});

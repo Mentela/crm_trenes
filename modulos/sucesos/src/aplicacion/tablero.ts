@@ -1,0 +1,472 @@
+// Tablero de seguimiento y estado de situación de una línea (T1-34; REQ-SUC-034; SO-PE-001 V.7 y SO-001 IV.4.8).
+//
+// El tablero lista los sucesos abiertos (no cerrados) que el usuario puede ver, con todos sus relojes evaluados ahora,
+// ordenados por el vencimiento más próximo de un reloj pendiente y paginados con un cursor sobre ese orden. El alcance
+// (empresa, línea y ramal del suceso; contrato 7.2.10.2) va en la consulta con `filtroDeAlcance`. Cada reloj vencido o
+// cumplido tarde con multa propia lleva su exposición de referencia (T1-35, REQ-SUC-036; anexo IV 3) con el escenario
+// de peaje elegido o, sin elegir, el tope de la línea del suceso.
+//
+// El estado de situación es de toda una línea de una empresa: quien lo pide tiene que ver la línea entera (un
+// subcontratista de un ramal no lo ve: 404). Sus datos se arman a una fecha de corte, que no puede ser posterior a
+// ahora, solo con lo que había pasado hasta el corte (`dominio/tablero.ts`), así el mismo corte da el mismo contenido.
+// Se emite como PDF con @crm/informes (plantilla versionada, almacén con bloqueo de objetos y huella); emitir otra vez
+// con el mismo corte devuelve el ya emitido. La emisión nueva se audita.
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, sql } from "@crm/db";
+import { exigir, type Usuario } from "@crm/identidad";
+import { crearInformes, crearRegistroDePlantillas, type InformeEmitido, type Informes } from "@crm/informes";
+import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import type { EstadoDelSuceso } from "../contratos.ts";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import type { Clase, Gravedad } from "../dominio/catalogos.ts";
+import {
+  ADVERTENCIA_DE_EXPOSICION,
+  type ExposicionDeReferencia,
+  escenarioPorOmision,
+  exposicionDelRelojGuardado,
+} from "../dominio/exposicion.ts";
+import {
+  ESCENARIOS_DE_PEAJE,
+  type EscenarioDePeaje,
+  escenarioDePeaje,
+  UP_POR_PEAJE_MAXIMO,
+} from "../dominio/penalidades.ts";
+import { estadoDeSituacionV1, PLANTILLA_DE_ESTADO_DE_SITUACION } from "../dominio/plantillaDeEstadoDeSituacion.ts";
+import type { EstadoDelReloj, TipoDeReloj } from "../dominio/relojes.ts";
+import {
+  type DatosDelEstadoDeSituacion,
+  estadoDelRelojGuardado,
+  estadoDeSituacion,
+  NOMBRES_DE_RELOJ,
+  type RelojGuardado,
+} from "../dominio/tablero.ts";
+import { actorDe, ahoraDe, condicionDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import type { DependenciasDeSucesos } from "./sucesos.ts";
+
+export type RelojDelTablero = {
+  clave: string;
+  tipo: TipoDeReloj;
+  nombre: string;
+  inicio: string;
+  vence: string;
+  /** Desde cuándo está «por vencer». */
+  avisoDesde: string;
+  cumplidoEn: string | null;
+  estado: EstadoDelReloj;
+  /**
+   * Si está vencido o se cumplió tarde y tiene multa propia: la multa de referencia en UP y en US$ con el escenario de
+   * peaje (REQ-SUC-036). Nunca exigible; null en los demás.
+   */
+  exposicion: ExposicionDeReferencia | null;
+};
+
+export type SucesoDelTablero = {
+  id: string;
+  numero: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  estado: EstadoDelSuceso;
+  clase: Clase;
+  gravedad: Gravedad;
+  horaSuceso: string;
+  /** El vencimiento más próximo de un reloj pendiente; null si no le queda ninguno. */
+  proximoVencimiento: string | null;
+  relojes: RelojDelTablero[];
+};
+
+export type FiltroDelTablero = {
+  linea?: string;
+  ramal?: string;
+  despuesDe?: string;
+  limite?: number;
+  /** Id del escenario de peaje para la exposición; sin él, el tope del peaje de la línea de cada suceso. */
+  escenario?: string;
+};
+
+export type PaginaDelTablero = {
+  calculadoEn: string;
+  /** El escenario de peaje elegido; null si cada suceso usa el tope de su línea. */
+  escenario: EscenarioDePeaje | null;
+  /** Anexo IV: la exposición es una lectura propia («Interpretación: validar con el asesor»). */
+  advertencia: string;
+  sucesos: SucesoDelTablero[];
+  siguiente: string | null;
+};
+
+/** Sin relojes pendientes, el suceso va al final: su clave de orden es «infinity». */
+const SIN_PENDIENTES = "infinity";
+
+/** Solo la forma de `toISOString`: otra cadena podría no ser un `timestamptz` válido para la base. */
+const INSTANTE_DEL_CURSOR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/** El cursor es el próximo vencimiento (o «infinity») y el id del último suceso de la página. */
+const cursorDe = (s: { proximo: Date | null; id: string }) =>
+  Buffer.from(`${s.proximo ? s.proximo.toISOString() : SIN_PENDIENTES}|${s.id}`).toString("base64url");
+
+function leerCursor(cursor: string): { orden: string; id: string } {
+  const [orden, id, ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const valido =
+    resto.length === 0 &&
+    typeof id === "string" &&
+    /^suc_[0-9a-f-]{36}$/.test(id) &&
+    (orden === SIN_PENDIENTES || (typeof orden === "string" && INSTANTE_DEL_CURSOR.test(orden)));
+  if (!valido) {
+    throw new ErrorDeDominio({
+      codigo: "cursor-invalido",
+      titulo: "Cursor inválido",
+      estado: 400,
+      errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior" }],
+    });
+  }
+  return { orden: orden as string, id: id as string };
+}
+
+/** Vencimiento más próximo de los relojes que siguen corriendo (ni cumplidos ni descartados). */
+const proximoVencimiento = sql<Date | null>`(
+  select min(r.vence) from sucesos.relojes_del_suceso r
+  where r.suceso_id = s.id and r.cumplido_en is null and r.descartado_en is null)`;
+
+async function relojesGuardados(db: Db, ids: readonly string[]): Promise<Map<string, RelojGuardado[]>> {
+  const porSuceso = new Map<string, RelojGuardado[]>();
+  if (ids.length === 0) return porSuceso;
+  const filas = await db
+    .selectFrom("sucesos.relojes_del_suceso")
+    .select(["suceso_id", "clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en"])
+    .where("suceso_id", "in", ids)
+    // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
+    .orderBy("vence")
+    .orderBy("clave")
+    .execute();
+  for (const f of filas) {
+    const lista = porSuceso.get(f.suceso_id) ?? [];
+    lista.push({
+      clave: f.clave,
+      tipo: f.tipo,
+      inicio: new Date(f.inicio),
+      vence: new Date(f.vence),
+      cumplidoEn: f.cumplido_en ? new Date(f.cumplido_en) : null,
+      descartadoEn: f.descartado_en ? new Date(f.descartado_en) : null,
+    });
+    porSuceso.set(f.suceso_id, lista);
+  }
+  return porSuceso;
+}
+
+/**
+ * Tablero de los sucesos abiertos que el usuario puede ver (REQ-SUC-034), por el vencimiento más próximo y, a igual
+ * vencimiento, por id. Los relojes se evalúan ahora; un reloj descartado no está.
+ */
+export async function tableroDeSucesos(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  filtro: FiltroDelTablero = {},
+): Promise<PaginaDelTablero> {
+  const ahora = ahoraDe(deps);
+  const limite = limiteDeListado(filtro.limite);
+  // Un escenario desconocido se rechaza antes de ir a la base (422).
+  const elegido = filtro.escenario ? escenarioDePeaje(filtro.escenario) : null;
+  let abiertos = deps.db
+    .selectFrom("sucesos.sucesos as s")
+    .select([
+      "s.id",
+      "s.numero",
+      "s.linea",
+      "s.ramal",
+      "s.km",
+      "s.estado",
+      "s.clase",
+      "s.gravedad",
+      "s.hora_suceso",
+      proximoVencimiento.as("proximo"),
+    ])
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.estado", "<>", "cerrado");
+  if (filtro.linea) abiertos = abiertos.where("s.linea", "=", filtro.linea);
+  if (filtro.ramal) abiertos = abiertos.where("s.ramal", "=", filtro.ramal);
+  let consulta = deps.db.selectFrom(abiertos.as("t")).selectAll();
+  const orden = sql`coalesce(t.proximo, 'infinity'::timestamptz)`;
+  if (filtro.despuesDe) {
+    const cursor = leerCursor(filtro.despuesDe);
+    consulta = consulta.where(sql<boolean>`(${orden}, t.id) > (${cursor.orden}::timestamptz, ${cursor.id})`);
+  }
+  const filas = await consulta
+    .orderBy(orden)
+    .orderBy("t.id")
+    .limit(limite + 1)
+    .execute();
+  const pagina = filas.slice(0, limite);
+  const relojes = await relojesGuardados(
+    deps.db,
+    pagina.map((f) => f.id),
+  );
+  const ultimo = pagina.at(-1);
+  return {
+    calculadoEn: iso(ahora),
+    escenario: elegido,
+    advertencia: ADVERTENCIA_DE_EXPOSICION,
+    sucesos: pagina.map((f) => ({
+      id: f.id,
+      numero: f.numero,
+      linea: f.linea,
+      ramal: f.ramal,
+      km: Number(f.km),
+      estado: f.estado,
+      clase: f.clase,
+      gravedad: f.gravedad,
+      horaSuceso: iso(f.hora_suceso),
+      proximoVencimiento: f.proximo ? iso(f.proximo) : null,
+      relojes: (relojes.get(f.id) ?? []).flatMap((r) => {
+        const evaluado = estadoDelRelojGuardado(r, ahora);
+        if (!evaluado) return [];
+        return [
+          {
+            clave: r.clave,
+            tipo: r.tipo,
+            nombre: NOMBRES_DE_RELOJ[r.tipo],
+            inicio: iso(r.inicio),
+            vence: iso(r.vence),
+            avisoDesde: iso(evaluado.avisoDesde),
+            cumplidoEn: r.cumplidoEn ? iso(r.cumplidoEn) : null,
+            estado: evaluado.estado,
+            // Anexo IV 3: cambiar el escenario cambia los US$, nunca las UP.
+            exposicion: exposicionDelRelojGuardado(r, ahora, elegido ?? escenarioPorOmision(f.linea)),
+          },
+        ];
+      }),
+    })),
+    siguiente:
+      filas.length > limite && ultimo
+        ? cursorDe({ proximo: ultimo.proximo ? new Date(ultimo.proximo) : null, id: ultimo.id })
+        : null,
+  };
+}
+
+/**
+ * Los escenarios de peaje con que se calcula la exposición (piso y tope de cada línea; PBCP 7.1 y 7.2), con la regla
+ * del anexo IV 3 y la advertencia: datos fijos del módulo, para que la pantalla los ofrezca.
+ */
+export function escenariosDeExposicion() {
+  return {
+    upPorPeajeMaximo: UP_POR_PEAJE_MAXIMO,
+    advertencia: ADVERTENCIA_DE_EXPOSICION,
+    escenarios: [...ESCENARIOS_DE_PEAJE],
+  };
+}
+
+// --- Estado de situación de una línea ------------------------------------------------------------------------------
+
+/** Las plantillas de informes del módulo, con todas sus versiones (las viejas, para regenerar lo ya emitido). */
+const PLANTILLAS = crearRegistroDePlantillas([estadoDeSituacionV1]);
+
+export type PedidoDeEstadoDeSituacion = {
+  linea: string;
+  /** Instante ISO 8601 con zona horaria; no posterior a ahora. */
+  corte: string;
+  /** Empresa del estado de situación; por omisión, la del usuario. */
+  empresa?: string;
+};
+
+export type EstadoDeSituacionEmitido = {
+  id: string;
+  linea: string;
+  corte: string;
+  plantilla: string;
+  version: number;
+  huella: string;
+  huellaDatos: string;
+  emitidoEn: string;
+};
+
+const ESTADO_DE_SITUACION = "Estado de situación";
+const recursoDelEstado = (id: string) => `sucesos.estado-de-situacion/${id}`;
+
+function informesDe(deps: DependenciasDeSucesos): Informes {
+  if (!deps.almacen) {
+    throw new ErrorDeDominio({
+      codigo: "almacen-no-configurado",
+      titulo: "El almacén de informes no está disponible",
+      estado: 503,
+      detalle: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
+    });
+  }
+  return crearInformes({
+    db: deps.db,
+    almacen: deps.almacen,
+    plantillas: PLANTILLAS,
+    ...(deps.reloj ? { reloj: deps.reloj } : {}),
+  });
+}
+
+/** La línea entera de la empresa: sin ramal, un alcance restringido por ramal no la cubre (404). */
+const exigirLinea = (usuario: Usuario, accion: "leer" | "escribir", empresa: string, linea: string) =>
+  exigir(usuario, accion, { tipo: ESTADO_DE_SITUACION, id: linea, empresa, linea });
+
+function corteDe(deps: DependenciasDeSucesos, corte: string): Date {
+  const fecha = new Date(corte);
+  if (Number.isNaN(fecha.getTime())) {
+    throw new ErrorDeDominio({
+      codigo: "corte-invalido",
+      titulo: "Fecha de corte inválida",
+      estado: 400,
+      errores: [{ campo: "corte", mensaje: "Tiene que ser una fecha y hora ISO 8601 con zona horaria" }],
+    });
+  }
+  // Un corte futuro no se puede fijar: lo que todavía no pasó cambiaría su contenido.
+  if (fecha.getTime() > ahoraDe(deps).getTime()) {
+    throw new ErrorDeDominio({
+      codigo: "corte-futuro",
+      titulo: "La fecha de corte es posterior a ahora",
+      estado: 422,
+      errores: [{ campo: "corte", mensaje: "El estado de situación se emite a un corte que ya pasó" }],
+    });
+  }
+  return fecha;
+}
+
+async function datosAlCorte(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  empresa: string,
+  linea: string,
+  corte: Date,
+): Promise<DatosDelEstadoDeSituacion> {
+  // Abiertos al corte: ocurridos hasta el corte y no cerrados hasta el corte.
+  const filas = await deps.db
+    .selectFrom("sucesos.sucesos as s")
+    .select([
+      "s.id",
+      "s.numero",
+      "s.hora_suceso",
+      "s.ramal",
+      "s.km",
+      "s.clase",
+      "s.categoria",
+      "s.subtipo",
+      "s.gravedad",
+    ])
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.empresa_id", "=", empresa)
+    .where("s.linea", "=", linea)
+    .where("s.hora_suceso", "<=", corte)
+    .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">", corte)]))
+    .orderBy("s.id")
+    .execute();
+  const relojes = await relojesGuardados(
+    deps.db,
+    filas.map((f) => f.id),
+  );
+  return estadoDeSituacion({
+    empresa,
+    linea,
+    corte,
+    sucesos: filas.map((f) => ({
+      numero: f.numero,
+      horaSuceso: new Date(f.hora_suceso),
+      ramal: f.ramal,
+      km: Number(f.km),
+      clase: f.clase,
+      categoria: f.categoria,
+      subtipo: f.subtipo,
+      gravedad: f.gravedad,
+      relojes: relojes.get(f.id) ?? [],
+    })),
+  });
+}
+
+/** Los datos del estado de situación de la línea a la fecha de corte, sin emitirlo (REQ-SUC-034). */
+export async function consultarEstadoDeSituacion(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  pedido: PedidoDeEstadoDeSituacion,
+): Promise<DatosDelEstadoDeSituacion> {
+  const empresa = pedido.empresa ?? usuario.empresa;
+  exigirLinea(usuario, "leer", empresa, pedido.linea);
+  return datosAlCorte(deps, usuario, empresa, pedido.linea, corteDe(deps, pedido.corte));
+}
+
+const emitidoDe = (i: InformeEmitido): EstadoDeSituacionEmitido => ({
+  id: i.id,
+  linea: i.linea ?? "",
+  corte: iso(i.corte),
+  plantilla: i.plantilla,
+  version: i.version,
+  huella: i.huella,
+  huellaDatos: i.huellaDatos,
+  emitidoEn: iso(i.emitidoEn),
+});
+
+/**
+ * Emite el estado de situación de la línea de la empresa del usuario a la fecha de corte (SO-001 IV.4.8). Con el
+ * mismo corte y el mismo contenido devuelve el ya emitido (`nuevo: false`).
+ */
+export async function emitirEstadoDeSituacion(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  pedido: Omit<PedidoDeEstadoDeSituacion, "empresa">,
+): Promise<EstadoDeSituacionEmitido & { nuevo: boolean }> {
+  const empresa = usuario.empresa;
+  exigirLinea(usuario, "escribir", empresa, pedido.linea);
+  const informes = informesDe(deps);
+  const corte = corteDe(deps, pedido.corte);
+  const datos = await datosAlCorte(deps, usuario, empresa, pedido.linea, corte);
+  // El PDF se sube fuera de una transacción (no se llama al almacén con una transacción abierta).
+  const informe = await informes.emitir({
+    empresa,
+    linea: pedido.linea,
+    plantilla: PLANTILLA_DE_ESTADO_DE_SITUACION,
+    corte,
+    datos,
+  });
+  const emitido = emitidoDe(informe);
+  if (informe.nuevo) {
+    await enTransaccion(deps.db, (trx) =>
+      auditar<TablasDeSucesos>(trx, {
+        actor: actorDe(usuario),
+        accion: "emitir",
+        recurso: recursoDelEstado(informe.id),
+        despues: emitido,
+      }),
+    );
+  }
+  return { ...emitido, nuevo: informe.nuevo };
+}
+
+/** Carga un estado de situación emitido si el usuario puede ver su línea; si no, o si es otro informe, 404. */
+async function emitidoVisible(deps: DependenciasDeSucesos, usuario: Usuario, id: string, empresa?: string) {
+  const informes = informesDe(deps);
+  const deEmpresa = empresa ?? usuario.empresa;
+  let informe: InformeEmitido;
+  try {
+    informe = await informes.obtener({ empresa: deEmpresa, id });
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && error.estado === 404) throw noEncontrado(ESTADO_DE_SITUACION, id);
+    throw error;
+  }
+  if (informe.plantilla !== PLANTILLA_DE_ESTADO_DE_SITUACION || !informe.linea) {
+    throw noEncontrado(ESTADO_DE_SITUACION, id);
+  }
+  exigirLinea(usuario, "leer", informe.empresa, informe.linea);
+  return { informes, informe };
+}
+
+export async function leerEstadoDeSituacion(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  id: string,
+  empresa?: string,
+): Promise<EstadoDeSituacionEmitido> {
+  return emitidoDe((await emitidoVisible(deps, usuario, id, empresa)).informe);
+}
+
+/** El PDF tal como quedó en el almacén (el almacén verifica su huella al leerlo). */
+export async function pdfDelEstadoDeSituacion(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  id: string,
+  empresa?: string,
+): Promise<Uint8Array> {
+  const { informe } = await emitidoVisible(deps, usuario, id, empresa);
+  const archivo = await (deps.almacen as NonNullable<DependenciasDeSucesos["almacen"]>).leer(informe.archivo);
+  return archivo.contenido;
+}

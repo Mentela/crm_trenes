@@ -7,6 +7,7 @@ import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
@@ -23,6 +24,7 @@ export type {
   Victimas,
 } from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
+export type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
@@ -68,6 +70,11 @@ export const EVENTOS_DE_SUCESOS = {
   medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
   sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
+  planillaDeCostosFirmada: { tipo: "sucesos.planilla-de-costos-firmada", version: 1 },
+  convenioDePasajerosVinculado: { tipo: "sucesos.convenio-de-pasajeros-vinculado", version: 1 },
+  demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
+  demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
+  alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
 } as const;
 
 /**
@@ -511,3 +518,98 @@ export type EventoMedidaRegistrada = Evento<"sucesos.medida-registrada", DatosMe
 export type EventoMedidaActualizada = Evento<"sucesos.medida-actualizada", DatosMedidaActualizada>;
 export type EventoAlertaDeMedida = Evento<"sucesos.alerta-de-medida", DatosAlertaDeMedida>;
 export type EventoSucesoCerrado = Evento<"sucesos.suceso-cerrado", DatosSucesoCerrado>;
+
+/** Un renglón de la planilla /04 en el evento de costos: importes en pesos, texto con dos decimales. */
+export type CostoFirmado = {
+  costoId: string;
+  area: AreaDeLaPlanilla;
+  rubro: string;
+  cantidad: number;
+  unidad: string;
+  precioUnitario: string;
+  total: string;
+};
+
+/**
+ * `sucesos.planilla-de-costos-firmada` (REQ-SUC-027; contrato 9.3.3 y SO-PE-001/04): los costos del daño por terceros,
+ * firmados, para el ERP y el reclamo al tercero o a la aseguradora. Sin datos personales.
+ */
+export type DatosPlanillaDeCostosFirmada = Recurso & {
+  danoId: string;
+  firmadoEn: string;
+  /** Inicio y fin de los trabajos (ISO 8601). */
+  inicio: string;
+  fin: string;
+  /** SHA-256 de lo firmado. */
+  huella: string;
+  moneda: "ARS";
+  total: string;
+  porArea: { area: AreaDeLaPlanilla; total: string }[];
+  costos: CostoFirmado[];
+};
+
+export type EventoPlanillaDeCostosFirmada = Evento<"sucesos.planilla-de-costos-firmada", DatosPlanillaDeCostosFirmada>;
+
+/**
+ * `sucesos.convenio-de-pasajeros-vinculado` (REQ-SUC-028; anexo 4 de los PBCP): el suceso con un tren de pasajeros
+ * quedó vinculado a su convenio. Lo usa el informe a la CNRT con copia al operador (T1-73).
+ */
+export type DatosConvenioDePasajerosVinculado = Recurso & {
+  vinculoId: string;
+  /** Id del convenio en el catálogo (`dominio/convenios.ts`). */
+  convenio: string;
+  operador: "SOFSE";
+  tren: string;
+  plazoDeAviso: "48_horas_corridas" | "2_dias_habiles";
+};
+
+/** `sucesos.demanda-registrada` (REQ-SUC-029): una demanda o reclamo abrió el reloj del aviso al operador. */
+export type DatosDemandaRegistrada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  tipo: "demanda" | "reclamo";
+  /** ISO 8601. */
+  recibidaEn: string;
+  plazo: "48_horas_corridas" | "2_dias_habiles";
+  vence: string;
+};
+
+/** `sucesos.demanda-avisada` (REQ-SUC-029): el aviso fehaciente al operador, con copia adjunta y constancia. */
+export type DatosDemandaAvisada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  /** ISO 8601. */
+  enviadoEn: string;
+  medio: "carta_documento" | "nota_con_acuse" | "correo_electronico" | "gde";
+  /** SHA-256 de la copia de lo recibido y de la constancia del envío. */
+  copiaHuella: string;
+  constanciaHuella: string;
+  vence: string;
+  enPlazo: boolean;
+};
+
+export type EventoConvenioDePasajerosVinculado = Evento<
+  "sucesos.convenio-de-pasajeros-vinculado",
+  DatosConvenioDePasajerosVinculado
+>;
+export type EventoDemandaRegistrada = Evento<"sucesos.demanda-registrada", DatosDemandaRegistrada>;
+export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemandaAvisada>;
+
+/**
+ * `sucesos.alerta-de-remision` (REQ-SUC-018 y REQ-SUC-014): el parte de un día venció sin enviarse, o el registro de un
+ * semestre está por vencer o vencido sin remitir a la CNRT. Una sola vez por empresa, línea, documento, período y
+ * estado.
+ */
+export type DatosAlertaDeRemision = {
+  empresaId: string;
+  linea: string;
+  documento: "parte_diario" | "registro_semestral";
+  /** El día del parte (`AAAA-MM-DD`) o el número del semestre de la concesión, como texto. */
+  periodo: string;
+  estado: "sin_enviar" | "por_vencer" | "vencido";
+  /** ISO 8601: último instante para remitirlo. */
+  vence: string;
+  avisadaEn: string;
+};
+
+export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;

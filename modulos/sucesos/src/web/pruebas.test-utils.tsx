@@ -8,6 +8,7 @@ import {
   ProveedorAlcance,
   ProveedorSesion,
   SIN_RESTRICCION,
+  type UsuarioWeb,
 } from "@crm/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
@@ -32,6 +33,8 @@ export function montar(
   pagina: (cliente: Pedir) => ReactElement,
   responder: Responder,
   permitido: AlcancePermitido = TODO,
+  /** Quién usa la pantalla; por omisión, el Centro de Control de la concesionaria. */
+  quien?: UsuarioWeb,
 ) {
   const pedidos: Pedido[] = [];
   const cliente: Pedir = async (ruta, init) => {
@@ -44,11 +47,11 @@ export function montar(
     return responder(pedido);
   };
   // Las lecturas de la sesión devuelven siempre el mismo objeto (useSyncExternalStore las compara por referencia).
-  const usuario = {
+  const usuario: UsuarioWeb = quien ?? {
     id: "u-cct",
     nombre: "Centro de Control",
     empresa: "concesionaria",
-    roles: ["concesionario"] as const,
+    roles: ["concesionario"],
   };
   const sesion: FuenteDeSesion = {
     usuario: () => usuario,
@@ -65,3 +68,15 @@ export function montar(
   );
   return { ...resultado, pedidos, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
 }
+
+/** Responde por ruta (sin la consulta); lo que no está, 404. */
+export const porRuta =
+  (rutas: Record<string, (p: Pedido) => Response | Promise<Response>>): Responder =>
+  (p) => {
+    const ruta = p.ruta.split("?")[0] ?? "";
+    const r = rutas[ruta];
+    return r ? r(p) : json({ title: "No existe" }, 404);
+  };
+
+/** Los parámetros de la consulta de un pedido. */
+export const consultaDe = (p: Pedido) => Object.fromEntries(new URLSearchParams(p.ruta.split("?")[1] ?? ""));

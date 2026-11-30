@@ -57,7 +57,7 @@ export type RelojDelSuceso = {
 /**
  * Plazo de aviso de una demanda o reclamo según el convenio con el operador de pasajeros: 48 h corridas (Retiro–
  * Rufino, cl. 7) o 2 días hábiles (Salta y Chaco 2025, cl. 8; Garupá–Encarnación, cl. 10). El catálogo de convenios
- * con el plazo de cada uno es de T1-32.
+ * con el plazo de cada uno está en `dominio/convenios.ts` (T1-32).
  */
 export type PlazoDeConvenio = "48_horas_corridas" | "2_dias_habiles";
 
@@ -235,6 +235,27 @@ export const relojDePedidoDeInforme = (p: PedidoDeInforme): RelojDelSuceso =>
   });
 
 /**
+ * Convenios con SOFSE (anexo 4 de los PBCP): avisar en forma fehaciente toda demanda o reclamo en 48 h corridas o 2
+ * días hábiles según el convenio (`dominio/convenios.ts`); sin multa del anexo IV, pero sin citación se pierde el
+ * reembolso (REQ-SUC-029). Un reloj por demanda; lo cumple el aviso enviado con copia adjunta y constancia.
+ */
+export const relojDeDemanda = (d: Demanda, calendario: Calendario): RelojDelSuceso =>
+  armar({
+    id: `demanda:${d.id}`,
+    tipo: "demanda",
+    nombre: "Avisar la demanda al operador de pasajeros",
+    descripcion:
+      "Avisar en forma fehaciente al operador toda demanda o reclamo que lo involucre, con copia de lo recibido, y citarlo como tercero. Sin el aviso se pierde el derecho a reembolso.",
+    norma: "Convenios con el operador de pasajeros (anexo 4 de los PBCP)",
+    caracter: "obligatorio",
+    hito: "Enviar el aviso con copia adjunta y constancia",
+    multa: null,
+    inicio: d.recibidaEn,
+    plazo: d.plazo === "48_horas_corridas" ? horas(48) : diasHabiles(2, calendario),
+    cumplidoEn: d.avisoEn,
+  });
+
+/**
  * Los relojes que corren para un suceso, en un orden estable. Sin umbral explícito avisan al consumir las tres
  * cuartas partes del plazo (umbral por defecto de @crm/plazos, como la demo). Lanza un 422 si los datos no cierran.
  */
@@ -326,26 +347,7 @@ export function relojesDelSuceso(e: EntradaDeRelojes, calendario: Calendario): R
 
   for (const p of e.pedidosDeInforme ?? []) relojes.push(relojDePedidoDeInforme(p));
 
-  for (const d of e.demandas ?? []) {
-    // Convenios con SOFSE (anexo 4 de los PBCP): avisar en forma fehaciente toda demanda o reclamo en 48 h o 2 días
-    // hábiles según el convenio; sin multa del anexo IV, pero sin citación se pierde el reembolso (REQ-SUC-029).
-    relojes.push(
-      armar({
-        id: `demanda:${d.id}`,
-        tipo: "demanda",
-        nombre: "Avisar la demanda al operador de pasajeros",
-        descripcion:
-          "Avisar en forma fehaciente al operador toda demanda o reclamo que lo involucre, con copia de lo recibido, y citarlo como tercero. Sin el aviso se pierde el derecho a reembolso.",
-        norma: "Convenios con el operador de pasajeros (anexo 4 de los PBCP)",
-        caracter: "obligatorio",
-        hito: "Enviar el aviso con copia adjunta y constancia",
-        multa: null,
-        inicio: d.recibidaEn,
-        plazo: d.plazo === "48_horas_corridas" ? horas(48) : diasHabiles(2, calendario),
-        cumplidoEn: d.avisoEn,
-      }),
-    );
-  }
+  for (const d of e.demandas ?? []) relojes.push(relojDeDemanda(d, calendario));
 
   if (e.clase === "accidente" && e.primerParteDiarioEn) {
     // SO-PE-001 V.6 y SO-001 IV.4.6: la Jefatura de Seguros notifica el siniestro dentro de las 24 h de recibido el
