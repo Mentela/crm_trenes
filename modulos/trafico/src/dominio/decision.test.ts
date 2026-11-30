@@ -113,6 +113,15 @@ describe("comunicación a la AC", () => {
     ]);
   });
 
+  it("REQ-TRA-002: una nota con fecha anterior a la de la última comunicación de la decisión se rechaza", () => {
+    const comunicacion = { comunicadaEl: "2026-12-15", referencia: "NO-2026-123-APN" };
+    expect(erroresDeComunicacion(decidida, comunicacion, "2026-12-20", "2026-12-15")).toEqual([]);
+    expect(erroresDeComunicacion(decidida, comunicacion, "2026-12-20", null)).toEqual([]);
+    expect(erroresDeComunicacion(decidida, comunicacion, "2026-12-20", "2026-12-16")).toEqual([
+      { campo: "comunicadaEl", mensaje: "No anterior a la última comunicación registrada (2026-12-16)" },
+    ]);
+  });
+
   it("REQ-TRA-002: la comunicación vigente es la que informó la decisión y el sistema actuales", () => {
     const comunicada = { decision: "mantener_bcyl", sistema: null } as const;
     expect(comunicacionVigente(decidida, [comunicada])).toBe(true);
