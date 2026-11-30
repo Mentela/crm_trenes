@@ -2,6 +2,7 @@
 // usan la lectura del sistema, el arranque y los avisos. Las fechas `date` salen como texto para no pasar por la zona
 // horaria del proceso.
 import { sql } from "@crm/db";
+import type { DatosRenovacion } from "../contratos.ts";
 import type { TipoDeInstrumento } from "../dominio/catalogos.ts";
 import type { Instrumento } from "../dominio/sistemaConectado.ts";
 import type { Db, Trx } from "./comun.ts";
@@ -63,6 +64,19 @@ export const armarRenovacion = (fila: FilaDeRenovacion): Renovacion => ({
   registradoPor: fila.registrado_por,
   registradoEn: new Date(fila.registrado_en).toISOString(),
   actualizadoEn: new Date(fila.actualizado_en).toISOString(),
+});
+
+/** Los datos de los eventos de una renovación (`stc.renovacion-registrada` y `stc.renovacion-actualizada`). */
+export const renovacionPublicada = (renovacion: Renovacion): DatosRenovacion => ({
+  renovacionId: renovacion.id,
+  sistemaId: renovacion.sistemaId,
+  empresaId: renovacion.empresaId,
+  linea: renovacion.linea,
+  tipo: renovacion.tipo,
+  referencia: renovacion.referencia,
+  vigenteDesde: renovacion.vigenteDesde,
+  venceEl: renovacion.venceEl,
+  conservarHasta: renovacion.conservarHasta,
 });
 
 /** Las renovaciones de cada sistema pedido, ordenadas por inicio de vigencia (el historial). */
