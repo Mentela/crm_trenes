@@ -6,7 +6,7 @@ modulo: plataforma/identidad
 estado: lista
 depende: [T1-90]
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -25,3 +25,4 @@ Hoy `CargoOcupado` acepta un cargo con `ramal` y sin `linea`, y `textoDeCargo` p
 ## Notas
 
 - Creada por T1-115 (2026-11-30).
+- `requiere_humano: true` porque plataforma/identidad siempre lo integra una persona (docs/automatizacion.md).
