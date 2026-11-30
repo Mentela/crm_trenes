@@ -451,6 +451,21 @@ export async function ocupacionDelInmueble(
   return { bienId: bien.id, estado, ocupaciones: visibles.map(ocupacionDe) };
 }
 
+/** Las ocupaciones de unos inmuebles de una empresa (para el informe conjunto, T1-76), sin la identidad del ocupante. */
+export async function ocupacionesDeBienes(
+  db: Db | Trx,
+  empresa: string,
+  bienIds: readonly string[],
+): Promise<Ocupacion[]> {
+  if (bienIds.length === 0) return [];
+  const filas = await consultaDeOcupaciones(db)
+    .where("o.empresa_id", "=", empresa)
+    .where("o.bien_id", "in", [...bienIds])
+    .orderBy("o.id")
+    .execute();
+  return filas.map(ocupacionDe);
+}
+
 /** La identidad del ocupante de una ocupación, como la devuelve la lectura auditada; `null` si no se cargó. */
 export type IdentidadDeOcupante = { ocupacionId: string; bienId: string; identidad: string | null };
 

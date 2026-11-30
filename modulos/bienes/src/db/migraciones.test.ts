@@ -171,6 +171,11 @@ describe("esquema bienes", () => {
       { table_name: "bienes", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "bienes", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "ramal", is_nullable: "YES" },
+      // T1-76: las fotos y las observaciones se autorizan a través de su bien; el informe conjunto es de toda la línea.
+      { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
+      { table_name: "observaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
@@ -268,5 +273,69 @@ describe("relevamiento y ocupación (T1-44)", () => {
     }
     const { rows } = await base.poolApp.query("select count(*)::int as n from bienes.ocupantes");
     expect(rows).toEqual([{ n: 1 }]);
+  });
+});
+
+describe("informe conjunto y observaciones (T1-76)", () => {
+  const obs = (n: number) => `obs_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  const observacion = (n: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into bienes.observaciones (id, bien_id, empresa_id, texto, anexo_campo, anexo_valor, registrada_por,
+         registrada_en)
+       values ($1, $2, $3, 'Techo caído', 'estado', 'Bueno', 'usuario:u', now())`,
+      [obs(n), id(30), empresa],
+    );
+
+  const foto = (n: number, huella: string, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+         registrada_por, registrada_en)
+       values ($1, $2, $3, $4, 'a.jpg', 'Ana', now(), 'usuario:u', now())`,
+      [`fob_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, obs(1), empresa, huella],
+    );
+
+  const informe = (n: number) =>
+    base.pool.query(
+      `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+         cerrado_en)
+       values ($1, 'concesionaria', 'belgrano', '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+      [inc(n)],
+    );
+
+  beforeAll(async () => {
+    await bien(30);
+    await version({ bien: 30 });
+  });
+
+  it("REQ-BIE-005: una observación es de la empresa de su bien, y cada foto lleva una huella SHA-256 que no se repite", async () => {
+    await expect(observacion(2, "otra")).rejects.toMatchObject({ code: "23503" });
+    await observacion(1);
+    await expect(foto(1, "no-es-una-huella")).rejects.toMatchObject({ code: "23514" });
+    await foto(2, "a".repeat(64));
+    await expect(foto(3, "a".repeat(64))).rejects.toMatchObject({ code: "23505" });
+    await expect(foto(4, "b".repeat(64), "otra")).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("REQ-BIE-003: un solo informe por empresa y línea", async () => {
+    await informe(1);
+    await expect(informe(2)).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("REQ-BIE-003 y REQ-BIE-005: el informe, las observaciones y sus fotos no cambian ni se borran, y la aplicación solo lee y agrega", async () => {
+    for (const tabla of ["informes_conjuntos", "observaciones", "fotos_de_observacion"]) {
+      await expect(base.pool.query(`update bienes.${tabla} set empresa_id = empresa_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(base.pool.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.pool.query(`truncate bienes.${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`update bienes.${tabla} set empresa_id = empresa_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      const { rows } = await base.poolApp.query(`select count(*)::int as n from bienes.${tabla}`);
+      expect(rows).toEqual([{ n: 1 }]);
+    }
   });
 });

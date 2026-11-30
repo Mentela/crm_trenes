@@ -47,6 +47,16 @@ describe("montaje del módulo", () => {
       `GET /bienes/inventario/:id/ocupacion ${permisoDe("leer", "bienes.ocupacion")}`,
       // T1-88: lectura auditada de la identidad del ocupante, solo con el rol de datos reservados (REQ-BIE-004).
       `POST /bienes/ocupaciones/:id/ocupante/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.ocupante" })}`,
+      // T1-76: observaciones y discrepancias (REQ-BIE-005) y cierre del informe conjunto (REQ-BIE-003), que lee la
+      // identidad de los ocupantes por T1-88 con el rol de datos reservados.
+      `GET /bienes/observaciones ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/observaciones ${permisoDe("escribir", "bienes.observacion")}`,
+      `GET /bienes/observaciones/:id ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/observaciones/:id/fotos ${permisoDe("escribir", "bienes.observacion")}`,
+      `GET /bienes/informes-conjuntos ${permisoDe("leer", "bienes.informe-conjunto")}`,
+      `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
+      `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,
+      `POST /bienes/informes-conjuntos/:id/documento ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.informe-conjunto" })}`,
     ]);
     await app.close();
   });

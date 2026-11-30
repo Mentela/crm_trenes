@@ -111,4 +111,41 @@ export type TablasDeBienes = {
     sin_relevar: Fija<number>;
     registrado_en: Fija<Date | string>;
   };
+  /** REQ-BIE-003: el informe conjunto cerrado, uno por empresa y línea. No cambia ni se borra. */
+  "bienes.informes_conjuntos": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    contenido: ColumnType<unknown, string, never>;
+    bienes: Fija<number>;
+    en_discrepancia: Fija<number>;
+    cerrado_por: Fija<string>;
+    cerrado_en: Fija<Date | string>;
+  };
+  /** REQ-BIE-005: una observación del concesionario sobre el estado de un bien transferido. No cambia. */
+  "bienes.observaciones": {
+    id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    texto: Fija<string>;
+    anexo_campo: Fija<string>;
+    anexo_valor: Fija<string>;
+    pide_desafectacion: ColumnType<boolean, boolean | undefined, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+  };
+  /** REQ-BIE-005: una foto de una observación, con su huella SHA-256, autor y hora de captura. No cambia. */
+  "bienes.fotos_de_observacion": {
+    id: Fija<string>;
+    observacion_id: Fija<string>;
+    empresa_id: Fija<string>;
+    huella: Fija<string>;
+    nombre: Fija<string>;
+    autor: Fija<string>;
+    capturada_en: Fija<Date | string>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    /** El orden de carga: lo pone la base. */
+    secuencia: ColumnType<string, never, never>;
+  };
 };
