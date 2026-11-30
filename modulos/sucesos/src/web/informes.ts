@@ -342,3 +342,7 @@ export const relojAnual = (reloj: Pick<RelojAnual, "base" | "vence">) => ({
 
 export const accionesPendientes = (s: Pick<Simulacro, "acciones">) =>
   s.acciones.filter((a) => a.estado === "pendiente").length;
+
+/** La API pagina por orden de alta: en pantalla, el de fecha más reciente primero (a igual fecha, como vinieron). */
+export const masRecientesPrimero = <T extends { fecha: string }>(filas: readonly T[]): T[] =>
+  [...filas].sort((a, b) => b.fecha.localeCompare(a.fecha));

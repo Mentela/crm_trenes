@@ -13,6 +13,7 @@ import {
   diaOficial,
   estadoDeNovedad,
   type FilaDelRegistro,
+  masRecientesPrimero,
   type NovedadDelParte,
   PARTICIPANTES,
   relojDelParte,
@@ -161,6 +162,11 @@ describe("plan de respuesta", () => {
     expect(rutaDeFaltantes("belgrano", 2027)).toBe(
       "/api/sucesos/plan-de-respuesta/capacitaciones/faltantes?anio=2027&linea=belgrano",
     );
+  });
+
+  it("REQ-SUC-021: los simulacros y las capacitaciones se muestran del más reciente al más viejo", () => {
+    const filas = [{ fecha: "2027-01-10" }, { fecha: "2027-06-01" }, { fecha: "2026-12-31" }];
+    expect(masRecientesPrimero(filas).map((f) => f.fecha)).toEqual(["2027-06-01", "2027-01-10", "2026-12-31"]);
   });
 
   it("los catálogos repiten los del dominio", () => {

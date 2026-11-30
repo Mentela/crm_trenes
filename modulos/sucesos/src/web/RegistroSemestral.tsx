@@ -15,6 +15,7 @@ import {
   pedir,
   RelojDePlazo,
   Tabla,
+  useAhora,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -37,7 +38,7 @@ import {
 import { Fila, mensajeDe, sePuedeReintentar } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
-  /** La hora del corte (los tests la fijan); sin ella, el momento en que se abre la página. */
+  /** La hora del corte y del reloj (los tests la fijan); sin ella, el corte es el momento en que se abre la página. */
   ahora?: Date;
   /** El cliente HTTP (los tests lo reemplazan). */
   cliente?: Pedir;
@@ -56,6 +57,9 @@ const periodo = (s: Pick<SemestreElegible, "desde" | "hasta">) =>
 export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
   // El corte es el momento en que se abre la página: el mismo corte da siempre el mismo contenido y la misma huella.
   const [corte] = useState(() => (ahora ?? new Date()).toISOString());
+  // El reloj de remisión, en cambio, corre con la hora.
+  const vivo = useAhora(30_000, ahora === undefined);
+  const instante = ahora ?? vivo;
   const { linea } = useAlcanceDeLaVista();
   const [elegido, setElegido] = useState<number | null>(null);
 
@@ -152,7 +156,7 @@ export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
         </Panel>
       </div>
       <div className="sucesos-detalle__lateral">
-        <Remision registro={datos} cerrado={elegible?.cerrado ?? true} ahora={new Date(corte)} />
+        <Remision registro={datos} cerrado={elegible?.cerrado ?? true} ahora={instante} />
         <Panel titulo="Contenido al corte" detalle="Verificable con la huella">
           <dl className="sucesos-ficha">
             <Fila termino="Fecha de corte" dato>

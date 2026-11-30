@@ -32,6 +32,8 @@ import {
   diaLegible,
   diaOficial,
   etiquetaDe,
+  LIMITE_DEL_PLAN,
+  masRecientesPrimero,
   PARTICIPANTES,
   type PaginaDeCapacitaciones,
   type PaginaDeSimulacros,
@@ -305,15 +307,16 @@ function Simulacros({ linea, cliente }: { linea: string; cliente: Pedir }) {
         titulo="Simulacros de la línea"
         columnas={COLUMNAS_DE_SIMULACROS}
         claveDeFila={(s) => s.id}
-        estado={estadoDeTabla(consulta, (d) => d.simulacros)}
+        estado={estadoDeTabla(consulta, (d) => masRecientesPrimero(d.simulacros))}
         vacio={{
           titulo: "Sin simulacros registrados",
-          texto:
-            "Los simulacros con los operadores y los organismos públicos aparecen acá, del más reciente al primero.",
+          texto: "Los simulacros con los operadores y los organismos públicos aparecen acá, el más reciente primero.",
         }}
       />
       {consulta.data?.siguiente && (
-        <p className="sucesos-detalle__nota">Se ven los más recientes; hay más simulacros registrados.</p>
+        <p className="sucesos-detalle__nota">
+          Se ven los primeros {LIMITE_DEL_PLAN} registrados; hay más simulacros en el sistema.
+        </p>
       )}
     </Panel>
   );
@@ -369,14 +372,16 @@ function Capacitaciones({ linea, anioActual, cliente }: { linea: string; anioAct
           tituloVisible
           columnas={COLUMNAS_DE_CAPACITACIONES}
           claveDeFila={(c) => c.id}
-          estado={estadoDeTabla(capacitaciones, (d) => d.capacitaciones)}
+          estado={estadoDeTabla(capacitaciones, (d) => masRecientesPrimero(d.capacitaciones))}
           vacio={{
             titulo: `Sin capacitaciones en ${anio}`,
             texto: "Cada capacitación en el PRE aparece acá con su contenido, instructor, asistentes y constancia.",
           }}
         />
         {capacitaciones.data?.siguiente && (
-          <p className="sucesos-detalle__nota">Se ven las primeras; hay más capacitaciones en el año.</p>
+          <p className="sucesos-detalle__nota">
+            Se ven las primeras {LIMITE_DEL_PLAN} registradas; hay más capacitaciones en el año.
+          </p>
         )}
         <Tabla
           titulo={`Personal sin capacitación en ${anio}`}
@@ -427,7 +432,7 @@ function Versiones({ linea, cliente }: { linea: string; cliente: Pedir }) {
         titulo="Versiones del PRE"
         columnas={COLUMNAS_DE_VERSIONES}
         claveDeFila={(v) => v.id}
-        estado={estadoDeTabla(consulta, (d) => d.versiones)}
+        estado={estadoDeTabla(consulta, (d) => [...d.versiones].sort((a, b) => b.numero - a.numero))}
         vacio={{
           titulo: "Sin versiones propias",
           texto: "Cada revisión del PRE propio aparece acá con su fecha y su comunicación a la CNRT.",
