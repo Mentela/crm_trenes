@@ -7,11 +7,16 @@ import {
   type ConsultasDeRed,
   FUERA_DE_LA_CONCESION,
   type JurisdiccionDeLaUbicacion,
+  type PasoANivelCercano,
   type TramoDeLaUbicacion,
   type UbicacionEnLaRed,
 } from "@crm/red-ferroviaria/contratos";
 
-export type ConsultaAnotada = ConsultaDeUbicacion & { metodo: "tramo" | "jurisdiccion"; enTransaccion: boolean };
+export type ConsultaAnotada = ConsultaDeUbicacion & {
+  metodo: "tramo" | "jurisdiccion" | "pasosANivelCercanos";
+  enTransaccion: boolean;
+  distanciaKm?: number;
+};
 
 export type RedEnMemoria = ConsultasDeRed & { consultas: ConsultaAnotada[] };
 
@@ -52,9 +57,13 @@ export type JurisdiccionEnMemoria = {
   municipio?: string | null;
 };
 
+/** Un paso a nivel de la red (REQ-RED-013), para la recurrencia (T1-35). */
+export type PasoEnMemoria = { pasoANivelId: string; ramal: string; km: number; denominacion: string };
+
 export function crearRedEnMemoria(
   tramos: readonly TramoDeLaUbicacion[],
   jurisdicciones: readonly JurisdiccionEnMemoria[] = [],
+  pasos: readonly PasoEnMemoria[] = [],
 ): RedEnMemoria {
   const consultas: ConsultaAnotada[] = [];
   return {
@@ -67,6 +76,26 @@ export function crearRedEnMemoria(
       return encontrado
         ? { ...base, dentro: true, tramo: encontrado }
         : { ...base, dentro: false, situacion: FUERA_DE_LA_CONCESION };
+    },
+    async pasosANivelCercanos(conexion, consulta): Promise<PasoANivelCercano[]> {
+      consultas.push({ ...consulta, metodo: "pasosANivelCercanos", enTransaccion: enTransaccion(conexion) });
+      const milesimas = (km: number) => Math.round(km * 1000);
+      return pasos
+        .map((p) => ({ p, distancia: Math.abs(milesimas(p.km) - milesimas(consulta.km)) }))
+        .filter(({ p, distancia }) => p.ramal === consulta.ramal && distancia <= milesimas(consulta.distanciaKm))
+        .sort((a, b) => a.distancia - b.distancia)
+        .map(({ p, distancia }) => ({
+          pasoANivelId: p.pasoANivelId,
+          linea: "belgrano",
+          ramal: p.ramal,
+          km: p.km,
+          distanciaKm: distancia / 1000,
+          denominacion: p.denominacion,
+          tipo: "vehicular",
+          caracter: "publico",
+          proteccion: "barrera-automatica",
+          zonaUrbana: true,
+        }));
     },
     async jurisdiccion(conexion, consulta): Promise<JurisdiccionDeLaUbicacion | null> {
       consultas.push({ ...consulta, metodo: "jurisdiccion", enTransaccion: enTransaccion(conexion) });

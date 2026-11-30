@@ -10,6 +10,7 @@ export const erroresDelTablero = {
   400: problema("Consulta mal formada o cursor inválido"),
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer"),
+  422: problema("Escenario de peaje desconocido"),
 } as const;
 
 export const erroresDeLecturaDelEstado = {
@@ -50,6 +51,48 @@ export const filtroDelTablero = {
     ramal: codigo,
     despuesDe: { type: "string", maxLength: 200, description: "El `siguiente` de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200 },
+    escenario: {
+      ...codigo,
+      pattern: "^[a-z0-9][a-z0-9_-]*$",
+      description:
+        "Escenario de peaje de la exposición (`GET /sucesos/escenarios-de-peaje`); sin él, el tope de la línea",
+    },
+  },
+} as const;
+
+export const escenarioDePeaje = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    nombre: { type: "string" },
+    linea: textoONulo,
+    peajeMaximo: { type: "number", description: "US$ por tonelada-kilómetro bruta" },
+    norma: { type: "string" },
+  },
+} as const;
+
+/** Anexo IV 3: la multa de referencia del reloj; nunca exigible. */
+const exposicion = {
+  type: ["object", "null"],
+  description: "Exposición de referencia (anexo IV): lectura propia, nunca monto exigible; null si no corresponde",
+  properties: {
+    rotulo: { type: "string" },
+    exigible: { type: "boolean" },
+    up: { type: "number", description: "Unidades de penalización: no cambian con el escenario" },
+    dias: { type: ["integer", "null"], description: "Días de demora contados, si la multa es por día" },
+    usd: { type: "number", description: "Valor en US$ con el peaje máximo del escenario, al centavo" },
+    norma: { type: "string" },
+    descripcion: { type: "string" },
+    escenario: escenarioDePeaje,
+  },
+} as const;
+
+export const escenariosDePeaje = {
+  type: "object",
+  properties: {
+    upPorPeajeMaximo: { type: "number", description: "Anexo IV 3: la UP vale 100 veces el peaje máximo" },
+    advertencia: { type: "string" },
+    escenarios: { type: "array", items: escenarioDePeaje },
   },
 } as const;
 
@@ -64,6 +107,7 @@ const relojDelTablero = {
     avisoDesde: { ...instante, description: "Desde cuándo está «por vencer»" },
     cumplidoEn: textoONulo,
     estado: { type: "string", enum: ESTADOS },
+    exposicion,
   },
 } as const;
 
@@ -71,6 +115,12 @@ export const paginaDelTablero = {
   type: "object",
   properties: {
     calculadoEn: { ...instante, description: "Instante al que se evaluaron los relojes" },
+    escenario: {
+      ...escenarioDePeaje,
+      type: ["object", "null"],
+      description: "El escenario elegido; null si cada suceso usa el tope de su línea",
+    },
+    advertencia: { type: "string" },
     sucesos: {
       type: "array",
       items: {

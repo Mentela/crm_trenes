@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -61,6 +61,9 @@ describe("montaje del módulo", () => {
       `POST /sucesos/estado-de-situacion ${permiso("escribir", situacion)}`,
       `GET /sucesos/estado-de-situacion/:id ${permiso("leer", situacion)}`,
       `GET /sucesos/estado-de-situacion/:id/pdf ${permiso("leer", situacion)}`,
+      `GET /sucesos/indicadores ${permiso("leer", suceso)}`,
+      `GET /sucesos/escenarios-de-peaje ${permiso("leer", suceso)}`,
+      `GET /sucesos/:id/recurrencia ${permiso("leer", suceso)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,

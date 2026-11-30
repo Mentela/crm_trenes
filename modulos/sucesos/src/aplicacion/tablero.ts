@@ -2,7 +2,9 @@
 //
 // El tablero lista los sucesos abiertos (no cerrados) que el usuario puede ver, con todos sus relojes evaluados ahora,
 // ordenados por el vencimiento más próximo de un reloj pendiente y paginados con un cursor sobre ese orden. El alcance
-// (empresa, línea y ramal del suceso; contrato 7.2.10.2) va en la consulta con `filtroDeAlcance`.
+// (empresa, línea y ramal del suceso; contrato 7.2.10.2) va en la consulta con `filtroDeAlcance`. Cada reloj vencido o
+// cumplido tarde con multa propia lleva su exposición de referencia (T1-35, REQ-SUC-036; anexo IV 3) con el escenario
+// de peaje elegido o, sin elegir, el tope de la línea del suceso.
 //
 // El estado de situación es de toda una línea de una empresa: quien lo pide tiene que ver la línea entera (un
 // subcontratista de un ramal no lo ve: 404). Sus datos se arman a una fecha de corte, que no puede ser posterior a
@@ -17,6 +19,18 @@ import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 import type { EstadoDelSuceso } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
+import {
+  ADVERTENCIA_DE_EXPOSICION,
+  type ExposicionDeReferencia,
+  escenarioPorOmision,
+  exposicionDelRelojGuardado,
+} from "../dominio/exposicion.ts";
+import {
+  ESCENARIOS_DE_PEAJE,
+  type EscenarioDePeaje,
+  escenarioDePeaje,
+  UP_POR_PEAJE_MAXIMO,
+} from "../dominio/penalidades.ts";
 import { estadoDeSituacionV1, PLANTILLA_DE_ESTADO_DE_SITUACION } from "../dominio/plantillaDeEstadoDeSituacion.ts";
 import type { EstadoDelReloj, TipoDeReloj } from "../dominio/relojes.ts";
 import {
@@ -39,6 +53,11 @@ export type RelojDelTablero = {
   avisoDesde: string;
   cumplidoEn: string | null;
   estado: EstadoDelReloj;
+  /**
+   * Si está vencido o se cumplió tarde y tiene multa propia: la multa de referencia en UP y en US$ con el escenario de
+   * peaje (REQ-SUC-036). Nunca exigible; null en los demás.
+   */
+  exposicion: ExposicionDeReferencia | null;
 };
 
 export type SucesoDelTablero = {
@@ -56,9 +75,24 @@ export type SucesoDelTablero = {
   relojes: RelojDelTablero[];
 };
 
-export type FiltroDelTablero = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
+export type FiltroDelTablero = {
+  linea?: string;
+  ramal?: string;
+  despuesDe?: string;
+  limite?: number;
+  /** Id del escenario de peaje para la exposición; sin él, el tope del peaje de la línea de cada suceso. */
+  escenario?: string;
+};
 
-export type PaginaDelTablero = { calculadoEn: string; sucesos: SucesoDelTablero[]; siguiente: string | null };
+export type PaginaDelTablero = {
+  calculadoEn: string;
+  /** El escenario de peaje elegido; null si cada suceso usa el tope de su línea. */
+  escenario: EscenarioDePeaje | null;
+  /** Anexo IV: la exposición es una lectura propia («Interpretación: validar con el asesor»). */
+  advertencia: string;
+  sucesos: SucesoDelTablero[];
+  siguiente: string | null;
+};
 
 /** Sin relojes pendientes, el suceso va al final: su clave de orden es «infinity». */
 const SIN_PENDIENTES = "infinity";
@@ -130,6 +164,8 @@ export async function tableroDeSucesos(
 ): Promise<PaginaDelTablero> {
   const ahora = ahoraDe(deps);
   const limite = limiteDeListado(filtro.limite);
+  // Un escenario desconocido se rechaza antes de ir a la base (422).
+  const elegido = filtro.escenario ? escenarioDePeaje(filtro.escenario) : null;
   let abiertos = deps.db
     .selectFrom("sucesos.sucesos as s")
     .select([
@@ -167,6 +203,8 @@ export async function tableroDeSucesos(
   const ultimo = pagina.at(-1);
   return {
     calculadoEn: iso(ahora),
+    escenario: elegido,
+    advertencia: ADVERTENCIA_DE_EXPOSICION,
     sucesos: pagina.map((f) => ({
       id: f.id,
       numero: f.numero,
@@ -191,6 +229,8 @@ export async function tableroDeSucesos(
             avisoDesde: iso(evaluado.avisoDesde),
             cumplidoEn: r.cumplidoEn ? iso(r.cumplidoEn) : null,
             estado: evaluado.estado,
+            // Anexo IV 3: cambiar el escenario cambia los US$, nunca las UP.
+            exposicion: exposicionDelRelojGuardado(r, ahora, elegido ?? escenarioPorOmision(f.linea)),
           },
         ];
       }),
@@ -199,6 +239,18 @@ export async function tableroDeSucesos(
       filas.length > limite && ultimo
         ? cursorDe({ proximo: ultimo.proximo ? new Date(ultimo.proximo) : null, id: ultimo.id })
         : null,
+  };
+}
+
+/**
+ * Los escenarios de peaje con que se calcula la exposición (piso y tope de cada línea; PBCP 7.1 y 7.2), con la regla
+ * del anexo IV 3 y la advertencia: datos fijos del módulo, para que la pantalla los ofrezca.
+ */
+export function escenariosDeExposicion() {
+  return {
+    upPorPeajeMaximo: UP_POR_PEAJE_MAXIMO,
+    advertencia: ADVERTENCIA_DE_EXPOSICION,
+    escenarios: [...ESCENARIOS_DE_PEAJE],
   };
 }
 
