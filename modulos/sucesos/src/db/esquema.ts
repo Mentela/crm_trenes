@@ -1,19 +1,21 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
 // 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
-// 0011-evidencias-y-personas.sql y 0012-investigacion-y-medidas.sql). `numeric`
+// 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql y
+// 0014-convenios-de-pasajeros.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
+import type { MedioDeAviso, TipoDeDemanda } from "../dominio/convenios.ts";
 import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "../dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
-import type { TipoDeReloj } from "../dominio/relojes.ts";
+import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
 type Opcional<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -520,6 +522,32 @@ export type TablasDeSucesos = {
   /** Arrollamiento con el conductor identificado, uno por suceso (0013; REQ-SUC-026). Inalterable. */
   "sucesos.arrollamientos_del_suceso": DelSuceso & {
     persona_id: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** El convenio de pasajeros del suceso, uno por suceso (0014, T1-32; REQ-SUC-028). Inalterable. */
+  "sucesos.vinculos_con_convenio": DelSuceso & {
+    convenio: string;
+    tren: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Demanda o reclamo con el plazo de su convenio y el aviso, que se completa una vez (0014; REQ-SUC-029). */
+  "sucesos.demandas_del_suceso": DelSuceso & {
+    vinculo_id: string;
+    tipo: TipoDeDemanda;
+    referencia: string;
+    recibida_en: Instante;
+    plazo: PlazoDeConvenio;
+    aviso_enviado_en: InstanteOpcional;
+    aviso_medio: Opcional<MedioDeAviso>;
+    aviso_destinatario: Opcional<string>;
+    copia_nombre: Opcional<string>;
+    copia_huella: Opcional<string>;
+    constancia_referencia: Opcional<string>;
+    constancia_huella: Opcional<string>;
+    aviso_registrado_por: Opcional<string>;
+    aviso_registrado_en: InstanteOpcional;
     registrado_por: string;
     registrado_en: Automatico;
   };

@@ -521,6 +521,13 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
     .where("p.suceso_id", "=", f.id)
     .orderBy("p.id")
     .execute();
+  // Las demandas y reclamos siguen corriendo con el plazo de su convenio (REQ-SUC-029).
+  const demandas = await trx
+    .selectFrom("sucesos.demandas_del_suceso")
+    .select(["id", "recibida_en", "plazo", "aviso_enviado_en"])
+    .where("suceso_id", "=", f.id)
+    .orderBy("id")
+    .execute();
   const relojes = relojesDelSuceso(
     {
       clase: f.clase,
@@ -535,6 +542,12 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
         id: p.id,
         notificadoEn: new Date(p.notificado_en),
         descargoEn: p.recibido_en ? new Date(p.recibido_en) : null,
+      })),
+      demandas: demandas.map((d) => ({
+        id: d.id,
+        recibidaEn: new Date(d.recibida_en),
+        plazo: d.plazo,
+        avisoEn: d.aviso_enviado_en ? new Date(d.aviso_enviado_en) : null,
       })),
     },
     deps.calendario ?? calendarioAdministrativo(),

@@ -58,6 +58,7 @@ import {
   type DatosDeSimulacro,
 } from "../dominio/planDeRespuesta.ts";
 import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
+import { rutasDeConvenios, rutasDeDemandas } from "./convenios.ts";
 import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
 import {
   cambioSignificativo,
@@ -256,6 +257,11 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDeDanos(app, dependencias);
     rutasDeArrollamientos(app, dependencias);
+
+    // --- Convenios con el operador de pasajeros (REQ-SUC-028) y demandas con su aviso (REQ-SUC-029) ---------------
+
+    rutasDeConvenios(app, dependencias);
+    rutasDeDemandas(app, dependencias);
 
     // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
 

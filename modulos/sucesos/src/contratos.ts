@@ -71,6 +71,9 @@ export const EVENTOS_DE_SUCESOS = {
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
   sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
   planillaDeCostosFirmada: { tipo: "sucesos.planilla-de-costos-firmada", version: 1 },
+  convenioDePasajerosVinculado: { tipo: "sucesos.convenio-de-pasajeros-vinculado", version: 1 },
+  demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
+  demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
 } as const;
 
 /**
@@ -545,3 +548,48 @@ export type DatosPlanillaDeCostosFirmada = Recurso & {
 };
 
 export type EventoPlanillaDeCostosFirmada = Evento<"sucesos.planilla-de-costos-firmada", DatosPlanillaDeCostosFirmada>;
+
+/**
+ * `sucesos.convenio-de-pasajeros-vinculado` (REQ-SUC-028; anexo 4 de los PBCP): el suceso con un tren de pasajeros
+ * quedó vinculado a su convenio. Lo usa el informe a la CNRT con copia al operador (T1-73).
+ */
+export type DatosConvenioDePasajerosVinculado = Recurso & {
+  vinculoId: string;
+  /** Id del convenio en el catálogo (`dominio/convenios.ts`). */
+  convenio: string;
+  operador: "SOFSE";
+  tren: string;
+  plazoDeAviso: "48_horas_corridas" | "2_dias_habiles";
+};
+
+/** `sucesos.demanda-registrada` (REQ-SUC-029): una demanda o reclamo abrió el reloj del aviso al operador. */
+export type DatosDemandaRegistrada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  tipo: "demanda" | "reclamo";
+  /** ISO 8601. */
+  recibidaEn: string;
+  plazo: "48_horas_corridas" | "2_dias_habiles";
+  vence: string;
+};
+
+/** `sucesos.demanda-avisada` (REQ-SUC-029): el aviso fehaciente al operador, con copia adjunta y constancia. */
+export type DatosDemandaAvisada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  /** ISO 8601. */
+  enviadoEn: string;
+  medio: "carta_documento" | "nota_con_acuse" | "correo_electronico" | "gde";
+  /** SHA-256 de la copia de lo recibido y de la constancia del envío. */
+  copiaHuella: string;
+  constanciaHuella: string;
+  vence: string;
+  enPlazo: boolean;
+};
+
+export type EventoConvenioDePasajerosVinculado = Evento<
+  "sucesos.convenio-de-pasajeros-vinculado",
+  DatosConvenioDePasajerosVinculado
+>;
+export type EventoDemandaRegistrada = Evento<"sucesos.demanda-registrada", DatosDemandaRegistrada>;
+export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemandaAvisada>;
