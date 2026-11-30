@@ -1,7 +1,7 @@
 import { ErrorDeApi } from "@crm/ui";
 import { crearClienteHttp } from "@crm/ui/sesion";
 import { describe, expect, it, vi } from "vitest";
-import { obtenerSalud } from "./api.ts";
+import { obtenerRamales, obtenerSalud } from "./api.ts";
 
 // El cliente HTTP (token solo a la API del mismo origen, renovación ante un 401) es de @crm/ui y se prueba allá
 // (plataforma/ui/src/http.test.ts). Acá, la consulta propia del shell.
@@ -28,6 +28,40 @@ describe("salud de la API", () => {
   it("una respuesta 200 que no es la salud esperada también es un error de la API", async () => {
     await expect(
       obtenerSalud(undefined, crearClienteHttp({ ...sesion, fetch: servidor(200, { estado: "degradado" }) })),
+    ).rejects.toThrow("La API respondió algo inesperado");
+  });
+});
+
+describe("ramales de la red (T1-63)", () => {
+  const RED = { lineas: [{ codigo: "belgrano", nombre: "Belgrano", ramales: [{ id: "C3", nombre: "C3" }] }] };
+
+  it("obtenerRamales pide GET /api/red/ramales con el token y devuelve las líneas con sus ramales", async () => {
+    const pedidos: Request[] = [];
+    const fetch = vi.fn(async (entrada: RequestInfo | URL, init?: RequestInit) => {
+      pedidos.push(new Request(new URL(String(entrada), "http://crm.invalid"), init));
+      return new Response(JSON.stringify(RED), { status: 200 });
+    }) as unknown as typeof globalThis.fetch;
+    await expect(obtenerRamales(undefined, crearClienteHttp({ ...sesion, fetch }))).resolves.toEqual(RED);
+    expect(pedidos.map((p) => [p.method, new URL(p.url).pathname, p.headers.get("authorization")])).toEqual([
+      ["GET", "/api/red/ramales", "Bearer t"],
+    ]);
+  });
+
+  it("un estado de error es un ErrorDeApi con ese estado, y una red caída un ErrorDeApi con estado 0", async () => {
+    await expect(
+      obtenerRamales(undefined, crearClienteHttp({ ...sesion, fetch: servidor(403) })),
+    ).rejects.toMatchObject({ estado: 403 });
+    const caida = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    const error = await obtenerRamales(undefined, crearClienteHttp({ ...sesion, fetch: caida })).catch((e) => e);
+    expect(error).toBeInstanceOf(ErrorDeApi);
+    expect(error).toMatchObject({ estado: 0 });
+  });
+
+  it("una respuesta 200 sin la lista de líneas es un error de la API", async () => {
+    await expect(
+      obtenerRamales(undefined, crearClienteHttp({ ...sesion, fetch: servidor(200, { ramales: [] }) })),
     ).rejects.toThrow("La API respondió algo inesperado");
   });
 });
