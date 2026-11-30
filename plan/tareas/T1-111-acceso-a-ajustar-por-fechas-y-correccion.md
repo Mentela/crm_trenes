@@ -5,7 +5,7 @@ etapa: 1
 modulo: modulos/acceso
 estado: lista
 depende: [T1-96]
-requisitos: [REQ-ACC-003, REQ-ACC-005]
+requisitos: []
 requiere_humano: true
 ---
 
@@ -27,5 +27,7 @@ Seguimientos de la revisión posterior de la PR #125 (T1-96). Tocan el silencio 
 - Pliego técnico 5.4.2.3; [plan/requisitos/ACC.md](../requisitos/ACC.md).
 
 ## Notas
+
+- REQ-ACC-003 y REQ-ACC-005 ya están `hecho` (T1-96): esta tarea agrega tests que los nombran en el título, pero no cambia su estado.
 
 - Creada por T1-104 (2026-11-30).

@@ -26,4 +26,6 @@ Fijar del lado del consumidor el contrato del 403 `rol-reservado-no-habilitado` 
 
 ## Notas
 
+- El mensaje del motivo nuevo en `modulos/ambiente/src/web/comun.tsx` queda para T1-114 (un solo módulo por tarea).
+
 - Creada por T1-104 (2026-11-30), en la revisión de la PR #126. Automática: no depende de ninguna tarea humana; la tarea humana que emite el 403 (T1-112) depende de esta.
