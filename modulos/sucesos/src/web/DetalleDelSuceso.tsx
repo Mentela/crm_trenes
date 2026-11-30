@@ -1,7 +1,7 @@
 // Detalle del suceso (T1-37), migrado de la demo (paginas/DetalleSuceso.tsx y componentes/Reloj.tsx) sobre @crm/ui y
 // las rutas de T1-22 a T1-32. Se lee como una página de informe: arriba el estado, la clasificación y el lugar; después
 // los relojes con su norma, el más comprometido primero (técnico 8.3; contrato 7.6.4 y 24.3.1); los avisos derivados
-// (SO-001 IV.3); la normalización (contrato 7.6.4.1; anexo IV 5.2) y el convenio de pasajeros (anexo 4 de los PBCP).
+// (contrato 7.6.1.1 y 7.6.1.2); la normalización (contrato 7.6.4.1; anexo IV 5.2) y el convenio de pasajeros (anexo 4 de los PBCP).
 // Al costado, los datos del suceso y cuántos datos reservados hay: testigos, víctimas, lesiones, pedidos de informe y
 // descargos son datos personales (Ley 25.326) y acá solo se cuentan; su lectura auditada es otra pantalla (T1-87).
 // Cada sección carga, falla y se reintenta sola: un aviso que no llega no tapa los relojes.
@@ -56,6 +56,10 @@ const PROHIBIDO = "Tu rol no permite ver esta información.";
 
 const mensajeDe = (error: unknown) =>
   error instanceof ErrorDeApi ? error.message : "Algo falló al pedir los datos. Probá de nuevo.";
+
+/** Sin sesión o sin permiso, reintentar da lo mismo: no se ofrece. */
+const sePuedeReintentar = (error: unknown) =>
+  !(error instanceof ErrorDeApi && (error.estado === 401 || error.estado === 403));
 
 export default function DetalleDelSuceso({ params, ahora, cliente = pedir }: Props) {
   const id = params.id ?? "";
@@ -202,7 +206,11 @@ function Seccion<T>({
   if (consulta.isPending) return <Cargando etiqueta={carga} lineas={3} />;
   if (consulta.isError) {
     return (
-      <EstadoError titulo={error} alReintentar={() => void consulta.refetch()} reintentando={consulta.isFetching}>
+      <EstadoError
+        titulo={error}
+        {...(sePuedeReintentar(consulta.error) && { alReintentar: () => void consulta.refetch() })}
+        reintentando={consulta.isFetching}
+      >
         {mensajeDe(consulta.error)}
       </EstadoError>
     );
@@ -225,7 +233,7 @@ function Avisos({ ruta, cliente }: PropsDeSeccion) {
       leer<DerivacionDelSuceso>(`${ruta}/avisos`, { senal: signal, cliente, prohibido: PROHIBIDO }),
   });
   return (
-    <Panel titulo="Avisos" detalle="SO-001 IV.3">
+    <Panel titulo="Avisos" detalle="Contrato 7.6.1.1 y 7.6.1.2">
       <Seccion consulta={consulta} carga="Cargando los avisos…" error="No pudimos traer los avisos">
         {(derivacion) => {
           if (derivacion.avisos.length === 0 && derivacion.enviados.length === 0) {
@@ -490,13 +498,14 @@ function Reservados({ ruta, cliente }: PropsDeSeccion) {
   if (personas.isPending || pedidos.isPending) {
     cuerpo = <Cargando etiqueta="Contando los datos reservados…" lineas={3} />;
   } else if (personas.isError || pedidos.isError) {
+    const reintentar = () => {
+      if (personas.isError) void personas.refetch();
+      if (pedidos.isError) void pedidos.refetch();
+    };
     cuerpo = (
       <EstadoError
         titulo="No pudimos contar los datos reservados"
-        alReintentar={() => {
-          if (personas.isError) void personas.refetch();
-          if (pedidos.isError) void pedidos.refetch();
-        }}
+        {...([personas.error, pedidos.error].every((e) => !e || sePuedeReintentar(e)) && { alReintentar: reintentar })}
         reintentando={personas.isFetching || pedidos.isFetching}
       >
         {mensajeDe(personas.error ?? pedidos.error)}

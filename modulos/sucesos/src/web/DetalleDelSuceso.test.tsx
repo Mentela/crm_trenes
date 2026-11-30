@@ -389,9 +389,9 @@ describe("detalle del suceso: secciones vacías y con error", () => {
     const alerta = await within(avisos).findByRole("alert");
     expect(within(alerta).getByText("No pudimos traer los avisos")).toBeTruthy();
     const reservados = region("Datos reservados");
-    expect((await within(reservados).findByRole("alert")).textContent).toContain(
-      "Tu rol no permite ver esta información.",
-    );
+    const sinPermiso = await within(reservados).findByRole("alert");
+    expect(sinPermiso.textContent).toContain("Tu rol no permite ver esta información.");
+    expect(within(sinPermiso).queryByRole("button", { name: "Reintentar" })).toBeNull();
     expect(within(region("Relojes")).getAllByRole("group")).toHaveLength(3);
     await usuario.click(within(alerta).getByRole("button", { name: "Reintentar" }));
     expect(await within(avisos).findByRole("list", { name: "Avisos que deriva el suceso" })).toBeTruthy();
