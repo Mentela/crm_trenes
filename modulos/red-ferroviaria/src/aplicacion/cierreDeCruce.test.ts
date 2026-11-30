@@ -120,7 +120,7 @@ describe("suscriptor de sucesos.cruce-irregular-cerrado", () => {
     await noAutorizado(paso);
     expect(await expuestos("2026-02-28")).toContain(paso);
 
-    const datos = datosDelCierre({ cruceId: paso, campoQueSucesosAgregoDespues: "se ignora" });
+    const datos = datosDelCierre({ cruceId: paso, km: 262.1, campoQueSucesosAgregoDespues: "se ignora" });
     await recibir(evento(datos));
 
     expect(await expuestos("2026-03-01")).not.toContain(paso);
@@ -150,7 +150,7 @@ describe("suscriptor de sucesos.cruce-irregular-cerrado", () => {
   it("REQ-RED-014: es idempotente: el mismo evento otra vez, u otro del mismo suceso, no hace nada ni va a errores", async () => {
     const paso = await idEn("uc", 236.45);
     await noAutorizado(paso);
-    const datos = datosDelCierre({ cruceId: paso });
+    const datos = datosDelCierre({ cruceId: paso, km: 236.45 });
     const primero = evento(datos);
     await recibir(primero, primero, evento(datos));
 
@@ -214,6 +214,105 @@ describe("suscriptor de sucesos.cruce-irregular-cerrado", () => {
     const repetido = casos[1]?.e as Evento;
     await recibir(repetido);
     expect(await mensajesRechazados(base.db, { eventoId: repetido.id })).toHaveLength(1);
+  });
+
+  it("REQ-RED-014: un cruceId de un PaN del mismo ramal en otro km no da de baja nada: va a revisión manual", async () => {
+    // cruceId es un texto que sucesos no valida contra la red: sin este control, escribir un suceso alcanzaría para dar
+    // de baja cualquier PaN del ramal. Sin artículo que fije una tolerancia, se exige el mismo km.
+    const paso = await idEn("uc", 241.2);
+    for (const km of [241.25, 241.2001, 262.1]) {
+      const e = evento(datosDelCierre({ cruceId: paso, km }));
+      await expect(recibir(e)).resolves.toBeUndefined();
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
+        { motivo: "cruce-en-otro-km", errores: [{ campo: "km", mensaje: expect.stringContaining(paso) }] },
+      ]);
+    }
+    expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    expect(await idEn("uc", 241.2, "2026-03-02")).toBe(paso);
+  });
+
+  describe("sin cruceId vale el ramal y km (SPEC de sucesos)", () => {
+    beforeAll(async () => {
+      // Tres PaN más en el ramal u2: dos en el mismo km y uno solo en otro.
+      const contenido = [
+        "pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3",
+        "60;1;U2;7,000;Calle A (prueba);Entre Ríos;Vehicular;Público;;;;",
+        "60;2;U2;7,000;Calle B (prueba);Entre Ríos;Peatonal;Público;;;;",
+        "60;3;U2;8,000;Calle C (prueba);Entre Ríos;Vehicular;Público;;;;",
+      ].join("\n");
+      await importarPasosANivel(
+        base.db,
+        { linea: "urquiza", archivo: "urquiza-prueba-p60.csv", contenido, vigenteDesde: "2026-01-01" },
+        ACTOR,
+        relojDel("2026-01-01"),
+      );
+    });
+
+    it("REQ-RED-014: con exactamente un PaN sin baja en ese ramal y km exacto, lo da de baja como con cruceId", async () => {
+      const paso = await idEn("u2", 8);
+      const datos = datosDelCierre({ cruceId: null, ramal: "u2", km: 8 });
+      const e = evento(datos);
+      await recibir(e);
+
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toEqual([]);
+      expect(await historiaLegalDelPasoANivel(base.db, { pasoANivelId: paso })).toMatchObject({
+        vigenteHasta: "2026-03-01",
+        baja: { acto: "Cierre del cruce irregular del suceso SUC-2026-000123 (acta doc_77)" },
+      });
+      const { rows } = await sql<{ paso_a_nivel_id: string }>`
+        select paso_a_nivel_id::text as paso_a_nivel_id from red_ferroviaria.bajas_por_cierre_de_cruce
+         where suceso_id = ${datos.sucesoId}`.execute(base.db);
+      expect(rows).toEqual([{ paso_a_nivel_id: paso }]);
+      expect(await bajasDe(paso)).toEqual({ eventos: 1, auditorias: 1 });
+    });
+
+    it("REQ-RED-014: sin ningún PaN sin baja en ese km exacto (ni uno cercano), queda sin-cruce y no da de baja nada", async () => {
+      const cercano = await idEn("u2", 5.3);
+      for (const km of [5.31, 6]) {
+        const e = evento(datosDelCierre({ cruceId: null, ramal: "u2", km }));
+        await recibir(e);
+        expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([{ motivo: "sin-cruce" }]);
+      }
+      expect(await bajasDe(cercano)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+
+    it("REQ-RED-014: con más de un PaN sin baja en ese ramal y km, queda sin-cruce y no da de baja ninguno", async () => {
+      const pasos = (
+        await pasosANivelALaFecha(base.db, { fecha: "2026-01-01", ramal: "u2", kmDesde: 7, kmHasta: 7 })
+      ).map((p) => p.pasoANivelId);
+      expect(pasos).toHaveLength(2);
+      const e = evento(datosDelCierre({ cruceId: null, ramal: "u2", km: 7 }));
+      await recibir(e);
+      expect(await mensajesRechazados(base.db, { eventoId: e.id })).toMatchObject([
+        { motivo: "sin-cruce", errores: [{ campo: "cruceId", mensaje: expect.stringContaining("hay 2") }] },
+      ]);
+      for (const paso of pasos) expect(await bajasDe(paso)).toEqual({ eventos: 0, auditorias: 0 });
+    });
+  });
+
+  it("REQ-RED-014: el registro de errores se lee por páginas con antesDe, hasta los más viejos", async () => {
+    const eventos = Array.from({ length: 5 }, () => evento(datosDelCierre(), { version: 9 }));
+    await recibir(...eventos);
+    const todos = await mensajesRechazados(base.db, { limite: 500 });
+    const ids = todos.map((m) => m.id);
+    expect(ids).toEqual([...ids].sort((a, b) => Number(b) - Number(a)));
+
+    const leidos: string[] = [];
+    let pagina = await mensajesRechazados(base.db, { limite: 2 });
+    while (pagina.length > 0) {
+      expect(pagina.length).toBeLessThanOrEqual(2);
+      leidos.push(...pagina.map((m) => m.id));
+      pagina = await mensajesRechazados(base.db, { limite: 2, antesDe: pagina.at(-1)?.id });
+    }
+    expect(leidos).toEqual(ids);
+    expect(leidos.length).toBeGreaterThanOrEqual(5);
+
+    const ultimo = eventos.at(-1) as Evento;
+    const [suyo] = await mensajesRechazados(base.db, { eventoId: ultimo.id });
+    expect(await mensajesRechazados(base.db, { eventoId: ultimo.id, antesDe: suyo?.id })).toEqual([]);
+    await expect(mensajesRechazados(base.db, { antesDe: "no-es-un-id" })).rejects.toMatchObject({
+      codigo: "cambio-invalido",
+    });
   });
 
   it("REQ-RED-014: un evento de otro tipo no hace nada", async () => {

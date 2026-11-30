@@ -21,7 +21,7 @@ import {
   leerCierreDeCruce,
   VERSION_DEL_CIERRE_DE_CRUCE,
 } from "../dominio/cierreDeCruce.ts";
-import type { ErrorDeCampo } from "../dominio/vigencia.ts";
+import { cambioInvalido, type ErrorDeCampo } from "../dominio/vigencia.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
 import { idDePaso, pasoParaCambiar } from "./condicionLegal.ts";
 
@@ -36,6 +36,7 @@ export type MotivoDeRechazo =
   | "sin-cruce"
   | "cruce-inexistente"
   | "cruce-de-otro-ramal"
+  | "cruce-en-otro-km"
   | "baja-rechazada";
 
 export type ResultadoDelCierre =
@@ -78,15 +79,35 @@ async function rechazar(
   return { resultado: "rechazado", motivo };
 }
 
+/** Igualdad exacta de km: el maestro guarda `numeric(9, 3)`; un km del suceso con más decimales no coincide. */
+const mismoKm = (kmDelPaso: number, kmDelSuceso: number) => kmDelPaso === kmDelSuceso;
+
+/**
+ * Sin `cruceId`, sucesos dice que vale el ramal y km (su SPEC.md): los PaN sin baja de esa línea y ramal en ese mismo
+ * km exacto (no cercano). Solo sirve si hay exactamente uno.
+ */
+async function pasosEnElKm(trx: Trx, cierre: CierreDeCruce): Promise<string[]> {
+  const { rows } = await sql<{ id: string }>`
+    select id::text as id from red_ferroviaria.pasos_a_nivel
+     where linea = ${cierre.linea} and ramal = ${cierre.ramal} and km = ${String(cierre.km)}::numeric
+       and vigente_hasta is null
+     order by id`.execute(trx);
+  return rows.map((r) => r.id);
+}
+
 /** Los errores de un ErrorDeDominio por campo; sin campos, su mensaje bajo `pasoANivelId`. */
 const erroresDe = (error: ErrorDeDominio): ErrorDeCampo[] =>
   error.errores?.length ? error.errores : [{ campo: "pasoANivelId", mensaje: `${error.titulo}: ${error.message}` }];
 
-/** Da de baja el PaN del cierre, dentro de un savepoint: si la red la rechaza, no queda nada escrito. */
-async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce & { cruceId: string }, reloj: Reloj) {
+/**
+ * Da de baja el PaN del cierre, dentro de un savepoint: si la red la rechaza, no queda nada escrito. El PaN tiene que
+ * estar en la línea, el ramal y el km del suceso: `cruceId` es un texto que sucesos no valida contra la red, y sin este
+ * control quien escribe un suceso podría dar de baja cualquier PaN del maestro.
+ */
+async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId: string, reloj: Reloj) {
   await sql`savepoint baja_por_cierre_de_cruce`.execute(trx);
   try {
-    const pasoANivelId = idDePaso({ pasoANivelId: cierre.cruceId });
+    const pasoANivelId = idDePaso({ pasoANivelId: cruceId });
     const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: false });
     if (paso.linea !== cierre.linea || paso.ramal !== cierre.ramal) {
       await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
@@ -94,6 +115,17 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce & { cruce
         {
           campo: "cruceId",
           mensaje: `El paso a nivel ${pasoANivelId} está en ${paso.linea}/${paso.ramal} y el suceso en ${cierre.linea}/${cierre.ramal}`,
+        },
+      ]);
+    }
+    // Sin artículo que fije una tolerancia, la opción conservadora: el km tiene que ser el mismo (la precisión del
+    // maestro, al metro); cualquier diferencia va a revisión manual. Pendiente de validar con el asesor.
+    if (!mismoKm(paso.km, cierre.km)) {
+      await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
+      return rechazar(trx, evento, "cruce-en-otro-km", [
+        {
+          campo: "km",
+          mensaje: `El paso a nivel ${pasoANivelId} está en el km ${paso.km} y el suceso en el km ${cierre.km}: hay que revisarlo a mano`,
         },
       ]);
     }
@@ -125,7 +157,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce & { cruce
 
 /**
  * REQ-RED-014: lo que hace el suscriptor con `sucesos.cruce-irregular-cerrado`. Con la versión 1 válida y el PaN
- * identificado, en la línea y el ramal del suceso y sin baja, lo da de baja desde el día del cierre con el suceso y el
+ * identificado (por `cruceId` o, sin él, el único sin baja en el ramal y km del suceso), en la línea, el ramal y el km
+ * del suceso y sin baja, lo da de baja desde el día del cierre con el suceso y el
  * acta como acto y fundamento, conserva su historia y lo saca del listado de exposición. Cualquier otro caso queda en
  * `mensajes_rechazados` (una vez por evento) y el handler termina bien.
  */
@@ -156,22 +189,32 @@ export async function bajaPorCierreDeCruce(
     .executeTakeFirst();
   if (aplicada) return { resultado: "ya-aplicado" };
 
-  if (cierre.cruceId === null) {
-    return rechazar(trx, evento, "sin-cruce", [
-      {
-        campo: "cruceId",
-        mensaje: `Sucesos no identificó el paso a nivel del cierre (${cierre.ramal}, km ${cierre.km}): hay que darlo de baja a mano`,
-      },
-    ]);
-  }
-  return aplicar(trx, evento, { ...cierre, cruceId: cierre.cruceId }, reloj);
+  if (cierre.cruceId !== null) return aplicar(trx, evento, cierre, cierre.cruceId, reloj);
+
+  const candidatos = await pasosEnElKm(trx, cierre);
+  if (candidatos.length === 1) return aplicar(trx, evento, cierre, candidatos[0] as string, reloj);
+  return rechazar(trx, evento, "sin-cruce", [
+    {
+      campo: "cruceId",
+      mensaje:
+        candidatos.length === 0
+          ? `Sucesos no identificó el paso a nivel del cierre y no hay ninguno sin baja en ${cierre.linea}/${cierre.ramal} km ${cierre.km}: hay que darlo de baja a mano`
+          : `Sucesos no identificó el paso a nivel del cierre y hay ${candidatos.length} sin baja en ${cierre.linea}/${cierre.ramal} km ${cierre.km} (${candidatos.join(", ")}): hay que darlo de baja a mano`,
+    },
+  ]);
 }
 
-/** El registro de errores de los suscriptores del módulo, del más nuevo al más viejo; con `eventoId`, el de ese evento. */
+/**
+ * El registro de errores de los suscriptores del módulo, del más nuevo al más viejo; con `eventoId`, el de ese evento.
+ * Hasta 500 por página: con `antesDe` (el `id` del último de la página anterior) sigue con los más viejos.
+ */
 export async function mensajesRechazados(
   conexion: Conexion,
-  consulta: { eventoId?: string; limite?: number } = {},
+  consulta: { eventoId?: string; limite?: number; antesDe?: string } = {},
 ): Promise<MensajeRechazado[]> {
+  if (consulta.antesDe !== undefined && !/^\d{1,18}$/.test(consulta.antesDe)) {
+    throw cambioInvalido([{ campo: "antesDe", mensaje: "El id de un mensaje rechazado (entero positivo)" }]);
+  }
   let consultaSql = (conexion as unknown as Kysely<TablasDeRedFerroviaria>)
     .selectFrom("red_ferroviaria.mensajes_rechazados")
     .select([
@@ -184,9 +227,12 @@ export async function mensajesRechazados(
       "errores",
       "registrado_en",
     ])
-    .orderBy("id", "desc")
+    // Por el id numérico de la tabla: el `id` de la salida es texto y ordenaría "9" antes que "10".
+    .orderBy("red_ferroviaria.mensajes_rechazados.id", "desc")
     .limit(Math.min(Math.max(consulta.limite ?? 100, 1), 500));
   if (consulta.eventoId !== undefined) consultaSql = consultaSql.where("evento_id", "=", consulta.eventoId);
+  if (consulta.antesDe !== undefined)
+    consultaSql = consultaSql.where("red_ferroviaria.mensajes_rechazados.id", "<", consulta.antesDe);
   const filas = await consultaSql.execute();
   return filas.map((f) => ({
     id: f.id,
