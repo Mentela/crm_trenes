@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -43,6 +43,7 @@ describe("montaje del módulo", () => {
     const convenio = "sucesos.convenio-de-pasajeros";
     const demanda = "sucesos.demanda";
     const normalizacion = "sucesos.normalizacion";
+    const situacion = "sucesos.estado-de-situacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
@@ -55,6 +56,11 @@ describe("montaje del módulo", () => {
       `GET /sucesos/normalizaciones ${permiso("leer", normalizacion)}`,
       `GET /sucesos/normalizaciones/:id ${permiso("leer", normalizacion)}`,
       `GET /sucesos/interrupciones-por-ramal ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/tablero ${permiso("leer", suceso)}`,
+      `GET /sucesos/estado-de-situacion ${permiso("leer", situacion)}`,
+      `POST /sucesos/estado-de-situacion ${permiso("escribir", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id ${permiso("leer", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id/pdf ${permiso("leer", situacion)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,

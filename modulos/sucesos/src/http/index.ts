@@ -112,6 +112,7 @@ import { rutasDelExpediente } from "./expediente.ts";
 import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
+import { rutasDelTablero } from "./tablero.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
 export type { DependenciasDeSucesos } from "../aplicacion/index.ts";
@@ -238,6 +239,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     // --- Inicio de los trabajos y normalización con precaución de velocidad (REQ-SUC-004, 005 y 033) ---------------
 
     rutasDeNormalizacion(app, dependencias);
+
+    // --- Tablero de seguimiento y estado de situación de una línea (REQ-SUC-034) ----------------------------------
+
+    rutasDelTablero(app, dependencias);
 
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 
