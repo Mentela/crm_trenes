@@ -808,7 +808,7 @@ export type CalificacionDeObraDeArte = CalificacionFechada & {
 /**
  * Una obra de arte (REQ-RED-017): ramal y km, lo que fija el anexo (cada campo su valor o «sin dato» con el texto),
  * si queda dentro o fuera de la concesión (REQ-RED-007), la fila del anexo de la que sale y la calificación vigente en
- * la fecha consultada (REQ-RED-018), o `null` si no tiene una hasta ese día.
+ * la fecha consultada (REQ-RED-018: la última anterior a ese día), o `null` si no tiene una anterior a ese día.
  */
 export type ObraDeArteDeLaRed = DatosDeObraDeArte & {
   obraDeArteId: string;

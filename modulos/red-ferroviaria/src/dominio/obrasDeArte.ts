@@ -564,8 +564,9 @@ export function validarCalificacion(
 }
 
 /**
- * La calificación vigente a una fecha (REQ-RED-018): la última con fecha hasta ese día inclusive; a igual fecha, la
- * registrada después. `null` si no hay ninguna hasta ese día.
+ * La calificación vigente a una fecha (REQ-RED-018): la última con fecha **anterior** a ese día, como dice el criterio
+ * del requisito; una inspección rige desde el día siguiente al de su fecha. A igual fecha, la registrada después.
+ * `null` si no hay ninguna anterior a ese día.
  */
 export function calificacionVigenteEn<C extends { fecha: FechaCivil; orden: number }>(
   calificaciones: readonly C[],
@@ -573,7 +574,8 @@ export function calificacionVigenteEn<C extends { fecha: FechaCivil; orden: numb
 ): C | null {
   let vigente: C | null = null;
   for (const c of calificaciones) {
-    if (c.fecha > fecha) continue;
+    // REQ-RED-018: «la vigente a una fecha es la última anterior a ese día».
+    if (c.fecha >= fecha) continue;
     if (vigente === null || c.fecha > vigente.fecha || (c.fecha === vigente.fecha && c.orden > vigente.orden)) {
       vigente = c;
     }
