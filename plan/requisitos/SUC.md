@@ -29,7 +29,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Dado un suceso, la derivación sale de su tipo, gravedad, ramal y km (jurisdicción) y de si hay terceros, heridos, personal herido, pérdida de carga u operador; cada aviso queda con destinatario, hora, canal y constancia (huella del texto); el suceso publica el evento que usa el boletín de novedades (módulo BOL)
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-004 · Iniciar la restitución en 24 horas
 
@@ -209,7 +209,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Dado un ramal y un km, el sistema devuelve los contactos de emergencias de esa jurisdicción, los del centro de control y la guardia legal, y los recursos de auxilio con su base y estado; un recurso fuera de servicio no se ofrece como disponible
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-024 · Denuncia, testigos y víctimas con datos reservados
 
@@ -227,7 +227,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; —
 - Criterio de aceptación: Los eventos de integración y los envíos a terceros nunca llevan los datos personales reservados; una comunicación externa del suceso que no sea a una autoridad exige la validación previa de Seguridad Operacional, que queda auditada
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-026 · Arrollamientos: registro de la CNRT y denuncia a la ART
 
