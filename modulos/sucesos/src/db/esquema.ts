@@ -1,6 +1,7 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
-// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql y 0010-normalizacion.sql). `numeric`
+// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql y
+// 0011-evidencias-y-personas.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -23,7 +24,14 @@ type Automatico = ColumnType<Date, Date | string | undefined, Date | string>;
 type Json<T> = ColumnType<T, string | undefined, string>;
 
 type EstadoDelSuceso = "registrado" | "informado" | "normalizado" | "en_investigacion" | "cerrado";
-type RolDePersona = "conductor" | "jefe_tren" | "testigo" | "victima" | "personal";
+type RolDePersona =
+  | "conductor"
+  | "jefe_tren"
+  | "testigo"
+  | "victima"
+  | "personal"
+  | "conductor_vehiculo"
+  | "socorrista";
 type TipoDeComunicacion =
   | "hecho_relevante"
   | "arrollamiento"
@@ -104,6 +112,8 @@ export type TablasDeSucesos = {
     documento: Opcional<string>;
     legajo: Opcional<string>;
     contacto: Opcional<string>;
+    /** 0011 (T1-29). */
+    domicilio: Opcional<string>;
     lesiones: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
