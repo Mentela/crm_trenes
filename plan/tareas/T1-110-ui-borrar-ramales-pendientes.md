@@ -1,6 +1,6 @@
 ---
 id: T1-110
-titulo: UI: borrar `ramalesPendientes` del contexto de alcance, ya reemplazado por el estado de los ramales
+titulo: UI: borrar ramalesPendientes del contexto de alcance, ya reemplazado por el estado de los ramales
 etapa: 1
 modulo: plataforma/ui
 estado: lista

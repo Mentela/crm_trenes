@@ -4,7 +4,7 @@ titulo: Worker: la red ferroviaria del worker recibe la toma de posesión, igual
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-99]
+depende: [T1-99, T1-41]
 requisitos: []
 requiere_humano: false
 ---
@@ -26,3 +26,4 @@ Que `apps/worker/src/composicion.ts` arme `crearConsultasDeRed({ tomaDePosesion,
 ## Notas
 
 - Creada por T1-104 (2026-11-30).
+- Depende de T1-41 (revisión de la PR #126): las dos cambian `apps/worker/src/composicion.test.ts` y, sin orden, la segunda chocaría con la primera.

@@ -6,7 +6,7 @@ modulo: plataforma/auditoria
 estado: lista
 depende: [T0-44]
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -26,3 +26,4 @@ Que los tests de `plataforma/auditoria/src/limites.test.ts` prueben de verdad lo
 ## Notas
 
 - Creada por T1-104 (2026-11-30). La segunda pasada de T0-44 llegó cuando la #112 ya estaba integrada y la #117 había cubierto el resto.
+- `requiere_humano: true` (revisión de la PR #126): toda tarea de `plataforma/auditoria` la aprueba una persona (T0-30, instrucción 8; `pr.mjs` la retiene igual).

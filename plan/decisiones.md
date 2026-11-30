@@ -25,7 +25,8 @@ Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-huma
 | 2026-11-28 | Contrato de eventos y designaciones (ADR 0012) | Aceptado | Decisión de Lorenzo | ADR 0012 |
 | 2026-11-28 | Resolución de la AC sin presentación previa (T1-95) | La base rechaza resolver una versión que no se presentó por el CRM | Decisión de Lorenzo | T1-95 |
 | 2026-11-30 | T1-41 bloqueada por el test de composición del worker | Se amplía su alcance a `apps/worker/src/composicion.test.ts` (solo las dos expectativas de la lista compuesta) | Buenas prácticas: los dos lados del contrato cambian en la misma PR (como T1-86) | T1-41 |
-| 2026-11-30 | Rol reservado no habilitado en la API | 403 con código `rol-reservado-no-habilitado` en lugar de 401 | Buenas prácticas: RFC 9110, 401 es falta de autenticación válida y 403 es autenticado sin permiso | T1-103, T1-109 |
+| 2026-11-30 | Rol reservado no habilitado en la API | 403 con código `rol-reservado-no-habilitado` en lugar de 401 | Buenas prácticas: RFC 9110, 401 es falta de autenticación válida y 403 es autenticado sin permiso | T1-112, T1-113, T1-109, T1-103 |
+| 2026-11-30 | Quién cambia el 401 por el 403 del rol reservado (revisión de la PR #126) | El 403 lo lanza `plataforma/identidad` en T1-112 (humana); el contrato lo fijan los consumidores automáticos T1-113 (`@crm/ui`: cliente y cola, que retiene los pedidos) y T1-109 (`apps/web`), y T1-112 y T1-103 dependen de ellos | Buenas prácticas: un solo módulo por tarea; T0-30 inst. 9 (ninguna automática depende de una humana); ADR 0012 §1 aplicado por analogía | T1-112, T1-113, T1-109, T1-103 |
 
 ## Pendientes de revisar
 

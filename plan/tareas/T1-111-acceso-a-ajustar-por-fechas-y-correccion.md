@@ -1,6 +1,6 @@
 ---
 id: T1-111
-titulo: Acceso: «a ajustar» por fechas y no por número de versión, corrección de fecha sin borrar un silencio con convenios, y convenio solo con un modelo vigente
+titulo: Acceso: «a ajustar» por fechas, corrección de fecha sin borrar un silencio con convenios y convenio con modelo vigente
 etapa: 1
 modulo: modulos/acceso
 estado: lista
