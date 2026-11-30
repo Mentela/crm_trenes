@@ -472,6 +472,39 @@ describe("hecho relevante", () => {
     expect(vencido.map((e) => e.estado)).toEqual(["por_vencer", "vencido"]);
     expect(await correr("2027-07-07T11:00:00-03:00")).toHaveLength(2);
   });
+
+  it("REQ-SUC-004: la restitución y el restablecimiento ya cumplidos quedan cumplidos y la tarea programada no los avisa", async () => {
+    const usuario = concesionarioDe("emp-rel-cumplido");
+    const { id, version } = await suceso(usuario);
+    // Técnico 8.3.1 y contrato 7.6.4.1: los trabajos empezaron a las 11:00 y el tramo se normalizó a las 11:30. Nadie
+    // los carga todavía por la API: se escriben en la fila y la edición del suceso sincroniza sus relojes.
+    await sql`update sucesos.sucesos set inicio_trabajos = ${new Date("2027-07-06T11:00:00-03:00")},
+      normalizado_en = ${new Date("2027-07-06T11:30:00-03:00")} where id = ${id}`.execute(entorno.db);
+    const edicion = await pedir(usuario, "PATCH", `/sucesos/${id}`, { version, tren: "T-4022" });
+    expect(edicion.statusCode, edicion.body).toBe(200);
+
+    const relojes = (await pedir(usuario, "GET", `/sucesos/${id}`)).json().relojes as {
+      clave: string;
+      cumplidoEn: string | null;
+    }[];
+    expect(relojes.find((r) => r.clave === "restitucion")?.cumplidoEn).toBe(iso("2027-07-06T11:00:00-03:00"));
+    expect(relojes.find((r) => r.clave === "restablecimiento")?.cumplidoEn).toBe(iso("2027-07-06T11:30:00-03:00"));
+
+    for (const hora of ["2027-07-07T04:12:00-03:00", "2027-07-07T10:15:00-03:00"]) {
+      const tarea = crearTareaDeRelojesDelSuceso({ concesion: entorno.dependencias.concesion, reloj: relojFijo(hora) });
+      await tarea.manejar({
+        trabajoId: "prueba",
+        db: entorno.db as unknown as Kysely<object>,
+        senal: new AbortController().signal,
+      });
+    }
+    const alertas = await entorno.eventos("sucesos.alerta-de-reloj", "sucesoId", id);
+    // Solo el hecho relevante, que sigue sin comunicarse, avisa.
+    expect(alertas.map((e) => [e.tipo, e.estado])).toEqual([
+      ["hecho_relevante", "por_vencer"],
+      ["hecho_relevante", "vencido"],
+    ]);
+  });
 });
 
 describe("alcance sobre el suceso", () => {
