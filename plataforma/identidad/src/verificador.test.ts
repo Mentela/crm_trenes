@@ -1,6 +1,7 @@
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { errors } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ocupaCargo } from "./cargos.ts";
 import { type Rol, SIN_RESTRICCION, type Usuario } from "./permisos.ts";
 import { claimsDe, crearEmisorDePrueba, type EmisorDePrueba, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { crearVerificador, usuarioDesdeClaims } from "./verificador.ts";
@@ -221,6 +222,28 @@ describe("cargos funcionales en el token (ADR 0013)", () => {
 
   it("sin el claim de cargos el usuario no ocupa ningún cargo", () => {
     expect(usuarioDesdeClaims({ sub: "u-1", empresa: "concesionaria" }).cargos).toEqual([]);
+  });
+
+  it("un cargo de un ramal sigue limitado a ese ramal después de pasar por el emisor de prueba", async () => {
+    const jefeDeRamal: Usuario = {
+      ...USUARIOS_DE_EJEMPLO.concesionario,
+      cargos: [{ cargo: "jefe_up", linea: "belgrano", ramal: "C3" }],
+    };
+    const usuario = await verificador()(await emisor.tokenDe(jefeDeRamal));
+    expect(usuario.cargos).toEqual([{ cargo: "jefe_up", linea: "belgrano", ramal: "C3" }]);
+    expect(ocupaCargo(usuario, "jefe_up", { linea: "belgrano", ramal: "C3" })).toBe(true);
+    expect(ocupaCargo(usuario, "jefe_up", { linea: "belgrano", ramal: "C14" })).toBe(false);
+    expect(ocupaCargo(usuario, "jefe_up", { linea: "belgrano" })).toBe(false);
+    expect(ocupaCargo(usuario, "jefe_up", { linea: "urquiza", ramal: "C3" })).toBe(false);
+  });
+
+  it("el emisor de prueba no firma un cargo con ramal y sin línea: lo rechaza en vez de ampliarlo", async () => {
+    const malArmado = {
+      ...USUARIOS_DE_EJEMPLO.concesionario,
+      cargos: [{ cargo: "jefe_up", ramal: "C3" }],
+    } as unknown as Usuario;
+    expect(() => claimsDe(malArmado)).toThrow(ErrorDeDominio);
+    await expect(emisor.tokenDe(malArmado)).rejects.toThrow(ErrorDeDominio);
   });
 
   it("un cargo no da alcance: el usuario conserva el alcance de sus atributos", async () => {
