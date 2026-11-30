@@ -57,6 +57,7 @@ import {
   type DatosDePersonal,
   type DatosDeSimulacro,
 } from "../dominio/planDeRespuesta.ts";
+import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
 import {
   cambioSignificativo,
   cambiosDeCapacitacion,
@@ -93,7 +94,6 @@ import {
   situacion,
   versionDelPre,
 } from "./esquemas.ts";
-
 import {
   cambiosDeSuceso,
   erroresDeEscrituraDeSucesos,
@@ -238,6 +238,11 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDePedidosDeInforme(app, dependencias);
     rutasDelPasoANivel(app, dependencias);
+
+    // --- Avisos, difusión validada y hecho relevante (REQ-SUC-003, 006 y 025); contactos y recursos (REQ-SUC-023) --
+
+    rutasDeAvisos(app, dependencias);
+    rutasDeEmergencias(app, dependencias);
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 
