@@ -112,6 +112,7 @@ import { rutasDelExpediente } from "./expediente.ts";
 import { rutasDeIndicadores } from "./indicadores.ts";
 import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
+import { rutasDelParteYElRegistro } from "./parteYRegistro.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
 import { rutasDelTablero } from "./tablero.ts";
 
@@ -248,6 +249,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     // --- Indicadores, recurrencia y escenarios de la exposición de referencia (REQ-SUC-035 y REQ-SUC-036) -------
 
     rutasDeIndicadores(app, dependencias);
+
+    // --- Contenido del parte diario (REQ-SUC-018) y del registro semestral (REQ-SUC-014) -------------------------
+
+    rutasDelParteYElRegistro(app, dependencias);
 
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 

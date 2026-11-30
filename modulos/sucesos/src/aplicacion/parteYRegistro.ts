@@ -1,0 +1,415 @@
+// Contenido del parte diario de novedades y del registro semestral de accidentes e incidencias (T1-36; REQ-SUC-018 y
+// REQ-SUC-014; SO-PE-001 V.1.5, V.1.12 y formulario /01; técnico 8.4.1; contrato 7.6.5.1). Son lecturas: no auditan ni
+// publican. La plantilla versionada, la emisión y el envío con constancia son de T1-72, que arma sus archivos con esto.
+//
+// Solo entran los sucesos que el usuario puede ver: el alcance (empresa, línea y ramal; contrato 7.2.10.2) va en la
+// consulta con `filtroDeAlcance`, así un usuario de otra empresa o un subcontratista de otro ramal no ve sucesos ajenos
+// en el contenido. La fila de un suceso se pide por su id y pasa por `exigir` sobre el suceso (404 si no lo ve). Solo
+// cuenta lo que pasó hasta el corte (`dominio/parteYRegistro.ts`): el mismo día o el mismo corte dan el mismo contenido.
+import { createHash } from "node:crypto";
+import { sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { ErrorDeDominio } from "@crm/nucleo";
+import { fechaCivilAR, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
+import type { Marcas } from "../dominio/catalogos.ts";
+import {
+  AVISO_DE_REMISION_POR_DEFECTO_DIAS,
+  type DatosDelRegistro,
+  DIAS_PARA_REMITIR_POR_DEFECTO,
+  type FilaDelRegistro,
+  type FirmaDelInformeConjunto,
+  filaDelRegistro,
+  type HitoDelSuceso,
+  type MedidaDelRegistro,
+  type OpcionesDeRemision,
+  type ParteDiario,
+  parteDiario,
+  relojDeRemision,
+  type Semestre,
+  type SucesoDelParte,
+  semestreDe,
+  semestreDeLaConcesion,
+} from "../dominio/parteYRegistro.ts";
+import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
+import { sucesoAutorizado } from "./delSuceso.ts";
+import type { DependenciasDeSucesos } from "./sucesos.ts";
+
+/** Lo que va al parte y al registro: los accidentes y las incidencias, nunca lo del SGSO (REQ-SUC-002). */
+const REGISTROS = ["accidentes", "incidencias"] as const;
+
+/** Un parte o un registro con más sucesos que esto se pide por línea: la respuesta tiene que caber en una página. */
+export const SUCESOS_MAXIMOS_DEL_PARTE = 1000;
+export const SUCESOS_MAXIMOS_DEL_REGISTRO = 5000;
+
+/** Días para remitir el registro y anticipación del aviso, de la configuración de la concesión. */
+export const opcionesDeRemision = (concesion: Concesion): OpcionesDeRemision => ({
+  diasParaRemitir: concesion.registroSemestral?.diasParaRemitir ?? DIAS_PARA_REMITIR_POR_DEFECTO,
+  avisoDiasAntes: concesion.registroSemestral?.avisoDiasAntes ?? AVISO_DE_REMISION_POR_DEFECTO_DIAS,
+});
+
+const invalido = (codigo: string, titulo: string, campo: string, mensaje: string, estado = 422) =>
+  new ErrorDeDominio({ codigo, titulo, estado, errores: [{ campo, mensaje }] });
+
+const demasiados = (maximo: number) =>
+  invalido(
+    "demasiados-sucesos",
+    "El contenido tiene demasiados sucesos",
+    "linea",
+    `Hay más de ${maximo} sucesos: pedilo por línea`,
+  );
+
+// --- Lectura de los sucesos ----------------------------------------------------------------------------------------
+
+type FilaDeSuceso = {
+  id: string;
+  numero: string;
+  linea: string;
+  ramal: string;
+  km: string;
+  hora_suceso: Date;
+  clase: SucesoDelParte["clase"];
+  categoria: SucesoDelParte["categoria"];
+  subtipo: string | null;
+  gravedad: SucesoDelParte["gravedad"];
+  registro: DatosDelRegistro["suceso"]["registro"];
+  interrumpe: boolean;
+  con_terceros: boolean;
+  victimas_fatales: number;
+  heridos_graves: number;
+  heridos_leves: number;
+  danos_via_m: string | null;
+  incendio: boolean;
+  derrame: boolean;
+  dano_ambiental: boolean;
+  inicio_trabajos: Date | null;
+  normalizado_en: Date | null;
+  cerrado_en: Date | null;
+};
+
+const consultaDeSucesos = (db: Db) =>
+  db
+    .selectFrom("sucesos.sucesos as s")
+    .select([
+      "s.id",
+      "s.numero",
+      "s.linea",
+      "s.ramal",
+      "s.km",
+      "s.hora_suceso",
+      "s.clase",
+      "s.categoria",
+      "s.subtipo",
+      "s.gravedad",
+      "s.registro",
+      "s.interrumpe",
+      "s.con_terceros",
+      "s.victimas_fatales",
+      "s.heridos_graves",
+      "s.heridos_leves",
+      "s.danos_via_m",
+      "s.incendio",
+      "s.derrame",
+      "s.dano_ambiental",
+      "s.inicio_trabajos",
+      "s.normalizado_en",
+      "s.cerrado_en",
+    ])
+    .where("s.registro", "in", REGISTROS);
+
+const fecha = (valor: Date | string) => new Date(valor);
+const fechaOpcional = (valor: Date | string | null) => (valor === null ? null : new Date(valor));
+
+const delParte = (f: FilaDeSuceso): SucesoDelParte => ({
+  id: f.id,
+  numero: f.numero,
+  linea: f.linea,
+  ramal: f.ramal,
+  km: Number(f.km),
+  horaSuceso: fecha(f.hora_suceso),
+  clase: f.clase,
+  categoria: f.categoria,
+  subtipo: f.subtipo,
+  gravedad: f.gravedad,
+  interrumpe: f.interrumpe,
+  victimas: { fatales: f.victimas_fatales, heridosGraves: f.heridos_graves, heridosLeves: f.heridos_leves },
+  inicioTrabajos: fechaOpcional(f.inicio_trabajos),
+  normalizadoEn: fechaOpcional(f.normalizado_en),
+  cerradoEn: fechaOpcional(f.cerrado_en),
+});
+
+// --- Parte diario (REQ-SUC-018) ------------------------------------------------------------------------------------
+
+export type PedidoDeParte = { dia: string; linea?: string };
+export type ContenidoDelParte = ParteDiario & { filtro: { linea: string | null } };
+
+function diaDelParte(deps: DependenciasDeSucesos, dia: string) {
+  try {
+    validarFecha(dia, "dia");
+  } catch {
+    throw invalido("dia-invalido", "Día inválido", "dia", "No es una fecha AAAA-MM-DD válida");
+  }
+  if (dia > hoyDe(deps)) {
+    throw invalido("dia-futuro", "El día es posterior a hoy", "dia", "El parte se arma de un día que ya empezó");
+  }
+  return dia;
+}
+
+/** Los hitos del expediente, la investigación y las medidas que caen en el día, de los sucesos del parte. */
+async function hitosDelDia(db: Db, ids: string[], desde: Date, hasta: Date): Promise<HitoDelSuceso[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await sql<{ suceso_id: string; tipo: HitoDelSuceso["tipo"]; en: Date }>`
+    select suceso_id, 'expediente_presentado' as tipo, presentado_en as en from sucesos.expedientes_del_suceso
+      where suceso_id = any(${ids}) and presentado_en between ${desde} and ${hasta}
+    union all
+    select suceso_id, 'informe_firmado', firmado_en from sucesos.informes_de_investigacion
+      where suceso_id = any(${ids}) and firmado_en between ${desde} and ${hasta}
+    union all
+    select suceso_id, 'medida_cumplida', cumplida_en from sucesos.medidas_del_suceso
+      where suceso_id = any(${ids}) and cumplida_en between ${desde} and ${hasta}
+    union all
+    select suceso_id, 'medida_verificada', verificada_en from sucesos.medidas_del_suceso
+      where suceso_id = any(${ids}) and verificada_en between ${desde} and ${hasta}`.execute(db);
+  return rows.map((r) => ({ sucesoId: r.suceso_id, tipo: r.tipo, en: fecha(r.en) }));
+}
+
+/**
+ * El contenido del parte del día (REQ-SUC-018): los sucesos del día, los anteriores todavía abiertos, sus
+ * ampliaciones y los cortes de vía vigentes, entre los que el usuario puede ver. Un día futuro responde 422.
+ */
+export async function contenidoDelParte(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  pedido: PedidoDeParte,
+): Promise<ContenidoDelParte> {
+  const dia = diaDelParte(deps, pedido.dia);
+  const ahora = ahoraDe(deps);
+  const inicio = inicioDelDiaAR(dia);
+  const finDelDia = finDelDiaAR(dia);
+  const corte = ahora.getTime() < finDelDia.getTime() ? ahora : finDelDia;
+  let consulta = consultaDeSucesos(deps.db)
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.hora_suceso", "<=", corte)
+    .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">=", inicio)]))
+    .orderBy("s.hora_suceso")
+    .orderBy("s.id")
+    .limit(SUCESOS_MAXIMOS_DEL_PARTE + 1);
+  if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
+  const filas: FilaDeSuceso[] = await consulta.execute();
+  if (filas.length > SUCESOS_MAXIMOS_DEL_PARTE) throw demasiados(SUCESOS_MAXIMOS_DEL_PARTE);
+  const sucesos = filas.map(delParte);
+  const hitos = await hitosDelDia(
+    deps.db,
+    sucesos.map((s) => s.id),
+    inicio,
+    corte,
+  );
+  return { ...parteDiario({ dia, ahora, sucesos, hitos }), filtro: { linea: pedido.linea ?? null } };
+}
+
+// --- Registro semestral (REQ-SUC-014) ------------------------------------------------------------------------------
+
+export type PedidoDeRegistro = { semestre: number; corte: string; linea?: string };
+
+export type ContenidoDelRegistro = {
+  semestre: { numero: number; desde: string; hasta: string };
+  corte: string;
+  filtro: { linea: string | null };
+  filas: FilaDelRegistro[];
+  /** SHA-256 del semestre, el corte, el filtro y las filas: el mismo corte da la misma huella. */
+  huella: string;
+  /** Fecha de remisión del semestre (configurable) y desde cuándo avisa; el envío con constancia es de T1-72. */
+  remision: { vence: string; avisoDesde: string };
+};
+
+function corteDelRegistro(deps: DependenciasDeSucesos, corte: string): Date {
+  const instante = new Date(corte);
+  if (Number.isNaN(instante.getTime()) || !/[zZ]|[+-]\d{2}:?\d{2}$/.test(corte)) {
+    throw invalido(
+      "corte-invalido",
+      "Fecha de corte inválida",
+      "corte",
+      "Tiene que ser una fecha y hora ISO 8601 con zona horaria",
+      400,
+    );
+  }
+  // Un corte futuro no se puede fijar: lo que todavía no pasó cambiaría el contenido.
+  if (instante.getTime() > ahoraDe(deps).getTime()) {
+    throw invalido(
+      "corte-futuro",
+      "La fecha de corte es posterior a ahora",
+      "corte",
+      "El corte tiene que haber pasado",
+    );
+  }
+  return instante;
+}
+
+/** Normalización, informe, medidas y firmas del informe conjunto de los sucesos, para sus filas. */
+async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelRegistro[]> {
+  const ids = filas.map((f) => f.id);
+  if (ids.length === 0) return [];
+  const [normalizaciones, informes, medidas, firmas] = await Promise.all([
+    db
+      .selectFrom("sucesos.normalizaciones_del_suceso")
+      .select(["suceso_id", "normalizado_en", "duracion_minutos"])
+      .where("suceso_id", "in", ids)
+      .execute(),
+    db
+      .selectFrom("sucesos.informes_de_investigacion")
+      .select(["suceso_id", "causas", "firmado_en"])
+      .where("suceso_id", "in", ids)
+      .execute(),
+    db
+      .selectFrom("sucesos.medidas_del_suceso")
+      .select(["id", "suceso_id", "origen", "descripcion", "cumplida_en", "verificada_en"])
+      .where("suceso_id", "in", ids)
+      .where("cumplida_en", "is not", null)
+      .execute(),
+    db
+      .selectFrom("sucesos.documentos_del_suceso as d")
+      .innerJoin("sucesos.versiones_de_documento as v", "v.documento_id", "d.id")
+      .innerJoin("sucesos.firmas_de_documento as f", "f.version_id", "v.id")
+      .select(["d.suceso_id", "d.id as documento_id", "v.numero", "f.firmante", "f.firmado_en"])
+      .where("d.suceso_id", "in", ids)
+      .where("d.tipo", "=", "informe_conjunto_final")
+      .execute(),
+  ]);
+  const agrupar = <T extends { suceso_id: string }>(lista: T[]) => {
+    const mapa = new Map<string, T[]>();
+    for (const x of lista) mapa.set(x.suceso_id, [...(mapa.get(x.suceso_id) ?? []), x]);
+    return mapa;
+  };
+  const normalizacionDe = new Map(normalizaciones.map((n) => [n.suceso_id, n]));
+  const informeDe = new Map(informes.map((i) => [i.suceso_id, i]));
+  const medidasDe = agrupar(medidas);
+  const firmasDe = agrupar(firmas);
+  return filas.map((f) => {
+    const n = normalizacionDe.get(f.id);
+    const i = informeDe.get(f.id);
+    const marcas: Marcas = { incendio: f.incendio, derrame: f.derrame, danoAmbiental: f.dano_ambiental };
+    return {
+      suceso: {
+        ...delParte(f),
+        registro: f.registro,
+        conTerceros: f.con_terceros,
+        danosViaM: f.danos_via_m === null ? null : Number(f.danos_via_m),
+        marcas,
+      },
+      normalizacion: n ? { normalizadoEn: fecha(n.normalizado_en), duracionMinutos: n.duracion_minutos } : null,
+      informe: i ? { causas: i.causas, firmadoEn: fechaOpcional(i.firmado_en) } : null,
+      medidas: (medidasDe.get(f.id) ?? []).map(
+        (m): MedidaDelRegistro => ({
+          id: m.id,
+          origen: m.origen,
+          descripcion: m.descripcion,
+          cumplidaEn: fechaOpcional(m.cumplida_en),
+          verificadaEn: fechaOpcional(m.verificada_en),
+        }),
+      ),
+      firmasConjuntas: (firmasDe.get(f.id) ?? []).map(
+        (x): FirmaDelInformeConjunto => ({
+          documentoId: x.documento_id,
+          version: x.numero,
+          firmante: x.firmante,
+          firmadoEn: fecha(x.firmado_en),
+        }),
+      ),
+    };
+  });
+}
+
+function semestrePedido(concesion: Concesion, numero: number): Semestre {
+  if (!Number.isInteger(numero) || numero < 1 || numero > 999) {
+    throw invalido("semestre-invalido", "Semestre inválido", "semestre", "Es un número de 1 en adelante");
+  }
+  return semestreDeLaConcesion(concesion.tomaDePosesion, numero);
+}
+
+/**
+ * El contenido del registro de un semestre de la concesión a una fecha de corte (REQ-SUC-014): todos los accidentes
+ * e incidencias ocurridos en el semestre hasta el corte que el usuario puede ver, cada uno con sus siete campos. El
+ * mismo corte da el mismo contenido y la misma huella. Un corte futuro o anterior al semestre responde 422.
+ */
+export async function contenidoDelRegistro(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  pedido: PedidoDeRegistro,
+): Promise<ContenidoDelRegistro> {
+  const semestre = semestrePedido(deps.concesion, pedido.semestre);
+  const corte = corteDelRegistro(deps, pedido.corte);
+  if (corte.getTime() < semestre.inicio.getTime()) {
+    throw invalido(
+      "corte-anterior-al-semestre",
+      "La fecha de corte es anterior al semestre",
+      "corte",
+      `El semestre ${semestre.numero} empieza el ${semestre.desde}`,
+    );
+  }
+  const hasta = corte.getTime() < semestre.fin.getTime() ? corte : semestre.fin;
+  let consulta = consultaDeSucesos(deps.db)
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.hora_suceso", ">=", semestre.inicio)
+    .where("s.hora_suceso", "<=", hasta)
+    // Lo registrado después del corte no estaba en el registro a esa fecha: así el mismo corte da el mismo contenido.
+    .where("s.registrado_en", "<=", corte)
+    .orderBy("s.hora_suceso")
+    .orderBy("s.numero")
+    .orderBy("s.id")
+    .limit(SUCESOS_MAXIMOS_DEL_REGISTRO + 1);
+  if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
+  const filas: FilaDeSuceso[] = await consulta.execute();
+  if (filas.length > SUCESOS_MAXIMOS_DEL_REGISTRO) throw demasiados(SUCESOS_MAXIMOS_DEL_REGISTRO);
+  const datos = await datosDeLasFilas(deps.db, filas);
+  const contenido = {
+    semestre: { numero: semestre.numero, desde: semestre.desde, hasta: semestre.hasta },
+    corte: iso(corte),
+    filtro: { linea: pedido.linea ?? null },
+    filas: datos.map((d) => filaDelRegistro(d, corte)),
+  };
+  const huella = createHash("sha256").update(JSON.stringify(contenido)).digest("hex");
+  const { vence, avisoDesde } = relojDelSemestre(deps.concesion, semestre);
+  return { ...contenido, huella, remision: { vence: iso(vence), avisoDesde: iso(avisoDesde) } };
+}
+
+/** Vencimiento y aviso de la remisión del semestre: no dependen de ahora ni del envío (el estado lo miran las alertas). */
+const relojDelSemestre = (concesion: Concesion, semestre: Semestre) =>
+  relojDeRemision(semestre, opcionesDeRemision(concesion), null, semestre.fin);
+
+export type FilaDelSucesoEnElRegistro = {
+  /** El semestre de la concesión al que pertenece el suceso, o null si es anterior a la TdP. */
+  semestre: number | null;
+  corte: string;
+  fila: FilaDelRegistro;
+};
+
+/**
+ * La fila de un suceso en el registro a una fecha de corte (REQ-SUC-014). Pasa por `exigir` sobre el suceso: uno que
+ * el usuario no ve responde 404. Uno del SGSO, que no va al registro, o posterior al corte, responde 422.
+ */
+export async function filaDelSucesoEnElRegistro(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  sucesoId: string,
+  pedido: { corte: string },
+): Promise<FilaDelSucesoEnElRegistro> {
+  const corte = corteDelRegistro(deps, pedido.corte);
+  await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
+  const fila = (await consultaDeSucesos(deps.db).where("s.id", "=", sucesoId).execute())[0];
+  if (!fila) {
+    throw invalido("fuera-del-registro", "El suceso no va al registro", "id", "Una no conformidad va al SGSO");
+  }
+  if (fecha(fila.hora_suceso).getTime() > corte.getTime()) {
+    throw invalido(
+      "corte-anterior-al-suceso",
+      "La fecha de corte es anterior al suceso",
+      "corte",
+      "Usá un corte posterior",
+    );
+  }
+  const [datos] = await datosDeLasFilas(deps.db, [fila]);
+  return {
+    semestre: semestreDe(deps.concesion.tomaDePosesion, fechaCivilAR(fecha(fila.hora_suceso))),
+    corte: iso(corte),
+    fila: filaDelRegistro(datos as DatosDelRegistro, corte),
+  };
+}

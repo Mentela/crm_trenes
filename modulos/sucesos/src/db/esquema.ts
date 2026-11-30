@@ -2,7 +2,7 @@
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
 // 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
 // 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql y
-// 0014-convenios-de-pasajeros.sql). `numeric`
+// 0014-convenios-de-pasajeros.sql y 0015-parte-y-registro.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -14,6 +14,7 @@ import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../do
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "../dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
+import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
 
@@ -550,5 +551,31 @@ export type TablasDeSucesos = {
     aviso_registrado_en: InstanteOpcional;
     registrado_por: string;
     registrado_en: Automatico;
+  };
+  /**
+   * Que el parte de un día o el registro de un semestre se remitió a la CNRT (0015, T1-36; REQ-SUC-014 y REQ-SUC-018).
+   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Inalterable.
+   */
+  "sucesos.envios_a_la_cnrt": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    /** `AAAA-MM-DD` del parte o el número del semestre, como texto. */
+    periodo: string;
+    enviado_en: Instante;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015). Inalterable. */
+  "sucesos.alertas_de_remision": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    periodo: string;
+    estado: EstadoDeRemision;
+    vence: Instante;
+    avisado_en: Instante;
   };
 };
