@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -68,6 +68,20 @@ describe("montaje del módulo", () => {
       `POST /sucesos/:id/expediente/verificacion ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/personas ${permiso("escribir", persona)}`,
       `GET /sucesos/:id/personas/cantidad ${permiso("leer", persona)}`,
+      `GET /sucesos/investigaciones ${permiso("leer", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/investigacion ${permiso("escribir", "sucesos.investigacion")}`,
+      `GET /sucesos/:id/investigacion ${permiso("leer", "sucesos.investigacion")}`,
+      `GET /sucesos/investigaciones/:id ${permiso("leer", "sucesos.investigacion")}`,
+      `PATCH /sucesos/investigaciones/:id ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/investigaciones/:id/firma ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/cierre ${permiso("escribir", suceso)}`,
+      `GET /sucesos/medidas ${permiso("leer", "sucesos.medida")}`,
+      `GET /sucesos/:id/medidas ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/:id/medidas ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/medidas/:id ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/evidencias ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/cumplimiento ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/verificacion ${permiso("escribir", "sucesos.medida")}`,
       `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,

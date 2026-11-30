@@ -10,6 +10,7 @@ import type { Registro } from "./dominio/clasificacion.ts";
 import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
+import type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 export type {
@@ -23,6 +24,7 @@ export type {
 } from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
+export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_SUCESOS = {
@@ -61,6 +63,11 @@ export const EVENTOS_DE_SUCESOS = {
   contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
   recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
   recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
+  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 1 },
+  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 1 },
+  medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
+  alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
+  sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
 } as const;
 
 /**
@@ -447,3 +454,60 @@ export type EventoHechoRelevanteDescartado = Evento<
   DatosHechoRelevanteDescartado
 >;
 export type EventoAlertaDeReloj = Evento<"sucesos.alerta-de-reloj", DatosAlertaDeReloj>;
+
+/**
+ * `sucesos.informe-de-investigacion-firmado` (REQ-SUC-009): la investigación interna concluyó en su informe. Sin los
+ * textos (causas, conclusiones), que pueden nombrar personas: solo cantidades y la huella de lo firmado.
+ */
+export type DatosInformeDeInvestigacionFirmado = Recurso & {
+  informeId: string;
+  firmadoEn: string;
+  huella: string;
+  causas: number;
+  /** Ids de las medidas de su cronograma; vacío si se firmó con el fundamento de que no hacen falta. */
+  medidas: string[];
+};
+
+/** `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. */
+export type DatosMedidaRegistrada = Recurso & {
+  medidaId: string;
+  origen: OrigenDeMedida;
+  autoridad: string | null;
+  responsable: string;
+  /** `AAAA-MM-DD`. */
+  vence: string;
+  informeId: string | null;
+};
+
+/** `sucesos.medida-actualizada` (REQ-SUC-013): la medida se cumplió (con evidencia) o se verificó su eficacia. */
+export type DatosMedidaActualizada = Recurso & {
+  medidaId: string;
+  estado: EstadoDeMedida;
+  cumplidaEn: string | null;
+  verificadaEn: string | null;
+};
+
+/** `sucesos.alerta-de-medida` (REQ-SUC-013): una medida vencida sin cumplir, una sola vez por medida. */
+export type DatosAlertaDeMedida = Recurso & {
+  medidaId: string;
+  origen: OrigenDeMedida;
+  responsable: string;
+  /** `AAAA-MM-DD`. */
+  vence: string;
+  avisadaEn: string;
+};
+
+/** `sucesos.suceso-cerrado` (REQ-SUC-009; técnico 8.3): el suceso se cerró con su investigación concluida. */
+export type DatosSucesoCerrado = Recurso & {
+  cerradoEn: string;
+  informeId: string;
+};
+
+export type EventoInformeDeInvestigacionFirmado = Evento<
+  "sucesos.informe-de-investigacion-firmado",
+  DatosInformeDeInvestigacionFirmado
+>;
+export type EventoMedidaRegistrada = Evento<"sucesos.medida-registrada", DatosMedidaRegistrada>;
+export type EventoMedidaActualizada = Evento<"sucesos.medida-actualizada", DatosMedidaActualizada>;
+export type EventoAlertaDeMedida = Evento<"sucesos.alerta-de-medida", DatosAlertaDeMedida>;
+export type EventoSucesoCerrado = Evento<"sucesos.suceso-cerrado", DatosSucesoCerrado>;
