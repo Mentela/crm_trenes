@@ -7,32 +7,45 @@ import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
+  agregarFotos,
   type CambiosDeBien,
   type CambiosDeOcupacion,
   type CambiosDeRelevamiento,
   capaDeBienes,
+  cerrarInformeConjunto,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
+  documentoDelInformeConjunto,
   type EntradaDeBien,
   editarBien,
   editarOcupacion,
   editarRelevamiento,
   type FiltroDeBienes,
+  type FiltroDeInformes,
   type FiltroDeLaCapa,
+  type FiltroDeObservaciones,
   type FiltroDeOcupaciones,
   type FiltroDeRelevamientos,
+  type FotosNuevas,
   importarAnexo,
   leerBien,
+  leerInformeConjunto,
+  leerObservacion,
   leerOcupacion,
   leerOcupante,
   leerRelevamiento,
   listarBienes,
+  listarInformesConjuntos,
+  listarObservaciones,
   listarOcupaciones,
   listarRelevamientos,
+  type NuevaObservacion,
   type NuevaOcupacion,
   type NuevoRelevamiento,
   ocupacionDelInmueble,
+  type PedidoDeCierre,
   registrarBien,
+  registrarObservacion,
   registrarOcupacion,
   registrarRelevamiento,
   versionesDeBien,
@@ -54,6 +67,24 @@ import {
   paginaDeLaCapa,
   parametroId,
 } from "./esquemas.ts";
+import {
+  documentoDelInforme,
+  erroresDeEscrituraDeObservaciones,
+  erroresDeLecturaDelInforme,
+  erroresDeLecturaDeObservaciones,
+  erroresDelCierre,
+  erroresDelDocumento,
+  filtroDeInformes,
+  filtroDeObservaciones,
+  fotosNuevas,
+  informeConjunto,
+  nuevaObservacion,
+  observacion,
+  paginaDeInformes,
+  paginaDeObservaciones,
+  pedidoDeCierre,
+  pedidoDeDocumento,
+} from "./esquemasDelInforme.ts";
 import {
   cambiosDeOcupacion,
   cambiosDeRelevamiento,
@@ -86,6 +117,9 @@ const RELEVAMIENTOS = "/bienes/relevamientos";
 const TAGS_DE_RELEVAMIENTO = ["Bienes · informe conjunto"];
 const OCUPACIONES = "/bienes/ocupaciones";
 const TAGS_DE_OCUPACION = ["Bienes · ocupación de los inmuebles"];
+const OBSERVACIONES = "/bienes/observaciones";
+const TAGS_DE_OBSERVACION = ["Bienes · observaciones y discrepancias"];
+const INFORMES = "/bienes/informes-conjuntos";
 
 export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes): FastifyPluginAsync {
   return async function bienes(app) {
@@ -398,6 +432,166 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         const leida = await leerOcupante(dependencias, usuarioDe(request), request.params.id, request.body.motivo);
         // Un dato personal: que ningún intermediario ni el navegador lo guarde.
         return reply.header("cache-control", "no-store").send(leida);
+      },
+    );
+
+    // Observaciones y discrepancias (REQ-BIE-005; contrato 6.1.3, 6.1.5 y 6.3.5): hasta el cierre del informe inicial.
+    const leerObservaciones = { accion: "leer", recurso: "bienes.observacion" } as const;
+    const escribirObservaciones = { accion: "escribir", recurso: "bienes.observacion" } as const;
+
+    app.get<{ Querystring: FiltroDeObservaciones }>(
+      OBSERVACIONES,
+      {
+        config: { permiso: leerObservaciones },
+        schema: {
+          summary: "Observaciones del estado de los bienes que el usuario puede ver (REQ-BIE-005)",
+          description: "Filtradas por el alcance en la consulta (a través del bien) y por `bienId`, `linea` y `ramal`.",
+          tags: TAGS_DE_OBSERVACION,
+          querystring: filtroDeObservaciones,
+          response: { 200: paginaDeObservaciones, ...erroresDeLecturaDeObservaciones },
+        },
+      },
+      (request) => listarObservaciones(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: NuevaObservacion }>(
+      OBSERVACIONES,
+      {
+        config: { permiso: escribirObservaciones },
+        schema: {
+          summary: "Observación del estado de un bien transferido (REQ-BIE-005)",
+          description:
+            "Texto, el dato del anexo que contradice, si pide la desafectación y fotos con huella SHA-256, autor y " +
+            "hora de captura (contrato 6.1.3 y 6.1.5). El bien queda «en discrepancia». Cerrado el informe inicial de " +
+            "la línea, 422 (contrato 6.3.5).",
+          tags: TAGS_DE_OBSERVACION,
+          body: nuevaObservacion,
+          response: { 201: observacion, ...erroresDeEscrituraDeObservaciones },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarObservacion(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${OBSERVACIONES}/${creada.id}`).send(creada);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${OBSERVACIONES}/:id`,
+      {
+        config: { permiso: leerObservaciones },
+        schema: {
+          summary: "Una observación (REQ-BIE-005)",
+          tags: TAGS_DE_OBSERVACION,
+          params: parametroId,
+          response: { 200: observacion, ...erroresDeLecturaDeObservaciones },
+        },
+      },
+      (request) => leerObservacion(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.post<{ Params: { id: string }; Body: FotosNuevas }>(
+      `${OBSERVACIONES}/:id/fotos`,
+      {
+        config: { permiso: escribirObservaciones },
+        schema: {
+          summary: "Suma fotos a una observación (REQ-BIE-005)",
+          description:
+            "La observación no se edita: solo se le suman fotos, sin repetir una huella, hasta el cierre del informe " +
+            "inicial de la línea (contrato 6.3.5).",
+          tags: TAGS_DE_OBSERVACION,
+          params: parametroId,
+          body: fotosNuevas,
+          response: { 200: observacion, ...erroresDeEscrituraDeObservaciones },
+        },
+      },
+      (request) => agregarFotos(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    // Cierre del informe conjunto (REQ-BIE-003; contrato 6.1). Cerrarlo y generar su documento leen la identidad de
+    // los ocupantes por T1-88: exigen el rol `datos_reservados` por nombre (el plugin de identidad responde 403 y
+    // audita el uso) y el caso de uso lo vuelve a exigir. Los dos son POST: dejan registros de auditoría y el motivo
+    // viaja en el cuerpo.
+    const leerInformes = { accion: "leer", recurso: "bienes.informe-conjunto" } as const;
+
+    app.get<{ Querystring: FiltroDeInformes }>(
+      INFORMES,
+      {
+        config: { permiso: leerInformes },
+        schema: {
+          summary: "Informes conjuntos cerrados que el usuario puede ver (REQ-BIE-003)",
+          description: "Sin su contenido; filtrados por el alcance (empresa y línea) en la consulta.",
+          tags: TAGS_DE_RELEVAMIENTO,
+          querystring: filtroDeInformes,
+          response: { 200: paginaDeInformes, ...erroresDeLecturaDelInforme },
+        },
+      },
+      (request) => listarInformesConjuntos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: PedidoDeCierre }>(
+      INFORMES,
+      {
+        config: { permiso: { rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" } },
+        schema: {
+          summary: "Cierra el informe conjunto de una línea ante el Concedente (REQ-BIE-003)",
+          description:
+            "Cada bien transferido de la línea con su existencia, estados, contratos y gravámenes, sus observaciones " +
+            "(«en discrepancia», contrato 6.1.5) y sus ocupaciones con la identidad de los ocupantes, leída y " +
+            "auditada por T1-88. No se cierra con bienes «no relevados». Uno por línea. Cerrado, se acaba la " +
+            "oportunidad de observar el estado de los bienes (contrato 6.3.5).",
+          tags: TAGS_DE_RELEVAMIENTO,
+          body: pedidoDeCierre,
+          response: { 201: documentoDelInforme, ...erroresDelCierre },
+        },
+      },
+      async (request, reply) => {
+        const cerrado = await cerrarInformeConjunto(dependencias, usuarioDe(request), request.body);
+        // Lleva datos personales: que ningún intermediario ni el navegador lo guarde.
+        return reply
+          .status(201)
+          .header("location", `${INFORMES}/${cerrado.id}`)
+          .header("cache-control", "no-store")
+          .send(cerrado);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${INFORMES}/:id`,
+      {
+        config: { permiso: leerInformes },
+        schema: {
+          summary: "Un informe conjunto cerrado, sin la identidad de los ocupantes (REQ-BIE-003)",
+          tags: TAGS_DE_RELEVAMIENTO,
+          params: parametroId,
+          response: { 200: informeConjunto, ...erroresDeLecturaDelInforme },
+        },
+      },
+      (request) => leerInformeConjunto(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.post<{ Params: { id: string }; Body: { motivo: string } }>(
+      `${INFORMES}/:id/documento`,
+      {
+        config: { permiso: { rol: "datos_reservados", accion: "leer", recurso: "bienes.informe-conjunto" } },
+        schema: {
+          summary: "Documento del informe cerrado para el Concedente, con la identidad de los ocupantes (REQ-BIE-003)",
+          description:
+            "Vuelve a leer la identidad de los ocupantes por T1-88: rol de datos reservados, motivo y auditoría por " +
+            "ocupación.",
+          tags: TAGS_DE_RELEVAMIENTO,
+          params: parametroId,
+          body: pedidoDeDocumento,
+          response: { 200: documentoDelInforme, ...erroresDelDocumento },
+        },
+      },
+      async (request, reply) => {
+        const documento = await documentoDelInformeConjunto(
+          dependencias,
+          usuarioDe(request),
+          request.params.id,
+          request.body.motivo,
+        );
+        return reply.header("cache-control", "no-store").send(documento);
       },
     );
   };

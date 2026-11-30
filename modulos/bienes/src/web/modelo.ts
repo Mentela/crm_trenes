@@ -8,7 +8,8 @@ import type { EstadoDeTramo } from "../dominio/capa.ts";
 import type { Existencia } from "../dominio/relevamiento.ts";
 
 export type BienDelInventario = Bien;
-export type ItemDelRelevamiento = BienDelInforme;
+/** La pantalla del relevamiento todavía no muestra la discrepancia (REQ-BIE-005): la API la manda, la web no la exige. */
+export type ItemDelRelevamiento = Omit<BienDelInforme, "enDiscrepancia"> & { enDiscrepancia?: boolean };
 export type ItemDeLaCapa = BienEnLaCapa;
 
 /** Una página de un listado de la API: los ítems y el cursor de la siguiente. */

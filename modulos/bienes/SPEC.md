@@ -6,8 +6,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre del informe conjunto, `informesConjuntos.ts`) |
 | `fixtures/anexos/` | Extractos de los anexos 1 a 3 del PBCP Belgrano transcriptos a planilla, para los tests (hay que cotejarlos con el PDF antes de usarlos como dato) |
 | `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
@@ -56,7 +56,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Un relevamiento por bien transferido** (`registrarRelevamiento`, `POST /bienes/relevamientos`): existencia (`verificada`, `faltante` o `no_relevada`), estado físico y jurídico, contratos y gravámenes (`{ tipo: contrato | gravamen, descripcion, referencia }`), fecha (no futura) y responsable. Verificado: exige los dos estados; verificado o faltante: la fecha y el responsable. Todo junto en un 422 `relevamiento-invalido`; un bien de otra clase, 422 `bien-no-transferido`; un segundo relevamiento del mismo bien, 409.
 - **Edición** con `version` (409 si cambió): actualiza la fila y audita antes y después; la empresa y el bien no cambian (la base lo rechaza).
 - **Listado del informe**: `GET /bienes/relevamientos` devuelve cada bien transferido vigente que el usuario puede ver con su relevamiento, o `existencia: no_relevada` y `relevamiento: null` si no lo tiene; filtra por `linea`, `ramal` y `existencia`.
-- **Reloj**: vence al final del día 120 desde la firma del contrato (días corridos, hora argentina, `crearReloj` de `@crm/plazos`) y avisa desde 30 días antes. La tarea `bienes.reloj-del-informe-conjunto` de `crearTareasDeBienes({ firmaDelContrato })` (`src/worker.ts`) corre cada hora y deja, para cada empresa y línea con bienes transferidos, un aviso `por_vencer` y uno `vencido`, cada uno una sola vez (`bienes.avisos_informe_conjunto`), con cuántos siguen sin relevar; los audita y publica `bienes.informe-conjunto-avisado`. Hasta que T1-76 cierre el informe, nunca está cumplido. Falta que `apps/worker` la registre con la fecha de su configuración.
+- **Reloj**: vence al final del día 120 desde la firma del contrato (días corridos, hora argentina, `crearReloj` de `@crm/plazos`) y avisa desde 30 días antes. La tarea `bienes.reloj-del-informe-conjunto` de `crearTareasDeBienes({ firmaDelContrato })` (`src/worker.ts`) corre cada hora y deja, para cada empresa y línea con bienes transferidos, un aviso `por_vencer` y uno `vencido`, cada uno una sola vez (`bienes.avisos_informe_conjunto`), con cuántos siguen sin relevar; los audita y publica `bienes.informe-conjunto-avisado`. El cierre del informe de la línea (T1-76) lo cumple: una empresa y línea con el informe cerrado no recibe más avisos. Falta que `apps/worker` la registre con la fecha de su configuración.
 
 ## Ocupación de los inmuebles (REQ-BIE-004)
 
@@ -66,6 +66,24 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Estado del inmueble** (`GET /bienes/inventario/:id/ocupacion`): `ocupado` si tiene alguna ocupación sin liberar; `libre` si no y su existencia está verificada o se liberaron todas; si no, `sin_relevar`.
 - **Identidad del ocupante (reservada, Ley 25.326)**: llega como `ocupante` en el alta o la edición (`null` la borra) y se guarda en `bienes.ocupantes`, tabla con el comentario `reservado` (la exportación la excluye, T1-56). Ninguna ruta de T1-44 la devuelve a ningún rol, tampoco al concesionario: las consultas y los listados no leen esa tabla y los esquemas de salida no tienen el campo. La auditoría guarda solo el id del registro (`bienes.ocupante/<ocupacionId>` con `{ ocupacionId }`), nunca el valor ni una huella suya; los eventos no la llevan (`cambios` dice `ocupante` cuando cambió). Solo la leen los casos de uso de T1-88, que siguen.
 - **Lectura auditada de la identidad del ocupante (T1-88; Ley 25.326)**: `leerOcupante` (`POST /bienes/ocupaciones/:id/ocupante/lecturas` con `{ motivo }`) e `identidadesDeOcupantes(deps, usuario, { linea, motivo })` para el informe inicial (T1-76). Exigen el rol `datos_reservados` por nombre (T1-86) además de un rol que lea (403; la ruta lo exige también en `config.permiso`, y el plugin de identidad audita su uso), autorizan la ocupación a través de su bien y por su propia línea y ramal (404 si es de otro alcance; el listado del informe filtra en SQL sobre la ocupación y su bien) y piden un motivo (422 `motivo-obligatorio`, hasta 500 caracteres). Cada ocupación leída deja en la misma transacción un registro de auditoría `leer` sobre `bienes.ocupante/<ocupacionId>` con `{ ocupacionId, motivo }` y el usuario como actor, nunca con el valor leído. La respuesta es `{ ocupacionId, bienId, identidad }` (`null` si no se cargó) con `cache-control: no-store`.
+
+## Observaciones y discrepancias (REQ-BIE-005)
+
+- Contrato 6.1.3: durante la confección del informe inicial el concesionario puede observar el estado de los bienes y pedir la desafectación de los que no sirvan; 6.1.5: las discrepancias no impiden firmar, pero se asientan expresamente en el informe y en el inventario; 6.3.5: pasada esa oportunidad, no puede pedir la desafectación por disconformidad con el estado. Circular 5, consulta 63; PBCG 4.2.1.8 y 4.2.1.9; contrato 5.2.7 (BCyL entrega la información sin garantía de exactitud).
+- **Observación** (`registrarObservacion`, `POST /bienes/observaciones`), solo sobre un bien transferido (si no, 422 `bien-no-transferido`): el texto, el dato del anexo del PBCP que contradice (`datoDelAnexo: { campo, valor }`), si pide la desafectación (`pideDesafectacion`) y fotos. Sin texto o sin el dato del anexo, 422 `observacion-invalida` con todas las faltas.
+- **Fotos**: cada una con la huella SHA-256 del archivo (64 caracteres hexadecimales; se guarda en minúsculas), el nombre, el autor y la hora de captura (ISO 8601 con zona horaria, no futura), hasta 50 por pedido y sin repetir una huella en la observación. `POST /bienes/observaciones/:id/fotos` suma fotos; la observación en sí no se edita ni se borra (es la constancia de lo observado). El archivo de la foto no pasa por el módulo: la huella lo identifica (ver los pendientes del cierre).
+- **En discrepancia**: un bien con alguna observación. El listado del relevamiento (`GET /bienes/relevamientos`) lo dice en `enDiscrepancia` y el informe cerrado lo asienta, con sus observaciones.
+- **Una sola oportunidad** (contrato 6.3.5): cerrado el informe inicial de la línea del bien, una observación nueva o una foto más se rechazan con 422 `informe-inicial-cerrado`. La observación y el cierre toman el mismo candado por empresa y línea (`pg_advisory_xact_lock`): ninguna entra a medio cerrar.
+- **Autorización**: como el relevamiento, a través del bien (empresa, línea y ramal actuales). El alta toma la empresa del usuario, que tiene que ser la del bien (si no, 404); leer o sumar fotos por id carga la observación y su bien y llama `exigir` (404 si es de otro alcance, sin nombrar el bien); el listado filtra el alcance en SQL sobre el bien. Una observación no tiene ubicación propia que editar: si el bien cambia de ramal, la observación lo sigue.
+
+## Cierre del informe conjunto (REQ-BIE-003, T1-76)
+
+- Contrato 6.1.1, 6.1.4 a 6.1.6; 5.2.1 inc. 1; PBCG 3.2.2.2: el informe de existencia y estado de los bienes transferidos, con los contratos y gravámenes, que junto con los anexos 1 a 3 forma el inventario inicial. Contrato 6.1.2 (iii): incluye la identidad de los ocupantes de los inmuebles.
+- **Cierre** (`cerrarInformeConjunto`, `POST /bienes/informes-conjuntos` con `{ linea, motivo }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal: quien está restringido a algunos ramales no lo cierra; 404 fuera del alcance) y toma la empresa del usuario. Toma cada bien transferido vigente de la empresa en la línea con su relevamiento, sus observaciones y sus ocupaciones; no se cierra con bienes «no relevados» (422 `informe-con-bienes-sin-relevar`, cada uno en `errores`) ni sin bienes (422 `informe-sin-bienes`).
+- **Identidad de los ocupantes** (Ley 25.326): entra al informe solo por `identidadesDeOcupantes` de T1-88, con el rol `datos_reservados` (403 sin él: el informe no se genera; la ruta lo exige también en `config.permiso`), el motivo obligatorio (422) y un registro de auditoría `leer` por ocupación de la línea que el usuario puede ver. Todo va en una transacción: si el cierre falla, tampoco quedan esas lecturas. La respuesta del cierre es el documento para el Concedente, con `identidad` en cada ocupación y `cache-control: no-store`; el informe guardado (`bienes.informes_conjuntos.contenido`), su auditoría y el evento no la llevan.
+- **Lectura**: `GET /bienes/informes-conjuntos/:id` devuelve el informe tal como se cerró, sin la identidad; `POST /bienes/informes-conjuntos/:id/documento` con `{ motivo }` arma el documento otra vez, con la identidad que guarda hoy `bienes.ocupantes`, por la misma función de T1-88. El listado filtra el alcance (empresa y línea) en SQL y no trae el contenido.
+- **Efectos**: el cierre cumple el reloj de los 120 días (la tarea no avisa más por esa empresa y línea) y cierra la oportunidad de observar (contrato 6.3.5). El informe no cambia ni se borra; congelarlo con las firmas de las tres partes es REQ-BIE-006.
+- **Pendientes**: la edición de un relevamiento después del cierre no está bloqueada (el informe guardado no cambia); el archivo de cada foto todavía no se sube al almacén con bloqueo de objetos (`@crm/archivos`), porque `apps/api` no le pasa el almacén al plugin de bienes: la observación guarda la huella, el nombre, el autor y la hora de captura.
 
 ## Autorización
 
@@ -95,6 +113,14 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `GET /bienes/ocupaciones/:id` | leer `bienes.ocupacion` | Una ocupación, sin la identidad del ocupante; 404 si es de otro alcance |
 | `PATCH /bienes/ocupaciones/:id` | escribir `bienes.ocupacion` | Cambio con `version`; un ramal nuevo tiene que estar en el alcance; 404, 409 o 422 |
 | `POST /bienes/ocupaciones/:id/ocupante/lecturas` | rol `datos_reservados`, leer `bienes.ocupante` | Lectura auditada de la identidad del ocupante con `{ motivo }` (T1-88); 403 sin el rol, 404 fuera de alcance, 422 sin motivo |
+| `GET /bienes/observaciones` | leer `bienes.observacion` | Observaciones filtradas por el alcance en SQL (a través del bien) y por `bienId`, `linea` y `ramal`, paginadas por id |
+| `POST /bienes/observaciones` | escribir `bienes.observacion` | Alta de una observación de un bien transferido con texto, dato del anexo y fotos (201 con `location`); 404 o 422 (también si el informe de la línea está cerrado) |
+| `GET /bienes/observaciones/:id` | leer `bienes.observacion` | Una observación con sus fotos; 404 si su bien es de otro alcance |
+| `POST /bienes/observaciones/:id/fotos` | escribir `bienes.observacion` | Suma fotos; 404 o 422 |
+| `GET /bienes/informes-conjuntos` | leer `bienes.informe-conjunto` | Informes cerrados (sin contenido) filtrados por el alcance en SQL y por `linea`, paginados por id |
+| `POST /bienes/informes-conjuntos` | rol `datos_reservados`, escribir `bienes.informe-conjunto` | Cierra el informe de una línea con `{ linea, motivo }` (201 con el documento y `location`); 403 sin el rol, 404 fuera de alcance, 409 si ya está cerrado, 422 con bienes no relevados |
+| `GET /bienes/informes-conjuntos/:id` | leer `bienes.informe-conjunto` | El informe cerrado, sin la identidad de los ocupantes; 404 si es de otra empresa o línea |
+| `POST /bienes/informes-conjuntos/:id/documento` | rol `datos_reservados`, leer `bienes.informe-conjunto` | El documento para el Concedente con la identidad de los ocupantes, leída por T1-88 con `{ motivo }`; 403, 404 o 422 |
 | `GET /bienes/inventario/:id/ocupacion` | leer `bienes.ocupacion` | Estado de ocupación del inmueble (`libre`, `ocupado` o `sin_relevar`) y sus ocupaciones visibles; 422 si no es un inmueble |
 
 ## Datos
@@ -108,6 +134,9 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - `bienes.ocupantes`: la identidad del ocupante, una fila por ocupación, con el comentario `reservado`.
 - `bienes.avisos_informe_conjunto`: un aviso por empresa, línea y estado (restricción `un_aviso_por_estado`); no cambia.
 - En las cuatro, la base rechaza `DELETE` y `TRUNCATE` y el cambio de empresa o de bien.
+- `bienes.informes_conjuntos` (migración `0005-informe-conjunto-y-observaciones.sql`): uno por empresa y línea (`un_informe_por_linea`), con `empresa_id` y `linea` e índice por las dos (no tiene ramal: es de la línea entera), el contenido como se cerró (JSON, sin la identidad de los ocupantes), cuántos bienes y cuántos en discrepancia, quién y cuándo.
+- `bienes.observaciones`: con `empresa_id` y clave foránea compuesta al bien, como el relevamiento; texto, `anexo_campo`, `anexo_valor` y `pide_desafectacion`. `bienes.fotos_de_observacion`: con `empresa_id` y clave foránea compuesta a la observación, la huella (`^[0-9a-f]{64}$`, única por observación), el nombre, el autor, la hora de captura y el orden de carga.
+- En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE` (`bienes.constancia_inmutable()`); `crm_app` solo tiene `select` e `insert`.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
 - REQ-BIE-001 no pide fecha de conservación propia: ningún registro se borra y el inventario revierte al Estado con la concesión. Si un requisito de bienes la pide, su tabla lleva `conservar_hasta` como en `ambiente`.
 
@@ -219,6 +248,45 @@ Reservados: ninguno.
 ### `bienes.ocupacion-modificada` · versión 1
 
 Lo publica cada cambio de una ocupación (REQ-BIE-004). Datos: los mismos de `bienes.ocupacion-registrada` con los valores nuevos, más `cambios` (string[]: los campos que cambiaron; `ocupante` si cambió la identidad, sin su valor).
+
+Reservados: ninguno.
+
+### `bienes.observacion-registrada` · versión 1
+
+Lo publica el alta de una observación sobre el estado de un bien transferido (REQ-BIE-005). Lo leen REG (inventario con las discrepancias) y NOT. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `observacionId` | string | Id de la observación (`obs_…`) |
+| `bienId` | string | El bien transferido, que queda «en discrepancia» |
+| `empresaId` | string | Empresa dueña del registro (la del bien) |
+| `texto` | string | Qué se observa (contrato 6.1.3) |
+| `datoDelAnexo` | `{ campo: string, valor: string }` | El dato del anexo del PBCP que contradice |
+| `pideDesafectacion` | boolean | Si pide la desafectación del bien (contrato 6.1.3) |
+| `fotos` | `{ huella, nombre, autor, capturadaEn }[]` | Huella SHA-256, nombre del archivo, quién la tomó y la hora de captura (ISO 8601) |
+| `autor` | string | `usuario:<id>` de quien la cargó |
+
+Reservados: ninguno.
+
+### `bienes.observacion-ampliada` · versión 1
+
+Lo publica cada vez que se suman fotos a una observación (REQ-BIE-005). Datos: los mismos de `bienes.observacion-registrada`, con `fotos` solo las que se sumaron y `autor` quien las sumó.
+
+Reservados: ninguno.
+
+### `bienes.informe-conjunto-cerrado` · versión 1
+
+Lo publica el cierre del informe conjunto de una empresa y una línea (REQ-BIE-003). Lo leen REG (inventario inicial) y NOT. Nunca lleva la identidad de los ocupantes. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `informeId` | string | Id del informe (`inc_…`) |
+| `empresaId` | string | Empresa del informe |
+| `linea` | string | Línea |
+| `bienes` | number | Bienes transferidos del informe |
+| `bienesEnDiscrepancia` | string[] | Los bienes con alguna observación (contrato 6.1.5) |
+| `cerradoEn` | string | Instante del cierre |
+| `autor` | string | `usuario:<id>` de quien lo cerró |
 
 Reservados: ninguno.
 
