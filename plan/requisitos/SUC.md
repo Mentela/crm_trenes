@@ -308,7 +308,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Durante todo el suceso; —
 - Criterio de aceptación: El tablero lista los sucesos abiertos con sus relojes en estado (en curso, por vencer, vencido, cumplido, cumplido tarde), ordenados por el vencimiento más próximo; el informe de estado de situación de una línea se emite con fecha de corte
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-035 · Indicadores y recurrencia
 
