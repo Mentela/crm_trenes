@@ -25,6 +25,7 @@ import {
   type Documento,
   type EstadoDeVersion,
   erroresDeAprobacion,
+  erroresDeCorreccion,
   erroresDeNuevaVersion,
   erroresDePresentacion,
   erroresDeRespuesta,
@@ -357,9 +358,25 @@ async function reemplazar(
 }
 
 /**
+ * La versión del modelo ya tiene convenios firmados con ella. Solo pudieron firmarse mientras regía (utilizable por
+ * silencio, si sigue presentada), así que una corrección no la puede dejar sin efecto desde su presentación.
+ */
+async function tieneConvenios(trx: Trx, versionId: string) {
+  const convenio = await trx
+    .selectFrom("acceso.convenios")
+    .select("id")
+    .where("modelo_version_id", "=", versionId)
+    .limit(1)
+    .executeTakeFirst();
+  return convenio !== undefined;
+}
+
+/**
  * Registra la presentación de un borrador ante la AR con su fecha y constancia (contrato 7.2.3.2). Del modelo, abre
  * el reloj de 15 DH (técnico 5.4.2.3). Una presentación nueva reemplaza a la presentada que seguía pendiente desde su
  * fecha de presentación; si corrige la fecha mal cargada de aquella, la deja sin efecto desde su propia presentación.
+ * La corrección solo cambia la fecha (mismo título, referencia y cambios) y no procede si la pendiente ya tiene
+ * convenios firmados: 409, porque borraría hacia atrás un silencio con el que se firmó (técnico 5.4.2.3).
  */
 export async function presentarVersion(
   deps: DependenciasDeAcceso,
@@ -378,19 +395,28 @@ export async function presentarVersion(
     await bloquearDocumento(trx, deps.concesion.empresa, documento);
     const fila = await paraCambiar(deps, trx, usuario, documento, id);
     if (fila.estado !== "borrador") throw conflicto(`La versión ya está ${fila.estado}: solo se presenta un borrador`);
+    // FOR UPDATE: un convenio que se registra a la vez con la pendiente la lee FOR SHARE, así que uno espera al otro y
+    // la lectura de sus convenios de abajo ve lo confirmado.
     const pendiente = await consultaDeVersiones(trx)
       .where("v.empresa_id", "=", fila.empresa_id)
       .where("v.documento", "=", documento)
       .where("v.estado", "=", "presentada")
+      .forUpdate()
       .executeTakeFirst();
     if (datos.correccion !== null && !pendiente) {
       throw conflicto("No hay una presentación pendiente del documento cuya fecha corregir");
     }
-    exigirSinErrores(
-      erroresDePresentacion(datos, hoy(deps), pendiente?.presentada_el ?? null),
-      "La presentación",
-      "presentacion-invalida",
-    );
+    const errores = erroresDePresentacion(datos, hoy(deps), pendiente?.presentada_el ?? null);
+    if (datos.correccion !== null && pendiente && !errores.some((e) => e.campo === "correccion")) {
+      errores.push(...erroresDeCorreccion(fila, pendiente));
+    }
+    exigirSinErrores(errores, "La presentación", "presentacion-invalida");
+    if (datos.correccion !== null && pendiente && (await tieneConvenios(trx, pendiente.id))) {
+      throw conflicto(
+        "La presentación pendiente ya tiene convenios firmados con ella como utilizable por silencio: corregir su fecha " +
+          "la dejaría sin efecto hacia atrás (técnico 5.4.2.3). Presentá la versión nueva sin corrección.",
+      );
+    }
     const reemplazadas = await reemplazar(deps, trx, usuario, fila, "presentada", datos.presentadaEl, datos.correccion);
     const silencioVenceEl = documento === "convenio_modelo" ? vencimientoDelSilencio(datos.presentadaEl) : null;
     await trx

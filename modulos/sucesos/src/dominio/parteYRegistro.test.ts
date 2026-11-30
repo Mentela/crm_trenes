@@ -10,6 +10,7 @@ import {
   type SucesoDelParte,
   semestreDe,
   semestreDeLaConcesion,
+  semestresHasta,
 } from "./parteYRegistro.ts";
 
 const ar = (local: string) => new Date(`${local}-03:00`);
@@ -62,6 +63,17 @@ describe("semestres de la concesión", () => {
     expect(semestreDe(TDP, "2027-09-01")).toBe(2);
     expect(semestreDe(TDP, "2030-02-28")).toBe(6);
     expect(semestreDe(TDP, "2027-02-28")).toBeNull();
+  });
+
+  it("REQ-SUC-014: los semestres hasta hoy, el más reciente primero y con el que está en curso sin cerrar", () => {
+    expect(semestresHasta(TDP, "2027-09-01")).toEqual([
+      { numero: 2, desde: "2027-09-01", hasta: "2028-02-29", cerrado: false },
+      { numero: 1, desde: "2027-03-01", hasta: "2027-08-31", cerrado: true },
+    ]);
+    expect(semestresHasta(TDP, "2027-03-01")).toEqual([
+      { numero: 1, desde: "2027-03-01", hasta: "2027-08-31", cerrado: false },
+    ]);
+    expect(semestresHasta(TDP, "2027-02-28")).toEqual([]);
   });
 
   it("rechaza un número de semestre que no es un entero positivo", () => {

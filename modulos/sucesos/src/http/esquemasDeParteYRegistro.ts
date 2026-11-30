@@ -18,6 +18,11 @@ export const erroresDelRegistro = {
   422: problema("Semestre inválido, corte futuro o anterior al semestre, o demasiados sucesos sin filtrar por línea"),
 } as const;
 
+export const erroresDeLosSemestres = {
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite leer"),
+} as const;
+
 export const erroresDeLaFila = {
   400: problema("Consulta mal formada o fecha de corte sin zona horaria"),
   401: problema("Sin token o token inválido"),
@@ -205,4 +210,23 @@ export const contenidoDelRegistro = {
 export const filaDelSuceso = {
   type: "object",
   properties: { semestre: { type: ["integer", "null"] }, corte: instante, fila },
+} as const;
+
+export const semestresElegibles = {
+  type: "object",
+  properties: {
+    hoy: fecha,
+    semestres: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          numero: entero,
+          desde: fecha,
+          hasta: fecha,
+          cerrado: { type: "boolean", description: "El semestre ya terminó" },
+        },
+      },
+    },
+  },
 } as const;

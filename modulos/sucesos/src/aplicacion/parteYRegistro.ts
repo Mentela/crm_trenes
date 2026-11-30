@@ -26,9 +26,11 @@ import {
   parteDiario,
   relojDeRemision,
   type Semestre,
+  type SemestreElegible,
   type SucesoDelParte,
   semestreDe,
   semestreDeLaConcesion,
+  semestresHasta,
 } from "../dominio/parteYRegistro.ts";
 import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
@@ -323,6 +325,18 @@ function semestrePedido(concesion: Concesion, numero: number): Semestre {
     throw invalido("semestre-invalido", "Semestre inválido", "semestre", "Es un número de 1 en adelante");
   }
   return semestreDeLaConcesion(concesion.tomaDePosesion, numero);
+}
+
+export type SemestresDelRegistro = { hoy: string; semestres: SemestreElegible[] };
+
+/**
+ * Los semestres que se pueden consultar en el registro: de la TdP a hoy, el más reciente primero (REQ-SUC-014). No
+ * depende del alcance: son fechas de la concesión, no sucesos. La pantalla elige con esto, porque la TdP es de la
+ * configuración del servidor.
+ */
+export function semestresDelRegistro(deps: DependenciasDeSucesos): SemestresDelRegistro {
+  const hoy = hoyDe(deps);
+  return { hoy, semestres: semestresHasta(deps.concesion.tomaDePosesion, hoy) };
 }
 
 /**

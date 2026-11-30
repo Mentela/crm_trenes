@@ -305,7 +305,8 @@ describe("fecha efectiva del reemplazo de una versión presentada", () => {
     expect(campos(sinMotivo)).toEqual(["correccion"]);
 
     const motivo = "La presentación de la versión 3 se cargó como del 3 de julio: fue el 30";
-    const bien = await crear(MODELO, "modelo-3-corregida");
+    // La correctora es el mismo texto (título, referencia y cambios): solo corrige la fecha.
+    const bien = await crear(MODELO, "modelo-3");
     const corregida = await presentar(MODELO, bien.id, "2026-07-30", { correccion: motivo });
     expect(corregida).toMatchObject({
       estado: "presentada",

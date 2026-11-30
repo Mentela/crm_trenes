@@ -1,0 +1,66 @@
+// Piezas de las páginas de lectura de sucesos (el detalle de T1-37 y el expediente de T1-39): una sección que carga,
+// falla y se reintenta sola, y los renglones de una ficha de datos. Sin sesión o sin permiso no se ofrece reintentar.
+import { Cargando, ErrorDeApi, EstadoError, type EstadoTabla } from "@crm/ui";
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+
+/** Lo que se dice con un 403 en una lectura. */
+export const PROHIBIDO = "Tu rol no permite ver esta información.";
+
+export const mensajeDe = (error: unknown) =>
+  error instanceof ErrorDeApi ? error.message : "Algo falló al pedir los datos. Probá de nuevo.";
+
+/** Sin sesión o sin permiso, reintentar da lo mismo: no se ofrece. */
+export const sePuedeReintentar = (error: unknown) =>
+  !(error instanceof ErrorDeApi && (error.estado === 401 || error.estado === 403));
+
+/** Los estados de una sección: cargando, error con reintento o su contenido. */
+export function Seccion<T>({
+  consulta,
+  carga,
+  error,
+  children,
+}: {
+  consulta: UseQueryResult<T>;
+  carga: string;
+  error: string;
+  children: (datos: T) => ReactNode;
+}) {
+  if (consulta.isPending) return <Cargando etiqueta={carga} lineas={3} />;
+  if (consulta.isError) {
+    return (
+      <EstadoError
+        titulo={error}
+        {...(sePuedeReintentar(consulta.error) && { alReintentar: () => void consulta.refetch() })}
+        reintentando={consulta.isFetching}
+      >
+        {mensajeDe(consulta.error)}
+      </EstadoError>
+    );
+  }
+  return <>{children(consulta.data)}</>;
+}
+
+/** Un renglón de una ficha de datos (`dl.sucesos-ficha`); `dato` pone el valor en mono. */
+export function Fila({ termino, dato = false, children }: { termino: string; dato?: boolean; children: ReactNode }) {
+  return (
+    <div className="sucesos-ficha__fila">
+      <dt>{termino}</dt>
+      <dd className={dato ? "sucesos-mono" : undefined}>{children}</dd>
+    </div>
+  );
+}
+
+/** El estado de una `Tabla` de @crm/ui a partir de su consulta: cargando, error con reintento o sus filas. */
+export function estadoDeTabla<T, F>(consulta: UseQueryResult<T>, filas: (datos: T) => readonly F[]): EstadoTabla<F> {
+  if (consulta.isPending) return { tipo: "cargando" };
+  if (consulta.isError) {
+    return {
+      tipo: "error",
+      mensaje: mensajeDe(consulta.error),
+      reintentar: () => void consulta.refetch(),
+      reintentando: consulta.isFetching,
+    };
+  }
+  return { tipo: "listo", filas: filas(consulta.data) };
+}

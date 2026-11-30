@@ -76,6 +76,22 @@ export function semestreDe(tomaDePosesion: Date, fecha: FechaCivil): number | nu
   return numero;
 }
 
+/** Un semestre como se ofrece para elegir: su número, sus días y si ya terminó. */
+export type SemestreElegible = { numero: number; desde: FechaCivil; hasta: FechaCivil; cerrado: boolean };
+
+/**
+ * Los semestres de la concesión desde la TdP hasta el que contiene `hoy`, el más reciente primero (REQ-SUC-014;
+ * contrato 7.6.5.1: el registro se remite por semestre). El que está en curso va sin cerrar; antes de la TdP no hay.
+ */
+export function semestresHasta(tomaDePosesion: Date, hoy: FechaCivil): SemestreElegible[] {
+  const actual = semestreDe(tomaDePosesion, hoy);
+  if (actual === null) return [];
+  return Array.from({ length: actual }, (_, i) => {
+    const { numero, desde, hasta } = semestreDeLaConcesion(tomaDePosesion, actual - i);
+    return { numero, desde, hasta, cerrado: hasta < hoy };
+  });
+}
+
 export type OpcionesDeRemision = { diasParaRemitir: number; avisoDiasAntes: number };
 
 export type RelojDeRemision = {
