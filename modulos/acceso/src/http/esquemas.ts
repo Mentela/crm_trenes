@@ -138,7 +138,7 @@ export const nuevoConvenio = {
     modeloVersionId: {
       type: "string",
       maxLength: 100,
-      description: "Id de una versión existente del convenio modelo (REQ-ACC-003)",
+      description: "Id de la versión del convenio modelo que regía a la fecha de la firma (REQ-ACC-003)",
     },
   },
 } as const;
