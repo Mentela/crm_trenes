@@ -40,8 +40,17 @@ export const USUARIOS = {
     lineas: ["belgrano"],
     ramales: ["c3"],
   }),
-  /** Otra empresa, con toda la red a la vista pero solo sus propios registros. */
-  otraEmpresa: usuario("u-otra", "operador-ejemplo", ["operador"], {
+  /**
+   * Un concesionario de otra empresa, con toda la red a la vista pero solo sus propios registros: prueba el aislamiento
+   * entre empresas con un rol que sí puede configurar el sistema conectado (separación de funciones, T1-93).
+   */
+  otraEmpresa: usuario("u-otra", "otra-concesionaria", ["concesionario"], {
+    empresas: ["otra-concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Operador con acceso abierto: escribe en otros módulos, pero no configura el sistema conectado. */
+  operador: usuario("u-operador", "operador-ejemplo", ["operador"], {
     empresas: ["operador-ejemplo"],
     lineas: SIN_RESTRICCION,
     ramales: SIN_RESTRICCION,

@@ -1,6 +1,6 @@
 // Piezas que comparten los casos de uso del STC: dependencias, filtro de alcance en SQL y conflictos.
 import { type Kysely, sql, type Transaction } from "@crm/db";
-import { type Alcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { type Alcance, SIN_RESTRICCION, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, prohibido } from "@crm/nucleo";
 import type { TablasDeStc } from "../db/esquema.ts";
 
@@ -14,6 +14,18 @@ export type DependenciasDeStc = {
 };
 
 export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
+
+/**
+ * Separación de funciones: elegir y documentar el sistema de control de cada línea y tener sus licencias vigentes es
+ * obligación del concesionario (contrato 5.2.1 inc. 7 y 7.7.2). Dar de alta o corregir el sistema conectado y sus
+ * instrumentos exige el rol `concesionario`; un operador o un subcontratista, aunque escriban en otros módulos, reciben
+ * 403. Se exige antes de buscar el registro: el 403 no confirma que exista. El alcance lo sigue aplicando `exigir`.
+ */
+export function exigirConcesionario(usuario: Usuario): void {
+  if (!tieneRol(usuario, "concesionario")) {
+    throw prohibido("Solo el concesionario configura el sistema conectado de la línea y sus instrumentos");
+  }
+}
 
 /**
  * Condición SQL del alcance del usuario para un registro de línea entera (empresa y línea; contrato 7.2.10.2), para
