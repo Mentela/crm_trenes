@@ -15,9 +15,16 @@ Primera consecuencia del ADR 0015: un rol de base que lee todo y no escribe nada
 
 ## Criterio de aceptación
 
-- Una migración de plataforma le da a `crm_exportacion` `SELECT` en cada esquema de la aplicación, con `alter default privileges` donde se usa y grants explícitos en `auditoria.registro` y `auditoria.cabeza`. No le da ningún DML.
+- No es un archivo de migración: `plataforma/db` no tiene `db/migraciones/` y, si lo tuviera, correría antes que todos los paquetes que dependen de `@crm/db` (`monorepo.ts`), cuando todavía no existen sus esquemas ni sus tablas. Es un paso del migrador de `plataforma/db` (como `SQL_DE_OTORGAMIENTOS` en `prepararRegistro`), idempotente, que corre en cada `migrar` **después** de aplicar todas las fuentes y solo si el rol existe:
+  - `grant usage` a `crm_exportacion` en cada esquema migrado y `grant select` en sus tablas padre (`relkind in ('r','p') and not relispartition`, lo mismo que lee `exportarEsquemaCompleto`); las particiones no necesitan grant propio porque se leen por la padre.
+  - En `auditoria`, grants explícitos en `auditoria.registro` y `auditoria.cabeza`, otorgados con el rol dueño (`crm_auditoria`, del que `crm_migrador` es miembro con SET). Ningún privilegio por defecto en `auditoria` (ADR 0011, `otorgamientos.ts`).
+  - En los demás esquemas puede sumar `alter default privileges for role crm_migrador grant select on tables to crm_exportacion` **sin** `in schema`, para que lo cubra también lo que se cree entre dos corridas; el paso explícito igual se repite en cada `migrar`.
+  - No le da ningún DML.
 - Las bases de prueba (plantilla de `plataforma/db`) crean el rol, para que los tests lo puedan usar.
-- Test: con `crm_exportacion`, `has_table_privilege(..., 'SELECT')` da verdadero en todas las tablas de la aplicación, e `INSERT`, `UPDATE` y `DELETE` dan falso.
+- Tests, sobre una base con todas las migraciones del monorepo aplicadas:
+  - con `crm_exportacion`, `has_table_privilege(..., 'SELECT')` da verdadero en todas las tablas padre de la aplicación, incluidas `auditoria.registro` y `auditoria.cabeza`, e `INSERT`, `UPDATE` y `DELETE` dan falso;
+  - una tabla agregada por una migración posterior (fuente de prueba que corre después) también queda legible para `crm_exportacion`;
+  - con `crm_exportacion`, un `select` sobre `auditoria.registro` devuelve filas de una partición creada después por `auditoria.crear_particiones()`.
 - `crm_app` no cambia (ADR 0011).
 
 ## Fuentes
@@ -28,3 +35,4 @@ Primera consecuencia del ADR 0015: un rol de base que lee todo y no escribe nada
 
 - Creada por T1-123 (2026-11-30). La integra una persona porque cambia los permisos de la base.
 - El rol en `infra/` y en CI lo crea una persona (archivos de control).
+- Revisión de la PR #143 (T1-123): el criterio pedía «una migración de plataforma», que no se puede escribir en `plataforma/db` (corre antes que los demás esquemas y no alcanza `auditoria`). Pasó a ser un paso del migrador posterior a todas las fuentes. Si una persona prefiere que los grants de `auditoria` vivan en una migración de `plataforma/auditoria` (como los de `0003-dueno-propio.sql`), eso es otra tarea de ese módulo, de la que dependería T1-126; la abre el orquestador.
