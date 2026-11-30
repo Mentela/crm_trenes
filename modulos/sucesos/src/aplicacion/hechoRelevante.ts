@@ -45,11 +45,13 @@ export async function descartarHechoRelevante(
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
     const fila = await trx
       .selectFrom("sucesos.sucesos")
-      .select(["version", "motivos_de_hecho_relevante", "descarte_de_hecho_relevante"])
+      .select(["version", "estado", "motivos_de_hecho_relevante", "descarte_de_hecho_relevante"])
       .where("id", "=", sucesoId)
       .forUpdate()
       .executeTakeFirstOrThrow();
     if (pedido.version !== fila.version) throw versionCambiada();
+    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más.
+    if (fila.estado === "cerrado") throw sinRelojAbierto("El suceso está cerrado");
     const fundamento = validarDescarteDeHechoRelevante(pedido.fundamento);
     if (fila.descarte_de_hecho_relevante) throw sinRelojAbierto("El hecho relevante ya se descartó");
     if (fila.motivos_de_hecho_relevante.length === 0) {

@@ -83,7 +83,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al cerrar la investigación; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso no se cierra sin un informe de investigación firmado que tenga al menos una causa y una medida correctiva con responsable y fecha, o el fundamento de por qué no hacen falta medidas
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-010 · Preservar las evidencias
 
@@ -119,7 +119,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: El que fije la autoridad; si no lo fija, uno razonable que carga quien registra la medida («Interpretación: validar con el asesor» qué plazo es razonable); 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada medida tiene origen (investigación propia, CNRT, JST u otra autoridad), responsable y vencimiento; no pasa a «cumplida» sin evidencia adjunta ni a «verificada» sin la evaluación de eficacia; una medida vencida sin cumplir genera una alerta
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-014 · Registro semestral de accidentes e incidencias
 

@@ -107,6 +107,7 @@ import {
 } from "./esquemasDeSucesos.ts";
 import { rutasDeEvidencias, rutasDePersonas } from "./evidencias.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
 
@@ -244,6 +245,11 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDeEvidencias(app, dependencias);
     rutasDePersonas(app, dependencias);
+
+    // --- Informe de investigación, medidas correctivas y cierre del suceso (REQ-SUC-009 y REQ-SUC-013) -------------
+
+    rutasDeInvestigacion(app, dependencias);
+    rutasDeMedidas(app, dependencias);
 
     // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
 

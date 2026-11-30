@@ -141,6 +141,8 @@ export async function registrarEvidencia(
   usuario: Usuario,
   sucesoId: string,
   entrada: NuevaEvidencia,
+  /** La medida del suceso que prueba (técnico 8.3.5; `registrarEvidenciaDeMedida`, T1-30). */
+  opciones: { medidaId?: string } = {},
 ): Promise<Evidencia> {
   const almacen = almacenDe(deps);
   await sucesoAutorizado(deps.db, usuario, "escribir", sucesoId);
@@ -161,6 +163,7 @@ export async function registrarEvidencia(
       .values({
         id,
         suceso_id: sucesoId,
+        medida_id: opciones.medidaId ?? null,
         clave: guardado.clave,
         version_archivo: guardado.version,
         huella: guardado.huella,
