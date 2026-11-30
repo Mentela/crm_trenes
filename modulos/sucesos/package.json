@@ -20,6 +20,7 @@
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",
     "@crm/identidad": "workspace:*",
+    "@crm/informes": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "@crm/plazos": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
