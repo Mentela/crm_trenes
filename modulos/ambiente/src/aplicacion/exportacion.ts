@@ -77,6 +77,9 @@ const HIJAS: Record<string, readonly { tabla: string; columna: string }[]> = {
     { tabla: "incidentes_ambientales", columna: "incidente_id" },
   ],
   documentos_pedido_informacion: [{ tabla: "pedidos_informacion", columna: "pedido_id" }],
+  // Los envíos a la AC se ven como su pasivo o su pedido, aunque después se muevan de línea o de ramal.
+  comunicaciones_pasivo: [{ tabla: "pasivos_detectados", columna: "pasivo_detectado_id" }],
+  respuestas_pedido_informacion: [{ tabla: "pedidos_informacion", columna: "pedido_id" }],
 };
 
 /** Catálogos del esquema (aspectos de inspección y tipos de residuo): no son de ninguna empresa y salen enteros. */

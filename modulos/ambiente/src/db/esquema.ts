@@ -599,4 +599,44 @@ export type TablasDeAmbiente = {
     vinculado_por: string;
     vinculado_en: Instante;
   };
+  /** Comunicación a la AC del pasivo preexistente no conocido: inalterable (0012-comunicaciones-a-la-ac.sql). */
+  "ambiente.comunicaciones_pasivo": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    pasivo_detectado_id: string;
+    texto: string;
+    texto_huella: string;
+    fotos: ColumnType<unknown, string, never>;
+    huella: string;
+    enviada_en: Instante;
+    medio: string;
+    referencia: string;
+    aviso_vence_en: Instante;
+    a_tiempo: boolean;
+    registrada_por: string;
+    registrada_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  /** Respuesta a un pedido de información de la AC: inalterable (0012-comunicaciones-a-la-ac.sql). */
+  "ambiente.respuestas_pedido_informacion": {
+    id: string;
+    empresa_id: string;
+    linea: string | null;
+    ramal: string | null;
+    pedido_id: string;
+    texto: string;
+    texto_huella: string;
+    documentos: ColumnType<unknown, string, never>;
+    huella: string;
+    enviada_en: Instante;
+    medio: string;
+    referencia: string;
+    vence_en: Instante;
+    a_tiempo: boolean;
+    registrada_por: string;
+    registrada_en: Instante;
+    conservar_hasta: Fecha;
+  };
 };

@@ -4,6 +4,13 @@
 
 export * from "./accionesCorrectivas.ts";
 export type { DependenciasDeLineaDeBase, Documento, DocumentoNuevo, Foto, FotoNueva } from "./comun.ts";
+export type {
+  ComunicacionALaAc,
+  DocumentoEnviado,
+  FotoDeComunicacion,
+  PedidoDeEnvio,
+  RespuestaALaAc,
+} from "./comunicaciones.ts";
 export * from "./desvios.ts";
 export type { Evidencia as EvidenciaConArchivo, EvidenciaNueva } from "./evidencias.ts";
 export * from "./exportacion.ts";

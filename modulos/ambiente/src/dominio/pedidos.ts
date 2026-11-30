@@ -1,7 +1,7 @@
 // Pedidos de información adicional de la AC sobre la gestión ambiental y social (REQ-AMB-017; contrato 19.6.8: mapas,
 // fotos, convenios, permisos de paso, actas de reuniones, minutas y otros; 24.1.5: la información que pida la AC, en el
-// plazo que fije). El incumplimiento cuesta 1.000 UP por día (anexo IV 5.5): por eso cada pedido abre un reloj. El envío
-// de la respuesta con hora y constancia, que lo cumple, es T1-79.
+// plazo que fije). El incumplimiento cuesta 1.000 UP por día (anexo IV 5.5): por eso cada pedido abre un reloj. Lo
+// cumple el envío de la respuesta con hora y constancia (`comunicaciones.ts`).
 import { calendarioAdministrativo, crearReloj, type EstadoReloj, evaluarReloj, type Plazo } from "@crm/plazos";
 import type { ErrorDeCampo } from "./captura.ts";
 import { instanteValido } from "./pasivosDetectados.ts";
