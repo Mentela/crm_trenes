@@ -32,3 +32,4 @@ Cargar en el plan los seguimientos que dejaron las revisiones de las PR #142 (T1
 ## Notas
 
 - Creada por la sesión del orquestador el 2026-11-30.
+- Revisión de la PR #153 (2026-11-30): se confirmó que el criterio de T1-133 sobre la huella de las fotos calculada por el servidor no se puede cumplir dentro de `modulos/bienes` (hace falta `@crm/archivos` y pasar el almacén desde `apps/api/src/registro.ts`). Como es una PR de plan, la corrección de T1-133 (y de sus criterios de tests, de «única oportunidad» y de la constancia en T1-76/`plan/decisiones.md`) queda para la sesión del orquestador; en esta revisión no se cambió ninguna tarea.
