@@ -15,7 +15,14 @@ describe("páginas que exporta el módulo de sucesos (ADR 0010)", () => {
       ["/", "Tablero", "completo", "leer"],
       ["/nuevo", "Aviso nuevo", "completo", "escribir"],
       ["/$id", "Detalle del suceso", "lectura", "leer"],
+      ["/$id/expediente", "Expediente", "lectura", "leer"],
     ]);
+  });
+
+  it("REQ-SUC-008: el expediente es una página de lectura que la CNRT también ve (técnico 10.2)", () => {
+    const cnrt = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
+    expect(puedeVerPagina(cnrt, pagina("/$id/expediente"))).toBe(true);
+    expect(paginas).not.toContain(pagina("/$id/expediente"));
   });
 
   it("la web monta hoy el aviso nuevo (T1-65); el detalle queda declarado para que lo monte apps/web", () => {
