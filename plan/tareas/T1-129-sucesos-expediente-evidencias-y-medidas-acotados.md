@@ -17,7 +17,7 @@ Cerrar lo que encontraron las revisiones de la PR #142 (T1-29) y de la PR #149 (
 
 Evidencias (`src/aplicacion/evidencias.ts`, `src/http/evidencias.ts`), REQ-SUC-010:
 
-- `verificarExpediente` no carga los archivos enteros en memoria. La huella se calcula por streaming (`createHash` sobre el `Body` del almacén) o se pide al almacén (`ChecksumMode` de S3). Si hace falta, se suma a `@crm/archivos` en otra tarea.
+- `verificarExpediente` no junta los archivos en memoria: lee y verifica de a uno (`almacen.leer` ya compara la huella y está acotado por `tamanoMaximo`), suelta cada contenido antes de leer el siguiente y tiene un tope de archivos y de bytes por verificación (422 con su código al pasarlo). No se cambia `@crm/archivos`: esta tarea no depende de ninguna de `plataforma/archivos` (ver `plan/decisiones.md`). Test del tope.
 - La verificación tiene un tope y un candado por suceso. Una verificación simultánea del mismo suceso se rechaza (409) con `pg_advisory_xact_lock` o el try-lock equivalente. La otra opción es pasarla a un job y devolver el resultado cuando termine. Test de las dos verificaciones simultáneas.
 - La carga de evidencias tiene un límite de frecuencia y de cantidad por usuario y por suceso. Pasado el límite responde 429 con su código. Test.
 - El `bodyLimit` de la ruta de carga sale de `tamanoMaximo` del almacén: base64 ocupa 4/3, más un margen para el resto del cuerpo. Ya no se usa el `LIMITE_DEL_CUERPO` fijo de 64 MiB.
