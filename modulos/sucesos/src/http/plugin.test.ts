@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -31,6 +31,8 @@ describe("montaje del módulo", () => {
     const base = "/sucesos/plan-de-respuesta";
     const suceso = "sucesos.suceso";
     const expediente = "sucesos.expediente";
+    const evidencia = "sucesos.evidencia";
+    const persona = "sucesos.persona";
     const pedido = "sucesos.pedido-de-informe";
     const paso = "sucesos.paso-a-nivel";
     const aviso = "sucesos.aviso";
@@ -59,6 +61,13 @@ describe("montaje del módulo", () => {
       `POST /sucesos/documentos/:id/versiones ${permiso("escribir", expediente)}`,
       `POST /sucesos/documentos/:id/firmas ${permiso("escribir", expediente)}`,
       `GET /sucesos/firmas/:id ${permiso("leer", expediente)}`,
+      `GET /sucesos/evidencias ${permiso("leer", evidencia)}`,
+      `GET /sucesos/:id/evidencias ${permiso("leer", evidencia)}`,
+      `POST /sucesos/:id/evidencias ${permiso("escribir", evidencia)}`,
+      `GET /sucesos/evidencias/:id ${permiso("leer", evidencia)}`,
+      `POST /sucesos/:id/expediente/verificacion ${permiso("leer", expediente)}`,
+      `POST /sucesos/:id/personas ${permiso("escribir", persona)}`,
+      `GET /sucesos/:id/personas/cantidad ${permiso("leer", persona)}`,
       `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,

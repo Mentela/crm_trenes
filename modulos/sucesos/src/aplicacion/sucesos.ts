@@ -8,6 +8,7 @@
 //
 // Datos personales reservados (Ley 25.326): el conductor y el jefe de tren van a `personas_del_suceso`; nunca salen en
 // la respuesta, la auditoría ni los eventos. Acá solo se pregunta si están, para el dato 3 del aviso.
+import type { Almacen } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -72,6 +73,11 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
   consultasDeRed: ConsultasDeRed;
   /** Hábiles administrativos con feriados nacionales (por omisión, sin asuetos cargados). */
   calendario?: Calendario;
+  /**
+   * Almacén con bloqueo de objetos para las evidencias (`crearAlmacen` de @crm/archivos; técnico 8.3.4). Sin él, las
+   * evidencias no se cargan ni se verifican (503).
+   */
+  almacen?: Almacen;
 };
 
 /** Conductor o jefe de tren: dato reservado, con nombre o legajo. */
