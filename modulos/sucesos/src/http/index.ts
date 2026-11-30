@@ -109,6 +109,7 @@ import {
 } from "./esquemasDeSucesos.ts";
 import { rutasDeEvidencias, rutasDePersonas } from "./evidencias.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeIndicadores } from "./indicadores.ts";
 import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
@@ -243,6 +244,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     // --- Tablero de seguimiento y estado de situación de una línea (REQ-SUC-034) ----------------------------------
 
     rutasDelTablero(app, dependencias);
+
+    // --- Indicadores, recurrencia y escenarios de la exposición de referencia (REQ-SUC-035 y REQ-SUC-036) -------
+
+    rutasDeIndicadores(app, dependencias);
 
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 
