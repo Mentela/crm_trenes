@@ -3,7 +3,7 @@ id: T1-41
 titulo: Red ferroviaria: baja del cruce irregular que cierra sucesos, por suscripción al evento
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: bloqueada
+estado: lista
 depende: [T1-11, T1-25]
 requisitos: [REQ-RED-014]
 requiere_humano: false
@@ -31,6 +31,7 @@ Dar de baja con fecha el cruce irregular cuando sucesos informa su cierre, conse
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1).
+- **Desbloqueada por T1-104 (2026-11-30):** el alcance se amplía a `apps/worker/src/composicion.test.ts`, solo para actualizar las dos expectativas que fijan la lista compuesta de suscriptores (línea 44) y el conteo del log de arranque (línea 155). Fundamento: buenas prácticas, los dos lados del contrato cambian en la misma PR (mismo criterio que T1-86). Se parte de `git cherry-pick t1-41-implementacion` si la etiqueta existe en el repositorio local; si no, se rehace según el plan de abajo.
 - **Bloqueada (T1-41):** `pnpm verificar` no puede quedar en verde tocando solo `modulos/red-ferroviaria`. Sumar el suscriptor a `suscriptores` de `src/worker.ts` (lo pide el criterio de aceptación) rompe `apps/worker/src/composicion.test.ts`, que fija la lista compuesta: espera `["ambiente.incidentes-desde-sucesos"]` y recibe `["red-ferroviaria.baja-por-cierre-de-cruce", "ambiente.incidentes-desde-sucesos"]` (línea 44), y espera `suscriptores: 1` en el log de arranque (línea 155; ahora son 2). Es un archivo de `apps/worker`, fuera del alcance de la tarea. Para destrabar: una tarea de `apps/worker` (o permiso para tocarlo en esta) que actualice esas dos expectativas, y después rehacer esta tarea. No hace falta ninguna decisión de arquitectura: no hay ADR nuevo.
 - La implementación completa quedó fuera de la PR (una tarea bloqueada lleva solo este archivo) en el commit local `34babca`, con la etiqueta local `t1-41-implementacion` en el repositorio de la máquina donde corrió el agente (no se pusheó): se puede recuperar con `git cherry-pick t1-41-implementacion` una vez actualizado `apps/worker/src/composicion.test.ts`. Con ese cambio, `modulos/red-ferroviaria` (74 archivos de test, incluidos los nuevos) pasa entero contra la base; lo único rojo de `pnpm verificar` era `composicion.test.ts`. El commit también pasa `REQ-RED-014` a `Estado: hecho` y suma el ejemplo del patrón en `docs/arquitectura.md`.
 - En ese commit, `src/http/plugin.test.ts` del módulo cambia su caso «el worker recibe las listas de suscriptores y tareas del módulo, vacías por ahora»: afirmaba un estado provisorio que esta tarea termina (ahora la lista tiene el suscriptor de la baja). No es aflojarlo: sigue fijando la lista exacta.

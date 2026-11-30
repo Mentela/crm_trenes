@@ -16,7 +16,8 @@ Completar en la API lo que T1-86 deja listo en identidad: sin la empresa concesi
 ## Criterio de aceptación
 
 - `apps/api/src/arranque.ts` pasa `empresaConcesionaria` (de `CONCESION_EMPRESA`) a `crearVerificador`; test de arranque: un token de administración de la concesionaria entra y uno de otra empresa no.
-- `apps/api/src/auditoria.ts` usa el `motivo` y el `momento` que expone T1-86 al auditar el uso de una ruta de administración o de datos reservados.
+- `apps/api/src/auditoria.ts` usa el `motivo` y el `momento` que expone T1-86 al auditar el uso de una ruta de administración o de datos reservados, y registra una escritura como escritura (no como `consulta`).
+- Un token válido con un rol reservado que no corresponde (otra empresa, o sin `empresaConcesionaria` configurada) recibe **403** con un código propio (`rol-reservado-no-habilitado`), no 401: no es una sesión vencida. Test de la ruta. La web lo muestra en T1-109.
 
 ## Fuentes
 
@@ -25,4 +26,5 @@ Completar en la API lo que T1-86 deja listo en identidad: sin la empresa concesi
 
 ## Notas
 
+- Ampliada por T1-104 (2026-11-30) con los seguimientos de la revisión de la PR #116 (sesión de revisión): el 401 hacía que la web mostrara «Tu sesión venció» en bucle. Mientras no esté hecha, no asignar roles reservados en Keycloak.
 - Creada por T1-97 (2026-11-28), con los seguimientos de la revisión de la etapa 1 que el dueño mandó resolver ateniéndose al pliego.

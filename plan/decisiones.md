@@ -24,9 +24,13 @@ Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-huma
 | 2026-11-28 | Roles reservados en la web (T1-86) | El alcance de T1-86 se amplía a `plataforma/ui/src/sesion` para mantener el test espejo REQ-PLA-006 | Buenas prácticas: los dos lados del contrato cambian en la misma PR | T1-86 |
 | 2026-11-28 | Contrato de eventos y designaciones (ADR 0012) | Aceptado | Decisión de Lorenzo | ADR 0012 |
 | 2026-11-28 | Resolución de la AC sin presentación previa (T1-95) | La base rechaza resolver una versión que no se presentó por el CRM | Decisión de Lorenzo | T1-95 |
+| 2026-11-30 | T1-41 bloqueada por el test de composición del worker | Se amplía su alcance a `apps/worker/src/composicion.test.ts` (solo las dos expectativas de la lista compuesta) | Buenas prácticas: los dos lados del contrato cambian en la misma PR (como T1-86) | T1-41 |
+| 2026-11-30 | Rol reservado no habilitado en la API | 403 con código `rol-reservado-no-habilitado` en lugar de 401 | Buenas prácticas: RFC 9110, 401 es falta de autenticación válida y 403 es autenticado sin permiso | T1-103, T1-109 |
 
 ## Pendientes de revisar
 
 | Fecha | Tema | Qué se eligió mientras tanto | Por qué queda pendiente | Dónde |
 | --- | --- | --- | --- | --- |
 | 2026-11-28 | Variables `CONCESION_*` del worker | Sin cambio: `infra/` es archivo de control | Lo tiene que hacer una persona | T1-62 (Notas) |
+| 2026-11-28 | «Eximición en riesgo» del pasivo ambiental (T1-79) | Solo se marca; no pasa el pasivo a cargo del concesionario | El implementador no encontró el artículo que define el efecto | T1-79 (Notas) |
+| 2026-11-28 | Test «crear y borrar una base en menos de 1 s» (`plataforma/db/src/plantilla.test.ts`) | Sin cambio | Falla bajo carga compartida, sin relación con las PR; decidir si el límite es requisito o se mide en otro lado | REQ-PLA-002 |
