@@ -75,14 +75,28 @@ const pasivoDeLaBase = (usuario: Usuario, cambios: Record<string, unknown> = {})
     ...cambios,
   });
 
-/** Congela la línea de base de Belgrano de la empresa y, si se pide, la AC la aprueba. */
+/**
+ * Congela la línea de base de Belgrano de la empresa y, si se pide, la presenta a la AC y la AC la resuelve (la AC solo
+ * resuelve lo que se le presentó por el CRM: decisión de dominio del 2026-11-28, T1-95).
+ */
 async function lineaDeBase(usuario: Usuario, resultado: "aprobada" | "observada" | null = "aprobada") {
   const version = await crear(usuario, VERSIONES, { linea: "belgrano" });
   if (resultado === null) return version;
+  const presentada = await crear(
+    usuario,
+    `${VERSIONES}/${version.id}/presentacion`,
+    {
+      presentadaEn: "2027-02-04T10:00:00-03:00",
+      medio: "mesa_de_entradas",
+      referencia: "Nota 1/2027",
+      version: version.version,
+    },
+    200,
+  );
   return crear(
     usuario,
     `${VERSIONES}/${version.id}/acto-de-la-ac`,
-    { resultado, fecha: "2027-02-05", referencia: "Nota CNRT 77/2027", version: version.version },
+    { resultado, fecha: "2027-02-05", referencia: "Nota CNRT 77/2027", version: presentada.version },
     200,
   );
 }
