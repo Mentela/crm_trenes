@@ -279,8 +279,8 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
           summary: "Registro del convenio de circulación firmado de una solicitud aprobada (REQ-ACC-005)",
           description:
             "Firmado por las dos partes, con las cláusulas de acceso, seguridad y mantenimiento, peaje y resolución " +
-            "de conflictos y la versión del modelo. Cumple el reloj de 60 días; firmado en la transición, rige desde " +
-            "la TdP. No se modifica.",
+            "de conflictos y la versión del modelo que rige a la fecha de la firma (aprobada o utilizable por " +
+            "silencio). Cumple el reloj de 60 días; firmado en la transición, rige desde la TdP. No se modifica.",
           tags: TAGS,
           body: nuevoConvenio,
           response: { 201: convenio, ...erroresDeEscritura },
@@ -418,8 +418,11 @@ function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcce
         summary: `Presentación de un borrador del ${nombre.toLowerCase()} ante la AR, con fecha y constancia`,
         description:
           documento === "convenio_modelo"
-            ? "Abre el reloj de 15 días hábiles de la AR (técnico 5.4.2.3). Reemplaza a la presentada pendiente."
-            : "Reemplaza a la presentada pendiente.",
+            ? "Abre el reloj de 15 días hábiles de la AR (técnico 5.4.2.3). Reemplaza a la presentada pendiente. " +
+              "Con `correccion` solo corrige su fecha (mismo título, referencia y cambios), y responde 409 si la " +
+              "pendiente ya tiene convenios firmados."
+            : "Reemplaza a la presentada pendiente. Con `correccion` solo corrige su fecha (mismo título, referencia " +
+              "y cambios).",
         tags: TAGS,
         params: parametroId,
         body: presentacion,

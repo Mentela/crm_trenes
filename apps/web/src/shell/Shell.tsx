@@ -11,6 +11,7 @@ import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts"
 import { textoDelPie } from "../logica/pie.ts";
 import { EstadoDeConexion } from "../pwa/avisos.tsx";
 import { colaDeLaWeb } from "../pwa/cola.ts";
+import { AvisoDeRolNoHabilitado } from "../sesion/AvisoDeRolNoHabilitado.tsx";
 import { HojaDeAtajos } from "./Ayuda.tsx";
 import { Cabecera } from "./Cabecera.tsx";
 import { Lateral } from "./Lateral.tsx";
@@ -188,6 +189,7 @@ function Marco() {
           comandosAbierto={comandosAbierto}
           alAbrirComandos={() => setComandosAbierto(true)}
         />
+        <AvisoDeRolNoHabilitado />
         <EstadoDeConexion cola={colaDeLaWeb} />
         <main id="contenido" className="marco__contenido" data-ancho={ancho} tabIndex={-1}>
           <Outlet />

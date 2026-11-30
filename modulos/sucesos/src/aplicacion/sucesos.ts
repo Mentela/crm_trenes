@@ -48,6 +48,7 @@ import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpedi
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
+import { exigirLegajoDelArrollamiento, registrarArrollamientoSiCorresponde } from "./arrollamientos.ts";
 import {
   actorDe,
   camposCambiados,
@@ -520,6 +521,13 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
     .where("p.suceso_id", "=", f.id)
     .orderBy("p.id")
     .execute();
+  // Las demandas y reclamos siguen corriendo con el plazo de su convenio (REQ-SUC-029).
+  const demandas = await trx
+    .selectFrom("sucesos.demandas_del_suceso")
+    .select(["id", "recibida_en", "plazo", "aviso_enviado_en"])
+    .where("suceso_id", "=", f.id)
+    .orderBy("id")
+    .execute();
   const relojes = relojesDelSuceso(
     {
       clase: f.clase,
@@ -534,6 +542,12 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
         id: p.id,
         notificadoEn: new Date(p.notificado_en),
         descargoEn: p.recibido_en ? new Date(p.recibido_en) : null,
+      })),
+      demandas: demandas.map((d) => ({
+        id: d.id,
+        recibidaEn: new Date(d.recibida_en),
+        plazo: d.plazo,
+        avisoEn: d.aviso_enviado_en ? new Date(d.aviso_enviado_en) : null,
       })),
     },
     deps.calendario ?? calendarioAdministrativo(),
@@ -649,6 +663,8 @@ export async function registrarSuceso(
     }
     // SO-PE-001 V.3.3.2 a V.3.3.4: un accidente en un paso a nivel abre la orden de relevamiento (REQ-SUC-032).
     await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // CCT LF art. 34: un arrollamiento con el conductor identificado abre su seguimiento en personal (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }
@@ -797,6 +813,15 @@ export async function editarSuceso(
     if (!fila) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(fila));
     if (cambios.version !== fila.version) throw versionCambiada();
+    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más; la base también lo rechaza.
+    if (fila.estado === "cerrado") {
+      throw new ErrorDeDominio({
+        codigo: "conflicto",
+        titulo: "El suceso está cerrado",
+        estado: 409,
+        detalle: "Un suceso cerrado no se edita",
+      });
+    }
 
     const anterior = sucesoDe(fila);
     const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;
@@ -832,7 +857,10 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (conductor) {
+      await exigirLegajoDelArrollamiento(trx, id, conductor.legajo ?? null);
+      await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    }
     if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
 
     const intermedio = sucesoDe(await leerFila(trx, id));
@@ -864,6 +892,8 @@ export async function editarSuceso(
     });
     // Una reclasificación puede dejar ver que fue en un paso a nivel (REQ-SUC-032).
     await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // O un arrollamiento, o completar el legajo del conductor (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }

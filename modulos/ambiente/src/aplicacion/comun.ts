@@ -4,12 +4,14 @@ import type { Almacen } from "@crm/archivos";
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, nuevoId, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { Calendario } from "@crm/plazos";
 import { type Conexion, type Coordenadas, kmACoordenada, ramalSinEje } from "@crm/red";
 import type { FotoPublicada, OrigenDeCaptura } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import type { Captura, DatosDelDispositivo } from "../dominio/captura.ts";
 import { TIPOS_DE_DOCUMENTO } from "../dominio/documentos.ts";
 import { type Concesion, fechaArgentina } from "../dominio/lineaDeBase.ts";
+import { CALENDARIO_ADMINISTRATIVO_POR_DEFECTO } from "../dominio/pasivosDetectados.ts";
 
 export type Db = Kysely<TablasDeAmbiente>;
 export type Trx = Transaction<TablasDeAmbiente>;
@@ -33,7 +35,17 @@ export type DependenciasDeLineaDeBase = {
    * el asesor.
    */
   plazoDeRespuestaDeReclamosDias?: number;
+  /**
+   * Calendario de hábiles administrativos (`calendarioAdministrativo` de @crm/plazos, con los feriados puente y asuetos
+   * cargados por año) para los relojes en días hábiles: el aviso del preexistente no conocido (REQ-AMB-007) y los
+   * pedidos de la AC (REQ-AMB-017). Si no se pasa, solo los feriados nacionales.
+   */
+  calendarioAdministrativo?: Calendario;
 };
+
+/** El calendario de hábiles administrativos de las dependencias, o el de los feriados nacionales. */
+export const calendarioDe = (deps: DependenciasDeLineaDeBase): Calendario =>
+  deps.calendarioAdministrativo ?? CALENDARIO_ADMINISTRATIVO_POR_DEFECTO;
 
 /** Una foto tal como llega al caso de uso: su contenido y lo que mandó el dispositivo que la tomó. */
 export type FotoNueva = { tipo: string; contenido: Uint8Array; dispositivo?: DatosDelDispositivo | undefined };

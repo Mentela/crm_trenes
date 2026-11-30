@@ -23,6 +23,11 @@ export type Concesion = {
    * así que la tarea de alertas las mira siempre, además de las que ya tienen algún registro del plan.
    */
   obligadasAlPlan?: readonly { empresa: string; linea: string }[];
+  /**
+   * Fecha de remisión del registro semestral (REQ-SUC-014; el contrato no la fija: «Interpretación: validar con el
+   * asesor»): días corridos desde el cierre del semestre (por omisión, 30) y días antes en que avisa (por omisión, 10).
+   */
+  registroSemestral?: { diasParaRemitir?: number; avisoDiasAntes?: number };
 };
 
 export type DependenciasDelPlan = {

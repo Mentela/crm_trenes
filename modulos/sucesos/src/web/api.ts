@@ -21,21 +21,50 @@ async function problemaDe(respuesta: Response): Promise<Problema> {
   }
 }
 
-/** Los ramales por línea que el usuario puede ver (los filtra la API de la red por su alcance). */
-export async function obtenerRamales(senal?: AbortSignal, cliente: Pedir = pedir): Promise<RamalesPorLinea> {
+export type OpcionesDeLectura = {
+  senal?: AbortSignal | undefined;
+  cliente?: Pedir;
+  /** Lo que se dice con un 403, si la lectura tiene un motivo propio. */
+  prohibido?: string;
+  /** POST para una consulta que no cambia datos pero se pide así (la verificación de huellas, REQ-SUC-010). */
+  metodo?: "POST";
+};
+
+async function pedirLectura(
+  ruta: string,
+  { senal, cliente = pedir, prohibido, metodo }: OpcionesDeLectura,
+  ausente: boolean,
+) {
   let respuesta: Response;
   try {
-    respuesta = await cliente("/api/red/ramales", { signal: senal ?? null });
+    respuesta = await cliente(ruta, { signal: senal ?? null, ...(metodo && { method: metodo }) });
   } catch (error) {
     if ((error as { name?: string }).name === "AbortError") throw error;
     throw new ErrorDeApi(0, mensajeDeError(0));
   }
+  if (ausente && respuesta.status === 404) return null;
   if (!respuesta.ok) {
     const problema = await problemaDe(respuesta);
-    throw new ErrorDeApi(respuesta.status, mensajeDeError(respuesta.status, problema.detail ?? problema.title));
+    const mensaje =
+      respuesta.status === 403 && prohibido
+        ? prohibido
+        : mensajeDeError(respuesta.status, problema.detail ?? problema.title);
+    throw new ErrorDeApi(respuesta.status, mensaje);
   }
-  return (await respuesta.json()) as RamalesPorLinea;
+  return (await respuesta.json()) as unknown;
 }
+
+/** Una lectura con `pedir`: el JSON si responde bien; si no, un `ErrorDeApi` con el mensaje para la persona. */
+export const leer = async <T>(ruta: string, opciones: OpcionesDeLectura = {}) =>
+  (await pedirLectura(ruta, opciones, false)) as T;
+
+/** Como `leer`, pero un 404 es «todavía no existe» (la normalización, el convenio) y devuelve `null`. */
+export const leerSiExiste = async <T>(ruta: string, opciones: OpcionesDeLectura = {}) =>
+  (await pedirLectura(ruta, opciones, true)) as T | null;
+
+/** Los ramales por línea que el usuario puede ver (los filtra la API de la red por su alcance). */
+export const obtenerRamales = (senal?: AbortSignal, cliente: Pedir = pedir) =>
+  leer<RamalesPorLinea>("/api/red/ramales", { senal, cliente });
 
 /** Lo que devuelve la API del suceso recién registrado o informado (lo que usa la pantalla). */
 export type SucesoRegistrado = {

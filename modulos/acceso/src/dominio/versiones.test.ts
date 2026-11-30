@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   atrasoDesdeLaTdP,
   erroresDeAprobacion,
+  erroresDeCorreccion,
   erroresDeNuevaVersion,
   erroresDePresentacion,
   erroresDeRespuesta,
   necesitaAjuste,
   silencioDeLaAR,
   vencimientoDelSilencio,
+  vigenteALaFecha,
 } from "./versiones.ts";
 
 describe("silencio de la AR sobre el convenio modelo (técnico 5.4.2.3)", () => {
@@ -209,16 +211,104 @@ describe("presentación que reemplaza a la pendiente (técnico 5.4.2.3)", () => 
 
 describe("convenios firmados con una versión utilizable por silencio (técnico 5.4.2.3)", () => {
   it("REQ-ACC-005: firmado con una versión utilizable por silencio, no se ajusta a una aprobada anterior; sí a una posterior", () => {
-    const firmadoCon = { id: "ver_b", numero: 2, aprobadaEl: null, utilizablePorSilencio: true };
-    expect(necesitaAjuste({ firmadoCon, aprobado: { id: "ver_a", numero: 1 }, conAdenda: false })).toBe(false);
-    expect(necesitaAjuste({ firmadoCon, aprobado: { id: "ver_c", numero: 3 }, conAdenda: false })).toBe(true);
+    // Utilizable por silencio desde el 3 de julio y firmado el 5: las aprobaciones se ordenan por fecha.
+    const firmadoCon = { id: "ver_b", aprobadaEl: null, utilizableDesde: "2026-07-03" };
+    const firmadoEl = "2026-07-05";
+    const anterior = { id: "ver_a", aprobadaEl: "2026-06-19" };
+    expect(necesitaAjuste({ firmadoCon, firmadoEl, aprobado: anterior, conAdenda: false })).toBe(false);
+    expect(
+      necesitaAjuste({ firmadoCon, firmadoEl, aprobado: { id: "ver_c", aprobadaEl: "2026-07-20" }, conAdenda: false }),
+    ).toBe(true);
     // Sin el silencio cumplido, la versión firmada nunca rigió: se ajusta a la aprobada, aunque sea anterior.
+    for (const utilizableDesde of [null, "2026-07-06"]) {
+      expect(
+        necesitaAjuste({
+          firmadoCon: { ...firmadoCon, utilizableDesde },
+          firmadoEl,
+          aprobado: anterior,
+          conAdenda: false,
+        }),
+      ).toBe(true);
+    }
+  });
+});
+
+describe("convenios a ajustar según las fechas (técnico 5.4.2.3)", () => {
+  it("REQ-ACC-005: firmado con una versión utilizable por silencio, se ajusta a la aprobada solo si se aprobó después de la firma", () => {
+    const firmadoCon = { id: "ver_v2", aprobadaEl: null };
+    // A: la 3 se aprobó antes de que se firmara con la 2, utilizable por silencio.
     expect(
       necesitaAjuste({
-        firmadoCon: { ...firmadoCon, utilizablePorSilencio: false },
-        aprobado: { id: "ver_a", numero: 1 },
+        firmadoCon,
+        firmadoEl: "2026-07-10",
+        aprobado: { id: "ver_v3", aprobadaEl: "2026-06-12" },
+        conAdenda: false,
+      }),
+    ).toBe(false);
+    // B: se firmó con la 3 y después se aprobó la 2, de número menor.
+    expect(
+      necesitaAjuste({
+        firmadoCon: { id: "ver_v3", aprobadaEl: null },
+        firmadoEl: "2026-07-03",
+        aprobado: { id: "ver_v2", aprobadaEl: "2026-07-08" },
         conAdenda: false,
       }),
     ).toBe(true);
+    // El mismo día de la firma ya regía.
+    expect(
+      necesitaAjuste({
+        firmadoCon,
+        firmadoEl: "2026-07-10",
+        aprobado: { id: "ver_v3", aprobadaEl: "2026-07-10" },
+        conAdenda: false,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("versión del modelo vigente a una fecha (técnico 5.4.2.3)", () => {
+  const presentada = {
+    presentadaEl: "2026-06-10",
+    silencioVenceEl: "2026-07-02",
+    aprobadaEl: null,
+    reemplazadaEl: null,
+    respuesta: null,
+  };
+
+  it("REQ-ACC-005: rige la aprobada desde su aprobación y la utilizable por silencio desde el día siguiente al vencimiento, hasta que la reemplazan", () => {
+    expect(vigenteALaFecha({ ...presentada, presentadaEl: null, silencioVenceEl: null }, "2026-07-10")).toBe(false);
+    expect(vigenteALaFecha(presentada, "2026-07-02")).toBe(false);
+    expect(vigenteALaFecha(presentada, "2026-07-03")).toBe(true);
+    const reemplazada = { ...presentada, reemplazadaEl: "2026-07-06" };
+    expect(vigenteALaFecha(reemplazada, "2026-07-05")).toBe(true);
+    expect(vigenteALaFecha(reemplazada, "2026-07-06")).toBe(false);
+    const aprobada = { ...presentada, aprobadaEl: "2026-06-20" };
+    expect(vigenteALaFecha(aprobada, "2026-06-19")).toBe(false);
+    expect(vigenteALaFecha(aprobada, "2026-06-20")).toBe(true);
+    expect(vigenteALaFecha({ ...aprobada, reemplazadaEl: "2026-08-01" }, "2026-08-01")).toBe(false);
+    // Del procedimiento (sin silencio) rige solo la aprobada.
+    expect(vigenteALaFecha({ ...presentada, silencioVenceEl: null }, "2026-07-10")).toBe(false);
+  });
+
+  it("REQ-ACC-005: una observada o rechazada en plazo nunca rige; una respuesta tardía la deja de hacer regir desde la respuesta", () => {
+    const enPlazo = { ...presentada, respuesta: { resultado: "observada" as const, respondidaEl: "2026-06-30" } };
+    expect(vigenteALaFecha(enPlazo, "2026-07-10")).toBe(false);
+    const tardia = { ...presentada, respuesta: { resultado: "rechazada" as const, respondidaEl: "2026-07-08" } };
+    expect(vigenteALaFecha(tardia, "2026-07-07")).toBe(true);
+    expect(vigenteALaFecha(tardia, "2026-07-08")).toBe(false);
+  });
+});
+
+describe("corrección de la fecha de una presentación pendiente (técnico 5.4.2.3)", () => {
+  const pendiente = { titulo: "Modelo", referencia: "EX-1", cambios: "Peaje" };
+  it("REQ-ACC-003: la versión correctora tiene el mismo título, referencia y cambios que la pendiente", () => {
+    expect(erroresDeCorreccion(pendiente, pendiente)).toEqual([]);
+    for (const distinta of [
+      { ...pendiente, titulo: "Otro" },
+      { ...pendiente, referencia: "EX-2" },
+      { ...pendiente, cambios: null },
+    ]) {
+      expect(erroresDeCorreccion(distinta, pendiente).map((e) => e.campo)).toEqual(["correccion"]);
+    }
   });
 });

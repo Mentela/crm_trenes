@@ -120,7 +120,9 @@ export async function prepararEntorno(opciones: {
   }
   const base = await crearBaseDePrueba<TablasDeSucesos>();
   const raiz = path.resolve(import.meta.dirname, "../../..");
-  const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "sucesos"].includes(f.esquema));
+  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
+    ["auditoria", "eventos", "informes", "sucesos"].includes(f.esquema),
+  );
   await base.migrar(fuentes);
   // Con la credencial dueña, como los demás módulos: auditoría y eventos todavía no otorgan nada a crm_app (ADR 0011).
   // Que la aplicación no borre ni altere lo inalterable lo prueban `db/*.test.ts` como crm_app.
