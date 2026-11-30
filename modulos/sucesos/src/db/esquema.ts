@@ -8,6 +8,7 @@ import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
+import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "../dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
@@ -474,5 +475,52 @@ export type TablasDeSucesos = {
   "sucesos.alertas_de_medida": DelSuceso & {
     medida_id: string;
     avisado_en: Automatico;
+  };
+  /**
+   * Daño por terceros, uno por suceso (0013, T1-31; REQ-SUC-027; contrato 9.3.3): la reconstrucción solo avanza y la
+   * planilla /04 firmada no cambia.
+   */
+  "sucesos.danos_de_terceros": DelSuceso & {
+    descripcion: string;
+    reconstruccion: ColumnType<EstadoDeReconstruccion, EstadoDeReconstruccion | undefined, EstadoDeReconstruccion>;
+    reconstruccion_iniciada_en: InstanteOpcional;
+    reconstruccion_cerrada_en: InstanteOpcional;
+    planilla_inicio: InstanteOpcional;
+    planilla_fin: InstanteOpcional;
+    firmado_por: Opcional<string>;
+    firmado_en: InstanteOpcional;
+    huella: Opcional<string>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Un bien afectado por el daño, por ramal y km (0013). Inalterable. */
+  "sucesos.bienes_afectados_del_dano": DelSuceso & {
+    dano_id: string;
+    tipo: TipoDeBien;
+    descripcion: string;
+    ramal: string;
+    km: Numero;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Un renglón de la planilla SO-PE-001/04 (0013): importes como texto con dos decimales. Inalterable. */
+  "sucesos.costos_del_dano": DelSuceso & {
+    dano_id: string;
+    area: AreaDeLaPlanilla;
+    rubro: string;
+    cantidad: Numero;
+    unidad: string;
+    precio_unitario: Numero;
+    total: Numero;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Arrollamiento con el conductor identificado, uno por suceso (0013; REQ-SUC-026). Inalterable. */
+  "sucesos.arrollamientos_del_suceso": DelSuceso & {
+    persona_id: string;
+    registrado_por: string;
+    registrado_en: Automatico;
   };
 };

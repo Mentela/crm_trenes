@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -38,6 +38,8 @@ describe("montaje del módulo", () => {
     const aviso = "sucesos.aviso";
     const contacto = "sucesos.contacto-de-emergencia";
     const recurso = "sucesos.recurso-de-auxilio";
+    const dano = "sucesos.dano-de-terceros";
+    const arrollamiento = "sucesos.arrollamiento";
     const normalizacion = "sucesos.normalizacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
@@ -82,6 +84,18 @@ describe("montaje del módulo", () => {
       `POST /sucesos/medidas/:id/evidencias ${permiso("escribir", "sucesos.medida")}`,
       `POST /sucesos/medidas/:id/cumplimiento ${permiso("escribir", "sucesos.medida")}`,
       `POST /sucesos/medidas/:id/verificacion ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/danos ${permiso("leer", dano)}`,
+      `POST /sucesos/:id/dano ${permiso("escribir", dano)}`,
+      `GET /sucesos/:id/dano ${permiso("leer", dano)}`,
+      `GET /sucesos/danos/:id ${permiso("leer", dano)}`,
+      `POST /sucesos/danos/:id/bienes ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/costos ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/planilla/firma ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/reconstruccion ${permiso("escribir", dano)}`,
+      `GET /sucesos/arrollamientos ${permiso("leer", arrollamiento)}`,
+      `POST /sucesos/:id/arrollamiento ${permiso("escribir", arrollamiento)}`,
+      `GET /sucesos/:id/arrollamiento ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/arrollamientos/:id ${permiso("leer", arrollamiento)}`,
       `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
       `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,

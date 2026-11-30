@@ -183,7 +183,7 @@ async function leerInformeDe(db: Db | Trx, informeId: string): Promise<InformeDe
 }
 
 /** JSON con las claves ordenadas: el mismo informe da siempre la misma huella. */
-function canonico(valor: unknown): string {
+export function canonico(valor: unknown): string {
   if (Array.isArray(valor)) return `[${valor.map(canonico).join(",")}]`;
   if (valor && typeof valor === "object") {
     const entradas = Object.entries(valor as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
