@@ -43,7 +43,9 @@ export const erroresDeLectura = {
 export const erroresDeEscritura = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
-  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario (separación de funciones)"),
+  403: problema(
+    "Ningún rol permite escribir, o el usuario no es el concesionario de la empresa de la decisión (separación de funciones)",
+  ),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
   409: problema("Otra persona lo cambió (versión vieja) o la línea ya tiene su decisión"),
   422: problema("Datos inválidos (todas las faltas en `errores`)"),

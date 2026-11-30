@@ -241,12 +241,25 @@ function validarComunicacion(
   );
 }
 
+/**
+ * Quién puede dar de alta la transición de una línea, antes de mirar el resto del cuerpo: la empresa es la del
+ * usuario, nunca la del cuerpo; la línea tiene que estar en su alcance (404 si no) y el usuario tiene que ser el
+ * concesionario (403). La ruta lo llama antes de validar el esquema (`preValidation`), así quien no puede registrar no
+ * se entera de qué datos se aceptan (OWASP API Security Top 10 2023, API5: autorización antes que la entrada).
+ */
+export function exigirPermisoDeAlta(usuario: Usuario, linea: unknown): void {
+  const empresa = usuario.empresa;
+  exigir(usuario, "escribir", { tipo: TIPO, empresa, ...(typeof linea === "string" ? { linea } : {}) });
+  exigirConcesionario(usuario, empresa);
+}
+
 /** Alta de la transición de una línea, con su decisión si ya la tomó (REQ-TRA-002). */
 export async function registrarDecision(
   deps: DependenciasDeTrafico,
   usuario: Usuario,
   entrada: NuevaDecision,
 ): Promise<Decision> {
+  exigirPermisoDeAlta(usuario, entrada.linea);
   const datos = normalizar({
     linea: entrada.linea,
     firmaDelContrato: entrada.firmaDelContrato,
@@ -257,11 +270,8 @@ export async function registrarDecision(
     fundamento: entrada.fundamento ?? null,
   });
   exigirSinErrores(erroresDeDecision(datos));
-  // La empresa es la del usuario, nunca la del cuerpo; la línea tiene que estar en su alcance.
   const empresa = usuario.empresa;
   const id = nuevoId("dst");
-  exigir(usuario, "escribir", alcanceDe({ id, empresa_id: empresa, linea: datos.linea }));
-  exigirConcesionario(usuario);
 
   return enTransaccion(deps.db, async (trx) => {
     await conflictoSiDuplicado(
@@ -359,7 +369,7 @@ export async function editarDecision(
     const fila = await consultaDeDecisiones(trx).where("d.id", "=", id).forUpdate().executeTakeFirst();
     if (!fila) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(fila));
-    exigirConcesionario(usuario);
+    exigirConcesionario(usuario, fila.empresa_id);
     if (cambios.version !== fila.version) throw versionCambiada();
 
     const antes = datosDe(fila);
@@ -430,7 +440,7 @@ export async function registrarComunicacion(
   const fila = await consultaDeDecisiones(deps.db).where("d.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "escribir", alcanceDe(fila));
-  exigirConcesionario(usuario);
+  exigirConcesionario(usuario, fila.empresa_id);
   if (entrada.version !== fila.version) throw versionCambiada();
   const datos: DatosDeComunicacion = { comunicadaEl: entrada.comunicadaEl, referencia: entrada.referencia.trim() };
   // Antes de subir la constancia, para no dejar en el almacén una que no se va a registrar.
@@ -448,6 +458,7 @@ export async function registrarComunicacion(
     const actual = await consultaDeDecisiones(trx).where("d.id", "=", id).forUpdate().executeTakeFirst();
     if (!actual) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(actual));
+    exigirConcesionario(usuario, actual.empresa_id);
     if (actual.version !== entrada.version) throw versionCambiada();
     // Con la decisión bloqueada: otra comunicación pudo registrarse mientras se subía la constancia.
     validarComunicacion(deps, datosDe(actual), datos, await ultimaComunicadaEl(trx, id));
