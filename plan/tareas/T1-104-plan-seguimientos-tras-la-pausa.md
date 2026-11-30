@@ -17,7 +17,7 @@ Registrar en el plan lo que quedó abierto en las revisiones de las PR #116, #12
 
 - T1-41 vuelve a `lista` con el alcance ampliado a `apps/worker/src/composicion.test.ts`.
 - T1-103 suma el 403 para un rol reservado no habilitado y la auditoría de escrituras.
-- Tareas nuevas: T1-105 a T1-110.
+- Tareas nuevas: T1-105 a T1-111.
 - `plan/decisiones.md` suma las decisiones y los pendientes.
 - `pnpm tareas` y `pnpm trazabilidad` pasan.
 
