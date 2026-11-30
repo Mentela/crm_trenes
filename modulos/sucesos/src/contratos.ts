@@ -74,6 +74,7 @@ export const EVENTOS_DE_SUCESOS = {
   convenioDePasajerosVinculado: { tipo: "sucesos.convenio-de-pasajeros-vinculado", version: 1 },
   demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
+  alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
 } as const;
 
 /**
@@ -593,3 +594,22 @@ export type EventoConvenioDePasajerosVinculado = Evento<
 >;
 export type EventoDemandaRegistrada = Evento<"sucesos.demanda-registrada", DatosDemandaRegistrada>;
 export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemandaAvisada>;
+
+/**
+ * `sucesos.alerta-de-remision` (REQ-SUC-018 y REQ-SUC-014): el parte de un día venció sin enviarse, o el registro de un
+ * semestre está por vencer o vencido sin remitir a la CNRT. Una sola vez por empresa, línea, documento, período y
+ * estado.
+ */
+export type DatosAlertaDeRemision = {
+  empresaId: string;
+  linea: string;
+  documento: "parte_diario" | "registro_semestral";
+  /** El día del parte (`AAAA-MM-DD`) o el número del semestre de la concesión, como texto. */
+  periodo: string;
+  estado: "sin_enviar" | "por_vencer" | "vencido";
+  /** ISO 8601: último instante para remitirlo. */
+  vence: string;
+  avisadaEn: string;
+};
+
+export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;

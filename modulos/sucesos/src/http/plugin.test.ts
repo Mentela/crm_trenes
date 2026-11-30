@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -44,6 +44,8 @@ describe("montaje del módulo", () => {
     const demanda = "sucesos.demanda";
     const normalizacion = "sucesos.normalizacion";
     const situacion = "sucesos.estado-de-situacion";
+    const parte = "sucesos.parte-diario";
+    const registro = "sucesos.registro-semestral";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
@@ -64,6 +66,9 @@ describe("montaje del módulo", () => {
       `GET /sucesos/indicadores ${permiso("leer", suceso)}`,
       `GET /sucesos/escenarios-de-peaje ${permiso("leer", suceso)}`,
       `GET /sucesos/:id/recurrencia ${permiso("leer", suceso)}`,
+      `GET /sucesos/parte-diario ${permiso("leer", parte)}`,
+      `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
+      `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
