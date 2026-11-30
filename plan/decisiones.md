@@ -27,6 +27,7 @@ Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-huma
 | 2026-11-30 | T1-41 bloqueada por el test de composición del worker | Se amplía su alcance a `apps/worker/src/composicion.test.ts` (solo las dos expectativas de la lista compuesta) | Buenas prácticas: los dos lados del contrato cambian en la misma PR (como T1-86) | T1-41 |
 | 2026-11-30 | Rol reservado no habilitado en la API | 403 con código `rol-reservado-no-habilitado` en lugar de 401 | Buenas prácticas: RFC 9110, 401 es falta de autenticación válida y 403 es autenticado sin permiso | T1-112, T1-113, T1-109, T1-103 |
 | 2026-11-30 | Quién cambia el 401 por el 403 del rol reservado (revisión de la PR #126) | El 403 lo lanza `plataforma/identidad` en T1-112 (humana); el contrato lo fijan los consumidores automáticos T1-113 (`@crm/ui`: cliente y cola, que retiene los pedidos) y T1-109 (`apps/web`), y T1-112 y T1-103 dependen de ellos | Buenas prácticas: un solo módulo por tarea; T0-30 inst. 9 (ninguna automática depende de una humana); ADR 0012 §1 aplicado por analogía | T1-112, T1-113, T1-109, T1-103 |
+| 2026-11-30 | Seguimiento de la pantalla de sucesos (revisión de la PR #140) | La pantalla del aviso se corrige en `modulos/sucesos` (T1-131), con el alcance ampliado a la aserción de `apps/web/e2e/sucesos.spec.ts`. La API de prueba va aparte en `apps/web` (T1-132) | Buenas prácticas: los dos lados del contrato cambian en la misma PR (como T1-41 y T1-86); un solo módulo por tarea para lo demás | T1-131, T1-132 |
 
 ## Pendientes de revisar
 
