@@ -54,6 +54,7 @@ test("la shell abre en el panorama con las etapas y el estado del servidor", asy
 });
 
 test("la navegación por módulo lleva a la página del módulo y marca el actual", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await page.goto("/");
   if (esTelefono(page)) {
     await expect(page.getByRole("navigation", { name: "Módulos" })).toHaveCount(0);
@@ -61,25 +62,25 @@ test("la navegación por módulo lleva a la página del módulo y marca el actua
     const panel = page.getByRole("dialog", { name: "Menú" });
     await expect(panel).toBeVisible();
     await sinViolacionesDeAxe(page);
-    await panel.getByRole("link", { name: /Sucesos y emergencias/ }).click();
+    await panel.getByRole("link", { name: /Integración con el ERP/ }).click();
     await expect(panel).toBeHidden();
   } else {
     await expect(page.getByRole("button", { name: "Menú" })).toBeHidden();
     await page
       .getByRole("navigation", { name: "Módulos" })
-      .getByRole("link", { name: /Sucesos y emergencias/ })
+      .getByRole("link", { name: /Integración con el ERP/ })
       .click();
     await expect(
-      page.getByRole("navigation", { name: "Módulos" }).getByRole("link", { name: /Sucesos y emergencias/ }),
+      page.getByRole("navigation", { name: "Módulos" }).getByRole("link", { name: /Integración con el ERP/ }),
     ).toHaveAttribute("aria-current", "page");
   }
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
-  await expect(page).toHaveTitle("Sucesos y emergencias · CRM ferroviario");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
-  await expect(page.getByRole("heading", { name: "Sucesos y emergencias todavía no tiene pantallas" })).toHaveText(
-    "Sucesos y emergencias todavía no tiene pantallas",
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
+  await expect(page).toHaveTitle("Integración con el ERP · CRM ferroviario");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Integración con el ERP");
+  await expect(page.getByRole("heading", { name: "Integración con el ERP todavía no tiene pantallas" })).toHaveText(
+    "Integración con el ERP todavía no tiene pantallas",
   );
-  await expect(page.getByText("Técnico 8; contrato 7.6 y 24.3.1")).toHaveText("Técnico 8; contrato 7.6 y 24.3.1");
+  await expect(page.getByText("Técnico 9.3.1")).toHaveText("Técnico 9.3.1");
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 });

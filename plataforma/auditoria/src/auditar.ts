@@ -91,14 +91,15 @@ export function auditarConsulta<E>(
 }
 
 /**
- * Crea por adelantado las particiones mensuales (meses UTC) desde el mes de `desde`. Idempotente; la
- * llama un trabajo programado del worker para no depender de la partición por defecto. Un mes que no se
- * puede crear (porque ya tiene filas en la partición por defecto) no frena a los siguientes: se devuelve
- * su nombre (`registro_AAAA_MM`) y la base deja un WARNING en su log.
+ * Crea por adelantado, si faltan, las particiones mensuales (meses UTC) del mes actual de la base y de los 12
+ * siguientes (`auditoria.asegurar_particiones_siguientes()`, T1-94). La aplicación no elige desde cuándo ni
+ * cuántas: así no puede acumular particiones vacías que no puede borrar. Idempotente; la llama un trabajo
+ * programado del worker para no depender de la partición por defecto. Un mes que no se puede crear (porque ya
+ * tiene filas en la partición por defecto) no frena a los siguientes: se devuelve su nombre (`registro_AAAA_MM`)
+ * y la base deja un WARNING en su log.
  */
-export async function asegurarParticiones<E>(db: Kysely<E>, desde: Date, meses = 13): Promise<string[]> {
-  const dia = desde.toISOString().slice(0, 10);
+export async function asegurarParticiones<E>(db: Kysely<E>): Promise<string[]> {
   const { rows } = await sql<{ fallidas: string[] }>`
-    select auditoria.crear_particiones(${dia}::date, ${meses}::integer) as fallidas`.execute(db);
+    select auditoria.asegurar_particiones_siguientes() as fallidas`.execute(db);
   return unica(rows).fallidas;
 }

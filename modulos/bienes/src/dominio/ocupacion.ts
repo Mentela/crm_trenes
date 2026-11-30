@@ -173,6 +173,27 @@ export function validarOcupante(identidad: string | null | undefined): string | 
   return valor;
 }
 
+/** Largo máximo del motivo de una lectura de la identidad de un ocupante. */
+export const MOTIVO_MAXIMO = 500;
+
+/**
+ * Ley 25.326 (art. 9 y 10, seguridad y confidencialidad): toda lectura de la identidad de un ocupante dice para qué se
+ * hace, y el motivo queda en la auditoría. Obligatorio, sin espacios de más y de hasta 500 caracteres.
+ */
+export function validarMotivoDeLectura(motivo: string | null | undefined): string {
+  const valor = texto(motivo);
+  if (valor === null || valor.length > MOTIVO_MAXIMO) {
+    throw new ErrorDeDominio({
+      codigo: "motivo-obligatorio",
+      titulo: "Falta el motivo de la lectura",
+      estado: 422,
+      detalle: "Para leer la identidad de un ocupante hay que decir para qué (queda en la auditoría)",
+      errores: [{ campo: "motivo", mensaje: `Motivo de la lectura, hasta ${MOTIVO_MAXIMO} caracteres` }],
+    });
+  }
+  return valor;
+}
+
 /** Contrato 6.1.2 y PBCP anexo 2: la ocupación es de los inmuebles. */
 export function exigirInmueble(tipo: string, bienId: string): void {
   if (tipo !== "inmueble") {

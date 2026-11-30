@@ -117,7 +117,8 @@ test("el ítem activo lleva aria-current, fondo sutil, texto más pesado y filet
 });
 
 test("las migas son navegables y cada ruta usa su ancho", async ({ page }) => {
-  await page.goto("/modulos/sucesos/nuevo");
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
+  await page.goto("/modulos/erp/nuevo");
   await expect(page.getByRole("main")).toHaveAttribute("data-ancho", "lectura");
   if (esTelefono(page)) {
     // En el teléfono las migas se reducen al último tramo con «atrás» (test de la cabecera del teléfono).
@@ -126,12 +127,12 @@ test("las migas son navegables y cada ruta usa su ancho", async ({ page }) => {
     return;
   }
   const ruta = migas(page);
-  await expect(ruta.getByRole("listitem")).toHaveText(["Todas las líneas", "Sucesos y emergencias", "Nuevo registro"]);
+  await expect(ruta.getByRole("listitem")).toHaveText(["Todas las líneas", "Integración con el ERP", "Nuevo registro"]);
   await expect(ruta.getByText("Nuevo registro")).toHaveAttribute("aria-current", "page");
 
-  await ruta.getByRole("link", { name: "Sucesos y emergencias" }).click();
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
-  await expect(ruta.getByRole("listitem")).toHaveText(["Todas las líneas", "Sucesos y emergencias"]);
+  await ruta.getByRole("link", { name: "Integración con el ERP" }).click();
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
+  await expect(ruta.getByRole("listitem")).toHaveText(["Todas las líneas", "Integración con el ERP"]);
 
   await ruta.getByRole("link", { name: "Todas las líneas" }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -179,7 +180,7 @@ test("a 1280 × 900 la barra entra sin scroll; más baja, la navegación se desp
 test("en el teléfono: cabecera con menú, título con «atrás» y búsqueda como ícono; la barra abre como panel", async ({
   page,
 }) => {
-  await page.goto("/modulos/sucesos/nuevo");
+  await page.goto("/modulos/erp/nuevo");
   const cabecera = page.getByRole("banner");
   if (!esTelefono(page)) {
     // En escritorio la barra está a la vista y la cabecera lleva las migas: no hay menú, título ni «atrás».
@@ -196,9 +197,9 @@ test("en el teléfono: cabecera con menú, título con «atrás» y búsqueda co
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
-  await cabecera.getByRole("link", { name: "Volver a Sucesos y emergencias" }).click();
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
-  await expect(cabecera.locator(".cabecera__titulo")).toHaveText("Sucesos y emergencias");
+  await cabecera.getByRole("link", { name: "Volver a Integración con el ERP" }).click();
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
+  await expect(cabecera.locator(".cabecera__titulo")).toHaveText("Integración con el ERP");
 
   const menu = cabecera.getByRole("button", { name: "Menú" });
   await menu.click();
@@ -209,7 +210,7 @@ test("en el teléfono: cabecera con menú, título con «atrás» y búsqueda co
   await expect(panel.getByText("Todas las líneas")).toBeVisible();
   await expect(panel.getByRole("navigation", { name: "Módulos" }).getByRole("link")).toHaveCount(19);
   await expect(panel.getByText("Centro de Control")).toBeVisible();
-  await expect(panel.getByRole("link", { name: /Sucesos y emergencias/ })).toHaveAttribute("aria-current", "page");
+  await expect(panel.getByRole("link", { name: /Integración con el ERP/ })).toHaveAttribute("aria-current", "page");
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 

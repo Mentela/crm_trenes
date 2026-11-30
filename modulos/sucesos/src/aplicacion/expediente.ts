@@ -227,8 +227,9 @@ async function documentoAutorizado(
 const canonico = (contenido: Record<string, string>) =>
   JSON.stringify(Object.fromEntries(Object.entries(contenido).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 
-/** SHA-256 del contenido: lo que firman las firmas (REQ-SUC-010). */
-const huellaDe = (contenido: Record<string, string>) => createHash("sha256").update(canonico(contenido)).digest("hex");
+/** SHA-256 del contenido: lo que firman las firmas y lo que recalcula la verificación del expediente (REQ-SUC-010). */
+export const huellaDe = (contenido: Record<string, string>) =>
+  createHash("sha256").update(canonico(contenido)).digest("hex");
 
 // --- Lectura del expediente y sus documentos ----------------------------------------------------------------------
 
@@ -426,6 +427,28 @@ async function filaDelExpediente(db: Db | Trx, sucesoId: string, bloquear = fals
   let consulta = consultaDelExpediente(db).where("e.suceso_id", "=", sucesoId);
   if (bloquear) consulta = consulta.forUpdate();
   return consulta.executeTakeFirst();
+}
+
+/**
+ * Técnico 8.3: lo que el cierre del suceso (T1-30) necesita saber de su expediente: si se presentó y qué le falta para
+ * el cierre (`faltantesDelExpediente(…, "cierre")`: el informe conjunto final con el operador, la constancia de
+ * escribano del cruce irregular). Bloquea el expediente y sus documentos: una corrección concurrente espera al cierre.
+ * Null si el suceso no tiene expediente.
+ */
+export async function expedienteParaElCierre(trx: Trx, suceso: SucesoDelExpediente) {
+  const fila = await filaDelExpediente(trx, suceso.id, true);
+  if (!fila) return null;
+  await trx
+    .selectFrom("sucesos.documentos_del_suceso")
+    .select("id")
+    .where("suceso_id", "=", suceso.id)
+    .forShare()
+    .execute();
+  const { paraCompletitud } = await documentosDe(trx, suceso.id);
+  return {
+    presentado: fila.presentado_en !== null,
+    faltantes: faltantesDelExpediente(paraExpediente(suceso, fila), paraCompletitud, "cierre"),
+  };
 }
 
 const sinExpediente = (sucesoId: string) =>

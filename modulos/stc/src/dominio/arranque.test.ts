@@ -71,6 +71,34 @@ describe("configuración del STC para arrancar en producción", () => {
     );
   });
 
+  it("REQ-STC-002: la renovación cargada un mes antes del vencimiento no traba el arranque y rige al vencer la vigente", () => {
+    const vigenteHastaJunio = vigente("belgrano", {
+      instrumento: { tipo: "licencia", referencia: "LIC-1", vigenteDesde: "2027-01-01", venceEl: "2027-06-30" },
+      renovaciones: [{ tipo: "licencia", referencia: "LIC-2", vigenteDesde: "2027-07-01", venceEl: "2029-06-30" }],
+    });
+    expect(evaluarArranque([vigenteHastaJunio], ahora, ["belgrano"]).permite).toBe(true);
+    expect(evaluarArranque([vigenteHastaJunio], new Date("2027-07-01T00:30:00-03:00"), ["belgrano"]).permite).toBe(
+      true,
+    );
+    expect(evaluarArranque([vigenteHastaJunio], new Date("2029-07-01T12:00:00-03:00"), ["belgrano"])).toEqual({
+      permite: false,
+      problemas: [
+        { linea: "belgrano", motivo: "instrumento-vencido", detalle: expect.stringContaining("LIC-2 de la línea") },
+      ],
+    });
+  });
+
+  it("REQ-STC-002: una renovación con hueco deja la línea con el instrumento vencido hasta que empieza", () => {
+    const conHueco = vigente("belgrano", {
+      instrumento: { tipo: "licencia", referencia: "LIC-1", vigenteDesde: "2027-01-01", venceEl: "2027-05-31" },
+      renovaciones: [{ tipo: "licencia", referencia: "LIC-2", vigenteDesde: "2027-06-15", venceEl: "2029-06-30" }],
+    });
+    expect(evaluarArranque([conHueco], ahora, ["belgrano"]).problemas).toEqual([
+      expect.objectContaining({ motivo: "instrumento-vencido", detalle: expect.stringContaining("LIC-1") }),
+    ]);
+    expect(evaluarArranque([conHueco], new Date("2027-06-15T12:00:00-03:00"), ["belgrano"]).permite).toBe(true);
+  });
+
   it("las líneas que se exigen se pueden indicar", () => {
     expect(evaluarArranque([vigente("belgrano")], ahora, ["belgrano"]).permite).toBe(true);
   });

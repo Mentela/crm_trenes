@@ -42,16 +42,17 @@ describe("opciones del selector de alcance", () => {
         "San Martín · Todos los ramales",
         "Urquiza · Todos los ramales",
       ]);
-      // Hasta que exista GET /red/ramales no se elige ramal: el selector lo dice.
-      expect(opcionesDeAlcance(alcanceDe(usuario)).ramalesPendientes).toBe(true);
+      // Sin el catálogo de la red no se elige ramal: el selector lo dice con el estado de los ramales.
+      expect(estadoDeRamales(alcanceDe(usuario))).toEqual({ estado: "sin-catalogo" });
     }
   });
 
   it("REQ-PLA-006: el subcontratista solo ve su línea y su ramal", () => {
-    const { opciones, ramalesPendientes } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista));
+    const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista));
     expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal C3"]);
     expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "C3", sigla: "LB" });
-    expect(ramalesPendientes).toBe(false);
+    // Sin catálogo, su ramal sale del claim: no queda esperando el listado de la red.
+    expect(estadoDeRamales(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista))).toEqual({ estado: "sin-catalogo" });
   });
 
   it("REQ-PLA-006: el operador ve solo sus líneas, juntas o de a una", () => {
@@ -72,7 +73,8 @@ describe("opciones del selector de alcance", () => {
 
   it("ignora líneas que no son de la concesión y sin líneas no ofrece nada", () => {
     expect(leer({ lineas: ["roca", "urquiza"], ramales: SIN_RESTRICCION })).toEqual(["Urquiza · Todos los ramales"]);
-    expect(opcionesDeAlcance(SIN_ALCANCE)).toEqual({ opciones: [], ramalesPendientes: false });
+    expect(opcionesDeAlcance(SIN_ALCANCE)).toEqual({ opciones: [] });
+    expect(estadoDeRamales(SIN_ALCANCE)).toEqual({ estado: "sin-catalogo" });
   });
 
   it("cada línea tiene su sigla y «todas» se abrevia «Todas»", () => {
@@ -169,9 +171,9 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
       "Urquiza · Todos los ramales",
       "Urquiza · Ramal U1",
     ]);
-    const { opciones, ramalesPendientes } = opcionesDeAlcance(TODO, CATALOGO);
+    const { opciones } = opcionesDeAlcance(TODO, CATALOGO);
     expect(opciones.find((o) => o.ramal === "C3")).toMatchObject({ linea: "belgrano", ramal: "C3", sigla: "LB" });
-    expect(ramalesPendientes).toBe(false);
+    expect(estadoDeRamales(TODO, CATALOGO)).toEqual({ estado: "listo" });
   });
 
   it("REQ-PLA-006: del catálogo solo ofrece los ramales y las líneas que permite el login", () => {
@@ -261,7 +263,7 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
       expect(leerCon({ lineas: ["belgrano"], ramales: SIN_RESTRICCION }, catalogo)).toEqual([
         "Belgrano · Todos los ramales",
       ]);
-      expect(opcionesDeAlcance(TODO, catalogo).ramalesPendientes).toBe(false);
+      expect(estadoDeRamales(TODO, catalogo).estado).toBe(catalogo.estado);
     }
   });
 

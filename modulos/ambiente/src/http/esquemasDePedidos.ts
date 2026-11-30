@@ -160,7 +160,11 @@ export const pedido = {
       type: "object",
       properties: {
         venceEn: { ...instante, description: "Último instante dentro del plazo (fin del último día, hora argentina)" },
-        estado: { type: "string", enum: ["en_curso", "por_vencer", "vencido", "cumplido"] },
+        estado: {
+          type: "string",
+          enum: ["en_curso", "por_vencer", "vencido", "cumplido", "cumplido_tarde"],
+          description: "Con el envío hecho, `cumplido` si salió hasta el vencimiento; si no, `cumplido_tarde`",
+        },
       },
     },
     documentos: { type: "array", items: documentoDePedido },

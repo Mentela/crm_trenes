@@ -1,0 +1,345 @@
+// Evidencias del suceso y verificación del expediente (T1-29; REQ-SUC-010; técnico 8.3.4; SO-001 IV.2 y IV.3.1.2 c;
+// reglamento operativo arts. 400 y 404). El archivo se sube a `@crm/archivos` (bloqueo de objetos en modo compliance:
+// nadie lo sobrescribe ni lo borra) antes de abrir la transacción, y `evidencias_del_suceso` guarda su clave, su versión,
+// su huella SHA-256, quién la produjo, cuándo se capturó y cuándo se cargó; la base no deja cambiar ni borrar la fila
+// (0003). La verificación recalcula la huella de cada evidencia leyendo el almacén y la de cada versión de los
+// documentos, y queda en la auditoría.
+//
+// Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso del que cuelga (por su id, o el de la
+// evidencia) y llama `exigir` antes de leer o escribir; el listado filtra el alcance en la consulta. Lo que no se ve
+// responde 404, y el 404 de una evidencia no nombra su suceso.
+import { type Almacen, huellaSha256 } from "@crm/archivos";
+import { auditar } from "@crm/auditoria";
+import { enTransaccion } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import type { Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import {
+  type EstadoDeIntegridad,
+  estadoDeIntegridad,
+  type OrigenDeCaptura,
+  validarEvidencia,
+} from "../dominio/evidencias.ts";
+import type { TipoDeDocumento } from "../dominio/expediente.ts";
+import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado, type Trx } from "./comun.ts";
+import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
+import { huellaDe } from "./expediente.ts";
+import type { DependenciasDeSucesos } from "./sucesos.ts";
+
+export type NuevaEvidencia = {
+  /** El archivo tal como llega: tipo declarado (el almacén lo coteja con el contenido) y bytes. */
+  archivo: { tipo: string; contenido: Uint8Array };
+  /** ISO 8601: cuándo se capturó (la foto, la descarga del registrador). */
+  capturadaEn: string;
+  /** `dispositivo` si la hora la registró el equipo; `declarada` (por omisión) si la dice quien la carga. */
+  origenDeCaptura?: OrigenDeCaptura | null;
+  /** Quién la produjo, como identificador (`dispositivo:camara-12`); por omisión, quien la carga. */
+  autor?: string | null;
+  nombreDeArchivo?: string | null;
+  descripcion?: string | null;
+};
+
+export type Evidencia = {
+  id: string;
+  sucesoId: string;
+  clave: string;
+  /** Versión del objeto en el almacén: con la clave, identifica el contenido exacto. */
+  version: string;
+  /** SHA-256 del archivo, en hexadecimal. */
+  huella: string;
+  tipo: string;
+  tamano: number;
+  nombreDeArchivo: string | null;
+  descripcion: string | null;
+  autor: string;
+  capturadaEn: string;
+  origenDeCaptura: string;
+  cargadaPor: string;
+  cargadaEn: string;
+};
+
+export type EvidenciaListada = Evidencia & { numero: string; linea: string; ramal: string };
+
+export type FiltroDeEvidencias = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
+
+export type VerificacionDelExpediente = {
+  sucesoId: string;
+  verificadaEn: string;
+  /** Todas las huellas coinciden y todos los archivos están. */
+  integro: boolean;
+  evidencias: { id: string; huella: string; estado: EstadoDeIntegridad }[];
+  /** Cada versión de cada documento. Sin la huella: la de un documento reservado se recupera probando candidatos. */
+  documentos: { documentoId: string; tipo: TipoDeDocumento; version: number; estado: EstadoDeIntegridad }[];
+};
+
+const EVIDENCIA = "Evidencia";
+const recursoDeLaEvidencia = (id: string) => `sucesos.evidencia/${id}`;
+const EXTENSIONES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
+
+function almacenDe(deps: DependenciasDeSucesos): Almacen {
+  if (!deps.almacen) {
+    throw new ErrorDeDominio({
+      codigo: "almacen-no-configurado",
+      titulo: "El almacén de evidencias no está disponible",
+      estado: 503,
+      detalle: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
+    });
+  }
+  return deps.almacen;
+}
+
+const textoONulo = (valor: string | null | undefined) => (typeof valor === "string" && valor.trim()) || null;
+
+const consultaDeEvidencias = (db: Db | Trx) =>
+  db
+    .selectFrom("sucesos.evidencias_del_suceso as e")
+    .select([
+      "e.id",
+      "e.suceso_id",
+      "e.clave",
+      "e.version_archivo",
+      "e.huella",
+      "e.tipo",
+      "e.tamano",
+      "e.nombre_de_archivo",
+      "e.descripcion",
+      "e.autor",
+      "e.capturada_en",
+      "e.origen_de_captura",
+      "e.cargada_por",
+      "e.cargada_en",
+    ]);
+
+type FilaDeEvidencia = Awaited<ReturnType<ReturnType<typeof consultaDeEvidencias>["executeTakeFirstOrThrow"]>>;
+
+const evidenciaDe = (f: FilaDeEvidencia): Evidencia => ({
+  id: f.id,
+  sucesoId: f.suceso_id,
+  clave: f.clave,
+  version: f.version_archivo,
+  huella: f.huella,
+  tipo: f.tipo,
+  tamano: Number(f.tamano),
+  nombreDeArchivo: f.nombre_de_archivo,
+  descripcion: f.descripcion,
+  autor: f.autor,
+  capturadaEn: iso(f.capturada_en),
+  origenDeCaptura: f.origen_de_captura,
+  cargadaPor: f.cargada_por,
+  cargadaEn: iso(f.cargada_en),
+});
+
+/**
+ * Carga una evidencia del suceso (técnico 8.3.4): la sube al almacén con una clave nueva y la registra con su huella,
+ * su autor y sus horas. Se autoriza antes de subir (nada de archivos de quien no ve el suceso) y otra vez dentro de la
+ * transacción. Si la transacción falla, el archivo queda en el almacén sin registro que lo nombre, pero nunca se pisa.
+ */
+export async function registrarEvidencia(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  sucesoId: string,
+  entrada: NuevaEvidencia,
+  /** La medida del suceso que prueba (técnico 8.3.5; `registrarEvidenciaDeMedida`, T1-30). */
+  opciones: { medidaId?: string } = {},
+): Promise<Evidencia> {
+  const almacen = almacenDe(deps);
+  await sucesoAutorizado(deps.db, usuario, "escribir", sucesoId);
+  const ahora = ahoraDe(deps);
+  const autor = textoONulo(entrada.autor) ?? actorDe(usuario);
+  const capturadaEn = new Date(entrada.capturadaEn);
+  validarEvidencia({ autor, capturadaEn }, { ahora });
+  const id = nuevoId("evi");
+  const guardado = await almacen.subir({
+    clave: `sucesos/${sucesoId}/evidencias/${id}.${EXTENSIONES[entrada.archivo.tipo] ?? "bin"}`,
+    tipo: entrada.archivo.tipo,
+    contenido: entrada.archivo.contenido,
+  });
+  return enTransaccion(deps.db, async (trx) => {
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    await trx
+      .insertInto("sucesos.evidencias_del_suceso")
+      .values({
+        id,
+        suceso_id: sucesoId,
+        medida_id: opciones.medidaId ?? null,
+        clave: guardado.clave,
+        version_archivo: guardado.version,
+        huella: guardado.huella,
+        tipo: guardado.tipo,
+        tamano: guardado.tamano,
+        nombre_de_archivo: textoONulo(entrada.nombreDeArchivo),
+        descripcion: textoONulo(entrada.descripcion),
+        autor,
+        capturada_en: capturadaEn,
+        origen_de_captura: entrada.origenDeCaptura ?? "declarada",
+        cargada_por: actorDe(usuario),
+        cargada_en: ahora,
+        conservar_hasta: conservarDe(deps),
+      })
+      .execute();
+    const evidencia = evidenciaDe(await consultaDeEvidencias(trx).where("e.id", "=", id).executeTakeFirstOrThrow());
+    await auditar<TablasDeSucesos>(trx, {
+      actor: actorDe(usuario),
+      accion: "crear",
+      recurso: recursoDeLaEvidencia(id),
+      despues: evidencia,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_SUCESOS.evidenciaRegistrada,
+      datos: {
+        ...recursoDe(suceso),
+        evidenciaId: id,
+        huella: evidencia.huella,
+        tipo: evidencia.tipo,
+        capturadaEn: evidencia.capturadaEn,
+        cargadaEn: evidencia.cargadaEn,
+      },
+    });
+    return evidencia;
+  });
+}
+
+/** Una evidencia por su id: carga su suceso y exige el alcance; 404 con el id de la evidencia si no la ve. */
+export async function leerEvidencia(deps: DependenciasDeSucesos, usuario: Usuario, evidenciaId: string) {
+  const fila = await consultaDeEvidencias(deps.db).where("e.id", "=", evidenciaId).executeTakeFirst();
+  if (!fila) throw noEncontrado(EVIDENCIA, evidenciaId);
+  await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: EVIDENCIA, id: evidenciaId });
+  return evidenciaDe(fila);
+}
+
+const evidenciasDe = (db: Db | Trx, sucesoId: string) =>
+  consultaDeEvidencias(db).where("e.suceso_id", "=", sucesoId).orderBy("e.capturada_en").orderBy("e.id").execute();
+
+/** Las evidencias del suceso, por hora de captura. */
+export async function evidenciasDelSuceso(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  sucesoId: string,
+): Promise<{ sucesoId: string; evidencias: Evidencia[] }> {
+  await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
+  return { sucesoId, evidencias: (await evidenciasDe(deps.db, sucesoId)).map(evidenciaDe) };
+}
+
+/** Las evidencias que el usuario puede ver, de todos sus sucesos: el alcance se filtra en la consulta. */
+export async function listarEvidencias(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  filtro: FiltroDeEvidencias = {},
+): Promise<{ evidencias: EvidenciaListada[]; siguiente: string | null }> {
+  const limite = limiteDeListado(filtro.limite);
+  let consulta = consultaDeEvidencias(deps.db)
+    .innerJoin("sucesos.sucesos as s", "s.id", "e.suceso_id")
+    .select(["s.numero", "s.linea", "s.ramal"])
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .orderBy("e.id")
+    .limit(limite + 1);
+  if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
+  if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
+  if (filtro.despuesDe) consulta = consulta.where("e.id", ">", filtro.despuesDe);
+  const filas = await consulta.execute();
+  const pagina = filas.slice(0, limite);
+  return {
+    evidencias: pagina.map((f) => ({ ...evidenciaDe(f), numero: f.numero, linea: f.linea, ramal: f.ramal })),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+  };
+}
+
+/**
+ * La huella del archivo tal como está hoy en el almacén: null si ya no está; un valor que nunca coincide si el almacén
+ * detecta que el contenido no es el que subió.
+ */
+async function huellaEnElAlmacen(almacen: Almacen, referencia: { clave: string; version: string }) {
+  try {
+    return huellaSha256((await almacen.leer(referencia)).contenido);
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && error.estado === 404) return null;
+    if (error instanceof ErrorDeDominio && error.codigo === "huella-no-coincide") return "alterado";
+    throw error;
+  }
+}
+
+/**
+ * REQ-SUC-010: verifica el expediente del suceso. Recalcula la huella de cada evidencia con el archivo del almacén y la
+ * de cada versión de los documentos con su contenido (y la compara también con la que guardó cada firma), y deja en la
+ * auditoría el resultado con ids y estados. La pueden pedir todos los que leen el suceso, también la CNRT.
+ */
+export async function verificarExpediente(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  sucesoId: string,
+): Promise<VerificacionDelExpediente> {
+  const almacen = almacenDe(deps);
+  await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
+
+  const evidencias: VerificacionDelExpediente["evidencias"] = [];
+  for (const e of await evidenciasDe(deps.db, sucesoId)) {
+    const recalculada = await huellaEnElAlmacen(almacen, { clave: e.clave, version: e.version_archivo });
+    evidencias.push({ id: e.id, huella: e.huella, estado: estadoDeIntegridad(e.huella, recalculada) });
+  }
+
+  const versiones = await deps.db
+    .selectFrom("sucesos.versiones_de_documento as v")
+    .innerJoin("sucesos.documentos_del_suceso as d", "d.id", "v.documento_id")
+    .select([
+      "v.id",
+      "v.documento_id",
+      "d.tipo",
+      "v.numero",
+      "v.contenido",
+      "v.huella",
+      "v.archivo_clave",
+      "v.archivo_version",
+    ])
+    .where("v.suceso_id", "=", sucesoId)
+    .orderBy("d.registrado_en")
+    .orderBy("d.id")
+    .orderBy("v.numero")
+    .execute();
+  const firmas = await deps.db
+    .selectFrom("sucesos.firmas_de_documento")
+    .select(["version_id", "huella"])
+    .where("suceso_id", "=", sucesoId)
+    .execute();
+  const documentos: VerificacionDelExpediente["documentos"] = [];
+  for (const v of versiones) {
+    // La huella de la versión es la del archivo, si lo tiene, o la del contenido.
+    const recalculada =
+      v.archivo_clave && v.archivo_version
+        ? await huellaEnElAlmacen(almacen, { clave: v.archivo_clave, version: v.archivo_version })
+        : huellaDe(v.contenido as Record<string, string>);
+    const firmasIntegras = firmas.filter((f) => f.version_id === v.id).every((f) => f.huella === v.huella);
+    const estado = estadoDeIntegridad(v.huella, recalculada);
+    documentos.push({
+      documentoId: v.documento_id,
+      tipo: v.tipo,
+      version: v.numero,
+      estado: estado === "integra" && !firmasIntegras ? "alterada" : estado,
+    });
+  }
+
+  const ahora = ahoraDe(deps);
+  const integro = [...evidencias, ...documentos].every((r) => r.estado === "integra");
+  await enTransaccion(deps.db, (trx) =>
+    auditar<TablasDeSucesos>(trx, {
+      actor: actorDe(usuario),
+      accion: "verificar-integridad",
+      recurso: `sucesos.suceso/${sucesoId}`,
+      // Solo cantidades y los ids de lo que no está íntegro: nunca el contenido de un documento ni su huella. Lo íntegro
+      // no se enumera, así el registro no crece con el expediente (LIMITES_DE_AUDITORIA de @crm/auditoria).
+      despues: {
+        integro,
+        evidencias: evidencias.length,
+        versiones: documentos.length,
+        noIntegras: [
+          ...evidencias.filter((e) => e.estado !== "integra").map(({ id, estado }) => ({ id, estado })),
+          ...documentos
+            .filter((d) => d.estado !== "integra")
+            .map(({ documentoId, version, estado }) => ({ id: documentoId, version, estado })),
+        ],
+      },
+    }),
+  );
+  return { sucesoId, verificadaEn: iso(ahora), integro, evidencias, documentos };
+}

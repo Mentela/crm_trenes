@@ -346,7 +346,7 @@ export async function listarAvisos(
 async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | null)[]> {
   const personas = await trx
     .selectFrom("sucesos.personas_del_suceso")
-    .select(["nombre", "documento", "legajo", "contacto"])
+    .select(["nombre", "documento", "legajo", "contacto", "domicilio"])
     .where("suceso_id", "=", sucesoId)
     .execute();
   const agentes = await trx
@@ -355,7 +355,7 @@ async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | nu
     .where("suceso_id", "=", sucesoId)
     .execute();
   return [
-    ...personas.flatMap((p) => [p.nombre, p.documento, p.legajo, p.contacto]),
+    ...personas.flatMap((p) => [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio]),
     ...agentes.flatMap((a) => [a.agente_nombre, a.agente_legajo]),
   ];
 }

@@ -1,6 +1,6 @@
 // Rutas HTTP del módulo de sucesos. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en el punto
-// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed })`, con el puerto de red ferroviaria de ADR
-// 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
+// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed, almacen })`, con el puerto de red ferroviaria
+// de ADR 0009 §2 y el almacén de evidencias de @crm/archivos), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
 // (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance sobre el recurso (empresa, línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe.
 import { usuarioDe } from "@crm/identidad";
@@ -105,7 +105,10 @@ import {
   suceso,
   sucesoConRelojes,
 } from "./esquemasDeSucesos.ts";
+import { rutasDeEvidencias, rutasDePersonas } from "./evidencias.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
+import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
@@ -230,9 +233,23 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
     );
 
+    // --- Inicio de los trabajos y normalización con precaución de velocidad (REQ-SUC-004, 005 y 033) ---------------
+
+    rutasDeNormalizacion(app, dependencias);
+
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 
     rutasDelExpediente(app, dependencias);
+
+    // --- Evidencias y verificación del expediente (REQ-SUC-010); personas del suceso, reservadas (REQ-SUC-024) -----
+
+    rutasDeEvidencias(app, dependencias);
+    rutasDePersonas(app, dependencias);
+
+    // --- Informe de investigación, medidas correctivas y cierre del suceso (REQ-SUC-009 y REQ-SUC-013) -------------
+
+    rutasDeInvestigacion(app, dependencias);
+    rutasDeMedidas(app, dependencias);
 
     // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
 

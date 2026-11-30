@@ -40,14 +40,9 @@ export type OpcionDeAlcance = AlcanceElegido & {
   sigla: string;
 };
 
+/** Las opciones del selector. Qué pasa con los ramales (sin catálogo, cargando, error…) lo da `estadoDeRamales`. */
 export type OpcionesDeAlcance = {
   opciones: OpcionDeAlcance[];
-  /**
-   * El usuario puede ver todos los ramales pero no hay catálogo de la red con qué elegirlos. Solo vale sin catálogo
-   * (el comportamiento anterior a ADR 0014); con catálogo, el estado de los ramales lo da `estadoDeRamales`.
-   * @deprecated Usar `estadoDeRamales` (en el contexto, `ramales`). Queda hasta que apps/web pase el catálogo (T1-63).
-   */
-  ramalesPendientes: boolean;
 };
 
 /** Un ramal del catálogo de la red: `id` es el que usan los claims `ramales` y la API; `nombre`, el que se lee. */
@@ -115,7 +110,7 @@ export function opcionesDeAlcance(
 ): OpcionesDeAlcance {
   const todasLasLineas = lineas === SIN_RESTRICCION;
   const lineasPermitidas = lineasDe(lineas);
-  if (lineasPermitidas.length === 0) return { opciones: [], ramalesPendientes: false };
+  if (lineasPermitidas.length === 0) return { opciones: [] };
 
   const todosLosRamales = ramales === SIN_RESTRICCION;
   const detalleGeneral = todosLosRamales ? "Todos los ramales" : "Todos tus ramales";
@@ -158,7 +153,7 @@ export function opcionesDeAlcance(
     opciones.push(opcion(linea, null, linea.nombre));
     for (const ramal of deLaLinea) opciones.push(opcion(linea, ramal, linea.nombre));
   }
-  return { opciones, ramalesPendientes: todosLosRamales && !catalogo };
+  return { opciones };
 }
 
 /** El estado de los ramales que ofrece el selector, con el motivo cuando no hay o falló (ADR 0014). */

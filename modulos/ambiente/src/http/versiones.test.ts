@@ -92,6 +92,21 @@ async function congelar(usuario: Usuario, linea = "belgrano") {
   return pedir(usuario, "POST", VERSIONES, { linea });
 }
 
+/**
+ * Presenta la versión a la AC con constancia (T1-78): la AC solo resuelve lo que se le presentó por el CRM (decisión de
+ * dominio del 2026-11-28, T1-95).
+ */
+async function presentar(usuario: Usuario, id: string) {
+  const respuesta = await pedir(usuario, "POST", `${VERSIONES}/${id}/presentacion`, {
+    presentadaEn: "2027-02-04T10:00:00-03:00",
+    medio: "mesa_de_entradas",
+    referencia: "Nota 1/2027",
+    version: 1,
+  });
+  expect(respuesta.statusCode, respuesta.body).toBe(200);
+  return respuesta.json();
+}
+
 async function eventos(tipo: string, clave: string, valor: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>${clave} = ${valor} order by seq`.execute(
@@ -187,22 +202,24 @@ describe("acto de la AC", () => {
     await crearPasivo(usuario);
     const version = (await congelar(usuario)).json();
     expect(version.estado).toBe("congelada");
+    await presentar(usuario, version.id);
 
     const respuesta = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
       resultado: "aprobada",
       fecha: "2027-02-05",
       referencia: "Nota CNRT 123/2027",
-      version: 1,
+      version: 2,
     });
     expect(respuesta.statusCode, respuesta.body).toBe(200);
     expect(respuesta.json()).toMatchObject({
       estado: "aprobada",
-      version: 2,
+      version: 3,
       huella: version.huella,
       acto: { resultado: "aprobada", fecha: "2027-02-05", referencia: "Nota CNRT 123/2027", observaciones: null },
     });
     expect((await auditados(`ambiente.version-linea-base/${version.id}`)).map((a) => a.accion)).toEqual([
       "congelar",
+      "presentar",
       "registrar-acto-ac",
     ]);
     const [evento] = await eventos("ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado", "versionId", version.id);
@@ -213,12 +230,13 @@ describe("acto de la AC", () => {
     const usuario = concesionarioDe("observa-sa");
     const pasivo = await crearPasivo(usuario);
     const version = (await congelar(usuario)).json();
+    await presentar(usuario, version.id);
     const observada = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
       resultado: "observada",
       fecha: "2027-02-10",
       referencia: "Nota CNRT 9/2027",
       observaciones: "Falta el tramo del km 2",
-      version: 1,
+      version: 2,
     });
     expect(observada.json()).toMatchObject({ estado: "observada", acto: { observaciones: "Falta el tramo del km 2" } });
 
@@ -226,7 +244,7 @@ describe("acto de la AC", () => {
       resultado: "aprobada",
       fecha: "2027-02-10",
       referencia: "Nota CNRT 10/2027",
-      version: 2,
+      version: 3,
     });
     expect(otroActo.statusCode).toBe(409);
     expect(otroActo.json()).toMatchObject({ codigo: "version-ya-resuelta" });
@@ -396,12 +414,14 @@ describe("reloj hasta la TdP", () => {
     const usuario = concesionarioDe("cumple-sa");
     await crearPunto(usuario);
     const version = (await congelar(usuario)).json();
-    await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
+    await presentar(usuario, version.id);
+    const acto = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
       resultado: "aprobada",
       fecha: "2027-02-10",
       referencia: "Nota 5",
-      version: 1,
+      version: 2,
     });
+    expect(acto.statusCode, acto.body).toBe(200);
     await correrReloj("2027-02-20T12:00:00-03:00");
     await correrReloj("2027-03-02T00:00:00-03:00");
     expect(await avisos("cumple-sa")).toEqual([]);

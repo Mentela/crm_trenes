@@ -273,20 +273,78 @@ describe("presentación de la línea de base a la AC", () => {
     const usuario = concesionarioDe("resuelta-lb-sa");
     await crearPunto(usuario);
     const version = await congelar(usuario);
-    await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
+    // Decisión de dominio (2026-11-28): la AC solo resuelve una versión que se le presentó por el CRM.
+    const presentada = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/presentacion`, presentacion());
+    expect(presentada.statusCode, presentada.body).toBe(200);
+    const acto = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
       resultado: "observada",
       fecha: "2027-02-10",
       referencia: "Nota CNRT 2/2027",
-      version: 1,
+      version: 2,
     });
+    expect(acto.statusCode, acto.body).toBe(200);
     const respuesta = await pedir(
       usuario,
       "POST",
       `${VERSIONES}/${version.id}/presentacion`,
-      presentacion({ version: 2 }),
+      presentacion({ version: 3 }),
     );
     expect(respuesta.statusCode).toBe(409);
     expect(respuesta.json()).toMatchObject({ codigo: "version-ya-resuelta" });
+  });
+
+  it("REQ-AMB-003: una fecha que no existe en el calendario responde 422 y no guarda la presentación", async () => {
+    const usuario = concesionarioDe("calendario-lb-sa");
+    await crearPunto(usuario);
+    const version = await congelar(usuario);
+    const url = `${VERSIONES}/${version.id}/presentacion`;
+
+    for (const presentadaEn of [
+      "2026-11-31T10:00:00-03:00",
+      "2027-02-29T10:00:00-03:00",
+      "2027-02-05T24:00:00-03:00",
+    ]) {
+      const respuesta = await pedir(usuario, "POST", url, presentacion({ presentadaEn }));
+      expect(respuesta.statusCode, presentadaEn).toBe(422);
+      expect(respuesta.json()).toMatchObject({ codigo: "presentacion-invalida" });
+      expect(respuesta.json().errores.map((e: { campo: string }) => e.campo)).toEqual(["presentadaEn"]);
+    }
+
+    const { rows } = await sql<{ id: string }>`
+      select id from ambiente.presentaciones_ac where version_linea_base_id = ${version.id}`.execute(entorno.db);
+    expect(rows).toEqual([]);
+    expect((await pedir(usuario, "GET", `${VERSIONES}/${version.id}`)).json()).toMatchObject({
+      estado: "congelada",
+      presentadaEn: null,
+      presentacion: null,
+      version: 1,
+    });
+    expect((await auditados(`ambiente.version-linea-base/${version.id}`)).map((a) => a.accion)).toEqual(["congelar"]);
+    expect(await eventos("ambiente.linea-de-base-presentada-a-la-ac", "versionId", version.id)).toEqual([]);
+  });
+
+  it("REQ-AMB-003: la AC no resuelve una versión que no se le presentó por el CRM (409 y nada cambia)", async () => {
+    const usuario = concesionarioDe("sin-presentar-lb-sa");
+    await crearPunto(usuario);
+    const version = await congelar(usuario);
+
+    const acto = await pedir(usuario, "POST", `${VERSIONES}/${version.id}/acto-de-la-ac`, {
+      resultado: "aprobada",
+      fecha: "2027-02-10",
+      referencia: "Nota CNRT 3/2027",
+      version: 1,
+    });
+    expect(acto.statusCode).toBe(409);
+    expect(acto.json()).toMatchObject({ codigo: "version-sin-presentar" });
+    expect((await pedir(usuario, "GET", `${VERSIONES}/${version.id}`)).json()).toMatchObject({
+      estado: "congelada",
+      acto: null,
+      version: 1,
+    });
+    expect((await auditados(`ambiente.version-linea-base/${version.id}`)).map((a) => a.accion)).toEqual(["congelar"]);
+    expect(await eventos("ambiente.acto-de-la-ac-sobre-la-linea-de-base-registrado", "versionId", version.id)).toEqual(
+      [],
+    );
   });
 
   it("REQ-AMB-003: otra empresa recibe 404, la CNRT no presenta y un ramal suelto no ve la versión", async () => {

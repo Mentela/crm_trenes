@@ -1,7 +1,9 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
-// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql y 0008-pedidos-de-informe-y-cruces.sql). `numeric` llega de pg como
-// texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
-// admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
+// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
+// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
+// 0011-evidencias-y-personas.sql y 0012-investigacion-y-medidas.sql). `numeric`
+// llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
+// convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
@@ -22,7 +24,14 @@ type Automatico = ColumnType<Date, Date | string | undefined, Date | string>;
 type Json<T> = ColumnType<T, string | undefined, string>;
 
 type EstadoDelSuceso = "registrado" | "informado" | "normalizado" | "en_investigacion" | "cerrado";
-type RolDePersona = "conductor" | "jefe_tren" | "testigo" | "victima" | "personal";
+type RolDePersona =
+  | "conductor"
+  | "jefe_tren"
+  | "testigo"
+  | "victima"
+  | "personal"
+  | "conductor_vehiculo"
+  | "socorrista";
 type TipoDeComunicacion =
   | "hecho_relevante"
   | "arrollamiento"
@@ -81,6 +90,9 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
+    /** Técnico 8.3: cierre del suceso (T1-30); cerrado, el suceso no cambia más. */
+    cerrado_en: InstanteOpcional;
+    cerrado_por: Opcional<string>;
     /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
     fuera_de_la_concesion: Generated<boolean>;
     /** Tramo concesionado que contiene la ubicación a la fecha del suceso; null si está fuera. */
@@ -103,6 +115,8 @@ export type TablasDeSucesos = {
     documento: Opcional<string>;
     legajo: Opcional<string>;
     contacto: Opcional<string>;
+    /** 0011 (T1-29). */
+    domicilio: Opcional<string>;
     lesiones: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
@@ -253,6 +267,9 @@ export type TablasDeSucesos = {
     cumplida_en: InstanteOpcional;
     verificada_en: InstanteOpcional;
     evaluacion_de_eficacia: Opcional<string>;
+    /** El informe de investigación del que sale (solo las de origen «investigacion»; 0012, T1-30). */
+    informe_id: Opcional<string>;
+    version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
@@ -420,6 +437,42 @@ export type TablasDeSucesos = {
   "sucesos.alertas_de_reloj_del_suceso": DelSuceso & {
     reloj_id: string;
     estado: "por_vencer" | "vencido";
+    avisado_en: Automatico;
+  };
+  /**
+   * Inalterable: una por suceso (0010, T1-28; REQ-SUC-005 y REQ-SUC-033). La interrupción, si la hubo, va del suceso a
+   * la normalización; `duracion_minutos` la calcula la base.
+   */
+  "sucesos.normalizaciones_del_suceso": DelSuceso & {
+    normalizado_en: Instante;
+    interrupcion_desde: InstanteOpcional;
+    interrupcion_hasta: InstanteOpcional;
+    duracion_minutos: ColumnType<number | null, never, never>;
+    danos_en_la_via: boolean;
+    boletin_de_precaucion: Opcional<string>;
+    fundamento_sin_precaucion: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /**
+   * Informe de la investigación interna, uno por suceso (0012, T1-30; REQ-SUC-009): firmado no cambia más.
+   * `causas` es un arreglo de textos.
+   */
+  "sucesos.informes_de_investigacion": DelSuceso & {
+    causas: Json<string[]>;
+    conclusiones: Opcional<string>;
+    fundamento_sin_medidas: Opcional<string>;
+    version: Generated<number>;
+    firmado_por: Opcional<string>;
+    firmado_en: InstanteOpcional;
+    huella: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
+  "sucesos.alertas_de_medida": DelSuceso & {
+    medida_id: string;
     avisado_en: Automatico;
   };
 };

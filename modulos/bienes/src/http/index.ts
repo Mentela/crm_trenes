@@ -24,6 +24,7 @@ import {
   importarAnexo,
   leerBien,
   leerOcupacion,
+  leerOcupante,
   leerRelevamiento,
   listarBienes,
   listarOcupaciones,
@@ -57,15 +58,18 @@ import {
   cambiosDeOcupacion,
   cambiosDeRelevamiento,
   erroresDeEscrituraDelRelevamiento,
+  erroresDeLecturaDelOcupante,
   erroresDeLecturaDelRelevamiento,
   ocupacionDelInmueble as esquemaDeOcupacionDelInmueble,
   filtroDeOcupaciones,
   filtroDeRelevamientos,
+  identidadDelOcupante,
   nuevaOcupacion,
   nuevoRelevamiento,
   ocupacion,
   paginaDeOcupaciones,
   paginaDeRelevamientos,
+  pedidoDeLecturaDelOcupante,
   relevamiento,
 } from "./esquemasDeRelevamiento.ts";
 
@@ -369,6 +373,32 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         },
       },
       (request) => ocupacionDelInmueble(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    // Lectura auditada de la identidad del ocupante (T1-88; contrato 6.1.2 iii; Ley 25.326): exige el rol
+    // `datos_reservados` por nombre (el plugin de identidad responde 403 y audita el uso de la ruta) y el caso de uso
+    // vuelve a exigirlo, autoriza la ocupación a través de su bien y audita la lectura con su motivo. Es POST porque
+    // cada lectura deja un registro de auditoría y el motivo viaja en el cuerpo, no en la URL ni en los logs.
+    app.post<{ Params: { id: string }; Body: { motivo: string } }>(
+      `${OCUPACIONES}/:id/ocupante/lecturas`,
+      {
+        config: { permiso: { rol: "datos_reservados", accion: "leer", recurso: "bienes.ocupante" } },
+        schema: {
+          summary: "Lectura auditada de la identidad del ocupante (REQ-BIE-004; Ley 25.326)",
+          description:
+            "Solo con el rol de datos reservados y dentro del alcance de la ocupación (a través de su inmueble). El " +
+            "motivo es obligatorio y queda en la auditoría con el usuario y la ocupación, nunca con el valor leído.",
+          tags: TAGS_DE_OCUPACION,
+          params: parametroId,
+          body: pedidoDeLecturaDelOcupante,
+          response: { 200: identidadDelOcupante, ...erroresDeLecturaDelOcupante },
+        },
+      },
+      async (request, reply) => {
+        const leida = await leerOcupante(dependencias, usuarioDe(request), request.params.id, request.body.motivo);
+        // Un dato personal: que ningún intermediario ni el navegador lo guarde.
+        return reply.header("cache-control", "no-store").send(leida);
+      },
     );
   };
 }

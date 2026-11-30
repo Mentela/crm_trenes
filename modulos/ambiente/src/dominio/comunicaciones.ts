@@ -95,13 +95,42 @@ export const cumplimientoDelEnvio = (enviadaEn: Date, venceEn: Date): Cumplimien
   enviadaEn.getTime() <= venceEn.getTime() ? "cumplido" : "cumplido_tarde";
 
 /**
+ * El reloj de un envío a la AC: corre (en curso, por vencer, vencido) hasta que sale el envío, y entonces muestra cómo
+ * se cumplió. Enviado fuera de plazo, «cumplido tarde» (contrato 19.5.1; anexo IV 5.5), como en sucesos.
+ */
+export type EstadoDelRelojDeEnvio = EstadoReloj | Cumplimiento;
+
+/** Con el envío hecho, su cumplimiento; sin él, el estado del reloj que corre. */
+export const estadoDelRelojConEnvio = (
+  cumplimiento: Cumplimiento | null,
+  sinEnvio: EstadoReloj,
+): EstadoDelRelojDeEnvio => cumplimiento ?? sinEnvio;
+
+/**
+ * Contrato 19.5.1 y 19.6.8: lo enviado a la AC se juzgó contra el vencimiento de ese momento y no cambia después. Si una
+ * corrección posterior lo recalcula distinto (por ejemplo, porque se cargó un feriado o un asueto), no sale: responde
+ * 409 con su motivo en vez de chocar con la base.
+ */
+export function exigirVencimientoIntacto(datos: { enviado: boolean; vigente: Date; recalculado: Date }): void {
+  if (!datos.enviado || datos.vigente.getTime() === datos.recalculado.getTime()) return;
+  throw error(
+    "vencimiento-recalculado",
+    409,
+    "El vencimiento cambiaría después del envío",
+    `Con el calendario de hábiles actual el plazo vencería el ${datos.recalculado.toISOString()}, no el ` +
+      `${datos.vigente.toISOString()} con el que se juzgó el envío a la AC (contrato 19.5.1 y 19.6.8): la corrección ` +
+      "no se guarda",
+  );
+}
+
+/**
  * Contrato 19.5.1: la eximición del preexistente no conocido depende del aviso a tiempo. Queda «en riesgo» si el aviso
  * salió tarde o si el reloj venció sin aviso. Es una marca: si se pierde o no la decide una persona.
  */
 export const eximicionEnRiesgo = (datos: {
   clasificacion: string | null;
   cumplimiento: Cumplimiento | null;
-  estado: EstadoReloj | null;
+  estado: EstadoDelRelojDeEnvio | null;
 }): boolean =>
   datos.clasificacion === "preexistente_no_conocido" &&
   (datos.cumplimiento === "cumplido_tarde" || (datos.cumplimiento === null && datos.estado === "vencido"));

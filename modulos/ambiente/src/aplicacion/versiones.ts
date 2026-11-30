@@ -20,7 +20,7 @@ import type { TablasDeAmbiente } from "../db/esquema.ts";
 import type { ErrorDeCampo } from "../dominio/captura.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { fechaArgentina } from "../dominio/lineaDeBase.ts";
-import { exigirPresentable } from "../dominio/presentaciones.ts";
+import { exigirPresentable, exigirPresentadaParaResolver } from "../dominio/presentaciones.ts";
 import {
   type ContenidoDeLineaDeBase,
   type EstadoDeVersion,
@@ -412,7 +412,8 @@ export async function listarVersiones(
 
 /**
  * Registra el acto de la AC sobre una versión (contrato 19.4.1): la versión pasa a «aprobada» u «observada» con la
- * fecha del acto. Solo una vez por versión; una observada se corrige congelando y presentando una versión nueva.
+ * fecha del acto. Solo una vez por versión y sobre una versión que se le presentó por el CRM (decisión de dominio del
+ * 2026-11-28, T1-95); una observada se corrige congelando y presentando una versión nueva.
  */
 export async function registrarActoDeLaAc(
   deps: DependenciasDeLineaDeBase,
@@ -441,6 +442,8 @@ export async function registrarActoDeLaAc(
       "acto-invalido",
       "El acto de la AC no es válido",
     );
+    // Decisión de dominio (2026-11-28): la AC no resuelve una versión que no se le presentó por el CRM.
+    exigirPresentadaParaResolver({ presentada: fila.presentada_en !== null });
     const observaciones = entrada.observaciones?.trim() || null;
 
     const anterior = await armar(trx, fila, deps.concesion.tomaDePosesion);

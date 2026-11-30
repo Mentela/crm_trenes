@@ -7,23 +7,31 @@ import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
+  type CambiosDeRenovacion,
   type CambiosDeSistema,
   type DependenciasDeStc,
+  editarRenovacion,
   editarSistema,
   type FiltroDeSistemas,
   leerSistema,
   listarSistemas,
+  type NuevaRenovacion,
   type NuevoSistema,
+  registrarRenovacion,
   registrarSistema,
 } from "../aplicacion/index.ts";
 import {
+  cambiosDeRenovacion,
   cambiosDeSistema,
   erroresDeEscritura,
   erroresDeLectura,
   filtroDeSistemas,
+  nuevaRenovacion,
   nuevoSistema,
   paginaDeSistemas,
   parametroId,
+  parametrosDeRenovacion,
+  renovacion,
   sistema,
 } from "./esquemas.ts";
 
@@ -99,6 +107,52 @@ export function crearPluginDeStc(dependencias: DependenciasDeStc): FastifyPlugin
         },
       },
       (request) => editarSistema(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.post<{ Params: { id: string }; Body: NuevaRenovacion }>(
+      `${SISTEMAS}/:id/renovaciones`,
+      {
+        config: { permiso: escribir },
+        schema: {
+          summary: "Carga la renovación de la licencia o el contrato del sistema, con su vigencia (REQ-STC-002)",
+          description:
+            "Se carga por adelantado sin tocar el instrumento vigente: el arranque y los avisos toman, a cada fecha, " +
+            "el que rige. El simulador no lleva licencia ni contrato. Solo el concesionario.",
+          tags: TAGS,
+          params: parametroId,
+          body: nuevaRenovacion,
+          response: { 201: renovacion, ...erroresDeEscritura },
+        },
+      },
+      async (request, reply) => {
+        const creada = await registrarRenovacion(dependencias, usuarioDe(request), request.params.id, request.body);
+        return reply
+          .status(201)
+          .header("location", `${SISTEMAS}/${request.params.id}/renovaciones/${creada.id}`)
+          .send(creada);
+      },
+    );
+
+    app.patch<{ Params: { id: string; renovacionId: string }; Body: CambiosDeRenovacion }>(
+      `${SISTEMAS}/:id/renovaciones/:renovacionId`,
+      {
+        config: { permiso: escribir },
+        schema: {
+          summary: "Corrige una renovación del instrumento del sistema (queda auditado)",
+          tags: TAGS,
+          params: parametrosDeRenovacion,
+          body: cambiosDeRenovacion,
+          response: { 200: renovacion, ...erroresDeEscritura },
+        },
+      },
+      (request) =>
+        editarRenovacion(
+          dependencias,
+          usuarioDe(request),
+          request.params.id,
+          request.params.renovacionId,
+          request.body,
+        ),
     );
   };
 }

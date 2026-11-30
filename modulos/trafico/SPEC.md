@@ -43,7 +43,9 @@ Las fechas de la transición no son configuración de la app: se cargan por lín
 | `POST /trafico/decisiones-de-sistema` | escribir `trafico.decision-de-sistema` | Alta; la empresa es la del usuario y la línea tiene que estar en su alcance; una segunda decisión de la misma línea, 409 |
 | `GET /trafico/decisiones-de-sistema/:id` | leer `trafico.decision-de-sistema` | Detalle con comunicaciones y reloj; 404 si no existe o es de otro alcance |
 | `PATCH /trafico/decisiones-de-sistema/:id` | escribir `trafico.decision-de-sistema` | Edición con `version` (409 si es vieja); la empresa no cambia y la línea nueva también pasa por `exigir`; una decisión ya comunicada a la AC no cambia de línea (409) |
-| `POST /trafico/decisiones-de-sistema/:id/comunicaciones` | escribir `trafico.decision-de-sistema` | Comunicación a la AC con la constancia en base64 |
+| `POST /trafico/decisiones-de-sistema/:id/comunicaciones` | escribir `trafico.decision-de-sistema` | Comunicación a la AC con la constancia en base64; una nota con fecha anterior a la de la última comunicación de la decisión, 422 |
+
+Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, el rol `concesionario` (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`). Un operador o un subcontratista que ve la decisión, aun en su propia empresa, recibe 403; fuera de su alcance sigue siendo 404.
 
 ## Datos
 
