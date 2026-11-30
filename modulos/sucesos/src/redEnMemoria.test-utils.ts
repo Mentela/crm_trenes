@@ -42,7 +42,20 @@ export const tramo = (
   ...extra,
 });
 
-export function crearRedEnMemoria(tramos: readonly TramoDeLaUbicacion[]): RedEnMemoria {
+/** Un segmento de jurisdicción del ramal (REQ-RED-020), para los avisos a emergencias y sus contactos. */
+export type JurisdiccionEnMemoria = {
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  provincia: { codigo: string; nombre: string };
+  departamento?: string | null;
+  municipio?: string | null;
+};
+
+export function crearRedEnMemoria(
+  tramos: readonly TramoDeLaUbicacion[],
+  jurisdicciones: readonly JurisdiccionEnMemoria[] = [],
+): RedEnMemoria {
   const consultas: ConsultaAnotada[] = [];
   return {
     consultas,
@@ -57,7 +70,23 @@ export function crearRedEnMemoria(tramos: readonly TramoDeLaUbicacion[]): RedEnM
     },
     async jurisdiccion(conexion, consulta): Promise<JurisdiccionDeLaUbicacion | null> {
       consultas.push({ ...consulta, metodo: "jurisdiccion", enTransaccion: enTransaccion(conexion) });
-      return null;
+      const km = Math.round(consulta.km * 1000) / 1000;
+      const j = jurisdicciones.find((s) => s.ramal === consulta.ramal && km >= s.kmDesde && km <= s.kmHasta);
+      if (!j) return null;
+      return {
+        ramal: consulta.ramal,
+        km,
+        fecha: consulta.fecha,
+        provincia: j.provincia as JurisdiccionDeLaUbicacion["provincia"],
+        departamento: j.departamento ?? null,
+        municipio: j.municipio ?? null,
+        segmento: {
+          jurisdiccionId: `jur-${j.ramal}-${j.kmDesde}`,
+          kmDesde: j.kmDesde,
+          kmHasta: j.kmHasta,
+          fuente: "prueba",
+        },
+      };
     },
   };
 }
