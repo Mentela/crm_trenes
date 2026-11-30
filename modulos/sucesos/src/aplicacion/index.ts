@@ -3,7 +3,7 @@
 // formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual: el alta y la edición del suceso
 // (T1-22), los del expediente (T1-24), los pedidos de informe y el paso a nivel (T1-25), los del plan de respuesta ante emergencias (T1-33)
 // y los avisos, la difusión validada, el hecho relevante, los contactos y recursos de emergencia y las alertas de los
-// relojes de 24 h (T1-27).
+// relojes de 24 h (T1-27), y el inicio de los trabajos y la normalización (T1-28).
 export * from "./alertas.ts";
 export * from "./alertasDeRelojes.ts";
 export * from "./avisos.ts";
@@ -12,6 +12,7 @@ export type { Concesion, DependenciasDelPlan } from "./comun.ts";
 export * from "./emergencias.ts";
 export * from "./expediente.ts";
 export * from "./hechoRelevante.ts";
+export * from "./normalizacion.ts";
 export * from "./pasoANivel.ts";
 export * from "./pedidosDeInforme.ts";
 export * from "./simulacros.ts";

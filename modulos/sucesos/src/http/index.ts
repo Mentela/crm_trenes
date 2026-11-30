@@ -106,6 +106,7 @@ import {
   sucesoConRelojes,
 } from "./esquemasDeSucesos.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
@@ -229,6 +230,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       },
       (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
     );
+
+    // --- Inicio de los trabajos y normalización con precaución de velocidad (REQ-SUC-004, 005 y 033) ---------------
+
+    rutasDeNormalizacion(app, dependencias);
 
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 

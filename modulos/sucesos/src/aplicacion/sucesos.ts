@@ -154,6 +154,10 @@ export type Suceso = {
   noAplica: NoAplica[];
   datosFaltantes: DatoMinimoId[];
   motivosDeHechoRelevante: string[];
+  /** Técnico 8.3.1: hora de inicio de los trabajos de restitución (T1-28). */
+  inicioTrabajos: string | null;
+  /** Contrato 7.6.4.1: hora real en que se restableció la circulación (T1-28). */
+  normalizadoEn: string | null;
   conservarHasta: string;
   version: number;
   registradoPor: string;
@@ -163,7 +167,7 @@ export type Suceso = {
 
 export type SucesoConRelojes = Suceso & { relojes: RelojRegistrado[] };
 
-function consultaDeSucesos(db: Db | Trx) {
+export function consultaDeSucesos(db: Db | Trx) {
   return db
     .selectFrom("sucesos.sucesos as s")
     .select([
@@ -218,7 +222,7 @@ function consultaDeSucesos(db: Db | Trx) {
 
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeSucesos>["executeTakeFirstOrThrow"]>>;
 
-const sucesoDe = (f: Fila): Suceso => ({
+export const sucesoDe = (f: Fila): Suceso => ({
   id: f.id,
   numero: f.numero,
   empresaId: f.empresa_id,
@@ -253,6 +257,8 @@ const sucesoDe = (f: Fila): Suceso => ({
   noAplica: f.no_aplica as NoAplica[],
   datosFaltantes: f.datos_faltantes,
   motivosDeHechoRelevante: f.motivos_de_hecho_relevante,
+  inicioTrabajos: f.inicio_trabajos ? iso(f.inicio_trabajos) : null,
+  normalizadoEn: f.normalizado_en ? iso(f.normalizado_en) : null,
   conservarHasta: f.conservar_hasta,
   version: f.version,
   registradoPor: f.registrado_por,
@@ -269,7 +275,7 @@ const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: st
 });
 
 /** La foto que publican los eventos del suceso: sin datos personales (las víctimas van como cantidades). */
-const fotoDe = (s: Suceso): FotoDelSuceso => ({
+export const fotoDe = (s: Suceso): FotoDelSuceso => ({
   sucesoId: s.id,
   numero: s.numero,
   empresaId: s.empresaId,
