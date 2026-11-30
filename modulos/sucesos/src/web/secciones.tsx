@@ -1,6 +1,6 @@
 // Piezas de las páginas de lectura de sucesos (el detalle de T1-37 y el expediente de T1-39): una sección que carga,
 // falla y se reintenta sola, y los renglones de una ficha de datos. Sin sesión o sin permiso no se ofrece reintentar.
-import { Cargando, ErrorDeApi, EstadoError } from "@crm/ui";
+import { Cargando, ErrorDeApi, EstadoError, type EstadoTabla } from "@crm/ui";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
@@ -49,4 +49,18 @@ export function Fila({ termino, dato = false, children }: { termino: string; dat
       <dd className={dato ? "sucesos-mono" : undefined}>{children}</dd>
     </div>
   );
+}
+
+/** El estado de una `Tabla` de @crm/ui a partir de su consulta: cargando, error con reintento o sus filas. */
+export function estadoDeTabla<T, F>(consulta: UseQueryResult<T>, filas: (datos: T) => readonly F[]): EstadoTabla<F> {
+  if (consulta.isPending) return { tipo: "cargando" };
+  if (consulta.isError) {
+    return {
+      tipo: "error",
+      mensaje: mensajeDe(consulta.error),
+      reintentar: () => void consulta.refetch(),
+      reintentando: consulta.isFetching,
+    };
+  }
+  return { tipo: "listo", filas: filas(consulta.data) };
 }

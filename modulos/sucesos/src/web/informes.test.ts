@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import {
+  TIPOS_DE_CAMBIO as CAMBIOS_DEL_DOMINIO,
+  CATEGORIAS_DE_PERSONAL as CATEGORIAS_DEL_DOMINIO,
+  TIPOS_DE_PARTICIPANTE as PARTICIPANTES_DEL_DOMINIO,
+} from "../dominio/planDeRespuesta.ts";
+import { contenidoDelParte } from "../http/esquemasDeParteYRegistro.ts";
+import {
+  AMPLIACIONES,
+  CATEGORIAS_DE_PERSONAL,
+  consecuenciasDe,
+  diaLegible,
+  diaOficial,
+  estadoDeNovedad,
+  type FilaDelRegistro,
+  type NovedadDelParte,
+  PARTICIPANTES,
+  relojDelParte,
+  relojDeRemision,
+  resumenDelParte,
+  rutaDeCapacitaciones,
+  rutaDeFaltantes,
+  rutaDelParte,
+  rutaDelRegistro,
+  rutaDeSimulacros,
+  rutaDeSituacion,
+  semestrePorDefecto,
+  sumarDias,
+  TIPOS_DE_CAMBIO,
+  victimasDe,
+} from "./informes.ts";
+
+const novedad = (cambios: Partial<NovedadDelParte> = {}): NovedadDelParte => ({
+  sucesoId: "suc_1",
+  numero: "BEL-2027-0001",
+  linea: "belgrano",
+  ramal: "c3",
+  km: 210.5,
+  horaSuceso: "2027-09-10T13:00:00.000Z",
+  clase: "incidente",
+  categoria: "incidencia",
+  subtipo: null,
+  gravedad: "incidente",
+  interrumpe: false,
+  victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+  normalizadoEn: null,
+  cerradoEn: null,
+  ...cambios,
+});
+
+describe("parte diario: el día y su reloj", () => {
+  it("REQ-SUC-018: el día de hoy es el de la hora oficial, no el del navegador", () => {
+    // 01:30 UTC del 11/9 son las 22:30 del 10/9 en Argentina.
+    expect(diaOficial(new Date("2027-09-11T01:30:00Z"))).toBe("2027-09-10");
+    expect(diaLegible("2027-09-10")).toBe("10/09/2027");
+    expect(sumarDias("2027-02-28", 1)).toBe("2027-03-01");
+    expect(sumarDias("2027-03-01", -1)).toBe("2027-02-28");
+  });
+
+  it("REQ-SUC-018: el parte del día D se emite el día siguiente y vence al terminar D+1 (SO-PE-001 V.1.5)", () => {
+    const reloj = relojDelParte("2027-09-10");
+    expect(reloj.inicio.toISOString()).toBe("2027-09-11T03:00:00.000Z");
+    expect(reloj.vence.toISOString()).toBe("2027-09-12T02:59:59.999Z");
+  });
+
+  it("REQ-SUC-018: pide el parte del día, por línea solo si se eligió una", () => {
+    expect(rutaDelParte({ dia: "2027-09-10", linea: null })).toBe("/api/sucesos/parte-diario?dia=2027-09-10");
+    expect(rutaDelParte({ dia: "2027-09-10", linea: "belgrano" })).toBe(
+      "/api/sucesos/parte-diario?dia=2027-09-10&linea=belgrano",
+    );
+  });
+
+  it("REQ-SUC-018: el resumen cuenta las novedades, las que interrumpen y las víctimas fatales", () => {
+    const resumen = resumenDelParte({
+      novedadesDelDia: [
+        novedad({ interrumpe: true }),
+        novedad({ victimas: { fatales: 1, heridosGraves: 0, heridosLeves: 2 } }),
+      ],
+      novedadesAnteriores: [novedad()],
+      ampliaciones: [],
+      cortesDeVia: [{ sucesoId: "suc_1", numero: "x", linea: "belgrano", ramal: "c3", km: 1, desde: "x", minutos: 3 }],
+    });
+    expect(resumen).toEqual({ delDia: 2, anteriores: 1, cortes: 1, fatales: 1 });
+  });
+
+  it("cada ampliación del contenido tiene su texto", () => {
+    const tipos = (contenidoDelParte.properties.ampliaciones.items.properties.tipo.enum as readonly string[]).slice();
+    expect(Object.keys(AMPLIACIONES).sort()).toEqual(tipos.sort());
+  });
+
+  it("REQ-SUC-018: el estado de cada novedad en palabras: cerrado, normalizado, interrumpe o abierto", () => {
+    expect(estadoDeNovedad(novedad({ cerradoEn: "x", normalizadoEn: "x" })).texto).toBe("Cerrado");
+    expect(estadoDeNovedad(novedad({ interrumpe: true, normalizadoEn: "x" })).texto).toBe("Normalizado");
+    expect(estadoDeNovedad(novedad({ interrumpe: true }))).toEqual({ texto: "Interrumpe", tono: "alerta" });
+    expect(estadoDeNovedad(novedad()).texto).toBe("Abierto");
+  });
+
+  it("las víctimas en palabras; sin víctimas, «Sin víctimas»", () => {
+    expect(victimasDe({ fatales: 0, heridosGraves: 0, heridosLeves: 0 })).toBe("Sin víctimas");
+    expect(victimasDe({ fatales: 1, heridosGraves: 2, heridosLeves: 1 })).toBe(
+      "1 fatal · 2 heridos graves · 1 herido leve",
+    );
+  });
+});
+
+describe("registro semestral", () => {
+  const semestres = [
+    { numero: 2, desde: "2027-09-01", hasta: "2028-02-29", cerrado: false },
+    { numero: 1, desde: "2027-03-01", hasta: "2027-08-31", cerrado: true },
+  ];
+
+  it("REQ-SUC-014: arranca en el último semestre cerrado, el que hay que remitir; si no hay, en el que corre", () => {
+    expect(semestrePorDefecto(semestres)).toBe(1);
+    expect(semestrePorDefecto([semestres[0] as (typeof semestres)[number]])).toBe(2);
+    expect(semestrePorDefecto([])).toBeNull();
+  });
+
+  it("REQ-SUC-014: pide el semestre a una fecha de corte con zona, y la línea si se eligió", () => {
+    expect(rutaDelRegistro({ semestre: 1, corte: "2027-09-10T15:00:00.000Z", linea: null })).toBe(
+      "/api/sucesos/registro-semestral?semestre=1&corte=2027-09-10T15%3A00%3A00.000Z",
+    );
+    expect(rutaDelRegistro({ semestre: 2, corte: "2027-09-10T15:00:00.000Z", linea: "urquiza" })).toContain(
+      "&linea=urquiza",
+    );
+  });
+
+  it("REQ-SUC-014: el reloj de remisión corre desde el cierre del semestre (técnico 8.4.1)", () => {
+    const reloj = relojDeRemision({ hasta: "2027-08-31" }, { vence: "2027-09-30T23:59:59.999-03:00" });
+    expect(reloj.inicio.toISOString()).toBe("2027-09-01T02:59:59.999Z");
+    expect(reloj.vence.toISOString()).toBe("2027-10-01T02:59:59.999Z");
+  });
+
+  it("REQ-SUC-014: las consecuencias de una fila en palabras", () => {
+    const fila = {
+      consecuencias: {
+        victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 1 },
+        conTerceros: true,
+        interrumpe: true,
+        interrupcionMinutos: 95,
+        danosViaM: 12.5,
+        marcas: { incendio: true, derrame: false, danoAmbiental: false },
+      },
+    } as Pick<FilaDelRegistro, "consecuencias">;
+    expect(consecuenciasDe(fila)).toEqual([
+      "1 herido leve",
+      "Con terceros",
+      "Interrumpió la circulación 95 min",
+      "12,5 m de vía dañada",
+      "Incendio",
+    ]);
+  });
+});
+
+describe("plan de respuesta", () => {
+  it("REQ-SUC-019: pide la situación, los simulacros y las capacitaciones de la línea", () => {
+    expect(rutaDeSituacion("belgrano")).toBe("/api/sucesos/plan-de-respuesta/situacion?linea=belgrano");
+    expect(rutaDeSimulacros("belgrano")).toBe("/api/sucesos/plan-de-respuesta/simulacros?linea=belgrano&limite=50");
+    expect(rutaDeCapacitaciones("belgrano", 2027)).toBe(
+      "/api/sucesos/plan-de-respuesta/capacitaciones?linea=belgrano&anio=2027&limite=50",
+    );
+    expect(rutaDeFaltantes("belgrano", 2027)).toBe(
+      "/api/sucesos/plan-de-respuesta/capacitaciones/faltantes?anio=2027&linea=belgrano",
+    );
+  });
+
+  it("los catálogos repiten los del dominio", () => {
+    expect(Object.keys(PARTICIPANTES)).toEqual([...PARTICIPANTES_DEL_DOMINIO]);
+    expect(Object.keys(CATEGORIAS_DE_PERSONAL)).toEqual([...CATEGORIAS_DEL_DOMINIO]);
+    expect(Object.keys(TIPOS_DE_CAMBIO)).toEqual([...CAMBIOS_DEL_DOMINIO]);
+  });
+});

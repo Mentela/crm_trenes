@@ -16,7 +16,18 @@ describe("páginas que exporta el módulo de sucesos (ADR 0010)", () => {
       ["/nuevo", "Aviso nuevo", "completo", "escribir"],
       ["/$id", "Detalle del suceso", "lectura", "leer"],
       ["/$id/expediente", "Expediente", "lectura", "leer"],
+      ["/parte-diario", "Parte diario", "completo", "leer"],
+      ["/registro-semestral", "Registro semestral", "completo", "leer"],
+      ["/plan-de-respuesta", "Plan de respuesta", "lectura", "leer"],
     ]);
+  });
+
+  it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: el parte, el registro y el plan son consultas que la CNRT también ve; los monta apps/web", () => {
+    const cnrt = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
+    for (const ruta of ["/parte-diario", "/registro-semestral", "/plan-de-respuesta"]) {
+      expect(puedeVerPagina(cnrt, pagina(ruta))).toBe(true);
+      expect(paginas).not.toContain(pagina(ruta));
+    }
   });
 
   it("REQ-SUC-008: el expediente es una página de lectura que la CNRT también ve (técnico 10.2)", () => {

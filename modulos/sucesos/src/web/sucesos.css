@@ -787,3 +787,61 @@
     grid-column: 1;
   }
 }
+
+/* ---------- Parte diario, registro semestral y plan de respuesta ---------- */
+
+/* El día del parte entre «Día anterior» y «Día siguiente»; en el teléfono, el campo arriba a todo el ancho. */
+.sucesos-dia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--esp-2);
+}
+
+.sucesos-dia__campo {
+  min-width: var(--ancho-ficha);
+}
+
+@media (max-width: 639px) {
+  .sucesos-dia__campo {
+    order: -1;
+    flex: 1 0 100%;
+  }
+
+  .sucesos-dia > .boton {
+    flex: 1 1 0;
+  }
+}
+
+/* Los cortes de vía: renglones con filete, el número del suceso arriba y el lugar y la duración debajo. */
+.sucesos-cortes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-cortes > li + li {
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-cortes__corte {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: var(--esp-2) 0;
+}
+
+/* Varios datos cortos en una celda, uno por renglón, sin viñetas. */
+.sucesos-renglones {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* El año de la capacitación, a la derecha del título del panel. */
+.sucesos-anio {
+  min-width: var(--ancho-minimo-columna);
+}

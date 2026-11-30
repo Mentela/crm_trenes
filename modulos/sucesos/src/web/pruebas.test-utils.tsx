@@ -65,3 +65,15 @@ export function montar(
   );
   return { ...resultado, pedidos, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
 }
+
+/** Responde por ruta (sin la consulta); lo que no está, 404. */
+export const porRuta =
+  (rutas: Record<string, (p: Pedido) => Response | Promise<Response>>): Responder =>
+  (p) => {
+    const ruta = p.ruta.split("?")[0] ?? "";
+    const r = rutas[ruta];
+    return r ? r(p) : json({ title: "No existe" }, 404);
+  };
+
+/** Los parámetros de la consulta de un pedido. */
+export const consultaDe = (p: Pedido) => Object.fromEntries(new URLSearchParams(p.ruta.split("?")[1] ?? ""));
