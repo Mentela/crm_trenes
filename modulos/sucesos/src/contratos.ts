@@ -115,6 +115,11 @@ export type DatosSucesoNormalizado = Recurso & {
   normalizadoEn: string;
   /** Inicio y fin reales de la interrupción, si la hubo. */
   interrupcion: { inicio: string; fin: string } | null;
+  /**
+   * Número del boletín de precaución de velocidad emitido por los daños en la vía (anexo IV 5.2), o null si no hizo
+   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la auditoría.
+   */
+  boletinDePrecaucion: string | null;
 };
 
 export type DatosCruceIrregularCerrado = Recurso & {

@@ -3,6 +3,7 @@
 // `@crm/identidad/pruebas`; el código de producción nunca lo usa.
 
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTPayload, type JWTVerifyGetKey, SignJWT } from "jose";
+import { type CargoOcupado, CLAIM_CARGOS, textoDeCargo } from "./cargos.ts";
 import { type Ambito, SIN_RESTRICCION, type Usuario } from "./permisos.ts";
 
 /** Los mismos usuarios de ejemplo que el realm de desarrollo (`keycloak/realm-crm.json`), por nombre de usuario. */
@@ -13,6 +14,7 @@ export const USUARIOS_DE_EJEMPLO = {
     empresa: "concesionaria",
     roles: ["concesionario"],
     alcance: { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+    cargos: [],
   },
   subcontratista: {
     id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a02",
@@ -20,6 +22,7 @@ export const USUARIOS_DE_EJEMPLO = {
     empresa: "via-norte",
     roles: ["subcontratista"],
     alcance: { empresas: ["via-norte", "concesionaria"], lineas: ["belgrano"], ramales: ["C3"] },
+    cargos: [],
   },
   operador: {
     id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a03",
@@ -27,6 +30,7 @@ export const USUARIOS_DE_EJEMPLO = {
     empresa: "operador-ejemplo",
     roles: ["operador"],
     alcance: { empresas: ["operador-ejemplo"], lineas: ["belgrano", "urquiza"], ramales: SIN_RESTRICCION },
+    cargos: [],
   },
   cnrt: {
     id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a04",
@@ -34,8 +38,38 @@ export const USUARIOS_DE_EJEMPLO = {
     empresa: "cnrt",
     roles: ["cnrt"],
     alcance: { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+    cargos: [],
   },
 } as const satisfies Record<string, Usuario>;
+
+/**
+ * Usuarios del realm de desarrollo que ocupan un cargo funcional (ADR 0013), aparte de `USUARIOS_DE_EJEMPLO` para
+ * que los tests que recorren los cuatro roles de base no cambien.
+ */
+export const USUARIOS_CON_CARGO = {
+  "jefe-via-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a05",
+    nombre: "Jefe de Vía y Obras Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "jefe_via_y_obras", linea: "belgrano" }],
+  },
+  "responsable-operador": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a06",
+    nombre: "Responsable del Operador",
+    empresa: "operador-ejemplo",
+    roles: ["operador"],
+    alcance: { empresas: ["operador-ejemplo"], lineas: ["belgrano", "urquiza"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "responsable_operador" }],
+  },
+} as const satisfies Record<string, Usuario>;
+
+/** El usuario con esos cargos además de los que ya tenía (para dar un cargo en un test). */
+export const conCargos = (usuario: Usuario, ...cargos: CargoOcupado[]): Usuario => ({
+  ...usuario,
+  cargos: [...(usuario.cargos ?? []), ...cargos],
+});
 
 export type OpcionesDeFirma = {
   /** Vencimiento relativo a ahora, en el formato de jose (`"5m"`, `"1h"`) o segundos. Por omisión, 5 minutos. */
@@ -55,7 +89,7 @@ export type EmisorDePrueba = {
 
 const comoAtributo = (ambito: Ambito): string[] => (ambito === SIN_RESTRICCION ? ["*"] : [...ambito]);
 
-/** Claims de un access token de Keycloak para el usuario, con los mappers del scope `alcance`. */
+/** Claims de un access token de Keycloak para el usuario, con los mappers del scope `alcance` y el de `cargos`. */
 export function claimsDe(usuario: Usuario): JWTPayload {
   return {
     sub: usuario.id,
@@ -65,6 +99,8 @@ export function claimsDe(usuario: Usuario): JWTPayload {
     lineas: comoAtributo(usuario.alcance.lineas),
     ramales: comoAtributo(usuario.alcance.ramales),
     realm_access: { roles: [...usuario.roles] },
+    // Keycloak no emite el claim de un atributo vacío.
+    ...(usuario.cargos?.length ? { [CLAIM_CARGOS]: usuario.cargos.map(textoDeCargo) } : {}),
   };
 }
 

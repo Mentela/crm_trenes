@@ -64,6 +64,24 @@ export const USUARIOS = {
     ramales: SIN_RESTRICCION,
   }),
   cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
+  /** T1-88: concesionario con el rol `datos_reservados` (T1-86), que lee la identidad de los ocupantes. */
+  reservado: usuario("u-reservado", "concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Con el rol reservado pero solo sobre la línea Urquiza. */
+  reservadoUrquiza: usuario("u-reservado-urquiza", "concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["concesionaria"],
+    lineas: ["urquiza"],
+    ramales: SIN_RESTRICCION,
+  }),
+  /** Solo el rol reservado: no da acceso por sí solo (T1-86). */
+  soloReservado: usuario("u-solo-reservado", "concesionaria", ["datos_reservados"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
   /** Operador de pasajeros con alcance sobre lo de la concesionaria (otra empresa, rol operador). */
   operador: usuario("u-operador", "operador-pasajeros", ["operador"], {
     empresas: ["concesionaria"],
@@ -222,7 +240,13 @@ export async function prepararEntorno(
   });
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
   await app.register(identidad, {
-    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    // Como `apps/api` desde T1-103: los roles reservados solo se aceptan en usuarios de la concesionaria (T1-86).
+    verificar: crearVerificador({
+      emisor: emisor.emisor,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: "concesionaria",
+    }),
     auditarConsulta: async () => {},
   });
   await app.register(crearPluginDeBienes(dependencias));
