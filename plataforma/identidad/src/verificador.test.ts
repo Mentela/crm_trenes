@@ -181,3 +181,55 @@ describe("claims de Keycloak a usuario", () => {
     expect(() => usuarioDesdeClaims({ empresa: "x" })).toThrow();
   });
 });
+
+describe("cargos funcionales en el token (ADR 0013)", () => {
+  const jefe: Usuario = {
+    ...USUARIOS_DE_EJEMPLO.concesionario,
+    cargos: [{ cargo: "jefe_via_y_obras", linea: "belgrano" }, { cargo: "referente_so" }],
+  };
+
+  it("lee los cargos de su propio claim, aparte de los roles", async () => {
+    const usuario = await verificador()(await emisor.tokenDe(jefe));
+    expect(usuario.cargos).toEqual(jefe.cargos);
+    expect(usuario.roles).toEqual(["concesionario"]);
+  });
+
+  it("un cargo en realm_access no es un cargo: los cargos salen solo del claim cargos", async () => {
+    const token = await emisor.firmar({
+      ...claimsDe(USUARIOS_DE_EJEMPLO.concesionario),
+      realm_access: { roles: ["concesionario", "jefe_up"] },
+    });
+    const usuario = await verificador()(token);
+    expect(usuario.cargos).toEqual([]);
+    expect(usuario.roles).toEqual(["concesionario"]);
+  });
+
+  it("un cargo desconocido o mal formado se descarta y no rompe el login", async () => {
+    const token = await emisor.firmar({
+      ...claimsDe(USUARIOS_DE_EJEMPLO.concesionario),
+      cargos: ["jefe_up@belgrano", "gerente", "jefe_up@", 3, { cargo: "jefe_mecanica" }],
+    });
+    const usuario = await verificador()(token);
+    expect(usuario.cargos).toEqual([{ cargo: "jefe_up", linea: "belgrano" }]);
+    expect(usuario).toMatchObject({ id: USUARIOS_DE_EJEMPLO.concesionario.id, roles: ["concesionario"] });
+  });
+
+  it("un claim de cargos que no es lista ni texto no rompe el login: el usuario queda sin cargos", async () => {
+    const token = await emisor.firmar({ ...claimsDe(USUARIOS_DE_EJEMPLO.concesionario), cargos: { jefe_up: true } });
+    await expect(verificador()(token)).resolves.toMatchObject({ cargos: [], roles: ["concesionario"] });
+  });
+
+  it("sin el claim de cargos el usuario no ocupa ningún cargo", () => {
+    expect(usuarioDesdeClaims({ sub: "u-1", empresa: "concesionaria" }).cargos).toEqual([]);
+  });
+
+  it("un cargo no da alcance: el usuario conserva el alcance de sus atributos", async () => {
+    const usuario = await verificador()(
+      await emisor.tokenDe({
+        ...USUARIOS_DE_EJEMPLO.subcontratista,
+        cargos: [{ cargo: "jefe_via_y_obras", linea: "urquiza" }],
+      }),
+    );
+    expect(usuario.alcance).toEqual(USUARIOS_DE_EJEMPLO.subcontratista.alcance);
+  });
+});

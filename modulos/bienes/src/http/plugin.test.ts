@@ -45,6 +45,8 @@ describe("montaje del módulo", () => {
       `GET /bienes/ocupaciones/:id ${permisoDe("leer", "bienes.ocupacion")}`,
       `PATCH /bienes/ocupaciones/:id ${permisoDe("escribir", "bienes.ocupacion")}`,
       `GET /bienes/inventario/:id/ocupacion ${permisoDe("leer", "bienes.ocupacion")}`,
+      // T1-88: lectura auditada de la identidad del ocupante, solo con el rol de datos reservados (REQ-BIE-004).
+      `POST /bienes/ocupaciones/:id/ocupante/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.ocupante" })}`,
     ]);
     await app.close();
   });

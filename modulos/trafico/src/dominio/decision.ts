@@ -87,12 +87,15 @@ export function erroresDeDecision(datos: DatosDeDecision): ErrorDeCampo[] {
 
 /**
  * Las faltas de una comunicación a la AC: solo se comunica una decisión tomada (contrato 5.2.2 inc. 2), en una fecha
- * no anterior a la decisión ni posterior a hoy, y con la referencia de la nota.
+ * no anterior a la decisión ni a la última comunicación ya registrada (`ultimaComunicadaEl`: lo que conoce la AC es
+ * lo último que se le comunicó, y una nota anterior cambiaría en silencio cuál es), ni posterior a hoy, y con la
+ * referencia de la nota.
  */
 export function erroresDeComunicacion(
   decision: DatosDeDecision,
   comunicacion: DatosDeComunicacion,
   hoy: string,
+  ultimaComunicadaEl: string | null = null,
 ): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   if (decision.decision === null) {
@@ -102,6 +105,11 @@ export function erroresDeComunicacion(
     errores.push({ campo: "comunicadaEl", mensaje: "Fecha AAAA-MM-DD" });
   } else if (decision.decididaEl !== null && comunicacion.comunicadaEl < decision.decididaEl) {
     errores.push({ campo: "comunicadaEl", mensaje: "No anterior a la fecha de la decisión" });
+  } else if (ultimaComunicadaEl !== null && comunicacion.comunicadaEl < ultimaComunicadaEl) {
+    errores.push({
+      campo: "comunicadaEl",
+      mensaje: `No anterior a la última comunicación registrada (${ultimaComunicadaEl})`,
+    });
   } else if (comunicacion.comunicadaEl > hoy) {
     errores.push({ campo: "comunicadaEl", mensaje: "No posterior a hoy" });
   }
