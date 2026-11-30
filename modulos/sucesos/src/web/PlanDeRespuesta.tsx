@@ -19,6 +19,7 @@ import {
   Tabla,
   useAhora,
   useAlcancePermitido,
+  useUsuario,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -80,25 +81,48 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
   const anioActual = Number(diaOficial(instante).slice(0, 4));
   const permitidas = useLineasPermitidas();
   const alcance = useAlcanceDeLaVista();
+  const usuario = useUsuario();
   const [elegida, setElegida] = useState<string | null>(null);
+  // Sin elegir, la empresa la decide la API (la del usuario; para la CNRT, la concesionaria: contrato 7.6.2).
+  const [empresaElegida, setEmpresaElegida] = useState<string | null>(null);
   const linea =
     [elegida, alcance.linea].find((l) => l && permitidas.some((p) => p.id === l)) ?? permitidas[0]?.id ?? null;
 
   const situacion = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "situacion", linea],
+    queryKey: ["sucesos", "plan-de-respuesta", "situacion", linea, empresaElegida],
     queryFn: ({ signal }) =>
-      leer<SituacionDelPlan>(rutaDeSituacion(linea ?? ""), { senal: signal, cliente, prohibido: PROHIBIDO }),
+      leer<SituacionDelPlan>(rutaDeSituacion(linea ?? "", empresaElegida), {
+        senal: signal,
+        cliente,
+        prohibido: PROHIBIDO,
+      }),
     enabled: linea !== null,
   });
 
+  const empresas = situacion.data?.empresas ?? [];
   const selector =
-    permitidas.length > 1 ? (
-      <CampoDeSeleccion
-        etiqueta="Línea"
-        opciones={permitidas.map((l) => ({ valor: l.id, texto: l.nombre }))}
-        value={linea ?? ""}
-        onChange={(evento) => setElegida(evento.target.value)}
-      />
+    permitidas.length > 1 || empresas.length > 1 ? (
+      <>
+        {permitidas.length > 1 && (
+          <CampoDeSeleccion
+            etiqueta="Línea"
+            opciones={permitidas.map((l) => ({ valor: l.id, texto: l.nombre }))}
+            value={linea ?? ""}
+            onChange={(evento) => {
+              setElegida(evento.target.value);
+              setEmpresaElegida(null);
+            }}
+          />
+        )}
+        {empresas.length > 1 && (
+          <CampoDeSeleccion
+            etiqueta="Empresa"
+            opciones={empresas.map((e) => ({ valor: e, texto: e }))}
+            value={situacion.data?.empresaId ?? ""}
+            onChange={(evento) => setEmpresaElegida(evento.target.value)}
+          />
+        )}
+      </>
     ) : undefined;
 
   if (linea === null) {
@@ -136,6 +160,9 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
 
   const datos = situacion.data;
   const version = datos.vigente.version;
+  const empresa = datos.empresaId;
+  // Si el plan no es del propio usuario (la CNRT) o puede elegir entre varios, la cabecera dice de quién es.
+  const deQuien = empresas.length > 1 || empresa !== usuario?.empresa ? `, para ${empresa},` : "";
   return (
     <>
       <Encabezado
@@ -143,8 +170,8 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
         extra={selector}
         bajada={
           <>
-            En {nombreDeLinea(linea)} rige{" "}
-            <b>{version ? `la versión ${version.numero} del PRE propio` : "el PRE del anexo 1"}</b>
+            En {nombreDeLinea(linea)}
+            {deQuien} rige <b>{version ? `la versión ${version.numero} del PRE propio` : "el PRE del anexo 1"}</b>
             {datos.revisionPendiente && (
               <>
                 {" "}
@@ -159,11 +186,11 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
         <div className="sucesos-detalle__principal">
           <Vigente situacion={datos} />
           <Relojes situacion={datos} ahora={instante} />
-          <Simulacros linea={linea} cliente={cliente} />
-          <Capacitaciones linea={linea} anioActual={anioActual} cliente={cliente} />
+          <Simulacros linea={linea} empresa={empresa} cliente={cliente} />
+          <Capacitaciones linea={linea} empresa={empresa} anioActual={anioActual} cliente={cliente} />
         </div>
         <div className="sucesos-detalle__lateral">
-          <Versiones linea={linea} cliente={cliente} />
+          <Versiones linea={linea} empresa={empresa} cliente={cliente} />
         </div>
       </div>
     </>
@@ -295,10 +322,13 @@ const COLUMNAS_DE_SIMULACROS: readonly Columna<Simulacro>[] = [
   },
 ];
 
-function Simulacros({ linea, cliente }: { linea: string; cliente: Pedir }) {
+/** Lo que piden las secciones: la línea y la empresa de la situación que se muestra. */
+type DeLaSituacion = { linea: string; empresa: string; cliente: Pedir };
+
+function Simulacros({ linea, empresa, cliente }: DeLaSituacion) {
   const consulta = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "simulacros", linea],
-    queryFn: ({ signal }) => leer<PaginaDeSimulacros>(rutaDeSimulacros(linea), { senal: signal, cliente }),
+    queryKey: ["sucesos", "plan-de-respuesta", "simulacros", linea, empresa],
+    queryFn: ({ signal }) => leer<PaginaDeSimulacros>(rutaDeSimulacros(linea, empresa), { senal: signal, cliente }),
     staleTime: DIEZ_MINUTOS,
   });
   return (
@@ -338,17 +368,17 @@ const COLUMNAS_DE_FALTANTES: readonly Columna<SinCapacitacion["personal"][number
   { clave: "categoria", titulo: "Categoría", celda: (p) => etiquetaDe(CATEGORIAS_DE_PERSONAL, p.categoria) },
 ];
 
-function Capacitaciones({ linea, anioActual, cliente }: { linea: string; anioActual: number; cliente: Pedir }) {
+function Capacitaciones({ linea, empresa, anioActual, cliente }: DeLaSituacion & { anioActual: number }) {
   const [anio, setAnio] = useState(anioActual);
   const capacitaciones = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "capacitaciones", linea, anio],
+    queryKey: ["sucesos", "plan-de-respuesta", "capacitaciones", linea, empresa, anio],
     queryFn: ({ signal }) =>
-      leer<PaginaDeCapacitaciones>(rutaDeCapacitaciones(linea, anio), { senal: signal, cliente }),
+      leer<PaginaDeCapacitaciones>(rutaDeCapacitaciones(linea, anio, empresa), { senal: signal, cliente }),
     staleTime: DIEZ_MINUTOS,
   });
   const faltantes = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "faltantes", linea, anio],
-    queryFn: ({ signal }) => leer<SinCapacitacion>(rutaDeFaltantes(linea, anio), { senal: signal, cliente }),
+    queryKey: ["sucesos", "plan-de-respuesta", "faltantes", linea, empresa, anio],
+    queryFn: ({ signal }) => leer<SinCapacitacion>(rutaDeFaltantes(linea, anio, empresa), { senal: signal, cliente }),
     staleTime: DIEZ_MINUTOS,
   });
   const anios = Array.from({ length: ANIOS_A_LA_VISTA }, (_, i) => String(anioActual - i));
@@ -416,11 +446,11 @@ const COLUMNAS_DE_VERSIONES: readonly Columna<VersionDelPre>[] = [
   },
 ];
 
-function Versiones({ linea, cliente }: { linea: string; cliente: Pedir }) {
+function Versiones({ linea, empresa, cliente }: DeLaSituacion) {
   const consulta = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "versiones", linea],
+    queryKey: ["sucesos", "plan-de-respuesta", "versiones", linea, empresa],
     queryFn: ({ signal }) =>
-      leer<{ versiones: VersionDelPre[]; siguiente: string | null }>(rutaDeVersiones(linea), {
+      leer<{ versiones: VersionDelPre[]; siguiente: string | null }>(rutaDeVersiones(linea, empresa), {
         senal: signal,
         cliente,
       }),

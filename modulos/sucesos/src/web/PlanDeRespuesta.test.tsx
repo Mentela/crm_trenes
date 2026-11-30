@@ -39,6 +39,7 @@ const VERSION: VersionDelPre = {
 
 const ANEXO: SituacionDelPlan = {
   empresaId: "emp-1",
+  empresas: ["emp-1"],
   linea: "belgrano",
   fecha: "2027-09-10",
   vigente: { origen: "anexo_1", version: null, documentos: ["SO-001", "SO-PE-001"] },
@@ -283,6 +284,49 @@ describe("plan de respuesta: el contenido", () => {
     await waitFor(() => expect(consultaDe(pedidosA(r.pedidos, SITUACION).at(-1) as Pedido).linea).toBe("urquiza"));
     for (const ruta of [SIMULACROS, CAPACITACIONES, FALTANTES, VERSIONES]) {
       await waitFor(() => expect(consultaDe(pedidosA(r.pedidos, ruta).at(-1) as Pedido).linea).toBe("urquiza"));
+    }
+  });
+});
+
+describe("plan de respuesta: la CNRT", () => {
+  const CNRT = { id: "u-cnrt", nombre: "Inspección CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
+  const DE_LA_CONCESIONARIA: SituacionDelPlan = {
+    ...PROPIO,
+    empresaId: "concesionaria",
+    empresas: ["concesionaria", "operador-sa"],
+  };
+  const DEL_OPERADOR: SituacionDelPlan = { ...ANEXO, empresaId: "operador-sa", empresas: DE_LA_CONCESIONARIA.empresas };
+  const abrirComoCnrt = () =>
+    montar(
+      (cliente) => <PlanDeRespuesta params={{}} ahora={AHORA} cliente={cliente} />,
+      todo({
+        [SITUACION]: (p) => json(consultaDe(p).empresa === "operador-sa" ? DEL_OPERADOR : DE_LA_CONCESIONARIA),
+      }),
+      BELGRANO,
+      { ...CNRT, roles: [...CNRT.roles] },
+    );
+
+  it("REQ-SUC-019: ve el PRE de la empresa que eligió la API y las tablas son de esa misma empresa", async () => {
+    const r = abrirComoCnrt();
+    await vigente();
+    expect(encabezado()).toContain("la versión 2 del PRE propio");
+    expect(encabezado()).toContain("concesionaria");
+    expect(consultaDe(pedidosA(r.pedidos, SITUACION)[0] as Pedido).empresa).toBeUndefined();
+    for (const ruta of [SIMULACROS, CAPACITACIONES, FALTANTES, VERSIONES]) {
+      await waitFor(() => expect(consultaDe(pedidosA(r.pedidos, ruta).at(-1) as Pedido).empresa).toBe("concesionaria"));
+    }
+  });
+
+  it("REQ-SUC-019: elegir otra empresa pide su situación y sus registros", async () => {
+    const usuario = userEvent.setup();
+    const r = abrirComoCnrt();
+    await vigente();
+    await usuario.selectOptions(screen.getByRole("combobox", { name: "Empresa" }), "operador-sa");
+    await waitFor(() => expect(encabezado()).toContain("PRE del anexo 1"));
+    expect(encabezado()).toContain("operador-sa");
+    expect(consultaDe(pedidosA(r.pedidos, SITUACION).at(-1) as Pedido).empresa).toBe("operador-sa");
+    for (const ruta of [SIMULACROS, CAPACITACIONES, FALTANTES, VERSIONES]) {
+      await waitFor(() => expect(consultaDe(pedidosA(r.pedidos, ruta).at(-1) as Pedido).empresa).toBe("operador-sa"));
     }
   });
 });

@@ -259,7 +259,10 @@ export type CambioSignificativo = {
 };
 
 export type SituacionDelPlan = {
+  /** De qué empresa es el plan que se muestra (la CNRT no tiene uno propio: la API elige la concesionaria). */
   empresaId: string;
+  /** Empresas cuyo plan en la línea puede consultar el usuario. */
+  empresas: string[];
   linea: string;
   fecha: string;
   vigente: { origen: "propio" | "anexo_1"; version: VersionDelPre | null; documentos: string[] | null };
@@ -324,15 +327,18 @@ export const TIPOS_DE_CAMBIO: Record<string, string> = {
 
 export const etiquetaDe = (catalogo: Record<string, string>, clave: string) => catalogo[clave] ?? clave;
 
-export const rutaDeSituacion = (linea: string) => conConsulta(`${RUTA_DEL_PLAN}/situacion`, { linea });
-export const rutaDeVersiones = (linea: string) =>
-  conConsulta(`${RUTA_DEL_PLAN}/versiones`, { linea, limite: LIMITE_DEL_PLAN });
-export const rutaDeSimulacros = (linea: string) =>
-  conConsulta(`${RUTA_DEL_PLAN}/simulacros`, { linea, limite: LIMITE_DEL_PLAN });
-export const rutaDeCapacitaciones = (linea: string, anio: number) =>
-  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones`, { linea, anio, limite: LIMITE_DEL_PLAN });
-export const rutaDeFaltantes = (linea: string, anio: number) =>
-  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones/faltantes`, { anio, linea });
+// Sin `empresa`, la situación es la que la API elige para el usuario (la suya; para la CNRT, la concesionaria). Las
+// demás secciones piden siempre la empresa de esa situación, para que la cabecera y las tablas hablen del mismo plan.
+export const rutaDeSituacion = (linea: string, empresa?: string | null) =>
+  conConsulta(`${RUTA_DEL_PLAN}/situacion`, { linea, empresa });
+export const rutaDeVersiones = (linea: string, empresa?: string) =>
+  conConsulta(`${RUTA_DEL_PLAN}/versiones`, { linea, empresa, limite: LIMITE_DEL_PLAN });
+export const rutaDeSimulacros = (linea: string, empresa?: string) =>
+  conConsulta(`${RUTA_DEL_PLAN}/simulacros`, { linea, empresa, limite: LIMITE_DEL_PLAN });
+export const rutaDeCapacitaciones = (linea: string, anio: number, empresa?: string) =>
+  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones`, { linea, empresa, anio, limite: LIMITE_DEL_PLAN });
+export const rutaDeFaltantes = (linea: string, anio: number, empresa?: string) =>
+  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones/faltantes`, { anio, linea, empresa });
 
 /** Los relojes anuales del plan: corren desde la base (última revisión o simulacro, o la TdP) hasta el vencimiento. */
 export const relojAnual = (reloj: Pick<RelojAnual, "base" | "vence">) => ({

@@ -25,6 +25,7 @@ import {
   rutaDelRegistro,
   rutaDeSimulacros,
   rutaDeSituacion,
+  rutaDeVersiones,
   semestrePorDefecto,
   sumarDias,
   TIPOS_DE_CAMBIO,
@@ -162,6 +163,17 @@ describe("plan de respuesta", () => {
     expect(rutaDeFaltantes("belgrano", 2027)).toBe(
       "/api/sucesos/plan-de-respuesta/capacitaciones/faltantes?anio=2027&linea=belgrano",
     );
+  });
+
+  it("REQ-SUC-019: con una empresa elegida, todas las rutas del plan la piden", () => {
+    expect(rutaDeSituacion("belgrano", "operador-sa")).toBe(
+      "/api/sucesos/plan-de-respuesta/situacion?linea=belgrano&empresa=operador-sa",
+    );
+    expect(rutaDeSituacion("belgrano", null)).toBe("/api/sucesos/plan-de-respuesta/situacion?linea=belgrano");
+    expect(rutaDeVersiones("belgrano", "operador-sa")).toContain("empresa=operador-sa");
+    expect(rutaDeSimulacros("belgrano", "operador-sa")).toContain("empresa=operador-sa");
+    expect(rutaDeCapacitaciones("belgrano", 2027, "operador-sa")).toContain("empresa=operador-sa");
+    expect(rutaDeFaltantes("belgrano", 2027, "operador-sa")).toContain("empresa=operador-sa");
   });
 
   it("REQ-SUC-021: los simulacros y las capacitaciones se muestran del más reciente al más viejo", () => {
