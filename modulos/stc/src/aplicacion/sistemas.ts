@@ -1,5 +1,8 @@
 // Casos de uso del sistema conectado de cada línea (REQ-STC-002; contrato 5.2.1 inc. 7 y 7.7.2). Toda escritura va en
-// una transacción que también audita y publica el evento (outbox): cada cambio de configuración queda auditado.
+// una transacción que también audita y publica el evento (outbox): cada cambio de configuración queda auditado. Cada
+// fila es una configuración de la línea con la fecha desde la que rige: un cambio de sistema que rige más adelante es
+// un alta nueva y no reemplaza a la actual hasta esa fecha; una edición corrige una configuración. Solo el concesionario
+// escribe (separación de funciones, `exigirConcesionario`).
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario autenticado y exige su alcance
 // sobre la línea; la lectura y la edición cargan el sistema conectado y llaman `exigir` antes de tocarlo; los listados
 // filtran el alcance en SQL.
@@ -10,6 +13,7 @@ import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosSistemaConectado, EVENTOS_DE_STC } from "../contratos.ts";
 import type { TablasDeStc } from "../db/esquema.ts";
+import type { SistemaParaArranque } from "../dominio/arranque.ts";
 import type { TipoDeInstrumento, TipoDeSistema } from "../dominio/catalogos.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { type DatosDeSistema, erroresDeSistema, exigirSinErrores } from "../dominio/sistemaConectado.ts";
@@ -21,10 +25,12 @@ import {
   conflictoSiDuplicado,
   type Db,
   type DependenciasDeStc,
+  exigirConcesionario,
   limiteDeListado,
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { type Renovacion, renovacionesPorSistema } from "./lecturaDeRenovaciones.ts";
 
 export type NuevoSistema = DatosDeSistema;
 
@@ -34,6 +40,8 @@ export type CambiosDeSistema = Partial<DatosDeSistema> & { version: number };
 export type SistemaConectado = DatosDeSistema & {
   id: string;
   empresaId: string;
+  /** Licencias o contratos cargados después del alta, por inicio de vigencia (historial de instrumentos). */
+  renovaciones: Renovacion[];
   conservarHasta: string;
   version: number;
   registradoPor: string;
@@ -43,7 +51,8 @@ export type SistemaConectado = DatosDeSistema & {
 
 export const TIPO = "Sistema conectado";
 const recurso = (id: string) => `stc.sistema-conectado/${id}`;
-const YA_HAY_UNO = "La línea ya tiene un sistema conectado: cambialo con una edición";
+const YA_HAY_UNO =
+  "La línea ya tiene un sistema conectado que rige desde esa fecha: corregilo con una edición, o cargá el cambio con otra fecha";
 
 const comoTexto = (columna: "instrumento_vigente_desde" | "instrumento_vence_el" | "rige_desde" | "conservar_hasta") =>
   sql<string | null>`${sql.ref(`s.${columna}`)}::text`.as(columna);
@@ -88,10 +97,11 @@ export const datosDe = (fila: Fila): DatosDeSistema => ({
   rigeDesde: fila.rige_desde as string,
 });
 
-const armar = (fila: Fila): SistemaConectado => ({
+const armar = (fila: Fila, renovaciones: Renovacion[]): SistemaConectado => ({
   id: fila.id,
   empresaId: fila.empresa_id,
   ...datosDe(fila),
+  renovaciones,
   conservarHasta: fila.conservar_hasta as string,
   version: fila.version,
   registradoPor: fila.registrado_por,
@@ -99,8 +109,47 @@ const armar = (fila: Fila): SistemaConectado => ({
   actualizadoEn: new Date(fila.actualizado_en).toISOString(),
 });
 
+/** Una configuración con sus renovaciones, para las reglas del arranque y de los avisos, más lo que hace falta de su fila. */
+export type ConfiguracionConRenovaciones = SistemaParaArranque & {
+  id: string;
+  empresaId: string;
+  conservarHasta: string;
+};
+
+/** Todas las configuraciones (de una empresa, o de todas para el worker) con su historial de instrumentos. */
+export async function configuracionesConRenovaciones(
+  db: Db | Trx,
+  empresa?: string,
+): Promise<ConfiguracionConRenovaciones[]> {
+  let consulta = consultaDeSistemas(db).orderBy("s.id");
+  if (empresa !== undefined) consulta = consulta.where("s.empresa_id", "=", empresa);
+  const filas = await consulta.execute();
+  const renovaciones = await renovacionesPorSistema(
+    db,
+    filas.map((f) => f.id),
+  );
+  return filas.map((fila) => ({
+    ...datosDe(fila),
+    renovaciones: renovaciones.get(fila.id) ?? [],
+    id: fila.id,
+    empresaId: fila.empresa_id,
+    conservarHasta: fila.conservar_hasta as string,
+  }));
+}
+
+/** Arma los sistemas con su historial de renovaciones, en una sola consulta más. */
+async function armarConRenovaciones(db: Db | Trx, filas: readonly Fila[]): Promise<SistemaConectado[]> {
+  const renovaciones = await renovacionesPorSistema(
+    db,
+    filas.map((f) => f.id),
+  );
+  return filas.map((fila) => armar(fila, renovaciones.get(fila.id) ?? []));
+}
+
+const armarUno = async (db: Db | Trx, fila: Fila) => (await armarConRenovaciones(db, [fila]))[0] as SistemaConectado;
+
 /** El recurso para `exigir`: es de la línea entera, sin ramal. */
-const alcanceDe = (fila: Fila) => ({ tipo: TIPO, id: fila.id, empresa: fila.empresa_id, linea: fila.linea });
+export const alcanceDe = (fila: Fila) => ({ tipo: TIPO, id: fila.id, empresa: fila.empresa_id, linea: fila.linea });
 
 export const publicado = (sistema: SistemaConectado): DatosSistemaConectado => ({
   sistemaId: sistema.id,
@@ -145,6 +194,7 @@ export async function registrarSistema(
   usuario: Usuario,
   entrada: NuevoSistema,
 ): Promise<SistemaConectado> {
+  exigirConcesionario(usuario);
   const datos = normalizar(entrada);
   exigirSinErrores(erroresDeSistema(datos));
   // La empresa es la del usuario, nunca la del cuerpo; la línea tiene que estar en su alcance.
@@ -165,7 +215,7 @@ export async function registrarSistema(
           registrado_por: actorDe(usuario),
         })
         .execute();
-      const sistema = armar(await consultaDeSistemas(trx).where("s.id", "=", id).executeTakeFirstOrThrow());
+      const sistema = armar(await consultaDeSistemas(trx).where("s.id", "=", id).executeTakeFirstOrThrow(), []);
       await auditar<TablasDeStc>(trx, {
         actor: actorDe(usuario),
         accion: "crear",
@@ -184,7 +234,7 @@ export async function leerSistema(deps: DependenciasDeStc, usuario: Usuario, id:
   const fila = await consultaDeSistemas(deps.db).where("s.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
-  return armar(fila);
+  return armarUno(deps.db, fila);
 }
 
 export type FiltroDeSistemas = { linea?: string; despuesDe?: string; limite?: number };
@@ -206,7 +256,7 @@ export async function listarSistemas(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    sistemas: pagina.map(armar),
+    sistemas: await armarConRenovaciones(deps.db, pagina),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -221,6 +271,7 @@ export async function editarSistema(
   id: string,
   cambios: CambiosDeSistema,
 ): Promise<SistemaConectado> {
+  exigirConcesionario(usuario);
   return conflictoSiDuplicado(
     enTransaccion(deps.db, async (trx) => {
       const fila = await consultaDeSistemas(trx).where("s.id", "=", id).forUpdate().executeTakeFirst();
@@ -232,9 +283,21 @@ export async function editarSistema(
       const { version: _, ...pedidos } = cambios;
       const definidos = Object.fromEntries(Object.entries(pedidos).filter(([, valor]) => valor !== undefined));
       const despues = normalizar({ ...antes, ...definidos });
-      exigirSinErrores(erroresDeSistema(despues));
+      const anterior = await armarUno(trx, fila);
+      exigirSinErrores([
+        ...erroresDeSistema(despues),
+        // Contrato 7.7.2: el simulador no lleva licencia ni contrato; tampoco los que se cargaron como renovación.
+        ...(despues.tipo === "simulador" && anterior.renovaciones.length > 0
+          ? [
+              {
+                campo: "renovaciones",
+                mensaje: "El simulador no lleva licencia ni contrato: tiene renovaciones cargadas",
+              },
+            ]
+          : []),
+      ]);
       const cambiados = camposCambiados(antes, despues);
-      if (cambiados.length === 0) return armar(fila);
+      if (cambiados.length === 0) return anterior;
 
       if (despues.linea !== antes.linea) {
         exigir(usuario, "escribir", {
@@ -245,13 +308,15 @@ export async function editarSistema(
         });
       }
 
-      const anterior = armar(fila);
       await trx
         .updateTable("stc.sistemas_conectados")
         .set({ ...columnas(despues), version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
         .where("id", "=", id)
         .execute();
-      const sistema = armar(await consultaDeSistemas(trx).where("s.id", "=", id).executeTakeFirstOrThrow());
+      const sistema = await armarUno(
+        trx,
+        await consultaDeSistemas(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
+      );
       await auditar<TablasDeStc>(trx, {
         actor: actorDe(usuario),
         accion: "modificar",

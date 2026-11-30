@@ -37,9 +37,11 @@ export const erroresDeLectura = {
 export const erroresDeEscritura = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
-  403: problema("Ningún rol permite escribir"),
+  403: problema("Solo el concesionario configura el sistema conectado y sus instrumentos (separación de funciones)"),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
-  409: problema("La línea ya tiene un sistema conectado, u otra persona lo cambió (versión vieja)"),
+  409: problema(
+    "La línea ya tiene un sistema conectado que rige desde esa fecha, el instrumento ya está cargado, u otra persona lo cambió (versión vieja)",
+  ),
   422: problema("El sistema conectado no es válido (todas las faltas en `errores`)"),
 } as const;
 
@@ -60,6 +62,13 @@ const instrumento = {
   },
 } as const;
 
+const camposDeInstrumento = {
+  tipo: { type: "string", enum: TIPOS_DE_INSTRUMENTO },
+  referencia: texto,
+  vigenteDesde: fecha,
+  venceEl: { ...fecha, description: "Último día de vigencia" },
+} as const;
+
 const campos = {
   linea: { ...codigo, description: "belgrano, san-martin o urquiza" },
   tipo: { type: "string", enum: TIPOS_DE_SISTEMA },
@@ -72,6 +81,27 @@ export const parametroId = {
   type: "object",
   required: ["id"],
   properties: { id: { type: "string", maxLength: 100 } },
+} as const;
+
+export const parametrosDeRenovacion = {
+  type: "object",
+  required: ["id", "renovacionId"],
+  properties: { id: { type: "string", maxLength: 100 }, renovacionId: { type: "string", maxLength: 100 } },
+} as const;
+
+export const nuevaRenovacion = {
+  type: "object",
+  description: "Licencia o contrato que renueva el del sistema, con su vigencia (contrato 7.7.2)",
+  required: ["tipo", "referencia", "vigenteDesde", "venceEl"],
+  additionalProperties: false,
+  properties: camposDeInstrumento,
+} as const;
+
+export const cambiosDeRenovacion = {
+  type: "object",
+  required: ["version"],
+  additionalProperties: false,
+  properties: { version: { type: "integer", minimum: 1 }, ...camposDeInstrumento },
 } as const;
 
 export const filtroDeSistemas = {
@@ -100,6 +130,25 @@ export const cambiosDeSistema = {
 
 // Respuestas.
 
+export const renovacion = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    sistemaId: { type: "string" },
+    empresaId: { type: "string" },
+    linea: { type: "string" },
+    tipo: { type: "string", enum: TIPOS_DE_INSTRUMENTO },
+    referencia: { type: "string" },
+    vigenteDesde: { type: "string", format: "date" },
+    venceEl: { type: "string", format: "date" },
+    conservarHasta: { type: "string", format: "date", description: "Fin de la concesión más 10 años" },
+    version: { type: "integer" },
+    registradoPor: { type: "string" },
+    registradoEn: { type: "string", format: "date-time" },
+    actualizadoEn: { type: "string", format: "date-time" },
+  },
+} as const;
+
 export const sistema = {
   type: "object",
   properties: {
@@ -116,6 +165,11 @@ export const sistema = {
         vigenteDesde: { type: "string", format: "date" },
         venceEl: { type: "string", format: "date" },
       },
+    },
+    renovaciones: {
+      type: "array",
+      description: "Licencias o contratos cargados después del alta, por inicio de vigencia",
+      items: renovacion,
     },
     rigeDesde: { type: "string", format: "date" },
     conservarHasta: { type: "string", format: "date", description: "Fin de la concesión más 10 años" },
