@@ -17,7 +17,7 @@ Registrar en el worker los relojes de STC (licencia a 90 y 30 días) y de tráfi
 
 - Las tareas de los dos módulos quedan registradas con nombres únicos.
 - Test de integración: una licencia a 30 días de vencer genera su aviso y una línea sin comunicación del sistema de tráfico avisa antes del día 120.
-- Pasa REQ-STC-002 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-81, T1-84), con al menos un test que lo nombra en el título.
+- Pasa REQ-STC-002 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-81, T1-93, T1-121, T1-84), con al menos un test que lo nombra en el título.
 - Pasa REQ-TRA-002 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-82), con al menos un test que lo nombra en el título.
 
 ## Fuentes
