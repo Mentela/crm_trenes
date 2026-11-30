@@ -2,6 +2,7 @@
 
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { createRemoteJWKSet, errors, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from "jose";
+import { CLAIM_CARGOS, cargosDesdeClaim } from "./cargos.ts";
 import {
   type Ambito,
   esRol,
@@ -121,6 +122,7 @@ function ambito(claims: Record<string, unknown>, nombre: string, porOmision: rea
 /**
  * Convierte los claims del token en `Usuario`. Mínimo privilegio: sin `lineas` ni `ramales` no ve ninguna; sin
  * `empresas` ve solo la suya. Los roles que no son del catálogo (offline_access y otros de Keycloak) se ignoran.
+ * Los cargos salen de su propio claim, nunca de los roles (ADR 0013); uno desconocido o mal formado se descarta.
  */
 export function usuarioDesdeClaims(claims: Record<string, unknown>): Usuario {
   const id = texto(claims, "sub");
@@ -138,5 +140,6 @@ export function usuarioDesdeClaims(claims: Record<string, unknown>): Usuario {
       lineas: ambito(claims, "lineas", []),
       ramales: ambito(claims, "ramales", []),
     },
+    cargos: cargosDesdeClaim(claims[CLAIM_CARGOS]),
   };
 }

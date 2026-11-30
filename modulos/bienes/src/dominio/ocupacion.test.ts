@@ -1,6 +1,12 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { estadoDeOcupacion, exigirInmueble, validarOcupacion, validarOcupante } from "./ocupacion.ts";
+import {
+  estadoDeOcupacion,
+  exigirInmueble,
+  validarMotivoDeLectura,
+  validarOcupacion,
+  validarOcupante,
+} from "./ocupacion.ts";
 
 const HOY = "2027-03-01";
 
@@ -90,5 +96,15 @@ describe("estado de ocupación del inmueble", () => {
     expect(estadoDeOcupacion([], "verificada")).toBe("libre");
     expect(estadoDeOcupacion([{ liberadaEl: null }], "verificada")).toBe("ocupado");
     expect(estadoDeOcupacion([{ liberadaEl: "2027-02-01" }], null)).toBe("libre");
+  });
+});
+
+describe("motivo de la lectura de la identidad del ocupante", () => {
+  it("REQ-BIE-004: el motivo es obligatorio, sin espacios de más y de hasta 500 caracteres", () => {
+    expect(validarMotivoDeLectura("  Informe inicial  ")).toBe("Informe inicial");
+    for (const motivo of ["", "   ", null, undefined, "x".repeat(501)]) {
+      expect(faltas(() => validarMotivoDeLectura(motivo))).toEqual(["motivo"]);
+    }
+    expect(validarMotivoDeLectura("x".repeat(500))).toHaveLength(500);
   });
 });

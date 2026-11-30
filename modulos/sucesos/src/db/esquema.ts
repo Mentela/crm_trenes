@@ -1,7 +1,8 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
-// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql y 0008-pedidos-de-informe-y-cruces.sql). `numeric` llega de pg como
-// texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
-// admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
+// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
+// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql y 0010-normalizacion.sql). `numeric`
+// llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
+// convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
@@ -421,5 +422,20 @@ export type TablasDeSucesos = {
     reloj_id: string;
     estado: "por_vencer" | "vencido";
     avisado_en: Automatico;
+  };
+  /**
+   * Inalterable: una por suceso (0010, T1-28; REQ-SUC-005 y REQ-SUC-033). La interrupción, si la hubo, va del suceso a
+   * la normalización; `duracion_minutos` la calcula la base.
+   */
+  "sucesos.normalizaciones_del_suceso": DelSuceso & {
+    normalizado_en: Instante;
+    interrupcion_desde: InstanteOpcional;
+    interrupcion_hasta: InstanteOpcional;
+    duracion_minutos: ColumnType<number | null, never, never>;
+    danos_en_la_via: boolean;
+    boletin_de_precaucion: Opcional<string>;
+    fundamento_sin_precaucion: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
   };
 };

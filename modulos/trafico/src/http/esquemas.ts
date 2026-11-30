@@ -43,7 +43,7 @@ export const erroresDeLectura = {
 export const erroresDeEscritura = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
-  403: problema("Ningún rol permite escribir"),
+  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario (separación de funciones)"),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
   409: problema("Otra persona lo cambió (versión vieja) o la línea ya tiene su decisión"),
   422: problema("Datos inválidos (todas las faltas en `errores`)"),
@@ -54,7 +54,9 @@ export const erroresDeComunicacion = {
   409: problema("La decisión cambió desde que se la cargó (versión vieja)"),
   413: problema("Constancia demasiado grande"),
   415: problema("Tipo de constancia no permitido"),
-  422: problema("Sin decisión que comunicar, fecha inválida o constancia que no es del tipo declarado"),
+  422: problema(
+    "Sin decisión que comunicar, fecha inválida o anterior a la última comunicación, o constancia que no es del tipo declarado",
+  ),
 } as const;
 
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;

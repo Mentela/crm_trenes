@@ -40,7 +40,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Durante la transición; —
 - Criterio de aceptación: Cada inmueble queda como libre u ocupado; una ocupación no se guarda sin zona (polígono o tramo de ramal y km) y carácter (usurpación, intrusión, ocupación con título, uso por el operador de pasajeros, instalación municipal u otra); la identidad del ocupante es opcional y solo la ven los roles autorizados (dato personal, Ley 25.326), y cada consulta queda en la auditoría
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-BIE-005 · Observaciones y discrepancias, una sola oportunidad
 
