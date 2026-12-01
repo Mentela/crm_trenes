@@ -1,0 +1,286 @@
+// Reglas puras del inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y de la línea de base de los dos primeros
+// años (REQ-BIE-007): las firmas de las tres partes, la huella del contenido, el estado peor y el reclamo de la AC.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { describe, expect, it } from "vitest";
+import { huellaDeContenido, jsonCanonico } from "./huella.ts";
+import {
+  CALIFICACIONES_DE_RECLAMO,
+  CITA_DEL_9_6_7,
+  calificarReclamo,
+  compararConElInicio,
+  dentroDeLaLineaDeBase,
+  type EntradaDelActa,
+  finDeLaLineaDeBase,
+  validarActa,
+  validarReclamo,
+} from "./lineaDeBase.ts";
+
+const HOY = "2027-06-01";
+
+const concesionario = {
+  parte: "concesionario",
+  firmante: "Juan Gómez",
+  representacion: "Apoderado",
+  fecha: "2027-05-31",
+};
+const concedente = {
+  parte: "concedente",
+  firmante: "Laura Díaz",
+  representacion: "Ministerio de Transporte",
+  fecha: "2027-05-31",
+};
+const bcyl = { parte: "bcyl", firmante: "Pedro Ruiz", representacion: "Gerente de BCyL", fecha: "2027-05-31" };
+const firmas = [concesionario, concedente, bcyl];
+
+const acta: EntradaDelActa = { fechaDelActa: "2027-05-31", referenciaDelActa: "Acta de TdP Belgrano N.º 1", firmas };
+
+function errorDe(accion: () => unknown): ErrorDeDominio {
+  try {
+    accion();
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return error;
+    throw error;
+  }
+  throw new Error("no lanzó");
+}
+
+describe("acta de TdP con el inventario firmado (REQ-BIE-006)", () => {
+  it("REQ-BIE-006: el acta lleva la fecha, la referencia y la constancia de firma de las tres partes", () => {
+    expect(validarActa({ ...acta, referenciaDelActa: "  Acta N.º 1  " }, HOY)).toEqual({
+      fechaDelActa: "2027-05-31",
+      referenciaDelActa: "Acta N.º 1",
+      firmas,
+    });
+  });
+
+  it("REQ-BIE-006: sin alguna de las tres partes, con una parte repetida o con una firma incompleta, 422 con todas las faltas", () => {
+    const error = errorDe(() =>
+      validarActa(
+        {
+          fechaDelActa: "2027-13-01",
+          referenciaDelActa: " ",
+          firmas: [
+            concesionario,
+            { ...concesionario, firmante: "" },
+            { parte: "otra", firmante: "X", fecha: "2027-07-01" },
+          ],
+        },
+        HOY,
+      ),
+    );
+    expect(error.estado).toBe(422);
+    expect(error.codigo).toBe("acta-invalida");
+    expect(error.errores?.map((e) => e.campo)).toEqual([
+      "fechaDelActa",
+      "referenciaDelActa",
+      "firmas/1/parte",
+      "firmas/1/firmante",
+      "firmas/2/parte",
+      "firmas/2/representacion",
+      "firmas/2/fecha",
+      "firmas/concedente",
+      "firmas/bcyl",
+    ]);
+  });
+
+  it("REQ-BIE-006: el acta no puede ser futura ni firmarse antes de su fecha", () => {
+    const error = errorDe(() =>
+      validarActa(
+        { ...acta, fechaDelActa: "2027-06-02", firmas: [{ ...concesionario, fecha: "2027-06-01" }, concedente, bcyl] },
+        HOY,
+      ),
+    );
+    expect(error.errores?.map((e) => e.campo)).toEqual(["fechaDelActa"]);
+    const antes = errorDe(() =>
+      validarActa({ ...acta, firmas: [{ ...concesionario, fecha: "2027-05-30" }, concedente, bcyl] }, HOY),
+    );
+    expect(antes.errores).toEqual([{ campo: "firmas/0/fecha", mensaje: expect.stringContaining("no antes del acta") }]);
+  });
+
+  it("REQ-BIE-006: la huella es la del JSON canónico: el mismo contenido da la misma huella y un cambio la altera", () => {
+    const contenido = { linea: "belgrano", bienes: [{ bienId: "b1", estado: "bueno", km: 20.5 }] };
+    expect(jsonCanonico({ b: 1, a: [true, null] })).toBe('{"a":[true,null],"b":1}');
+    const huella = huellaDeContenido(contenido);
+    expect(huella).toMatch(/^[0-9a-f]{64}$/);
+    expect(huellaDeContenido({ bienes: [{ km: 20.5, estado: "bueno", bienId: "b1" }], linea: "belgrano" })).toBe(
+      huella,
+    );
+    expect(huellaDeContenido({ ...contenido, bienes: [{ bienId: "b1", estado: "malo", km: 20.5 }] })).not.toBe(huella);
+  });
+});
+
+describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
+  it("REQ-BIE-007: la línea de base rige dos años desde la TdP, con el día de la TdP incluido y el del aniversario no", () => {
+    expect(finDeLaLineaDeBase("2027-05-31")).toBe("2029-05-31");
+    expect(finDeLaLineaDeBase("2028-02-29")).toBe("2030-03-01");
+    expect(dentroDeLaLineaDeBase("2027-05-31", "2027-05-31")).toBe(true);
+    expect(dentroDeLaLineaDeBase("2027-05-31", "2029-05-30")).toBe(true);
+    expect(dentroDeLaLineaDeBase("2027-05-31", "2029-05-31")).toBe(false);
+    expect(dentroDeLaLineaDeBase("2027-05-31", "2027-05-30")).toBe(false);
+  });
+
+  it("REQ-BIE-007: solo un estado peor que el del inventario inicial es «deterioro respecto del inicio»", () => {
+    const verificado = (estado: "bueno" | "regular" | "malo" | "fuera_de_servicio" | null) => ({
+      existencia: "verificada" as const,
+      estado,
+    });
+    expect(compararConElInicio(verificado("regular"), "malo")).toEqual({ comparable: true, deterioro: true });
+    expect(compararConElInicio(verificado("regular"), "fuera_de_servicio")).toEqual({
+      comparable: true,
+      deterioro: true,
+    });
+    expect(compararConElInicio(verificado("regular"), "regular")).toEqual({ comparable: true, deterioro: false });
+    expect(compararConElInicio(verificado("regular"), "bueno")).toEqual({ comparable: true, deterioro: false });
+    // Sin el estado de uno de los dos lados no hay comparación: no se marca deterioro, pero tampoco se lo descarta.
+    expect(compararConElInicio(verificado(null), "malo")).toEqual({ comparable: false, deterioro: false });
+    expect(compararConElInicio(verificado("bueno"), null)).toEqual({ comparable: false, deterioro: false });
+    // Un bien que ya faltaba en el inventario de inicio no puede estar peor que como se recibió.
+    expect(compararConElInicio({ existencia: "faltante", estado: null }, null)).toEqual({
+      comparable: true,
+      deterioro: false,
+    });
+  });
+
+  it("REQ-BIE-007: un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro queda no sancionable con la cita del 9.6.7", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    // Con el estado constatado por la AC: sin él queda pendiente de constatación (opción A de la revisión de la PR #173).
+    const sinDeterioro = calificarReclamo({
+      fecha: "2028-01-10",
+      lineaDeBase,
+      actual: "regular",
+      constatado: "regular",
+    });
+    expect(sinDeterioro).toEqual({
+      calificacion: "no_sancionable",
+      noSancionable: true,
+      cita: CITA_DEL_9_6_7,
+      detalle: expect.stringContaining("regular"),
+    });
+    expect(CITA_DEL_9_6_7).toContain("9.6.7");
+
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo" })).toMatchObject({
+      calificacion: "deterioro_respecto_del_inicio",
+      noSancionable: false,
+      cita: CITA_DEL_9_6_7,
+    });
+    expect(calificarReclamo({ fecha: "2029-05-31", lineaDeBase, actual: "regular" })).toMatchObject({
+      calificacion: "fuera_de_la_linea_de_base",
+      noSancionable: false,
+      cita: null,
+    });
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase: null, actual: "regular" })).toMatchObject({
+      calificacion: "sin_linea_de_base",
+      noSancionable: false,
+      cita: null,
+    });
+    expect(
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase: { ...lineaDeBase, inicial: { existencia: "verificada", estado: null } },
+        actual: "regular",
+      }),
+    ).toMatchObject({ calificacion: "sin_linea_de_base", noSancionable: false });
+  });
+
+  it("REQ-BIE-007: el estado que constata la AC entra en la comparación: si es peor que el inicial no hay escudo del 9.6.7 aunque el maestro no cambió", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    // El maestro sigue como al congelar, pero la AC constató el bien en mal estado: se compara el peor de los dos.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular", constatado: "malo" })).toMatchObject(
+      { calificacion: "deterioro_respecto_del_inicio", noSancionable: false, cita: CITA_DEL_9_6_7 },
+    );
+    // Un estado constatado mejor no tapa el deterioro que cargó el concesionario.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo", constatado: "bueno" })).toMatchObject({
+      calificacion: "deterioro_respecto_del_inicio",
+      noSancionable: false,
+    });
+    // Sin estado en el maestro, el constatado alcanza para comparar.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: null, constatado: "regular" })).toMatchObject({
+      calificacion: "no_sancionable",
+      noSancionable: true,
+    });
+    // Sin constatación, el detalle dice que la comparación sale solo del estado cargado por el concesionario.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" }).detalle).toContain(
+      "sin estado constatado por la AC",
+    );
+  });
+
+  it("REQ-BIE-007: sin estado constatado por la AC, un reclamo dentro de los 2 años sin deterioro queda pendiente de constatación, no no sancionable", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    // El maestro lo carga el concesionario, que es quien se beneficia del escudo: solo no alcanza para darlo.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" })).toEqual({
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+      cita: CITA_DEL_9_6_7,
+      detalle: expect.stringContaining("sin estado constatado por la AC"),
+    });
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "bueno", constatado: null })).toMatchObject({
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+    });
+    expect(
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase: { ...lineaDeBase, inicial: { existencia: "faltante", estado: null } },
+        actual: null,
+      }),
+    ).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
+    // Con la constatación de la AC y sin deterioro, sí queda no sancionable.
+    expect(
+      calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular", constatado: "regular" }),
+    ).toMatchObject({ calificacion: "no_sancionable", noSancionable: true, cita: CITA_DEL_9_6_7 });
+    // El deterioro que el propio concesionario cargó en el maestro no espera la constatación.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo" })).toMatchObject({
+      calificacion: "deterioro_respecto_del_inicio",
+      noSancionable: false,
+    });
+    // Fuera de los 2 años rige el régimen general, con o sin constatación.
+    expect(calificarReclamo({ fecha: "2029-05-31", lineaDeBase, actual: "regular" })).toMatchObject({
+      calificacion: "fuera_de_la_linea_de_base",
+    });
+    expect(CALIFICACIONES_DE_RECLAMO).toContain("pendiente_de_constatacion");
+  });
+
+  it("REQ-BIE-007: el estado constatado por la AC es opcional y, si viene, es uno de la escala", () => {
+    expect(
+      validarReclamo(
+        { fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "malo" },
+        "2028-02-01",
+      ),
+    ).toEqual({ fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "malo" });
+    const error = errorDe(() =>
+      validarReclamo(
+        { fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "pesimo" },
+        "2028-02-01",
+      ),
+    );
+    expect(error.codigo).toBe("reclamo-invalido");
+    expect(error.errores?.map((e) => e.campo)).toEqual(["estadoConstatado"]);
+  });
+
+  it("REQ-BIE-007: el reclamo lleva fecha no futura, la referencia de la AC y qué reclama, con todas las faltas juntas", () => {
+    expect(
+      validarReclamo(
+        { fecha: "2028-01-10", referencia: " Nota CNRT 12/28 ", descripcion: " Durmientes " },
+        "2028-02-01",
+      ),
+    ).toEqual({
+      fecha: "2028-01-10",
+      referencia: "Nota CNRT 12/28",
+      descripcion: "Durmientes",
+    });
+    const error = errorDe(() =>
+      validarReclamo({ fecha: "2028-03-01", referencia: "", descripcion: null }, "2028-02-01"),
+    );
+    expect(error.codigo).toBe("reclamo-invalido");
+    expect(error.errores?.map((e) => e.campo)).toEqual(["fecha", "referencia", "descripcion"]);
+  });
+});

@@ -3,7 +3,7 @@ id: T1-152
 titulo: DB: la lectura de exportación saltea con aviso las tablas de un dueño que el migrador no puede asumir
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: [T1-124, T1-127]
 requisitos: []
 requiere_humano: true
@@ -32,3 +32,11 @@ Cerrar lo que encontró la revisión de la PR #169 (T1-124, rol `crm_exportacion
 - Creada por T1-150 (2026-12-01). Humana porque toca los roles y privilegios de la base. Depende de T1-124, que crea `lecturaDeExportacion.ts` (PR #169, todavía sin integrar al crearse esta tarea).
 - Ajustada por T1-150 (2026-12-01, revisión de la PR #171): lo salteado aparece obligatoriamente en el manifiesto (`excluidos.tablasSinPermiso`), con test; suma T1-127 a `depende` (cambia `exportarEsquemaCompleto` después de ella, en el mismo paquete).
 - Se eligió saltear con aviso (y no fallar) para no dejar `migrar` en loop; si una persona prefiere que falle, alcanza con cambiar el aviso por un error que conserve el texto de las migraciones aplicadas.
+- Hecha (2026-12-01). Plan seguido: tests primero en `lecturaDeExportacion.test.ts` (rol ajeno propio del archivo, tabla y esquema de ese rol), después el código mínimo.
+  - `lecturaDeExportacion.ts`: `otorgarLecturaDeExportacion(cliente, esquemas, rol?, avisar = console.warn)` consulta una vez qué dueños puede asumir el usuario actual (él mismo o `pg_has_role(..., 'SET')`), saltea los objetos de los demás (el esquema con `tabla: null`, o la tabla padre) y otorga el resto en la misma transacción; devuelve `ObjetoSalteado[]` y avisa cada uno después del commit. La constante `AVISO_DE_MIGRACIONES_APLICADAS` va en el aviso y en el error.
+  - `migrador.ts`: `migrar(pool, fuentes, { avisar })` le pasa `avisar` al paso; el `ErrorDeMigracion` del paso dice que las migraciones quedaron aplicadas. `monorepo.ts`: `migrarMonorepo(raiz, { avisar })` lo reenvía (por defecto `console.warn`, el log de `db:migrar`). La firma de `migrar` sigue compatible (tercer parámetro opcional) y su retorno no cambia.
+  - `exportacion.ts`: el catálogo trae el dueño y si el rol actual puede leer (`has_schema_privilege(USAGE)` y `has_table_privilege(SELECT)`); `exportarEsquemaCompleto` saltea las ilegibles y el manifiesto lleva siempre `excluidos.tablasSinPermiso` (`{ tabla, dueno }`). `exportarEsquema` (con filtros) no cambia ni lleva el campo: lo pide solo la exportación completa, y así no cambia la respuesta de @crm/ambiente.
+  - `exportacionEnTransaccion.test.ts`: el `toEqual` del `excluidos` de una exportación completa suma `tablasSinPermiso: []`. No afloja el test: el criterio de esta tarea exige que el campo esté siempre presente, y el assert queda igual de estricto con el campo nuevo.
+  - La falla de la base se prueba reteniendo la fila de la tabla en `pg_class` (`for update`) con un `lock_timeout` corto en la conexión del migrador.
+  - REQ-PLA-011 sigue `en-curso`: esta tarea no cierra la exportación completa con la cadena de auditoría verificable.
+  - Revisión: la sesión no tenía herramienta para lanzar subagentes; se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` sobre el diff, sin hallazgos críticos ni altos.

@@ -49,6 +49,8 @@ export type TablasDeBienes = {
     tramo_id: Fija<string | null>;
     /** REQ-BIE-002: la fila del anexo no se pudo ubicar; la versión va por línea. */
     sin_ubicar: ColumnType<boolean, boolean | undefined, never>;
+    /** REQ-BIE-007: el estado del bien en esta versión (`bueno`, `regular`, `malo` o `fuera_de_servicio`). */
+    estado: ColumnType<string | null, string | null | undefined, never>;
     autor: Fija<string>;
     vigente_desde: Fija<Date | string>;
     vigente_hasta: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
@@ -147,5 +149,39 @@ export type TablasDeBienes = {
     registrada_en: Fija<Date | string>;
     /** El orden de carga: lo pone la base. */
     secuencia: ColumnType<string, never, never>;
+  };
+  /** REQ-BIE-006: el inventario inicial firmado en el Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
+  "bienes.inventarios_iniciales": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    informe_conjunto_id: Fija<string>;
+    fecha_del_acta: Fija<string>;
+    referencia_del_acta: Fija<string>;
+    contenido: ColumnType<unknown, string, never>;
+    huella: Fija<string>;
+    firmas: ColumnType<unknown, string, never>;
+    bienes: Fija<number>;
+    en_discrepancia: Fija<number>;
+    congelado_por: Fija<string>;
+    congelado_en: Fija<Date | string>;
+  };
+  /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
+  "bienes.reclamos_de_la_ac": {
+    id: Fija<string>;
+    bien_id: string;
+    empresa_id: Fija<string>;
+    linea: string;
+    ramal: string | null;
+    fecha: string;
+    referencia: string;
+    descripcion: string;
+    /** El estado que constató la AC: dato de la AC, se escribe en el alta y no se cambia. */
+    estado_constatado: DelAlta<string>;
+    version: ColumnType<number, number | undefined, number>;
+    registrado_por: Fija<string>;
+    registrado_en: Fija<Date | string>;
+    actualizado_por: string;
+    actualizado_en: Instante;
   };
 };
