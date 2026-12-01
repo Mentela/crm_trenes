@@ -22,6 +22,8 @@ const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", 
 /** Las tareas programadas que hoy registran los módulos (las que dependen de la concesión salen de sus fábricas). */
 const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.relojes-del-plan-de-respuesta",
+  "sucesos.relojes-del-suceso",
+  "sucesos.medidas-vencidas",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
@@ -155,7 +157,9 @@ describe("arranque del worker con los módulos compuestos", () => {
 
     const { rows } = await sql<{ name: string }>`select name from pgboss.schedule order by name`.execute(base.db);
     expect(rows.map((r) => r.name)).toEqual([...TAREAS_DE_LA_ETAPA_1].sort());
-    expect(iniciado).toContainEqual(expect.objectContaining({ msg: "worker iniciado", suscriptores: 2, tareas: 6 }));
+    expect(iniciado).toContainEqual(
+      expect.objectContaining({ msg: "worker iniciado", suscriptores: 2, tareas: TAREAS_DE_LA_ETAPA_1.length }),
+    );
     // Toda tarea registrada se puede encolar a mano (la cola existe con su política singleton).
     for (const nombre of TAREAS_DE_LA_ETAPA_1) await expect(worker.ejecutarAhora(nombre)).resolves.toBeTruthy();
   }, 60_000);

@@ -15,6 +15,9 @@ import {
   tareas as tareasDeRedFerroviaria,
 } from "@crm/red-ferroviaria/worker";
 import {
+  type ConfiguracionDeTareas as ConfiguracionDeTareasDeSucesos,
+  crearTareaDeMedidasVencidas,
+  crearTareaDeRelojesDelSuceso,
   crearTareasDeSucesos,
   suscriptores as suscriptoresDeSucesos,
   tareas as tareasDeSucesos,
@@ -45,18 +48,19 @@ export const modulos: readonly ModuloDelWorker[] = [
   {
     nombre: "sucesos",
     suscriptores: () => suscriptoresDeSucesos,
-    tareas: ({ concesion }) => [
-      ...tareasDeSucesos,
-      ...crearTareasDeSucesos({
-        concesion: {
-          tomaDePosesion: concesion.tomaDePosesion,
-          finDeConcesion: concesion.finDeConcesion,
-          // Contrato 7.6.2: la concesionaria tiene PRE en cada línea; sus relojes corren desde la TdP aunque no
-          // haya cargado nada todavía.
-          obligadasAlPlan: concesion.lineas.map((linea) => ({ empresa: concesion.empresa, linea })),
-        },
-      }),
-    ],
+    tareas: ({ concesion }) => {
+      const configuracion = configuracionDeTareasDeSucesos(concesion);
+      return [
+        ...tareasDeSucesos,
+        ...crearTareasDeSucesos(configuracion),
+        // Técnico 8.3.1 y contrato 24.3.1: restitución, restablecimiento y hecho relevante avisan a la hora 18 y al
+        // vencer las 24 h (T1-27).
+        crearTareaDeRelojesDelSuceso(configuracion),
+        // Técnico 8.2.1 y 8.3.5, contrato 7.6.3.1 y 7.6.4.4: la medida correctiva vencida sin cumplir avisa una vez
+        // (T1-30).
+        crearTareaDeMedidasVencidas(configuracion),
+      ];
+    },
   },
   { nombre: "bienes", suscriptores: () => suscriptoresDeBienes, tareas: () => tareasDeBienes },
   {
@@ -72,6 +76,19 @@ export const modulos: readonly ModuloDelWorker[] = [
   { nombre: "peaje", suscriptores: () => suscriptoresDePeaje, tareas: () => tareasDePeaje },
   { nombre: "acceso", suscriptores: () => suscriptoresDeAcceso, tareas: () => tareasDeAcceso },
 ];
+
+/** La configuración de la concesión que reciben todas las fábricas de tareas de sucesos: la misma para cada una. */
+function configuracionDeTareasDeSucesos(concesion: ConcesionDelWorker): ConfiguracionDeTareasDeSucesos {
+  return {
+    concesion: {
+      tomaDePosesion: concesion.tomaDePosesion,
+      finDeConcesion: concesion.finDeConcesion,
+      // Contrato 7.6.2: la concesionaria tiene PRE en cada línea; sus relojes corren desde la TdP aunque no haya
+      // cargado nada todavía.
+      obligadasAlPlan: concesion.lineas.map((linea) => ({ empresa: concesion.empresa, linea })),
+    },
+  };
+}
 
 function fechasDe({ tomaDePosesion, finDeConcesion }: ConcesionDelWorker) {
   return { tomaDePosesion, finDeConcesion };
