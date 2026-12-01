@@ -1,0 +1,30 @@
+---
+id: T1-194
+titulo: Ambiente: el test de vencido=true en una sola foto falla si vuelve la lectura en dos fotos
+etapa: 1
+modulo: modulos/ambiente
+estado: lista
+depende: [T1-179]
+requisitos: [REQ-AMB-017]
+requiere_humano: false
+---
+
+## Objetivo
+
+Seguimiento bajo de la tanda whst5yb5d (#203, T1-179). En `modulos/ambiente/src/http/pedidosEnUnaFoto.test.ts` (rama `origin/tarea/T1-179`), el test «REQ-AMB-017: con vencido=true, el alta concurrente tampoco cambia la página: la lectura sale de la foto de los plazos» da de alta, entre la consulta de plazos y la de la página, un pedido con un plazo que no cambia el resultado de `vencido=true`: con el código anterior a T1-179 (dos consultas sin foto común) también pasa, así que no protege contra esa regresión.
+
+## Criterio de aceptación
+
+- El test de `vencido=true` usa un alta concurrente que, leída fuera de la foto de los plazos, sí cambiaría la página (por ejemplo, un pedido vencido con un plazo que ya está entre los límites de la primera consulta), y falla si `listarPedidos` vuelve a leer plazos y página en dos fotos. Se comprueba revirtiendo a mano la foto común de T1-179 y viendo el test en rojo (se anota en las Notas).
+- Si no hay forma de que `vencido=true` cambie por el alta concurrente, el test se reescribe para probar lo que de verdad garantiza, y su título lo dice; no se debilita ningún assert (CLAUDE.md: los tests no se aflojan).
+- `pnpm verificar` pasa.
+
+## Fuentes
+
+- Revisión de la tanda whst5yb5d (#203, T1-179), seguimientos del 2026-12-01.
+- REQ-AMB-017; criterio de T1-179 (la lectura de plazos y página en una misma foto).
+- Código en `origin/tarea/T1-179`: `modulos/ambiente/src/aplicacion/pedidos.ts` y `src/http/pedidosEnUnaFoto.test.ts`.
+
+## Notas
+
+- Creada por T1-186 (2026-12-01). Automática: depende de T1-179 (automática, PR #203 abierta).
