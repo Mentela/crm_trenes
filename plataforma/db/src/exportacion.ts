@@ -19,6 +19,10 @@
 //   exportación la usa en lugar de abrir otra, como `verificarCadena` de @crm/auditoria, y exige que sea REPEATABLE
 //   READ o SERIALIZABLE de solo lectura. Trabaja dentro de un savepoint que deshace al terminar: el formato fijo y el
 //   cursor no quedan en la transacción del llamador.
+// - Tablas sin permiso (T1-152): `exportarEsquemaCompleto` consulta el catálogo antes de leer y saltea, sin fallar, las
+//   tablas que el rol actual no puede leer (sin USAGE en el esquema o sin SELECT en la tabla; p. ej. las de un dueño
+//   que el migrador no pudo asumir, lecturaDeExportacion.ts). Nunca en silencio: el manifiesto las lista siempre en
+//   `excluidos.tablasSinPermiso`, con su dueño, aunque sea vacía.
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -124,8 +128,19 @@ export type Manifiesto = {
    * Lo que quedó fuera por reservado: tablas y columnas como `tabla.columna`. `credenciales` (solo si hay) lista las
    * columnas con credenciales, que nunca salen.
    */
-  excluidos: { tablas: string[]; columnas: string[]; credenciales?: string[] };
+  excluidos: {
+    tablas: string[];
+    columnas: string[];
+    credenciales?: string[];
+    /**
+     * Solo en la exportación completa, y siempre presente en ella (vacía si no hay): tablas del esquema que el rol
+     * que exporta no puede leer, con su dueño. No se exportaron.
+     */
+    tablasSinPermiso?: TablaSinPermiso[];
+  };
 };
+
+export type TablaSinPermiso = { tabla: string; dueno: string };
 
 export const ARCHIVO_DE_MANIFIESTO = "manifiesto.json";
 
@@ -137,7 +152,15 @@ const MARCA_DE_CREDENCIAL = /^\s*credencial(es)?\b/i;
 const AISLAMIENTOS_DE_FOTO = new Set(["repeatable read", "serializable"]);
 
 type Columna = { nombre: string; reservada: boolean; credencial: boolean };
-type Tabla = { nombre: string; reservada: boolean; columnas: Columna[]; clave: string[] };
+type Tabla = {
+  nombre: string;
+  reservada: boolean;
+  columnas: Columna[];
+  clave: string[];
+  dueno: string;
+  /** El rol actual tiene USAGE en el esquema y SELECT en la tabla. */
+  legible: boolean;
+};
 
 // biome-ignore lint/suspicious/noExplicitAny: la exportación lee cualquier esquema, sin tipos de Kysely.
 type Db = Kysely<any>;
@@ -225,7 +248,9 @@ async function exportarEnFoto(
     marcarReservados(await leerCatalogo(trx, esquema), opciones.reservados),
     opciones.credenciales,
   );
-  const aExportar = tablas.filter((t) => incluirReservados || !t.reservada);
+  // La exportación completa saltea lo que no puede leer y lo lista en el manifiesto; la filtrada lee lo que pide.
+  const sinPermiso = filtros ? [] : tablas.filter((t) => !t.legible);
+  const aExportar = tablas.filter((t) => (incluirReservados || !t.reservada) && !sinPermiso.includes(t));
   if (filtros) validarFiltros(tablas, aExportar, filtros);
 
   await mkdir(destino, { recursive: true });
@@ -270,6 +295,7 @@ async function exportarEnFoto(
               .sort(),
           }),
       ...(credenciales.length > 0 ? { credenciales } : {}),
+      ...(filtros ? {} : { tablasSinPermiso: sinPermiso.map((t) => ({ tabla: t.nombre, dueno: t.dueno })) }),
     },
   };
   const handle = await open(path.join(destino, ARCHIVO_DE_MANIFIESTO), "w");
@@ -288,8 +314,12 @@ async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise
     columna: string;
     comentario_columna: string | null;
     en_clave: number | null;
+    dueno: string;
+    legible: boolean;
   }>`
     select c.relname as tabla,
+           pg_get_userbyid(c.relowner) as dueno,
+           has_schema_privilege(n.oid, 'USAGE') and has_table_privilege(c.oid, 'SELECT') as legible,
            obj_description(c.oid, 'pg_class') as comentario_tabla,
            a.attname as columna,
            col_description(c.oid, a.attnum) as comentario_columna,
@@ -312,6 +342,8 @@ async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise
         reservada: MARCA_DE_RESERVADO.test(fila.comentario_tabla ?? ""),
         columnas: [],
         clave: [],
+        dueno: fila.dueno,
+        legible: fila.legible,
       };
       tablas.set(fila.tabla, tabla);
       claves.set(fila.tabla, []);
