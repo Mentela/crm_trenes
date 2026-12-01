@@ -182,6 +182,9 @@ test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
 test("REQ-PLA-006: la CNRT no ve acciones de escritura; el concesionario sí", async ({ page }) => {
   await ingresarComo(page, "cnrt");
   await page.goto("/modulos/sucesos");
+  // Desde T1-66 /modulos/sucesos es el tablero, que se carga recién al visitarlo: el menú se abre cuando la página llegó
+  // (antes, la ficha genérica del módulo estaba lista al terminar de cargar el documento).
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
   await page.keyboard.press("Control+k");
   await buscador(page).fill("nuevo registro");
   await expect(menu(page).getByRole("status")).toContainText("Sin resultados para «nuevo registro».");
@@ -190,6 +193,7 @@ test("REQ-PLA-006: la CNRT no ve acciones de escritura; el concesionario sí", a
 test("el concesionario tiene «Nuevo registro» del módulo en pantalla", async ({ page }) => {
   await ingresarComo(page, "concesionario");
   await page.goto("/modulos/sucesos");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
   await page.keyboard.press("Control+k");
   await buscador(page).fill("nuevo registro");
   await expect(await activa(page)).toContainText("Nuevo registro en Sucesos y emergencias");

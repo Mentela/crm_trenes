@@ -135,7 +135,8 @@ test("sesión vencida → vuelve al login sin perder la ruta", async ({ page }) 
   await page.clock.install();
   await page.goto("/modulos/sucesos?pagina=2");
   await ingresarComo(page, "concesionario");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+  // Desde T1-66 la portada de /modulos/sucesos es el tablero.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
 
   // Keycloak cerró la sesión (inactividad): el token vence y el refresco ya no se acepta.
   keycloak.refrescoHabilitado = false;
@@ -150,7 +151,7 @@ test("sesión vencida → vuelve al login sin perder la ruta", async ({ page }) 
   keycloak.refrescoHabilitado = true;
   await ingresarComo(page, "concesionario", "Ingresar de nuevo");
   await expect(page).toHaveURL(/\/modulos\/sucesos\?pagina=2$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
 });
 
 test("si la API rechaza el token y no se puede renovar, vuelve al login sin perder la ruta", async ({ page }) => {
