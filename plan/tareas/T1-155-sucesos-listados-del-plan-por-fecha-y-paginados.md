@@ -4,7 +4,7 @@ titulo: Sucesos: simulacros, capacitaciones y versiones del plan ordenados por f
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-154]
+depende: [T1-153, T1-154]
 requisitos: []
 requiere_humano: false
 ---
@@ -17,7 +17,7 @@ Cerrar la parte de listados que encontró la revisión de la PR #165 (T1-40, pan
 
 API (`src/aplicacion/simulacros.ts`, `src/aplicacion/capacitaciones.ts`, `src/aplicacion/versiones.ts` y sus rutas y esquemas en `src/http/`):
 
-- Cada listado se ordena por su fecha propia descendente (la del simulacro, la de la capacitación, la de la versión) y por `id` descendente para desempatar, con un cursor `(fecha, id)` opaco en `despuesDe` y `siguiente` (en lugar del id solo). Un cursor mal formado da 422 con su código. OpenAPI y `SPEC.md` describen el orden y el cursor.
+- Cada listado se ordena por su fecha propia descendente (la del simulacro, la de la capacitación; para las versiones del plan, `vigente_desde`, porque `sucesos.versiones_del_pre` no tiene columna `fecha`: ver `db/migraciones/0004-plan-de-respuesta.sql`) y por `id` descendente para desempatar, con un cursor `(fecha, id)` opaco (`(vigente_desde, id)` en las versiones) en `despuesDe` y `siguiente` (en lugar del id solo). Un cursor mal formado da 422 con su código. OpenAPI y `SPEC.md` describen el orden y el cursor.
 - Tests de integración: con dos páginas, la primera trae lo más reciente; dos registros con la misma fecha no se repiten ni se pierden entre páginas; un registro cargado después con fecha vieja aparece en su lugar por fecha.
 
 Web (`src/web/PlanDeRespuesta.tsx`):
@@ -32,4 +32,5 @@ Web (`src/web/PlanDeRespuesta.tsx`):
 
 ## Notas
 
+- Ajustada por T1-150 (2026-12-01, revisión de la PR #171): las versiones se ordenan por `vigente_desde` (la tabla no tiene `fecha`) y depende también de T1-153 (mismo criterio de «Ver más» y foco, mismo módulo).
 - Creada por T1-150 (2026-12-01), segunda mitad del seguimiento de las pantallas de expediente y plan (la primera es T1-154, de la que depende para no pisarse en `src/web/sucesos.css` y en el mismo módulo).
