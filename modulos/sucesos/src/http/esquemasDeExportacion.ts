@@ -1,0 +1,104 @@
+// Esquemas JSON de las exportaciones del módulo (T1-75; REQ-SUC-016 y REQ-SUC-017): validan la entrada y alimentan
+// el OpenAPI. Las respuestas declaran todas sus propiedades: lo que no está acá no sale.
+import { esquemaDeProblema } from "./esquemas.ts";
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+export const erroresDeExportacion = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite leer, o pide datos reservados sin el rol de datos reservados"),
+  404: problema("No existe o es de otra empresa, línea o ramal"),
+  422: problema("Falta registrar la autoridad o el motivo del pedido"),
+} as const;
+
+const formato = { type: "string", enum: ["csv", "json"], default: "csv" } as const;
+
+export const consultaDeExportacionDelModulo = {
+  type: "object",
+  additionalProperties: false,
+  properties: { formato },
+} as const;
+
+export const pedidoDeAutoridad = {
+  type: "object",
+  additionalProperties: false,
+  required: ["autoridad", "motivo"],
+  properties: {
+    autoridad: {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description: "La JST u otra autoridad competente que pide el expediente",
+    },
+    motivo: {
+      type: "string",
+      minLength: 1,
+      maxLength: 2000,
+      description: "Motivo del pedido (nota, oficio o expediente de la autoridad); queda en la auditoría",
+    },
+    incluirReservados: {
+      type: "boolean",
+      default: false,
+      description: "Incluir los datos personales reservados (Ley 25.326): exige el rol `datos_reservados`",
+    },
+    formato,
+  },
+} as const;
+
+const manifiesto = {
+  type: "object",
+  properties: {
+    esquema: { type: "string" },
+    formato: { type: "string", enum: ["csv", "json"] },
+    incluyeReservados: { type: "boolean" },
+    tablas: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          tabla: { type: "string" },
+          archivo: { type: "string" },
+          filas: { type: "integer" },
+          huella: { type: "string", description: "SHA-256 del archivo (UTF-8)" },
+          columnas: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    excluidos: {
+      type: "object",
+      properties: {
+        tablas: { type: "array", items: { type: "string" } },
+        columnas: { type: "array", items: { type: "string" } },
+        credenciales: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
+const archivos = {
+  type: "array",
+  description: "Cada archivo con su contenido en UTF-8, `manifiesto.json` incluido",
+  items: { type: "object", properties: { archivo: { type: "string" }, contenido: { type: "string" } } },
+} as const;
+
+const instante = { type: "string", description: "ISO 8601 con zona horaria" } as const;
+
+export const exportacionDelModulo = {
+  type: "object",
+  properties: { generadaEn: instante, manifiesto, archivos },
+} as const;
+
+export const exportacionDelExpediente = {
+  type: "object",
+  properties: {
+    generadaEn: instante,
+    manifiesto,
+    historial: {
+      type: "object",
+      description: "El historial de auditoría del suceso: su archivo, cuántos registros tiene y su huella SHA-256",
+      properties: { archivo: { type: "string" }, registros: { type: "integer" }, huella: { type: "string" } },
+    },
+    archivos,
+  },
+} as const;

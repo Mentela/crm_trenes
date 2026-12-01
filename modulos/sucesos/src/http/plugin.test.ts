@@ -150,6 +150,8 @@ describe("montaje del módulo", () => {
       `GET /sucesos/:id/comunicaciones ${permiso("leer", comunicacion)}`,
       `POST /sucesos/:id/comunicaciones ${permiso("escribir", comunicacion)}`,
       `GET /sucesos/comunicaciones/:id ${permiso("leer", comunicacion)}`,
+      `GET /sucesos/exportacion ${permiso("leer", "sucesos.exportacion")}`,
+      `POST /sucesos/:id/exportacion ${permiso("leer", suceso)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,
