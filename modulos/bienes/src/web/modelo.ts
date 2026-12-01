@@ -51,6 +51,26 @@ export const VISTA_DE_ESTADO: Record<EstadoDeTramo, Vista> = {
   sin_situacion: { texto: "Sin situación registrada", tono: "neutro" },
 };
 
+/** Cómo se dibuja un estado en la tira y en la leyenda, además de su color. */
+export type MarcaDeEstado = "lisa" | "rayada" | "punteada" | "rombo" | "contorno";
+
+/**
+ * REQ-BIE-008 y T1-102 (WCAG 1.4.1, uso del color): cada estado del tramo se reconoce también por su marca, sin ver el
+ * color. La tira y la leyenda usan las mismas clases; el dibujo de cada marca vive en bienes.css. Fuera de la concesión
+ * no tiene tramo: es un rombo en el km de cada bien.
+ */
+export const MARCA_DE_ESTADO: Record<EstadoDeTramo, MarcaDeEstado> = {
+  en_operacion: "lisa",
+  sin_operacion: "rayada",
+  en_traspaso: "punteada",
+  fuera_de_la_concesion: "rombo",
+  sin_situacion: "contorno",
+};
+
+/** Las clases de la muestra de un estado: su color (`capa__tramo--`) y su marca (`capa__marca--`). */
+export const clasesDeEstado = (estado: EstadoDeTramo) =>
+  `capa__tramo--${estado} capa__marca--${MARCA_DE_ESTADO[estado]}`;
+
 /** Contrato 6.1.1: la existencia de un bien transferido en el relevamiento del informe conjunto. */
 export const VISTA_DE_EXISTENCIA: Record<Existencia, Vista> = {
   verificada: { texto: "Verificada", tono: "exito" },
@@ -113,7 +133,11 @@ export function resumenDeExistencias(bienes: readonly { existencia: Existencia }
   return cuenta;
 }
 
-/** Un tramo de la capa con sus bienes. Lo que cae fuera de la concesión se junta en un tramo `fuera|<ramal>`. */
+/**
+ * Un tramo de la capa con sus bienes. Lo que cae fuera de la concesión no tiene tramo: se junta por km, en un punto
+ * `fuera|<ramal>|<km>` (T1-102: un rango entre dos bienes fuera de la concesión taparía los tramos concesionados del
+ * medio, que sí son de la concesión).
+ */
 export type TramoDeLaCapa = {
   clave: string;
   tramoId: string | null;
@@ -154,7 +178,7 @@ export function agruparCapa(items: readonly ItemDeLaCapa[]): RamalDeLaCapa[] {
       };
       ramales.set(claveRamal, ramal);
     }
-    const claveTramo = item.tramo?.tramoId ?? `fuera|${item.ramal}`;
+    const claveTramo = item.tramo?.tramoId ?? `fuera|${item.ramal}|${item.km}`;
     let tramo = ramal.tramos.find((t) => t.clave === claveTramo);
     if (!tramo) {
       const [desde, hasta] = item.tramo
@@ -170,10 +194,6 @@ export function agruparCapa(items: readonly ItemDeLaCapa[]): RamalDeLaCapa[] {
         bienes: [],
       };
       ramal.tramos.push(tramo);
-    }
-    if (!item.tramo) {
-      tramo.kmDesde = Math.min(tramo.kmDesde, item.km);
-      tramo.kmHasta = Math.max(tramo.kmHasta, item.km);
     }
     tramo.bienes.push(item);
     ramal.kmDesde = Math.min(ramal.kmDesde, tramo.kmDesde, item.km);

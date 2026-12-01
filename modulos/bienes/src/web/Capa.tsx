@@ -1,6 +1,7 @@
 // Capa geográfica de bienes (REQ-BIE-008; circular 5, consulta 62; PBCG 3.2.2.1 inc. 1 ap. a; contrato 6.2.1): cada
 // tramo en que hay bienes, con su estado según RED a la fecha (en operación, sin operación, en traspaso o fuera de la
-// concesión), dibujado como una tira por ramal en su lugar por km, y la misma información en una tabla.
+// concesión), dibujado como una tira por ramal en su lugar por km, y la misma información en una tabla. Cada estado se
+// distingue por su marca además del color (WCAG 1.4.1; T1-102), y lo fuera de la concesión se dibuja por km.
 //
 // Del km sale todo: la capa se dibuja por progresiva sobre cada ramal, que es la fuente de verdad de la ubicación. El
 // mapa por coordenadas llega con la red georreferenciada (los tramos todavía no tienen geometría).
@@ -10,6 +11,7 @@ import { obtenerCapa } from "./api.ts";
 import { CargarMas, Encabezado, useAlcanceDeLaVista, useListado } from "./comun.tsx";
 import {
   agruparCapa,
+  clasesDeEstado,
   descripcionDelRamal,
   fechaCorta,
   type ItemDeLaCapa,
@@ -103,7 +105,7 @@ function TiraDelRamal({ ramal }: { ramal: RamalDeLaCapa }) {
         {ramal.tramos.map((t) => (
           <span
             key={t.clave}
-            className={`capa__tramo capa__tramo--${t.estado}${t.kmDesde === t.kmHasta ? " capa__tramo--punto" : ""}`}
+            className={`capa__tramo ${clasesDeEstado(t.estado)}`}
             style={variables({ "--desde": en(t.kmDesde), "--largo": en(t.kmHasta) - en(t.kmDesde) })}
           />
         ))}
@@ -124,7 +126,7 @@ function Leyenda() {
     <ul className="capa__leyenda" aria-label="Estados del tramo">
       {ESTADOS_DE_LA_LEYENDA.map((estado) => (
         <li key={estado}>
-          <span className={`capa__muestra capa__tramo--${estado}`} aria-hidden="true" />
+          <span className={`capa__muestra ${clasesDeEstado(estado)}`} aria-hidden="true" />
           {VISTA_DE_ESTADO[estado].texto}
         </li>
       ))}
@@ -185,8 +187,8 @@ export default function Capa(_: PropsDePagina) {
             ))}
           </div>
           <p className="capa__nota">
-            Cada marca vertical es un bien. Los vehículos, las máquinas viales y los inmuebles ubicados solo por
-            coordenadas no tienen km: no están en la capa.
+            Cada marca vertical es un bien; cada rombo, el km de bienes fuera de la concesión. Los vehículos, las
+            máquinas viales y los inmuebles ubicados solo por coordenadas no tienen km: no están en la capa.
           </p>
         </Panel>
       )}

@@ -7,6 +7,8 @@ export * from "./bienes.ts";
 export * from "./capa.ts";
 export * from "./informeConjunto.ts";
 export * from "./informesConjuntos.ts";
+export * from "./inventarioInicial.ts";
 export * from "./observaciones.ts";
 export * from "./ocupaciones.ts";
+export * from "./reclamos.ts";
 export * from "./relevamientos.ts";

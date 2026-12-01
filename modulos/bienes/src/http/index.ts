@@ -10,44 +10,58 @@ import {
   agregarFotos,
   type CambiosDeBien,
   type CambiosDeOcupacion,
+  type CambiosDeReclamo,
   type CambiosDeRelevamiento,
   capaDeBienes,
   cerrarInformeConjunto,
+  congelarInventarioInicial,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
   documentoDelInformeConjunto,
   type EntradaDeBien,
   editarBien,
   editarOcupacion,
+  editarReclamo,
   editarRelevamiento,
   type FiltroDeBienes,
   type FiltroDeInformes,
+  type FiltroDeInventariosIniciales,
   type FiltroDeLaCapa,
   type FiltroDeObservaciones,
   type FiltroDeOcupaciones,
+  type FiltroDeReclamos,
   type FiltroDeRelevamientos,
   type FotosNuevas,
   importarAnexo,
   leerBien,
   leerInformeConjunto,
+  leerInventarioInicial,
   leerObservacion,
   leerOcupacion,
   leerOcupante,
+  leerReclamo,
   leerRelevamiento,
+  lineaDeBaseDelBien,
   listarBienes,
   listarInformesConjuntos,
+  listarInventariosIniciales,
   listarObservaciones,
   listarOcupaciones,
+  listarReclamos,
   listarRelevamientos,
   type NuevaObservacion,
   type NuevaOcupacion,
+  type NuevoReclamo,
   type NuevoRelevamiento,
   ocupacionDelInmueble,
   type PedidoDeCierre,
+  type PedidoDeCongelamiento,
   registrarBien,
   registrarObservacion,
   registrarOcupacion,
+  registrarReclamo,
   registrarRelevamiento,
+  verificarInventarioInicial,
   versionesDeBien,
 } from "../aplicacion/index.ts";
 import {
@@ -67,6 +81,24 @@ import {
   paginaDeLaCapa,
   parametroId,
 } from "./esquemas.ts";
+import {
+  cambiosDeReclamo,
+  consultaDeLineaDeBase,
+  erroresDeEscrituraDeReclamos,
+  erroresDeLecturaDelInventario,
+  erroresDeLecturaDeReclamos,
+  erroresDelCongelamiento,
+  lineaDeBaseDelBien as esquemaDeLineaDeBase,
+  filtroDeInventarios,
+  filtroDeReclamos,
+  inventarioInicial,
+  nuevoReclamo,
+  paginaDeInventarios,
+  paginaDeReclamos,
+  pedidoDeCongelamiento,
+  reclamo,
+  verificacionDelInventario,
+} from "./esquemasDeLineaDeBase.ts";
 import {
   documentoDelInforme,
   erroresDeEscrituraDeObservaciones,
@@ -120,6 +152,9 @@ const TAGS_DE_OCUPACION = ["Bienes · ocupación de los inmuebles"];
 const OBSERVACIONES = "/bienes/observaciones";
 const TAGS_DE_OBSERVACION = ["Bienes · observaciones y discrepancias"];
 const INFORMES = "/bienes/informes-conjuntos";
+const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
+const RECLAMOS = "/bienes/reclamos";
+const TAGS_DE_LINEA_DE_BASE = ["Bienes · inventario inicial y línea de base"];
 
 export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes): FastifyPluginAsync {
   return async function bienes(app) {
@@ -593,6 +628,165 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         );
         return reply.header("cache-control", "no-store").send(documento);
       },
+    );
+    // Inventario inicial firmado en el Acta de TdP (REQ-BIE-006; contrato 5.4.2) y línea de base de los dos primeros
+    // años con los reclamos de la AC (REQ-BIE-007; contrato 9.6.7). La verificación es POST: deja su resultado en la
+    // auditoría.
+    const leerInventarios = { accion: "leer", recurso: "bienes.inventario-inicial" } as const;
+    const escribirInventarios = { accion: "escribir", recurso: "bienes.inventario-inicial" } as const;
+
+    app.get<{ Querystring: FiltroDeInventariosIniciales }>(
+      INVENTARIOS_INICIALES,
+      {
+        config: { permiso: leerInventarios },
+        schema: {
+          summary: "Inventarios iniciales congelados que el usuario puede ver (REQ-BIE-006)",
+          description: "Sin su contenido; filtrados por el alcance (empresa y línea) en la consulta.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          querystring: filtroDeInventarios,
+          response: { 200: paginaDeInventarios, ...erroresDeLecturaDelInventario },
+        },
+      },
+      (request) => listarInventariosIniciales(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: PedidoDeCongelamiento }>(
+      INVENTARIOS_INICIALES,
+      {
+        config: { permiso: escribirInventarios },
+        schema: {
+          summary: "Congela el inventario inicial de una línea con el Acta de TdP y sus firmas (REQ-BIE-006)",
+          description:
+            "Cada bien transferido de la línea con su versión del maestro y su estado, su relevamiento, sus " +
+            "observaciones («en discrepancia») y sus ocupaciones, con la huella SHA-256 del contenido y la constancia " +
+            "de firma del concesionario, el Concedente y BCyL (contrato 5.4.2). Sale del informe conjunto cerrado. " +
+            "Uno por línea; no cambia: los cambios posteriores son versiones nuevas del inventario vivo.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          body: pedidoDeCongelamiento,
+          response: { 201: inventarioInicial, ...erroresDelCongelamiento },
+        },
+      },
+      async (request, reply) => {
+        const congelado = await congelarInventarioInicial(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${congelado.id}`).send(congelado);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${INVENTARIOS_INICIALES}/:id`,
+      {
+        config: { permiso: leerInventarios },
+        schema: {
+          summary: "Un inventario inicial congelado, con su contenido y sus firmas (REQ-BIE-006)",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { 200: inventarioInicial, ...erroresDeLecturaDelInventario },
+        },
+      },
+      (request) => leerInventarioInicial(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.post<{ Params: { id: string } }>(
+      `${INVENTARIOS_INICIALES}/:id/verificacion`,
+      {
+        config: { permiso: leerInventarios },
+        schema: {
+          summary: "Verifica el inventario inicial: recalcula la huella y la compara con la firmada (REQ-BIE-006)",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { 200: verificacionDelInventario, ...erroresDeLecturaDelInventario },
+        },
+      },
+      (request) => verificarInventarioInicial(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.get<{ Params: { id: string }; Querystring: { fecha?: string } }>(
+      `${INVENTARIO}/:id/linea-de-base`,
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Estado inicial y estado a una fecha de un bien, con el deterioro respecto del inicio (REQ-BIE-007)",
+          description:
+            "El estado del bien en el inventario inicial congelado y el de la versión que regía al terminar la fecha " +
+            "(por omisión, hoy). Solo un estado peor es «deterioro respecto del inicio» (contrato 9.6.7).",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          querystring: consultaDeLineaDeBase,
+          response: { 200: esquemaDeLineaDeBase, ...erroresDeLectura },
+        },
+      },
+      (request) => lineaDeBaseDelBien(dependencias, usuarioDe(request), request.params.id, request.query),
+    );
+
+    const leerReclamos = { accion: "leer", recurso: "bienes.reclamo" } as const;
+    const escribirReclamos = { accion: "escribir", recurso: "bienes.reclamo" } as const;
+
+    app.get<{ Querystring: FiltroDeReclamos }>(
+      RECLAMOS,
+      {
+        config: { permiso: leerReclamos },
+        schema: {
+          summary: "Reclamos de la AC que el usuario puede ver, con su calificación (REQ-BIE-007)",
+          description: "Filtrados por el alcance en la consulta y por `bienId`, `linea` y `ramal`; paginados por id.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          querystring: filtroDeReclamos,
+          response: { 200: paginaDeReclamos, ...erroresDeLecturaDeReclamos },
+        },
+      },
+      (request) => listarReclamos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.post<{ Body: NuevoReclamo }>(
+      RECLAMOS,
+      {
+        config: { permiso: escribirReclamos },
+        schema: {
+          summary: "Alta de un reclamo de la AC sobre un bien (REQ-BIE-007)",
+          description:
+            "Dentro de los 2 años desde la TdP, sobre un bien sin deterioro respecto del inventario inicial, queda " +
+            "«no sancionable» con la cita del contrato 9.6.7 si la AC constató el estado del bien " +
+            "(`estadoConstatado`); sin constatación queda «pendiente de constatación» (`pendiente_de_constatacion`).",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          body: nuevoReclamo,
+          response: { 201: reclamo, ...erroresDeEscrituraDeReclamos },
+        },
+      },
+      async (request, reply) => {
+        const creado = await registrarReclamo(dependencias, usuarioDe(request), request.body);
+        return reply.status(201).header("location", `${RECLAMOS}/${creado.id}`).send(creado);
+      },
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${RECLAMOS}/:id`,
+      {
+        config: { permiso: leerReclamos },
+        schema: {
+          summary: "Un reclamo de la AC con su calificación (REQ-BIE-007)",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { 200: reclamo, ...erroresDeLecturaDeReclamos },
+        },
+      },
+      (request) => leerReclamo(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    app.patch<{ Params: { id: string }; Body: CambiosDeReclamo }>(
+      `${RECLAMOS}/:id`,
+      {
+        config: { permiso: escribirReclamos },
+        schema: {
+          summary: "Cambio de un reclamo de la AC (REQ-BIE-007)",
+          description:
+            "La empresa no cambia nunca; otro bien mueve el reclamo a su línea y su ramal, que tienen que estar en el " +
+            "alcance. Con una `version` vieja, 409.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          body: cambiosDeReclamo,
+          response: { 200: reclamo, ...erroresDeEscrituraDeReclamos },
+        },
+      },
+      (request) => editarReclamo(dependencias, usuarioDe(request), request.params.id, request.body),
     );
   };
 }

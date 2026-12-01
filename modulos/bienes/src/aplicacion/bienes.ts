@@ -19,6 +19,7 @@ import {
   camposCambiados,
   type DatosDeBien,
   type EntradaDeBien,
+  type EstadoDeBien,
   exigirDentroDelAnexoI,
   fechaArgentina,
   fechaValida,
@@ -92,6 +93,7 @@ function consultaDeVersiones(db: Db | Trx) {
       sql<string | null>`v.acto_afectacion_fecha::text`.as("acto_afectacion_fecha"),
       "v.tramo_id",
       "v.sin_ubicar",
+      "v.estado",
       "v.autor",
       "v.vigente_desde",
       "v.vigente_hasta",
@@ -123,6 +125,7 @@ function bienDe(fila: Fila): Bien {
     vigenteDesde: instante(fila.vigente_desde),
     vigenteHasta: fila.vigente_hasta === null ? null : instante(fila.vigente_hasta),
     ...(fila.sin_ubicar ? { sinUbicar: true as const } : {}),
+    ...(fila.estado === null ? {} : { estado: fila.estado as EstadoDeBien }),
   };
 }
 
@@ -136,6 +139,7 @@ const datosDe = (bien: Bien): DatosDeBien => ({
   coordenadas: bien.coordenadas,
   actoDeAfectacion: bien.actoDeAfectacion,
   ...(bien.sinUbicar ? { sinUbicar: true as const } : {}),
+  ...(bien.estado === undefined ? {} : { estado: bien.estado }),
 });
 
 const publicado = (bien: Bien): DatosBienRegistrado => ({
@@ -265,6 +269,7 @@ async function insertarVersion(
       acto_afectacion_fecha: datos.actoDeAfectacion?.fecha ?? null,
       tramo_id: extra.tramoId,
       sin_ubicar: datos.sinUbicar === true,
+      estado: datos.estado ?? null,
       autor: extra.autor,
       vigente_desde: extra.desde,
     })

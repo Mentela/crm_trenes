@@ -3,7 +3,7 @@ id: T1-166
 titulo: Exportación: el pedido congelado por estado en la base y cuatro ojos sin variantes del id
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: [T1-147]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -38,4 +38,14 @@ Cerrar en la base lo que la revisión de la PR #184 (T1-147) encontró abierto e
 ## Notas
 
 - Creada por T1-165 (2026-12-01). Va antes de T1-148 y T1-149, que dependen de ella: las tres tocan el mismo módulo y T1-149 vuelve a reemplazar `pedido_sin_retroceso` para sumar `listo` → `fallido`; así su migración (`0004`) parte de esta y no la pisa.
+- Plan e implementación (2026-12-01, agente autónomo):
+  1. Tests primero (rojos): 26 casos nuevos de SQL directo como `crm_app` en `src/db/migraciones.test.ts` (congelado por estado, reintento, cuatro ojos sin variantes, formato del `sub`, `resuelto_en >= pedido_en`, el `check` del archivo) y dos en `src/dominio/pedido.test.ts` (variantes del id en `validarCuatroOjos`). Ningún test existente se editó.
+  2. Migración `db/migraciones/0003-pedido-congelado-por-estado.sql`: un bloque `do` que falla con mensaje claro (23514 y un hint) si hay filas que no cumplen los `check` nuevos; `add constraint` de `pedido_por_formato_de_sub`, `resuelto_por_formato_de_sub` (sin espacios al borde, minúsculas, `^[a-z0-9][a-z0-9._:@-]*$`, hasta 255: uuid de Keycloak, `f:<proveedor>:<usuario>` de usuarios federados e ids de prueba), `resuelto_despues_de_pedido` y `archivo_solo_desde_listo` (solo `pedido`, `aprobado`, `rechazado`, `en-curso`); `create or replace function exportacion.pedido_sin_retroceso()` con todo lo anterior más: el archivo se escribe solo en `en-curso` → `listo`, la falla solo al pasar a `fallido`, `vencido_en` solo al pasar a `vencido`, `en_curso_en` e `intentos` solo al entrar en `en-curso` y sin retroceder (42501), y cuatro ojos con `lower(btrim(...))`.
+  3. `validarCuatroOjos` compara con `trim().toLowerCase()` (más estricto que `btrim`, nunca más laxo que la base).
+  4. `docs/arquitectura.md` (línea nueva bajo el ejemplo de T1-147) y `SPEC.md` del módulo.
+- Diferencia con el criterio, a revisar: el criterio pide 42501 para un reintento que «deja `intentos` igual». El test existente «un reintento suma un intento, y entrar en curso sin sumarlo falla» (T1-147) espera 23514 para ese caso y no se edita (CLAUDE.md). Quedó: bajar `intentos` o atrasar `en_curso_en` → 42501 (trigger, antes de la tabla de transiciones); dejarlo igual o saltarlo → 23514 (el chequeo de coherencia que ya estaba). El test nuevo de «deja igual» espera 23514 y lo dice en su título.
+- «Cargar `clave` o `version` en `aprobado` o `en-curso`» por `update` da 42501 (el trigger corre antes que el `check`); el `check` `archivo_solo_desde_listo` queda de respaldo y su test verifica la definición en `pg_constraint`. El bloque `do` que rechaza filas que no cumplen no tiene test automático (haría falta migrar hasta la 0002, sembrar filas y luego la 0003, y `crearBaseDePrueba` migra todo junto).
+- Revisión: la sesión no tenía herramienta de subagentes; se aplicaron los criterios de `revisor-codigo` y `revisor-seguridad` en la misma sesión, sin hallazgos críticos ni altos. Conviene que la persona que integra (la tarea es `requiere_humano`) mire el trigger completo.
+- REQ-PLA-011 sigue `en-curso`: la exportación completa no está terminada (faltan T1-148, T1-149 y otras).
+- Verificación: `pnpm verificar` en verde (lint, tipos, límites, trazabilidad, 378 archivos y 3648 tests). Sin pantallas: no aplica e2e.
 - Punto 4 de la misma revisión (el título de la #184 dice «listo→fallido solo con archivo-no-disponible» y T1-147 lo prohíbe): no es de esta tarea. El trigger de T1-147 sigue rechazando `listo` → `fallido`; lo habilita, solo con ese motivo, la migración de T1-149 (ver sus criterios).
