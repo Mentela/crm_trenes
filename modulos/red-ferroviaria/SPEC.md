@@ -195,6 +195,12 @@ Desde T1-10 suma otro, también opcional en la interfaz:
 | --- | --- | --- |
 | `pasosANivelCercanos(conexion, { ramal, km, fecha, distanciaKm })` | Ubicación por ramal y km a una fecha y la distancia en km (0 a 1.000) | Los pasos a nivel del ramal a menos de `distanciaKm` del km (la distancia justa cuenta), del más cercano al más lejano, con los atributos que regían en la fecha (`PasoANivelCercano`: `pasoANivelId`, `linea`, `ramal`, `km`, `distanciaKm`, `denominacion`, `tipo`, `caracter`, `proteccion` y `zonaUrbana`, cada uno su valor o «sin dato» `{ sinDato: true, texto }`). SUC los usa para la recurrencia. Una distancia inválida se rechaza con `ubicacion-invalida` (400) (REQ-RED-013) |
 
+Desde T1-120 suma la consulta de un PaN por su id, también opcional en la interfaz (SUC la usa en T1-118 para validar el cruce antes de publicar el cierre):
+
+| Método | Recibe | Devuelve |
+| --- | --- | --- |
+| `pasoANivel(conexion, { id, fecha })` | El `pasoANivelId` y una fecha | `{ id, linea, ramal, km, vigente }` (`PasoANivelPorId`), o `null` si no existe (también si el id no tiene forma de id). `vigente` dice si el PaN regía ese día: una versión de sus atributos cubre la fecha y no tiene su baja para entonces. Un PaN dado de baja sigue existiendo, con `vigente: false` desde el día de su baja (contrato 24.3.3); también antes de que el listado lo cargara. Una fecha inválida se rechaza con `ubicacion-invalida` (400) (REQ-RED-013 y REQ-RED-014) |
+
 Desde T1-12 suma otro, también opcional en la interfaz:
 
 | Método | Recibe | Devuelve |
