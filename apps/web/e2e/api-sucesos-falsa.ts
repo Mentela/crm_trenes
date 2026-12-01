@@ -350,11 +350,13 @@ export class ApiDeSucesosFalsa {
   /**
    * Alta (REQ-SUC-001): la regla de los once datos es la del módulo (`once-datos-de-prueba.ts`, comparada con la API
    * real en `src/onceDatosDePrueba.test.ts`). Sin la hora del suceso y la de conocimiento válidas, el ramal o el km no
-   * hay suceso, y las marcas «no aplica» inválidas se rechazan; si no, queda «registrado» con lo que le falta.
+   * hay suceso, y las marcas «no aplica» inválidas se rechazan; si no, queda «registrado» con lo que le falta. Antes,
+   * como el esquema de la real, rechaza con 400 un conductor o jefe de tren que no sea un objeto (`null` incluido).
    */
   private registrar(route: Route, alta: AltaDeSuceso) {
     const revision = revisarAlta(alta);
-    if (revision.estado === 422) return problema(route, 422, revision.titulo, { errores: revision.errores });
+    if (revision.estado !== 201)
+      return problema(route, revision.estado, revision.titulo, { errores: revision.errores });
     const correlativo = this.sucesos.size + 1;
     const anio = (alta.horaSuceso ?? "").slice(0, 4);
     const horaSuceso = new Date(alta.horaSuceso ?? "").toISOString();

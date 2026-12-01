@@ -9,7 +9,10 @@
 
 export type ErrorDeCampo = { campo: string; mensaje: string };
 
-/** El conductor o el jefe de tren, como los manda la pantalla y los recibe la API real (dato reservado, Ley 25.326). */
+/**
+ * El conductor o el jefe de tren (dato reservado, Ley 25.326). La API real lo recibe solo como objeto o ausente: el
+ * `null` que hoy manda la pantalla vacía lo rechaza el esquema con 400 (`erroresDeEsquema`; la corrección es T1-165).
+ */
 export type PersonaDelAviso = { nombre?: string | null; legajo?: string | null } | null;
 
 export type MarcaNoAplica = { dato: string; fundamento: string };
@@ -165,14 +168,34 @@ export function datosFaltantes(a: AvisoDePrueba): string[] {
   return DATOS_DEL_AVISO.filter((d) => !d.completo(a) && !justificados.has(d.id)).map((d) => d.id);
 }
 
+/** Los campos del alta con el esquema `persona` de la API real (`modulos/sucesos/src/http/esquemasDeSucesos.ts`). */
+const PERSONAS = ["conductor", "jefeTren"] as const;
+
 /**
- * La respuesta del alta según los once datos, en el orden en que valida la API real: primero lo que impide el alta
- * (422 sin mirar las marcas), después las marcas «no aplica» (422) y, si todo está bien, el suceso queda registrado
- * con los datos que le faltan para informarlo.
+ * Lo que el esquema JSON de la API real rechaza antes de la regla (400, con el error de Ajv como lo normaliza
+ * `apps/api`): una persona que viene y no es un objeto, `null` incluido. Ajv corta en el primer error, así que va uno
+ * solo, en el orden del esquema.
+ */
+export function erroresDeEsquema(a: AvisoDePrueba): ErrorDeCampo[] {
+  for (const campo of PERSONAS) {
+    const valor: unknown = a[campo];
+    if (valor !== undefined && (valor === null || typeof valor !== "object" || Array.isArray(valor))) {
+      return [{ campo: `/${campo}`, mensaje: "must be object" }];
+    }
+  }
+  return [];
+}
+
+/**
+ * La respuesta del alta según los once datos, en el orden en que valida la API real: primero el esquema (400),
+ * después lo que impide el alta (422 sin mirar las marcas), las marcas «no aplica» (422) y, si todo está bien, el
+ * suceso queda registrado con los datos que le faltan para informarlo.
  */
 export function revisarAlta(
   a: AvisoDePrueba,
-): { estado: 422; titulo: string; errores: ErrorDeCampo[] } | { estado: 201; datosFaltantes: string[] } {
+): { estado: 400 | 422; titulo: string; errores: ErrorDeCampo[] } | { estado: 201; datosFaltantes: string[] } {
+  const delEsquema = erroresDeEsquema(a);
+  if (delEsquema.length > 0) return { estado: 400, titulo: "Solicitud rechazada", errores: delEsquema };
   const delAlta = erroresDelAlta(a);
   if (delAlta.length > 0) return { estado: 422, titulo: "Al aviso le faltan datos obligatorios", errores: delAlta };
   const deNoAplica = erroresDeNoAplica(a.noAplica ?? []);

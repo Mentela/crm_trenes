@@ -143,8 +143,8 @@ async function comparar(aviso: unknown) {
 
 /**
  * Lo que manda la pantalla del aviso nuevo (`cuerpoDelAviso` del módulo) con los once datos cargados. Sin conductor o
- * jefe de tren, el campo va ausente: el esquema de la API real no acepta `null` en una persona (400), aunque la
- * pantalla lo manda así; eso se corrige en `modulos/sucesos` (ver las Notas de T1-132), no en la API de prueba.
+ * jefe de tren la pantalla manda `null`, y el esquema de la API real lo rechaza con 400: la API de prueba hace lo mismo
+ * (el caso está abajo), y la corrección del módulo es T1-165. Para los demás casos el campo va ausente.
  */
 const aviso = (cambios: Record<string, unknown> = {}) => ({
   linea: "belgrano",
@@ -235,6 +235,14 @@ describe("API de sucesos de prueba: la regla de los once datos es la del módulo
       datosFaltantes: ["conductor"],
     });
     expect(await comparar(aviso({ jefeTren: undefined }))).toEqual({ estado: 201, datosFaltantes: ["conductor"] });
+  });
+
+  it("REQ-SUC-001: el conductor o el jefe de tren en null, como los manda hoy la pantalla vacíos, los rechazan las dos con 400", async () => {
+    // Lo que sale de `cuerpoDelAviso` sin conductor ni jefe de tren: el esquema real (`persona`) no acepta `null`.
+    expect(await comparar(aviso({ conductor: null, jefeTren: null }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ conductor: null }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ jefeTren: null }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ conductor: "Juan Pérez" }))).toMatchObject({ estado: 400 });
   });
 
   it("REQ-SUC-001: «no aplica» para la fecha y hora o para el lugar lo rechazan las dos", async () => {
