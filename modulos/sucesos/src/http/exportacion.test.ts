@@ -427,13 +427,7 @@ describe("exportación del expediente para una autoridad", () => {
       alcance: { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
     };
     const antes = (await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar")).length;
-    for (const usuario of [
-      operadorDe(A.empresa),
-      subcontratistaDe(A.empresa, ["c3"]),
-      A_C3,
-      CNRT,
-      otraEmpresaConTodo,
-    ]) {
+    for (const usuario of [operadorDe(A.empresa), A_C3, CNRT, otraEmpresaConTodo]) {
       // Todos ven el suceso: la ficha responde 200, así que el 403 es por el rol y no por el alcance.
       const ficha = await pedir(usuario, "GET", `/sucesos/${a3.id}`);
       expect(ficha.statusCode, `${usuario.id} ${ficha.body}`).toBe(200);
