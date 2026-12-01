@@ -31,3 +31,22 @@ export function estadoDelTramo(ubicacion: { dentro: boolean; situacion?: string 
   if (ubicacion.situacion === "en-traspaso") return "en_traspaso";
   return "sin_situacion";
 }
+
+/** Un km en metros, como compara RED las progresivas (resolución de un metro). */
+const enMetros = (km: number) => Math.round(km * 1000);
+
+/**
+ * De los tramos que RED ya resolvió en esta página (los de un mismo ramal y fecha), el que contiene el km por dentro,
+ * sin tocar sus extremos; `undefined` si ninguno. T1-102: la situación es del tramo entero (REQ-RED-005), así que un km
+ * del mismo tramo no necesita otra consulta. Un extremo puede ser de dos tramos contiguos: ese lo decide RED.
+ */
+export function tramoQueContiene<T extends { kmDesde: number; kmHasta: number }>(
+  tramos: readonly T[],
+  km: number,
+): T | undefined {
+  const metros = enMetros(km);
+  return tramos.find((t) => {
+    const [desde, hasta] = [enMetros(Math.min(t.kmDesde, t.kmHasta)), enMetros(Math.max(t.kmDesde, t.kmHasta))];
+    return desde < metros && metros < hasta;
+  });
+}
