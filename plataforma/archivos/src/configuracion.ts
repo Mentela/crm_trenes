@@ -59,3 +59,26 @@ export function configuracionDesdeEntorno(entorno: Record<string, string | undef
     tiposPermitidos: tipos(entorno),
   };
 }
+
+/** ADR 0015: la exportación completa vence sola si nadie la borra después de entregarla. */
+export const VENCIMIENTO_PREDETERMINADO_EXPORTACIONES_DIAS = 30;
+
+export type ConfiguracionExportaciones = {
+  /** Días desde la subida hasta que la exportación vence y S3 elimina su versión. */
+  vencimientoDias: number;
+  /** Clave de KMS para cifrar con aws:kms; sin ella, SSE-S3 (AES256). */
+  kmsKeyId: string | undefined;
+};
+
+export function configuracionDeExportacionesDesdeEntorno(
+  entorno: Record<string, string | undefined>,
+): ConfiguracionExportaciones {
+  return {
+    vencimientoDias: enteroPositivo(
+      entorno,
+      "ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS",
+      VENCIMIENTO_PREDETERMINADO_EXPORTACIONES_DIAS,
+    ),
+    kmsKeyId: entorno.ARCHIVOS_S3_KMS_KEY_ID || undefined,
+  };
+}
