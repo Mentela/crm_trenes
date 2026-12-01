@@ -44,6 +44,19 @@ export const ubicacionDelTipo = (tipo: TipoDeBien): UbicacionDelTipo => UBICACIO
 
 export type Coordenadas = { lat: number; lon: number };
 
+/**
+ * Estado de un bien, de mejor a peor (REQ-BIE-007 y REQ-BIE-022: bueno, regular, malo o fuera de servicio). Es lo que
+ * compara la línea de base de los dos primeros años (contrato 9.6.7) entre el inventario inicial y el vivo.
+ * Interpretación (validar con el asesor): el pliego no fija una escala única; los anexos del PBCP califican la
+ * conservación (muy bueno a malo) y el técnico 27.9.1 las obras de arte (bueno, regular o malo).
+ */
+export const ESTADOS_DE_BIEN = ["bueno", "regular", "malo", "fuera_de_servicio"] as const;
+
+export type EstadoDeBien = (typeof ESTADOS_DE_BIEN)[number];
+
+export const esEstadoDeBien = (valor: string): valor is EstadoDeBien =>
+  (ESTADOS_DE_BIEN as readonly string[]).includes(valor);
+
 /** Acto del Concedente que afecta a la concesión un bien fuera del anexo I (contrato 6.2.1; circular 5, consulta 62). */
 export type ActoDeAfectacion = { referencia: string; fecha: string };
 
@@ -62,6 +75,8 @@ export type DatosDeBien = {
    * descartarla; solo está cuando es cierto (los bienes ubicados no llevan la clave). La quita darle una ubicación.
    */
   sinUbicar?: true;
+  /** REQ-BIE-007: el estado del bien en esta versión; solo está cuando se cargó (como `sinUbicar`). */
+  estado?: EstadoDeBien;
 };
 
 /** Lo que llega de una carga: cualquier campo puede faltar; la validación los informa todos juntos. */
@@ -76,6 +91,8 @@ export type EntradaDeBien = {
   actoDeAfectacion?: ActoDeAfectacion | null;
   /** Solo la importación de los anexos (REQ-BIE-002): acepta el bien sin ubicación, marcado. */
   sinUbicar?: boolean | null;
+  /** REQ-BIE-007: el estado del bien; `null` lo quita. */
+  estado?: string | null;
 };
 
 export type ErrorDeCampo = { campo: string; mensaje: string };
@@ -91,8 +108,12 @@ const LONGITUD = [-74, -53] as const;
 /** La Argentina no tiene horario de verano: UTC-3 todo el año. */
 const DESFASE_ARGENTINA_MS = 3 * 60 * 60 * 1000;
 
-export const fechaValida = (texto: string) =>
-  FECHA.test(texto) && new Date(`${texto}T00:00:00Z`).toISOString().slice(0, 10) === texto;
+export function fechaValida(texto: string): boolean {
+  if (!FECHA.test(texto)) return false;
+  // Un mes o un día fuera de rango (2027-13-01) da una fecha inválida: es falso, no una excepción.
+  const fecha = new Date(`${texto}T00:00:00Z`);
+  return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === texto;
+}
 
 /** La fecha civil en la Argentina de un instante. */
 export const fechaArgentina = (instante: Date) =>
@@ -199,6 +220,9 @@ export function erroresDeBien(entrada: EntradaDeBien, hoy: string): ErrorDeCampo
   }
   if (tipoValido && !quedaSinUbicar(entrada, tipo)) erroresDeUbicacion(entrada, tipo, errores);
   if (presente(entrada.actoDeAfectacion)) erroresDeActo(entrada.actoDeAfectacion, hoy, errores);
+  if (presente(entrada.estado) && !esEstadoDeBien(entrada.estado)) {
+    errores.push({ campo: "estado", mensaje: `Uno de: ${ESTADOS_DE_BIEN.join(", ")}` });
+  }
   return errores;
 }
 
@@ -225,6 +249,7 @@ export function validarBien(entrada: EntradaDeBien, hoy: string): DatosDeBien {
     coordenadas: entrada.coordenadas ? { lat: entrada.coordenadas.lat, lon: entrada.coordenadas.lon } : null,
     actoDeAfectacion: acto ? { referencia: acto.referencia.trim(), fecha: acto.fecha } : null,
     ...(quedaSinUbicar(entrada, entrada.tipo as TipoDeBien) ? { sinUbicar: true as const } : {}),
+    ...(presente(entrada.estado) ? { estado: entrada.estado as EstadoDeBien } : {}),
   };
 }
 
