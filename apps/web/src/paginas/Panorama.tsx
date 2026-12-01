@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { obtenerSalud } from "../api.ts";
 import { ETAPAS, type Etapa, MODULOS } from "../logica/catalogo.ts";
+import { esRolNoHabilitado } from "../logica/errores.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
 import "./paginas.css";
 
@@ -48,7 +49,10 @@ function EstadoServidor() {
       </p>
     );
   }
-  if (salud.isError) {
+  // El 403 `rol-reservado-no-habilitado` lo avisa la franja de asignación de roles (T1-138): la API respondió, así
+  // que está en línea, y la pantalla no suma un segundo aviso.
+  const rolNoHabilitado = salud.isError && esRolNoHabilitado(salud.error);
+  if (salud.isError && !rolNoHabilitado) {
     return (
       <div className="servidor" role="alert">
         <Insignia tono="alerta" punto>
@@ -65,7 +69,8 @@ function EstadoServidor() {
       </div>
     );
   }
-  const { horas, minutos } = horaOficial(new Date(salud.dataUpdatedAt));
+  const consultada = new Date(rolNoHabilitado ? salud.errorUpdatedAt : salud.dataUpdatedAt);
+  const { horas, minutos } = horaOficial(consultada);
   return (
     <p className="servidor" data-testid="estado-servidor">
       <Insignia tono="exito" punto>
@@ -73,7 +78,7 @@ function EstadoServidor() {
       </Insignia>
       <span className="servidor__nota">
         API consultada a las{" "}
-        <time className="mono" dateTime={new Date(salud.dataUpdatedAt).toISOString()}>
+        <time className="mono" dateTime={consultada.toISOString()}>
           {horas}:{minutos}
         </time>
       </span>
