@@ -23,7 +23,7 @@ Cargar en el plan lo que decidió la revisión de la PR #199 (T1-75, exportació
 - Tareas nuevas:
   - T1-187 (`plataforma/auditoria`, humana): `historialDeRecursos(tipo, ids, empresa)` filtrado por empresa y ramal y sin los motivos de las exportaciones de otras autoridades.
   - T1-188 (`modulos/sucesos`, humana; depende de T1-75 y T1-187): `historial_de_auditoria.json` en las exportaciones de T1-75 con la lectura de T1-187.
-  - T1-189 (`modulos/sucesos`, humana; depende de T1-75): `GET /sucesos/exportacion` con límite de tamaño o de concurrencia, además del `no-store`.
+  - T1-189 (`modulos/sucesos`, humana; depende de T1-75): límites del expediente para una autoridad (`POST`), tests de sus errores 409 y 503, textos libres que faltan reservar y la decisión sobre las huellas de los textos reservados (lo que dejó abierto la revisión de seguridad de la rama de T1-75; el `GET` ya tiene `no-store` y límite de concurrencia).
   - T1-190 (`modulos/bienes`, automática): marca no cromática de los tramos cortos a 375 px, rombos de los extremos dentro de la tira y `ubicar` de `capa.ts` sin reusar la ubicación de otro km (#202).
   - T1-191 (`apps/web`, automática; depende de T1-176): bien fuera de la concesión en la API de prueba de bienes con su e2e (#202) y reloj por vencer normal y compacto en `/sistema-de-diseno` (#204).
   - T1-192 (`modulos/exportacion`, humana; depende de T1-148): un `sub` fuera del formato da 403 y no 500, y el test de 422 comprueba que no registra nada (#201).
@@ -42,7 +42,7 @@ Cargar en el plan lo que decidió la revisión de la PR #199 (T1-75, exportació
 ## Notas
 
 - Creada el 2026-12-01; `hecha` al integrarse.
-- El criterio de T1-75 no se edita en esta PR (solo se le agrega una nota que remite a T1-186, T1-187 y T1-188): la rama de la #199 lo ajusta (sin historial) y así no choca con esta. REQ-SUC-017 pide el historial de auditoría en el expediente: queda `hecho` con T1-188, no con T1-75.
+- El archivo de T1-75 no se toca en esta PR (para no chocar con la rama de la #199, que ya anota en sus Notas que el historial va en T1-188): la rama de la #199 lo ajusta (sin historial) y así no choca con esta. REQ-SUC-017 pide el historial de auditoría en el expediente: queda `hecho` con T1-188, no con T1-75.
 - El punto 5 de la revisión (bajos): los tests de aislamiento por empresa y ramal van en la rama de la #199; el límite de `GET /sucesos/exportacion` queda en T1-189, que se cierra si la rama lo resuelve.
 - T1-189 es humana porque depende de T1-75 (humana, en PR abierta) y no se puede hacer sin ella: la ruta existe solo en esa rama (ADR 0012, consecuencias; T0-30 inst. 9).
 - Del bajo de la #198 hay una sola tarea (T1-195): figura en la revisión de la #199 y en el relevo.
