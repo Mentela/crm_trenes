@@ -6,7 +6,7 @@ modulo: plataforma/archivos
 estado: lista
 depende: []
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
