@@ -42,6 +42,7 @@ export {
   pasosNoAutorizadosExpuestos,
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
+export { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
 export {
   type CapaDeLaConcesion,

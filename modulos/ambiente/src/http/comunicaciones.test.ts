@@ -8,8 +8,13 @@ import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { calendarioAdministrativo } from "@crm/plazos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DependenciasDeLineaDeBase } from "../aplicacion/comun.ts";
-import { editarPasivoDetectado } from "../aplicacion/pasivosDetectados.ts";
-import { editarPedido } from "../aplicacion/pedidos.ts";
+import {
+  comunicarPasivoALaAc,
+  editarPasivoDetectado,
+  leerPasivoDetectado,
+  listarPasivosDetectados,
+} from "../aplicacion/pasivosDetectados.ts";
+import { editarPedido, leerPedido, listarPedidos, registrarPedido, responderPedido } from "../aplicacion/pedidos.ts";
 import { huellaDeComunicacion, huellaDeRespuesta } from "../dominio/comunicaciones.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { enBase64, jpegConExif } from "../pruebas.test-utils.ts";
@@ -560,6 +565,147 @@ describe("corrección después del envío con el calendario de hábiles inyectad
     });
     const editado = await editarPasivoDetectado(conAsueto("2027-07-14"), usuario, pasivo.id, cambio);
     expect(editado).toMatchObject({ descripcion: "Basural", reloj: { venceEn: comunicado.reloj.venceEn } });
+  });
+});
+
+describe("estado, vencimiento y filtro de vencidos con el calendario de hábiles inyectado", () => {
+  /** Las dependencias del módulo con asuetos administrativos de 2027 cargados después del alta. */
+  const conAsuetos = (...fechas: string[]): DependenciasDeLineaDeBase => ({
+    ...entorno.dependencias,
+    calendarioAdministrativo: calendarioAdministrativo([
+      { anio: 2027, inhabilesAdministrativos: fechas.map((fecha) => ({ fecha, nombre: "Asueto administrativo" })) },
+    ]),
+  });
+  const sinAsuetos = (): DependenciasDeLineaDeBase => entorno.dependencias;
+  const finDel = (dia: string) => new Date(`${dia}T23:59:59.999-03:00`).toISOString();
+  const SIETE_HABILES = { cantidad: 7, unidad: "dias_habiles" } as const;
+
+  /** El reloj del pedido leído y si figura en el listado con `vencido=true` y con `vencido=false`. */
+  async function vistaDelPedido(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string) {
+    const leido = await leerPedido(deps, usuario, id);
+    const figura = async (vencido: boolean) => {
+      const listado = await listarPedidos(deps, usuario, { vencido });
+      const enListado = listado.pedidos.find((p) => p.id === id);
+      // En el listado, el mismo reloj que al leerlo.
+      if (enListado) expect(enListado.reloj).toEqual(leido.reloj);
+      return enListado !== undefined;
+    };
+    return { reloj: leido.reloj, enVencidos: await figura(true), enNoVencidos: await figura(false) };
+  }
+
+  it("REQ-AMB-017: sin respuesta, el estado, venceEn y el filtro de vencidos usan el vencimiento recalculado con el calendario", async () => {
+    const usuario = concesionarioDe("t134-pedido-sa");
+    // Recibido el lunes 10/5/2027, 7 hábiles: vence al final del miércoles 19/5; hoy (jueves 20/5) está vencido.
+    const pedido = await crear(usuario, PEDIDOS, nuevoPedido({ plazo: SIETE_HABILES }));
+    expect(pedido.reloj).toEqual({ venceEn: finDel("2027-05-19"), estado: "vencido" });
+    expect(await vistaDelPedido(sinAsuetos(), usuario, pedido.id)).toEqual({
+      reloj: { venceEn: finDel("2027-05-19"), estado: "vencido" },
+      enVencidos: true,
+      enNoVencidos: false,
+    });
+    // Un asueto el viernes 14/5, cargado después del alta, corre el vencimiento al jueves 20/5: ya no está vencido.
+    expect(await vistaDelPedido(conAsuetos("2027-05-14"), usuario, pedido.id)).toEqual({
+      reloj: { venceEn: finDel("2027-05-20"), estado: "por_vencer" },
+      enVencidos: false,
+      enNoVencidos: true,
+    });
+
+    // Al revés: dado de alta con el asueto, si el calendario ya no lo tiene, el pedido figura vencido.
+    const otro = await registrarPedido(conAsuetos("2027-05-14"), usuario, {
+      ...nuevoPedido(),
+      plazo: SIETE_HABILES,
+    } as Parameters<typeof registrarPedido>[2]);
+    expect(otro.reloj).toEqual({ venceEn: finDel("2027-05-20"), estado: "por_vencer" });
+    expect(await vistaDelPedido(sinAsuetos(), usuario, otro.id)).toEqual({
+      reloj: { venceEn: finDel("2027-05-19"), estado: "vencido" },
+      enVencidos: true,
+      enNoVencidos: false,
+    });
+  });
+
+  it("REQ-AMB-017: respondido, el vencimiento es el de la hora del envío, aunque el calendario cambie después", async () => {
+    const usuario = concesionarioDe("t134-respondido-sa");
+    const { pedido } = await pedidoConDocumentos(usuario, { plazo: SIETE_HABILES });
+    // Con el asueto del 14/5 vence el 20/5: la respuesta de hoy a la mañana sale a tiempo.
+    const respondido = await responderPedido(
+      conAsuetos("2027-05-14"),
+      usuario,
+      pedido.id,
+      respuestaAlPedido(pedido, { enviadaEn: "2027-05-20T10:00:00-03:00" }) as Parameters<typeof responderPedido>[3],
+    );
+    expect(respondido.reloj).toEqual({ venceEn: finDel("2027-05-20"), estado: "cumplido" });
+    expect(respondido.respuesta).toMatchObject({ venceEn: finDel("2027-05-20"), cumplimiento: "cumplido" });
+    // El pedido guarda el vencimiento con el que se juzgó la respuesta, y la base lo congela.
+    const { rows } = await sql<{ vence_en: Date }>`
+      select vence_en from ambiente.pedidos_informacion where id = ${pedido.id}`.execute(entorno.db);
+    expect(rows[0]?.vence_en.toISOString()).toBe(finDel("2027-05-20"));
+    for (const deps of [sinAsuetos(), conAsuetos("2027-05-14"), conAsuetos("2027-05-13", "2027-05-14")]) {
+      expect(await vistaDelPedido(deps, usuario, pedido.id)).toEqual({
+        reloj: { venceEn: finDel("2027-05-20"), estado: "cumplido" },
+        enVencidos: false,
+        enNoVencidos: true,
+      });
+    }
+  });
+
+  it("REQ-AMB-017: el listado filtrado por vencimiento recalculado pagina sin saltear ni repetir pedidos", async () => {
+    const usuario = concesionarioDe("t134-pagina-sa");
+    const creados: string[] = [];
+    for (let i = 0; i < 3; i++) creados.push((await crear(usuario, PEDIDOS, nuevoPedido({ plazo: SIETE_HABILES }))).id);
+    const deps = conAsuetos("2027-05-14");
+    const vistos: string[] = [];
+    let despuesDe: string | null = null;
+    do {
+      const pagina: Awaited<ReturnType<typeof listarPedidos>> = await listarPedidos(deps, usuario, {
+        vencido: false,
+        limite: 1,
+        ...(despuesDe ? { despuesDe } : {}),
+      });
+      vistos.push(...pagina.pedidos.map((p) => p.id));
+      despuesDe = pagina.siguiente;
+    } while (despuesDe);
+    expect(vistos).toEqual([...creados].sort());
+    expect((await listarPedidos(deps, usuario, { vencido: true })).pedidos).toEqual([]);
+    expect((await listarPedidos(sinAsuetos(), usuario, { vencido: true })).pedidos.map((p) => p.id)).toEqual(
+      [...creados].sort(),
+    );
+  });
+
+  it("REQ-AMB-007: el aviso del pasivo usa el vencimiento recalculado hasta la comunicación y el guardado después", async () => {
+    const usuario = concesionarioDe("t134-pasivo-sa");
+    // Detectado el miércoles 21/4/2027, 20 hábiles: vence al final del miércoles 19/5; hoy está vencido.
+    const pasivo = await preexistente(usuario, "2027-04-21T10:00:00-03:00");
+    expect(pasivo.reloj).toEqual({ venceEn: finDel("2027-05-19"), estado: "vencido" });
+    const vista = async (deps: DependenciasDeLineaDeBase) => {
+      const leido = await leerPasivoDetectado(deps, usuario, pasivo.id);
+      const listado = await listarPasivosDetectados(deps, usuario);
+      expect(listado.pasivos.find((p) => p.id === pasivo.id)?.reloj).toEqual(leido.reloj);
+      return { reloj: leido.reloj, eximicionEnRiesgo: leido.eximicionEnRiesgo };
+    };
+    // Con un asueto el 14/5, cargado después de la clasificación, vence el jueves 20/5.
+    expect(await vista(conAsuetos("2027-05-14"))).toEqual({
+      reloj: { venceEn: finDel("2027-05-20"), estado: "por_vencer" },
+      eximicionEnRiesgo: false,
+    });
+
+    // Comunicado hoy con ese calendario, sale a tiempo y el vencimiento queda congelado.
+    const comunicado = await comunicarPasivoALaAc(
+      conAsuetos("2027-05-14"),
+      usuario,
+      pasivo.id,
+      comunicacion(pasivo, { enviadaEn: "2027-05-20T10:00:00-03:00" }) as Parameters<typeof comunicarPasivoALaAc>[3],
+    );
+    expect(comunicado.reloj).toEqual({ venceEn: finDel("2027-05-20"), estado: "cumplido" });
+    expect(comunicado.comunicacion).toMatchObject({ avisoVenceEn: finDel("2027-05-20"), cumplimiento: "cumplido" });
+    const { rows } = await sql<{ aviso_vence_en: Date }>`
+      select aviso_vence_en from ambiente.pasivos_detectados where id = ${pasivo.id}`.execute(entorno.db);
+    expect(rows[0]?.aviso_vence_en.toISOString()).toBe(finDel("2027-05-20"));
+    for (const deps of [sinAsuetos(), conAsuetos("2027-05-13", "2027-05-14")]) {
+      expect(await vista(deps)).toEqual({
+        reloj: { venceEn: finDel("2027-05-20"), estado: "cumplido" },
+        eximicionEnRiesgo: false,
+      });
+    }
   });
 });
 

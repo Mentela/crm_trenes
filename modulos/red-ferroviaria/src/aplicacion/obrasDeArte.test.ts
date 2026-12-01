@@ -41,6 +41,9 @@ async function errorDe(promesa: Promise<unknown>) {
 const importar = (linea: string, archivo: string, contenido = archivos[archivo] as string) =>
   importarObrasDeArte(base.db, { linea, archivo, contenido, vigenteDesde: "2026-01-01" }, ACTOR);
 
+/** REQ-RED-018: la calificación del inventario inicial (fechada el día de la carga) rige desde el día siguiente. */
+const DIA_SIGUIENTE_A_LA_CARGA = "2026-01-02";
+
 const obraEn = async (ramal: string, km: number, fecha = "2026-01-01") => {
   const [obra] = await obrasDeArteALaFecha(base.db, { fecha, ramal, kmDesde: km, kmHasta: km });
   if (!obra) throw new Error(`no hay OdA en ${ramal} km ${km}`);
@@ -97,7 +100,7 @@ describe("importarObrasDeArte", () => {
     expect(obrasNuevas).toBe(4);
     expect(informe.filas).toEqual({ leidas: 4, cargadas: 4, observadas: 1, rechazadas: 0, referencias: 0 });
 
-    const obra = await obraEn("sb", 130.2);
+    const obra = await obraEn("sb", 130.2, DIA_SIGUIENTE_A_LA_CARGA);
     expect(obra).toEqual({
       obraDeArteId: expect.stringMatching(/^\d+$/),
       linea: "san-martin",
@@ -268,17 +271,20 @@ describe("obrasDeArteParaRelevar", () => {
 
 describe("calificarObraDeArte", () => {
   it("REQ-RED-018: «MB» del anexo de San Martín se toma como «bueno» y conserva el valor original", async () => {
-    expect((await obraEn("sb", 131.05)).calificacion).toMatchObject({
+    expect((await obraEn("sb", 131.05, DIA_SIGUIENTE_A_LA_CARGA)).calificacion).toMatchObject({
       calificacion: "bueno",
       valorOriginal: "MB",
       origen: "inventario-inicial",
     });
-    expect((await obraEn("sb", 135.7)).calificacion).toMatchObject({ calificacion: "malo", valorOriginal: "M" });
+    expect((await obraEn("sb", 135.7, DIA_SIGUIENTE_A_LA_CARGA)).calificacion).toMatchObject({
+      calificacion: "malo",
+      valorOriginal: "M",
+    });
     // Sin estado general reconocido no hay calificación inicial.
-    expect((await obraEn("sm45", 40)).calificacion).toBeNull();
+    expect((await obraEn("sm45", 40, DIA_SIGUIENTE_A_LA_CARGA)).calificacion).toBeNull();
   });
 
-  it("REQ-RED-018: la calificación de una inspección se guarda con fecha, origen e inspector; la vigente a una fecha es la última hasta ese día", async () => {
+  it("REQ-RED-018: la calificación de una inspección se guarda con fecha, origen e inspector; la vigente a una fecha es la última anterior a ese día", async () => {
     const { obraDeArteId } = await obraEn("sb", 130.2);
     const nueva = await calificarObraDeArte(
       base.db,
@@ -296,7 +302,9 @@ describe("calificarObraDeArte", () => {
       observaciones: "Fisuras",
     });
     expect((await obraEn("sb", 130.2, "2026-02-28")).calificacion?.calificacion).toBe("regular");
-    expect((await obraEn("sb", 130.2, "2026-03-01")).calificacion?.calificacion).toBe("malo");
+    // La inspección del 1 de marzo rige desde el día siguiente: ese día sigue la anterior.
+    expect((await obraEn("sb", 130.2, "2026-03-01")).calificacion?.calificacion).toBe("regular");
+    expect((await obraEn("sb", 130.2, "2026-03-02")).calificacion?.calificacion).toBe("malo");
     expect((await obraEn("sb", 130.2, "2026-12-31")).calificacion).toMatchObject({ origen: "inspeccion" });
     expect((await calificacionesDeObraDeArte(base.db, { obraDeArteId })).map((c) => c.origen)).toEqual([
       "inventario-inicial",
@@ -322,7 +330,7 @@ describe("calificarObraDeArte", () => {
       (await errorDe(calificarObraDeArte(base.db, { ...datos, obraDeArteId: "999999", fecha: "2026-02-01" }, ACTOR)))
         .estado,
     ).toBe(404);
-    expect((await obraEn("sb", 131.05)).calificacion).toMatchObject({
+    expect((await obraEn("sb", 131.05, DIA_SIGUIENTE_A_LA_CARGA)).calificacion).toMatchObject({
       origen: "inventario-inicial",
       valorOriginal: "MB",
     });
@@ -334,6 +342,9 @@ describe("calificarObraDeArte", () => {
       ACTOR,
       RELOJ,
     );
-    expect((await obraEn("sm45", 40)).calificacion).toMatchObject({ calificacion: "bueno", valorOriginal: "MB" });
+    expect((await obraEn("sm45", 40, DIA_SIGUIENTE_A_LA_CARGA)).calificacion).toMatchObject({
+      calificacion: "bueno",
+      valorOriginal: "MB",
+    });
   });
 });

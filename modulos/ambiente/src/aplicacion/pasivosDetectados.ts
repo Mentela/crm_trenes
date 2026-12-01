@@ -168,23 +168,34 @@ const datosDe = (fila: Fila): DatosDePasivoDetectado => ({
   detectadoEn: iso(fila.detectado_en),
 });
 
+/**
+ * El reloj del aviso del preexistente no conocido a una hora, o `null` si no corre. Contrato 19.5.1: la comunicación lo
+ * cumple, a tiempo o tarde, contra el vencimiento guardado al enviarla (la base lo congela). Sin ella corre desde la
+ * detección y el vencimiento se recalcula con el calendario de hábiles vigente, para que el estado y `venceEn` digan lo
+ * mismo aunque se haya cargado un feriado o un asueto después de la clasificación.
+ */
+function relojDelAvisoDe(
+  fila: Fila,
+  comunicacion: ComunicacionALaAc | null,
+  ahora: Date,
+  calendario: Calendario,
+): RelojDelAviso | null {
+  if (!fila.aviso_vence_en) return null;
+  if (comunicacion) return { venceEn: iso(fila.aviso_vence_en), estado: comunicacion.cumplimiento };
+  const detectado = new Date(fila.detectado_en);
+  return {
+    venceEn: iso(vencimientoDelAviso(detectado, calendario)),
+    estado: estadoDelRelojConEnvio(null, estadoDelAviso(detectado, ahora, calendario)),
+  };
+}
+
 function resumenDe(
   fila: Fila,
   ahora: Date,
   comunicacion: ComunicacionALaAc | null,
   calendario: Calendario,
 ): ResumenDePasivoDetectado {
-  const detectado = new Date(fila.detectado_en);
-  // Contrato 19.5.1: la comunicación cumple el reloj, a tiempo o tarde; sin ella, corre desde la detección.
-  const reloj: RelojDelAviso | null = fila.aviso_vence_en
-    ? {
-        venceEn: iso(fila.aviso_vence_en),
-        estado: estadoDelRelojConEnvio(
-          comunicacion?.cumplimiento ?? null,
-          estadoDelAviso(detectado, ahora, calendario),
-        ),
-      }
-    : null;
+  const reloj = relojDelAvisoDe(fila, comunicacion, ahora, calendario);
   return {
     id: fila.id,
     empresaId: fila.empresa_id,
@@ -640,7 +651,15 @@ export async function comunicarPasivoALaAc(
     if (pedido.version !== fila.version) throw versionCambiada();
     exigirComunicable({ clasificacion: fila.clasificacion, comunicado: (await comunicacionDe(trx, id)) !== null });
 
-    const venceEn = new Date(fila.aviso_vence_en as Date);
+    // El vencimiento que se mostraba, recalculado con el calendario vigente: con él se juzga la comunicación y queda
+    // guardado en el pasivo, donde la base lo congela desde el envío (contrato 19.5.1).
+    const venceEn = vencimientoDelAviso(new Date(fila.detectado_en), calendarioDe(deps));
+    await trx
+      .updateTable("ambiente.pasivos_detectados")
+      .set({ aviso_vence_en: venceEn })
+      .where("id", "=", id)
+      .where("aviso_vence_en", "<>", venceEn)
+      .execute();
     const textoHuella = huellaDeTexto(envio.texto);
     await trx
       .insertInto("ambiente.comunicaciones_pasivo")
@@ -663,7 +682,8 @@ export async function comunicarPasivoALaAc(
         conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
       })
       .execute();
-    const pasivo = await armar(deps, trx, fila, ahora);
+    const comunicada = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
+    const pasivo = await armar(deps, trx, comunicada, ahora);
     const comunicacion = pasivo.comunicacion as ComunicacionALaAc;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),

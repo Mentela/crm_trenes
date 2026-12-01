@@ -90,4 +90,50 @@ describe("pasos_a_nivel y atributos_de_pasos_a_nivel", () => {
       "update red_ferroviaria.atributos_de_pasos_a_nivel set vigente_hasta = '2027-01-01' where vigente_hasta is null",
     );
   });
+
+  it("REQ-RED-013: un campo fijo solo pasa de «sin dato» a un valor, una vez y con su completado registrado (0014)", async () => {
+    const { rows } = await base.pool.query(
+      `insert into red_ferroviaria.pasos_a_nivel (linea, ramal, km, denominacion, provincia, sin_dato, archivo, pagina,
+         fila, texto, datos, importacion_id)
+       values ('urquiza', 'uc', 250, 'Calle 9', 'AR-E', '{"tipo": "Paso a nivel", "caracter": ""}', 'pan.csv', 40, 9,
+         '40;9', '{}', 1)
+       returning id`,
+    );
+    const id = rows[0].id;
+    const completar = (sentencia: string) =>
+      base.pool.query(`update red_ferroviaria.pasos_a_nivel set ${sentencia} where id = $1`, [id]);
+    const registrar = (campo: string, valor: string) =>
+      base.pool.query(
+        `insert into red_ferroviaria.datos_fijos_completados_de_pasos (paso_a_nivel_id, campo, valor, texto_del_anexo,
+           fundamento, actor)
+         values ($1, $2, $3, '', 'Relevamiento', 'usuario:1')`,
+        [id, campo, valor],
+      );
+    // Sin su completado registrado, no.
+    await expect(completar(`tipo = 'vehicular', sin_dato = sin_dato - 'tipo'`)).rejects.toThrow(
+      /fundamento registrado/,
+    );
+    await registrar("tipo", "vehicular");
+    // Ni con otro valor que el registrado, ni dejando el campo «sin dato», ni pisando el texto del anexo de otro.
+    await expect(completar(`tipo = 'peatonal', sin_dato = sin_dato - 'tipo'`)).rejects.toThrow(/fundamento registrado/);
+    await expect(completar(`tipo = 'vehicular'`)).rejects.toThrow(/no puede seguir «sin dato»/);
+    await expect(completar(`sin_dato = sin_dato || '{"caracter": "otro"}'`)).rejects.toThrow(/no se pisa/);
+    await completar(`tipo = 'vehicular', sin_dato = sin_dato - 'tipo'`);
+    // Un valor cargado (del anexo o completado) no se pisa ni vuelve a «sin dato».
+    await expect(completar(`provincia = 'AR-W'`)).rejects.toThrow(/provincia ya tiene valor/);
+    await expect(completar(`tipo = null`)).rejects.toThrow(/tipo ya tiene valor/);
+    // Una sola vez por PaN y campo.
+    await expect(registrar("tipo", "peatonal")).rejects.toMatchObject({ code: "23505" });
+    const { rows: leido } = await base.pool.query(
+      "select tipo, caracter, sin_dato from red_ferroviaria.pasos_a_nivel where id = $1",
+      [id],
+    );
+    expect(leido[0]).toEqual({ tipo: "vehicular", caracter: null, sin_dato: { caracter: "" } });
+    await expect(base.pool.query("delete from red_ferroviaria.datos_fijos_completados_de_pasos")).rejects.toThrow(
+      /no admite DELETE/,
+    );
+    await expect(
+      base.pool.query("update red_ferroviaria.datos_fijos_completados_de_pasos set valor = 'peatonal'"),
+    ).rejects.toThrow(/no se pisa/);
+  });
 });

@@ -4,11 +4,13 @@ import { ApiDeRedFalsa } from "./api-red-falsa.ts";
 import { ApiDeSucesosFalsa } from "./api-sucesos-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
-// Páginas de sucesos montadas en la web (T1-65, ADR 0010): por ahora el aviso nuevo (T1-26) en
-// /modulos/sucesos/nuevo, de escritura. El journey: cargar un aviso con los datos mínimos (hora, ramal y km, y la
-// clasificación), ver los datos de los once que faltan y registrarlo sin informar (REQ-SUC-001: los relojes corren
-// desde el alta, aunque falten datos). La CNRT, de solo lectura, no ve la acción (técnico 10.2; REQ-PLA-006). Cada test
-// corre a 375 y 1280 px (playwright.config.ts).
+// Páginas de sucesos montadas en la web (ADR 0010): todas las que declara el módulo (`paginasDelModulo`, T1-66). El
+// tablero (T1-38) es la portada de /modulos/sucesos; el aviso nuevo (T1-26) es la única de escritura; el detalle
+// (T1-37), el expediente (T1-39) y el parte diario (T1-40) son de lectura. Los journeys: cargar un aviso con los datos
+// mínimos y registrarlo sin informar (REQ-SUC-001: los relojes corren desde el alta, aunque falten datos); seguir un
+// suceso del aviso a la normalización, el expediente, el tablero y el parte del día; y la CNRT, de solo lectura, que
+// ve el tablero pero no la acción del aviso (técnico 10.2; REQ-PLA-006). Cada test corre a 375 y 1280 px
+// (playwright.config.ts).
 
 const NORMAS_AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -31,6 +33,12 @@ async function sinScrollHorizontal(page: Page) {
   expect(total).toBe(visible);
 }
 
+/** Lo que se mira en cada pantalla del journey: sin violaciones de axe y sin scroll horizontal. */
+async function accesibleYSinDesborde(page: Page) {
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+}
+
 async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
   const tokens = await conSesionIniciada(page, usuario);
   await page.route("**/api/salud", (ruta) => ruta.fulfill({ json: { estado: "ok" } }));
@@ -41,8 +49,27 @@ async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
 }
 
 const titulo = (page: Page) => page.getByRole("heading", { level: 1 });
+const principal = (page: Page) => page.getByRole("main");
+const esTelefono = (page: Page) => (page.viewportSize()?.width ?? 0) < 960;
+
+/**
+ * Dónde dice la cabecera que está: en escritorio, la ruta de navegación entera; en el teléfono, solo el último tramo y
+ * la vuelta al anterior.
+ */
+async function enLaMiga(page: Page, tramos: readonly string[]) {
+  const cabecera = page.getByRole("banner");
+  if (esTelefono(page)) {
+    await expect(cabecera.getByRole("paragraph")).toHaveText(tramos.at(-1) ?? "");
+    await expect(cabecera.getByRole("link", { name: /^Volver a / })).toHaveAccessibleName(`Volver a ${tramos.at(-2)}`);
+    return;
+  }
+  await expect(cabecera.getByRole("navigation", { name: "Ruta de navegación" }).getByRole("listitem")).toHaveText([
+    ...tramos,
+  ]);
+}
 const formulario = (page: Page) => page.getByRole("form", { name: "Aviso inicial" });
 const estadoDeLosOnce = (page: Page) => page.getByRole("complementary", { name: "Estado de los once" });
+const panel = (page: Page, nombre: string) => principal(page).getByRole("region", { name: nombre, exact: true });
 
 /** Los nueve datos de los once que no carga el aviso mínimo, en el orden de SO-PE-001 V.1.1.1. */
 const FALTANTES = [
@@ -57,15 +84,28 @@ const FALTANTES = [
   "Otra información útil",
 ];
 
+/** Lugar, hora y clasificación: lo que exige el alta (REQ-SUC-001). */
+async function cargarLoMinimo(page: Page, hora: string) {
+  const form = formulario(page);
+  await form.getByRole("combobox", { name: "Línea" }).selectOption({ label: "Belgrano" });
+  await form.getByRole("combobox", { name: "Ramal" }).selectOption({ label: "C3" });
+  await form.getByRole("textbox", { name: "Km" }).fill("12,400");
+  await form.getByLabel("Fecha y hora del suceso").fill(hora);
+  await form.getByRole("combobox", { name: "Clase" }).selectOption({ label: "Accidente ferroviario" });
+  await form.getByRole("combobox", { name: "Tipo de accidente" }).selectOption("descarrilamiento");
+  await form.getByRole("combobox", { name: "Gravedad" }).selectOption("accidente_leve");
+}
+
 test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y registrarlo", async ({ page }) => {
   const { api, red, token } = await ingresarComo(page, "concesionario");
 
-  // 1. Desde el módulo: sin portada propia todavía, la ficha enlaza el aviso nuevo.
+  // 1. Desde el módulo: el tablero, todavía sin sucesos abiertos, ofrece registrar un aviso.
   await page.goto("/modulos/sucesos");
-  await expect(titulo(page)).toHaveText("Sucesos y emergencias");
-  const pantallas = page.getByRole("list", { name: "Pantallas de Sucesos y emergencias" });
-  await expect(pantallas.getByRole("link")).toHaveText(["Aviso nuevo"]);
-  await pantallas.getByRole("link", { name: "Aviso nuevo" }).click();
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await expect(panel(page, "Sucesos abiertos").getByRole("heading", { level: 3 })).toHaveText(
+    "No hay sucesos abiertos",
+  );
+  await panel(page, "Sucesos abiertos").getByRole("link", { name: "Registrar un aviso" }).click();
 
   // 2. El formulario, con los once en «falta».
   await expect(page).toHaveURL(/\/modulos\/sucesos\/nuevo$/);
@@ -73,17 +113,10 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   await expect(page).toHaveTitle("Aviso nuevo · CRM ferroviario");
   const form = formulario(page);
   await expect(estadoDeLosOnce(page).getByRole("status")).toHaveText("Faltan 11 datos para informar.");
-  await sinViolacionesDeAxe(page);
-  await sinScrollHorizontal(page);
+  await accesibleYSinDesborde(page);
 
   // 3. Los datos mínimos: la hora y el lugar (datos 1 y 5), y la clasificación.
-  await form.getByRole("combobox", { name: "Línea" }).selectOption({ label: "Belgrano" });
-  await form.getByRole("combobox", { name: "Ramal" }).selectOption({ label: "C3" });
-  await form.getByRole("textbox", { name: "Km" }).fill("12,400");
-  await form.getByLabel("Fecha y hora del suceso").fill("2026-11-30T08:15");
-  await form.getByRole("combobox", { name: "Clase" }).selectOption({ label: "Accidente ferroviario" });
-  await form.getByRole("combobox", { name: "Tipo de accidente" }).selectOption("descarrilamiento");
-  await form.getByRole("combobox", { name: "Gravedad" }).selectOption("accidente_leve");
+  await cargarLoMinimo(page, "2026-11-30T08:15");
 
   // 4. Los faltantes: la lista de los once dice cuáles faltan, y no deja informar sin ellos.
   await expect(estadoDeLosOnce(page).getByRole("status")).toHaveText("Faltan 9 datos para informar.");
@@ -98,8 +131,7 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
     "No se puede informar: faltan 9 datos de los once. Completalos o marcá «no aplica» con su fundamento.",
   );
   expect(api.escrituras).toEqual([]);
-  await sinViolacionesDeAxe(page);
-  await sinScrollHorizontal(page);
+  await accesibleYSinDesborde(page);
 
   // 5. Se guarda sin informar: queda registrado con su número y la lista de lo que falta para informarlo.
   await form.getByRole("button", { name: "Registrar sin informar" }).click();
@@ -110,8 +142,7 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   await expect(resultado).toContainText("Registrado");
   await expect(resultado).toContainText("Para informarlo faltan 9 datos de los once:");
   await expect(resultado.getByRole("listitem")).toHaveText(FALTANTES);
-  await sinViolacionesDeAxe(page);
-  await sinScrollHorizontal(page);
+  await accesibleYSinDesborde(page);
 
   // Un solo alta, sin pasar a informado, con lo cargado y el token de la sesión.
   expect(api.escrituras.map((p) => p.ruta)).toEqual(["/sucesos"]);
@@ -133,16 +164,238 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   await expect(form.getByRole("textbox", { name: "Km" })).toHaveValue("");
 });
 
-test("REQ-PLA-006: la CNRT no ve la acción del aviso nuevo y la ruta le muestra «solo lectura»", async ({ page }) => {
+/** Las 12:00 del 30/11/2026 en la hora oficial: la hora del navegador y la del servidor durante el journey. */
+const AHORA = "2026-11-30T12:00:00-03:00";
+const SUCESO = "suc_e2e_1";
+
+test("journey de un suceso: del aviso a la normalización, el expediente, el tablero y el parte del día", async ({
+  page,
+}) => {
+  // Recorre cinco pantallas con axe en cada una: más largo que los demás.
+  test.slow();
+  // La hora queda fija (los timers siguen corriendo): los relojes y el corte del parte no dependen de cuándo corre.
+  await page.clock.setFixedTime(new Date(AHORA));
+  const { api, token } = await ingresarComo(page, "concesionario");
+  api.ahora = () => Date.parse(AHORA);
+
+  // 1. El tablero arranca sin sucesos abiertos y lleva al aviso nuevo.
+  await page.goto("/modulos/sucesos");
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await expect(page).toHaveTitle("Tablero de sucesos · CRM ferroviario");
+  await enLaMiga(page, ["Todas las líneas", "Tablero"]);
+  await expect(panel(page, "Sucesos abiertos").getByRole("heading", { level: 3 })).toHaveText(
+    "No hay sucesos abiertos",
+  );
+  await accesibleYSinDesborde(page);
+  await panel(page, "Sucesos abiertos").getByRole("link", { name: "Registrar un aviso" }).click();
+
+  // 2. El aviso con los once datos: un descarrilamiento que corta la vía y la daña (15 m), registrado e informado.
+  await expect(titulo(page)).toHaveText("Aviso nuevo");
+  await cargarLoMinimo(page, "2026-11-30T08:15");
+  const form = formulario(page);
+  await form.getByLabel("Interrumpe la circulación").check();
+  await form.getByRole("textbox", { name: "Tren", exact: true }).fill("2410");
+  await form.getByRole("textbox", { name: "Locomotora" }).fill("A-912");
+  await form.getByRole("textbox", { name: "Conductor" }).fill("Legajo 1234");
+  await form.getByRole("textbox", { name: "Jefe de tren" }).fill("Legajo 5678");
+  await form.getByRole("textbox", { name: "Origen" }).fill("Rosario");
+  await form.getByRole("textbox", { name: "Destino" }).fill("Tucumán");
+  await form.getByRole("group", { name: "¿Afecta la vía principal?" }).getByRole("radio", { name: "Sí" }).check();
+  await form.getByRole("textbox", { name: "Vagones afectados y su posición" }).fill("Vagones 4 y 5");
+  await form.getByRole("textbox", { name: "Metros de vía dañada" }).fill("15");
+  await form.getByRole("textbox", { name: "Estado del tiempo" }).fill("Despejado");
+  await form.getByRole("group", { name: "¿Hay acceso vehicular al lugar?" }).getByRole("radio", { name: "No" }).check();
+  await form.getByRole("checkbox", { name: "«Otra información útil» no aplica" }).check();
+  await form.getByRole("textbox", { name: "Por qué no aplica" }).fill("No hay más datos en el aviso");
+  await expect(estadoDeLosOnce(page).getByRole("status")).toHaveText("Están los once: se puede informar.");
+  await form.getByRole("button", { name: "Registrar e informar" }).click();
+  const resultado = page.getByRole("region", { name: "Suceso registrado e informado" });
+  await expect(resultado.getByRole("heading", { name: "Suceso registrado e informado" })).toBeFocused();
+  await expect(resultado).toContainText("BEL-2026-0001");
+  expect(api.escrituras.map((p) => p.ruta)).toEqual(["/sucesos", `/sucesos/${SUCESO}/informar`]);
+  expect(api.escrituras[0]?.cuerpo).toMatchObject({ interrumpe: true, danosViaM: 15 });
+
+  // 3. El detalle: informado, con los relojes de la restitución, el restablecimiento y el expediente corriendo
+  // (técnico 8.3.1 a 8.3.3; contrato 7.6.4.1), y todavía sin normalizar.
+  await page.goto(`/modulos/sucesos/${SUCESO}`);
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+  await expect(page).toHaveTitle("Suceso BEL-2026-0001 · CRM ferroviario");
+  await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Detalle del suceso"]);
+  await expect(principal(page).getByRole("paragraph").first()).toContainText("Informado");
+  const relojes = panel(page, "Relojes");
+  const restitucion = relojes.getByRole("group", { name: "Iniciar la restitución" });
+  const restablecimiento = relojes.getByRole("group", { name: "Restablecer la circulación" });
+  const expediente = relojes.getByRole("group", { name: "Presentar el expediente" });
+  await expect(restitucion).toContainText(/20 h 15 min\s*restan/);
+  await expect(restitucion).toContainText("Vence el 01/12/2026 08:15");
+  await expect(restablecimiento).toContainText("Vence el 01/12/2026 08:15");
+  await expect(expediente).toContainText("Vence el 07/12/2026 23:59");
+  const normalizacion = panel(page, "Normalización");
+  await expect(normalizacion.getByRole("heading", { level: 3 })).toHaveText("Todavía no se normalizó");
+  await expect(panel(page, "Datos del suceso").getByRole("list", { name: "Datos que faltan" })).toHaveCount(0);
+  await accesibleYSinDesborde(page);
+
+  // 4. En el lugar se inician los trabajos (09:00) y se normaliza con precaución de velocidad (11:30): la vía quedó
+  // dañada, así que no se normaliza sin el boletín (anexo IV 5.2). El detalle lo muestra al volver a leerlo.
+  const boletin = "Precaución de 30 km/h entre los km 12 y 13 (boletín 45/2026)";
+  api.iniciarTrabajos(SUCESO, "2026-11-30T09:00:00-03:00");
+  api.normalizar(SUCESO, "2026-11-30T11:30:00-03:00", boletin);
+  await page.reload();
+  await expect(principal(page).getByRole("paragraph").first()).toContainText("Normalizado");
+  await expect(restitucion).toContainText(/30\/11 09:00\s*cumplido/);
+  await expect(restitucion).toContainText("Vencía el 01/12/2026 08:15");
+  await expect(restablecimiento).toContainText(/30\/11 11:30\s*cumplido/);
+  await expect(expediente).toContainText("restan");
+  const ficha = normalizacion.getByRole("definition");
+  await expect(normalizacion.getByRole("term")).toHaveText([
+    "Normalizado",
+    "Inicio de los trabajos",
+    "Interrupción",
+    "Precaución de velocidad",
+  ]);
+  await expect(ficha).toHaveText(["30/11/2026 11:30", "30/11/2026 09:00", "3 h 15 min", boletin]);
+  await accesibleYSinDesborde(page);
+
+  // 5. El expediente, con el informe sectorial firmado y la foto del vagón preservada (T1-24 y T1-30): se verifican
+  // las huellas sin cambiar nada (REQ-SUC-010; técnico 8.3.4).
+  api.documentar(
+    SUCESO,
+    {
+      id: "doc_e2e_1",
+      tipo: "informe_descarrilamiento",
+      nombre: "Informe sectorial de descarrilamiento",
+      formulario: "SO-PE-001/02",
+      contenido: { hechos: "Descarrilaron los vagones 4 y 5 en el km 12,400" },
+      firmas: ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica", "jefe_up"],
+      registradoEn: "2026-11-30T11:40:00-03:00",
+    },
+    {
+      id: "evi_e2e_1",
+      nombreDeArchivo: "vagon-4.jpg",
+      descripcion: "El vagón 4 fuera de la vía",
+      tipo: "image/jpeg",
+      contenido: "foto sintética del vagón 4",
+      capturadaEn: "2026-11-30T09:10:00-03:00",
+    },
+  );
+  await page.goto(`/modulos/sucesos/${SUCESO}/expediente`);
+  await expect(titulo(page)).toHaveText("Expediente BEL-2026-0001");
+  await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Expediente"]);
+  await expect(panel(page, "Presentación")).toContainText("Listo para presentar");
+  await expect(panel(page, "Presentación").getByRole("group", { name: "Presentar el expediente" })).toContainText(
+    "Vence el 07/12/2026 23:59",
+  );
+  const documento = panel(page, "Documentos")
+    .getByRole("list", { name: "Documentos del expediente" })
+    .getByRole("listitem");
+  await expect(documento).toHaveCount(1);
+  await expect(documento).toContainText(/^Informe sectorial de descarrilamiento\s*SO-PE-001\/02\s*Versión 1/);
+  await expect(documento).toContainText(
+    "Firmado por Jefe de Vía y Obras (30/11/2026 11:40), Jefe de Transporte (30/11/2026 11:40), Jefe de Mecánica (30/11/2026 11:40), Jefe de UP (30/11/2026 11:40).",
+  );
+  const evidencias = panel(page, "Evidencias").getByRole("table", { name: "Evidencias preservadas" });
+  await expect(evidencias.getByRole("row")).toHaveCount(2);
+  await expect(evidencias.getByRole("row").nth(1)).toContainText("vagon-4.jpg");
+  await expect(evidencias.getByRole("row").nth(1)).toContainText("El vagón 4 fuera de la vía");
+  await expect(evidencias.getByRole("row").nth(1)).toContainText("30/11/2026 09:10");
+  await accesibleYSinDesborde(page);
+  const verificacion = panel(page, "Verificación de huellas");
+  await verificacion.getByRole("button", { name: "Verificar huellas" }).click();
+  await expect(verificacion.getByRole("status")).toHaveText(
+    "Todas las huellas coinciden" +
+      "Se recalcularon las huellas de 1 evidencia y 1 versión de documento. Verificado el 30/11/2026 12:00.",
+  );
+  await expect(verificacion.getByRole("button")).toHaveText("Verificar de nuevo");
+  await accesibleYSinDesborde(page);
+  await expect(page.getByRole("link", { name: "Volver al suceso" })).toHaveAttribute(
+    "href",
+    `/modulos/sucesos/${SUCESO}`,
+  );
+
+  // 6. El tablero: el suceso abierto con sus tres relojes, lo pendiente primero (SO-PE-001 V.7), y el indicador.
+  await page.goto("/modulos/sucesos");
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await expect(principal(page).getByRole("paragraph").first()).toContainText(
+    "1 suceso abierto con 0 relojes vencidos y 0 por vencer. Relojes a las 30/11/2026 12:00",
+  );
+  const tarjeta = panel(page, "Sucesos abiertos").getByRole("article", { name: "Suceso BEL-2026-0001" });
+  await expect(tarjeta).toContainText("Normalizado");
+  await expect(tarjeta).toContainText(
+    "Accidente leve o importante · Belgrano · ramal c3 · km 12,400 · 30/11/2026 08:15",
+  );
+  const relojesDelTablero = tarjeta.getByRole("list", { name: "Relojes de BEL-2026-0001" }).getByRole("listitem");
+  await expect(relojesDelTablero).toHaveCount(3);
+  await expect(relojesDelTablero.nth(0)).toContainText("En curso");
+  await expect(relojesDelTablero.nth(0)).toContainText("Presentar el expediente");
+  await expect(relojesDelTablero.nth(1)).toContainText("Cumplido");
+  await expect(relojesDelTablero.nth(1)).toContainText("Iniciar la restitución");
+  await expect(relojesDelTablero.nth(2)).toContainText("Cumplido");
+  await expect(relojesDelTablero.nth(2)).toContainText("Restablecer la circulación");
+  const indicadores = panel(page, "Indicadores");
+  await expect(indicadores.getByRole("term")).toHaveText(["Total de sucesos", "Accidente", "Accidente leve"]);
+  await expect(indicadores.getByRole("definition")).toHaveText(["1", "1", "1"]);
+  await accesibleYSinDesborde(page);
+  await tarjeta.getByRole("link", { name: "Suceso BEL-2026-0001" }).click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${SUCESO}$`));
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+
+  // 7. El parte del día (SO-PE-001 V.1.12): el suceso como novedad, ya normalizado, con el inicio de los trabajos y la
+  // normalización como ampliaciones y sin cortes de vía vigentes.
+  await page.goto("/modulos/sucesos/parte-diario");
+  await expect(titulo(page)).toHaveText("Parte diario de novedades");
+  await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Parte diario"]);
+  await expect(principal(page).getByRole("paragraph").first()).toHaveText(
+    "Parte del 30/11/2026. 1 novedad del día, 0 sucesos anteriores abiertos y 0 cortes de vía vigentes. En curso: llega hasta las 12:00.",
+  );
+  const novedades = panel(page, "Del día").getByRole("table", { name: "Novedades del día" }).getByRole("row");
+  await expect(novedades).toHaveCount(2);
+  await expect(novedades.nth(1).getByRole("cell")).toHaveText([
+    "BEL-2026-0001",
+    "30/11/2026 08:15",
+    "Belgrano · ramal c3 · km 12,400",
+    "Accidente · Descarrilamientos · Accidente leve o importante",
+    "Sin víctimas",
+    "Normalizado",
+  ]);
+  const ampliaciones = panel(page, "Novedades de los sucesos").getByRole("table", { name: "Ampliaciones" });
+  await expect(ampliaciones.getByRole("row")).toHaveText([
+    "SucesoNovedadHora",
+    "BEL-2026-0001Inicio de los trabajos de restitución30/11/2026 09:00",
+    "BEL-2026-0001Normalización de la circulación30/11/2026 11:30",
+  ]);
+  await expect(panel(page, "Cortes de vía")).toContainText("No hay cortes de vía vigentes.");
+  await expect(panel(page, "Remisión a la CNRT")).toContainText(
+    "El parte de este día se emite el 01/12/2026 y vence al terminar ese día",
+  );
+  await accesibleYSinDesborde(page);
+
+  // El día anterior no tiene novedades: el suceso es de este día.
+  await page.getByRole("button", { name: "Día anterior" }).click();
+  await expect(principal(page).getByRole("paragraph").first()).toContainText(
+    "Parte del 29/11/2026. Sin novedades del día ni sucesos anteriores abiertos.",
+  );
+
+  // Ninguna escritura más que el alta y el informe, todo con el token de la sesión y sin hablar con otra API.
+  expect(api.escrituras.map((p) => p.ruta)).toEqual(["/sucesos", `/sucesos/${SUCESO}/informar`]);
+  expect(api.pedidos.every((p) => p.autorizacion === `Bearer ${token}`)).toBe(true);
+  expect(api.pedidos.filter((p) => p.metodo === "POST").map((p) => p.ruta)).toContain(
+    `/sucesos/${SUCESO}/expediente/verificacion`,
+  );
+});
+
+test("REQ-PLA-006: la CNRT ve el tablero sin la acción del aviso nuevo y la ruta le muestra «solo lectura»", async ({
+  page,
+}) => {
   const { api } = await ingresarComo(page, "cnrt");
 
-  // En el módulo no aparece el enlace al aviso: la única pantalla es de carga.
+  // El tablero es de lectura: lo ve, pero sin «Registrar un aviso» (técnico 10.2).
   await page.goto("/modulos/sucesos");
-  await expect(titulo(page)).toHaveText("Sucesos y emergencias");
-  await expect(page.getByRole("heading", { name: "Estas pantallas son de carga" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Aviso nuevo" })).toHaveCount(0);
-  await sinViolacionesDeAxe(page);
-  await sinScrollHorizontal(page);
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await expect(panel(page, "Sucesos abiertos").getByRole("heading", { level: 3 })).toHaveText(
+    "No hay sucesos abiertos",
+  );
+  await expect(page.getByRole("link", { name: "Registrar un aviso" })).toHaveCount(0);
+  await accesibleYSinDesborde(page);
 
   // Por la URL tampoco llega al formulario: la ruta le dice que su acceso es de solo lectura.
   await page.goto("/modulos/sucesos/nuevo");
@@ -150,7 +403,6 @@ test("REQ-PLA-006: la CNRT no ve la acción del aviso nuevo y la ruta le muestra
   await expect(formulario(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Registrar/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Volver al módulo" })).toHaveAttribute("href", "/modulos/sucesos");
-  await sinViolacionesDeAxe(page);
-  await sinScrollHorizontal(page);
+  await accesibleYSinDesborde(page);
   expect(api.escrituras).toEqual([]);
 });

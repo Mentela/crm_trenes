@@ -131,7 +131,9 @@ describe("ConsultasDeRed.obrasDeArteCercanas", () => {
       (await consultas.obrasDeArteCercanas?.(base.db, { ramal: "uc", km: 570, fecha, distanciaKm: 0 }))?.[0]
         ?.calificacion;
     expect(await enLaFecha("2026-03-31")).toMatchObject({ calificacion: "bueno", origen: "inventario-inicial" });
-    expect(await enLaFecha("2026-04-01")).toMatchObject({ calificacion: "regular", origen: "inspeccion" });
+    // La inspección del 1 de abril rige desde el día siguiente (la última anterior a ese día).
+    expect(await enLaFecha("2026-04-01")).toMatchObject({ calificacion: "bueno", origen: "inventario-inicial" });
+    expect(await enLaFecha("2026-04-02")).toMatchObject({ calificacion: "regular", origen: "inspeccion" });
   });
 
   it("REQ-RED-017: el consumidor lee dentro de su propia transacción; una fecha, un km o una distancia inválidos se rechazan", async () => {

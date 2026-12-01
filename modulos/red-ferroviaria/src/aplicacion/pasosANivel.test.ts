@@ -9,6 +9,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { completarDatosFijosDePasoANivel } from "./datosFijosDePaso.ts";
 import { registrarJurisdiccion } from "./jurisdicciones.ts";
 import {
   cambiarAtributosDePasoANivel,
@@ -86,7 +87,8 @@ describe("importarPasosANivel", () => {
     const { importacionId, pasosNuevos, informe } = await importarUrquiza();
     expect(importacionId).toMatch(/^\d+$/);
     expect(pasosNuevos).toBe(5);
-    expect(informe.filas).toEqual({ leidas: 8, cargadas: 5, observadas: 2, rechazadas: 3 });
+    // El eje de estación de la p. 41 es una referencia: no se carga ni se cuenta como rechazada.
+    expect(informe.filas).toEqual({ leidas: 9, cargadas: 5, observadas: 1, rechazadas: 3, referencias: 1 });
 
     const paso = await pasoEn("uc", 241.2);
     const sinDato = { sinDato: true, texto: "" };
@@ -97,8 +99,9 @@ describe("importarPasosANivel", () => {
       km: 241.2,
       denominacion: "Ruta Nacional 14 (cotejar)",
       provincia: "AR-E",
-      tipo: "vehicular",
-      caracter: "publico",
+      // Urquiza imprime «paso a nivel» en la columna tipo y no trae el carácter: quedan para relevar.
+      tipo: { sinDato: true, texto: "Paso a nivel" },
+      caracter: sinDato,
       origen: { linea: "urquiza", archivo: "urquiza-anexo1-p40-53.csv", pagina: 40, fila: 2 },
       atributos: {
         versionId: expect.stringMatching(/^\d+$/),
@@ -133,12 +136,12 @@ describe("importarPasosANivel", () => {
       [40, 5, "rechazada", "sin-ramal"],
       [40, 6, "rechazada", "duplicado"],
       [41, 1, "rechazada", "ramal-desconocido"],
-      [41, 2, "observada", "valor-no-reconocido"],
+      [41, 2, "rechazada", "eje-de-estacion"],
     ]);
     expect(informe.entradas[4]).toMatchObject({
       archivo: "urquiza-anexo1-p40-53.csv",
       texto: "41;2;UC;270,000;Ver (cotejar);Corrientes;Eje de estación;;;;;",
-      detalle: "tipo: «Eje de estación»",
+      detalle: "Eje de estación: se usa como referencia y no se carga como PaN",
     });
   });
 
@@ -385,6 +388,17 @@ describe("cambiarAtributosDePasoANivel", () => {
 
 describe("pasosANivelSinDato", () => {
   it("REQ-RED-013: lista para relevar cada PaN con los campos que el anexo no trae, y deja de listar lo ya relevado", async () => {
+    // El tipo y el carácter de San Lorenzo ya se relevaron (T1-100): se completan una sola vez, con fundamento.
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      {
+        pasoANivelId: (await pasoEn("uc", 236.45)).pasoANivelId,
+        tipo: "vehicular",
+        caracter: "publico",
+        fundamento: "Relevamiento de pasos a nivel",
+      },
+      ACTOR,
+    );
     const listado = await pasosANivelSinDato(base.db, { fecha: "2026-06-01", linea: "urquiza" });
     const deLaRuta = listado.find((p) => p.km === 241.2);
     expect(deLaRuta).toEqual({
@@ -394,6 +408,8 @@ describe("pasosANivelSinDato", () => {
       km: 241.2,
       denominacion: "Ruta Nacional 14 (cotejar)",
       campos: [
+        { campo: "tipo", texto: "Paso a nivel" },
+        { campo: "caracter", texto: "" },
         { campo: "zonaUrbana", texto: "" },
         { campo: "senalP1", texto: "" },
         { campo: "senalP3", texto: "" },
@@ -401,7 +417,7 @@ describe("pasosANivelSinDato", () => {
     });
     const deSanLorenzo = listado.find((p) => p.km === 236.45);
     expect(deSanLorenzo?.campos).toEqual([{ campo: "senalP1", texto: "" }]);
-    expect(listado.find((p) => p.km === 270)?.campos[0]).toEqual({ campo: "tipo", texto: "Eje de estación" });
+    expect(listado.find((p) => p.km === 270)?.campos[0]).toEqual({ campo: "tipo", texto: "Paso a nivel" });
   });
 });
 

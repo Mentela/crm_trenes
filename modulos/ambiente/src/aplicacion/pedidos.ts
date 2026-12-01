@@ -195,26 +195,41 @@ async function documentosDe(db: Db | Trx, pedidoIds: readonly string[]): Promise
   return porPedido;
 }
 
+/**
+ * El reloj del pedido a una hora. Contrato 19.6.8: la respuesta enviada lo cumple, a tiempo o tarde, contra el
+ * vencimiento guardado al enviarla (la base lo congela). Sin ella corre desde la recepción y el vencimiento se recalcula
+ * con el calendario de hábiles vigente, para que el estado, `venceEn` y el filtro de vencidos digan lo mismo aunque se
+ * haya cargado un feriado o un asueto después del alta.
+ */
+const relojDe = (
+  fila: FilaDePedido,
+  respuesta: RespuestaALaAc | null,
+  ahora: Date,
+  calendario: Calendario,
+): Pedido["reloj"] => {
+  if (respuesta) return { venceEn: iso(fila.vence_en), estado: respuesta.cumplimiento };
+  const { recibidoEn, plazo } = datosDelPedido(fila);
+  return {
+    venceEn: iso(vencimientoDelPedido(new Date(recibidoEn), plazo, calendario)),
+    estado: estadoDelRelojConEnvio(null, estadoDelPedido(new Date(recibidoEn), plazo, ahora, calendario)),
+  };
+};
+
+/** Vencido: pasó el plazo sin respuesta enviada. Uno respondido ya no está vencido, aunque haya salido tarde. */
+const estaVencido = (reloj: Pedido["reloj"]) => reloj.estado === "vencido";
+
 const pedidoDe = (
   fila: FilaDePedido,
   documentos: DocumentoDePedido[],
   respuesta: RespuestaALaAc | null,
-  ahora: Date,
-  calendario: Calendario,
+  reloj: Pedido["reloj"],
 ): Pedido => {
   const datos = datosDelPedido(fila);
   return {
     id: fila.id,
     empresaId: fila.empresa_id,
     ...datos,
-    reloj: {
-      venceEn: iso(fila.vence_en),
-      // Contrato 19.6.8: la respuesta enviada cumple el reloj, a tiempo o tarde; sin ella, corre desde la recepción.
-      estado: estadoDelRelojConEnvio(
-        respuesta?.cumplimiento ?? null,
-        estadoDelPedido(new Date(fila.recibido_en), datos.plazo, ahora, calendario),
-      ),
-    },
+    reloj,
     documentos,
     respuesta,
     registradoPor: fila.registrado_por,
@@ -228,12 +243,12 @@ const pedidoDe = (
 async function cargar(db: Db | Trx, id: string, ahora: Date, calendario: Calendario): Promise<Pedido | undefined> {
   const fila = await consultaDePedidos(db).where("p.id", "=", id).executeTakeFirst();
   if (!fila) return undefined;
+  const respuesta = (await respuestasDe(db, [id])).get(id) ?? null;
   return pedidoDe(
     fila,
     (await documentosDe(db, [id])).get(id) ?? [],
-    (await respuestasDe(db, [id])).get(id) ?? null,
-    ahora,
-    calendario,
+    respuesta,
+    relojDe(fila, respuesta, ahora, calendario),
   );
 }
 
@@ -335,6 +350,9 @@ export async function leerPedido(deps: DependenciasDeLineaDeBase, usuario: Usuar
   return pedido;
 }
 
+/** Cuántos pedidos se leen por vuelta cuando el listado filtra por vencimiento. */
+const LOTE_DEL_FILTRO_DE_VENCIDOS = 200;
+
 export type FiltroDePedidos = {
   linea?: string;
   ramal?: string;
@@ -352,33 +370,50 @@ export async function listarPedidos(
 ): Promise<{ pedidos: Pedido[]; siguiente: string | null }> {
   const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
   const ahora = ahoraDe(deps);
+  const calendario = calendarioDe(deps);
   const limite = limiteDeListado(filtro.limite);
   // Una línea o un ramal nulos no pasan la condición de una dimensión restringida, como en `exigir`.
-  let consulta = consultaDePedidos(deps.db)
-    .where(condicionDeAlcance(alcance, "p"))
-    .orderBy("p.id")
-    .limit(limite + 1);
+  let consulta = consultaDePedidos(deps.db).where(condicionDeAlcance(alcance, "p")).orderBy("p.id");
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("p.ramal", "=", filtro.ramal);
-  if (filtro.vencido !== undefined) {
-    // Vencido: pasó el plazo sin respuesta enviada. Uno respondido ya no está vencido, aunque haya salido tarde.
-    const respondido = sql<boolean>`exists (select 1 from ambiente.respuestas_pedido_informacion r
-                                             where r.pedido_id = p.id)`;
-    consulta = filtro.vencido
-      ? consulta.where((eb) => eb.and([eb("p.vence_en", "<", ahora), eb.not(respondido)]))
-      : consulta.where((eb) => eb.or([eb("p.vence_en", ">=", ahora), respondido]));
+  // Uno respondido nunca está vencido: para `vencido=true` se descarta en la consulta.
+  if (filtro.vencido === true) {
+    consulta = consulta.where(({ not, exists, selectFrom }) =>
+      not(exists(selectFrom("ambiente.respuestas_pedido_informacion as r").whereRef("r.pedido_id", "=", "p.id"))),
+    );
   }
-  if (filtro.despuesDe) consulta = consulta.where("p.id", ">", filtro.despuesDe);
-  const filas = await consulta.execute();
-  const pagina = filas.slice(0, limite);
-  const ids = pagina.map((f) => f.id);
-  const documentos = await documentosDe(deps.db, ids);
-  const respuestas = await respuestasDe(deps.db, ids);
+
+  // Sin respuesta, el vencimiento se recalcula con el calendario inyectado (`relojDe`): el filtro de vencidos no puede
+  // usar el guardado en SQL. Se recorre de a lotes por id hasta juntar la página y uno más (para saber si sigue).
+  const lote = filtro.vencido === undefined ? limite + 1 : LOTE_DEL_FILTRO_DE_VENCIDOS;
+  const elegidos: { fila: FilaDePedido; respuesta: RespuestaALaAc | null; reloj: Pedido["reloj"] }[] = [];
+  let desde = filtro.despuesDe;
+  for (;;) {
+    const filas = await (desde ? consulta.where("p.id", ">", desde) : consulta).limit(lote).execute();
+    const respuestas = await respuestasDe(
+      deps.db,
+      filas.map((f) => f.id),
+    );
+    for (const fila of filas) {
+      const respuesta = respuestas.get(fila.id) ?? null;
+      const reloj = relojDe(fila, respuesta, ahora, calendario);
+      if (filtro.vencido === undefined || estaVencido(reloj) === filtro.vencido) {
+        elegidos.push({ fila, respuesta, reloj });
+      }
+      if (elegidos.length > limite) break;
+    }
+    if (elegidos.length > limite || filas.length < lote) break;
+    desde = filas.at(-1)?.id;
+  }
+
+  const pagina = elegidos.slice(0, limite);
+  const documentos = await documentosDe(
+    deps.db,
+    pagina.map((e) => e.fila.id),
+  );
   return {
-    pedidos: pagina.map((f) =>
-      pedidoDe(f, documentos.get(f.id) ?? [], respuestas.get(f.id) ?? null, ahora, calendarioDe(deps)),
-    ),
-    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+    pedidos: pagina.map((e) => pedidoDe(e.fila, documentos.get(e.fila.id) ?? [], e.respuesta, e.reloj)),
+    siguiente: elegidos.length > limite ? (pagina.at(-1)?.fila.id ?? null) : null,
   };
 }
 
@@ -715,7 +750,15 @@ export async function responderPedido(
     const envio = validarEnvio(pedido, { ahora, desde: new Date(anterior.recibidoEn) });
 
     const respuestaId = nuevoId("rpi");
+    // El vencimiento que se mostraba, recalculado con el calendario vigente: con él se juzga la respuesta y queda
+    // guardado en el pedido, donde la base lo congela desde el envío (contrato 19.6.8).
     const venceEn = new Date(anterior.reloj.venceEn);
+    await trx
+      .updateTable("ambiente.pedidos_informacion")
+      .set({ vence_en: venceEn })
+      .where("id", "=", id)
+      .where("vence_en", "<>", venceEn)
+      .execute();
     const textoHuella = huellaDeTexto(envio.texto);
     const documentos = anterior.documentos.map((d) => ({
       documentoId: d.id,

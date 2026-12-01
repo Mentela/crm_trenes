@@ -284,7 +284,7 @@ async function insertarCalificacion(trx: Conexion, obraDeArteId: string, c: Nuev
 /**
  * Registra la calificación de una inspección de una OdA (REQ-RED-018; técnico 27.9.1): bueno, regular o malo (o el
  * código del anexo: «MB» se toma como bueno y conserva el valor original), con su fecha e inspector. No pisa nada: se
- * agrega, y la vigente a una fecha es la última hasta ese día. Rechaza una OdA que no existe (404), una calificación
+ * agrega, y la vigente a una fecha es la última anterior a ese día (rige desde el día siguiente al de su fecha). Rechaza una OdA que no existe (404), una calificación
  * inválida (`calificacion-invalida`, 422) y una inspección con fecha del inventario inicial o anterior
  * (`calificacion-invalida`, 422: la calificación del inventario inicial no se pisa).
  */
