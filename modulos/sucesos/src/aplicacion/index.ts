@@ -8,7 +8,8 @@
 // daños de terceros con la planilla /04 y la reconstrucción y los arrollamientos (T1-31), y los convenios con el
 // operador de pasajeros, las demandas con su aviso y la estadística por convenio (T1-32), y el tablero de seguimiento y el
 // estado de situación de una línea (T1-34), y los indicadores, la recurrencia y la exposición de referencia (T1-35), y
-// el contenido del parte diario y del registro semestral con sus alertas de remisión (T1-36).
+// el contenido del parte diario y del registro semestral con sus alertas de remisión (T1-36), y las comunicaciones con
+// constancia del hecho relevante, del arrollamiento y del informe a pasajeros (T1-73).
 export * from "./alertas.ts";
 export * from "./alertasDeRelojes.ts";
 export * from "./alertasDeRemision.ts";
@@ -16,6 +17,7 @@ export * from "./arrollamientos.ts";
 export * from "./avisos.ts";
 export * from "./capacitaciones.ts";
 export type { Concesion, DependenciasDelPlan } from "./comun.ts";
+export * from "./comunicaciones.ts";
 export * from "./convenios.ts";
 export * from "./danos.ts";
 export * from "./emergencias.ts";
