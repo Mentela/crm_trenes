@@ -3,7 +3,7 @@ id: T1-147
 titulo: Exportación: esqueleto del módulo, pedido con estados y cuatro ojos en la base y contrato del evento
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -46,3 +46,7 @@ Primera tarea del ADR 0016 (opción A): crear `modulos/exportacion` con la tabla
 - Ajustada por T1-150 (2026-12-01, puntos f y g de la revisión de la PR #166): trigger `before insert` que solo admite nacer en `pedido`; `resuelto_por`, `clave` y `version` congelados una vez fijados; `listo` → `listo` rechazado; al resolver, `resuelto_por` no nulo y distinto de `pedido_por` (el `check` con `<>` no alcanza con `null`) y motivo al rechazar; `fallido` solo desde `aprobado` o `en-curso`, con motivo; y `vence_el` para el vencimiento del archivo (T1-149).
 - Ajustada por T1-157 (2026-12-01, revisión de la PR #171): tests de SQL directo de que `empresa_id` no cambia y de que la empresa de `resuelto_por` es la del pedido y queda congelada.
 - Vencimiento de un pedido que nunca se aprueba: no se pidió. Si hace falta, es un estado más desde `pedido` en otra tarea.
+- Hecha (2026-12-01): `modulos/exportacion` con `package.json` (`@crm/exportacion`; entradas `./contratos`, `./http`, `./worker` y `./migraciones`), `tsconfig.json`, `SPEC.md` y `src/{dominio,aplicacion,http,db}`. Migraciones `0001-inalterabilidad.sql` (`exportacion.rechazar_borrado()`) y `0002-pedidos.sql` (tabla `exportacion.pedidos`, `check` por estado, triggers `pedido_nace_pedido` y `pedido_sin_retroceso`, grants `select, insert, update` a `crm_app`). Dominio puro en `src/dominio/pedido.ts` (estados, transiciones, `validarCuatroOjos`) y `src/dominio/eventos.ts` (evento, trabajo `exportacion.completa` y esquema estricto del payload), expuestos por `src/contratos.ts`. `crearPluginDeExportacion` sin rutas y `suscriptores`/`tareas` vacías. `docs/arquitectura.md`: el módulo en la estructura y el ejemplo de máquina de estados con cuatro ojos en la base.
+- Tests: `src/db/migraciones.test.ts` (SQL directo como `crm_app`, un caso por criterio, incluidos `empresa_id` y la empresa de `resuelto_por` congelados), `src/dominio/pedido.test.ts` (recorre las 49 combinaciones de estados), `src/dominio/eventos.test.ts`, `src/contratos.test.ts` (documentado en `SPEC.md`) y `src/http/plugin.test.ts`. REQ-PLA-011 sigue `en-curso` (lo cierran T1-148, T1-149, T1-126 y T1-61).
+- Más estricto que lo pedido: el motivo del pedido también queda congelado, y entrar en `en-curso` exige sumar exactamente un intento.
+- Verificación: `pnpm verificar` en verde salvo una vez `plataforma/db/src/plantilla.test.ts` (REQ-PLA-002, «menos de 1 s»: 1,8 s con el servidor de Postgres compartido por varios agentes), que pasa solo y en la corrida siguiente.
