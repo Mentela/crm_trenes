@@ -383,3 +383,208 @@ describe("campos congelados", () => {
     }
   });
 });
+
+// T1-166 (migración 0003): cada transición escribe solo las columnas de su estado destino; lo demás queda congelado
+// (técnico 9.2.6: el pedido es la constancia de la entrega; ADR 0016). 42501: lo rechaza el trigger before update,
+// que corre antes que los `check`; 23514: lo rechaza un `check` (o el chequeo de coherencia del trigger).
+describe("congelado por estado (T1-166)", () => {
+  it("REQ-PLA-011: `listo` → `vencido` que cambia el manifiesto falla con 42501", async () => {
+    const id = await pedidoEn("listo");
+    await expect(actualizar(id, `${VENCIDO}, manifiesto = '{"otro": 1}'::jsonb`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: `listo` → `vencido` que cambia `vence_el` falla con 42501", async () => {
+    const id = await pedidoEn("listo");
+    await expect(actualizar(id, `${VENCIDO}, vence_el = vence_el + interval '1 year'`)).rejects.toMatchObject(
+      PROHIBIDO,
+    );
+  });
+
+  it("REQ-PLA-011: `listo` → `vencido` que cambia `listo_en` falla con 42501", async () => {
+    const id = await pedidoEn("listo");
+    await expect(actualizar(id, `${VENCIDO}, listo_en = listo_en - interval '1 day'`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: `aprobado` → `en-curso` que carga `listo_en` falla con 42501", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(actualizar(id, `${EN_CURSO}, listo_en = now()`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: `aprobado` → `en-curso` que carga `fallido_en` falla con 42501", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(actualizar(id, `${EN_CURSO}, fallido_en = now()`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: `aprobado` → `en-curso` que carga `vencido_en` falla con 42501", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(actualizar(id, `${EN_CURSO}, vencido_en = now()`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: cargar `clave` o `version` en `aprobado` o en `en-curso` falla con 42501", async () => {
+    const aprobado = await pedidoEn("aprobado");
+    await expect(actualizar(aprobado, `${EN_CURSO}, clave = 'exportaciones/x.tar'`)).rejects.toMatchObject(PROHIBIDO);
+    await expect(actualizar(aprobado, `${EN_CURSO}, version = 'v1'`)).rejects.toMatchObject(PROHIBIDO);
+    const enCurso = await pedidoEn("en-curso");
+    await expect(actualizar(enCurso, `${EN_CURSO}, clave = 'exportaciones/x.tar'`)).rejects.toMatchObject(PROHIBIDO);
+    await expect(actualizar(enCurso, `${EN_CURSO}, version = 'v1'`)).rejects.toMatchObject(PROHIBIDO);
+    expect(await fila(enCurso)).toMatchObject({ clave: null, version: null, intentos: 1 });
+  });
+
+  it("REQ-PLA-011: un `check` pide el archivo nulo en `pedido`, `aprobado`, `rechazado` y `en-curso`, no en `fallido`", async () => {
+    const { rows } = await base.pool.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'exportacion.pedidos'::regclass and conname = 'archivo_solo_desde_listo'`,
+    );
+    const def = String(rows[0]?.def);
+    for (const parte of ["'pedido'", "'aprobado'", "'rechazado'", "'en-curso'"]) expect(def).toContain(parte);
+    for (const columna of ["clave", "version", "vence_el", "manifiesto", "listo_en"]) expect(def).toContain(columna);
+    expect(def).not.toContain("'fallido'");
+  });
+
+  it("REQ-PLA-011: pasar de `en-curso` a `fallido` cargando `clave` falla con 42501", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(actualizar(id, `${FALLIDO}, clave = 'exportaciones/x.tar'`)).rejects.toMatchObject(PROHIBIDO);
+    expect(await fila(id)).toMatchObject({ estado: "en-curso", clave: null });
+  });
+
+  it("REQ-PLA-011: `aprobado` → `fallido` que carga `en_curso_en` o `vencido_en` falla con 42501", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(actualizar(id, `${FALLIDO}, en_curso_en = now()`)).rejects.toMatchObject(PROHIBIDO);
+    await expect(actualizar(id, `${FALLIDO}, vencido_en = now()`)).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: `en-curso` → `listo` que reescribe `en_curso_en` falla con 42501", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(actualizar(id, `${LISTO}, en_curso_en = now() + interval '1 minute'`)).rejects.toMatchObject(
+      PROHIBIDO,
+    );
+  });
+
+  it("REQ-PLA-011: la falla y el vencimiento ya fijados no cambian", async () => {
+    const fallido = await pedidoEn("aprobado");
+    await actualizar(fallido, FALLIDO);
+    await expect(actualizar(fallido, "motivo_de_falla = 'Otro'")).rejects.toMatchObject(PROHIBIDO);
+    const vencido = await pedidoEn("vencido");
+    await expect(actualizar(vencido, "vencido_en = now() + interval '1 day'")).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: dos entradas sucesivas en `en-curso` reescriben `en_curso_en` e `intentos` (1 → 2) y pasan", async () => {
+    const id = await pedidoEn("en-curso");
+    const antes = await fila(id);
+    await actualizar(
+      id,
+      "estado = 'en-curso', intentos = intentos + 1, en_curso_en = en_curso_en + interval '1 minute'",
+    );
+    const despues = await fila(id);
+    expect(antes).toMatchObject({ intentos: 1 });
+    expect(despues).toMatchObject({ estado: "en-curso", intentos: 2 });
+    expect((despues.en_curso_en as Date).getTime()).toBeGreaterThan((antes.en_curso_en as Date).getTime());
+  });
+
+  it("REQ-PLA-011: un reintento que baja `intentos` falla con 42501", async () => {
+    const id = await pedidoEn("en-curso");
+    await actualizar(id, EN_CURSO);
+    await expect(actualizar(id, "estado = 'en-curso', intentos = 1, en_curso_en = now()")).rejects.toMatchObject(
+      PROHIBIDO,
+    );
+  });
+
+  it("REQ-PLA-011: un reintento que deja `intentos` igual falla con 23514 (lo fija el test existente del reintento)", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(
+      actualizar(id, "estado = 'en-curso', en_curso_en = en_curso_en + interval '1 minute'"),
+    ).rejects.toMatchObject(CHECK);
+  });
+
+  it("REQ-PLA-011: un reintento que salta `intentos` falla con 23514", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(
+      actualizar(id, "estado = 'en-curso', intentos = intentos + 2, en_curso_en = en_curso_en + interval '1 minute'"),
+    ).rejects.toMatchObject(CHECK);
+  });
+
+  it("REQ-PLA-011: un reintento que retrasa `en_curso_en` falla con 42501", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(
+      actualizar(id, "estado = 'en-curso', intentos = intentos + 1, en_curso_en = en_curso_en - interval '1 minute'"),
+    ).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: las transiciones válidas siguen pasando y cada una deja intacto lo de los otros estados", async () => {
+    const id = await pedidoEn("listo");
+    const listo = await fila(id);
+    await actualizar(id, VENCIDO);
+    const vencido = await fila(id);
+    const intactas = ["resuelto_por", "resuelto_en", "en_curso_en", "intentos", "clave", "version", "vence_el"];
+    for (const columna of [...intactas, "manifiesto", "listo_en"]) {
+      expect(vencido[columna], columna).toEqual(listo[columna]);
+    }
+    expect(vencido).toMatchObject({ estado: "vencido", motivo_de_falla: null, fallido_en: null });
+
+    const fallido = await pedidoEn("en-curso");
+    await actualizar(fallido, FALLIDO);
+    expect(await fila(fallido)).toMatchObject({ estado: "fallido", clave: null, listo_en: null, vencido_en: null });
+  });
+});
+
+describe("cuatro ojos sin variantes del id (T1-166)", () => {
+  it("REQ-PLA-011: aprobar con `resuelto_por` igual a `pedido_por` con espacios al borde falla con 42501", async () => {
+    const id = await nuevoPedido();
+    await expect(actualizar(id, APROBAR.replace(`'${BETO}'`, `' ${ANA} '`))).rejects.toMatchObject(PROHIBIDO);
+    expect(await fila(id)).toMatchObject({ estado: "pedido", resuelto_por: null });
+  });
+
+  it("REQ-PLA-011: aprobar o rechazar con `resuelto_por` igual a `pedido_por` en mayúsculas falla con 42501", async () => {
+    const id = await nuevoPedido();
+    await expect(actualizar(id, APROBAR.replace(`'${BETO}'`, "' Usuario:Ana'"))).rejects.toMatchObject(PROHIBIDO);
+    await expect(actualizar(id, RECHAZAR.replace(`'${BETO}'`, "'USUARIO:ANA'"))).rejects.toMatchObject(PROHIBIDO);
+  });
+
+  it("REQ-PLA-011: resolver con un `resuelto_por` de otra persona fuera de formato falla con 23514", async () => {
+    const id = await nuevoPedido();
+    await expect(actualizar(id, APROBAR.replace(`'${BETO}'`, "'Usuario:Beto'"))).rejects.toMatchObject(CHECK);
+    await expect(actualizar(id, APROBAR.replace(`'${BETO}'`, `' ${BETO}'`))).rejects.toMatchObject(CHECK);
+  });
+
+  const insertarPor = (pedidoPor: string) =>
+    app(
+      `insert into exportacion.pedidos (id, empresa_id, pedido_por, alcance, incluye_reservados, motivo)
+       values ($1, $2, $3, 'completa', true, 'Entrega')`,
+      [randomUUID(), EMPRESA, pedidoPor],
+    );
+
+  it("REQ-PLA-011: un insert con `pedido_por` con espacios al borde falla con 23514", async () => {
+    await expect(insertarPor(` ${ANA}`)).rejects.toMatchObject(CHECK);
+    await expect(insertarPor(`${ANA} `)).rejects.toMatchObject(CHECK);
+  });
+
+  it("REQ-PLA-011: un insert con `pedido_por` en mayúsculas falla con 23514", async () => {
+    await expect(insertarPor("Usuario:Ana")).rejects.toMatchObject(CHECK);
+  });
+
+  it("REQ-PLA-011: un insert con caracteres que no son de un `sub` falla con 23514", async () => {
+    await expect(insertarPor("usuario ana")).rejects.toMatchObject(CHECK);
+    await expect(insertarPor("usuario:ana\n")).rejects.toMatchObject(CHECK);
+    await expect(insertarPor("usuario;ana")).rejects.toMatchObject(CHECK);
+    await expect(insertarPor("usuario:añá")).rejects.toMatchObject(CHECK);
+  });
+
+  it("REQ-PLA-011: los uuid de Keycloak y los ids de prueba cumplen el formato", async () => {
+    await insertarPor("6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a01");
+    await insertarPor("usuario:u-conc-a");
+    await insertarPor("f:proveedor:ana.perez@empresa_1");
+  });
+});
+
+describe("fechas en su estado (T1-166)", () => {
+  it("REQ-PLA-011: una resolución con `resuelto_en` anterior a `pedido_en` falla con 23514", async () => {
+    const id = await nuevoPedido();
+    await expect(
+      actualizar(id, APROBAR.replace("resuelto_en = now()", "resuelto_en = now() - interval '1 day'")),
+    ).rejects.toMatchObject(CHECK);
+    await expect(
+      actualizar(id, RECHAZAR.replace("resuelto_en = now()", "resuelto_en = now() - interval '1 day'")),
+    ).rejects.toMatchObject(CHECK);
+    expect(await fila(id)).toMatchObject({ estado: "pedido" });
+  });
+});
