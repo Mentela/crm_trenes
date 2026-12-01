@@ -42,7 +42,8 @@ Cargar en el plan lo que decidió la revisión de la PR #199 (T1-75, exportació
 ## Notas
 
 - Creada el 2026-12-01; `hecha` al integrarse.
-- El criterio de T1-75 no se edita en esta PR: la rama de la #199 lo ajusta (sin historial) y así no choca con esta. REQ-SUC-017 pide el historial de auditoría en el expediente: queda `hecho` con T1-188, no con T1-75.
+- El criterio de T1-75 no se edita en esta PR (solo se le agrega una nota que remite a T1-186, T1-187 y T1-188): la rama de la #199 lo ajusta (sin historial) y así no choca con esta. REQ-SUC-017 pide el historial de auditoría en el expediente: queda `hecho` con T1-188, no con T1-75.
 - El punto 5 de la revisión (bajos): los tests de aislamiento por empresa y ramal van en la rama de la #199; el límite de `GET /sucesos/exportacion` queda en T1-189, que se cierra si la rama lo resuelve.
 - T1-189 es humana porque depende de T1-75 (humana, en PR abierta) y no se puede hacer sin ella: la ruta existe solo en esa rama (ADR 0012, consecuencias; T0-30 inst. 9).
 - Del bajo de la #198 hay una sola tarea (T1-195): figura en la revisión de la #199 y en el relevo.
+- Los puntos 2 a 4 de la revisión de la #199 (evidencias, `manifiesto.json`, textos libres) y los tests de aislamiento del punto 5 los cubre la rama de la #199 (T1-75); quedan anotados en la Nota de T1-75 para que no dependan solo de `plan/decisiones.md`.

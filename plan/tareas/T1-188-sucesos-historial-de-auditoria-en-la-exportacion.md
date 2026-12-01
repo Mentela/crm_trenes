@@ -30,3 +30,5 @@ REQ-SUC-017 pide que la exportación del expediente de un suceso para una autori
 ## Notas
 
 - Creada por T1-186 (2026-12-01). Humana como T1-75 (datos reservados ante una autoridad) y porque depende de T1-75 y de T1-187, que son humanas.
+- REQ-SUC-017 pasa a `hecho` solo con esta tarea: T1-75 lo deja `en-curso` (sale sin historial de auditoría).
+- Si T1-187 pasa a `bloqueada` (ADR por cambio de esquema del registro), esta queda bloqueada con ella.

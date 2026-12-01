@@ -35,3 +35,4 @@ Hoy `@crm/auditoria` (`src/index.ts`) exporta `auditar`, `auditarConsulta`, `ase
 - Creada por T1-186 (2026-12-01). `requiere_humano: true`: `plataforma/auditoria` la integra siempre una persona.
 - La usa T1-188 (`modulos/sucesos`). Sin ADR: la regla de no leer otro esquema ya está en CLAUDE.md.
 - El recorte de lo reservado de cada módulo (personas, pedidos de informe, descargos en sucesos) sigue en el módulo (`modulos/sucesos/src/dominio/exportacion.ts` en la rama de T1-75): esta lectura no conoce el dominio.
+- Si esta tarea pasa a `bloqueada` por el ADR, T1-188 queda bloqueada con ella (depende de esta lectura).
