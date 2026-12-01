@@ -4,7 +4,8 @@
 // ojos, plan/decisiones.md, 2026-11-30; ADR 0016).
 //
 // La tabla de transiciones es la misma que hace cumplir el trigger `pedido_sin_retroceso` de
-// db/migraciones/0002-pedidos.sql: un cambio acá va con su migración.
+// db/migraciones/0002-pedidos.sql (reemplazado en 0003-pedido-congelado-por-estado.sql): un cambio acá va con su
+// migración.
 import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 
 export const ESTADOS_DEL_PEDIDO = [
@@ -62,13 +63,20 @@ export type PedidoAResolver = { id: string; pedidoPor: string; empresaId: string
 export type Resolutor = { usuarioId: string; empresaId: string };
 
 /**
+ * Dos ids son del mismo usuario aunque difieran en espacios al borde o en mayúsculas: compara como el trigger
+ * `pedido_sin_retroceso` (`lower(btrim(...))`, db/migraciones/0003-pedido-congelado-por-estado.sql). `trim` quita
+ * también tabulaciones y saltos, que el `check` de formato de la base ya rechaza: nunca es más laxo que la base.
+ */
+const mismoUsuario = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
  * Cuatro ojos (plan/decisiones.md, 2026-11-30; técnico 9.2.6): aprueba o rechaza otra persona de la misma empresa,
  * nunca quien pidió. Un pedido de otra empresa se responde como no encontrado (contrato 7.2.10.2). El rol
  * `administracion` lo controla la ruta (ADR 0004).
  */
 export function validarCuatroOjos(pedido: PedidoAResolver, resolutor: Resolutor): void {
   if (resolutor.empresaId !== pedido.empresaId) throw noEncontrado("Pedido de exportación", pedido.id);
-  if (resolutor.usuarioId === pedido.pedidoPor) {
+  if (mismoUsuario(resolutor.usuarioId, pedido.pedidoPor)) {
     throw new ErrorDeDominio({
       codigo: "cuatro-ojos",
       titulo: "Quien pidió la exportación no la puede resolver",

@@ -108,10 +108,11 @@
   gap: var(--esp-1-5);
 }
 
+/* La muestra de la leyenda tiene el alto de un tramo de la tira, para que la marca se vea igual. */
 .capa__muestra {
   display: inline-block;
-  width: var(--esp-4);
-  height: var(--cinta-alto);
+  width: var(--esp-6);
+  height: var(--esp-2);
   border-radius: var(--r-pildora);
 }
 
@@ -150,9 +151,32 @@
   background: var(--superficie-3);
 }
 
+/* El color de cada estado va en `--tono-del-estado`; el dibujo lo pone su marca (abajo), para que el estado se lea sin
+   ver el color (WCAG 1.4.1). La tira y la leyenda usan las mismas clases. */
 .capa__tramo,
 .capa__muestra {
-  background: var(--sutil);
+  --tono-del-estado: var(--sutil);
+}
+
+.capa__tramo--en_operacion {
+  --tono-del-estado: var(--regla);
+}
+
+.capa__tramo--sin_operacion {
+  --tono-del-estado: var(--alerta);
+}
+
+.capa__tramo--en_traspaso {
+  --tono-del-estado: var(--accion);
+}
+
+.capa__tramo--fuera_de_la_concesion {
+  --tono-del-estado: var(--tenue);
+}
+
+/* Mismo tono que fuera de la concesión (los dos son neutros); los separa la marca: contorno de tramo o rombo. */
+.capa__tramo--sin_situacion {
+  --tono-del-estado: var(--tenue);
 }
 
 .capa__tramo {
@@ -164,41 +188,55 @@
   border-radius: var(--r-pildora);
 }
 
-.capa__tramo--en_operacion,
-.capa__muestra.capa__tramo--en_operacion {
-  background: var(--regla);
+/* Lisa: en operación. */
+.capa__marca--lisa {
+  background: var(--tono-del-estado);
 }
 
-.capa__tramo--sin_operacion,
-.capa__muestra.capa__tramo--sin_operacion {
-  background: var(--alerta);
-}
-
-.capa__tramo--en_traspaso,
-.capa__muestra.capa__tramo--en_traspaso {
-  background: var(--accion);
-}
-
-/* Fuera de la concesión: rayado, para que no dependa solo del color. */
-.capa__tramo--fuera_de_la_concesion,
-.capa__muestra.capa__tramo--fuera_de_la_concesion {
+/* Rayada: sin operación (cortado). */
+.capa__marca--rayada {
   background: repeating-linear-gradient(
-    135deg,
-    var(--tenue) 0 var(--esp-0-5),
+    45deg,
+    var(--tono-del-estado) 0 var(--esp-0-5),
     transparent var(--esp-0-5) var(--esp-1-5)
   );
-  box-shadow: inset 0 0 0 var(--borde) var(--tenue);
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--tono-del-estado);
 }
 
-.capa__tramo--sin_situacion,
-.capa__muestra.capa__tramo--sin_situacion {
+/* Punteada: en traspaso. Un punto de 4 px cada 8 px: una hilera en el alto del tramo. */
+.capa__marca--punteada {
+  background:
+    radial-gradient(circle, var(--tono-del-estado) var(--borde-grueso), transparent var(--esp-0-75)) 0 0 / var(--esp-2)
+    var(--esp-2);
+  box-shadow: inset 0 0 0 var(--borde) var(--tono-del-estado);
+}
+
+/* Contorno: tramo de la concesión sin situación registrada (vacío, sin dato). */
+.capa__marca--contorno {
   background: var(--superficie);
-  box-shadow: inset 0 0 0 var(--borde) var(--filete-2);
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--tono-del-estado);
 }
 
-.capa__tramo--punto {
+/* Rombo: fuera de la concesión. No es un tramo: un rombo en el km de cada bien, sin rango. */
+.capa__marca--rombo {
+  background: var(--superficie);
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--tono-del-estado);
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+
+.capa__tramo.capa__marca--rombo {
+  top: var(--esp-1-75);
+  bottom: auto;
+  width: var(--esp-2-5);
+  height: var(--esp-2-5);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.capa__muestra.capa__marca--rombo {
   width: var(--esp-2);
-  transform: translateX(-50%);
+  height: var(--esp-2);
+  margin-inline: var(--esp-1);
 }
 
 .capa__bien {

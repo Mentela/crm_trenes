@@ -11,6 +11,7 @@ import {
   fechaDeInstante,
   type ItemDeLaCapa,
   kmCorto,
+  MARCA_DE_ESTADO,
   NOMBRE_DE_CLASE,
   NOMBRE_DE_TIPO,
   posicionEn,
@@ -55,6 +56,27 @@ describe("textos del dominio", () => {
   it("cada clase y cada tipo tienen su nombre", () => {
     expect(NOMBRE_DE_CLASE.resultante_de_obra).toBe("Resultante de obra");
     expect(NOMBRE_DE_TIPO.maquina_vial).toBe("Máquina vial");
+  });
+
+  it("REQ-BIE-008: cada estado del tramo tiene su marca, distinta de las otras: no se distingue solo por el color (WCAG 1.4.1)", () => {
+    expect(Object.keys(MARCA_DE_ESTADO)).toEqual([...ESTADOS_DE_TRAMO]);
+    expect(new Set(Object.values(MARCA_DE_ESTADO)).size).toBe(ESTADOS_DE_TRAMO.length);
+    expect(MARCA_DE_ESTADO.en_operacion).toBe("lisa");
+    expect(MARCA_DE_ESTADO.fuera_de_la_concesion).toBe("rombo");
+  });
+
+  it("REQ-BIE-008: cada marca tiene su dibujo en bienes.css, con algo más que el color y distinto del de las otras", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "bienes.css"), "utf8");
+    const reglas = Object.values(MARCA_DE_ESTADO).map((marca) => {
+      const regla = css.match(new RegExp(`\\.capa__marca--${marca}\\s*\\{([^}]*)\\}`))?.[1];
+      expect(regla, `falta .capa__marca--${marca} en bienes.css`).toBeDefined();
+      return [marca, (regla ?? "").replace(/\s+/g, " ").trim()] as const;
+    });
+    // Solo una marca es un relleno liso; cada una de las otras se dibuja con algo que no es un color: un degradado
+    // (rayas o puntos), un contorno o una forma.
+    const conDibujo = reglas.filter(([, regla]) => /gradient\(|box-shadow|transform/.test(regla)).map(([m]) => m);
+    expect(conDibujo).toEqual(["rayada", "punteada", "rombo", "contorno"]);
+    expect(new Set(reglas.map(([, regla]) => regla)).size).toBe(reglas.length);
   });
 
   it("REQ-BIE-008: cada estado del tramo se dice en palabras y con un tono de insignia", () => {
@@ -127,8 +149,33 @@ describe("capa: tramos por ramal", () => {
     expect(c3?.tramos.map((t) => [t.clave, t.estado, t.kmDesde, t.kmHasta, t.bienes.map((b) => b.bienId)])).toEqual([
       ["trm_c3", "en_operacion", 0, 100, ["b1", "b3"]],
       ["trm_c3b", "en_traspaso", 100, 200, ["b2"]],
-      ["fuera|c3", "fuera_de_la_concesion", 250, 260, ["b4", "b5"]],
+      ["fuera|c3|250", "fuera_de_la_concesion", 250, 250, ["b4"]],
+      ["fuera|c3|260", "fuera_de_la_concesion", 260, 260, ["b5"]],
     ]);
+  });
+
+  it("REQ-BIE-008: los bienes fuera de la concesión se muestran por km, sin un rango que tape el tramo concesionado del medio", () => {
+    const fuera = { tramo: null, situacion: null, estado: "fuera_de_la_concesion" } as const;
+    const [ramal] = agruparCapa([
+      item({ bienId: "antes", km: 20, ...fuera }),
+      item({ bienId: "otro-antes", km: 20, ...fuera }),
+      item({ bienId: "dentro", km: 70, tramo: { tramoId: "trm_c3", kmDesde: 50, kmHasta: 100 } }),
+      item({ bienId: "despues", km: 150, ...fuera }),
+    ]);
+    expect(ramal?.tramos.map((t) => [t.estado, t.kmDesde, t.kmHasta, t.bienes.map((b) => b.bienId)])).toEqual([
+      ["fuera_de_la_concesion", 20, 20, ["antes", "otro-antes"]],
+      ["en_operacion", 50, 100, ["dentro"]],
+      ["fuera_de_la_concesion", 150, 150, ["despues"]],
+    ]);
+    // Ningún tramo fuera de la concesión se superpone con el concesionado.
+    const concesionado = ramal?.tramos.find((t) => t.estado === "en_operacion");
+    for (const t of ramal?.tramos.filter((t) => t.estado === "fuera_de_la_concesion") ?? []) {
+      expect(t.kmHasta < (concesionado?.kmDesde ?? 0) || t.kmDesde > (concesionado?.kmHasta ?? 0)).toBe(true);
+    }
+    expect(ramal && descripcionDelRamal(ramal)).toBe(
+      "Ramal C3 de Belgrano, del km 20,000 al 150,000: km 20,000 fuera de la concesión (2 bienes); " +
+        "km 50,000 a 100,000 en operación (1 bien); km 150,000 fuera de la concesión (1 bien)",
+    );
   });
 
   it("acepta tramos con progresivas descendentes", () => {
