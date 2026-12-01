@@ -1,0 +1,473 @@
+// Desafectación y afectación de tramos contra una base efímera real (ADR 0006), migrada con todo el monorepo
+// (REQ-RED-032; contrato 6.2.1 y 6.3.1 a 6.3.7; circular 5, C62): el pedido con su reloj de 30 días, el rechazo por
+// una Obra Adicional en curso, la respuesta del Concedente y el cambio de alcance desde la fecha del acto.
+import path from "node:path";
+import { sql } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afectarTramo,
+  desafectarTramo,
+  kmConcesionadosALaFecha,
+  pedidosDeDesafectacion,
+  pedirDesafectacion,
+  responderPedidoDeDesafectacion,
+} from "./desafectacion.ts";
+import { capaDeLaConcesion } from "./eje.ts";
+import { tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
+import { registrarTramo } from "./tramos.ts";
+
+const RAIZ = path.resolve(import.meta.dirname, "../../../..");
+const ACTOR = { actor: "usuario:bienes-1" };
+/** El reloj de ese día, a media tarde de Argentina. */
+const relojDel = (fecha: string) => relojFijo(`${fecha}T18:00:00Z`);
+
+let base: BaseDePrueba;
+
+async function errorDe(promesa: Promise<unknown>) {
+  try {
+    await promesa;
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return error;
+    throw error;
+  }
+  throw new Error("se esperaba un ErrorDeDominio");
+}
+
+let siguienteKm = 0;
+/** Un tramo del anexo I nuevo en el ramal «c», sin superponerse con los de otros tests. */
+async function tramoNuevo(largo = 10) {
+  const kmDesde = siguienteKm;
+  siguienteKm += largo;
+  return registrarTramo(
+    base.db,
+    {
+      ramal: "c",
+      kmDesde,
+      kmHasta: kmDesde + largo,
+      origen: { tipo: "anexo-i", linea: "belgrano", pagina: 22, fila: Math.round(kmDesde) + 1 },
+      vigenteDesde: "2026-01-01",
+    },
+    ACTOR,
+  );
+}
+
+const pedido = (tramoIds: string[], cambios: Record<string, unknown> = {}) => ({
+  tramoIds,
+  comunicacion: "Nota BCyL 101/2026",
+  razones: "Tramo no operativo a la TdP, sin interés para la explotación",
+  pedidoEl: "2026-03-02",
+  obrasAdicionalesEnCurso: [],
+  ...cambios,
+});
+
+async function contar(tipo: string, campo: string, valor: string, recurso: string) {
+  const { rows } = await sql<{ eventos: number; auditorias: number }>`
+    select (select count(*)::int from eventos.outbox where tipo = ${tipo} and datos->>${campo} = ${valor}) as eventos,
+           (select count(*)::int from auditoria.registro where recurso = ${recurso}) as auditorias`.execute(base.db);
+  return rows[0];
+}
+
+beforeAll(async () => {
+  base = await crearBaseDePrueba();
+  await base.migrar(RAIZ);
+  await base.db.transaction().execute(async (trx) => {
+    await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+    await darDeAltaLinea(trx, { codigo: "urquiza", nombre: "Urquiza" });
+    await darDeAltaRamal(trx, { id: "c", linea: "belgrano", nombre: "C" });
+    await darDeAltaRamal(trx, { id: "u1", linea: "urquiza", nombre: "U1" });
+  });
+});
+
+afterAll(() => base?.cerrar());
+
+describe("pedirDesafectacion", () => {
+  it("REQ-RED-032: el pedido abre un reloj de 30 días corridos para la respuesta del Concedente; se audita y publica", async () => {
+    const tramo = await tramoNuevo();
+    const registrado = await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03"));
+    expect(registrado).toEqual({
+      pedidoId: expect.stringMatching(/^\d+$/),
+      linea: "belgrano",
+      tramoIds: [tramo.tramoId],
+      comunicacion: "Nota BCyL 101/2026",
+      razones: "Tramo no operativo a la TdP, sin interés para la explotación",
+      pedidoEl: "2026-03-02",
+      venceEl: "2026-04-01",
+      obrasAdicionalesEnCurso: [],
+      respuesta: null,
+    });
+    expect(
+      await contar(
+        "red-ferroviaria.desafectacion-pedida",
+        "pedidoId",
+        registrado.pedidoId,
+        `red-ferroviaria.pedido-de-desafectacion/${registrado.pedidoId}`,
+      ),
+    ).toEqual({ eventos: 1, auditorias: 1 });
+
+    const delPedido = async (fecha: string) =>
+      (await pedidosDeDesafectacion(base.db, { fecha, linea: "belgrano" })).find(
+        (p) => p.pedidoId === registrado.pedidoId,
+      );
+    expect(await delPedido("2026-03-02")).toMatchObject({ estado: "en-curso", diasRestantes: 30 });
+    expect(await delPedido("2026-04-01")).toMatchObject({ estado: "en-curso", diasRestantes: 0 });
+    expect(await delPedido("2026-04-02")).toMatchObject({ estado: "vencido", diasRestantes: -1 });
+    // Antes del pedido no existía.
+    expect(await delPedido("2026-03-01")).toBeUndefined();
+  });
+
+  it("REQ-RED-032: un pedido sobre un tramo con un pedido de Obra Adicional en curso se rechaza y no deja nada", async () => {
+    const tramo = await tramoNuevo();
+    const obra = { obra: "OA-7/2026", ramal: "c", kmDesde: tramo.kmDesde + 2, kmHasta: tramo.kmHasta + 5 };
+    const error = await errorDe(
+      pedirDesafectacion(
+        base.db,
+        pedido([tramo.tramoId], { obrasAdicionalesEnCurso: [obra] }),
+        ACTOR,
+        relojDel("2026-03-03"),
+      ),
+    );
+    expect(error).toMatchObject({ codigo: "obra-adicional-en-curso", estado: 409 });
+    expect(error.message).toContain("OA-7/2026");
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from red_ferroviaria.tramos_de_pedidos_de_desafectacion
+       where tramo_id = ${tramo.tramoId}::bigint`.execute(base.db);
+    expect(rows[0]?.n).toBe(0);
+
+    // Una obra contigua (solo comparte el extremo) o de otro ramal no lo bloquea.
+    const contigua = { obra: "OA-8/2026", ramal: "c", kmDesde: tramo.kmHasta, kmHasta: tramo.kmHasta + 3 };
+    const ajena = { obra: "OA-9/2026", ramal: "u1", kmDesde: tramo.kmDesde, kmHasta: tramo.kmHasta };
+    const aceptado = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId], { obrasAdicionalesEnCurso: [contigua, ajena] }),
+      ACTOR,
+      relojDel("2026-03-03"),
+    );
+    expect(aceptado.obrasAdicionalesEnCurso).toEqual([contigua, ajena]);
+  });
+
+  it("rechaza un tramo que no existe, uno que no rige el día del pedido, tramos de dos líneas y un segundo pedido abierto", async () => {
+    const tramo = await tramoNuevo();
+    const hoy = relojDel("2026-03-03");
+    expect(await errorDe(pedirDesafectacion(base.db, pedido(["999999"]), ACTOR, hoy))).toMatchObject({
+      codigo: "no-encontrado",
+      estado: 404,
+    });
+    expect(
+      await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId], { pedidoEl: "2025-12-31" }), ACTOR, hoy)),
+    ).toMatchObject({ codigo: "tramo-sin-vigencia", estado: 422 });
+    const deUrquiza = await registrarTramo(
+      base.db,
+      {
+        ramal: "u1",
+        kmDesde: 0,
+        kmHasta: 5,
+        origen: { tipo: "anexo-i", linea: "urquiza", pagina: 21, fila: 1 },
+        vigenteDesde: "2026-01-01",
+      },
+      ACTOR,
+    );
+    expect(
+      await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId, deUrquiza.tramoId]), ACTOR, hoy)),
+    ).toMatchObject({ codigo: "pedido-invalido", estado: 422 });
+
+    await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, hoy);
+    expect(await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, hoy))).toMatchObject({
+      codigo: "pedido-en-curso",
+      estado: 409,
+    });
+  });
+});
+
+describe("pedidos en paralelo", () => {
+  it("REQ-RED-032: dos pedidos a la vez sobre el mismo tramo: pasa uno y el otro se rechaza con pedido-en-curso", async () => {
+    const tramo = await tramoNuevo();
+    const resultados = await Promise.allSettled([
+      pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")),
+      pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")),
+    ]);
+    expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rechazado = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(rechazado.reason).toMatchObject({ codigo: "pedido-en-curso", estado: 409 });
+  });
+});
+
+describe("responderPedidoDeDesafectacion", () => {
+  it("REQ-RED-032: una desafectación aprobada cambia el alcance desde la fecha del acto, conserva la historia y deja de contarse en los totales y en la capa", async () => {
+    const tramo = await tramoNuevo();
+    const otro = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId, otro.tramoId]),
+      ACTOR,
+      relojDel("2026-03-03"),
+    );
+    const antes = (await kmConcesionadosALaFecha(base.db, { fecha: "2026-03-19", linea: "belgrano" }))[0];
+
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "aprobado", acto: "Resolución MT 50/2026", actoFecha: "2026-03-20" },
+      ACTOR,
+      relojDel("2026-03-20"),
+    );
+    expect(respondido.respuesta).toEqual({
+      resultado: "aprobado",
+      acto: "Resolución MT 50/2026",
+      actoFecha: "2026-03-20",
+      fundamento: null,
+      vigenteDesde: "2026-03-20",
+    });
+
+    // La historia se conserva: el día anterior al acto el tramo rige; desde el acto, no.
+    const ids = (ts: { tramoId: string }[]) => ts.map((t) => t.tramoId);
+    expect(ids(await tramosALaFecha(base.db, { fecha: "2026-03-19", ramal: "c" }))).toContain(tramo.tramoId);
+    expect(ids(await tramosALaFecha(base.db, { fecha: "2026-03-20", ramal: "c" }))).not.toContain(tramo.tramoId);
+    expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
+      expect.objectContaining({ vigenteDesde: "2026-01-01", vigenteHasta: "2026-03-20" }),
+    ]);
+
+    // Capa de la concesión: sale desde la fecha del acto.
+    const enLaCapa = async (fecha: string) => {
+      const capa = await capaDeLaConcesion(base.db, { fecha, linea: "belgrano" });
+      return [...capa.features.map((f) => f.properties.tramoId), ...capa.sinGeometria.map((t) => t.tramoId)];
+    };
+    expect(await enLaCapa("2026-03-19")).toContain(tramo.tramoId);
+    expect(await enLaCapa("2026-03-20")).not.toContain(tramo.tramoId);
+    expect(await enLaCapa("2026-03-20")).not.toContain(otro.tramoId);
+
+    // Totales: los km desafectados dejan de contarse desde esa fecha, no antes.
+    const despues = (await kmConcesionadosALaFecha(base.db, { fecha: "2026-03-20", linea: "belgrano" }))[0];
+    expect(antes?.km).toBeGreaterThanOrEqual(20);
+    expect(despues?.km).toBe(Math.round(((antes?.km ?? 0) - 20) * 1000) / 1000);
+    expect(despues?.tramos).toBe((antes?.tramos ?? 0) - 2);
+    expect(await kmConcesionadosALaFecha(base.db, { fecha: "2026-03-19", linea: "belgrano" })).toEqual([antes]);
+
+    // El cambio queda en `cambios` con su acto y autor (REQ-RED-033), y se publica por tramo.
+    const { rows } = await sql<{ tipo: string; acto: string; autor: string }>`
+      select tipo, acto, autor from red_ferroviaria.cambios where recurso = ${`tramo/${tramo.tramoId}`}`.execute(
+      base.db,
+    );
+    expect(rows).toEqual([{ tipo: "desafectacion", acto: "Resolución MT 50/2026", autor: "usuario:bienes-1" }]);
+    expect(
+      await contar(
+        "red-ferroviaria.tramo-desafectado",
+        "tramoId",
+        tramo.tramoId,
+        `red-ferroviaria.tramo/${tramo.tramoId}`,
+      ),
+    ).toEqual({ eventos: 1, auditorias: 2 });
+    expect(
+      await contar(
+        "red-ferroviaria.desafectacion-respondida",
+        "pedidoId",
+        pedidoId,
+        `red-ferroviaria.pedido-de-desafectacion/${pedidoId}`,
+      ),
+    ).toEqual({ eventos: 1, auditorias: 2 });
+
+    // Respondido, el reloj se detiene y el pedido no se responde dos veces.
+    const leido = (await pedidosDeDesafectacion(base.db, { fecha: "2026-06-01" })).find((p) => p.pedidoId === pedidoId);
+    expect(leido).toMatchObject({ estado: "aprobado", diasRestantes: null });
+    expect(
+      await errorDe(
+        responderPedidoDeDesafectacion(
+          base.db,
+          { pedidoId, resultado: "rechazado", acto: "Nota 1", actoFecha: "2026-03-20" },
+          ACTOR,
+          relojDel("2026-03-20"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "pedido-respondido", estado: 409 });
+  });
+
+  it("REQ-RED-032: una respuesta denegatoria cierra el reloj sin cambiar el alcance", async () => {
+    const tramo = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03"));
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "rechazado", acto: "Nota MT 9/2026", actoFecha: "2026-03-10" },
+      ACTOR,
+      relojDel("2026-03-12"),
+    );
+    expect(respondido.respuesta).toMatchObject({ resultado: "rechazado", vigenteDesde: null });
+    expect((await versionesDelTramo(base.db, { tramoId: tramo.tramoId }))[0]?.vigenteHasta).toBeNull();
+    // Rechazado, el tramo puede volver a pedirse.
+    await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId], { pedidoEl: "2026-03-12" }),
+      ACTOR,
+      relojDel("2026-03-12"),
+    );
+  });
+
+  it("REQ-RED-032: la aprobación no vuelve a desafectar un tramo que el Concedente ya desafectó por su cuenta antes", async () => {
+    const tramo = await tramoNuevo();
+    const otro = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId, otro.tramoId]),
+      ACTOR,
+      relojDel("2026-03-03"),
+    );
+    await desafectarTramo(
+      base.db,
+      { tramoId: tramo.tramoId, acto: "Decreto 80/2026", actoFecha: "2026-03-10" },
+      ACTOR,
+      relojDel("2026-03-10"),
+    );
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "aprobado", acto: "Resolución MT 51/2026", actoFecha: "2026-03-20" },
+      ACTOR,
+      relojDel("2026-03-20"),
+    );
+    expect(respondido.respuesta?.resultado).toBe("aprobado");
+    expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
+      expect.objectContaining({ vigenteHasta: "2026-03-10" }),
+    ]);
+    expect(await versionesDelTramo(base.db, { tramoId: otro.tramoId })).toEqual([
+      expect.objectContaining({ vigenteHasta: "2026-03-20" }),
+    ]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from eventos.outbox
+       where tipo = 'red-ferroviaria.tramo-desafectado' and datos->>'tramoId' = ${tramo.tramoId}`.execute(base.db);
+    expect(rows[0]?.n).toBe(1);
+  });
+
+  it("rechaza un pedido que no existe y una aprobación que rige antes de la versión vigente del tramo", async () => {
+    expect(
+      await errorDe(
+        responderPedidoDeDesafectacion(
+          base.db,
+          { pedidoId: "999999", resultado: "aprobado", acto: "R 1", actoFecha: "2026-03-20" },
+          ACTOR,
+          relojDel("2026-03-20"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "no-encontrado", estado: 404 });
+
+    const tramo = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03"));
+    expect(
+      await errorDe(
+        responderPedidoDeDesafectacion(
+          base.db,
+          {
+            pedidoId,
+            resultado: "aprobado",
+            acto: "R 1",
+            actoFecha: "2026-03-20",
+            vigenteDesde: "2025-12-01",
+            fundamento: "Acto con efecto anterior",
+          },
+          ACTOR,
+          relojDel("2026-03-20"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "cambio-invalido", estado: 422 });
+    // No quedó respondido.
+    const leido = (await pedidosDeDesafectacion(base.db, { fecha: "2026-03-20" })).find((p) => p.pedidoId === pedidoId);
+    expect(leido?.estado).toBe("en-curso");
+  });
+});
+
+describe("desafectarTramo (contrato 6.3.6 y 6.3.7: por acto del Concedente, sin pedido)", () => {
+  it("REQ-RED-032: la desafectación por acto rige desde la fecha del acto; una retroactiva exige fundamento y queda marcada", async () => {
+    const tramo = await tramoNuevo();
+    expect(
+      await errorDe(
+        desafectarTramo(
+          base.db,
+          { tramoId: tramo.tramoId, acto: "Decreto 77/2026", actoFecha: "2026-04-01" },
+          ACTOR,
+          relojDel("2026-04-10"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "cambio-invalido", estado: 422 });
+    const desafectado = await desafectarTramo(
+      base.db,
+      {
+        tramoId: tramo.tramoId,
+        acto: "Decreto 77/2026",
+        actoFecha: "2026-04-01",
+        fundamento: "Transferencia de dominio por Ley 19.076",
+      },
+      ACTOR,
+      relojDel("2026-04-10"),
+    );
+    expect(desafectado).toMatchObject({
+      tramoId: tramo.tramoId,
+      vigenteHasta: "2026-04-01",
+      pedidoId: null,
+      cambio: { acto: "Decreto 77/2026", retroactivo: true, autor: "usuario:bienes-1" },
+    });
+    // Un tramo ya desafectado no se desafecta otra vez.
+    expect(
+      await errorDe(
+        desafectarTramo(
+          base.db,
+          { tramoId: tramo.tramoId, acto: "Decreto 78/2026", actoFecha: "2026-04-10" },
+          ACTOR,
+          relojDel("2026-04-10"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "tramo-sin-vigencia", estado: 422 });
+  });
+});
+
+describe("afectarTramo", () => {
+  it("REQ-RED-032: una afectación aprobada suma el tramo al alcance desde la fecha del acto, con su origen y su cambio", async () => {
+    const kmDesde = 500;
+    const afectado = await afectarTramo(
+      base.db,
+      { ramal: "c", kmDesde, kmHasta: kmDesde + 4, acto: "Resolución MT 60/2026", actoFecha: "2026-05-04" },
+      ACTOR,
+      relojDel("2026-05-04"),
+    );
+    expect(afectado).toMatchObject({
+      linea: "belgrano",
+      ramal: "c",
+      origen: { tipo: "acto-de-afectacion", acto: "Resolución MT 60/2026", fecha: "2026-05-04" },
+      vigenteDesde: "2026-05-04",
+      vigenteHasta: null,
+      cambio: { acto: "Resolución MT 60/2026", retroactivo: false },
+    });
+    const ids = async (fecha: string) => (await tramosALaFecha(base.db, { fecha, ramal: "c" })).map((t) => t.tramoId);
+    expect(await ids("2026-05-03")).not.toContain(afectado.tramoId);
+    expect(await ids("2026-05-04")).toContain(afectado.tramoId);
+    const antes = (await kmConcesionadosALaFecha(base.db, { fecha: "2026-05-03", linea: "belgrano" }))[0]?.km ?? 0;
+    const despues = (await kmConcesionadosALaFecha(base.db, { fecha: "2026-05-04", linea: "belgrano" }))[0]?.km ?? 0;
+    expect(Math.round((despues - antes) * 1000)).toBe(4000);
+
+    const { rows } = await sql<{ tipo: string }>`
+      select tipo from red_ferroviaria.cambios where recurso = ${`tramo/${afectado.tramoId}`}`.execute(base.db);
+    expect(rows).toEqual([{ tipo: "afectacion" }]);
+    expect(
+      await contar(
+        "red-ferroviaria.tramo-registrado",
+        "tramoId",
+        afectado.tramoId,
+        `red-ferroviaria.tramo/${afectado.tramoId}`,
+      ),
+    ).toEqual({ eventos: 1, auditorias: 1 });
+  });
+
+  it("rechaza una afectación sin acto o superpuesta con un tramo vigente", async () => {
+    expect(
+      await errorDe(afectarTramo(base.db, { ramal: "c", kmDesde: 600, kmHasta: 601 }, ACTOR, relojDel("2026-05-04"))),
+    ).toMatchObject({ codigo: "cambio-invalido", estado: 422 });
+    const tramo = await tramoNuevo();
+    expect(
+      await errorDe(
+        afectarTramo(
+          base.db,
+          { ramal: "c", kmDesde: tramo.kmDesde, kmHasta: tramo.kmHasta, acto: "R 2", actoFecha: "2026-05-04" },
+          ACTOR,
+          relojDel("2026-05-04"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "tramo-superpuesto", estado: 409 });
+  });
+});

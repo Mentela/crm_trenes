@@ -43,6 +43,16 @@ export {
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
 export { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
+export {
+  afectarTramo,
+  type DatosDeAfectacion,
+  desafectarTramo,
+  kmConcesionadosALaFecha,
+  type PedidoALaFecha,
+  pedidosDeDesafectacion,
+  pedirDesafectacion,
+  responderPedidoDeDesafectacion,
+} from "./desafectacion.ts";
 export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
 export {
   type CapaDeLaConcesion,

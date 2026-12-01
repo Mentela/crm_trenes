@@ -10,6 +10,7 @@ import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
@@ -74,6 +75,8 @@ export type {
 export { plazoParaLaClaseExigida } from "./dominio/claseDeVia.ts";
 export type { CondicionLegal, CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/condicionLegal.ts";
+export type { EstadoDelPedido, ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
+export { DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, RESULTADOS_DE_LA_RESPUESTA } from "./dominio/desafectacion.ts";
 export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
@@ -179,6 +182,9 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
   activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
   ejeRegistrado: { tipo: "red-ferroviaria.eje-registrado", version: 1 },
+  desafectacionPedida: { tipo: "red-ferroviaria.desafectacion-pedida", version: 1 },
+  desafectacionRespondida: { tipo: "red-ferroviaria.desafectacion-respondida", version: 1 },
+  tramoDesafectado: { tipo: "red-ferroviaria.tramo-desafectado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -225,6 +231,66 @@ export type DatosProgresivasCambiadas = {
 };
 
 export type EventoProgresivasCambiadas = Evento<"red-ferroviaria.progresivas-cambiadas", DatosProgresivasCambiadas>;
+
+/** La respuesta del Concedente a un pedido de desafectación (contrato 6.3.4). */
+export type RespuestaAlPedidoDeDesafectacion = {
+  resultado: ResultadoDeLaRespuesta;
+  acto: string;
+  actoFecha: FechaCivil;
+  fundamento: string | null;
+  /** Desde cuándo rige la desafectación aprobada (la fecha del acto, salvo otra); `null` si se rechazó. */
+  vigenteDesde: FechaCivil | null;
+};
+
+/**
+ * Un pedido de desafectación de tramos ante el Concedente (REQ-RED-032; contrato 6.3.1 a 6.3.4): la comunicación con
+ * los tramos y las razones, las obras adicionales en curso que informó quien lo pidió, el día del pedido y el último
+ * día para la respuesta (30 días corridos), y la respuesta cuando llega.
+ */
+export type PedidoDeDesafectacion = {
+  pedidoId: string;
+  linea: string;
+  tramoIds: string[];
+  comunicacion: string;
+  razones: string;
+  pedidoEl: FechaCivil;
+  venceEl: FechaCivil;
+  obrasAdicionalesEnCurso: ObraAdicionalEnCurso[];
+  respuesta: RespuestaAlPedidoDeDesafectacion | null;
+};
+
+export type DatosDesafectacionPedida = Omit<PedidoDeDesafectacion, "respuesta">;
+
+export type EventoDesafectacionPedida = Evento<"red-ferroviaria.desafectacion-pedida", DatosDesafectacionPedida>;
+
+export type DatosDesafectacionRespondida = {
+  pedidoId: string;
+  linea: string;
+  tramoIds: string[];
+  respuesta: RespuestaAlPedidoDeDesafectacion;
+};
+
+export type EventoDesafectacionRespondida = Evento<
+  "red-ferroviaria.desafectacion-respondida",
+  DatosDesafectacionRespondida
+>;
+
+/**
+ * Un tramo que deja el alcance de la concesión (REQ-RED-032): su última versión con la baja desde la fecha del acto,
+ * el pedido que lo originó (`null` si el Concedente desafectó por su cuenta, contrato 6.3.6 y 6.3.7) y el cambio.
+ */
+export type TramoDesafectado = TramoConcesionado & {
+  versionId: string;
+  pedidoId: string | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosTramoDesafectado = TramoDesafectado;
+
+export type EventoTramoDesafectado = Evento<"red-ferroviaria.tramo-desafectado", DatosTramoDesafectado>;
+
+/** Los km concesionados de una línea a una fecha: los tramos del alcance que rigen ese día (REQ-RED-001 y 032). */
+export type KmConcesionadosPorLinea = { linea: string; tramos: number; km: number };
 
 /** Un límite de la concesión (REQ-RED-007): un punto ramal + km con su tipo y la fuente que lo fija. */
 export type LimiteDeLaConcesion = {
