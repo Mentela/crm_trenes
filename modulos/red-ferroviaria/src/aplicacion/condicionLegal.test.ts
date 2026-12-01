@@ -1,6 +1,7 @@
 // Condición legal de los cruces, acciones legales, exposición por pasos no autorizados y baja de un PaN contra una base
 // efímera real (ADR 0006), migrada con todo el monorepo (REQ-RED-014; anexo IV 5.3.3). Los PaN salen del extracto del
-// anexo 1 de Urquiza (fixtures/pasos-a-nivel/).
+// anexo 1 de Urquiza (fixtures/pasos-a-nivel/), que no dice si un paso es vehicular o peatonal: el tipo de los que
+// se usan se completa como lo relevado (T1-100).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "@crm/db";
@@ -8,7 +9,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { asignarAutoridadVialDePaso } from "./autoridadVial.ts";
+import { asignarAutoridadVialDePaso, registrarSenalColocada } from "./autoridadVial.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
 import {
   cambiarCondicionLegalDePasoANivel,
@@ -17,6 +18,7 @@ import {
   pasosNoAutorizadosExpuestos,
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
+import { completarDatosFijosDePasoANivel } from "./datosFijosDePaso.ts";
 import {
   cambiarAtributosDePasoANivel,
   importarPasosANivel,
@@ -73,6 +75,19 @@ beforeAll(async () => {
     ACTOR,
     relojDel("2026-01-01"),
   );
+  // REQ-RED-013: Urquiza imprime «paso a nivel»; el tipo de los pasos que se usan sale del relevamiento (T1-100).
+  for (const [ramal, km, tipo] of [
+    ["uc", 236.45, "vehicular"],
+    ["uc", 241.2, "vehicular"],
+    ["uc", 262.1, "vehicular"],
+    ["u2", 5.3, "peatonal"],
+  ] as const) {
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId: await idEn(ramal, km), tipo, fundamento: "Relevamiento de pasos a nivel" },
+      ACTOR,
+    );
+  }
 });
 
 afterAll(() => base?.cerrar());
@@ -339,5 +354,52 @@ describe("darDeBajaPasoANivel", () => {
                where recurso = ${`red-ferroviaria.paso-a-nivel/${paso}`}
                  and accion = 'dar-de-baja-paso-a-nivel') as auditorias`.execute(base.db);
     expect(rows[0]).toEqual({ eventos: 1, auditorias: 1 });
+  });
+
+  it("REQ-RED-014: una baja retroactiva se rechaza si hay acciones legales o señales colocadas con fecha igual o posterior a la baja", async () => {
+    // Contrato 24.3.3: la historia se conserva; una baja anterior a un hecho registrado dejaría ese hecho después de
+    // que el paso dejó de existir.
+    const paso = await idEn("uc", 262.1);
+    await registrarAccionLegalDePaso(
+      base.db,
+      { pasoANivelId: paso, fecha: "2026-05-10", tipo: "Intimación", constancia: "CD 90" },
+      ACTOR,
+      relojDel("2026-05-10"),
+    );
+    await registrarSenalColocada(
+      base.db,
+      { pasoANivelId: paso, senal: "p1", fecha: "2026-05-20", constancia: "Acta de colocación 20/2026" },
+      ACTOR,
+      relojDel("2026-05-20"),
+    );
+    const bajaDesde = (vigenteDesde: string) =>
+      darDeBajaPasoANivel(
+        base.db,
+        { pasoANivelId: paso, vigenteDesde, fundamento: "Cierre informado tarde" },
+        ACTOR,
+        relojDel("2026-06-01"),
+      );
+
+    const elDiaDeLaAccion = await errorDe(bajaDesde("2026-05-10"));
+    expect([elDiaDeLaAccion.codigo, elDiaDeLaAccion.estado]).toEqual(["cambio-invalido", 422]);
+    expect(elDiaDeLaAccion.errores).toEqual([
+      expect.objectContaining({
+        campo: "vigenteDesde",
+        mensaje: expect.stringContaining("acción legal del 2026-05-10"),
+      }),
+      expect.objectContaining({ campo: "vigenteDesde", mensaje: expect.stringContaining("señal P.1 del 2026-05-20") }),
+    ]);
+    const antesDeLaSenal = await errorDe(bajaDesde("2026-05-15"));
+    expect(antesDeLaSenal.errores?.map((e) => e.mensaje)).toEqual([
+      expect.stringContaining("señal P.1 del 2026-05-20"),
+    ]);
+    expect((await historiaLegalDelPasoANivel(base.db, { pasoANivelId: paso })).vigenteHasta).toBeNull();
+
+    // Después del último hecho, la baja retroactiva vale y lo registrado queda.
+    const baja = await bajaDesde("2026-05-21");
+    expect(baja).toMatchObject({ pasoANivelId: paso, vigenteHasta: "2026-05-21", baja: { retroactivo: true } });
+    expect((await historiaLegalDelPasoANivel(base.db, { pasoANivelId: paso })).acciones).toEqual([
+      expect.objectContaining({ fecha: "2026-05-10", constancia: "CD 90" }),
+    ]);
   });
 });

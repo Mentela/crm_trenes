@@ -13,7 +13,12 @@ import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
-import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
+import type {
+  AtributosDelPaso,
+  CampoDePasoSinDato,
+  CampoFijoDePaso,
+  DatosFijosDelPaso,
+} from "./dominio/pasosANivel.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
@@ -102,6 +107,7 @@ export type {
   CampoDePaso,
   CampoDePasoANivel,
   CampoDePasoSinDato,
+  CampoFijoDePaso,
   CaracterDePaso,
   DatosFijosDelPaso,
   ProteccionDePaso,
@@ -109,6 +115,7 @@ export type {
 } from "./dominio/pasosANivel.ts";
 export {
   CAMPOS_DE_PASO_A_NIVEL,
+  CAMPOS_FIJOS_DE_PASO,
   CARACTERES_DE_PASO,
   PROTECCIONES_DE_PASO,
   TIPOS_DE_PASO,
@@ -159,6 +166,10 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
   pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
   atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
+  datosFijosDePasoANivelCompletados: {
+    tipo: "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
+    version: 1,
+  },
   condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
   accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
@@ -578,7 +589,8 @@ export type DatosPasosANivelImportados = {
   /** SHA-256 del contenido del archivo. */
   huella: string;
   vigenteDesde: FechaCivil;
-  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** `referencias`: las filas de «eje de estación» de Urquiza, que no se cargan como PaN (desde T1-100). */
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; referencias: number };
   /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
   pasosNuevos: number;
 };
@@ -634,6 +646,32 @@ export type DatosAtributosDePasoANivelCambiados = {
 export type EventoAtributosDePasoANivelCambiados = Evento<
   "red-ferroviaria.atributos-de-paso-a-nivel-cambiados",
   DatosAtributosDePasoANivelCambiados
+>;
+
+/** Un campo fijo de un PaN que estaba «sin dato» y se completó (REQ-RED-013), con lo que había impreso el anexo. */
+export type DatoFijoCompletado = {
+  campo: CampoFijoDePaso;
+  valor: string;
+  /** El texto del anexo en ese campo (vacío si no imprimió nada). */
+  textoDelAnexo: string;
+};
+
+/**
+ * El completado de campos fijos de un PaN que quedaron «sin dato» (REQ-RED-013): una sola vez por campo, con el
+ * fundamento que lo respalda (el relevamiento o el acto); un valor ya cargado no se pisa.
+ */
+export type DatosFijosDePasoANivelCompletados = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  completados: DatoFijoCompletado[];
+  fundamento: string;
+};
+
+export type EventoDatosFijosDePasoANivelCompletados = Evento<
+  "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
+  DatosFijosDePasoANivelCompletados
 >;
 
 /**
