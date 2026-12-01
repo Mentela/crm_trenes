@@ -357,8 +357,13 @@ export type FiltroDePedidos = {
   limite?: number;
 };
 
-/** Pedidos que el usuario puede ver, filtrados por su alcance en la consulta, por id y de a páginas. */
-export async function listarPedidos(
+/**
+ * Pedidos que el usuario puede ver, filtrados por su alcance en la consulta, por id y de a páginas. Los plazos del
+ * filtro de vencidos, la página, las respuestas y los documentos se leen en una transacción de solo lectura REPEATABLE
+ * READ: una sola foto de la base, así un pedido dado de alta entre una consulta y otra no sale como «no vencido» con un
+ * plazo que no estaba en los límites, y el reloj devuelto es el de la misma foto que el filtro (T1-179).
+ */
+export function listarPedidos(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   filtro: FiltroDePedidos = {},
@@ -367,8 +372,23 @@ export async function listarPedidos(
   const ahora = ahoraDe(deps);
   const calendario = calendarioDe(deps);
   const limite = limiteDeListado(filtro.limite);
+  return deps.db
+    .transaction()
+    .setIsolationLevel("repeatable read")
+    .setAccessMode("read only")
+    .execute((trx) => listarEnFoto(trx, alcance, filtro, ahora, calendario, limite));
+}
+
+async function listarEnFoto(
+  trx: Trx,
+  alcance: ReturnType<typeof alcanceDeLectura>,
+  filtro: FiltroDePedidos,
+  ahora: Date,
+  calendario: Calendario,
+  limite: number,
+): Promise<{ pedidos: Pedido[]; siguiente: string | null }> {
   // Una línea o un ramal nulos no pasan la condición de una dimensión restringida, como en `exigir`.
-  let consulta = consultaDePedidos(deps.db).where(condicionDeAlcance(alcance, "p"));
+  let consulta = consultaDePedidos(trx).where(condicionDeAlcance(alcance, "p"));
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("p.ramal", "=", filtro.ramal);
 
@@ -409,7 +429,9 @@ export async function listarPedidos(
     .execute();
   const pagina = filas.slice(0, limite);
   const ids = pagina.map((f) => f.id);
-  const [respuestas, documentos] = await Promise.all([respuestasDe(deps.db, ids), documentosDe(deps.db, ids)]);
+  // Una tras otra: la transacción tiene una sola conexión.
+  const respuestas = await respuestasDe(trx, ids);
+  const documentos = await documentosDe(trx, ids);
   return {
     pedidos: pagina.map((fila) => {
       const respuesta = respuestas.get(fila.id) ?? null;
