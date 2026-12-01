@@ -3,7 +3,7 @@ id: T1-124
 titulo: DB: rol de solo lectura crm_exportacion con SELECT en todos los esquemas y en las bases de prueba
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -39,3 +39,8 @@ Primera consecuencia del ADR 0015: un rol de base que lee todo y no escribe nada
 - Revisión de la PR #143 (T1-123): el criterio pedía «una migración de plataforma», que no se puede escribir en `plataforma/db` (corre antes que los demás esquemas y no alcanza `auditoria`). Pasó a ser un paso del migrador posterior a todas las fuentes. Si una persona prefiere que los grants de `auditoria` vivan en una migración de `plataforma/auditoria` (como los de `0003-dueno-propio.sql`), eso es otra tarea de ese módulo, de la que dependería T1-126; la abre el orquestador.
 - Revisión de la PR #143 (segunda vuelta): se sacó la opción del privilegio por defecto global (contradecía «ningún privilegio por defecto en `auditoria`») y se suma el test sobre `pg_default_acl`.
 - Revisión de la PR #143 (tercera vuelta): el rol en las bases de prueba es `LOGIN` con clave de prueba (antes solo decía «crean el rol», que podía quedar `NOLOGIN` y dejar a T1-126 sin cómo conectarse). Crearlo en `infra/`, `docker-compose.yml` y CI con su `DATABASE_URL_EXPORTACION` sigue pendiente de una persona (Notas de T1-123).
+- Implementación (2026-11-30). Plan: (1) tests de cada criterio en `plataforma/db/src/lecturaDeExportacion.test.ts`; (2) `lecturaDeExportacion.ts` con `otorgarLecturaDeExportacion(cliente, esquemas)`; (3) llamarlo en `migrar` después de aplicar las fuentes; (4) `crm_exportacion` en `ROLES`, `clavesDePrueba` (`CRM_CLAVE_EXPORTACION`, por omisión `crm_exportacion`), `asegurarRolesDePrueba` y `sqlDePermisosDeBase`; `base.urlExportacion` para T1-126.
+- Hecho: el paso corre en su propia transacción bajo el lock del migrador; agrupa los grants por dueño del objeto y los da con `set local role` (en `auditoria`, `crm_auditoria`); si el migrador no puede asumir al dueño, `migrar` falla con `ErrorDeMigracion` sin otorgar nada. Sin `alter default privileges`. `RolesDeBase.exportacion` es opcional (los juegos de roles propios de `roles.test.ts` no lo traen) y `asegurarRolesDePrueba` también rechaza que `crm_exportacion` sea miembro de otro rol.
+- `roles.test.ts`: la expectativa de `clavesDePrueba` se amplió con `exportacion` (el criterio la suma a `clavesDePrueba`); no se aflojó nada.
+- Esquemas cubiertos: los de las fuentes de cada `migrar` (todo el monorepo con `migrarMonorepo`). `plataforma` (registro de migraciones) no es una fuente y no se incluye; si la entrega lo necesita, es otra tarea.
+- Pendiente de una persona (archivos de control): crear `crm_exportacion` en `infra/`, `docker-compose.yml` y CI con `DATABASE_URL_EXPORTACION`.
