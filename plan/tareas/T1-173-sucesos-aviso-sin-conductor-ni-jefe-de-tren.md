@@ -3,7 +3,7 @@ id: T1-173
 titulo: Sucesos: el alta acepta conductor y jefe de tren nulos, como los manda la pantalla del aviso nuevo
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-SUC-001]
 requiere_humano: false
@@ -29,3 +29,7 @@ Hoy no se puede registrar desde la pantalla un aviso sin conductor o sin jefe de
 
 - Creada por T1-165 (2026-12-01). Se elige aceptar `null` en la API (y no solo cambiar la pantalla) porque es lo más robusto para cualquier cliente y es reversible.
 - Desbloquea la PR #185 (T1-132): con esto integrado, la API de prueba de `apps/web` responde 400 ante una persona que no sea objeto ni `null` ni ausente, igual que la real.
+- Hecha (2026-12-01). El esquema `persona` de `modulos/sucesos/src/http/esquemasDeSucesos.ts` pasa a `type: ["object", "null"]` con `additionalProperties: false`; lo usan `POST /sucesos` y `PATCH /sucesos/:id` (los dos comparten `datosDeSuceso`), así que ambos lo aceptan y el OpenAPI lo publica. El caso de uso ya trataba `null` como ausente (`personaONula`): en el alta no se guarda fila en `personas_del_suceso` y el dato «conductor» queda entre los faltantes; en la edición `null` no borra la persona cargada (igual que omitirla).
+- Tests nuevos en `modulos/sucesos/src/http/personasDelAviso.test.ts` (REQ-SUC-001): alta con `null` = alta sin los campos (201, sin personas, «conductor» faltante); con `null` no se informa hasta marcar «no aplica» con fundamento; con objeto se sigue guardando; un valor que no es objeto ni `null` da 400; edición con `null` no borra; el cuerpo de `cuerpoDelAviso` con el formulario sin conductor pasa el esquema real de la ruta (y con conductor guarda las dos personas); OpenAPI con `["object", "null"]` y `additionalProperties: false`. Ningún test existente se editó.
+- Diferencia con el criterio: «un objeto con una propiedad extra sigue dando 400» no era cierto antes ni ahora. La API valida con el ajv por omisión de Fastify (`removeAdditional: true`), que descarta lo no declarado en vez de rechazarlo (es lo que prueba «la empresa sale del usuario autenticado, nunca del cuerpo»). Se mantuvo `additionalProperties: false` y el test verifica que una propiedad extra (`documento`, `contacto`) no llega a guardarse. Rechazarla con 400 sería cambiar la configuración de ajv de `apps/api` (fuera del alcance; afecta a todas las rutas): si se quiere, otra tarea. Ojo con la API de prueba de `apps/web` (T1-132): debería descartar la propiedad extra, no responder 400, para imitar a la real.
+- Verificación: `pnpm verificar` en verde (379 archivos, 3628 tests). Sin pantallas tocadas: no hay e2e. Revisión hecha en la misma sesión (sin subagentes disponibles en este entorno): sin hallazgos críticos ni altos.
