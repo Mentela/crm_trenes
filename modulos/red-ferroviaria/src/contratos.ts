@@ -240,6 +240,24 @@ export type RespuestaAlPedidoDeDesafectacion = {
   fundamento: string | null;
   /** Desde cuándo rige la desafectación aprobada (la fecha del acto, salvo otra); `null` si se rechazó. */
   vigenteDesde: FechaCivil | null;
+  /**
+   * Los tramos del pedido que la aprobación no tocó porque el Concedente ya les había dado la baja por su cuenta
+   * (contrato 6.3.6 y 6.3.7). Solo viene cuando hay alguno; queda en la respuesta de la escritura, en el evento
+   * `desafectacion-respondida` y en la auditoría (la lectura de los pedidos no lo reconstruye). Campo opcional: el
+   * evento sigue en su versión 1.
+   */
+  omitidos?: TramoOmitidoEnLaAprobacion[];
+};
+
+/** Un tramo de un pedido aprobado que ya estaba dado de baja (contrato 6.3.6 y 6.3.7): el alcance no cambia. */
+export type TramoOmitidoEnLaAprobacion = {
+  tramoId: string;
+  /** Desde cuándo rige la baja que ya tenía. */
+  bajaEl: FechaCivil;
+  /** El acto que le dio la baja; `null` si la baja no tiene un cambio de desafectación registrado. */
+  acto: string | null;
+  /** «Tramo <id> ya dado de baja el <fecha> (<acto>): la aprobación no lo toca». */
+  detalle: string;
 };
 
 /**

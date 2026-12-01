@@ -17,6 +17,7 @@ import {
   responderPedidoDeDesafectacion,
 } from "./desafectacion.ts";
 import { capaDeLaConcesion } from "./eje.ts";
+import { cambiarProgresivas } from "./progresivas.ts";
 import { tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
 import { registrarTramo } from "./tramos.ts";
 
@@ -232,6 +233,77 @@ describe("pedirDesafectacion", () => {
       estado: 409,
     });
   });
+  it("REQ-RED-032: un tramo con cualquier baja no se pide, aunque la baja rija después del día del pedido", async () => {
+    const tramo = await tramoNuevo();
+    // El Concedente ya dispuso por su cuenta la baja desde el 30 de abril (contrato 6.3.6 y 6.3.7).
+    await desafectarTramo(
+      base.db,
+      { tramoId: tramo.tramoId, acto: "Decreto 90/2026", actoFecha: "2026-03-01", vigenteDesde: "2026-04-30" },
+      ACTOR,
+      relojDel("2026-03-01"),
+    );
+    const error = await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")));
+    expect(error).toMatchObject({ codigo: "tramo-sin-vigencia", estado: 422 });
+    expect(error.message).toContain("2026-04-30");
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from red_ferroviaria.tramos_de_pedidos_de_desafectacion
+       where tramo_id = ${tramo.tramoId}::bigint`.execute(base.db);
+    expect(rows[0]?.n).toBe(0);
+  });
+});
+
+describe("cambiarProgresivas con un pedido abierto", () => {
+  it("REQ-RED-032: no se cambian las progresivas de un tramo con un pedido de desafectación sin respuesta (409) y el pedido se sigue pudiendo aprobar", async () => {
+    const tramo = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03"));
+    const cambio = {
+      tramoId: tramo.tramoId,
+      kmDesde: tramo.kmDesde,
+      kmHasta: tramo.kmHasta - 1,
+      acto: "Nota AC 15/2026",
+      actoFecha: "2026-03-10",
+    };
+    const error = await errorDe(cambiarProgresivas(base.db, cambio, ACTOR, relojDel("2026-03-10")));
+    expect(error).toMatchObject({ codigo: "pedido-en-curso", estado: 409 });
+    expect(error.message).toContain(pedidoId);
+    // No dejó nada: el tramo sigue con su única versión.
+    expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
+      expect.objectContaining({ vigenteDesde: "2026-01-01", vigenteHasta: null }),
+    ]);
+
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      // Otra fecha que la del test de los totales (19 y 20 de marzo), que comparten la base.
+      { pedidoId, resultado: "aprobado", acto: "Resolución MT 60/2026", actoFecha: "2026-03-25" },
+      ACTOR,
+      relojDel("2026-03-25"),
+    );
+    expect(respondido.respuesta?.resultado).toBe("aprobado");
+  });
+
+  it("REQ-RED-032: respondido el pedido (rechazado), las progresivas del tramo se vuelven a poder cambiar", async () => {
+    const tramo = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03"));
+    await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "rechazado", acto: "Nota MT 9/2026", actoFecha: "2026-03-08" },
+      ACTOR,
+      relojDel("2026-03-08"),
+    );
+    const nueva = await cambiarProgresivas(
+      base.db,
+      {
+        tramoId: tramo.tramoId,
+        kmDesde: tramo.kmDesde,
+        kmHasta: tramo.kmHasta - 1,
+        acto: "Nota AC 16/2026",
+        actoFecha: "2026-03-10",
+      },
+      ACTOR,
+      relojDel("2026-03-10"),
+    );
+    expect(nueva).toMatchObject({ kmHasta: tramo.kmHasta - 1, vigenteDesde: "2026-03-10" });
+  });
 });
 
 describe("pedidos en paralelo", () => {
@@ -425,6 +497,52 @@ describe("responderPedidoDeDesafectacion", () => {
       select count(*)::int as n from eventos.outbox
        where tipo = 'red-ferroviaria.tramo-desafectado' and datos->>'tramoId' = ${tramo.tramoId}`.execute(base.db);
     expect(rows[0]?.n).toBe(1);
+  });
+
+  it("REQ-RED-032: la omisión de un tramo ya dado de baja queda explícita en la respuesta, en el evento y en la auditoría", async () => {
+    const tramo = await tramoNuevo();
+    const otro = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId, otro.tramoId]),
+      ACTOR,
+      relojDel("2026-03-03"),
+    );
+    await desafectarTramo(
+      base.db,
+      { tramoId: tramo.tramoId, acto: "Decreto 82/2026", actoFecha: "2026-03-10", vigenteDesde: "2026-04-30" },
+      ACTOR,
+      relojDel("2026-03-10"),
+    );
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "aprobado", acto: "Resolución MT 53/2026", actoFecha: "2026-03-20" },
+      ACTOR,
+      relojDel("2026-03-20"),
+    );
+    const omitidos = [
+      {
+        tramoId: tramo.tramoId,
+        bajaEl: "2026-04-30",
+        acto: "Decreto 82/2026",
+        detalle: `Tramo ${tramo.tramoId} ya dado de baja el 2026-04-30 (Decreto 82/2026): la aprobación no lo toca`,
+      },
+    ];
+    expect(respondido.respuesta?.omitidos).toEqual(omitidos);
+
+    const { rows: eventos } = await sql<{ datos: { respuesta: { omitidos?: unknown } } }>`
+      select datos from eventos.outbox
+       where tipo = 'red-ferroviaria.desafectacion-respondida' and datos->>'pedidoId' = ${pedidoId}`.execute(base.db);
+    expect(eventos.map((e) => e.datos.respuesta.omitidos)).toEqual([omitidos]);
+    const { rows: auditorias } = await sql<{ despues: { respuesta: { omitidos?: unknown } } }>`
+      select despues from auditoria.registro
+       where recurso = ${`red-ferroviaria.pedido-de-desafectacion/${pedidoId}`}
+         and accion = 'responder-pedido-de-desafectacion'`.execute(base.db);
+    expect(auditorias.map((a) => a.despues.respuesta.omitidos)).toEqual([omitidos]);
+    // El alcance no cambia: la baja del Concedente ya rige.
+    expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
+      expect.objectContaining({ vigenteHasta: "2026-04-30" }),
+    ]);
   });
 
   it("rechaza un pedido que no existe y una aprobación que rige antes de la versión vigente del tramo", async () => {

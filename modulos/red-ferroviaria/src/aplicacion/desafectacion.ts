@@ -2,9 +2,10 @@
 //
 // - `pedirDesafectacion`: registra la comunicación al Concedente con los tramos y las razones, y abre el reloj de 30
 //   días corridos para su respuesta (6.3.4; si vence en un día inhábil, pasa al hábil siguiente, 1.2.1.15).
-//   Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1).
+//   Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1) y los que ya tienen una baja.
 // - `responderPedidoDeDesafectacion`: registra la respuesta; aprobada, cada tramo deja el alcance desde la fecha del
-//   acto (le pone la baja a su versión vigente, con un cambio de tipo `desafectacion`, REQ-RED-033).
+//   acto (le pone la baja a su versión vigente, con un cambio de tipo `desafectacion`, REQ-RED-033); el que ya tenía
+//   una baja del Concedente (6.3.6 y 6.3.7) no se toca y queda como omitido, a la vista, en la respuesta.
 // - `desafectarTramo`: la desafectación que dispone el Concedente por su cuenta (6.3.6 y 6.3.7), con su acto.
 // - `afectarTramo`: el acto de afectación (6.2.1) da de alta un tramo desde la fecha del acto, con un cambio de tipo
 //   `afectacion`.
@@ -22,6 +23,7 @@ import {
   type PedidoDeDesafectacion,
   type RespuestaAlPedidoDeDesafectacion,
   type TramoDesafectado,
+  type TramoOmitidoEnLaAprobacion,
   type VersionDeTramo,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
@@ -75,7 +77,8 @@ const describirObra = (o: ObraAdicionalEnCurso) => `${o.obra} (ramal ${o.ramal},
  * corridos para la respuesta; si el día 30 es inhábil, vence el Día Hábil siguiente (contrato 1.2.1.15) según
  * `opciones.calendario` (`calendarioAdministrativo` de @crm/plazos con los puentes y asuetos cargados; por omisión,
  * solo los feriados nacionales). Rechaza un pedido inválido o con tramos de más de una línea (`pedido-invalido`, 422), un
- * tramo que no existe (404) o que no rige el día del pedido (`tramo-sin-vigencia`, 422), un tramo que comparte km con
+ * tramo que no existe (404), que no rige el día del pedido o que ya tiene una baja, aunque rija después del pedido
+ * (`tramo-sin-vigencia`, 422), un tramo que comparte km con
  * una de las obras adicionales en curso informadas (`obra-adicional-en-curso`, 409) y uno que ya tiene otro pedido sin
  * respuesta (`pedido-en-curso`, 409; los tramos se bloquean, así dos pedidos en paralelo no pasan los dos).
  */
@@ -94,6 +97,15 @@ export async function pedirDesafectacion<E>(
       // Todas las versiones del tramo, bloqueadas: un pedido o una desafectación en paralelo espera.
       const versiones = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${tramoId}::bigint`, { bloquear: true });
       if (versiones.length === 0) throw noEncontrado("Tramo", tramoId);
+      // Contrato 6.3.1 a 6.3.4: se pide la desafectación de un tramo del alcance. Uno que ya tiene su baja (el
+      // Concedente lo desafectó por su cuenta, 6.3.6 y 6.3.7) no se pide, rija la baja antes o después del pedido.
+      if (!versiones.some((v) => v.vigenteHasta === null)) {
+        const baja = versiones
+          .map((v) => v.vigenteHasta as string)
+          .sort()
+          .at(-1);
+        throw tramoSinVigencia(`El tramo ${tramoId} ya tiene su baja desde el ${baja}: no se pide su desafectación`);
+      }
       const vigente = versionALaFecha(versiones, pedido.pedidoEl);
       if (!vigente) throw tramoSinVigencia(`El tramo ${tramoId} no rige el ${pedido.pedidoEl}, día del pedido`);
       tramos.push(vigente);
@@ -230,7 +242,7 @@ export async function responderPedidoDeDesafectacion<E>(
       throw pedidoRespondido(`El pedido ${pedidoId} ya se respondió (${antes.respuesta.resultado})`);
     }
     const validada = validarRespuestaAlPedido(entrada, { pedidoEl: antes.pedidoEl, autor: contexto.actor, hoy });
-    const respuesta: RespuestaAlPedidoDeDesafectacion = {
+    const registrada: RespuestaAlPedidoDeDesafectacion = {
       resultado: validada.resultado,
       acto: validada.acto,
       actoFecha: validada.actoFecha,
@@ -239,17 +251,24 @@ export async function responderPedidoDeDesafectacion<E>(
     };
     await sql`
       update red_ferroviaria.pedidos_de_desafectacion
-         set resultado = ${respuesta.resultado}, respuesta_acto = ${respuesta.acto},
-             respuesta_acto_fecha = ${respuesta.actoFecha}::date, respuesta_fundamento = ${respuesta.fundamento},
-             respuesta_vigente_desde = ${respuesta.vigenteDesde}::date, respuesta_autor = ${contexto.actor},
+         set resultado = ${registrada.resultado}, respuesta_acto = ${registrada.acto},
+             respuesta_acto_fecha = ${registrada.actoFecha}::date, respuesta_fundamento = ${registrada.fundamento},
+             respuesta_vigente_desde = ${registrada.vigenteDesde}::date, respuesta_autor = ${contexto.actor},
              respondido_en = now()
        where id = ${pedidoId}::bigint`.execute(trx);
 
+    // Contrato 6.3.6 y 6.3.7: un tramo que el Concedente ya dio de baja por su cuenta no se toca (la baja ya rige),
+    // pero la omisión queda explícita en la respuesta, en el evento y en la auditoría.
+    const omitidos: TramoOmitidoEnLaAprobacion[] = [];
     if (validada.cambio) {
       for (const tramoId of antes.tramoIds) {
-        await desafectarEn(trx, tramoId, validada.cambio, pedidoId, contexto, { omitirSiYaNoRige: true });
+        const resultado = await desafectarEn(trx, tramoId, validada.cambio, pedidoId, contexto, {
+          omitirSiYaNoRige: true,
+        });
+        if ("omitido" in resultado) omitidos.push(resultado.omitido);
       }
     }
+    const respuesta: RespuestaAlPedidoDeDesafectacion = omitidos.length > 0 ? { ...registrada, omitidos } : registrada;
     const despues: PedidoDeDesafectacion = { ...antes, respuesta };
     await auditar<Tablas>(trx, {
       actor: contexto.actor,
@@ -283,15 +302,18 @@ export async function desafectarTramo<E>(
   if (!RE_ID.test(tramoId)) throw noEncontrado("Tramo", tramoId);
   const cambio = validarCambio(entrada, { autor: contexto.actor, hoy, exigirActo: true });
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
-    // Sin `omitirSiYaNoRige`, un tramo que ya no rige se rechaza: nunca vuelve `null`.
-    return (await desafectarEn(trx, tramoId, cambio, null, contexto)) as TramoDesafectado;
+    // Sin `omitirSiYaNoRige`, un tramo que ya no rige se rechaza: nunca vuelve omitido.
+    const resultado = await desafectarEn(trx, tramoId, cambio, null, contexto);
+    if (!("desafectado" in resultado)) throw new Error(`El tramo ${tramoId} se omitió sin pedirlo`);
+    return resultado.desafectado;
   });
 }
 
 /**
  * Le pone la baja a la versión vigente del tramo desde la fecha del cambio, registra el cambio, audita y publica. Con
  * `omitirSiYaNoRige`, un tramo que ya tiene su baja (el Concedente lo desafectó por su cuenta mientras el pedido
- * esperaba, contrato 6.3.6 y 6.3.7) no se toca y vuelve `null`, sea la baja anterior o posterior a la fecha de la
+ * esperaba, contrato 6.3.6 y 6.3.7) no se toca y vuelve como omitido, con la fecha de la baja y el acto que la
+ * dispuso, sea la baja anterior o posterior a la fecha de la
  * aprobación: la respuesta aprobatoria se registra igual y el pedido no queda sin respuesta. La baja de una versión se
  * pone una sola vez (la base la protege), así que el tramo conserva la que dispuso el Concedente; la fecha de la
  * aprobación queda en la respuesta del pedido.
@@ -303,14 +325,26 @@ async function desafectarEn(
   pedidoId: string | null,
   contexto: ContextoDeEscritura,
   opciones: { omitirSiYaNoRige?: boolean } = {},
-): Promise<TramoDesafectado | null> {
+): Promise<{ desafectado: TramoDesafectado } | { omitido: TramoOmitidoEnLaAprobacion }> {
   const [vigente] = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${tramoId}::bigint`, {
     ultima: true,
     bloquear: true,
   });
   if (!vigente) throw noEncontrado("Tramo", tramoId);
   if (vigente.vigenteHasta !== null) {
-    if (opciones.omitirSiYaNoRige) return null;
+    if (opciones.omitirSiYaNoRige) {
+      const bajaEl = vigente.vigenteHasta;
+      const { rows: actos } = await sql<{ acto: string | null }>`
+        select acto from red_ferroviaria.cambios
+         where recurso = ${`tramo/${tramoId}`} and tipo = 'desafectacion' and vigente_desde = ${bajaEl}::date
+         order by id desc
+         limit 1`.execute(trx);
+      const acto = actos[0]?.acto ?? null;
+      const detalle =
+        `Tramo ${tramoId} ya dado de baja el ${bajaEl}` +
+        `${acto === null ? "" : ` (${acto})`}: la aprobación no lo toca`;
+      return { omitido: { tramoId, bajaEl, acto, detalle } };
+    }
     throw tramoSinVigencia(`El tramo ${tramoId} ya dejó de regir el ${vigente.vigenteHasta}`);
   }
   if (cambio.vigenteDesde <= vigente.vigenteDesde) {
@@ -344,7 +378,7 @@ async function desafectarEn(
     despues: desafectado,
   });
   await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.tramoDesafectado, datos: desafectado });
-  return desafectado;
+  return { desafectado };
 }
 
 export type DatosDeAfectacion = DatosDelCambio & { ramal: string; kmDesde: number | string; kmHasta: number | string };
