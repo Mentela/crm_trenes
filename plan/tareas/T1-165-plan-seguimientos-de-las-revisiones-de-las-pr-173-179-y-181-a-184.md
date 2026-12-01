@@ -28,7 +28,8 @@ Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de
   - T1-169 (`modulos/red-ferroviaria`, automática): foco al cerrar la ficha tras cambiar la fecha, reintento real del dibujo del mapa y «Copiar» que vuelve a anunciar (origen #181).
   - T1-170 (`apps/web`, automática): `GET /red/situaciones` en la API falsa del e2e y la tira recorrida a 375 y 1280 px (origen #181; depende de T1-169).
   - T1-171 (`modulos/sucesos`, automática): el aviso de relojes del suceso excluye los ya alertados, pagina y no hace N+1 (origen #182).
-- `plan/decisiones.md`: el reclamo de la AC sin estado constatado (hallazgo alto de #173) queda pendiente de Lorenzo; no se resuelve.
+  - T1-172 (`modulos/sucesos`, humana): el envío de una comunicación lo registra solo el concesionario de la empresa del suceso, sin cumplimiento retroactivo sin constancia, hora con zona, datos reservados por campo y autoría inmutable (origen #180).
+- `plan/decisiones.md`: el reclamo de la AC sin estado constatado (hallazgo alto de #173) pasa a «Decisiones tomadas» con la opción A que eligió Lorenzo (queda «pendiente de constatación»); se aplica en la PR #173.
 - Ninguna tarea automática depende de una humana (T0-30 inst. 9, ADR 0012).
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
