@@ -4,7 +4,7 @@ titulo: API: exportación completa en formato abierto con la cadena de auditorí
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-56, T1-60, T1-86, T1-103, T1-126, T1-149]
+depende: [T1-56, T1-60, T1-86, T1-103, T1-126, T1-149, T1-164]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
 ---
@@ -40,3 +40,4 @@ Exponer la entrega de datos del final de la concesión: todos los esquemas expor
 
 - Creada por T0-30 (planificación de la etapa 1).
 - Ajustada por la revisión de la PR #40: depende del rol de administración de T1-86 (`plataforma/identidad`, que aprueba una persona). Pasa a `requiere_humano: true` porque las tareas `requiere_humano` son hojas (T0-30, regla 9: ninguna tarea automática depende de ellas) y porque entrega los datos personales reservados de toda la concesión. T1-84, que depende de ella, ya es `requiere_humano`.
+- Ajustada por T1-158 (2026-12-01, revisión de la PR #175): el puerto `AlmacenDeExportaciones` del módulo suma `existe(clave, version)` (T1-149); el almacén de T1-125 lo ofrece con T1-164, que se suma a `depende`.
