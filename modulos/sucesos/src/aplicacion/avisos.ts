@@ -361,7 +361,7 @@ async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | nu
 }
 
 /** SO-001 IV.3.1.4: los datos de terceros y empleados lesionados no salen a quien no es autoridad. */
-async function exigirSinDatosReservados(trx: Trx, sucesoId: string, texto: string) {
+export async function exigirSinDatosReservados(trx: Trx, sucesoId: string, texto: string) {
   if (contieneDatosReservados(texto, await datosReservados(trx, sucesoId))) {
     throw new ErrorDeDominio({
       codigo: "datos-reservados",

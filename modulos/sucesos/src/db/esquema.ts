@@ -2,13 +2,14 @@
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
 // 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
 // 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql y
-// 0014-convenios-de-pasajeros.sql y 0015-parte-y-registro.sql). `numeric`
+// 0014-convenios-de-pasajeros.sql, 0015-parte-y-registro.sql y 0016-comunicaciones-con-constancia.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
+import type { PapelDelDestino } from "../dominio/comunicaciones.ts";
 import type { MedioDeAviso, TipoDeDemanda } from "../dominio/convenios.ts";
 import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
@@ -162,6 +163,9 @@ export type TablasDeSucesos = {
     texto: string;
     /** SHA-256 del texto: la constancia de lo enviado. Ni el texto ni la huella cambian. */
     huella: string;
+    /** Destino de la derivación al que fue y su papel (0016, T1-73); null en las filas de antes. */
+    destino: Opcional<string>;
+    papel: Opcional<PapelDelDestino>;
     enviada_en: InstanteOpcional;
     constancia: Opcional<string>;
     registrado_por: string;
