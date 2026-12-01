@@ -58,6 +58,7 @@ import {
   type DatosDeSimulacro,
 } from "../dominio/planDeRespuesta.ts";
 import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
+import { rutasDeComunicaciones } from "./comunicaciones.ts";
 import { rutasDeConvenios, rutasDeDemandas } from "./convenios.ts";
 import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
 import {
@@ -287,6 +288,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDeAvisos(app, dependencias);
     rutasDeEmergencias(app, dependencias);
+
+    // --- Comunicaciones con constancia: hecho relevante, arrollamiento e informe a pasajeros (REQ-SUC-006, 026 y 028)
+
+    rutasDeComunicaciones(app, dependencias);
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 

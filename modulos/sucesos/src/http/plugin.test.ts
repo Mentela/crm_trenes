@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia, las comunicaciones con constancia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -46,6 +46,7 @@ describe("montaje del módulo", () => {
     const situacion = "sucesos.estado-de-situacion";
     const parte = "sucesos.parte-diario";
     const registro = "sucesos.registro-semestral";
+    const comunicacion = "sucesos.comunicacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
@@ -145,6 +146,10 @@ describe("montaje del módulo", () => {
       `GET /sucesos/recursos-de-auxilio ${permiso("leer", recurso)}`,
       `POST /sucesos/recursos-de-auxilio ${permiso("escribir", recurso)}`,
       `PATCH /sucesos/recursos-de-auxilio/:id ${permiso("escribir", recurso)}`,
+      `GET /sucesos/comunicaciones ${permiso("leer", comunicacion)}`,
+      `GET /sucesos/:id/comunicaciones ${permiso("leer", comunicacion)}`,
+      `POST /sucesos/:id/comunicaciones ${permiso("escribir", comunicacion)}`,
+      `GET /sucesos/comunicaciones/:id ${permiso("leer", comunicacion)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,

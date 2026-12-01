@@ -20,7 +20,7 @@ Cargar en el plan lo que dejaron las revisiones automáticas de las PR #172 (T1-
   - T1-157: la frase equivalente del 404 se corrige y la corrección queda en sus Notas.
   - T1-61: suma T1-164 a `depende` (el almacén de T1-125 tiene que poder decir si la versión existe).
   - T1-12: las Notas dejan la regla vigente (la calificación vigente a una fecha es la última **anterior** a ese día, REQ-RED-018, T1-100) sin la marca «validar con el asesor»; `docs/arquitectura.md` dice «la última anterior a ese día».
-- Tareas nuevas, todas automáticas:
+- Tareas nuevas, automáticas salvo T1-164 (humana: `plataforma/archivos` siempre la integra una persona):
   - T1-159 (`modulos/sucesos`): navegación entre las pantallas del módulo y el export `paginas` desactualizado (origen #177).
   - T1-160 (`apps/web`): migas de una página del módulo que cuelga de otra (el expediente bajo el detalle del suceso).
   - T1-161 (`apps/web`): el e2e de sucesos llega al expediente y al parte con clics, no con `page.goto` (depende de T1-159 y T1-160).
@@ -41,3 +41,4 @@ Cargar en el plan lo que dejaron las revisiones automáticas de las PR #172 (T1-
 - Creada el 2026-12-01; `hecha` al integrarse.
 - T1-164 no la pidió la revisión: el 410 de T1-149 necesita saber si la versión existe, y el almacén de T1-125 (`plataforma/archivos/src/exportaciones.ts`) solo sube, firma y borra; como es otro módulo, va en su propia tarea.
 - La miga del expediente no se puede resolver solo en `modulos/sucesos`: cada página del módulo se registra como hija directa de la raíz del módulo (`rutasDeModulos` en `apps/web/src/modulos.ts`) y suma un solo tramo, así que va en T1-160.
+- Corregida por T1-165 (2026-12-01, revisión de la PR #179): el criterio decía «todas automáticas», pero T1-164 es humana (`requiere_humano: true`, por ser de `plataforma/archivos`). Ninguna automática depende de ella: la usa T1-61, que también es humana.
