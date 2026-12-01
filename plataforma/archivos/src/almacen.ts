@@ -3,19 +3,11 @@
 // modo COMPLIANCE hasta la fecha de retención: nadie, ni la cuenta raíz, la puede borrar, sobrescribir ni acortar.
 // El almacén no guarda metadatos de negocio: cada módulo registra clave, versión y huella en su propio esquema.
 import { createHash } from "node:crypto";
-import {
-  CreateBucketCommand,
-  GetObjectCommand,
-  GetObjectLockConfigurationCommand,
-  HeadBucketCommand,
-  PutObjectCommand,
-  S3Client,
-  S3ServiceException,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { conflicto, ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ConfiguracionArchivos } from "./configuracion.ts";
-import { huellaSha256, type TipoArchivo, validarArchivo, validarClave } from "./validacion.ts";
+import { asegurarBucketConBloqueo, estadoHttp, firmarUrl } from "./s3.ts";
+import { huellaSha256, type TipoArchivo, validarArchivo, validarClaveComun } from "./validacion.ts";
 
 export type ArchivoGuardado = {
   clave: string;
@@ -49,7 +41,6 @@ export type Almacen = {
 };
 
 const DIA_MS = 24 * 60 * 60 * 1000;
-const EXPIRACION_MAXIMA_S = 60 * 60;
 const META_HUELLA = "sha256";
 
 export function crearClienteS3(config: ConfiguracionArchivos): S3Client {
@@ -61,9 +52,6 @@ export function crearClienteS3(config: ConfiguracionArchivos): S3Client {
     requestHandler: { connectionTimeout: 5_000, requestTimeout: 30_000 },
   });
 }
-
-const estadoHttp = (error: unknown) =>
-  error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 
 const huellaNoCoincide = (clave: string) =>
   new ErrorDeDominio({
@@ -79,26 +67,11 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
 
   return {
     async prepararBucket() {
-      const existe = await s3.send(new HeadBucketCommand({ Bucket })).then(
-        () => true,
-        (error: unknown) => {
-          if (estadoHttp(error) === 404) return false;
-          throw error;
-        },
-      );
-      if (!existe) await s3.send(new CreateBucketCommand({ Bucket, ObjectLockEnabledForBucket: true }));
-      // Sin bloqueo confirmado no se usa: S3 responde 404 si el bucket no lo tiene, y cualquier otra falla
-      // tampoco deja confirmarlo. La causa original viaja en `cause`.
-      const sinBloqueo = (cause?: unknown) =>
-        new Error(`El bucket ${Bucket} no tiene bloqueo de objetos: no se puede usar para evidencias`, { cause });
-      const bloqueo = await s3.send(new GetObjectLockConfigurationCommand({ Bucket })).catch((error: unknown) => {
-        throw sinBloqueo(error);
-      });
-      if (bloqueo.ObjectLockConfiguration?.ObjectLockEnabled !== "Enabled") throw sinBloqueo();
+      await asegurarBucketConBloqueo(s3, Bucket);
     },
 
     async subir({ clave, tipo, contenido }) {
-      validarClave(clave);
+      validarClaveComun(clave);
       validarArchivo({ tipo, contenido }, config);
       const tipoValido = tipo as TipoArchivo;
       const digesto = createHash("sha256").update(contenido).digest();
@@ -142,7 +115,7 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
     },
 
     async leer({ clave, version }) {
-      validarClave(clave);
+      validarClaveComun(clave);
       const respuesta = await s3
         .send(new GetObjectCommand({ Bucket, Key: clave, VersionId: version }))
         .catch((error: unknown) => {
@@ -158,19 +131,8 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
     },
 
     async urlFirmada({ clave, version, expiraEnSegundos = 300 }) {
-      validarClave(clave);
-      if (!Number.isInteger(expiraEnSegundos) || expiraEnSegundos < 1 || expiraEnSegundos > EXPIRACION_MAXIMA_S) {
-        throw new ErrorDeDominio({
-          codigo: "expiracion-invalida",
-          titulo: "Expiración inválida",
-          estado: 400,
-          detalle: `La URL dura entre 1 y ${EXPIRACION_MAXIMA_S} segundos`,
-          errores: [{ campo: "expiraEnSegundos", mensaje: `Entre 1 y ${EXPIRACION_MAXIMA_S}` }],
-        });
-      }
-      return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: clave, VersionId: version }), {
-        expiresIn: expiraEnSegundos,
-      });
+      validarClaveComun(clave);
+      return firmarUrl(s3, Bucket, { clave, version, expiraEnSegundos });
     },
   };
 }

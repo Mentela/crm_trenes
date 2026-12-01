@@ -20,6 +20,12 @@ const ejecutar = promisify(execFile);
 export const IMAGEN_MINIO =
   "cgr.dev/chainguard/minio@sha256:b9b1cce81a4a6cc9bf250e68d621cc0b9fb8ed15aefe18fcd1840525eab6a81a";
 
+/**
+ * Nombre de la clave del KMS estático del MinIO de prueba: sin KMS, MinIO no acepta cifrado del lado del servidor
+ * (SSE-S3 ni SSE-KMS), que el almacén de exportaciones exige (ADR 0015).
+ */
+export const KMS_DE_PRUEBA = "crm-pruebas";
+
 export type S3DePrueba = {
   endpoint: string;
   accessKeyId: string;
@@ -105,6 +111,8 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
       `MINIO_ROOT_USER=${accessKeyId}`,
       "--env",
       `MINIO_ROOT_PASSWORD=${secretAccessKey}`,
+      "--env",
+      `MINIO_KMS_SECRET_KEY=${KMS_DE_PRUEBA}:${randomBytes(32).toString("base64")}`,
       IMAGEN_MINIO,
       "server",
       "/data",
