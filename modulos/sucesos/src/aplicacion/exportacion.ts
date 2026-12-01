@@ -1,30 +1,35 @@
 // Exportaciones del módulo en formato abierto con las huellas verificables de @crm/db (T1-56): cada tabla del esquema
-// `sucesos` sale en un CSV o JSON y `manifiesto.json` lista la huella SHA-256 de cada archivo, que
-// `verificarExportacion` recalcula.
+// `sucesos` sale en un CSV o JSON, y `manifiesto.json` lista la huella SHA-256 de cada archivo del paquete: las tablas
+// (en `tablas`, que `verificarExportacion` recalcula) y, en `archivos`, todos, también `contenidos_de_documentos.json`
+// y los archivos de las evidencias.
 //
 // - Del módulo completo (REQ-SUC-016; técnico 8.4.1.1; contrato 7.6.5.2 y 24.3.3): sucesos, expedientes, evidencias
 //   y registros emitidos con su fecha de conservación, de lo que está en el alcance de quien la pide, sin datos
-//   personales reservados (opción por omisión de T1-56).
+//   personales reservados (opción por omisión de T1-56). De cada evidencia va solo la fila con su huella, sin el
+//   archivo. Los textos libres de comunicaciones y avisos salen como «[reservado]» salvo con el rol
+//   `datos_reservados` (Ley 25.326; `dominio/exportacion.ts`).
 // - Del expediente de un suceso para la JST u otra autoridad (REQ-SUC-017; técnico 8.4.2; contrato 7.6.4.2): sus
-//   documentos, evidencias con huella, comunicaciones y lo demás que cuelga de él, más el historial de auditoría del
-//   suceso y de cada cosa suya. Los datos reservados (Ley 25.326) salen solo con el rol `datos_reservados` (T1-86) y
-//   siempre con la autoridad y el motivo del pedido, que quedan en la auditoría.
+//   documentos, evidencias (la fila y el archivo, con su huella), comunicaciones completas y lo demás que cuelga de
+//   él. Los datos reservados (Ley 25.326) salen solo con el rol `datos_reservados` (T1-86) y siempre con la autoridad
+//   y el motivo del pedido, que quedan en la auditoría. El historial de auditoría no va todavía: el módulo no lee
+//   tablas de otro esquema y `@crm/auditoria` no expone la lectura por recursos (T1-187); lo suma T1-188.
 //
 // Alcance (contrato 7.2.10.2): cada tabla se filtra en SQL con `condicionDeAlcance` de @crm/db armada con
 // `filtroDeAlcance` del usuario, sobre sus columnas o, en las tablas hijas, sobre el suceso al que llegan por su
 // `suceso_id`. Una tabla nueva sin filtro hace fallar la exportación: quien la agrega, agrega su filtro acá. Cada
-// exportación queda auditada después de escribir los archivos.
+// exportación queda auditada después de escribir los archivos, con sus huellas y nunca los valores.
 //
 // Contenido de los documentos (REQ-SUC-016 y REQ-SUC-017): `versiones_de_documento.contenido` está marcada
 // `reservado` en su migración para toda la columna (la exportación de @crm/db no distingue filas), así que sin el rol de
 // datos reservados la tabla sale sin él. Por eso cada exportación escribe además `contenidos_de_documentos.json`, en
 // la misma foto, con el contenido de las versiones que el filtro de `versiones_de_documento` deja pasar (las de los
-// documentos no reservados; con el rol, todas), y su huella va en la respuesta y en la auditoría.
+// documentos no reservados; con el rol, todas).
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { auditar } from "@crm/auditoria";
 import {
+  ARCHIVO_DE_MANIFIESTO,
   type CondicionDeAlcance,
   condicionDeAlcance,
   enTransaccion,
@@ -37,53 +42,48 @@ import {
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import { historialExportable, type RegistroDelHistorial } from "../dominio/exportacion.ts";
+import { reservarTextosLibres, TEXTOS_LIBRES } from "../dominio/exportacion.ts";
 import { actorDe, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
+import { almacenDeEvidencias } from "./evidencias.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 export const RECURSO_DE_EXPORTACION = "sucesos.exportacion";
 
-/** Archivo del historial de auditoría en la exportación del expediente. */
-export const ARCHIVO_DEL_HISTORIAL = "historial_de_auditoria.json";
-
 /** Archivo con el contenido de las versiones de los documentos que salen en la exportación. */
 export const ARCHIVO_DE_CONTENIDOS = "contenidos_de_documentos.json";
 
-/**
- * Tablas que cuelgan de un suceso (todas guardan su `suceso_id`) y el recurso con el que se auditan sus filas
- * (`sucesos.<recurso>/<id>`), o `null` si sus cambios se auditan en otro recurso del mismo suceso.
- */
-const HIJAS_DEL_SUCESO: Record<string, string | null> = {
-  alertas_de_medida: "alerta-de-medida",
-  alertas_de_reloj_del_suceso: "alerta-de-reloj",
-  arrollamientos_del_suceso: "arrollamiento",
-  avisos_del_suceso: "aviso",
-  bienes_afectados_del_dano: null,
-  cierres_de_cruce_del_suceso: "cierre-de-cruce",
-  comunicaciones_del_suceso: "comunicacion",
-  costos_del_dano: null,
-  danos_de_terceros: "dano-de-terceros",
-  demandas_del_suceso: "demanda",
-  descargos_de_pedido: "descargo",
-  descargos_reservados: null,
-  documentos_del_suceso: "documento",
-  evidencias_del_suceso: "evidencia",
-  expedientes_del_suceso: "expediente",
-  informes_de_investigacion: "informe-de-investigacion",
-  medidas_del_suceso: "medida",
-  normalizaciones_del_suceso: "normalizacion",
-  ordenes_de_paso_del_suceso: "orden-de-paso",
-  pedidos_de_informe: "pedido-de-informe",
-  pedidos_de_informe_reservados: null,
-  personas_del_suceso: "persona",
-  relojes_del_suceso: null,
-  validaciones_de_difusion: "validacion-de-difusion",
-  vinculos_con_convenio: "vinculo-con-convenio",
-  // Las versiones y las firmas de un documento reservado tienen su propio filtro (abajo).
-  versiones_de_documento: null,
-  firmas_de_documento: "firma",
-};
+/** Tablas que cuelgan de un suceso: todas guardan su `suceso_id`. */
+const HIJAS_DEL_SUCESO = [
+  "alertas_de_medida",
+  "alertas_de_reloj_del_suceso",
+  "arrollamientos_del_suceso",
+  "avisos_del_suceso",
+  "bienes_afectados_del_dano",
+  "cierres_de_cruce_del_suceso",
+  "comunicaciones_del_suceso",
+  "costos_del_dano",
+  "danos_de_terceros",
+  "demandas_del_suceso",
+  "descargos_de_pedido",
+  "descargos_reservados",
+  "documentos_del_suceso",
+  "evidencias_del_suceso",
+  "expedientes_del_suceso",
+  "informes_de_investigacion",
+  "medidas_del_suceso",
+  "normalizaciones_del_suceso",
+  "ordenes_de_paso_del_suceso",
+  "pedidos_de_informe",
+  "pedidos_de_informe_reservados",
+  "personas_del_suceso",
+  "relojes_del_suceso",
+  "validaciones_de_difusion",
+  "vinculos_con_convenio",
+  // Las versiones y las firmas de un documento reservado tienen además su propio filtro (abajo).
+  "versiones_de_documento",
+  "firmas_de_documento",
+] as const;
 
 /** Registros de una línea con ramal (contactos, recursos de auxilio y simulacros del PRE). */
 const CON_RAMAL = ["contactos_de_emergencia", "recursos_de_auxilio", "simulacros_del_pre"] as const;
@@ -132,7 +132,7 @@ export function filtrosDeSucesos(
   const camino = [{ tabla: "sucesos", columna: "suceso_id" }] as const;
   return {
     sucesos: { condicion: raiz },
-    ...Object.fromEntries(Object.keys(HIJAS_DEL_SUCESO).map((t) => [t, { condicion: raiz, camino }])),
+    ...Object.fromEntries(HIJAS_DEL_SUCESO.map((t) => [t, { condicion: raiz, camino }])),
     versiones_de_documento: { condicion: versiones },
     firmas_de_documento: { condicion: firmas },
     ...Object.fromEntries(CON_RAMAL.map((t) => [t, { condicion: conRamal }])),
@@ -146,11 +146,26 @@ function alcanceDeLectura(usuario: Usuario): Alcance {
   return alcance;
 }
 
-const resumen = (manifiesto: Manifiesto) => ({
+/** Un archivo del paquete con su huella SHA-256: una tabla, los contenidos de los documentos o una evidencia. */
+export type ArchivoDelPaquete = {
+  archivo: string;
+  huella: string;
+  tipo: "tabla" | "contenidos" | "evidencia";
+  /** Solo en las evidencias: su id. */
+  evidenciaId?: string;
+};
+
+/** El manifiesto de @crm/db (con `tablas`, que verifica `verificarExportacion`) más todos los archivos del paquete. */
+export type ManifiestoDelPaquete = Manifiesto & { archivos: ArchivoDelPaquete[] };
+
+const resumen = (manifiesto: ManifiestoDelPaquete) => ({
   incluyeReservados: manifiesto.incluyeReservados,
   excluidos: manifiesto.excluidos,
   tablas: manifiesto.tablas.map(({ tabla, filas, huella }) => ({ tabla, filas, huella })),
+  archivos: manifiesto.archivos.map(({ archivo, huella }) => ({ archivo, huella })),
 });
+
+const sha256 = (contenido: string | Uint8Array) => createHash("sha256").update(contenido).digest("hex");
 
 /** El contenido de las versiones de documento exportadas: el archivo, cuántas versiones lleva y su huella SHA-256. */
 export type ContenidosExportados = { archivo: string; versiones: number; huella: string };
@@ -178,23 +193,114 @@ async function escribirContenidos(
   }));
   const contenido = `${JSON.stringify(versiones, null, 2)}\n`;
   await writeFile(path.join(destino, ARCHIVO_DE_CONTENIDOS), contenido, "utf8");
-  return {
-    archivo: ARCHIVO_DE_CONTENIDOS,
-    versiones: versiones.length,
-    huella: createHash("sha256").update(contenido, "utf8").digest("hex"),
+  return { archivo: ARCHIVO_DE_CONTENIDOS, versiones: versiones.length, huella: sha256(contenido) };
+}
+
+/**
+ * Ley 25.326 (arts. 2, 4 y 10): en la exportación general, sin el rol de datos reservados, reescribe el archivo de
+ * cada tabla con textos libres (`TEXTOS_LIBRES`) con esos valores como «[reservado]» y recalcula su huella.
+ */
+async function reservarTextosLibresDelPaquete(manifiesto: Manifiesto, destino: string): Promise<Manifiesto> {
+  const tablas = await Promise.all(
+    manifiesto.tablas.map(async (tabla) => {
+      const columnas = TEXTOS_LIBRES[tabla.tabla];
+      if (!columnas) return tabla;
+      const archivo = path.join(destino, tabla.archivo);
+      const reservado = reservarTextosLibres(await readFile(archivo, "utf8"), manifiesto.formato, columnas);
+      await writeFile(archivo, reservado, "utf8");
+      return { ...tabla, huella: sha256(reservado) };
+    }),
+  );
+  return { ...manifiesto, tablas };
+}
+
+type FilaDeEvidencia = { id: string; clave: string; version_archivo: string; huella: string };
+
+/** Las evidencias que salen en el expediente: las del suceso raíz que deja pasar el filtro, en orden estable. */
+async function evidenciasDelPaquete(trx: Trx, filtroDelSuceso: FiltroDeTabla | undefined) {
+  if (!filtroDelSuceso) throw new Error("sucesos no tiene filtro de exportación");
+  const { rows } = await sql<FilaDeEvidencia>`
+    select e.id, e.clave, e.version_archivo, e.huella
+    from sucesos.evidencias_del_suceso as e join sucesos.sucesos as s on s.id = e.suceso_id
+    where ${filtroDelSuceso.condicion.enAlias("s")}
+    order by e.id`.execute(trx);
+  return rows;
+}
+
+/**
+ * Escribe el archivo de cada evidencia (técnico 8.3.4 y 8.4.2: la prueba documental, con su huella) tal como está en
+ * el almacén con bloqueo de objetos. El almacén ya rechaza un contenido que no coincide con la huella que guardó al
+ * subirlo; acá se compara además con la registrada en `evidencias_del_suceso`, y si no coincide no se exporta nada.
+ */
+async function escribirEvidencias(
+  deps: DependenciasDeSucesos,
+  destino: string,
+  filas: readonly FilaDeEvidencia[],
+): Promise<ArchivoDelPaquete[]> {
+  if (filas.length === 0) return [];
+  const almacen = almacenDeEvidencias(deps);
+  const archivos: ArchivoDelPaquete[] = [];
+  for (const fila of filas) {
+    const { contenido } = await almacen.leer({ clave: fila.clave, version: fila.version_archivo });
+    const huella = sha256(contenido);
+    if (huella !== fila.huella) {
+      throw new ErrorDeDominio({
+        codigo: "evidencia-alterada",
+        titulo: "Una evidencia del expediente no coincide con su huella",
+        estado: 409,
+        detalle: fila.id,
+      });
+    }
+    // La clave termina en `<id de la evidencia>.<extensión>`: un nombre plano y único dentro del paquete.
+    const archivo = path.posix.basename(fila.clave);
+    await writeFile(path.join(destino, archivo), contenido);
+    archivos.push({ archivo, huella, tipo: "evidencia", evidenciaId: fila.id });
+  }
+  return archivos;
+}
+
+/**
+ * Reescribe `manifiesto.json` con todos los archivos del paquete y sus huellas, sin tocar lo que escribió @crm/db
+ * (sus `tablas` siguen siendo las que recalcula `verificarExportacion`).
+ */
+async function escribirManifiesto(
+  destino: string,
+  manifiesto: Manifiesto,
+  contenidos: ContenidosExportados,
+  evidencias: readonly ArchivoDelPaquete[],
+): Promise<ManifiestoDelPaquete> {
+  const completo: ManifiestoDelPaquete = {
+    ...manifiesto,
+    archivos: [
+      ...manifiesto.tablas.map(({ archivo, huella }) => ({ archivo, huella, tipo: "tabla" as const })),
+      { archivo: contenidos.archivo, huella: contenidos.huella, tipo: "contenidos" },
+      ...evidencias,
+    ],
   };
+  await writeFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), `${JSON.stringify(completo, null, 2)}\n`, "utf8");
+  return completo;
 }
 
 /** Una sola foto de la base para todo lo que se exporta. */
 const enFoto = <T>(deps: DependenciasDeSucesos, trabajo: (trx: Trx) => Promise<T>) =>
   deps.db.transaction().setIsolationLevel("repeatable read").setAccessMode("read only").execute(trabajo);
 
-export type ExportacionDelModulo = { manifiesto: Manifiesto; contenidos: ContenidosExportados };
+/** Quien tiene el rol de datos reservados (T1-86) junto a uno que permita leer. */
+const conRolDeDatosReservados = (usuario: Usuario) =>
+  tieneRol(usuario, "datos_reservados") && rolPermite(usuario, "leer");
+
+export type ExportacionDelModulo = {
+  manifiesto: ManifiestoDelPaquete;
+  contenidos: ContenidosExportados;
+  /** `completos` con el rol de datos reservados; si no, `reservados` («[reservado]»). */
+  textosLibres: "completos" | "reservados";
+};
 
 /**
  * Exporta todo el módulo que el usuario puede ver a la carpeta `destino`: un archivo por tabla y `manifiesto.json`
- * con sus huellas, más `contenidos_de_documentos.json` con el de los documentos no reservados. Sin datos personales
- * reservados. Queda auditada con el alcance, el formato y cada huella.
+ * con las huellas de todos los archivos, más `contenidos_de_documentos.json` con el de los documentos no reservados.
+ * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres, solo
+ * con el rol de datos reservados. Queda auditada con el alcance, el formato y cada huella.
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -203,21 +309,23 @@ export async function exportarSucesos(
 ): Promise<ExportacionDelModulo> {
   const alcance = alcanceDeLectura(usuario);
   const formato = opciones.formato ?? "csv";
+  const textosLibres = conRolDeDatosReservados(usuario) ? "completos" : "reservados";
   const filtros = filtrosDeSucesos(alcance);
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
-    const manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
+    let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
+    if (textosLibres === "reservados") manifiesto = await reservarTextosLibresDelPaquete(manifiesto, opciones.destino);
     const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento);
-    return { manifiesto, contenidos };
+    return { manifiesto: await escribirManifiesto(opciones.destino, manifiesto, contenidos, []), contenidos };
   });
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "exportar",
       recurso: RECURSO_DE_EXPORTACION,
-      despues: { alcance, formato, ...resumen(manifiesto), contenidos },
+      despues: { alcance, formato, textosLibres, ...resumen(manifiesto), contenidos },
     }),
   );
-  return { manifiesto, contenidos };
+  return { manifiesto, contenidos, textosLibres };
 }
 
 export type PedidoDeAutoridad = {
@@ -230,12 +338,11 @@ export type PedidoDeAutoridad = {
   formato?: FormatoDeExportacion;
 };
 
-export type HistorialExportado = { archivo: string; registros: number; huella: string };
-
 export type ExportacionDelExpediente = {
-  manifiesto: Manifiesto;
-  historial: HistorialExportado;
+  manifiesto: ManifiestoDelPaquete;
   contenidos: ContenidosExportados;
+  /** Los archivos de las evidencias del suceso, cada uno con su huella. */
+  evidencias: ArchivoDelPaquete[];
 };
 
 function validarPedido(pedido: PedidoDeAutoridad) {
@@ -256,58 +363,17 @@ function validarPedido(pedido: PedidoDeAutoridad) {
  * leer; el rol no amplía el alcance sobre el suceso, que sigue aplicando `exigir`.
  */
 function exigirRolDeDatosReservados(usuario: Usuario) {
-  if (!tieneRol(usuario, "datos_reservados") || !rolPermite(usuario, "leer")) {
+  if (!conRolDeDatosReservados(usuario)) {
     throw prohibido("Exportar los datos personales reservados exige el rol de datos reservados (Ley 25.326)");
   }
 }
 
-/** Los recursos de auditoría del suceso y de cada cosa suya, armados en SQL desde sus tablas. */
-function recursosDelSuceso(sucesoId: string) {
-  const deHijas = Object.entries(HIJAS_DEL_SUCESO)
-    .filter((entrada): entrada is [string, string] => entrada[1] !== null)
-    .map(
-      ([tabla, recurso]) =>
-        sql`select ${`sucesos.${recurso}/`} || h.id::text as recurso
-            from ${sql.table(`sucesos.${tabla}`)} as h where h.suceso_id = ${sucesoId}`,
-    );
-  return sql.join([sql`select ${`sucesos.suceso/${sucesoId}`}::text as recurso`, ...deHijas], sql` union all `);
-}
-
-/** El historial de auditoría del suceso, en el orden de la cadena. */
-async function historialDelSuceso(trx: Trx, sucesoId: string): Promise<RegistroDelHistorial[]> {
-  const { rows } = await sql<{
-    secuencia: string;
-    registrado_en: Date;
-    actor: string;
-    accion: string;
-    recurso: string;
-    antes: unknown;
-    despues: unknown;
-    huella_anterior: string;
-    huella: string;
-  }>`
-    select r.secuencia, r.registrado_en, r.actor, r.accion, r.recurso, r.antes, r.despues, r.huella_anterior, r.huella
-    from auditoria.registro as r
-    where r.recurso in (${recursosDelSuceso(sucesoId)})
-    order by r.secuencia`.execute(trx);
-  return rows.map((r) => ({
-    secuencia: Number(r.secuencia),
-    registradoEn: new Date(r.registrado_en).toISOString(),
-    actor: r.actor,
-    accion: r.accion,
-    recurso: r.recurso,
-    antes: r.antes,
-    despues: r.despues,
-    huellaAnterior: r.huella_anterior,
-    huella: r.huella,
-  }));
-}
-
 /**
  * Exporta el expediente del suceso para una autoridad a la carpeta `destino`: las tablas del esquema filtradas al
- * suceso (`manifiesto.json` con sus huellas) y `historial_de_auditoria.json` con su propia huella. Carga el suceso y
- * exige el alcance del usuario antes de armarla (404 si no lo ve); los datos reservados, solo con su rol (403). Todo
- * se lee en una sola foto de la base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas.
+ * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
+ * archivo. Los textos libres salen completos (técnico 8.4.2: el expediente entero). Carga el suceso y exige el
+ * alcance del usuario antes de armarla (404 si no lo ve); los datos reservados, solo con su rol (403). Todo se lee en
+ * una sola foto de la base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas.
  */
 export async function exportarExpedienteParaAutoridad(
   deps: DependenciasDeSucesos,
@@ -321,11 +387,10 @@ export async function exportarExpedienteParaAutoridad(
   const alcance = alcanceDeLectura(usuario);
   const formato = pedido.formato ?? "csv";
 
-  const { manifiesto, historial, contenidos } = await enFoto(deps, async (trx) => {
+  const filtros = filtrosDeSucesos(alcance, { sucesoId, incluirReservados });
+  const { exportado, contenidos, filasDeEvidencias } = await enFoto(deps, async (trx) => {
     await sucesoAutorizado(trx, usuario, "leer", sucesoId);
-    const registros = historialExportable(await historialDelSuceso(trx, sucesoId));
-    const filtros = filtrosDeSucesos(alcance, { sucesoId, incluirReservados });
-    const manifiesto = await exportarEsquema(trx, {
+    const exportado = await exportarEsquema(trx, {
       esquema: "sucesos",
       destino: pedido.destino,
       formato,
@@ -333,15 +398,11 @@ export async function exportarExpedienteParaAutoridad(
       filtros,
     });
     const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
-    const contenido = `${JSON.stringify(registros, null, 2)}\n`;
-    await writeFile(path.join(pedido.destino, ARCHIVO_DEL_HISTORIAL), contenido, "utf8");
-    const historial: HistorialExportado = {
-      archivo: ARCHIVO_DEL_HISTORIAL,
-      registros: registros.length,
-      huella: createHash("sha256").update(contenido, "utf8").digest("hex"),
-    };
-    return { manifiesto, historial, contenidos };
+    return { exportado, contenidos, filasDeEvidencias: await evidenciasDelPaquete(trx, filtros.sucesos) };
   });
+  // Los archivos del almacén no cambian (bloqueo de objetos en modo compliance): se leen fuera de la foto.
+  const evidencias = await escribirEvidencias(deps, pedido.destino, filasDeEvidencias);
+  const manifiesto = await escribirManifiesto(pedido.destino, exportado, contenidos, evidencias);
 
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeSucesos>(trx, {
@@ -354,10 +415,9 @@ export async function exportarExpedienteParaAutoridad(
         motivo: pedido.motivo.trim(),
         formato,
         ...resumen(manifiesto),
-        historial,
         contenidos,
       },
     }),
   );
-  return { manifiesto, historial, contenidos };
+  return { manifiesto, contenidos, evidencias };
 }

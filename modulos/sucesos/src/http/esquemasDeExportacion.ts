@@ -9,7 +9,10 @@ export const erroresDeExportacion = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer, o pide datos reservados sin el rol de datos reservados"),
   404: problema("No existe o es de otra empresa, línea o ramal"),
+  409: problema("Una evidencia del expediente no coincide con su huella"),
   422: problema("Falta registrar la autoridad o el motivo del pedido"),
+  429: problema("Ya hay una exportación del módulo en curso"),
+  503: problema("Hay evidencias que exportar y el almacén de archivos no está configurado"),
 } as const;
 
 const formato = { type: "string", enum: ["csv", "json"], default: "csv" } as const;
@@ -73,13 +76,35 @@ const manifiesto = {
         credenciales: { type: "array", items: { type: "string" } },
       },
     },
+    archivos: {
+      type: "array",
+      description:
+        "Todos los archivos del paquete con su huella SHA-256 (las tablas, `contenidos_de_documentos.json` y, en el " +
+        "expediente, los archivos de las evidencias), salvo el propio `manifiesto.json`",
+      items: {
+        type: "object",
+        properties: {
+          archivo: { type: "string" },
+          huella: { type: "string" },
+          tipo: { type: "string", enum: ["tabla", "contenidos", "evidencia"] },
+          evidenciaId: { type: "string" },
+        },
+      },
+    },
   },
 } as const;
 
 const archivos = {
   type: "array",
-  description: "Cada archivo con su contenido en UTF-8, `manifiesto.json` incluido",
-  items: { type: "object", properties: { archivo: { type: "string" }, contenido: { type: "string" } } },
+  description: "Cada archivo con su contenido (en UTF-8; los de las evidencias, en base64), `manifiesto.json` incluido",
+  items: {
+    type: "object",
+    properties: {
+      archivo: { type: "string" },
+      contenido: { type: "string" },
+      codificacion: { type: "string", enum: ["utf8", "base64"] },
+    },
+  },
 } as const;
 
 const contenidos = {
@@ -94,7 +119,18 @@ const instante = { type: "string", description: "ISO 8601 con zona horaria" } as
 
 export const exportacionDelModulo = {
   type: "object",
-  properties: { generadaEn: instante, manifiesto, contenidos, archivos },
+  properties: {
+    generadaEn: instante,
+    manifiesto,
+    contenidos,
+    textosLibres: {
+      type: "string",
+      enum: ["completos", "reservados"],
+      description:
+        "Los textos libres de comunicaciones y avisos: completos con el rol `datos_reservados`; si no, «[reservado]»",
+    },
+    archivos,
+  },
 } as const;
 
 export const exportacionDelExpediente = {
@@ -102,12 +138,20 @@ export const exportacionDelExpediente = {
   properties: {
     generadaEn: instante,
     manifiesto,
-    historial: {
-      type: "object",
-      description: "El historial de auditoría del suceso: su archivo, cuántos registros tiene y su huella SHA-256",
-      properties: { archivo: { type: "string" }, registros: { type: "integer" }, huella: { type: "string" } },
-    },
     contenidos,
+    evidencias: {
+      type: "array",
+      description: "El archivo de cada evidencia del suceso con su huella SHA-256 (también en el manifiesto)",
+      items: {
+        type: "object",
+        properties: {
+          archivo: { type: "string" },
+          huella: { type: "string" },
+          tipo: { type: "string", enum: ["evidencia"] },
+          evidenciaId: { type: "string" },
+        },
+      },
+    },
     archivos,
   },
 } as const;

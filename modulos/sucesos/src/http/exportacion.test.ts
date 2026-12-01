@@ -1,7 +1,10 @@
 // Exportación del expediente de un suceso para la JST u otra autoridad (REQ-SUC-017; técnico 8.4.2; contrato 7.6.4.2)
 // y del módulo completo en formato abierto con sus huellas verificables (REQ-SUC-016; técnico 8.4.1.1; contrato
 // 7.6.5.2), con la exportación de @crm/db (T1-56). Contra PostgreSQL y S3 reales (ADR 0006) con `fastify.inject`.
-// Datos de dos empresas y dos ramales: nadie recibe lo de otra empresa ni lo de otro ramal, tampoco en las tablas hijas.
+// Datos de dos empresas y dos ramales: nadie recibe lo de otra empresa ni lo de otro ramal, tampoco en las tablas hijas,
+// en los contenidos de los documentos ni en los archivos de las evidencias. `manifiesto.json` lista todos los archivos
+// del paquete con su huella. Las evidencias: en el expediente, la fila y el archivo; en la general, solo la fila. Los
+// textos libres (Ley 25.326): completos en el expediente; en la general, «[reservado]» salvo con el rol.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,6 +27,9 @@ const CONDUCTOR = "Juan Pérez Exportado";
 const LEGAJO = "L-7741";
 const TESTIGO = "Pedro Ibáñez Exportado";
 const COMISARIA = "Comisaría 3ra de Tucumán, sumario 4411";
+/** Textos libres: el de la comunicación del hecho relevante se arma con el suceso; el destinatario del aviso, a mano. */
+const DESTINATARIO_DEL_AVISO = "Oficial Marta Gómez Exportada, Comisaría 3ra";
+const RESERVADO = "[reservado]";
 
 const A = concesionarioDe("exp-suc-a");
 const B = concesionarioDe("exp-suc-b");
@@ -79,7 +85,7 @@ const datosDelSuceso = (ramal: string, km: number) => ({
 
 type Cargado = {
   id: string;
-  evidencia: { id: string; huella: string };
+  evidencia: { id: string; huella: string; archivo: Uint8Array };
   denuncia: string;
   testigo: string;
   comunicaciones: string[];
@@ -135,25 +141,42 @@ async function cargar(usuario: Usuario, ramal: "c3" | "c14"): Promise<Cargado> {
     }),
     201,
   );
+  await ok(
+    pedir(usuario, "POST", `/sucesos/${id}/avisos`, {
+      tipo: "derivacion",
+      destino: "policia",
+      destinatario: DESTINATARIO_DEL_AVISO,
+      canal: "telefono",
+      enviadoEn: "2027-07-08T06:20:00-03:00",
+      texto: "Pedrada al parabrisas del Tren 2045. Se solicita presencia policial.",
+    }),
+    201,
+  );
   return {
     id,
-    evidencia: { id: evidencia.id, huella: evidencia.huella },
+    evidencia: { id: evidencia.id, huella: evidencia.huella, archivo },
     denuncia: denuncia.id,
     testigo: testigo.id,
     comunicaciones: enviada.envios.map((e: { id: string }) => e.id),
   };
 }
 
-type Archivo = { archivo: string; contenido: string };
+type Archivo = { archivo: string; contenido: string; codificacion: "utf8" | "base64" };
+type ArchivoDelManifiesto = { archivo: string; huella: string; tipo: string; evidenciaId?: string };
 type Exportacion = {
   manifiesto: {
     incluyeReservados: boolean;
     tablas: { tabla: string; archivo: string; filas: number; huella: string }[];
     excluidos: { tablas: string[]; columnas: string[] };
+    archivos: ArchivoDelManifiesto[];
   };
-  historial?: { archivo: string; registros: number; huella: string };
+  textosLibres?: "completos" | "reservados";
+  evidencias?: ArchivoDelManifiesto[];
   archivos: Archivo[];
 };
+
+const bytesDe = ({ contenido, codificacion }: Archivo) =>
+  codificacion === "base64" ? Buffer.from(contenido, "base64") : Buffer.from(contenido, "utf8");
 
 /** Las filas de una tabla de una exportación en JSON. */
 const filas = (exportacion: Exportacion, tabla: string): Record<string, string | null>[] => {
@@ -162,21 +185,56 @@ const filas = (exportacion: Exportacion, tabla: string): Record<string, string |
   return JSON.parse(archivo.contenido);
 };
 
-/** Escribe los archivos recibidos en una carpeta y verifica sus huellas con el manifiesto. */
+/**
+ * Escribe los archivos recibidos en una carpeta y verifica sus huellas: las tablas con `verificarExportacion` de
+ * @crm/db y, además, que `manifiesto.json` liste todos los archivos del paquete (y solo esos) con su huella.
+ */
 async function verificarRecibida(exportacion: Exportacion) {
+  const recibido = exportacion.archivos.find((a) => a.archivo === "manifiesto.json");
+  expect(recibido).toBeDefined();
+  const manifiesto = JSON.parse(recibido?.contenido ?? "{}") as Exportacion["manifiesto"];
+  expect(manifiesto.archivos).toEqual(exportacion.manifiesto.archivos);
+  expect(manifiesto.archivos.map((a) => a.archivo).sort()).toEqual(
+    exportacion.archivos
+      .map((a) => a.archivo)
+      .filter((a) => a !== "manifiesto.json")
+      .sort(),
+  );
+  for (const archivo of exportacion.archivos) {
+    if (archivo.archivo === "manifiesto.json") continue;
+    expect(manifiesto.archivos.find((a) => a.archivo === archivo.archivo)?.huella, archivo.archivo).toBe(
+      sha256(bytesDe(archivo)),
+    );
+  }
   const carpeta = await mkdtemp(path.join(tmpdir(), "crm-sucesos-recibida-"));
   try {
-    for (const { archivo, contenido } of exportacion.archivos) await writeFile(path.join(carpeta, archivo), contenido);
+    for (const archivo of exportacion.archivos) await writeFile(path.join(carpeta, archivo.archivo), bytesDe(archivo));
     return await verificarExportacion(carpeta);
   } finally {
     await rm(carpeta, { recursive: true, force: true });
   }
 }
 
-/** Ningún archivo de la exportación tiene filas de sucesos fuera de `permitidos`, ni de otra empresa. */
-function soloDe(exportacion: Exportacion, permitidos: readonly string[], empresa: string) {
-  for (const { archivo, contenido } of exportacion.archivos) {
-    if (archivo === "manifiesto.json" || archivo === exportacion.historial?.archivo) continue;
+/** Los ids de un suceso cargado y de lo que cuelga de él. */
+const idsDe = (c: Cargado) => [c.id, c.evidencia.id, c.denuncia, c.testigo, ...c.comunicaciones];
+
+/**
+ * Ningún archivo de la exportación tiene filas de sucesos fuera de `permitidos`, ni de otra empresa; y ningún archivo
+ * (tampoco los contenidos de los documentos, el manifiesto ni los de las evidencias) nombra algo de los `ajenos`.
+ */
+function soloDe(
+  exportacion: Exportacion,
+  permitidos: readonly string[],
+  empresa: string,
+  ajenos: readonly Cargado[] = [],
+) {
+  const todo = exportacion.archivos.map((a) => `${a.archivo}\n${a.contenido}`).join("\n");
+  for (const ajeno of ajenos) {
+    for (const id of idsDe(ajeno)) expect(todo, id).not.toContain(id);
+    expect(todo).not.toContain(base64(ajeno.evidencia.archivo));
+  }
+  for (const { archivo, contenido, codificacion } of exportacion.archivos) {
+    if (archivo === "manifiesto.json" || codificacion === "base64") continue;
     for (const fila of JSON.parse(contenido) as Record<string, string | null>[]) {
       if (archivo === "sucesos.json") expect(permitidos, archivo).toContain(fila.id);
       if ("suceso_id" in fila) expect(permitidos, archivo).toContain(fila.suceso_id);
@@ -212,7 +270,7 @@ beforeAll(async () => {
 afterAll(() => entorno?.cerrar());
 
 describe("exportación del expediente para una autoridad", () => {
-  it("REQ-SUC-017: incluye los documentos, las evidencias con huella, las comunicaciones y el historial de auditoría del suceso, sin datos reservados, y queda auditada con la autoridad y el motivo", async () => {
+  it("REQ-SUC-017: incluye los documentos, las evidencias con su archivo y su huella, las comunicaciones y los avisos con sus textos completos, sin datos reservados, con todos los archivos en el manifiesto, y queda auditada con la autoridad y el motivo", async () => {
     const r = await pedir(A, "POST", `/sucesos/${a3.id}/exportacion`, PEDIDO_DE_LA_JST);
     expect(r.statusCode, r.body).toBe(200);
     expect(r.headers["cache-control"]).toBe("no-store");
@@ -230,23 +288,30 @@ describe("exportación del expediente para una autoridad", () => {
     );
     // Las versiones de un documento reservado no salen sin el rol: ni su contenido ni su huella.
     expect(filas(exportacion, "versiones_de_documento")).toEqual([]);
-    soloDe(exportacion, [a3.id], A.empresa);
+    soloDe(exportacion, [a3.id], A.empresa, [a14, b3]);
+
+    // La evidencia va con su archivo, tal como se cargó, y su huella en el manifiesto y en la respuesta.
+    const [evidencia] = exportacion.evidencias ?? [];
+    expect(exportacion.evidencias).toHaveLength(1);
+    expect(evidencia).toMatchObject({ evidenciaId: a3.evidencia.id, huella: a3.evidencia.huella, tipo: "evidencia" });
+    const archivo = exportacion.archivos.find((a) => a.archivo === evidencia?.archivo);
+    expect(archivo?.codificacion).toBe("base64");
+    expect(archivo && bytesDe(archivo).equals(Buffer.from(a3.evidencia.archivo))).toBe(true);
+    expect(exportacion.manifiesto.archivos).toEqual(expect.arrayContaining([evidencia]));
+
+    // manifiesto.json lista todos los archivos del paquete con su huella, también los contenidos de los documentos.
+    expect(exportacion.manifiesto.archivos.map((a) => a.archivo)).toContain("contenidos_de_documentos.json");
     expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
 
-    // El historial: el alta del suceso y de lo que cuelga de él, con la huella de cada registro de la cadena.
-    const archivo = exportacion.archivos.find((a) => a.archivo === exportacion.historial?.archivo);
-    expect(archivo).toBeDefined();
-    expect(exportacion.historial?.huella).toBe(sha256(archivo?.contenido ?? ""));
-    const historial = JSON.parse(archivo?.contenido ?? "[]") as { recurso: string; accion: string; huella: string }[];
-    expect(exportacion.historial?.registros).toBe(historial.length);
-    const recursos = historial.map((h) => h.recurso);
-    expect(recursos).toContain(`sucesos.suceso/${a3.id}`);
-    expect(recursos).toContain(`sucesos.evidencia/${a3.evidencia.id}`);
-    expect(recursos).toContain(`sucesos.documento/${a3.denuncia}`);
-    for (const c of a3.comunicaciones) expect(recursos).toContain(`sucesos.comunicacion/${c}`);
-    expect(recursos).toContain(`sucesos.persona/${a3.testigo}`);
-    for (const otro of [a14, b3]) expect(recursos.join("\n")).not.toContain(otro.id);
-    for (const h of historial) expect(h.huella).toMatch(/^[0-9a-f]{64}$/);
+    // Los textos libres salen completos: la autoridad pidió el expediente con su motivo y queda auditado.
+    for (const c of filas(exportacion, "comunicaciones_del_suceso")) {
+      expect(c.texto).not.toBe(RESERVADO);
+      expect(c.texto).toContain("Tren 2045");
+    }
+    expect(filas(exportacion, "avisos_del_suceso").map((a) => a.destinatario)).toContain(DESTINATARIO_DEL_AVISO);
+
+    // Sin el historial de auditoría por ahora: el módulo no lee tablas de otro esquema (lo suma T1-188).
+    expect(exportacion.archivos.map((a) => a.archivo)).not.toContain("historial_de_auditoria.json");
 
     const [auditada] = await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar");
     expect(auditada).toMatchObject({
@@ -255,23 +320,9 @@ describe("exportación del expediente para una autoridad", () => {
         autoridad: PEDIDO_DE_LA_JST.autoridad,
         motivo: PEDIDO_DE_LA_JST.motivo,
         incluyeReservados: false,
-        historial: { huella: exportacion.historial?.huella },
+        archivos: expect.arrayContaining([{ archivo: evidencia?.archivo, huella: a3.evidencia.huella }]),
       },
     });
-  });
-
-  it("REQ-SUC-017: el historial de auditoría que se exporta no contiene valores reservados, tampoco con el rol", async () => {
-    const r = await pedir(A_RESERVADOS, "POST", `/sucesos/${a3.id}/exportacion`, {
-      ...PEDIDO_DE_LA_JST,
-      incluirReservados: true,
-    });
-    expect(r.statusCode, r.body).toBe(200);
-    const exportacion = r.json() as Exportacion;
-    const historial = exportacion.archivos.find((a) => a.archivo === exportacion.historial?.archivo)?.contenido;
-    expect(historial).toBeDefined();
-    for (const reservado of [CONDUCTOR, LEGAJO, TESTIGO, COMISARIA, sha256(CONDUCTOR), sha256(TESTIGO)]) {
-      expect(historial).not.toContain(reservado);
-    }
   });
 
   it("REQ-SUC-017: con el rol de datos reservados incluye las personas y los documentos reservados, y lo audita", async () => {
@@ -293,7 +344,7 @@ describe("exportación del expediente para una autoridad", () => {
     const [version] = filas(exportacion, "versiones_de_documento");
     expect(version).toMatchObject({ documento_id: a3.denuncia });
     expect(version?.contenido).toContain(COMISARIA);
-    soloDe(exportacion, [a3.id], A.empresa);
+    soloDe(exportacion, [a3.id], A.empresa, [a14, b3]);
     expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
 
     const auditadas = await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar");
@@ -340,17 +391,34 @@ describe("exportación del expediente para una autoridad", () => {
     }
     expect(await auditoriaDe(`sucesos.suceso/${b3.id}`, "exportar")).toEqual([]);
   });
+
+  it("REQ-SUC-017: quien solo ve un ramal recibe el expediente de un suceso suyo sin nada del otro ramal ni de la otra empresa, tampoco en los contenidos, el manifiesto ni las evidencias", async () => {
+    for (const [usuario, suceso, empresa, ajenos] of [
+      [A_C3, a3, A.empresa, [a14, b3]],
+      [B, b3, B.empresa, [a3, a14]],
+    ] as const) {
+      const exportacion = (await ok(
+        pedir(usuario, "POST", `/sucesos/${suceso.id}/exportacion`, PEDIDO_DE_LA_JST),
+      )) as Exportacion;
+      expect(exportacion.evidencias?.map((e) => e.evidenciaId)).toEqual([suceso.evidencia.id]);
+      soloDe(exportacion, [suceso.id], empresa, ajenos);
+      expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
+    }
+  });
 });
 
 describe("exportación completa del módulo", () => {
   it("REQ-SUC-016: incluye sucesos, expedientes, evidencias y registros emitidos con huellas verificables, solo del alcance de quien la pide (también en las tablas hijas) y sin datos reservados", async () => {
-    const escenarios: [Usuario, Cargado[], string][] = [
-      [A, [a3, a14], A.empresa],
-      [A_C3, [a3], A.empresa],
-      [B, [b3], B.empresa],
+    const escenarios: [Usuario, Cargado[], string, Cargado[]][] = [
+      [A, [a3, a14], A.empresa, [b3]],
+      [A_C3, [a3], A.empresa, [a14, b3]],
+      [B, [b3], B.empresa, [a3, a14]],
     ];
-    for (const [usuario, propios, empresa] of escenarios) {
-      const exportacion = (await ok(pedir(usuario, "GET", "/sucesos/exportacion?formato=json"))) as Exportacion;
+    for (const [usuario, propios, empresa, ajenos] of escenarios) {
+      const r = await pedir(usuario, "GET", "/sucesos/exportacion?formato=json");
+      expect(r.statusCode, r.body).toBe(200);
+      expect(r.headers["cache-control"]).toBe("no-store");
+      const exportacion = r.json() as Exportacion;
       const ids = propios.map((p) => p.id).sort();
       expect(
         filas(exportacion, "sucesos")
@@ -379,7 +447,24 @@ describe("exportación completa del módulo", () => {
           .sort(),
       ).toEqual(propios.map((p) => p.denuncia).sort());
       for (const fila of filas(exportacion, "sucesos")) expect(fila.conservar_hasta).toBe("2087-02-28");
-      soloDe(exportacion, ids, empresa);
+      soloDe(exportacion, ids, empresa, ajenos);
+
+      // De las evidencias va solo la fila con su huella: ningún archivo de evidencia.
+      expect(exportacion.archivos.filter((a) => a.codificacion === "base64")).toEqual([]);
+      expect(exportacion.manifiesto.archivos.filter((a) => a.tipo === "evidencia")).toEqual([]);
+      for (const p of propios) {
+        expect(exportacion.archivos.map((a) => a.contenido).join("\n")).not.toContain(base64(p.evidencia.archivo));
+      }
+
+      // Sin el rol de datos reservados, los textos libres de comunicaciones y avisos salen como «[reservado]».
+      expect(exportacion.textosLibres).toBe("reservados");
+      const comunicaciones = filas(exportacion, "comunicaciones_del_suceso");
+      expect(comunicaciones.length).toBeGreaterThan(0);
+      for (const c of comunicaciones) expect([c.asunto, c.texto]).toEqual([RESERVADO, RESERVADO]);
+      const avisos = filas(exportacion, "avisos_del_suceso").filter((a) => a.destinatario !== null);
+      expect(avisos).toHaveLength(propios.length);
+      for (const a of avisos) expect(a.destinatario).toBe(RESERVADO);
+      expect(exportacion.archivos.map((a) => a.contenido).join("\n")).not.toContain(DESTINATARIO_DEL_AVISO);
 
       // Sin datos reservados: ni las personas, ni el contenido ni la huella de los documentos reservados.
       expect(exportacion.manifiesto.incluyeReservados).toBe(false);
@@ -398,7 +483,50 @@ describe("exportación completa del módulo", () => {
     expect(auditadas.map((a) => a.actor)).toEqual(
       expect.arrayContaining([`usuario:${A.id}`, `usuario:${A_C3.id}`, `usuario:${B.id}`]),
     );
-    expect(auditadas.at(-1)?.despues).toMatchObject({ incluyeReservados: false, formato: "json" });
+    expect(auditadas.at(-1)?.despues).toMatchObject({
+      incluyeReservados: false,
+      formato: "json",
+      textosLibres: "reservados",
+    });
+  });
+
+  it("REQ-SUC-016: con el rol de datos reservados, los textos libres salen completos, siempre del alcance de quien la pide y sin las tablas reservadas", async () => {
+    const r = await pedir(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json");
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    const exportacion = r.json() as Exportacion;
+    expect(exportacion.textosLibres).toBe("completos");
+    expect(exportacion.manifiesto.incluyeReservados).toBe(false);
+    expect(exportacion.archivos.map((a) => a.archivo)).not.toContain("personas_del_suceso.json");
+    expect(filas(exportacion, "avisos_del_suceso").map((a) => a.destinatario)).toEqual(
+      expect.arrayContaining([DESTINATARIO_DEL_AVISO]),
+    );
+    for (const c of filas(exportacion, "comunicaciones_del_suceso")) expect(c.texto).not.toBe(RESERVADO);
+    soloDe(exportacion, [a3.id, a14.id], A.empresa, [b3]);
+    expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
+    const auditadas = await auditoriaDe("sucesos.exportacion", "exportar");
+    expect(auditadas.at(-1)).toMatchObject({
+      actor: `usuario:${A_RESERVADOS.id}`,
+      despues: { textosLibres: "completos" },
+    });
+  });
+
+  it("REQ-SUC-016: en CSV, sin el rol, los textos libres también salen como «[reservado]» y las huellas se verifican", async () => {
+    const exportacion = (await ok(pedir(A, "GET", "/sucesos/exportacion"))) as Exportacion;
+    const avisos = exportacion.archivos.find((a) => a.archivo === "avisos_del_suceso.csv")?.contenido ?? "";
+    expect(avisos).toContain(RESERVADO);
+    expect(avisos).not.toContain(DESTINATARIO_DEL_AVISO);
+    expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
+  });
+
+  it("REQ-SUC-016: corre de a una por proceso: mientras hay otra en curso responde 429", async () => {
+    const respuestas = await Promise.all([
+      pedir(A, "GET", "/sucesos/exportacion?formato=json"),
+      pedir(B, "GET", "/sucesos/exportacion?formato=json"),
+    ]);
+    expect(respuestas.map((r) => r.statusCode).sort()).toEqual([200, 429]);
+    expect(respuestas.find((r) => r.statusCode === 429)?.headers["retry-after"]).toBe("30");
+    expect((await pedir(B, "GET", "/sucesos/exportacion?formato=json")).statusCode).toBe(200);
   });
 
   it("REQ-SUC-016: en CSV, quien ve toda la concesión recibe los sucesos de las dos empresas y las huellas se verifican", async () => {

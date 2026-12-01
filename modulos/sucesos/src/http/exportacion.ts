@@ -2,14 +2,18 @@
 // y el módulo completo en formato abierto con sus huellas (REQ-SUC-016). Las monta `crearPluginDeSucesos`. Cada ruta
 // declara `config.permiso` (ADR 0004: solo mira el rol); el caso de uso carga el suceso y aplica el alcance (contrato
 // 7.2.10.2), exige el rol de datos reservados si se piden y audita. Los archivos se escriben en una carpeta temporal
-// que se borra al responder.
+// que se borra al responder; cada uno vuelve con su contenido en UTF-8, salvo los de las evidencias, en base64. Las
+// dos respuestas llevan `cache-control: no-store` (pueden llevar datos personales, Ley 25.326), y la exportación
+// general corre de a una por proceso: arma el módulo entero en memoria y en disco.
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ARCHIVO_DE_MANIFIESTO, type FormatoDeExportacion } from "@crm/db";
 import { usuarioDe } from "@crm/identidad";
+import { ErrorDeDominio } from "@crm/nucleo";
 import type { FastifyInstance } from "fastify";
 import {
+  type ArchivoDelPaquete,
   type DependenciasDeSucesos,
   exportarExpedienteParaAutoridad,
   exportarSucesos,
@@ -27,19 +31,23 @@ import {
 
 const TAGS = ["Sucesos · exportación"];
 
-/** Corre `trabajo` con una carpeta temporal y devuelve, además, el contenido de los archivos que escribió. */
-async function enCarpetaTemporal<T>(
+type ArchivoDevuelto = { archivo: string; contenido: string; codificacion: "utf8" | "base64" };
+
+/** Corre `trabajo` con una carpeta temporal y devuelve, además, el contenido de cada archivo del paquete. */
+async function enCarpetaTemporal<T extends { manifiesto: { archivos: ArchivoDelPaquete[] } }>(
   trabajo: (destino: string) => Promise<T>,
-  nombres: (resultado: T) => string[],
-): Promise<{ resultado: T; archivos: { archivo: string; contenido: string }[] }> {
+): Promise<{ resultado: T; archivos: ArchivoDevuelto[] }> {
   const destino = await mkdtemp(path.join(tmpdir(), "crm-sucesos-"));
   try {
     const resultado = await trabajo(destino);
+    const nombres = [...resultado.manifiesto.archivos, { archivo: ARCHIVO_DE_MANIFIESTO, tipo: "manifiesto" as const }];
     const archivos = await Promise.all(
-      nombres(resultado).map(async (archivo) => ({
-        archivo,
-        contenido: await readFile(path.join(destino, archivo), "utf8"),
-      })),
+      nombres.map(async ({ archivo, tipo }): Promise<ArchivoDevuelto> => {
+        const contenido = await readFile(path.join(destino, archivo));
+        return tipo === "evidencia"
+          ? { archivo, contenido: contenido.toString("base64"), codificacion: "base64" }
+          : { archivo, contenido: contenido.toString("utf8"), codificacion: "utf8" };
+      }),
     );
     return { resultado, archivos };
   } finally {
@@ -47,8 +55,12 @@ async function enCarpetaTemporal<T>(
   }
 }
 
+/** Exportaciones generales que corren a la vez en este proceso. */
+const MAXIMO_DE_EXPORTACIONES_GENERALES = 1;
+
 export function rutasDeExportacion(app: FastifyInstance, dependencias: DependenciasDeSucesos) {
   const ahora = () => (dependencias.reloj?.ahora() ?? new Date()).toISOString();
+  let generalesEnCurso = 0;
 
   app.get<{ Querystring: { formato?: FormatoDeExportacion } }>(
     "/sucesos/exportacion",
@@ -59,24 +71,36 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
         description:
           "Un archivo CSV o JSON por tabla (sucesos, expedientes, documentos, evidencias, comunicaciones, avisos, " +
           "plan de respuesta y registros emitidos, cada uno con su fecha de conservación) y `manifiesto.json` con " +
-          "la huella SHA-256 de cada archivo. Solo lo que está en el alcance del usuario, sin datos personales " +
-          "reservados; queda auditada.",
+          "la huella SHA-256 de cada archivo. De las evidencias, solo la fila con su huella, sin el archivo. Solo lo " +
+          "que está en el alcance del usuario, sin datos personales reservados; los textos libres de comunicaciones " +
+          "y avisos salen como «[reservado]» salvo con el rol `datos_reservados` (Ley 25.326). Queda auditada. " +
+          "Corre de a una por proceso: si ya hay otra en curso responde 429.",
         tags: TAGS,
         querystring: consultaDeExportacionDelModulo,
         response: { 200: exportacionDelModulo, ...erroresDeExportacion },
       },
     },
-    async (request) => {
-      const { resultado, archivos } = await enCarpetaTemporal(
-        (destino) =>
+    async (request, reply) => {
+      if (generalesEnCurso >= MAXIMO_DE_EXPORTACIONES_GENERALES) {
+        reply.header("retry-after", "30");
+        throw new ErrorDeDominio({
+          codigo: "exportacion-en-curso",
+          titulo: "Ya hay una exportación del módulo en curso",
+          estado: 429,
+          detalle: "Volvé a pedirla cuando termine",
+        });
+      }
+      generalesEnCurso++;
+      try {
+        const { resultado, archivos } = await enCarpetaTemporal((destino) =>
           exportarSucesos(dependencias, usuarioDe(request), { destino, formato: request.query.formato ?? "csv" }),
-        ({ manifiesto, contenidos }) => [
-          ...manifiesto.tablas.map((t) => t.archivo),
-          ARCHIVO_DE_MANIFIESTO,
-          contenidos.archivo,
-        ],
-      );
-      return { generadaEn: ahora(), ...resultado, archivos };
+        );
+        // Puede llevar textos libres completos (con el rol de datos reservados): que no quede en ningún caché.
+        reply.header("cache-control", "no-store");
+        return { generadaEn: ahora(), ...resultado, archivos };
+      } finally {
+        generalesEnCurso--;
+      }
     },
   );
 
@@ -87,9 +111,9 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
       schema: {
         summary: "Exporta el expediente del suceso para la JST u otra autoridad (REQ-SUC-017)",
         description:
-          "Todos sus documentos, evidencias con huella, comunicaciones y lo demás que cuelga del suceso, en un " +
-          "archivo por tabla con `manifiesto.json`, más `historial_de_auditoria.json` con el historial de auditoría " +
-          "del suceso (sin valores reservados) y su huella. Registra la autoridad y el motivo, y queda auditada. " +
+          "Todos sus documentos, evidencias (la fila y el archivo, en base64), comunicaciones completas y lo demás " +
+          "que cuelga del suceso, en un archivo por tabla, con `manifiesto.json` y la huella SHA-256 de cada " +
+          "archivo. Registra la autoridad y el motivo, y queda auditada. " +
           "`incluirReservados` suma los datos personales reservados (Ley 25.326) y exige el rol `datos_reservados` " +
           "(403 sin él).",
         tags: TAGS,
@@ -99,18 +123,11 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
       },
     },
     async (request, reply) => {
-      const { resultado, archivos } = await enCarpetaTemporal(
-        (destino) =>
-          exportarExpedienteParaAutoridad(dependencias, usuarioDe(request), request.params.id, {
-            ...request.body,
-            destino,
-          }),
-        ({ manifiesto, historial, contenidos }) => [
-          ...manifiesto.tablas.map((t) => t.archivo),
-          ARCHIVO_DE_MANIFIESTO,
-          historial.archivo,
-          contenidos.archivo,
-        ],
+      const { resultado, archivos } = await enCarpetaTemporal((destino) =>
+        exportarExpedienteParaAutoridad(dependencias, usuarioDe(request), request.params.id, {
+          ...request.body,
+          destino,
+        }),
       );
       // Puede llevar datos personales reservados: que no quede en ningún caché.
       reply.header("cache-control", "no-store");
