@@ -58,7 +58,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: En la TdP; —
 - Criterio de aceptación: El inventario inicial se congela en una versión fechada con la huella de su contenido y las constancias de firma de las tres partes; después de congelado no se puede modificar (los cambios posteriores crean versiones nuevas del inventario vivo) y la verificación recalcula la huella y detecta una alteración
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-007 · Línea de base de los dos primeros años
 
@@ -67,7 +67,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: 2 años desde la TdP; las sanciones del anexo IV solo por deterioro respecto del inventario inicial
 - Criterio de aceptación: Dado un bien y una fecha, el sistema devuelve su estado en el inventario inicial congelado y el estado actual, y marca como «deterioro respecto del inicio» solo un estado peor; un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro respecto del inicio queda señalado como no sancionable con la cita del 9.6.7
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-008 · Alcance territorial limitado al anexo I
 
