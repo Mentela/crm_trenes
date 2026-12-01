@@ -4,7 +4,7 @@ titulo: API: pasar el almacén de archivos a los plugins de bienes y de sucesos
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-135]
+depende: [T1-129, T1-135]
 requisitos: []
 requiere_humano: true
 ---
@@ -15,9 +15,10 @@ requiere_humano: true
 
 ## Criterio de aceptación
 
-- En `modulos` de `apps/api/src/registro.ts`, la entrada de bienes pasa a `({ db, almacen, consultasDeRed }) => crearPluginDeBienes({ db: db(), almacen, consultasDeRed })` y la de sucesos a `({ db, almacen, concesion, consultasDeRed }) => crearPluginDeSucesos({ db: db(), almacen, concesion, consultasDeRed })`. `composicion.ts` no cambia: ya arma un solo `crearAlmacen(configuracion.archivos)`.
+- `Puertos` (`apps/api/src/registro.ts`) suma `tamanoMaximoDeArchivo: number`, que `componerModulos` (`apps/api/src/composicion.ts`) toma de `configuracion.archivos.tamanoMaximo` (la misma configuración con la que arma el único `crearAlmacen(configuracion.archivos)`). El puerto `Almacen` no expone el tamaño, y así el `bodyLimit` de bienes y sucesos (T1-135, T1-129) coincide con lo que acepta `subir`.
+- En `modulos` de `apps/api/src/registro.ts`, la entrada de bienes pasa a `({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed }) => crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed })` y la de sucesos a `({ db, almacen, tamanoMaximoDeArchivo, concesion, consultasDeRed }) => crearPluginDeSucesos({ db: db(), almacen, tamanoMaximoDeArchivo, concesion, consultasDeRed })`.
 - El comentario del puerto `almacen` en `Puertos` deja de decir que es solo para las evidencias.
-- Test en `apps/api` (junto a los de composición o registro) que verifica que los plugins de bienes, sucesos y ambiente reciben el mismo almacén del punto de composición, sin MinIO (un almacén de prueba).
+- Test en `apps/api` (junto a los de composición o registro) que verifica que los plugins de bienes, sucesos y ambiente reciben el mismo almacén del punto de composición, sin MinIO (un almacén de prueba), y que con `ARCHIVOS_TAMANO_MAXIMO_MB` bajo una carga de evidencia de sucesos por encima de ese tamaño responde 413.
 
 ## Fuentes
 
@@ -27,3 +28,4 @@ requiere_humano: true
 ## Notas
 
 - Creada por T1-128 (2026-11-30). Depende de T1-135 porque `crearPluginDeBienes` tiene que aceptar `almacen` antes de que la API se lo pase (si no, no compila).
+- Ajustada por T1-150 (2026-12-01): depende también de T1-129, que agrega `tamanoMaximoDeArchivo` a `crearPluginDeSucesos` (T1-129 es automática y esta humana: la dependencia va en el sentido permitido por T0-30 inst. 9). `composicion.ts` cambia para pasar el tamaño máximo de la configuración de archivos.
