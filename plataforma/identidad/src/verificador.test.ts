@@ -116,30 +116,71 @@ describe("roles reservados: administración y datos reservados", () => {
     await expect(conEmpresa()(await emisor.tokenDe(usuario))).resolves.toEqual(usuario);
   });
 
+  // T1-112: el token es válido pero la asignación de roles está mal. 403 propio, no 401: no es una sesión vencida
+  // (contrato que fija el consumidor en plataforma/ui/SPEC.md, T1-113).
+  const rolNoHabilitado = { estado: 403, codigo: "rol-reservado-no-habilitado" };
+
   for (const reservado of ["administracion", "datos_reservados"] as const) {
     for (const vedado of ["subcontratista", "operador", "cnrt"] as const) {
-      it(`un token que combina ${reservado} con ${vedado} se rechaza con 401`, async () => {
+      it(`un token que combina ${reservado} con ${vedado} se rechaza con 403 rol-reservado-no-habilitado`, async () => {
         const usuario = con(concesionario, reservado, vedado);
-        await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({
-          estado: 401,
-          codigo: "no-autenticado",
-        });
+        const rechazo = conEmpresa()(await emisor.tokenDe(usuario));
+        await expect(rechazo).rejects.toBeInstanceOf(ErrorDeDominio);
+        await expect(rechazo).rejects.toMatchObject(rolNoHabilitado);
       });
 
-      it(`${reservado} en un usuario de ${vedado} (otra empresa) se rechaza con 401`, async () => {
+      it(`${reservado} en un usuario de ${vedado} (otra empresa) se rechaza con 403 rol-reservado-no-habilitado`, async () => {
         const usuario = con(USUARIOS_DE_EJEMPLO[vedado], reservado);
-        await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+        await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject(rolNoHabilitado);
       });
     }
 
-    it(`${reservado} en un usuario de una empresa que no es la del concesionario se rechaza, aunque no tenga otro rol`, async () => {
+    it(`${reservado} en un usuario de una empresa que no es la del concesionario se rechaza con 403, aunque no tenga otro rol`, async () => {
       const usuario: Usuario = { ...concesionario, empresa: "via-norte", roles: [reservado] };
-      await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+      await expect(conEmpresa()(await emisor.tokenDe(usuario))).rejects.toMatchObject(rolNoHabilitado);
     });
 
-    it(`sin la empresa del concesionario configurada, un token con ${reservado} se rechaza (se cierra, no se abre)`, async () => {
+    it(`sin la empresa del concesionario configurada, un token con ${reservado} se rechaza con 403 (se cierra, no se abre)`, async () => {
       const usuario = con(concesionario, reservado);
-      await expect(verificador()(await emisor.tokenDe(usuario))).rejects.toMatchObject({ estado: 401 });
+      await expect(verificador()(await emisor.tokenDe(usuario))).rejects.toMatchObject(rolNoHabilitado);
+    });
+
+    it(`un token con ${reservado} que no pasa la verificación sigue en 401 no-autenticado, no en 403`, async () => {
+      // El 403 solo después de verificar firma, emisor, audiencia, typ y claims: si no, un token falsificado con un
+      // rol reservado confirmaría que la firma no importa para llegar a ese chequeo.
+      const conRolVedado = con(concesionario, reservado, "subcontratista");
+      const deOtraEmpresa: Usuario = { ...concesionario, empresa: "via-norte", roles: [reservado] };
+      for (const usuario of [conRolVedado, deOtraEmpresa]) {
+        const invalidos = [
+          await otroEmisor.tokenDe(usuario),
+          await emisor.tokenDe(usuario, { emisor: "http://otro/realms/crm" }),
+          await emisor.tokenDe(usuario, { audiencia: "otra-api" }),
+          await emisor.firmar({ ...claimsDe(usuario), typ: "ID" }),
+          await emisor.firmar({ ...claimsDe(usuario), empresa: undefined }),
+          await emisor.firmar({ ...claimsDe(usuario), lineas: 7 }),
+        ];
+        for (const token of invalidos) {
+          await expect(conEmpresa()(token)).rejects.toMatchObject({ estado: 401, codigo: "no-autenticado" });
+        }
+        const [cabecera, cuerpo] = (await emisor.tokenDe(usuario)).split(".");
+        await expect(conEmpresa()(`${cabecera}.${cuerpo}.firma-rota`)).rejects.toMatchObject({
+          estado: 401,
+          codigo: "no-autenticado",
+        });
+      }
+    });
+
+    it(`un token vencido con ${reservado} sigue en 401 token-vencido, no en 403`, async () => {
+      const usuario = con(concesionario, reservado, "operador");
+      const token = await emisor.tokenDe(usuario, { expiraEn: "5m" });
+      const verificar = crearVerificador({
+        emisor: EMISOR,
+        audiencia: emisor.audiencia,
+        claves: emisor.claves,
+        empresaConcesionaria: "concesionaria",
+        reloj: relojFijo(new Date(Date.now() + 10 * 60 * 1000)),
+      });
+      await expect(verificar(token)).rejects.toMatchObject({ estado: 401, codigo: "token-vencido" });
     });
   }
 
