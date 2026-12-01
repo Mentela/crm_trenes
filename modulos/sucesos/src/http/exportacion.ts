@@ -1,7 +1,8 @@
 // Rutas de las exportaciones del módulo (T1-75): el expediente de un suceso para la JST u otra autoridad (REQ-SUC-017)
 // y el módulo completo en formato abierto con sus huellas (REQ-SUC-016). Las monta `crearPluginDeSucesos`. Cada ruta
 // declara `config.permiso` (ADR 0004: solo mira el rol); el caso de uso carga el suceso y aplica el alcance (contrato
-// 7.2.10.2), exige el rol de datos reservados si se piden y audita. Los archivos se escriben en una carpeta temporal
+// 7.2.10.2), en el expediente exige el concesionario de la empresa del suceso, exige el rol de datos reservados si se
+// piden y audita. Los archivos se escriben en una carpeta temporal
 // que se borra al responder; cada uno vuelve con su contenido en UTF-8, salvo los de las evidencias, en base64. Las
 // dos respuestas llevan `cache-control: no-store` (pueden llevar datos personales, Ley 25.326), y la exportación
 // general corre de a una por proceso: arma el módulo entero en memoria y en disco.
@@ -113,7 +114,9 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
         description:
           "Todos sus documentos, evidencias (la fila y el archivo, en base64), comunicaciones completas y lo demás " +
           "que cuelga del suceso, en un archivo por tabla, con `manifiesto.json` y la huella SHA-256 de cada " +
-          "archivo. Registra la autoridad y el motivo, y queda auditada. " +
+          "archivo. Registra la autoridad y el motivo, y queda auditada. Solo la exporta un usuario `concesionario` " +
+          "de la empresa del suceso (403 para operadores, subcontratistas y la CNRT, que lo pide por su vía; " +
+          "contrato 7.6.4.2). " +
           "`incluirReservados` suma los datos personales reservados (Ley 25.326) y exige el rol `datos_reservados` " +
           "(403 sin él).",
         tags: TAGS,

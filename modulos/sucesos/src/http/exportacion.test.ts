@@ -14,7 +14,14 @@ import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  operadorDe,
+  prepararEntorno,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -35,6 +42,12 @@ const A = concesionarioDe("exp-suc-a");
 const B = concesionarioDe("exp-suc-b");
 /** De la empresa A, solo el ramal c3 de Belgrano. */
 const A_C3 = subcontratistaDe("exp-suc-a", ["c3"]);
+/** Concesionario de la empresa A que solo ve el ramal c3 de Belgrano. */
+const A_SOLO_C3: Usuario = {
+  ...A,
+  id: "u-exp-suc-a-c3",
+  alcance: { empresas: [A.empresa], lineas: ["belgrano"], ramales: ["c3"] },
+};
 /** De la empresa A, con el rol de datos personales reservados (T1-86). */
 const A_RESERVADOS: Usuario = { ...A, id: "u-exp-suc-a-res", roles: ["concesionario", "datos_reservados"] };
 /** Toda la concesión, sin el rol de datos reservados. */
@@ -392,9 +405,9 @@ describe("exportación del expediente para una autoridad", () => {
     expect(await auditoriaDe(`sucesos.suceso/${b3.id}`, "exportar")).toEqual([]);
   });
 
-  it("REQ-SUC-017: quien solo ve un ramal recibe el expediente de un suceso suyo sin nada del otro ramal ni de la otra empresa, tampoco en los contenidos, el manifiesto ni las evidencias", async () => {
+  it("REQ-SUC-017: el concesionario que solo ve un ramal recibe el expediente de un suceso suyo sin nada del otro ramal ni de la otra empresa, tampoco en los contenidos, el manifiesto ni las evidencias", async () => {
     for (const [usuario, suceso, empresa, ajenos] of [
-      [A_C3, a3, A.empresa, [a14, b3]],
+      [A_SOLO_C3, a3, A.empresa, [a14, b3]],
       [B, b3, B.empresa, [a3, a14]],
     ] as const) {
       const exportacion = (await ok(
@@ -404,6 +417,34 @@ describe("exportación del expediente para una autoridad", () => {
       soloDe(exportacion, [suceso.id], empresa, ajenos);
       expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
     }
+  });
+  it("REQ-SUC-017: el expediente lo arma solo el concesionario de la empresa del suceso: un operador, un subcontratista, la CNRT o el concesionario de otra empresa reciben 403 aunque vean el suceso, y no se exporta nada", async () => {
+    // Contrato 7.6.4.2 y técnico 8.4.2: el concesionario entrega el expediente a la autoridad; la CNRT lo pide por
+    // su vía. El expediente lleva las evidencias completas, así que no basta con poder leer el suceso.
+    const otraEmpresaConTodo: Usuario = {
+      ...B,
+      id: "u-exp-suc-b-todo",
+      alcance: { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+    };
+    const antes = (await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar")).length;
+    for (const usuario of [
+      operadorDe(A.empresa),
+      subcontratistaDe(A.empresa, ["c3"]),
+      A_C3,
+      CNRT,
+      otraEmpresaConTodo,
+    ]) {
+      // Todos ven el suceso: la ficha responde 200, así que el 403 es por el rol y no por el alcance.
+      const ficha = await pedir(usuario, "GET", `/sucesos/${a3.id}`);
+      expect(ficha.statusCode, `${usuario.id} ${ficha.body}`).toBe(200);
+      const r = await pedir(usuario, "POST", `/sucesos/${a3.id}/exportacion`, PEDIDO_DE_LA_JST);
+      expect(r.statusCode, `${usuario.id} ${r.body}`).toBe(403);
+    }
+    expect(await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar")).toHaveLength(antes);
+
+    const r = await pedir(A, "POST", `/sucesos/${a3.id}/exportacion`, PEDIDO_DE_LA_JST);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(await auditoriaDe(`sucesos.suceso/${a3.id}`, "exportar")).toHaveLength(antes + 1);
   });
 });
 

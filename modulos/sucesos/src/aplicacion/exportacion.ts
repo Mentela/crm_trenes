@@ -369,10 +369,23 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
 }
 
 /**
+ * Contrato 7.6.4.2 y técnico 8.4.2: el expediente con las evidencias completas lo entrega el concesionario a la
+ * autoridad. Lo arma solo un usuario `concesionario` de la empresa del suceso (como la validación de la difusión en
+ * `avisos.ts`); un operador, un subcontratista o la CNRT reciben 403 aunque lean el suceso: la CNRT lo pide por su vía
+ * (revisión de la PR #199).
+ */
+function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string) {
+  if (!tieneRol(usuario, "concesionario") || usuario.empresa !== empresaDelSuceso) {
+    throw prohibido("El expediente para la autoridad lo exporta el concesionario del suceso (contrato 7.6.4.2)");
+  }
+}
+
+/**
  * Exporta el expediente del suceso para una autoridad a la carpeta `destino`: las tablas del esquema filtradas al
  * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
  * archivo. Los textos libres salen completos (técnico 8.4.2: el expediente entero). Carga el suceso y exige el
- * alcance del usuario antes de armarla (404 si no lo ve); los datos reservados, solo con su rol (403). Todo se lee en
+ * alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
+ * los datos reservados, solo con su rol (403). Todo se lee en
  * una sola foto de la base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas.
  */
 export async function exportarExpedienteParaAutoridad(
@@ -389,7 +402,8 @@ export async function exportarExpedienteParaAutoridad(
 
   const filtros = filtrosDeSucesos(alcance, { sucesoId, incluirReservados });
   const { exportado, contenidos, filasDeEvidencias } = await enFoto(deps, async (trx) => {
-    await sucesoAutorizado(trx, usuario, "leer", sucesoId);
+    const suceso = await sucesoAutorizado(trx, usuario, "leer", sucesoId);
+    exigirConcesionarioDelSuceso(usuario, suceso.empresa_id);
     const exportado = await exportarEsquema(trx, {
       esquema: "sucesos",
       destino: pedido.destino,
