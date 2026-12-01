@@ -57,6 +57,17 @@ describe("montaje del módulo", () => {
       `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
       `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,
       `POST /bienes/informes-conjuntos/:id/documento ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.informe-conjunto" })}`,
+      // T1-77: inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y línea de base de los dos primeros años
+      // con los reclamos de la AC (REQ-BIE-007).
+      `GET /bienes/inventarios-iniciales ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/inventarios-iniciales ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `GET /bienes/inventarios-iniciales/:id ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/inventarios-iniciales/:id/verificacion ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `GET /bienes/inventario/:id/linea-de-base ${permiso("leer")}`,
+      `GET /bienes/reclamos ${permisoDe("leer", "bienes.reclamo")}`,
+      `POST /bienes/reclamos ${permisoDe("escribir", "bienes.reclamo")}`,
+      `GET /bienes/reclamos/:id ${permisoDe("leer", "bienes.reclamo")}`,
+      `PATCH /bienes/reclamos/:id ${permisoDe("escribir", "bienes.reclamo")}`,
     ]);
     await app.close();
   });

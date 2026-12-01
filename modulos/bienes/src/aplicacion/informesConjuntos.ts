@@ -74,7 +74,7 @@ const recursoDelInforme = (informe: { id?: string; empresaId: string; linea: str
 });
 
 /** El informe de una empresa y una línea tal como está ahora: cada bien transferido vigente con lo que se relevó. */
-async function armarContenido(trx: Trx, empresa: string, linea: string): Promise<BienDelInformeCerrado[]> {
+export async function armarContenido(trx: Trx, empresa: string, linea: string): Promise<BienDelInformeCerrado[]> {
   const bienes = await trx
     .selectFrom("bienes.versiones_bien")
     .select(["bien_id", "tipo", "descripcion", "ramal"])

@@ -6,10 +6,10 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre del informe conjunto, `informesConjuntos.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`); acta de TdP con las firmas de las tres partes, escala del estado, deterioro respecto del inicio y calificación de un reclamo de la AC por el 9.6.7 (`lineaDeBase.ts`); JSON canónico y huella SHA-256 (`huella.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre del informe conjunto, `informesConjuntos.ts`; el inventario inicial y la línea de base de un bien, `inventarioInicial.ts`; los reclamos de la AC, `reclamos.ts`) |
 | `fixtures/anexos/` | Extractos de los anexos 1 a 3 del PBCP Belgrano transcriptos a planilla, para los tests (hay que cotejarlos con el PDF antes de usarlos como dato) |
-| `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
+| `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`, `esquemasDeRelevamiento.ts`, `esquemasDelInforme.ts` y `esquemasDeLineaDeBase.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | `paginas` que monta `apps/web` bajo `/modulos/bienes`: el inventario a una fecha (`/`), el relevamiento (`/relevamiento`) y la capa geográfica (`/capa`), con su lógica pura en `modelo.ts` y sus consultas en `api.ts` |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías) y `crearTareasDeBienes({ firmaDelContrato })`, con el reloj del informe conjunto |
@@ -26,6 +26,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Alta**: rechaza un bien sin clase, línea, tipo, descripción o la ubicación de su tipo, con todas las faltas juntas en un 422 `bien-invalido`. La línea tiene que existir en la red (`linea-inexistente`) y el ramal ser de esa línea (`ramal-fuera-de-la-linea`), según `plataforma/red`.
 - **Versiones**: cada cambio cierra la versión vigente (`vigenteHasta`) y agrega la siguiente con su autor y su fecha; la anterior queda como estaba. Una versión rige en `[vigenteDesde, vigenteHasta)`. La fecha es la del reloj de la app; si el reloj fuera para atrás, la versión nueva empieza cuando cierra la anterior (el historial no retrocede).
 - **Inventario a una fecha**: con `fecha` (AAAA-MM-DD), el inventario tal como estaba al terminar ese día en la Argentina (UTC−3, corte exclusive a la medianoche siguiente): de cada bien, la versión que regía. Un bien que todavía no existía no aparece (404 por id).
+- **Estado** (REQ-BIE-007; T1-77): `bueno`, `regular`, `malo` o `fuera_de_servicio`, de mejor a peor (la escala de REQ-BIE-022; interpretación, validar con el asesor: los anexos del PBCP califican la conservación de muy bueno a malo y el técnico 27.9.1 las obras de arte de bueno a malo). Opcional en el alta y en la edición (`null` lo quita); cambiarlo es una versión nueva, así el estado a una fecha es el de la versión que regía. Como `sinUbicar`, la clave solo está cuando hay estado.
 - Un bien no se borra nunca; la baja con su motivo la trae REQ-BIE-009.
 
 ## Alcance del anexo I (REQ-BIE-008)
@@ -85,6 +86,23 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Efectos**: el cierre cumple el reloj de los 120 días (la tarea no avisa más por esa empresa y línea) y cierra la oportunidad de observar (contrato 6.3.5). El informe no cambia ni se borra; congelarlo con las firmas de las tres partes es REQ-BIE-006.
 - **Pendientes**: la edición de un relevamiento después del cierre no está bloqueada (el informe guardado no cambia); el archivo de cada foto todavía no se sube al almacén con bloqueo de objetos (`@crm/archivos`), porque `apps/api` no le pasa el almacén al plugin de bienes: la observación guarda la huella, el nombre, el autor y la hora de captura.
 
+## Inventario inicial firmado en el Acta de TdP (REQ-BIE-006, T1-77)
+
+- Contrato 5.4.2 y 1.1.1.158; PBCG 2.1.1.1 y 2.1.1.16: el Acta de TdP la firman el concesionario, el Concedente y BCyL y va acompañada del inventario de la cláusula 6.1 firmado por representantes de las partes.
+- **Congelar** (`congelarInventarioInicial`, `POST /bienes/inventarios-iniciales` con `{ linea, fechaDelActa, referenciaDelActa, firmas }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal; 404 fuera del alcance) y toma la empresa del usuario. Sale del informe conjunto cerrado de la línea (422 `informe-conjunto-abierto` si no está cerrado; contrato 6.1) y toma el mismo candado por empresa y línea. Toma cada bien transferido vigente de la línea con lo del informe (existencia, relevamiento, observaciones con `enDiscrepancia`, ocupaciones sin la identidad de los ocupantes) más su versión del maestro, su km y su estado. Sin bienes, 422 `inventario-sin-bienes`.
+- **Acta y firmas** (`validarActa`): la fecha del acta (no futura), su referencia y una constancia por parte (`concesionario`, `concedente`, `bcyl`) con el firmante, a quién representa y la fecha (no antes del acta ni futura); todas las faltas juntas en un 422 `acta-invalida`. Cada firma guarda `huellaFirmada`: la huella del contenido que firmó.
+- **Huella**: SHA-256 del JSON canónico (claves ordenadas, `dominio/huella.ts`) del contenido: empresa, línea, informe conjunto, fecha y referencia del acta, y los bienes. El inventario no cambia ni se borra (la base lo rechaza); los cambios posteriores son versiones nuevas del inventario vivo.
+- **Verificación** (`POST /bienes/inventarios-iniciales/:id/verificacion`): recalcula la huella del contenido tal como está en la base y la compara con la guardada y con la de cada firma; `integro: false` ante una alteración, aunque se reescriba también la huella. El resultado queda en la auditoría (`verificar`).
+- **Lectura**: `GET /bienes/inventarios-iniciales/:id` con el contenido y las firmas; el listado filtra el alcance (empresa y línea) en SQL y no trae el contenido.
+
+## Línea de base de los dos primeros años (REQ-BIE-007, T1-77)
+
+- Contrato 9.6.7; técnico 26.2.6; anexo IV 5 (regla general); circular 5, consultas 121 a 125: durante los primeros 2 años desde la TdP solo se sanciona lo que modifique las condiciones relevadas en los inventarios de inicio. La línea de base rige desde el día del acta, inclusive, hasta el aniversario, exclusive (una TdP del 29 de febrero vence el 1 de marzo; interpretación, validar con el asesor).
+- **Línea de base de un bien** (`lineaDeBaseDelBien`, `GET /bienes/inventario/:id/linea-de-base?fecha=`): el estado del bien en el inventario inicial congelado (con su existencia) y el de la versión del maestro que regía al terminar la fecha (por omisión, hoy en la Argentina). `deterioro` solo si el actual es peor; un bien que ya faltaba al inicio no puede estar peor; sin el estado de uno de los dos lados, `comparable: false` y sin deterioro. Se autoriza por el bien (404 si es de otro alcance) y devuelve solo su entrada del inventario.
+- **Reclamos de la AC** (`registrarReclamo`, `POST /bienes/reclamos` con `{ bienId, fecha, referencia, descripcion, estadoConstatado? }`): fecha no futura, la nota o el acta de la AC, qué reclama y, si la AC lo dice, el estado en que constató el bien, de la escala (422 `reclamo-invalido`). Cada reclamo vuelve con `evaluacion`, calculada al leer con el peor entre el estado constatado por la AC y el del maestro al terminar el día del reclamo (el maestro lo carga el concesionario, que es quien se beneficia del escudo; sin constatación, el `detalle` lo dice): `no_sancionable` (dentro de los 2 años, sin deterioro y con el estado constatado por la AC: `noSancionable: true` y la cita del 9.6.7), `pendiente_de_constatacion` (dentro de los 2 años y sin deterioro según el maestro, pero sin estado constatado por la AC: el escudo no se da con lo que carga el concesionario; `noSancionable: false`, con la cita; opción A de la revisión de la PR #173), `deterioro_respecto_del_inicio` (con la cita; el que cargó el concesionario en el maestro no espera la constatación), `fuera_de_la_linea_de_base` (antes de la TdP o pasados los 2 años: régimen general) o `sin_linea_de_base` (el bien no está en un inventario inicial congelado o falta el estado para comparar: lo mira una persona).
+- **Autorización del reclamo**: lleva la empresa, la línea y el ramal de su bien. El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir sobre el bien (404). Leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404). La edición (`PATCH /bienes/reclamos/:id` con `version`; 409 si cambió) nunca cambia la empresa ni la fecha, la referencia o el estado constatado, que son datos de la AC y deciden la calificación (422 `reclamo-inmutable`; se carga otro reclamo), ni el bien de un reclamo con estado constatado (la constatación es de ese bien y el bien elige la línea de base; también 422 `reclamo-inmutable`). La base lo rechaza también con un trigger (`reclamo_datos_de_la_ac_inmutables`). En un reclamo sin constatación, otro `bienId` exige escribir sobre el bien nuevo, de la misma empresa, y mueve el reclamo a su línea y su ramal, que también pasan por `exigir`. El listado filtra el alcance en SQL sobre el reclamo y por `bienId`, `linea` y `ramal`.
+- **Pendientes**: la clase de vía recibida (anexo III del PET) es la línea de base de las vías y todavía no está en el maestro; el escudo del 9.6.7 lo aprueba una persona (`requiere_humano`).
+
 ## Autorización
 
 - El alta toma la empresa del usuario autenticado (un `empresaId` en el cuerpo se descarta) y exige `exigir(usuario, "escribir", { tipo, empresa, linea, ramal? })`: una línea o un ramal fuera de su alcance dan 404. Un bien por línea no tiene ramal: quien está restringido a algunos ramales no lo da de alta ni lo ve (misma semántica que `exigir`).
@@ -121,6 +139,15 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `POST /bienes/informes-conjuntos` | rol `datos_reservados`, escribir `bienes.informe-conjunto` | Cierra el informe de una línea con `{ linea, motivo }` (201 con el documento y `location`); 403 sin el rol, 404 fuera de alcance, 409 si ya está cerrado, 422 con bienes no relevados |
 | `GET /bienes/informes-conjuntos/:id` | leer `bienes.informe-conjunto` | El informe cerrado, sin la identidad de los ocupantes; 404 si es de otra empresa o línea |
 | `POST /bienes/informes-conjuntos/:id/documento` | rol `datos_reservados`, leer `bienes.informe-conjunto` | El documento para el Concedente con la identidad de los ocupantes, leída por T1-88 con `{ motivo }`; 403, 404 o 422 |
+| `GET /bienes/inventarios-iniciales` | leer `bienes.inventario-inicial` | Inventarios iniciales congelados (sin contenido) filtrados por el alcance en SQL y por `linea`, paginados por id |
+| `POST /bienes/inventarios-iniciales` | escribir `bienes.inventario-inicial` | Congela el inventario inicial de una línea con el Acta de TdP y las firmas de las tres partes (201 con `location`); 404, 409 o 422 |
+| `GET /bienes/inventarios-iniciales/:id` | leer `bienes.inventario-inicial` | El inventario congelado con su contenido y sus firmas; 404 si es de otra empresa o línea |
+| `POST /bienes/inventarios-iniciales/:id/verificacion` | leer `bienes.inventario-inicial` | Recalcula la huella y la compara con la guardada y la firmada; deja el resultado en la auditoría |
+| `GET /bienes/inventario/:id/linea-de-base` | leer `bienes.bien` | Estado inicial y estado a una `fecha` de un bien, con el deterioro respecto del inicio (REQ-BIE-007); 404 o 422 |
+| `GET /bienes/reclamos` | leer `bienes.reclamo` | Reclamos de la AC con su calificación, filtrados por el alcance en SQL y por `bienId`, `linea` y `ramal`, paginados por id |
+| `POST /bienes/reclamos` | escribir `bienes.reclamo` | Alta de un reclamo de la AC sobre un bien (201 con `location`); 404 o 422 |
+| `GET /bienes/reclamos/:id` | leer `bienes.reclamo` | Un reclamo con su calificación; 404 si es de otro alcance |
+| `PATCH /bienes/reclamos/:id` | escribir `bienes.reclamo` | Cambio con `version`; otro bien tiene que estar en el alcance; 404, 409 o 422 |
 | `GET /bienes/inventario/:id/ocupacion` | leer `bienes.ocupacion` | Estado de ocupación del inmueble (`libre`, `ocupado` o `sin_relevar`) y sus ocupaciones visibles; 422 si no es un inmueble |
 
 ## Datos
@@ -137,6 +164,9 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - `bienes.informes_conjuntos` (migración `0005-informe-conjunto-y-observaciones.sql`): uno por empresa y línea (`un_informe_por_linea`), con `empresa_id` y `linea` e índice por las dos (no tiene ramal: es de la línea entera), el contenido como se cerró (JSON, sin la identidad de los ocupantes), cuántos bienes y cuántos en discrepancia, quién y cuándo.
 - `bienes.observaciones`: con `empresa_id` y clave foránea compuesta al bien, como el relevamiento; texto, `anexo_campo`, `anexo_valor` y `pide_desafectacion`. `bienes.fotos_de_observacion`: con `empresa_id` y clave foránea compuesta a la observación, la huella (`^[0-9a-f]{64}$`, única por observación), el nombre, el autor, la hora de captura y el orden de carga.
 - En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE` (`bienes.constancia_inmutable()`); `crm_app` solo tiene `select` e `insert`.
+- `versiones_bien.estado` (migración `0006-inventario-inicial-y-linea-de-base.sql`): el estado de la versión, de la escala o nulo.
+- `bienes.inventarios_iniciales`: uno por empresa y línea (`un_inventario_inicial_por_linea`) y por informe conjunto, con `empresa_id` y `linea` e índice por las dos (es de la línea entera), el informe conjunto del que sale, la fecha y la referencia del acta, el contenido (JSON), su huella (`^[0-9a-f]{64}$`), las tres firmas (JSON), cuántos bienes y cuántos en discrepancia, quién y cuándo. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
+- `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción, `estado_constatado` (opcional, de la escala) y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
 - REQ-BIE-001 no pide fecha de conservación propia: ningún registro se borra y el inventario revierte al Estado con la concesión. Si un requisito de bienes la pide, su tabla lleva `conservar_hasta` como en `ambiente`.
 
@@ -165,6 +195,7 @@ Lo publica el alta de un bien en el maestro (REQ-BIE-001). Lo leen OBR (bienes r
 | `actoDeAfectacion` | `{ referencia: string, fecha: string }` \| null | Acto del Concedente que lo afecta fuera del anexo I (contrato 6.2.1) |
 | `tramoId` | string \| null | Tramo del anexo I que contiene el km según RED; `null` sin km o si entró por el acto |
 | `sinUbicar` | `true` (opcional) | Solo en un bien de los anexos del PBCP que no se pudo ubicar (REQ-BIE-002); los demás no llevan el campo |
+| `estado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` (opcional) | El estado del bien en esta versión (REQ-BIE-007); solo está si se cargó (campo agregado en T1-77, compatible) |
 | `autor` | string | `usuario:<id>` de quien lo cargó |
 | `vigenteDesde` | string | Instante desde el que rige la versión |
 
@@ -301,5 +332,53 @@ Lo publica la tarea del reloj del informe conjunto (REQ-BIE-003), una vez por em
 | `estado` | `por_vencer` \| `vencido` | Desde 30 días antes del vencimiento, o vencido |
 | `vence` | string | Fin del día 120 desde la firma del contrato (hora argentina) |
 | `sinRelevar` | number | Bienes transferidos vigentes de la línea sin relevar |
+
+Reservados: ninguno.
+
+### `bienes.inventario-inicial-congelado` · versión 1
+
+Lo publica el congelamiento del inventario inicial de una empresa y una línea con el Acta de TdP (REQ-BIE-006). Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `inventarioId` | string | Id del inventario (`bii_…`) |
+| `empresaId` | string | Empresa del inventario |
+| `linea` | string | Línea |
+| `informeConjuntoId` | string | El informe conjunto cerrado del que sale |
+| `fechaDelActa` | string | AAAA-MM-DD del Acta de TdP |
+| `referenciaDelActa` | string | Número o identificación del acta |
+| `huella` | string | SHA-256 del JSON canónico del contenido |
+| `partes` | string[] | Las partes que firmaron: `concesionario`, `concedente` y `bcyl` |
+| `bienes` | number | Bienes transferidos del inventario |
+| `bienesEnDiscrepancia` | string[] | Los bienes con alguna observación (contrato 6.1.5) |
+| `congeladoEn` | string | Instante del congelamiento |
+| `autor` | string | `usuario:<id>` de quien lo congeló |
+
+Reservados: ninguno.
+
+### `bienes.reclamo-registrado` · versión 1
+
+Lo publica el alta de un reclamo de la AC sobre un bien (REQ-BIE-007). Lo lee REG (informes a la AC). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `reclamoId` | string | Id del reclamo (`rac_…`) |
+| `bienId` | string | El bien reclamado |
+| `empresaId` | string | Empresa del reclamo y del bien |
+| `linea` | string | Línea del bien |
+| `ramal` | string \| null | Ramal del bien |
+| `version` | number | 1 en el alta, uno más en cada cambio |
+| `fecha` | string | AAAA-MM-DD del reclamo |
+| `referencia` | string | Nota, acta o expediente de la AC |
+| `descripcion` | string | Qué reclama |
+| `estadoConstatado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` \| null | El estado en que la AC constató el bien, si lo dijo |
+| `calificacion` | `no_sancionable` \| `deterioro_respecto_del_inicio` \| `pendiente_de_constatacion` \| `fuera_de_la_linea_de_base` \| `sin_linea_de_base` | La calificación al publicarse (contrato 9.6.7) |
+| `autor` | string | `usuario:<id>` de quien lo cargó |
+
+Reservados: ninguno.
+
+### `bienes.reclamo-modificado` · versión 1
+
+Lo publica cada cambio de un reclamo (REQ-BIE-007). Datos: los mismos de `bienes.reclamo-registrado` con los valores nuevos, más `cambios` (string[]: `bienId` o `descripcion`; la fecha, la referencia y el estado constatado no se cambian, y el bien solo en un reclamo sin constatación).
 
 Reservados: ninguno.
