@@ -261,6 +261,57 @@ describe("borrar", () => {
   });
 });
 
+describe("existe", () => {
+  it("REQ-PLA-011: una versión recién subida existe y, después de borrarla, no", async () => {
+    const guardado = await exportaciones.subir({
+      clave: clave("existe.zip"),
+      tipo: "application/zip",
+      contenido: deUnTrozo(zip("por entregar")),
+    });
+
+    expect(await exportaciones.existe({ clave: guardado.clave, version: guardado.version })).toBe(true);
+
+    await exportaciones.borrar(guardado);
+
+    expect(await exportaciones.existe({ clave: guardado.clave, version: guardado.version })).toBe(false);
+  });
+
+  it("REQ-PLA-011: una versión inventada de una clave existente no existe", async () => {
+    const guardado = await exportaciones.subir({
+      clave: clave("con-otra-version.zip"),
+      tipo: "application/zip",
+      contenido: deUnTrozo(zip("la real")),
+    });
+    // Con el formato de los ids de versión de MinIO (un UUID), para que la respuesta sea «no existe» y no
+    // «id mal formado».
+    const inventada = randomUUID();
+
+    expect(await exportaciones.existe({ clave: guardado.clave, version: inventada })).toBe(false);
+    await exportaciones.borrar(guardado);
+  });
+
+  it("REQ-PLA-011: una clave que nunca se subió no existe", async () => {
+    expect(await exportaciones.existe({ clave: clave("nunca-subida.zip"), version: randomUUID() })).toBe(false);
+  });
+
+  it("REQ-PLA-011: un error del almacén que no es «no existe» se propaga", async () => {
+    // Credenciales equivocadas: S3 responde 403. No debe confundirse con un archivo borrado.
+    const sinPermiso = crearAlmacenDeExportaciones(
+      { ...config, credenciales: { accessKeyId: s3DePrueba.accessKeyId, secretAccessKey: "no-es-la-clave" } },
+      configuracionDeExportacionesDesdeEntorno({}),
+    );
+    const guardado = await exportaciones.subir({
+      clave: clave("sin-permiso.zip"),
+      tipo: "application/zip",
+      contenido: deUnTrozo(zip("reservada")),
+    });
+
+    const error = await errorDe(sinPermiso.existe({ clave: guardado.clave, version: guardado.version }));
+    expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
+    await exportaciones.borrar(guardado);
+  });
+});
+
 describe("urlFirmada", () => {
   it("REQ-PLA-011: firma una URL de la versión exacta que descarga la exportación", async () => {
     const contenido = zip("para la CNRT");
@@ -292,6 +343,7 @@ describe("aislamiento entre almacenes", () => {
       await errorDe(exportaciones.subir({ clave: ajena, tipo: "application/zip", contenido: deUnTrozo(zip("x")) })),
       await errorDe(exportaciones.urlFirmada({ clave: ajena, version: "v" })),
       await errorDe(exportaciones.borrar({ clave: ajena, version: "v" })),
+      await errorDe(exportaciones.existe({ clave: ajena, version: "v" })),
       await errorDe(
         exportaciones.subir({ clave: "exportaciones", tipo: "application/zip", contenido: deUnTrozo(zip("x")) }),
       ),
