@@ -398,4 +398,43 @@ describe("dueños que el migrador no puede asumir", () => {
     const escrito = JSON.parse(await readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
     expect(escrito.excluidos).toHaveProperty("tablasSinPermiso", []);
   });
+
+  // T1-183: el nombre se controla solo en lo que se va a leer. Una tabla ajena e ilegible con un nombre que no es un
+  // identificador simple (p. ej. de una herramienta externa) se saltea como las otras sin permiso (técnico 9.2.6:
+  // la entrega lista lo que no se exportó) en lugar de hacer fallar la exportación completa.
+  it("REQ-PLA-011: exportarEsquemaCompleto saltea una tabla ilegible con nombre no exportable y la lista en tablasSinPermiso", async () => {
+    const carpetaRara = path.join(carpeta, "rara");
+    await mkdir(carpetaRara);
+    await writeFile(
+      path.join(carpetaRara, "0001-propia.sql"),
+      "create table propia (id int primary key); insert into propia values (1);",
+    );
+    await base.migrar([{ esquema: "raro_exp", carpeta: carpetaRara }]);
+    await base.pool.query(`
+      create table raro_exp."Tabla Rara" (id int primary key);
+      alter table raro_exp."Tabla Rara" owner to ${ajeno};`);
+
+    const destino = path.join(carpeta, "export-rara");
+    const manifiesto = await exportarEsquemaCompleto(crearDb(exportacion), { esquema: "raro_exp", destino });
+
+    expect(manifiesto.tablas.map((t) => t.tabla)).toEqual(["propia"]);
+    expect(manifiesto.excluidos.tablasSinPermiso).toEqual([{ tabla: "Tabla Rara", dueno: ajeno }]);
+    const escrito = JSON.parse(await readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
+    expect(escrito.excluidos.tablasSinPermiso).toEqual([{ tabla: "Tabla Rara", dueno: ajeno }]);
+  });
+
+  it("REQ-PLA-011: una tabla legible con nombre no exportable sigue haciendo fallar la exportación completa", async () => {
+    await base.pool.query(`
+      create schema raro_legible_exp;
+      create table raro_legible_exp.propia (id int primary key);
+      create table raro_legible_exp."Legible Rara" (id int primary key);
+      grant usage on schema raro_legible_exp to ${ROL_DE_EXPORTACION};
+      grant select on all tables in schema raro_legible_exp to ${ROL_DE_EXPORTACION};`);
+
+    const destino = path.join(carpeta, "export-legible-rara");
+    await expect(
+      exportarEsquemaCompleto(crearDb(exportacion), { esquema: "raro_legible_exp", destino }),
+    ).rejects.toThrow('La tabla "raro_legible_exp.Legible Rara" no tiene un nombre exportable');
+    await expect(readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO))).rejects.toThrow();
+  });
 });
