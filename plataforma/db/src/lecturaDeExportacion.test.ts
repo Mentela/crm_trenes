@@ -1,14 +1,22 @@
 // Rol de solo lectura crm_exportacion (T1-124, ADR 0015 opción A; técnico 9.2.6: al final de la concesión se
 // entregan datos, configuraciones y bases). Lee todas las tablas de la aplicación, incluida la auditoría, y no
 // escribe nada; crm_app no cambia (ADR 0011).
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { otorgarLecturaDeExportacion, ROL_DE_EXPORTACION } from "./lecturaDeExportacion.ts";
+import { ARCHIVO_DE_MANIFIESTO, exportarEsquemaCompleto, type Manifiesto } from "./exportacion.ts";
+import {
+  AVISO_DE_MIGRACIONES_APLICADAS,
+  otorgarLecturaDeExportacion,
+  ROL_DE_EXPORTACION,
+} from "./lecturaDeExportacion.ts";
+import { ErrorDeMigracion, type FuenteDeMigraciones, migrar } from "./migrador.ts";
 import { descubrirFuentes } from "./monorepo.ts";
+import { crearDb } from "./pool.ts";
 import { type BaseDePrueba, clavesDePrueba, crearBaseDePrueba, ROLES } from "./pruebas.ts";
 
 const raiz = fileURLToPath(new URL("../../../", import.meta.url));
@@ -195,5 +203,199 @@ describe("rol de solo lectura crm_exportacion", () => {
       "select has_table_privilege('auditoria.cabeza', 'SELECT') as cabeza, has_table_privilege('auditoria.registro', 'UPDATE') as actualizar",
     );
     expect(rows[0]).toEqual({ cabeza: false, actualizar: false });
+  });
+});
+
+// T1-152: una tabla (o un esquema) de un dueño que crm_migrador no puede asumir no hace fallar `migrar`, que ya aplicó
+// las migraciones: se saltea con aviso, y la exportación completa la lista en el manifiesto en lugar de fallar.
+describe("dueños que el migrador no puede asumir", () => {
+  // Un rol propio de este archivo: los roles son del servidor y los archivos de test corren en paralelo.
+  const ajeno = `crm_ajeno_${randomBytes(4).toString("hex")}`;
+  let fuentes: FuenteDeMigraciones[];
+  let carpetaAjena: string;
+
+  async function comoAdministradorDelServidor(sentencia: string) {
+    const cliente = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await cliente.connect();
+    try {
+      await cliente.query(sentencia);
+    } finally {
+      await cliente.end();
+    }
+  }
+
+  /** Migra como crm_migrador con `migrar` directo y junta los avisos. */
+  async function migrarComoMigrador(url = base.urlMigrador) {
+    const avisos: string[] = [];
+    const pool = new pg.Pool({ connectionString: url, max: 1 });
+    try {
+      const aplicadas = await migrar(pool, fuentes, { avisar: (aviso) => avisos.push(aviso) });
+      return { aplicadas, avisos };
+    } finally {
+      await pool.end();
+    }
+  }
+
+  /** `otorgarLecturaDeExportacion` con el cliente del migrador, juntando los avisos. */
+  async function otorgarComoMigrador(esquemas: string[]) {
+    const avisos: string[] = [];
+    const pool = new pg.Pool({ connectionString: base.urlMigrador, max: 1 });
+    try {
+      const cliente = await pool.connect();
+      try {
+        const salteado = await otorgarLecturaDeExportacion(cliente, esquemas, ROL_DE_EXPORTACION, (aviso) =>
+          avisos.push(aviso),
+        );
+        return { salteado, avisos };
+      } finally {
+        cliente.release();
+      }
+    } finally {
+      await pool.end();
+    }
+  }
+
+  async function crearEsquemaAjeno() {
+    await base.pool.query(`
+      create schema if not exists ajeno_exp authorization ${ajeno};
+      create table if not exists ajeno_exp.cosas (id int);
+      alter table ajeno_exp.cosas owner to ${ajeno};`);
+  }
+
+  beforeAll(async () => {
+    await comoAdministradorDelServidor(`create role ${ajeno} nologin`);
+    carpetaAjena = path.join(carpeta, "ajena");
+    await mkdir(carpetaAjena);
+    await writeFile(
+      path.join(carpetaAjena, "0001-propia.sql"),
+      "create table propia (id int primary key); insert into propia values (1);",
+    );
+    fuentes = [{ esquema: "ajena_exp", carpeta: carpetaAjena }];
+    await base.migrar(fuentes);
+    // Una tabla que no es de la aplicación (p. ej. de una herramienta externa), de un rol del que crm_migrador no es
+    // miembro: la crea el administrador y el migrador no la puede asumir con SET.
+    await base.pool.query(`
+      create table ajena_exp.ajena (id int primary key);
+      insert into ajena_exp.ajena values (9);
+      alter table ajena_exp.ajena owner to ${ajeno};`);
+  }, 60_000);
+
+  afterAll(async () => {
+    // El rol es del servidor: se borra lo que tiene en esta base y después el rol.
+    await base?.pool.query(`drop owned by ${ajeno} cascade`);
+    await comoAdministradorDelServidor(`drop role if exists ${ajeno}`);
+  });
+
+  it("REQ-PLA-011: migrar saltea con un aviso la tabla de un dueño que no puede asumir, otorga las demás y termina bien", async () => {
+    const { avisos } = await migrarComoMigrador();
+
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("ajena_exp.ajena");
+    expect(avisos[0]).toContain(ajeno);
+    expect(avisos[0]).toContain(`${ROL_DE_EXPORTACION} no la podrá leer`);
+    expect(await privilegios(["ajena_exp.ajena", "ajena_exp.propia"])).toEqual([
+      { tabla: "ajena_exp.ajena", leer: false, insertar: false, actualizar: false, borrar: false },
+      { tabla: "ajena_exp.propia", leer: true, insertar: false, actualizar: false, borrar: false },
+    ]);
+    // No cambió el dueño de nada ni el migrador ganó una membresía.
+    const { rows } = await base.pool.query(
+      `select pg_get_userbyid(relowner) as dueno, pg_has_role('crm_migrador', $1, 'MEMBER') as miembro
+         from pg_class where oid = 'ajena_exp.ajena'::regclass`,
+      [ajeno],
+    );
+    expect(rows[0]).toEqual({ dueno: ajeno, miembro: false });
+  });
+
+  it("REQ-PLA-011: el aviso dice que las migraciones quedaron aplicadas y que solo falló el otorgamiento de lectura para la exportación", async () => {
+    const { avisos } = await migrarComoMigrador();
+    expect(avisos[0]).toContain(AVISO_DE_MIGRACIONES_APLICADAS);
+    expect(AVISO_DE_MIGRACIONES_APLICADAS).toMatch(/las migraciones quedaron aplicadas/);
+    expect(AVISO_DE_MIGRACIONES_APLICADAS).toMatch(/solo .*otorgamiento de lectura para la exportación/);
+  });
+
+  it("REQ-PLA-011: otorgarLecturaDeExportacion devuelve lo salteado y dos corridas seguidas dan lo mismo", async () => {
+    const primera = await otorgarComoMigrador(["ajena_exp"]);
+    const segunda = await otorgarComoMigrador(["ajena_exp"]);
+    expect(primera.salteado).toEqual([{ esquema: "ajena_exp", tabla: "ajena", dueno: ajeno }]);
+    expect(segunda).toEqual(primera);
+
+    const dos = [await migrarComoMigrador(), await migrarComoMigrador()];
+    expect(dos[1]).toEqual(dos[0]);
+    expect((await privilegios(["ajena_exp.ajena", "ajena_exp.propia"])).map((f) => f.leer)).toEqual([false, true]);
+  });
+
+  it("REQ-PLA-011: un esquema de un dueño que no puede asumir se saltea con su aviso y el resto se otorga igual", async () => {
+    await crearEsquemaAjeno();
+    const { salteado, avisos } = await otorgarComoMigrador(["ajeno_exp", "ajena_exp"]);
+    expect(salteado).toEqual([
+      { esquema: "ajena_exp", tabla: "ajena", dueno: ajeno },
+      { esquema: "ajeno_exp", tabla: null, dueno: ajeno },
+      { esquema: "ajeno_exp", tabla: "cosas", dueno: ajeno },
+    ]);
+    expect(avisos).toHaveLength(3);
+    expect(avisos.find((a) => a.includes("esquema ajeno_exp"))).toContain(AVISO_DE_MIGRACIONES_APLICADAS);
+    expect((await privilegios(["ajena_exp.propia"]))[0]?.leer).toBe(true);
+  });
+
+  it("REQ-PLA-011: si el otorgamiento falla por la base, el error de migrar dice que las migraciones quedaron aplicadas", async () => {
+    await writeFile(path.join(carpetaAjena, "0002-otra.sql"), "create table otra (id int primary key);");
+    // Otra transacción retiene la fila de ajena_exp.propia en pg_class: el GRANT espera y vence el lock_timeout.
+    const bloqueo = await base.pool.connect();
+    try {
+      await bloqueo.query("begin");
+      await bloqueo.query("select 1 from pg_class where oid = 'ajena_exp.propia'::regclass for update");
+      const url = new URL(base.urlMigrador);
+      url.searchParams.set("options", "-c lock_timeout=300");
+      const intento = migrarComoMigrador(url.toString());
+      await expect(intento).rejects.toBeInstanceOf(ErrorDeMigracion);
+      await expect(intento).rejects.toThrow(AVISO_DE_MIGRACIONES_APLICADAS);
+    } finally {
+      await bloqueo.query("rollback");
+      bloqueo.release();
+    }
+    const { rows } = await base.pool.query<{ nombre: string }>(
+      "select nombre from plataforma.migraciones where esquema = 'ajena_exp' order by nombre",
+    );
+    expect(rows.map((f) => f.nombre)).toEqual(["0001-propia.sql", "0002-otra.sql"]);
+    // La próxima corrida no tiene nada que aplicar y otorga lo que faltó.
+    const { aplicadas } = await migrarComoMigrador();
+    expect(aplicadas).toEqual([]);
+    expect((await privilegios(["ajena_exp.otra"]))[0]?.leer).toBe(true);
+  });
+
+  it("REQ-PLA-011: exportarEsquemaCompleto como crm_exportacion no exporta la tabla que no puede leer y la lista en excluidos.tablasSinPermiso con su dueño", async () => {
+    await migrarComoMigrador();
+    const destino = path.join(carpeta, "export-ajena");
+    const manifiesto = await exportarEsquemaCompleto(crearDb(exportacion), {
+      esquema: "ajena_exp",
+      destino,
+      formato: "json",
+    });
+
+    expect(manifiesto.tablas.map((t) => t.tabla)).not.toContain("ajena");
+    expect(manifiesto.tablas.find((t) => t.tabla === "propia")?.filas).toBe(1);
+    expect(manifiesto.excluidos.tablasSinPermiso).toEqual([{ tabla: "ajena", dueno: ajeno }]);
+    await expect(readFile(path.join(destino, "ajena.json"))).rejects.toThrow();
+    const escrito = JSON.parse(await readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
+    expect(escrito.excluidos.tablasSinPermiso).toEqual([{ tabla: "ajena", dueno: ajeno }]);
+  });
+
+  it("REQ-PLA-011: exportarEsquemaCompleto sin USAGE en el esquema lista todas sus tablas en tablasSinPermiso y no falla", async () => {
+    await crearEsquemaAjeno();
+    const manifiesto = await exportarEsquemaCompleto(crearDb(exportacion), {
+      esquema: "ajeno_exp",
+      destino: path.join(carpeta, "export-ajeno"),
+    });
+    expect(manifiesto.tablas).toEqual([]);
+    expect(manifiesto.excluidos.tablasSinPermiso).toEqual([{ tabla: "cosas", dueno: ajeno }]);
+  });
+
+  it("REQ-PLA-011: sin tablas que no pueda leer, excluidos.tablasSinPermiso está presente y vacía", async () => {
+    const destino = path.join(carpeta, "export-auditoria");
+    const manifiesto = await exportarEsquemaCompleto(crearDb(exportacion), { esquema: "auditoria", destino });
+    expect(manifiesto.tablas.map((t) => t.tabla)).toEqual(expect.arrayContaining(["cabeza", "registro"]));
+    expect(manifiesto.excluidos.tablasSinPermiso).toEqual([]);
+    const escrito = JSON.parse(await readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
+    expect(escrito.excluidos).toHaveProperty("tablasSinPermiso", []);
   });
 });

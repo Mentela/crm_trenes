@@ -196,6 +196,8 @@ describe("exportación sin credenciales", () => {
       tablas: [],
       columnas: ["suscripciones.contacto"],
       credenciales: ["suscripciones.clave", "suscripciones.secreto", "suscripciones.token"],
+      // T1-152: la exportación completa siempre lista las tablas sin permiso, aunque no haya ninguna.
+      tablasSinPermiso: [],
     });
   });
 
