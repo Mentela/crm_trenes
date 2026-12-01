@@ -93,3 +93,25 @@ describe("cuatro ojos", () => {
     );
   });
 });
+
+describe("cuatro ojos sin variantes del id (T1-166)", () => {
+  const pedido = { id: "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b", pedidoPor: "usuario:ana", empresaId: "concesionaria" };
+
+  it("REQ-PLA-011: una variante del id de quien pidió (espacios al borde o mayúsculas) no resuelve el pedido", () => {
+    for (const usuarioId of [" usuario:ana", "usuario:ana ", "Usuario:Ana", " USUARIO:ANA\t"]) {
+      expect(() => validarCuatroOjos(pedido, { usuarioId, empresaId: "concesionaria" }), usuarioId).toThrow(
+        expect.objectContaining({ codigo: "cuatro-ojos", estado: 403 }),
+      );
+    }
+    expect(() =>
+      validarCuatroOjos(
+        { ...pedido, pedidoPor: " Usuario:Ana" },
+        { usuarioId: "usuario:ana", empresaId: "concesionaria" },
+      ),
+    ).toThrow(expect.objectContaining({ codigo: "cuatro-ojos" }));
+  });
+
+  it("REQ-PLA-011: otra persona sigue pudiendo resolver aunque su id difiera solo en mayúsculas de otro", () => {
+    expect(() => validarCuatroOjos(pedido, { usuarioId: "usuario:anabel", empresaId: "concesionaria" })).not.toThrow();
+  });
+});
