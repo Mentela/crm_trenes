@@ -73,8 +73,10 @@ describe("pantalla del informe de una importación", () => {
       "Rechazadas: 1",
       "Filas de totales: 2",
       "Registrada: 02/01/2027",
-      "Huella SHA-256: aaaaaaaaaaaa…",
+      // T1-101: la huella va entera en un campo de solo lectura, con su botón para copiarla (ver «la huella del archivo»).
+      "Huella SHA-256: Copiar",
     ]);
+    expect((screen.getByRole("textbox", { name: "Huella SHA-256" }) as HTMLInputElement).value).toBe("a".repeat(64));
     expect(celdas(screen.getByRole("table", { name: "Totales impresos contra calculados" }))).toEqual([
       ["Km de ramal en operación", "120,500", "120,500", "0,000", "Cierra"],
       ["Km de ramal", "300,000", "299,250", "-0,750", "No cierra"],
@@ -127,5 +129,28 @@ describe("pantalla del informe de una importación", () => {
     expect(screen.queryByRole("group", { name: "Mostrar" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Totales impresos contra calculados" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Huecos entre tramos cargados" })).toBeNull();
+  });
+});
+
+describe("la huella del archivo (T1-101)", () => {
+  it("REQ-RED-004: la huella SHA-256 completa se lee, se selecciona y se copia con el teclado", async () => {
+    const escrito: string[] = [];
+    const portapapeles = { writeText: vi.fn(async (texto: string) => void escrito.push(texto)) };
+    Object.defineProperty(navigator, "clipboard", { value: portapapeles, configurable: true });
+    mostrar(() => json(informeDeRamales()));
+    const huella = (await screen.findByRole("textbox", { name: "Huella SHA-256" })) as HTMLInputElement;
+    expect(huella.readOnly).toBe(true);
+    expect(huella.value).toBe("a".repeat(64));
+    // Con Tab llega al campo, que se selecciona entero para copiarlo con Ctrl+C.
+    screen.getByRole("link", { name: "Ver todas las importaciones" }).focus();
+    for (let i = 0; i < 10 && document.activeElement !== huella; i++) await userEvent.tab();
+    expect(document.activeElement).toBe(huella);
+    expect([huella.selectionStart, huella.selectionEnd]).toEqual([0, 64]);
+    // Y el botón de al lado la copia y lo anuncia.
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copiar la huella" }));
+    await userEvent.keyboard("{Enter}");
+    expect(escrito).toEqual(["a".repeat(64)]);
+    expect((await screen.findByRole("status")).textContent).toBe("Huella copiada");
   });
 });

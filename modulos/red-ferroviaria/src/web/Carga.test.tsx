@@ -172,3 +172,35 @@ describe("pantalla del informe de carga", () => {
     ]);
   });
 });
+
+describe("el informe de carga ante errores (T1-101)", () => {
+  it("REQ-RED-004: si falla «Ver más importaciones», las filas ya cargadas quedan y el reintento trae la página que faltó", async () => {
+    let fallar = true;
+    const { pedidos } = mostrar(
+      api({
+        importaciones: (cursor) =>
+          cursor === null
+            ? { importaciones: [resumen()], siguiente: "c1" }
+            : fallar
+              ? fallo()
+              : { importaciones: [resumen({ importacionId: "11", listado: "anexo-iii" })], siguiente: null },
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Ver más importaciones" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("No pudimos traer más importaciones");
+    expect(alerta.textContent).toContain("El servidor no respondió");
+    const tabla = screen.getByRole("table", { name: "Importaciones de los listados del pliego" });
+    expect(within(tabla).getAllByRole("row")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Ver más importaciones" })).toBeNull();
+    fallar = false;
+    await userEvent.click(within(alerta).getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByRole("link", { name: "Clase de vía (técnico, anexo III)" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(tabla).getAllByRole("row")).toHaveLength(3);
+    // El reintento pide solo la página que faltó, no vuelve a pedir la primera.
+    expect(
+      pedidos.filter((p) => p.pathname === "/api/red/importaciones").map((p) => p.searchParams.get("cursor")),
+    ).toEqual([null, "c1", "c1"]);
+  });
+});
