@@ -239,6 +239,11 @@ const camposDeReclamo = {
   fecha: textoONulo(10, "AAAA-MM-DD del reclamo de la AC"),
   referencia: textoONulo(300, "Nota, acta o expediente de la AC"),
   descripcion: textoONulo(4000, "Qué reclama la AC sobre el bien"),
+  estadoConstatado: textoONulo(
+    30,
+    `El estado en que la AC constató el bien (${ESTADOS_DE_BIEN.join(", ")}): se compara el peor entre este y el ` +
+      "del maestro (contrato 9.6.7)",
+  ),
 } as const;
 
 export const nuevoReclamo = {
@@ -254,7 +259,8 @@ export const cambiosDeReclamo = {
   required: ["version"],
   additionalProperties: false,
   description:
-    "Solo los campos que cambian. La empresa no cambia nunca; otro `bienId` mueve el reclamo a su ubicación.",
+    "Solo los campos que cambian. La empresa no cambia nunca; otro `bienId` mueve el reclamo a su ubicación. La " +
+    "fecha, la referencia y el estado constatado son datos de la AC: cambiarlos es 422 `reclamo-inmutable`.",
   properties: {
     bienId: { type: "string", maxLength: 60 },
     ...camposDeReclamo,
@@ -273,6 +279,7 @@ export const reclamo = {
     "fecha",
     "referencia",
     "descripcion",
+    "estadoConstatado",
     "version",
     "registradoPor",
     "registradoEn",
@@ -290,6 +297,7 @@ export const reclamo = {
     fecha: { type: "string" },
     referencia: { type: "string" },
     descripcion: { type: "string" },
+    estadoConstatado: estadoONulo,
     version: { type: "integer" },
     registradoPor: { type: "string" },
     registradoEn: { type: "string", format: "date-time" },
@@ -362,5 +370,9 @@ export const erroresDeEscrituraDeReclamos = {
   403: problema("Ningún rol permite escribir"),
   404: problema("El reclamo, su bien o el bien nuevo están fuera del alcance del usuario"),
   409: problema("Otra persona cambió el reclamo: volvé a cargarlo"),
-  422: problema("Falta la fecha (no futura), la referencia de la AC o qué reclama (todas en `errores`)"),
+  422: problema(
+    "Falta la fecha (no futura), la referencia de la AC o qué reclama, o el estado constatado no es de la escala " +
+      "(`reclamo-invalido`, todas en `errores`); en un cambio, la fecha, la referencia o el estado constatado " +
+      "(`reclamo-inmutable`)",
+  ),
 } as const;

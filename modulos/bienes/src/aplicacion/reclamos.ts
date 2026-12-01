@@ -3,6 +3,9 @@
 // un reclamo sobre un bien sin deterioro respecto del inventario inicial congelado queda señalado como no sancionable,
 // con la cita del 9.6.7. La calificación se calcula al leer, con el estado del bien a la fecha del reclamo (la versión
 // del maestro que regía al terminar ese día): así toma el inventario inicial aunque se congele después del reclamo.
+// Si la AC constató un estado, se compara el peor de los dos: el maestro lo carga el concesionario, que es quien se
+// beneficia del escudo. La fecha, la referencia y el estado constatado son datos de la AC: no se editan (422
+// `reclamo-inmutable`), porque moverlos cambiaría la calificación.
 //
 // Autorización por recurso (contrato 7.2.10.2): el reclamo lleva la empresa, la línea y el ramal de su bien (al
 // cargarlo o al cambiarle el bien). El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir
@@ -57,7 +60,9 @@ export type EvaluacionDelReclamo = EvaluacionDeReclamo & {
 };
 
 /** Un reclamo de la AC tal como lo devuelven las rutas. */
-export type Reclamo = DatosDeReclamo & {
+export type Reclamo = Omit<DatosDeReclamo, "estadoConstatado"> & {
+  /** El estado en que la AC constató el bien, si lo dijo. */
+  estadoConstatado: EstadoDeBien | null;
   id: string;
   bienId: string;
   empresaId: string;
@@ -106,6 +111,7 @@ function consultaDeReclamos(db: Db | Trx) {
       sql<string>`r.fecha::text`.as("fecha"),
       "r.referencia",
       "r.descripcion",
+      "r.estado_constatado",
       "r.version",
       "r.registrado_por",
       "r.registrado_en",
@@ -123,10 +129,12 @@ function reclamoDe(f: Fila): Reclamo {
   const base = f.linea_de_base;
   const inicial = base?.entrada ? estadoInicialDe(base.entrada) : null;
   const estadoAlReclamo = f.al_reclamo?.estado ?? null;
+  const estadoConstatado = (f.estado_constatado as EstadoDeBien | null) ?? null;
   const evaluacion = calificarReclamo({
     fecha,
     lineaDeBase: base && inicial ? { fechaDelActa: base.fechaDelActa, inicial } : null,
     actual: estadoAlReclamo,
+    constatado: estadoConstatado,
   });
   return {
     id: f.id,
@@ -137,6 +145,7 @@ function reclamoDe(f: Fila): Reclamo {
     fecha,
     referencia: f.referencia,
     descripcion: f.descripcion,
+    estadoConstatado,
     version: f.version,
     registradoPor: f.registrado_por,
     registradoEn: instante(f.registrado_en),
@@ -175,6 +184,7 @@ const publicado = (reclamo: Reclamo, autor: string): DatosReclamo => ({
   fecha: reclamo.fecha,
   referencia: reclamo.referencia,
   descripcion: reclamo.descripcion,
+  estadoConstatado: reclamo.estadoConstatado,
   calificacion: reclamo.evaluacion.calificacion,
   autor,
 });
@@ -190,6 +200,7 @@ const datosAuditados = (r: Reclamo) => ({
   fecha: r.fecha,
   referencia: r.referencia,
   descripcion: r.descripcion,
+  estadoConstatado: r.estadoConstatado,
   calificacion: r.evaluacion.calificacion,
 });
 
@@ -220,6 +231,7 @@ export async function registrarReclamo(
         fecha: datos.fecha,
         referencia: datos.referencia,
         descripcion: datos.descripcion,
+        estado_constatado: datos.estadoConstatado ?? null,
         registrado_por: actorDe(usuario),
         registrado_en: ahora,
         actualizado_por: actorDe(usuario),
@@ -239,7 +251,9 @@ export async function registrarReclamo(
 }
 
 /**
- * Cambio de un reclamo con su `version` (409 si cambió). La empresa no cambia nunca. Cambiarle el bien exige poder
+ * Cambio de un reclamo con su `version` (409 si cambió). La empresa no cambia nunca. La fecha, la referencia y el estado
+ * constatado son datos de la AC que deciden la calificación del 9.6.7: cambiarlos es 422 `reclamo-inmutable` (para
+ * corregirlos se carga otro reclamo). Mandar el mismo valor no es un cambio. Cambiarle el bien exige poder
  * escribir sobre el bien nuevo, de la misma empresa (404 si no), y el reclamo pasa a su línea y su ramal: si cambian, se
  * exige escribir también sobre la ubicación nueva.
  */
@@ -257,11 +271,28 @@ export async function editarReclamo(
     const anterior = reclamoDe(fila);
     exigirSobreElReclamo(usuario, "escribir", anterior);
     if (cambios.version !== anterior.version) throw registroCambiado("el reclamo");
+    const inmutables = [
+      ...(cambios.fecha !== undefined && cambios.fecha !== anterior.fecha ? ["fecha"] : []),
+      ...(cambios.referencia !== undefined && cambios.referencia?.trim() !== anterior.referencia ? ["referencia"] : []),
+      ...(cambios.estadoConstatado !== undefined && (cambios.estadoConstatado ?? null) !== anterior.estadoConstatado
+        ? ["estadoConstatado"]
+        : []),
+    ];
+    if (inmutables.length > 0) {
+      // Contrato 9.6.7: la fecha y el estado que constató la AC deciden si el reclamo cae en el escudo de los 2 años.
+      throw new ErrorDeDominio({
+        codigo: "reclamo-inmutable",
+        titulo: "La fecha, la referencia y el estado constatado son datos de la AC y no se cambian",
+        estado: 422,
+        detalle: `Para corregir ${inmutables.join(", ")}, cargá otro reclamo`,
+        errores: inmutables.map((campo) => ({ campo, mensaje: "Dato de la AC: no se cambia" })),
+      });
+    }
 
     const datos = validarReclamo(
       {
-        fecha: cambios.fecha === undefined ? anterior.fecha : cambios.fecha,
-        referencia: cambios.referencia === undefined ? anterior.referencia : cambios.referencia,
+        fecha: anterior.fecha,
+        referencia: anterior.referencia,
         descripcion: cambios.descripcion === undefined ? anterior.descripcion : cambios.descripcion,
       },
       hoy,

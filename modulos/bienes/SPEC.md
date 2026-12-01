@@ -99,8 +99,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 - Contrato 9.6.7; técnico 26.2.6; anexo IV 5 (regla general); circular 5, consultas 121 a 125: durante los primeros 2 años desde la TdP solo se sanciona lo que modifique las condiciones relevadas en los inventarios de inicio. La línea de base rige desde el día del acta, inclusive, hasta el aniversario, exclusive (una TdP del 29 de febrero vence el 1 de marzo; interpretación, validar con el asesor).
 - **Línea de base de un bien** (`lineaDeBaseDelBien`, `GET /bienes/inventario/:id/linea-de-base?fecha=`): el estado del bien en el inventario inicial congelado (con su existencia) y el de la versión del maestro que regía al terminar la fecha (por omisión, hoy en la Argentina). `deterioro` solo si el actual es peor; un bien que ya faltaba al inicio no puede estar peor; sin el estado de uno de los dos lados, `comparable: false` y sin deterioro. Se autoriza por el bien (404 si es de otro alcance) y devuelve solo su entrada del inventario.
-- **Reclamos de la AC** (`registrarReclamo`, `POST /bienes/reclamos` con `{ bienId, fecha, referencia, descripcion }`): fecha no futura, la nota o el acta de la AC y qué reclama (422 `reclamo-invalido`). Cada reclamo vuelve con `evaluacion`, calculada al leer con el estado del bien al terminar el día del reclamo: `no_sancionable` (dentro de los 2 años y sin deterioro: `noSancionable: true` y la cita del 9.6.7), `deterioro_respecto_del_inicio` (con la cita), `fuera_de_la_linea_de_base` (antes de la TdP o pasados los 2 años: régimen general) o `sin_linea_de_base` (el bien no está en un inventario inicial congelado o falta el estado para comparar: lo mira una persona).
-- **Autorización del reclamo**: lleva la empresa, la línea y el ramal de su bien. El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir sobre el bien (404). Leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404). La edición (`PATCH /bienes/reclamos/:id` con `version`; 409 si cambió) nunca cambia la empresa; otro `bienId` exige escribir sobre el bien nuevo, de la misma empresa, y mueve el reclamo a su línea y su ramal, que también pasan por `exigir`. El listado filtra el alcance en SQL sobre el reclamo y por `bienId`, `linea` y `ramal`.
+- **Reclamos de la AC** (`registrarReclamo`, `POST /bienes/reclamos` con `{ bienId, fecha, referencia, descripcion, estadoConstatado? }`): fecha no futura, la nota o el acta de la AC, qué reclama y, si la AC lo dice, el estado en que constató el bien, de la escala (422 `reclamo-invalido`). Cada reclamo vuelve con `evaluacion`, calculada al leer con el peor entre el estado constatado por la AC y el del maestro al terminar el día del reclamo (el maestro lo carga el concesionario, que es quien se beneficia del escudo; sin constatación, el `detalle` lo dice): `no_sancionable` (dentro de los 2 años y sin deterioro: `noSancionable: true` y la cita del 9.6.7), `deterioro_respecto_del_inicio` (con la cita), `fuera_de_la_linea_de_base` (antes de la TdP o pasados los 2 años: régimen general) o `sin_linea_de_base` (el bien no está en un inventario inicial congelado o falta el estado para comparar: lo mira una persona).
+- **Autorización del reclamo**: lleva la empresa, la línea y el ramal de su bien. El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir sobre el bien (404). Leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404). La edición (`PATCH /bienes/reclamos/:id` con `version`; 409 si cambió) nunca cambia la empresa ni la fecha, la referencia o el estado constatado, que son datos de la AC y deciden la calificación (422 `reclamo-inmutable`; se carga otro reclamo); otro `bienId` exige escribir sobre el bien nuevo, de la misma empresa, y mueve el reclamo a su línea y su ramal, que también pasan por `exigir`. El listado filtra el alcance en SQL sobre el reclamo y por `bienId`, `linea` y `ramal`.
 - **Pendientes**: la clase de vía recibida (anexo III del PET) es la línea de base de las vías y todavía no está en el maestro; el escudo del 9.6.7 lo aprueba una persona (`requiere_humano`).
 
 ## Autorización
@@ -166,7 +166,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE` (`bienes.constancia_inmutable()`); `crm_app` solo tiene `select` e `insert`.
 - `versiones_bien.estado` (migración `0006-inventario-inicial-y-linea-de-base.sql`): el estado de la versión, de la escala o nulo.
 - `bienes.inventarios_iniciales`: uno por empresa y línea (`un_inventario_inicial_por_linea`) y por informe conjunto, con `empresa_id` y `linea` e índice por las dos (es de la línea entera), el informe conjunto del que sale, la fecha y la referencia del acta, el contenido (JSON), su huella (`^[0-9a-f]{64}$`), las tres firmas (JSON), cuántos bienes y cuántos en discrepancia, quién y cuándo. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
-- `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
+- `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción, `estado_constatado` (opcional, de la escala) y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
 - REQ-BIE-001 no pide fecha de conservación propia: ningún registro se borra y el inventario revierte al Estado con la concesión. Si un requisito de bienes la pide, su tabla lleva `conservar_hasta` como en `ambiente`.
 
@@ -371,6 +371,7 @@ Lo publica el alta de un reclamo de la AC sobre un bien (REQ-BIE-007). Lo lee RE
 | `fecha` | string | AAAA-MM-DD del reclamo |
 | `referencia` | string | Nota, acta o expediente de la AC |
 | `descripcion` | string | Qué reclama |
+| `estadoConstatado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` \| null | El estado en que la AC constató el bien, si lo dijo |
 | `calificacion` | `no_sancionable` \| `deterioro_respecto_del_inicio` \| `fuera_de_la_linea_de_base` \| `sin_linea_de_base` | La calificación al publicarse (contrato 9.6.7) |
 | `autor` | string | `usuario:<id>` de quien lo cargó |
 
@@ -378,6 +379,6 @@ Reservados: ninguno.
 
 ### `bienes.reclamo-modificado` · versión 1
 
-Lo publica cada cambio de un reclamo (REQ-BIE-007). Datos: los mismos de `bienes.reclamo-registrado` con los valores nuevos, más `cambios` (string[]: `bienId`, `fecha`, `referencia` o `descripcion`).
+Lo publica cada cambio de un reclamo (REQ-BIE-007). Datos: los mismos de `bienes.reclamo-registrado` con los valores nuevos, más `cambios` (string[]: `bienId` o `descripcion`; la fecha, la referencia y el estado constatado no se cambian).
 
 Reservados: ninguno.

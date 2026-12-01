@@ -280,4 +280,54 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
       cita: null,
     });
   });
+
+  it("REQ-BIE-007: el reclamo lleva el estado que constata la AC y, si es peor que el inicial, no queda no sancionable aunque el maestro no cambió", async () => {
+    // La estación sigue «regular» en el maestro desde el congelamiento; la AC la constata en «malo».
+    const constatado = await reclamoCreado(estacion, { estadoConstatado: "malo" });
+    expect(constatado).toMatchObject({
+      estadoConstatado: "malo",
+      evaluacion: {
+        calificacion: "deterioro_respecto_del_inicio",
+        noSancionable: false,
+        inicial: { estado: "regular" },
+        estadoAlReclamo: "regular",
+      },
+    });
+    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox
+       where tipo = 'bienes.reclamo-registrado' and datos ->> 'reclamoId' = ${constatado.id}`.execute(entorno.dbAdmin);
+    expect(eventos).toEqual([
+      { datos: expect.objectContaining({ estadoConstatado: "malo", calificacion: "deterioro_respecto_del_inicio" }) },
+    ]);
+    // Sin constatación, la evaluación avisa que sale solo del estado que cargó el concesionario.
+    expect((await reclamoCreado(estacion)).evaluacion.detalle).toContain("sin estado constatado por la AC");
+    const invalido = await reclamo(estacion, { estadoConstatado: "pesimo" });
+    expect(invalido.statusCode).toBe(422);
+    expect(invalido.json().errores.map((e: { campo: string }) => e.campo)).toEqual(["estadoConstatado"]);
+  });
+
+  it("REQ-BIE-007: la fecha, la referencia y el estado constatado son datos de la AC y no se editan: moverlos cambiaría la calificación", async () => {
+    const creado = await reclamoCreado(galpon, { fecha: "2027-03-11", estadoConstatado: "malo" });
+    expect(creado.evaluacion.calificacion).toBe("deterioro_respecto_del_inicio");
+    const url = `${RECLAMOS}/${creado.id}`;
+    for (const cambio of [{ fecha: "2027-03-10" }, { referencia: "Otra nota" }, { estadoConstatado: "bueno" }]) {
+      const respuesta = await pedir(USUARIOS.concesionario, "PATCH", url, { version: 1, ...cambio });
+      expect(respuesta.statusCode, respuesta.body).toBe(422);
+      expect(respuesta.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    }
+    // Mandar el mismo valor no es un cambio; la descripción sí se corrige.
+    const corregido = await pedir(USUARIOS.concesionario, "PATCH", url, {
+      version: 1,
+      fecha: "2027-03-11",
+      descripcion: "Techo del galpón con filtraciones",
+    });
+    expect(corregido.statusCode, corregido.body).toBe(200);
+    expect(corregido.json()).toMatchObject({
+      version: 2,
+      fecha: "2027-03-11",
+      referencia: "Nota CNRT GI 12/2027",
+      estadoConstatado: "malo",
+      evaluacion: { calificacion: "deterioro_respecto_del_inicio" },
+    });
+  });
 });

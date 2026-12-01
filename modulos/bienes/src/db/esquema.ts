@@ -176,6 +176,8 @@ export type TablasDeBienes = {
     fecha: string;
     referencia: string;
     descripcion: string;
+    /** El estado que constató la AC: dato de la AC, se escribe en el alta y no se cambia. */
+    estado_constatado: DelAlta<string>;
     version: ColumnType<number, number | undefined, number>;
     registrado_por: Fija<string>;
     registrado_en: Fija<Date | string>;

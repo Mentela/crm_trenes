@@ -10,7 +10,7 @@
 // años desde la TdP el concesionario conserva las condiciones iniciales de los bienes y solo se le sanciona lo que
 // modifique las condiciones relevadas en los inventarios de inicio. El inventario inicial es la línea de base legal.
 import { ErrorDeDominio } from "@crm/nucleo";
-import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, fechaValida } from "./bienes.ts";
+import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, esEstadoDeBien, fechaValida } from "./bienes.ts";
 import type { Existencia } from "./relevamiento.ts";
 
 /** Contrato 5.4.2: las tres partes que firman el Acta de TdP y el inventario que la acompaña. */
@@ -126,6 +126,10 @@ export type EstadoInicial = { existencia: Existencia; estado: EstadoDeBien | nul
 /** Posición en la escala: cuanto más alta, peor (`ESTADOS_DE_BIEN` va de mejor a peor). */
 const gravedad = (estado: EstadoDeBien) => ESTADOS_DE_BIEN.indexOf(estado);
 
+/** El peor de dos estados; si falta uno, el otro. */
+const peor = (a: EstadoDeBien | null, b: EstadoDeBien | null): EstadoDeBien | null =>
+  a === null ? b : b === null ? a : gravedad(b) > gravedad(a) ? b : a;
+
 export type ComparacionConElInicio = {
   /** Si hay con qué comparar: el estado de los dos lados, o un bien que ya faltaba al inicio. */
   comparable: boolean;
@@ -172,13 +176,24 @@ export type EvaluacionDeReclamo = {
  * bien sin deterioro respecto del inventario inicial, queda «no sancionable» con la cita del 9.6.7; con deterioro, es
  * sancionable por el deterioro. Fuera de los 2 años rige el régimen general (anexo IV). Sin inventario inicial
  * congelado, sin el bien en él o sin el estado para comparar, el sistema no lo califica: lo tiene que mirar una persona.
+ *
+ * El estado al reclamo es el peor entre el que constata la AC en el reclamo (`constatado`) y el del maestro a esa fecha
+ * (`actual`, cargado por el concesionario): el que se beneficia del escudo no puede taparlo con lo que carga él
+ * (interpretación conservadora, validar con el asesor). Sin constatación de la AC, el detalle lo dice.
  */
 export function calificarReclamo(datos: {
   fecha: string;
   lineaDeBase: { fechaDelActa: string; inicial: EstadoInicial } | null;
   actual: EstadoDeBien | null;
+  constatado?: EstadoDeBien | null;
 }): EvaluacionDeReclamo {
-  const { fecha, lineaDeBase, actual } = datos;
+  const { fecha, lineaDeBase } = datos;
+  const constatado = datos.constatado ?? null;
+  const actual = peor(datos.actual, constatado);
+  const origen =
+    constatado === null
+      ? " (sin estado constatado por la AC: es el estado cargado en el maestro por el concesionario)"
+      : ` (constatado por la AC: ${constatado}; en el maestro: ${datos.actual ?? "sin estado"})`;
   if (lineaDeBase === null) {
     return {
       calificacion: "sin_linea_de_base",
@@ -205,7 +220,7 @@ export function calificarReclamo(datos: {
       calificacion: "sin_linea_de_base",
       noSancionable: false,
       cita: null,
-      detalle: `Falta el estado del bien para comparar (inicial: ${inicial}; al ${fecha}: ${actual ?? "sin estado"})`,
+      detalle: `Falta el estado del bien para comparar (inicial: ${inicial}; al ${fecha}: ${actual ?? "sin estado"})${origen}`,
     };
   }
   if (deterioro) {
@@ -213,29 +228,39 @@ export function calificarReclamo(datos: {
       calificacion: "deterioro_respecto_del_inicio",
       noSancionable: false,
       cita: CITA_DEL_9_6_7,
-      detalle: `Deterioro respecto del inicio: ${inicial} en el inventario inicial, ${actual} al ${fecha}`,
+      detalle: `Deterioro respecto del inicio: ${inicial} en el inventario inicial, ${actual} al ${fecha}${origen}`,
     };
   }
   return {
     calificacion: "no_sancionable",
     noSancionable: true,
     cita: CITA_DEL_9_6_7,
-    detalle: `Sin deterioro respecto del inicio: ${inicial} en el inventario inicial, ${actual ?? "sin estado"} al ${fecha}`,
+    detalle: `Sin deterioro respecto del inicio: ${inicial} en el inventario inicial, ${actual ?? "sin estado"} al ${fecha}${origen}`,
   };
 }
 
-/** Un reclamo de la AC sobre un bien, tal como se guarda. */
-export type DatosDeReclamo = { fecha: string; referencia: string; descripcion: string };
+/**
+ * Un reclamo de la AC sobre un bien, tal como se guarda. `estadoConstatado` es el estado en que la AC dice haber
+ * encontrado el bien (la escala del estado); es opcional.
+ */
+export type DatosDeReclamo = {
+  fecha: string;
+  referencia: string;
+  descripcion: string;
+  estadoConstatado?: EstadoDeBien;
+};
 
 export type EntradaDeReclamo = {
   fecha?: string | null;
   referencia?: string | null;
   descripcion?: string | null;
+  estadoConstatado?: string | null;
 };
 
 /**
  * Valida un reclamo de la AC: la fecha (AAAA-MM-DD, no futura), la referencia de la nota o el acta de la AC y qué
- * reclama. Con alguna falta, un 422 `reclamo-invalido` con todas en `errores`.
+ * reclama; si viene, el estado que constata la AC, de la escala. Con alguna falta, un 422 `reclamo-invalido` con todas
+ * en `errores`.
  */
 export function validarReclamo(entrada: EntradaDeReclamo, hoy: string): DatosDeReclamo {
   const errores: ErrorDeCampo[] = [];
@@ -251,6 +276,10 @@ export function validarReclamo(entrada: EntradaDeReclamo, hoy: string): DatosDeR
   if (descripcion === null || descripcion.length > 4000) {
     errores.push({ campo: "descripcion", mensaje: "Qué reclama la AC sobre el bien, hasta 4000 caracteres" });
   }
+  const estadoConstatado = entrada.estadoConstatado ?? null;
+  if (estadoConstatado !== null && !esEstadoDeBien(estadoConstatado)) {
+    errores.push({ campo: "estadoConstatado", mensaje: `Uno de: ${ESTADOS_DE_BIEN.join(", ")}` });
+  }
   if (errores.length > 0) {
     throw new ErrorDeDominio({
       codigo: "reclamo-invalido",
@@ -260,5 +289,10 @@ export function validarReclamo(entrada: EntradaDeReclamo, hoy: string): DatosDeR
       errores,
     });
   }
-  return { fecha: fecha as string, referencia: referencia as string, descripcion: descripcion as string };
+  return {
+    fecha: fecha as string,
+    referencia: referencia as string,
+    descripcion: descripcion as string,
+    ...(estadoConstatado === null ? {} : { estadoConstatado: estadoConstatado as EstadoDeBien }),
+  };
 }

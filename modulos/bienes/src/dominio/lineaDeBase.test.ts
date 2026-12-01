@@ -178,6 +178,48 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
     ).toMatchObject({ calificacion: "sin_linea_de_base", noSancionable: false });
   });
 
+  it("REQ-BIE-007: el estado que constata la AC entra en la comparación: si es peor que el inicial no hay escudo del 9.6.7 aunque el maestro no cambió", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    // El maestro sigue como al congelar, pero la AC constató el bien en mal estado: se compara el peor de los dos.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular", constatado: "malo" })).toMatchObject(
+      { calificacion: "deterioro_respecto_del_inicio", noSancionable: false, cita: CITA_DEL_9_6_7 },
+    );
+    // Un estado constatado mejor no tapa el deterioro que cargó el concesionario.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo", constatado: "bueno" })).toMatchObject({
+      calificacion: "deterioro_respecto_del_inicio",
+      noSancionable: false,
+    });
+    // Sin estado en el maestro, el constatado alcanza para comparar.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: null, constatado: "regular" })).toMatchObject({
+      calificacion: "no_sancionable",
+      noSancionable: true,
+    });
+    // Sin constatación, el detalle dice que la comparación sale solo del estado cargado por el concesionario.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" }).detalle).toContain(
+      "sin estado constatado por la AC",
+    );
+  });
+
+  it("REQ-BIE-007: el estado constatado por la AC es opcional y, si viene, es uno de la escala", () => {
+    expect(
+      validarReclamo(
+        { fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "malo" },
+        "2028-02-01",
+      ),
+    ).toEqual({ fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "malo" });
+    const error = errorDe(() =>
+      validarReclamo(
+        { fecha: "2028-01-10", referencia: "Nota", descripcion: "Durmientes", estadoConstatado: "pesimo" },
+        "2028-02-01",
+      ),
+    );
+    expect(error.codigo).toBe("reclamo-invalido");
+    expect(error.errores?.map((e) => e.campo)).toEqual(["estadoConstatado"]);
+  });
+
   it("REQ-BIE-007: el reclamo lleva fecha no futura, la referencia de la AC y qué reclama, con todas las faltas juntas", () => {
     expect(
       validarReclamo(

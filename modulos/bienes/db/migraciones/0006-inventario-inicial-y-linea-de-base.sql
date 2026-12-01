@@ -47,6 +47,8 @@ create table reclamos_de_la_ac (
   fecha date not null,
   referencia text not null check (btrim(referencia) <> '' and length(referencia) <= 300),
   descripcion text not null check (btrim(descripcion) <> '' and length(descripcion) <= 4000),
+  -- El estado en que la AC constató el bien (opcional): entra en la comparación con el inicial (contrato 9.6.7).
+  estado_constatado text check (estado_constatado in ('bueno', 'regular', 'malo', 'fuera_de_servicio')),
   version integer not null default 1 check (version >= 1),
   registrado_por text not null,
   registrado_en timestamptz not null,
