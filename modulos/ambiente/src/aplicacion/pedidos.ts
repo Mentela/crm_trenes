@@ -39,6 +39,7 @@ import {
   estadoDelPedido,
   type OrigenDeDocumento,
   type PlazoDelPedido,
+  recibidoSinVencerDesde,
   type UnidadDePlazo,
   vencimientoDelPedido,
 } from "../dominio/pedidos.ts";
@@ -215,9 +216,6 @@ const relojDe = (
   };
 };
 
-/** Vencido: pasó el plazo sin respuesta enviada. Uno respondido ya no está vencido, aunque haya salido tarde. */
-const estaVencido = (reloj: Pedido["reloj"]) => reloj.estado === "vencido";
-
 const pedidoDe = (
   fila: FilaDePedido,
   documentos: DocumentoDePedido[],
@@ -350,9 +348,6 @@ export async function leerPedido(deps: DependenciasDeLineaDeBase, usuario: Usuar
   return pedido;
 }
 
-/** Cuántos pedidos se leen por vuelta cuando el listado filtra por vencimiento. */
-const LOTE_DEL_FILTRO_DE_VENCIDOS = 200;
-
 export type FiltroDePedidos = {
   linea?: string;
   ramal?: string;
@@ -373,47 +368,54 @@ export async function listarPedidos(
   const calendario = calendarioDe(deps);
   const limite = limiteDeListado(filtro.limite);
   // Una línea o un ramal nulos no pasan la condición de una dimensión restringida, como en `exigir`.
-  let consulta = consultaDePedidos(deps.db).where(condicionDeAlcance(alcance, "p")).orderBy("p.id");
+  let consulta = consultaDePedidos(deps.db).where(condicionDeAlcance(alcance, "p"));
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("p.ramal", "=", filtro.ramal);
-  // Uno respondido nunca está vencido: para `vencido=true` se descarta en la consulta.
-  if (filtro.vencido === true) {
-    consulta = consulta.where(({ not, exists, selectFrom }) =>
+
+  if (filtro.vencido !== undefined) {
+    // Uno respondido nunca está vencido. Sin respuesta, vence según el calendario inyectado (`relojDe`), no según el
+    // `vence_en` guardado: para cada plazo distinto de los pedidos del alcance se calcula desde qué recepción todavía no
+    // venció, y la consulta compara `recibido_en` contra ese límite.
+    const sinRespuesta = consulta.where(({ not, exists, selectFrom }) =>
       not(exists(selectFrom("ambiente.respuestas_pedido_informacion as r").whereRef("r.pedido_id", "=", "p.id"))),
     );
+    const plazos = await sinRespuesta.clearSelect().select(["p.plazo_cantidad", "p.plazo_unidad"]).distinct().execute();
+    const limites = plazos.map((f) => ({
+      cantidad: f.plazo_cantidad,
+      unidad: f.plazo_unidad,
+      desde: recibidoSinVencerDesde(
+        { cantidad: f.plazo_cantidad, unidad: f.plazo_unidad as UnidadDePlazo },
+        ahora,
+        calendario,
+      ).toISOString(),
+    }));
+    const vencidoEnSql = sql<boolean>`not exists (
+        select 1 from ambiente.respuestas_pedido_informacion r where r.pedido_id = p.id
+      ) and exists (
+        select 1
+        from unnest(
+          ${limites.map((l) => l.cantidad)}::integer[],
+          ${limites.map((l) => l.unidad)}::text[],
+          ${limites.map((l) => l.desde)}::timestamptz[]
+        ) as l (cantidad, unidad, desde)
+        where l.cantidad = p.plazo_cantidad and l.unidad = p.plazo_unidad and p.recibido_en < l.desde
+      )`;
+    consulta = consulta.where(filtro.vencido ? vencidoEnSql : sql<boolean>`not (${vencidoEnSql})`);
   }
 
-  // Sin respuesta, el vencimiento se recalcula con el calendario inyectado (`relojDe`): el filtro de vencidos no puede
-  // usar el guardado en SQL. Se recorre de a lotes por id hasta juntar la página y uno más (para saber si sigue).
-  const lote = filtro.vencido === undefined ? limite + 1 : LOTE_DEL_FILTRO_DE_VENCIDOS;
-  const elegidos: { fila: FilaDePedido; respuesta: RespuestaALaAc | null; reloj: Pedido["reloj"] }[] = [];
-  let desde = filtro.despuesDe;
-  for (;;) {
-    const filas = await (desde ? consulta.where("p.id", ">", desde) : consulta).limit(lote).execute();
-    const respuestas = await respuestasDe(
-      deps.db,
-      filas.map((f) => f.id),
-    );
-    for (const fila of filas) {
-      const respuesta = respuestas.get(fila.id) ?? null;
-      const reloj = relojDe(fila, respuesta, ahora, calendario);
-      if (filtro.vencido === undefined || estaVencido(reloj) === filtro.vencido) {
-        elegidos.push({ fila, respuesta, reloj });
-      }
-      if (elegidos.length > limite) break;
-    }
-    if (elegidos.length > limite || filas.length < lote) break;
-    desde = filas.at(-1)?.id;
-  }
-
-  const pagina = elegidos.slice(0, limite);
-  const documentos = await documentosDe(
-    deps.db,
-    pagina.map((e) => e.fila.id),
-  );
+  const filas = await (filtro.despuesDe ? consulta.where("p.id", ">", filtro.despuesDe) : consulta)
+    .orderBy("p.id")
+    .limit(limite + 1)
+    .execute();
+  const pagina = filas.slice(0, limite);
+  const ids = pagina.map((f) => f.id);
+  const [respuestas, documentos] = await Promise.all([respuestasDe(deps.db, ids), documentosDe(deps.db, ids)]);
   return {
-    pedidos: pagina.map((e) => pedidoDe(e.fila, documentos.get(e.fila.id) ?? [], e.respuesta, e.reloj)),
-    siguiente: elegidos.length > limite ? (pagina.at(-1)?.fila.id ?? null) : null,
+    pedidos: pagina.map((fila) => {
+      const respuesta = respuestas.get(fila.id) ?? null;
+      return pedidoDe(fila, documentos.get(fila.id) ?? [], respuesta, relojDe(fila, respuesta, ahora, calendario));
+    }),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
 

@@ -39,7 +39,11 @@ export type ExportacionGuardada = {
 };
 
 export type AlmacenDeExportaciones = {
-  /** Asegura el bucket (con bloqueo, como el común) y la regla de vencimiento del prefijo, sin tocar las demás. */
+  /**
+   * Paso del despliegue, no del arranque: corre una sola vez al desplegar, desde un único proceso (ver
+   * `prepararBucket` abajo). Asegura el bucket (con bloqueo, como el común), se niega a seguir si tiene una retención
+   * por defecto y agrega la regla de vencimiento del prefijo, conservando las demás.
+   */
   prepararBucket(): Promise<void>;
   /** Sube en partes lo que produce `contenido` (un tar o un zip), sin juntarlo en memoria. */
   subir(entrada: { clave: string; tipo: string; contenido: AsyncIterable<Uint8Array> }): Promise<ExportacionGuardada>;
@@ -93,8 +97,27 @@ export function crearAlmacenDeExportaciones(
     : ({ ServerSideEncryption: "AES256" } as const);
 
   return {
+    // Corre una sola vez al desplegar, desde un único proceso: nunca en cada arranque de la API o el worker ni desde
+    // varios procesos a la vez. PutBucketLifecycleConfiguration reemplaza todas las reglas del bucket y S3 no tiene
+    // escritura condicional para el ciclo de vida, así que dos lecturas y escrituras cruzadas (de este almacén o de
+    // cualquier otro que toque el ciclo de vida) pueden perder reglas que no son suyas; ni releer después de escribir
+    // detecta una regla que otro agregó entre nuestra lectura y nuestra escritura.
     async prepararBucket() {
-      await asegurarBucketConBloqueo(s3, Bucket);
+      const bloqueo = await asegurarBucketConBloqueo(s3, Bucket);
+      // Una exportación se sube sin modo de bloqueo propio, así que hereda la retención por defecto del bucket. Con
+      // COMPLIANCE nadie podría borrarla ni la vencería el ciclo de vida hasta que termine la retención; con
+      // GOVERNANCE, `borrar` (que no pide saltear la retención) tampoco. Se rechaza el bucket sin tocar su bloqueo:
+      // una copia de los datos reservados de la concesión que nadie puede eliminar es peor que no exportar.
+      const retencion = bloqueo.Rule?.DefaultRetention;
+      if (retencion) {
+        throw new Error(
+          `El bucket ${Bucket} tiene una retención por defecto ${retencion.Mode} ` +
+            `(ObjectLockConfiguration.Rule.DefaultRetention: ${JSON.stringify(retencion)}): ` +
+            "las exportaciones la heredarían y no se podrían borrar " +
+            "al entregarlas ni vencer antes de ese plazo. Quitá la retención por defecto del bucket (las evidencias " +
+            "fijan la suya en cada objeto).",
+        );
+      }
       // El bucket tiene versionado (lo exige el bloqueo de objetos): vencer la versión actual solo le pone una marca
       // de borrado encima, así que la regla también elimina la versión que queda como anterior al día siguiente.
       const regla: LifecycleRule = {

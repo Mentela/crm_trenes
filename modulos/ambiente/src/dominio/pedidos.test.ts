@@ -6,6 +6,7 @@ import {
   erroresDeDocumentoDePedido,
   erroresDePedido,
   estadoDelPedido,
+  recibidoSinVencerDesde,
   vencimientoDelPedido,
 } from "./pedidos.ts";
 
@@ -85,6 +86,51 @@ describe("pedido de información de la AC", () => {
     expect(estadoDelPedido(recibido, plazo, new Date("2027-05-05T10:00:00-03:00"))).toBe("en_curso");
     expect(estadoDelPedido(recibido, plazo, new Date("2027-05-16T10:00:00-03:00"))).toBe("por_vencer");
     expect(estadoDelPedido(recibido, plazo, new Date("2027-05-18T00:00:00-03:00"))).toBe("vencido");
+  });
+
+  it("REQ-AMB-017: desde qué recepción un pedido no venció coincide con su reloj, para cada plazo, calendario y hora", () => {
+    const conAsuetos = calendarioAdministrativo([
+      {
+        anio: 2027,
+        inhabilesAdministrativos: ["2027-05-13", "2027-05-14", "2027-05-17"].map((fecha) => ({
+          fecha,
+          nombre: "Asueto",
+        })),
+      },
+    ]);
+    const plazos = [
+      { cantidad: 1, unidad: "dias_habiles" },
+      { cantidad: 7, unidad: "dias_habiles" },
+      { cantidad: 30, unidad: "dias_habiles" },
+      { cantidad: 1, unidad: "dias_corridos" },
+      { cantidad: 5, unidad: "dias_corridos" },
+      { cantidad: 60, unidad: "dias_corridos" },
+    ] as const;
+    // Horas de consulta: en medio de un día y en los bordes de la medianoche argentina.
+    const horas = ["2027-05-20T12:00:00-03:00", "2027-05-19T23:59:59.999-03:00", "2027-05-20T00:00:00-03:00"];
+    for (const calendario of [undefined, conAsuetos]) {
+      for (const plazo of plazos) {
+        for (const hora of horas) {
+          const ahora = new Date(hora);
+          const desde = recibidoSinVencerDesde(plazo, ahora, calendario);
+          // Recepciones de cada día desde febrero, a la medianoche, al mediodía y en el último instante (hora argentina).
+          for (let dia = 0; dia < 110; dia++) {
+            const fecha = new Date(Date.UTC(2027, 1, 1 + dia)).toISOString().slice(0, 10);
+            for (const momento of ["T00:00:00.000-03:00", "T12:00:00.000-03:00", "T23:59:59.999-03:00"]) {
+              const recibido = new Date(`${fecha}${momento}`);
+              if (recibido.getTime() > ahora.getTime()) continue;
+              const vencido = estadoDelPedido(recibido, plazo, ahora, calendario) === "vencido";
+              expect({ plazo, hora, recibido: recibido.toISOString(), vencido }).toEqual({
+                plazo,
+                hora,
+                recibido: recibido.toISOString(),
+                vencido: recibido.getTime() < desde.getTime(),
+              });
+            }
+          }
+        }
+      }
+    }
   });
 });
 

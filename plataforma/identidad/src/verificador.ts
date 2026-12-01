@@ -25,6 +25,24 @@ export const noAutenticado = (detalle = "Falta el token de acceso o no es válid
 export const tokenVencido = () =>
   new ErrorDeDominio({ codigo: "token-vencido", titulo: "No autenticado", estado: 401, detalle: "El token venció" });
 
+/**
+ * Código del 403 de un token válido con un rol reservado que no corresponde. El contrato lo fija el consumidor
+ * (`CODIGO_ROL_RESERVADO_NO_HABILITADO` en `@crm/ui`, plataforma/ui/SPEC.md, T1-113; ADR 0012 §1 por analogía).
+ */
+export const CODIGO_ROL_RESERVADO_NO_HABILITADO = "rol-reservado-no-habilitado";
+
+/**
+ * RFC 9110 §15.5.4: el token es válido (está autenticado) pero no tiene permiso con esa asignación de roles. Nunca
+ * 401: la web tomaría un 401 como sesión vencida y renovaría en bucle un token que siempre trae el mismo rol.
+ */
+export const rolReservadoNoHabilitado = () =>
+  new ErrorDeDominio({
+    codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO,
+    titulo: "Rol reservado no habilitado",
+    estado: 403,
+    detalle: "El token combina un rol reservado con un rol o una empresa que no lo admiten",
+  });
+
 export type OpcionesVerificador = {
   /** URL del realm, que es el `iss` de sus tokens: `http://localhost:8080/realms/crm`. */
   emisor: string;
@@ -73,9 +91,8 @@ export function crearVerificador(opciones: OpcionesVerificador): Verificador {
     } catch {
       throw noAutenticado("El token no trae los datos de identidad que hacen falta");
     }
-    if (!rolesReservadosValidos(usuario, opciones.empresaConcesionaria)) {
-      throw noAutenticado("El token combina un rol reservado con un rol o una empresa que no lo admiten");
-    }
+    // Recién acá, con firma, emisor, audiencia, typ y claims verificados: un token inválido nunca llega a un 403.
+    if (!rolesReservadosValidos(usuario, opciones.empresaConcesionaria)) throw rolReservadoNoHabilitado();
     return usuario;
   };
 }
@@ -83,8 +100,8 @@ export function crearVerificador(opciones: OpcionesVerificador): Verificador {
 /**
  * Un rol reservado (administración, datos reservados) solo vale en un usuario de la empresa del concesionario y sin
  * roles de subcontratista, operador o CNRT (contrato 7.2.10.2, Ley 25.326). Un token así revela un error de
- * asignación en Keycloak: se rechaza entero en vez de quitar el rol en silencio. Sin `empresaConcesionaria`, ningún
- * rol reservado es válido: se cierra, no se abre.
+ * asignación en Keycloak: se rechaza entero (403 `rol-reservado-no-habilitado`) en vez de quitar el rol en silencio.
+ * Sin `empresaConcesionaria`, ningún rol reservado es válido: se cierra, no se abre.
  */
 export function rolesReservadosValidos(usuario: Usuario, empresaConcesionaria: string | undefined): boolean {
   if (!usuario.roles.some(esRolReservado)) return true;

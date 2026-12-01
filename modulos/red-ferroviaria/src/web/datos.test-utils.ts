@@ -166,8 +166,8 @@ export const ficha = (cambios: Partial<Record<keyof FichaDeUbicacion, unknown>> 
   }) as FichaDeUbicacion;
 
 /**
- * Responde como la API de la red: los ramales, los tramos del ramal pedido y la ficha. La ficha de radio 0 es la que
- * la tira pide para la situación de cada tramo; `situacionEn` dice cuál regía en ese km.
+ * Responde como la API de la red: los ramales, los tramos del ramal pedido, la situación de esos tramos en lote
+ * (GET /red/situaciones; `situacionEn` dice cuál regía en el km medio de cada tramo, y `null` que no tiene) y la ficha.
  */
 export function redDePrueba(opciones: {
   ramales?: RamalesPorLinea;
@@ -179,9 +179,17 @@ export function redDePrueba(opciones: {
   return (url) => {
     const p = url.searchParams;
     if (url.pathname === "/api/red/ramales") return json(opciones.ramales ?? RAMALES);
+    const tramosDe = () => opciones.tramos?.(p.get("ramal") ?? "", p.get("fecha") ?? "") ?? [tramo({})];
     if (url.pathname === "/api/red/tramos") {
-      const tramos = opciones.tramos?.(p.get("ramal") ?? "", p.get("fecha") ?? "") ?? [tramo({})];
-      return json({ fecha: p.get("fecha"), tramos, siguiente: null });
+      return json({ fecha: p.get("fecha"), tramos: tramosDe(), siguiente: null });
+    }
+    if (url.pathname === "/api/red/situaciones") {
+      const situaciones = tramosDe().flatMap((t) => {
+        const situacion = opciones.situacionEn ? opciones.situacionEn((t.kmDesde + t.kmHasta) / 2) : "en-operacion";
+        if (situacion === null) return [];
+        return [{ ...(ficha().situacion as object), situacionId: `s${t.tramoId}`, tramoId: t.tramoId, situacion }];
+      });
+      return json({ fecha: p.get("fecha"), ramal: p.get("ramal"), situaciones });
     }
     if (url.pathname === "/api/red/ficha") {
       const km = Number(p.get("km"));

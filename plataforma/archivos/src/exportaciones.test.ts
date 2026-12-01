@@ -5,13 +5,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  CreateBucketCommand,
   GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
+  GetObjectLockConfigurationCommand,
   GetObjectRetentionCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListObjectVersionsCommand,
   PutBucketLifecycleConfigurationCommand,
+  PutObjectLockConfigurationCommand,
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -341,7 +344,7 @@ describe("prepararBucket", () => {
     });
   });
 
-  it("conserva las demás reglas del bucket y es idempotente", async () => {
+  it("REQ-PLA-011: con una regla ajena cargada antes, después de prepararBucket siguen la ajena y la de vencimiento", async () => {
     const ajena = {
       ID: "otra-regla",
       Status: "Enabled" as const,
@@ -358,6 +361,47 @@ describe("prepararBucket", () => {
 
     const reglas = (await s3.send(new GetBucketLifecycleConfigurationCommand({ Bucket }))).Rules ?? [];
     expect(reglas.map((r) => r.ID).sort()).toEqual([REGLA_DE_VENCIMIENTO, "otra-regla"].sort());
+    expect(reglas.find((r) => r.ID === "otra-regla")).toMatchObject({
+      Status: "Enabled",
+      Filter: { Prefix: "temporales/" },
+      Expiration: { Days: 3 },
+    });
+  });
+
+  describe.each(["COMPLIANCE", "GOVERNANCE"] as const)("sobre un bucket con retención %s por defecto", (Mode) => {
+    const conRetencion = { ...config, bucket: `crm-pruebas-ret-${Mode.toLowerCase()}-${corrida.slice(0, 8)}` };
+    const almacen = crearAlmacenDeExportaciones(
+      conRetencion,
+      configuracionDeExportacionesDesdeEntorno({ ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS: "7" }),
+    );
+
+    beforeAll(async () => {
+      await s3.send(new CreateBucketCommand({ Bucket: conRetencion.bucket, ObjectLockEnabledForBucket: true }));
+      await s3.send(
+        new PutObjectLockConfigurationCommand({
+          Bucket: conRetencion.bucket,
+          ObjectLockConfiguration: {
+            ObjectLockEnabled: "Enabled",
+            Rule: { DefaultRetention: { Mode, Days: 1 } },
+          },
+        }),
+      );
+    });
+
+    it(`REQ-PLA-011: prepararBucket se niega, nombra la retención ${Mode} y no escribe reglas de ciclo de vida`, async () => {
+      const error = await errorDe(almacen.prepararBucket());
+
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect((error as Error).message).toContain(conRetencion.bucket);
+      expect((error as Error).message).toContain(`retención por defecto ${Mode}`);
+      expect((error as Error).message).toContain(JSON.stringify({ Mode, Days: 1 }));
+      expect((error as Error).message).toContain("no se podrían borrar");
+      const ciclo = await errorDe(s3.send(new GetBucketLifecycleConfigurationCommand({ Bucket: conRetencion.bucket })));
+      expect((ciclo as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(404);
+      // No toca la configuración de bloqueo del bucket.
+      const bloqueo = await s3.send(new GetObjectLockConfigurationCommand({ Bucket: conRetencion.bucket }));
+      expect(bloqueo.ObjectLockConfiguration?.Rule?.DefaultRetention).toEqual({ Mode, Days: 1 });
+    });
   });
 
   it("REQ-PLA-011: el vencimiento se configura por entorno, 30 días por omisión", () => {

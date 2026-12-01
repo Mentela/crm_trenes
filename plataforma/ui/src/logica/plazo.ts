@@ -5,7 +5,17 @@ import { fechaHoraOficialCorta } from "./hora.ts";
 
 export type EstadoPlazo = "corriendo" | "por-vencer" | "vencido" | "cumplido" | "cumplido-tarde";
 
-export type Plazo = { inicio: Date; vence: Date; cumplido?: Date | null };
+export type Plazo = {
+  inicio: Date;
+  vence: Date;
+  cumplido?: Date | null;
+  /**
+   * Desde cuándo el reloj está «por vencer», tal como lo calcula el módulo dueño del plazo (por ejemplo, el
+   * `avisoDesde` de la API de sucesos). Si viene, manda sobre la fracción fija, para que la cinta diga lo mismo
+   * que la insignia; se acota al plazo. Si falta, se usa el último cuarto.
+   */
+  avisoDesde?: Date | null;
+};
 
 export type VistaDePlazo = {
   estado: EstadoPlazo;
@@ -17,7 +27,7 @@ export type VistaDePlazo = {
   leyenda: string;
 };
 
-/** En el último cuarto del plazo el reloj pasa a «por vencer» (trigo). */
+/** Sin `avisoDesde`, en el último cuarto del plazo el reloj pasa a «por vencer» (trigo). */
 const FRACCION_POR_VENCER = 0.25;
 
 const MINUTO = 60_000;
@@ -37,7 +47,15 @@ export function formatearDuracion(ms: number): string {
 
 const acotar = (n: number) => Math.min(1, Math.max(0, n));
 
-export function estadoDePlazo({ inicio, vence, cumplido }: Plazo, ahora: Date): VistaDePlazo {
+/** El instante en que el plazo pasa a «por vencer»: el aviso que da el módulo, acotado al plazo, o el último cuarto. */
+function porVencerDesde({ inicio, vence, avisoDesde }: Plazo): number {
+  const aviso = avisoDesde?.getTime() ?? Number.NaN;
+  if (Number.isNaN(aviso)) return vence.getTime() - (vence.getTime() - inicio.getTime()) * FRACCION_POR_VENCER;
+  return Math.min(vence.getTime(), Math.max(inicio.getTime(), aviso));
+}
+
+export function estadoDePlazo(plazo: Plazo, ahora: Date): VistaDePlazo {
+  const { inicio, vence, cumplido } = plazo;
   const total = vence.getTime() - inicio.getTime();
   if (total <= 0) throw new RangeError("El plazo vence antes de empezar");
   const avanceA = (instante: Date) => acotar((instante.getTime() - inicio.getTime()) / total);
@@ -58,7 +76,7 @@ export function estadoDePlazo({ inicio, vence, cumplido }: Plazo, ahora: Date): 
   const resta = vence.getTime() - ahora.getTime();
   if (resta <= 0) return { estado: "vencido", avance: 1, figura: formatearDuracion(-resta), leyenda: "vencido hace" };
   return {
-    estado: resta <= total * FRACCION_POR_VENCER ? "por-vencer" : "corriendo",
+    estado: ahora.getTime() >= porVencerDesde(plazo) ? "por-vencer" : "corriendo",
     avance: avanceA(ahora),
     figura: formatearDuracion(resta),
     leyenda: "restan",

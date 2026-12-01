@@ -3,7 +3,7 @@
 // 24 h desde la hora de conocimiento al darse de alta (T1-22, `sincronizarRelojes`), y corre hasta que alguien lo
 // descarta con fundamento («Interpretación: validar con el asesor»). El fundamento queda en el suceso, en el reloj y en
 // la auditoría; el evento no lo lleva (texto libre). La comunicación al Concedente y a la CNRT que cumple el reloj es
-// T1-73.
+// la de `comunicaciones.ts` (T1-73).
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";

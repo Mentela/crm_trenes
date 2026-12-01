@@ -671,6 +671,90 @@ describe("estado, vencimiento y filtro de vencidos con el calendario de hábiles
     );
   });
 
+  it("REQ-AMB-017: el filtro de vencidos se resuelve en la consulta con el calendario inyectado y pagina páginas llenas sin saltear ni repetir", async () => {
+    const usuario = concesionarioDe("t163-vencidos-sa");
+    // Dados de alta con un asueto el viernes 14/5: el `vence_en` guardado sale de ese calendario, no del que se lista.
+    const alta = conAsuetos("2027-05-14");
+    const registrar = async (recibidoEn: string, plazo: { cantidad: number; unidad: string }) =>
+      (
+        await registrarPedido(alta, usuario, { ...nuevoPedido({ recibidoEn, plazo }) } as Parameters<
+          typeof registrarPedido
+        >[2])
+      ).id;
+    const SIETE = { cantidad: 7, unidad: "dias_habiles" };
+    const TRES = { cantidad: 3, unidad: "dias_habiles" };
+    const CINCO_CORRIDOS = { cantidad: 5, unidad: "dias_corridos" };
+    const DIEZ = { cantidad: 10, unidad: "dias_habiles" };
+    const sinResponder = [
+      // Hoy es el jueves 20/5 al mediodía. Cerca del borde: lo que cuenta es la fecha civil argentina de la recepción.
+      await registrar("2027-05-09T22:00:00-03:00", SIETE),
+      await registrar("2027-05-10T10:00:00-03:00", SIETE),
+      await registrar("2027-05-10T23:59:59-03:00", SIETE),
+      await registrar("2027-05-11T00:00:00-03:00", SIETE),
+      await registrar("2027-05-11T09:00:00-03:00", SIETE),
+      await registrar("2027-05-14T09:00:00-03:00", TRES),
+      await registrar("2027-05-15T09:00:00-03:00", TRES),
+      await registrar("2027-05-17T09:00:00-03:00", TRES),
+      await registrar("2027-05-13T09:00:00-03:00", CINCO_CORRIDOS),
+      await registrar("2027-05-14T09:00:00-03:00", CINCO_CORRIDOS),
+      await registrar("2027-05-15T09:00:00-03:00", CINCO_CORRIDOS),
+      await registrar("2027-05-05T09:00:00-03:00", DIEZ),
+      await registrar("2027-05-06T09:00:00-03:00", DIEZ),
+      await registrar("2027-05-07T09:00:00-03:00", DIEZ),
+    ];
+    // Respondidos, uno tarde y otro a tiempo: ninguno sale nunca como vencido.
+    const respondidos: string[] = [];
+    for (const [recibidoEn, enviadaEn] of [
+      ["2027-05-03T10:00:00-03:00", "2027-05-19T11:00:00-03:00"],
+      ["2027-05-18T10:00:00-03:00", "2027-05-19T11:00:00-03:00"],
+    ] as const) {
+      const { pedido } = await pedidoConDocumentos(usuario, { recibidoEn, plazo: SIETE });
+      expect((await responder(usuario, pedido, { enviadaEn })).statusCode).toBe(200);
+      respondidos.push(pedido.id);
+    }
+    const todos = [...sinResponder, ...respondidos].sort();
+
+    /** Todas las páginas con `siguiente`: cada una llena salvo la última, sin repetidos, con el reloj de `leerPedido`. */
+    async function recorrer(deps: DependenciasDeLineaDeBase, vencido: boolean) {
+      const vistos: string[] = [];
+      let despuesDe: string | null = null;
+      for (;;) {
+        const pagina: Awaited<ReturnType<typeof listarPedidos>> = await listarPedidos(deps, usuario, {
+          vencido,
+          limite: 3,
+          ...(despuesDe ? { despuesDe } : {}),
+        });
+        vistos.push(...pagina.pedidos.map((p) => p.id));
+        for (const p of pagina.pedidos) expect(p.reloj).toEqual((await leerPedido(deps, usuario, p.id)).reloj);
+        if (!pagina.siguiente) break;
+        expect(pagina.pedidos).toHaveLength(3);
+        despuesDe = pagina.siguiente;
+      }
+      expect(new Set(vistos).size).toBe(vistos.length);
+      return vistos;
+    }
+
+    const vencidosSegun = async (deps: DependenciasDeLineaDeBase) => {
+      const vencidos: string[] = [];
+      for (const id of todos) if ((await leerPedido(deps, usuario, id)).reloj.estado === "vencido") vencidos.push(id);
+      return vencidos;
+    };
+
+    const calendarios = [sinAsuetos(), alta, conAsuetos("2027-05-13", "2027-05-14", "2027-05-17")];
+    const resultados: string[][] = [];
+    for (const deps of calendarios) {
+      const esperados = await vencidosSegun(deps);
+      expect(await recorrer(deps, true)).toEqual(esperados);
+      expect(await recorrer(deps, false)).toEqual(todos.filter((id) => !esperados.includes(id)));
+      for (const id of respondidos) expect(esperados).not.toContain(id);
+      resultados.push(esperados);
+    }
+    // Los calendarios cambian el resultado respecto del `vence_en` guardado (el del alta): el filtro no lo usa.
+    expect(resultados[0]).not.toEqual(resultados[1]);
+    expect(resultados[2]).not.toEqual(resultados[1]);
+    expect(resultados[0]?.length).toBeGreaterThan(3);
+  });
+
   it("REQ-AMB-007: el aviso del pasivo usa el vencimiento recalculado hasta la comunicación y el guardado después", async () => {
     const usuario = concesionarioDe("t134-pasivo-sa");
     // Detectado el miércoles 21/4/2027, 20 hábiles: vence al final del miércoles 19/5; hoy está vencido.
