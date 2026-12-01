@@ -2,6 +2,7 @@
 // totales que imprime el listado contra los que suma la carga, cada fila rechazada u observada con el archivo, la
 // página, la fila, el motivo y el texto original, y los km sin tramo entre dos tramos cargados.
 import {
+  Boton,
   Cargando,
   type Columna,
   clasesDeBoton,
@@ -147,6 +148,46 @@ function Entradas({ entradas }: { entradas: EntradaDelInforme[] }) {
   );
 }
 
+/**
+ * La huella SHA-256 del archivo, entera (T1-101): en un campo de solo lectura que se selecciona entero al llegar con
+ * Tab (para copiarla con Ctrl+C) y con un botón que la copia y lo anuncia. Sirve para cotejar el archivo importado con
+ * el que se tiene a mano.
+ */
+function Huella({ huella }: { huella: string }) {
+  const id = useId();
+  const [aviso, setAviso] = useState("");
+  const copiar = async () => {
+    try {
+      await navigator.clipboard.writeText(huella);
+      setAviso("Huella copiada");
+    } catch {
+      setAviso("No pudimos copiarla: seleccioná el campo y copiala con Ctrl+C");
+    }
+  };
+  return (
+    <div className="red-carga__huella">
+      <dt id={id}>Huella SHA-256</dt>
+      <dd>
+        <input
+          className="campo__control mono red-carga__huella-valor"
+          aria-labelledby={id}
+          readOnly
+          value={huella}
+          size={huella.length}
+          spellCheck={false}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <Boton variante="fantasma" tamano="chico" aria-label="Copiar la huella" onClick={() => void copiar()}>
+          Copiar
+        </Boton>
+        <span className="red-carga__aviso" role="status">
+          {aviso}
+        </span>
+      </dd>
+    </div>
+  );
+}
+
 export default function InformeDeImportacion({ params }: PropsDePagina) {
   const id = importacionDeLaRuta(params);
   const consulta = useQuery({
@@ -219,12 +260,7 @@ export default function InformeDeImportacion({ params }: PropsDePagina) {
                 <dt>Registrada</dt>
                 <dd className="mono">{datos ? fechaCorta(hoyEnArgentina(new Date(datos.registradoEn))) : "—"}</dd>
               </div>
-              <div>
-                <dt>Huella SHA-256</dt>
-                <dd className="mono" title={datos?.huella}>
-                  {datos?.huella.slice(0, 12)}…
-                </dd>
-              </div>
+              {datos && <Huella huella={datos.huella} />}
             </dl>
           </Panel>
           {totales.length > 0 && (
