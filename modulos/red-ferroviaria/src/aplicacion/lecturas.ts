@@ -15,6 +15,7 @@ import type {
   FichaDeUbicacion,
   ObraDeArteParaRelevar,
   PasoANivelSinDato,
+  SituacionDeLaFicha,
   VersionDeTramo,
 } from "../contratos.ts";
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
@@ -33,7 +34,8 @@ import {
 import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
-import { leerVersiones, versionesDelTramo } from "./redALaFecha.ts";
+import { leerVersiones, tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
+import { situacionesALaFecha } from "./situacion.ts";
 import { kmSinZonaALaFecha } from "./zonas.ts";
 
 /** El alcance con que se lee la red: el del usuario para leer, sin la dimensión empresa. Sin rol que lea, 403. */
@@ -220,6 +222,39 @@ export async function versionesDelTramoDelUsuario(
   const primera = versiones[0];
   if (!primera || !cubre(usuario, primera)) throw noEncontrado("Tramo", tramoId);
   return { tramoId, versiones: versiones.map(sinAutor) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Situación de los tramos de un ramal
+
+export type ConsultaDeSituaciones = { fecha: FechaCivil; ramal: string };
+
+export type SituacionesDelRamal = { fecha: FechaCivil; ramal: string; situaciones: SituacionDeLaFicha[] };
+
+/**
+ * La situación que regía en `fecha` de cada tramo concesionado del ramal (REQ-RED-005: a una fecha pasada, la que
+ * regía ese día), en un solo pedido y en el orden de los tramos por km: es lo que pinta la tira del ramal. Un tramo sin
+ * situación cargada no aparece. Sin el cambio que la creó, que trae su autor (dato personal). Un ramal fuera del
+ * alcance responde 404.
+ */
+export async function situacionesDelUsuario(
+  conexion: Conexion,
+  usuario: Usuario,
+  consulta: ConsultaDeSituaciones,
+): Promise<SituacionesDelRamal> {
+  exigirFecha(consulta?.fecha);
+  alcanceDeLaRed(usuario);
+  const { fecha, ramal } = consulta;
+  await exigirRamal(conexion, usuario, ramal);
+  const tramos = await tramosALaFecha(conexion, { fecha, ramal });
+  const situaciones =
+    tramos.length === 0 ? [] : await situacionesALaFecha(conexion, { fecha, tramoIds: tramos.map((t) => t.tramoId) });
+  const porTramo = new Map(situaciones.map(({ cambio: _cambio, ...situacion }) => [situacion.tramoId, situacion]));
+  return {
+    fecha,
+    ramal,
+    situaciones: tramos.flatMap((t) => porTramo.get(t.tramoId) ?? []),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
