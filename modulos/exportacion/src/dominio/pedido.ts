@@ -85,3 +85,64 @@ export function validarCuatroOjos(pedido: PedidoAResolver, resolutor: Resolutor)
     });
   }
 }
+
+/** El motivo del pedido y el del rechazo: como el `check` de la tabla (no en blanco y a lo sumo 2000 caracteres). */
+export const LARGO_MAXIMO_DEL_MOTIVO = 2000;
+
+/** Lo que una persona pide: hoy solo la exportación completa (técnico 9.2.6). */
+export type EntradaDePedido = { alcance?: unknown; incluyeReservados?: unknown; motivo?: unknown };
+
+export type NuevoPedido = { alcance: "completa"; incluyeReservados: boolean; motivo: string };
+
+type Falta = { campo: string; mensaje: string };
+
+function faltaDeMotivo(motivo: unknown): Falta | null {
+  if (typeof motivo !== "string" || motivo.trim() === "") return { campo: "motivo", mensaje: "Decí por qué" };
+  if (motivo.trim().length > LARGO_MAXIMO_DEL_MOTIVO) {
+    return { campo: "motivo", mensaje: `A lo sumo ${LARGO_MAXIMO_DEL_MOTIVO} caracteres` };
+  }
+  return null;
+}
+
+/**
+ * Técnico 9.2.6 y ADR 0016: el pedido dice qué se exporta (por ahora, todo), si el archivo lleva los datos reservados
+ * (Ley 25.326) y por qué se pide. Todas las faltas juntas, en un 422.
+ */
+export function validarNuevoPedido(entrada: EntradaDePedido): NuevoPedido {
+  const faltas: Falta[] = [];
+  if (entrada.alcance !== undefined && entrada.alcance !== "completa") {
+    faltas.push({ campo: "alcance", mensaje: "Por ahora solo la exportación completa" });
+  }
+  if (typeof entrada.incluyeReservados !== "boolean") {
+    faltas.push({ campo: "incluyeReservados", mensaje: "Decí si el archivo lleva los datos reservados" });
+  }
+  const motivo = faltaDeMotivo(entrada.motivo);
+  if (motivo) faltas.push(motivo);
+  if (faltas.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "pedido-invalido",
+      titulo: "El pedido de exportación está incompleto",
+      estado: 422,
+      errores: faltas,
+    });
+  }
+  return {
+    alcance: "completa",
+    incluyeReservados: entrada.incluyeReservados as boolean,
+    motivo: (entrada.motivo as string).trim(),
+  };
+}
+
+/** ADR 0016: el rechazo lleva su motivo (lo exige también el trigger `pedido_sin_retroceso`). */
+export function validarMotivoDeRechazo(motivo: unknown): string {
+  const falta = faltaDeMotivo(motivo);
+  if (falta) {
+    throw new ErrorDeDominio({
+      codigo: "motivo-obligatorio",
+      titulo: "El rechazo lleva su motivo",
+      estado: 422,
+      errores: [falta],
+    });
+  }
+  return (motivo as string).trim();
+}
