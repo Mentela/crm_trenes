@@ -38,4 +38,5 @@ Aplicar la decisión de Lorenzo (2026-12-01, vía la sesión de revisión: «si 
 - Creada el 2026-12-01; `hecha` al integrarse.
 - `plataforma/archivos` no necesita tarea para A + D: `subir` acepta PDF (`TIPOS` y `tiposPermitidos` por omisión), calcula el SHA-256, bloquea en COMPLIANCE (60 años por omisión) y `leer` verifica la huella. La comunicación fehaciente la registra el módulo que emite el acta (`modulos/bienes`), sin otro módulo.
 - T1-183 es humana porque cambia qué sale en la exportación completa (como T1-152) y la necesita T1-180 (humana).
+- Revisión de la PR #200 (2026-12-01, por delegación): T1-167 ya no condiciona el escudo del 9.6.7 al acta del inventario; T1-175 suma huella única, estado constatado con el acta y separación de funciones; las dos exigen `exigir` antes de subir, solo PDF y tope de tamaño; `plan/decisiones.md` remite a la definición canónica de los archivos de control.
 - Del seguimiento de T1-166 (23514): T1-166 está integrada y su criterio no se edita; la desviación va en las Notas de T1-180.
