@@ -1,6 +1,7 @@
 // Baja del cruce irregular que cierra sucesos, por suscripción al evento (REQ-RED-014; ADR 0009 §3), contra una base
 // efímera real (ADR 0006) migrada con todo el monorepo. El suscriptor corre como lo corre el worker: el de `worker.ts`,
-// en una transacción sobre un Kysely sin tipos de tablas. Los PaN salen del extracto del anexo 1 de Urquiza.
+// en una transacción sobre un Kysely sin tipos de tablas. Los PaN salen del extracto del anexo 1 de Urquiza, con el
+// tipo de los que se usan completado como lo relevado (T1-100).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { crearDb, type Kysely, sql } from "@crm/db";
@@ -17,6 +18,7 @@ import {
   historiaLegalDelPasoANivel,
   pasosNoAutorizadosExpuestos,
 } from "./condicionLegal.ts";
+import { completarDatosFijosDePasoANivel } from "./datosFijosDePaso.ts";
 import { importarPasosANivel, pasosANivelALaFecha } from "./pasosANivel.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -105,6 +107,19 @@ beforeAll(async () => {
     ACTOR,
     relojDel("2026-01-01"),
   );
+  // REQ-RED-013: Urquiza imprime «paso a nivel»; el tipo de los pasos que se usan sale del relevamiento (T1-100).
+  for (const [ramal, km, tipo] of [
+    ["uc", 236.45, "vehicular"],
+    ["uc", 241.2, "vehicular"],
+    ["uc", 262.1, "vehicular"],
+    ["u2", 5.3, "peatonal"],
+  ] as const) {
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId: await idEn(ramal, km), tipo, fundamento: "Relevamiento de pasos a nivel" },
+      ACTOR,
+    );
+  }
 });
 
 afterAll(() => base?.cerrar());

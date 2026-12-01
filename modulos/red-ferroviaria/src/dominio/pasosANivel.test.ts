@@ -9,7 +9,9 @@ import {
   leerProvincia,
   pasosANivelEntre,
   provinciaDistinta,
+  rechazarSiYaTieneValor,
   validarCambioDeAtributos,
+  validarCompletadoDeDatosFijos,
 } from "./pasosANivel.ts";
 
 const ENCABEZADO = COLUMNAS_DE_PASOS_A_NIVEL.join(";");
@@ -115,6 +117,104 @@ describe("analizarPasosANivel", () => {
   });
 });
 
+describe("analizarPasosANivel: la columna tipo de Urquiza", () => {
+  it("REQ-RED-013: «paso a nivel» se carga sin observar la fila, con tipo y carácter «sin dato» para relevar", () => {
+    const { filas, entradas } = analizar("40;1;UC;236,450;Av. San Lorenzo;Entre Ríos;Paso a nivel;;;;;");
+    expect(entradas).toEqual([]);
+    expect(filas[0]?.fijos).toEqual({
+      denominacion: "Av. San Lorenzo",
+      provincia: "AR-E",
+      tipo: { sinDato: true, texto: "Paso a nivel" },
+      caracter: { sinDato: true, texto: "" },
+    });
+    const [fila] = filas;
+    if (!fila) throw new Error("se esperaba la fila");
+    expect(camposSinDato({ ...fila.fijos, ...fila.atributos })).toEqual(
+      expect.arrayContaining([
+        { campo: "tipo", texto: "Paso a nivel" },
+        { campo: "caracter", texto: "" },
+      ]),
+    );
+  });
+
+  it("REQ-RED-013: «eje de estación» no se carga como paso a nivel: sale en el informe como referencia", () => {
+    const analizado = analizar(
+      "41;2;UC;270,000;Ver;Corrientes;Eje de estación;;;;;",
+      "41;3;UC;270,000;Calle Belgrano;Corrientes;PASO A NIVEL;;;;;",
+    );
+    expect(analizado.filas.map((f) => f.origen.fila)).toEqual([3]);
+    expect(analizado.ejesDeEstacion).toEqual([
+      expect.objectContaining({ lineaDelArchivo: 2, codigoDeRamal: "UC", ramal: "uc", km: 270 }),
+    ]);
+    expect(analizado.entradas).toEqual([
+      expect.objectContaining({
+        lineaDelArchivo: 2,
+        pagina: 41,
+        fila: 2,
+        estado: "rechazada",
+        motivo: "eje-de-estacion",
+        texto: "41;2;UC;270,000;Ver;Corrientes;Eje de estación;;;;;",
+      }),
+    ]);
+    const { informe } = cerrarInformeDePasosANivel(analizado, [], []);
+    expect(informe.filas).toEqual({ leidas: 2, cargadas: 1, observadas: 0, rechazadas: 0, referencias: 1 });
+    expect(informe.entradas.map((e) => [e.fila, e.motivo])).toEqual([[2, "eje-de-estacion"]]);
+  });
+});
+
+describe("validarCompletadoDeDatosFijos", () => {
+  it("REQ-RED-013: completa la denominación, la provincia, el tipo o el carácter con un valor del pliego y un fundamento", () => {
+    expect(
+      validarCompletadoDeDatosFijos({
+        tipo: "vehicular",
+        caracter: "publico",
+        provincia: "Entre Ríos",
+        denominacion: "  Ruta 14 ",
+        fundamento: " Relevamiento de campo 3/2026 ",
+      }),
+    ).toEqual({
+      campos: { denominacion: "Ruta 14", provincia: "AR-E", tipo: "vehicular", caracter: "publico" },
+      fundamento: "Relevamiento de campo 3/2026",
+    });
+    expect(validarCompletadoDeDatosFijos({ provincia: "AR-W", fundamento: "Relevamiento" }).campos).toEqual({
+      provincia: "AR-W",
+    });
+  });
+
+  it("REQ-RED-013: rechaza un completado sin campos, sin fundamento o con valores que no son del pliego, con todos los problemas juntos", () => {
+    const vacio = errorDe(() => validarCompletadoDeDatosFijos({ fundamento: "Relevamiento" }));
+    expect([vacio.codigo, vacio.estado]).toEqual(["paso-a-nivel-invalido", 422]);
+    const error = errorDe(() =>
+      validarCompletadoDeDatosFijos({
+        tipo: "ferroviario" as never,
+        caracter: "privado" as never,
+        provincia: "Atlántida",
+        denominacion: " ",
+        fundamento: "",
+      }),
+    );
+    expect(error.errores?.map((e) => e.campo)).toEqual(["denominacion", "provincia", "tipo", "caracter", "fundamento"]);
+  });
+});
+
+describe("rechazarSiYaTieneValor", () => {
+  const fijos = {
+    denominacion: "Ruta 14",
+    provincia: { sinDato: true as const, texto: "" },
+    tipo: { sinDato: true as const, texto: "Paso a nivel" },
+    caracter: "publico" as const,
+  };
+
+  it("REQ-RED-013: un campo «sin dato» se completa; uno ya cargado no se pisa", () => {
+    expect(() => rechazarSiYaTieneValor(fijos, { provincia: "AR-E", tipo: "vehicular" })).not.toThrow();
+    const error = errorDe(() =>
+      rechazarSiYaTieneValor(fijos, { tipo: "vehicular", caracter: "particular", denominacion: "Ruta 14" }),
+    );
+    expect([error.codigo, error.estado]).toEqual(["paso-a-nivel-invalido", 422]);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["denominacion", "caracter"]);
+  });
+});
+
 describe("leerProvincia", () => {
   it("REQ-RED-013: lee la provincia del anexo por su nombre (sin tildes ni mayúsculas) o su código ISO", () => {
     expect(leerProvincia("ENTRE RIOS")).toBe("AR-E");
@@ -158,7 +258,7 @@ describe("cerrarInformeDePasosANivel", () => {
       [{ lineaDelArchivo: 2, motivo: "provincia-distinta", detalle: "El anexo dice Entre Ríos y …" }],
     );
     expect(filas.map((f) => f.origen.fila)).toEqual([1, 3]);
-    expect(informe.filas).toEqual({ leidas: 3, cargadas: 2, observadas: 2, rechazadas: 1 });
+    expect(informe.filas).toEqual({ leidas: 3, cargadas: 2, observadas: 2, rechazadas: 1, referencias: 0 });
     expect(informe.entradas.map((e) => [e.lineaDelArchivo, e.estado, e.motivo, e.archivo])).toEqual([
       [2, "observada", "provincia-distinta", "pan.csv"],
       [3, "rechazada", "ramal-desconocido", "pan.csv"],
