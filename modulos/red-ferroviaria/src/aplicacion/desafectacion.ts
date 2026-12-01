@@ -1,7 +1,8 @@
 // Desafectación y afectación de tramos (REQ-RED-032; contrato 6.2.1, 6.3.1 a 6.3.7 y 7.4.1; circular 5, C62).
 //
 // - `pedirDesafectacion`: registra la comunicación al Concedente con los tramos y las razones, y abre el reloj de 30
-//   días corridos para su respuesta (6.3.4; si vence en un día inhábil, pasa al hábil siguiente, 1.2.1.15). Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1).
+//   días corridos para su respuesta (6.3.4; si vence en un día inhábil, pasa al hábil siguiente, 1.2.1.15).
+//   Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1).
 // - `responderPedidoDeDesafectacion`: registra la respuesta; aprobada, cada tramo deja el alcance desde la fecha del
 //   acto (le pone la baja a su versión vigente, con un cambio de tipo `desafectacion`, REQ-RED-033).
 // - `desafectarTramo`: la desafectación que dispone el Concedente por su cuenta (6.3.6 y 6.3.7), con su acto.
