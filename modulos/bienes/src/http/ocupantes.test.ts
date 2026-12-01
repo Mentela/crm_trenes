@@ -175,8 +175,11 @@ describe("identidad de los ocupantes para el informe inicial (T1-76)", () => {
       const enUrquiza = await ocupacion({ linea: "urquiza", ramal: "u1", en: informe });
       const ajena = await ocupacion({ usuario: USUARIOS.otraEmpresa, en: informe });
 
+      // T1-133: el informe pide los ocupantes de su empresa, su línea y sus bienes; acá, los de todos los bienes creados.
       const identidades = await identidadesDeOcupantes(informe.dependencias, USUARIOS.reservado, {
+        empresa: "concesionaria",
         linea: "belgrano",
+        bienIds: [conIdentidad, sinIdentidad, enUrquiza, ajena].map((o) => o.bienId),
         motivo: MOTIVO,
       });
       // En orden de id (los ids son aleatorios).
@@ -205,7 +208,8 @@ describe("identidad de los ocupantes para el informe inicial (T1-76)", () => {
   });
 
   it("REQ-BIE-004: sin el rol datos_reservados o sin motivo, el informe no obtiene ninguna identidad ni audita", async () => {
-    await ocupacion();
+    const { bienId } = await ocupacion();
+    const delInforme = { empresa: "concesionaria", linea: "belgrano", bienIds: [bienId] };
     const lecturas = async () =>
       (
         await sql<{ n: number }>`
@@ -215,14 +219,14 @@ describe("identidad de los ocupantes para el informe inicial (T1-76)", () => {
     const antes = await lecturas();
     for (const usuario of [USUARIOS.concesionario, USUARIOS.subcontratistaC3, USUARIOS.operador, USUARIOS.cnrt]) {
       await expect(
-        identidadesDeOcupantes(entorno.dependencias, usuario, { linea: "belgrano", motivo: MOTIVO }),
+        identidadesDeOcupantes(entorno.dependencias, usuario, { ...delInforme, motivo: MOTIVO }),
       ).rejects.toMatchObject({ estado: 403 });
     }
     await expect(
-      identidadesDeOcupantes(entorno.dependencias, USUARIOS.soloReservado, { linea: "belgrano", motivo: MOTIVO }),
+      identidadesDeOcupantes(entorno.dependencias, USUARIOS.soloReservado, { ...delInforme, motivo: MOTIVO }),
     ).rejects.toMatchObject({ estado: 403 });
     await expect(
-      identidadesDeOcupantes(entorno.dependencias, USUARIOS.reservado, { linea: "belgrano", motivo: " " }),
+      identidadesDeOcupantes(entorno.dependencias, USUARIOS.reservado, { ...delInforme, motivo: " " }),
     ).rejects.toMatchObject({ estado: 422, codigo: "motivo-obligatorio" });
     expect(await lecturas()).toBe(antes);
   });
