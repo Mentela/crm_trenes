@@ -1084,6 +1084,27 @@ export type PasoANivelCercano = {
   zonaUrbana: AtributosDelPaso["zonaUrbana"];
 };
 
+/** Un paso a nivel por su id, con la fecha de vigencia explícita (sin «ahora» implícito). */
+export type ConsultaDePasoANivel = {
+  /** El `pasoANivelId` de la red (el `cruceId` que registra sucesos). */
+  id: string;
+  /** AAAA-MM-DD: si el PaN regía ese día. */
+  fecha: FechaCivil;
+};
+
+/**
+ * Un paso a nivel por su id (REQ-RED-013 y REQ-RED-014; SUC lo usa para validar el cruce antes de publicar el cierre):
+ * su línea, ramal y km, y si regía en la fecha consultada. Un PaN dado de baja sigue existiendo, con `vigente: false`
+ * desde el día de su baja; también antes de que el listado lo cargara.
+ */
+export type PasoANivelPorId = SoloLectura<{
+  id: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  vigente: boolean;
+}>;
+
 /**
  * Una obra de arte del ramal cerca de la ubicación consultada (REQ-RED-017), con su distancia sobre las progresivas, si
  * queda fuera de la concesión y la calificación vigente en la fecha (REQ-RED-018). Cada campo es su valor o «sin dato».
@@ -1201,6 +1222,13 @@ export interface ConsultasDeRed {
    * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
    */
   pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
+  /**
+   * Un paso a nivel por su id: su línea, ramal y km, y si regía en la fecha (REQ-RED-013 y REQ-RED-014; SUC lo usa
+   * para validar el cruce antes de publicar el cierre), o `null` si no existe (también si el id no tiene forma de id).
+   * Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()` siempre lo trae.
+   * Rechaza una fecha inválida (`ubicacion-invalida`).
+   */
+  pasoANivel?(conexion: Conexion, consulta: ConsultaDePasoANivel): Promise<PasoANivelPorId | null>;
   /**
    * Las obras de arte del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), de la más
    * cercana a la más lejana, con su tablero, su alcance y la calificación vigente ese día (REQ-RED-017 y REQ-RED-018).

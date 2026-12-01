@@ -3,7 +3,7 @@ id: T1-163
 titulo: Ambiente: filtro de pedidos vencidos resuelto en SQL con el calendario inyectado y paginación correcta
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-134]
 requisitos: []
 requiere_humano: false
@@ -28,3 +28,21 @@ T1-134 hizo que el filtro `vencido` de `listarPedidos` use el mismo cálculo del
 ## Notas
 
 - Creada por T1-158 (2026-12-01).
+- Plan y resolución (2026-12-01, agente autónomo): se eligió resolverlo en SQL, sin el recorrido de a lotes.
+  - Dominio: `recibidoSinVencerDesde(plazo, ahora, calendario)` en `src/dominio/pedidos.ts` da la medianoche argentina
+    del primer día de recepción cuyo vencimiento (con el calendario inyectado) todavía no pasó. Vale porque el
+    vencimiento depende solo de la fecha civil argentina de la recepción y no retrocede si la recepción es posterior; se
+    busca hacia atrás desde hoy con saltos que se duplican y después binaria (pocas evaluaciones por plazo).
+  - Aplicación (`listarPedidos`): con `vencido` definido, una consulta `distinct` trae los plazos
+    (`plazo_cantidad`, `plazo_unidad`) de los pedidos sin respuesta del alcance; para cada uno se calcula el límite y la
+    consulta de la página filtra `recibido_en < límite` (vía `unnest` de tres arreglos) y sin respuesta para
+    `vencido=true`, y la negación para `vencido=false`. No usa `vence_en` guardado. La página es `limite + 1` filas por
+    id y `siguiente` es el id de la última devuelta, como sin filtro. Se borró `LOTE_DEL_FILTRO_DE_VENCIDOS`.
+  - Tests: unitario en `src/dominio/pedidos.test.ts` (el límite coincide con `estadoDelPedido` para seis plazos, dos
+    calendarios, tres horas y recepciones en los bordes de la medianoche durante 110 días) e integración en
+    `src/http/comunicaciones.test.ts` (16 pedidos, 4 plazos, 2 respondidos, páginas de 3, tres calendarios que cambian
+    el resultado respecto del `vence_en` guardado; recorrer con `siguiente` da exactamente lo que marca `relojDe`).
+  - Límite conocido: si entre la consulta de plazos y la de la página se da de alta un pedido con un plazo que no estaba,
+    esa página lo trata como no vencido (sale en `vencido=false`); la siguiente consulta ya lo ve bien.
+  - Revisión: no había herramienta de subagentes en la sesión; se hizo la revisión de código y seguridad sobre el diff
+    sin subagentes (SQL parametrizado, alcance aplicado también a la consulta de plazos, paginación estable por id).

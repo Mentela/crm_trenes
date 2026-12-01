@@ -2,7 +2,16 @@
 // fotos, convenios, permisos de paso, actas de reuniones, minutas y otros; 24.1.5: la información que pida la AC, en el
 // plazo que fije). El incumplimiento cuesta 1.000 UP por día (anexo IV 5.5): por eso cada pedido abre un reloj. Lo
 // cumple el envío de la respuesta con hora y constancia (`comunicaciones.ts`).
-import { type Calendario, crearReloj, type EstadoReloj, evaluarReloj } from "@crm/plazos";
+import {
+  type Calendario,
+  crearReloj,
+  type EstadoReloj,
+  evaluarReloj,
+  type FechaCivil,
+  fechaCivilAR,
+  inicioDelDiaAR,
+  sumarDias,
+} from "@crm/plazos";
 import type { ErrorDeCampo } from "./captura.ts";
 import { CALENDARIO_ADMINISTRATIVO_POR_DEFECTO, instanteValido } from "./pasivosDetectados.ts";
 
@@ -99,6 +108,42 @@ export const estadoDelPedido = (
   ahora: Date,
   calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
 ): EstadoReloj => evaluarReloj(relojDelPedido(recibidoEn, plazo, calendario), ahora).estado;
+
+const DIA_MS = 86_400_000;
+const diasEntre = (desde: FechaCivil, hasta: FechaCivil) =>
+  Math.round((Date.parse(`${hasta}T12:00:00Z`) - Date.parse(`${desde}T12:00:00Z`)) / DIA_MS);
+
+/**
+ * Desde qué instante de recepción un pedido con ese plazo todavía no venció a la hora `ahora`, con el calendario dado:
+ * recibido antes, está vencido; desde ahí, no. Sirve para filtrar vencidos en la consulta con el mismo cálculo que el
+ * reloj, sin usar el vencimiento guardado. El plazo en días se cuenta desde la fecha civil argentina de la recepción
+ * (contrato 1.2.1.15) y el vencimiento no retrocede si la recepción es posterior, así que el límite es la medianoche
+ * argentina del primer día cuyo vencimiento todavía no pasó.
+ */
+export function recibidoSinVencerDesde(
+  plazo: PlazoDelPedido,
+  ahora: Date,
+  calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
+): Date {
+  const vencidoSiSeRecibioEl = (fecha: FechaCivil) =>
+    vencimientoDelPedido(inicioDelDiaAR(fecha), plazo, calendario).getTime() < ahora.getTime();
+  // Recibido hoy no venció: el plazo termina, como pronto, al final de mañana. Hacia atrás, con saltos que se duplican,
+  // hasta un día vencido; después, búsqueda binaria entre ese día (vencido) y el último no vencido.
+  let enPlazo = fechaCivilAR(ahora);
+  let salto = 1;
+  let vencida = sumarDias(enPlazo, -salto);
+  while (!vencidoSiSeRecibioEl(vencida)) {
+    enPlazo = vencida;
+    salto *= 2;
+    vencida = sumarDias(enPlazo, -salto);
+  }
+  while (diasEntre(vencida, enPlazo) > 1) {
+    const medio = sumarDias(vencida, Math.floor(diasEntre(vencida, enPlazo) / 2));
+    if (vencidoSiSeRecibioEl(medio)) vencida = medio;
+    else enPlazo = medio;
+  }
+  return inicioDelDiaAR(enPlazo);
+}
 
 /** La clase de un documento tomado del repositorio del módulo sale de su origen. */
 export function claseDelOrigen(

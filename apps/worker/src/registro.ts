@@ -17,7 +17,9 @@ import {
 import {
   type ConfiguracionDeTareas as ConfiguracionDeTareasDeSucesos,
   crearTareaDeMedidasVencidas,
+  crearTareaDePartesSinEnviar,
   crearTareaDeRelojesDelSuceso,
+  crearTareaDeRemisionDelRegistro,
   crearTareasDeSucesos,
   suscriptores as suscriptoresDeSucesos,
   tareas as tareasDeSucesos,
@@ -59,6 +61,12 @@ export const modulos: readonly ModuloDelWorker[] = [
         // Técnico 8.2.1 y 8.3.5, contrato 7.6.3.1 y 7.6.4.4: la medida correctiva vencida sin cumplir avisa una vez
         // (T1-30).
         crearTareaDeMedidasVencidas(configuracion),
+        // SO-PE-001 V.1.5 y V.1.12 (anexo 1 del técnico): el día sin parte diario enviado a la CNRT deja una alerta
+        // (REQ-SUC-018; T1-145).
+        crearTareaDePartesSinEnviar(configuracion),
+        // Técnico 8.4.1 y contrato 7.6.5.1: el registro semestral se remite a la CNRT; avisa por vencer y vencido
+        // (REQ-SUC-014; T1-145).
+        crearTareaDeRemisionDelRegistro(configuracion),
       ];
     },
   },
