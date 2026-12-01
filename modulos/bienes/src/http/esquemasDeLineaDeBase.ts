@@ -320,7 +320,10 @@ export const reclamo = {
       description: "La calificación en la línea de base de los 2 años (contrato 9.6.7), calculada al leer",
       properties: {
         calificacion: { type: "string", enum: CALIFICACIONES_DE_RECLAMO },
-        noSancionable: { type: "boolean", description: "Dentro de los 2 años y sin deterioro respecto del inicio" },
+        noSancionable: {
+          type: "boolean",
+          description: "Dentro de los 2 años, sin deterioro respecto del inicio y con el estado constatado por la AC",
+        },
         cita: { type: ["string", "null"], description: "La cita del contrato 9.6.7 cuando aplica" },
         detalle: { type: "string" },
         inventarioInicialId: { type: ["string", "null"] },

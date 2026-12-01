@@ -155,6 +155,7 @@ export const CITA_DEL_9_6_7 =
 
 export const CALIFICACIONES_DE_RECLAMO = [
   "no_sancionable",
+  "pendiente_de_constatacion",
   "deterioro_respecto_del_inicio",
   "fuera_de_la_linea_de_base",
   "sin_linea_de_base",
@@ -164,7 +165,10 @@ export type CalificacionDeReclamo = (typeof CALIFICACIONES_DE_RECLAMO)[number];
 
 export type EvaluacionDeReclamo = {
   calificacion: CalificacionDeReclamo;
-  /** Solo `true` cuando el contrato 9.6.7 lo deja fuera de sanción: dentro de los 2 años y sin deterioro. */
+  /**
+   * Solo `true` cuando el contrato 9.6.7 lo deja fuera de sanción: dentro de los 2 años, sin deterioro y con el estado
+   * constatado por la AC.
+   */
   noSancionable: boolean;
   /** La cita del 9.6.7 cuando el reclamo cae en la línea de base; `null` si no. */
   cita: string | null;
@@ -179,7 +183,9 @@ export type EvaluacionDeReclamo = {
  *
  * El estado al reclamo es el peor entre el que constata la AC en el reclamo (`constatado`) y el del maestro a esa fecha
  * (`actual`, cargado por el concesionario): el que se beneficia del escudo no puede taparlo con lo que carga él
- * (interpretación conservadora, validar con el asesor). Sin constatación de la AC, el detalle lo dice.
+ * (interpretación conservadora, validar con el asesor). Sin constatación de la AC, el maestro alcanza para marcar el
+ * deterioro que el concesionario mismo cargó, pero no para dar el escudo: el reclamo queda «pendiente de constatación»
+ * (decisión de Lorenzo del 2026-12-01, opción A de la revisión de la PR #173).
  */
 export function calificarReclamo(datos: {
   fecha: string;
@@ -229,6 +235,19 @@ export function calificarReclamo(datos: {
       noSancionable: false,
       cita: CITA_DEL_9_6_7,
       detalle: `Deterioro respecto del inicio: ${inicial} en el inventario inicial, ${actual} al ${fecha}${origen}`,
+    };
+  }
+  // Contrato 9.6.7 y anexo IV 5 (regla general): el escudo protege «las condiciones relevadas en los inventarios de
+  // inicio»; que no se modificaron lo dice la AC, no el estado que carga el concesionario. Sin su constatación, el reclamo
+  // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01).
+  if (constatado === null) {
+    return {
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+      cita: CITA_DEL_9_6_7,
+      detalle:
+        `Pendiente de constatación: sin deterioro según el maestro (${inicial} en el inventario inicial, ` +
+        `${actual ?? "sin estado"} al ${fecha})${origen}; el escudo del 9.6.7 pide el estado constatado por la AC`,
     };
   }
   return {

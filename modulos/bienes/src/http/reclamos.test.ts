@@ -113,8 +113,9 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
   });
 
   it("REQ-BIE-007: un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro queda no sancionable con la cita del 9.6.7", async () => {
-    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta.
-    const creado = await reclamoCreado(estacion, { empresaId: "otra-concesionaria" });
+    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta. La AC constata el estado (sin él, el
+    // reclamo queda pendiente de constatación: opción A de la revisión de la PR #173).
+    const creado = await reclamoCreado(estacion, { empresaId: "otra-concesionaria", estadoConstatado: "regular" });
     expect(creado).toMatchObject({
       bienId: estacion,
       empresaId: "concesionaria",
@@ -161,7 +162,7 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
       inicial: { estado: "bueno" },
       estadoAlReclamo: "malo",
     });
-    expect((await reclamoCreado(galpon, { fecha: "2027-03-10" })).evaluacion).toMatchObject({
+    expect((await reclamoCreado(galpon, { fecha: "2027-03-10", estadoConstatado: "bueno" })).evaluacion).toMatchObject({
       calificacion: "no_sancionable",
       estadoAlReclamo: "bueno",
     });
@@ -271,7 +272,9 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
 
   it("REQ-BIE-007: pasados los 2 años desde la TdP el reclamo queda fuera de la línea de base", async () => {
     entorno.reloj.avanzar(735 * DIA); // 2029-03-16
-    expect((await reclamoCreado(estacion, { fecha: "2029-03-09" })).evaluacion).toMatchObject({
+    expect(
+      (await reclamoCreado(estacion, { fecha: "2029-03-09", estadoConstatado: "regular" })).evaluacion,
+    ).toMatchObject({
       calificacion: "no_sancionable",
     });
     expect((await reclamoCreado(estacion, { fecha: "2029-03-10" })).evaluacion).toMatchObject({
@@ -350,5 +353,27 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
       estadoConstatado: "malo",
       evaluacion: { calificacion: "deterioro_respecto_del_inicio" },
     });
+  });
+
+  it("REQ-BIE-007: sin estado constatado por la AC, el reclamo sobre un bien sin deterioro en el maestro queda pendiente de constatación, no no sancionable", async () => {
+    const pendiente = await reclamoCreado(estacion);
+    expect(pendiente).toMatchObject({
+      estadoConstatado: null,
+      evaluacion: {
+        calificacion: "pendiente_de_constatacion",
+        noSancionable: false,
+        cita: expect.stringContaining("Contrato 9.6.7"),
+        inicial: { existencia: "verificada", estado: "regular" },
+        estadoAlReclamo: "regular",
+        detalle: expect.stringContaining("sin estado constatado por la AC"),
+      },
+    });
+    expect((await pedir(USUARIOS.cnrt, "GET", `${RECLAMOS}/${pendiente.id}`)).json()).toEqual(pendiente);
+    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox
+       where tipo = 'bienes.reclamo-registrado' and datos ->> 'reclamoId' = ${pendiente.id}`.execute(entorno.dbAdmin);
+    expect(eventos).toEqual([{ datos: expect.objectContaining({ calificacion: "pendiente_de_constatacion" }) }]);
+    // La OpenAPI publica la calificación nueva.
+    expect(JSON.stringify(entorno.app.swagger())).toContain("pendiente_de_constatacion");
   });
 });

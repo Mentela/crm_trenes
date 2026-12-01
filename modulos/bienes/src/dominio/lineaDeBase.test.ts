@@ -4,6 +4,7 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import { huellaDeContenido, jsonCanonico } from "./huella.ts";
 import {
+  CALIFICACIONES_DE_RECLAMO,
   CITA_DEL_9_6_7,
   calificarReclamo,
   compararConElInicio,
@@ -145,7 +146,13 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
       fechaDelActa: "2027-05-31",
       inicial: { existencia: "verificada" as const, estado: "regular" as const },
     };
-    const sinDeterioro = calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" });
+    // Con el estado constatado por la AC: sin él queda pendiente de constatación (opción A de la revisión de la PR #173).
+    const sinDeterioro = calificarReclamo({
+      fecha: "2028-01-10",
+      lineaDeBase,
+      actual: "regular",
+      constatado: "regular",
+    });
     expect(sinDeterioro).toEqual({
       calificacion: "no_sancionable",
       noSancionable: true,
@@ -201,6 +208,45 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
     expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" }).detalle).toContain(
       "sin estado constatado por la AC",
     );
+  });
+
+  it("REQ-BIE-007: sin estado constatado por la AC, un reclamo dentro de los 2 años sin deterioro queda pendiente de constatación, no no sancionable", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    // El maestro lo carga el concesionario, que es quien se beneficia del escudo: solo no alcanza para darlo.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular" })).toEqual({
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+      cita: CITA_DEL_9_6_7,
+      detalle: expect.stringContaining("sin estado constatado por la AC"),
+    });
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "bueno", constatado: null })).toMatchObject({
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+    });
+    expect(
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase: { ...lineaDeBase, inicial: { existencia: "faltante", estado: null } },
+        actual: null,
+      }),
+    ).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
+    // Con la constatación de la AC y sin deterioro, sí queda no sancionable.
+    expect(
+      calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular", constatado: "regular" }),
+    ).toMatchObject({ calificacion: "no_sancionable", noSancionable: true, cita: CITA_DEL_9_6_7 });
+    // El deterioro que el propio concesionario cargó en el maestro no espera la constatación.
+    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo" })).toMatchObject({
+      calificacion: "deterioro_respecto_del_inicio",
+      noSancionable: false,
+    });
+    // Fuera de los 2 años rige el régimen general, con o sin constatación.
+    expect(calificarReclamo({ fecha: "2029-05-31", lineaDeBase, actual: "regular" })).toMatchObject({
+      calificacion: "fuera_de_la_linea_de_base",
+    });
+    expect(CALIFICACIONES_DE_RECLAMO).toContain("pendiente_de_constatacion");
   });
 
   it("REQ-BIE-007: el estado constatado por la AC es opcional y, si viene, es uno de la escala", () => {

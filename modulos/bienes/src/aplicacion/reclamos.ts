@@ -4,7 +4,7 @@
 // con la cita del 9.6.7. La calificación se calcula al leer, con el estado del bien a la fecha del reclamo (la versión
 // del maestro que regía al terminar ese día): así toma el inventario inicial aunque se congele después del reclamo.
 // Si la AC constató un estado, se compara el peor de los dos: el maestro lo carga el concesionario, que es quien se
-// beneficia del escudo. La fecha, la referencia y el estado constatado son datos de la AC: no se editan (422
+// beneficia del escudo. Sin constatación de la AC el escudo no se da: el reclamo queda «pendiente de constatación». La fecha, la referencia y el estado constatado son datos de la AC: no se editan (422
 // `reclamo-inmutable`), porque moverlos cambiaría la calificación.
 //
 // Autorización por recurso (contrato 7.2.10.2): el reclamo lleva la empresa, la línea y el ramal de su bien (al

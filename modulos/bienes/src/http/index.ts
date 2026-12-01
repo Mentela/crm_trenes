@@ -744,7 +744,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           summary: "Alta de un reclamo de la AC sobre un bien (REQ-BIE-007)",
           description:
             "Dentro de los 2 años desde la TdP, sobre un bien sin deterioro respecto del inventario inicial, queda " +
-            "«no sancionable» con la cita del contrato 9.6.7.",
+            "«no sancionable» con la cita del contrato 9.6.7 si la AC constató el estado del bien " +
+            "(`estadoConstatado`); sin constatación queda «pendiente de constatación» (`pendiente_de_constatacion`).",
           tags: TAGS_DE_LINEA_DE_BASE,
           body: nuevoReclamo,
           response: { 201: reclamo, ...erroresDeEscrituraDeReclamos },

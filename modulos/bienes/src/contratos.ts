@@ -242,7 +242,10 @@ export type DatosReclamo = {
   descripcion: string;
   /** El estado en que la AC constató el bien, si lo dijo (escala del estado del bien). */
   estadoConstatado: EstadoDeBien | null;
-  /** Contrato 9.6.7: `no_sancionable` dentro de los 2 años sobre un bien sin deterioro respecto del inicio. */
+  /**
+   * Contrato 9.6.7: `no_sancionable` dentro de los 2 años sobre un bien sin deterioro respecto del inicio, con el estado
+   * constatado por la AC; sin constatación, `pendiente_de_constatacion`.
+   */
   calificacion: CalificacionDeReclamo;
   autor: string;
 };
