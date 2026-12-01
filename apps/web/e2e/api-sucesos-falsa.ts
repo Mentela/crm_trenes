@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
+import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 
 // API de sucesos de prueba para los e2e: atiende `/api/sucesos*` dentro del navegador de Playwright (page.route), como
 // las de red, bienes y ambiente. En los e2e no corre la API (los tokens no tienen firma válida): las rutas se prueban
@@ -9,13 +10,13 @@ import type { Page, Route } from "@playwright/test";
 // los documentos y las evidencias del expediente) lo carga el test con los métodos de la clase, como lo harían otras
 // pantallas o la app de campo, que la web todavía no monta.
 //
-// Como la API real (T1-22): el alta exige la hora, el ramal y el km (422 con cada campo), rechaza con 403 al rol de solo
-// lectura y devuelve el suceso con los datos de los once que faltan para informarlo (SO-PE-001 V.1.1.1); el paso a
+// Como la API real (T1-22): el alta exige la hora del suceso y la de conocimiento (ISO 8601 con zona y una fecha que
+// existe), el ramal y el km desde cero (422 con cada campo), rechaza las marcas «no aplica» inválidas, rechaza con 403
+// al rol de solo lectura y devuelve el suceso con los datos de los once que faltan para informarlo (SO-PE-001
+// V.1.1.1). La regla de los once datos está en `once-datos-de-prueba.ts`, comparada con la del módulo (T1-132); el paso a
 // «informado» responde 422 si falta alguno sin su «no aplica». Las respuestas tienen la forma de los esquemas de
 // `modulos/sucesos/src/http/` (solo lo que usan las pantallas), con datos sintéticos. Los plazos de los relojes son los
 // del dominio (`dominio/relojes.ts`), fijos para el escenario del e2e: no se cuentan feriados ni días hábiles acá.
-
-type Persona = { nombre?: string | null; legajo?: string | null } | null;
 
 /** Lo que manda la pantalla del aviso nuevo (`cuerpoDelAviso` del módulo), con lo que la API de prueba mira. */
 export type AltaDeSuceso = {
@@ -31,8 +32,8 @@ export type AltaDeSuceso = {
   afectaViaPrincipal: boolean | null;
   tren: string | null;
   locomotora: string | null;
-  conductor: Persona;
-  jefeTren: Persona;
+  conductor: PersonaDelAviso;
+  jefeTren: PersonaDelAviso;
   origen: string | null;
   destino: string | null;
   magnitud: { vagones: unknown[]; detalle: string } | null;
@@ -93,30 +94,6 @@ const HORA_MS = 60 * 60 * 1000;
 const MINUTO_MS = 60 * 1000;
 const enIso = (ms: number) => new Date(ms).toISOString();
 const huellaDe = (texto: string) => createHash("sha256").update(texto).digest("hex");
-
-const texto = (v: string | null | undefined) => typeof v === "string" && v.trim() !== "";
-const persona = (p: Persona) => texto(p?.nombre) || texto(p?.legajo);
-const definido = (v: boolean | null) => typeof v === "boolean";
-
-/** SO-PE-001 V.1.1.1: los once datos y cuándo están completos (lo mismo que `dominio/onceDatos.ts` del módulo). */
-const ONCE: readonly { id: string; completo: (a: AltaDeSuceso) => boolean }[] = [
-  { id: "fecha_hora", completo: (a) => texto(a.horaSuceso) },
-  { id: "tren", completo: (a) => texto(a.tren) && texto(a.locomotora) },
-  { id: "conductor", completo: (a) => persona(a.conductor) && persona(a.jefeTren) },
-  { id: "origen_destino", completo: (a) => texto(a.origen) && texto(a.destino) },
-  { id: "lugar", completo: (a) => texto(a.ramal) && typeof a.km === "number" },
-  { id: "via_principal", completo: (a) => definido(a.afectaViaPrincipal) },
-  { id: "magnitud", completo: (a) => !!a.magnitud && (a.magnitud.vagones.length > 0 || texto(a.magnitud.detalle)) },
-  { id: "danos_via", completo: (a) => typeof a.danosViaM === "number" },
-  { id: "clima", completo: (a) => texto(a.clima) },
-  { id: "acceso_vehicular", completo: (a) => definido(a.accesoVehicular) },
-  { id: "otros_datos", completo: (a) => texto(a.otrosDatos) },
-];
-
-const faltantesDe = (alta: AltaDeSuceso) =>
-  ONCE.filter((d) => !d.completo(alta) && !alta.noAplica.some((n) => n.dato === d.id && texto(n.fundamento))).map(
-    (d) => d.id,
-  );
 
 /** Los roles de realm del token (sin verificar la firma: eso lo hace la API real). */
 function rolesDe(autorizacion: string | null): string[] {
@@ -370,14 +347,14 @@ export class ApiDeSucesosFalsa {
     }
   }
 
-  /** Alta (REQ-SUC-001): sin la hora, el ramal o el km no hay suceso; con ellos queda «registrado». */
+  /**
+   * Alta (REQ-SUC-001): la regla de los once datos es la del módulo (`once-datos-de-prueba.ts`, comparada con la API
+   * real en `src/onceDatosDePrueba.test.ts`). Sin la hora del suceso y la de conocimiento válidas, el ramal o el km no
+   * hay suceso, y las marcas «no aplica» inválidas se rechazan; si no, queda «registrado» con lo que le falta.
+   */
   private registrar(route: Route, alta: AltaDeSuceso) {
-    const errores = [
-      ...(texto(alta.horaSuceso) ? [] : [{ campo: "horaSuceso", mensaje: "Falta la fecha y hora del suceso" }]),
-      ...(texto(alta.ramal) ? [] : [{ campo: "ramal", mensaje: "Falta el ramal" }]),
-      ...(typeof alta.km === "number" ? [] : [{ campo: "km", mensaje: "Falta el km" }]),
-    ];
-    if (errores.length > 0) return problema(route, 422, "Faltan datos para registrar el suceso", { errores });
+    const revision = revisarAlta(alta);
+    if (revision.estado === 422) return problema(route, 422, revision.titulo, { errores: revision.errores });
     const correlativo = this.sucesos.size + 1;
     const anio = (alta.horaSuceso ?? "").slice(0, 4);
     const horaSuceso = new Date(alta.horaSuceso ?? "").toISOString();
@@ -390,10 +367,10 @@ export class ApiDeSucesosFalsa {
       estado: "registrado",
       version: 1,
       fueraDeLaConcesion: false,
-      datosFaltantes: faltantesDe(alta),
+      datosFaltantes: revision.datosFaltantes,
       alta,
       horaSuceso,
-      horaConocimiento: alta.horaConocimiento ? new Date(alta.horaConocimiento).toISOString() : horaSuceso,
+      horaConocimiento: new Date(alta.horaConocimiento ?? "").toISOString(),
       inicioTrabajos: null,
       normalizacion: null,
       documentos: [],

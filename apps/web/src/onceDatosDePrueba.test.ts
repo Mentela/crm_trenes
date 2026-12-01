@@ -1,0 +1,270 @@
+// La API de sucesos de prueba del e2e (`e2e/api-sucesos-falsa.ts`) aplica la misma regla de los once datos que el
+// módulo (REQ-SUC-001; SO-PE-001 V.1.1.1). El módulo no publica `dominio/onceDatos.ts`, así que la API de prueba usa una
+// réplica (`e2e/once-datos-de-prueba.ts`) y este test le manda los mismos avisos a la API real (`@crm/sucesos/http`,
+// montada como en `apps/api`, contra PostgreSQL) y a la de prueba, y compara lo que responden (revisión de la PR #140,
+// T1-132). Si la de prueba aceptara lo que la real rechaza, el e2e de sucesos daría verde con la pantalla mal.
+import path from "node:path";
+import { crearDb, descubrirFuentes } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { crearEmisorDePrueba, type EmisorDePrueba } from "@crm/identidad/pruebas";
+import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { type ConsultasDeRed, FUERA_DE_LA_CONCESION } from "@crm/red-ferroviaria/contratos";
+import { crearPluginDeSucesos } from "@crm/sucesos/http";
+import type { Page, Route } from "@playwright/test";
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ApiDeSucesosFalsa } from "../e2e/api-sucesos-falsa.ts";
+
+const TOKEN_DE_PRUEBA = "token-del-e2e";
+
+const CONCESIONARIO: Usuario = {
+  id: "u-e2e",
+  nombre: "Concesionario",
+  empresa: "emp-once-datos",
+  roles: ["concesionario"],
+  alcance: { empresas: ["emp-once-datos"], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+};
+
+/** El puerto de red (ADR 0009 §2) en memoria: la regla de los once datos no depende del tramo. */
+const RED: ConsultasDeRed = {
+  tramo: async (_conexion, consulta) => ({ ...consulta, dentro: false, situacion: FUERA_DE_LA_CONCESION }),
+  jurisdiccion: async () => null,
+};
+
+/** Normaliza los 4xx de Fastify como `apps/api/src/app.ts`: problem+json con los errores de validación. */
+function normalizar(error: unknown): unknown {
+  if (error instanceof ErrorDeDominio) return error;
+  const e = error as Partial<FastifyError>;
+  const estado = typeof e.statusCode === "number" ? e.statusCode : 0;
+  if (estado < 400 || estado > 499) return error;
+  return new ErrorDeDominio({
+    codigo: e.validation ? "validacion" : `http-${estado}`,
+    titulo: "Solicitud rechazada",
+    estado,
+    ...(e.validation
+      ? { errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })) }
+      : {}),
+  });
+}
+
+type Respuesta = { estado: number; cuerpo: Record<string, unknown> };
+
+let base: BaseDePrueba;
+let app: FastifyInstance;
+let emisor: EmisorDePrueba;
+
+beforeAll(async () => {
+  base = await crearBaseDePrueba();
+  const raiz = path.resolve(import.meta.dirname, "../../..");
+  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
+    ["auditoria", "eventos", "informes", "sucesos"].includes(f.esquema),
+  );
+  await base.migrar(fuentes);
+  emisor = await crearEmisorDePrueba();
+  app = Fastify();
+  app.setErrorHandler((error, request, reply) => {
+    const problema = aProblema(normalizar(error), { instance: request.url });
+    if (problema.status >= 500) console.error(error);
+    reply.status(problema.status).type("application/problem+json").send(problema);
+  });
+  await app.register(identidad, {
+    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    auditarConsulta: async () => {},
+  });
+  await app.register(
+    crearPluginDeSucesos({
+      db: crearDb(base.pool),
+      concesion: { tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"), finDeConcesion: "2077-02-28" },
+      reloj: relojFijo("2027-06-01T12:00:00-03:00"),
+      consultasDeRed: RED,
+    }),
+  );
+  await app.ready();
+});
+
+afterAll(async () => {
+  await app?.close();
+  await base?.cerrar();
+});
+
+/** El alta en la API real. */
+async function enLaReal(aviso: unknown): Promise<Respuesta> {
+  const r = await app.inject({
+    method: "POST",
+    url: "/sucesos",
+    headers: { authorization: `Bearer ${await emisor.tokenDe(CONCESIONARIO)}` },
+    payload: aviso as object,
+  });
+  return { estado: r.statusCode, cuerpo: r.json() };
+}
+
+/**
+ * El alta en la API de prueba, por el mismo camino que en el e2e: la ruta que instala en la página atiende el pedido.
+ * La página y la ruta son dobles mínimos de Playwright: solo lo que la API de prueba usa.
+ */
+async function enLaDePrueba(aviso: unknown): Promise<Respuesta> {
+  let atender: ((route: Route) => unknown) | undefined;
+  const pagina = {
+    route: async (_url: unknown, h: (route: Route) => unknown) => {
+      atender = h;
+    },
+  };
+  await new ApiDeSucesosFalsa(pagina as unknown as Page, TOKEN_DE_PRUEBA).instalar();
+  let respuesta: Respuesta | undefined;
+  const ruta = {
+    request: () => ({
+      url: () => "http://localhost/api/sucesos",
+      headers: () => ({ authorization: `Bearer ${TOKEN_DE_PRUEBA}` }),
+      method: () => "POST",
+      postDataJSON: () => JSON.parse(JSON.stringify(aviso)),
+    }),
+    fulfill: async (r: { status?: number; json?: unknown; body?: string }) => {
+      respuesta = {
+        estado: r.status ?? 200,
+        cuerpo: (r.json ?? JSON.parse(r.body ?? "null")) as Record<string, unknown>,
+      };
+    },
+  };
+  await atender?.(ruta as unknown as Route);
+  if (!respuesta) throw new Error("La API de prueba no respondió el alta");
+  return respuesta;
+}
+
+/** Lo que importa de la respuesta para la regla: el estado y, según el caso, los errores o los datos que faltan. */
+const loQueImporta = ({ estado, cuerpo }: Respuesta) =>
+  estado === 201 ? { estado, datosFaltantes: cuerpo.datosFaltantes } : { estado, errores: cuerpo.errores };
+
+async function comparar(aviso: unknown) {
+  const real = loQueImporta(await enLaReal(aviso));
+  expect(loQueImporta(await enLaDePrueba(aviso))).toEqual(real);
+  return real;
+}
+
+/**
+ * Lo que manda la pantalla del aviso nuevo (`cuerpoDelAviso` del módulo) con los once datos cargados. Sin conductor o
+ * jefe de tren, el campo va ausente: el esquema de la API real no acepta `null` en una persona (400), aunque la
+ * pantalla lo manda así; eso se corrige en `modulos/sucesos` (ver las Notas de T1-132), no en la API de prueba.
+ */
+const aviso = (cambios: Record<string, unknown> = {}) => ({
+  linea: "belgrano",
+  ramal: "c3",
+  km: 138.42,
+  horaSuceso: "2027-04-10T08:15:00-03:00",
+  horaConocimiento: "2027-04-10T08:20:00-03:00",
+  clase: "incidente",
+  categoria: null,
+  subtipo: null,
+  gravedad: "incidente",
+  victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+  interrumpe: false,
+  marcas: { incendio: false, derrame: false, danoAmbiental: false },
+  afectaViaPrincipal: true,
+  tren: "Tren 2045",
+  locomotora: "GT22 9015",
+  conductor: { nombre: "Juan Pérez" },
+  jefeTren: { nombre: "Ana Gómez" },
+  origen: "Tucumán",
+  destino: "Rosario",
+  magnitud: { vagones: [], detalle: "Dos vagones descarrilados" },
+  danosViaM: 0,
+  clima: "Despejado",
+  accesoVehicular: true,
+  otrosDatos: "Sin pérdida de carga",
+  noAplica: [],
+  ...cambios,
+});
+
+describe("API de sucesos de prueba: la regla de los once datos es la del módulo", () => {
+  it("REQ-SUC-001: con los once datos cargados las dos registran el suceso sin datos faltantes", async () => {
+    expect(await comparar(aviso())).toEqual({ estado: 201, datosFaltantes: [] });
+  });
+
+  it("REQ-SUC-001: sin los datos opcionales las dos registran el suceso con los mismos nueve faltantes", async () => {
+    const vacio = aviso({
+      afectaViaPrincipal: null,
+      tren: null,
+      locomotora: null,
+      conductor: undefined,
+      jefeTren: undefined,
+      origen: null,
+      destino: null,
+      magnitud: null,
+      danosViaM: null,
+      clima: null,
+      accesoVehicular: null,
+      otrosDatos: null,
+    });
+    const real = await comparar(vacio);
+    expect(real).toMatchObject({ estado: 201 });
+    expect(real.datosFaltantes).toHaveLength(9);
+  });
+
+  it.each([
+    ["sin zona horaria", "2027-04-10T08:15:00"],
+    ["con una fecha que no existe", "2027-02-30T08:15:00-03:00"],
+    ["con una hora que no existe", "2027-04-10T24:15:00-03:00"],
+    ["con solo la fecha", "2027-04-10"],
+    ["vacía", null],
+  ])("REQ-SUC-001: la fecha y hora del suceso %s la rechazan las dos", async (_caso, horaSuceso) => {
+    expect(await comparar(aviso({ horaSuceso }))).toMatchObject({ estado: 422 });
+  });
+
+  it("REQ-SUC-001: la hora de conocimiento falta o es anterior a la del suceso y las dos rechazan el alta", async () => {
+    expect(await comparar(aviso({ horaConocimiento: null }))).toMatchObject({ estado: 422 });
+    expect(await comparar(aviso({ horaConocimiento: "2027-04-10T08:00:00-03:00" }))).toMatchObject({ estado: 422 });
+  });
+
+  it("REQ-SUC-001: el km tiene que ser un número desde cero; el cero vale", async () => {
+    expect(await comparar(aviso({ km: -0.5 }))).toMatchObject({ estado: 422 });
+    expect(await comparar(aviso({ km: null }))).toMatchObject({ estado: 422 });
+    expect(await comparar(aviso({ km: 0 }))).toEqual({ estado: 201, datosFaltantes: [] });
+  });
+
+  it("REQ-SUC-001: sin ramal ni km las dos rechazan el alta con los mismos errores", async () => {
+    const real = await comparar(aviso({ ramal: null, km: null }));
+    expect(real.errores).toHaveLength(2);
+  });
+
+  it("REQ-SUC-001: el conductor y el jefe de tren cuentan con el nombre o el legajo, como los recibe la API real", async () => {
+    expect(
+      await comparar(aviso({ conductor: { legajo: "L-1234" }, jefeTren: { nombre: "Ana Gómez", legajo: null } })),
+    ).toEqual({ estado: 201, datosFaltantes: [] });
+    expect(await comparar(aviso({ conductor: { nombre: "   ", legajo: "" } }))).toEqual({
+      estado: 201,
+      datosFaltantes: ["conductor"],
+    });
+    expect(await comparar(aviso({ jefeTren: undefined }))).toEqual({ estado: 201, datosFaltantes: ["conductor"] });
+  });
+
+  it("REQ-SUC-001: «no aplica» para la fecha y hora o para el lugar lo rechazan las dos", async () => {
+    for (const dato of ["fecha_hora", "lugar"]) {
+      expect(await comparar(aviso({ noAplica: [{ dato, fundamento: "No corresponde" }] }))).toMatchObject({
+        estado: 422,
+      });
+    }
+  });
+
+  it("REQ-SUC-001: «no aplica» sin fundamento o repetido lo rechazan las dos", async () => {
+    const sinFundamento = aviso({ tren: null, noAplica: [{ dato: "tren", fundamento: "   " }] });
+    expect(await comparar(sinFundamento)).toMatchObject({ estado: 422 });
+    const repetido = aviso({
+      clima: null,
+      noAplica: [
+        { dato: "clima", fundamento: "Túnel" },
+        { dato: "clima", fundamento: "Túnel" },
+      ],
+    });
+    expect(await comparar(repetido)).toMatchObject({ estado: 422 });
+  });
+
+  it("REQ-SUC-001: «no aplica» con fundamento justifica el dato que falta en las dos", async () => {
+    const conMarca = aviso({ tren: null, locomotora: null, noAplica: [{ dato: "tren", fundamento: "Sin tren" }] });
+    expect(await comparar(conMarca)).toEqual({ estado: 201, datosFaltantes: [] });
+  });
+
+  it("REQ-SUC-001: con el alta incompleta las dos responden por el alta antes que por las marcas", async () => {
+    const real = await comparar(aviso({ km: null, noAplica: [{ dato: "lugar", fundamento: "" }] }));
+    expect(real).toMatchObject({ estado: 422 });
+  });
+});
