@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de la #184 (T1-147, exportación, integrada), de la #173 (T1-77, bienes, abierta y «No integrar todavía») y de la tanda que integró las #181 (T1-101), #182 (T1-130) y #183 (T1-127).
+Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de la #180 (T1-73, comunicaciones de sucesos, integrada), de la #184 (T1-147, exportación, integrada), de la #173 (T1-77, bienes, abierta y «No integrar todavía») y de la tanda que integró las #181 (T1-101), #182 (T1-130) y #183 (T1-127).
 
 ## Criterio de aceptación
 
@@ -35,7 +35,7 @@ Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de
 
 ## Fuentes
 
-- Revisiones de las PR #173, #179, #181, #182, #183 y #184, 2026-12-01; rama `tarea/T1-77` (Notas de T1-77).
+- Revisiones de las PR #173, #179, #180, #181, #182, #183 y #184, 2026-12-01; revisión de esta misma PR (#187); rama `tarea/T1-77` (Notas de T1-77).
 - `CLAUDE.md`; `plan/decisiones.md`; ADR 0012, 0015 y 0016; contrato 5.4.2 y 9.6.7.
 
 ## Notas
