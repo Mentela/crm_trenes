@@ -1,7 +1,7 @@
 // Reclamos de la AC sobre un bien, calificados contra la línea de base de los dos primeros años (REQ-BIE-007; contrato
 // 9.6.7, técnico 26.2.6, anexo IV 5 regla general; circular 5, consultas 121 a 125): dentro de los 2 años desde la TdP,
 // un reclamo sobre un bien sin deterioro respecto del inventario inicial congelado queda señalado como no sancionable,
-// con la cita del 9.6.7. La calificación se calcula al leer, con el estado del bien a la fecha del reclamo (la versión
+// con la cita del 9.6.7, si la AC constató el estado del bien (si no, queda pendiente de constatación). La calificación se calcula al leer, con el estado del bien a la fecha del reclamo (la versión
 // del maestro que regía al terminar ese día): así toma el inventario inicial aunque se congele después del reclamo.
 // Si la AC constató un estado, se compara el peor de los dos: el maestro lo carga el concesionario, que es quien se
 // beneficia del escudo. Sin constatación de la AC el escudo no se da: el reclamo queda «pendiente de constatación». La fecha, la referencia y el estado constatado son datos de la AC: no se editan (422

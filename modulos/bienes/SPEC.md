@@ -372,7 +372,7 @@ Lo publica el alta de un reclamo de la AC sobre un bien (REQ-BIE-007). Lo lee RE
 | `referencia` | string | Nota, acta o expediente de la AC |
 | `descripcion` | string | Qué reclama |
 | `estadoConstatado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` \| null | El estado en que la AC constató el bien, si lo dijo |
-| `calificacion` | `no_sancionable` \| `deterioro_respecto_del_inicio` \| `fuera_de_la_linea_de_base` \| `sin_linea_de_base` | La calificación al publicarse (contrato 9.6.7) |
+| `calificacion` | `no_sancionable` \| `deterioro_respecto_del_inicio` \| `pendiente_de_constatacion` \| `fuera_de_la_linea_de_base` \| `sin_linea_de_base` | La calificación al publicarse (contrato 9.6.7) |
 | `autor` | string | `usuario:<id>` de quien lo cargó |
 
 Reservados: ninguno.

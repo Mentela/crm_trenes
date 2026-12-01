@@ -177,8 +177,8 @@ export type EvaluacionDeReclamo = {
 
 /**
  * Califica un reclamo de la AC sobre un bien (REQ-BIE-007; contrato 9.6.7): dentro de los 2 años desde la TdP, sobre un
- * bien sin deterioro respecto del inventario inicial, queda «no sancionable» con la cita del 9.6.7; con deterioro, es
- * sancionable por el deterioro. Fuera de los 2 años rige el régimen general (anexo IV). Sin inventario inicial
+ * bien sin deterioro respecto del inventario inicial, queda «no sancionable» con la cita del 9.6.7 si la AC constató el
+ * estado (si no, «pendiente de constatación»); con deterioro, es sancionable por el deterioro. Fuera de los 2 años rige el régimen general (anexo IV). Sin inventario inicial
  * congelado, sin el bien en él o sin el estado para comparar, el sistema no lo califica: lo tiene que mirar una persona.
  *
  * El estado al reclamo es el peor entre el que constata la AC en el reclamo (`constatado`) y el del maestro a esa fecha
