@@ -3,7 +3,7 @@ id: T1-75
 titulo: Sucesos: exportación del expediente para una autoridad y del módulo completo con huellas
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-37, T1-38, T1-39, T1-40, T1-56, T1-86]
 requisitos: [REQ-SUC-016, REQ-SUC-017]
 requiere_humano: true
@@ -34,3 +34,9 @@ Exportar el expediente de un suceso para la JST u otra autoridad y todo el módu
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): datos reservados solo con el rol de T1-86 y sin valores reservados en el historial.
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): el historial exportado no lleva huellas reversibles de lo reservado.
 - Ajustada por la cuarta revisión de la PR #40 (sesión principal): usa `condicionDeAlcance` de T1-56.
+- Implementada (agente autónomo). Plan seguido: (1) dominio puro del historial exportable con su test; (2) casos de uso `exportarSucesos` y `exportarExpedienteParaAutoridad` en `aplicacion/exportacion.ts` con `filtrosDeSucesos` (un filtro por tabla con `condicionDeAlcance`: el suceso raíz con empresa, línea y ramal; las hijas por `suceso_id` con `camino`; los registros del PRE por línea, con ramal si lo tienen; las versiones y firmas de documentos reservados, fuera salvo con el rol); (3) rutas `GET /sucesos/exportacion` y `POST /sucesos/:id/exportacion` en `http/exportacion.ts`; (4) test de integración con dos empresas y dos ramales `http/exportacion.test.ts`.
+- La exportación del expediente carga el suceso con `sucesoAutorizado` (llama `exigir` con `{ tipo: "Suceso", id, empresa, linea, ramal }`, 404 fuera de alcance) dentro de una transacción REPEATABLE READ de solo lectura, donde también lee el historial de auditoría y exporta con `exportarEsquema` (una sola foto). Autoridad y motivo son obligatorios siempre (400 si faltan, 422 si vienen en blanco); `incluirReservados` exige `tieneRol(usuario, "datos_reservados")` y `rolPermite(usuario, "leer")` antes de leer nada (403 aunque registre motivo). Se audita `exportar` sobre `sucesos.suceso/<id>` con autoridad, motivo, huellas de cada tabla y del historial; nunca valores. La respuesta lleva `cache-control: no-store`.
+- Historial: `auditoria.registro` (crm_app tiene SELECT, ADR 0011) filtrado por los recursos del suceso y de cada fila suya (mapa tabla → recurso en `HIJAS_DEL_SUCESO`). `dominio/exportacion.ts` recorta lo reservado (recursos persona, pedido-de-informe y descargo, o valores con `reservado: true`) a ids, horas y campos que no identifican, sin huellas; el registro recortado sale con `depurado: true`. El historial va en `historial_de_auditoria.json` con su huella en la respuesta y en la auditoría (no en `manifiesto.json`, que arma @crm/db).
+- `entorno.test-utils.ts` suma la opción `empresaConcesionaria` para probar el rol `datos_reservados` (sin ella el verificador rechaza todo rol reservado). `http/plugin.test.ts` suma las dos rutas nuevas a su inventario.
+- Riesgo a revisar por una persona (`requiere_humano`): las tablas no reservadas pueden llevar texto libre con datos personales (por ejemplo, `comunicaciones_del_suceso.texto` o `avisos_del_suceso`); hoy salen en la exportación general porque la migración no las marca `reservado`. Si hace falta excluirlas, es otra tarea (migración con el comentario).
+- Verificación: `pnpm verificar` en verde (ver la PR).
