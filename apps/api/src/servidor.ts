@@ -32,6 +32,8 @@ try {
   const api = await iniciarApi({
     configuracion,
     log,
+    // Los roles reservados solo valen en usuarios de la concesionaria (T1-86): la misma empresa que usan los módulos.
+    empresaConcesionaria: modulos.concesion.empresa,
     componer: (pool) => componerModulos({ pool, configuracion: modulos }),
   });
   instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
