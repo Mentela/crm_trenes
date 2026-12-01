@@ -426,4 +426,27 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     await expect(base.pool.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
     await expect(base.poolApp.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
   });
+
+  it("REQ-BIE-007: la base no deja cambiar la fecha, la referencia ni el estado constatado de un reclamo, ni el bien de uno constatado", async () => {
+    await reclamo(3);
+    for (const cambio of ["fecha = '2025-01-01'", "referencia = 'Otra nota'", "estado_constatado = 'bueno'"]) {
+      await expect(
+        base.poolApp.query(`update bienes.reclamos_de_la_ac set ${cambio} where id = $1`, [rac(3)]),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+    // Sin constatación el bien se puede corregir; con constatación, la constatación es de ese bien.
+    await bien(72);
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(3), id(72)]);
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         estado_constatado, registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'concesionaria', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 2', 'Durmientes', 'malo',
+         'usuario:u', now(), 'usuario:u', now())`,
+      [rac(4), id(70)],
+    );
+    await expect(
+      base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(4), id(72)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
+  });
 });

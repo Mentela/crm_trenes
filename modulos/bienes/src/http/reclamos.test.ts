@@ -330,4 +330,25 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
       evaluacion: { calificacion: "deterioro_respecto_del_inicio" },
     });
   });
+
+  it("REQ-BIE-007: un reclamo con el estado constatado por la AC no cambia de bien: la constatación es de ese bien y moverlo cambiaría la línea de base", async () => {
+    // El galpón empezó «bueno» y la AC lo constató «malo»; la garita no está en el inventario inicial.
+    const creado = await reclamoCreado(galpon, { fecha: "2027-03-12", estadoConstatado: "malo" });
+    expect(creado.evaluacion.calificacion).toBe("deterioro_respecto_del_inicio");
+    const url = `${RECLAMOS}/${creado.id}`;
+    for (const bienId of [incorporado, estacion]) {
+      const respuesta = await pedir(USUARIOS.concesionario, "PATCH", url, { version: 1, bienId });
+      expect(respuesta.statusCode, respuesta.body).toBe(422);
+      expect(respuesta.json()).toMatchObject({ codigo: "reclamo-inmutable", errores: [{ campo: "bienId" }] });
+    }
+    // Mandar el mismo bien no es un cambio, y el reclamo queda donde la AC lo constató.
+    const igual = await pedir(USUARIOS.concesionario, "PATCH", url, { version: 1, bienId: galpon });
+    expect(igual.statusCode, igual.body).toBe(200);
+    expect((await pedir(USUARIOS.concesionario, "GET", url)).json()).toMatchObject({
+      bienId: galpon,
+      version: 1,
+      estadoConstatado: "malo",
+      evaluacion: { calificacion: "deterioro_respecto_del_inicio" },
+    });
+  });
 });

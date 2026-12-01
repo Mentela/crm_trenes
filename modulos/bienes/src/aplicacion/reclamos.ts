@@ -253,7 +253,8 @@ export async function registrarReclamo(
 /**
  * Cambio de un reclamo con su `version` (409 si cambió). La empresa no cambia nunca. La fecha, la referencia y el estado
  * constatado son datos de la AC que deciden la calificación del 9.6.7: cambiarlos es 422 `reclamo-inmutable` (para
- * corregirlos se carga otro reclamo). Mandar el mismo valor no es un cambio. Cambiarle el bien exige poder
+ * corregirlos se carga otro reclamo), y si la AC constató el estado, el bien tampoco cambia: la constatación es de ese
+ * bien y el bien elige la línea de base. Mandar el mismo valor no es un cambio. Cambiarle el bien a uno sin constatación exige poder
  * escribir sobre el bien nuevo, de la misma empresa (404 si no), y el reclamo pasa a su línea y su ramal: si cambian, se
  * exige escribir también sobre la ubicación nueva.
  */
@@ -277,12 +278,17 @@ export async function editarReclamo(
       ...(cambios.estadoConstatado !== undefined && (cambios.estadoConstatado ?? null) !== anterior.estadoConstatado
         ? ["estadoConstatado"]
         : []),
+      // Contrato 9.6.7: el estado constatado es el de ese bien, y el bien decide contra qué inventario inicial se compara.
+      // Interpretación conservadora (validar con el asesor): con constatación, el bien tampoco cambia.
+      ...(anterior.estadoConstatado !== null && cambios.bienId !== undefined && cambios.bienId !== anterior.bienId
+        ? ["bienId"]
+        : []),
     ];
     if (inmutables.length > 0) {
       // Contrato 9.6.7: la fecha y el estado que constató la AC deciden si el reclamo cae en el escudo de los 2 años.
       throw new ErrorDeDominio({
         codigo: "reclamo-inmutable",
-        titulo: "La fecha, la referencia y el estado constatado son datos de la AC y no se cambian",
+        titulo: "La fecha, la referencia, el estado constatado y el bien constatado son datos de la AC y no se cambian",
         estado: 422,
         detalle: `Para corregir ${inmutables.join(", ")}, cargá otro reclamo`,
         errores: inmutables.map((campo) => ({ campo, mensaje: "Dato de la AC: no se cambia" })),

@@ -75,6 +75,26 @@ create trigger rechazar_truncate before truncate on reclamos_de_la_ac
 create trigger empresa_inmutable before update on reclamos_de_la_ac
   for each row execute function bienes.empresa_inmutable();
 
+-- Contrato 9.6.7: la fecha, la referencia y el estado constatado son datos de la AC que deciden la calificación, y el
+-- estado constatado es el del bien que la AC vio. La aplicación ya lo rechaza (422 `reclamo-inmutable`); la base también,
+-- para cualquier otro camino de escritura con el rol de la app.
+create function bienes.reclamo_datos_de_la_ac_inmutables() returns trigger
+language plpgsql as $$
+begin
+  if new.fecha is distinct from old.fecha
+     or new.referencia is distinct from old.referencia
+     or new.estado_constatado is distinct from old.estado_constatado
+     or (old.estado_constatado is not null and new.bien_id is distinct from old.bien_id) then
+    raise exception 'bienes.%: la fecha, la referencia, el estado constatado y el bien constatado de un reclamo de la AC no cambian', tg_table_name
+      using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger datos_de_la_ac_inmutables before update on reclamos_de_la_ac
+  for each row execute function bienes.reclamo_datos_de_la_ac_inmutables();
+
 -- La aplicación (crm_app, ADR 0011): el inventario inicial solo se lee y se agrega; el reclamo también se edita.
 select plataforma.otorgar_a_app('inventarios_iniciales', array['select', 'insert']);
 select plataforma.otorgar_a_app('reclamos_de_la_ac', array['select', 'insert', 'update']);

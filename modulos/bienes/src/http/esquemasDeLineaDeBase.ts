@@ -259,8 +259,9 @@ export const cambiosDeReclamo = {
   required: ["version"],
   additionalProperties: false,
   description:
-    "Solo los campos que cambian. La empresa no cambia nunca; otro `bienId` mueve el reclamo a su ubicación. La " +
-    "fecha, la referencia y el estado constatado son datos de la AC: cambiarlos es 422 `reclamo-inmutable`.",
+    "Solo los campos que cambian. La empresa no cambia nunca; otro `bienId` mueve el reclamo a su ubicación si no " +
+    "tiene estado constatado. La fecha, la referencia, el estado constatado y, con constatación, el bien son datos de " +
+    "la AC: cambiarlos es 422 `reclamo-inmutable`.",
   properties: {
     bienId: { type: "string", maxLength: 60 },
     ...camposDeReclamo,
