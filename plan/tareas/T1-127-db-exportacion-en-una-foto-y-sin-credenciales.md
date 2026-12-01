@@ -3,7 +3,7 @@ id: T1-127
 titulo: DB: exportación completa dentro de una transacción dada y columnas de credenciales siempre excluidas
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: false
@@ -33,3 +33,7 @@ Que `exportarEsquemaCompleto` sirva para la entrega del final de la concesión (
 - Excluir y no enmascarar: un valor enmascarado no sirve a quien recibe y deja en el archivo un dato derivado del secreto. Quien continúe el sistema regenera los secretos de las suscripciones con cada suscriptor.
 - Marcar `eventos.suscripciones.secreto` con el comentario `credencial` es una migración de `plataforma/eventos` (otra tarea, opcional: T1-126 pasa la columna por la opción).
 - T1-146 (2026-11-30): se fijó el formato de `credenciales` (`tabla.columna` del esquema exportado, como `reservados.columnas`) para que coincida con lo que pasa T1-126.
+- Plan (T1-127, 2026-12-01): 1) tests nuevos en `plataforma/db/src/exportacionEnTransaccion.test.ts` (foto compartida entre dos esquemas, aislamiento y modo validados, configuración del llamador intacta, credenciales en CSV/JSON y manifiesto); 2) `exportar` deriva a `exportarEnTransaccionDelLlamador` si `db.isTransaction`; 3) marca `credencial` y opción `credenciales`; 4) `pnpm verificar`.
+- Hecho: si `db` es una transacción, se valida con `current_setting('transaction_isolation')` y `transaction_read_only` (REPEATABLE READ o SERIALIZABLE, solo lectura) y la exportación corre dentro del savepoint `crm_exportacion`, que se deshace al terminar (bien o mal): los `set local` de formato y el cursor no quedan en la transacción del llamador, que tampoco queda abortada si la exportación falla. Sin transacción del llamador, el camino de T1-56 no cambia (sus tests pasan sin tocarlos).
+- Credenciales: la marca de columna acepta `credencial` o `credenciales` al principio del comentario (ante la duda, fuera). Una columna marcada `credencial` y `reservado` va solo a `excluidos.credenciales`. `excluidos.credenciales` aparece solo si hay alguna, para no cambiar el manifiesto de T1-56; lista todas las del esquema, también las de tablas reservadas que quedaron fuera.
+- REQ-PLA-011 sigue `en-curso`: lo cierra T1-61 con su test de punta a punta.
