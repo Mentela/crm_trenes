@@ -81,7 +81,7 @@ describe("filtro de vencidos en una sola foto de la base", () => {
     const usuario = concesionarioDe("t179-foto-sa");
     // Recibido el martes 18/5 con 10 hábiles: en curso hoy (jueves 20/5).
     const enCurso = await registrarPedido(entorno.dependencias, usuario, nuevoPedido());
-    expect(enCurso.reloj.estado).not.toBe("vencido");
+    expect(enCurso.reloj.estado).toBe("en_curso");
 
     // Recibido el lunes 3/5 con 4 hábiles, un plazo que ningún otro pedido de la empresa tiene: vencido el 6/5.
     let tardio: string | null = null;
@@ -97,10 +97,10 @@ describe("filtro de vencidos en una sola foto de la base", () => {
 
     const noVencidos = await listarPedidos(deps, usuario, { vencido: false });
     expect(deps.corrio()).toBe(true);
-    expect(tardio).not.toBeNull();
+    expect(typeof tardio).toBe("string");
     // La página es de la misma foto que los plazos: el alta posterior no aparece, ni como «no vencido».
     expect(noVencidos.pedidos.map((p) => p.id)).toEqual([enCurso.id]);
-    expect(noVencidos.pedidos.map((p) => p.reloj.estado)).not.toContain("vencido");
+    expect(noVencidos.pedidos.map((p) => p.reloj.estado)).toEqual(["en_curso"]);
 
     // Ya dado de alta, la próxima lectura lo ve vencido, y nunca entre los que no vencieron.
     const leido = await leerPedido(entorno.dependencias, usuario, tardio as unknown as string);
