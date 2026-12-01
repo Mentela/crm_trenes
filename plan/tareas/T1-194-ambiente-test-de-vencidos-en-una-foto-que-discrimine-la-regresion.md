@@ -11,7 +11,7 @@ requiere_humano: false
 
 ## Objetivo
 
-Seguimiento bajo de la tanda whst5yb5d (#203, T1-179). En `modulos/ambiente/src/http/pedidosEnUnaFoto.test.ts` (rama `origin/tarea/T1-179`), el test «REQ-AMB-017: con vencido=true, el alta concurrente tampoco cambia la página: la lectura sale de la foto de los plazos» da de alta, entre la consulta de plazos y la de la página, un pedido con un plazo que no cambia el resultado de `vencido=true`: con el código anterior a T1-179 (dos consultas sin foto común) también pasa, así que no protege contra esa regresión.
+Seguimiento bajo de la tanda whst5yb5d (#203, T1-179). En `modulos/ambiente/src/http/pedidosEnUnaFoto.test.ts` (en `desarrollo` desde `3481998`, la PR #203 integrada), el test «REQ-AMB-017: con vencido=true, el alta concurrente tampoco cambia la página: la lectura sale de la foto de los plazos» da de alta, entre la consulta de plazos y la de la página, un pedido con un plazo que no cambia el resultado de `vencido=true`: con el código anterior a T1-179 (dos consultas sin foto común) también pasa, así que no protege contra esa regresión.
 
 ## Criterio de aceptación
 
@@ -23,8 +23,8 @@ Seguimiento bajo de la tanda whst5yb5d (#203, T1-179). En `modulos/ambiente/src/
 
 - Revisión de la tanda whst5yb5d (#203, T1-179), seguimientos del 2026-12-01.
 - REQ-AMB-017; criterio de T1-179 (la lectura de plazos y página en una misma foto).
-- Código en `origin/tarea/T1-179`: `modulos/ambiente/src/aplicacion/pedidos.ts` y `src/http/pedidosEnUnaFoto.test.ts`.
+- Código en `origin/desarrollo` (`3082861`; T1-179 integrada en `3481998`): `modulos/ambiente/src/aplicacion/pedidos.ts` y `src/http/pedidosEnUnaFoto.test.ts`.
 
 ## Notas
 
-- Creada por T1-186 (2026-12-01). Automática: depende de T1-179 (automática, PR #203 abierta).
+- Creada por T1-186 (2026-12-01). Automática: depende de T1-179 (automática; la PR #203 ya está integrada, así que se puede tomar).
