@@ -3,7 +3,7 @@ id: T1-132
 titulo: Web: la API de prueba de sucesos aplica la misma regla de los once datos que el módulo
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-65]
 requisitos: []
 requiere_humano: false
@@ -29,3 +29,7 @@ requiere_humano: false
 ## Notas
 
 - Creada por T1-128 (2026-11-30). La corrección de la pantalla y de su aserción en el e2e es T1-131.
+- Plan (2026-12-01, agente de T1-132): (1) test de integración que manda los mismos avisos a la API real y a la de prueba y compara las respuestas (rojo con la API de prueba vieja: 13 de 15 casos); (2) réplica pura de la regla en `apps/web/e2e/`; (3) la API de prueba la usa en el alta; (4) `pnpm verificar` y el e2e completo.
+- Hecho: `modulos/sucesos` no publica `DATOS_MINIMOS` por ningún export (`contratos`, `http`, `web`, `worker`, `migraciones`), y agregarlo es tocar otro módulo; se eligió la segunda opción del criterio. La regla quedó replicada en `apps/web/e2e/once-datos-de-prueba.ts` (fecha y hora ISO con zona y fecha que existe, hora de conocimiento no anterior, ramal, km finito desde cero, conductor y jefe de tren con nombre o legajo como `personaONula`, «no aplica» rechazado para la fecha y hora y el lugar, sin fundamento o repetido; primero lo que impide el alta y después las marcas, como `validarSuceso`). `apps/web/e2e/api-sucesos-falsa.ts` la usa en el alta (los 422 llevan los mismos `errores` que la real) y ya no supone la hora de conocimiento. `apps/web/src/onceDatosDePrueba.test.ts` monta `@crm/sucesos/http` con identidad sobre una base efímera de PostgreSQL y compara estado, errores y datos faltantes con la API de prueba atendiendo por su `page.route`. Para eso `apps/web` suma en devDependencies `@crm/db`, `@crm/nucleo` y `fastify` (la misma versión que el resto). El patrón quedó anotado en `docs/arquitectura.md`.
+- Hallazgo para `modulos/sucesos` (fuera del alcance de esta tarea, conviene abrir una tarea): la pantalla del aviso nuevo (`cuerpoDelAviso` de `modulos/sucesos/src/web/modelo.ts`) manda `conductor: null` y `jefeTren: null` cuando quedan vacíos, y el esquema de la API real (`persona` en `modulos/sucesos/src/http/esquemasDeSucesos.ts`, `type: "object"`) los rechaza con 400 (`/conductor must be object`). Lo mostró el test de comparación. Un aviso sin conductor (como el del primer journey del e2e) hoy no se puede registrar contra la API real. La API de prueba no replica ese 400 del esquema (el e2e dejaría de pasar por un error del módulo); el test de comparación manda el campo ausente y lo dice. El arreglo es aceptar `null` en `persona` o que la pantalla omita el campo, y entonces la API de prueba puede rechazar el `null` como la real.
+- Verificación: `pnpm verificar` en verde (369 archivos, 3525 tests) y `pnpm --filter @crm/web e2e` en verde (146 tests, 375 y 1280 px). La revisión se hizo sin subagentes (la sesión no tiene herramienta para lanzarlos), con los criterios de `revisor-codigo` y `revisor-seguridad`.
