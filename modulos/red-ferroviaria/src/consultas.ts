@@ -7,7 +7,7 @@ import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { ubicacionDeLaFicha } from "./aplicacion/ficha.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
-import { pasosANivelCercanos } from "./aplicacion/pasosANivel.ts";
+import { pasoANivelPorId, pasosANivelCercanos } from "./aplicacion/pasosANivel.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
@@ -20,6 +20,7 @@ import type {
   Conexion,
   ConsultaDeCercania,
   ConsultaDeFicha,
+  ConsultaDePasoANivel,
   ConsultaDeUbicacion,
   ConsultasDeRed,
   FichaDeUbicacion,
@@ -272,6 +273,9 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-013: los pasos a nivel del ramal a menos de la distancia pedida, con sus atributos de la fecha.
     pasosANivelCercanos: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
       congelar(await pasosANivelCercanos(conexion, consulta)),
+    // REQ-RED-013 y REQ-RED-014: un PaN por su id, con su línea, ramal y km y si regía en la fecha (o `null`).
+    pasoANivel: async (conexion: Conexion, consulta: ConsultaDePasoANivel) =>
+      congelar(await pasoANivelPorId(conexion, consulta)),
     // REQ-RED-017 y REQ-RED-018: las obras de arte del ramal a menos de la distancia pedida, con su calificación.
     obrasDeArteCercanas: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
       congelar(await obrasDeArteCercanas(conexion, consulta)),
