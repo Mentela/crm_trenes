@@ -1,10 +1,16 @@
 import { type Pedir, ProveedorAlcance } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo } from "react";
 import { CLAVE_DE_RAMALES, obtenerRamales } from "../api.ts";
-import { catalogoDeLaConsulta } from "../logica/ramales.ts";
+import { catalogoDeLaConsulta, rolNoHabilitadoEnLaConsulta } from "../logica/ramales.ts";
+import { useRolNoHabilitado } from "../sesion/rolNoHabilitado.ts";
 
-type Reintento = { reintentar: () => void; reintentando: boolean };
+type Reintento = {
+  reintentar: () => void;
+  reintentando: boolean;
+  /** Los ramales no llegaron por el 403 `rol-reservado-no-habilitado`: lo avisa la franja de roles (T1-138). */
+  rolNoHabilitado: boolean;
+};
 
 const ContextoDeReintento = createContext<Reintento | null>(null);
 
@@ -19,10 +25,25 @@ export function AlcanceConLaRed({ children, cliente }: { children: ReactNode; cl
     queryFn: ({ signal }) => obtenerRamales(signal, cliente),
   });
   const { status, data, error, refetch, isFetching } = consulta;
-  const catalogo = useMemo(() => catalogoDeLaConsulta({ status, data, error }), [status, data, error]);
+  // Con el 403 `rol-reservado-no-habilitado` no hay catálogo ni aviso de error propio: lo da la franja de roles.
+  const rolNoHabilitado = rolNoHabilitadoEnLaConsulta({ status, data, error });
+  // Sin «Reintentar» para ese caso, los ramales se vuelven a pedir solos cuando la franja deja de regir (el token
+  // renovado trae otros roles). Si la API responde el mismo 403, la franja vuelve y no se repite el pedido.
+  const franjaVigente = useRolNoHabilitado();
+  useEffect(() => {
+    if (rolNoHabilitado && !franjaVigente) void refetch();
+  }, [rolNoHabilitado, franjaVigente, refetch]);
+  const catalogo = useMemo(
+    () => (rolNoHabilitado ? undefined : catalogoDeLaConsulta({ status, data, error })),
+    [rolNoHabilitado, status, data, error],
+  );
   const reintento = useMemo(
-    () => ({ reintentar: () => void refetch(), reintentando: isFetching }),
-    [refetch, isFetching],
+    () => ({
+      reintentar: () => void refetch(),
+      reintentando: isFetching,
+      rolNoHabilitado,
+    }),
+    [refetch, isFetching, rolNoHabilitado],
   );
   return (
     <ContextoDeReintento.Provider value={reintento}>

@@ -1,11 +1,13 @@
 import { ErrorDeApi, type OpcionDeAlcance, opcionesDeAlcance, SIN_RESTRICCION } from "@crm/ui";
 import { describe, expect, it } from "vitest";
+import { ErrorDeRolNoHabilitado } from "./errores.ts";
 import {
   avisoDeRamales,
   catalogoDeLaConsulta,
   motivoDelError,
   opcionesALaVista,
   type RamalesDeLaRed,
+  rolNoHabilitadoEnLaConsulta,
 } from "./ramales.ts";
 
 // El selector de alcance con los ramales de la red (T1-63, ADR 0014): cómo se arma el catálogo desde la consulta a
@@ -63,6 +65,29 @@ describe("catálogo de ramales desde la consulta", () => {
     expect(catalogoDeLaConsulta({ status: "success", data: RED, error: new ErrorDeApi(503, "x") }).estado).toBe(
       "listo",
     );
+  });
+
+  it("con el 403 rol-reservado-no-habilitado no hay catálogo ni motivo propio: lo dice la franja de roles (T1-138)", () => {
+    const rol = new ErrorDeRolNoHabilitado("x");
+    expect(rolNoHabilitadoEnLaConsulta({ status: "error", data: undefined, error: rol })).toBe(true);
+    // Con datos ya traídos, rigen los datos aunque el reintento haya chocado con el rol.
+    expect(rolNoHabilitadoEnLaConsulta({ status: "success", data: RED, error: rol })).toBe(false);
+    expect(catalogoDeLaConsulta({ status: "success", data: RED, error: rol }).estado).toBe("listo");
+    // Los demás 403 y el 401 no son ese caso y siguen con su motivo.
+    expect(rolNoHabilitadoEnLaConsulta({ status: "error", data: undefined, error: new ErrorDeApi(403, "x") })).toBe(
+      false,
+    );
+    expect(rolNoHabilitadoEnLaConsulta({ status: "error", data: undefined, error: new ErrorDeApi(401, "x") })).toBe(
+      false,
+    );
+    expect(catalogoDeLaConsulta({ status: "error", data: undefined, error: new ErrorDeApi(403, "x") })).toMatchObject({
+      estado: "error",
+      motivo: "Tu rol no permite ver los ramales de la red.",
+    });
+    expect(catalogoDeLaConsulta({ status: "error", data: undefined, error: new ErrorDeApi(401, "x") })).toMatchObject({
+      estado: "error",
+      motivo: "Tu sesión venció. Volvé a ingresar para ver los ramales.",
+    });
   });
 
   it("motivoDelError: sesión vencida, rol sin permiso, servidor caído y otro error", () => {
@@ -129,6 +154,15 @@ describe("aviso de los ramales", () => {
       texto: "Los ramales de cada línea se eligen cuando esté cargada la red ferroviaria.",
     });
     expect(avisoDeRamales({ estado: "sin-catalogo" }, { lineas: ["belgrano"], ramales: ["C3"] }, null)).toBeNull();
+  });
+
+  it("sin catálogo por el rol reservado no habilitado, «Todos los ramales» remite a la asignación de roles (T1-138)", () => {
+    expect(avisoDeRamales({ estado: "sin-catalogo" }, TODO, null, true, true)).toEqual({
+      tipo: "deshabilitado",
+      texto: "Los ramales se eligen cuando corrijan tu asignación de roles.",
+    });
+    const restringido = { lineas: ["belgrano"], ramales: ["C3"] };
+    expect(avisoDeRamales({ estado: "sin-catalogo" }, restringido, null, true, true)).toBeNull();
   });
 
   it("cargando, con error (y su motivo) o sin ramales (y su motivo)", () => {

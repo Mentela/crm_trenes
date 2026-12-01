@@ -14,6 +14,7 @@ import {
   palabrasDe,
   SIN_RESTRICCION,
 } from "@crm/ui";
+import { esRolNoHabilitado } from "./errores.ts";
 
 /** La respuesta de `GET /red/ramales` (esquema `ramalesPorLinea` de modulos/red-ferroviaria/src/http/esquemas.ts). */
 export type RamalesDeLaRed = {
@@ -55,6 +56,14 @@ export function catalogoDeLaConsulta(consulta: ConsultaDeRamales): CatalogoDeRam
 }
 
 /**
+ * Los ramales no llegaron por el 403 `rol-reservado-no-habilitado` (y no hay datos de antes): la web no pasa catálogo
+ * ni arma un motivo de error propio, porque ese 403 ya lo avisa la franja de asignación de roles (T1-138).
+ */
+export function rolNoHabilitadoEnLaConsulta(consulta: ConsultaDeRamales): boolean {
+  return consulta.data === undefined && consulta.status === "error" && esRolNoHabilitado(consulta.error);
+}
+
+/**
  * Las opciones que muestra el selector. Sin búsqueda, los ramales sueltos se ven solo debajo de la línea elegida
  * (con «Todas las líneas», ninguno): la lista queda corta aunque la red tenga decenas de ramales. Buscando, se
  * encuentra cualquier ramal de cualquier línea. La primera opción de cada línea es la línea misma (o su único ramal,
@@ -87,21 +96,25 @@ export type AvisoDeRamales = {
 /**
  * Lo que el selector dice de los ramales debajo de la lista, o `null` si no hay nada que decir. `hayRamalesOcultos`:
  * `opcionesALaVista` dejó ramales fuera de la lista (si cada línea es su único ramal, no hay a qué invitar).
+ * `rolNoHabilitado`: no hay catálogo porque la API respondió el 403 `rol-reservado-no-habilitado`; el motivo remite a
+ * la franja de asignación de roles en lugar de sumar otro aviso (T1-138).
  */
 export function avisoDeRamales(
   ramales: EstadoDeRamales,
   permitido: AlcancePermitido,
   actual: AlcanceElegido | null,
   hayRamalesOcultos = true,
+  rolNoHabilitado = false,
 ): AvisoDeRamales | null {
   switch (ramales.estado) {
     case "sin-catalogo":
-      return permitido.ramales === SIN_RESTRICCION
-        ? {
-            tipo: "deshabilitado",
-            texto: "Los ramales de cada línea se eligen cuando esté cargada la red ferroviaria.",
-          }
-        : null;
+      if (permitido.ramales !== SIN_RESTRICCION) return null;
+      return {
+        tipo: "deshabilitado",
+        texto: rolNoHabilitado
+          ? "Los ramales se eligen cuando corrijan tu asignación de roles."
+          : "Los ramales de cada línea se eligen cuando esté cargada la red ferroviaria.",
+      };
     case "cargando":
       return { tipo: "cargando", texto: "Cargando los ramales de la red…" };
     case "error":

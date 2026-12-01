@@ -48,7 +48,7 @@ export function SelectorDeAlcance({ colapsada }: Props) {
     () => opcionesALaVista(opciones, actual, "").length < opciones.length,
     [opciones, actual],
   );
-  const aviso = avisoDeRamales(ramales, permitido, actual, hayRamalesOcultos);
+  const aviso = avisoDeRamales(ramales, permitido, actual, hayRamalesOcultos, reintento?.rolNoHabilitado);
   // Sin listado de la red, «Todos los ramales» deshabilitado acompaña la lista completa o una búsqueda de ramales.
   const avisarRamales = aviso?.tipo === "deshabilitado" && coincide("Todos los ramales", consulta);
   // El resto de los avisos va debajo de la lista; invitar a elegir una línea, solo sin búsqueda.
