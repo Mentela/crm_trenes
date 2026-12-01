@@ -3,7 +3,7 @@ id: T1-179
 titulo: Ambiente: el filtro de pedidos vencidos lee los plazos y la página en una misma foto de la base
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -29,3 +29,6 @@ T1-163 (PR #194) resolvió el filtro `vencido` de `listarPedidos` (`src/aplicaci
 ## Notas
 
 - Creada por T1-174 (2026-12-01).
+- Opción elegida (2026-12-01): la primera. `listarPedidos` corre los plazos, la página, las respuestas y los documentos en una transacción de solo lectura `repeatable read` (una sola foto de la base; el patrón ya estaba en `plataforma/db/src/exportacion.ts`, así que no es una decisión de arquitectura nueva). Las respuestas y los documentos se leen una tras otra porque la transacción tiene una sola conexión. Sin cambios en el contrato HTTP ni en el esquema: un alta posterior a la foto simplemente no figura en esa página y sale en la próxima lectura.
+- Test: `src/http/pedidosEnUnaFoto.test.ts`, con un plugin de Kysely sobre las dependencias que, apenas vuelve la consulta de plazos (la única `select distinct` del listado), da de alta por otra conexión un pedido vencido con un plazo nuevo. Antes del cambio salía en `vencido=false` (el test fallaba); ahora no figura en esa página y la lectura siguiente lo da vencido. Los tests de T1-163 (`src/http/comunicaciones.test.ts`, `src/dominio/pedidos.test.ts`) pasan sin cambios.
+- Sin requisitos propios (`requisitos: []`); los tests nombran REQ-AMB-017, que ya estaba hecho.

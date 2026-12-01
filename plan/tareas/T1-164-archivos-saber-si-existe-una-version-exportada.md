@@ -3,7 +3,7 @@ id: T1-164
 titulo: Archivos: el almacén de exportaciones dice si una versión exportada todavía existe
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: true
@@ -27,3 +27,9 @@ La descarga de la exportación (T1-149) tiene que distinguir un archivo vencido 
 ## Notas
 
 - Creada por T1-158 (2026-12-01). T1-61 depende de esta tarea para pasar `existe` al puerto del módulo de exportación.
+- Plan (2026-12-01): tests de `existe` contra MinIO en `plataforma/archivos/src/exportaciones.test.ts` (subida existe; borrada no; versión inventada no; clave nunca subida no; 403 por credenciales se propaga; clave fuera de `exportaciones/` se rechaza con `clave-de-otro-almacen`), después `existe` en `exportaciones.ts` con `HeadObject` + `VersionId`.
+- Hecho: `AlmacenDeExportaciones.existe` devuelve `false` ante 404 o `NotFound`/`NoSuchKey`/`NoSuchVersion` y propaga todo lo demás. La versión inventada en el test es un UUID (el formato de MinIO) para que la respuesta sea «no existe» y no «id mal formado» (400, que se propaga).
+- Borde: entre el vencimiento por ciclo de vida (marca de borrado encima) y la eliminación de la versión anterior al día siguiente, `existe` con el `VersionId` original da `true`, y la versión sigue descargable por esa URL firmada. T1-149 decide «vencida» por la fecha registrada, no por esto.
+- REQ-PLA-011 sigue `en-curso`: esta tarea no cierra la exportación completa.
+- Verificación: `pnpm verificar` en verde (379 archivos, 3649 tests).
+- Revisión: hecha en la misma sesión con el rol `revisor-codigo` (la sesión no tenía herramienta de subagentes); sin problemas.
