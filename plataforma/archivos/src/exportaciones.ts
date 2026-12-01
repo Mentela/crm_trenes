@@ -11,6 +11,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetBucketLifecycleConfigurationCommand,
+  HeadObjectCommand,
   type LifecycleRule,
   PutBucketLifecycleConfigurationCommand,
   UploadPartCommand,
@@ -51,7 +52,15 @@ export type AlmacenDeExportaciones = {
   urlFirmada(referencia: { clave: string; version: string; expiraEnSegundos?: number }): Promise<string>;
   /** Elimina la versión (no agrega una marca de borrado): una vez entregada, la copia deja de existir. */
   borrar(referencia: { clave: string; version: string }): Promise<void>;
+  /**
+   * Si la versión exacta todavía está en el almacén. `false` solo cuando S3 dice que la clave o la versión no existen;
+   * cualquier otra falla (permiso, red) se propaga, para no confundir un problema del almacén con un archivo borrado.
+   */
+  existe(referencia: { clave: string; version: string }): Promise<boolean>;
 };
+
+/** Códigos con los que S3 dice que la clave o la versión no existen (HeadObject no trae cuerpo: a veces solo el 404). */
+const NO_EXISTE = new Set(["NotFound", "NoSuchKey", "NoSuchVersion"]);
 
 /** Id de la regla de ciclo de vida del prefijo de exportaciones en el bucket. */
 export const REGLA_DE_VENCIMIENTO = "crm-exportaciones-vencimiento";
@@ -226,6 +235,19 @@ export function crearAlmacenDeExportaciones(
     async borrar({ clave, version }) {
       validarClaveDeExportacion(clave);
       await s3.send(new DeleteObjectCommand({ Bucket, Key: clave, VersionId: version }));
+    },
+
+    // La descarga (T1-149) distingue con esto una exportación borrada o vencida (410 archivo-no-disponible) de una
+    // vigente: urlFirmada firma igual aunque la versión ya no exista.
+    async existe({ clave, version }) {
+      validarClaveDeExportacion(clave);
+      return s3.send(new HeadObjectCommand({ Bucket, Key: clave, VersionId: version })).then(
+        () => true,
+        (error: unknown) => {
+          if (estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name))) return false;
+          throw error;
+        },
+      );
     },
   };
 }
