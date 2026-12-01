@@ -4,7 +4,7 @@ titulo: Web: la API de prueba de sucesos aplica la misma regla de los once datos
 etapa: 1
 modulo: apps/web
 estado: hecha
-depende: [T1-65, T1-173]
+depende: [T1-65]
 requisitos: []
 requiere_humano: false
 ---
