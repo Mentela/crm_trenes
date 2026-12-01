@@ -14,6 +14,12 @@
 // `filtroDeAlcance` del usuario, sobre sus columnas o, en las tablas hijas, sobre el suceso al que llegan por su
 // `suceso_id`. Una tabla nueva sin filtro hace fallar la exportación: quien la agrega, agrega su filtro acá. Cada
 // exportación queda auditada después de escribir los archivos.
+//
+// Contenido de los documentos (REQ-SUC-016 y REQ-SUC-017): `versiones_de_documento.contenido` está marcada
+// `reservado` en su migración para toda la columna (la exportación de @crm/db no distingue filas), así que sin el rol de
+// datos reservados la tabla sale sin él. Por eso cada exportación escribe además `contenidos_de_documentos.json`, en
+// la misma foto, con el contenido de las versiones que el filtro de `versiones_de_documento` deja pasar (las de los
+// documentos no reservados; con el rol, todas), y su huella va en la respuesta y en la auditoría.
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -40,6 +46,9 @@ export const RECURSO_DE_EXPORTACION = "sucesos.exportacion";
 
 /** Archivo del historial de auditoría en la exportación del expediente. */
 export const ARCHIVO_DEL_HISTORIAL = "historial_de_auditoria.json";
+
+/** Archivo con el contenido de las versiones de los documentos que salen en la exportación. */
+export const ARCHIVO_DE_CONTENIDOS = "contenidos_de_documentos.json";
 
 /**
  * Tablas que cuelgan de un suceso (todas guardan su `suceso_id`) y el recurso con el que se auditan sus filas
@@ -143,32 +152,72 @@ const resumen = (manifiesto: Manifiesto) => ({
   tablas: manifiesto.tablas.map(({ tabla, filas, huella }) => ({ tabla, filas, huella })),
 });
 
+/** El contenido de las versiones de documento exportadas: el archivo, cuántas versiones lleva y su huella SHA-256. */
+export type ContenidosExportados = { archivo: string; versiones: number; huella: string };
+
+/**
+ * Escribe `contenidos_de_documentos.json` con el contenido de las versiones que deja pasar `filtro` (el de
+ * `versiones_de_documento` de `filtrosDeSucesos`: alcance, suceso y documentos reservados), en orden estable.
+ */
+async function escribirContenidos(
+  trx: Trx,
+  destino: string,
+  filtro: FiltroDeTabla | undefined,
+): Promise<ContenidosExportados> {
+  if (!filtro) throw new Error("versiones_de_documento no tiene filtro de exportación");
+  const { rows } = await sql<{ id: string; documento_id: string; numero: number; contenido: unknown }>`
+    select v.id, v.documento_id, v.numero, v.contenido
+    from sucesos.versiones_de_documento as v
+    where ${filtro.condicion.enAlias("v")}
+    order by v.documento_id, v.numero, v.id`.execute(trx);
+  const versiones = rows.map((v) => ({
+    versionId: v.id,
+    documentoId: v.documento_id,
+    numero: Number(v.numero),
+    contenido: v.contenido,
+  }));
+  const contenido = `${JSON.stringify(versiones, null, 2)}\n`;
+  await writeFile(path.join(destino, ARCHIVO_DE_CONTENIDOS), contenido, "utf8");
+  return {
+    archivo: ARCHIVO_DE_CONTENIDOS,
+    versiones: versiones.length,
+    huella: createHash("sha256").update(contenido, "utf8").digest("hex"),
+  };
+}
+
+/** Una sola foto de la base para todo lo que se exporta. */
+const enFoto = <T>(deps: DependenciasDeSucesos, trabajo: (trx: Trx) => Promise<T>) =>
+  deps.db.transaction().setIsolationLevel("repeatable read").setAccessMode("read only").execute(trabajo);
+
+export type ExportacionDelModulo = { manifiesto: Manifiesto; contenidos: ContenidosExportados };
+
 /**
  * Exporta todo el módulo que el usuario puede ver a la carpeta `destino`: un archivo por tabla y `manifiesto.json`
- * con sus huellas. Sin datos personales reservados. Queda auditada con el alcance, el formato y cada huella.
+ * con sus huellas, más `contenidos_de_documentos.json` con el de los documentos no reservados. Sin datos personales
+ * reservados. Queda auditada con el alcance, el formato y cada huella.
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   opciones: { destino: string; formato?: FormatoDeExportacion },
-): Promise<Manifiesto> {
+): Promise<ExportacionDelModulo> {
   const alcance = alcanceDeLectura(usuario);
   const formato = opciones.formato ?? "csv";
-  const manifiesto = await exportarEsquema(deps.db, {
-    esquema: "sucesos",
-    destino: opciones.destino,
-    formato,
-    filtros: filtrosDeSucesos(alcance),
+  const filtros = filtrosDeSucesos(alcance);
+  const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
+    const manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
+    const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento);
+    return { manifiesto, contenidos };
   });
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "exportar",
       recurso: RECURSO_DE_EXPORTACION,
-      despues: { alcance, formato, ...resumen(manifiesto) },
+      despues: { alcance, formato, ...resumen(manifiesto), contenidos },
     }),
   );
-  return manifiesto;
+  return { manifiesto, contenidos };
 }
 
 export type PedidoDeAutoridad = {
@@ -183,7 +232,11 @@ export type PedidoDeAutoridad = {
 
 export type HistorialExportado = { archivo: string; registros: number; huella: string };
 
-export type ExportacionDelExpediente = { manifiesto: Manifiesto; historial: HistorialExportado };
+export type ExportacionDelExpediente = {
+  manifiesto: Manifiesto;
+  historial: HistorialExportado;
+  contenidos: ContenidosExportados;
+};
 
 function validarPedido(pedido: PedidoDeAutoridad) {
   const errores = (["autoridad", "motivo"] as const)
@@ -268,29 +321,27 @@ export async function exportarExpedienteParaAutoridad(
   const alcance = alcanceDeLectura(usuario);
   const formato = pedido.formato ?? "csv";
 
-  const { manifiesto, historial } = await deps.db
-    .transaction()
-    .setIsolationLevel("repeatable read")
-    .setAccessMode("read only")
-    .execute(async (trx) => {
-      await sucesoAutorizado(trx, usuario, "leer", sucesoId);
-      const registros = historialExportable(await historialDelSuceso(trx, sucesoId));
-      const manifiesto = await exportarEsquema(trx, {
-        esquema: "sucesos",
-        destino: pedido.destino,
-        formato,
-        incluirReservados,
-        filtros: filtrosDeSucesos(alcance, { sucesoId, incluirReservados }),
-      });
-      const contenido = `${JSON.stringify(registros, null, 2)}\n`;
-      await writeFile(path.join(pedido.destino, ARCHIVO_DEL_HISTORIAL), contenido, "utf8");
-      const historial: HistorialExportado = {
-        archivo: ARCHIVO_DEL_HISTORIAL,
-        registros: registros.length,
-        huella: createHash("sha256").update(contenido, "utf8").digest("hex"),
-      };
-      return { manifiesto, historial };
+  const { manifiesto, historial, contenidos } = await enFoto(deps, async (trx) => {
+    await sucesoAutorizado(trx, usuario, "leer", sucesoId);
+    const registros = historialExportable(await historialDelSuceso(trx, sucesoId));
+    const filtros = filtrosDeSucesos(alcance, { sucesoId, incluirReservados });
+    const manifiesto = await exportarEsquema(trx, {
+      esquema: "sucesos",
+      destino: pedido.destino,
+      formato,
+      incluirReservados,
+      filtros,
     });
+    const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
+    const contenido = `${JSON.stringify(registros, null, 2)}\n`;
+    await writeFile(path.join(pedido.destino, ARCHIVO_DEL_HISTORIAL), contenido, "utf8");
+    const historial: HistorialExportado = {
+      archivo: ARCHIVO_DEL_HISTORIAL,
+      registros: registros.length,
+      huella: createHash("sha256").update(contenido, "utf8").digest("hex"),
+    };
+    return { manifiesto, historial, contenidos };
+  });
 
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeSucesos>(trx, {
@@ -304,8 +355,9 @@ export async function exportarExpedienteParaAutoridad(
         formato,
         ...resumen(manifiesto),
         historial,
+        contenidos,
       },
     }),
   );
-  return { manifiesto, historial };
+  return { manifiesto, historial, contenidos };
 }

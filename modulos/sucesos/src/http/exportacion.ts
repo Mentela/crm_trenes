@@ -67,12 +67,16 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
       },
     },
     async (request) => {
-      const { resultado: manifiesto, archivos } = await enCarpetaTemporal(
+      const { resultado, archivos } = await enCarpetaTemporal(
         (destino) =>
           exportarSucesos(dependencias, usuarioDe(request), { destino, formato: request.query.formato ?? "csv" }),
-        (m) => [...m.tablas.map((t) => t.archivo), ARCHIVO_DE_MANIFIESTO],
+        ({ manifiesto, contenidos }) => [
+          ...manifiesto.tablas.map((t) => t.archivo),
+          ARCHIVO_DE_MANIFIESTO,
+          contenidos.archivo,
+        ],
       );
-      return { generadaEn: ahora(), manifiesto, archivos };
+      return { generadaEn: ahora(), ...resultado, archivos };
     },
   );
 
@@ -101,10 +105,11 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
             ...request.body,
             destino,
           }),
-        ({ manifiesto, historial }) => [
+        ({ manifiesto, historial, contenidos }) => [
           ...manifiesto.tablas.map((t) => t.archivo),
           ARCHIVO_DE_MANIFIESTO,
           historial.archivo,
+          contenidos.archivo,
         ],
       );
       // Puede llevar datos personales reservados: que no quede en ningún caché.

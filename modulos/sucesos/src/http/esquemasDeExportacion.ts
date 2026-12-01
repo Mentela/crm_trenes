@@ -82,11 +82,19 @@ const archivos = {
   items: { type: "object", properties: { archivo: { type: "string" }, contenido: { type: "string" } } },
 } as const;
 
+const contenidos = {
+  type: "object",
+  description:
+    "El contenido de las versiones de los documentos que salen (sin el rol de datos reservados, solo las de los " +
+    "documentos no reservados): su archivo, cuántas versiones lleva y su huella SHA-256",
+  properties: { archivo: { type: "string" }, versiones: { type: "integer" }, huella: { type: "string" } },
+} as const;
+
 const instante = { type: "string", description: "ISO 8601 con zona horaria" } as const;
 
 export const exportacionDelModulo = {
   type: "object",
-  properties: { generadaEn: instante, manifiesto, archivos },
+  properties: { generadaEn: instante, manifiesto, contenidos, archivos },
 } as const;
 
 export const exportacionDelExpediente = {
@@ -99,6 +107,7 @@ export const exportacionDelExpediente = {
       description: "El historial de auditoría del suceso: su archivo, cuántos registros tiene y su huella SHA-256",
       properties: { archivo: { type: "string" }, registros: { type: "integer" }, huella: { type: "string" } },
     },
+    contenidos,
     archivos,
   },
 } as const;
