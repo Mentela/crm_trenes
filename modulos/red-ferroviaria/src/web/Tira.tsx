@@ -21,24 +21,28 @@ import {
   type FormEvent,
   type MouseEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { obtenerRamales, obtenerTira } from "./api.ts";
+import { obtenerRamalALaFecha, obtenerRamales, obtenerSituaciones } from "./api.ts";
 import { Encabezado, mensajeDe } from "./comun.tsx";
 import { FichaDeLaUbicacion } from "./Ficha.tsx";
 import {
+  armarTira,
+  type Cercania,
   type ClaveDeSituacion,
   type Tira as DatosDeLaTira,
+  distanciaCorta,
   type Extension,
   esFecha,
   fechaCorta,
   hoyEnArgentina,
   kmCorto,
-  kmEnFraccion,
+  kmEnElTramo,
   kmMedio,
   leerKm,
   type Marca,
@@ -48,6 +52,7 @@ import {
   ramalQueRige,
   rangoDeKm,
   rutaDeLaFicha,
+  type SegmentoDeLaTira,
   type TipoDeMarca,
   type TramoDeLaTira,
   type UbicacionPedida,
@@ -55,11 +60,21 @@ import {
 } from "./modelo.ts";
 
 /**
- * Variables de CSS para ubicar algo en la tira: solo porcentajes que salen del km; el estilo vive en red.css (ninguna
- * medida ni color suelto en el componente, ADR 0005).
+ * Variables de CSS para ubicar algo en la tira: la columna de la grilla y porcentajes que salen del km; el estilo vive
+ * en red.css (ninguna medida ni color suelto en el componente, ADR 0005).
  */
-const variables = (valores: Record<`--${string}`, number>) =>
-  Object.fromEntries(Object.entries(valores).map(([nombre, valor]) => [nombre, `${valor}%`])) as CSSProperties;
+const variables = (valores: Record<`--${string}`, string | number>) => valores as CSSProperties;
+
+/**
+ * Las columnas de la grilla de la tira (T1-101): una por segmento, con su peso en km. Un tramo no baja del ancho mínimo
+ * (el área táctil en pantallas táctiles), así un tramo corto se puede tocar y no se pisa con el de al lado; un hueco
+ * sin tramo puede quedar en cero.
+ */
+const columnasDeLaGrilla = (segmentos: readonly SegmentoDeLaTira[]) =>
+  segmentos.map((s) => `minmax(${s.tramoId === null ? "0" : "var(--red-tramo-minimo)"}, ${s.peso}fr)`).join(" ");
+
+/** Una ubicación elegida en la tira: la fecha es siempre la de la pantalla, así la ficha sigue a la fecha. */
+type Elegida = { ramal: string; km: number };
 
 const nombreDeTipo = (tipo: TipoDeMarca) => {
   const { uno } = NOMBRE_DE_MARCA[tipo];
@@ -108,26 +123,25 @@ function Leyenda({ tira }: { tira: DatosDeLaTira }) {
  */
 function Dibujo({ tira, alElegir }: { tira: DatosDeLaTira; alElegir: (km: number) => void }) {
   const extension = tira.extension as Extension;
+  // Con el puntero, el km tocado dentro del tramo; con el teclado (sin coordenadas), el km medio.
   const alTocar = (tramo: TramoDeLaTira) => (evento: MouseEvent<HTMLButtonElement>) => {
-    const pista = evento.currentTarget.parentElement?.getBoundingClientRect();
-    if (evento.detail === 0 || !pista || pista.width === 0) {
+    const caja = evento.currentTarget.getBoundingClientRect();
+    if (evento.detail === 0 || caja.width === 0) {
       alElegir(kmMedio(tramo));
       return;
     }
-    const km = kmEnFraccion((evento.clientX - pista.left) / pista.width, extension);
-    const [menor, mayor] = [Math.min(tramo.kmDesde, tramo.kmHasta), Math.max(tramo.kmDesde, tramo.kmHasta)];
-    alElegir(Math.min(mayor, Math.max(menor, km)));
+    alElegir(kmEnElTramo(tramo, (evento.clientX - caja.left) / caja.width, extension));
   };
   return (
     <figure className="red-tira">
-      <div className="red-tira__lienzo">
+      <div className="red-tira__lienzo" style={variables({ "--columnas": columnasDeLaGrilla(tira.segmentos) })}>
         <div className="red-tira__dibujo" role="img" aria-label={tira.descripcion}>
           <div className="red-tira__carril">
             {tira.marcas.map((m: Marca) => (
               <span
                 key={m.clave}
                 className={`red-tira__marca red-tira__marca--${m.tipo}`}
-                style={variables({ "--en": m.en })}
+                style={variables({ "--columna": m.columna, "--en": `${m.enColumna}%` })}
                 title={`${m.nombre} · km ${kmCorto(m.km)}`}
               />
             ))}
@@ -137,7 +151,7 @@ function Dibujo({ tira, alElegir }: { tira: DatosDeLaTira; alElegir: (km: number
               <span
                 key={t.tramoId}
                 className={`red-tira__tramo red-tira__tramo--${t.situacion}`}
-                style={variables({ "--desde": t.desde, "--largo": t.largo })}
+                style={variables({ "--columna": t.columna })}
               />
             ))}
           </div>
@@ -148,7 +162,7 @@ function Dibujo({ tira, alElegir }: { tira: DatosDeLaTira; alElegir: (km: number
               key={t.tramoId}
               type="button"
               className="red-tira__boton"
-              style={variables({ "--desde": t.desde, "--largo": t.largo })}
+              style={variables({ "--columna": t.columna })}
               aria-label={`Tramo ${rangoDeKm(t.kmDesde, t.kmHasta)}, ${VISTA_DE_SITUACION[t.situacion].texto.toLowerCase()}: ver la ficha`}
               title={`${rangoDeKm(t.kmDesde, t.kmHasta)} · ${VISTA_DE_SITUACION[t.situacion].texto}`}
               onClick={alTocar(t)}
@@ -265,13 +279,29 @@ function FichaAbierta({ ubicacion, alCerrar }: { ubicacion: UbicacionPedida; alC
   );
 }
 
+/**
+ * Si el ramal es más largo que el radio máximo de la ficha, lo que hay a lo largo se pidió hasta ahí: la tabla puede
+ * no tener todo y se dice (T1-101), con desde dónde y hasta qué distancia se buscó.
+ */
+function AvisoDeCercania({ cercania }: { cercania: Cercania }) {
+  return (
+    <p className="red-tira__aviso" role="note">
+      Este listado puede estar incompleto: el ramal es más largo de lo que abarca una consulta, y muestra lo que hay a
+      hasta {distanciaCorta(cercania.distanciaKm)} del km {kmCorto(cercania.km)}. Para lo que falte, abrí la ficha de un
+      km.
+    </p>
+  );
+}
+
 export default function Tira(_: PropsDePagina) {
   const { actual } = useAlcance();
   const idRamal = useId();
   const [textoDeFecha, setTextoDeFecha] = useState(() => hoyEnArgentina());
   const [fecha, setFecha] = useState(textoDeFecha);
   const [elegido, setElegido] = useState<string | null>(null);
-  const [ubicacion, setUbicacion] = useState<UbicacionPedida | null>(null);
+  const [abierta, setAbierta] = useState<Elegida | null>(null);
+  /** Lo que tenía el foco al abrir la ficha: al cerrarla, el foco vuelve ahí (WCAG 2.4.3). */
+  const origenDelFoco = useRef<HTMLElement | null>(null);
 
   const ramales = useQuery({ queryKey: ["red", "ramales"], queryFn: ({ signal }) => obtenerRamales(signal) });
   const lineas = useMemo(
@@ -279,16 +309,47 @@ export default function Tira(_: PropsDePagina) {
     [ramales.data, actual?.linea],
   );
   const ramal = ramalQueRige(lineas, elegido, actual?.ramal ?? null);
-  const tira = useQuery({
-    queryKey: ["red", "tira", fecha, ramal],
-    queryFn: ({ signal }) => obtenerTira(fecha, ramal as string, signal),
+  const tramos = useQuery({
+    queryKey: ["red", "ramal-a-la-fecha", fecha, ramal],
+    queryFn: ({ signal }) => obtenerRamalALaFecha(fecha, ramal as string, signal),
     enabled: ramal !== null,
   });
-  const alElegir = (km: number) => ramal && setUbicacion({ fecha, ramal, km });
-  const columnasDeLaTabla = useMemo(
-    () => columnas((km) => ramal && setUbicacion({ fecha, ramal, km })),
-    [fecha, ramal],
+  // La situación de todos los tramos en un solo pedido, aparte: si falla, la tira se dibuja igual y lo dice (T1-101).
+  const situaciones = useQuery({
+    queryKey: ["red", "situaciones", fecha, ramal],
+    queryFn: ({ signal }) => obtenerSituaciones(fecha, ramal as string, signal),
+    enabled: ramal !== null,
+  });
+  const situacionesFallaron = situaciones.isError;
+  const datos = useMemo(() => {
+    if (!ramal || !tramos.data) return undefined;
+    if (!situaciones.data && !situacionesFallaron) return undefined;
+    return armarTira({
+      ramal,
+      tramos: tramos.data.tramos,
+      situaciones: situacionesFallaron ? null : (situaciones.data ?? null),
+      cercanos: tramos.data.cercanos,
+    });
+  }, [ramal, tramos.data, situaciones.data, situacionesFallaron]);
+
+  // La ficha abierta es de un ramal: al cambiar de ramal se cierra. Al cambiar la fecha se recarga a la nueva.
+  if (abierta && abierta.ramal !== ramal) setAbierta(null);
+  const ubicacion: UbicacionPedida | null = abierta ? { fecha, ...abierta } : null;
+  const abrirLaFicha = useCallback(
+    (km: number) => {
+      if (!ramal) return;
+      origenDelFoco.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setAbierta({ ramal, km });
+    },
+    [ramal],
   );
+  const cerrarLaFicha = () => {
+    setAbierta(null);
+    const origen = origenDelFoco.current;
+    origenDelFoco.current = null;
+    if (origen?.isConnected) origen.focus();
+  };
+  const columnasDeLaTabla = useMemo(() => columnas(abrirLaFicha), [abrirLaFicha]);
 
   const nombre = ramal ? nombreDeRamal(ramal) : "";
   const errorDeFecha = esFecha(textoDeFecha) ? undefined : "Elegí una fecha: la red se lee siempre a un día.";
@@ -314,7 +375,6 @@ export default function Tira(_: PropsDePagina) {
       </EstadoVacio>
     );
   } else {
-    const datos = tira.data;
     cuerpo = (
       <>
         <search className="red-filtros" aria-label="Ramal y fecha">
@@ -326,10 +386,7 @@ export default function Tira(_: PropsDePagina) {
               id={idRamal}
               className="campo__control red-selector"
               value={ramal}
-              onChange={(e) => {
-                setElegido(e.target.value);
-                setUbicacion(null);
-              }}
+              onChange={(e) => setElegido(e.target.value)}
             >
               {lineas.map((l) => (
                 <optgroup key={l.codigo} label={l.nombre}>
@@ -354,35 +411,42 @@ export default function Tira(_: PropsDePagina) {
           />
         </search>
         <Panel titulo={`Ramal ${nombre}`} detalle={datos?.extension ? extensionEnPalabras(datos.extension) : undefined}>
-          {tira.isPending ? (
+          {tramos.isPending ? (
             <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
-          ) : tira.isError ? (
+          ) : tramos.isError ? (
             <EstadoError
               titulo={`No pudimos cargar la tira del ramal ${nombre}`}
-              alReintentar={() => void tira.refetch()}
-              reintentando={tira.isFetching}
+              alReintentar={() => void tramos.refetch()}
+              reintentando={tramos.isFetching}
             >
-              {mensajeDe(tira.error)}
+              {mensajeDe(tramos.error)}
             </EstadoError>
-          ) : !datos?.extension ? (
+          ) : tramos.data.tramos.length === 0 ? (
             <EstadoVacio titulo={`El ramal ${nombre} no tenía tramos concesionados el ${fechaCorta(fecha)}`}>
               Probá con otra fecha. Los tramos entran con la importación del anexo I del PBCP de cada línea, o con un
               acto de afectación del Concedente (PBCG 3.2.2.1).
             </EstadoVacio>
+          ) : !datos?.extension ? (
+            <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
           ) : (
             <>
+              {situacionesFallaron && (
+                <EstadoError
+                  titulo="No pudimos traer la situación de los tramos"
+                  alReintentar={() => void situaciones.refetch()}
+                  reintentando={situaciones.isFetching}
+                >
+                  {mensajeDe(situaciones.error)} La tira muestra los tramos y lo que hay a lo largo, sin su situación.
+                </EstadoError>
+              )}
               <Leyenda tira={datos} />
-              <Dibujo tira={datos} alElegir={alElegir} />
-              <IrAUnKm alElegir={alElegir} />
+              <Dibujo tira={datos} alElegir={abrirLaFicha} />
+              <IrAUnKm alElegir={abrirLaFicha} />
             </>
           )}
         </Panel>
         {ubicacion && (
-          <FichaAbierta
-            key={`${ubicacion.fecha}|${ubicacion.ramal}|${ubicacion.km}`}
-            ubicacion={ubicacion}
-            alCerrar={() => setUbicacion(null)}
-          />
+          <FichaAbierta key={`${ubicacion.ramal}|${ubicacion.km}`} ubicacion={ubicacion} alCerrar={cerrarLaFicha} />
         )}
         {datos?.extension && (
           <Panel
@@ -390,6 +454,9 @@ export default function Tira(_: PropsDePagina) {
             detalle={`${datos.marcas.length} ${datos.marcas.length === 1 ? "elemento" : "elementos"}, en el sentido del ramal`}
             alRas
           >
+            {tramos.data?.cercania && !tramos.data.cercania.completa && (
+              <AvisoDeCercania cercania={tramos.data.cercania} />
+            )}
             <Tabla
               titulo="Lo que hay a lo largo del ramal"
               columnas={columnasDeLaTabla}

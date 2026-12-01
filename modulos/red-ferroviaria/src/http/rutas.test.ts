@@ -14,6 +14,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registrarEjeDeRamal } from "../aplicacion/eje.ts";
 import { cambiarProgresivas } from "../aplicacion/progresivas.ts";
+import { cambiarSituacion } from "../aplicacion/situacion.ts";
 import { registrarTramo } from "../aplicacion/tramos.ts";
 import { FUERA_DE_LA_CONCESION, SIN_DATO } from "../contratos.ts";
 import { crearPluginDeRedFerroviaria } from "./index.ts";
@@ -519,6 +520,72 @@ describe("GET /red/capa", () => {
   });
 });
 
+describe("GET /red/situaciones", () => {
+  type Situacion = { tramoId: string; situacion: string; causa: string; vigenteDesde: string; cambio?: unknown };
+
+  beforeAll(async () => {
+    // REQ-RED-005: el C-14 opera desde enero y queda sin circulación desde junio; el C-3 no tiene situación cargada.
+    const datos = { causa: "Anexo I: en operación", acto: "Acta de toma de posesión", actoFecha: "2026-01-01" };
+    await cambiarSituacion(
+      base.db,
+      { tramoId: tramos.c14 as string, situacion: "en-operacion", ...datos, fundamento: "Carga inicial" },
+      ACTOR,
+      ENERO,
+    );
+    await cambiarSituacion(
+      base.db,
+      {
+        tramoId: tramos.c14 as string,
+        situacion: "sin-circulacion",
+        causa: "Corte por crecida",
+        acto: "Nota GO 3/2026",
+        actoFecha: "2026-05-20",
+        vigenteDesde: "2026-06-01",
+      },
+      ACTOR,
+      MAYO,
+    );
+  });
+
+  it("REQ-RED-005: la situación de todos los tramos del ramal a la fecha en un solo pedido, sin el autor del cambio", async () => {
+    const marzo = await ok(USUARIOS.concesionario, `/red/situaciones?fecha=${MARZO}&ramal=c14`);
+    expect(marzo).toMatchObject({ fecha: MARZO, ramal: "c14" });
+    expect(marzo.situaciones).toHaveLength(1);
+    expect(marzo.situaciones[0]).toMatchObject({
+      tramoId: tramos.c14,
+      ramal: "c14",
+      situacion: "en-operacion",
+      causa: "Anexo I: en operación",
+      vigenteDesde: "2026-01-01",
+      vigenteHasta: "2026-06-01",
+    });
+    expect(marzo.situaciones[0]).not.toHaveProperty("cambio");
+    const julio = await ok(USUARIOS.concesionario, `/red/situaciones?fecha=${JULIO}&ramal=c14`);
+    expect(julio.situaciones.map((s: Situacion) => [s.tramoId, s.situacion])).toEqual([
+      [tramos.c14, "sin-circulacion"],
+    ]);
+    // Un tramo sin situación cargada no aparece: la tira lo muestra «sin situación registrada».
+    expect(await ok(USUARIOS.concesionario, `/red/situaciones?fecha=${MARZO}&ramal=c3`)).toEqual({
+      fecha: MARZO,
+      ramal: "c3",
+      situaciones: [],
+    });
+  });
+
+  it("REQ-RED-005: un ramal fuera del alcance o que no existe responde 404, y sin fecha o sin ramal 400", async () => {
+    await problema(USUARIOS.subcontratistaC3, `/red/situaciones?fecha=${MARZO}&ramal=c14`, 404);
+    await problema(USUARIOS.soloBelgrano, `/red/situaciones?fecha=${MARZO}&ramal=u-troncal`, 404);
+    await problema(USUARIOS.concesionario, `/red/situaciones?fecha=${MARZO}&ramal=no-existe`, 404);
+    await problema(USUARIOS.concesionario, "/red/situaciones?ramal=c14", 400);
+    await problema(USUARIOS.concesionario, `/red/situaciones?fecha=${MARZO}`, 400);
+    expect(await problema(USUARIOS.concesionario, "/red/situaciones?fecha=2026-02-30&ramal=c14", 400)).toMatchObject({
+      codigo: "ubicacion-invalida",
+    });
+    await problema(null, `/red/situaciones?fecha=${MARZO}&ramal=c14`, 401);
+    await problema(USUARIOS.sinRol, `/red/situaciones?fecha=${MARZO}&ramal=c14`, 403);
+  });
+});
+
 describe("OpenAPI", () => {
   it("cada ruta del módulo aparece con su resumen, sus parámetros y sus errores problem+json", () => {
     const documento = app.swagger() as unknown as { paths: Record<string, Record<string, Record<string, unknown>>> };
@@ -532,6 +599,7 @@ describe("OpenAPI", () => {
       "/red/relevar/calibracion",
       "/red/relevar/huecos",
       "/red/relevar/sin-dato",
+      "/red/situaciones",
       "/red/tramos",
       "/red/tramos/{tramoId}",
     ]);

@@ -5,6 +5,7 @@ import { esFechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import {
   armarTira,
   type CercanosDelRamal,
+  cercaniaDelRamal,
   claveDeSituacion,
   consultaDe,
   type Extension,
@@ -13,6 +14,7 @@ import {
   fechaCorta,
   hoyEnArgentina,
   kmCorto,
+  kmEnElTramo,
   kmEnFraccion,
   kmMedio,
   leerKm,
@@ -22,6 +24,7 @@ import {
   ramalQueRige,
   rangoDeKm,
   rutaDeLaFicha,
+  situacionesPorTramo,
   type TramoDeLaRed,
   textoDeCampo,
   VISTA_DE_SITUACION,
@@ -276,5 +279,129 @@ describe("modelo de las pantallas de la red", () => {
     expect(ramalQueRige(lineas, "x9", "f1")).toBe("f1");
     expect(ramalQueRige(lineas, null, null)).toBe("c3");
     expect(ramalQueRige([], null, "f1")).toBeNull();
+  });
+});
+
+describe("la tira en lote y sin superposiciones (T1-101)", () => {
+  const estacion = (estacionId: string, km: number) => ({
+    estacionId,
+    nombre: `Estación ${estacionId}`,
+    ramal: "c3",
+    km,
+    distanciaKm: 0,
+    tipo: "estacion" as const,
+    coordenadas: null,
+    vigenteDesde: "2020-01-01",
+    vigenteHasta: null,
+  });
+
+  it("REQ-RED-005: la situación de cada tramo sale del pedido en lote; la que no vino queda «sin situación registrada»", () => {
+    const situaciones = situacionesPorTramo({
+      fecha: "2027-03-01",
+      ramal: "c3",
+      situaciones: [
+        {
+          situacionId: "s1",
+          tramoId: "1",
+          linea: "belgrano",
+          ramal: "c3",
+          situacion: "sin-circulacion",
+          causa: "Crecida",
+          habilitacion: null,
+          vigenteDesde: "2027-01-01",
+          vigenteHasta: null,
+        },
+      ],
+    });
+    expect(situaciones).toEqual({ "1": "sin-circulacion" });
+    const tira = armarTira({
+      ramal: "c3",
+      tramos: [tramo({ tramoId: "1", kmDesde: 0, kmHasta: 10 }), tramo({ tramoId: "2", kmDesde: 10, kmHasta: 20 })],
+      situaciones,
+      cercanos: sinCercanos,
+    });
+    expect(tira.tramos.map((t) => t.situacion)).toEqual(["sin-circulacion", "sin-situacion"]);
+  });
+
+  it("REQ-RED-005: si no se pudo traer la situación, cada tramo dice que no está disponible (no que no tiene)", () => {
+    const tira = armarTira({ ramal: "c3", tramos: [tramo({})], situaciones: null, cercanos: sinCercanos });
+    expect(tira.tramos[0]?.situacion).toBe("situacion-no-disponible");
+    expect(VISTA_DE_SITUACION["situacion-no-disponible"].texto).toBe("Situación no disponible");
+    expect(tira.descripcion).toContain("situación no disponible");
+  });
+
+  it("REQ-RED-001: la tira se reparte en columnas, una por tramo y una por hueco, con el peso de sus km", () => {
+    const tira = armarTira({
+      ramal: "c3",
+      tramos: [tramo({ tramoId: "2", kmDesde: 20, kmHasta: 40 }), tramo({ tramoId: "1", kmDesde: 0, kmHasta: 10 })],
+      situaciones: {},
+      cercanos: { ...sinCercanos, estaciones: [estacion("a", 5), estacion("b", 15), estacion("c", 40)] },
+    });
+    expect(tira.segmentos).toEqual([
+      { tramoId: "1", peso: 25 },
+      { tramoId: null, peso: 25 },
+      { tramoId: "2", peso: 50 },
+    ]);
+    expect(tira.tramos.map((t) => [t.tramoId, t.columna])).toEqual([
+      ["1", 1],
+      ["2", 3],
+    ]);
+    // Cada marca cae en su columna, en su lugar dentro de ella.
+    expect(tira.marcas.map((m) => [m.km, m.columna, m.enColumna])).toEqual([
+      [5, 1, 50],
+      [15, 2, 50],
+      [40, 3, 100],
+    ]);
+  });
+
+  it("REQ-RED-001: un tramo muy corto tiene su propia columna y dos tramos que se pisan no se superponen", () => {
+    const tira = armarTira({
+      ramal: "c3",
+      tramos: [
+        tramo({ tramoId: "1", kmDesde: 0, kmHasta: 999.999 }),
+        tramo({ tramoId: "2", kmDesde: 999.999, kmHasta: 1000 }),
+        tramo({ tramoId: "3", kmDesde: 990, kmHasta: 995 }),
+      ],
+      situaciones: {},
+      cercanos: sinCercanos,
+    });
+    expect(tira.segmentos.map((s) => s.tramoId)).toEqual(["1", "3", "2"]);
+    expect(tira.tramos.map((t) => t.columna)).toEqual([1, 2, 3]);
+    const pesos = tira.segmentos.map((s) => s.peso);
+    expect(pesos.every((p) => p >= 0)).toBe(true);
+    expect(pesos.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 9);
+  });
+
+  it("REQ-RED-035: el km tocado dentro de un tramo, en el sentido del ramal y a la milésima", () => {
+    const asc: Extension = { inicio: 0, fin: 40, sentido: "ascendente" };
+    const desc: Extension = { inicio: 100, fin: 0, sentido: "descendente" };
+    expect(kmEnElTramo({ kmDesde: 10, kmHasta: 20 }, 0.25, asc)).toBe(12.5);
+    expect(kmEnElTramo({ kmDesde: 100, kmHasta: 60 }, 0.25, desc)).toBe(90);
+    expect(kmEnElTramo({ kmDesde: 60, kmHasta: 100 }, 0.25, desc)).toBe(90);
+    expect(kmEnElTramo({ kmDesde: 10, kmHasta: 20 }, 1.5, asc)).toBe(20);
+    expect(kmEnElTramo({ kmDesde: 0, kmHasta: 0.001 }, 0.3333, asc)).toBe(0);
+  });
+
+  it("lo cercano se pide desde el medio del ramal con un radio que lo cubre entero, o se avisa que no alcanza", () => {
+    expect(cercaniaDelRamal({ inicio: 0, fin: 40, sentido: "ascendente" })).toEqual({
+      km: 20,
+      distanciaKm: 20,
+      completa: true,
+    });
+    expect(cercaniaDelRamal({ inicio: 100, fin: 0.002, sentido: "descendente" })).toEqual({
+      km: 50.001,
+      distanciaKm: 49.999,
+      completa: true,
+    });
+    // El radio cubre los dos extremos aunque el largo no sea par en metros.
+    const { km, distanciaKm } = cercaniaDelRamal({ inicio: 0, fin: 0.003, sentido: "ascendente" });
+    expect(km - distanciaKm).toBeLessThanOrEqual(0);
+    expect(km + distanciaKm).toBeGreaterThanOrEqual(0.003);
+    // Más de 2.000 km no entra en el radio máximo de la ficha: se pide hasta ahí y se avisa.
+    expect(cercaniaDelRamal({ inicio: 0, fin: 2500, sentido: "ascendente" })).toEqual({
+      km: 1250,
+      distanciaKm: 1000,
+      completa: false,
+    });
   });
 });
