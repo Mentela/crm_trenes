@@ -24,6 +24,8 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.relojes-del-plan-de-respuesta",
   "sucesos.relojes-del-suceso",
   "sucesos.medidas-vencidas",
+  "sucesos.partes-diarios-sin-enviar",
+  "sucesos.remision-del-registro-semestral",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
