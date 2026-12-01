@@ -1,0 +1,40 @@
+---
+id: T1-166
+titulo: Exportación: el pedido congelado por estado en la base y cuatro ojos sin variantes del id
+etapa: 1
+modulo: modulos/exportacion
+estado: lista
+depende: [T1-147]
+requisitos: [REQ-PLA-011]
+requiere_humano: true
+---
+
+## Objetivo
+
+Cerrar en la base lo que la revisión de la PR #184 (T1-147) encontró abierto en `exportacion.pedidos` (`modulos/exportacion/db/migraciones/0002-pedidos.sql`): el trigger `pedido_sin_retroceso` controla la transición pero no qué columnas puede escribir cada una, la regla de cuatro ojos se elude con variantes del mismo id y las fechas, la clave y la versión se pueden cargar fuera de su estado. La integra una persona: el pedido entrega todos los datos reservados de la concesión (técnico 9.2.6; cuatro ojos, `plan/decisiones.md`; ADR 0016).
+
+## Criterio de aceptación
+
+- Migración nueva `0003` del esquema `exportacion` (no se edita la `0002` ya integrada): `create or replace function exportacion.pedido_sin_retroceso()` con todo lo que hoy controla más lo de abajo, y los `check` nuevos con `add constraint`. Si hay filas que no cumplen un `check` nuevo, la migración falla con un mensaje claro (no las corrige sola).
+- **Congelado por estado.** Cada transición escribe solo las columnas de su estado destino; las de los demás estados no cambian (técnico 9.2.6: el pedido es la constancia de la entrega; ADR 0016):
+  - `pedido` → `aprobado` | `rechazado`: solo la resolución (`resuelto_por`, su empresa, `resuelto_en`, `motivo_de_resolucion`).
+  - entrada en `en-curso` (y el reintento): solo `en_curso_en` e `intentos`.
+  - `en-curso` → `listo`: solo `clave`, `version`, `vence_el`, `manifiesto` y `listo_en`, que hasta ahí son nulos.
+  - → `fallido`: solo `motivo_de_falla` y `fallido_en`.
+  - `listo` → `vencido`: solo `vencido_en`. `manifiesto`, `vence_el` y `listo_en` quedan como estaban.
+  - Una vez fijadas, ninguna de esas columnas vuelve a cambiar (hoy solo lo están la resolución, `clave` y `version`).
+- **Cuatro ojos sin variantes del id.** El trigger compara `lower(btrim(resuelto_por))` con `lower(btrim(pedido_por))` (además del `is not null`), así `" Usuario:Ana"` no aprueba el pedido de `usuario:ana`. Y un `check` de formato en `pedido_por` y `resuelto_por`: sin espacios al borde (`= btrim(...)`), en minúsculas (`= lower(...)`) y solo los caracteres de un `sub` del verificador de `@crm/identidad` (los uuid de Keycloak y los ids de prueba como `usuario:ana`; la expresión exacta la fija la tarea y la documenta en el comentario de la migración). `validarCuatroOjos` de `src/dominio/pedido.ts` compara igual, con su test.
+- **Fechas y archivo en su estado.** `check (resuelto_en >= pedido_en)`. `clave`, `version`, `vence_el`, `manifiesto` y `listo_en` son nulos mientras el pedido no llegó a `listo` (`pedido`, `aprobado`, `rechazado`, `en-curso` y el `fallido` que viene de `aprobado` o `en-curso`): no se pueden fijar antes y quedar congeladas.
+- Tests de SQL directo como `crm_app` (`base.poolApp`), uno por caso, con REQ-PLA-011 en el título: `listo` → `vencido` que cambia `manifiesto`, `vence_el` o `listo_en` falla; `aprobado` → `en-curso` que carga `listo_en`, `fallido_en` o `vencido_en` falla; aprobar con `resuelto_por` igual a `pedido_por` con espacios o mayúsculas falla; un `insert` con `pedido_por` con espacios al borde o en mayúsculas falla; una resolución con `resuelto_en` anterior a `pedido_en` falla; cargar `clave` o `version` en `aprobado` o en `en-curso` falla; las transiciones válidas siguen pasando.
+- Ningún test existente de `src/db/migraciones.test.ts` ni de `src/dominio/pedido.test.ts` se edita para que pase (CLAUDE.md: los tests no se aflojan). Si los ids de prueba no cumplen el formato, se ajusta la expresión, no el test.
+- `docs/arquitectura.md`: el ejemplo de máquina de estados con cuatro ojos en la base dice que cada transición escribe solo las columnas de su estado.
+
+## Fuentes
+
+- Revisión de la PR #184 (T1-147), sesión de revisión del 2026-12-01: puntos 1 a 3 (medio, medio y bajo).
+- Técnico 9.2.6; [ADR 0016](../../docs/adr/0016-pedido-de-exportacion-completa-paquete-y-contrato.md); [ADR 0015](../../docs/adr/0015-exportacion-completa-rol-trabajo-y-almacen.md); `plan/decisiones.md` (cuatro ojos).
+
+## Notas
+
+- Creada por T1-165 (2026-12-01). Va antes de T1-148 y T1-149, que dependen de ella: las tres tocan el mismo módulo y T1-149 vuelve a reemplazar `pedido_sin_retroceso` para sumar `listo` → `fallido`; así su migración (`0004`) parte de esta y no la pisa.
+- Punto 4 de la misma revisión (el título de la #184 dice «listo→fallido solo con archivo-no-disponible» y T1-147 lo prohíbe): no es de esta tarea. El trigger de T1-147 sigue rechazando `listo` → `fallido`; lo habilita, solo con ese motivo, la migración de T1-149 (ver sus criterios).

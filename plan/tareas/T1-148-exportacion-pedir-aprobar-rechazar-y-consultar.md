@@ -4,7 +4,7 @@ titulo: Exportación: pedir, aprobar, rechazar y consultar el pedido con cuatro 
 etapa: 1
 modulo: modulos/exportacion
 estado: lista
-depende: [T1-147, T1-86]
+depende: [T1-147, T1-86, T1-166]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
 ---
@@ -23,6 +23,7 @@ Los casos de uso y las rutas del pedido de exportación completa que usan las pe
 - **Evento en la misma transacción:** la aprobación publica `exportacion.pedido-aprobado` `{ pedidoId }` (contrato de T1-147) con `publicar` de `@crm/eventos` dentro de la transacción que cambia el estado. Tests: después de aprobar hay exactamente una fila en el outbox con ese tipo y ese `pedidoId`; si la transacción falla después de publicar (error inyectado en la auditoría), no queda ni el estado `aprobado` ni la fila del outbox; un rechazo no publica nada.
 - **El evento lleva solo `{ pedidoId }` y el módulo no encola.** El payload es exactamente `{ pedidoId }` (el esquema del contrato de T1-147 rechaza campos de más): quién pidió, quién aprobó y lo demás se leen del pedido guardado. La aprobación no encola el trabajo pg-boss: lo encola el suscriptor de `apps/worker` (T1-126), que pone `singletonKey: pedidoId` sobre la cola con política `exclusive`. Lo que le toca a esta tarea es no publicar dos veces: dos aprobaciones concurrentes del mismo pedido (dos administradores distintos de quien pidió) dejan una sola aprobación y una sola fila en el outbox, y la otra recibe 409 (test con las dos en paralelo).
 - **Consultar** (`GET /exportacion/pedidos/:id` para quien pidió): devuelve el estado (pedido, aprobado, rechazado con motivo, en curso, listo, fallido con motivo o vencido) y quién lo resolvió.
+- La regla de cuatro ojos del caso de uso es la de `validarCuatroOjos` con la comparación de T1-166 (`lower(btrim())`): un test aprueba con el id de quien pidió en mayúsculas o con espacios y recibe 403, igual que por SQL directo.
 - REQ-PLA-011 sigue `en-curso`: esta tarea no lo pasa a `hecho` (lo cierra T1-61 con su test de punta a punta); los tests que lo cubren lo nombran en el título.
 - La cuenta de quién puede qué vive en el caso de uso (con `exigir` y la regla de cuatro ojos del dominio de T1-147), además del control de la base; un test intenta aprobar el propio por el caso de uso y otro por SQL directo, y los dos fallan.
 
@@ -36,3 +37,4 @@ Los casos de uso y las rutas del pedido de exportación completa que usan las pe
 - Creada por T1-146 (2026-11-30). Estos criterios salían de T1-61, que ahora solo monta el plugin y prueba de punta a punta.
 - Ajustada por T1-150 (2026-12-01, puntos i y j de la revisión de la PR #166): el evento lleva solo `{ pedidoId }` y quien encola con `singletonKey: pedidoId` es el suscriptor de T1-126, no esta tarea; la doble aprobación no publica dos veces; REQ-PLA-011 sigue `en-curso`.
 - Para T1-61: montar `crearPluginDeExportacion({ db, ... })` en `apps/api/src/registro.ts`. Mientras T1-103 no pase `empresaConcesionaria` al verificador de la API, los tests de esta tarea arman el usuario con el rol `administracion` con los ayudantes de prueba de `@crm/identidad`, sin pasar por el verificador de `apps/api`.
+- Ajustada por T1-165 (2026-12-01, revisión de la PR #184): depende de T1-166 (pedido congelado por estado y cuatro ojos sin variantes del id), que cambia el trigger y `validarCuatroOjos` que esta tarea usa.
