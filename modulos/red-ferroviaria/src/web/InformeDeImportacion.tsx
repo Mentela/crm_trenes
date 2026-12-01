@@ -173,7 +173,6 @@ function Huella({ huella }: { huella: string }) {
           aria-labelledby={id}
           readOnly
           value={huella}
-          size={huella.length}
           spellCheck={false}
           onFocus={(e) => e.currentTarget.select()}
         />
