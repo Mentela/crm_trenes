@@ -155,6 +155,7 @@ describe("esquema bienes", () => {
     expect(rows.map((r) => r.indexname)).toEqual([
       "bienes_por_alcance",
       "ocupaciones_por_alcance",
+      "reclamos_de_la_ac_por_alcance",
       "versiones_bien_por_alcance",
     ]);
     for (const r of rows) expect(r.indexdef).toContain("(empresa_id, linea, ramal)");
@@ -175,11 +176,17 @@ describe("esquema bienes", () => {
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
+      // T1-77: el inventario inicial es de toda la línea, como el informe conjunto del que sale.
+      { table_name: "inventarios_iniciales", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "inventarios_iniciales", column_name: "linea", is_nullable: "NO" },
       { table_name: "observaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
       { table_name: "ocupantes", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "linea", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "ramal", is_nullable: "YES" },
       { table_name: "relevamientos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "linea", is_nullable: "NO" },
@@ -337,5 +344,109 @@ describe("informe conjunto y observaciones (T1-76)", () => {
       const { rows } = await base.poolApp.query(`select count(*)::int as n from bienes.${tabla}`);
       expect(rows).toEqual([{ n: 1 }]);
     }
+  });
+});
+
+describe("inventario inicial y reclamos de la AC (T1-77)", () => {
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const bii = (n: number) => `bii_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const rac = (n: number) => `rac_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const firmas = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
+
+  const inventario = (n: number, informe = inc(70), linea = "urquiza", firmasDelActa = firmas) =>
+    base.pool.query(
+      `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+         referencia_del_acta, contenido, huella, firmas, bienes, en_discrepancia, congelado_por, congelado_en)
+       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, $5, 1, 0, 'usuario:u', now())`,
+      [bii(n), linea, informe, "a".repeat(64), firmasDelActa],
+    );
+
+  const reclamo = (n: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, $3, 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 1', 'Durmientes', 'usuario:u', now(),
+         'usuario:u', now())`,
+      [rac(n), id(70), empresa],
+    );
+
+  beforeAll(async () => {
+    await bien(70);
+    await version({ bien: 70 });
+    for (const [n, linea] of [
+      [70, "urquiza"],
+      [71, "san-martin"],
+    ] as const) {
+      await base.pool.query(
+        `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia,
+           cerrado_por, cerrado_en)
+         values ($1, 'concesionaria', $2, '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+        [inc(n), linea],
+      );
+    }
+  });
+
+  it("REQ-BIE-007: el estado de una versión es de la escala, o ninguno", async () => {
+    await bien(71);
+    const conEstado = (estado: string | null) =>
+      base.pool.query(
+        `insert into bienes.versiones_bien (bien_id, numero, empresa_id, clase, linea, tipo, descripcion, ramal, km,
+           autor, vigente_desde, estado)
+         values ($1, 1, 'concesionaria', 'transferido', 'belgrano', 'via', 'Un bien', 'c3', 10, 'usuario:u', now(), $2)`,
+        [id(71), estado],
+      );
+    await expect(conEstado("excelente")).rejects.toMatchObject({ code: "23514" });
+    await conEstado("fuera_de_servicio");
+  });
+
+  it("REQ-BIE-006: un inventario inicial por empresa y línea, con las tres firmas, y que no cambia ni se borra", async () => {
+    await expect(inventario(2, inc(70), "urquiza", "[]")).rejects.toMatchObject({ code: "23514" });
+    await inventario(1);
+    await expect(inventario(3, inc(71), "urquiza")).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      base.pool.query("update bienes.inventarios_iniciales set huella = $1", ["b".repeat(64)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("truncate bienes.inventarios_iniciales")).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("update bienes.inventarios_iniciales set linea = linea")).rejects.toMatchObject({
+      code: "42501",
+    });
+  });
+
+  it("REQ-BIE-007: un reclamo es de la empresa de su bien, la empresa no cambia y no se borra", async () => {
+    await expect(reclamo(2, "otra")).rejects.toMatchObject({ code: "23503" });
+    await reclamo(1);
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(1)]);
+    await expect(
+      base.pool.query("update bienes.reclamos_de_la_ac set empresa_id = 'otra' where id = $1", [rac(1)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-007: la base no deja cambiar la fecha, la referencia ni el estado constatado de un reclamo, ni el bien de uno constatado", async () => {
+    await reclamo(3);
+    for (const cambio of ["fecha = '2025-01-01'", "referencia = 'Otra nota'", "estado_constatado = 'bueno'"]) {
+      await expect(
+        base.poolApp.query(`update bienes.reclamos_de_la_ac set ${cambio} where id = $1`, [rac(3)]),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+    // Sin constatación el bien se puede corregir; con constatación, la constatación es de ese bien.
+    await bien(72);
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(3), id(72)]);
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         estado_constatado, registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'concesionaria', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 2', 'Durmientes', 'malo',
+         'usuario:u', now(), 'usuario:u', now())`,
+      [rac(4), id(70)],
+    );
+    await expect(
+      base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(4), id(72)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
   });
 });

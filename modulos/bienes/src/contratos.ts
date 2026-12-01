@@ -4,7 +4,8 @@
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { Anexo } from "./dominio/anexos.ts";
-import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
+import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
+import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
@@ -15,10 +16,13 @@ export type {
   ActoDeAfectacion,
   ClaseDeBien,
   Coordenadas,
+  EstadoDeBien,
   TipoDeBien,
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
-export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
+export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
 export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
@@ -38,6 +42,9 @@ export const EVENTOS_DE_BIENES = {
   observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 1 },
   observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 1 },
   informeConjuntoCerrado: { tipo: "bienes.informe-conjunto-cerrado", version: 1 },
+  inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 1 },
+  reclamoRegistrado: { tipo: "bienes.reclamo-registrado", version: 1 },
+  reclamoModificado: { tipo: "bienes.reclamo-modificado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -65,6 +72,8 @@ export type DatosBienRegistrado = {
    * coordenadas. Los demás bienes no llevan el campo.
    */
   sinUbicar?: true;
+  /** REQ-BIE-007: el estado del bien en esta versión; solo está si se cargó. */
+  estado?: EstadoDeBien;
   /** `usuario:<id>` de quien hizo el cambio. */
   autor: string;
   /** ISO 8601: desde cuándo rige esta versión. */
@@ -194,6 +203,55 @@ export type DatosInformeConjuntoCerrado = {
   autor: string;
 };
 
+/**
+ * El inventario inicial de una empresa y una línea, congelado y firmado en el Acta de TdP (REQ-BIE-006; contrato
+ * 5.4.2), tal como se publica. Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7).
+ */
+export type DatosInventarioInicialCongelado = {
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
+  /** El informe conjunto cerrado del que sale (REQ-BIE-003). */
+  informeConjuntoId: string;
+  /** AAAA-MM-DD del Acta de TdP: desde ahí corren los 2 años. */
+  fechaDelActa: string;
+  referenciaDelActa: string;
+  /** SHA-256 del JSON canónico del contenido congelado. */
+  huella: string;
+  /** Las partes que firmaron (las tres del contrato 5.4.2). */
+  partes: ParteDelActa[];
+  bienes: number;
+  /** Los bienes con observaciones: salen «en discrepancia» (contrato 6.1.5). */
+  bienesEnDiscrepancia: string[];
+  /** ISO 8601 del congelamiento. */
+  congeladoEn: string;
+  autor: string;
+};
+
+/** Un reclamo de la AC sobre un bien, con su calificación en la línea de base (REQ-BIE-007), tal como se publica. */
+export type DatosReclamo = {
+  reclamoId: string;
+  bienId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string | null;
+  version: number;
+  /** AAAA-MM-DD del reclamo. */
+  fecha: string;
+  referencia: string;
+  descripcion: string;
+  /** El estado en que la AC constató el bien, si lo dijo (escala del estado del bien). */
+  estadoConstatado: EstadoDeBien | null;
+  /**
+   * Contrato 9.6.7: `no_sancionable` dentro de los 2 años sobre un bien sin deterioro respecto del inicio, con el estado
+   * constatado por la AC; sin constatación, `pendiente_de_constatacion`.
+   */
+  calificacion: CalificacionDeReclamo;
+  autor: string;
+};
+
+export type DatosReclamoModificado = DatosReclamo & { cambios: string[] };
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -206,6 +264,12 @@ export type EventoInformeConjuntoAvisado = Evento<"bienes.informe-conjunto-avisa
 export type EventoObservacionRegistrada = Evento<"bienes.observacion-registrada", DatosObservacion>;
 export type EventoObservacionAmpliada = Evento<"bienes.observacion-ampliada", DatosObservacion>;
 export type EventoInformeConjuntoCerrado = Evento<"bienes.informe-conjunto-cerrado", DatosInformeConjuntoCerrado>;
+export type EventoInventarioInicialCongelado = Evento<
+  "bienes.inventario-inicial-congelado",
+  DatosInventarioInicialCongelado
+>;
+export type EventoReclamoRegistrado = Evento<"bienes.reclamo-registrado", DatosReclamo>;
+export type EventoReclamoModificado = Evento<"bienes.reclamo-modificado", DatosReclamoModificado>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
