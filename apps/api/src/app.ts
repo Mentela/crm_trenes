@@ -9,7 +9,7 @@ import Fastify, {
   type FastifyPluginAsync,
   LogController,
 } from "fastify";
-import { auditarConsultasEn } from "./auditoria.ts";
+import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { crearLog } from "./log.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
@@ -94,7 +94,13 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
 
   // Orden: el OpenAPI y la identidad primero, porque sus hooks onRoute solo ven las rutas registradas después.
   registrarOpenApi(app);
-  app.register(identidad, { verificar: opciones.verificar, auditarConsulta: auditarConsultasEn(opciones.db) });
+  // La auditoría de las rutas reservadas distingue lectura de escritura por la acción que declara cada ruta.
+  const acciones = crearAccionesDeRuta();
+  app.addHook("onRoute", acciones.registrar);
+  app.register(identidad, {
+    verificar: opciones.verificar,
+    auditarConsulta: auditarConsultasEn(opciones.db, acciones),
+  });
   app.register(rutasDeSalud, {
     db: opciones.db,
     ...(opciones.saludTimeoutMs ? { timeoutMs: opciones.saludTimeoutMs } : {}),

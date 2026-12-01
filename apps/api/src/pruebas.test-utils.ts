@@ -17,8 +17,14 @@ export async function baseMigrada(): Promise<BaseDePrueba> {
   return base;
 }
 
-export async function identidadDePrueba() {
+/** `empresaConcesionaria` como `CONCESION_EMPRESA` en el arranque: sin ella, todo rol reservado se rechaza. */
+export async function identidadDePrueba(opciones: { empresaConcesionaria?: string } = {}) {
   const emisor = await crearEmisorDePrueba();
-  const verificar = crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves });
+  const verificar = crearVerificador({
+    emisor: emisor.emisor,
+    audiencia: emisor.audiencia,
+    claves: emisor.claves,
+    empresaConcesionaria: opciones.empresaConcesionaria,
+  });
   return { emisor, verificar };
 }

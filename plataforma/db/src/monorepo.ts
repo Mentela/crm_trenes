@@ -81,7 +81,10 @@ export async function descubrirFuentes(raiz: string): Promise<FuenteDeMigracione
 export type OpcionesDeMigracion = {
   /** De dónde leer `DATABASE_URL_MIGRACION`, `DATABASE_URL` y `NODE_ENV`; por defecto, `process.env`. */
   entorno?: EntornoDeMigracion;
-  /** Dónde avisar que se migra con `DATABASE_URL` por falta de la credencial del migrador. */
+  /**
+   * Dónde avisar que se migra con `DATABASE_URL` por falta de la credencial del migrador, y qué objetos no recibieron
+   * la lectura de exportación (T1-152). Por defecto, `console.warn`.
+   */
   avisar?: (aviso: string) => void;
 };
 
@@ -102,7 +105,7 @@ export async function migrarMonorepo(
   const fuentes = await descubrirFuentes(poolORaiz);
   const pool = crearPool({ url: urlDeMigracion(entorno, avisar), max: 1 });
   try {
-    return await migrar(pool, fuentes);
+    return await migrar(pool, fuentes, { avisar });
   } finally {
     await pool.end();
   }
