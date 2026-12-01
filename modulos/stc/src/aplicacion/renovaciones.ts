@@ -8,7 +8,7 @@ import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId } from "@crm/nucleo";
-import { type DatosRenovacion, EVENTOS_DE_STC } from "../contratos.ts";
+import { EVENTOS_DE_STC } from "../contratos.ts";
 import type { TablasDeStc } from "../db/esquema.ts";
 import { erroresDeInstrumento, exigirSinErrores, type Instrumento } from "../dominio/sistemaConectado.ts";
 import {
@@ -20,7 +20,13 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
-import { armarRenovacion, consultaDeRenovaciones, instrumentoDe, type Renovacion } from "./lecturaDeRenovaciones.ts";
+import {
+  armarRenovacion,
+  consultaDeRenovaciones,
+  instrumentoDe,
+  type Renovacion,
+  renovacionPublicada,
+} from "./lecturaDeRenovaciones.ts";
 import { alcanceDe, consultaDeSistemas, TIPO } from "./sistemas.ts";
 
 export type { Renovacion } from "./lecturaDeRenovaciones.ts";
@@ -39,18 +45,6 @@ const normalizar = (instrumento: Instrumento): Instrumento => ({
   referencia: instrumento.referencia.trim(),
   vigenteDesde: instrumento.vigenteDesde,
   venceEl: instrumento.venceEl,
-});
-
-const publicada = (renovacion: Renovacion): DatosRenovacion => ({
-  renovacionId: renovacion.id,
-  sistemaId: renovacion.sistemaId,
-  empresaId: renovacion.empresaId,
-  linea: renovacion.linea,
-  tipo: renovacion.tipo,
-  referencia: renovacion.referencia,
-  vigenteDesde: renovacion.vigenteDesde,
-  venceEl: renovacion.venceEl,
-  conservarHasta: renovacion.conservarHasta,
 });
 
 /** El sistema, bloqueado para que no cambie de tipo mientras tanto, si el usuario puede escribir en él; si no, 404. */
@@ -109,7 +103,7 @@ export async function registrarRenovacion(
         recurso: recurso(id),
         despues: renovacion,
       });
-      await publicar(trx, { ...EVENTOS_DE_STC.renovacionRegistrada, datos: publicada(renovacion) });
+      await publicar(trx, { ...EVENTOS_DE_STC.renovacionRegistrada, datos: renovacionPublicada(renovacion) });
       return renovacion;
     }),
     REPETIDA,
@@ -167,7 +161,7 @@ export async function editarRenovacion(
       });
       await publicar(trx, {
         ...EVENTOS_DE_STC.renovacionActualizada,
-        datos: { ...publicada(renovacion), cambios: cambiados, version: renovacion.version },
+        datos: { ...renovacionPublicada(renovacion), cambios: cambiados, version: renovacion.version },
       });
       return renovacion;
     }),

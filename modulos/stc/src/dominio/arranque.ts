@@ -14,7 +14,12 @@ export type SistemaParaArranque = Pick<DatosDeSistema, "linea" | "tipo" | "instr
   renovaciones?: readonly Instrumento[];
 };
 
-export type MotivoQueImpideArrancar = "sin-sistema" | "simulador" | "instrumento-vencido" | "instrumento-no-vigente";
+export type MotivoQueImpideArrancar =
+  | "sin-sistema"
+  | "simulador"
+  | "instrumento-vencido"
+  | "instrumento-no-vigente"
+  | "renovacion-en-otra-configuracion";
 
 export type ProblemaDeArranque = { linea: string; motivo: MotivoQueImpideArrancar; detalle: string };
 
@@ -50,13 +55,50 @@ export function instrumentoVigente(instrumentos: readonly Instrumento[], hoy: st
     .sort((a, b) => b.venceEl.localeCompare(a.venceEl))[0];
 }
 
-function problemaDe(sistema: SistemaParaArranque, hoy: string): ProblemaDeArranque | null {
+/**
+ * Una renovación vigente el día `hoy` que quedó cargada en otra configuración de la línea, no en la que rige.
+ * T1-121: el pliego no dice si al cambiar la configuración de la línea sus renovaciones pasan a la nueva; se elige lo
+ * conservador (contrato 7.7.2: cada sistema con sus licencias): no se heredan, se piden de nuevo. Decisión pendiente
+ * de confirmar por una persona (ver SPEC.md).
+ */
+function renovacionEnOtraConfiguracion(
+  rige: SistemaParaArranque,
+  sistemas: readonly SistemaParaArranque[],
+  hoy: string,
+): { configuracion: SistemaParaArranque; renovacion: Instrumento } | undefined {
+  return sistemas
+    .filter((s) => s !== rige && s.linea === rige.linea && s.tipo !== "simulador")
+    .flatMap((configuracion) => {
+      const renovacion = instrumentoVigente(configuracion.renovaciones ?? [], hoy);
+      return renovacion ? [{ configuracion, renovacion }] : [];
+    })
+    .sort((a, b) => b.renovacion.venceEl.localeCompare(a.renovacion.venceEl))[0];
+}
+
+function problemaDe(
+  sistema: SistemaParaArranque,
+  sistemas: readonly SistemaParaArranque[],
+  hoy: string,
+): ProblemaDeArranque | null {
   const { linea } = sistema;
   const instrumentos = instrumentosDe(sistema);
   if (sistema.tipo === "simulador" || instrumentos.length === 0) {
     return { linea, motivo: "simulador", detalle: `La línea ${linea} tiene configurado el simulador del STC` };
   }
   if (instrumentoVigente(instrumentos, hoy)) return null;
+  // La renovación está cargada, pero en otra configuración: no es «instrumento vencido», hay que cargarla en esta.
+  const enOtra = renovacionEnOtraConfiguracion(sistema, sistemas, hoy);
+  if (enOtra) {
+    const { configuracion, renovacion } = enOtra;
+    return {
+      linea,
+      motivo: "renovacion-en-otra-configuracion",
+      detalle:
+        `La ${renovacion.tipo} ${renovacion.referencia} de la línea ${linea} está cargada en la configuración que ` +
+        `rige desde el ${configuracion.rigeDesde}, no en la que rige desde el ${sistema.rigeDesde}: las renovaciones ` +
+        "no pasan a otra configuración, cargala también en la que rige",
+    };
+  }
   const vencido = instrumentos.filter((i) => i.venceEl < hoy).sort((a, b) => b.venceEl.localeCompare(a.venceEl))[0];
   if (vencido) {
     return {
@@ -83,7 +125,7 @@ export function problemaDeLinea(
   if (!rige) {
     return { linea, motivo: "sin-sistema", detalle: `La línea ${linea} no tiene un sistema conectado vigente` };
   }
-  return problemaDe(rige, hoy);
+  return problemaDe(rige, sistemas, hoy);
 }
 
 /**

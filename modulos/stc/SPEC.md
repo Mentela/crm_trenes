@@ -19,7 +19,7 @@ Todo lo del STC lo aprueba una persona (`requiere_humano`): las PR del módulo l
 
 - `crearPluginDeStc({ db, concesion })` (`@crm/stc/http`): `db` es el Kysely de la base única; `concesion` es `{ finDeConcesion }` (`AAAA-MM-DD`), de la configuración de la app.
 - `tareas` y `suscriptores` (`@crm/stc/worker`): la tarea `stc.avisos-de-licencia` corre todos los días a las 6:17 de Buenos Aires.
-- `evaluarConfiguracionDeArranque(db, { empresa, ahora, lineas? })` (`@crm/stc/arranque`): lo que `apps/api` llama al arrancar en producción (T1-84). Devuelve `{ permite, problemas[] }`, con la línea, el motivo (`sin-sistema`, `simulador`, `instrumento-vencido`, `instrumento-no-vigente`) y un detalle para el mensaje.
+- `evaluarConfiguracionDeArranque(db, { empresa, ahora, lineas? })` (`@crm/stc/arranque`): lo que `apps/api` llama al arrancar en producción (T1-84). Devuelve `{ permite, problemas[] }`, con la línea, el motivo (`sin-sistema`, `simulador`, `instrumento-vencido`, `instrumento-no-vigente`, `renovacion-en-otra-configuracion`) y un detalle para el mensaje.
 
 ## Sistema conectado de cada línea (REQ-STC-002)
 
@@ -28,7 +28,9 @@ Todo lo del STC lo aprueba una persona (`requiere_humano`): las PR del módulo l
 - **Instrumento**: un STC de BCyL o un sistema alternativo lleva su licencia o su contrato (`tipo`, `referencia`, `vigenteDesde`, `venceEl`, el último día de vigencia); el simulador, ninguno (`null`). La base lo exige también.
 - **Rige desde**: la fecha desde la que rige la configuración en la línea.
 - **Historial de configuraciones** (T1-93): cada sistema conectado es una configuración de la línea con su fecha desde la que rige; hay una por empresa, línea y fecha (409 si se repite). Un cambio de sistema que rige más adelante es un alta nueva: no reemplaza a la actual hasta esa fecha. Una edición con `version` (409 si es vieja) corrige una configuración, auditada con el antes y el después.
-- **Historial de instrumentos** (T1-93): la renovación de la licencia o el contrato se carga por adelantado en `renovaciones` del sistema (`POST …/renovaciones`), con su vigencia, sin tocar el instrumento del alta ni la versión del sistema. A cada fecha rige el instrumento cuya vigencia la cubre (si se superponen, el que vence más tarde). Una renovación no se borra: se corrige con versión. El simulador no lleva renovaciones, y un sistema con renovaciones no pasa a ser el simulador (422 en `renovaciones`; la base también lo rechaza).
+- **Historial de instrumentos** (T1-93): la renovación de la licencia o el contrato se carga por adelantado en `renovaciones` del sistema (`POST …/renovaciones`), con su vigencia, sin tocar el instrumento del alta ni la versión del sistema. A cada fecha rige el instrumento cuya vigencia la cubre (si se superponen, el que vence más tarde). Una renovación no se borra: se corrige con versión. El simulador no lleva renovaciones, y un sistema con renovaciones no pasa a ser el simulador (422 en `renovaciones`; la base también lo rechaza, aun con dos transacciones a la vez: T1-121, migración `0004`).
+- **Renovaciones al cambiar la configuración** (T1-121): las renovaciones son de la configuración en la que se cargaron; una configuración nueva de la línea (un alta con otra fecha desde la que rige) no las hereda: se cargan de nuevo en ella. El pliego no lo dice (contrato 7.7.2 solo pide licencias vigentes para el sistema que opera), así que se eligió lo conservador: una licencia cargada para una configuración no se da por buena para otra, que puede ser otro sistema. **Decisión pendiente de confirmar por una persona** (tiene que quedar en `plan/decisiones.md`). Si la renovación vigente está cargada solo en otra configuración de la línea, el arranque no dice «instrumento vencido»: falla con `renovacion-en-otra-configuracion` y dice dónde está cargada. Los avisos siguen la misma regla: avisan el vencimiento del instrumento de la configuración que rige.
+- **Corrección de la línea** (T1-121): si una edición cambia la línea de un sistema, sus renovaciones la siguen (clave foránea `on update cascade`); cada una sube de versión, queda auditada con el antes y el después y publica `stc.renovacion-actualizada` con `cambios: ["linea"]`.
 - **Separación de funciones** (T1-93): dar de alta o corregir el sistema conectado y sus instrumentos exige el rol `concesionario` (contrato 5.2.1 inc. 7 y 7.7.2: elegir y documentar el sistema es del concesionario). Un operador o un subcontratista recibe 403 antes de buscar el registro; la CNRT, que no escribe, también.
 - Las faltas salen todas juntas en un 422 `sistema-conectado-invalido` con `errores[]` por campo.
 
@@ -38,7 +40,7 @@ Con el reloj de `@crm/plazos` (días corridos, hora argentina), la licencia o el
 
 ### Control del arranque
 
-La configuración permite arrancar en producción si en cada línea el sistema que rige (el de `rigeDesde` más reciente que ya empezó) es real y alguno de sus instrumentos (el del alta o una renovación) está vigente a la fecha civil argentina. Falla con el simulador, sin sistema, con el instrumento vencido (el último que venció) o que todavía no empezó (contrato 7.7.2; anexo IV 5.5). Así, la renovación cargada un mes antes no traba el arranque y empieza a contar cuando vence la actual.
+La configuración permite arrancar en producción si en cada línea el sistema que rige (el de `rigeDesde` más reciente que ya empezó) es real y alguno de sus instrumentos (el del alta o una renovación) está vigente a la fecha civil argentina. Falla con el simulador, sin sistema, con el instrumento vencido (el último que venció), con la renovación vigente cargada en otra configuración de la línea y no en la que rige (T1-121) o con el instrumento que todavía no empezó (contrato 7.7.2; anexo IV 5.5). Así, la renovación cargada un mes antes no traba el arranque y empieza a contar cuando vence la actual.
 
 ## Rutas
 
@@ -47,7 +49,7 @@ La configuración permite arrancar en producción si en cada línea el sistema q
 | `GET /stc/sistemas-conectados` | leer `stc.sistema-conectado` | Listado filtrado por el alcance en SQL (empresa y línea; un usuario restringido a ramales no ve registros de línea entera), por `linea`, paginado por id (`despuesDe`, `limite` hasta 200) |
 | `POST /stc/sistemas-conectados` | escribir `stc.sistema-conectado` | Alta de una configuración, solo el concesionario (si no, 403); la empresa es la del usuario y la línea tiene que estar en su alcance (si no, 404); 409 si la línea ya tiene una que rige desde esa fecha |
 | `GET /stc/sistemas-conectados/:id` | leer `stc.sistema-conectado` | Detalle con `renovaciones`; 404 si no existe o es de otro alcance |
-| `PATCH /stc/sistemas-conectados/:id` | escribir `stc.sistema-conectado` | Corrección con `version`, solo el concesionario; la empresa no cambia y una línea nueva también pasa por `exigir` |
+| `PATCH /stc/sistemas-conectados/:id` | escribir `stc.sistema-conectado` | Corrección con `version`, solo el concesionario; la empresa no cambia y una línea nueva también pasa por `exigir` y mueve las renovaciones del sistema, con un evento por cada una |
 | `POST /stc/sistemas-conectados/:id/renovaciones` | escribir `stc.sistema-conectado` | Carga la renovación del instrumento con su vigencia, solo el concesionario; 404 fuera de alcance, 409 si ya está cargada (misma referencia y vencimiento), 422 si es el simulador |
 | `PATCH /stc/sistemas-conectados/:id/renovaciones/:renovacionId` | escribir `stc.sistema-conectado` | Corrige una renovación con `version`, solo el concesionario |
 
@@ -55,7 +57,7 @@ La configuración permite arrancar en producción si en cada línea el sistema q
 
 - Toda tabla del esquema rechaza `DELETE` y `TRUNCATE` en la base (`stc.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3). Un aviso o una renovación se conservan lo mismo que el sistema que los originó.
 - Cada tabla lleva `empresa_id` y `linea`, con índice (contrato 7.2.10.2). La base rechaza el cambio de `empresa_id` (`stc.empresa_inmutable()`), el de `id`, `registrado_por`, `registrado_en` y `conservar_hasta` (`stc.constancia_inmutable()`, migración `0003`) y cualquier `UPDATE` de un aviso (`stc.rechazar_cambio()`).
-- `renovaciones` (migración `0003`): referencia al sistema por (`sistema_id`, `empresa_id`, `linea`), así lleva siempre su empresa y su línea y lo sigue si se corrige la línea; una por sistema, referencia y vencimiento; no se pasa a otro sistema ni se carga sobre el simulador (`stc.renovacion_de_sistema_real()`), y un sistema con renovaciones no pasa a ser el simulador (`stc.simulador_sin_renovaciones()`).
+- `renovaciones` (migración `0003`): referencia al sistema por (`sistema_id`, `empresa_id`, `linea`), así lleva siempre su empresa y su línea y lo sigue si se corrige la línea; una por sistema, referencia y vencimiento; no se pasa a otro sistema ni se carga sobre el simulador (`stc.renovacion_de_sistema_real()`, que desde la migración `0004` bloquea el sistema `FOR SHARE` para que una carga y un cambio a simulador simultáneos no se salteen), y un sistema con renovaciones no pasa a ser el simulador (`stc.simulador_sin_renovaciones()`).
 - `crm_app` tiene `select`, `insert` y `update` sobre `sistemas_conectados` y `renovaciones`, y `select` e `insert` sobre `avisos_de_licencia`.
 
 ## Eventos que publica
@@ -107,7 +109,7 @@ Reservados: ninguno.
 
 ### `stc.renovacion-actualizada` · versión 1
 
-Lo publica cada corrección de una renovación. Datos: los mismos de `stc.renovacion-registrada`, ya con el cambio, más `cambios` (string[]: los campos que cambiaron) y `version` (number: la versión después del cambio).
+Lo publica cada corrección de una renovación, y la corrección de la línea de su sistema, una vez por cada renovación que se mueve (`cambios: ["linea"]`, T1-121). Datos: los mismos de `stc.renovacion-registrada`, ya con el cambio, más `cambios` (string[]: los campos que cambiaron) y `version` (number: la versión después del cambio).
 
 Reservados: ninguno.
 
