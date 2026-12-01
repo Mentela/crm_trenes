@@ -1422,6 +1422,21 @@ describe("comprobarRegistro", () => {
     });
   });
 
+  it("REQ-PLA-003: un registro borrado entre el pedido y el anclaje siguiente da cadena-rota aunque la cadena siga", async () => {
+    const base = await baseMigrada();
+    const [, segundo] = await cargarTres(base);
+    if (!segundo) throw new Error("falta el registro 2");
+    const anclaje = await anclarCabeza(base.db, async () => undefined);
+    await cargarTres(base);
+    await saltandoTriggers(base, "delete from auditoria.registro where secuencia = 3");
+
+    expect((await comprobarRegistro(base.db, guardado(segundo))).estado).toBe("coincide");
+    expect(await comprobarRegistro(base.db, guardado(segundo), { anclajes: [anclaje] })).toMatchObject({
+      estado: "cadena-rota",
+      primerError: { secuencia: 3, motivo: expect.stringMatching(/falta el registro 3/) },
+    });
+  });
+
   it("REQ-PLA-003: un anclaje posterior al final de la cadena (recortada con la cabeza movida) da cadena-rota", async () => {
     const base = await baseMigrada();
     const [, segundo] = await cargarTres(base);

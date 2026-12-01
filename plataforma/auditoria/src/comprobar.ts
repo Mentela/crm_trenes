@@ -108,8 +108,9 @@ async function comprobar<E>(
     const filas: Fila[] = await leerLote(trx, cursor, lote, inicio === 0 ? null : inicio);
     for (const actual of filas) {
       const secuencia = Number(actual.secuencia);
-      // Pasado el tramo a comprobar; un repetido del último registro del tramo sí se mira (lo informa problemaDe).
-      if (secuencia > hasta) return { estado: "coincide", registro };
+      // Tramo completo y esta fila ya está fuera: coincide. Un repetido del último registro del tramo, o una fila
+      // que salta por encima de uno que falta antes de `hasta`, sí se mira (lo informa problemaDe).
+      if (secuencia > hasta && esperada > hasta) return { estado: "coincide", registro };
       const motivo = problemaDe(actual, esperada, anterior ?? { huella: actual.huella_anterior, registradoEn: null });
       const esElPedido = secuencia === objetivo && esperada === objetivo;
       if (esElPedido && motivo === CONTENIDO_ALTERADO) return { estado: "huella-distinta", registro, motivo };
