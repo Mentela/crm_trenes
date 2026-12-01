@@ -23,7 +23,7 @@ const INFORMES = "/bienes/informes-conjuntos";
 
 const huella = (letra: string) => letra.repeat(64);
 
-async function pedir(usuario: Usuario | null, metodo: "GET" | "POST", url: string, cuerpo?: unknown) {
+async function pedir(usuario: Usuario | null, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
   return entorno.app.inject({
     method: metodo,
     url,
@@ -211,7 +211,46 @@ describe("alta de una observación", () => {
   });
 });
 
+/** Edita un bien con su versión vigente (una versión nueva, REQ-BIE-001). */
+async function editar(id: string, cambios: Record<string, unknown>) {
+  const vigente = await pedir(USUARIOS.concesionario, "GET", `${INVENTARIO}/${id}`);
+  expect(vigente.statusCode, vigente.body).toBe(200);
+  const respuesta = await pedir(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${id}`, {
+    version: vigente.json().version,
+    ...cambios,
+  });
+  expect(respuesta.statusCode, respuesta.body).toBe(200);
+}
+
+const rechazoPorCierre = (respuesta: { statusCode: number; json(): unknown }) => {
+  expect(respuesta.statusCode).toBe(422);
+  expect(respuesta.json()).toMatchObject({ codigo: "informe-inicial-cerrado" });
+};
+
 describe("una sola oportunidad (contrato 6.3.5)", () => {
+  // T1-133: dos bienes más de Urquiza, relevados antes del cierre: entran al informe que cierra el primer test y
+  // después cambian de línea o de clase.
+  let mudado: string;
+  let observacionDelMudado: string;
+  let reclasificado: string;
+
+  beforeAll(async () => {
+    const relevar = async (bienId: string) => {
+      const relevado = await pedir(USUARIOS.concesionario, "POST", RELEVAMIENTOS, {
+        bienId,
+        existencia: "faltante",
+        fecha: "2027-03-05",
+        responsable: "Ana Pérez (CNRT)",
+      });
+      expect(relevado.statusCode, relevado.body).toBe(201);
+    };
+    mudado = (await bien({ linea: "urquiza", ramal: "u1", km: 11 })).id;
+    observacionDelMudado = (await observar(pedido(mudado, { fotos: [foto("1")] }))).id;
+    reclasificado = (await bien({ linea: "urquiza", ramal: "u1", km: 12 })).id;
+    await relevar(mudado);
+    await relevar(reclasificado);
+  });
+
   it("REQ-BIE-005: cerrado el informe inicial, una observación nueva de estado sobre un bien transferido se rechaza", async () => {
     // Urquiza: una línea propia de este test, con todos sus bienes relevados para poder cerrar el informe.
     const { id: bienId } = await bien({ linea: "urquiza", ramal: "u1", km: 10 });
@@ -247,6 +286,37 @@ describe("una sola oportunidad (contrato 6.3.5)", () => {
     const { id: enBelgrano } = await bien();
     await observar(pedido(enBelgrano));
   });
+
+  it("REQ-BIE-005: un bien del informe cerrado que pasa a una línea con el informe abierto no se vuelve a observar", async () => {
+    await editar(mudado, { linea: "belgrano", ramal: "c3", km: 30 });
+    rechazoPorCierre(
+      await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(mudado, { fotos: [foto("2")] })),
+    );
+    rechazoPorCierre(
+      await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacionDelMudado}/fotos`, {
+        fotos: [foto("3")],
+      }),
+    );
+    const { rows } = await sql<{ observaciones: number; fotos: number }>`
+      select (select count(*)::int from bienes.observaciones where bien_id = ${mudado}) as observaciones,
+             (select count(*)::int from bienes.fotos_de_observacion where observacion_id = ${observacionDelMudado})
+               as fotos`.execute(entorno.dbAdmin);
+    expect(rows).toEqual([{ observaciones: 1, fotos: 1 }]);
+  });
+
+  it("REQ-BIE-005: un bien del informe cerrado que cambia de clase y vuelve a transferido no se vuelve a observar", async () => {
+    await editar(reclasificado, { clase: "incorporado" });
+    rechazoPorCierre(
+      await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(reclasificado, { fotos: [foto("4")] })),
+    );
+    await editar(reclasificado, { clase: "transferido" });
+    rechazoPorCierre(
+      await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(reclasificado, { fotos: [foto("5")] })),
+    );
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from bienes.observaciones where bien_id = ${reclasificado}`.execute(entorno.dbAdmin);
+    expect(rows).toEqual([{ n: 0 }]);
+  });
 });
 
 describe("autorización a través del bien", () => {
@@ -269,6 +339,19 @@ describe("autorización a través del bien", () => {
     const alta = await pedir(USUARIOS.otraEmpresa, "POST", OBSERVACIONES, pedido(bienId, { fotos: [foto("g")] }));
     expect(alta.statusCode).toBe(404);
     expect(await auditados(observacion.id)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005: un usuario de otra empresa con alcance sobre los bienes de la concesionaria no suma fotos a una observación", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    const fotos = await pedir(USUARIOS.contratista, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("6")],
+    });
+    expect(fotos.statusCode).toBe(404);
+    const leida = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}/${observacion.id}`);
+    expect(leida.json()).toEqual(observacion);
+    expect(await auditados(observacion.id)).toHaveLength(1);
+    expect(await eventos(observacion.id)).toHaveLength(1);
   });
 
   it("REQ-BIE-005: el listado filtra el alcance en la consulta: un subcontratista del C-3 no ve lo del C-14, y la CNRT solo lee", async () => {
