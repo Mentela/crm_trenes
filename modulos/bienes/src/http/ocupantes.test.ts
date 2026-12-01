@@ -230,4 +230,25 @@ describe("identidad de los ocupantes para el informe inicial (T1-76)", () => {
     ).rejects.toMatchObject({ estado: 422, codigo: "motivo-obligatorio" });
     expect(await lecturas()).toBe(antes);
   });
+
+  it("REQ-BIE-004: con el rol pero sin alcance sobre el bien (otra línea u otra empresa), devuelve [] y no audita lecturas", async () => {
+    // Ley 25.326: el pedido nombra la empresa, la línea y los bienes, pero solo se leen los que el usuario alcanza.
+    const enBelgrano = await ocupacion();
+    const delInforme = { empresa: "concesionaria", linea: "belgrano", bienIds: [enBelgrano.bienId], motivo: MOTIVO };
+    const reservadoDeOtraEmpresa: Usuario = {
+      ...USUARIOS.reservado,
+      id: "u-reservado-otra",
+      empresa: "otra-concesionaria",
+      alcance: { ...USUARIOS.reservado.alcance, empresas: ["otra-concesionaria"] },
+    };
+    for (const usuario of [USUARIOS.reservadoUrquiza, reservadoDeOtraEmpresa]) {
+      expect(await identidadesDeOcupantes(entorno.dependencias, usuario, delInforme), usuario.id).toEqual([]);
+    }
+    expect(await auditoriaDe(enBelgrano.id)).toEqual([]);
+
+    // El mismo pedido, con alcance sobre el bien, sí lee y audita: el [] de arriba lo da el alcance.
+    const conAlcance = await identidadesDeOcupantes(entorno.dependencias, USUARIOS.reservado, delInforme);
+    expect(conAlcance).toEqual([{ ocupacionId: enBelgrano.id, bienId: enBelgrano.bienId, identidad: IDENTIDAD }]);
+    expect(await auditoriaDe(enBelgrano.id)).toHaveLength(1);
+  });
 });
