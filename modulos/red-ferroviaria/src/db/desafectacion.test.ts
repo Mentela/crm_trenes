@@ -32,6 +32,49 @@ describe("pedidos de desafectación", () => {
     await expect(insertarPedido({ pedidoEl: "2026-12-15", venceEl: "2027-01-14" })).resolves.toBeTruthy();
   });
 
+  it("REQ-RED-032: si el día 30 es inhábil la base admite el día hábil siguiente, nunca antes del día 30 ni un fin de semana (contrato 1.2.1.15)", async () => {
+    // Día 30: sábado 2026-04-04; el lunes 6 es el hábil siguiente.
+    await expect(insertarPedido({ pedidoEl: "2026-03-05", venceEl: "2026-04-06" })).resolves.toBeTruthy();
+    await expect(insertarPedido({ pedidoEl: "2026-03-05", venceEl: "2026-04-04" })).rejects.toMatchObject({
+      code: "23514",
+    });
+    await expect(insertarPedido({ pedidoEl: "2026-03-05", venceEl: "2026-04-05" })).rejects.toMatchObject({
+      code: "23514",
+    });
+    // Día 30: feriado del lunes 2026-05-25; el martes 26 es el hábil siguiente.
+    await expect(insertarPedido({ pedidoEl: "2026-04-25", venceEl: "2026-05-26" })).resolves.toBeTruthy();
+    // Ningún tramo de días inhábiles seguidos llega a diez días.
+    await expect(insertarPedido({ pedidoEl: "2026-03-02", venceEl: "2026-04-13" })).rejects.toMatchObject({
+      code: "23514",
+    });
+  });
+
+  it("REQ-RED-032: la aplicación (crm_app) no agrega tramos a un pedido ya respondido", async () => {
+    const id = (await insertarPedido()).rows[0]?.id;
+    const agregar = (tramoId: number) =>
+      base.poolApp.query(
+        "insert into red_ferroviaria.tramos_de_pedidos_de_desafectacion (pedido_id, tramo_id) values ($1, $2)",
+        [id, tramoId],
+      );
+    await expect(agregar(10)).resolves.toBeTruthy();
+    await base.pool.query(
+      `update red_ferroviaria.pedidos_de_desafectacion
+          set resultado = 'rechazado', respuesta_acto = 'Nota MT 9/2026', respuesta_acto_fecha = '2026-03-20',
+              respuesta_autor = 'usuario:x', respondido_en = now()
+        where id = $1`,
+      [id],
+    );
+    await expect(agregar(11)).rejects.toMatchObject({
+      code: "42501",
+      message: expect.stringContaining("ya tiene su respuesta"),
+    });
+    const { rows } = await base.pool.query<{ n: number }>(
+      "select count(*)::int as n from red_ferroviaria.tramos_de_pedidos_de_desafectacion where pedido_id = $1",
+      [id],
+    );
+    expect(rows[0]?.n).toBe(1);
+  });
+
   it("REQ-RED-032: la respuesta se registra una sola vez, completa y no anterior al pedido; el pedido no se pisa", async () => {
     const id = (await insertarPedido()).rows[0]?.id;
     const responder = (acto: string | null, fecha: string, vigenteDesde: string | null) =>

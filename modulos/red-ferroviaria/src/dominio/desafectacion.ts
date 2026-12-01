@@ -3,13 +3,21 @@
 // Contrato 6.3.1 a 6.3.3: el concesionario puede pedir al Concedente la desafectación de los bienes que ya no sirven,
 // incluidos los tramos no operativos sin interés, por una comunicación con los bienes y las razones, siempre que no
 // haya un pedido de Obra Adicional en curso sobre ellos. Contrato 6.3.4: el Concedente responde en 30 Días (corridos),
-// con intervención previa de la ADIF o la AABE. Contrato 6.2.1: el Concedente puede afectar otros bienes a pedido del
-// concesionario. Circular 5, C62: el alcance de la concesión es el anexo I; lo cambian solo esos actos.
+// con intervención previa de la ADIF o la AABE; contrato 1.2.1.15: si el plazo vence en un día inhábil, pasa al Día
+// Hábil siguiente (hábiles administrativos, Ley 19.549, art. 1 bis inc. f). Contrato 6.2.1: el Concedente puede afectar
+// otros bienes a pedido del concesionario. Circular 5, C62: el alcance de la concesión es el anexo I; lo cambian solo esos actos.
 //
 // Las obras adicionales son de otro módulo (OBR, etapa 4) que todavía no existe: como la TdP y las obras comprometidas
 // de la clase de vía (`claseDeVia.ts`), quien pide la desafectación informa explícitamente las obras adicionales en
 // curso de la línea, y el pedido guarda lo que se informó.
 import { ErrorDeDominio } from "@crm/nucleo";
+import {
+  type Calendario,
+  calendarioAdministrativo,
+  fechaCivilAR,
+  inicioDelDiaAR,
+  sumarDiasCorridos,
+} from "@crm/plazos";
 import { enMetros, extremosEnMetros, normalizarKm } from "./km.ts";
 import {
   type CambioConVigencia,
@@ -85,11 +93,16 @@ const DIA_MS = 86_400_000;
 const RE_ID = /^\d{1,18}$/;
 
 const aDia = (fecha: FechaCivil) => Date.parse(`${fecha}T00:00:00Z`) / DIA_MS;
-const deDia = (dia: number): FechaCivil => new Date(dia * DIA_MS).toISOString().slice(0, 10);
 
-/** Contrato 6.3.4: el último día para la respuesta del Concedente, 30 días corridos después del pedido. */
-export const venceLaRespuesta = (pedidoEl: FechaCivil): FechaCivil =>
-  deDia(aDia(pedidoEl) + DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE);
+/** Hábiles administrativos con los feriados nacionales, si quien llama no inyecta el calendario con sus cargas. */
+const CALENDARIO_POR_DEFECTO: Calendario = calendarioAdministrativo();
+
+/**
+ * Contrato 6.3.4: el último día para la respuesta del Concedente, 30 Días corridos después del pedido. Contrato
+ * 1.2.1.15: si ese día es inhábil (fin de semana, feriado, puente o asueto del calendario), pasa al Día Hábil siguiente.
+ */
+export const venceLaRespuesta = (pedidoEl: FechaCivil, calendario: Calendario = CALENDARIO_POR_DEFECTO): FechaCivil =>
+  fechaCivilAR(sumarDiasCorridos(inicioDelDiaAR(pedidoEl), DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, calendario));
 
 /**
  * El estado del pedido en `fecha` (REQ-RED-032): con respuesta, su resultado; sin respuesta, en curso hasta el día del
@@ -142,7 +155,7 @@ function validarObra(valor: unknown, i: number, errores: ErrorDeCampo[]): ObraAd
  */
 export function validarPedidoDeDesafectacion(
   entrada: DatosDelPedidoDeDesafectacion,
-  opciones: { hoy: FechaCivil },
+  opciones: { hoy: FechaCivil; calendario?: Calendario },
 ): PedidoValidado {
   const e = (typeof entrada === "object" && entrada !== null ? entrada : {}) as Record<string, unknown>;
   const errores: ErrorDeCampo[] = [];
@@ -183,7 +196,7 @@ export function validarPedidoDeDesafectacion(
     comunicacion,
     razones,
     pedidoEl: pedidoEl as FechaCivil,
-    venceEl: venceLaRespuesta(pedidoEl as FechaCivil),
+    venceEl: venceLaRespuesta(pedidoEl as FechaCivil, opciones.calendario),
     obrasAdicionalesEnCurso: obras,
   };
 }

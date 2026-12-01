@@ -1,7 +1,7 @@
 // Desafectación y afectación de tramos (REQ-RED-032; contrato 6.2.1, 6.3.1 a 6.3.7 y 7.4.1; circular 5, C62).
 //
 // - `pedirDesafectacion`: registra la comunicación al Concedente con los tramos y las razones, y abre el reloj de 30
-//   días corridos para su respuesta (6.3.4). Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1).
+//   días corridos para su respuesta (6.3.4; si vence en un día inhábil, pasa al hábil siguiente, 1.2.1.15). Rechaza los tramos con un pedido de Obra Adicional en curso (6.3.1).
 // - `responderPedidoDeDesafectacion`: registra la respuesta; aprobada, cada tramo deja el alcance desde la fecha del
 //   acto (le pone la baja a su versión vigente, con un cambio de tipo `desafectacion`, REQ-RED-033).
 // - `desafectarTramo`: la desafectación que dispone el Concedente por su cuenta (6.3.6 y 6.3.7), con su acto.
@@ -13,6 +13,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { Calendario } from "@crm/plazos";
 import {
   type Conexion,
   EVENTOS_DE_RED_FERROVIARIA,
@@ -70,7 +71,9 @@ const describirObra = (o: ObraAdicionalEnCurso) => `${o.obra} (ramal ${o.ramal},
 
 /**
  * Registra un pedido de desafectación de tramos ante el Concedente (contrato 6.3.1 a 6.3.4) y abre el reloj de 30 días
- * corridos para la respuesta. Rechaza un pedido inválido o con tramos de más de una línea (`pedido-invalido`, 422), un
+ * corridos para la respuesta; si el día 30 es inhábil, vence el Día Hábil siguiente (contrato 1.2.1.15) según
+ * `opciones.calendario` (`calendarioAdministrativo` de @crm/plazos con los puentes y asuetos cargados; por omisión,
+ * solo los feriados nacionales). Rechaza un pedido inválido o con tramos de más de una línea (`pedido-invalido`, 422), un
  * tramo que no existe (404) o que no rige el día del pedido (`tramo-sin-vigencia`, 422), un tramo que comparte km con
  * una de las obras adicionales en curso informadas (`obra-adicional-en-curso`, 409) y uno que ya tiene otro pedido sin
  * respuesta (`pedido-en-curso`, 409; los tramos se bloquean, así dos pedidos en paralelo no pasan los dos).
@@ -80,9 +83,10 @@ export async function pedirDesafectacion<E>(
   entrada: DatosDelPedidoDeDesafectacion,
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
+  opciones: { calendario?: Calendario } = {},
 ): Promise<PedidoDeDesafectacion> {
   const hoy = fechaCivilEnArgentina(reloj.ahora());
-  const pedido = validarPedidoDeDesafectacion(entrada, { hoy });
+  const pedido = validarPedidoDeDesafectacion(entrada, { hoy, calendario: opciones.calendario });
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
     const tramos: VersionDeTramo[] = [];
     for (const tramoId of pedido.tramoIds) {
@@ -285,8 +289,11 @@ export async function desafectarTramo<E>(
 
 /**
  * Le pone la baja a la versión vigente del tramo desde la fecha del cambio, registra el cambio, audita y publica. Con
- * `omitirSiYaNoRige`, un tramo que ya dejó de regir para esa fecha (el Concedente lo desafectó por su cuenta mientras
- * el pedido esperaba) no se toca y vuelve `null`: la respuesta aprobatoria se puede registrar igual.
+ * `omitirSiYaNoRige`, un tramo que ya tiene su baja (el Concedente lo desafectó por su cuenta mientras el pedido
+ * esperaba, contrato 6.3.6 y 6.3.7) no se toca y vuelve `null`, sea la baja anterior o posterior a la fecha de la
+ * aprobación: la respuesta aprobatoria se registra igual y el pedido no queda sin respuesta. La baja de una versión se
+ * pone una sola vez (la base la protege), así que el tramo conserva la que dispuso el Concedente; la fecha de la
+ * aprobación queda en la respuesta del pedido.
  */
 async function desafectarEn(
   trx: Transaction<Tablas>,
@@ -302,7 +309,7 @@ async function desafectarEn(
   });
   if (!vigente) throw noEncontrado("Tramo", tramoId);
   if (vigente.vigenteHasta !== null) {
-    if (opciones.omitirSiYaNoRige && vigente.vigenteHasta <= cambio.vigenteDesde) return null;
+    if (opciones.omitirSiYaNoRige) return null;
     throw tramoSinVigencia(`El tramo ${tramoId} ya dejó de regir el ${vigente.vigenteHasta}`);
   }
   if (cambio.vigenteDesde <= vigente.vigenteDesde) {

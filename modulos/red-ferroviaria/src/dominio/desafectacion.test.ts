@@ -1,4 +1,5 @@
 import { ErrorDeDominio } from "@crm/nucleo";
+import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
 import {
   DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE,
@@ -34,7 +35,32 @@ describe("reloj de la respuesta del Concedente", () => {
     expect(venceLaRespuesta("2026-03-02")).toBe("2026-04-01");
     // Corridos: cruza fines de semana, feriados y el cambio de año sin saltearlos.
     expect(venceLaRespuesta("2026-12-15")).toBe("2027-01-14");
-    expect(venceLaRespuesta("2028-02-10")).toBe("2028-03-11");
+    // El día 30 es el sábado 2028-03-11: pasa al lunes 13 (contrato 1.2.1.15).
+    expect(venceLaRespuesta("2028-02-10")).toBe("2028-03-13");
+  });
+
+  it("REQ-RED-032: si el día 30 es inhábil, el vencimiento pasa al día hábil siguiente (contrato 1.2.1.15)", () => {
+    // Sábado 2026-04-04 (y domingo de Pascua): lunes 6.
+    expect(venceLaRespuesta("2026-03-05")).toBe("2026-04-06");
+    // Domingo 2026-04-12: lunes 13.
+    expect(venceLaRespuesta("2026-03-13")).toBe("2026-04-13");
+    // Lunes 2026-05-25, feriado de la Revolución de Mayo: martes 26.
+    expect(venceLaRespuesta("2026-04-25")).toBe("2026-05-26");
+    // Viernes Santo 2026-04-03, después sábado y domingo: lunes 6.
+    expect(venceLaRespuesta("2026-03-04")).toBe("2026-04-06");
+    // Un día 30 hábil queda igual.
+    expect(venceLaRespuesta("2026-03-02")).toBe("2026-04-01");
+  });
+
+  it("REQ-RED-032: usa el calendario de hábiles que recibe, con los asuetos y puentes cargados", () => {
+    const conAsueto = calendarioAdministrativo([
+      { anio: 2026, inhabilesAdministrativos: [{ fecha: "2026-04-01", nombre: "Asueto administrativo" }] },
+    ]);
+    // Miércoles 1 de asueto, jueves 2 Malvinas, viernes 3 Viernes Santo, fin de semana: lunes 6.
+    expect(venceLaRespuesta("2026-03-02", conAsueto)).toBe("2026-04-06");
+    expect(validarPedidoDeDesafectacion(pedido(), { hoy: "2026-03-05", calendario: conAsueto }).venceEl).toBe(
+      "2026-04-06",
+    );
   });
 
   it("REQ-RED-032: sin respuesta, el pedido está en curso hasta el día del vencimiento inclusive y después vencido", () => {

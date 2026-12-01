@@ -5,6 +5,7 @@ import path from "node:path";
 import { sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { calendarioAdministrativo } from "@crm/plazos";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -116,6 +117,58 @@ describe("pedirDesafectacion", () => {
     expect(await delPedido("2026-04-02")).toMatchObject({ estado: "vencido", diasRestantes: -1 });
     // Antes del pedido no existía.
     expect(await delPedido("2026-03-01")).toBeUndefined();
+  });
+
+  it("REQ-RED-032: si el día 30 es inhábil, el reloj vence el día hábil siguiente y así queda guardado (contrato 1.2.1.15)", async () => {
+    const leido = async (pedidoId: string, fecha: string) =>
+      (await pedidosDeDesafectacion(base.db, { fecha })).find((p) => p.pedidoId === pedidoId);
+    // El día 30 es el sábado 2026-04-04 (y el 5 es domingo): vence el lunes 6.
+    const sabado = await pedirDesafectacion(
+      base.db,
+      pedido([(await tramoNuevo()).tramoId], { pedidoEl: "2026-03-05" }),
+      ACTOR,
+      relojDel("2026-03-05"),
+    );
+    expect(sabado.venceEl).toBe("2026-04-06");
+    expect(await leido(sabado.pedidoId, "2026-04-06")).toMatchObject({ venceEl: "2026-04-06", estado: "en-curso" });
+    expect(await leido(sabado.pedidoId, "2026-04-07")).toMatchObject({ estado: "vencido" });
+    // El día 30 es el domingo 2026-04-12: vence el lunes 13.
+    const domingo = await pedirDesafectacion(
+      base.db,
+      pedido([(await tramoNuevo()).tramoId], { pedidoEl: "2026-03-13" }),
+      ACTOR,
+      relojDel("2026-03-13"),
+    );
+    expect(domingo.venceEl).toBe("2026-04-13");
+    // El día 30 es el feriado del 25 de mayo (lunes): vence el martes 26.
+    const feriado = await pedirDesafectacion(
+      base.db,
+      pedido([(await tramoNuevo()).tramoId], { pedidoEl: "2026-04-25" }),
+      ACTOR,
+      relojDel("2026-04-25"),
+    );
+    expect(feriado.venceEl).toBe("2026-05-26");
+    expect(await leido(feriado.pedidoId, "2026-05-26")).toMatchObject({ venceEl: "2026-05-26", estado: "en-curso" });
+    // Con el calendario de hábiles inyectado (un asueto cargado el día 30), también pasa al hábil siguiente.
+    const conAsueto = calendarioAdministrativo([
+      { anio: 2026, inhabilesAdministrativos: [{ fecha: "2026-04-01", nombre: "Asueto administrativo" }] },
+    ]);
+    const asueto = await pedirDesafectacion(
+      base.db,
+      pedido([(await tramoNuevo()).tramoId], { pedidoEl: "2026-03-02" }),
+      ACTOR,
+      relojDel("2026-03-02"),
+      { calendario: conAsueto },
+    );
+    expect(asueto.venceEl).toBe("2026-04-06");
+    // Un día 30 hábil queda igual.
+    const habil = await pedirDesafectacion(
+      base.db,
+      pedido([(await tramoNuevo()).tramoId], { pedidoEl: "2026-03-02" }),
+      ACTOR,
+      relojDel("2026-03-02"),
+    );
+    expect(habil.venceEl).toBe("2026-04-01");
   });
 
   it("REQ-RED-032: un pedido sobre un tramo con un pedido de Obra Adicional en curso se rechaza y no deja nada", async () => {
@@ -326,6 +379,44 @@ describe("responderPedidoDeDesafectacion", () => {
     expect(respondido.respuesta?.resultado).toBe("aprobado");
     expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
       expect.objectContaining({ vigenteHasta: "2026-03-10" }),
+    ]);
+    expect(await versionesDelTramo(base.db, { tramoId: otro.tramoId })).toEqual([
+      expect.objectContaining({ vigenteHasta: "2026-03-20" }),
+    ]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from eventos.outbox
+       where tipo = 'red-ferroviaria.tramo-desafectado' and datos->>'tramoId' = ${tramo.tramoId}`.execute(base.db);
+    expect(rows[0]?.n).toBe(1);
+  });
+
+  it("REQ-RED-032: la aprobación se registra aunque el Concedente haya dado de baja el tramo por su cuenta desde una fecha posterior", async () => {
+    const tramo = await tramoNuevo();
+    const otro = await tramoNuevo();
+    const { pedidoId } = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId, otro.tramoId]),
+      ACTOR,
+      relojDel("2026-03-03"),
+    );
+    // Mientras el pedido espera, el Concedente dispone por su cuenta la baja del tramo desde el 30 de abril.
+    await desafectarTramo(
+      base.db,
+      { tramoId: tramo.tramoId, acto: "Decreto 81/2026", actoFecha: "2026-03-10", vigenteDesde: "2026-04-30" },
+      ACTOR,
+      relojDel("2026-03-10"),
+    );
+    const respondido = await responderPedidoDeDesafectacion(
+      base.db,
+      { pedidoId, resultado: "aprobado", acto: "Resolución MT 52/2026", actoFecha: "2026-03-20" },
+      ACTOR,
+      relojDel("2026-03-20"),
+    );
+    expect(respondido.respuesta).toMatchObject({ resultado: "aprobado", vigenteDesde: "2026-03-20" });
+    const leido = (await pedidosDeDesafectacion(base.db, { fecha: "2026-06-01" })).find((p) => p.pedidoId === pedidoId);
+    expect(leido).toMatchObject({ estado: "aprobado", diasRestantes: null });
+    // La baja de una versión se pone una sola vez: el tramo conserva la que dispuso el Concedente.
+    expect(await versionesDelTramo(base.db, { tramoId: tramo.tramoId })).toEqual([
+      expect.objectContaining({ vigenteHasta: "2026-04-30" }),
     ]);
     expect(await versionesDelTramo(base.db, { tramoId: otro.tramoId })).toEqual([
       expect.objectContaining({ vigenteHasta: "2026-03-20" }),
