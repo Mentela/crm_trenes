@@ -360,6 +360,24 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
 
+  modulos/exportacion:
+    dependencies:
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+
   modulos/peaje:
     dependencies:
       '@crm/auditoria':

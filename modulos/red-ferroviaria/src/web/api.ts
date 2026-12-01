@@ -5,15 +5,16 @@ import { ErrorDeApi, type Pedir, pedir } from "@crm/ui";
 import type { HuecosParaRelevar, ImportacionConInforme, ResumenDeImportacion, SinDatoParaRelevar } from "./carga.ts";
 import type { CapaDeLaConcesion } from "./mapa.ts";
 import {
-  armarTira,
+  type Cercania,
+  type CercanosDelRamal,
   type ClaveDeSituacion,
-  claveDeSituacion,
+  cercaniaDelRamal,
   consultaDe,
   extensionDe,
   type FichaDeUbicacion,
-  kmMedio,
   type RamalesPorLinea,
-  type Tira,
+  type SituacionesDelRamal,
+  situacionesPorTramo,
   type TramoDeLaRed,
   type UbicacionPedida,
 } from "./modelo.ts";
@@ -78,10 +79,8 @@ export async function obtenerTramos(
 
 /** La distancia por omisión de lo cercano en la ficha (la de la ruta). */
 export const DISTANCIA_DE_LA_FICHA_KM = 1;
-/** El máximo que acepta la ruta para buscar lo cercano. */
-const DISTANCIA_MAXIMA_KM = 1000;
 
-const sinCercanos = { estaciones: [], pasosANivel: [], obrasDeArte: [] };
+const sinCercanos: CercanosDelRamal = { estaciones: [], pasosANivel: [], obrasDeArte: [] };
 
 /** La ficha de una ubicación a la fecha (REQ-RED-035), con lo que hay a menos de `distanciaKm`. */
 export function obtenerFicha(
@@ -94,31 +93,51 @@ export function obtenerFicha(
 }
 
 /**
- * La tira del ramal a la fecha, sobre las rutas de T1-15: los tramos; la ficha del medio del ramal con un radio que lo
- * cubre entero, para las estaciones, los PaN y las OdA; y la ficha del km medio de cada tramo (radio 0), para su
- * situación (REQ-RED-005). Todo en paralelo.
+ * Lo que la tira dibuja del ramal a la fecha, salvo la situación: los tramos, y lo que hay a lo largo (estaciones, PaN
+ * y OdA) en un solo pedido a la ficha del medio del ramal, con un radio que lo cubre entero. `cercania` dice desde dónde
+ * y con qué radio se pidió (nula sin tramos); si el ramal es más largo que el radio máximo de la ficha, no es
+ * `completa` y la pantalla lo avisa.
  */
-export async function obtenerTira(
+export type RamalALaFecha = {
+  tramos: TramoDeLaRed[];
+  cercanos: CercanosDelRamal;
+  cercania: Cercania | null;
+};
+
+export async function obtenerRamalALaFecha(
   fecha: string,
   ramal: string,
   senal?: AbortSignal,
   cliente: Pedir = pedir,
-): Promise<Tira> {
+): Promise<RamalALaFecha> {
   const tramos = await obtenerTramos(fecha, ramal, senal, cliente);
   const extension = extensionDe(tramos);
-  if (!extension) return armarTira({ ramal, tramos, situaciones: {}, cercanos: sinCercanos });
-  const centro = kmMedio({ kmDesde: extension.inicio, kmHasta: extension.fin });
-  const radio = Math.min(DISTANCIA_MAXIMA_KM, Math.ceil(Math.abs(extension.fin - extension.inicio) * 500) / 1000);
-  const [cercanos, ...situaciones] = await Promise.all([
-    obtenerFicha({ fecha, ramal, km: centro, distanciaKm: radio }, senal, cliente),
-    ...tramos.map((t) => obtenerFicha({ fecha, ramal, km: kmMedio(t), distanciaKm: 0 }, senal, cliente)),
-  ]);
-  const porTramo: Record<string, ClaveDeSituacion> = {};
-  tramos.forEach((t, i) => {
-    const ficha = situaciones[i];
-    if (ficha) porTramo[t.tramoId] = claveDeSituacion(ficha.situacion);
-  });
-  return armarTira({ ramal, tramos, situaciones: porTramo, cercanos: cercanos as FichaDeUbicacion });
+  if (!extension) return { tramos, cercanos: sinCercanos, cercania: null };
+  const cercania = cercaniaDelRamal(extension);
+  const cercanos = await obtenerFicha(
+    { fecha, ramal, km: cercania.km, distanciaKm: cercania.distanciaKm },
+    senal,
+    cliente,
+  );
+  return { tramos, cercanos, cercania };
+}
+
+/**
+ * La situación de cada tramo del ramal a la fecha, en un solo pedido (REQ-RED-005; GET /red/situaciones). El tramo que
+ * no aparece no tiene situación registrada.
+ */
+export async function obtenerSituaciones(
+  fecha: string,
+  ramal: string,
+  senal?: AbortSignal,
+  cliente: Pedir = pedir,
+): Promise<Record<string, ClaveDeSituacion>> {
+  const respuesta = await leer<SituacionesDelRamal>(
+    cliente,
+    `${BASE}/situaciones${consultaDe({ fecha, ramal })}`,
+    senal,
+  );
+  return situacionesPorTramo(respuesta);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

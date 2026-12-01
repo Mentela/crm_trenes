@@ -132,6 +132,41 @@ export const versionesDeTramo = {
   properties: { tramoId: { type: "string" }, versiones: { type: "array", items: tramo } },
 } as const;
 
+export const consultaDeSituaciones = {
+  type: "object",
+  required: ["fecha", "ramal"],
+  additionalProperties: false,
+  properties: { fecha, ramal: codigo },
+} as const;
+
+export const situacionesDelRamal = {
+  type: "object",
+  required: ["fecha", "ramal", "situaciones"],
+  properties: {
+    fecha,
+    ramal: { type: "string" },
+    situaciones: {
+      type: "array",
+      description: "Una por tramo con situación cargada, en el orden de los tramos por km; sin el autor del cambio",
+      items: {
+        type: "object",
+        required: ["situacionId", "tramoId", "linea", "ramal", "situacion", "causa", "vigenteDesde"],
+        properties: {
+          situacionId: { type: "string" },
+          tramoId: { type: "string" },
+          linea: { type: "string" },
+          ramal: { type: "string" },
+          situacion: { type: "string" },
+          causa: { type: "string" },
+          habilitacion: { type: ["object", "null"], additionalProperties: true },
+          vigenteDesde: fecha,
+          vigenteHasta: fechaONulo,
+        },
+      },
+    },
+  },
+} as const;
+
 export const consultaDeFicha = {
   type: "object",
   required: ["fecha"],

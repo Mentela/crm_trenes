@@ -56,7 +56,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 24 h desde el conocimiento; 100 UP por día de demora y 1.000 UP por día si la información no se presenta (anexo IV 5.5). El reloj arranca solo cuando el suceso tiene un motivo (víctimas fatales, heridos, accidente grave, interrupción de la vía principal, incendio o derrame, incidente grave) y corre hasta que alguien lo descarta con fundamento («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso con alguno de esos motivos abre el reloj de 24 h desde la hora de conocimiento; descartarlo exige un fundamento que queda en la auditoría; el reloj se cumple cuando la comunicación al Concedente y a la CNRT sale con hora y constancia (huella del texto enviado)
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-007 · Pedido de informe al personal y descargo en 48 horas
 
@@ -236,7 +236,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: ART inmediato; registro de la CNRT en el plazo y forma que fije la CNRT; entrevistas mensuales; sin multa del anexo IV. El seguimiento médico mensual lo lleva el módulo de personal (PER) y este módulo dispara el circuito («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un suceso de tipo colisión con persona y conductor identificado genera las comunicaciones al registro de la CNRT y a la ART con hora y constancia, y publica el evento que abre el seguimiento del conductor; el historial de arrollamientos por trabajador se consulta desde sus sucesos
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-027 · Daños de terceros: registro, costos y reconstrucción
 
@@ -254,7 +254,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al ocurrir; conservación hasta la prescripción; —
 - Criterio de aceptación: Un suceso con un tren de pasajeros queda vinculado al convenio que corresponde; su informe a la CNRT sale con copia al operador de pasajeros y constancia de ambos envíos; el sistema emite la estadística de accidentes por convenio y período
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-029 · Aviso de demandas y reclamos al operador de pasajeros
 

@@ -94,7 +94,7 @@ export type ContextoDeDerivacion = {
   hechoRelevante: boolean;
 };
 
-const NORMA_ARROLLAMIENTOS = "CCT LF art. 34; CCT UF art. 13 d); Res. SRT 558/2009 y 65/2011";
+export const NORMA_ARROLLAMIENTOS = "CCT LF art. 34; CCT UF art. 13 d); Res. SRT 558/2009 y 65/2011";
 
 const formatoKm = (km: number) => km.toFixed(3).replace(".", ",");
 

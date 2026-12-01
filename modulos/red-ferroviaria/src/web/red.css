@@ -50,37 +50,53 @@
 
 /* ---------- La tira ---------- */
 
+/* El ancho mínimo de un tramo en la tira: con mouse, una marca chica; en pantallas táctiles, el área táctil del design
+   system (WCAG 2.5.8). Lo usan los botones de los tramos y los km de la tabla. */
+:root {
+  --red-tramo-minimo: var(--esp-6);
+}
+
 .red-tira {
   display: grid;
   gap: var(--esp-2);
+  min-width: 0;
   margin: 0;
 }
 
-/* El dibujo y los botones de los tramos ocupan la misma celda: los botones quedan sobre la pista. */
+/* El dibujo y los botones de los tramos ocupan la misma celda: los botones quedan sobre la pista. Cada fila (carril,
+   pista y botones) es una grilla con una columna por tramo o hueco (`--columnas`, del largo en km): un tramo corto no
+   se pisa con el de al lado ni se sale de la tira. Si los tramos no entran a lo ancho, la tira se desplaza adentro y la
+   página no. */
 .red-tira__lienzo {
   display: grid;
-}
-
-.red-tira__dibujo,
-.red-tira__botones {
-  grid-area: 1 / 1;
+  overflow-x: auto;
+  padding-inline: var(--esp-1);
 }
 
 .red-tira__dibujo {
   display: grid;
+  grid-area: 1 / 1;
   gap: var(--esp-1);
 }
 
-/* El carril de las marcas: una por estación, paso a nivel u obra de arte, en su lugar por km. */
+.red-tira__carril,
+.red-tira__pista {
+  display: grid;
+  grid-template-columns: var(--columnas);
+}
+
+/* El carril de las marcas: una por estación, paso a nivel u obra de arte, en su lugar por km dentro de su columna. */
 .red-tira__carril {
-  position: relative;
   height: var(--esp-5);
   border-bottom: var(--borde) solid var(--filete);
 }
 
 .red-tira__marca {
-  position: absolute;
-  bottom: 0;
+  position: relative;
+  grid-row: 1;
+  grid-column: var(--columna);
+  align-self: end;
+  justify-self: start;
   left: var(--en);
   transform: translateX(-50%);
 }
@@ -119,39 +135,35 @@
   transform: rotate(45deg);
 }
 
-/* La pista: hundida, con los tramos encima en su lugar por km. */
+/* La pista: hundida, con los tramos encima, cada uno en su columna. */
 .red-tira__pista {
-  position: relative;
   height: var(--esp-6);
   border-radius: var(--r-pildora);
   background: var(--superficie-3);
 }
 
-.red-tira__tramo,
-.red-tira__boton {
-  position: absolute;
-  left: var(--desde);
-  width: max(var(--largo), var(--esp-1));
-}
-
 .red-tira__tramo {
-  top: var(--esp-1-5);
-  bottom: var(--esp-1-5);
+  grid-row: 1;
+  grid-column: var(--columna);
+  min-width: 0;
+  margin: var(--esp-1-5) var(--borde);
   border-radius: var(--r-pildora);
   background: var(--sutil);
 }
 
-/* Los botones cubren el alto de la pista y, en el teléfono, el área táctil mínima. */
+/* Los botones cubren el alto de la pista y, en pantallas táctiles, el área táctil mínima. */
 .red-tira__botones {
-  position: relative;
+  display: grid;
+  grid-area: 1 / 1;
+  grid-template-columns: var(--columnas);
   align-self: end;
-  height: var(--esp-6);
+  height: var(--red-tramo-minimo);
 }
 
 .red-tira__boton {
-  top: 0;
-  bottom: 0;
-  min-width: var(--esp-6);
+  grid-row: 1;
+  grid-column: var(--columna);
+  min-width: var(--red-tramo-minimo);
   padding: 0;
   border: 0;
   border-radius: var(--r-pildora);
@@ -164,8 +176,14 @@
   box-shadow: inset 0 0 0 var(--borde-grueso) var(--tinta);
 }
 
-/* Situaciones: verde opera, rojo está cortado, azul es un régimen o un cambio en curso; los rayados ayudan a no
-   depender solo del color, y el texto está en la leyenda y en el nombre de cada tramo. */
+.red-tira__boton:focus-visible {
+  outline: var(--borde-grueso) solid var(--accion);
+  outline-offset: calc(var(--borde) * -1);
+}
+
+/* Situaciones (WCAG 1.4.1): cada una con su forma, no solo su color: lleno, rayado en un sentido o en el otro,
+   segmentado, hueco, con borde fino, grueso o punteado. Verde opera, rojo está cortado, azul es un cambio en curso. La
+   leyenda usa las mismas clases, y el texto está en la leyenda y en el nombre de cada tramo. */
 .red-tira__tramo--en-operacion {
   background: var(--regla);
 }
@@ -180,25 +198,39 @@
 }
 
 .red-tira__tramo--en-traspaso {
-  background: var(--accion);
-}
-
-.red-tira__tramo--sin-operacion,
-.red-tira__tramo--sin-circulacion {
-  background: var(--alerta);
-}
-
-.red-tira__tramo--clausurado-transitorio {
   background: repeating-linear-gradient(
-    135deg,
+    90deg,
+    var(--accion) 0 var(--esp-2),
+    var(--accion-suave) var(--esp-2) var(--esp-3)
+  );
+}
+
+.red-tira__tramo--sin-operacion {
+  background: repeating-linear-gradient(
+    45deg,
     var(--alerta) 0 var(--esp-1),
     var(--alerta-suave) var(--esp-1) var(--esp-2)
   );
   box-shadow: inset 0 0 0 var(--borde) var(--alerta);
 }
 
+.red-tira__tramo--sin-circulacion {
+  background: var(--alerta-suave);
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--alerta);
+}
+
+.red-tira__tramo--clausurado-transitorio {
+  background: repeating-linear-gradient(90deg, var(--alerta) 0 var(--esp-3), transparent var(--esp-3) var(--esp-4));
+  box-shadow: inset 0 0 0 var(--borde) var(--alerta);
+}
+
 .red-tira__tramo--clausurado-definitivo {
-  background: var(--alerta-tinta);
+  background: repeating-linear-gradient(
+    45deg,
+    var(--alerta-tinta) 0 var(--esp-1),
+    var(--superficie) var(--esp-1) var(--esp-1-5)
+  );
+  box-shadow: inset 0 0 0 var(--borde-grueso) var(--alerta-tinta);
 }
 
 .red-tira__tramo--sin-situacion {
@@ -213,6 +245,11 @@
     transparent var(--esp-0-5) var(--esp-1-5)
   );
   box-shadow: inset 0 0 0 var(--borde) var(--tenue);
+}
+
+.red-tira__tramo--situacion-no-disponible {
+  background: var(--superficie-2);
+  border: var(--borde) dashed var(--tenue);
 }
 
 .red-tira__escala {
@@ -254,8 +291,17 @@
 
 /* ---------- Tabla de lo que hay a lo largo ---------- */
 
+.red-tira__aviso {
+  margin: 0;
+  padding: var(--esp-3) var(--esp-4);
+  border-bottom: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  color: var(--tinta-2);
+  max-width: var(--medida-lectura);
+}
+
 .red-tira__km {
-  min-height: var(--esp-6);
+  min-height: var(--red-tramo-minimo);
   padding: 0;
   border: 0;
   background: none;
@@ -397,6 +443,13 @@
   .red-ficha__dato {
     grid-template-columns: 1fr;
     gap: var(--esp-0-5);
+  }
+}
+
+/* En pantallas táctiles (o angostas, donde suele haberlas), los tramos y los km llegan al área táctil. */
+@media (pointer: coarse), (max-width: 959px) {
+  :root {
+    --red-tramo-minimo: var(--area-tactil);
   }
 }
 
@@ -623,6 +676,34 @@
   padding: 0;
   list-style: none;
   font-size: var(--texto-etiqueta);
+}
+
+.red-carga__huella {
+  flex-basis: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.red-carga__huella dd {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1-5);
+  min-width: 0;
+}
+
+.red-carga__huella-valor {
+  flex: 1 1 var(--ancho-ficha);
+  width: 100%;
+  min-width: 0;
+  max-width: var(--medida-lectura);
+  font-size: var(--texto-dato-chico);
+}
+
+.red-carga__aviso {
+  flex-basis: 100%;
 }
 
 .red-carga__mas {

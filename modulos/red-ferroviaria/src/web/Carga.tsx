@@ -1,7 +1,17 @@
 // El informe de carga de la red (REQ-RED-004; contrato 5.2.7: la carga nunca corrige en silencio): las importaciones
 // de los listados del pliego con lo que dejó cada una, y lo que falta relevar a una fecha (REQ-RED-008, 011, 013, 017,
 // 020 y 021). Todo de la línea elegida en la barra de alcance; la API filtra por el alcance del usuario.
-import { Boton, Campo, type Columna, Insignia, Panel, type PropsDePagina, Tabla, useAlcance } from "@crm/ui";
+import {
+  Boton,
+  Campo,
+  type Columna,
+  EstadoError,
+  Insignia,
+  Panel,
+  type PropsDePagina,
+  Tabla,
+  useAlcance,
+} from "@crm/ui";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { obtenerImportaciones, obtenerParaRelevar } from "./api.ts";
@@ -95,11 +105,13 @@ function Importaciones({ linea }: { linea: string | null }) {
     getNextPageParam: (pagina) => pagina.siguiente,
   });
   const filas = consulta.data?.pages.flatMap((p) => p.importaciones) ?? [];
+  // Si falla una página siguiente, las ya traídas quedan en la tabla y el error va donde estaba «Ver más» (T1-101).
+  const fallaLaSiguiente = consulta.isFetchNextPageError;
   return (
     <Panel
       titulo="Importaciones de los listados"
       detalle={
-        consulta.isSuccess
+        consulta.data
           ? `${filas.length} ${filas.length === 1 ? "importación" : "importaciones"}, de la más nueva a la más vieja`
           : undefined
       }
@@ -112,7 +124,7 @@ function Importaciones({ linea }: { linea: string | null }) {
         estado={
           consulta.isPending
             ? { tipo: "cargando" }
-            : consulta.isError
+            : consulta.isError && !fallaLaSiguiente
               ? {
                   tipo: "error",
                   mensaje: mensajeDe(consulta.error),
@@ -127,16 +139,28 @@ function Importaciones({ linea }: { linea: string | null }) {
             "Los listados del anexo 1, el anexo 2 y el anexo III se importan por línea. Un informe es de la línea entera: si tu alcance es de algunos ramales, no lo ves.",
         }}
       />
-      {consulta.hasNextPage && (
+      {fallaLaSiguiente ? (
         <div className="red-carga__mas">
-          <Boton
-            variante="secundario"
-            cargando={consulta.isFetchingNextPage}
-            onClick={() => void consulta.fetchNextPage()}
+          <EstadoError
+            titulo="No pudimos traer más importaciones"
+            alReintentar={() => void consulta.fetchNextPage()}
+            reintentando={consulta.isFetchingNextPage}
           >
-            Ver más importaciones
-          </Boton>
+            {mensajeDe(consulta.error)} Las de arriba siguen siendo las que ya trajimos.
+          </EstadoError>
         </div>
+      ) : (
+        consulta.hasNextPage && (
+          <div className="red-carga__mas">
+            <Boton
+              variante="secundario"
+              cargando={consulta.isFetchingNextPage}
+              onClick={() => void consulta.fetchNextPage()}
+            >
+              Ver más importaciones
+            </Boton>
+          </div>
+        )
       )}
     </Panel>
   );
