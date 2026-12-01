@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de la #180 (T1-73, comunicaciones de sucesos, integrada), de la #184 (T1-147, exportación, integrada), de la #173 (T1-77, bienes, abierta y «No integrar todavía») y de la tanda que integró las #181 (T1-101), #182 (T1-130) y #183 (T1-127).
+Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de la #180 (T1-73, comunicaciones de sucesos, integrada), de la #185 (T1-132, abierta), de la #184 (T1-147, exportación, integrada), de la #173 (T1-77, bienes, abierta y «No integrar todavía») y de la tanda que integró las #181 (T1-101), #182 (T1-130) y #183 (T1-127).
 
 ## Criterio de aceptación
 
@@ -29,13 +29,14 @@ Cargar en el plan lo que dejaron las revisiones de la PR #179 (T1-158, plan), de
   - T1-170 (`apps/web`, automática): `GET /red/situaciones` en la API falsa del e2e y la tira recorrida a 375 y 1280 px (origen #181; depende de T1-169).
   - T1-171 (`modulos/sucesos`, automática): el aviso de relojes del suceso excluye los ya alertados, pagina y no hace N+1 (origen #182).
   - T1-172 (`modulos/sucesos`, humana): el envío de una comunicación lo registra solo el concesionario de la empresa del suceso, sin cumplimiento retroactivo sin constancia, hora con zona, datos reservados por campo y autoría inmutable (origen #180).
+  - T1-173 (`modulos/sucesos`, automática): el alta acepta conductor y jefe de tren nulos, como los manda la pantalla (origen: revisión de #185, alto).
 - `plan/decisiones.md`: el reclamo de la AC sin estado constatado (hallazgo alto de #173) pasa a «Decisiones tomadas» con la opción A que eligió Lorenzo (queda «pendiente de constatación»); se aplica en la PR #173.
 - Ninguna tarea automática depende de una humana (T0-30 inst. 9, ADR 0012).
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
 ## Fuentes
 
-- Revisiones de las PR #173, #179, #180, #181, #182, #183 y #184, 2026-12-01; revisión de esta misma PR (#187); rama `tarea/T1-77` (Notas de T1-77).
+- Revisiones de las PR #173, #179, #180, #185, #181, #182, #183 y #184, 2026-12-01; revisión de esta misma PR (#187); rama `tarea/T1-77` (Notas de T1-77).
 - `CLAUDE.md`; `plan/decisiones.md`; ADR 0012, 0015 y 0016; contrato 5.4.2 y 9.6.7.
 
 ## Notas
