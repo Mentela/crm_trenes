@@ -30,7 +30,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
-import { type Renovacion, renovacionesPorSistema } from "./lecturaDeRenovaciones.ts";
+import { type Renovacion, renovacionesPorSistema, renovacionPublicada } from "./lecturaDeRenovaciones.ts";
 
 export type NuevoSistema = DatosDeSistema;
 
@@ -262,6 +262,42 @@ export async function listarSistemas(
 }
 
 /**
+ * Las renovaciones siguen a su sistema cuando se corrige la línea (la clave foránea `on update cascade` ya les cambió
+ * la línea): cada una sube de versión, queda auditada con el antes y el después y publica `stc.renovacion-actualizada`
+ * (T1-121), igual que si se la hubiera corregido sola.
+ */
+async function moverRenovaciones(
+  trx: Trx,
+  usuario: Usuario,
+  sistemaId: string,
+  antes: readonly Renovacion[],
+): Promise<void> {
+  if (antes.length === 0) return;
+  await trx
+    .updateTable("stc.renovaciones")
+    .set({ version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
+    .where("sistema_id", "=", sistemaId)
+    .execute();
+  const despues = new Map(
+    ((await renovacionesPorSistema(trx, [sistemaId])).get(sistemaId) ?? []).map((r) => [r.id, r]),
+  );
+  for (const anterior of antes) {
+    const renovacion = despues.get(anterior.id) as Renovacion;
+    await auditar<TablasDeStc>(trx, {
+      actor: actorDe(usuario),
+      accion: "modificar",
+      recurso: `stc.renovacion/${renovacion.id}`,
+      antes: anterior,
+      despues: renovacion,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_STC.renovacionActualizada,
+      datos: { ...renovacionPublicada(renovacion), cambios: ["linea"], version: renovacion.version },
+    });
+  }
+}
+
+/**
  * Cambio del sistema conectado de una línea (otro sistema, otra licencia, otra fecha desde la que rige). La empresa no
  * cambia nunca; si cambia la línea, el usuario también tiene que poder escribir en la nueva. Con una versión vieja, 409.
  */
@@ -313,6 +349,7 @@ export async function editarSistema(
         .set({ ...columnas(despues), version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
         .where("id", "=", id)
         .execute();
+      if (despues.linea !== antes.linea) await moverRenovaciones(trx, usuario, id, anterior.renovaciones);
       const sistema = await armarUno(
         trx,
         await consultaDeSistemas(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),

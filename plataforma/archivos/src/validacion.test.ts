@@ -1,6 +1,15 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { huellaSha256, TIPOS, validarArchivo, validarClave } from "./validacion.ts";
+import {
+  huellaSha256,
+  TIPOS,
+  validarArchivo,
+  validarClave,
+  validarClaveComun,
+  validarClaveDeExportacion,
+  validarFirmaEmpaquetado,
+  validarTipoEmpaquetado,
+} from "./validacion.ts";
 
 const PDF = new TextEncoder().encode("%PDF-1.7\n%evidencia\n");
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -94,6 +103,39 @@ describe("validarClave", () => {
     const error = errorDe(() => validarClave(clave));
     expect(error.codigo).toBe("clave-invalida");
     expect(error.estado).toBe(400);
+  });
+});
+
+describe("empaquetados de exportación", () => {
+  const tar = new Uint8Array(512);
+  tar.set(new TextEncoder().encode("ustar"), 257);
+  const zip = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0]);
+
+  it("REQ-PLA-011: acepta tar y zip cuya firma coincide con el tipo declarado", () => {
+    expect(() => validarTipoEmpaquetado("application/x-tar")).not.toThrow();
+    expect(() => validarTipoEmpaquetado("application/zip")).not.toThrow();
+    expect(() => validarFirmaEmpaquetado("application/x-tar", tar)).not.toThrow();
+    expect(() => validarFirmaEmpaquetado("application/zip", zip)).not.toThrow();
+  });
+
+  it("REQ-PLA-011: rechaza otro tipo con 415 y una firma que no coincide con 415", () => {
+    expect(errorDe(() => validarTipoEmpaquetado("application/pdf")).codigo).toBe("tipo-no-permitido");
+    const firma = errorDe(() => validarFirmaEmpaquetado("application/x-tar", zip));
+    expect(firma.codigo).toBe("contenido-no-coincide");
+    expect(firma.estado).toBe(415);
+    expect(errorDe(() => validarFirmaEmpaquetado("application/zip", tar)).codigo).toBe("contenido-no-coincide");
+    // Un tar más corto que su cabecera no tiene firma.
+    expect(errorDe(() => validarFirmaEmpaquetado("application/x-tar", tar.subarray(0, 260))).codigo).toBe(
+      "contenido-no-coincide",
+    );
+  });
+
+  it("REQ-PLA-011: las claves exportaciones/* son solo del almacén de exportaciones", () => {
+    expect(() => validarClaveComun("sucesos/1/acta.pdf")).not.toThrow();
+    expect(() => validarClaveDeExportacion("exportaciones/2026/entrega.tar")).not.toThrow();
+    expect(errorDe(() => validarClaveComun("exportaciones/2026/entrega.tar")).codigo).toBe("clave-de-otro-almacen");
+    expect(errorDe(() => validarClaveDeExportacion("sucesos/1/acta.pdf")).codigo).toBe("clave-de-otro-almacen");
+    expect(errorDe(() => validarClaveDeExportacion("exportaciones/../x")).codigo).toBe("clave-invalida");
   });
 });
 
