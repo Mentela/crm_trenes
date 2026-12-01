@@ -2,7 +2,7 @@
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
-import { paginas as paginasDeSucesos } from "@crm/sucesos/web";
+import { paginasDelModulo as paginasDeSucesos } from "@crm/sucesos/web";
 import {
   type ColaSinConexion,
   crearColaSinConexion,
@@ -180,11 +180,18 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
     ]);
   });
 
-  it("monta las páginas de sucesos bajo /modulos/sucesos: el aviso nuevo, de escritura y sin portada (T1-65)", () => {
+  it("monta las páginas de sucesos bajo /modulos/sucesos: el tablero de portada, el aviso, el detalle, el expediente y las consultas (T1-66)", () => {
     const montado = MODULOS_CON_PANTALLAS.find((m) => m.slug === "sucesos");
+    // Todas las que declara el módulo (paginasDelModulo), no solo el aviso nuevo que montó T1-65.
     expect(montado?.paginas).toBe(paginasDeSucesos);
     expect(montado?.paginas.map((p) => [p.ruta, p.miga, p.ancho, p.permiso])).toEqual([
+      ["/", "Tablero", "completo", "leer"],
       ["/nuevo", "Aviso nuevo", "completo", "escribir"],
+      ["/$id", "Detalle del suceso", "lectura", "leer"],
+      ["/$id/expediente", "Expediente", "lectura", "leer"],
+      ["/parte-diario", "Parte diario", "completo", "leer"],
+      ["/registro-semestral", "Registro semestral", "completo", "leer"],
+      ["/plan-de-respuesta", "Plan de respuesta", "lectura", "leer"],
     ]);
   });
 

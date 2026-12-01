@@ -7,7 +7,7 @@
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
 import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
-import { paginas as paginasDeSucesos } from "@crm/sucesos/web";
+import { paginasDelModulo as paginasDeSucesos } from "@crm/sucesos/web";
 import {
   AccesoDeSoloLectura,
   type ColaSinConexion,
@@ -39,7 +39,7 @@ export type ModuloConPantallas = {
 
 /**
  * Los módulos cuyas pantallas monta la web. Un módulo se suma cuando tiene su `src/web`: `{ slug, paginas }`, importando
- * `paginas` de `@crm/<módulo>/web`, y su e2e entra en `apps/web/e2e`. Mientras un módulo no está, `/modulos/<slug>`
+ * sus páginas de `@crm/<módulo>/web`, y su e2e entra en `apps/web/e2e`. Mientras un módulo no está, `/modulos/<slug>`
  * muestra su ficha.
  */
 export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
@@ -51,8 +51,9 @@ export const MODULOS_CON_PANTALLAS: readonly ModuloConPantallas[] = [
   // App de campo de la línea de base: relevamiento y captura de puntos y pasivos sin conexión (T1-55, T1-69). Sin
   // portada propia: /modulos/ambiente sigue mostrando la ficha del módulo.
   { slug: "ambiente", paginas: conLaCola(paginasDeAmbiente, colaDeLaWeb) },
-  // Aviso nuevo (T1-26, montado por T1-65): crea sucesos, así que es de escritura y la CNRT ve «solo lectura» (técnico
-  // 10.2). Sin portada propia hasta el tablero (T1-38): /modulos/sucesos muestra la ficha con el enlace al aviso.
+  // Todas las páginas del módulo (`paginasDelModulo`, montadas por T1-66): el tablero de portada (T1-38), el aviso nuevo
+  // (T1-26), el detalle (T1-37), el expediente (T1-39) y las consultas del parte, el registro y el plan (T1-40). Solo el
+  // aviso es de escritura: la CNRT ve todo lo demás y en el aviso, «solo lectura» (técnico 10.2).
   { slug: "sucesos", paginas: paginasDeSucesos },
 ];
 
