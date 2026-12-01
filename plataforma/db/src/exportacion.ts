@@ -8,9 +8,17 @@
 //   cada empresa ve solo lo suyo).
 // - Datos personales reservados (Ley 25.326): las tablas y columnas con el comentario `reservado` en su migración, más
 //   las que pase el llamador, quedan fuera salvo `incluirReservados: true`, que el llamador audita.
+// - Credenciales (T1-127): las columnas con el comentario `credencial`, más las que pase el llamador en
+//   `credenciales`, quedan fuera SIEMPRE, también con `incluirReservados`. Se excluyen y no se enmascaran: un valor
+//   enmascarado no le sirve a quien recibe y deja en el archivo un dato derivado del secreto (secreto HMAC de los
+//   webhooks, ADR 0003). El manifiesto las lista aparte, sin valor ni huella.
 // - Determinista: cada valor sale con su representación de texto de PostgreSQL (zona horaria y estilos fijos) y las
 //   filas en el orden de la clave primaria; los mismos datos dan las mismas huellas.
 // - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de `tamanoDeLote` filas por vez.
+// - Una sola foto para varios esquemas (T1-127, entrega final de T1-126): si `db` es una transacción del llamador, la
+//   exportación la usa en lugar de abrir otra, como `verificarCadena` de @crm/auditoria, y exige que sea REPEATABLE
+//   READ o SERIALIZABLE de solo lectura. Trabaja dentro de un savepoint que deshace al terminar: el formato fijo y el
+//   cursor no quedan en la transacción del llamador.
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -88,6 +96,11 @@ type OpcionesComunes = {
   reservados?: { tablas?: readonly string[]; columnas?: readonly `${string}.${string}`[] };
   /** Incluye los datos reservados. El llamador tiene que auditar la exportación (Ley 25.326). */
   incluirReservados?: boolean;
+  /**
+   * Columnas con credenciales (`tabla.columna`) además de las que el esquema marca con el comentario `credencial`.
+   * Quedan fuera siempre, también con `incluirReservados`.
+   */
+  credenciales?: readonly `${string}.${string}`[];
   /** Filas por lote leído de la base (por defecto, 1000). */
   tamanoDeLote?: number;
   /** Se llama después de leer cada lote; sirve para observar la lectura. */
@@ -107,16 +120,23 @@ export type Manifiesto = {
   /** `true` si la exportación incluye datos reservados (y por eso tiene que estar auditada). */
   incluyeReservados: boolean;
   tablas: TablaExportada[];
-  /** Lo que quedó fuera por reservado: tablas y columnas como `tabla.columna`. */
-  excluidos: { tablas: string[]; columnas: string[] };
+  /**
+   * Lo que quedó fuera por reservado: tablas y columnas como `tabla.columna`. `credenciales` (solo si hay) lista las
+   * columnas con credenciales, que nunca salen.
+   */
+  excluidos: { tablas: string[]; columnas: string[]; credenciales?: string[] };
 };
 
 export const ARCHIVO_DE_MANIFIESTO = "manifiesto.json";
 
 const IDENTIFICADOR = /^[a-z_][a-z0-9_]{0,62}$/;
 const MARCA_DE_RESERVADO = /^\s*reservado\b/i;
+// También `credenciales`: ante la duda, una columna queda fuera.
+const MARCA_DE_CREDENCIAL = /^\s*credencial(es)?\b/i;
+/** Aislamientos que dan una sola foto de la base a toda la transacción. */
+const AISLAMIENTOS_DE_FOTO = new Set(["repeatable read", "serializable"]);
 
-type Columna = { nombre: string; reservada: boolean };
+type Columna = { nombre: string; reservada: boolean; credencial: boolean };
 type Tabla = { nombre: string; reservada: boolean; columnas: Columna[]; clave: string[] };
 
 // biome-ignore lint/suspicious/noExplicitAny: la exportación lee cualquier esquema, sin tipos de Kysely.
@@ -140,67 +160,125 @@ async function exportar(
   opciones: OpcionesComunes,
   filtros: Readonly<Record<string, FiltroDeTabla>> | null,
 ): Promise<Manifiesto> {
-  const { esquema, destino, formato = "csv", incluirReservados = false, tamanoDeLote = 1000 } = opciones;
+  const { esquema, tamanoDeLote = 1000 } = opciones;
   if (!IDENTIFICADOR.test(esquema)) throw new ErrorDeExportacion(`Esquema inválido "${esquema}"`);
   if (!Number.isInteger(tamanoDeLote) || tamanoDeLote < 1) {
     throw new ErrorDeExportacion("tamanoDeLote tiene que ser un entero positivo");
   }
 
+  if (db.isTransaction) return exportarEnTransaccionDelLlamador(db as Transaction<unknown>, opciones, filtros);
   // Una sola foto de la base para todas las tablas: REPEATABLE READ y solo lectura.
   return db
     .transaction()
     .setIsolationLevel("repeatable read")
     .setAccessMode("read only")
-    .execute(async (trx) => {
-      // Representación de texto estable, sin depender de la configuración de la sesión.
-      await sql`set local timezone = 'UTC'; set local datestyle = 'ISO, YMD'; set local intervalstyle = 'postgres'; set local extra_float_digits = 1`.execute(
-        trx,
-      );
-      const tablas = marcarReservados(await leerCatalogo(trx, esquema), opciones.reservados);
-      const aExportar = tablas.filter((t) => incluirReservados || !t.reservada);
-      if (filtros) validarFiltros(tablas, aExportar, filtros);
+    .execute((trx) => exportarEnFoto(trx, opciones, filtros));
+}
 
-      await mkdir(destino, { recursive: true });
-      const exportadas: TablaExportada[] = [];
-      for (const tabla of aExportar) {
-        const columnas = tabla.columnas.filter((c) => incluirReservados || !c.reservada).map((c) => c.nombre);
-        exportadas.push(
-          await exportarTabla(trx, {
-            esquema,
-            tabla,
-            columnas,
-            filtro: filtros?.[tabla.nombre] ?? null,
-            formato,
-            destino,
-            tamanoDeLote,
-            alLeerLote: opciones.alLeerLote,
-          }),
-        );
-      }
+/**
+ * Exporta dentro de la transacción del llamador, que tiene que dar una sola foto y no escribir. El savepoint deshace
+ * al final los `set local` de formato y el cursor, haya terminado bien o no: el llamador sigue con su configuración.
+ */
+async function exportarEnTransaccionDelLlamador(
+  trx: Transaction<unknown>,
+  opciones: OpcionesComunes,
+  filtros: Readonly<Record<string, FiltroDeTabla>> | null,
+): Promise<Manifiesto> {
+  const { rows } = await sql<{ aislamiento: string; solo_lectura: string }>`
+    select current_setting('transaction_isolation') as aislamiento,
+           current_setting('transaction_read_only') as solo_lectura
+  `.execute(trx);
+  const { aislamiento = "", solo_lectura } = rows[0] ?? {};
+  if (!AISLAMIENTOS_DE_FOTO.has(aislamiento)) {
+    throw new ErrorDeExportacion(
+      `La transacción del llamador es ${aislamiento.toUpperCase()}: la exportación necesita REPEATABLE READ o SERIALIZABLE para ver una sola foto`,
+    );
+  }
+  if (solo_lectura !== "on") {
+    throw new ErrorDeExportacion("La transacción del llamador tiene que ser de solo lectura");
+  }
+  await sql`savepoint crm_exportacion`.execute(trx);
+  const deshacer = () => sql`rollback to savepoint crm_exportacion; release savepoint crm_exportacion`.execute(trx);
+  let manifiesto: Manifiesto;
+  try {
+    manifiesto = await exportarEnFoto(trx, opciones, filtros);
+  } catch (error) {
+    // Si tampoco se puede deshacer (conexión caída), el error que importa es el de la exportación.
+    await deshacer().catch(() => undefined);
+    throw error;
+  }
+  await deshacer();
+  return manifiesto;
+}
 
-      const manifiesto: Manifiesto = {
+async function exportarEnFoto(
+  trx: Transaction<unknown>,
+  opciones: OpcionesComunes,
+  filtros: Readonly<Record<string, FiltroDeTabla>> | null,
+): Promise<Manifiesto> {
+  const { esquema, destino, formato = "csv", incluirReservados = false, tamanoDeLote = 1000 } = opciones;
+  // Representación de texto estable, sin depender de la configuración de la sesión.
+  await sql`set local timezone = 'UTC'; set local datestyle = 'ISO, YMD'; set local intervalstyle = 'postgres'; set local extra_float_digits = 1`.execute(
+    trx,
+  );
+  const tablas = marcarCredenciales(
+    marcarReservados(await leerCatalogo(trx, esquema), opciones.reservados),
+    opciones.credenciales,
+  );
+  const aExportar = tablas.filter((t) => incluirReservados || !t.reservada);
+  if (filtros) validarFiltros(tablas, aExportar, filtros);
+
+  await mkdir(destino, { recursive: true });
+  const exportadas: TablaExportada[] = [];
+  for (const tabla of aExportar) {
+    // Técnico 9.2.6 y ADR 0003: una credencial no sale nunca, ni con los datos reservados.
+    const columnas = tabla.columnas
+      .filter((c) => !c.credencial && (incluirReservados || !c.reservada))
+      .map((c) => c.nombre);
+    exportadas.push(
+      await exportarTabla(trx, {
         esquema,
+        tabla,
+        columnas,
+        filtro: filtros?.[tabla.nombre] ?? null,
         formato,
-        incluyeReservados: incluirReservados,
-        tablas: exportadas,
-        excluidos: incluirReservados
-          ? { tablas: [], columnas: [] }
-          : {
-              tablas: tablas.filter((t) => t.reservada).map((t) => t.nombre),
-              columnas: tablas
-                .filter((t) => !t.reservada)
-                .flatMap((t) => t.columnas.filter((c) => c.reservada).map((c) => `${t.nombre}.${c.nombre}`))
-                .sort(),
-            },
-      };
-      const handle = await open(path.join(destino, ARCHIVO_DE_MANIFIESTO), "w");
-      try {
-        await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
-      } finally {
-        await handle.close();
-      }
-      return manifiesto;
-    });
+        destino,
+        tamanoDeLote,
+        alLeerLote: opciones.alLeerLote,
+      }),
+    );
+  }
+
+  const credenciales = tablas
+    .flatMap((t) => t.columnas.filter((c) => c.credencial).map((c) => `${t.nombre}.${c.nombre}`))
+    .sort();
+  const manifiesto: Manifiesto = {
+    esquema,
+    formato,
+    incluyeReservados: incluirReservados,
+    tablas: exportadas,
+    excluidos: {
+      ...(incluirReservados
+        ? { tablas: [], columnas: [] }
+        : {
+            tablas: tablas.filter((t) => t.reservada).map((t) => t.nombre),
+            columnas: tablas
+              .filter((t) => !t.reservada)
+              .flatMap((t) =>
+                t.columnas.filter((c) => c.reservada && !c.credencial).map((c) => `${t.nombre}.${c.nombre}`),
+              )
+              .sort(),
+          }),
+      ...(credenciales.length > 0 ? { credenciales } : {}),
+    },
+  };
+  const handle = await open(path.join(destino, ARCHIVO_DE_MANIFIESTO), "w");
+  try {
+    await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
+  } finally {
+    await handle.close();
+  }
+  return manifiesto;
 }
 
 async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise<Tabla[]> {
@@ -238,7 +316,11 @@ async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise
       tablas.set(fila.tabla, tabla);
       claves.set(fila.tabla, []);
     }
-    tabla.columnas.push({ nombre: fila.columna, reservada: MARCA_DE_RESERVADO.test(fila.comentario_columna ?? "") });
+    tabla.columnas.push({
+      nombre: fila.columna,
+      reservada: MARCA_DE_RESERVADO.test(fila.comentario_columna ?? ""),
+      credencial: MARCA_DE_CREDENCIAL.test(fila.comentario_columna ?? ""),
+    });
     if (fila.en_clave !== null) claves.get(fila.tabla)?.push([fila.en_clave, fila.columna]);
   }
   for (const tabla of tablas.values()) {
@@ -262,6 +344,17 @@ function marcarReservados(tablas: Tabla[], reservados: OpcionesComunes["reservad
     const encontrada = porNombre.get(tabla ?? "")?.columnas.find((c) => c.nombre === columna);
     if (!encontrada) throw new ErrorDeExportacion(`La columna reservada "${nombre}" no existe en el esquema`);
     encontrada.reservada = true;
+  }
+  return tablas;
+}
+
+function marcarCredenciales(tablas: Tabla[], credenciales: OpcionesComunes["credenciales"]): Tabla[] {
+  const porNombre = new Map(tablas.map((t) => [t.nombre, t]));
+  for (const nombre of credenciales ?? []) {
+    const [tabla, columna] = nombre.split(".");
+    const encontrada = porNombre.get(tabla ?? "")?.columnas.find((c) => c.nombre === columna);
+    if (!encontrada) throw new ErrorDeExportacion(`La columna de credenciales "${nombre}" no existe en el esquema`);
+    encontrada.credencial = true;
   }
   return tablas;
 }
