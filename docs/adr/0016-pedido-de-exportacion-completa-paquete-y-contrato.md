@@ -1,6 +1,6 @@
 # 0016. Exportación completa: en qué paquete viven el pedido y el contrato del trabajo
 
-Estado: Propuesta · Fecha: 2026-11-30 · Origen: revisión de la PR #143 (T1-123), T1-61 y T1-126 (bloqueadas) · Decide: una persona (revisable con un ADR nuevo)
+Estado: Aceptada (opción A) · Fecha: 2026-11-30 · Origen: revisión de la PR #143 (T1-123), T1-61 y T1-126 (bloqueadas) · Decide: una persona (revisable con un ADR nuevo)
 
 ## Contexto
 
@@ -31,9 +31,28 @@ En el relevamiento, 9.2.6 cae en M16 («plataforma TI»), que en el código se r
 - `apps/worker` usa la capa de aplicación del módulo (marcar en curso, listo o fallido) con `crm_app`; nunca escribe la tabla directo.
 - Grants: `crm_app` tiene `select, insert, update` en la tabla del pedido (sin `delete`); `crm_exportacion` la lee por el paso de T1-124 como a cualquier otra.
 
-## Consecuencias (si se acepta A)
+## Decisión
 
-- Tarea nueva en `modulos/exportacion` (la abre el orquestador): esquema, dominio con la regla de cuatro ojos, capa de aplicación, rutas y `contratos.ts`. T1-61 y T1-126 suman esa tarea a `depende` y vuelven a `lista`.
+**A.** La eligió Lorenzo el 2026-11-30 (lo comunicó por la sesión de revisión; queda firme al integrar la PR de T1-146, que integra una persona). Motivos: es la opción más conservadora y reversible de la tabla; no cambia el alcance de ningún paquete existente ni abre un ciclo de dependencias; las escrituras del pedido pasan por `aplicacion/` con auditoría y outbox como en todo módulo; y el aviso al worker sale por outbox en la misma transacción que la aprobación, así que no hay pedido aprobado sin trabajo ni trabajo sin pedido aprobado (ADR 0003).
+
+Precisiones de la decisión:
+
+- Módulo `modulos/exportacion` (`@crm/exportacion`, esquema `exportacion`). Estados del pedido: `pedido`, `aprobado`, `rechazado`, `en-curso`, `listo`, `fallido` y `vencido`, con las transiciones válidas solamente; la base (`check` y trigger) impide que quien pidió apruebe o rechace y que el estado vuelva atrás.
+- Evento `exportacion.pedido-aprobado`, versión 1, payload `{ pedidoId }`, con su esquema de validación en `contratos.ts`. Lo publica la aprobación por outbox en la misma transacción. En `apps/worker` un suscriptor de ese evento encola el trabajo pg-boss `exportacion.completa` (`{ pedidoId }`, `singletonKey` igual al `pedidoId`, vencimiento mayor a los 900 s por omisión de pg-boss) y la tarea lo atiende.
+- Las rutas HTTP (pedir, aprobar, rechazar, consultar, listar los pendientes de la empresa y descargar) viven en el plugin del módulo; `apps/api` solo lo monta y le pasa sus dependencias (base, almacén de exportaciones, reloj), sin repetir reglas.
+- El avance del pedido por el trabajo (en curso, listo, fallido, vencido) también es capa de aplicación del módulo; `apps/worker` la llama con `crm_app` y nunca escribe la tabla directo.
+
+Tareas que la implementan:
+
+- T1-147 (`modulos/exportacion`): esqueleto del módulo, `SPEC.md`, migraciones con el esquema y la tabla del pedido, dominio de estados y cuatro ojos, controles de la base y contrato del evento.
+- T1-148 (`modulos/exportacion`): casos de uso y rutas de pedir, aprobar, rechazar y consultar; la aprobación publica el evento en su transacción.
+- T1-149 (`modulos/exportacion`): avance del pedido por el trabajo (en curso, listo, fallido, vencido) y la descarga por URL firmada.
+- T1-126 (`apps/worker`) y T1-61 (`apps/api`) suman T1-149 a `depende` y vuelven a `lista`.
+
+## Consecuencias
+
+- Tareas nuevas en `modulos/exportacion` (T1-147, T1-148 y T1-149, encadenadas): esquema, dominio con la regla de cuatro ojos, capa de aplicación, rutas y `contratos.ts`. T1-61 y T1-126 suman T1-149 a `depende` y vuelven a `lista`.
 - T1-61 pasa a montar las rutas del módulo en `apps/api` y a probar el flujo de punta a punta; sus criterios de autorización siguen iguales, pero los cumple el módulo.
-- `docs/arquitectura.md` suma el módulo a la estructura (archivo de la arquitectura, lo hace la misma tarea o una persona).
+- `docs/arquitectura.md` suma el módulo a la estructura (lo hace T1-147).
+- `infra/`, `docker-compose.yml` y CI (archivos de control, una persona) siguen debiendo `DATABASE_URL_EXPORTACION` del ADR 0015; pendiente en `plan/decisiones.md`.
 - Cuándo revisar: si aparece otro pedido de exportación grande (expediente para la JST, REQ-SUC con datos reservados, período de STC) que convenga llevar por el mismo flujo con aprobación; entonces el módulo podría crecer a «entregas de datos».
