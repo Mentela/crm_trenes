@@ -15,9 +15,9 @@ Hoy no se puede registrar desde la pantalla un aviso sin conductor o sin jefe de
 
 ## Criterio de aceptación
 
-- `POST /sucesos` acepta `conductor` y `jefeTren` como objeto, ausentes o `null`, y `null` vale lo mismo que ausente: no se guarda ninguna fila de persona reservada (Ley 25.326) ni se exige el dato. El aviso inicial no pide esos datos entre los once mínimos (contrato 24.3.1; REQ-SUC-001), así que faltar no es error. OpenAPI al día (`type: ["object", "null"]` o `anyOf` con `null`, sin aflojar `additionalProperties: false` del objeto).
+- `POST /sucesos` acepta `conductor` y `jefeTren` como objeto, ausentes o `null`, y `null` vale lo mismo que ausente: no se guarda ninguna fila de persona reservada (Ley 25.326) y el alta no da 400. «Conductor y jefe de tren» es uno de los once datos mínimos (REQ-SUC-001; contrato 24.3.1): con `null`, el dato queda listado como faltante en el suceso, igual que si se omite, y sigue frenando el pase a «informado» mientras falte sin «no aplica» con fundamento (el faltante tiene multa, anexo IV 5.2). OpenAPI al día (`type: ["object", "null"]` o `anyOf` con `null`, sin aflojar `additionalProperties: false` del objeto).
 - Si en algún otro endpoint del módulo se reusa el esquema `persona` con la misma semántica (actualización del suceso, por ejemplo), recibe el mismo trato; si no, queda igual.
-- Tests HTTP con REQ-SUC-001 en el título: alta con `conductor: null` y `jefeTren: null` responde 201 y no guarda persona; alta con objeto sigue guardándola; un objeto con una propiedad extra sigue dando 400. Un test de `cuerpoDelAviso` + esquema (validar el cuerpo que arma la pantalla con un formulario sin conductor contra el esquema de la ruta) para que no vuelvan a divergir.
+- Tests HTTP con REQ-SUC-001 en el título: alta con `conductor: null` y `jefeTren: null` responde 201, no guarda persona y deja «conductor y jefe de tren» entre los faltantes del suceso (igual que omitirlos), que siguen frenando el pase a «informado»; alta con objeto sigue guardándola; un objeto con una propiedad extra sigue dando 400. Un test de `cuerpoDelAviso` + esquema (validar el cuerpo que arma la pantalla con un formulario sin conductor contra el esquema de la ruta) para que no vuelvan a divergir.
 - Ningún test existente se edita para que pase. `pnpm verificar` pasa.
 
 ## Fuentes
