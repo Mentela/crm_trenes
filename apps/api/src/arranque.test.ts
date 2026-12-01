@@ -1,8 +1,13 @@
 // Arranque de la API: el proceso real (servidor.ts) y la función que arma todo (iniciarApi).
 import { type ChildProcess, spawn } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
+import type { Usuario } from "@crm/identidad";
+import { claimsDe, crearEmisorDePrueba, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
@@ -179,6 +184,122 @@ describe("iniciarApi", () => {
     const respuesta = await fetch(`${api.url}/api/sucesos`);
     expect(respuesta.status).toBe(401);
     expect(respuesta.headers.get("content-type")).toContain("application/problem+json");
+  }, 60_000);
+
+  it("REQ-PLA-006: con la empresa concesionaria, un token de administración de la concesionaria entra y uno de otra empresa no", async () => {
+    base = await crearBaseDePrueba();
+    const emisor = await crearEmisorDePrueba();
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.url),
+      log: crearLog("silent"),
+      modulos: [exportacion],
+      // Sin `verificar`: el arranque arma el verificador del realm; los tests solo cambian de dónde salen las claves.
+      clavesDelRealm: emisor.claves,
+      empresaConcesionaria: "concesionaria",
+    });
+
+    const deLaConcesionaria = await pedirConToken(api, await emisor.tokenDe(administradorDe("concesionaria")));
+    expect(deLaConcesionaria.status).toBe(200);
+
+    const deOtraEmpresa = await pedirConToken(api, await emisor.tokenDe(administradorDe("via-norte")));
+    expect(deOtraEmpresa.status).toBe(403);
+    expect(await deOtraEmpresa.json()).toMatchObject({ codigo: "rol-reservado-no-habilitado" });
+  }, 60_000);
+
+  it("REQ-PLA-006: sin la empresa concesionaria, el arranque rechaza todo token con un rol reservado (403, no 401)", async () => {
+    base = await crearBaseDePrueba();
+    const emisor = await crearEmisorDePrueba();
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.url),
+      log: crearLog("silent"),
+      modulos: [exportacion],
+      clavesDelRealm: emisor.claves,
+    });
+
+    const respuesta = await pedirConToken(api, await emisor.tokenDe(administradorDe("concesionaria")));
+    expect(respuesta.status).toBe(403);
+    expect(await respuesta.json()).toMatchObject({ codigo: "rol-reservado-no-habilitado" });
+  }, 60_000);
+});
+
+const exportacion: FastifyPluginAsync = async (app) => {
+  app.get("/api/exportacion", { config: { permiso: { rol: "administracion", recurso: "exportacion" } } }, async () => ({
+    ok: true,
+  }));
+};
+
+const administradorDe = (empresa: string): Usuario => ({
+  ...USUARIOS_DE_EJEMPLO.concesionario,
+  empresa,
+  roles: ["concesionario", "administracion"],
+});
+
+const pedirConToken = (destino: Api, token: string, ruta = "/api/exportacion") =>
+  fetch(`${destino.url}${ruta}`, { headers: { authorization: `Bearer ${token}` } });
+
+/**
+ * Un realm mínimo para el proceso real: sirve su JWKS por HTTP y firma access tokens RS256 como Keycloak. Con
+ * node:crypto, porque el emisor de prueba de @crm/identidad no expone la clave pública para publicarla.
+ */
+async function realmPorHttp() {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwks = JSON.stringify({
+    keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }],
+  });
+  const servidor = createServer((_pedido, respuesta) => {
+    respuesta.writeHead(200, { "content-type": "application/json" }).end(jwks);
+  });
+  servidor.listen(0, "127.0.0.1");
+  await once(servidor, "listening");
+  const { port } = servidor.address() as AddressInfo;
+  const emisor = `http://127.0.0.1:${port}/realms/crm`;
+  const enBase64 = (valor: unknown) => Buffer.from(JSON.stringify(valor)).toString("base64url");
+  const tokenDe = (usuario: Usuario) => {
+    const ahora = Math.floor(Date.now() / 1000);
+    const contenido = `${enBase64({ alg: "RS256", kid: "k1", typ: "JWT" })}.${enBase64({
+      ...claimsDe(usuario),
+      iss: emisor,
+      aud: "crm-api",
+      typ: "Bearer",
+      iat: ahora,
+      exp: ahora + 300,
+    })}`;
+    return `${contenido}.${sign("sha256", Buffer.from(contenido), privateKey).toString("base64url")}`;
+  };
+  return { emisor, tokenDe, cerrar: () => new Promise<void>((listo) => servidor.close(() => listo())) };
+}
+
+describe("proceso de la API y la empresa concesionaria", () => {
+  it("REQ-PLA-006: el proceso pasa CONCESION_EMPRESA al verificador: la administración de esa empresa entra y la de otra no", async () => {
+    base = await crearBaseDePrueba();
+    const realm = await realmPorHttp();
+    try {
+      const { salida } = lanzar({
+        DATABASE_URL: base.url,
+        PUERTO_API: "0",
+        HOST_API: "127.0.0.1",
+        LOG_LEVEL: "info",
+        OIDC_EMISOR: realm.emisor,
+        OIDC_AUDIENCIA: "crm-api",
+        CONCESION_EMPRESA: "trenes-del-litoral",
+      });
+      await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+        timeout: 45_000,
+        interval: 200,
+      });
+      const linea = salida.stdout.split("\n").find((l) => l.includes("api escuchando"));
+      const { url } = JSON.parse(linea ?? "{}") as { url: string };
+      const pedir = (token: string) => fetch(`${url}/red/ramales`, { headers: { authorization: `Bearer ${token}` } });
+
+      const deLaConcesionaria = await pedir(realm.tokenDe(administradorDe("trenes-del-litoral")));
+      expect(deLaConcesionaria.status).toBe(200);
+
+      const deOtraEmpresa = await pedir(realm.tokenDe(administradorDe("concesionaria")));
+      expect(deOtraEmpresa.status).toBe(403);
+      expect(await deOtraEmpresa.json()).toMatchObject({ codigo: "rol-reservado-no-habilitado" });
+    } finally {
+      await realm.cerrar();
+    }
   }, 60_000);
 });
 
