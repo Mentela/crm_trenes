@@ -143,8 +143,7 @@ async function comparar(aviso: unknown) {
 
 /**
  * Lo que manda la pantalla del aviso nuevo (`cuerpoDelAviso` del módulo) con los once datos cargados. Sin conductor o
- * jefe de tren la pantalla manda `null`, y el esquema de la API real lo rechaza con 400: la API de prueba hace lo mismo
- * (el caso está abajo), y la corrección del módulo es T1-165. Para los demás casos el campo va ausente.
+ * jefe de tren la pantalla manda `null`, que la API real acepta como ausente desde T1-173 (los casos están abajo).
  */
 const aviso = (cambios: Record<string, unknown> = {}) => ({
   linea: "belgrano",
@@ -237,12 +236,95 @@ describe("API de sucesos de prueba: la regla de los once datos es la del módulo
     expect(await comparar(aviso({ jefeTren: undefined }))).toEqual({ estado: 201, datosFaltantes: ["conductor"] });
   });
 
-  it("REQ-SUC-001: el conductor o el jefe de tren en null, como los manda hoy la pantalla vacíos, los rechazan las dos con 400", async () => {
-    // Lo que sale de `cuerpoDelAviso` sin conductor ni jefe de tren: el esquema real (`persona`) no acepta `null`.
-    expect(await comparar(aviso({ conductor: null, jefeTren: null }))).toMatchObject({ estado: 400 });
-    expect(await comparar(aviso({ conductor: null }))).toMatchObject({ estado: 400 });
-    expect(await comparar(aviso({ jefeTren: null }))).toMatchObject({ estado: 400 });
-    expect(await comparar(aviso({ conductor: "Juan Pérez" }))).toMatchObject({ estado: 400 });
+  it("REQ-SUC-001: el conductor o el jefe de tren en null, como los manda la pantalla vacíos, las dos los registran como faltantes", async () => {
+    // T1-173: `null` vale lo mismo que ausente; el dato 3 de los once queda faltante (contrato 24.3.1).
+    for (const cambios of [{ conductor: null, jefeTren: null }, { conductor: null }, { jefeTren: null }]) {
+      expect(await comparar(aviso(cambios))).toEqual({ estado: 201, datosFaltantes: ["conductor"] });
+    }
+    expect(
+      await comparar(aviso({ conductor: null, noAplica: [{ dato: "conductor", fundamento: "Sin datos" }] })),
+    ).toEqual({ estado: 201, datosFaltantes: [] });
+  });
+
+  it("REQ-SUC-001: el conductor o el jefe de tren con propiedades extra: las dos las descartan y cuentan lo declarado", async () => {
+    // Fastify valida con `removeAdditional`: el documento o el contacto no llegan, y el nombre o el legajo siguen valiendo.
+    expect(
+      await comparar(
+        aviso({
+          conductor: { nombre: "Juan Pérez", documento: "20111222" },
+          jefeTren: { legajo: "L-5678", contacto: "x" },
+        }),
+      ),
+    ).toEqual({ estado: 201, datosFaltantes: [] });
+    expect(await comparar(aviso({ conductor: { documento: "20111222" } }))).toEqual({
+      estado: 201,
+      datosFaltantes: ["conductor"],
+    });
+  });
+
+  it("REQ-SUC-001: el conductor o el jefe de tren que no es objeto ni se convierte a null lo rechazan las dos con 400", async () => {
+    // Un arreglo no se desenvuelve a un objeto ni a null: solo a lo que se convierte (los casos de abajo).
+    for (const persona of ["Juan Pérez", 7, true, ["Juan Pérez"], [], [1, 2], [{ nombre: "Juan" }], [null]]) {
+      for (const campo of ["conductor", "jefeTren"]) {
+        expect(await comparar(aviso({ [campo]: persona }))).toMatchObject({ estado: 400 });
+      }
+    }
+    // El primer error corta, en el orden del esquema: el conductor antes que el jefe de tren.
+    expect(await comparar(aviso({ conductor: "Juan", jefeTren: 7 }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ conductor: { nombre: { de: "x" } } }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ jefeTren: { legajo: "L".repeat(41) } }))).toMatchObject({ estado: 400 });
+  });
+
+  it('REQ-SUC-001: por la coerción del esquema "", 0 y false valen null en las dos, y el nombre o el legajo se pasan a texto', async () => {
+    for (const persona of ["", 0, false, [""], [0], [false]]) {
+      expect(await comparar(aviso({ conductor: persona }))).toEqual({ estado: 201, datosFaltantes: ["conductor"] });
+    }
+    expect(await comparar(aviso({ conductor: { nombre: [null], legajo: [""] } }))).toEqual({
+      estado: 201,
+      datosFaltantes: ["conductor"],
+    });
+    expect(await comparar(aviso({ conductor: { nombre: 7, legajo: false } }))).toEqual({
+      estado: 201,
+      datosFaltantes: [],
+    });
+  });
+
+  it("REQ-SUC-001: «no aplica» con un dato que no es de los once lo rechazan las dos con 400 del esquema", async () => {
+    expect(await comparar(aviso({ noAplica: [{ dato: "desconocido", fundamento: "No corresponde" }] }))).toMatchObject({
+      estado: 400,
+    });
+    const segunda = aviso({
+      tren: null,
+      noAplica: [
+        { dato: "tren", fundamento: "Sin tren" },
+        { dato: "Tren", fundamento: "Sin tren" },
+      ],
+    });
+    expect(await comparar(segunda)).toMatchObject({ estado: 400 });
+    // El resto del esquema de la marca: obligatorias, objeto, hasta once; el fundamento se convierte a texto.
+    for (const noAplica of [
+      [{ dato: "tren" }],
+      [{ fundamento: "x" }],
+      [null],
+      "tren",
+      { dato: "tren" },
+      [{ dato: {} }],
+    ]) {
+      expect(await comparar(aviso({ tren: null, noAplica }))).toMatchObject({ estado: 400 });
+    }
+    const doce = Array.from({ length: 12 }, () => ({ dato: "clima", fundamento: "Túnel" }));
+    expect(await comparar(aviso({ noAplica: doce }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ tren: null, noAplica: [{ dato: "tren", fundamento: null }] }))).toMatchObject({
+      estado: 422,
+    });
+    expect(await comparar(aviso({ tren: null, noAplica: [{ dato: ["tren"], fundamento: 7, otra: 1 }] }))).toEqual({
+      estado: 201,
+      datosFaltantes: [],
+    });
+    // El esquema corta antes que la regla: con el alta incompleta, el 400 gana al 422.
+    expect(await comparar(aviso({ km: null, noAplica: [{ dato: "nada", fundamento: "" }] }))).toMatchObject({
+      estado: 400,
+    });
   });
 
   it("REQ-SUC-001: «no aplica» para la fecha y hora o para el lugar lo rechazan las dos", async () => {
