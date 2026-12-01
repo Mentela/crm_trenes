@@ -11,6 +11,11 @@ type Props = {
   inicio: Date;
   vence: Date;
   cumplido?: Date | null;
+  /**
+   * Desde cuándo está «por vencer» según el módulo dueño del plazo (el `avisoDesde` de su API), para que la
+   * cinta coincida con la insignia. Fuera del plazo se acota; si falta, el último cuarto del plazo.
+   */
+  avisoDesde?: Date | null;
   /** Para fijar la hora (tests, documentos); si falta, el reloj corre solo cada 30 s. */
   ahora?: Date;
   /** Qué lo cumple, cuándo vence o la exposición de referencia: va en una línea debajo. */
@@ -24,9 +29,22 @@ type Props = {
  * y la cifra tabular alineada a la derecha. El estado se lee en palabras («restan», «vencido hace»),
  * no solo en el color de la cinta.
  */
-export function RelojDePlazo({ nombre, norma, inicio, vence, cumplido, ahora, pie, compacto = false }: Props) {
+export function RelojDePlazo({
+  nombre,
+  norma,
+  inicio,
+  vence,
+  cumplido,
+  avisoDesde,
+  ahora,
+  pie,
+  compacto = false,
+}: Props) {
   const reloj = useAhora(30_000, ahora === undefined && !cumplido);
-  const vista = estadoDePlazo({ inicio, vence, cumplido: cumplido ?? null }, ahora ?? reloj);
+  const vista = estadoDePlazo(
+    { inicio, vence, cumplido: cumplido ?? null, avisoDesde: avisoDesde ?? null },
+    ahora ?? reloj,
+  );
   const instante = cumplido ?? vence;
   const clases = ["reloj", `reloj--${vista.estado}`, compacto ? "reloj--compacto" : ""].filter(Boolean).join(" ");
 

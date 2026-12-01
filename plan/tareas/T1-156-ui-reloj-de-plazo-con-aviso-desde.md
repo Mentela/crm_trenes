@@ -3,7 +3,7 @@ id: T1-156
 titulo: UI: el reloj de plazo acepta el inicio del aviso para que coincida con el estado que calcula el módulo
 etapa: 1
 modulo: plataforma/ui
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -29,3 +29,8 @@ Cerrar lo que encontró la revisión de la PR #163 (tablero de sucesos). `RelojD
 ## Notas
 
 - Creada por T1-150 (2026-12-01). No había otra tarea de `plataforma/ui` sobre el estado de `RelojDePlazo`. El tablero la usa en T1-153.
+- Hecho (2026-12-01). Se eligió la prop opcional `avisoDesde?: Date | null` (en `RelojDePlazo` y en `Plazo` de `estadoDePlazo`) y no un `estado` externo: con el instante de aviso la cinta, la cifra, la leyenda y la clase salen de un solo cálculo (`estadoDePlazo`), así que no pueden contradecirse, y el reloj sigue pasando solo a «por vencer» cuando corre con `useAhora`; un `estado` externo quedaría congelado entre refrescos del tablero y permitiría combinar una cifra «vencido hace» con una cinta de otro estado.
+- Regla: si viene `avisoDesde`, el reloj está «por vencer» desde ese instante exacto (`ahora >= avisoDesde`, igual que `estadoDelReloj` del tablero); se acota a `[inicio, vence]`; nulo o fecha inválida → último cuarto (comportamiento anterior, sin cambios en los tests existentes).
+- Tests: `plataforma/ui/src/logica/plazo.test.ts` (instante exacto, prioridad sobre la fracción, acotado antes del inicio y después del vencimiento, nulo/inválido, cumplido y vencido intactos) y `plataforma/ui/src/componentes/panel-y-reloj.test.tsx` (jsdom: clase, cifra, leyenda y avance cambian juntos; sin aviso, igual que antes; aviso fuera del plazo no rompe).
+- Diferencia que queda fuera de alcance (otro módulo): el tablero da «vencido» con `ahora > vence` y `estadoDePlazo` con `ahora >= vence`; en el milisegundo exacto del vencimiento la insignia dice «por vencer» y la cinta «vencido». Si importa, va en una tarea de `modulos/sucesos` (T1-153 conecta el tablero).
+- Sin pantallas tocadas en `apps/web` ni `modulos/*/src/web`: no aplica e2e. La revisión se hizo en la misma sesión con los criterios de `revisor-codigo` y `revisor-ui` (no había herramienta de subagentes disponible); hallazgo corregido: una fecha inválida en `avisoDesde` dejaba el reloj siempre «corriendo».
