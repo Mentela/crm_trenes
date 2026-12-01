@@ -7,6 +7,11 @@ import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type {
+  CanalDeComunicacion,
+  PapelDelDestino,
+  TipoDeComunicacionConConstancia,
+} from "./dominio/comunicaciones.ts";
 import type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
@@ -75,6 +80,7 @@ export const EVENTOS_DE_SUCESOS = {
   demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
+  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
 } as const;
 
 /**
@@ -613,3 +619,23 @@ export type DatosAlertaDeRemision = {
 };
 
 export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;
+
+/**
+ * `sucesos.comunicacion-enviada` (T1-73; REQ-SUC-006, REQ-SUC-026 y REQ-SUC-028): la comunicación con constancia salió
+ * a todos sus destinos (hecho relevante al Concedente y a la CNRT; arrollamiento al registro de la CNRT y a la ART;
+ * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios ni el texto: solo su huella.
+ */
+export type DatosComunicacionEnviada = Recurso & {
+  tipo: TipoDeComunicacionConConstancia;
+  comunicaciones: { comunicacionId: string; destino: Destino; papel: PapelDelDestino }[];
+  canal: CanalDeComunicacion;
+  /** ISO 8601. */
+  enviadaEn: string;
+  /** SHA-256 del texto enviado: la constancia. */
+  huella: string;
+  /** Vencimiento del reloj que cumple (hecho relevante) y si salió a tiempo; null sin reloj. */
+  vence: string | null;
+  enPlazo: boolean | null;
+};
+
+export type EventoComunicacionEnviada = Evento<"sucesos.comunicacion-enviada", DatosComunicacionEnviada>;
