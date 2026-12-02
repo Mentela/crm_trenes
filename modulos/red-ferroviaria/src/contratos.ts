@@ -14,6 +14,7 @@ import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/des
 import type {
   ElementoDeLaRed,
   FuenteDelRelevamiento,
+  MotivoDeCorreccionNoAplicada,
   TipoDeDiscrepancia,
   TipoDeElemento,
 } from "./dominio/inventarioDeInicio.ts";
@@ -87,12 +88,15 @@ export type {
   ElementoDeLaRed,
   FotoDelRelevamiento,
   FuenteDelRelevamiento,
+  MotivoDeCorreccionNoAplicada,
   TipoDeDiscrepancia,
   TipoDeElemento,
 } from "./dominio/inventarioDeInicio.ts";
 export {
   ATRIBUTOS_COMPARABLES,
   CAPAS_DEL_INVENTARIO,
+  DIAS_DEL_INFORME_INICIAL,
+  MOTIVOS_DE_CORRECCION_NO_APLICADA,
   TIPOS_DE_DISCREPANCIA,
   TIPOS_DE_ELEMENTO,
 } from "./dominio/inventarioDeInicio.ts";
@@ -1097,6 +1101,12 @@ export type CorreccionEnLaLineaDeBase = UbicacionDelElemento & {
   relevadoEl: FechaCivil;
 };
 
+/**
+ * Una corrección del informe inicial que no entró en la línea de base y por qué: relevada después del plazo del
+ * informe inicial, hecha sobre un valor que no es el del acta de TdP o con un valor que no se puede comparar.
+ */
+export type CorreccionNoAplicadaEnLaLineaDeBase = CorreccionEnLaLineaDeBase & { motivo: MotivoDeCorreccionNoAplicada };
+
 /** La comparación del inventario de inicio con la red a una fecha (REQ-RED-022; contrato 9.6.7; circular 5, C125). */
 export type ComparacionConElInventarioDeInicio = {
   linea: string;
@@ -1106,6 +1116,8 @@ export type ComparacionConElInventarioDeInicio = {
   empeorados: AtributoEmpeorado[];
   /** Las correcciones del informe inicial que reemplazaron un valor del acta en la línea de base. */
   correcciones: CorreccionEnLaLineaDeBase[];
+  /** Las correcciones del informe inicial que no entraron en la línea de base, con su motivo, para el asesor. */
+  correccionesNoAplicadas: CorreccionNoAplicadaEnLaLineaDeBase[];
   /** Los elementos del inventario que ya no rigen en la fecha (desafectados o dados de baja). */
   sinVigencia: UbicacionDelElemento[];
 };

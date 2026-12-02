@@ -604,3 +604,103 @@ describe("comparación con el informe inicial", () => {
     ).toEqual([]);
   });
 });
+
+describe("línea de base acotada al informe inicial", () => {
+  it("REQ-RED-022: solo entran en la línea de base las correcciones del valor que congeló el acta y con un valor comparable; pasados 120 días de la TdP no se asienta ninguna", async () => {
+    // Urquiza: un tramo en operación que pasa a la demanda antes de la TdP; el acta congela «a-la-demanda».
+    const tramoId = (
+      await registrarTramo(
+        base.db,
+        {
+          ramal: "u1",
+          kmDesde: 0,
+          kmHasta: 10,
+          origen: { tipo: "anexo-i", linea: "urquiza", pagina: 30, fila: 1 },
+          vigenteDesde: "2026-01-01",
+        },
+        ACTOR,
+      )
+    ).tramoId;
+    await situacion(tramoId, "en-operacion", "2026-01-01");
+    await situacion(tramoId, "a-la-demanda", "2027-01-15");
+    const correccion = (cambios: Record<string, unknown>) =>
+      discrepancia({
+        linea: "urquiza",
+        elemento: { tipo: "tramo", id: tramoId },
+        atributo: "situacion",
+        fuente: { acta: "Acta de relevamiento conjunto Urquiza 1/2027", fotos: [] },
+        ...cambios,
+      });
+    // Relevada sobre «en-operacion»: la red cambió antes de la TdP y el acta congeló otro valor.
+    const sobreOtroValor = await registrarDiscrepancia(
+      base.db,
+      correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-01-10" }),
+      ACTOR,
+      relojDel("2027-02-12"),
+    );
+    await registrarActaDeTdP(
+      base.db,
+      { linea: "urquiza", fechaDeTdP: TDP, acta: "Acta TdP Urquiza" },
+      ACTOR,
+      relojDel(TDP),
+    );
+
+    // Un valor que no se puede ordenar apagaría el control del escudo de los 2 primeros años sobre el tramo.
+    for (const valorNuevo of ["Sin-Operacion", { situacion: "sin-operacion" }]) {
+      expect(
+        await errorDe(
+          registrarDiscrepancia(
+            base.db,
+            correccion({ valorNuevo, relevadoEl: "2027-03-10" }),
+            ACTOR,
+            relojDel("2027-03-10"),
+          ),
+        ),
+      ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "valorNuevo" }] });
+    }
+    const valida = await registrarDiscrepancia(
+      base.db,
+      correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-03-10" }),
+      ACTOR,
+      relojDel("2027-03-10"),
+    );
+
+    // El tramo se clausura después de la TdP. Una «corrección» cargada tarde, con la fecha de la TdP, borraría el
+    // deterioro: pasados 120 días de la TdP está fuera de término aunque el cierre no se haya registrado.
+    await situacion(tramoId, "clausurado-definitivo", "2027-08-01");
+    const tarde = await errorDe(
+      registrarDiscrepancia(
+        base.db,
+        correccion({ valorNuevo: "clausurado-definitivo", relevadoEl: TDP }),
+        ACTOR,
+        relojDel("2027-06-30"),
+      ),
+    );
+    expect(tarde).toMatchObject({ codigo: "fuera-de-termino", estado: 422 });
+    expect(tarde.message).toContain("2027-06-29");
+
+    const comparacion = await compararConElInventarioDeInicio(base.db, { linea: "urquiza", fecha: "2027-12-31" });
+    expect(comparacion.empeorados.map((e) => [e.clave, e.atributo, e.inicial, e.actual, e.desde])).toEqual([
+      [`tramo/${tramoId}`, "situacion", "sin-operacion", "clausurado-definitivo", "2027-08-01"],
+    ]);
+    expect(comparacion.correcciones.map((c) => [c.discrepanciaId, c.valorDelActa, c.valorRelevado])).toEqual([
+      [valida.discrepanciaId, "a-la-demanda", "sin-operacion"],
+    ]);
+    expect(comparacion.correccionesNoAplicadas).toEqual([
+      {
+        clave: `tramo/${tramoId}`,
+        tipo: "tramo",
+        id: tramoId,
+        ramal: "u1",
+        kmDesde: 0,
+        kmHasta: 10,
+        atributo: "situacion",
+        discrepanciaId: sobreOtroValor.discrepanciaId,
+        valorDelActa: "a-la-demanda",
+        valorRelevado: "sin-operacion",
+        relevadoEl: "2027-01-10",
+        motivo: "otro-valor-del-acta",
+      },
+    ]);
+  });
+});

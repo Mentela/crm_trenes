@@ -5,7 +5,9 @@ import {
   claveDeElemento,
   type ElementoDeLaRed,
   empeoramientos,
+  erroresDelValorCorregido,
   esPeor,
+  finDelInformeInicial,
   inicioDelEmpeoramiento,
   lineaDeBase,
   validarActaDeTdP,
@@ -188,6 +190,129 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
       elemento("obra-de-arte", "4", { calificacion: "bueno" }),
     ];
     expect(empeoramientos(base.elementos, actual).empeorados).toEqual([]);
+  });
+
+  it("REQ-RED-022: una corrección con un valor que no se puede ordenar no apaga el control de ese atributo: queda fuera de la línea de base", () => {
+    const clase = { recibida: "III", actual: "III", exigida: "IV" };
+    const inicial = [
+      elemento("obra-de-arte", "4", { calificacion: "bueno" }),
+      elemento("segmento-de-capa", "5", { clase, velocidad: { kmPorHora: 60 } }),
+    ];
+    const correcciones = [
+      {
+        discrepanciaId: "1",
+        clave: "obra-de-arte/4",
+        atributo: "calificacion",
+        valorNuevo: "Regular",
+        relevadoEl: "2027-02-10",
+      },
+      {
+        discrepanciaId: "2",
+        clave: "segmento-de-capa/5",
+        atributo: "clase",
+        valorNuevo: "II",
+        relevadoEl: "2027-02-10",
+      },
+      {
+        discrepanciaId: "3",
+        clave: "segmento-de-capa/5",
+        atributo: "velocidad",
+        valorNuevo: 40,
+        relevadoEl: "2027-02-10",
+      },
+    ];
+    const base = lineaDeBase(inicial, correcciones);
+    expect(base.elementos).toEqual(inicial);
+    expect(base.aplicadas).toEqual([]);
+    expect(base.noAplicadas.map((c) => [c.discrepanciaId, c.motivo])).toEqual([
+      ["1", "valor-no-comparable"],
+      ["2", "valor-no-comparable"],
+      ["3", "valor-no-comparable"],
+    ]);
+    const actual = [
+      elemento("obra-de-arte", "4", { calificacion: "malo" }),
+      elemento("segmento-de-capa", "5", { clase: { ...clase, actual: "II" }, velocidad: { kmPorHora: 40 } }),
+    ];
+    expect(empeoramientos(base.elementos, actual).empeorados.map((e) => `${e.clave}:${e.atributo}`)).toEqual([
+      "obra-de-arte/4:calificacion",
+      "segmento-de-capa/5:clase",
+      "segmento-de-capa/5:velocidad",
+    ]);
+  });
+
+  it("REQ-RED-022: solo entra la corrección del valor que congeló el acta y relevada dentro del plazo del informe inicial", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    const correccion = {
+      discrepanciaId: "1",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorNuevo: "senalizacion-pasiva",
+      relevadoEl: "2027-02-10",
+    };
+    // Relevada sobre «barrera-manual»: la red cambió antes de la TdP y el acta ya congeló otro valor.
+    const sobreOtroValor = lineaDeBase(inicial, [{ ...correccion, valorOriginal: "barrera-manual" }]);
+    expect(sobreOtroValor.elementos).toEqual(inicial);
+    expect(sobreOtroValor.noAplicadas).toEqual([
+      {
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        discrepanciaId: "1",
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+        relevadoEl: "2027-02-10",
+        motivo: "otro-valor-del-acta",
+      },
+    ]);
+    // Una anterior que sí corrige el valor del acta sigue rigiendo.
+    const conUnaValida = lineaDeBase(inicial, [
+      {
+        ...correccion,
+        discrepanciaId: "2",
+        valorNuevo: "fonoluminosa",
+        valorOriginal: "barrera-automatica",
+        relevadoEl: "2027-02-01",
+      },
+      { ...correccion, valorOriginal: "barrera-manual" },
+    ]);
+    expect(conUnaValida.elementos[0]?.atributos.proteccion).toBe("fonoluminosa");
+    // Contrato 6.1.1 y 6.3.5: pasado el plazo del informe inicial, una corrección no mueve la línea de base.
+    expect(finDelInformeInicial("2027-03-01")).toBe("2027-06-29");
+    const tarde = lineaDeBase(
+      inicial,
+      [{ ...correccion, valorOriginal: "barrera-automatica", relevadoEl: "2027-06-30" }],
+      { relevadasHasta: finDelInformeInicial("2027-03-01") },
+    );
+    expect(tarde.elementos).toEqual(inicial);
+    expect(tarde.noAplicadas.map((c) => c.motivo)).toEqual(["fuera-de-plazo"]);
+    const aTiempo = lineaDeBase(
+      inicial,
+      [{ ...correccion, valorOriginal: "barrera-automatica", relevadoEl: "2027-06-29" }],
+      { relevadasHasta: "2027-06-29" },
+    );
+    expect(aTiempo.aplicadas.map((c) => c.discrepanciaId)).toEqual(["1"]);
+  });
+
+  it("REQ-RED-023: el valor relevado de un atributo comparable es de su dominio y tiene la forma del que corrige", () => {
+    const clase = { recibida: "III", actual: "III", exigida: "IV" };
+    expect(erroresDelValorCorregido("obra-de-arte", "calificacion", "bueno", "regular")).toEqual([]);
+    expect(erroresDelValorCorregido("segmento-de-capa", "clase", clase, { ...clase, actual: "II" })).toEqual([]);
+    expect(erroresDelValorCorregido("segmento-de-capa", "velocidad", { kmPorHora: 60 }, { kmPorHora: 40 })).toEqual([]);
+    expect(erroresDelValorCorregido("paso-a-nivel", "senalP3", true, false)).toEqual([]);
+    for (const [tipo, atributo, original, nuevo] of [
+      ["obra-de-arte", "calificacion", "bueno", "Regular"],
+      ["obra-de-arte", "calificacion", "bueno", "excelente"],
+      ["segmento-de-capa", "clase", clase, "II"],
+      ["segmento-de-capa", "clase", clase, { actual: "II" }],
+      ["segmento-de-capa", "velocidad", { kmPorHora: 60 }, 40],
+      ["segmento-de-capa", "carga-por-eje", { toneladas: 20 }, { toneladas: "20" }],
+      ["paso-a-nivel", "senalP3", true, "si"],
+      ["tramo", "situacion", "en-operacion", "operativa"],
+    ] as const) {
+      expect(erroresDelValorCorregido(tipo, atributo, original, nuevo).map((e) => e.campo)).toEqual(["valorNuevo"]);
+    }
+    // Lo que no tiene orden, o un original sin dato, no se controla.
+    expect(erroresDelValorCorregido("segmento-de-capa", "superestructura", { riel: "54" }, "otro")).toEqual([]);
+    expect(erroresDelValorCorregido("obra-de-arte", "calificacion", null, "bueno")).toEqual([]);
   });
 });
 

@@ -23,6 +23,7 @@ import {
   type Conexion,
   type ContenidoDelInventarioDeInicio,
   type CorreccionEnLaLineaDeBase,
+  type CorreccionNoAplicadaEnLaLineaDeBase,
   type DiscrepanciaDelInformeInicial,
   type DiscrepanciasDelInformeInicial,
   EVENTOS_DE_RED_FERROVIARIA,
@@ -43,8 +44,10 @@ import {
   discrepanciaInvalida,
   type ElementoDeLaRed,
   empeoramientos,
+  erroresDelValorCorregido,
   esPeor,
   type FuenteDelRelevamiento,
+  finDelInformeInicial,
   fueraDeTermino,
   informeInicialInvalido,
   informeInicialYaCerrado,
@@ -350,10 +353,11 @@ async function correccionesDelInforme(conexion: Conexion, linea: string): Promis
     elemento_tipo: TipoDeElemento;
     elemento_id: string;
     atributo: string;
+    valor_original: unknown;
     valor_nuevo: unknown;
     relevado_el: string;
   }>`
-    select id::text as id, elemento_tipo, elemento_id::text as elemento_id, atributo, valor_nuevo,
+    select id::text as id, elemento_tipo, elemento_id::text as elemento_id, atributo, valor_original, valor_nuevo,
            relevado_el::text as relevado_el
       from red_ferroviaria.discrepancias_del_informe_inicial
      where linea = ${linea} and tipo = 'correccion'
@@ -364,15 +368,17 @@ async function correccionesDelInforme(conexion: Conexion, linea: string): Promis
     atributo: f.atributo,
     valorNuevo: f.valor_nuevo,
     relevadoEl: f.relevado_el,
+    valorOriginal: f.valor_original,
   }));
 }
 
 /**
  * Compara el inventario de inicio de la línea con la red que rige en `fecha` (REQ-RED-022; contrato 9.6.7; circular 5,
  * C125 (b): en los 2 primeros años solo se sanciona el deterioro de lo relevado). La línea de base es el acta de TdP
- * con las correcciones del informe inicial encima (contrato 6.1.4 a 6.1.6), que salen en `correcciones`. Por
- * elemento, qué atributo empeoró,
- * el valor inicial y el de la fecha, y desde cuándo rige peor; y qué elementos del inventario ya no rigen. Rechaza una
+ * con las correcciones del informe inicial encima (contrato 6.1.4 a 6.1.6), que salen en `correcciones`; las que no
+ * entran (relevadas pasados 120 días de la TdP, sobre otro valor que el del acta o con un valor que no se puede
+ * comparar) salen en `correccionesNoAplicadas` con su motivo. Por elemento, qué atributo empeoró, el valor inicial y
+ * el de la fecha, y desde cuándo rige peor; y qué elementos del inventario ya no rigen. Rechaza una
  * fecha inválida (`ubicacion-invalida`, 400), una línea sin inventario de inicio (404) y una fecha anterior a la TdP
  * (`comparacion-invalida`, 422).
  */
@@ -393,11 +399,16 @@ export async function compararConElInventarioDeInicio(
     });
   }
   // Contrato 6.1.4 a 6.1.6: el inventario inicial es el acta de TdP más el informe inicial; circular 5, C125 (b): lo
-  // relevado no es un deterioro. La huella sigue siendo la del acta: las correcciones se suman al comparar.
-  const { elementos: inicial, aplicadas } = lineaDeBase(
-    fila.contenido.elementos,
-    await correccionesDelInforme(conexion, fila.linea),
-  );
+  // relevado no es un deterioro. La huella sigue siendo la del acta: las correcciones se suman al comparar. Contrato
+  // 6.1.1 y 6.3.5: solo las relevadas dentro del plazo del informe inicial, sobre el valor que congeló el acta y con un
+  // valor comparable; las demás salen aparte (Interpretación: validar con el asesor).
+  const {
+    elementos: inicial,
+    aplicadas,
+    noAplicadas,
+  } = lineaDeBase(fila.contenido.elementos, await correccionesDelInforme(conexion, fila.linea), {
+    relevadasHasta: finDelInformeInicial(fila.fecha_de_tdp),
+  });
   const actual = await elementosDeLaRedALaFecha(conexion, { linea: fila.linea, fecha: consulta.fecha });
   const { empeorados, sinVigencia } = empeoramientos(inicial, actual);
   const porClave = new Map(inicial.map((e) => [e.clave, e]));
@@ -425,6 +436,17 @@ export async function compararConElInventarioDeInicio(
         valorDelActa: c.valorDelActa,
         valorRelevado: c.valorRelevado,
         relevadoEl: c.relevadoEl,
+      }),
+    ),
+    correccionesNoAplicadas: noAplicadas.map(
+      ({ clave, ...c }): CorreccionNoAplicadaEnLaLineaDeBase => ({
+        ...ubicacionDe(porClave.get(clave) as ElementoDeLaRed),
+        atributo: c.atributo,
+        discrepanciaId: c.discrepanciaId,
+        valorDelActa: c.valorDelActa,
+        valorRelevado: c.valorRelevado,
+        relevadoEl: c.relevadoEl,
+        motivo: c.motivo,
       }),
     ),
     sinVigencia: sinVigencia.map((clave) => ubicacionDe(porClave.get(clave) as ElementoDeLaRed)),
@@ -505,9 +527,11 @@ const describirCierre = (c: CierreDelInformeInicial) =>
  * corrección de un dato del pliego, con el valor que regía el día del relevamiento (lo lee la red, no quien carga) y el
  * relevado, o una observación de estado; con la fuente del relevamiento (acta y fotos con su fecha y ubicación) y quién
  * la cargó. Rechaza una entrada inválida (`discrepancia-invalida`, 422: también un atributo que el elemento no tiene,
- * un valor igual al del pliego o una foto en un ramal de otra línea), un elemento que no rige en la línea el día del
- * relevamiento (404) y, cerrado el informe inicial de la línea, cualquier discrepancia nueva (`fuera-de-termino`, 422;
- * contrato 6.3.5). Toma el mismo candado por línea que el cierre: ninguna entra a medio cerrar.
+ * un valor igual al del pliego, un valor de un atributo comparable que no es de su dominio o no tiene la forma del que
+ * corrige, o una foto en un ramal de otra línea), un elemento que no rige en la línea el día del relevamiento (404) y,
+ * cerrado el informe inicial de la línea o pasados 120 días de su TdP, cualquier discrepancia nueva
+ * (`fuera-de-termino`, 422; contrato 6.1.1 y 6.3.5). Toma el mismo candado por línea que el cierre: ninguna entra a
+ * medio cerrar.
  */
 export async function registrarDiscrepancia<E>(
   db: Kysely<E> | Transaction<E>,
@@ -515,12 +539,25 @@ export async function registrarDiscrepancia<E>(
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
 ): Promise<DiscrepanciaDelInformeInicial> {
-  const datos = validarDiscrepancia(entrada, fechaCivilEnArgentina(reloj.ahora()));
+  const hoy = fechaCivilEnArgentina(reloj.ahora());
+  const datos = validarDiscrepancia(entrada, hoy);
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
     await candadoDe("informe-inicial", datos.linea).execute(trx);
     await exigirLinea(trx, datos.linea);
     const cierre = await leerCierre(trx, datos.linea);
     if (cierre) throw fueraDeTermino(describirCierre(cierre));
+    // Contrato 6.1.1 y 6.3.5 (REQ-RED-023, transición de 120 días): sin cierre registrado, la oportunidad termina sola a
+    // los 120 días de la TdP. Interpretación: validar con el asesor.
+    const { rows: tdp } = await sql<{ fecha_de_tdp: string }>`
+      select fecha_de_tdp::text as fecha_de_tdp from red_ferroviaria.inventarios_de_inicio
+       where linea = ${datos.linea}`.execute(trx);
+    const fechaDeTdP = tdp[0]?.fecha_de_tdp;
+    if (fechaDeTdP !== undefined && hoy > finDelInformeInicial(fechaDeTdP)) {
+      throw fueraDeTermino(
+        `El informe inicial de ${datos.linea} venció el ${finDelInformeInicial(fechaDeTdP)}, a los 120 días de la TdP ` +
+          `(${fechaDeTdP}): pasada esa oportunidad no se asientan discrepancias (contrato 6.1.1 y 6.3.5)`,
+      );
+    }
     const clave = claveDeElemento(datos.elemento.tipo, datos.elemento.id);
     const elemento = (
       await elementosDeLaRedALaFecha(trx, { linea: datos.linea, fecha: datos.relevadoEl, tipos: [datos.elemento.tipo] })
@@ -544,6 +581,10 @@ export async function registrarDiscrepancia<E>(
           { campo: "valorNuevo", mensaje: "Es el mismo valor que regía el día del relevamiento: no hay discrepancia" },
         ]);
       }
+      // REQ-RED-022: la corrección pasa a ser la línea de base del escudo de los 2 primeros años (circular 5, C125 (b));
+      // un valor que no se puede ordenar apagaría ese control sin aviso.
+      const errores = erroresDelValorCorregido(elemento.tipo, atributo, valorOriginal, datos.valorNuevo);
+      if (errores.length > 0) throw discrepanciaInvalida(errores);
     }
     const ramales = new Set(
       (await trx.selectFrom("red.ramales").select("id").where("linea", "=", datos.linea).execute()).map((r) => r.id),

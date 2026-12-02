@@ -92,6 +92,63 @@ export const ATRIBUTOS_COMPARABLES: Record<TipoDeElemento, readonly string[]> = 
   "obra-de-arte": Object.keys(RANGOS["obra-de-arte"]),
 };
 
+/**
+ * Si `v` es un valor del dominio de ese atributo que se puede ordenar (`RANGOS`): «regular» y no «Regular» en una
+ * calificación de OdA, `{ actual: "II", … }` y no `"II"` en la clase, `{ kmPorHora: 60 }` y no `60` en la velocidad.
+ */
+export function valorComparable(tipo: TipoDeElemento, atributo: string, v: unknown): boolean {
+  const rango = RANGOS[tipo]?.[atributo];
+  return rango !== undefined && rango(v) !== null;
+}
+
+/** Qué valores admite cada atributo comparable, para el mensaje de error. */
+const DOMINIOS: Record<TipoDeElemento, Record<string, string>> = {
+  tramo: { situacion: `uno de ${Object.keys(SITUACION).join(", ")}` },
+  "segmento-de-capa": {
+    clase: `{ recibida, actual, exigida } con la clase actual en ${CLASES_DE_VIA.join(", ")}`,
+    velocidad: "{ kmPorHora } con un número",
+    "carga-por-eje": "{ toneladas } con un número",
+  },
+  "paso-a-nivel": {
+    proteccion: `uno de ${Object.keys(PROTECCION).join(", ")}`,
+    senalP1: "true o false",
+    senalP3: "true o false",
+  },
+  "obra-de-arte": { calificacion: `uno de ${Object.keys(CALIFICACION).join(", ")}` },
+};
+
+const esObjetoPlano = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const clavesDe = (v: Record<string, unknown>) => Object.keys(v).sort().join("\u0000");
+
+/**
+ * Si el valor relevado de una corrección se puede comparar como el del pliego al que corrige (REQ-RED-022 y
+ * REQ-RED-023): la corrección pasa a ser la línea de base del escudo de los 2 primeros años (circular 5, C125 (b)), y
+ * un valor que no se puede ordenar apagaría sin aviso el control de ese atributo. En un atributo comparable cuyo valor
+ * original se podía ordenar, el nuevo tiene que ser del dominio del atributo y tener la misma forma (un objeto con las
+ * mismas claves, o un valor del mismo tipo). Lo que no tiene orden no se controla.
+ */
+export function erroresDelValorCorregido(
+  tipo: TipoDeElemento,
+  atributo: string,
+  original: unknown,
+  nuevo: unknown,
+): ErrorDeCampo[] {
+  if (RANGOS[tipo]?.[atributo] === undefined || !valorComparable(tipo, atributo, original)) return [];
+  const mismaForma = esObjetoPlano(original)
+    ? esObjetoPlano(nuevo) && clavesDe(nuevo) === clavesDe(original)
+    : typeof nuevo === typeof original;
+  if (mismaForma && valorComparable(tipo, atributo, nuevo)) return [];
+  return [
+    {
+      campo: "valorNuevo",
+      mensaje: `No se puede comparar con el valor del pliego: «${atributo}» va como ${DOMINIOS[tipo][atributo]}${
+        esObjetoPlano(original) ? `, con las claves ${Object.keys(original).join(", ")}` : ""
+      }`,
+    },
+  ];
+}
+
 /** Si `actual` es peor que `inicial` en ese atributo; sin orden o sin dato en alguno de los dos, no. */
 export function esPeor(tipo: TipoDeElemento, atributo: string, inicial: unknown, actual: unknown): boolean {
   const rango = RANGOS[tipo]?.[atributo];
@@ -132,13 +189,17 @@ export function empeoramientos(
   return { empeorados, sinVigencia };
 }
 
-/** Una corrección asentada en el informe inicial: el valor relevado de un atributo de un elemento. */
+/**
+ * Una corrección asentada en el informe inicial: el valor relevado de un atributo de un elemento y, si se conoce, el
+ * valor que regía el día del relevamiento (el que corrige).
+ */
 export type CorreccionDelInforme = {
   discrepanciaId: string;
   clave: string;
   atributo: string;
   valorNuevo: unknown;
   relevadoEl: FechaCivil;
+  valorOriginal?: unknown;
 };
 
 /** Una corrección que cambió la línea de base: el valor del acta de TdP y el relevado que lo reemplaza. */
@@ -152,21 +213,87 @@ export type CorreccionAplicada = {
 };
 
 /**
+ * Por qué una corrección no entró en la línea de base: relevada después del plazo del informe inicial
+ * (`fuera-de-plazo`), hecha sobre un valor que no es el del acta de TdP (`otro-valor-del-acta`: la red cambió entre el
+ * relevamiento y la TdP) o con un valor que no se puede comparar cuando el del acta sí (`valor-no-comparable`).
+ */
+export const MOTIVOS_DE_CORRECCION_NO_APLICADA = [
+  "fuera-de-plazo",
+  "otro-valor-del-acta",
+  "valor-no-comparable",
+] as const;
+export type MotivoDeCorreccionNoAplicada = (typeof MOTIVOS_DE_CORRECCION_NO_APLICADA)[number];
+export type CorreccionNoAplicada = CorreccionAplicada & { motivo: MotivoDeCorreccionNoAplicada };
+
+/** Igualdad de dos valores JSON, sin importar el orden de las claves (como el JSON canónico de la huella). */
+function mismoJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => mismoJson(x, b[i]));
+  }
+  if (!esObjetoPlano(a) || !esObjetoPlano(b)) return false;
+  const definidas = (o: Record<string, unknown>) => Object.keys(o).filter((k) => o[k] !== undefined);
+  const ka = definidas(a);
+  return ka.length === definidas(b).length && ka.every((k) => Object.hasOwn(b, k) && mismoJson(a[k], b[k]));
+}
+
+/**
+ * Los días que dura el informe inicial desde la TdP: REQ-RED-023, «Transición (120 días)»; contrato 6.1.1 y 6.3.5.
+ * Pasado ese plazo una discrepancia nueva está fuera de término aunque no se haya registrado el cierre, y una
+ * corrección relevada después no entra en la línea de base. Interpretación: validar con el asesor.
+ */
+export const DIAS_DEL_INFORME_INICIAL = 120;
+
+/** El último día del informe inicial de una línea: la TdP más `DIAS_DEL_INFORME_INICIAL` días corridos. */
+export function finDelInformeInicial(fechaDeTdP: FechaCivil): FechaCivil {
+  const [a, m, d] = fechaDeTdP.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(a, m - 1, d + DIAS_DEL_INFORME_INICIAL)).toISOString().slice(0, 10);
+}
+
+/**
  * La línea de base de la comparación: el inventario de inicio congelado en el acta de TdP con las correcciones del
  * informe inicial encima. Contrato 6.1.4 a 6.1.6: el informe inicial y los anexos forman el inventario inicial, y sus
  * discrepancias se asientan expresamente; circular 5, C125 (b): se sanciona lo que modifique las condiciones
- * relevadas. Por elemento y atributo rige la última corrección (por fecha de relevamiento y orden de carga). Una
- * corrección de un elemento que no está en el inventario o de un atributo que no tiene no cambia nada. No modifica
- * `inicial`. Interpretación: validar con el asesor.
+ * relevadas. Por elemento y atributo rige la última corrección (por fecha de relevamiento y orden de carga) de las que
+ * se pueden aplicar; las demás salen en `noAplicadas` con su motivo (ver `MotivoDeCorreccionNoAplicada`): una
+ * relevada después de `relevadasHasta`, una cuyo `valorOriginal` no es el del acta o una con un valor que no se puede
+ * comparar cuando el del acta sí. Una corrección de un elemento que no está en el inventario o de un atributo que no
+ * tiene no cambia nada. No modifica `inicial`. Interpretación: validar con el asesor.
  */
 export function lineaDeBase(
   inicial: readonly ElementoDeLaRed[],
   correcciones: readonly CorreccionDelInforme[],
-): { elementos: ElementoDeLaRed[]; aplicadas: CorreccionAplicada[] } {
+  opciones: { relevadasHasta?: FechaCivil } = {},
+): { elementos: ElementoDeLaRed[]; aplicadas: CorreccionAplicada[]; noAplicadas: CorreccionNoAplicada[] } {
+  const porClave = new Map(inicial.map((e) => [e.clave, e]));
   const ultima = new Map<string, CorreccionDelInforme>();
+  const noAplicadas: CorreccionNoAplicada[] = [];
   const posterior = (a: CorreccionDelInforme, b: CorreccionDelInforme) =>
     a.relevadoEl !== b.relevadoEl ? a.relevadoEl > b.relevadoEl : BigInt(a.discrepanciaId) > BigInt(b.discrepanciaId);
   for (const c of correcciones) {
+    const elemento = porClave.get(c.clave);
+    if (!elemento || !Object.hasOwn(elemento.atributos, c.atributo)) continue;
+    const valorDelActa = elemento.atributos[c.atributo];
+    const motivo: MotivoDeCorreccionNoAplicada | null =
+      opciones.relevadasHasta !== undefined && c.relevadoEl > opciones.relevadasHasta
+        ? "fuera-de-plazo"
+        : c.valorOriginal !== undefined && !mismoJson(c.valorOriginal, valorDelActa ?? null)
+          ? "otro-valor-del-acta"
+          : erroresDelValorCorregido(elemento.tipo, c.atributo, valorDelActa, c.valorNuevo).length > 0
+            ? "valor-no-comparable"
+            : null;
+    if (motivo !== null) {
+      noAplicadas.push({
+        clave: c.clave,
+        atributo: c.atributo,
+        discrepanciaId: c.discrepanciaId,
+        valorDelActa,
+        valorRelevado: c.valorNuevo,
+        relevadoEl: c.relevadoEl,
+        motivo,
+      });
+      continue;
+    }
     const llave = `${c.clave}\u0000${c.atributo}`;
     const previa = ultima.get(llave);
     if (!previa || posterior(c, previa)) ultima.set(llave, c);
@@ -190,7 +317,7 @@ export function lineaDeBase(
     }
     return atributos === elemento.atributos ? elemento : { ...elemento, atributos };
   });
-  return { elementos, aplicadas };
+  return { elementos, aplicadas, noAplicadas };
 }
 
 /**
