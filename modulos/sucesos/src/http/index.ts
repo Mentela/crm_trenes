@@ -61,6 +61,7 @@ import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
 import { rutasDeComunicaciones } from "./comunicaciones.ts";
 import { rutasDeConvenios, rutasDeDemandas } from "./convenios.ts";
 import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
+import { rutasDeDatosReservados } from "./datosReservados.ts";
 import {
   cambioSignificativo,
   cambiosDeCapacitacion,
@@ -264,6 +265,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
 
     rutasDeEvidencias(app, dependencias);
     rutasDePersonas(app, dependencias);
+
+    // --- Lectura auditada de los datos reservados con el rol `datos_reservados` (REQ-SUC-007 y REQ-SUC-024) --------
+
+    rutasDeDatosReservados(app, dependencias);
 
     // --- Informe de investigación, medidas correctivas y cierre del suceso (REQ-SUC-009 y REQ-SUC-013) -------------
 
