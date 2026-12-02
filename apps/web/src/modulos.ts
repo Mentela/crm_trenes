@@ -28,6 +28,7 @@ import {
 } from "@tanstack/react-router";
 import { type ComponentType, createElement, type ReactElement } from "react";
 import { moduloPorSlug } from "./logica/catalogo.ts";
+import type { PaginaAntecesora } from "./logica/migas.ts";
 import { SoloLecturaDeModulo } from "./paginas/SoloLectura.tsx";
 import { colaDeLaWeb } from "./pwa/cola.ts";
 
@@ -127,7 +128,9 @@ export function rutasDeModulos(
       staticData: { miga: modulo.nombre },
       component: Outlet,
     });
-    const hijas: AnyRoute[] = paginas.map((pagina) => rutaDePagina(raizDelModulo, slug, pagina));
+    const hijas: AnyRoute[] = paginas.map((pagina) =>
+      rutaDePagina(raizDelModulo, slug, pagina, antecesorasDe(slug, pagina, paginas)),
+    );
     if (!paginas.some((p) => p.ruta === "/")) {
       const Portada = opciones.portada;
       const enlaces = paginasDeLaFicha(slug, paginas);
@@ -143,12 +146,33 @@ export function rutasDeModulos(
   });
 }
 
-function rutaDePagina(padre: AnyRoute, slug: string, pagina: DescriptorDePagina): AnyRoute {
+/**
+ * Las páginas del mismo módulo de las que cuelga una página: aquellas cuya ruta completa es el comienzo de la suya
+ * (`/$id` para `/$id/expediente`), de la más corta a la más larga. Las migas pasan por ellas y la vuelta del teléfono
+ * lleva a la más cercana (T1-160). La portada (`/`) no cuenta: su tramo ya reemplaza al del módulo.
+ */
+function antecesorasDe(
+  slug: string,
+  pagina: DescriptorDePagina,
+  paginas: readonly DescriptorDePagina[],
+): PaginaAntecesora[] {
+  return paginas
+    .filter((otra) => otra.ruta !== "/" && pagina.ruta.startsWith(`${otra.ruta.replace(/\/+$/, "")}/`))
+    .sort((a, b) => a.ruta.length - b.ruta.length)
+    .map((otra) => ({ ruta: `/modulos/${slug}${otra.ruta}`, miga: otra.miga }));
+}
+
+function rutaDePagina(
+  padre: AnyRoute,
+  slug: string,
+  pagina: DescriptorDePagina,
+  antecesoras: readonly PaginaAntecesora[],
+): AnyRoute {
   const escritura = pagina.permiso === "escribir";
   return createRoute({
     getParentRoute: () => padre,
     path: pagina.ruta,
-    staticData: { miga: pagina.miga, ancho: pagina.ancho },
+    staticData: { miga: pagina.miga, ancho: pagina.ancho, ...(antecesoras.length > 0 ? { antecesoras } : {}) },
     // Comodidad de interfaz: la API vuelve a autorizar cada pedido (técnico 10.2, REQ-PLA-006).
     ...(escritura
       ? {
