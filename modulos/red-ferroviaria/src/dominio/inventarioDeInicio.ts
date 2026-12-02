@@ -1,0 +1,381 @@
+// Inventario de inicio de la red y discrepancias para el informe inicial (REQ-RED-022 y REQ-RED-023). Reglas puras,
+// sin base ni reloj: «hoy» llega explícito.
+//
+// Contrato 6.1.4 a 6.1.6: el informe inicial y los anexos 1, 2 y 3 del PBCP forman el inventario inicial, y las
+// discrepancias se asientan expresamente. Contrato 9.6.7 y circular 5, C125 (a) y (b): en los 2 primeros años desde la
+// TdP solo se sanciona lo que modifique las condiciones relevadas en los inventarios de inicio, así que la red a la TdP,
+// congelada con su huella, es la línea de base contra la que se mide qué empeoró. Contrato 6.1.3 y 6.3.5: el
+// concesionario observa el estado de los bienes una sola vez, durante el informe inicial; después, fuera de término.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { CLASES_DE_VIA, type ClaseDeVia } from "./capas.ts";
+import { ordenDeClase } from "./claseDeVia.ts";
+import { normalizarKm } from "./km.ts";
+import { type ErrorDeCampo, esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "./vigencia.ts";
+
+/** Los elementos de la red que entran en el inventario de inicio. */
+export const TIPOS_DE_ELEMENTO = ["tramo", "segmento-de-capa", "paso-a-nivel", "obra-de-arte"] as const;
+export type TipoDeElemento = (typeof TIPOS_DE_ELEMENTO)[number];
+
+/** Las capas de atributos de la vía que se congelan (clase, velocidad, carga por eje y superestructura). */
+export const CAPAS_DEL_INVENTARIO = ["clase", "velocidad", "carga-por-eje", "superestructura"] as const;
+
+/**
+ * Un elemento de la red en el inventario de inicio o a una fecha: su clave (`<tipo>/<id>`, el id que comparten todas
+ * sus versiones), su ubicación por ramal y km (un PaN o una OdA tienen `kmDesde` igual a `kmHasta`) y sus atributos
+ * tal como rigen ese día (JSON puro).
+ */
+export type ElementoDeLaRed = {
+  clave: string;
+  tipo: TipoDeElemento;
+  id: string;
+  linea: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  atributos: Record<string, unknown>;
+};
+
+export const claveDeElemento = (tipo: TipoDeElemento, id: string) => `${tipo}/${id}`;
+
+/**
+ * Orden de cada atributo comparable (mayor es mejor); `null` si el valor no se puede comparar («sin dato»). Lo que no
+ * tiene un orden (la superestructura, la zona urbana, los datos fijos del anexo) no se compara: un cambio no es por sí
+ * solo un empeoramiento.
+ */
+const SITUACION: Record<string, number> = {
+  // Contrato 7.4 y técnico 5.3.1 inc. 3: operativa, a la demanda, no operativa y clausurada definitivamente. «En
+  // traspaso» sigue en servicio (SPEC, situación). Interpretación: validar con el asesor.
+  "en-operacion": 3,
+  "en-traspaso": 3,
+  "a-la-demanda": 2,
+  "sin-operacion": 1,
+  "sin-circulacion": 1,
+  "clausurado-transitorio": 1,
+  "clausurado-definitivo": 0,
+};
+// Protección de un PaN de menor a mayor (técnico 27.10). Interpretación: validar con el asesor.
+const PROTECCION: Record<string, number> = {
+  "senalizacion-pasiva": 0,
+  fonoluminosa: 1,
+  "barrera-manual": 2,
+  "barrera-automatica": 3,
+};
+// Técnico 27.9.1: bueno, regular y malo.
+const CALIFICACION: Record<string, number> = { malo: 0, regular: 1, bueno: 2 };
+
+const deTabla = (tabla: Record<string, number>) => (v: unknown) =>
+  typeof v === "string" && Object.hasOwn(tabla, v) ? (tabla[v] as number) : null;
+const numeroEn = (campo: string) => (v: unknown) => {
+  const n = typeof v === "object" && v !== null ? (v as Record<string, unknown>)[campo] : undefined;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+};
+const booleano = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : null);
+const claseActual = (v: unknown) => {
+  const actual = typeof v === "object" && v !== null ? (v as Record<string, unknown>).actual : undefined;
+  return (CLASES_DE_VIA as readonly unknown[]).includes(actual) ? ordenDeClase(actual as ClaseDeVia) : null;
+};
+
+const RANGOS: Record<TipoDeElemento, Record<string, (v: unknown) => number | null>> = {
+  tramo: { situacion: deTabla(SITUACION) },
+  // Técnico 26.2.6 y circular 5, C125 (b): la clase recibida es la referencia; empeora la clase actual.
+  "segmento-de-capa": { clase: claseActual, velocidad: numeroEn("kmPorHora"), "carga-por-eje": numeroEn("toneladas") },
+  // Técnico 27.10.4: las señales P.1 y P.3 colocadas.
+  "paso-a-nivel": { proteccion: deTabla(PROTECCION), senalP1: booleano, senalP3: booleano },
+  "obra-de-arte": { calificacion: deTabla(CALIFICACION) },
+};
+
+/** Los atributos que se comparan de cada tipo de elemento, en el orden en que salen. */
+export const ATRIBUTOS_COMPARABLES: Record<TipoDeElemento, readonly string[]> = {
+  tramo: Object.keys(RANGOS.tramo),
+  "segmento-de-capa": Object.keys(RANGOS["segmento-de-capa"]),
+  "paso-a-nivel": Object.keys(RANGOS["paso-a-nivel"]),
+  "obra-de-arte": Object.keys(RANGOS["obra-de-arte"]),
+};
+
+/** Si `actual` es peor que `inicial` en ese atributo; sin orden o sin dato en alguno de los dos, no. */
+export function esPeor(tipo: TipoDeElemento, atributo: string, inicial: unknown, actual: unknown): boolean {
+  const rango = RANGOS[tipo]?.[atributo];
+  if (rango === undefined) return false;
+  const antes = rango(inicial);
+  const ahora = rango(actual);
+  return antes !== null && ahora !== null && ahora < antes;
+}
+
+export type Empeoramiento = { clave: string; atributo: string; inicial: unknown; actual: unknown };
+
+/**
+ * Compara el inventario de inicio con la red a una fecha, elemento por elemento (por su clave): qué atributos
+ * empeoraron y qué elementos del inventario ya no rigen (desafectados o dados de baja, que no son un empeoramiento).
+ */
+export function empeoramientos(
+  inicial: readonly ElementoDeLaRed[],
+  actual: readonly ElementoDeLaRed[],
+): { empeorados: Empeoramiento[]; sinVigencia: string[] } {
+  const porClave = new Map(actual.map((e) => [e.clave, e]));
+  const empeorados: Empeoramiento[] = [];
+  const sinVigencia: string[] = [];
+  for (const elemento of inicial) {
+    const hoy = porClave.get(elemento.clave);
+    if (!hoy) {
+      sinVigencia.push(elemento.clave);
+      continue;
+    }
+    for (const atributo of ATRIBUTOS_COMPARABLES[elemento.tipo]) {
+      if (!Object.hasOwn(elemento.atributos, atributo)) continue;
+      const antes = elemento.atributos[atributo];
+      const ahora = hoy.atributos[atributo];
+      if (esPeor(elemento.tipo, atributo, antes, ahora)) {
+        empeorados.push({ clave: elemento.clave, atributo, inicial: antes, actual: ahora });
+      }
+    }
+  }
+  return { empeorados, sinVigencia };
+}
+
+/**
+ * Desde cuándo rige el empeoramiento: el primer día de la última racha de valores peores que llega hasta `fecha`. La
+ * historia son los valores con el día desde el que rigen, en cualquier orden. `null` si en `fecha` no es peor.
+ */
+export function inicioDelEmpeoramiento(
+  historia: readonly { desde: FechaCivil; valor: unknown }[],
+  peor: (valor: unknown) => boolean,
+  fecha: FechaCivil,
+): FechaCivil | null {
+  const hastaLaFecha = historia.filter((h) => h.desde <= fecha).sort((a, b) => (a.desde < b.desde ? -1 : 1));
+  let inicio: FechaCivil | null = null;
+  for (let i = hastaLaFecha.length - 1; i >= 0; i--) {
+    const h = hastaLaFecha[i] as { desde: FechaCivil; valor: unknown };
+    if (!peor(h.valor)) break;
+    inicio = h.desde;
+  }
+  return inicio;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Validaciones y errores.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const RE_LINEA = /^[a-z0-9][a-z0-9-]*$/;
+const RE_ID = /^\d{1,18}$/;
+const RE_HUELLA = /^[0-9a-f]{64}$/;
+// ISO 8601 con la zona explícita: sin zona, la hora de la foto sería ambigua.
+const RE_INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const LARGO_MAXIMO = 300;
+const LARGO_DEL_TEXTO = 5000;
+export const MAXIMO_DE_FOTOS = 50;
+
+const comoObjeto = (valor: unknown) =>
+  (typeof valor === "object" && valor !== null ? valor : {}) as Record<string, unknown>;
+const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : "");
+
+const error = (codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
+  new ErrorDeDominio({
+    codigo,
+    titulo,
+    estado: 422,
+    detalle: errores.map((e) => `${e.campo}: ${e.mensaje}`).join("; "),
+    errores,
+  });
+
+export const inventarioDeInicioInvalido = (errores: ErrorDeCampo[]) =>
+  error("inventario-de-inicio-invalido", "El inventario de inicio no se puede registrar", errores);
+
+export const discrepanciaInvalida = (errores: ErrorDeCampo[]) =>
+  error("discrepancia-invalida", "La discrepancia no se puede registrar", errores);
+
+export const informeInicialInvalido = (errores: ErrorDeCampo[]) =>
+  error("informe-inicial-invalido", "El cierre del informe inicial no se puede registrar", errores);
+
+export const inventarioDeInicioRegistrado = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "inventario-de-inicio-registrado",
+    titulo: "La línea ya tiene su inventario de inicio",
+    estado: 409,
+    detalle,
+  });
+
+export const inventarioDeInicioVacio = (detalle: string) =>
+  new ErrorDeDominio({ codigo: "inventario-de-inicio-vacio", titulo: "No hay red que congelar", estado: 422, detalle });
+
+export const informeInicialYaCerrado = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "informe-inicial-cerrado",
+    titulo: "El informe inicial de la línea ya está cerrado",
+    estado: 409,
+    detalle,
+  });
+
+/** Contrato 6.1.3 y 6.3.5: cerrado el informe inicial, el concesionario ya no observa el estado de los bienes. */
+export const fueraDeTermino = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "fuera-de-termino",
+    titulo: "Fuera de término: el informe inicial ya está cerrado",
+    estado: 422,
+    detalle,
+  });
+
+function lineaValida(valor: unknown, errores: ErrorDeCampo[]): string {
+  const linea = texto(valor);
+  if (!RE_LINEA.test(linea)) errores.push({ campo: "linea", mensaje: "El código de la línea (belgrano, urquiza…)" });
+  return linea;
+}
+
+function fechaNoFutura(valor: unknown, campo: string, hoy: FechaCivil, errores: ErrorDeCampo[]): FechaCivil {
+  if (!esFechaCivil(valor)) {
+    errores.push({ campo, mensaje: "La fecha va como AAAA-MM-DD" });
+  } else if (valor > hoy) {
+    errores.push({ campo, mensaje: `No puede ser posterior a hoy (${hoy})` });
+  }
+  return valor as FechaCivil;
+}
+
+function textoCorto(valor: unknown, campo: string, mensaje: string, errores: ErrorDeCampo[]): string {
+  const t = texto(valor);
+  if (t === "" || t.length > LARGO_MAXIMO)
+    errores.push({ campo, mensaje: `${mensaje} (hasta ${LARGO_MAXIMO} caracteres)` });
+  return t;
+}
+
+export type DatosDelActaDeTdP = { linea: string; fechaDeTdP: FechaCivil; acta: string };
+
+/** El acta de TdP que congela la red de una línea: la fecha de la TdP (ya labrada, no futura) y su referencia. */
+export function validarActaDeTdP(entrada: unknown, hoy: FechaCivil): DatosDelActaDeTdP {
+  const e = comoObjeto(entrada);
+  const errores: ErrorDeCampo[] = [];
+  const linea = lineaValida(e.linea, errores);
+  const fechaDeTdP = fechaNoFutura(e.fechaDeTdP, "fechaDeTdP", hoy, errores);
+  const acta = textoCorto(e.acta, "acta", "La referencia del Acta de Toma de Posesión", errores);
+  if (errores.length > 0) throw inventarioDeInicioInvalido(errores);
+  return { linea, fechaDeTdP, acta };
+}
+
+export type DatosDelCierreDelInformeInicial = { linea: string; cerradoEl: FechaCivil; acta: string };
+
+/** El cierre del informe inicial de una línea (contrato 6.1.1 y 6.1.4): el día y el acta o la nota que lo cierra. */
+export function validarCierreDelInformeInicial(entrada: unknown, hoy: FechaCivil): DatosDelCierreDelInformeInicial {
+  const e = comoObjeto(entrada);
+  const errores: ErrorDeCampo[] = [];
+  const linea = lineaValida(e.linea, errores);
+  const cerradoEl = fechaNoFutura(e.cerradoEl, "cerradoEl", hoy, errores);
+  const acta = textoCorto(e.acta, "acta", "El acta o la nota que cierra el informe inicial", errores);
+  if (errores.length > 0) throw informeInicialInvalido(errores);
+  return { linea, cerradoEl, acta };
+}
+
+export const TIPOS_DE_DISCREPANCIA = ["correccion", "observacion-de-estado"] as const;
+export type TipoDeDiscrepancia = (typeof TIPOS_DE_DISCREPANCIA)[number];
+
+/** Una foto del relevamiento: la huella SHA-256 del archivo, su nombre, cuándo se tomó y dónde (ramal y km). */
+export type FotoDelRelevamiento = { huella: string; nombre: string; tomadaEn: string; ramal: string; km: number };
+
+/** De dónde sale la discrepancia: el acta del relevamiento conjunto (contrato 6.1.1) y sus fotos. */
+export type FuenteDelRelevamiento = { acta: string; fotos: FotoDelRelevamiento[] };
+
+export type DatosDeLaDiscrepancia = {
+  linea: string;
+  elemento: { tipo: TipoDeElemento; id: string };
+  tipo: TipoDeDiscrepancia;
+  /** El atributo corregido (o el observado, si la observación es de uno). */
+  atributo: string | null;
+  /** El valor relevado que corrige al del pliego (solo en una corrección). */
+  valorNuevo: unknown;
+  /** El estado observado (solo en una observación de estado). */
+  observacion: string | null;
+  relevadoEl: FechaCivil;
+  fuente: FuenteDelRelevamiento;
+};
+
+function fotosValidas(valor: unknown, hoy: FechaCivil, errores: ErrorDeCampo[]): FotoDelRelevamiento[] {
+  if (valor === undefined || valor === null) return [];
+  if (!Array.isArray(valor)) {
+    errores.push({ campo: "fuente/fotos", mensaje: "Una lista de fotos" });
+    return [];
+  }
+  if (valor.length > MAXIMO_DE_FOTOS)
+    errores.push({ campo: "fuente/fotos", mensaje: `Hasta ${MAXIMO_DE_FOTOS} fotos` });
+  const vistas = new Set<string>();
+  return valor.slice(0, MAXIMO_DE_FOTOS).map((f, i) => {
+    const foto = comoObjeto(f);
+    const campo = (c: string) => `fuente/fotos/${i}/${c}`;
+    const huella = texto(foto.huella).toLowerCase();
+    if (!RE_HUELLA.test(huella)) {
+      errores.push({ campo: campo("huella"), mensaje: "Huella SHA-256 del archivo (64 caracteres hexadecimales)" });
+    } else if (vistas.has(huella)) {
+      errores.push({ campo: campo("huella"), mensaje: "La misma foto ya está en la discrepancia" });
+    }
+    vistas.add(huella);
+    const nombre = textoCorto(foto.nombre, campo("nombre"), "Nombre del archivo", errores);
+    const tomadaEn = texto(foto.tomadaEn);
+    const instante = RE_INSTANTE.test(tomadaEn) ? new Date(tomadaEn) : null;
+    if (instante === null || Number.isNaN(instante.getTime())) {
+      errores.push({ campo: campo("tomadaEn"), mensaje: "Fecha y hora de la foto en ISO 8601 con zona horaria" });
+    } else if (fechaCivilEnArgentina(instante) > hoy) {
+      errores.push({ campo: campo("tomadaEn"), mensaje: `La foto no puede ser posterior a hoy (${hoy})` });
+    }
+    const ramal = texto(foto.ramal);
+    if (ramal === "") errores.push({ campo: campo("ramal"), mensaje: "El ramal donde se tomó la foto" });
+    let km = Number.NaN;
+    try {
+      km = normalizarKm(foto.km as string | number, campo("km"));
+    } catch {
+      errores.push({ campo: campo("km"), mensaje: "El km donde se tomó la foto" });
+    }
+    return { huella, nombre, tomadaEn, ramal, km };
+  });
+}
+
+/**
+ * Una discrepancia del relevamiento con lo que informó el pliego (contrato 6.1.1, 6.1.3 y 6.1.5): una corrección de un
+ * atributo de un elemento de la red (con el valor relevado) o una observación de su estado, con el día del relevamiento
+ * (no futuro) y la fuente: el acta del relevamiento y, si las hay, las fotos con su fecha y su ubicación.
+ */
+export function validarDiscrepancia(entrada: unknown, hoy: FechaCivil): DatosDeLaDiscrepancia {
+  const e = comoObjeto(entrada);
+  const errores: ErrorDeCampo[] = [];
+  const linea = lineaValida(e.linea, errores);
+  const el = comoObjeto(e.elemento);
+  const tipoDeElemento = texto(el.tipo) as TipoDeElemento;
+  if (!TIPOS_DE_ELEMENTO.includes(tipoDeElemento)) {
+    errores.push({ campo: "elemento/tipo", mensaje: `Uno de: ${TIPOS_DE_ELEMENTO.join(", ")}` });
+  }
+  const id = texto(el.id);
+  if (!RE_ID.test(id)) errores.push({ campo: "elemento/id", mensaje: "El id del elemento de la red" });
+  const tipo = texto(e.tipo) as TipoDeDiscrepancia;
+  if (!TIPOS_DE_DISCREPANCIA.includes(tipo)) {
+    errores.push({ campo: "tipo", mensaje: `Uno de: ${TIPOS_DE_DISCREPANCIA.join(", ")}` });
+  }
+  let atributo: string | null = texto(e.atributo) || null;
+  let valorNuevo: unknown = null;
+  let observacion: string | null = null;
+  if (tipo === "correccion") {
+    if (atributo === null || atributo.length > LARGO_MAXIMO) {
+      errores.push({ campo: "atributo", mensaje: "El atributo que se corrige" });
+      atributo = null;
+    }
+    valorNuevo = e.valorNuevo ?? null;
+    const json = valorNuevo === null ? null : JSON.stringify(valorNuevo);
+    if (json === null || json === undefined || json.length > LARGO_DEL_TEXTO) {
+      errores.push({ campo: "valorNuevo", mensaje: "El valor relevado que corrige al del pliego" });
+    }
+  } else if (tipo === "observacion-de-estado") {
+    observacion = texto(e.observacion) || null;
+    if (observacion === null || observacion.length > LARGO_DEL_TEXTO) {
+      errores.push({ campo: "observacion", mensaje: `El estado observado (hasta ${LARGO_DEL_TEXTO} caracteres)` });
+    }
+  }
+  const relevadoEl = fechaNoFutura(e.relevadoEl, "relevadoEl", hoy, errores);
+  const f = comoObjeto(e.fuente);
+  const acta = textoCorto(f.acta, "fuente/acta", "El acta del relevamiento", errores);
+  const fotos = fotosValidas(f.fotos, hoy, errores);
+  if (errores.length > 0) throw discrepanciaInvalida(errores);
+  return {
+    linea,
+    elemento: { tipo: tipoDeElemento, id },
+    tipo,
+    atributo,
+    valorNuevo,
+    observacion,
+    relevadoEl,
+    fuente: { acta, fotos },
+  };
+}
