@@ -13,6 +13,7 @@ import {
   validarActaDeTdP,
   validarCierreDelInformeInicial,
   validarDiscrepancia,
+  valorCorregidoVigente,
 } from "./inventarioDeInicio.ts";
 
 const HOY = "2027-03-10";
@@ -448,6 +449,52 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
       ["2", "otro-valor-del-acta"],
     ]);
   });
+
+  it("REQ-RED-023: el valor original de una corrección nueva es el vigente en la línea de base: dos correcciones encadenadas del mismo atributo, ambas conformes, se aplican las dos", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    const primera = {
+      discrepanciaId: "1",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorOriginal: "barrera-automatica",
+      valorNuevo: "fonoluminosa",
+      relevadoEl: "2027-03-10",
+      conforme: true,
+    };
+    // Sin correcciones conformes rige el valor del acta: no hay valor corregido.
+    expect(valorCorregidoVigente(inicial, [], "paso-a-nivel/3", "proteccion", "2027-03-20")).toBeNull();
+    // Con la primera conforme, la segunda se asienta sobre «fonoluminosa», no sobre el valor del acta.
+    const vigente = valorCorregidoVigente(inicial, [primera], "paso-a-nivel/3", "proteccion", "2027-03-20");
+    expect(vigente).toEqual({ valor: "fonoluminosa" });
+    const segunda = {
+      discrepanciaId: "2",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorOriginal: vigente?.valor,
+      valorNuevo: "senalizacion-pasiva",
+      relevadoEl: "2027-03-20",
+      conforme: true,
+    };
+    const base = lineaDeBase(inicial, [primera, segunda]);
+    expect(base.elementos[0]?.atributos.proteccion).toBe("senalizacion-pasiva");
+    expect(base.aplicadas.map((a) => a.discrepanciaId)).toEqual(["2"]);
+    expect(base.noAplicadas).toEqual([]);
+    // Con el valor del acta como original (lo que se asentaba antes) la segunda no se aplicaría nunca.
+    expect(
+      lineaDeBase(inicial, [primera, { ...segunda, valorOriginal: "barrera-automatica" }]).noAplicadas.map(
+        (c) => c.motivo,
+      ),
+    ).toEqual(["otro-valor-del-acta"]);
+    // Una corrección relevada después del día de la nueva no cuenta para su valor original.
+    expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/3", "proteccion", "2027-03-09")).toBeNull();
+    // Una propuesta (sin conformidad) no cambia el vigente: sigue el del acta.
+    expect(
+      valorCorregidoVigente(inicial, [{ ...primera, conforme: false }], "paso-a-nivel/3", "proteccion", "2027-03-20"),
+    ).toBeNull();
+    // Otro atributo u otro elemento no se ven afectados.
+    expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/3", "senalP3", "2027-03-20")).toBeNull();
+    expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/4", "proteccion", "2027-03-20")).toBeNull();
+  });
 });
 
 describe("validaciones", () => {
@@ -605,6 +652,57 @@ describe("validaciones", () => {
         validarCierreDelInformeInicial({ linea: "belgrano", cerradoEl: "2027-03-01", acta: "Nota\u0000" }, HOY),
       ),
     ).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "acta" }] });
+  });
+
+  it("REQ-RED-023: un surrogate UTF-16 sin pareja en un texto o una clave se rechaza con el campo (422), no llega a la base", () => {
+    expect(
+      campos(() =>
+        validarDiscrepancia(
+          {
+            ...correccion,
+            valorNuevo: { kmPorHora: 40, "x\uDC00": 1 },
+            fuente: {
+              acta: "Acta \uD800 3/2027",
+              fotos: [{ ...correccion.fuente.fotos[0], nombre: "pan\uD800.jpg" }],
+            },
+          },
+          HOY,
+        ),
+      ),
+    ).toEqual(["valorNuevo", "fuente/acta", "fuente/fotos/0/nombre"]);
+    expect(errorDe(() => validarDiscrepancia({ ...correccion, valorNuevo: "senalizacion\uD800" }, HOY))).toMatchObject({
+      codigo: "discrepancia-invalida",
+      estado: 422,
+      errores: [{ campo: "valorNuevo" }],
+    });
+    // Un par bien formado (un emoji) sí se admite.
+    expect(
+      validarDiscrepancia({ ...correccion, fuente: { ...correccion.fuente, acta: "Acta \u{1F4F7} 3/2027" } }, HOY)
+        .fuente.acta,
+    ).toBe("Acta \u{1F4F7} 3/2027");
+    expect(
+      errorDe(() => validarActaDeTdP({ linea: "belgrano", fechaDeTdP: "2027-03-01", acta: "Acta\uDFFF" }, HOY)),
+    ).toMatchObject({ codigo: "inventario-de-inicio-invalido", estado: 422, errores: [{ campo: "acta" }] });
+    expect(
+      errorDe(() =>
+        validarCierreDelInformeInicial({ linea: "belgrano", cerradoEl: "2027-03-01", acta: "Nota\uD800" }, HOY),
+      ),
+    ).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "acta" }] });
+  });
+
+  it("REQ-RED-023: una entrada anidada a más de 32 niveles se rechaza con el campo (422) en lugar de dejar de revisarla", () => {
+    let anidado: unknown = "\u0000";
+    for (let i = 0; i < 40; i++) anidado = { a: anidado };
+    const error = errorDe(() => validarDiscrepancia({ ...correccion, valorNuevo: anidado }, HOY));
+    expect(error).toMatchObject({ codigo: "discrepancia-invalida", estado: 422 });
+    expect(error.errores?.map((e) => e.campo)).toEqual([`valorNuevo${"/a".repeat(32)}`]);
+    expect(error.errores?.[0]?.mensaje).toContain("32");
+    // Hasta 32 niveles se revisa entero: el U+0000 del fondo sale con su campo.
+    let justo: unknown = "\u0000";
+    for (let i = 0; i < 31; i++) justo = { a: justo };
+    expect(campos(() => validarDiscrepancia({ ...correccion, valorNuevo: justo }, HOY))).toEqual([
+      `valorNuevo${"/a".repeat(31)}`,
+    ]);
   });
 
   it("REQ-RED-023: una foto tomada después de hoy no es fuente del relevamiento", () => {

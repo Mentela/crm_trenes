@@ -1128,8 +1128,8 @@ export type ComparacionConElInventarioDeInicio = {
 
 /**
  * Una discrepancia asentada para el informe inicial (REQ-RED-023; contrato 6.1.1, 6.1.3 y 6.1.5): una corrección de
- * un dato del pliego (el valor que regía el día del relevamiento y el relevado) o una observación de estado, con la
- * fuente del relevamiento, quién la cargó y cuándo.
+ * un dato del pliego (el valor vigente el día del relevamiento, el de la última corrección conforme si la hay, y el
+ * relevado) o una observación de estado, con la fuente del relevamiento, quién la cargó y cuándo.
  */
 export type DiscrepanciaDelInformeInicial = UbicacionDelElemento & {
   discrepanciaId: string;

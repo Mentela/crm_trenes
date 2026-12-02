@@ -62,6 +62,7 @@ import {
   validarActaDeTdP,
   validarCierreDelInformeInicial,
   validarDiscrepancia,
+  valorCorregidoVigente,
 } from "../dominio/inventarioDeInicio.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha, versionesDelSegmento } from "./capas.ts";
@@ -535,16 +536,17 @@ const describirCierre = (c: CierreDelInformeInicial) =>
 
 /**
  * Asienta una discrepancia para el informe inicial de la línea (REQ-RED-023; contrato 6.1.1, 6.1.3 y 6.1.5): una
- * corrección de un dato del pliego, con el valor que regía el día del relevamiento (lo lee la red, no quien carga) y el
- * relevado, o una observación de estado; con la fuente del relevamiento (acta y fotos con su fecha y ubicación) y quién
- * la cargó. Rechaza una entrada inválida (`discrepancia-invalida`, 422: también un atributo que el elemento no tiene,
- * un valor igual al del pliego, un valor de un atributo comparable que no es de su dominio o no tiene la forma del que
- * corrige, aunque el original no tenga dato, un día de relevamiento anterior a la TdP, un texto con U+0000 o una foto
- * en un ramal de otra línea), una línea sin inventario de inicio (`sin-inventario-de-inicio`, 422), un elemento que no
- * rige en la línea el día del relevamiento (404) y, cerrado el informe inicial de la línea o pasados 120 días de su
- * TdP, cualquier discrepancia nueva (`fuera-de-termino`, 422; contrato 6.1.1 y 6.3.5). Una corrección queda
- * `propuesta` (`estadoDeLaCorreccion`) hasta la conformidad de BCyL o de la CNRT (ADR 0017, A + D). Toma el mismo
- * candado por línea que el cierre: ninguna entra a medio cerrar.
+ * corrección de un dato del pliego, con el valor vigente el día del relevamiento (lo lee el sistema, no quien carga: el
+ * de la última corrección conforme de ese atributo si la hay, si no el de la red) y el relevado, o una observación de
+ * estado; con la fuente del relevamiento (acta y fotos con su fecha y ubicación) y quién la cargó. Rechaza una entrada
+ * inválida (`discrepancia-invalida`, 422: también un atributo que el elemento no tiene, un valor igual al vigente, un
+ * valor de un atributo comparable que no es de su dominio o no tiene la forma del que corrige, aunque el original no
+ * tenga dato, un día de relevamiento anterior a la TdP, un texto con U+0000 o con un surrogate UTF-16 sin pareja, una
+ * entrada anidada a más de 32 niveles o una foto en un ramal de otra línea), una línea sin inventario de inicio
+ * (`sin-inventario-de-inicio`, 422), un elemento que no rige en la línea el día del relevamiento (404) y, cerrado el
+ * informe inicial de la línea o pasados 120 días de su TdP, cualquier discrepancia nueva (`fuera-de-termino`, 422;
+ * contrato 6.1.1 y 6.3.5). Una corrección queda `propuesta` (`estadoDeLaCorreccion`) hasta la conformidad de BCyL o de
+ * la CNRT (ADR 0017, A + D). Toma el mismo candado por línea que el cierre: ninguna entra a medio cerrar.
  */
 export async function registrarDiscrepancia<E>(
   db: Kysely<E> | Transaction<E>,
@@ -561,17 +563,15 @@ export async function registrarDiscrepancia<E>(
     if (cierre) throw fueraDeTermino(describirCierre(cierre));
     // Contrato 6.1.1 y 6.3.5 (REQ-RED-023, transición de 120 días): sin cierre registrado, la oportunidad termina sola a
     // los 120 días de la TdP. Interpretación: validar con el asesor.
-    const { rows: tdp } = await sql<{ fecha_de_tdp: string }>`
-      select fecha_de_tdp::text as fecha_de_tdp from red_ferroviaria.inventarios_de_inicio
-       where linea = ${datos.linea}`.execute(trx);
-    const fechaDeTdP = tdp[0]?.fecha_de_tdp;
+    const inventario = await leerInventario(trx, datos.linea);
     // Contrato 6.1.1 y 6.3.5: el informe inicial es el relevamiento que sigue a la TdP; sin el acta que congela la red
     // no hay inventario que corregir ni sobre el cual observar (revisión de la PR #215).
-    if (fechaDeTdP === undefined) {
+    if (!inventario) {
       throw sinInventarioDeInicio(
         `${datos.linea} no tiene su inventario de inicio: primero el acta de TdP (contrato 6.1.1 y 6.3.5)`,
       );
     }
+    const fechaDeTdP = inventario.fecha_de_tdp;
     // Contrato 6.1.1 y 6.3.5: lo relevado antes de la TdP no es del informe inicial. Criterio conservador de la
     // revisión de la PR #215, pendiente del asesor.
     if (datos.relevadoEl < fechaDeTdP) {
@@ -605,7 +605,20 @@ export async function registrarDiscrepancia<E>(
           },
         ]);
       }
-      valorOriginal = elemento.atributos[atributo] ?? null;
+      // Contrato 6.1.4 a 6.1.6: el valor original es el vigente en la línea de base ese día (revisión de la PR #215).
+      // Si una corrección conforme relevada hasta ese día ya cambió el atributo, rige la corregida: medida contra el
+      // valor del acta, una segunda corrección no entraría nunca en la línea de base (`otro-valor-del-acta`). Si no,
+      // el de la red ese día. Mientras la conformidad no se carga (ADR 0017, A + D: otra tarea) todas las correcciones
+      // son propuestas y el vigente es el de la red, que en el plazo del informe inicial es el del acta salvo que la
+      // red haya cambiado después de la TdP.
+      const corregido = valorCorregidoVigente(
+        inventario.contenido.elementos,
+        await correccionesDelInforme(trx, datos.linea),
+        clave,
+        atributo,
+        datos.relevadoEl,
+      );
+      valorOriginal = corregido ? (corregido.valor ?? null) : (elemento.atributos[atributo] ?? null);
       if (jsonCanonico(valorOriginal) === jsonCanonico(datos.valorNuevo)) {
         throw discrepanciaInvalida([
           { campo: "valorNuevo", mensaje: "Es el mismo valor que regía el día del relevamiento: no hay discrepancia" },

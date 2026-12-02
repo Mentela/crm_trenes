@@ -357,6 +357,24 @@ export function lineaDeBase(
 }
 
 /**
+ * El valor de un atributo en la línea de base el día `relevadoEl`, si una corrección conforme del informe inicial
+ * relevada hasta ese día ya lo cambió (`{ valor }`); `null` si rige el del acta de TdP. Es el valor original de una
+ * corrección nueva del mismo atributo: medida contra el del acta, una segunda corrección de un atributo ya corregido
+ * nunca entraría en la línea de base (`otro-valor-del-acta`; revisión de la PR #215). Contrato 6.1.4 a 6.1.6.
+ */
+export function valorCorregidoVigente(
+  inicial: readonly ElementoDeLaRed[],
+  correcciones: readonly CorreccionDelInforme[],
+  clave: string,
+  atributo: string,
+  relevadoEl: FechaCivil,
+): { valor: unknown } | null {
+  const { aplicadas } = lineaDeBase(inicial, correcciones, { relevadasHasta: relevadoEl });
+  const aplicada = aplicadas.find((a) => a.clave === clave && a.atributo === atributo);
+  return aplicada ? { valor: aplicada.valorRelevado } : null;
+}
+
+/**
  * Desde cuándo rige el empeoramiento: el primer día de la última racha de valores peores que llega hasta `fecha`. La
  * historia son los valores con el día desde el que rigen, en cualquier orden. `null` si en `fecha` no es peor.
  */
@@ -392,25 +410,43 @@ const comoObjeto = (valor: unknown) =>
   (typeof valor === "object" && valor !== null ? valor : {}) as Record<string, unknown>;
 const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : "");
 
+/** Hasta cuántos niveles de anidamiento se revisa una entrada; más hondo se rechaza (revisión de la PR #215). */
+export const PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA = 32;
+
+/** Por qué PostgreSQL no admitiría un texto en `text` ni en `jsonb`, o `null` si lo admite. */
+function textoQueLaBaseNoAdmite(t: string): string | null {
+  if (t.includes("\u0000")) return "el carácter nulo (U+0000)";
+  if (!t.isWellFormed()) return "un surrogate UTF-16 sin pareja";
+  return null;
+}
+
 /**
- * Los textos de la entrada que traen el carácter nulo (U+0000), en un valor o en una clave, a cualquier profundidad:
- * PostgreSQL no lo admite en `text` ni en `jsonb`, y sin este control la base lo rechazaría con un 500 en lugar de un
- * 422 con el campo (revisión de la PR #215).
+ * Los textos de la entrada que la base no admite, en un valor o en una clave, a cualquier profundidad: el carácter
+ * nulo (U+0000) y un surrogate UTF-16 sin pareja (22P05 y 22P02 en `jsonb`; mismo criterio que la auditoría, que no
+ * exporta el suyo). Sin este control la base los rechazaría con un 500 en lugar de un 422 con el campo. Una entrada
+ * anidada a más de `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA` niveles se rechaza en lugar de quedar sin revisar (revisión de
+ * la PR #215).
  */
-function camposConNulo(valor: unknown, camino: string, errores: ErrorDeCampo[], profundidad = 0): void {
+function camposQueLaBaseNoAdmite(valor: unknown, camino: string, errores: ErrorDeCampo[], profundidad = 0): void {
   const campo = camino === "" ? "entrada" : camino;
   if (typeof valor === "string") {
-    if (valor.includes("\u0000")) errores.push({ campo, mensaje: "No puede contener el carácter nulo (U+0000)" });
+    const motivo = textoQueLaBaseNoAdmite(valor);
+    if (motivo !== null) errores.push({ campo, mensaje: `No puede contener ${motivo}` });
     return;
   }
-  if (typeof valor !== "object" || valor === null || profundidad > 32) return;
+  if (typeof valor !== "object" || valor === null) return;
+  if (profundidad > PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA) {
+    errores.push({ campo, mensaje: `Anidado a más de ${PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA} niveles` });
+    return;
+  }
   const entradas = Array.isArray(valor) ? valor.map((v, i) => [String(i), v] as const) : Object.entries(valor);
   for (const [k, v] of entradas) {
-    if (k.includes("\u0000")) {
-      errores.push({ campo, mensaje: "Una clave no puede contener el carácter nulo (U+0000)" });
+    const motivo = textoQueLaBaseNoAdmite(k);
+    if (motivo !== null) {
+      errores.push({ campo, mensaje: `Una clave no puede contener ${motivo}` });
       continue;
     }
-    camposConNulo(v, camino === "" ? k : `${camino}/${k}`, errores, profundidad + 1);
+    camposQueLaBaseNoAdmite(v, camino === "" ? k : `${camino}/${k}`, errores, profundidad + 1);
   }
 }
 
@@ -500,7 +536,7 @@ export type DatosDelActaDeTdP = { linea: string; fechaDeTdP: FechaCivil; acta: s
 export function validarActaDeTdP(entrada: unknown, hoy: FechaCivil): DatosDelActaDeTdP {
   const e = comoObjeto(entrada);
   const errores: ErrorDeCampo[] = [];
-  camposConNulo(e, "", errores);
+  camposQueLaBaseNoAdmite(e, "", errores);
   const linea = lineaValida(e.linea, errores);
   const fechaDeTdP = fechaNoFutura(e.fechaDeTdP, "fechaDeTdP", hoy, errores);
   const acta = textoCorto(e.acta, "acta", "La referencia del Acta de Toma de Posesión", errores);
@@ -514,7 +550,7 @@ export type DatosDelCierreDelInformeInicial = { linea: string; cerradoEl: FechaC
 export function validarCierreDelInformeInicial(entrada: unknown, hoy: FechaCivil): DatosDelCierreDelInformeInicial {
   const e = comoObjeto(entrada);
   const errores: ErrorDeCampo[] = [];
-  camposConNulo(e, "", errores);
+  camposQueLaBaseNoAdmite(e, "", errores);
   const linea = lineaValida(e.linea, errores);
   const cerradoEl = fechaNoFutura(e.cerradoEl, "cerradoEl", hoy, errores);
   const acta = textoCorto(e.acta, "acta", "El acta o la nota que cierra el informe inicial", errores);
@@ -592,7 +628,7 @@ function fotosValidas(valor: unknown, hoy: FechaCivil, errores: ErrorDeCampo[]):
 export function validarDiscrepancia(entrada: unknown, hoy: FechaCivil): DatosDeLaDiscrepancia {
   const e = comoObjeto(entrada);
   const errores: ErrorDeCampo[] = [];
-  camposConNulo(e, "", errores);
+  camposQueLaBaseNoAdmite(e, "", errores);
   const linea = lineaValida(e.linea, errores);
   const el = comoObjeto(e.elemento);
   const tipoDeElemento = texto(el.tipo) as TipoDeElemento;
