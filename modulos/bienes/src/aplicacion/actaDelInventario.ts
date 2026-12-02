@@ -566,6 +566,10 @@ async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa
   }
 }
 
+/** Lo que dio leer `clave` del almacén; si no se leyó (la fila cambió entre la lectura y la transacción), no coincide. */
+const delAlmacen = (archivos: Map<string, string | null>, clave: string): string | null =>
+  archivos.has(clave) ? (archivos.get(clave) ?? null) : `${clave}: no se leyó del almacén`;
+
 const comprobacion = (
   comprobado: Comprobacion["comprobado"],
   contra: Comprobacion["contra"],
@@ -611,7 +615,7 @@ export async function pruebaDelInventario(
       comprobacion(
         "pdf-del-acta",
         "almacen",
-        archivos.get(acta.archivo.clave) ?? null,
+        delAlmacen(archivos, acta.archivo.clave),
         `El almacén tiene el PDF ${acta.archivo.clave} con su SHA-256`,
       ),
     );
@@ -636,7 +640,7 @@ export async function pruebaDelInventario(
       comprobacion(
         "constancia-de-envio",
         "almacen",
-        archivos.get(c.constanciaDeEnvio.clave) ?? null,
+        delAlmacen(archivos, c.constanciaDeEnvio.clave),
         `El almacén tiene la constancia ${c.constanciaDeEnvio.clave} con su SHA-256`,
       ),
     );
