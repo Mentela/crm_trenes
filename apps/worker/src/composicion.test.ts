@@ -11,13 +11,17 @@ import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import { componerModulos } from "./composicion.ts";
+import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { type ModuloDelWorker, modulos, type Puertos } from "./registro.ts";
 import type { TareaProgramada } from "./tareas.ts";
 import { crearWorker, type Worker } from "./worker.ts";
 
-/** Los módulos de la etapa 1 que no requieren a una persona (T1-62), en el orden en que se registran. */
-const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", "acceso"];
+/**
+ * Los módulos de la etapa 1 que no requieren a una persona (T1-62), en el orden en que se registran, y exportación
+ * (T1-126), que sí la requiere: su vencimiento de pedidos (T1-149) y su exportación completa.
+ */
+const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", "acceso", "exportacion"];
 
 /** Las tareas programadas que hoy registran los módulos (las que dependen de la concesión salen de sus fábricas). */
 const TAREAS_DE_LA_ETAPA_1 = [
@@ -31,6 +35,7 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "ambiente.vencimiento-de-documentos",
   "ambiente.remediacion-vencida",
   "ambiente.accion-correctiva-vencida",
+  "exportacion.vencer-pedidos",
 ];
 
 const configuracion = leerConfiguracionDeLosModulos({});
@@ -38,7 +43,7 @@ const tarea = (nombre: string): TareaProgramada => ({ nombre, cron: "0 3 * * *",
 const suscriptor = (nombre: string): Suscriptor => ({ nombre, tipos: ["*"], async manejar() {} });
 
 describe("registro del worker (ADR 0009 §2)", () => {
-  it("registro.ts registra los seis módulos de la etapa 1", () => {
+  it("registro.ts registra los siete módulos de la etapa 1", () => {
     expect(modulos.map((m) => m.nombre)).toEqual(ESPERADOS);
   });
 
@@ -52,6 +57,44 @@ describe("registro del worker (ADR 0009 §2)", () => {
     for (const { nombre } of [...tareas, ...suscriptores]) {
       expect(ESPERADOS, nombre).toContain(nombre.split(".")[0]);
     }
+  });
+
+  it("REQ-PLA-011: exportación registra su vencimiento de pedidos siempre y su trabajo solo con su configuración", () => {
+    const sinExportacion = componerModulos({ configuracion });
+    expect(sinExportacion.tareas.map((t) => t.nombre)).toContain("exportacion.vencer-pedidos");
+    expect(sinExportacion.trabajos).toEqual([]);
+
+    const { exportacion } = leerConfiguracionDeExportacion({
+      DATABASE_URL_EXPORTACION: "postgres://crm_exportacion:clave@localhost:5432/crm",
+      ARCHIVOS_S3_BUCKET: "crm-archivos",
+    });
+    const conExportacion = componerModulos({ configuracion, exportacion });
+    expect(conExportacion.trabajos.map((t) => t.nombre)).toEqual(["exportacion.completa"]);
+    expect(conExportacion.trabajos[0]?.encoladoPor).toEqual({
+      suscriptor: "exportacion.encolar-exportacion-completa",
+      tipo: "exportacion.pedido-aprobado",
+      version: 1,
+    });
+    expect(conExportacion.trabajos[0]?.cola).toMatchObject({ politica: "exclusive", vencimientoSegundos: 21_600 });
+    expect(conExportacion.tareas.map((t) => t.nombre)).toEqual(sinExportacion.tareas.map((t) => t.nombre));
+  });
+
+  it("un trabajo con el nombre de otro módulo o el de una tarea no se registra", () => {
+    const trabajo = (nombre: string) => ({
+      nombre,
+      validar: (payload: unknown) => payload,
+      cola: { politica: "exclusive", vencimientoSegundos: 60, reintentos: 0, esperaSegundos: 0 },
+      async manejar() {},
+    });
+    expect(() =>
+      componerModulos({ configuracion, modulos: [{ nombre: "peaje", trabajos: () => [trabajo("bienes.x")] }] }),
+    ).toThrow("El trabajo bienes.x del módulo peaje tiene que llamarse peaje.<proposito>");
+    expect(() =>
+      componerModulos({
+        configuracion,
+        modulos: [{ nombre: "peaje", tareas: () => [tarea("peaje.x")], trabajos: () => [trabajo("peaje.x")] }],
+      }),
+    ).toThrow("Trabajo repetido: peaje.x");
   });
 
   it("composicion.ts arma crearConsultasDeRed() una vez y lo pasa a las fábricas que lo piden", () => {
