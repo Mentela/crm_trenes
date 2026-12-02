@@ -307,6 +307,9 @@ importers:
 
   modulos/bienes:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
@@ -371,12 +374,18 @@ importers:
 
   modulos/exportacion:
     dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
       '@crm/eventos':
         specifier: workspace:*
         version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
@@ -386,6 +395,10 @@ importers:
       kysely:
         specifier: 0.29.9
         version: 0.29.9
+    devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
 
   modulos/peaje:
     dependencies:
@@ -765,6 +778,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       fake-indexeddb:
         specifier: 6.2.8
         version: 6.2.8
