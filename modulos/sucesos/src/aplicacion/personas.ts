@@ -3,9 +3,9 @@
 // nombre, documento, domicilio, teléfono y lesiones.
 //
 // Lo reservado (Ley 25.326): todo va a `personas_del_suceso` (comentario `reservado`, fuera de la exportación general),
-// que este archivo solo escribe y cuenta: ninguna ruta devuelve esos datos, a ningún rol (tampoco al concesionario). La
+// que este archivo solo escribe y cuenta: sus rutas no devuelven esos datos, a ningún rol (tampoco al concesionario). La
 // auditoría y los eventos guardan solo el id y el rol, nunca el valor ni un SHA-256 simple (un DNI o un nombre se
-// recuperan probando candidatos). Su lectura auditada con el rol de datos reservados es T1-87.
+// recuperan probando candidatos). Su lectura auditada con el rol de datos reservados está en `datosReservados.ts` (T1-87).
 //
 // Autorización por recurso (contrato 7.2.10.2): cada operación carga el suceso y llama `exigir`; lo que no se ve, 404.
 import { auditar } from "@crm/auditoria";

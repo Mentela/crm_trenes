@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia, las comunicaciones con constancia y el plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la lectura auditada de los datos reservados, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia, las comunicaciones con constancia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -88,6 +88,7 @@ describe("montaje del módulo", () => {
       `POST /sucesos/:id/expediente/verificacion ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/personas ${permiso("escribir", persona)}`,
       `GET /sucesos/:id/personas/cantidad ${permiso("leer", persona)}`,
+      `POST /sucesos/:id/datos-reservados/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "sucesos.datos-reservados" })}`,
       `GET /sucesos/investigaciones ${permiso("leer", "sucesos.investigacion")}`,
       `POST /sucesos/:id/investigacion ${permiso("escribir", "sucesos.investigacion")}`,
       `GET /sucesos/:id/investigacion ${permiso("leer", "sucesos.investigacion")}`,

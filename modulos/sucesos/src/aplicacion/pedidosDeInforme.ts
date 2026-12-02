@@ -3,9 +3,9 @@
 // descargo firmado. Cada escritura, en una transacción que audita y publica su evento (outbox).
 //
 // Lo reservado (Ley 25.326): el agente, lo que se le pregunta, lo que responde y sus huellas van a
-// `pedidos_de_informe_reservados` y `descargos_reservados`, que este archivo solo escribe: ninguna lectura las toca, a
+// `pedidos_de_informe_reservados` y `descargos_reservados`, que este archivo solo escribe: ninguna lectura de acá las toca, a
 // ningún rol. Las rutas devuelven solo ids, horas y el estado del reloj de cada agente; la auditoría y los eventos,
-// solo ids. Su lectura auditada es T1-87.
+// solo ids. Su lectura auditada con el rol de datos reservados está en `datosReservados.ts` (T1-87).
 //
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso del que cuelga (por su id, o el del
 // pedido o el descargo) y llama `exigir`; el listado filtra el alcance en la consulta. Lo que no se ve responde 404.

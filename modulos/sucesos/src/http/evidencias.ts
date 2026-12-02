@@ -157,7 +157,7 @@ export function rutasDePersonas(app: FastifyInstance, dependencias: Dependencias
         summary: "Registra un testigo, una víctima, un conductor de vehículo, quien socorrió o personal lesionado",
         description:
           "Nombre, documento, domicilio, teléfono y lesiones (SO-PE-001 V.3.3.5 a V.3.3.8; REQ-SUC-024) van a una " +
-          "tabla reservada (Ley 25.326): ninguna ruta los devuelve, a ningún rol. La respuesta, la auditoría y el " +
+          "tabla reservada (Ley 25.326): solo los devuelve la lectura auditada con el rol de datos reservados. La respuesta, la auditoría y el " +
           "evento `sucesos.persona-registrada` llevan solo el id y el rol.",
         tags: TAGS_DE_PERSONAS,
         params: parametroId,
