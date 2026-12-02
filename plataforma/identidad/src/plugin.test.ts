@@ -527,6 +527,19 @@ describe("rutas de administración y de datos reservados", () => {
     expect(auditadas).toHaveLength(0);
   });
 
+  it("REQ-PLA-006: un token del concesionario combinado con operador o subcontratista responde el mismo 403 rol-reservado-no-habilitado", async () => {
+    // T1-197, contrato 7.2.10.2: mismo código que el de los roles reservados, así la cola sin conexión retiene lo
+    // capturado y la web muestra el aviso de asignación de roles sin cambios.
+    const instancia = await crearAppReservada();
+    for (const usuario of [conRoles(concesionario, "operador"), conRoles(concesionario, "subcontratista")]) {
+      const respuesta = await pedir(instancia, usuario, "/exportacion");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.headers["www-authenticate"]).toBeUndefined();
+      expect(respuesta.json()).toMatchObject({ status: 403, codigo: "rol-reservado-no-habilitado" });
+    }
+    expect(auditadas).toHaveLength(0);
+  });
+
   it("con el rol de administración y el que permite la acción, responde", async () => {
     const instancia = await crearAppReservada();
     const administrador = conRoles(concesionario, "administracion");
