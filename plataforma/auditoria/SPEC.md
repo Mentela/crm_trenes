@@ -32,7 +32,7 @@ Una secuencia, huella o anclaje mal formado es un error de uso y lanza. Mismo l�
 
 Para incluir el historial de auditoría de sus recursos en algo que entrega (por ejemplo, el expediente de un suceso para la JST: REQ-SUC-017, técnico 8.4.2, contrato 7.6.4.2), un módulo no lee `auditoria.registro`: usa la lectura atada a él.
 
-1. En la composición del módulo, una sola vez: `const historialDeRecursos = historialDelModulo("sucesos")`, con el nombre con el que audita (el de su esquema). El módulo nunca arma una lectura con el nombre de otro; un nombre mal formado lanza.
+1. En la composición del módulo, una sola vez: `const historialDeRecursos = historialDelModulo("sucesos")`, con el nombre con el que audita (el de su esquema). El módulo nunca arma una lectura con el nombre de otro; un nombre mal formado lanza. Lo controla `src/historial-usos.test.ts` (corre en `pnpm verificar`): en `modulos/<m>/src`, todo uso de `historialDelModulo` es una llamada con el literal `"<m>"`; otro nombre, una variable, un alias o pasarlo como valor hace fallar el test.
 2. En el caso de uso, después de cargar sus recursos y pasar su `exigir`:
 
 ```ts
