@@ -188,10 +188,27 @@ async function guardarFotos(
     .execute();
 }
 
-/** Contrato 6.3.5: el bien es transferido y el informe inicial de su línea sigue abierto. */
+/** La línea del informe cerrado en que entró el bien, si entró en alguno (T1-133). */
+async function lineaDelInformeCerrado(trx: Trx, bien: BienDeReferencia): Promise<string | null> {
+  const fila = await trx
+    .selectFrom("bienes.bienes_de_informe_conjunto")
+    .select("linea")
+    .where("empresa_id", "=", bien.empresaId)
+    .where("bien_id", "=", bien.id)
+    .executeTakeFirst();
+  return fila?.linea ?? null;
+}
+
+/**
+ * Contrato 6.3.5: un bien que entró a un informe cerrado ya tuvo su única oportunidad, cualquiera sea su línea o su
+ * clase de hoy (T1-133); si no entró, tiene que ser transferido y el informe inicial de su línea actual seguir abierto.
+ */
 async function exigirObservable(trx: Trx, bien: BienDeReferencia): Promise<void> {
+  const cerrado = await candadoDelInforme(trx, bien.empresaId, bien.linea);
+  const lineaDelInforme = await lineaDelInformeCerrado(trx, bien);
+  if (lineaDelInforme !== null) exigirInformeAbierto(true, lineaDelInforme);
   exigirBienTransferido(bien.clase, bien.id);
-  exigirInformeAbierto(await candadoDelInforme(trx, bien.empresaId, bien.linea), bien.linea);
+  exigirInformeAbierto(cerrado, bien.linea);
 }
 
 /**
@@ -277,6 +294,8 @@ export async function agregarFotos(
   const ahora = ahoraDe(deps);
   return enTransaccion(deps.db, async (trx) => {
     const { observacion: pedida, bien } = await observacionAutorizada(trx, usuario, id, "escribir", true);
+    // Contrato 7.2.10.2: como el alta, solo alguien de la empresa del bien suma fotos (404 como fuera del alcance).
+    exigirEmpresaDelUsuario(usuario, bien);
     await exigirObservable(trx, bien);
     // Con el candado de la línea tomado: las fotos que sumó otro pedido en paralelo ya están y no se repiten.
     const [anterior = pedida] = await observacionesPorId(trx, [id]);

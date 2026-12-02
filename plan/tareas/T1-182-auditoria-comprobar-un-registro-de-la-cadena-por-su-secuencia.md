@@ -3,7 +3,7 @@ id: T1-182
 titulo: Auditoría: comprobar un registro de la cadena por su secuencia, con su contenido, sin leer el esquema auditoria
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -31,3 +31,8 @@ La opción D del [ADR 0017](../../docs/adr/0017-firma-y-huella-de-las-actas.md) 
 - Creada por T1-181 (2026-12-01). `requiere_humano: true`: `plataforma/auditoria` la integra siempre una persona.
 - La necesitan T1-167 y T1-175 (`modulos/bienes`). La comunicación fehaciente de la huella la registra el propio módulo con su constancia en el almacén; encadenarla usa `auditar` tal como está.
 - `plataforma/archivos` no necesita tarea para A + D: `subir` ya acepta PDF, calcula el SHA-256 y bloquea en COMPLIANCE, y `leer` verifica la huella (verificado contra `origin/desarrollo`).
+- Plan (2026-12-01): 1) tests de integración en `src/auditoria.test.ts` (`describe("comprobarRegistro")`), con los helpers que ya alteran la cadena; 2) extraer de `verificar.ts` a `src/cadena.ts` (interno) la lectura por lotes, `problemaDe` y los anclajes, para que `verificarCadena` y la nueva operación compartan la misma comprobación de filas; 3) `src/comprobar.ts` con `comprobarRegistro`; 4) `SPEC.md`.
+- Hecho: `comprobarRegistro(db, { secuencia, huella }, { anclajes?, lote? })` devuelve `coincide | huella-distinta | no-existe | cadena-rota` con el registro (y `motivo` o `primerError`). Lee en REPEATABLE READ (o en la transacción del llamador) con el SELECT de `crm_app`; no escribe ni da permisos. Recorre desde el génesis, o desde el último anclaje no posterior al registro (exige su huella publicada), hasta el registro y, si hay un anclaje posterior, hasta el primero de ellos: así una cadena reescrita desde el registro, con la cabeza movida y la huella del módulo también tapada, se delata. Precedencia: un error antes del registro o en su enlace es `cadena-rota`; su contenido que no da su huella, o una huella distinta de la guardada, es `huella-distinta`. Secuencia, huella o anclaje mal formado lanza (error de uso, como en `verificarCadena`). `verificarCadena` no cambia de comportamiento (todos sus tests siguen igual).
+- Límite: sin anclajes, cada comprobación recorre la cadena desde el génesis (O(n) registros, en lotes); con anclajes periódicos el tramo es corto. Documentado en `SPEC.md`.
+- Revisión: en esta sesión no había herramienta de subagentes; la revisión de código y seguridad se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` sobre el diff. Encontró que un registro faltante entre el pedido y el anclaje siguiente devolvía `coincide`; se agregó el test que lo reproduce y se corrigió. SQL solo con parámetros de `sql\`\``; solo lectura.
+- REQ-PLA-003 ya estaba en `Estado: hecho`; no hubo que cambiarlo.
