@@ -37,4 +37,4 @@ Desde T1-71, una corrección de un dato del pliego que carga el concesionario qu
 ## Notas
 
 - Creada por T1-209 (2026-12-02). Humana: la conformidad decide qué correcciones entran en la línea de base del escudo de los dos primeros años (contrato 9.6.7), un dato con efecto legal, y la pidió así la sesión de revisión.
-- T1-211 toca la misma migración y el mismo caso de uso (otras reglas): si se toman a la vez, la segunda se rebasa sobre la primera.
+- T1-211 va después de esta (`depende: [T1-71, T1-210]`): toca las mismas migraciones y casos de uso del informe inicial (otras reglas).
