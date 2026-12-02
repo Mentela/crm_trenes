@@ -3,7 +3,7 @@ id: T1-176
 titulo: UI: el reloj de plazo dice «por vencer» en palabras, no solo con el color de la cinta
 etapa: 1
 modulo: plataforma/ui
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -28,3 +28,11 @@ En `RelojDePlazo` (`plataforma/ui/src/componentes/RelojDePlazo.tsx`) el estado �
 ## Notas
 
 - Creada por T1-174 (2026-12-01).
+- Plan (T1-176, 2026-12-01): sin cambiar `VistaDePlazo` ni la leyenda (los tests de `plazo.test.ts`, `componentes.test.tsx` y `panel-y-reloj.test.tsx` no se tocan), `RelojDePlazo` agrega el estado a partir de `vista.estado`: en `por-vencer` la línea de la leyenda dice «restan · por vencer». TDD: primero `src/componentes/reloj-por-vencer.test.tsx` en rojo, después el componente y su hoja.
+- Hecho: en `RelojDePlazo.tsx` la `<small>` del reloj por vencer lleva `<span>restan</span> <span aria-hidden>·</span> <span class="reloj__estado">por vencer</span>`, con los espacios fuera del punto oculto para que el lector no lea «restanpor vencer». `.reloj__estado` va en `--trigo-tinta` y peso medio (tokens del sistema, claro y oscuro). Los demás estados quedan con la leyenda sola, igual que antes. `SPEC.md` lo menciona.
+- Tests nuevos (`reloj-por-vencer.test.tsx`): por vencer muestra «por vencer» visible (fuera de todo `aria-hidden`) dentro del `group` y la `<small>` dice «restan · por vencer»; también en compacto; corriendo no lo tiene; vencido, cumplido y cumplido tarde siguen con su leyenda en la `<small>` y sin «por vencer»; axe-core (WCAG 2 A/AA y 2.2 AA) sin violaciones sobre relojes por vencer, corriendo y compacto. El pre-commit avisa de asserts negados: cada `queryByText(...).toBeNull()` va junto a un assert positivo sobre el mismo `group` (clase y leyenda), así que no pasa por un locator vacío.
+- Dependencia: `axe-core` 4.14.1 como devDependency de `@crm/ui` (la misma versión que ya está en el lockfile por `@axe-core/playwright` de `apps/web`).
+- Medición en Chromium con Geist (página `/sistema-de-diseno`, reloj por vencer clonado a compacto): el texto «restan · por vencer» mide 98,9 px y entra en un renglón (alto 12,6 px) tanto en la celda compacta de escritorio (105 px) como a 375 px (celda `auto`), sin scroll horizontal.
+- Revisión: el entorno no ofrece herramienta de subagentes, así que la revisión de código y UI (roles `revisor-codigo` y `revisor-ui` del plugin) se hizo en esta sesión sobre el diff. Hallazgo corregido: el separador oculto pegaba «restan» y «por vencer» para el lector de pantalla. Sin hallazgos críticos ni altos pendientes.
+- Seguimiento sugerido (fuera de alcance, `apps/web`): sumar un reloj compacto por vencer a la página `/sistema-de-diseno` para que los e2e con axe lo recorran a 375 y 1280 px.
+- Verificación: `pnpm verificar` en verde (lint, tipos, límites ok, trazabilidad ok, 380 archivos y 3693 tests). Una corrida anterior falló solo en `plataforma/db/src/plantilla.test.ts` (REQ-PLA-002, 1,85 s contra 1 s por la carga de la base compartida con otros agentes); pasó sola y en la corrida completa siguiente, sin tocarlo. `pnpm --filter @crm/web e2e`: 146 passed.

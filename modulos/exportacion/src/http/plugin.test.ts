@@ -1,5 +1,5 @@
 // Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez (T1-61), y las listas del worker,
-// que registra `apps/worker` (T1-126). Las rutas y los suscriptores llegan con T1-148 y T1-149.
+// que registra `apps/worker` (T1-126). Las rutas del pedido llegan con T1-148; la descarga y los suscriptores, con T1-149.
 import type { Kysely } from "@crm/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
@@ -7,11 +7,11 @@ import type { TablasDeExportacion } from "../db/esquema.ts";
 import { suscriptores, tareas } from "../worker.ts";
 import { crearPluginDeExportacion, type DependenciasDelModuloDeExportacion } from "./index.ts";
 
-// El montaje no toca la base: solo registraría las rutas.
+// El montaje no toca la base: solo registra las rutas.
 const dependencias: DependenciasDelModuloDeExportacion = { db: {} as Kysely<TablasDeExportacion> };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify, sin rutas todavía", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del pedido, todas bajo /exportacion", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -19,7 +19,13 @@ describe("montaje del módulo", () => {
     });
     await app.register(crearPluginDeExportacion(dependencias));
     await app.ready();
-    expect(rutas).toEqual([]);
+    expect(rutas.filter((r) => !r.startsWith("HEAD ")).sort()).toEqual([
+      "GET /exportacion/pedidos",
+      "GET /exportacion/pedidos/:id",
+      "POST /exportacion/pedidos",
+      "POST /exportacion/pedidos/:id/aprobar",
+      "POST /exportacion/pedidos/:id/rechazar",
+    ]);
     await app.close();
   });
 
