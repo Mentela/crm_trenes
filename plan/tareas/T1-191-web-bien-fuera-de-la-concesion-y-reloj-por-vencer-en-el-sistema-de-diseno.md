@@ -3,7 +3,7 @@ id: T1-191
 titulo: Web: bien fuera de la concesión en la API de prueba y reloj por vencer, normal y compacto, en el sistema de diseño
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-102, T1-176]
 requisitos: []
 requiere_humano: false
@@ -33,3 +33,14 @@ Dos seguimientos para `apps/web`:
 
 - Creada por T1-186 (2026-12-01). Automática: depende de T1-102 (hecha) y de T1-176 (automática, PR #204 abierta).
 - Las dos partes van juntas porque son del mismo módulo (CLAUDE.md: un solo módulo por tarea).
+
+### Plan y resultado (2026-12-02)
+
+1. Tests primero (rojos antes del código): en `apps/web/e2e/bienes.spec.ts`, «REQ-BIE-008: un bien fuera de la concesión se ve en la capa como un rombo en su km, con su nombre accesible» (forma de la respuesta de la API de prueba, nombre accesible de la tira, rombo girado 45° y visible, fila de la tabla, axe y sin scroll horizontal); en `apps/web/e2e/shell.spec.ts`, «el reloj por vencer, normal y compacto, dice su estado en palabras con contraste AA en los dos temas».
+2. `apps/web/e2e/api-bienes-falsa.ts`: el bien sintético `bie_terraplen_c12` (ramal C12, km 45,300, sin tramo). Va en otro ramal para no cambiar el nombre accesible del ramal C3 que afirma el journey. La capa de prueba ya respondía `tramo: null`, `situacion: null` y `estado: "fuera_de_la_concesion"` como `modulos/bienes/src/aplicacion/capa.ts`; faltaba el bien.
+3. `/sistema-de-diseno`: un ejemplo «Compacto, en tarjetas y listas» en el panel de relojes con un reloj por vencer `compacto` (técnico 8.3.1, 24 h), con el margen de una tarjeta (`.diseno__relojes-compactos`, solo tokens).
+4. Contraste: el e2e nuevo acota axe a `.reloj--por-vencer` con `color-contrast` y exige, en tema claro y oscuro, cero violaciones, cero `incomplete` y que los dos «por vencer» estén entre los nodos medidos; corre a 375 y 1280 px. La página entera con todas las normas y los dos temas la sigue midiendo el test del sistema de diseño (que ahora incluye el compacto).
+5. Test existente: «el sistema de diseño muestra los componentes base…» contaba `.reloj--por-vencer` = 1; con el compacto hay dos. Se cambió a un reloj normal por estado (`:not(.reloj--compacto)`) más exactamente un compacto y que sea por vencer: afirma más que antes, no menos.
+6. Revisión: no hay herramienta de subagentes en esta sesión; la revisión de `revision/SKILL.md` se hizo en el mismo contexto con los criterios de `revisor-codigo` y `revisor-ui`, y capturas a 375 y 1280 px en los dos temas. Ajuste que salió de las capturas: el ejemplo compacto toma el ancho de lectura (con 52ch la norma quedaba cortada) y en el teléfono no suma margen al que ya trae el reloj.
+7. Verificación (sobre `origin/desarrollo` integrado): `pnpm verificar` en verde (biome, tipos, límites ok, trazabilidad ok, 405 archivos y 4052 tests de Vitest) y `pnpm --filter @crm/web e2e` en verde (152 passed, a 375 y 1280 px). Una corrida anterior con la máquina muy cargada por otros agentes falló en dos tests de tiempo de `plataforma/` (REQ-PLA-002 y REQ-PLA-007) y en algunos e2e por timeout; pasaron al repetirlos sin carga y no tocan este cambio.
+8. Sin requisitos propios (`requisitos: []`); el e2e nuevo de la capa cubre REQ-BIE-008, que ya estaba `hecho`.

@@ -91,6 +91,15 @@ export const BIENES: readonly BienFalso[] = [
     km: 160,
     tramoId: "c3-150-200",
   }),
+  // Ubicado por ramal y km, pero el ramal C12 no tiene ningún tramo del anexo I: la capa lo responde fuera de la
+  // concesión (REQ-BIE-008; circular 5, consulta 62), sin tramo ni situación, como la API real.
+  bien({
+    id: "bie_terraplen_c12",
+    descripcion: "Terraplén de un desvío fuera del anexo I",
+    ramal: "c12",
+    km: 45.3,
+    tramoId: null,
+  }),
   bien({
     id: "bie_galpon",
     tipo: "inmueble",
