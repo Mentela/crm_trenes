@@ -124,6 +124,17 @@ export type TablasDeBienes = {
     cerrado_por: Fija<string>;
     cerrado_en: Fija<Date | string>;
   };
+  /**
+   * T1-133 (contrato 6.3.5): cada bien de un informe cerrado, con la línea y la clase que tenía al cierre. No cambia ni
+   * se borra.
+   */
+  "bienes.bienes_de_informe_conjunto": {
+    informe_id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    clase: Fija<string>;
+  };
   /** REQ-BIE-005: una observación del concesionario sobre el estado de un bien transferido. No cambia. */
   "bienes.observaciones": {
     id: Fija<string>;
