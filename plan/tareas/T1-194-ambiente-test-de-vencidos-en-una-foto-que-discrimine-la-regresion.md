@@ -3,7 +3,7 @@ id: T1-194
 titulo: Ambiente: el test de vencido=true en una sola foto falla si vuelve la lectura en dos fotos
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-179]
 requisitos: [REQ-AMB-017]
 requiere_humano: false
@@ -28,3 +28,6 @@ Seguimiento bajo de la tanda whst5yb5d (#203, T1-179). En `modulos/ambiente/src/
 ## Notas
 
 - Creada por T1-186 (2026-12-01). Automática: depende de T1-179 (automática; la PR #203 ya está integrada, así que se puede tomar).
+- Plan (2026-12-02): cambio chico, solo el test. Con `vencido=true` la página filtra por los plazos que trajo la primera consulta (`unnest` de los límites): un alta con un plazo que no estaba entre ellos nunca sale en la página, con o sin foto común. Por eso el alta concurrente pasa a usar el mismo plazo que el pedido vencido de la empresa (7 hábiles, ya entre los límites) y una recepción vencida (lunes 3/5, vence el 12/5): leída fuera de la foto de los plazos, la página la traería.
+- Hecho: en `modulos/ambiente/src/http/pedidosEnUnaFoto.test.ts` el test de `vencido=true` usa ese alta, comprueba que el gancho corrió y que la página trae solo el vencido previo, y después que una lectura nueva trae los dos (con `leerPedido` en estado vencido). El título dice lo que prueba. Ningún assert se aflojó; el primer test no se tocó.
+- Comprobación en rojo: reemplazando a mano la transacción REPEATABLE READ de `listarPedidos` por `listarEnFoto(deps.db, …)` (plazos y página en dos fotos), el test nuevo falla (la página trae también el alta concurrente); el test anterior de `vencido=true` (el de `origin/desarrollo`) pasaba igual con esa reversión. Con el código de T1-179 restaurado, los dos pasan.

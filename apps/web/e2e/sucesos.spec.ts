@@ -280,7 +280,15 @@ test("journey de un suceso: del aviso a la normalización, el expediente, el tab
   );
   await page.goto(`/modulos/sucesos/${SUCESO}/expediente`);
   await expect(titulo(page)).toHaveText("Expediente BEL-2026-0001");
-  await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Expediente"]);
+  // El expediente cuelga del detalle del suceso: la miga pasa por él y la vuelta del teléfono lleva ahí (T1-160).
+  await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Detalle del suceso", "Expediente"]);
+  const cabecera = page.getByRole("banner");
+  const haciaElDetalle = esTelefono(page)
+    ? cabecera.getByRole("link", { name: "Volver a Detalle del suceso" })
+    : cabecera
+        .getByRole("navigation", { name: "Ruta de navegación" })
+        .getByRole("link", { name: "Detalle del suceso" });
+  await expect(haciaElDetalle).toHaveAttribute("href", `/modulos/sucesos/${SUCESO}`);
   await expect(panel(page, "Presentación")).toContainText("Listo para presentar");
   await expect(panel(page, "Presentación").getByRole("group", { name: "Presentar el expediente" })).toContainText(
     "Vence el 07/12/2026 23:59",
