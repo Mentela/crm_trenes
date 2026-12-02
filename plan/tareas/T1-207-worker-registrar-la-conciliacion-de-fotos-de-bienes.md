@@ -30,4 +30,4 @@ Montar en el worker la tarea programada `bienes.conciliar-fotos` que exporta `@c
 ## Notas
 
 - Creada por T1-203 (2026-12-02). Humana porque depende de T1-206, que es humana (T0-30 inst. 9 y ADR 0012), y porque suma el almacén COMPLIANCE a un proceso más.
-- Visto al verificar: la entrada de bienes de `registro.ts` usa solo `tareas` de `@crm/bienes/worker` (vacía) y no monta `crearTareasDeBienes` (el reloj del informe conjunto, REQ-BIE-003), que pide la fecha de firma del contrato y el worker no la tiene en su configuración (pendiente desde T1-44). No es de esta tarea; queda para el orquestador.
+- Visto al verificar: la entrada de bienes de `registro.ts` usa solo `tareas` de `@crm/bienes/worker` (vacía) y no monta `crearTareasDeBienes` (el reloj del informe conjunto, REQ-BIE-003), que pide la fecha de firma del contrato y el worker no la tiene en su configuración (pendiente desde T1-44). No es de esta tarea: lo monta T1-208 (prioridad alta, primera de la próxima tanda humana; revisión de la PR #220). La que se integre segunda junta las dos listas en la entrada de bienes (`[...crearTareasDeBienes(...), crearTareaDeConciliarFotos({ almacen })]`).
