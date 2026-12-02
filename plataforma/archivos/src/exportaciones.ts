@@ -11,6 +11,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetBucketLifecycleConfigurationCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   type LifecycleRule,
   PutBucketLifecycleConfigurationCommand,
@@ -55,6 +56,8 @@ export type AlmacenDeExportaciones = {
   /**
    * Si la versión exacta todavía está en el almacén. `false` solo cuando S3 dice que la clave o la versión no existen;
    * cualquier otra falla (permiso, red) se propaga, para no confundir un problema del almacén con un archivo borrado.
+   * Un bucket inexistente (mal configurado o borrado) también da 404 al HeadObject: se confirma con HeadBucket y se
+   * lanza un error de configuración, no `false`.
    */
   existe(referencia: { clave: string; version: string }): Promise<boolean>;
 };
@@ -244,8 +247,21 @@ export function crearAlmacenDeExportaciones(
       return s3.send(new HeadObjectCommand({ Bucket, Key: clave, VersionId: version })).then(
         () => true,
         (error: unknown) => {
-          if (estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name))) return false;
-          throw error;
+          if (!(estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name)))) throw error;
+          // HeadObject no trae cuerpo: el 404 de un bucket inexistente no se distingue del de una versión borrada
+          // sin preguntarle al bucket. Solo se pregunta en este camino, así la consulta de una vigente sigue siendo una.
+          return s3.send(new HeadBucketCommand({ Bucket })).then(
+            () => false,
+            (errorDelBucket: unknown) => {
+              if (estadoHttp(errorDelBucket) === 404) {
+                throw new Error(
+                  `El bucket ${Bucket} no existe: revisá ARCHIVOS_S3_BUCKET o corré prepararBucket al desplegar`,
+                  { cause: errorDelBucket },
+                );
+              }
+              throw errorDelBucket;
+            },
+          );
         },
       );
     },
