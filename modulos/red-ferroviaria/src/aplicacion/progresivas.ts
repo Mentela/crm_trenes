@@ -9,6 +9,7 @@ import { publicar } from "@crm/eventos";
 import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { EVENTOS_DE_RED_FERROVIARIA, type ProgresivasDeVersion, type VersionDeTramo } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { pedidoEnCurso } from "../dominio/desafectacion.ts";
 import { type DatosDeCambioDeProgresivas, validarCambioDeProgresivas } from "../dominio/progresivas.ts";
 import { buscarSuperpuesto, tramoSuperpuesto } from "../dominio/tramos.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
@@ -32,7 +33,8 @@ const progresivas = (v: VersionDeTramo): ProgresivasDeVersion => ({
 /**
  * Cambia las progresivas de un tramo desde una fecha, con el acto que lo ordena. Devuelve la versión nueva. Rechaza un
  * tramo que no existe (404), un cambio sin acto o sin su fecha, retroactivo sin fundamento, sobre una versión con baja
- * o que no cambia nada (`cambio-invalido`, 422) y uno que haría superponer el tramo con otro (`tramo-superpuesto`, 409).
+ * o que no cambia nada (`cambio-invalido`, 422), uno que haría superponer el tramo con otro (`tramo-superpuesto`, 409)
+ * y un tramo con un pedido de desafectación sin respuesta (`pedido-en-curso`, 409; contrato 6.3.4).
  * «Hoy» (para decidir si es retroactivo) es la fecha de Argentina según `reloj`.
  */
 export async function cambiarProgresivas<E>(
@@ -51,6 +53,21 @@ export async function cambiarProgresivas<E>(
       bloquear: true,
     });
     if (!vigente) throw noEncontrado("Tramo", tramoId);
+    // Contrato 6.3.4: un tramo con un pedido de desafectación sin respuesta espera la del Concedente tal como se pidió;
+    // con una versión nueva, la aprobación ya no podría ponerle la baja y el pedido quedaría sin responder (REQ-RED-032).
+    // La afectación (6.2.1) no tiene pedido abierto: es un acto que da de alta el tramo en el momento.
+    const { rows: abiertos } = await sql<{ pedido_id: string }>`
+      select p.id::text as pedido_id
+        from red_ferroviaria.tramos_de_pedidos_de_desafectacion tp
+        join red_ferroviaria.pedidos_de_desafectacion p on p.id = tp.pedido_id
+       where p.resultado is null and tp.tramo_id = ${tramoId}::bigint
+       order by p.id
+       limit 1`.execute(trx);
+    if (abiertos[0]) {
+      throw pedidoEnCurso(
+        `El tramo ${tramoId} está en el pedido de desafectación ${abiertos[0].pedido_id}, sin respuesta: sus progresivas no se cambian hasta que el Concedente responda`,
+      );
+    }
     const { kmDesde, kmHasta, cambio } = validarCambioDeProgresivas(vigente, entrada, { autor: contexto.actor, hoy });
 
     // REQ-RED-001: con las progresivas nuevas el tramo tampoco se superpone con otro del ramal.
