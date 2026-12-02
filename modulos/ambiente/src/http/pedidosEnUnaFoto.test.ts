@@ -113,32 +113,41 @@ describe("filtro de vencidos en una sola foto de la base", () => {
     ]);
   });
 
-  it("REQ-AMB-017: con vencido=true, el alta concurrente tampoco cambia la página: la lectura sale de la foto de los plazos", async () => {
+  it("REQ-AMB-017: con vencido=true, un pedido vencido con un plazo ya entre los límites, dado de alta entre la consulta de plazos y la de la página, no aparece en la página: sale de la foto de los plazos", async () => {
     const usuario = concesionarioDe("t179-foto-vencidos-sa");
     // Recibido el lunes 10/5 con 7 hábiles: vencido el 19/5.
+    const plazoCompartido = { cantidad: 7, unidad: "dias_habiles" } as const;
     const vencido = await registrarPedido(
       entorno.dependencias,
       usuario,
-      nuevoPedido({ recibidoEn: "2027-05-10T10:00:00-03:00", plazo: { cantidad: 7, unidad: "dias_habiles" } }),
+      nuevoPedido({ recibidoEn: "2027-05-10T10:00:00-03:00", plazo: plazoCompartido }),
     );
     expect(vencido.reloj.estado).toBe("vencido");
 
+    // T1-194: el alta concurrente usa el mismo plazo (7 hábiles), que ya está entre los límites de la consulta de
+    // plazos, y vence antes (recibido el lunes 3/5: vencido el 12/5). Leído fuera de la foto de los plazos, la página lo
+    // traería como vencido; en la misma foto, todavía no existe.
     let tardio: string | null = null;
     const deps = conAltaTrasLosPlazos(async () => {
       tardio = (
         await registrarPedido(
           entorno.dependencias,
           usuario,
-          nuevoPedido({ recibidoEn: "2027-05-03T10:00:00-03:00", plazo: { cantidad: 2, unidad: "dias_corridos" } }),
+          nuevoPedido({ recibidoEn: "2027-05-03T10:00:00-03:00", plazo: plazoCompartido }),
         )
       ).id;
     });
     const vencidos = await listarPedidos(deps, usuario, { vencido: true });
     expect(deps.corrio()).toBe(true);
+    expect(typeof tardio).toBe("string");
     expect(vencidos.pedidos.map((p) => p.id)).toEqual([vencido.id]);
     expect(vencidos.pedidos.map((p) => p.reloj.estado)).toEqual(["vencido"]);
+
+    // Ya dado de alta, la próxima lectura lo ve vencido, junto al otro.
+    const leido = await leerPedido(entorno.dependencias, usuario, tardio as unknown as string);
+    expect(leido.reloj.estado).toBe("vencido");
     expect(
       (await listarPedidos(entorno.dependencias, usuario, { vencido: true })).pedidos.map((p) => p.id).sort(),
-    ).toEqual([vencido.id, tardio as unknown as string].sort());
+    ).toEqual([vencido.id, leido.id].sort());
   });
 });
