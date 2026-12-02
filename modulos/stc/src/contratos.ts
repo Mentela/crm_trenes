@@ -26,6 +26,8 @@ export const EVENTOS_DE_STC = {
   sistemaConectadoRegistrado: { tipo: "stc.sistema-conectado-registrado", version: 1 },
   sistemaConectadoActualizado: { tipo: "stc.sistema-conectado-actualizado", version: 1 },
   licenciaPorVencer: { tipo: "stc.licencia-por-vencer", version: 1 },
+  renovacionRegistrada: { tipo: "stc.renovacion-registrada", version: 1 },
+  renovacionActualizada: { tipo: "stc.renovacion-actualizada", version: 1 },
 } as const;
 
 export type DatosSistemaConectado = {
@@ -44,6 +46,24 @@ export type DatosSistemaConectado = {
 };
 
 export type DatosSistemaConectadoActualizado = DatosSistemaConectado & {
+  /** Campos que cambiaron respecto de la versión anterior. */
+  cambios: string[];
+  /** Versión del registro después del cambio. */
+  version: number;
+};
+
+/** Licencia o contrato cargado después del alta del sistema, con su vigencia (historial de instrumentos). */
+export type DatosRenovacion = Instrumento & {
+  renovacionId: string;
+  sistemaId: string;
+  /** Empresa dueña del registro (contrato 7.2.10.2). */
+  empresaId: string;
+  linea: string;
+  /** `AAAA-MM-DD`: fin de la concesión más 10 años (contrato 24.3.3). */
+  conservarHasta: string;
+};
+
+export type DatosRenovacionActualizada = DatosRenovacion & {
   /** Campos que cambiaron respecto de la versión anterior. */
   cambios: string[];
   /** Versión del registro después del cambio. */
@@ -71,3 +91,5 @@ export type EventoSistemaConectadoActualizado = Evento<
   DatosSistemaConectadoActualizado
 >;
 export type EventoLicenciaPorVencer = Evento<"stc.licencia-por-vencer", DatosLicenciaPorVencer>;
+export type EventoRenovacionRegistrada = Evento<"stc.renovacion-registrada", DatosRenovacion>;
+export type EventoRenovacionActualizada = Evento<"stc.renovacion-actualizada", DatosRenovacionActualizada>;

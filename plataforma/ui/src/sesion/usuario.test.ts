@@ -25,6 +25,14 @@ describe("acciones de escritura por rol", () => {
     expect(puedeEscribir(null)).toBe(false);
   });
 
+  it("REQ-PLA-006: los roles reservados no habilitan la escritura por sí solos", () => {
+    expect(puedeEscribir(con("administracion"))).toBe(false);
+    expect(puedeEscribir(con("datos_reservados"))).toBe(false);
+    expect(puedeEscribir(con("administracion", "datos_reservados"))).toBe(false);
+    expect(puedeEscribir(con("administracion", "concesionario"))).toBe(true);
+    expect(puedeEscribir(con("datos_reservados", "cnrt"))).toBe(false);
+  });
+
   it("REQ-PLA-006: coincide con rolPermite de @crm/identidad para toda combinación de roles", () => {
     const todos = Object.keys(ROLES) as (keyof typeof ROLES)[];
     expect(Object.keys(ROLES_WEB).sort()).toEqual([...todos].sort());
@@ -56,6 +64,10 @@ describe("acciones de escritura por rol", () => {
       "Subcontratista de ramal y Operador con acceso abierto",
     );
     expect(nombreDeRoles(con())).toBe("Sin rol asignado");
+    expect(nombreDeRoles(con("concesionario", "administracion"))).toBe(
+      "Concesionario y Administración de la concesión",
+    );
+    expect(nombreDeRoles(con("administracion"))).toBe("Administración de la concesión · sin acceso a los módulos");
   });
 
   it("arma las iniciales del avatar de la cuenta con el nombre y el apellido", () => {

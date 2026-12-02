@@ -5,7 +5,7 @@
 // navegador (lo controla `limites.test.ts`). Las reglas del km y de la fecha repiten las del dominio, y un test
 // comprueba que dan lo mismo; la API las vuelve a aplicar siempre.
 import type { TonoInsignia } from "@crm/ui";
-import type { RamalesPorLinea, TramoPublico } from "../aplicacion/lecturas.ts";
+import type { RamalesPorLinea, SituacionesDelRamal, TramoPublico } from "../aplicacion/lecturas.ts";
 import type {
   EstacionCercana,
   FichaDeUbicacion,
@@ -20,7 +20,14 @@ import type { TipoDePunto } from "../dominio/puntos.ts";
 import type { TipoDeResponsable } from "../dominio/responsables.ts";
 import type { SituacionDeTramo } from "../dominio/situacion.ts";
 
-export type { EstacionCercana, FichaDeUbicacion, ObraDeArteCercana, PasoANivelCercano, RamalesPorLinea };
+export type {
+  EstacionCercana,
+  FichaDeUbicacion,
+  ObraDeArteCercana,
+  PasoANivelCercano,
+  RamalesPorLinea,
+  SituacionesDelRamal,
+};
 export type TramoDeLaRed = TramoPublico;
 
 /** Dónde monta la web las páginas del módulo (ADR 0010: `/modulos/<slug>`, con el slug del catálogo de la web). */
@@ -132,8 +139,11 @@ export function consultaDe(filtros: Record<string, string | number | null | unde
 
 type Vista = { texto: string; tono: TonoInsignia };
 
-/** La clave de la situación de un tramo en la tira: las del dominio, sin registrar o fuera de la concesión. */
-export type ClaveDeSituacion = SituacionDeTramo | "sin-situacion" | "fuera-de-la-concesion";
+/**
+ * La clave de la situación de un tramo en la tira: las del dominio, sin registrar, fuera de la concesión o «no
+ * disponible» (la API no respondió: no se afirma que no tenga).
+ */
+export type ClaveDeSituacion = SituacionDeTramo | "sin-situacion" | "fuera-de-la-concesion" | "situacion-no-disponible";
 
 /**
  * REQ-RED-005; técnico anexo III, p. 521, 525 y 531, y 2.3: la situación de un tramo en palabras. Los tonos siguen la
@@ -150,6 +160,7 @@ export const VISTA_DE_SITUACION: Record<ClaveDeSituacion, Vista> = {
   "clausurado-definitivo": { texto: "Clausurado definitivo", tono: "alerta" },
   "sin-situacion": { texto: "Sin situación registrada", tono: "neutro" },
   "fuera-de-la-concesion": { texto: "Fuera de la concesión", tono: "neutro" },
+  "situacion-no-disponible": { texto: "Situación no disponible", tono: "neutro" },
 };
 
 /** La clave de la situación que trae la ficha. */
@@ -260,6 +271,41 @@ export function kmEnFraccion(fraccion: number, extension: Extension): number {
 /** El km del medio de un tramo, a la milésima. */
 export const kmMedio = (t: { kmDesde: number; kmHasta: number }) => aLaMilesima((t.kmDesde + t.kmHasta) / 2);
 
+/**
+ * El km en una fracción de un tramo (0 a 1, desde su borde izquierdo en la tira), a la milésima: el borde izquierdo es
+ * el km más cercano al inicio del ramal, en su sentido.
+ */
+export function kmEnElTramo(
+  tramo: { kmDesde: number; kmHasta: number },
+  fraccion: number,
+  extension: Extension,
+): number {
+  const menor = Math.min(tramo.kmDesde, tramo.kmHasta);
+  const mayor = Math.max(tramo.kmDesde, tramo.kmHasta);
+  const [izquierda, derecha] = extension.sentido === "ascendente" ? [menor, mayor] : [mayor, menor];
+  const acotada = Math.min(1, Math.max(0, fraccion));
+  return aLaMilesima(izquierda + acotada * (derecha - izquierda));
+}
+
+/** El radio más grande que acepta la ficha para buscar lo cercano (`distanciaKm` de GET /red/ficha). */
+export const DISTANCIA_MAXIMA_DE_CERCANIA_KM = 1000;
+
+/**
+ * Desde dónde y con qué radio se pide lo que hay a lo largo del ramal (estaciones, PaN y OdA): el medio del ramal y la
+ * mitad de su largo, en metros enteros para cubrir los dos extremos. Si el ramal es más largo de lo que acepta la
+ * ficha, se pide el radio máximo y `completa` es falso: la pantalla avisa que el listado no tiene todo.
+ */
+export type Cercania = { km: number; distanciaKm: number; completa: boolean };
+
+export function cercaniaDelRamal(extension: Extension, maximoKm: number = DISTANCIA_MAXIMA_DE_CERCANIA_KM): Cercania {
+  const inicio = Math.round(extension.inicio * 1000);
+  const fin = Math.round(extension.fin * 1000);
+  const centro = Math.round((inicio + fin) / 2);
+  const radio = Math.max(Math.abs(centro - inicio), Math.abs(centro - fin));
+  const maximo = Math.round(maximoKm * 1000);
+  return { km: centro / 1000 + 0, distanciaKm: Math.min(radio, maximo) / 1000, completa: radio <= maximo };
+}
+
 export type CercanosDelRamal = {
   estaciones: readonly EstacionCercana[];
   pasosANivel: readonly PasoANivelCercano[];
@@ -285,8 +331,11 @@ export type Cercano = {
   detalle: string;
 };
 
-/** Un cercano ubicado sobre la tira: `en` es el porcentaje desde la izquierda. */
-export type Marca = Cercano & { en: number };
+/**
+ * Un cercano ubicado sobre la tira: `en` es el porcentaje desde la izquierda; `columna` (desde 1) es el segmento de la
+ * tira donde cae y `enColumna`, el porcentaje dentro de ese segmento.
+ */
+export type Marca = Cercano & { en: number; columna: number; enColumna: number };
 
 export type TramoDeLaTira = {
   tramoId: string;
@@ -296,12 +345,22 @@ export type TramoDeLaTira = {
   /** Porcentaje desde la izquierda donde empieza y cuánto ocupa. */
   desde: number;
   largo: number;
+  /** El segmento de la tira (desde 1) que ocupa el tramo. */
+  columna: number;
 };
+
+/**
+ * Un segmento de la tira, de izquierda a derecha: un tramo o un hueco sin tramo, con su peso en porcentaje del largo
+ * del ramal. La pantalla hace una columna de grilla por segmento: el tramo tiene un ancho mínimo (el área táctil) y el
+ * resto se reparte por peso, así un tramo corto no se superpone con el de al lado ni se sale de la tira.
+ */
+export type SegmentoDeLaTira = { tramoId: string | null; peso: number };
 
 export type Tira = {
   ramal: string;
   extension: Extension | null;
   tramos: TramoDeLaTira[];
+  segmentos: SegmentoDeLaTira[];
   marcas: Marca[];
   /** La tira en palabras, para quien no la ve. */
   descripcion: string;
@@ -354,12 +413,57 @@ export function cercanosDe(cercanos: CercanosDelRamal): Cercano[] {
   return lista;
 }
 
+type Posicionado = { tramoId: string; desde: number; largo: number };
+
+/**
+ * Los segmentos de la tira de izquierda a derecha (`tramos` ordenados por `desde`): un tramo empieza donde terminó el
+ * anterior si se pisan (un dato que no debería pasar, pero no se dibuja encima), y entre dos tramos separados queda un
+ * hueco. Los pesos suman 100.
+ */
+function segmentosDe(tramos: readonly Posicionado[]): { segmentos: SegmentoDeLaTira[]; columnas: number[] } {
+  const segmentos: SegmentoDeLaTira[] = [];
+  const columnas: number[] = [];
+  let hasta = 0;
+  for (const t of tramos) {
+    const inicio = Math.max(t.desde, hasta);
+    if (inicio > hasta) segmentos.push({ tramoId: null, peso: inicio - hasta });
+    const fin = Math.max(inicio, t.desde + t.largo);
+    segmentos.push({ tramoId: t.tramoId, peso: fin - inicio });
+    columnas.push(segmentos.length);
+    hasta = fin;
+  }
+  if (hasta < 100) segmentos.push({ tramoId: null, peso: 100 - hasta });
+  return { segmentos, columnas };
+}
+
+/** El segmento (desde 1) donde cae una posición de la tira y el porcentaje dentro de él. */
+function ubicarEnSegmentos(en: number, segmentos: readonly SegmentoDeLaTira[]): { columna: number; enColumna: number } {
+  let inicio = 0;
+  for (const [i, s] of segmentos.entries()) {
+    const fin = inicio + s.peso;
+    if (en <= fin || i === segmentos.length - 1) {
+      const enColumna = s.peso === 0 ? 50 : ((Math.min(en, fin) - inicio) / s.peso) * 100;
+      return { columna: i + 1, enColumna: Math.min(100, Math.max(0, enColumna)) };
+    }
+    inicio = fin;
+  }
+  return { columna: 1, enColumna: 50 };
+}
+
 /** Los cercanos sobre la tira, ordenados en el sentido del ramal. */
-function marcasDe(cercanos: CercanosDelRamal, extension: Extension): Marca[] {
+function marcasDe(cercanos: CercanosDelRamal, extension: Extension, segmentos: readonly SegmentoDeLaTira[]): Marca[] {
   const signo = extension.sentido === "ascendente" ? 1 : -1;
   return cercanosDe(cercanos)
-    .map((c) => ({ ...c, en: posicionEn(c.km, extension) }))
+    .map((c) => {
+      const en = posicionEn(c.km, extension);
+      return { ...c, en, ...ubicarEnSegmentos(en, segmentos) };
+    })
     .sort((a, b) => signo * (a.km - b.km) || a.clave.localeCompare(b.clave));
+}
+
+/** La situación de cada tramo, de la respuesta de GET /red/situaciones (los que no vienen no tienen situación). */
+export function situacionesPorTramo(respuesta: SituacionesDelRamal): Record<string, ClaveDeSituacion> {
+  return Object.fromEntries(respuesta.situaciones.map((s) => [s.tramoId, s.situacion]));
 }
 
 const cuenta = (n: number, tipo: TipoDeMarca) =>
@@ -385,36 +489,48 @@ function describir(ramal: string, extension: Extension, tramos: TramoDeLaTira[],
 
 /**
  * La tira del ramal a una fecha (REQ-RED-001, REQ-RED-005 y REQ-RED-035): cada tramo en su lugar por km, en el sentido
- * del ramal, con la situación que regía (la que no se consultó queda «sin situación registrada»), y las estaciones, los
- * PaN y las OdA ordenados a lo largo del ramal.
+ * del ramal, con la situación que regía (el tramo que no la tiene queda «sin situación registrada»; con `situaciones`
+ * nulo, porque no se pudo traer, todos quedan «situación no disponible»), y las estaciones, los PaN y las OdA ordenados
+ * a lo largo del ramal.
  */
 export function armarTira(datos: {
   ramal: string;
   tramos: readonly TramoDeLaRed[];
-  situaciones: Readonly<Record<string, ClaveDeSituacion>>;
+  situaciones: Readonly<Record<string, ClaveDeSituacion>> | null;
   cercanos: CercanosDelRamal;
 }): Tira {
   const extension = extensionDe(datos.tramos);
-  if (!extension) return { ramal: datos.ramal, extension: null, tramos: [], marcas: [], descripcion: "" };
-  const tramos = datos.tramos
-    .map((t): TramoDeLaTira => {
+  if (!extension) {
+    return { ramal: datos.ramal, extension: null, tramos: [], segmentos: [], marcas: [], descripcion: "" };
+  }
+  const { situaciones } = datos;
+  const situacionDe = (tramoId: string): ClaveDeSituacion =>
+    situaciones === null ? "situacion-no-disponible" : (situaciones[tramoId] ?? "sin-situacion");
+  const ubicados = datos.tramos
+    .map((t) => {
       const a = posicionEn(t.kmDesde, extension);
       const b = posicionEn(t.kmHasta, extension);
-      return {
-        tramoId: t.tramoId,
-        kmDesde: t.kmDesde,
-        kmHasta: t.kmHasta,
-        situacion: datos.situaciones[t.tramoId] ?? "sin-situacion",
-        desde: Math.min(a, b),
-        largo: Math.abs(b - a),
-      };
+      return { tramo: t, tramoId: t.tramoId, desde: Math.min(a, b), largo: Math.abs(b - a) };
     })
-    .sort((a, b) => a.desde - b.desde);
-  const marcas = marcasDe(datos.cercanos, extension);
+    .sort((a, b) => a.desde - b.desde || a.largo - b.largo);
+  const { segmentos, columnas } = segmentosDe(ubicados);
+  const tramos = ubicados.map(
+    ({ tramo, desde, largo }, i): TramoDeLaTira => ({
+      tramoId: tramo.tramoId,
+      kmDesde: tramo.kmDesde,
+      kmHasta: tramo.kmHasta,
+      situacion: situacionDe(tramo.tramoId),
+      desde,
+      largo,
+      columna: columnas[i] as number,
+    }),
+  );
+  const marcas = marcasDe(datos.cercanos, extension, segmentos);
   return {
     ramal: datos.ramal,
     extension,
     tramos,
+    segmentos,
     marcas,
     descripcion: describir(datos.ramal, extension, tramos, marcas),
   };

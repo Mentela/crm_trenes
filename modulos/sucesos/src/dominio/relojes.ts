@@ -57,7 +57,7 @@ export type RelojDelSuceso = {
 /**
  * Plazo de aviso de una demanda o reclamo según el convenio con el operador de pasajeros: 48 h corridas (Retiro–
  * Rufino, cl. 7) o 2 días hábiles (Salta y Chaco 2025, cl. 8; Garupá–Encarnación, cl. 10). El catálogo de convenios
- * con el plazo de cada uno es de T1-32.
+ * con el plazo de cada uno está en `dominio/convenios.ts` (T1-32).
  */
 export type PlazoDeConvenio = "48_horas_corridas" | "2_dias_habiles";
 
@@ -214,6 +214,48 @@ const armar = ({ inicio, plazo, umbral, cumplidoEn, ...resto }: Definicion): Rel
 });
 
 /**
+ * SO-PE-001 V.1.11 y V.3.4 a V.3.7: el agente responde por escrito dentro de las 48 h de notificado el pedido
+ * (formularios /06 y /07), y lo cumple la recepción del descargo firmado. Un reloj por pedido, es decir, por agente.
+ * Sin el nombre del agente: es un dato reservado (REQ-SUC-007).
+ */
+export const relojDePedidoDeInforme = (p: PedidoDeInforme): RelojDelSuceso =>
+  armar({
+    id: `pedido_de_informe:${p.id}`,
+    tipo: "pedido_de_informe",
+    nombre: "Descargo del agente",
+    descripcion:
+      "El agente informa por escrito las circunstancias y causas dentro de las 48 h de notificado el pedido.",
+    norma: "SO-PE-001 V.1.11 y V.3.4 a V.3.7; formularios SO-PE-001/06 y /07",
+    caracter: "obligatorio",
+    hito: "Recibir el descargo firmado (SO-PE-001/07)",
+    multa: MULTAS_DE_REFERENCIA.planDeRespuesta,
+    inicio: p.notificadoEn,
+    plazo: horas(48),
+    cumplidoEn: p.descargoEn,
+  });
+
+/**
+ * Convenios con SOFSE (anexo 4 de los PBCP): avisar en forma fehaciente toda demanda o reclamo en 48 h corridas o 2
+ * días hábiles según el convenio (`dominio/convenios.ts`); sin multa del anexo IV, pero sin citación se pierde el
+ * reembolso (REQ-SUC-029). Un reloj por demanda; lo cumple el aviso enviado con copia adjunta y constancia.
+ */
+export const relojDeDemanda = (d: Demanda, calendario: Calendario): RelojDelSuceso =>
+  armar({
+    id: `demanda:${d.id}`,
+    tipo: "demanda",
+    nombre: "Avisar la demanda al operador de pasajeros",
+    descripcion:
+      "Avisar en forma fehaciente al operador toda demanda o reclamo que lo involucre, con copia de lo recibido, y citarlo como tercero. Sin el aviso se pierde el derecho a reembolso.",
+    norma: "Convenios con el operador de pasajeros (anexo 4 de los PBCP)",
+    caracter: "obligatorio",
+    hito: "Enviar el aviso con copia adjunta y constancia",
+    multa: null,
+    inicio: d.recibidaEn,
+    plazo: d.plazo === "48_horas_corridas" ? horas(48) : diasHabiles(2, calendario),
+    cumplidoEn: d.avisoEn,
+  });
+
+/**
  * Los relojes que corren para un suceso, en un orden estable. Sin umbral explícito avisan al consumir las tres
  * cuartas partes del plazo (umbral por defecto de @crm/plazos, como la demo). Lanza un 422 si los datos no cierran.
  */
@@ -303,47 +345,9 @@ export function relojesDelSuceso(e: EntradaDeRelojes, calendario: Calendario): R
     }),
   );
 
-  for (const p of e.pedidosDeInforme ?? []) {
-    // SO-PE-001 V.1.11 y V.3.4 a V.3.7: el agente responde por escrito dentro de las 48 h de notificado el pedido
-    // (formularios /06 y /07). Sin el nombre del agente: es un dato reservado (REQ-SUC-007).
-    relojes.push(
-      armar({
-        id: `pedido_de_informe:${p.id}`,
-        tipo: "pedido_de_informe",
-        nombre: "Descargo del agente",
-        descripcion:
-          "El agente informa por escrito las circunstancias y causas dentro de las 48 h de notificado el pedido.",
-        norma: "SO-PE-001 V.1.11 y V.3.4 a V.3.7; formularios SO-PE-001/06 y /07",
-        caracter: "obligatorio",
-        hito: "Recibir el descargo firmado (SO-PE-001/07)",
-        multa: MULTAS_DE_REFERENCIA.planDeRespuesta,
-        inicio: p.notificadoEn,
-        plazo: horas(48),
-        cumplidoEn: p.descargoEn,
-      }),
-    );
-  }
+  for (const p of e.pedidosDeInforme ?? []) relojes.push(relojDePedidoDeInforme(p));
 
-  for (const d of e.demandas ?? []) {
-    // Convenios con SOFSE (anexo 4 de los PBCP): avisar en forma fehaciente toda demanda o reclamo en 48 h o 2 días
-    // hábiles según el convenio; sin multa del anexo IV, pero sin citación se pierde el reembolso (REQ-SUC-029).
-    relojes.push(
-      armar({
-        id: `demanda:${d.id}`,
-        tipo: "demanda",
-        nombre: "Avisar la demanda al operador de pasajeros",
-        descripcion:
-          "Avisar en forma fehaciente al operador toda demanda o reclamo que lo involucre, con copia de lo recibido, y citarlo como tercero. Sin el aviso se pierde el derecho a reembolso.",
-        norma: "Convenios con el operador de pasajeros (anexo 4 de los PBCP)",
-        caracter: "obligatorio",
-        hito: "Enviar el aviso con copia adjunta y constancia",
-        multa: null,
-        inicio: d.recibidaEn,
-        plazo: d.plazo === "48_horas_corridas" ? horas(48) : diasHabiles(2, calendario),
-        cumplidoEn: d.avisoEn,
-      }),
-    );
-  }
+  for (const d of e.demandas ?? []) relojes.push(relojDeDemanda(d, calendario));
 
   if (e.clase === "accidente" && e.primerParteDiarioEn) {
     // SO-PE-001 V.6 y SO-001 IV.4.6: la Jefatura de Seguros notifica el siniestro dentro de las 24 h de recibido el
@@ -438,4 +442,27 @@ export function evaluarRelojDelSuceso(r: RelojDelSuceso, ahora: Date): Evaluacio
   }
   if (evaluacion.estado === "vencido") return { ...evaluacion, retrasoMs: -(evaluacion.restanteMs ?? 0) };
   return { ...evaluacion, retrasoMs: null };
+}
+
+/** Los relojes de 24 h del suceso: iniciar la restitución, procurar restablecer e informar el hecho relevante. */
+export const RELOJES_DE_24_HORAS = [
+  "restitucion",
+  "restablecimiento",
+  "hecho_relevante",
+] as const satisfies readonly TipoDeReloj[];
+
+export type AlertaDeReloj = "por_vencer" | "vencido";
+
+/** Horas antes del vencimiento en que avisa un reloj de 24 h: a la hora 18 (REQ-SUC-004 y REQ-SUC-006). */
+export const HORAS_DE_AVISO_DE_24_HORAS = 6;
+
+/**
+ * Qué alerta corresponde a un reloj de 24 h abierto: «por vencer» desde 6 h antes del vencimiento (la hora 18, como la
+ * restitución, técnico 8.3.1, y el hecho relevante, contrato 24.3.1) y «vencido» pasado el vencimiento; null si
+ * todavía no avisa. Igual que `evaluarReloj` de @crm/plazos con `{ horasAntes: 6 }`.
+ */
+export function alertaDeRelojDe24Horas(r: { vence: Date }, ahora: Date): AlertaDeReloj | null {
+  const restante = r.vence.getTime() - ahora.getTime();
+  if (restante < 0) return "vencido";
+  return restante <= HORAS_DE_AVISO_DE_24_HORAS * 3_600_000 ? "por_vencer" : null;
 }

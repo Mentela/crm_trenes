@@ -143,8 +143,9 @@ describe("pantalla de la tira del ramal", () => {
     // El primer tramo a la izquierda es el que empieza en el km 100.
     const botones = screen.getAllByRole("button", { name: /^Tramo km/ });
     expect(botones[0]?.getAttribute("aria-label")).toContain("km 100,000 a 60,000");
-    expect(botones[0]?.getAttribute("style")).toContain("--desde: 0%");
-    expect(botones[1]?.getAttribute("style")).toContain("--desde: 40%");
+    // Cada tramo en su columna de la tira, de izquierda a derecha (T1-101: grilla por tramo, sin superposiciones).
+    expect(botones[0]?.getAttribute("style")).toContain("--columna: 1");
+    expect(botones[1]?.getAttribute("style")).toContain("--columna: 2");
     const filas = within(screen.getByRole("table")).getAllByRole("row").slice(1);
     expect(filas.map((f) => f.querySelector("td")?.textContent)).toEqual(["km 95,000", "km 5,000"]);
   });
@@ -267,5 +268,166 @@ describe("pantalla de la tira del ramal", () => {
       ["Urquiza", ["U1"]],
     ]);
     expect(RAMALES.lineas).toHaveLength(2);
+  });
+});
+
+describe("la tira en lote, accesible y resistente a errores (T1-101)", () => {
+  const tresTramos = () => [
+    tramo({ tramoId: "1", kmDesde: 0, kmHasta: 10 }),
+    tramo({ tramoId: "2", kmDesde: 10, kmHasta: 20 }),
+    tramo({ tramoId: "3", kmDesde: 20, kmHasta: 40 }),
+  ];
+  const nombres = () => screen.getAllByRole("button", { name: /^Tramo km/ }).map((b) => b.getAttribute("aria-label"));
+
+  it("REQ-RED-005: pide la situación de todos los tramos en un solo pedido, no una ficha por tramo", async () => {
+    const { pedidos } = mostrar(
+      redDePrueba({
+        tramos: tresTramos,
+        situacionEn: (km) => (km < 10 ? "en-operacion" : km < 20 ? "sin-circulacion" : null),
+      }),
+    );
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    expect(nombres()).toEqual([
+      "Tramo km 0,000 a 10,000, en operación: ver la ficha",
+      "Tramo km 10,000 a 20,000, sin circulación: ver la ficha",
+      "Tramo km 20,000 a 40,000, sin situación registrada: ver la ficha",
+    ]);
+    const situaciones = pedidos.filter((p) => p.pathname === "/api/red/situaciones");
+    expect(situaciones.map((p) => p.search)).toEqual([`?fecha=${hoyEnArgentina()}&ramal=c3`]);
+    // La única ficha que pide la tira es la de lo que hay a lo largo del ramal.
+    const fichas = pedidos.filter((p) => p.pathname === "/api/red/ficha");
+    expect(fichas.map((p) => p.searchParams.get("distanciaKm"))).toEqual(["20"]);
+  });
+
+  it("REQ-RED-005: si la situación no llega, la tira se dibuja igual, lo dice y «Reintentar» la trae", async () => {
+    let fallar = true;
+    const red = redDePrueba({ tramos: tresTramos });
+    const { pedidos } = mostrar((url) => (fallar && url.pathname === "/api/red/situaciones" ? fallo() : red(url)));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("No pudimos traer la situación de los tramos");
+    expect(alerta.textContent).toContain("El servidor no respondió");
+    expect(nombres().every((n) => n?.includes("situación no disponible"))).toBe(true);
+    const leyenda = screen.getByRole("list", { name: "Situación del tramo" });
+    expect(
+      within(leyenda)
+        .getAllByRole("listitem")
+        .map((l) => l.textContent),
+    ).toEqual(["Situación no disponible"]);
+    expect(
+      within(screen.getByRole("table", { name: "Lo que hay a lo largo del ramal" })).getAllByRole("row"),
+    ).toHaveLength(4);
+    fallar = false;
+    await userEvent.click(within(alerta).getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(nombres().every((n) => n?.includes("en operación"))).toBe(true);
+    expect(pedidos.filter((p) => p.pathname === "/api/red/situaciones")).toHaveLength(2);
+    expect(pedidos.filter((p) => p.pathname === "/api/red/tramos")).toHaveLength(1);
+  });
+
+  it("REQ-RED-005: la leyenda usa la misma muestra que el tramo, y «sin operación» y «sin circulación» no la comparten", async () => {
+    mostrar(
+      redDePrueba({
+        tramos: tresTramos,
+        situacionEn: (km) => (km < 10 ? "sin-operacion" : km < 20 ? "sin-circulacion" : "en-operacion"),
+      }),
+    );
+    const figura = await screen.findByRole("img", { name: /^Ramal C3/ });
+    const leyenda = screen.getByRole("list", { name: "Situación del tramo" });
+    const muestras = within(leyenda)
+      .getAllByRole("listitem")
+      .map((l) => [l.textContent, l.querySelector("[aria-hidden]")?.className]);
+    expect(muestras).toEqual([
+      ["En operación", "red-tira__muestra red-tira__tramo--en-operacion"],
+      ["Sin operación", "red-tira__muestra red-tira__tramo--sin-operacion"],
+      ["Sin circulación", "red-tira__muestra red-tira__tramo--sin-circulacion"],
+    ]);
+    const tramos = [...figura.querySelectorAll(".red-tira__pista > *")].map((t) => t.className);
+    expect(tramos).toEqual([
+      "red-tira__tramo red-tira__tramo--sin-operacion",
+      "red-tira__tramo red-tira__tramo--sin-circulacion",
+      "red-tira__tramo red-tira__tramo--en-operacion",
+    ]);
+  });
+
+  it("al cerrar la ficha, el foco vuelve al botón que la abrió (WCAG 2.4.3)", async () => {
+    mostrar(redDePrueba({ tramos: tresTramos }));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    const tramo2 = screen.getByRole("button", { name: /^Tramo km 10,000 a 20,000/ });
+    await userEvent.click(tramo2);
+    await screen.findByRole("heading", { name: "Ficha del km 15,000" });
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar la ficha" }));
+    expect(screen.queryByRole("heading", { name: "Ficha del km 15,000" })).toBeNull();
+    expect(document.activeElement).toBe(tramo2);
+
+    // Lo mismo desde la tabla de lo que hay a lo largo, con el teclado.
+    const km = screen.getByRole("button", { name: "km 12,500: ver la ficha de Cevil Pozo" });
+    km.focus();
+    await userEvent.keyboard("{Enter}");
+    expect((await screen.findByRole("heading", { name: "Ficha del km 12,500" })).textContent).toBe(
+      "Ficha del km 12,500",
+    );
+    screen.getByRole("button", { name: "Cerrar la ficha" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("heading", { name: "Ficha del km 12,500" })).toBeNull();
+    expect(document.activeElement).toBe(km);
+  });
+
+  it("la ficha abierta se recarga a la fecha nueva sin robar el foco, y se cierra al cambiar de ramal", async () => {
+    const { pedidos } = mostrar(redDePrueba({ tramos: (ramal) => [tramo({ ramal })] }));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    await userEvent.click(screen.getByRole("button", { name: /^Tramo km 0,000 a 40,000/ }));
+    await screen.findByRole("heading", { name: "Ficha del km 20,000" });
+    const fecha = screen.getByLabelText("Red al");
+    await userEvent.clear(fecha);
+    await userEvent.type(fecha, "2027-02-01");
+    expect((await screen.findByText("Ramal C3 · al 01/02/2027")).textContent).toBe("Ramal C3 · al 01/02/2027");
+    expect(screen.getByRole("heading", { name: "Ficha del km 20,000" }).textContent).toBe("Ficha del km 20,000");
+    expect(document.activeElement).toBe(fecha);
+    await waitFor(() =>
+      expect(
+        pedidos.filter((p) => p.pathname === "/api/red/ficha" && p.searchParams.get("distanciaKm") === "1").at(-1)
+          ?.search,
+      ).toBe("?fecha=2027-02-01&ramal=c3&km=20&distanciaKm=1"),
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Ramal"), "u1");
+    await screen.findByRole("img", { name: /^Ramal U1/ });
+    expect(screen.queryByRole("heading", { name: /^Ficha del km/ })).toBeNull();
+  });
+
+  it("si el ramal es más largo que el radio de la ficha, avisa que lo que hay a lo largo puede estar incompleto", async () => {
+    const { pedidos } = mostrar(redDePrueba({ tramos: () => [tramo({ kmDesde: 0, kmHasta: 2500 })] }));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    const cercanos = pedidos.find((p) => p.pathname === "/api/red/ficha");
+    expect(cercanos?.search).toBe(`?fecha=${hoyEnArgentina()}&ramal=c3&km=1250&distanciaKm=1000`);
+    const aviso = screen.getByRole("note");
+    expect(aviso.textContent).toBe(
+      "Este listado puede estar incompleto: el ramal es más largo de lo que abarca una consulta, y muestra lo que hay a hasta 1.000 km del km 1.250,000. Para lo que falte, abrí la ficha de un km.",
+    );
+    // Un ramal que entra entero no lleva el aviso.
+    cleanup();
+    mostrar(redDePrueba({}));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("los tramos ocupan columnas propias en el sentido del ramal, con un hueco donde no hay tramo", async () => {
+    mostrar(
+      redDePrueba({
+        tramos: () => [
+          tramo({ tramoId: "1", kmDesde: 0, kmHasta: 10 }),
+          tramo({ tramoId: "2", kmDesde: 20, kmHasta: 40 }),
+        ],
+      }),
+    );
+    const figura = await screen.findByRole("img", { name: /^Ramal C3/ });
+    const lienzo = figura.closest(".red-tira__lienzo") as HTMLElement;
+    expect(lienzo.style.getPropertyValue("--columnas")).toBe(
+      "minmax(var(--red-tramo-minimo), 25fr) minmax(0, 25fr) minmax(var(--red-tramo-minimo), 50fr)",
+    );
+    const columnas = screen
+      .getAllByRole("button", { name: /^Tramo km/ })
+      .map((b) => b.style.getPropertyValue("--columna"));
+    expect(columnas).toEqual(["1", "3"]);
   });
 });

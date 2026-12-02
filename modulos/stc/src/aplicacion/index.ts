@@ -5,6 +5,13 @@ export * from "./arranque.ts";
 export * from "./avisos.ts";
 export type { DependenciasDeStc } from "./comun.ts";
 export {
+  type CambiosDeRenovacion,
+  editarRenovacion,
+  type NuevaRenovacion,
+  type Renovacion,
+  registrarRenovacion,
+} from "./renovaciones.ts";
+export {
   type CambiosDeSistema,
   editarSistema,
   type FiltroDeSistemas,

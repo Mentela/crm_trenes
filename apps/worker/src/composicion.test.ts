@@ -22,6 +22,10 @@ const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", 
 /** Las tareas programadas que hoy registran los módulos (las que dependen de la concesión salen de sus fábricas). */
 const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.relojes-del-plan-de-respuesta",
+  "sucesos.relojes-del-suceso",
+  "sucesos.medidas-vencidas",
+  "sucesos.partes-diarios-sin-enviar",
+  "sucesos.remision-del-registro-semestral",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
@@ -41,7 +45,10 @@ describe("registro del worker (ADR 0009 §2)", () => {
   it("cada módulo registra sus listas: los suscriptores y las tareas de sus fábricas quedan compuestos", () => {
     const { suscriptores, tareas } = componerModulos({ configuracion });
     expect(tareas.map((t) => t.nombre)).toEqual(TAREAS_DE_LA_ETAPA_1);
-    expect(suscriptores.map((s) => s.nombre)).toEqual(["ambiente.incidentes-desde-sucesos"]);
+    expect(suscriptores.map((s) => s.nombre)).toEqual([
+      "red-ferroviaria.baja-por-cierre-de-cruce",
+      "ambiente.incidentes-desde-sucesos",
+    ]);
     for (const { nombre } of [...tareas, ...suscriptores]) {
       expect(ESPERADOS, nombre).toContain(nombre.split(".")[0]);
     }
@@ -152,7 +159,9 @@ describe("arranque del worker con los módulos compuestos", () => {
 
     const { rows } = await sql<{ name: string }>`select name from pgboss.schedule order by name`.execute(base.db);
     expect(rows.map((r) => r.name)).toEqual([...TAREAS_DE_LA_ETAPA_1].sort());
-    expect(iniciado).toContainEqual(expect.objectContaining({ msg: "worker iniciado", suscriptores: 1, tareas: 6 }));
+    expect(iniciado).toContainEqual(
+      expect.objectContaining({ msg: "worker iniciado", suscriptores: 2, tareas: TAREAS_DE_LA_ETAPA_1.length }),
+    );
     // Toda tarea registrada se puede encolar a mano (la cola existe con su política singleton).
     for (const nombre of TAREAS_DE_LA_ETAPA_1) await expect(worker.ejecutarAhora(nombre)).resolves.toBeTruthy();
   }, 60_000);

@@ -1,22 +1,33 @@
 // Casos de uso de los pasivos ambientales detectados después de la TdP (REQ-AMB-006 y REQ-AMB-007; contrato 19.5.1 a
 // 19.5.3, 23.7 y 30.2.1; circular 5, consulta 68). Al registrar o leer un pasivo se muestran los de la línea de base
 // aprobada del mismo ramal dentro de la tolerancia; una persona lo clasifica con fundamento y la clasificación queda en
-// la auditoría. «Preexistente no conocido» abre el reloj del aviso a la AC (20 días hábiles; la comunicación con
-// constancia es T1-79). Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su
-// alcance sobre la línea y el ramal; la lectura, la edición y la clasificación cargan el pasivo y llaman `exigir`.
+// la auditoría. «Preexistente no conocido» abre el reloj del aviso a la AC (20 días hábiles), que se cumple con la
+// comunicación con hora y constancia (`comunicarPasivoALaAc`, T1-79): enviada tarde, la eximición queda en riesgo.
+// Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea
+// y el ramal; la lectura, la edición, la clasificación y la comunicación cargan el pasivo y llaman `exigir`.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
-import type { EstadoReloj } from "@crm/plazos";
+import { ErrorDeDominio, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import type { Calendario } from "@crm/plazos";
 import {
+  type DatosPasivoComunicado,
   type DatosPasivoDetectado,
   type DatosPasivoDetectadoClasificado,
   EVENTOS_DE_AMBIENTE,
   type TipoDePasivo,
 } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
+import {
+  type EstadoDelRelojDeEnvio,
+  estadoDelRelojConEnvio,
+  exigirComunicable,
+  exigirVencimientoIntacto,
+  eximicionEnRiesgo,
+  huellaDeComunicacion,
+  huellaDeTexto,
+} from "../dominio/comunicaciones.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { fechaArgentina } from "../dominio/lineaDeBase.ts";
 import {
@@ -36,6 +47,7 @@ import type { ContenidoDeLineaDeBase, PasivoCongelado } from "../dominio/version
 import {
   actorDe,
   alcanceDeLectura,
+  calendarioDe,
   camposCambiados,
   condicionDeAlcance,
   type Db,
@@ -45,6 +57,15 @@ import {
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import {
+  type ComunicacionALaAc,
+  comunicacionesDe,
+  type FotoDeComunicacion,
+  type PedidoDeEnvio,
+  salioATiempo,
+  subirFotosDeComunicacion,
+  validarEnvio,
+} from "./comunicaciones.ts";
 import { seguirAlPasivo, tienePlanDeRemediacion } from "./remediaciones.ts";
 
 const TIPO = "Pasivo detectado";
@@ -63,8 +84,11 @@ export type PedidoDeClasificacion = {
   version: number;
 };
 
-/** Reloj del aviso a la AC del preexistente no conocido (REQ-AMB-007), a la hora de la lectura. */
-export type RelojDelAviso = { venceEn: string; estado: EstadoReloj };
+/**
+ * Reloj del aviso a la AC del preexistente no conocido (REQ-AMB-007), a la hora de la lectura: corre hasta la
+ * comunicación y después muestra cómo se cumplió («cumplido» o «cumplido tarde»).
+ */
+export type RelojDelAviso = { venceEn: string; estado: EstadoDelRelojDeEnvio };
 
 export type ResumenDePasivoDetectado = Omit<DatosDePasivoDetectado, "tipo"> & {
   id: string;
@@ -77,6 +101,13 @@ export type ResumenDePasivoDetectado = Omit<DatosDePasivoDetectado, "tipo"> & {
   clasificadoPor: string | null;
   clasificadoEn: string | null;
   reloj: RelojDelAviso | null;
+  /** La comunicación a la AC con hora y constancia, si ya salió (REQ-AMB-007). */
+  comunicacion: ComunicacionALaAc | null;
+  /**
+   * Contrato 19.5.1: la eximición del preexistente no conocido queda en riesgo si el aviso salió tarde o si el reloj
+   * venció sin aviso. Es una marca: si se pierde la decide una persona.
+   */
+  eximicionEnRiesgo: boolean;
   registradoPor: string;
   registradoEn: string;
   actualizadoEn: string;
@@ -137,8 +168,34 @@ const datosDe = (fila: Fila): DatosDePasivoDetectado => ({
   detectadoEn: iso(fila.detectado_en),
 });
 
-function resumenDe(fila: Fila, ahora: Date): ResumenDePasivoDetectado {
+/**
+ * El reloj del aviso del preexistente no conocido a una hora, o `null` si no corre. Contrato 19.5.1: la comunicación lo
+ * cumple, a tiempo o tarde, contra el vencimiento guardado al enviarla (la base lo congela). Sin ella corre desde la
+ * detección y el vencimiento se recalcula con el calendario de hábiles vigente, para que el estado y `venceEn` digan lo
+ * mismo aunque se haya cargado un feriado o un asueto después de la clasificación.
+ */
+function relojDelAvisoDe(
+  fila: Fila,
+  comunicacion: ComunicacionALaAc | null,
+  ahora: Date,
+  calendario: Calendario,
+): RelojDelAviso | null {
+  if (!fila.aviso_vence_en) return null;
+  if (comunicacion) return { venceEn: iso(fila.aviso_vence_en), estado: comunicacion.cumplimiento };
   const detectado = new Date(fila.detectado_en);
+  return {
+    venceEn: iso(vencimientoDelAviso(detectado, calendario)),
+    estado: estadoDelRelojConEnvio(null, estadoDelAviso(detectado, ahora, calendario)),
+  };
+}
+
+function resumenDe(
+  fila: Fila,
+  ahora: Date,
+  comunicacion: ComunicacionALaAc | null,
+  calendario: Calendario,
+): ResumenDePasivoDetectado {
+  const reloj = relojDelAvisoDe(fila, comunicacion, ahora, calendario);
   return {
     id: fila.id,
     empresaId: fila.empresa_id,
@@ -150,7 +207,13 @@ function resumenDe(fila: Fila, ahora: Date): ResumenDePasivoDetectado {
     versionLineaBaseId: fila.version_linea_base_id,
     clasificadoPor: fila.clasificado_por,
     clasificadoEn: fila.clasificado_en ? iso(fila.clasificado_en) : null,
-    reloj: fila.aviso_vence_en ? { venceEn: iso(fila.aviso_vence_en), estado: estadoDelAviso(detectado, ahora) } : null,
+    reloj,
+    comunicacion,
+    eximicionEnRiesgo: eximicionEnRiesgo({
+      clasificacion: fila.clasificacion,
+      cumplimiento: comunicacion?.cumplimiento ?? null,
+      estado: reloj?.estado ?? null,
+    }),
     registradoPor: fila.registrado_por,
     registradoEn: iso(fila.registrado_en),
     actualizadoEn: iso(fila.actualizado_en),
@@ -203,8 +266,10 @@ async function lineaDeBaseAprobada(
   };
 }
 
+const comunicacionDe = async (db: Db | Trx, id: string) => (await comunicacionesDe(db, [id])).get(id) ?? null;
+
 async function armar(deps: DependenciasDeLineaDeBase, db: Db | Trx, fila: Fila, ahora: Date): Promise<PasivoDetectado> {
-  const resumen = resumenDe(fila, ahora);
+  const resumen = resumenDe(fila, ahora, await comunicacionDe(db, fila.id), calendarioDe(deps));
   const toleranciaKm = toleranciaValida(deps.toleranciaDeCoincidenciaKm);
   const aprobada = await lineaDeBaseAprobada(db, fila.empresa_id, fila.linea);
   return {
@@ -235,7 +300,7 @@ const publicado = (p: ResumenDePasivoDetectado): DatosPasivoDetectado => ({
 });
 
 /** Lo que queda en la auditoría: el registro sin lo que se calcula a la hora de leer. */
-const auditable = ({ reloj, ...resto }: ResumenDePasivoDetectado) => ({
+const auditable = ({ reloj, eximicionEnRiesgo: _, ...resto }: ResumenDePasivoDetectado) => ({
   ...resto,
   avisoVenceEn: reloj?.venceEn ?? null,
 });
@@ -252,6 +317,14 @@ async function ubicarTramo(db: Db | Trx, datos: DatosDePasivoDetectado) {
 }
 
 const ahoraDe = (deps: DependenciasDeLineaDeBase) => (deps.reloj ?? relojDelSistema).ahora();
+
+const yaComunicado = () =>
+  new ErrorDeDominio({
+    codigo: "pasivo-ya-comunicado",
+    titulo: "El pasivo ya se comunicó a la AC",
+    estado: 409,
+    detalle: "Lo comunicado no cambia: ni la detección ni la clasificación (contrato 19.5.1)",
+  });
 
 /** Alta de un pasivo detectado después de la TdP, sin clasificar; devuelve las coincidencias propuestas (REQ-AMB-006). */
 export async function registrarPasivoDetectado(
@@ -347,8 +420,12 @@ export async function listarPasivosDetectados(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   const ahora = ahoraDe(deps);
+  const comunicaciones = await comunicacionesDe(
+    deps.db,
+    pagina.map((f) => f.id),
+  );
   return {
-    pasivos: pagina.map((fila) => resumenDe(fila, ahora)),
+    pasivos: pagina.map((fila) => resumenDe(fila, ahora, comunicaciones.get(fila.id) ?? null, calendarioDe(deps))),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -382,6 +459,9 @@ export async function editarPasivoDetectado(
     }
     const cambiados = camposCambiados(antes, despues);
     if (cambiados.length === 0) return armar(deps, trx, fila, ahora);
+    const comunicacion = await comunicacionDe(trx, id);
+    // Contrato 19.5.1: la comunicación se juzgó contra la detección de ese momento; después no cambia.
+    if (comunicacion && cambiados.includes("detectadoEn")) throw yaComunicado();
 
     const mueve = despues.linea !== antes.linea || despues.ramal !== antes.ramal;
     if (mueve) {
@@ -399,7 +479,20 @@ export async function editarPasivoDetectado(
       await ubicarTramo(trx, despues);
     }
 
-    const anterior = resumenDe(fila, ahora);
+    const avisoVenceEn =
+      fila.clasificacion === "preexistente_no_conocido"
+        ? vencimientoDelAviso(new Date(despues.detectadoEn), calendarioDe(deps))
+        : null;
+    // Contrato 19.5.1: comunicado, el vencimiento con el que se juzgó el aviso no cambia (p. ej. por un feriado nuevo).
+    if (avisoVenceEn && fila.aviso_vence_en) {
+      exigirVencimientoIntacto({
+        enviado: comunicacion !== null,
+        vigente: new Date(fila.aviso_vence_en),
+        recalculado: avisoVenceEn,
+      });
+    }
+
+    const anterior = resumenDe(fila, ahora, comunicacion, calendarioDe(deps));
     await trx
       .updateTable("ambiente.pasivos_detectados")
       .set({
@@ -411,9 +504,7 @@ export async function editarPasivoDetectado(
         descripcion: despues.descripcion,
         detectado_en: despues.detectadoEn,
         // REQ-AMB-007: el reloj del aviso corre desde la detección; si la detección cambia, el vencimiento también.
-        ...(fila.clasificacion === "preexistente_no_conocido"
-          ? { aviso_vence_en: vencimientoDelAviso(new Date(despues.detectadoEn)) }
-          : {}),
+        ...(avisoVenceEn ? { aviso_vence_en: avisoVenceEn } : {}),
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
@@ -460,6 +551,9 @@ export async function clasificarPasivoDetectado(
     exigir(usuario, "escribir", alcanceDe(fila));
     if (pedido.version !== fila.version) throw versionCambiada();
 
+    const comunicacion = await comunicacionDe(trx, id);
+    // Contrato 19.5.1: comunicado a la AC como preexistente no conocido, no se reclasifica.
+    if (comunicacion) throw yaComunicado();
     const aprobada = await lineaDeBaseAprobada(trx, fila.empresa_id, fila.linea);
     exigirSinFaltas(
       erroresDeClasificacion(pedido, {
@@ -480,7 +574,7 @@ export async function clasificarPasivoDetectado(
     }
     const incluido = clasificacion === "incluido_en_linea_de_base";
 
-    const anterior = resumenDe(fila, ahora);
+    const anterior = resumenDe(fila, ahora, comunicacion, calendarioDe(deps));
     await trx
       .updateTable("ambiente.pasivos_detectados")
       .set({
@@ -491,7 +585,9 @@ export async function clasificarPasivoDetectado(
         clasificado_por: actorDe(usuario),
         clasificado_en: ahora,
         aviso_vence_en:
-          clasificacion === "preexistente_no_conocido" ? vencimientoDelAviso(new Date(fila.detectado_en)) : null,
+          clasificacion === "preexistente_no_conocido"
+            ? vencimientoDelAviso(new Date(fila.detectado_en), calendarioDe(deps))
+            : null,
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
@@ -514,6 +610,104 @@ export async function clasificarPasivoDetectado(
       version: pasivo.version,
     };
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.pasivoDetectadoClasificado, datos });
+    return pasivo;
+  });
+}
+
+/** La comunicación a la AC tal como llega: el envío y, si las hay, las fotos (JPEG o PNG). */
+export type PedidoDeComunicacion = PedidoDeEnvio & { fotos?: readonly FotoDeComunicacion[] | undefined };
+
+/**
+ * Comunica a la AC el pasivo preexistente no conocido con hora y constancia (REQ-AMB-007; contrato 19.5.1): el texto y
+ * las fotos quedan con su huella, y la constancia del conjunto con la nota o el expediente de la entrega. Cumple el
+ * reloj de 20 días hábiles: enviada después del vencimiento queda «cumplido tarde» y el pasivo, «eximición en riesgo».
+ * Una vez por pasivo; después no cambian ni la detección ni la clasificación. Con una versión vieja, 409.
+ */
+export async function comunicarPasivoALaAc(
+  deps: DependenciasDeLineaDeBase,
+  usuario: Usuario,
+  id: string,
+  pedido: PedidoDeComunicacion,
+): Promise<PasivoDetectado> {
+  const ahora = ahoraDe(deps);
+  const fotos = pedido.fotos ?? [];
+  // Antes de subir nada: el pasivo existe, está en el alcance y se puede comunicar.
+  const actual = await consultaDePasivosDetectados(deps.db).where("d.id", "=", id).executeTakeFirst();
+  if (!actual) throw noEncontrado(TIPO, id);
+  exigir(usuario, "escribir", alcanceDe(actual));
+  if (pedido.version !== actual.version) throw versionCambiada();
+  exigirComunicable({
+    clasificacion: actual.clasificacion,
+    comunicado: (await comunicacionDe(deps.db, id)) !== null,
+  });
+  const envio = validarEnvio(pedido, { ahora, desde: new Date(actual.detectado_en) }, fotos);
+  const comunicacionId = nuevoId("cpa");
+  const subidas = await subirFotosDeComunicacion(deps.almacen, comunicacionId, fotos);
+
+  return enTransaccion(deps.db, async (trx) => {
+    const fila = await consultaDePasivosDetectados(trx).where("d.id", "=", id).forUpdate().executeTakeFirst();
+    if (!fila) throw noEncontrado(TIPO, id);
+    exigir(usuario, "escribir", alcanceDe(fila));
+    if (pedido.version !== fila.version) throw versionCambiada();
+    exigirComunicable({ clasificacion: fila.clasificacion, comunicado: (await comunicacionDe(trx, id)) !== null });
+
+    // El vencimiento que se mostraba, recalculado con el calendario vigente: con él se juzga la comunicación y queda
+    // guardado en el pasivo, donde la base lo congela desde el envío (contrato 19.5.1).
+    const venceEn = vencimientoDelAviso(new Date(fila.detectado_en), calendarioDe(deps));
+    await trx
+      .updateTable("ambiente.pasivos_detectados")
+      .set({ aviso_vence_en: venceEn })
+      .where("id", "=", id)
+      .where("aviso_vence_en", "<>", venceEn)
+      .execute();
+    const textoHuella = huellaDeTexto(envio.texto);
+    await trx
+      .insertInto("ambiente.comunicaciones_pasivo")
+      .values({
+        id: comunicacionId,
+        empresa_id: fila.empresa_id,
+        linea: fila.linea,
+        ramal: fila.ramal,
+        pasivo_detectado_id: id,
+        texto: envio.texto,
+        texto_huella: textoHuella,
+        fotos: JSON.stringify(subidas),
+        huella: huellaDeComunicacion({ pasivoDetectadoId: id, textoHuella, fotos: subidas.map((f) => f.huella) }),
+        enviada_en: envio.enviadaEn,
+        medio: envio.medio,
+        referencia: envio.referencia,
+        aviso_vence_en: venceEn,
+        a_tiempo: salioATiempo(envio.enviadaEn, venceEn),
+        registrada_por: actorDe(usuario),
+        conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
+      })
+      .execute();
+    const comunicada = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
+    const pasivo = await armar(deps, trx, comunicada, ahora);
+    const comunicacion = pasivo.comunicacion as ComunicacionALaAc;
+    await auditar<TablasDeAmbiente>(trx, {
+      actor: actorDe(usuario),
+      accion: "comunicar-a-la-ac",
+      recurso: recurso(id),
+      despues: { ...comunicacion, eximicionEnRiesgo: pasivo.eximicionEnRiesgo },
+    });
+    const datos: DatosPasivoComunicado = {
+      pasivoDetectadoId: id,
+      comunicacionId,
+      empresaId: pasivo.empresaId,
+      linea: pasivo.linea,
+      ramal: pasivo.ramal,
+      enviadaEn: comunicacion.enviadaEn,
+      medio: comunicacion.medio,
+      referencia: comunicacion.referencia,
+      huella: comunicacion.huella,
+      textoHuella: comunicacion.textoHuella,
+      fotos: comunicacion.fotos.map((f) => f.huella),
+      avisoVenceEn: comunicacion.avisoVenceEn,
+      cumplimiento: comunicacion.cumplimiento,
+      eximicionEnRiesgo: pasivo.eximicionEnRiesgo,
+    };
+    await publicar(trx, { ...EVENTOS_DE_AMBIENTE.pasivoComunicadoALaAc, datos });
     return pasivo;
   });
 }

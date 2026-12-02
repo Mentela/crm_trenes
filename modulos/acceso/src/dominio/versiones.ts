@@ -17,8 +17,18 @@ export const NOMBRES_DE_DOCUMENTO: Record<Documento, string> = {
   convenio_modelo: "Convenio de circulación modelo",
 };
 
-/** Estados de una versión: se presenta a la AR, se aprueba y la reemplaza la siguiente. */
-export const ESTADOS_DE_VERSION = ["borrador", "presentada", "aprobada", "reemplazada"] as const;
+/**
+ * Estados de una versión: se presenta a la AR, que la aprueba, la observa o la rechaza; una aprobada o una presentada
+ * pendiente la reemplaza la siguiente. Una observada o una rechazada no rige ni se aprueba: el cambio es otra versión.
+ */
+export const ESTADOS_DE_VERSION = [
+  "borrador",
+  "presentada",
+  "aprobada",
+  "observada",
+  "rechazada",
+  "reemplazada",
+] as const;
 
 export type EstadoDeVersion = (typeof ESTADOS_DE_VERSION)[number];
 
@@ -38,7 +48,21 @@ export function vencimientoDelSilencio(presentadaEl: string): string {
   );
 }
 
-export type EstadoDelSilencio = "en_curso" | "aprobada_en_plazo" | "reemplazada_en_plazo" | "utilizable_por_silencio";
+/** Lo que la AR responde sobre una versión presentada cuando no la aprueba (técnico 5.4.2.3; contrato 7.2.3.2). */
+export const RESULTADOS_DE_RESPUESTA = ["observada", "rechazada"] as const;
+
+export type ResultadoDeRespuesta = (typeof RESULTADOS_DE_RESPUESTA)[number];
+
+export const ESTADOS_DEL_SILENCIO = [
+  "en_curso",
+  "aprobada_en_plazo",
+  "observada_en_plazo",
+  "rechazada_en_plazo",
+  "reemplazada_en_plazo",
+  "utilizable_por_silencio",
+] as const;
+
+export type EstadoDelSilencio = (typeof ESTADOS_DEL_SILENCIO)[number];
 
 export type SilencioDeLaAR = {
   presentadaEl: string;
@@ -50,18 +74,29 @@ export type SilencioDeLaAR = {
 };
 
 /**
- * Reloj de los 15 DH de una versión presentada del modelo. Si la AR la aprueba hasta el último día, se cortó; si una
- * versión nueva la reemplaza antes, también. Si no, desde el día siguiente al vencimiento es utilizable por silencio,
- * y lo sigue siendo como hecho aunque después se apruebe o se reemplace.
+ * Reloj de los 15 DH de una versión presentada del modelo. Si la AR la aprueba, la observa o la rechaza hasta el último
+ * día, se cortó; si una versión nueva la reemplaza antes, también. El reemplazo cuenta desde la presentación de la
+ * versión nueva ante la AR, no desde el día en que se cargó. Si no, desde el día siguiente al vencimiento es utilizable
+ * por silencio, y lo sigue siendo como hecho aunque después se apruebe, se observe, se rechace o se reemplace.
  */
 export function silencioDeLaAR(
-  version: { presentadaEl: string; silencioVenceEl: string; aprobadaEl: string | null; reemplazadaEl: string | null },
+  version: {
+    presentadaEl: string;
+    silencioVenceEl: string;
+    aprobadaEl: string | null;
+    reemplazadaEl: string | null;
+    respuesta?: { resultado: ResultadoDeRespuesta; respondidaEl: string } | null;
+  },
   hoy: string,
 ): SilencioDeLaAR {
   const { presentadaEl, silencioVenceEl: venceEl, aprobadaEl, reemplazadaEl } = version;
+  const respuesta = version.respuesta ?? null;
   const base = { presentadaEl, venceEl };
   if (aprobadaEl !== null && aprobadaEl <= venceEl)
     return { ...base, estado: "aprobada_en_plazo", utilizableDesde: null };
+  if (respuesta !== null && respuesta.respondidaEl <= venceEl) {
+    return { ...base, estado: `${respuesta.resultado}_en_plazo`, utilizableDesde: null };
+  }
   if (aprobadaEl === null && reemplazadaEl !== null && reemplazadaEl <= venceEl) {
     return { ...base, estado: "reemplazada_en_plazo", utilizableDesde: null };
   }
@@ -85,18 +120,63 @@ export function erroresDeNuevaVersion(datos: DatosDeNuevaVersion): ErrorDeCampo[
   return errores;
 }
 
-export type Presentacion = { presentadaEl: string; constancia: string };
+/**
+ * `correccion`: motivo, si la presentación corrige la fecha mal cargada de la presentada pendiente. La versión nueva la
+ * reemplaza desde la presentación de aquella, que queda sin efecto (la anterior no se edita: `version_inmutable`).
+ */
+export type Presentacion = { presentadaEl: string; constancia: string; correccion?: string | null };
 
-/** Contrato 7.2.3.2: la presentación ante la AR lleva su fecha y su constancia, y no es posterior a hoy. */
-export function erroresDePresentacion(datos: Presentacion, hoy: string): ErrorDeCampo[] {
+/**
+ * Contrato 7.2.3.2: la presentación ante la AR lleva su fecha y su constancia, y no es posterior a hoy. Si reemplaza a
+ * una presentada pendiente (`pendienteEl`), no es anterior a ella, salvo que corrija su fecha mal cargada: si no, un
+ * reemplazo con fecha vieja borraría un silencio ya cumplido (técnico 5.4.2.3).
+ */
+export function erroresDePresentacion(
+  datos: Presentacion,
+  hoy: string,
+  pendienteEl: string | null = null,
+): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
+  const correccion = datos.correccion ?? null;
   if (!fechaValida(datos.presentadaEl)) {
     errores.push({ campo: "presentadaEl", mensaje: "Fecha de la presentación ante la AR como AAAA-MM-DD" });
   } else if (datos.presentadaEl > hoy) {
     errores.push({ campo: "presentadaEl", mensaje: "La presentación no es posterior a hoy" });
+  } else if (correccion === null && pendienteEl !== null && datos.presentadaEl < pendienteEl) {
+    errores.push({
+      campo: "presentadaEl",
+      mensaje: `La presentación no es anterior a la pendiente que reemplaza (${pendienteEl}); si corrige su fecha, indicá la corrección`,
+    });
   }
   if (datos.constancia.trim() === "" || datos.constancia.length > LARGO_MAXIMO_DE_TEXTO) {
     errores.push({ campo: "constancia", mensaje: "Constancia de la presentación (nota, expediente o cargo)" });
+  }
+  if (correccion !== null && (correccion.trim() === "" || correccion.length > LARGO_MAXIMO_DE_TEXTO)) {
+    errores.push({ campo: "correccion", mensaje: "Motivo de la corrección de la presentación pendiente" });
+  }
+  return errores;
+}
+
+export type Respuesta = { resultado: ResultadoDeRespuesta; respondidaEl: string; constancia: string };
+
+/**
+ * Técnico 5.4.2.3 y contrato 7.2.3.2: la respuesta de la AR que observa o rechaza una versión presentada lleva su
+ * resultado, su fecha y su constancia; no es anterior a la presentación ni posterior a hoy.
+ */
+export function erroresDeRespuesta(datos: Respuesta, contexto: { presentadaEl: string; hoy: string }): ErrorDeCampo[] {
+  const errores: ErrorDeCampo[] = [];
+  if (!RESULTADOS_DE_RESPUESTA.includes(datos.resultado)) {
+    errores.push({ campo: "resultado", mensaje: "Resultado de la respuesta de la AR: observada o rechazada" });
+  }
+  if (!fechaValida(datos.respondidaEl)) {
+    errores.push({ campo: "respondidaEl", mensaje: "Fecha de la respuesta de la AR como AAAA-MM-DD" });
+  } else if (datos.respondidaEl < contexto.presentadaEl) {
+    errores.push({ campo: "respondidaEl", mensaje: "La respuesta no es anterior a la presentación" });
+  } else if (datos.respondidaEl > contexto.hoy) {
+    errores.push({ campo: "respondidaEl", mensaje: "La respuesta no es posterior a hoy" });
+  }
+  if (datos.constancia.trim() === "" || datos.constancia.length > LARGO_MAXIMO_DE_TEXTO) {
+    errores.push({ campo: "constancia", mensaje: "Constancia de la respuesta de la AR (nota o expediente)" });
   }
   return errores;
 }
@@ -133,17 +213,84 @@ export function erroresDeAprobacion(
 }
 
 /**
- * Técnico 5.4.2.3: un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando hay
- * otra aprobada, hasta registrar la adenda. Si su versión se aprobó (antes o después de la firma), no se ajusta.
+ * Técnico 5.4.2.3: un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando se
+ * aprueba otro modelo, hasta registrar la adenda. Si su versión se aprobó (antes o después de la firma), no se ajusta.
+ * Cuenta el orden de las fechas, no el número de versión: firmado con una versión utilizable por silencio, solo se
+ * ajusta a una aprobada después de la firma (`firmadoEl`), porque una aprobada antes ya regía cuando se firmó y nada
+ * cambió después. Si la versión no era utilizable al firmar (`utilizableDesde` nulo o posterior: un convenio cargado
+ * antes de exigir el modelo vigente), nunca rigió y se ajusta a la aprobada. Sin las fechas no se puede saber qué
+ * regía al firmar, y también se marca a ajustar.
  */
 export function necesitaAjuste(entrada: {
-  firmadoCon: { id: string; aprobadaEl: string | null } | null;
-  aprobado: { id: string } | null;
+  firmadoCon: { id: string; aprobadaEl: string | null; utilizableDesde?: string | null } | null;
+  aprobado: { id: string; aprobadaEl?: string | null } | null;
+  /** Firma de la segunda parte (`AAAA-MM-DD`). */
+  firmadoEl?: string;
   conAdenda: boolean;
 }): boolean {
-  const { firmadoCon, aprobado, conAdenda } = entrada;
+  const { firmadoCon, aprobado, firmadoEl, conAdenda } = entrada;
   if (!firmadoCon || !aprobado || conAdenda) return false;
-  return firmadoCon.aprobadaEl === null && firmadoCon.id !== aprobado.id;
+  if (firmadoCon.aprobadaEl !== null || firmadoCon.id === aprobado.id) return false;
+  const aprobadoEl = aprobado.aprobadaEl ?? null;
+  if (firmadoEl === undefined || aprobadoEl === null) return true;
+  const { utilizableDesde } = firmadoCon;
+  if (utilizableDesde !== undefined && (utilizableDesde === null || utilizableDesde > firmadoEl)) return true;
+  return aprobadoEl > firmadoEl;
+}
+
+/** Hechos de una versión que deciden si regía en una fecha. */
+export type HechosDeVersion = {
+  presentadaEl: string | null;
+  /** Solo del modelo presentado: último día de los 15 DH de la AR. */
+  silencioVenceEl: string | null;
+  aprobadaEl: string | null;
+  /** Fecha del acto ante la AR que la reemplazó (presentación o aprobación de la nueva). */
+  reemplazadaEl: string | null;
+  respuesta?: { resultado: ResultadoDeRespuesta; respondidaEl: string } | null;
+};
+
+/**
+ * La versión regía el día `fecha` (`AAAA-MM-DD`): aprobada desde su aprobación (contrato 7.2.3.2), o del modelo,
+ * utilizable por silencio desde el día siguiente a los 15 DH (técnico 5.4.2.3); en los dos casos hasta el día en que
+ * otra la reemplazó, y la utilizable por silencio también hasta la respuesta tardía de la AR que la observa o rechaza.
+ * Un borrador, una presentada en curso o una observada o rechazada dentro del plazo no rigen nunca.
+ */
+export function vigenteALaFecha(version: HechosDeVersion, fecha: string): boolean {
+  const { presentadaEl, silencioVenceEl, aprobadaEl, reemplazadaEl } = version;
+  const respuesta = version.respuesta ?? null;
+  if (reemplazadaEl !== null && reemplazadaEl <= fecha) return false;
+  if (aprobadaEl !== null && aprobadaEl <= fecha) return true;
+  if (presentadaEl === null || silencioVenceEl === null) return false;
+  if (respuesta !== null && respuesta.respondidaEl <= fecha) return false;
+  const { utilizableDesde } = silencioDeLaAR(
+    { presentadaEl, silencioVenceEl, aprobadaEl, reemplazadaEl, respuesta },
+    fecha,
+  );
+  return utilizableDesde !== null && utilizableDesde <= fecha;
+}
+
+/** Datos del texto de una versión: la corrección de una fecha no los cambia. */
+export type TextoDeVersion = { titulo: string; referencia: string; cambios: string | null };
+
+/**
+ * Técnico 5.4.2.3: la versión que corrige la fecha mal cargada de la presentada pendiente solo corrige la fecha; es
+ * el mismo texto, con el mismo título, la misma referencia y los mismos cambios. Si no, es otra versión del modelo y
+ * no puede dejar sin efecto el silencio de aquella.
+ */
+export function erroresDeCorreccion(correctora: TextoDeVersion, pendiente: TextoDeVersion): ErrorDeCampo[] {
+  const iguales =
+    correctora.titulo === pendiente.titulo &&
+    correctora.referencia === pendiente.referencia &&
+    (correctora.cambios ?? null) === (pendiente.cambios ?? null);
+  return iguales
+    ? []
+    : [
+        {
+          campo: "correccion",
+          mensaje:
+            "La corrección solo cambia la fecha: la versión que corrige tiene el mismo título, referencia y cambios que la pendiente",
+        },
+      ];
 }
 
 export type AtrasoDesdeLaTdP = { desde: string; dias: number; upPorDia: number; exposicionUP: number };

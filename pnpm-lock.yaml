@@ -96,6 +96,12 @@ importers:
       '@crm/bienes':
         specifier: workspace:*
         version: link:../../modulos/bienes
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
@@ -127,9 +133,15 @@ importers:
       '@axe-core/playwright':
         specifier: 4.14.1
         version: 4.14.1(playwright-core@1.63.0)
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
       '@crm/identidad':
         specifier: workspace:*
         version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0
@@ -148,6 +160,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.3.0
         version: 6.3.0(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
       jsdom:
         specifier: 31.0.1
         version: 31.0.1
@@ -292,6 +307,9 @@ importers:
 
   modulos/bienes:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
@@ -354,6 +372,34 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
 
+  modulos/exportacion:
+    dependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../../plataforma/eventos
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5
+
   modulos/peaje:
     dependencies:
       '@crm/auditoria':
@@ -402,6 +448,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/plazos':
+        specifier: workspace:*
+        version: link:../../plataforma/plazos
       '@crm/red':
         specifier: workspace:*
         version: link:../../plataforma/red
@@ -476,6 +525,9 @@ importers:
 
   modulos/sucesos:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
@@ -488,6 +540,9 @@ importers:
       '@crm/identidad':
         specifier: workspace:*
         version: link:../../plataforma/identidad
+      '@crm/informes':
+        specifier: workspace:*
+        version: link:../../plataforma/informes
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
@@ -513,12 +568,21 @@ importers:
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@testing-library/user-event':
+        specifier: 14.6.13
+        version: 14.6.13(@testing-library/dom@10.4.2)
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -577,6 +641,9 @@ importers:
       '@crm/db':
         specifier: workspace:*
         version: link:../db
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
 
   plataforma/db:
     dependencies:
@@ -711,6 +778,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       fake-indexeddb:
         specifier: 6.2.8
         version: 6.2.8

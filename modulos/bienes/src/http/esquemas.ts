@@ -2,7 +2,7 @@
 // OpenAPI que publica `apps/api` en `/api/openapi.json`. Las reglas del maestro (qué falta, la ubicación según el tipo)
 // las aplica el dominio, que informa todas las faltas juntas en un 422.
 import { ANEXOS, MOTIVOS_DEL_INFORME } from "../dominio/anexos.ts";
-import { CLASES_DE_BIEN, TIPOS_DE_BIEN } from "../dominio/bienes.ts";
+import { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN } from "../dominio/bienes.ts";
 import { ESTADOS_DE_TRAMO } from "../dominio/capa.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
@@ -89,6 +89,11 @@ const camposDeBien = {
   km: { type: ["number", "null"], description: "Progresiva del ramal, con resolución de un metro" },
   coordenadas: { ...coordenadas, type: ["object", "null"] },
   actoDeAfectacion: { ...acto, type: ["object", "null"] },
+  estado: {
+    type: ["string", "null"],
+    enum: [...ESTADOS_DE_BIEN, null],
+    description: "REQ-BIE-007: estado del bien (bueno, regular, malo o fuera de servicio); `null` lo quita",
+  },
 } as const;
 
 export const nuevoBien = {
@@ -155,6 +160,11 @@ export const bien = {
       description:
         "Solo en un bien de los anexos del PBCP que no se pudo ubicar (REQ-BIE-002): va por línea hasta que se le da " +
         "una ubicación",
+    },
+    estado: {
+      type: "string",
+      enum: ESTADOS_DE_BIEN,
+      description: "REQ-BIE-007: el estado del bien en esta versión; solo está si se cargó",
     },
   },
 } as const;

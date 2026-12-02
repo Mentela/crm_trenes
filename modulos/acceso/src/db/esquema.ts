@@ -90,8 +90,14 @@ export type TablasDeAcceso = {
     aprobada_el: FechaOpcional;
     acto_de_aprobacion: string | null;
     aprobada_por: string | null;
+    respondida_el: FechaOpcional;
+    resultado_de_respuesta: string | null;
+    constancia_de_respuesta: string | null;
+    respondida_por: string | null;
     reemplazada_en: InstanteOpcional;
     reemplazada_por: string | null;
+    reemplazada_el: FechaOpcional;
+    correccion: string | null;
     conservar_hasta: Fecha;
     version: Generated<number>;
     registrado_por: string;

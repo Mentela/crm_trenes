@@ -19,7 +19,6 @@ import { exigir, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import type { Categoria, Clase } from "../dominio/catalogos.ts";
 import {
   CARGOS_DEL_OPERADOR,
   DOCUMENTOS_DEL_EXPEDIENTE,
@@ -52,6 +51,15 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import {
+  alcanceDe,
+  consultaDelSuceso,
+  es404,
+  recursoDe,
+  type SucesoDelExpediente,
+  sucesoAutorizado,
+} from "./delSuceso.ts";
+import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 
 export type PasoANivel = "regular" | "cruce_irregular";
 
@@ -156,71 +164,9 @@ export type FiltroDeExpedientes = {
   limite?: number;
 };
 
-const SUCESO = "Suceso";
 const recursoDelExpediente = (id: string) => `sucesos.expediente/${id}`;
 const recursoDelDocumento = (id: string) => `sucesos.documento/${id}`;
 const recursoDeLaFirma = (id: string) => `sucesos.firma/${id}`;
-
-// --- Lectura del suceso del que cuelga todo, para autorizar ------------------------------------------------------
-
-type SucesoDelExpediente = {
-  id: string;
-  numero: string;
-  empresa_id: string;
-  linea: string;
-  ramal: string;
-  km: string;
-  clase: Clase;
-  categoria: Categoria;
-  subtipo: string | null;
-  con_terceros: boolean;
-};
-
-const consultaDelSuceso = (db: Db | Trx) =>
-  db
-    .selectFrom("sucesos.sucesos as s")
-    .select([
-      "s.id",
-      "s.numero",
-      "s.empresa_id",
-      "s.linea",
-      "s.ramal",
-      "s.km",
-      "s.clase",
-      "s.categoria",
-      "s.subtipo",
-      "s.con_terceros",
-    ]);
-
-const alcanceDe = (s: SucesoDelExpediente) => ({
-  tipo: SUCESO,
-  id: s.id,
-  empresa: s.empresa_id,
-  linea: s.linea,
-  ramal: s.ramal,
-});
-
-/** Carga el suceso y exige el alcance del usuario sobre él; si no existe o no lo ve, 404 con el id pedido. */
-async function sucesoAutorizado(
-  db: Db | Trx,
-  usuario: Usuario,
-  accion: "leer" | "escribir",
-  sucesoId: string,
-  pedido: { tipo: string; id: string } = { tipo: SUCESO, id: sucesoId },
-): Promise<SucesoDelExpediente> {
-  const suceso = await consultaDelSuceso(db).where("s.id", "=", sucesoId).executeTakeFirst();
-  if (!suceso) throw noEncontrado(pedido.tipo, pedido.id);
-  try {
-    exigir(usuario, accion, alcanceDe(suceso));
-  } catch (error) {
-    // Lo que el usuario no ve se responde como inexistente, con el id que pidió (contrato 7.2.10.2).
-    if (error instanceof ErrorDeDominio && error.estado === 404) throw noEncontrado(pedido.tipo, pedido.id);
-    throw error;
-  }
-  return suceso;
-}
-
-const es404 = (error: unknown) => error instanceof ErrorDeDominio && error.estado === 404;
 
 /** La empresa operadora que registró el expediente del suceso, si la hay. */
 async function empresaOperadoraDe(db: Db | Trx, sucesoId: string) {
@@ -275,23 +221,15 @@ async function documentoAutorizado(
   return { documento, suceso };
 }
 
-const recursoDe = (s: SucesoDelExpediente) => ({
-  sucesoId: s.id,
-  numero: s.numero,
-  empresaId: s.empresa_id,
-  linea: s.linea,
-  ramal: s.ramal,
-  km: Number(s.km),
-});
-
 // --- Huella del contenido -----------------------------------------------------------------------------------------
 
 /** JSON con las claves ordenadas: el mismo contenido da siempre la misma huella. */
 const canonico = (contenido: Record<string, string>) =>
   JSON.stringify(Object.fromEntries(Object.entries(contenido).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 
-/** SHA-256 del contenido: lo que firman las firmas (REQ-SUC-010). */
-const huellaDe = (contenido: Record<string, string>) => createHash("sha256").update(canonico(contenido)).digest("hex");
+/** SHA-256 del contenido: lo que firman las firmas y lo que recalcula la verificación del expediente (REQ-SUC-010). */
+export const huellaDe = (contenido: Record<string, string>) =>
+  createHash("sha256").update(canonico(contenido)).digest("hex");
 
 // --- Lectura del expediente y sus documentos ----------------------------------------------------------------------
 
@@ -491,6 +429,28 @@ async function filaDelExpediente(db: Db | Trx, sucesoId: string, bloquear = fals
   return consulta.executeTakeFirst();
 }
 
+/**
+ * Técnico 8.3: lo que el cierre del suceso (T1-30) necesita saber de su expediente: si se presentó y qué le falta para
+ * el cierre (`faltantesDelExpediente(…, "cierre")`: el informe conjunto final con el operador, la constancia de
+ * escribano del cruce irregular). Bloquea el expediente y sus documentos: una corrección concurrente espera al cierre.
+ * Null si el suceso no tiene expediente.
+ */
+export async function expedienteParaElCierre(trx: Trx, suceso: SucesoDelExpediente) {
+  const fila = await filaDelExpediente(trx, suceso.id, true);
+  if (!fila) return null;
+  await trx
+    .selectFrom("sucesos.documentos_del_suceso")
+    .select("id")
+    .where("suceso_id", "=", suceso.id)
+    .forShare()
+    .execute();
+  const { paraCompletitud } = await documentosDe(trx, suceso.id);
+  return {
+    presentado: fila.presentado_en !== null,
+    faltantes: faltantesDelExpediente(paraExpediente(suceso, fila), paraCompletitud, "cierre"),
+  };
+}
+
 const sinExpediente = (sucesoId: string) =>
   new ErrorDeDominio({
     codigo: "expediente-sin-abrir",
@@ -578,6 +538,8 @@ export async function abrirExpediente(
       despues: datosAuditados(expediente),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.expedienteAbierto, datos: datosDelEvento(suceso, expediente) });
+    // SO-PE-001 V.3.3.2 a V.3.3.4: el paso a nivel o el cruce irregular abren sus órdenes (REQ-SUC-032).
+    await emitirOrdenesDePaso(deps, trx, usuario, sucesoId);
     return expediente;
   });
 }
@@ -681,6 +643,7 @@ export async function editarExpediente(
       ...EVENTOS_DE_SUCESOS.expedienteActualizado,
       datos: { ...datosDelEvento(suceso, expediente), cambios: camposCambiados(comparableAntes, comparableDespues) },
     });
+    await emitirOrdenesDePaso(deps, trx, usuario, sucesoId);
     return expediente;
   });
 }

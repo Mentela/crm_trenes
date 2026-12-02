@@ -147,10 +147,13 @@ export const versionDelPre = {
   },
 } as const;
 
+/** Filtro por empresa de los listados del plan (la CNRT o quien ve varias elige de quién es el plan que mira). */
+const empresaDelPlan = { type: "string", maxLength: 60, description: "Solo los registros de esta empresa" } as const;
+
 export const filtroDeVersiones = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, ...paginado },
+  properties: { linea: codigo, empresa: empresaDelPlan, ...paginado },
 } as const;
 
 export const paginaDeVersiones = {
@@ -217,7 +220,11 @@ export const consultaDeSituacion = {
   additionalProperties: false,
   properties: {
     linea: codigo,
-    empresa: { type: "string", maxLength: 60, description: "Por omisión, la del usuario" },
+    empresa: {
+      type: "string",
+      maxLength: 60,
+      description: "Por omisión, la del usuario; para la CNRT, la concesionaria (o la única empresa de su alcance)",
+    },
   },
 } as const;
 
@@ -225,6 +232,11 @@ export const situacion = {
   type: "object",
   properties: {
     empresaId: { type: "string" },
+    empresas: {
+      type: "array",
+      items: { type: "string" },
+      description: "Empresas cuyo plan en la línea el usuario puede consultar (con algún registro, o la concesionaria)",
+    },
     linea: { type: "string" },
     fecha,
     vigente: {
@@ -350,7 +362,7 @@ export const simulacro = {
 export const filtroDeSimulacros = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, ramal: codigo, ...paginado },
+  properties: { linea: codigo, ramal: codigo, empresa: empresaDelPlan, ...paginado },
 } as const;
 
 export const paginaDeSimulacros = {
@@ -456,7 +468,12 @@ export const capacitacion = {
 export const filtroDeCapacitaciones = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, anio: { type: "integer", minimum: 2000, maximum: 2200 }, ...paginado },
+  properties: {
+    linea: codigo,
+    empresa: empresaDelPlan,
+    anio: { type: "integer", minimum: 2000, maximum: 2200 },
+    ...paginado,
+  },
 } as const;
 
 export const paginaDeCapacitaciones = {

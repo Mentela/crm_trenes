@@ -5,21 +5,36 @@
 // - crm_migrador: LOGIN, dueño de los esquemas; corre las migraciones y es miembro de crm_auditoria.
 // - crm_app: LOGIN, la aplicación; sin DDL ni membresías, solo el DML que cada migración le otorga.
 // - crm_auditoria: NOLOGIN, dueño de las tablas y funciones de la auditoría (T0-42).
+// - crm_exportacion: LOGIN, solo lectura de todos los esquemas para la entrega final (ADR 0015, T1-124); sin
+//   membresías. Los SELECT se los da el migrador (lecturaDeExportacion.ts).
 //
 // Los roles son de todo el servidor y varios agentes corren tests a la vez contra el mismo PostgreSQL, cada uno en
 // su base: los locks consultivos (por base) no los coordinan. Por eso cada paso mira antes de actuar y tolera que
 // otro proceso le gane (rol o membresía duplicados, «tuple concurrently updated»), como la plantilla de T0-16.
 import pg from "pg";
 
-export type RolesDeBase = { app: string; migrador: string; auditoria: string };
+/** `exportacion` es opcional: un juego de roles propio de un test puede no tenerlo. */
+export type RolesDeBase = { app: string; migrador: string; auditoria: string; exportacion?: string };
 
-export const ROLES: RolesDeBase = { app: "crm_app", migrador: "crm_migrador", auditoria: "crm_auditoria" };
+export const ROLES: Required<RolesDeBase> = {
+  app: "crm_app",
+  migrador: "crm_migrador",
+  auditoria: "crm_auditoria",
+  exportacion: "crm_exportacion",
+};
 
-export type ClavesDePrueba = { app: string; migrador: string };
+export type ClavesDePrueba = { app: string; migrador: string; exportacion: string };
 
-/** Contraseñas de prueba de los roles con LOGIN (solo desarrollo y CI): `CRM_CLAVE_APP` y `CRM_CLAVE_MIGRADOR`. */
+/**
+ * Contraseñas de prueba de los roles con LOGIN (solo desarrollo y CI, nunca las de un despliegue): `CRM_CLAVE_APP`,
+ * `CRM_CLAVE_MIGRADOR` y `CRM_CLAVE_EXPORTACION`.
+ */
 export function clavesDePrueba(entorno: Record<string, string | undefined> = process.env): ClavesDePrueba {
-  return { app: entorno.CRM_CLAVE_APP || "crm_app", migrador: entorno.CRM_CLAVE_MIGRADOR || "crm_migrador" };
+  return {
+    app: entorno.CRM_CLAVE_APP || "crm_app",
+    migrador: entorno.CRM_CLAVE_MIGRADOR || "crm_migrador",
+    exportacion: entorno.CRM_CLAVE_EXPORTACION || "crm_exportacion",
+  };
 }
 
 /** Sin superusuario, sin crear bases ni roles, sin replicación ni saltear RLS. */
@@ -103,21 +118,22 @@ async function asegurarRol(admin: pg.Client, urlBase: string, rol: string, clave
 
 /**
  * Asegura en el servidor de `urlBase` los tres roles del ADR 0011, con la membresía de crm_migrador en
- * crm_auditoria. Se conecta con el rol administrador de `urlBase`, que necesita `CREATEROLE`.
- * Falla si crm_app es miembro de algún rol: la aplicación no puede heredar privilegios.
+ * crm_auditoria, y crm_exportacion (ADR 0015) si `roles` lo trae. Se conecta con el rol administrador de `urlBase`,
+ * que necesita `CREATEROLE`. Falla si crm_app o crm_exportacion son miembros de algún rol: no heredan privilegios.
  */
 export async function asegurarRolesDePrueba(
   urlBase: string,
   roles: RolesDeBase = ROLES,
   claves: ClavesDePrueba = clavesDePrueba(),
 ): Promise<void> {
-  for (const rol of Object.values(roles)) exigirIdentificador(rol);
+  for (const rol of Object.values(roles)) if (rol !== undefined) exigirIdentificador(rol);
   const admin = new pg.Client({ connectionString: urlBase });
   await admin.connect();
   try {
     await asegurarRol(admin, urlBase, roles.auditoria);
     await asegurarRol(admin, urlBase, roles.app, claves.app);
     await asegurarRol(admin, urlBase, roles.migrador, claves.migrador);
+    if (roles.exportacion) await asegurarRol(admin, urlBase, roles.exportacion, claves.exportacion);
 
     const membresias = async (miembro: string) =>
       (
@@ -137,6 +153,12 @@ export async function asegurarRolesDePrueba(
     if (deLaApp.length) {
       throw new Error(`${roles.app} es miembro de ${deLaApp.join(", ")}: la aplicación no hereda roles (ADR 0011)`);
     }
+    const deLaExportacion = roles.exportacion ? await membresias(roles.exportacion) : [];
+    if (deLaExportacion.length) {
+      throw new Error(
+        `${roles.exportacion} es miembro de ${deLaExportacion.join(", ")}: la exportación no hereda roles (ADR 0015)`,
+      );
+    }
   } finally {
     await admin.end();
   }
@@ -145,14 +167,15 @@ export async function asegurarRolesDePrueba(
 /**
  * Permisos de una base recién creada: PUBLIC pierde TEMPORARY (una tabla temporal es DDL); crm_app solo se conecta,
  * sin CREATE ni TEMPORARY; crm_migrador se conecta y crea esquemas; crm_auditoria puede ser dueño de un esquema
- * (ALTER SCHEMA … OWNER lo exige). CONNECT queda también en PUBLIC, como en cualquier base nueva: los tests que
+ * (ALTER SCHEMA … OWNER lo exige); crm_exportacion, si está, solo se conecta. CONNECT queda también en PUBLIC, como en cualquier base nueva: los tests que
  * crean un rol propio (auditoria.test.ts) se siguen conectando; en producción, infra puede quitarlo.
  */
 export function sqlDePermisosDeBase(base: string, roles: RolesDeBase = ROLES): string {
-  for (const nombre of [base, ...Object.values(roles)]) exigirIdentificador(nombre);
+  for (const nombre of [base, ...Object.values(roles)]) if (nombre !== undefined) exigirIdentificador(nombre);
+  const exportacion = roles.exportacion ? `\n    grant connect on database "${base}" to "${roles.exportacion}";` : "";
   return `
     revoke temporary on database "${base}" from public;
     grant connect on database "${base}" to "${roles.app}";
     grant connect, create on database "${base}" to "${roles.migrador}";
-    grant create on database "${base}" to "${roles.auditoria}";`;
+    grant create on database "${base}" to "${roles.auditoria}";${exportacion}`;
 }

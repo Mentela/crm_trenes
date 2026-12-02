@@ -8,6 +8,7 @@
 //
 // Datos personales reservados (Ley 25.326): el conductor y el jefe de tren van a `personas_del_suceso`; nunca salen en
 // la respuesta, la auditoría ni los eventos. Acá solo se pregunta si están, para el dato 3 del aviso.
+import type { Almacen } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -47,6 +48,7 @@ import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpedi
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
+import { exigirLegajoDelArrollamiento, registrarArrollamientoSiCorresponde } from "./arrollamientos.ts";
 import {
   actorDe,
   camposCambiados,
@@ -62,6 +64,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 
 const TIPO = "Suceso";
 const recurso = (id: string) => `sucesos.suceso/${id}`;
@@ -71,6 +74,11 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
   consultasDeRed: ConsultasDeRed;
   /** Hábiles administrativos con feriados nacionales (por omisión, sin asuetos cargados). */
   calendario?: Calendario;
+  /**
+   * Almacén con bloqueo de objetos para las evidencias (`crearAlmacen` de @crm/archivos; técnico 8.3.4). Sin él, las
+   * evidencias no se cargan ni se verifican (503).
+   */
+  almacen?: Almacen;
 };
 
 /** Conductor o jefe de tren: dato reservado, con nombre o legajo. */
@@ -153,6 +161,10 @@ export type Suceso = {
   noAplica: NoAplica[];
   datosFaltantes: DatoMinimoId[];
   motivosDeHechoRelevante: string[];
+  /** Técnico 8.3.1: hora de inicio de los trabajos de restitución (T1-28). */
+  inicioTrabajos: string | null;
+  /** Contrato 7.6.4.1: hora real en que se restableció la circulación (T1-28). */
+  normalizadoEn: string | null;
   conservarHasta: string;
   version: number;
   registradoPor: string;
@@ -162,7 +174,7 @@ export type Suceso = {
 
 export type SucesoConRelojes = Suceso & { relojes: RelojRegistrado[] };
 
-function consultaDeSucesos(db: Db | Trx) {
+export function consultaDeSucesos(db: Db | Trx) {
   return db
     .selectFrom("sucesos.sucesos as s")
     .select([
@@ -217,7 +229,7 @@ function consultaDeSucesos(db: Db | Trx) {
 
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeSucesos>["executeTakeFirstOrThrow"]>>;
 
-const sucesoDe = (f: Fila): Suceso => ({
+export const sucesoDe = (f: Fila): Suceso => ({
   id: f.id,
   numero: f.numero,
   empresaId: f.empresa_id,
@@ -252,6 +264,8 @@ const sucesoDe = (f: Fila): Suceso => ({
   noAplica: f.no_aplica as NoAplica[],
   datosFaltantes: f.datos_faltantes,
   motivosDeHechoRelevante: f.motivos_de_hecho_relevante,
+  inicioTrabajos: f.inicio_trabajos ? iso(f.inicio_trabajos) : null,
+  normalizadoEn: f.normalizado_en ? iso(f.normalizado_en) : null,
   conservarHasta: f.conservar_hasta,
   version: f.version,
   registradoPor: f.registrado_por,
@@ -268,7 +282,7 @@ const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: st
 });
 
 /** La foto que publican los eventos del suceso: sin datos personales (las víctimas van como cantidades). */
-const fotoDe = (s: Suceso): FotoDelSuceso => ({
+export const fotoDe = (s: Suceso): FotoDelSuceso => ({
   sucesoId: s.id,
   numero: s.numero,
   empresaId: s.empresaId,
@@ -499,6 +513,21 @@ async function presentesDe(trx: Db | Trx, sucesoId: string): Promise<Presentes> 
  * fundamento; un reloj cumplido o descartado no se toca.
  */
 async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila) {
+  // Los pedidos de informe ya notificados siguen corriendo (REQ-SUC-007): solo sus horas, nunca lo reservado.
+  const pedidos = await trx
+    .selectFrom("sucesos.pedidos_de_informe as p")
+    .leftJoin("sucesos.descargos_de_pedido as d", "d.pedido_id", "p.id")
+    .select(["p.id", "p.notificado_en", "d.recibido_en"])
+    .where("p.suceso_id", "=", f.id)
+    .orderBy("p.id")
+    .execute();
+  // Las demandas y reclamos siguen corriendo con el plazo de su convenio (REQ-SUC-029).
+  const demandas = await trx
+    .selectFrom("sucesos.demandas_del_suceso")
+    .select(["id", "recibida_en", "plazo", "aviso_enviado_en"])
+    .where("suceso_id", "=", f.id)
+    .orderBy("id")
+    .execute();
   const relojes = relojesDelSuceso(
     {
       clase: f.clase,
@@ -509,6 +538,17 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
       horaConocimiento: new Date(f.hora_conocimiento),
       inicioTrabajos: f.inicio_trabajos ? new Date(f.inicio_trabajos) : null,
       normalizacion: f.normalizado_en ? new Date(f.normalizado_en) : null,
+      pedidosDeInforme: pedidos.map((p) => ({
+        id: p.id,
+        notificadoEn: new Date(p.notificado_en),
+        descargoEn: p.recibido_en ? new Date(p.recibido_en) : null,
+      })),
+      demandas: demandas.map((d) => ({
+        id: d.id,
+        recibidaEn: new Date(d.recibida_en),
+        plazo: d.plazo,
+        avisoEn: d.aviso_enviado_en ? new Date(d.aviso_enviado_en) : null,
+      })),
     },
     deps.calendario ?? calendarioAdministrativo(),
   );
@@ -522,12 +562,20 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
         tipo: r.tipo,
         inicio: r.reloj.inicio,
         vence: r.reloj.vencimiento,
+        // El hito que lo cumple sale del propio suceso (inicio de trabajos, normalización): queda guardado para que la
+        // tarea de alertas no lo tome por abierto (técnico 8.3.1; contrato 7.6.4.1).
+        cumplido_en: r.reloj.cumplidoEn,
         conservar_hasta: conservarDe(deps),
       })
       .onConflict((oc) =>
         oc
           .columns(["suceso_id", "clave"])
-          .doUpdateSet({ inicio: r.reloj.inicio, vence: r.reloj.vencimiento, actualizado_en: sql<Date>`now()` })
+          .doUpdateSet({
+            inicio: r.reloj.inicio,
+            vence: r.reloj.vencimiento,
+            cumplido_en: r.reloj.cumplidoEn,
+            actualizado_en: sql<Date>`now()`,
+          })
           .where("sucesos.relojes_del_suceso.cumplido_en", "is", null)
           .where("sucesos.relojes_del_suceso.descartado_en", "is", null),
       )
@@ -613,6 +661,10 @@ export async function registrarSuceso(
         datos: noConformidadDe(suceso, validado.clasificacion.noConformidad),
       });
     }
+    // SO-PE-001 V.3.3.2 a V.3.3.4: un accidente en un paso a nivel abre la orden de relevamiento (REQ-SUC-032).
+    await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // CCT LF art. 34: un arrollamiento con el conductor identificado abre su seguimiento en personal (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }
@@ -761,6 +813,15 @@ export async function editarSuceso(
     if (!fila) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(fila));
     if (cambios.version !== fila.version) throw versionCambiada();
+    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más; la base también lo rechaza.
+    if (fila.estado === "cerrado") {
+      throw new ErrorDeDominio({
+        codigo: "conflicto",
+        titulo: "El suceso está cerrado",
+        estado: 409,
+        detalle: "Un suceso cerrado no se edita",
+      });
+    }
 
     const anterior = sucesoDe(fila);
     const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;
@@ -796,7 +857,10 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (conductor) {
+      await exigirLegajoDelArrollamiento(trx, id, conductor.legajo ?? null);
+      await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    }
     if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
 
     const intermedio = sucesoDe(await leerFila(trx, id));
@@ -826,6 +890,10 @@ export async function editarSuceso(
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,
       datos: { ...fotoDe(suceso), cambios: cambiados },
     });
+    // Una reclasificación puede dejar ver que fue en un paso a nivel (REQ-SUC-032).
+    await emitirOrdenesDePaso(deps, trx, usuario, id);
+    // O un arrollamiento, o completar el legajo del conductor (REQ-SUC-026).
+    await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
     return suceso;
   });
 }

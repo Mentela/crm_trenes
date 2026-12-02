@@ -262,17 +262,20 @@ export type TablasDeRedFerroviaria = {
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
-  /** Pasos a nivel del anexo 1: lo que no cambia (REQ-RED-013). `null` es «sin dato», con su texto en `sin_dato`. */
+  /**
+   * Pasos a nivel del anexo 1: lo que no cambia (REQ-RED-013). `null` es «sin dato», con su texto en `sin_dato`; un
+   * campo fijo «sin dato» solo se completa una vez, con su fila en `datos_fijos_completados_de_pasos` (T1-100).
+   */
   "red_ferroviaria.pasos_a_nivel": {
     id: GeneratedAlways<string>;
     linea: ColumnType<string, string, never>;
     ramal: ColumnType<string, string, never>;
     km: Km;
-    denominacion: ColumnType<string | null, string | null, never>;
-    provincia: ColumnType<string | null, string | null, never>;
-    tipo: ColumnType<string | null, string | null, never>;
-    caracter: ColumnType<string | null, string | null, never>;
-    sin_dato: ColumnType<unknown, string, never>;
+    denominacion: ColumnType<string | null, string | null, string>;
+    provincia: ColumnType<string | null, string | null, string>;
+    tipo: ColumnType<string | null, string | null, string>;
+    caracter: ColumnType<string | null, string | null, string>;
+    sin_dato: ColumnType<unknown, string, string>;
     archivo: ColumnType<string, string, never>;
     pagina: ColumnType<number, number, never>;
     fila: ColumnType<number, number, never>;
@@ -330,6 +333,17 @@ export type TablasDeRedFerroviaria = {
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Señales P.1 y P.3 colocadas por el concesionario (REQ-RED-015; técnico 27.10.4). Solo se agregan. */
+  /** Campos fijos de un PaN que estaban «sin dato», completados una sola vez con su fundamento (REQ-RED-013). */
+  "red_ferroviaria.datos_fijos_completados_de_pasos": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    valor: ColumnType<string, string, never>;
+    texto_del_anexo: ColumnType<string, string, never>;
+    fundamento: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   "red_ferroviaria.senales_colocadas_en_pasos": {
     id: GeneratedAlways<string>;
     paso_a_nivel_id: ColumnType<string, string, never>;
@@ -392,6 +406,28 @@ export type TablasDeRedFerroviaria = {
     vinculo_id: ColumnType<string | null, string | null, never>;
     vigente_desde: Fecha;
     actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Baja de un PaN por el cierre de un cruce irregular que informó sucesos (REQ-RED-014). Solo se agregan. */
+  "red_ferroviaria.bajas_por_cierre_de_cruce": {
+    id: GeneratedAlways<string>;
+    suceso_id: ColumnType<string, string, never>;
+    suceso_numero: ColumnType<string, string, never>;
+    acta_de_cierre: ColumnType<string | null, string | null, never>;
+    cerrado_en: ColumnType<Date, Date | string, never>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    evento_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Registro de errores de los suscriptores del módulo (REQ-RED-014). Solo se agregan. */
+  "red_ferroviaria.mensajes_rechazados": {
+    id: GeneratedAlways<string>;
+    suscriptor: ColumnType<string, string, never>;
+    evento_id: ColumnType<string, string, never>;
+    tipo: ColumnType<string, string, never>;
+    version: ColumnType<number, number, never>;
+    motivo: ColumnType<string, string, never>;
+    errores: ColumnType<{ campo: string; mensaje: string }[], string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

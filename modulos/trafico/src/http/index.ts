@@ -10,6 +10,7 @@ import {
   type CambiosDeDecision,
   type DependenciasDeTrafico,
   editarDecision,
+  exigirPermisoDeAlta,
   type FiltroDeDecisiones,
   leerDecision,
   listarDecisiones,
@@ -65,6 +66,9 @@ export function crearPluginDeTrafico(dependencias: DependenciasDeTrafico): Fasti
       DECISIONES,
       {
         config: { permiso: escribir },
+        // Alcance y rol antes que el esquema del cuerpo: quien no puede registrar recibe 404 o 403, nunca un 400 o un 422.
+        preValidation: async (request) =>
+          exigirPermisoDeAlta(usuarioDe(request), (request.body as { linea?: unknown } | undefined)?.linea),
         schema: {
           summary: "Alta de la transición de una línea, con su decisión si ya la tomó (REQ-TRA-002)",
           description:

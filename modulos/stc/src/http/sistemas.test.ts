@@ -3,6 +3,7 @@
 // que quedó en la base.
 import { type Kysely, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import { fechaCivilAR } from "@crm/plazos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { evaluarConfiguracionDeArranque } from "../aplicacion/arranque.ts";
 import { avisarVencimientosDeLicencias } from "../aplicacion/avisos.ts";
@@ -90,6 +91,7 @@ describe("alta del sistema conectado de una línea", () => {
       tipo: "stc_bcyl",
       nombre: "STC de Belgrano Cargas y Logística (BS 38)",
       instrumento: licencia(),
+      renovaciones: [],
       rigeDesde: "2027-03-01",
       conservarHasta: "2087-02-28",
       version: 1,
@@ -122,7 +124,7 @@ describe("alta del sistema conectado de una línea", () => {
     expect(respuesta.json()).toMatchObject({ empresaId: "concesionaria", linea: "urquiza", instrumento: null });
   });
 
-  it("REQ-STC-002: una línea ya configurada por la empresa da 409: el cambio es una edición auditada", async () => {
+  it("REQ-STC-002: una línea ya configurada por la empresa desde la misma fecha da 409: se corrige con una edición", async () => {
     const respuesta = await pedir(
       USUARIOS.concesionario,
       "POST",
@@ -166,8 +168,18 @@ describe("alta del sistema conectado de una línea", () => {
   it("REQ-STC-002: rechaza una línea fuera del alcance del usuario (404, sin confirmar nada)", async () => {
     const respuesta = await pedir(USUARIOS.deBelgrano, "POST", SISTEMAS, nuevoSistema({ linea: "urquiza" }));
     expect(respuesta.statusCode).toBe(404);
+  });
+
+  it("REQ-STC-002: separación de funciones: un operador o un subcontratista no dan de alta el sistema conectado (403)", async () => {
+    // Contrato 5.2.1 inc. 7 y 7.7.2: elegir y documentar el sistema de cada línea es del concesionario.
+    const operador = await pedir(USUARIOS.operador, "POST", SISTEMAS, nuevoSistema({ linea: "urquiza" }));
+    expect(operador.statusCode).toBe(403);
     const subcontratista = await pedir(USUARIOS.subcontratista, "POST", SISTEMAS, nuevoSistema());
-    expect(subcontratista.statusCode).toBe(404);
+    expect(subcontratista.statusCode).toBe(403);
+    const { rows } = await entorno.base.pool.query(
+      "select count(*)::int as n from stc.sistemas_conectados where empresa_id in ('operador-ejemplo', 'via-norte')",
+    );
+    expect(rows[0]?.n).toBe(0);
   });
 
   it("la CNRT no escribe (403) y sin token no hay acceso (401)", async () => {
@@ -284,6 +296,15 @@ describe("cambio del sistema conectado", () => {
     expect(mover.statusCode).toBe(409);
   });
 
+  it("REQ-STC-002: separación de funciones: un operador o un subcontratista no editan el sistema conectado (403)", async () => {
+    for (const usuario of [USUARIOS.operador, USUARIOS.subcontratista]) {
+      const respuesta = await pedir(usuario, "PATCH", `${SISTEMAS}/${belgrano.id}`, { version: 2, nombre: "Otro" });
+      expect(respuesta.statusCode).toBe(403);
+    }
+    const leido = (await pedir(USUARIOS.concesionario, "GET", `${SISTEMAS}/${belgrano.id}`)).json();
+    expect(leido).toMatchObject({ nombre: "STC de Belgrano Cargas y Logística (BS 38)", version: 2 });
+  });
+
   it("una edición inválida da 422 con todas las faltas", async () => {
     const respuesta = await pedir(USUARIOS.concesionario, "PATCH", `${SISTEMAS}/${belgrano.id}`, {
       version: 2,
@@ -332,19 +353,35 @@ describe("avisos de vencimiento de la licencia", () => {
     expect(rows[0]?.n).toBe(2);
   });
 
-  it("REQ-STC-002: la tarea programada del worker emite los avisos con la hora del sistema", async () => {
+  it("REQ-STC-002: la tarea programada del worker emite el aviso con la hora del sistema y una segunda corrida no suma nada", async () => {
     const [tarea] = tareas;
     expect(tarea).toMatchObject({ nombre: "stc.avisos-de-licencia", zonaHoraria: "America/Argentina/Buenos_Aires" });
-    // Hoy ninguna licencia está a 90 días: la tarea corre sin emitir nada nuevo.
-    const antes = (await sql<{ n: number }>`select count(*)::int as n from eventos.outbox`.execute(entorno.db)).rows[0];
-    await tarea?.manejar({
-      trabajoId: "t-1",
-      db: entorno.db as unknown as Kysely<object>,
-      senal: new AbortController().signal,
+    // Una licencia que, con la hora real, vence en 60 días: la tarea tiene que emitir el aviso de 90.
+    const hoy = fechaCivilAR(new Date());
+    const dentroDe = (dias: number) =>
+      new Date(Date.parse(`${hoy}T12:00:00Z`) + dias * 86_400_000).toISOString().slice(0, 10);
+    const porVencer = await crear(USUARIOS.otraEmpresa, {
+      linea: "belgrano",
+      rigeDesde: dentroDe(-10),
+      instrumento: licencia({ referencia: "LIC-HOY", vigenteDesde: dentroDe(-300), venceEl: dentroDe(60) }),
     });
-    const despues = (await sql<{ n: number }>`select count(*)::int as n from eventos.outbox`.execute(entorno.db))
-      .rows[0];
-    expect(despues).toEqual(antes);
+    const correr = () =>
+      tarea?.manejar({
+        trabajoId: "t-1",
+        db: entorno.db as unknown as Kysely<object>,
+        senal: new AbortController().signal,
+      });
+    const enOutbox = async () =>
+      (await sql<{ n: number }>`select count(*)::int as n from eventos.outbox`.execute(entorno.db)).rows[0]?.n;
+
+    await correr();
+    expect(await eventos("stc.licencia-por-vencer", porVencer.id)).toEqual([
+      expect.objectContaining({ referencia: "LIC-HOY", venceEl: dentroDe(60), umbralDias: 90 }),
+    ]);
+    const despuesDeLaPrimera = await enOutbox();
+    await correr();
+    expect(await enOutbox()).toBe(despuesDeLaPrimera);
+    expect(await eventos("stc.licencia-por-vencer", porVencer.id)).toHaveLength(1);
   });
 });
 
@@ -386,6 +423,8 @@ describe("contrato OpenAPI", () => {
     };
     expect(Object.keys(documento.paths[SISTEMAS] ?? {})).toEqual(["get", "post"]);
     expect(Object.keys(documento.paths[`${SISTEMAS}/{id}`] ?? {})).toEqual(["get", "patch"]);
+    expect(Object.keys(documento.paths[`${SISTEMAS}/{id}/renovaciones`] ?? {})).toEqual(["post"]);
+    expect(Object.keys(documento.paths[`${SISTEMAS}/{id}/renovaciones/{renovacionId}`] ?? {})).toEqual(["patch"]);
     expect(Object.keys(documento.paths[SISTEMAS]?.post?.responses ?? {})).toEqual(
       expect.arrayContaining(["201", "404", "409", "422"]),
     );

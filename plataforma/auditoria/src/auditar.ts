@@ -1,7 +1,8 @@
 // Escritura de la auditoría (técnico 9.1.4 y 9.2.5; contrato 7.2.9.1). Corre en la transacción del caso de
 // uso que audita: si el cambio se revierte, el registro también, y viceversa.
 import { enTransaccion, type Kysely, sql } from "@crm/db";
-import { type ContenidoDeRegistro, huellaDeRegistro, normalizar } from "./huella.ts";
+import { type ContenidoDeRegistro, huellaDeRegistro } from "./huella.ts";
+import { acotar } from "./limites.ts";
 
 export type EntradaDeAuditoria = {
   /** Quién hizo el cambio: `usuario:<id>`, `cnrt:<id>`, `sistema:<proceso>`. */
@@ -32,7 +33,11 @@ function unica<T>(filas: T[]): T {
  * audite a la vez espera y encadena después (en READ COMMITTED) o falla con error de serialización (en
  * REPEATABLE READ o SERIALIZABLE, y entonces se reintenta el caso de uso); nunca bifurca la cadena.
  */
-export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<RegistroDeAuditoria> {
+export async function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<RegistroDeAuditoria> {
+  // Antes de tomar la cabeza, que frena a todas las escrituras auditadas mientras dura la transacción: un antes o
+  // despues fuera de LIMITES_DE_AUDITORIA se rechaza sin tocar la base (T0-44).
+  const antes = acotar("antes", entrada.antes);
+  const despues = acotar("despues", entrada.despues);
   return enTransaccion(db, async (trx) => {
     // tomar_cabeza() (SECURITY DEFINER de crm_auditoria) bloquea la cabeza: la aplicación no tiene UPDATE sobre
     // auditoria.cabeza, que un `select … for update` exigiría (ADR 0011).
@@ -55,8 +60,8 @@ export function auditar<E>(db: Kysely<E>, entrada: EntradaDeAuditoria): Promise<
       actor: entrada.actor,
       accion: entrada.accion,
       recurso: entrada.recurso,
-      antes: normalizar(entrada.antes),
-      despues: normalizar(entrada.despues),
+      antes,
+      despues,
       huellaAnterior: cabeza.huella,
     };
     const registro = { ...contenido, huella: huellaDeRegistro(contenido) };
@@ -86,14 +91,15 @@ export function auditarConsulta<E>(
 }
 
 /**
- * Crea por adelantado las particiones mensuales (meses UTC) desde el mes de `desde`. Idempotente; la
- * llama un trabajo programado del worker para no depender de la partición por defecto. Un mes que no se
- * puede crear (porque ya tiene filas en la partición por defecto) no frena a los siguientes: se devuelve
- * su nombre (`registro_AAAA_MM`) y la base deja un WARNING en su log.
+ * Crea por adelantado, si faltan, las particiones mensuales (meses UTC) del mes actual de la base y de los 12
+ * siguientes (`auditoria.asegurar_particiones_siguientes()`, T1-94). La aplicación no elige desde cuándo ni
+ * cuántas: así no puede acumular particiones vacías que no puede borrar. Idempotente; la llama un trabajo
+ * programado del worker para no depender de la partición por defecto. Un mes que no se puede crear (porque ya
+ * tiene filas en la partición por defecto) no frena a los siguientes: se devuelve su nombre (`registro_AAAA_MM`)
+ * y la base deja un WARNING en su log.
  */
-export async function asegurarParticiones<E>(db: Kysely<E>, desde: Date, meses = 13): Promise<string[]> {
-  const dia = desde.toISOString().slice(0, 10);
+export async function asegurarParticiones<E>(db: Kysely<E>): Promise<string[]> {
   const { rows } = await sql<{ fallidas: string[] }>`
-    select auditoria.crear_particiones(${dia}::date, ${meses}::integer) as fallidas`.execute(db);
+    select auditoria.asegurar_particiones_siguientes() as fallidas`.execute(db);
   return unica(rows).fallidas;
 }

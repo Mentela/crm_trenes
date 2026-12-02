@@ -10,6 +10,7 @@ import {
   type ConsultaDeCalibracion,
   type ConsultaDeCapa,
   type ConsultaDeFichaHttp,
+  type ConsultaDeSituaciones,
   type ConsultaParaRelevar,
   calibracionParaRelevar,
   capaDelUsuario,
@@ -21,6 +22,7 @@ import {
   importacionesDelUsuario,
   ramalesPorLinea,
   sinDatoParaRelevar,
+  situacionesDelUsuario,
   tramosDelUsuario,
   versionesDelTramoDelUsuario,
 } from "../aplicacion/lecturas.ts";
@@ -103,6 +105,24 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId),
+    );
+
+    app.get<{ Querystring: ConsultaDeSituaciones }>(
+      "/red/situaciones",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Situación de cada tramo de un ramal a una fecha, en un solo pedido (REQ-RED-005)",
+          description:
+            "La situación que regía ese día en cada tramo concesionado del ramal (en operación, sin operación, sin " +
+            "circulación, a la demanda, clausurado o en traspaso), con su causa y vigencia y sin el autor del cambio. " +
+            "Un tramo sin situación cargada no aparece. Es lo que pinta la tira del ramal.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDeSituaciones,
+          response: { 200: esquemas.situacionesDelRamal, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => situacionesDelUsuario(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: ConsultaDeFichaHttp }>(

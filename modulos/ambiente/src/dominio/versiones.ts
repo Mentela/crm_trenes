@@ -94,9 +94,13 @@ export type DatosDeActo = { resultado: string; fecha: string; referencia: string
 
 /**
  * Faltas del acto de la AC: resultado del catálogo, fecha válida que no sea anterior al congelamiento de la versión
- * (la AC no se expide sobre algo que todavía no existía) ni futura, y la referencia del acto (nota o resolución).
+ * (la AC no se expide sobre algo que todavía no existía) ni a su presentación, si la hay, ni futura, y la referencia
+ * del acto (nota o resolución).
  */
-export function erroresDeActo(acto: DatosDeActo, contexto: { congeladaEl: string; hoy: string }): ErrorDeCampo[] {
+export function erroresDeActo(
+  acto: DatosDeActo,
+  contexto: { congeladaEl: string; hoy: string; presentadaEl?: string | null },
+): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   if (!esResultadoDeActo(acto.resultado)) {
     errores.push({ campo: "resultado", mensaje: `Uno de: ${RESULTADOS_DE_ACTO.join(", ")}` });
@@ -105,6 +109,9 @@ export function erroresDeActo(acto: DatosDeActo, contexto: { congeladaEl: string
     errores.push({ campo: "fecha", mensaje: "Fecha del acto como AAAA-MM-DD" });
   } else if (acto.fecha < contexto.congeladaEl) {
     errores.push({ campo: "fecha", mensaje: "El acto no puede ser anterior al congelamiento de la versión" });
+  } else if (contexto.presentadaEl && acto.fecha < contexto.presentadaEl) {
+    // Contrato 19.4.1: la AC resuelve sobre lo que se le presentó, no antes.
+    errores.push({ campo: "fecha", mensaje: "El acto no puede ser anterior a la presentación de la versión" });
   } else if (acto.fecha > contexto.hoy) {
     errores.push({ campo: "fecha", mensaje: "El acto no puede tener fecha futura" });
   }
@@ -161,4 +168,16 @@ export function relojDeLaTdp(
   const t = ahora.getTime();
   const estado = t >= vence.getTime() ? "vencido" : t >= avisoDesde.getTime() ? "por_vencer" : "en_curso";
   return { vence, avisoDesde, estado, aTiempo: null };
+}
+
+/**
+ * Qué aviso corresponde a un reloj de la TdP, si alguno: «por vencer» o «vencido» sin presentación, y también
+ * «vencido» con una presentación posterior a la TdP. Anexo IV 5.5 (5.000 UP por infracción y 1.000 UP por día sin
+ * subsanar): presentar tarde subsana, pero no oculta el incumplimiento, aunque el reloj corra después de la
+ * presentación (T1-95).
+ */
+export function estadoDelAviso(reloj: RelojDeLaTdp): "por_vencer" | "vencido" | null {
+  if (reloj.estado === "por_vencer" || reloj.estado === "vencido") return reloj.estado;
+  if (reloj.estado === "cumplido" && reloj.aTiempo === false) return "vencido";
+  return null;
 }

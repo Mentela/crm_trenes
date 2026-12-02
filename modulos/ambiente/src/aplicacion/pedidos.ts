@@ -1,7 +1,8 @@
 // Casos de uso de los pedidos de información adicional de la AC (REQ-AMB-017; contrato 19.6.8 y 24.1.5; anexo IV 5.5):
 // el registro de cada pedido con fecha, requirente y plazo, que abre un reloj, y el armado de la respuesta con documentos
-// del repositorio del módulo (o subidos para el pedido), cada uno con su huella, que quedan vinculados al pedido. El
-// envío de la respuesta con hora y constancia, que cumple el reloj, es T1-79.
+// del repositorio del módulo (o subidos para el pedido), cada uno con su huella, que quedan vinculados al pedido, y el
+// envío de la respuesta con hora y constancia (`responderPedido`, T1-79), que cumple el reloj y cierra la respuesta:
+// después no se vinculan ni reemplazan documentos, ni cambian la recepción ni el plazo.
 //
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea y
 // el ramal; la lectura y las escrituras cargan el pedido y llaman `exigir`, también sobre la ubicación nueva si se mueve
@@ -11,9 +12,22 @@ import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
-import type { EstadoReloj } from "@crm/plazos";
-import { type DatosDocumentoDePedido, type DatosPedidoDeInformacion, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
+import type { Calendario } from "@crm/plazos";
+import {
+  type DatosDocumentoDePedido,
+  type DatosPedidoDeInformacion,
+  type DatosRespuestaAPedido,
+  EVENTOS_DE_AMBIENTE,
+} from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
+import {
+  type EstadoDelRelojDeEnvio,
+  estadoDelRelojConEnvio,
+  exigirRespondible,
+  exigirVencimientoIntacto,
+  huellaDeRespuesta,
+  huellaDeTexto,
+} from "../dominio/comunicaciones.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinFaltas } from "../dominio/documentos.ts";
 import {
@@ -25,12 +39,14 @@ import {
   estadoDelPedido,
   type OrigenDeDocumento,
   type PlazoDelPedido,
+  recibidoSinVencerDesde,
   type UnidadDePlazo,
   vencimientoDelPedido,
 } from "../dominio/pedidos.ts";
 import {
   actorDe,
   alcanceDeLectura,
+  calendarioDe,
   camposCambiados,
   columnasDeDocumento,
   condicionDeAlcance,
@@ -45,6 +61,7 @@ import {
   verificarLineaYRamal,
   versionCambiada,
 } from "./comun.ts";
+import { type PedidoDeEnvio, type RespuestaALaAc, respuestasDe, salioATiempo, validarEnvio } from "./comunicaciones.ts";
 
 const TIPO = "Pedido de información de la AC";
 const recurso = (id: string) => `ambiente.pedido-informacion/${id}`;
@@ -65,6 +82,11 @@ const ubicacionDe = (
 });
 
 const ahoraDe = (deps: DependenciasDeLineaDeBase) => (deps.reloj ?? relojDelSistema).ahora();
+
+const DESPUES_DEL_ENVIO = "Después del envío, la respuesta no suma ni reemplaza documentos (contrato 19.6.8)";
+
+const yaRespondido = (detalle: string) =>
+  new ErrorDeDominio({ codigo: "pedido-ya-respondido", titulo: "El pedido ya se respondió", estado: 409, detalle });
 
 export type NuevoPedido = Omit<DatosDePedido, "referencia" | "linea" | "ramal"> & {
   referencia?: string | null | undefined;
@@ -88,9 +110,14 @@ export type DocumentoDePedido = {
 export type Pedido = DatosDePedido & {
   id: string;
   empresaId: string;
-  /** El reloj del plazo: vence al final del último día; lo cumple el envío de la respuesta (T1-79). */
-  reloj: { venceEn: string; estado: EstadoReloj };
+  /**
+   * El reloj del plazo: vence al final del último día; lo cumple el envío de la respuesta, a tiempo («cumplido») o fuera
+   * de plazo («cumplido tarde»).
+   */
+  reloj: { venceEn: string; estado: EstadoDelRelojDeEnvio };
   documentos: DocumentoDePedido[];
+  /** La respuesta enviada a la AC con hora y constancia, si ya salió. */
+  respuesta: RespuestaALaAc | null;
   registradoPor: string;
   registradoEn: string;
   actualizadoEn: string;
@@ -169,17 +196,40 @@ async function documentosDe(db: Db | Trx, pedidoIds: readonly string[]): Promise
   return porPedido;
 }
 
-const pedidoDe = (fila: FilaDePedido, documentos: DocumentoDePedido[], ahora: Date): Pedido => {
+/**
+ * El reloj del pedido a una hora. Contrato 19.6.8: la respuesta enviada lo cumple, a tiempo o tarde, contra el
+ * vencimiento guardado al enviarla (la base lo congela). Sin ella corre desde la recepción y el vencimiento se recalcula
+ * con el calendario de hábiles vigente, para que el estado, `venceEn` y el filtro de vencidos digan lo mismo aunque se
+ * haya cargado un feriado o un asueto después del alta.
+ */
+const relojDe = (
+  fila: FilaDePedido,
+  respuesta: RespuestaALaAc | null,
+  ahora: Date,
+  calendario: Calendario,
+): Pedido["reloj"] => {
+  if (respuesta) return { venceEn: iso(fila.vence_en), estado: respuesta.cumplimiento };
+  const { recibidoEn, plazo } = datosDelPedido(fila);
+  return {
+    venceEn: iso(vencimientoDelPedido(new Date(recibidoEn), plazo, calendario)),
+    estado: estadoDelRelojConEnvio(null, estadoDelPedido(new Date(recibidoEn), plazo, ahora, calendario)),
+  };
+};
+
+const pedidoDe = (
+  fila: FilaDePedido,
+  documentos: DocumentoDePedido[],
+  respuesta: RespuestaALaAc | null,
+  reloj: Pedido["reloj"],
+): Pedido => {
   const datos = datosDelPedido(fila);
   return {
     id: fila.id,
     empresaId: fila.empresa_id,
     ...datos,
-    reloj: {
-      venceEn: iso(fila.vence_en),
-      estado: estadoDelPedido(new Date(fila.recibido_en), datos.plazo, ahora),
-    },
+    reloj,
     documentos,
+    respuesta,
     registradoPor: fila.registrado_por,
     registradoEn: iso(fila.registrado_en),
     actualizadoEn: iso(fila.actualizado_en),
@@ -188,10 +238,16 @@ const pedidoDe = (fila: FilaDePedido, documentos: DocumentoDePedido[], ahora: Da
   };
 };
 
-async function cargar(db: Db | Trx, id: string, ahora: Date): Promise<Pedido | undefined> {
+async function cargar(db: Db | Trx, id: string, ahora: Date, calendario: Calendario): Promise<Pedido | undefined> {
   const fila = await consultaDePedidos(db).where("p.id", "=", id).executeTakeFirst();
   if (!fila) return undefined;
-  return pedidoDe(fila, (await documentosDe(db, [id])).get(id) ?? [], ahora);
+  const respuesta = (await respuestasDe(db, [id])).get(id) ?? null;
+  return pedidoDe(
+    fila,
+    (await documentosDe(db, [id])).get(id) ?? [],
+    respuesta,
+    relojDe(fila, respuesta, ahora, calendario),
+  );
 }
 
 const pedidoPublicado = (p: Pedido): DatosPedidoDeInformacion => ({
@@ -267,12 +323,12 @@ export async function registrarPedido(
         asunto: datos.asunto,
         plazo_cantidad: datos.plazo.cantidad,
         plazo_unidad: datos.plazo.unidad,
-        vence_en: vencimientoDelPedido(new Date(datos.recibidoEn), datos.plazo),
+        vence_en: vencimientoDelPedido(new Date(datos.recibidoEn), datos.plazo, calendarioDe(deps)),
         conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
         registrado_por: actorDe(usuario),
       })
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
@@ -286,7 +342,7 @@ export async function registrarPedido(
 
 /** Un pedido con su reloj y los documentos de la respuesta, si el usuario lo puede ver; si no, 404. */
 export async function leerPedido(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string): Promise<Pedido> {
-  const pedido = await cargar(deps.db, id, ahoraDe(deps));
+  const pedido = await cargar(deps.db, id, ahoraDe(deps), calendarioDe(deps));
   if (!pedido) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", ubicacionDe(TIPO, pedido.empresaId, pedido, id));
   return pedido;
@@ -301,45 +357,99 @@ export type FiltroDePedidos = {
   limite?: number;
 };
 
-/** Pedidos que el usuario puede ver, filtrados por su alcance en la consulta, por id y de a páginas. */
-export async function listarPedidos(
+/**
+ * Pedidos que el usuario puede ver, filtrados por su alcance en la consulta, por id y de a páginas. Los plazos del
+ * filtro de vencidos, la página, las respuestas y los documentos se leen en una transacción de solo lectura REPEATABLE
+ * READ: una sola foto de la base, así un pedido dado de alta entre una consulta y otra no sale como «no vencido» con un
+ * plazo que no estaba en los límites, y el reloj devuelto es el de la misma foto que el filtro (T1-179).
+ */
+export function listarPedidos(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   filtro: FiltroDePedidos = {},
 ): Promise<{ pedidos: Pedido[]; siguiente: string | null }> {
   const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
   const ahora = ahoraDe(deps);
+  const calendario = calendarioDe(deps);
   const limite = limiteDeListado(filtro.limite);
+  return deps.db
+    .transaction()
+    .setIsolationLevel("repeatable read")
+    .setAccessMode("read only")
+    .execute((trx) => listarEnFoto(trx, alcance, filtro, ahora, calendario, limite));
+}
+
+async function listarEnFoto(
+  trx: Trx,
+  alcance: ReturnType<typeof alcanceDeLectura>,
+  filtro: FiltroDePedidos,
+  ahora: Date,
+  calendario: Calendario,
+  limite: number,
+): Promise<{ pedidos: Pedido[]; siguiente: string | null }> {
   // Una línea o un ramal nulos no pasan la condición de una dimensión restringida, como en `exigir`.
-  let consulta = consultaDePedidos(deps.db)
-    .where(condicionDeAlcance(alcance, "p"))
-    .orderBy("p.id")
-    .limit(limite + 1);
+  let consulta = consultaDePedidos(trx).where(condicionDeAlcance(alcance, "p"));
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("p.ramal", "=", filtro.ramal);
-  if (filtro.vencido !== undefined) consulta = consulta.where("p.vence_en", filtro.vencido ? "<" : ">=", ahora);
-  if (filtro.despuesDe) consulta = consulta.where("p.id", ">", filtro.despuesDe);
-  const filas = await consulta.execute();
+
+  if (filtro.vencido !== undefined) {
+    // Uno respondido nunca está vencido. Sin respuesta, vence según el calendario inyectado (`relojDe`), no según el
+    // `vence_en` guardado: para cada plazo distinto de los pedidos del alcance se calcula desde qué recepción todavía no
+    // venció, y la consulta compara `recibido_en` contra ese límite.
+    const sinRespuesta = consulta.where(({ not, exists, selectFrom }) =>
+      not(exists(selectFrom("ambiente.respuestas_pedido_informacion as r").whereRef("r.pedido_id", "=", "p.id"))),
+    );
+    const plazos = await sinRespuesta.clearSelect().select(["p.plazo_cantidad", "p.plazo_unidad"]).distinct().execute();
+    const limites = plazos.map((f) => ({
+      cantidad: f.plazo_cantidad,
+      unidad: f.plazo_unidad,
+      desde: recibidoSinVencerDesde(
+        { cantidad: f.plazo_cantidad, unidad: f.plazo_unidad as UnidadDePlazo },
+        ahora,
+        calendario,
+      ).toISOString(),
+    }));
+    const vencidoEnSql = sql<boolean>`not exists (
+        select 1 from ambiente.respuestas_pedido_informacion r where r.pedido_id = p.id
+      ) and exists (
+        select 1
+        from unnest(
+          ${limites.map((l) => l.cantidad)}::integer[],
+          ${limites.map((l) => l.unidad)}::text[],
+          ${limites.map((l) => l.desde)}::timestamptz[]
+        ) as l (cantidad, unidad, desde)
+        where l.cantidad = p.plazo_cantidad and l.unidad = p.plazo_unidad and p.recibido_en < l.desde
+      )`;
+    consulta = consulta.where(filtro.vencido ? vencidoEnSql : sql<boolean>`not (${vencidoEnSql})`);
+  }
+
+  const filas = await (filtro.despuesDe ? consulta.where("p.id", ">", filtro.despuesDe) : consulta)
+    .orderBy("p.id")
+    .limit(limite + 1)
+    .execute();
   const pagina = filas.slice(0, limite);
-  const documentos = await documentosDe(
-    deps.db,
-    pagina.map((f) => f.id),
-  );
+  const ids = pagina.map((f) => f.id);
+  // Una tras otra: la transacción tiene una sola conexión.
+  const respuestas = await respuestasDe(trx, ids);
+  const documentos = await documentosDe(trx, ids);
   return {
-    pedidos: pagina.map((f) => pedidoDe(f, documentos.get(f.id) ?? [], ahora)),
+    pedidos: pagina.map((fila) => {
+      const respuesta = respuestas.get(fila.id) ?? null;
+      return pedidoDe(fila, documentos.get(fila.id) ?? [], respuesta, relojDe(fila, respuesta, ahora, calendario));
+    }),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
 
 /** Bloquea el pedido para escribir y lo carga: 404 si no existe o está fuera del alcance del usuario. */
-async function bloquear(trx: Trx, usuario: Usuario, id: string, ahora: Date): Promise<Pedido> {
+async function bloquear(trx: Trx, usuario: Usuario, id: string, ahora: Date, calendario: Calendario): Promise<Pedido> {
   const existe = await trx
     .selectFrom("ambiente.pedidos_informacion")
     .select("id")
     .where("id", "=", id)
     .forUpdate()
     .executeTakeFirst();
-  const pedido = existe ? await cargar(trx, id, ahora) : undefined;
+  const pedido = existe ? await cargar(trx, id, ahora, calendario) : undefined;
   if (!pedido) throw noEncontrado(TIPO, id);
   exigir(usuario, "escribir", ubicacionDe(TIPO, pedido.empresaId, pedido, id));
   return pedido;
@@ -358,7 +468,7 @@ export async function editarPedido(
 ): Promise<Pedido> {
   const ahora = ahoraDe(deps);
   return enTransaccion(deps.db, async (trx) => {
-    const anterior = await bloquear(trx, usuario, id, ahora);
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
     if (cambios.version !== anterior.version) throw versionCambiada();
 
     const antes: DatosDePedido = {
@@ -377,6 +487,18 @@ export async function editarPedido(
     exigirPedidoValido(despues, ahora);
     const cambiados = camposCambiados(planos(antes), planos(despues));
     if (cambiados.length === 0) return anterior;
+    // Contrato 19.6.8: la respuesta se juzgó contra la recepción y el plazo de ese momento; después no cambian.
+    if (anterior.respuesta && (cambiados.includes("recibidoEn") || cambiados.includes("plazo"))) {
+      throw yaRespondido("Ni la recepción ni el plazo de un pedido respondido cambian");
+    }
+
+    const venceEn = vencimientoDelPedido(new Date(despues.recibidoEn), despues.plazo, calendarioDe(deps));
+    // Contrato 19.6.8: respondido, el vencimiento con el que se juzgó la respuesta no cambia (p. ej. por un feriado).
+    exigirVencimientoIntacto({
+      enviado: anterior.respuesta !== null,
+      vigente: new Date(anterior.reloj.venceEn),
+      recalculado: venceEn,
+    });
 
     // La ubicación nueva también tiene que estar en el alcance (contrato 7.2.10.2).
     if (despues.linea !== antes.linea || despues.ramal !== antes.ramal) {
@@ -395,13 +517,13 @@ export async function editarPedido(
         asunto: despues.asunto,
         plazo_cantidad: despues.plazo.cantidad,
         plazo_unidad: despues.plazo.unidad,
-        vence_en: vencimientoDelPedido(new Date(despues.recibidoEn), despues.plazo),
+        vence_en: venceEn,
         version: sql<number>`version + 1`,
         actualizado_en: sql<Date>`now()`,
       })
       .where("id", "=", id)
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
@@ -542,9 +664,10 @@ export async function agregarDocumentoAlPedido(
     "documento-de-pedido-invalido",
     "El documento no es válido para la respuesta",
   );
-  // Antes de subir nada: el pedido tiene que existir y estar en el alcance del usuario.
+  // Antes de subir nada: el pedido tiene que existir, estar en el alcance del usuario y no estar respondido.
   const actual = await leerPedido(deps, usuario, id);
   exigir(usuario, "escribir", ubicacionDe(TIPO, actual.empresaId, actual, id));
+  if (actual.respuesta) throw yaRespondido(DESPUES_DEL_ENVIO);
   const documentoId = nuevoId("dpi");
   const subido =
     entrada.origen === "subido" && entrada.documento
@@ -552,7 +675,8 @@ export async function agregarDocumentoAlPedido(
       : null;
 
   return enTransaccion(deps.db, async (trx) => {
-    const anterior = await bloquear(trx, usuario, id, ahora);
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
+    if (anterior.respuesta) throw yaRespondido(DESPUES_DEL_ENVIO);
     let clase: ClaseDeDocumentoDePedido;
     let documento: Documento;
     let origenId: string | null = null;
@@ -606,7 +730,7 @@ export async function agregarDocumentoAlPedido(
         vinculado_por: actorDe(usuario),
       })
       .execute();
-    const pedido = (await cargar(trx, id, ahora)) as Pedido;
+    const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     const agregado = pedido.documentos.find((d) => d.id === documentoId) as DocumentoDePedido;
     await auditar<TablasDeAmbiente>(trx, {
       actor: actorDe(usuario),
@@ -627,6 +751,90 @@ export async function agregarDocumentoAlPedido(
     };
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.documentoAgregadoAlPedido, datos });
     return pedido;
+  });
+}
+
+/**
+ * Envía a la AC la respuesta al pedido con hora y constancia (REQ-AMB-017; contrato 19.6.8 y 24.1.5): el texto y los
+ * documentos vinculados, cada uno con su huella, y la constancia del conjunto con la nota o el expediente de la entrega.
+ * Cumple el reloj (a tiempo o tarde) y cierra la respuesta: después no se vinculan ni reemplazan documentos, ni cambian
+ * la recepción ni el plazo. Una vez por pedido, con al menos un documento. Con una versión vieja, 409.
+ */
+export async function responderPedido(
+  deps: DependenciasDeLineaDeBase,
+  usuario: Usuario,
+  id: string,
+  pedido: PedidoDeEnvio,
+): Promise<Pedido> {
+  const ahora = ahoraDe(deps);
+  return enTransaccion(deps.db, async (trx) => {
+    const anterior = await bloquear(trx, usuario, id, ahora, calendarioDe(deps));
+    if (pedido.version !== anterior.version) throw versionCambiada();
+    exigirRespondible({ respondido: anterior.respuesta !== null, cantidadDeDocumentos: anterior.documentos.length });
+    const envio = validarEnvio(pedido, { ahora, desde: new Date(anterior.recibidoEn) });
+
+    const respuestaId = nuevoId("rpi");
+    // El vencimiento que se mostraba, recalculado con el calendario vigente: con él se juzga la respuesta y queda
+    // guardado en el pedido, donde la base lo congela desde el envío (contrato 19.6.8).
+    const venceEn = new Date(anterior.reloj.venceEn);
+    await trx
+      .updateTable("ambiente.pedidos_informacion")
+      .set({ vence_en: venceEn })
+      .where("id", "=", id)
+      .where("vence_en", "<>", venceEn)
+      .execute();
+    const textoHuella = huellaDeTexto(envio.texto);
+    const documentos = anterior.documentos.map((d) => ({
+      documentoId: d.id,
+      clase: d.clase,
+      huella: d.documento.huella,
+    }));
+    await trx
+      .insertInto("ambiente.respuestas_pedido_informacion")
+      .values({
+        id: respuestaId,
+        empresa_id: anterior.empresaId,
+        linea: anterior.linea,
+        ramal: anterior.ramal,
+        pedido_id: id,
+        texto: envio.texto,
+        texto_huella: textoHuella,
+        documentos: JSON.stringify(documentos),
+        huella: huellaDeRespuesta({ pedidoId: id, textoHuella, documentos }),
+        enviada_en: envio.enviadaEn,
+        medio: envio.medio,
+        referencia: envio.referencia,
+        vence_en: venceEn,
+        a_tiempo: salioATiempo(envio.enviadaEn, venceEn),
+        registrada_por: actorDe(usuario),
+        conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
+      })
+      .execute();
+    const respondido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
+    const respuesta = respondido.respuesta as RespuestaALaAc;
+    await auditar<TablasDeAmbiente>(trx, {
+      actor: actorDe(usuario),
+      accion: "responder",
+      recurso: recurso(id),
+      despues: respuesta,
+    });
+    const datos: DatosRespuestaAPedido = {
+      pedidoId: id,
+      respuestaId,
+      empresaId: respondido.empresaId,
+      linea: respondido.linea,
+      ramal: respondido.ramal,
+      enviadaEn: respuesta.enviadaEn,
+      medio: respuesta.medio,
+      referencia: respuesta.referencia,
+      huella: respuesta.huella,
+      textoHuella: respuesta.textoHuella,
+      cumplimiento: respuesta.cumplimiento,
+      documentos: respuesta.documentos.map((d) => ({ documentoId: d.documentoId, huella: d.huella })),
+      venceEn: respuesta.venceEn,
+    };
+    await publicar(trx, { ...EVENTOS_DE_AMBIENTE.respuestaAPedidoEnviada, datos });
+    return respondido;
   });
 }
 

@@ -15,7 +15,7 @@ const dependencias: DependenciasDeSucesos = {
 };
 
 describe("montaje del módulo", () => {
-  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso y del plan de respuesta, cada una con su permiso", async () => {
+  it("la fábrica devuelve un plugin de Fastify con las rutas del suceso, el tablero, el estado de situación, los indicadores, la recurrencia, los escenarios de peaje, el parte diario, el registro semestral, el expediente, las evidencias, las personas, la lectura auditada de los datos reservados, la investigación, las medidas, el cierre, los daños de terceros, los arrollamientos, los convenios de pasajeros, las demandas, los pedidos de informe, el paso a nivel, los avisos, los contactos y recursos de emergencia, las comunicaciones con constancia y el plan de respuesta, cada una con su permiso", async () => {
     const app = Fastify();
     const rutas: string[] = [];
     app.addHook("onRoute", (ruta) => {
@@ -31,12 +31,46 @@ describe("montaje del módulo", () => {
     const base = "/sucesos/plan-de-respuesta";
     const suceso = "sucesos.suceso";
     const expediente = "sucesos.expediente";
+    const evidencia = "sucesos.evidencia";
+    const persona = "sucesos.persona";
+    const pedido = "sucesos.pedido-de-informe";
+    const paso = "sucesos.paso-a-nivel";
+    const aviso = "sucesos.aviso";
+    const contacto = "sucesos.contacto-de-emergencia";
+    const recurso = "sucesos.recurso-de-auxilio";
+    const dano = "sucesos.dano-de-terceros";
+    const arrollamiento = "sucesos.arrollamiento";
+    const convenio = "sucesos.convenio-de-pasajeros";
+    const demanda = "sucesos.demanda";
+    const normalizacion = "sucesos.normalizacion";
+    const situacion = "sucesos.estado-de-situacion";
+    const parte = "sucesos.parte-diario";
+    const registro = "sucesos.registro-semestral";
+    const comunicacion = "sucesos.comunicacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      `POST /sucesos/:id/inicio-de-trabajos ${permiso("escribir", suceso)}`,
+      `POST /sucesos/:id/normalizacion ${permiso("escribir", normalizacion)}`,
+      `GET /sucesos/:id/normalizacion ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/normalizaciones ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/normalizaciones/:id ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/interrupciones-por-ramal ${permiso("leer", normalizacion)}`,
+      `GET /sucesos/tablero ${permiso("leer", suceso)}`,
+      `GET /sucesos/estado-de-situacion ${permiso("leer", situacion)}`,
+      `POST /sucesos/estado-de-situacion ${permiso("escribir", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id ${permiso("leer", situacion)}`,
+      `GET /sucesos/estado-de-situacion/:id/pdf ${permiso("leer", situacion)}`,
+      `GET /sucesos/indicadores ${permiso("leer", suceso)}`,
+      `GET /sucesos/escenarios-de-peaje ${permiso("leer", suceso)}`,
+      `GET /sucesos/:id/recurrencia ${permiso("leer", suceso)}`,
+      `GET /sucesos/parte-diario ${permiso("leer", parte)}`,
+      `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
+      `GET /sucesos/registro-semestral/semestres ${permiso("leer", registro)}`,
+      `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,
@@ -47,6 +81,78 @@ describe("montaje del módulo", () => {
       `POST /sucesos/documentos/:id/versiones ${permiso("escribir", expediente)}`,
       `POST /sucesos/documentos/:id/firmas ${permiso("escribir", expediente)}`,
       `GET /sucesos/firmas/:id ${permiso("leer", expediente)}`,
+      `GET /sucesos/evidencias ${permiso("leer", evidencia)}`,
+      `GET /sucesos/:id/evidencias ${permiso("leer", evidencia)}`,
+      `POST /sucesos/:id/evidencias ${permiso("escribir", evidencia)}`,
+      `GET /sucesos/evidencias/:id ${permiso("leer", evidencia)}`,
+      `POST /sucesos/:id/expediente/verificacion ${permiso("leer", expediente)}`,
+      `POST /sucesos/:id/personas ${permiso("escribir", persona)}`,
+      `GET /sucesos/:id/personas/cantidad ${permiso("leer", persona)}`,
+      `POST /sucesos/:id/datos-reservados/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "sucesos.datos-reservados" })}`,
+      `GET /sucesos/investigaciones ${permiso("leer", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/investigacion ${permiso("escribir", "sucesos.investigacion")}`,
+      `GET /sucesos/:id/investigacion ${permiso("leer", "sucesos.investigacion")}`,
+      `GET /sucesos/investigaciones/:id ${permiso("leer", "sucesos.investigacion")}`,
+      `PATCH /sucesos/investigaciones/:id ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/investigaciones/:id/firma ${permiso("escribir", "sucesos.investigacion")}`,
+      `POST /sucesos/:id/cierre ${permiso("escribir", suceso)}`,
+      `GET /sucesos/medidas ${permiso("leer", "sucesos.medida")}`,
+      `GET /sucesos/:id/medidas ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/:id/medidas ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/medidas/:id ${permiso("leer", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/evidencias ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/cumplimiento ${permiso("escribir", "sucesos.medida")}`,
+      `POST /sucesos/medidas/:id/verificacion ${permiso("escribir", "sucesos.medida")}`,
+      `GET /sucesos/danos ${permiso("leer", dano)}`,
+      `POST /sucesos/:id/dano ${permiso("escribir", dano)}`,
+      `GET /sucesos/:id/dano ${permiso("leer", dano)}`,
+      `GET /sucesos/danos/:id ${permiso("leer", dano)}`,
+      `POST /sucesos/danos/:id/bienes ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/costos ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/planilla/firma ${permiso("escribir", dano)}`,
+      `POST /sucesos/danos/:id/reconstruccion ${permiso("escribir", dano)}`,
+      `GET /sucesos/arrollamientos ${permiso("leer", arrollamiento)}`,
+      `POST /sucesos/:id/arrollamiento ${permiso("escribir", arrollamiento)}`,
+      `GET /sucesos/:id/arrollamiento ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/arrollamientos/:id ${permiso("leer", arrollamiento)}`,
+      `GET /sucesos/convenios-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/estadistica ${permiso("leer", convenio)}`,
+      `GET /sucesos/convenios-de-pasajeros/vinculos ${permiso("leer", convenio)}`,
+      `POST /sucesos/:id/convenio-de-pasajeros ${permiso("escribir", convenio)}`,
+      `GET /sucesos/:id/convenio-de-pasajeros ${permiso("leer", convenio)}`,
+      `GET /sucesos/demandas ${permiso("leer", demanda)}`,
+      `POST /sucesos/:id/demandas ${permiso("escribir", demanda)}`,
+      `GET /sucesos/:id/demandas ${permiso("leer", demanda)}`,
+      `GET /sucesos/demandas/:id ${permiso("leer", demanda)}`,
+      `POST /sucesos/demandas/:id/aviso ${permiso("escribir", demanda)}`,
+      `GET /sucesos/pedidos-de-informe ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/pedidos-de-informe ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/pedidos-de-informe/cantidad ${permiso("leer", pedido)}`,
+      `POST /sucesos/:id/pedidos-de-informe ${permiso("escribir", pedido)}`,
+      `GET /sucesos/pedidos-de-informe/:id ${permiso("leer", pedido)}`,
+      `POST /sucesos/pedidos-de-informe/:id/descargo ${permiso("escribir", pedido)}`,
+      `GET /sucesos/descargos/:id ${permiso("leer", pedido)}`,
+      `GET /sucesos/:id/paso-a-nivel ${permiso("leer", paso)}`,
+      `POST /sucesos/:id/paso-a-nivel/cierre ${permiso("escribir", paso)}`,
+      `GET /sucesos/avisos ${permiso("leer", aviso)}`,
+      `GET /sucesos/:id/avisos ${permiso("leer", aviso)}`,
+      `POST /sucesos/:id/avisos ${permiso("escribir", aviso)}`,
+      `GET /sucesos/avisos/:id ${permiso("leer", aviso)}`,
+      `POST /sucesos/:id/validaciones-de-difusion ${permiso("escribir", "sucesos.difusion")}`,
+      `POST /sucesos/:id/hecho-relevante/descarte ${permiso("escribir", "sucesos.hecho-relevante")}`,
+      `GET /sucesos/emergencias ${permiso("leer", contacto)}`,
+      `GET /sucesos/contactos-de-emergencia ${permiso("leer", contacto)}`,
+      `POST /sucesos/contactos-de-emergencia ${permiso("escribir", contacto)}`,
+      `PATCH /sucesos/contactos-de-emergencia/:id ${permiso("escribir", contacto)}`,
+      `GET /sucesos/recursos-de-auxilio ${permiso("leer", recurso)}`,
+      `POST /sucesos/recursos-de-auxilio ${permiso("escribir", recurso)}`,
+      `PATCH /sucesos/recursos-de-auxilio/:id ${permiso("escribir", recurso)}`,
+      `GET /sucesos/comunicaciones ${permiso("leer", comunicacion)}`,
+      `GET /sucesos/:id/comunicaciones ${permiso("leer", comunicacion)}`,
+      `POST /sucesos/:id/comunicaciones ${permiso("escribir", comunicacion)}`,
+      `GET /sucesos/comunicaciones/:id ${permiso("leer", comunicacion)}`,
+      `GET /sucesos/exportacion ${permiso("leer", "sucesos.exportacion")}`,
+      `POST /sucesos/:id/exportacion ${permiso("leer", suceso)}`,
       `GET ${base}/situacion ${permiso("leer", plan)}`,
       `GET ${base}/versiones ${permiso("leer", plan)}`,
       `POST ${base}/versiones ${permiso("escribir", plan)}`,

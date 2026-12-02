@@ -4,7 +4,9 @@
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { Anexo } from "./dominio/anexos.ts";
-import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, TipoDeBien } from "./dominio/bienes.ts";
+import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
+import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
+import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
@@ -14,10 +16,14 @@ export type {
   ActoDeAfectacion,
   ClaseDeBien,
   Coordenadas,
+  EstadoDeBien,
   TipoDeBien,
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
-export { CLASES_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
+export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
+export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
 export type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
@@ -33,6 +39,12 @@ export const EVENTOS_DE_BIENES = {
   ocupacionRegistrada: { tipo: "bienes.ocupacion-registrada", version: 1 },
   ocupacionModificada: { tipo: "bienes.ocupacion-modificada", version: 1 },
   informeConjuntoAvisado: { tipo: "bienes.informe-conjunto-avisado", version: 1 },
+  observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 1 },
+  observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 1 },
+  informeConjuntoCerrado: { tipo: "bienes.informe-conjunto-cerrado", version: 1 },
+  inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 1 },
+  reclamoRegistrado: { tipo: "bienes.reclamo-registrado", version: 1 },
+  reclamoModificado: { tipo: "bienes.reclamo-modificado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -60,6 +72,8 @@ export type DatosBienRegistrado = {
    * coordenadas. Los demás bienes no llevan el campo.
    */
   sinUbicar?: true;
+  /** REQ-BIE-007: el estado del bien en esta versión; solo está si se cargó. */
+  estado?: EstadoDeBien;
   /** `usuario:<id>` de quien hizo el cambio. */
   autor: string;
   /** ISO 8601: desde cuándo rige esta versión. */
@@ -157,6 +171,89 @@ export type DatosAvisoDelInformeConjunto = {
   sinRelevar: number;
 };
 
+/**
+ * Una observación del concesionario sobre el estado de un bien transferido (REQ-BIE-005; contrato 6.1.3 y 6.1.5), tal
+ * como se publica. En `bienes.observacion-ampliada`, `fotos` son solo las que se sumaron. Desde T1-135, el alta sale
+ * antes de subir las fotos (`fotos` vacío) y cada foto llega con `bienes.observacion-ampliada` cuando el almacén la
+ * guarda.
+ */
+export type DatosObservacion = {
+  observacionId: string;
+  bienId: string;
+  empresaId: string;
+  texto: string;
+  /** El dato del anexo del PBCP que la observación contradice. */
+  datoDelAnexo: DatoDelAnexo;
+  /** Contrato 6.1.3: si pide la desafectación del bien por no servir. */
+  pideDesafectacion: boolean;
+  fotos: FotoDeObservacion[];
+  /** `usuario:<id>` de quien la cargó o sumó las fotos. */
+  autor: string;
+};
+
+/** El cierre del informe conjunto de una empresa y una línea (REQ-BIE-003). Sin la identidad de los ocupantes. */
+export type DatosInformeConjuntoCerrado = {
+  informeId: string;
+  empresaId: string;
+  linea: string;
+  /** Cuántos bienes transferidos tiene el informe. */
+  bienes: number;
+  /** Los bienes con alguna observación: quedan «en discrepancia» (contrato 6.1.5). */
+  bienesEnDiscrepancia: string[];
+  /** ISO 8601 del cierre. */
+  cerradoEn: string;
+  autor: string;
+};
+
+/**
+ * El inventario inicial de una empresa y una línea, congelado y firmado en el Acta de TdP (REQ-BIE-006; contrato
+ * 5.4.2), tal como se publica. Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7).
+ */
+export type DatosInventarioInicialCongelado = {
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
+  /** El informe conjunto cerrado del que sale (REQ-BIE-003). */
+  informeConjuntoId: string;
+  /** AAAA-MM-DD del Acta de TdP: desde ahí corren los 2 años. */
+  fechaDelActa: string;
+  referenciaDelActa: string;
+  /** SHA-256 del JSON canónico del contenido congelado. */
+  huella: string;
+  /** Las partes que firmaron (las tres del contrato 5.4.2). */
+  partes: ParteDelActa[];
+  bienes: number;
+  /** Los bienes con observaciones: salen «en discrepancia» (contrato 6.1.5). */
+  bienesEnDiscrepancia: string[];
+  /** ISO 8601 del congelamiento. */
+  congeladoEn: string;
+  autor: string;
+};
+
+/** Un reclamo de la AC sobre un bien, con su calificación en la línea de base (REQ-BIE-007), tal como se publica. */
+export type DatosReclamo = {
+  reclamoId: string;
+  bienId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string | null;
+  version: number;
+  /** AAAA-MM-DD del reclamo. */
+  fecha: string;
+  referencia: string;
+  descripcion: string;
+  /** El estado en que la AC constató el bien, si lo dijo (escala del estado del bien). */
+  estadoConstatado: EstadoDeBien | null;
+  /**
+   * Contrato 9.6.7: `no_sancionable` dentro de los 2 años sobre un bien sin deterioro respecto del inicio, con el estado
+   * constatado por la AC; sin constatación, `pendiente_de_constatacion`.
+   */
+  calificacion: CalificacionDeReclamo;
+  autor: string;
+};
+
+export type DatosReclamoModificado = DatosReclamo & { cambios: string[] };
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -166,6 +263,15 @@ export type EventoRelevamientoModificado = Evento<"bienes.relevamiento-modificad
 export type EventoOcupacionRegistrada = Evento<"bienes.ocupacion-registrada", DatosOcupacion>;
 export type EventoOcupacionModificada = Evento<"bienes.ocupacion-modificada", DatosOcupacionModificada>;
 export type EventoInformeConjuntoAvisado = Evento<"bienes.informe-conjunto-avisado", DatosAvisoDelInformeConjunto>;
+export type EventoObservacionRegistrada = Evento<"bienes.observacion-registrada", DatosObservacion>;
+export type EventoObservacionAmpliada = Evento<"bienes.observacion-ampliada", DatosObservacion>;
+export type EventoInformeConjuntoCerrado = Evento<"bienes.informe-conjunto-cerrado", DatosInformeConjuntoCerrado>;
+export type EventoInventarioInicialCongelado = Evento<
+  "bienes.inventario-inicial-congelado",
+  DatosInventarioInicialCongelado
+>;
+export type EventoReclamoRegistrado = Evento<"bienes.reclamo-registrado", DatosReclamo>;
+export type EventoReclamoModificado = Evento<"bienes.reclamo-modificado", DatosReclamoModificado>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de

@@ -21,6 +21,7 @@
     "@crm/eventos": "workspace:*",
     "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
+    "@crm/plazos": "workspace:*",
     "@crm/red": "workspace:*",
     "@crm/ui": "workspace:*",
     "fastify": "^5.12.8",

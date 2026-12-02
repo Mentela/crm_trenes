@@ -1,0 +1,673 @@
+// Aviso nuevo (REQ-SUC-001 y REQ-SUC-002): el aviso inicial de la conducción al centro de control con los once datos
+// de SO-PE-001 V.1.1.1, la ubicación por ramal y km y la clasificación (técnico 2.1.1.1 y 2.1.1.9; SO-001 III.1 a
+// III.3). Migrado de la demo (paginas/NuevoAviso.tsx) sobre @crm/ui y las rutas de T1-22. Se registra apenas están la
+// hora, el ramal y el km (los relojes corren desde el conocimiento: técnico 8.3.1; contrato 24.3.1); no pasa a
+// «informado» mientras falte uno de los once sin «no aplica» con su fundamento. Pensada también para el teléfono:
+// campos grandes, teclado numérico para el km y la hora de conocimiento en la hora oficial.
+import {
+  Boton,
+  Campo,
+  Cargando,
+  ErrorDeApi,
+  EstadoError,
+  EstadoVacio,
+  Insignia,
+  Panel,
+  type Pedir,
+  type PropsDePagina,
+  pedir,
+} from "@crm/ui";
+import { useQuery } from "@tanstack/react-query";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { Clase } from "../dominio/catalogos.ts";
+import { DATOS_MINIMOS, type DatoMinimoId } from "../dominio/onceDatos.ts";
+import { informarAviso, obtenerRamales, registrarAviso, type SucesoRegistrado } from "./api.ts";
+import { CampoDeSeleccion, CampoDeTextoLargo, CampoSiNo, Casilla, Encabezado, useAlcanceDeLaVista } from "./comun.tsx";
+import {
+  CAMPO_DEL_DATO,
+  CLASES,
+  campoDeFundamento,
+  categoriasDe,
+  cuerpoDelAviso,
+  type EstadoDelDato,
+  estadoDeLosOnce,
+  type Faltas,
+  type Formulario,
+  faltantesDelAviso,
+  faltasDeProblema,
+  formatearKm,
+  formularioInicial,
+  gravedadesDe,
+  horaLocalOficial,
+  noAplicaDe,
+  ORDEN_DE_CAMPOS,
+  type RamalesPorLinea,
+  subtiposDe,
+  validarAviso,
+} from "./modelo.ts";
+
+type Props = PropsDePagina & {
+  /** La hora de ahora (los tests la fijan). */
+  reloj?: () => Date;
+  /** El cliente HTTP (los tests lo reemplazan). */
+  cliente?: Pedir;
+};
+
+const TITULO = "Aviso nuevo";
+const ID = (campo: string) => `aviso-${campo}`;
+
+const mensajeDe = (error: unknown) =>
+  error instanceof ErrorDeApi ? error.message : "Algo falló al pedir los ramales. Probá de nuevo.";
+
+const BAJADA = (
+  <>
+    El aviso inicial con los <b>once datos</b> de SO-PE-001 V.1.1.1, ubicado por <b>ramal y km</b>. Se registra con la
+    hora y el lugar; pasa a <b>informado</b> cuando están los once o cada faltante tiene su «no aplica» fundado.
+  </>
+);
+
+export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }: Props) {
+  const ramales = useQuery({
+    queryKey: ["red", "ramales"],
+    queryFn: ({ signal }) => obtenerRamales(signal, cliente),
+  });
+
+  let cuerpo: ReactNode;
+  if (ramales.isPending) {
+    cuerpo = <Cargando etiqueta="Cargando los ramales de tu alcance…" lineas={4} />;
+  } else if (ramales.isError) {
+    cuerpo = (
+      <EstadoError
+        titulo="No pudimos traer los ramales"
+        alReintentar={() => void ramales.refetch()}
+        reintentando={ramales.isFetching}
+      >
+        {mensajeDe(ramales.error)} Sin la red no se puede ubicar el suceso por ramal y km.
+      </EstadoError>
+    );
+  } else if (ramales.data.lineas.length === 0) {
+    cuerpo = (
+      <EstadoVacio titulo="No hay ramales en tu alcance" nivel={2}>
+        Tu usuario no tiene ningún ramal asignado, así que no puede registrar sucesos. Pedí a quien administra los
+        accesos que te asigne la línea y los ramales en los que trabajás.
+      </EstadoVacio>
+    );
+  } else {
+    cuerpo = <FormularioDelAviso lineas={ramales.data.lineas} reloj={reloj} cliente={cliente} />;
+  }
+
+  return (
+    <>
+      <Encabezado titulo={TITULO} bajada={BAJADA} />
+      {cuerpo}
+    </>
+  );
+}
+
+type Lineas = RamalesPorLinea["lineas"];
+
+/** Con qué línea y ramal arranca: los de la vista si están en la red del usuario; si hay uno solo, ese. */
+function ubicacionInicial(lineas: Lineas, vista: { linea: string | null; ramal: string | null }) {
+  const linea = lineas.find((l) => l.codigo === vista.linea) ?? (lineas.length === 1 ? lineas[0] : undefined);
+  if (!linea) return { linea: "", ramal: "" };
+  const ramal =
+    linea.ramales.find((r) => r.id === vista.ramal) ?? (linea.ramales.length === 1 ? linea.ramales[0] : undefined);
+  return { linea: linea.codigo, ramal: ramal?.id ?? "" };
+}
+
+type Registro = { suceso: SucesoRegistrado; quiereInformar: boolean; errorAlInformar: string; informando: boolean };
+
+function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj: () => Date; cliente: Pedir }) {
+  const vista = useAlcanceDeLaVista();
+  const inicial = () => formularioInicial({ ahora: reloj(), ...ubicacionInicial(lineas, vista) });
+  const [datos, setDatos] = useState<Formulario>(inicial);
+  const [faltas, setFaltas] = useState<Faltas>({});
+  const [problema, setProblema] = useState("");
+  const [enviando, setEnviando] = useState<"" | "registrar" | "informar">("");
+  const [registro, setRegistro] = useState<Registro | null>(null);
+  const formulario = useRef<HTMLFormElement>(null);
+  const idProblema = useId();
+
+  const cambiar = <K extends keyof Formulario>(campo: K, valor: Formulario[K]) => {
+    setDatos((d) => ({ ...d, [campo]: valor }));
+    if (faltas[campo as string]) setFaltas(({ [campo as string]: _, ...resto }) => resto);
+  };
+
+  const cambiarLinea = (codigo: string) => {
+    const linea = lineas.find((l) => l.codigo === codigo);
+    setDatos((d) => ({ ...d, linea: codigo, ramal: linea?.ramales.length === 1 ? (linea.ramales[0]?.id ?? "") : "" }));
+  };
+
+  const cambiarClase = (clase: "" | Clase) => {
+    setDatos((d) => ({
+      ...d,
+      clase,
+      categoria: clase === "incidente" ? "" : d.categoria,
+      subtipo: "",
+      gravedad: gravedadesDe(clase).some((g) => g.valor === d.gravedad) ? d.gravedad : "",
+    }));
+  };
+
+  const marcarNoAplica = (dato: DatoMinimoId, marcado: boolean) => {
+    setDatos((d) => {
+      const { [dato]: _, ...resto } = d.noAplica;
+      return { ...d, noAplica: marcado ? { ...resto, [dato]: "" } : resto };
+    });
+  };
+
+  const enfocarPrimeraFalta = (conFaltas: Faltas) => {
+    const campo = ORDEN_DE_CAMPOS.find((c) => conFaltas[c]);
+    if (campo) formulario.current?.querySelector<HTMLElement>(`#${ID(campo)}`)?.focus();
+  };
+
+  const enviar = async (informar: boolean) => {
+    setProblema("");
+    const nuevas = validarAviso(datos, { informar });
+    setFaltas(nuevas);
+    const cuantas = Object.keys(nuevas).length;
+    if (cuantas > 0) {
+      const faltan = informar ? faltantesDelAviso(datos).length : 0;
+      setProblema(
+        faltan > 0
+          ? `No se puede informar: ${faltan === 1 ? "falta 1 dato" : `faltan ${faltan} datos`} de los once. Completalos o marcá «no aplica» con su fundamento.`
+          : cuantas === 1
+            ? "Falta corregir 1 dato antes de registrar."
+            : `Faltan corregir ${cuantas} datos antes de registrar.`,
+      );
+      enfocarPrimeraFalta(nuevas);
+      return;
+    }
+    setEnviando(informar ? "informar" : "registrar");
+    const r = await registrarAviso(cuerpoDelAviso(datos), cliente);
+    if (!r.ok) {
+      setEnviando("");
+      if (r.estado >= 400 && r.estado < 500 && r.estado !== 401 && r.estado !== 403) {
+        const deLaApi = faltasDeProblema(r.problema, noAplicaDe(datos));
+        setFaltas(deLaApi.faltas);
+        setProblema(`No se registró. ${deLaApi.mensaje}`);
+        enfocarPrimeraFalta(deLaApi.faltas);
+      } else {
+        setProblema(`No se registró. ${r.mensaje} Tus datos siguen acá.`);
+      }
+      return;
+    }
+    const nuevo: Registro = { suceso: r.suceso, quiereInformar: informar, errorAlInformar: "", informando: false };
+    setRegistro(informar ? await informarRegistrado(nuevo) : nuevo);
+    setEnviando("");
+  };
+
+  /** El paso a «informado» del suceso ya registrado; si falla, queda registrado y se dice por qué. */
+  const informarRegistrado = async (actual: Registro): Promise<Registro> => {
+    const r = await informarAviso(actual.suceso.id, actual.suceso.version, cliente);
+    if (r.ok) return { ...actual, suceso: r.suceso, errorAlInformar: "", informando: false };
+    return { ...actual, errorAlInformar: r.mensaje, informando: false };
+  };
+
+  const reintentarInforme = async () => {
+    if (!registro) return;
+    setRegistro({ ...registro, informando: true });
+    setRegistro(await informarRegistrado(registro));
+  };
+
+  const otro = () => {
+    setDatos({ ...inicial(), linea: datos.linea, ramal: datos.ramal });
+    setFaltas({});
+    setProblema("");
+    setRegistro(null);
+  };
+
+  if (registro) {
+    return <Resultado registro={registro} alReintentar={() => void reintentarInforme()} alCargarOtro={otro} />;
+  }
+
+  const linea = lineas.find((l) => l.codigo === datos.linea);
+  const once = estadoDeLosOnce(datos);
+  const faltan = once.filter((d) => d.estado === "falta").length;
+  const categorias = categoriasDe(datos.clase);
+  const subtipos = subtiposDe(datos.clase, datos.categoria);
+  const gravedades = gravedadesDe(datos.clase);
+  const gravedad = gravedades.find((g) => g.valor === datos.gravedad);
+
+  const ahora = (campo: "horaSuceso" | "horaConocimiento") => cambiar(campo, horaLocalOficial(reloj()));
+
+  const noAplica = (dato: DatoMinimoId) => {
+    const marcado = datos.noAplica[dato] !== undefined;
+    const nombre = DATOS_MINIMOS.find((d) => d.id === dato)?.nombre ?? dato;
+    return (
+      <div className="sucesos-no-aplica">
+        <Casilla
+          etiqueta="No aplica"
+          aria-label={`«${nombre}» no aplica`}
+          name={`noAplica-${dato}`}
+          checked={marcado}
+          onChange={(e) => marcarNoAplica(dato, e.target.checked)}
+        />
+        {marcado && (
+          <CampoDeTextoLargo
+            etiqueta="Por qué no aplica"
+            id={ID(campoDeFundamento(dato))}
+            name={campoDeFundamento(dato)}
+            rows={2}
+            maxLength={2000}
+            value={datos.noAplica[dato] ?? ""}
+            error={faltas[campoDeFundamento(dato)]}
+            onChange={(e) => {
+              const fundamento = e.target.value;
+              setDatos((d) => ({ ...d, noAplica: { ...d.noAplica, [dato]: fundamento } }));
+            }}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const texto = (campo: keyof Formulario, etiqueta: string, extra: Partial<Parameters<typeof Campo>[0]> = {}) => (
+    <Campo
+      etiqueta={etiqueta}
+      id={ID(campo)}
+      name={campo}
+      autoComplete="off"
+      maxLength={200}
+      value={datos[campo] as string}
+      error={faltas[campo]}
+      onChange={(e) => cambiar(campo, e.target.value as never)}
+      {...extra}
+    />
+  );
+
+  const cantidad = (campo: "fatales" | "heridosGraves" | "heridosLeves", etiqueta: string) =>
+    texto(campo, etiqueta, { inputMode: "numeric", pattern: "[0-9]*", placeholder: "0", maxLength: 4 });
+
+  const dato = (id: DatoMinimoId, children: ReactNode) => {
+    const d = DATOS_MINIMOS.find((x) => x.id === id);
+    return (
+      <div className="sucesos-dato">
+        <fieldset className="sucesos-dato__grupo">
+          <legend className="sucesos-dato__titulo">
+            <span className="sucesos-dato__numero mono">{d?.n}</span> {d?.nombre}
+          </legend>
+          <div className="sucesos-pila">
+            <div className="sucesos-grilla">{children}</div>
+            {d?.admiteNoAplica && noAplica(id)}
+          </div>
+        </fieldset>
+      </div>
+    );
+  };
+
+  return (
+    <form
+      ref={formulario}
+      className="sucesos-aviso"
+      noValidate
+      aria-label="Aviso inicial"
+      aria-describedby={problema ? idProblema : undefined}
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        void enviar(false);
+      }}
+    >
+      {problema && (
+        <p className="sucesos-aviso__problema" id={idProblema} role="alert">
+          {problema}
+        </p>
+      )}
+      <div className="sucesos-aviso__campos">
+        <Panel titulo="Lugar y hora" detalle="Datos 1 y 5: sin ellos no hay alta">
+          <div className="sucesos-pila">
+            <div className="sucesos-grilla">
+              <CampoDeSeleccion
+                etiqueta="Línea"
+                id={ID("linea")}
+                name="linea"
+                opciones={lineas.map((l) => ({ valor: l.codigo, texto: l.nombre }))}
+                vacia={lineas.length > 1 ? "Elegí la línea" : undefined}
+                value={datos.linea}
+                error={faltas.linea}
+                onChange={(e) => cambiarLinea(e.target.value)}
+              />
+              <CampoDeSeleccion
+                etiqueta="Ramal"
+                id={ID("ramal")}
+                name="ramal"
+                opciones={(linea?.ramales ?? []).map((r) => ({ valor: r.id, texto: r.nombre }))}
+                vacia={linea ? "Elegí el ramal" : "Primero elegí la línea"}
+                disabled={!linea}
+                value={datos.ramal}
+                error={faltas.ramal}
+                onChange={(e) => cambiar("ramal", e.target.value)}
+              />
+              {texto("km", "Km", {
+                km: true,
+                inputMode: "decimal",
+                maxLength: 12,
+                ayuda: "Con hasta tres decimales, como 12,400.",
+              })}
+            </div>
+            <div className="sucesos-grilla sucesos-grilla--horas">
+              <div className="sucesos-hora">
+                {texto("horaSuceso", "Fecha y hora del suceso", {
+                  type: "datetime-local",
+                  ayuda: "Hora oficial de Argentina (UTC−3).",
+                })}
+                <Boton tamano="chico" variante="fantasma" onClick={() => ahora("horaSuceso")}>
+                  Ahora
+                </Boton>
+              </div>
+              <div className="sucesos-hora">
+                {texto("horaConocimiento", "Hora de conocimiento", {
+                  type: "datetime-local",
+                  ayuda: "Cuándo lo supo el centro de control, en hora oficial: los plazos corren desde acá.",
+                })}
+                <Boton tamano="chico" variante="fantasma" onClick={() => ahora("horaConocimiento")}>
+                  Ahora
+                </Boton>
+              </div>
+            </div>
+          </div>
+        </Panel>
+
+        <Panel titulo="Clasificación" detalle="Técnico 2.1.1.1 y 2.1.1.9; SO-001 III">
+          <div className="sucesos-pila">
+            <div className="sucesos-grilla">
+              <CampoDeSeleccion
+                etiqueta="Clase"
+                id={ID("clase")}
+                name="clase"
+                opciones={CLASES}
+                vacia="Elegí la clase"
+                value={datos.clase}
+                error={faltas.clase}
+                onChange={(e) => cambiarClase(e.target.value as "" | Clase)}
+              />
+              {datos.clase === "accidente" && (
+                <CampoDeSeleccion
+                  etiqueta="Tipo de accidente"
+                  id={ID("categoria")}
+                  name="categoria"
+                  opciones={categorias}
+                  vacia="Elegí el tipo"
+                  value={datos.categoria}
+                  error={faltas.categoria}
+                  onChange={(e) => setDatos((d) => ({ ...d, categoria: e.target.value, subtipo: "" }))}
+                />
+              )}
+              {subtipos.length > 0 && (
+                <CampoDeSeleccion
+                  etiqueta="Subtipo"
+                  id={ID("subtipo")}
+                  name="subtipo"
+                  opciones={subtipos}
+                  vacia="Sin subtipo"
+                  value={datos.subtipo}
+                  error={faltas.subtipo}
+                  onChange={(e) => cambiar("subtipo", e.target.value)}
+                />
+              )}
+            </div>
+            <fieldset className="sucesos-grupo">
+              <legend className="campo__etiqueta">Personas afectadas</legend>
+              <div className="sucesos-grilla sucesos-grilla--cantidades">
+                {cantidad("fatales", "Víctimas fatales")}
+                {cantidad("heridosGraves", "Heridos graves")}
+                {cantidad("heridosLeves", "Heridos leves")}
+              </div>
+            </fieldset>
+            <div className="sucesos-grilla">
+              <CampoDeSeleccion
+                etiqueta="Gravedad"
+                id={ID("gravedad")}
+                name="gravedad"
+                opciones={gravedades}
+                vacia={datos.clase ? "Elegí la gravedad" : "Primero elegí la clase"}
+                disabled={!datos.clase}
+                value={datos.gravedad}
+                error={faltas.gravedad}
+                ayuda={gravedad?.detalle}
+                onChange={(e) => cambiar("gravedad", e.target.value)}
+              />
+            </div>
+            <div className="sucesos-casillas">
+              <Casilla
+                etiqueta="Interrumpe la circulación"
+                id={ID("interrumpe")}
+                name="interrumpe"
+                checked={datos.interrumpe}
+                onChange={(e) => cambiar("interrumpe", e.target.checked)}
+              />
+              <Casilla
+                etiqueta="Incendio"
+                id={ID("incendio")}
+                name="incendio"
+                checked={datos.incendio}
+                onChange={(e) => cambiar("incendio", e.target.checked)}
+              />
+              <Casilla
+                etiqueta="Derrame"
+                id={ID("derrame")}
+                name="derrame"
+                checked={datos.derrame}
+                onChange={(e) => cambiar("derrame", e.target.checked)}
+              />
+              <Casilla
+                etiqueta="Daño ambiental"
+                id={ID("danoAmbiental")}
+                name="danoAmbiental"
+                checked={datos.danoAmbiental}
+                onChange={(e) => cambiar("danoAmbiental", e.target.checked)}
+              />
+            </div>
+          </div>
+        </Panel>
+
+        <Panel titulo="Los once datos del aviso" detalle="SO-PE-001 V.1.1.1">
+          <div className="sucesos-datos">
+            {dato(
+              "tren",
+              <>
+                {texto("tren", "Tren")}
+                {texto("locomotora", "Locomotora")}
+              </>,
+            )}
+            {dato(
+              "conductor",
+              <>
+                {texto("conductor", "Conductor", { ayuda: "Nombre o legajo. Dato reservado: no se publica." })}
+                {texto("jefeTren", "Jefe de tren", { ayuda: "Nombre o legajo. Dato reservado." })}
+              </>,
+            )}
+            {dato(
+              "origen_destino",
+              <>
+                {texto("origen", "Origen")}
+                {texto("destino", "Destino")}
+              </>,
+            )}
+            {dato(
+              "via_principal",
+              <CampoSiNo
+                etiqueta="¿Afecta la vía principal?"
+                id={ID("afectaViaPrincipal")}
+                name="afectaViaPrincipal"
+                valor={datos.afectaViaPrincipal}
+                error={faltas.afectaViaPrincipal}
+                alCambiar={(v) => cambiar("afectaViaPrincipal", v)}
+              />,
+            )}
+            {dato(
+              "magnitud",
+              <CampoDeTextoLargo
+                etiqueta="Vagones afectados y su posición"
+                id={ID("magnitud")}
+                name="magnitud"
+                rows={3}
+                maxLength={4000}
+                ayuda="Por ejemplo: vagones 4 y 5 descarrilados, en posición 12 y 13."
+                value={datos.magnitud}
+                error={faltas.magnitud}
+                onChange={(e) => cambiar("magnitud", e.target.value)}
+              />,
+            )}
+            {dato(
+              "danos_via",
+              texto("danosViaM", "Metros de vía dañada", {
+                inputMode: "decimal",
+                maxLength: 10,
+                ayuda: "Cero si no hay daños en la vía.",
+              }),
+            )}
+            {dato("clima", texto("clima", "Estado del tiempo"))}
+            {dato(
+              "acceso_vehicular",
+              <CampoSiNo
+                etiqueta="¿Hay acceso vehicular al lugar?"
+                id={ID("accesoVehicular")}
+                name="accesoVehicular"
+                valor={datos.accesoVehicular}
+                error={faltas.accesoVehicular}
+                alCambiar={(v) => cambiar("accesoVehicular", v)}
+              />,
+            )}
+            {dato(
+              "otros_datos",
+              <CampoDeTextoLargo
+                etiqueta="Otra información útil"
+                id={ID("otrosDatos")}
+                name="otrosDatos"
+                rows={3}
+                maxLength={4000}
+                value={datos.otrosDatos}
+                error={faltas.otrosDatos}
+                onChange={(e) => cambiar("otrosDatos", e.target.value)}
+              />,
+            )}
+          </div>
+        </Panel>
+      </div>
+
+      <aside className="sucesos-aviso__lista" aria-labelledby={`${idProblema}-once`}>
+        <h2 className="sucesos-lista__titulo" id={`${idProblema}-once`}>
+          Estado de los once
+        </h2>
+        <p className="sucesos-lista__resumen" role="status">
+          {faltan === 0
+            ? "Están los once: se puede informar."
+            : faltan === 1
+              ? "Falta 1 dato para informar."
+              : `Faltan ${faltan} datos para informar.`}
+        </p>
+        <ol className="sucesos-lista">
+          {once.map((d) => (
+            <li key={d.id} className={`sucesos-lista__item sucesos-lista__item--${d.estado}`}>
+              <a href={`#${ID(CAMPO_DEL_DATO[d.id])}`} className="sucesos-lista__enlace">
+                <span className="sucesos-lista__numero mono">{d.n}</span>
+                <span className="sucesos-lista__nombre">{d.nombre}</span>
+              </a>
+              <EstadoDelDatoInsignia estado={d.estado} />
+            </li>
+          ))}
+        </ol>
+      </aside>
+
+      <div className="sucesos-aviso__acciones">
+        <Boton
+          variante="primario"
+          cargando={enviando === "informar"}
+          disabled={enviando !== ""}
+          onClick={() => void enviar(true)}
+        >
+          Registrar e informar
+        </Boton>
+        <Boton type="submit" cargando={enviando === "registrar"} disabled={enviando !== ""}>
+          Registrar sin informar
+        </Boton>
+      </div>
+    </form>
+  );
+}
+
+const TEXTO_DEL_ESTADO: Record<EstadoDelDato, { texto: string; tono: "exito" | "info" | "alerta" }> = {
+  completo: { texto: "Completo", tono: "exito" },
+  "no-aplica": { texto: "No aplica", tono: "info" },
+  falta: { texto: "Falta", tono: "alerta" },
+};
+
+function EstadoDelDatoInsignia({ estado }: { estado: EstadoDelDato }) {
+  const { texto, tono } = TEXTO_DEL_ESTADO[estado];
+  return (
+    <Insignia tono={tono} punto>
+      {texto}
+    </Insignia>
+  );
+}
+
+function Resultado({
+  registro,
+  alReintentar,
+  alCargarOtro,
+}: {
+  registro: Registro;
+  alReintentar: () => void;
+  alCargarOtro: () => void;
+}) {
+  const { suceso, quiereInformar, errorAlInformar, informando } = registro;
+  const titulo = useRef<HTMLHeadingElement>(null);
+  useEffect(() => titulo.current?.focus(), []);
+  const informado = suceso.estado === "informado";
+  const faltantes = suceso.datosFaltantes
+    .map((id) => DATOS_MINIMOS.find((d) => d.id === id)?.nombre)
+    .filter((n): n is string => Boolean(n));
+
+  return (
+    <section className="sucesos-resultado" aria-labelledby="sucesos-resultado-titulo">
+      <h2 className="sucesos-resultado__titulo" id="sucesos-resultado-titulo" ref={titulo} tabIndex={-1}>
+        {informado ? "Suceso registrado e informado" : "Suceso registrado"}
+      </h2>
+      <dl className="sucesos-resultado__datos">
+        <div>
+          <dt>Número</dt>
+          <dd className="mono">{suceso.numero}</dd>
+        </div>
+        <div>
+          <dt>Ubicación</dt>
+          <dd>
+            Ramal {suceso.ramal}, km <span className="mono">{formatearKm(suceso.km)}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Estado</dt>
+          <dd>
+            <Insignia tono={informado ? "exito" : "atencion"} punto>
+              {informado ? "Informado" : "Registrado"}
+            </Insignia>
+          </dd>
+        </div>
+      </dl>
+      {suceso.fueraDeLaConcesion && (
+        <p className="sucesos-resultado__nota">
+          La ubicación cae fuera de la concesión: quedó registrado y marcado para revisarlo.
+        </p>
+      )}
+      {quiereInformar && errorAlInformar && (
+        <EstadoError titulo="No pasó a informado" alReintentar={alReintentar} reintentando={informando}>
+          Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {errorAlInformar}
+        </EstadoError>
+      )}
+      {!informado && faltantes.length > 0 && (
+        <div className="sucesos-resultado__faltantes">
+          <p>Para informarlo faltan {faltantes.length === 1 ? "1 dato" : `${faltantes.length} datos`} de los once:</p>
+          <ul>
+            {faltantes.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="sucesos-aviso__acciones sucesos-aviso__acciones--fijas">
+        <Boton variante={informado ? "primario" : "secundario"} onClick={alCargarOtro}>
+          Cargar otro aviso
+        </Boton>
+      </div>
+    </section>
+  );
+}

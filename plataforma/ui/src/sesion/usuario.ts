@@ -8,12 +8,15 @@
  * navegador porque su índice arrastra Fastify; `usuario.test.ts` verifica que coincidan.
  */
 export const ROLES_WEB = {
-  concesionario: { nombre: "Concesionario", soloLectura: false },
-  subcontratista: { nombre: "Subcontratista de ramal", soloLectura: false },
-  operador: { nombre: "Operador con acceso abierto", soloLectura: false },
+  concesionario: { nombre: "Concesionario", escribe: true, soloLectura: false },
+  subcontratista: { nombre: "Subcontratista de ramal", escribe: true, soloLectura: false },
+  operador: { nombre: "Operador con acceso abierto", escribe: true, soloLectura: false },
   // Técnico 10.2: la CNRT accede a tráfico y mantenimiento en solo lectura, con cada consulta auditada.
-  cnrt: { nombre: "CNRT", soloLectura: true },
-} as const satisfies Record<string, { nombre: string; soloLectura: boolean }>;
+  cnrt: { nombre: "CNRT", escribe: false, soloLectura: true },
+  // Técnico 9.2.6 y Ley 25.326: roles que las rutas exigen por nombre; por sí solos no habilitan ninguna acción.
+  administracion: { nombre: "Administración de la concesión", escribe: false, soloLectura: false },
+  datos_reservados: { nombre: "Datos personales reservados", escribe: false, soloLectura: false },
+} as const satisfies Record<string, { nombre: string; escribe: boolean; soloLectura: boolean }>;
 
 export type RolWeb = keyof typeof ROLES_WEB;
 
@@ -29,20 +32,26 @@ export type UsuarioWeb = {
 };
 
 /**
- * Puede ver acciones de escritura: tiene algún rol y ninguno es de solo lectura (el de la CNRT quita la escritura
- * aunque se combine con otro, igual que `rolPermite` en @crm/identidad).
+ * Puede ver acciones de escritura: algún rol escribe y ninguno es de solo lectura (el de la CNRT quita la escritura
+ * aunque se combine con otro, y los roles reservados no la dan por sí solos, igual que `rolPermite` en @crm/identidad).
  */
 export function puedeEscribir(usuario: UsuarioWeb | null): boolean {
-  if (!usuario || usuario.roles.length === 0) return false;
-  return !usuario.roles.some((rol) => ROLES_WEB[rol].soloLectura);
+  if (!usuario) return false;
+  const roles = usuario.roles.map((rol) => ROLES_WEB[rol]);
+  return roles.some((r) => r.escribe) && !roles.some((r) => r.soloLectura);
 }
 
-/** Los roles en palabras, para la cuenta: «CNRT · solo lectura», «Concesionario». */
+/**
+ * Los roles en palabras, para la cuenta: «CNRT · solo lectura», «Concesionario». Con solo roles reservados, que no
+ * habilitan ninguna acción, lo dice: «Administración de la concesión · sin acceso a los módulos».
+ */
 export function nombreDeRoles(usuario: UsuarioWeb): string {
   if (usuario.roles.length === 0) return "Sin rol asignado";
   const nombres = usuario.roles.map((rol) => ROLES_WEB[rol].nombre);
   const lista = new Intl.ListFormat("es-AR", { type: "conjunction" }).format(nombres);
-  return puedeEscribir(usuario) ? lista : `${lista} · solo lectura`;
+  if (puedeEscribir(usuario)) return lista;
+  if (usuario.roles.some((rol) => ROLES_WEB[rol].soloLectura)) return `${lista} · solo lectura`;
+  return `${lista} · sin acceso a los módulos`;
 }
 
 /** Iniciales para el avatar de la cuenta: la primera letra del nombre y la del apellido («Centro de Control» → CC). */

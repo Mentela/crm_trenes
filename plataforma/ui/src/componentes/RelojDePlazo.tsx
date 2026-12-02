@@ -11,6 +11,11 @@ type Props = {
   inicio: Date;
   vence: Date;
   cumplido?: Date | null;
+  /**
+   * Desde cuándo está «por vencer» según el módulo dueño del plazo (el `avisoDesde` de su API), para que la
+   * cinta coincida con la insignia. Fuera del plazo se acota; si falta, el último cuarto del plazo.
+   */
+  avisoDesde?: Date | null;
   /** Para fijar la hora (tests, documentos); si falta, el reloj corre solo cada 30 s. */
   ahora?: Date;
   /** Qué lo cumple, cuándo vence o la exposición de referencia: va en una línea debajo. */
@@ -21,12 +26,25 @@ type Props = {
 
 /**
  * Reloj de plazo: un renglón de informe con el nombre y su norma, la cinta del plazo dividida en cuartos
- * y la cifra tabular alineada a la derecha. El estado se lee en palabras («restan», «vencido hace»),
- * no solo en el color de la cinta.
+ * y la cifra tabular alineada a la derecha. El estado se lee en palabras («restan», «vencido hace»,
+ * «por vencer»), no solo en el color de la cinta (WCAG 2.2, 1.4.1 y 1.3.1).
  */
-export function RelojDePlazo({ nombre, norma, inicio, vence, cumplido, ahora, pie, compacto = false }: Props) {
+export function RelojDePlazo({
+  nombre,
+  norma,
+  inicio,
+  vence,
+  cumplido,
+  avisoDesde,
+  ahora,
+  pie,
+  compacto = false,
+}: Props) {
   const reloj = useAhora(30_000, ahora === undefined && !cumplido);
-  const vista = estadoDePlazo({ inicio, vence, cumplido: cumplido ?? null }, ahora ?? reloj);
+  const vista = estadoDePlazo(
+    { inicio, vence, cumplido: cumplido ?? null, avisoDesde: avisoDesde ?? null },
+    ahora ?? reloj,
+  );
   const instante = cumplido ?? vence;
   const clases = ["reloj", `reloj--${vista.estado}`, compacto ? "reloj--compacto" : ""].filter(Boolean).join(" ");
 
@@ -42,7 +60,18 @@ export function RelojDePlazo({ nombre, norma, inicio, vence, cumplido, ahora, pi
       </span>
       <p className="reloj__cifra">
         <time dateTime={instante.toISOString()}>{vista.figura}</time>
-        <small>{vista.leyenda}</small>
+        <small>
+          {vista.estado === "por-vencer" ? (
+            // Corriendo y por vencer comparten la leyenda «restan»: el estado va aparte, en palabras (T1-176).
+            <>
+              {/* Los espacios quedan fuera del punto oculto: el lector no junta «restan» con «por vencer». */}
+              <span>{vista.leyenda}</span> <span aria-hidden="true">·</span>{" "}
+              <span className="reloj__estado">por vencer</span>
+            </>
+          ) : (
+            vista.leyenda
+          )}
+        </small>
       </p>
       {pie && !compacto && <p className="reloj__pie">{pie}</p>}
     </div>

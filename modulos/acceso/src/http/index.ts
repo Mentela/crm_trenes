@@ -38,6 +38,7 @@ import {
   registrarConvenio,
   registrarOperador,
   registrarSolicitud,
+  responderVersion,
 } from "../aplicacion/index.ts";
 import {
   type Aprobacion,
@@ -46,6 +47,7 @@ import {
   type Documento,
   NOMBRES_DE_DOCUMENTO,
   type Presentacion,
+  type Respuesta,
 } from "../dominio/versiones.ts";
 import {
   aprobacion,
@@ -71,6 +73,7 @@ import {
   pendientesDeTransicion,
   presentacion,
   rechazo,
+  respuestaDeLaAR,
   solicitud,
   version,
 } from "./esquemas.ts";
@@ -276,8 +279,8 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
           summary: "Registro del convenio de circulación firmado de una solicitud aprobada (REQ-ACC-005)",
           description:
             "Firmado por las dos partes, con las cláusulas de acceso, seguridad y mantenimiento, peaje y resolución " +
-            "de conflictos y la versión del modelo. Cumple el reloj de 60 días; firmado en la transición, rige desde " +
-            "la TdP. No se modifica.",
+            "de conflictos y la versión del modelo que rige a la fecha de la firma (aprobada o utilizable por " +
+            "silencio). Cumple el reloj de 60 días; firmado en la transición, rige desde la TdP. No se modifica.",
           tags: TAGS,
           body: nuevoConvenio,
           response: { 201: convenio, ...erroresDeEscritura },
@@ -348,7 +351,10 @@ const RUTAS_DE_DOCUMENTO: Record<Documento, { ruta: string; recurso: string }> =
   convenio_modelo: { ruta: "/acceso/convenio-modelo/versiones", recurso: "acceso.convenio-modelo" },
 };
 
-/** Rutas de las versiones de un documento de la concesión: listado, alta, lectura, presentación y aprobación. */
+/**
+ * Rutas de las versiones de un documento de la concesión: listado, alta, lectura, presentación, aprobación y respuesta
+ * de la AR que la observa o la rechaza.
+ */
 function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcceso, documento: Documento) {
   const { ruta, recurso } = RUTAS_DE_DOCUMENTO[documento];
   const nombre = NOMBRES_DE_DOCUMENTO[documento];
@@ -412,8 +418,11 @@ function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcce
         summary: `Presentación de un borrador del ${nombre.toLowerCase()} ante la AR, con fecha y constancia`,
         description:
           documento === "convenio_modelo"
-            ? "Abre el reloj de 15 días hábiles de la AR (técnico 5.4.2.3). Reemplaza a la presentada pendiente."
-            : "Reemplaza a la presentada pendiente.",
+            ? "Abre el reloj de 15 días hábiles de la AR (técnico 5.4.2.3). Reemplaza a la presentada pendiente. " +
+              "Con `correccion` solo corrige su fecha (mismo título, referencia y cambios), y responde 409 si la " +
+              "pendiente ya tiene convenios firmados."
+            : "Reemplaza a la presentada pendiente. Con `correccion` solo corrige su fecha (mismo título, referencia " +
+              "y cambios).",
         tags: TAGS,
         params: parametroId,
         body: presentacion,
@@ -437,5 +446,24 @@ function rutasDeVersiones(app: FastifyInstance, dependencias: DependenciasDeAcce
       },
     },
     (request) => aprobarVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
+  );
+
+  app.post<PorId & { Body: Respuesta }>(
+    `${ruta}/:id/respuesta`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: `Respuesta de la AR que observa o rechaza una versión presentada del ${nombre.toLowerCase()}`,
+        description:
+          documento === "convenio_modelo"
+            ? "Con fecha y constancia. Dentro de los 15 días hábiles corta el silencio (técnico 5.4.2.3); la versión no rige ni se aprueba."
+            : "Con fecha y constancia. La versión no rige ni se aprueba: el cambio es una versión nueva.",
+        tags: TAGS,
+        params: parametroId,
+        body: respuestaDeLaAR,
+        response: { 200: version, ...erroresDeEscritura },
+      },
+    },
+    (request) => responderVersion(dependencias, usuarioDe(request), documento, request.params.id, request.body),
   );
 }

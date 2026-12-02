@@ -68,6 +68,49 @@ describe("estadoDePlazo", () => {
     expect(r).toEqual({ estado: "corriendo", avance: 0, figura: "1 d 1 h", leyenda: "restan" });
   });
 
+  describe("con avisoDesde (el instante en que el módulo da el reloj por vencer)", () => {
+    const avisoDesde = new Date(inicio.getTime() + 20 * H);
+
+    it("pasa a por vencer en ese instante exacto y no antes, aunque no sea el último cuarto", () => {
+      const justoAntes = estadoDePlazo({ inicio, vence, avisoDesde }, new Date(avisoDesde.getTime() - 1));
+      expect(justoAntes.estado).toBe("corriendo");
+      const r = estadoDePlazo({ inicio, vence, avisoDesde }, avisoDesde);
+      expect(r).toEqual({ estado: "por-vencer", avance: 20 / 24, figura: "4 h", leyenda: "restan" });
+    });
+
+    it("manda sobre la fracción fija: en el último cuarto sigue corriendo si el aviso es más tarde", () => {
+      const tarde = new Date(vence.getTime() - H);
+      const r = estadoDePlazo({ inicio, vence, avisoDesde: tarde }, new Date(vence.getTime() - 6 * H));
+      expect(r.estado).toBe("corriendo");
+    });
+
+    it("un aviso anterior al inicio se acota al inicio: por vencer desde que empieza, no antes", () => {
+      const plazo = { inicio, vence, avisoDesde: new Date(inicio.getTime() - 48 * H) };
+      expect(estadoDePlazo(plazo, new Date(inicio.getTime() - MIN)).estado).toBe("corriendo");
+      expect(estadoDePlazo(plazo, inicio).estado).toBe("por-vencer");
+    });
+
+    it("un aviso posterior al vencimiento se acota al vencimiento: corre hasta vencer", () => {
+      const plazo = { inicio, vence, avisoDesde: new Date(vence.getTime() + 48 * H) };
+      expect(estadoDePlazo(plazo, new Date(vence.getTime() - MIN)).estado).toBe("corriendo");
+      expect(estadoDePlazo(plazo, vence).estado).toBe("vencido");
+    });
+
+    it("un aviso nulo o inválido vuelve a la fracción fija", () => {
+      const ultimoCuarto = new Date(vence.getTime() - 6 * H);
+      expect(estadoDePlazo({ inicio, vence, avisoDesde: null }, ultimoCuarto).estado).toBe("por-vencer");
+      expect(estadoDePlazo({ inicio, vence, avisoDesde: new Date("no es fecha") }, ultimoCuarto).estado).toBe(
+        "por-vencer",
+      );
+    });
+
+    it("no cambia el estado de un plazo cumplido ni vencido", () => {
+      const cumplido = new Date(inicio.getTime() + 21 * H);
+      expect(estadoDePlazo({ inicio, vence, avisoDesde, cumplido }, vence).estado).toBe("cumplido");
+      expect(estadoDePlazo({ inicio, vence, avisoDesde }, vence).estado).toBe("vencido");
+    });
+  });
+
   it("rechaza un plazo que vence antes de empezar", () => {
     expect(() => estadoDePlazo({ inicio: vence, vence: inicio }, inicio)).toThrow(/vence antes de empezar/);
   });

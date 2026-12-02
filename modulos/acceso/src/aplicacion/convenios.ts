@@ -2,8 +2,9 @@
 // técnico 2.1.1.8, 5.4.2.1 y 5.4.2.3). El convenio de una solicitud aprobada se registra firmado por las dos partes,
 // con las cuatro cláusulas obligatorias y una versión existente del convenio modelo; su firma cumple el reloj de 60
 // días y, si fue en la transición, rige desde la TdP. Lo registra el concesionario (separación de funciones) y no se
-// modifica. Si la versión del modelo con la que se firmó nunca se aprobó y se aprueba otra, el convenio queda «a
-// ajustar» hasta registrar la adenda que lo lleva al modelo aprobado (técnico 5.4.2.3).
+// modifica. La versión del modelo con la que se firma tiene que haber regido a la fecha de la firma (aprobada o
+// utilizable por silencio). Si nunca se aprobó y después de la firma se aprueba otra, el convenio queda «a ajustar»
+// hasta registrar la adenda que lo lleva al modelo aprobado (técnico 5.4.2.3); cuentan las fechas, no los números.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -23,7 +24,7 @@ import {
 } from "../dominio/convenios.ts";
 import { type ErrorDeCampo, exigirSinErrores, fechaValida, LARGO_MAXIMO_DE_TEXTO } from "../dominio/operadores.ts";
 import { actorDe, exigirSeparacionDeFunciones } from "../dominio/separacion.ts";
-import { necesitaAjuste } from "../dominio/versiones.ts";
+import { necesitaAjuste, type ResultadoDeRespuesta, vigenteALaFecha } from "../dominio/versiones.ts";
 import {
   ahora,
   alcanceDeLectura,
@@ -92,12 +93,29 @@ const recurso = (id: string) => `acceso.convenio/${id}`;
 /** Hay una adenda registrada sobre el convenio `c`. */
 const conAdenda = sql<boolean>`exists (select 1 from acceso.adendas a where a.convenio_id = c.id)`;
 
-/** La regla de `necesitaAjuste` en SQL, para filtrar el listado de convenios a ajustar en la consulta. */
+/**
+ * Desde qué día la versión `mv` fue utilizable por silencio (la regla de `silencioDeLaAR`), o `null`: sus 15 DH
+ * vencieron sin que la AR la aprobara, observara o rechazara ni otra la reemplazara dentro del plazo (técnico 5.4.2.3).
+ */
+const modeloUtilizableDesde = sql<string | null>`(case when mv.silencio_vence_el is not null
+  and (mv.aprobada_el is null or mv.aprobada_el > mv.silencio_vence_el)
+  and (mv.respondida_el is null or mv.respondida_el > mv.silencio_vence_el)
+  and (mv.reemplazada_el is null or mv.reemplazada_el > mv.silencio_vence_el)
+  then mv.silencio_vence_el + 1 end)`;
+
+/**
+ * La regla de `necesitaAjuste` en SQL, para filtrar el listado de convenios a ajustar en la consulta: firmado con una
+ * versión `mv` que nunca se aprobó, la aprobada vigente `va` es otra y, si `mv` era utilizable al firmar, `va` se
+ * aprobó después de la firma.
+ */
 const aAjustar = sql<boolean>`(mv.id is not null and mv.aprobada_el is null and va.id is not null
-  and va.id <> mv.id and not ${conAdenda})`;
+  and va.id <> mv.id and not ${conAdenda}
+  and (${modeloUtilizableDesde} is null or ${modeloUtilizableDesde} > c.firmado_el
+    or va.aprobada_el is null or va.aprobada_el > c.firmado_el))`;
 
 type AdendaGuardada = Adenda;
 
+/** Convenios con su versión del modelo y la aprobada vigente. */
 function consultaDeConvenios(db: Db | Trx) {
   return db
     .selectFrom("acceso.convenios as c")
@@ -128,8 +146,10 @@ function consultaDeConvenios(db: Db | Trx) {
       "c.modelo_version_id",
       "mv.numero as modelo_numero",
       comoTextoOpcional("mv", "aprobada_el"),
+      sql<string | null>`${modeloUtilizableDesde}::text`.as("modelo_utilizable_desde"),
       "va.id as aprobado_id",
       "va.numero as aprobado_numero",
+      sql<string | null>`va.aprobada_el::text`.as("aprobado_aprobada_el"),
       comoTexto("c", "conservar_hasta"),
       "c.registrado_por",
       "c.registrado_en",
@@ -149,13 +169,27 @@ function ajusteDe(fila: Fila): Convenio["ajuste"] {
   const firmadoCon =
     fila.modelo_version_id === null || fila.modelo_numero === null
       ? null
-      : { id: fila.modelo_version_id, numero: fila.modelo_numero, aprobadaEl: fila.aprobada_el };
+      : {
+          id: fila.modelo_version_id,
+          numero: fila.modelo_numero,
+          aprobadaEl: fila.aprobada_el,
+          utilizableDesde: fila.modelo_utilizable_desde,
+        };
   const aprobado =
     fila.aprobado_id === null || fila.aprobado_numero === null
       ? null
-      : { id: fila.aprobado_id, numero: fila.aprobado_numero };
-  if (!firmadoCon || !aprobado || !necesitaAjuste({ firmadoCon, aprobado, conAdenda: fila.con_adenda })) return null;
-  return { firmadoCon: { id: firmadoCon.id, numero: firmadoCon.numero }, aprobado };
+      : { id: fila.aprobado_id, numero: fila.aprobado_numero, aprobadaEl: fila.aprobado_aprobada_el };
+  if (
+    !firmadoCon ||
+    !aprobado ||
+    !necesitaAjuste({ firmadoCon, aprobado, firmadoEl: fila.firmado_el, conAdenda: fila.con_adenda })
+  ) {
+    return null;
+  }
+  return {
+    firmadoCon: { id: firmadoCon.id, numero: firmadoCon.numero },
+    aprobado: { id: aprobado.id, numero: aprobado.numero },
+  };
 }
 
 const convenioDe = (deps: DependenciasDeAcceso, fila: Fila): Convenio => ({
@@ -190,6 +224,25 @@ const alcanceDe = (fila: { id: string; operador_empresa_id: string; linea: strin
   id: fila.id,
   empresa: fila.operador_empresa_id,
   linea: fila.linea,
+});
+
+/** Hechos de una versión del modelo leída de la base, para `vigenteALaFecha`. */
+const hechosDe = (v: {
+  presentada_el: string | null;
+  silencio_vence_el: string | null;
+  aprobada_el: string | null;
+  reemplazada_el: string | null;
+  respondida_el: string | null;
+  resultado_de_respuesta: string | null;
+}) => ({
+  presentadaEl: v.presentada_el,
+  silencioVenceEl: v.silencio_vence_el,
+  aprobadaEl: v.aprobada_el,
+  reemplazadaEl: v.reemplazada_el,
+  respuesta:
+    v.respondida_el === null
+      ? null
+      : { resultado: v.resultado_de_respuesta as ResultadoDeRespuesta, respondidaEl: v.respondida_el },
 });
 
 /** Registra el convenio firmado de una solicitud aprobada (REQ-ACC-005). */
@@ -243,18 +296,37 @@ export async function registrarConvenio(
       const aprobadaEn = new Date(solicitud.resuelta_en);
       const errores = erroresDeConvenio(datos, { aprobadaEn, hoy: hoy(deps) });
       // REQ-ACC-003 y REQ-ACC-005: el convenio solo se registra con una versión existente del convenio modelo. Se lee
-      // con FOR SHARE para que una aprobación concurrente no la cambie a mitad del registro.
+      // con FOR SHARE para que una aprobación, un reemplazo o una corrección concurrente no la cambie a mitad del
+      // registro.
       const modelo = errores.some((e) => e.campo === "modeloVersionId")
         ? null
         : await trx
-            .selectFrom("acceso.versiones")
-            .select(["id", "numero"])
-            .where("id", "=", datos.modeloVersionId)
-            .where("documento", "=", "convenio_modelo")
+            .selectFrom("acceso.versiones as v")
+            .select([
+              "v.id",
+              "v.numero",
+              comoTextoOpcional("v", "presentada_el"),
+              comoTextoOpcional("v", "silencio_vence_el"),
+              comoTextoOpcional("v", "aprobada_el"),
+              comoTextoOpcional("v", "reemplazada_el"),
+              comoTextoOpcional("v", "respondida_el"),
+              "v.resultado_de_respuesta",
+            ])
+            .where("v.id", "=", datos.modeloVersionId)
+            .where("v.documento", "=", "convenio_modelo")
             .forShare()
             .executeTakeFirst();
       if (!modelo && !errores.some((e) => e.campo === "modeloVersionId")) {
         errores.push({ campo: "modeloVersionId", mensaje: "Versión existente del convenio modelo (REQ-ACC-003)" });
+      }
+      // Técnico 5.4.2.3: se firma con el modelo que rige, el aprobado o el utilizable por silencio de la AR. Un
+      // borrador, una presentada en curso, una observada o rechazada, o una ya reemplazada a la fecha de la firma, no.
+      const firmasValidas = !errores.some((e) => e.campo.startsWith("firmadoPor"));
+      if (modelo && firmasValidas && !vigenteALaFecha(hechosDe(modelo), fechaDeFirma(datos))) {
+        errores.push({
+          campo: "modeloVersionId",
+          mensaje: "Versión del convenio modelo vigente a la fecha de la firma: aprobada o utilizable por silencio",
+        });
       }
       exigirSinErrores(errores, "El convenio", "convenio-invalido");
       if (!modelo) throw new Error("Inalcanzable: la versión del modelo se validó arriba");

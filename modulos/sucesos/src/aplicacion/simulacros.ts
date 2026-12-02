@@ -183,7 +183,13 @@ export async function leerSimulacro(deps: DependenciasDelPlan, usuario: Usuario,
   return simulacroDe(fila);
 }
 
-export type FiltroDeSimulacros = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
+export type FiltroDeSimulacros = {
+  linea?: string;
+  ramal?: string;
+  empresa?: string;
+  despuesDe?: string;
+  limite?: number;
+};
 
 export async function listarSimulacros(
   deps: DependenciasDelPlan,
@@ -197,6 +203,7 @@ export async function listarSimulacros(
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
+  if (filtro.empresa) consulta = consulta.where("s.empresa_id", "=", filtro.empresa);
   if (filtro.despuesDe) consulta = consulta.where("s.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);

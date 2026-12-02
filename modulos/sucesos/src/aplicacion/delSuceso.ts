@@ -1,0 +1,77 @@
+// El suceso del que cuelga todo lo del expediente, los pedidos de informe y el paso a nivel: se carga y se autoriza
+// antes de leer o escribir (contrato 7.2.10.2). Lo que el usuario no ve responde 404 con el id que pidió.
+import { exigir, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import type { Categoria, Clase } from "../dominio/catalogos.ts";
+import type { Db, Trx } from "./comun.ts";
+
+const SUCESO = "Suceso";
+
+export type SucesoDelExpediente = {
+  id: string;
+  numero: string;
+  empresa_id: string;
+  linea: string;
+  ramal: string;
+  km: string;
+  clase: Clase;
+  categoria: Categoria;
+  subtipo: string | null;
+  con_terceros: boolean;
+};
+
+export const consultaDelSuceso = (db: Db | Trx) =>
+  db
+    .selectFrom("sucesos.sucesos as s")
+    .select([
+      "s.id",
+      "s.numero",
+      "s.empresa_id",
+      "s.linea",
+      "s.ramal",
+      "s.km",
+      "s.clase",
+      "s.categoria",
+      "s.subtipo",
+      "s.con_terceros",
+    ]);
+
+export const alcanceDe = (s: SucesoDelExpediente) => ({
+  tipo: SUCESO,
+  id: s.id,
+  empresa: s.empresa_id,
+  linea: s.linea,
+  ramal: s.ramal,
+});
+
+/** Carga el suceso y exige el alcance del usuario sobre él; si no existe o no lo ve, 404 con el id pedido. */
+export async function sucesoAutorizado(
+  db: Db | Trx,
+  usuario: Usuario,
+  accion: "leer" | "escribir",
+  sucesoId: string,
+  pedido: { tipo: string; id: string } = { tipo: SUCESO, id: sucesoId },
+): Promise<SucesoDelExpediente> {
+  const suceso = await consultaDelSuceso(db).where("s.id", "=", sucesoId).executeTakeFirst();
+  if (!suceso) throw noEncontrado(pedido.tipo, pedido.id);
+  try {
+    exigir(usuario, accion, alcanceDe(suceso));
+  } catch (error) {
+    // Lo que el usuario no ve se responde como inexistente, con el id que pidió (contrato 7.2.10.2).
+    if (error instanceof ErrorDeDominio && error.estado === 404) throw noEncontrado(pedido.tipo, pedido.id);
+    throw error;
+  }
+  return suceso;
+}
+
+export const es404 = (error: unknown) => error instanceof ErrorDeDominio && error.estado === 404;
+
+/** Los campos comunes de los eventos del suceso (SPEC.md). */
+export const recursoDe = (s: SucesoDelExpediente) => ({
+  sucesoId: s.id,
+  numero: s.numero,
+  empresaId: s.empresa_id,
+  linea: s.linea,
+  ramal: s.ramal,
+  km: Number(s.km),
+});

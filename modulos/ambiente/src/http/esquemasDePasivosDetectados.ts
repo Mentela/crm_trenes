@@ -4,6 +4,7 @@
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { CLASIFICACIONES } from "../dominio/pasivosDetectados.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
+import { comunicacion } from "./esquemasDeComunicaciones.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -12,7 +13,9 @@ export const erroresDeEscrituraDePasivosDetectados = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite escribir"),
   404: problema("No existe, o la línea o el ramal están fuera del alcance del usuario"),
-  409: problema("Otra persona lo cambió (versión vieja)"),
+  409: problema("Otra persona lo cambió (versión vieja), o ya se comunicó a la AC"),
+  413: problema("Fotos demasiado grandes"),
+  415: problema("Tipo de foto no permitido"),
   422: problema("No cumple con las reglas del pasivo detectado o de su clasificación (faltas en `errores`)"),
 } as const;
 
@@ -106,8 +109,19 @@ const resumen = {
       "desde la detección, sin feriados nacionales",
     properties: {
       venceEn: { type: "string", format: "date-time" },
-      estado: { type: "string", enum: ["en_curso", "por_vencer", "vencido", "cumplido"] },
+      estado: {
+        type: "string",
+        enum: ["en_curso", "por_vencer", "vencido", "cumplido", "cumplido_tarde"],
+        description: "Con el envío hecho, `cumplido` si salió hasta el vencimiento; si no, `cumplido_tarde`",
+      },
     },
+  },
+  comunicacion,
+  eximicionEnRiesgo: {
+    type: "boolean",
+    description:
+      "Contrato 19.5.1: el aviso del preexistente no conocido salió tarde o el reloj venció sin aviso. Es una marca: " +
+      "si la eximición se pierde lo decide una persona",
   },
   registradoPor: { type: "string" },
   registradoEn: { type: "string", format: "date-time" },

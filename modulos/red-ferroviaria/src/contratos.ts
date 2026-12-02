@@ -10,10 +10,24 @@ import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
+import type {
+  ElementoDeLaRed,
+  EstadoDeLaCorreccion,
+  FuenteDelRelevamiento,
+  MotivoDeCorreccionNoAplicada,
+  TipoDeDiscrepancia,
+  TipoDeElemento,
+} from "./dominio/inventarioDeInicio.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
-import type { AtributosDelPaso, CampoDePasoSinDato, DatosFijosDelPaso } from "./dominio/pasosANivel.ts";
+import type {
+  AtributosDelPaso,
+  CampoDePasoSinDato,
+  CampoFijoDePaso,
+  DatosFijosDelPaso,
+} from "./dominio/pasosANivel.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
@@ -69,6 +83,26 @@ export type {
 export { plazoParaLaClaseExigida } from "./dominio/claseDeVia.ts";
 export type { CondicionLegal, CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/condicionLegal.ts";
+export type { EstadoDelPedido, ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
+export { DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, RESULTADOS_DE_LA_RESPUESTA } from "./dominio/desafectacion.ts";
+export type {
+  ElementoDeLaRed,
+  EstadoDeLaCorreccion,
+  FotoDelRelevamiento,
+  FuenteDelRelevamiento,
+  MotivoDeCorreccionNoAplicada,
+  TipoDeDiscrepancia,
+  TipoDeElemento,
+} from "./dominio/inventarioDeInicio.ts";
+export {
+  ATRIBUTOS_COMPARABLES,
+  CAPAS_DEL_INVENTARIO,
+  DIAS_DEL_INFORME_INICIAL,
+  ESTADOS_DE_LA_CORRECCION,
+  MOTIVOS_DE_CORRECCION_NO_APLICADA,
+  TIPOS_DE_DISCREPANCIA,
+  TIPOS_DE_ELEMENTO,
+} from "./dominio/inventarioDeInicio.ts";
 export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
@@ -102,6 +136,7 @@ export type {
   CampoDePaso,
   CampoDePasoANivel,
   CampoDePasoSinDato,
+  CampoFijoDePaso,
   CaracterDePaso,
   DatosFijosDelPaso,
   ProteccionDePaso,
@@ -109,6 +144,7 @@ export type {
 } from "./dominio/pasosANivel.ts";
 export {
   CAMPOS_DE_PASO_A_NIVEL,
+  CAMPOS_FIJOS_DE_PASO,
   CARACTERES_DE_PASO,
   PROTECCIONES_DE_PASO,
   TIPOS_DE_PASO,
@@ -159,6 +195,10 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
   pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
   atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
+  datosFijosDePasoANivelCompletados: {
+    tipo: "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
+    version: 1,
+  },
   condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
   accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
@@ -168,6 +208,12 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
   activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
   ejeRegistrado: { tipo: "red-ferroviaria.eje-registrado", version: 1 },
+  desafectacionPedida: { tipo: "red-ferroviaria.desafectacion-pedida", version: 1 },
+  desafectacionRespondida: { tipo: "red-ferroviaria.desafectacion-respondida", version: 1 },
+  tramoDesafectado: { tipo: "red-ferroviaria.tramo-desafectado", version: 1 },
+  inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
+  discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
+  informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -214,6 +260,84 @@ export type DatosProgresivasCambiadas = {
 };
 
 export type EventoProgresivasCambiadas = Evento<"red-ferroviaria.progresivas-cambiadas", DatosProgresivasCambiadas>;
+
+/** La respuesta del Concedente a un pedido de desafectación (contrato 6.3.4). */
+export type RespuestaAlPedidoDeDesafectacion = {
+  resultado: ResultadoDeLaRespuesta;
+  acto: string;
+  actoFecha: FechaCivil;
+  fundamento: string | null;
+  /** Desde cuándo rige la desafectación aprobada (la fecha del acto, salvo otra); `null` si se rechazó. */
+  vigenteDesde: FechaCivil | null;
+  /**
+   * Los tramos del pedido que la aprobación no tocó porque el Concedente ya les había dado la baja por su cuenta
+   * (contrato 6.3.6 y 6.3.7). Solo viene cuando hay alguno; queda en la respuesta de la escritura, en el evento
+   * `desafectacion-respondida` y en la auditoría (la lectura de los pedidos no lo reconstruye). Campo opcional: el
+   * evento sigue en su versión 1.
+   */
+  omitidos?: TramoOmitidoEnLaAprobacion[];
+};
+
+/** Un tramo de un pedido aprobado que ya estaba dado de baja (contrato 6.3.6 y 6.3.7): el alcance no cambia. */
+export type TramoOmitidoEnLaAprobacion = {
+  tramoId: string;
+  /** Desde cuándo rige la baja que ya tenía. */
+  bajaEl: FechaCivil;
+  /** El acto que le dio la baja; `null` si la baja no tiene un cambio de desafectación registrado. */
+  acto: string | null;
+  /** «Tramo <id> ya dado de baja el <fecha> (<acto>): la aprobación no lo toca». */
+  detalle: string;
+};
+
+/**
+ * Un pedido de desafectación de tramos ante el Concedente (REQ-RED-032; contrato 6.3.1 a 6.3.4): la comunicación con
+ * los tramos y las razones, las obras adicionales en curso que informó quien lo pidió, el día del pedido y el último
+ * día para la respuesta (30 días corridos), y la respuesta cuando llega.
+ */
+export type PedidoDeDesafectacion = {
+  pedidoId: string;
+  linea: string;
+  tramoIds: string[];
+  comunicacion: string;
+  razones: string;
+  pedidoEl: FechaCivil;
+  venceEl: FechaCivil;
+  obrasAdicionalesEnCurso: ObraAdicionalEnCurso[];
+  respuesta: RespuestaAlPedidoDeDesafectacion | null;
+};
+
+export type DatosDesafectacionPedida = Omit<PedidoDeDesafectacion, "respuesta">;
+
+export type EventoDesafectacionPedida = Evento<"red-ferroviaria.desafectacion-pedida", DatosDesafectacionPedida>;
+
+export type DatosDesafectacionRespondida = {
+  pedidoId: string;
+  linea: string;
+  tramoIds: string[];
+  respuesta: RespuestaAlPedidoDeDesafectacion;
+};
+
+export type EventoDesafectacionRespondida = Evento<
+  "red-ferroviaria.desafectacion-respondida",
+  DatosDesafectacionRespondida
+>;
+
+/**
+ * Un tramo que deja el alcance de la concesión (REQ-RED-032): su última versión con la baja desde la fecha del acto,
+ * el pedido que lo originó (`null` si el Concedente desafectó por su cuenta, contrato 6.3.6 y 6.3.7) y el cambio.
+ */
+export type TramoDesafectado = TramoConcesionado & {
+  versionId: string;
+  pedidoId: string | null;
+  cambio: CambioConVigencia;
+};
+
+export type DatosTramoDesafectado = TramoDesafectado;
+
+export type EventoTramoDesafectado = Evento<"red-ferroviaria.tramo-desafectado", DatosTramoDesafectado>;
+
+/** Los km concesionados de una línea a una fecha: los tramos del alcance que rigen ese día (REQ-RED-001 y 032). */
+export type KmConcesionadosPorLinea = { linea: string; tramos: number; km: number };
 
 /** Un límite de la concesión (REQ-RED-007): un punto ramal + km con su tipo y la fuente que lo fija. */
 export type LimiteDeLaConcesion = {
@@ -578,7 +702,8 @@ export type DatosPasosANivelImportados = {
   /** SHA-256 del contenido del archivo. */
   huella: string;
   vigenteDesde: FechaCivil;
-  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  /** `referencias`: las filas de «eje de estación» de Urquiza, que no se cargan como PaN (desde T1-100). */
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; referencias: number };
   /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
   pasosNuevos: number;
 };
@@ -634,6 +759,32 @@ export type DatosAtributosDePasoANivelCambiados = {
 export type EventoAtributosDePasoANivelCambiados = Evento<
   "red-ferroviaria.atributos-de-paso-a-nivel-cambiados",
   DatosAtributosDePasoANivelCambiados
+>;
+
+/** Un campo fijo de un PaN que estaba «sin dato» y se completó (REQ-RED-013), con lo que había impreso el anexo. */
+export type DatoFijoCompletado = {
+  campo: CampoFijoDePaso;
+  valor: string;
+  /** El texto del anexo en ese campo (vacío si no imprimió nada). */
+  textoDelAnexo: string;
+};
+
+/**
+ * El completado de campos fijos de un PaN que quedaron «sin dato» (REQ-RED-013): una sola vez por campo, con el
+ * fundamento que lo respalda (el relevamiento o el acto); un valor ya cargado no se pisa.
+ */
+export type DatosFijosDePasoANivelCompletados = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  completados: DatoFijoCompletado[];
+  fundamento: string;
+};
+
+export type EventoDatosFijosDePasoANivelCompletados = Evento<
+  "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
+  DatosFijosDePasoANivelCompletados
 >;
 
 /**
@@ -808,7 +959,7 @@ export type CalificacionDeObraDeArte = CalificacionFechada & {
 /**
  * Una obra de arte (REQ-RED-017): ramal y km, lo que fija el anexo (cada campo su valor o «sin dato» con el texto),
  * si queda dentro o fuera de la concesión (REQ-RED-007), la fila del anexo de la que sale y la calificación vigente en
- * la fecha consultada (REQ-RED-018), o `null` si no tiene una hasta ese día.
+ * la fecha consultada (REQ-RED-018: la última anterior a ese día), o `null` si no tiene una anterior a ese día.
  */
 export type ObraDeArteDeLaRed = DatosDeObraDeArte & {
   obraDeArteId: string;
@@ -878,6 +1029,154 @@ export type EjeDelRamal = {
 export type DatosEjeRegistrado = EjeDelRamal;
 
 export type EventoEjeRegistrado = Evento<"red-ferroviaria.eje-registrado", DatosEjeRegistrado>;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Inventario de inicio (REQ-RED-022) y discrepancias del informe inicial (REQ-RED-023), desde T1-71.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Cuántos elementos de cada tipo congeló el inventario de inicio. */
+export type CantidadesDelInventario = Record<TipoDeElemento, number>;
+
+/**
+ * La red de una línea congelada al labrar el acta de TdP (REQ-RED-022; contrato 6.1.4 a 6.1.6 y 9.6.7): la fecha de la
+ * TdP, la referencia del acta, la huella SHA-256 del contenido (JSON canónico de `{ linea, fechaDeTdP, acta,
+ * elementos }`), cuántos elementos tiene, quién lo registró y cuándo.
+ */
+export type InventarioDeInicio = {
+  inventarioId: string;
+  linea: string;
+  fechaDeTdP: FechaCivil;
+  acta: string;
+  huella: string;
+  cantidades: CantidadesDelInventario;
+  autor: string;
+  registradoEn: string;
+};
+
+/** Lo que se congeló: la red de la línea que regía el día de la TdP, elemento por elemento. */
+export type ContenidoDelInventarioDeInicio = {
+  linea: string;
+  fechaDeTdP: FechaCivil;
+  acta: string;
+  elementos: ElementoDeLaRed[];
+};
+
+/** El inventario con su contenido y la huella recalculada sobre lo guardado (`coincide`: no cambió). */
+export type InventarioDeInicioCompleto = InventarioDeInicio & {
+  contenido: ContenidoDelInventarioDeInicio;
+  verificacion: { huellaRecalculada: string; coincide: boolean };
+};
+
+export type DatosInventarioDeInicioCongelado = InventarioDeInicio;
+
+export type EventoInventarioDeInicioCongelado = Evento<
+  "red-ferroviaria.inventario-de-inicio-congelado",
+  DatosInventarioDeInicioCongelado
+>;
+
+/** Dónde está un elemento: su tipo, su id, su clave y su ubicación por ramal y km. */
+export type UbicacionDelElemento = {
+  clave: string;
+  tipo: TipoDeElemento;
+  id: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+};
+
+/** Un atributo de un elemento que empeoró respecto del inventario de inicio, con el día desde el que rige peor. */
+export type AtributoEmpeorado = UbicacionDelElemento & {
+  atributo: string;
+  inicial: unknown;
+  actual: unknown;
+  desde: FechaCivil | null;
+};
+
+/**
+ * Una corrección del informe inicial que la comparación usa como valor inicial en lugar del valor del acta de TdP
+ * (contrato 6.1.4 a 6.1.6; circular 5, C125 (b)).
+ */
+export type CorreccionEnLaLineaDeBase = UbicacionDelElemento & {
+  atributo: string;
+  discrepanciaId: string;
+  valorDelActa: unknown;
+  valorRelevado: unknown;
+  relevadoEl: FechaCivil;
+};
+
+/**
+ * Una corrección del informe inicial que no entró en la línea de base y por qué: relevada después del plazo del
+ * informe inicial, hecha sobre un valor que no es el vigente (el del acta o el de la última corrección aplicada), con
+ * un valor que no se puede comparar o todavía sin la conformidad de BCyL o de la CNRT (ADR 0017, A + D).
+ */
+export type CorreccionNoAplicadaEnLaLineaDeBase = CorreccionEnLaLineaDeBase & { motivo: MotivoDeCorreccionNoAplicada };
+
+/** La comparación del inventario de inicio con la red a una fecha (REQ-RED-022; contrato 9.6.7; circular 5, C125). */
+export type ComparacionConElInventarioDeInicio = {
+  linea: string;
+  fecha: FechaCivil;
+  inventario: Pick<InventarioDeInicio, "inventarioId" | "fechaDeTdP" | "acta" | "huella">;
+  /** Los atributos peores que la línea de base: el acta de TdP con las correcciones del informe inicial encima. */
+  empeorados: AtributoEmpeorado[];
+  /** Las correcciones del informe inicial que reemplazaron un valor del acta en la línea de base. */
+  correcciones: CorreccionEnLaLineaDeBase[];
+  /** Las correcciones del informe inicial que no entraron en la línea de base, con su motivo, para el asesor. */
+  correccionesNoAplicadas: CorreccionNoAplicadaEnLaLineaDeBase[];
+  /** Los elementos del inventario que ya no rigen en la fecha (desafectados o dados de baja). */
+  sinVigencia: UbicacionDelElemento[];
+};
+
+/**
+ * Una discrepancia asentada para el informe inicial (REQ-RED-023; contrato 6.1.1, 6.1.3 y 6.1.5): una corrección de
+ * un dato del pliego (el valor vigente el día del relevamiento, el de la última corrección conforme si la hay, y el
+ * relevado) o una observación de estado, con la fuente del relevamiento, quién la cargó y cuándo.
+ */
+export type DiscrepanciaDelInformeInicial = UbicacionDelElemento & {
+  discrepanciaId: string;
+  linea: string;
+  tipoDeDiscrepancia: TipoDeDiscrepancia;
+  atributo: string | null;
+  valorOriginal: unknown;
+  valorNuevo: unknown;
+  /**
+   * En una corrección, `propuesta` hasta que se registra la conformidad de BCyL o de la CNRT (ADR 0017, A + D): solo
+   * una corrección `conforme` mueve la línea de base. `null` en una observación de estado.
+   */
+  estadoDeLaCorreccion: EstadoDeLaCorreccion | null;
+  observacion: string | null;
+  relevadoEl: FechaCivil;
+  fuente: FuenteDelRelevamiento;
+  autor: string;
+  registradoEn: string;
+};
+
+export type DatosDiscrepanciaRegistrada = DiscrepanciaDelInformeInicial;
+
+export type EventoDiscrepanciaRegistrada = Evento<
+  "red-ferroviaria.discrepancia-registrada",
+  DatosDiscrepanciaRegistrada
+>;
+
+/** El cierre del informe inicial de una línea: desde entonces, una discrepancia nueva está fuera de término. */
+export type CierreDelInformeInicial = {
+  cierreId: string;
+  linea: string;
+  cerradoEl: FechaCivil;
+  acta: string;
+  autor: string;
+  registradoEn: string;
+};
+
+export type DatosInformeInicialCerrado = CierreDelInformeInicial & { discrepancias: number };
+
+export type EventoInformeInicialCerrado = Evento<"red-ferroviaria.informe-inicial-cerrado", DatosInformeInicialCerrado>;
+
+/** El listado de discrepancias de una línea para el informe inicial, con el cierre si ya se registró. */
+export type DiscrepanciasDelInformeInicial = {
+  linea: string;
+  cierre: CierreDelInformeInicial | null;
+  discrepancias: DiscrepanciaDelInformeInicial[];
+};
 
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
@@ -1046,6 +1345,27 @@ export type PasoANivelCercano = {
   zonaUrbana: AtributosDelPaso["zonaUrbana"];
 };
 
+/** Un paso a nivel por su id, con la fecha de vigencia explícita (sin «ahora» implícito). */
+export type ConsultaDePasoANivel = {
+  /** El `pasoANivelId` de la red (el `cruceId` que registra sucesos). */
+  id: string;
+  /** AAAA-MM-DD: si el PaN regía ese día. */
+  fecha: FechaCivil;
+};
+
+/**
+ * Un paso a nivel por su id (REQ-RED-013 y REQ-RED-014; SUC lo usa para validar el cruce antes de publicar el cierre):
+ * su línea, ramal y km, y si regía en la fecha consultada. Un PaN dado de baja sigue existiendo, con `vigente: false`
+ * desde el día de su baja; también antes de que el listado lo cargara.
+ */
+export type PasoANivelPorId = SoloLectura<{
+  id: string;
+  linea: string;
+  ramal: string;
+  km: number;
+  vigente: boolean;
+}>;
+
 /**
  * Una obra de arte del ramal cerca de la ubicación consultada (REQ-RED-017), con su distancia sobre las progresivas, si
  * queda fuera de la concesión y la calificación vigente en la fecha (REQ-RED-018). Cada campo es su valor o «sin dato».
@@ -1163,6 +1483,13 @@ export interface ConsultasDeRed {
    * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
    */
   pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
+  /**
+   * Un paso a nivel por su id: su línea, ramal y km, y si regía en la fecha (REQ-RED-013 y REQ-RED-014; SUC lo usa
+   * para validar el cruce antes de publicar el cierre), o `null` si no existe (también si el id no tiene forma de id).
+   * Opcional en la interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()` siempre lo trae.
+   * Rechaza una fecha inválida (`ubicacion-invalida`).
+   */
+  pasoANivel?(conexion: Conexion, consulta: ConsultaDePasoANivel): Promise<PasoANivelPorId | null>;
   /**
    * Las obras de arte del ramal a menos de `distanciaKm` del km a la fecha (la distancia justa cuenta), de la más
    * cercana a la más lejana, con su tablero, su alcance y la calificación vigente ese día (REQ-RED-017 y REQ-RED-018).

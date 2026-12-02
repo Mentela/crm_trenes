@@ -130,7 +130,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde que se conoce el paso; 10.000 UP por paso vehicular no autorizado sin acciones legales iniciadas (anexo IV 5.3.3). Se trata el «cruce irregular» del SO-PE-001 como un paso no autorizado («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Cada cruce tiene condición legal (autorizado con su antecedente, no autorizado o sin dato); un paso vehicular no autorizado sin acción legal registrada (fecha, tipo y constancia) aparece en el listado de exposición con 10.000 UP; registrar la acción lo saca del listado; el cierre de un cruce irregular (REQ-SUC-032) lo da de baja con fecha y conserva su historia
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-015 · Autoridad vial de cada paso a nivel
 
@@ -202,7 +202,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al labrar el acta de TdP; sin multa propia (el escudo de los 2 primeros años depende de este registro)
 - Criterio de aceptación: Al registrar el acta de TdP se congela una versión de toda la red (tramos, situación, clases, velocidades, superestructura, PaN, OdA y sus calificaciones) con su huella; ningún cambio posterior la modifica y un intento de editarla falla; la comparación entre el inventario de inicio y la red vigente a una fecha lista, por elemento, qué atributo empeoró y desde cuándo
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-023 · Discrepancias para el informe inicial
 
@@ -211,7 +211,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición (120 días); sin multa, pero lo que no se asiente se pierde
 - Criterio de aceptación: Corregir un dato que vino del pliego deja el valor original, el nuevo, la fuente del relevamiento (acta, fotos con fecha y ubicación) y quién lo cargó; el listado de discrepancias por línea sale para el informe inicial; registrado el cierre del informe inicial, una nueva observación de estado sobre un elemento del inventario inicial se rechaza como fuera de término
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-024 · Eje georreferenciado de la red real
 
@@ -292,7 +292,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Respuesta del Concedente en 30 días corridos (6.3.4); sin multa propia
 - Criterio de aceptación: Un pedido de desafectación de un tramo con un pedido de Obra Adicional en curso se rechaza; el pedido abre un reloj de 30 días corridos para la respuesta del Concedente; una desafectación o afectación aprobada cambia el alcance (REQ-RED-001) desde la fecha del acto y conserva la historia; un tramo desafectado ya no se cuenta en los totales ni en la capa de la concesión desde esa fecha
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-033 · La red a una fecha
 

@@ -252,6 +252,11 @@ function enPasoANivel(s: SucesoParaExpediente): boolean {
   return s.pasoANivel !== null || Boolean(buscarSubtipo(s.categoria, s.subtipo)?.enPasoANivel);
 }
 
+/** SO-PE-001 V.3.3.2 a V.3.3.4: un accidente (no un incidente) en un paso a nivel o un cruce irregular. */
+export function accidenteEnPasoANivel(s: SucesoParaExpediente): boolean {
+  return s.clase === "accidente" && enPasoANivel(s);
+}
+
 /** Los documentos que exige el expediente del suceso, en orden. El cierre suma los suyos a los de la presentación. */
 export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Momento = "presentacion"): Requisito[] {
   const requisitos: Requisito[] = [];
@@ -279,7 +284,7 @@ export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Moment
   // SO-PE-001 V.2.1 y V.3.3.7-8: la denuncia se hace en todos los casos con terceros.
   if (s.conTerceros) exigir("denuncia", "Suceso con terceros");
   // SO-PE-001 V.3.3.2 a V.3.3.4: después de un accidente en un paso a nivel o cruce irregular, el relevamiento.
-  const accidenteEnPaso = s.clase === "accidente" && enPasoANivel(s);
+  const accidenteEnPaso = accidenteEnPasoANivel(s);
   if (accidenteEnPaso) exigir("relevamiento", "Accidente en un paso a nivel o cruce");
 
   if (momento === "cierre") {

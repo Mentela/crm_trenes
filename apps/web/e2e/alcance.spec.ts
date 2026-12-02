@@ -5,6 +5,9 @@ import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 // Selector de alcance línea › ramal (T0-33, docs/diseno/layout-panel.md §3 y §5): botón con línea y ramal que abre un
 // buscador con la lista (combobox + listbox), solo con lo que permite el login (REQ-PLA-006), recordado por usuario,
 // leído por las migas y las rutas. Cada test corre a 375 y 1280 px (playwright.config.ts).
+//
+// Acá el selector se prueba con lo que dice el token y la red ferroviaria sin responder: los ramales salen de los
+// claims y el selector dice por qué no hay listado. Con el listado de la red (T1-63, ADR 0014), red.spec.ts.
 
 const NORMAS_AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -29,7 +32,12 @@ async function sinScrollHorizontal(page: Page) {
 async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
   await conSesionIniciada(page, usuario);
   await page.route("**/api/salud", (ruta) => ruta.fulfill({ json: { estado: "ok" } }));
+  await page.route("**/api/red/ramales", (ruta) =>
+    ruta.fulfill({ status: 503, contentType: "application/problem+json", body: '{"status":503}' }),
+  );
 }
+
+const SIN_LISTADO = "No se pudieron cargar los ramales. El servidor no respondió. Probá de nuevo en un momento.";
 
 /** La barra con el selector: fija en escritorio; en el teléfono, el panel que abre «Menú». */
 async function barra(page: Page): Promise<Locator> {
@@ -49,8 +57,9 @@ const migas = (page: Page) => page.getByRole("navigation", { name: "Ruta de nave
 const habilitadas = (page: Page) => lista(page).locator('[role="option"]:not([aria-disabled="true"])');
 
 test("se elige línea con el teclado, lo leen las migas y la página, y se recuerda al recargar", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await ingresarComo(page, "concesionario");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   let lateral = await barra(page);
   const boton = disparador(lateral);
   await expect(boton).toHaveAccessibleName("Alcance: Todas las líneas Todos los ramales");
@@ -88,7 +97,7 @@ test("se elige línea con el teclado, lo leen las migas y la página, y se recue
   // La página y las migas leen el mismo alcance.
   await expect(page.getByRole("main")).toContainText("Va a mostrar lo de San Martín");
   if (!esTelefono(page)) {
-    await expect(migas(page).getByRole("listitem")).toHaveText(["San Martín", "Sucesos y emergencias"]);
+    await expect(migas(page).getByRole("listitem")).toHaveText(["San Martín", "Integración con el ERP"]);
   }
 
   await page.reload();
@@ -113,28 +122,25 @@ test("el buscador ignora tildes y dice cuando no encuentra nada", async ({ page 
   if (!esTelefono(page)) await expect(migas(page).getByRole("listitem").first()).toHaveText("Urquiza");
 });
 
-test("REQ-PLA-006: la CNRT ve las tres líneas y «Todos los ramales» deshabilitado con el motivo, sin ramales de ejemplo", async ({
+test("REQ-PLA-006: la CNRT ve las tres líneas y, sin el listado de la red, el motivo en lugar de ramales de ejemplo", async ({
   page,
 }) => {
   await ingresarComo(page, "cnrt");
   await page.goto("/");
   await disparador(await barra(page)).click();
   await expect(habilitadas(page)).toHaveText([/Todas las líneas/, /Belgrano/, /San Martín/, /Urquiza/]);
-  const ramales = lista(page).getByRole("option", { name: "Todos los ramales", exact: true });
-  await expect(ramales).toHaveAttribute("aria-disabled", "true");
-  await expect(ramales).toHaveAccessibleDescription(
-    "Los ramales de cada línea se eligen cuando esté cargada la red ferroviaria.",
-  );
+  // T0-33 dejaba «Todos los ramales» deshabilitado hasta que existiera el listado; desde T1-63 se pide a la red y,
+  // si no responde, el selector lo dice y ofrece reintentar.
+  await expect(lista(page).getByRole("option", { name: "Todos los ramales", exact: true })).toHaveCount(0);
+  await expect(buscador(page)).toHaveAccessibleDescription(SIN_LISTADO);
+  await expect(page.getByRole("dialog", { name: "Elegir alcance" }).getByRole("button")).toHaveText(["Reintentar"]);
   await expect(lista(page).getByText(/Ramal /)).toHaveCount(0);
-  // El deshabilitado no se elige (force: Playwright no hace clic en lo que está deshabilitado; una persona sí puede).
-  await ramales.click({ force: true });
-  await expect(lista(page)).toBeVisible();
   await sinViolacionesDeAxe(page);
 });
 
 test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal C3", async ({ page }) => {
   await ingresarComo(page, "subcontratista");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   const boton = disparador(await barra(page));
   await expect(boton).toHaveAccessibleName("Alcance: Belgrano Ramal C3");
   await boton.click();

@@ -38,9 +38,10 @@ async function activa(page: Page) {
 const grupos = (page: Page) => lista(page).getByRole("group");
 
 test("Ctrl+K abre el menú desde la página, Esc lo cierra y el foco vuelve a donde estaba", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await ingresarComo(page);
   await page.goto("/");
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   const enlace = page.getByRole("main").getByRole("link", { name: "Ver el panorama" });
   await enlace.focus();
 
@@ -144,6 +145,9 @@ test("sin resultados lo dice con lo buscado y sugiere qué probar", async ({ pag
 test("Recientes recuerda los últimos destinos, sin el de la pantalla, también al recargar", async ({ page }) => {
   await ingresarComo(page);
   await page.goto("/modulos/red");
+  // Desde T1-63 /modulos/red es la tira del ramal, que se carga recién al visitarla: la visita cuenta cuando la página
+  // llegó (antes, la ficha genérica del módulo estaba lista al terminar de cargar el documento).
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tira del ramal");
   await page.goto("/modulos/trafico");
   await page.goto("/");
   await page.keyboard.press("Control+k");
@@ -158,7 +162,7 @@ test("Recientes recuerda los últimos destinos, sin el de la pantalla, también 
 
 test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/modulos/sucesos");
+  await page.goto("/modulos/erp");
   await page.keyboard.press("Control+k");
   const alcance = lista(page).getByRole("group", { name: "Alcance" });
   await expect(alcance.getByRole("option", { name: /Todas las líneas/ })).toContainText("Actual");
@@ -178,6 +182,9 @@ test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
 test("REQ-PLA-006: la CNRT no ve acciones de escritura; el concesionario sí", async ({ page }) => {
   await ingresarComo(page, "cnrt");
   await page.goto("/modulos/sucesos");
+  // Desde T1-66 /modulos/sucesos es el tablero, que se carga recién al visitarlo: el menú se abre cuando la página llegó
+  // (antes, la ficha genérica del módulo estaba lista al terminar de cargar el documento).
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
   await page.keyboard.press("Control+k");
   await buscador(page).fill("nuevo registro");
   await expect(menu(page).getByRole("status")).toContainText("Sin resultados para «nuevo registro».");
@@ -186,6 +193,7 @@ test("REQ-PLA-006: la CNRT no ve acciones de escritura; el concesionario sí", a
 test("el concesionario tiene «Nuevo registro» del módulo en pantalla", async ({ page }) => {
   await ingresarComo(page, "concesionario");
   await page.goto("/modulos/sucesos");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tablero de sucesos");
   await page.keyboard.press("Control+k");
   await buscador(page).fill("nuevo registro");
   await expect(await activa(page)).toContainText("Nuevo registro en Sucesos y emergencias");

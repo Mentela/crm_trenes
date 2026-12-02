@@ -5,6 +5,7 @@ import {
   AVISO_POR_DEFECTO_DIAS,
   type ContenidoDeLineaDeBase,
   erroresDeActo,
+  estadoDelAviso,
   exigirActoPosible,
   huellaDeContenido,
   jsonCanonico,
@@ -92,6 +93,15 @@ describe("acto de la AC sobre una versión", () => {
     expect(futura.map((e) => e.campo)).toEqual(["fecha"]);
   });
 
+  it("REQ-AMB-003: el acto sobre una versión presentada no puede ser anterior a la presentación", () => {
+    const presentada = { ...contexto, presentadaEl: "2027-02-05" };
+    const antes = erroresDeActo({ resultado: "aprobada", fecha: "2027-02-04", referencia: "N" }, presentada);
+    expect(antes).toEqual([
+      { campo: "fecha", mensaje: "El acto no puede ser anterior a la presentación de la versión" },
+    ]);
+    expect(erroresDeActo({ resultado: "aprobada", fecha: "2027-02-05", referencia: "N" }, presentada)).toEqual([]);
+  });
+
   it("REQ-AMB-003: una versión ya aprobada u observada no recibe otro acto (409)", () => {
     expect(() => exigirActoPosible("congelada")).not.toThrow();
     expect(() => exigirActoPosible("presentada")).not.toThrow();
@@ -138,5 +148,23 @@ describe("reloj de la línea de base hasta la TdP", () => {
     const reloj = relojDeLaTdp({ tomaDePosesion: TDP, presentadaEn: null }, new Date("2026-12-01"));
     expect(TDP.getTime() - reloj.avisoDesde.getTime()).toBe(AVISO_POR_DEFECTO_DIAS * 86_400_000);
     expect(() => relojDeLaTdp({ tomaDePosesion: TDP, avisoDiasAntes: -1, presentadaEn: null }, TDP)).toThrow();
+  });
+});
+
+describe("aviso del reloj de la TdP", () => {
+  const reloj = (presentadaEn: Date | null, ahora: Date) =>
+    estadoDelAviso(relojDeLaTdp({ tomaDePosesion: TDP, avisoDiasAntes: 15, presentadaEn }, ahora));
+
+  it("REQ-AMB-004: una presentación después de la TdP no oculta el incumplimiento: el reloj avisa «vencido»", () => {
+    // Anexo IV 5.5: 5.000 UP por infracción y 1.000 UP por día sin subsanar; presentar tarde subsana, no borra la falta.
+    expect(reloj(new Date("2027-03-02T10:00:00-03:00"), new Date("2027-03-05"))).toBe("vencido");
+    expect(reloj(TDP, new Date("2027-03-05"))).toBe("vencido");
+  });
+
+  it("REQ-AMB-004: presentada a tiempo no avisa; sin presentar avisa «por vencer» y después «vencido»", () => {
+    expect(reloj(new Date("2027-02-20T10:00:00-03:00"), new Date("2027-03-05"))).toBeNull();
+    expect(reloj(null, new Date("2027-02-01"))).toBeNull();
+    expect(reloj(null, new Date("2027-02-20"))).toBe("por_vencer");
+    expect(reloj(null, new Date("2027-03-05"))).toBe("vencido");
   });
 });

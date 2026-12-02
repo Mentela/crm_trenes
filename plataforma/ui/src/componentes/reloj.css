@@ -81,6 +81,11 @@
   color: var(--tenue);
 }
 
+.reloj__estado {
+  font-weight: var(--peso-medio);
+  color: var(--trigo-tinta);
+}
+
 .reloj__pie {
   grid-column: 1 / -1;
   font-size: var(--texto-etiqueta);
@@ -142,6 +147,14 @@
 
 .reloj--compacto .reloj__cifra {
   font-size: var(--texto-dato);
+}
+
+/* La columna de la cifra compacta es angosta (0,7 × --cifra-ancho): la leyenda parte en renglones en vez de
+   desbordarla o pisar la cinta con la fuente de respaldo o el texto al 200 % (WCAG 2.2, 1.4.4 y 1.4.10, T1-193).
+   La cifra sigue en un renglón. */
+.reloj--compacto .reloj__cifra small {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* En el teléfono la cinta baja a su propio renglón, debajo del nombre. */

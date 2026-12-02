@@ -1,0 +1,899 @@
+/* Pantallas de sucesos: el aviso nuevo, un formulario largo que se completa bajo presión, en el escritorio del CCT o
+   con una mano en el teléfono. Todo valor sale de los tokens de @crm/ui (ADR 0010); el alto táctil de campos y
+   botones lo pone el propio sistema en pantallas táctiles o angostas. */
+
+/* ---------- Aviso nuevo ---------- */
+
+.sucesos-aviso {
+  display: grid;
+  gap: var(--esp-4);
+  margin-bottom: var(--esp-6);
+  grid-template-areas:
+    "problema"
+    "campos"
+    "lista"
+    "acciones";
+}
+
+.sucesos-aviso__problema {
+  grid-area: problema;
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-aviso__campos {
+  grid-area: campos;
+  display: grid;
+  gap: var(--esp-4);
+  min-width: 0;
+}
+
+.sucesos-aviso__lista {
+  grid-area: lista;
+  align-self: start;
+  padding: var(--esp-4) var(--esp-4-5);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-panel);
+  background: var(--superficie);
+}
+
+/* Las acciones quedan al alcance del pulgar: pegadas abajo mientras se recorre el formulario. */
+.sucesos-aviso__acciones {
+  grid-area: acciones;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  padding: var(--esp-3) 0;
+  border-top: var(--borde) solid var(--filete);
+  background: var(--fondo);
+}
+
+.sucesos-aviso__acciones > .boton {
+  flex: 1 1 auto;
+}
+
+.sucesos-aviso__acciones--fijas {
+  position: static;
+}
+
+@media (min-width: 960px) {
+  .sucesos-aviso {
+    grid-template-columns: minmax(0, 1fr) var(--ancho-aside);
+    grid-template-areas:
+      "problema problema"
+      "campos lista"
+      "acciones lista";
+    align-items: start;
+  }
+
+  .sucesos-aviso__lista {
+    position: sticky;
+    top: var(--esp-4);
+  }
+
+  .sucesos-aviso__acciones {
+    position: static;
+    border-top: 0;
+  }
+
+  .sucesos-aviso__acciones > .boton {
+    flex: 0 0 auto;
+  }
+}
+
+.sucesos-grilla {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ancho-columna-amplia)), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+/* Lo que va dentro de un panel, uno debajo del otro con el mismo aire. */
+.sucesos-pila {
+  display: grid;
+  gap: var(--esp-4);
+}
+
+.sucesos-grilla--cantidades {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sucesos-grupo {
+  display: grid;
+  gap: var(--esp-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* La hora con su atajo «Ahora» debajo, al alcance del pulgar. */
+.sucesos-hora {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--esp-1);
+}
+
+.sucesos-hora > .campo {
+  align-self: stretch;
+}
+
+.sucesos-seleccion {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.sucesos-texto-largo {
+  height: auto;
+  min-height: calc(var(--alto-campo) * 2);
+  padding-block: var(--esp-2);
+  resize: vertical;
+  line-height: var(--interlinea);
+}
+
+/* ---------- Casillas y sí o no ---------- */
+
+.sucesos-casillas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1) var(--esp-4);
+}
+
+.sucesos-opcion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  min-height: var(--area-tactil);
+  font-size: var(--texto-cuerpo);
+  color: var(--tinta);
+  cursor: pointer;
+}
+
+.sucesos-opcion input {
+  width: var(--icono);
+  height: var(--icono);
+  margin: 0;
+  accent-color: var(--accion);
+  cursor: pointer;
+}
+
+.sucesos-si-no {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sucesos-si-no__opciones {
+  display: flex;
+  gap: var(--esp-6);
+}
+
+/* ---------- Los once datos ---------- */
+
+.sucesos-datos {
+  display: grid;
+}
+
+.sucesos-dato {
+  padding: var(--esp-4) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-dato__grupo {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sucesos-dato:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-dato:last-child {
+  padding-bottom: 0;
+}
+
+.sucesos-dato__titulo {
+  display: flex;
+  align-items: baseline;
+  gap: var(--esp-2);
+  padding: 0;
+  margin-bottom: var(--esp-3);
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.sucesos-dato__numero,
+.sucesos-lista__numero {
+  min-width: var(--esp-6);
+  color: var(--tenue);
+  font-size: var(--texto-dato-chico);
+}
+
+.sucesos-no-aplica {
+  display: grid;
+  gap: var(--esp-2);
+}
+
+/* ---------- Estado de los once ---------- */
+
+.sucesos-lista__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  color: var(--tinta);
+}
+
+.sucesos-lista__resumen {
+  margin-top: var(--esp-1);
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-lista {
+  display: grid;
+  margin: var(--esp-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-lista__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-2);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-lista__enlace {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--esp-2);
+  min-width: 0;
+  min-height: var(--area-tactil);
+  color: var(--tinta-2);
+  text-decoration: none;
+}
+
+.sucesos-lista__item--falta .sucesos-lista__nombre {
+  color: var(--tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-lista__enlace:hover .sucesos-lista__nombre {
+  text-decoration: underline;
+}
+
+/* ---------- Resultado ---------- */
+
+.sucesos-resultado {
+  display: grid;
+  gap: var(--esp-4);
+  max-width: var(--medida-lectura);
+  padding: var(--esp-6);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-panel);
+  background: var(--superficie);
+}
+
+.sucesos-resultado__titulo {
+  font-size: var(--texto-titulo);
+  font-weight: var(--peso-fuerte);
+  color: var(--titulo);
+}
+
+.sucesos-resultado__datos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-3) var(--esp-6);
+  margin: 0;
+}
+
+.sucesos-resultado__datos dt {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-resultado__datos dd {
+  margin: var(--esp-1) 0 0;
+  font-size: var(--texto-cuerpo);
+  color: var(--tinta);
+}
+
+.sucesos-resultado__nota,
+.sucesos-resultado__faltantes {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--trigo-suave);
+  color: var(--trigo-tinta);
+}
+
+.sucesos-resultado__faltantes ul {
+  margin: var(--esp-2) 0 0;
+  padding-left: var(--esp-4-5);
+}
+
+/* ---------- Detalle del suceso ---------- */
+
+/* Una columna en el teléfono (los relojes primero); desde 1100 px, los datos y lo reservado pasan al costado. */
+.sucesos-detalle {
+  display: grid;
+  gap: var(--esp-6);
+  margin-bottom: var(--esp-18);
+}
+
+.sucesos-detalle__principal,
+.sucesos-detalle__lateral,
+.sucesos-detalle__pila {
+  display: grid;
+  gap: var(--esp-6);
+  min-width: 0;
+  align-content: start;
+}
+
+.sucesos-detalle__pila {
+  gap: var(--esp-4);
+}
+
+@media (min-width: 1100px) {
+  .sucesos-detalle {
+    grid-template-columns: minmax(0, 1fr) var(--ancho-aside);
+    align-items: start;
+  }
+}
+
+.sucesos-detalle__faltan {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--trigo-suave);
+  color: var(--trigo-tinta);
+}
+
+.sucesos-detalle__faltan ul {
+  margin: var(--esp-2) 0 0;
+  padding-left: var(--esp-4-5);
+}
+
+.sucesos-detalle__nota {
+  margin: 0;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+/* La mono es para datos: km, horas, códigos y cifras (DESIGN.md). */
+.sucesos-mono {
+  font-family: var(--fuente-mono);
+  font-size: var(--texto-dato);
+  letter-spacing: var(--tracking-dato);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ficha de datos: término arriba en etiqueta tenue y valor debajo, en renglones con filete. */
+.sucesos-ficha {
+  display: grid;
+  margin: 0;
+}
+
+.sucesos-ficha__fila {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-2-5) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-ficha__fila:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-ficha dt {
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+.sucesos-ficha dd {
+  margin: 0;
+  color: var(--tinta);
+  overflow-wrap: anywhere;
+}
+
+/* Las cuentas de lo reservado: término a la izquierda y cifra tabular a la derecha. */
+.sucesos-ficha--cuentas .sucesos-ficha__fila {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+
+.sucesos-ficha--cuentas dd {
+  text-align: right;
+}
+
+/* Relojes: renglones del reloj de @crm/ui, uno debajo del otro, con los descartados al pie. */
+.sucesos-relojes {
+  display: grid;
+  gap: var(--esp-4);
+}
+
+.sucesos-relojes__descartados {
+  display: grid;
+  gap: var(--esp-2);
+  margin: 0;
+  padding: var(--esp-3) 0 0;
+  border-top: var(--borde) solid var(--filete);
+  list-style: none;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-relojes__descartados li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-1) var(--esp-2);
+}
+
+.sucesos-relojes__nombre {
+  font-weight: var(--peso-medio);
+  color: var(--tinta-2);
+  text-decoration: line-through;
+}
+
+/* Avisos derivados: renglones con filete, el estado a la derecha y los teléfonos de la jurisdicción debajo. */
+.sucesos-avisos {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-avisos__aviso {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-avisos__aviso:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-avisos__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--esp-2);
+}
+
+.sucesos-avisos__nombre {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+  color: var(--tinta);
+}
+
+.sucesos-avisos__motivo {
+  margin: 0;
+  color: var(--tinta-2);
+}
+
+.sucesos-avisos__norma,
+.sucesos-relojes__norma,
+.sucesos-avisos__alternativo {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-avisos__contactos {
+  display: grid;
+  gap: var(--esp-1);
+  margin: var(--esp-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-avisos__contactos li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-3);
+}
+
+/* El teléfono es lo que se toca en la emergencia: área táctil completa y foco visible del sistema. */
+.sucesos-avisos__contactos a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--esp-2);
+  min-height: var(--area-tactil);
+  color: var(--accion-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-avisos__contactos a:hover {
+  color: var(--accion-hover);
+}
+
+/* ---------- Expediente del suceso ---------- */
+
+/* El enlace de vuelta al suceso: texto de acción con área táctil completa. */
+.sucesos-enlace {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--area-tactil);
+  color: var(--accion-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-enlace:hover {
+  color: var(--accion-hover);
+}
+
+/* El estado en una insignia y lo que quiere decir al lado, en una línea que baja si no entra. */
+.sucesos-expediente__estado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2);
+  margin: 0;
+  color: var(--tinta-2);
+}
+
+/* Una aclaración debajo de un dato: el detalle de un faltante, la descripción de una evidencia. */
+.sucesos-expediente__detalle {
+  display: block;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-detalle__faltan .sucesos-expediente__detalle {
+  color: inherit;
+}
+
+.sucesos-detalle__faltan p {
+  margin: 0;
+}
+
+.sucesos-detalle__faltan li + li {
+  margin-top: var(--esp-2);
+}
+
+.sucesos-expediente__causas {
+  margin: 0;
+  padding-left: var(--esp-4-5);
+}
+
+/* La región que anuncia la verificación existe siempre, así el lector de pantalla oye el resultado. */
+.sucesos-expediente__vivo:empty {
+  display: none;
+}
+
+/* El resultado de la verificación: verde si todas las huellas coinciden, rojo si alguna no (nunca solo el color: el
+   título lo dice). */
+.sucesos-verificacion {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+}
+
+.sucesos-verificacion p {
+  margin: 0;
+}
+
+.sucesos-verificacion--integra {
+  background: var(--regla-suave);
+  color: var(--regla-tinta);
+}
+
+.sucesos-verificacion--alterada {
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+}
+
+.sucesos-verificacion__titulo {
+  font-weight: var(--peso-fuerte);
+}
+
+/* Documentos y versiones: renglones con filete, el nombre y el formulario arriba, firmas y huella debajo. */
+.sucesos-documentos,
+.sucesos-versiones {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-documentos__documento,
+.sucesos-versiones__version {
+  display: grid;
+  gap: var(--esp-1);
+  padding: var(--esp-3) 0;
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-documentos__documento:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sucesos-versiones {
+  margin-top: var(--esp-2);
+  padding-left: var(--esp-4);
+  border-left: var(--borde-grueso) solid var(--filete);
+}
+
+.sucesos-documentos__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-3);
+}
+
+.sucesos-documentos__nombre {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+  color: var(--tinta);
+}
+
+.sucesos-documentos__version {
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-documentos__linea {
+  margin: 0;
+  color: var(--tinta-2);
+  overflow-wrap: anywhere;
+}
+
+.sucesos-documentos__pendiente {
+  margin: 0;
+  color: var(--trigo-tinta);
+  font-weight: var(--peso-medio);
+}
+
+/* ---------- Tablero de sucesos ---------- */
+
+/* Cada suceso es un renglón del informe con filete: número, estado y recurrencia arriba; lugar debajo; y sus relojes
+   como renglones compactos, cada uno con su estado en palabras e ícono a la izquierda. */
+.sucesos-tablero {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-tablero > li + li {
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-tablero__suceso {
+  display: grid;
+  gap: var(--esp-2);
+  padding: var(--esp-4) var(--esp-4-5);
+  min-width: 0;
+}
+
+.sucesos-tablero__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2);
+}
+
+.sucesos-tablero__numero {
+  margin: 0;
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-titulo);
+}
+
+.sucesos-tablero__enlace {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--alto-control-chico);
+  color: var(--tinta);
+  text-decoration: underline;
+  text-decoration-color: var(--filete-2);
+  text-underline-offset: var(--esp-1);
+}
+
+.sucesos-tablero__enlace:hover {
+  color: var(--accion-tinta);
+  text-decoration-color: currentColor;
+}
+
+.sucesos-tablero__lugar {
+  margin: 0;
+  font-size: var(--texto-leyenda);
+  color: var(--tenue);
+}
+
+.sucesos-tablero__relojes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-tablero__reloj {
+  display: grid;
+  grid-template-columns: var(--cifra-ancho) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--esp-3);
+  border-top: var(--borde) solid var(--filete);
+}
+
+/* El reloj ya va separado por el filete del renglón. */
+.sucesos-tablero__reloj .reloj {
+  padding-left: 0;
+  padding-right: 0;
+  border-top: 0;
+}
+
+.sucesos-tablero__exposicion {
+  grid-column: 2;
+  margin: 0 0 var(--esp-2);
+  font-size: var(--texto-leyenda);
+  color: var(--alerta-tinta);
+}
+
+.sucesos-tablero__desactualizado {
+  color: var(--trigo-tinta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-tablero__mas {
+  display: flex;
+  justify-content: center;
+  padding: var(--esp-4);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-icono {
+  width: var(--icono);
+  height: var(--icono);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icono-trazo);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* En el teléfono el estado va arriba del reloj y la exposición debajo, a todo el ancho. */
+@media (max-width: 639px) {
+  .sucesos-tablero__suceso {
+    padding: var(--esp-3) var(--esp-4);
+  }
+
+  .sucesos-tablero__reloj {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: var(--esp-2);
+  }
+
+  .sucesos-tablero__exposicion {
+    grid-column: 1;
+  }
+}
+
+/* ---------- Parte diario, registro semestral y plan de respuesta ---------- */
+
+/* El día del parte entre «Día anterior» y «Día siguiente»; en el teléfono, el campo arriba a todo el ancho. */
+.sucesos-dia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--esp-2);
+}
+
+.sucesos-dia__campo {
+  min-width: var(--ancho-ficha);
+}
+
+@media (max-width: 639px) {
+  .sucesos-dia__campo {
+    order: -1;
+    flex: 1 0 100%;
+  }
+
+  .sucesos-dia > .boton {
+    flex: 1 1 0;
+  }
+}
+
+/* Los cortes de vía: renglones con filete, el número del suceso arriba y el lugar y la duración debajo. */
+.sucesos-cortes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-cortes > li + li {
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-cortes__corte {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: var(--esp-2) 0;
+}
+
+/* Varios datos cortos en una celda, uno por renglón, sin viñetas. */
+.sucesos-renglones {
+  display: grid;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* El año de la capacitación, a la derecha del título del panel. */
+.sucesos-anio {
+  min-width: var(--ancho-minimo-columna);
+}
+
+/* ---------- Lectura de los datos reservados (T1-87) ---------- */
+
+.sucesos-reservados,
+.sucesos-reservados__motivo,
+.sucesos-reservados__leidos {
+  display: grid;
+  gap: var(--esp-4);
+  min-width: 0;
+}
+
+.sucesos-reservados__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+}
+
+.sucesos-reservados__titulo,
+.sucesos-reservados__grupo,
+.sucesos-reservados__nombre {
+  margin: 0;
+  color: var(--tinta);
+}
+
+.sucesos-reservados__grupo {
+  padding-top: var(--esp-3);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-reservados__lista {
+  display: grid;
+  gap: var(--esp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-reservados__item {
+  display: grid;
+  gap: var(--esp-2);
+  padding: var(--esp-3);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r);
+}
+
+.sucesos-reservados__nombre {
+  font-size: var(--texto-dato);
+  font-weight: var(--peso-medio);
+  overflow-wrap: anywhere;
+}

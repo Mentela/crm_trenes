@@ -22,6 +22,14 @@ beforeAll(async () => {
        congelada_por, conservar_hasta)
     values ('${VERSION}', 'concesionaria', 'belgrano', 1, repeat('a', 64), '{"puntos":[]}', 1, 0, 1, 'usuario:u',
       '2087-02-28');
+    -- La AC solo resuelve lo que se le presentó (T1-95): primero la presentación con su constancia.
+    insert into ambiente.presentaciones_ac
+      (id, empresa_id, objeto, linea, version_linea_base_id, numero, huella, presentada_en, medio, referencia,
+       registrada_por, conservar_hasta)
+    values ('pre_00000000-0000-4000-8000-000000000001', 'concesionaria', 'linea_de_base', 'belgrano', '${VERSION}', 1,
+      repeat('a', 64), '2027-01-20T10:00:00-03:00', 'mesa_de_entradas', 'Nota 0/27', 'usuario:u', '2087-02-28');
+    update ambiente.versiones_linea_base set estado = 'presentada', presentada_en = '2027-01-20T10:00:00-03:00'
+      where id = '${VERSION}';
     insert into ambiente.actos_ac_linea_base
       (id, empresa_id, linea, version_id, resultado, fecha, referencia, registrado_por, conservar_hasta)
     values ('${ACTO}', 'concesionaria', 'belgrano', '${VERSION}', 'observada', '2027-02-01', 'Nota 1/27', 'usuario:u',

@@ -69,4 +69,68 @@ export function validarClave(clave: string): void {
   }
 }
 
+/**
+ * Archivos empaquetados que acepta solo el almacén de exportaciones (ADR 0015). Igual que con TIPOS, el tipo
+ * declarado no alcanza: el contenido trae la firma del formato en su desplazamiento.
+ */
+export const EMPAQUETADOS = {
+  // Cabecera POSIX ustar: "ustar" en el byte 257 del primer bloque (también lo escribe GNU tar).
+  "application/x-tar": { desplazamiento: 257, firma: [0x75, 0x73, 0x74, 0x61, 0x72] },
+  "application/zip": { desplazamiento: 0, firma: [0x50, 0x4b, 0x03, 0x04] }, // PK\3\4
+} as const satisfies Record<string, { desplazamiento: number; firma: readonly number[] }>;
+
+export type TipoEmpaquetado = keyof typeof EMPAQUETADOS;
+
+export function validarTipoEmpaquetado(tipo: string): asserts tipo is TipoEmpaquetado {
+  if (!Object.hasOwn(EMPAQUETADOS, tipo)) {
+    throw new ErrorDeDominio({
+      codigo: "tipo-no-permitido",
+      titulo: "Tipo de archivo no permitido",
+      estado: 415,
+      detalle: `El tipo ${tipo} no está permitido`,
+      errores: [{ campo: "tipo", mensaje: `Tipos permitidos: ${Object.keys(EMPAQUETADOS).join(", ")}` }],
+    });
+  }
+}
+
+/** Valida la firma con el comienzo del archivo (alcanza con los primeros 262 bytes). */
+export function validarFirmaEmpaquetado(tipo: TipoEmpaquetado, inicio: Uint8Array): void {
+  const { desplazamiento, firma } = EMPAQUETADOS[tipo];
+  if (!firma.every((byte, i) => inicio[desplazamiento + i] === byte)) {
+    throw new ErrorDeDominio({
+      codigo: "contenido-no-coincide",
+      titulo: "El contenido no corresponde al tipo declarado",
+      estado: 415,
+      detalle: `El archivo no es un ${tipo} válido`,
+    });
+  }
+}
+
+/**
+ * Prefijo reservado al almacén de exportaciones (ADR 0015): objetos sin bloqueo, cifrados y con vencimiento. El
+ * almacén común no sube, lee ni firma esas claves, y el de exportaciones no toca ninguna otra.
+ */
+export const PREFIJO_EXPORTACIONES = "exportaciones/";
+
+const claveDeOtroAlmacen = (clave: string, almacen: string) =>
+  new ErrorDeDominio({
+    codigo: "clave-de-otro-almacen",
+    titulo: "La clave no pertenece a este almacén",
+    estado: 400,
+    detalle: `La clave ${clave} no se puede usar en el almacén ${almacen}`,
+    errores: [{ campo: "clave", mensaje: `El almacén ${almacen} no acepta esta clave` }],
+  });
+
+/** Clave del almacén común: válida y fuera de exportaciones/. */
+export function validarClaveComun(clave: string): void {
+  validarClave(clave);
+  if (clave.startsWith(PREFIJO_EXPORTACIONES)) throw claveDeOtroAlmacen(clave, "de evidencias");
+}
+
+/** Clave del almacén de exportaciones: válida y dentro de exportaciones/. */
+export function validarClaveDeExportacion(clave: string): void {
+  validarClave(clave);
+  if (!clave.startsWith(PREFIJO_EXPORTACIONES)) throw claveDeOtroAlmacen(clave, "de exportaciones");
+}
+
 export const huellaSha256 = (contenido: Uint8Array): string => createHash("sha256").update(contenido).digest("hex");

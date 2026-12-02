@@ -4,7 +4,7 @@ titulo: Sucesos: plantillas versionadas del parte diario y del registro semestra
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-37, T1-38, T1-39, T1-40]
+depende: [T1-37, T1-38, T1-39, T1-40, T1-142, T1-145]
 requisitos: [REQ-SUC-014, REQ-SUC-015, REQ-SUC-018]
 requiere_humano: true
 ---
@@ -16,6 +16,7 @@ Emitir el parte diario y el registro semestral con plantillas versionadas de `@c
 ## Criterio de aceptación
 
 - Los campos y el orden del registro salen de una plantilla versionada; cambiarla no altera los ya emitidos, que se regeneran idénticos con su versión.
+- El PDF del parte diario se arma con el contenido corregido por T1-142 (sin el tope de 1000 sucesos abiertos, con la forma que eligió: paginado o novedades del día separadas de los abiertos anteriores) y el registro con la fila al corte de T1-142.
 - Regenerar el registro con la misma versión y corte da el mismo archivo (huella igual).
 - El envío del parte y del registro queda con hora y constancia (huella del archivo) y cumple sus relojes y la alerta de día sin parte.
 - Las rutas por suceso carga el suceso en el caso de uso y llama `exigir(usuario, accion, { tipo: "suceso", id, empresa, linea, ramal })` antes de leer o escribir y los listados filtran con `filtroDeAlcance`, como T1-22, con un test donde un usuario de otra empresa recibe 404.
@@ -33,4 +34,5 @@ Emitir el parte diario y el registro semestral con plantillas versionadas de `@c
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por T1-139 (revisión de la PR #162): depende de T1-142 (contenido del parte sin tope, fila del registro al corte, plazo de remisión) y de T1-145 (el worker corre la alerta del día sin parte y el reloj de remisión), para que el cierre de REQ-SUC-014 y REQ-SUC-018 quede en la última tarea.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

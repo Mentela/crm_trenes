@@ -1,4 +1,4 @@
-import { Boton, ProveedorAlcance, puedeEscribir, textoDeMiga, useAlcance, useUsuario } from "@crm/ui";
+import { Boton, puedeEscribir, textoDeMiga, useAlcance, useUsuario } from "@crm/ui";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +11,7 @@ import { anchoDeRuta, type Coincidencia, migasDeRuta } from "../logica/migas.ts"
 import { textoDelPie } from "../logica/pie.ts";
 import { EstadoDeConexion } from "../pwa/avisos.tsx";
 import { colaDeLaWeb } from "../pwa/cola.ts";
+import { AvisoDeRolNoHabilitado } from "../sesion/AvisoDeRolNoHabilitado.tsx";
 import { HojaDeAtajos } from "./Ayuda.tsx";
 import { Cabecera } from "./Cabecera.tsx";
 import { Lateral } from "./Lateral.tsx";
@@ -23,6 +24,7 @@ import {
   teclaDeComando,
 } from "./lateral.ts";
 import { MenuDeComandos } from "./MenuDeComandos.tsx";
+import { AlcanceConLaRed } from "./ramales.tsx";
 import { useTema } from "./tema.ts";
 import "./shell.css";
 
@@ -95,15 +97,16 @@ function useRecientes(ruta: string): string[] {
  * Marco tipo panel (docs/diseno/layout-panel.md): barra lateral a todo el alto con la identidad de previ, colapsable
  * a una columna de íconos (⌘B / Ctrl+B, recordada en el navegador); cabecera fina con migas, búsqueda y hora
  * oficial; contenido de lectura o completo según la ruta. En el teléfono la barra abre como panel (`<dialog>`).
- * Solo se monta con sesión (guarda en rutas.tsx). El alcance elegido (línea › ramal) vive en `ProveedorAlcance`: lo
+ * Solo se monta con sesión (guarda en rutas.tsx). El alcance elegido (línea › ramal) vive en `ProveedorAlcance`, con
+ * los ramales de la red como catálogo (`AlcanceConLaRed`, ADR 0014): lo
  * leen el selector de la barra, las migas y las rutas. El menú de comandos (⌘K / Ctrl+K o «Buscar…») ofrece los
  * destinos, el alcance y las acciones del marco más las que registren los módulos (comandos/registro.ts).
  */
 export function Shell() {
   return (
-    <ProveedorAlcance>
+    <AlcanceConLaRed>
       <Marco />
-    </ProveedorAlcance>
+    </AlcanceConLaRed>
   );
 }
 
@@ -186,6 +189,7 @@ function Marco() {
           comandosAbierto={comandosAbierto}
           alAbrirComandos={() => setComandosAbierto(true)}
         />
+        <AvisoDeRolNoHabilitado />
         <EstadoDeConexion cola={colaDeLaWeb} />
         <main id="contenido" className="marco__contenido" data-ancho={ancho} tabIndex={-1}>
           <Outlet />

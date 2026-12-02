@@ -428,3 +428,191 @@ describe("alcance por ramal derivado de la red (ADR 0009 §4)", () => {
     expect(respuesta.statusCode).toBe(200);
   });
 });
+
+describe("rutas de administración y de datos reservados", () => {
+  const AHORA = new Date("2026-11-28T12:00:00.000Z");
+  const concesionario = USUARIOS_DE_EJEMPLO.concesionario;
+  const conRoles = (base: Usuario, ...roles: Usuario["roles"]): Usuario => ({
+    ...base,
+    roles: [...base.roles, ...roles],
+  });
+  const verificarConEmpresa = () =>
+    crearVerificador({
+      emisor: EMISOR,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: "concesionaria",
+    });
+
+  async function crearAppReservada(auditar?: (c: ConsultaAuditable) => Promise<void>) {
+    auditadas = [];
+    const instancia = Fastify();
+    instancia.setErrorHandler((error, request, reply) => {
+      const problema = aProblema(error, { instance: request.url.split("?")[0] ?? request.url });
+      reply.status(problema.status).type("application/problem+json").send(problema);
+    });
+    await instancia.register(identidad, {
+      verificar: verificarConEmpresa(),
+      auditarConsulta:
+        auditar ??
+        (async (consulta) => {
+          auditadas.push(consulta);
+        }),
+      reloj: relojFijo(AHORA),
+    });
+    // Técnico 9.2.6: la exportación completa al final de la concesión.
+    instancia.get(
+      "/exportacion",
+      { config: { permiso: { rol: "administracion", recurso: "exportacion" } } },
+      async () => ({ todo: "la concesión" }),
+    );
+    instancia.post(
+      "/exportacion",
+      { config: { permiso: { rol: "administracion", accion: "escribir", recurso: "exportacion" } } },
+      async () => ({ ok: true }),
+    );
+    // Ley 25.326: datos personales protegidos, que igual se limitan por empresa, línea y ramal.
+    instancia.get<{ Params: { ramal: string } }>(
+      "/testigos/:ramal",
+      { config: { permiso: { rol: "datos_reservados", recurso: "testigo" } } },
+      async (request) => {
+        exigir(usuarioDe(request), "leer", {
+          tipo: "Testigo",
+          id: "t-1",
+          empresa: "concesionaria",
+          linea: "belgrano",
+          ramal: request.params.ramal,
+        });
+        return { id: "t-1", nombre: "dato-reservado" };
+      },
+    );
+    app = instancia;
+    return instancia;
+  }
+
+  const pedir = async (instancia: FastifyInstance, usuario: Usuario, url: string, method: "GET" | "POST" = "GET") =>
+    instancia.inject({ method, url, headers: conToken(await emisor.tokenDe(usuario)) });
+
+  it("una ruta de administración responde 403 a cualquier usuario sin ese rol", async () => {
+    const instancia = await crearAppReservada();
+    for (const usuario of [...Object.values(USUARIOS_DE_EJEMPLO), conRoles(concesionario, "datos_reservados")]) {
+      const respuesta = await pedir(instancia, usuario, "/exportacion");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.headers["content-type"]).toContain("application/problem+json");
+      expect(respuesta.body).not.toContain("la concesión");
+    }
+    expect(auditadas.filter((a) => a.motivo === "administracion")).toHaveLength(0);
+  });
+
+  it("un token válido con un rol reservado no habilitado responde 403 rol-reservado-no-habilitado, sin pedir otro token", async () => {
+    // Contrato en plataforma/ui/SPEC.md (T1-113): 403 problem+json con `codigo` en la raíz y sin WWW-Authenticate,
+    // así la web no lo toma como sesión vencida.
+    const instancia = await crearAppReservada();
+    const casos = [
+      conRoles(concesionario, "administracion", "subcontratista"),
+      conRoles(USUARIOS_DE_EJEMPLO.operador, "datos_reservados"),
+    ];
+    for (const usuario of casos) {
+      const respuesta = await pedir(instancia, usuario, "/exportacion?pagina=2");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.headers["content-type"]).toContain("application/problem+json");
+      expect(respuesta.headers["www-authenticate"]).toBeUndefined();
+      expect(respuesta.json()).toMatchObject({
+        status: 403,
+        codigo: "rol-reservado-no-habilitado",
+        instance: "/exportacion",
+      });
+      expect(respuesta.body).not.toContain("la concesión");
+    }
+    expect(auditadas).toHaveLength(0);
+  });
+
+  it("con el rol de administración y el que permite la acción, responde", async () => {
+    const instancia = await crearAppReservada();
+    const administrador = conRoles(concesionario, "administracion");
+    expect((await pedir(instancia, administrador, "/exportacion")).statusCode).toBe(200);
+    expect((await pedir(instancia, administrador, "/exportacion", "POST")).statusCode).toBe(200);
+  });
+
+  it("el rol de administración solo, sin un rol que permita la acción, responde 403", async () => {
+    const instancia = await crearAppReservada();
+    const soloAdministracion: Usuario = { ...concesionario, roles: ["administracion"] };
+    expect((await pedir(instancia, soloAdministracion, "/exportacion")).statusCode).toBe(403);
+  });
+
+  it("una ruta de datos reservados responde 403 sin ese rol, también al administrador", async () => {
+    const instancia = await crearAppReservada();
+    for (const usuario of [...Object.values(USUARIOS_DE_EJEMPLO), conRoles(concesionario, "administracion")]) {
+      const respuesta = await pedir(instancia, usuario, "/testigos/C3");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.body).not.toContain("dato-reservado");
+    }
+  });
+
+  it("quien tiene datos reservados sigue limitado a su empresa, línea y ramal", async () => {
+    const instancia = await crearAppReservada();
+    const reservado: Usuario = {
+      ...conRoles(concesionario, "datos_reservados"),
+      alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: ["C3"] },
+    };
+    expect((await pedir(instancia, reservado, "/testigos/C3")).statusCode).toBe(200);
+    const fuera = await pedir(instancia, reservado, "/testigos/C14");
+    expect(fuera.statusCode).toBe(404);
+    expect(fuera.body).not.toContain("dato-reservado");
+  });
+
+  it("cada uso de una ruta de administración o de datos reservados queda auditado con usuario, ruta y hora", async () => {
+    const instancia = await crearAppReservada();
+    const usuario = conRoles(concesionario, "administracion", "datos_reservados");
+    await pedir(instancia, usuario, "/exportacion?desde=2020");
+    await pedir(instancia, usuario, "/exportacion", "POST");
+    await pedir(instancia, usuario, "/testigos/C3");
+    expect(auditadas).toEqual([
+      expect.objectContaining({
+        usuario: expect.objectContaining({ id: usuario.id }),
+        metodo: "GET",
+        ruta: "/exportacion",
+        url: "/exportacion",
+        recurso: "exportacion",
+        motivo: "administracion",
+        momento: AHORA,
+      }),
+      expect.objectContaining({ metodo: "POST", ruta: "/exportacion", motivo: "administracion", momento: AHORA }),
+      expect.objectContaining({ ruta: "/testigos/:ramal", motivo: "datos_reservados", momento: AHORA }),
+    ]);
+  });
+
+  it("si la auditoría falla, la ruta reservada no responde los datos", async () => {
+    const instancia = await crearAppReservada(async () => {
+      throw new Error("auditoría caída");
+    });
+    const respuesta = await pedir(instancia, conRoles(concesionario, "administracion"), "/exportacion");
+    expect(respuesta.statusCode).toBe(500);
+    expect(respuesta.body).not.toContain("la concesión");
+  });
+
+  it("una consulta de la CNRT sigue auditada como consulta de la CNRT", async () => {
+    const instancia = await crearApp();
+    await instancia.inject({
+      method: "GET",
+      url: "/sucesos/C14",
+      headers: conToken(await emisor.tokenDe(USUARIOS_DE_EJEMPLO.cnrt)),
+    });
+    expect(auditadas).toEqual([expect.objectContaining({ motivo: "consulta-cnrt", momento: expect.any(Date) })]);
+  });
+
+  it("solo se exigen por nombre los roles reservados: otro rol o una acción inválida lanzan al registrar", async () => {
+    const instancia = await crearAppReservada();
+    const raros = [
+      { rol: "concesionario", recurso: "x" },
+      { rol: "cnrt", recurso: "x" },
+      { rol: "administracion", recurso: "" },
+      { rol: "administracion", accion: "borrar", recurso: "x" },
+    ];
+    raros.forEach((permiso, i) => {
+      expect(() => instancia.get(`/raro-${i}`, { config: { permiso: permiso as never } }, async () => ({}))).toThrow(
+        /permiso/,
+      );
+    });
+  });
+});

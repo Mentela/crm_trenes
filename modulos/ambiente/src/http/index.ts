@@ -59,6 +59,7 @@ import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
 import { registrarRutasDePasivosDetectados } from "./pasivosDetectados.ts";
 import { registrarRutasDePedidosYExportacion } from "./pedidos.ts";
+import { registrarRutasDePresentaciones } from "./presentaciones.ts";
 import { registrarRutasDeRemediaciones } from "./remediaciones.ts";
 import { registrarRutasDeResiduosYGestionSocial } from "./residuos.ts";
 
@@ -316,7 +317,8 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           summary: "Registra el acto de la AC que aprueba u observa la versión (REQ-AMB-003)",
           description:
             "Solo así la versión pasa a «aprobada» u «observada», con la fecha del acto (no anterior al congelamiento " +
-            "ni futura). Una vez por versión: una observada se corrige con una versión nueva.",
+            "ni a la presentación, ni futura). Solo sobre una versión presentada a la AC por el CRM (409 " +
+            "`version-sin-presentar`). Una vez por versión: una observada se corrige con una versión nueva.",
           tags: TAGS,
           params: parametroId,
           body: nuevoActo,
@@ -340,5 +342,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
     registrarRutasDeResiduosYGestionSocial(app, dependencias);
     // Pedidos de información de la AC con su reloj y exportación de los antecedentes con sus huellas (T1-54).
     registrarRutasDePedidosYExportacion(app, dependencias);
+    // Presentación a la AC con fecha y constancia de la línea de base y del SGAS (T1-78).
+    registrarRutasDePresentaciones(app, dependencias);
   };
 }
