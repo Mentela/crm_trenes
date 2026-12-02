@@ -170,7 +170,7 @@ const datoReservado = (maxLength: number, description: string) =>
   ({
     type: ["string", "null"],
     maxLength,
-    description: `${description}. Reservado: no sale por ninguna ruta`,
+    description: `${description}. Reservado: solo sale por la lectura auditada con el rol de datos reservados`,
   }) as const;
 
 export const nuevaPersona = {

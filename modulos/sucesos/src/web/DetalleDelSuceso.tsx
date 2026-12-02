@@ -3,7 +3,8 @@
 // los relojes con su norma, el más comprometido primero (técnico 8.3; contrato 7.6.4 y 24.3.1); los avisos derivados
 // (contrato 7.6.1.1 y 7.6.1.2); la normalización (contrato 7.6.4.1; anexo IV 5.2) y el convenio de pasajeros (anexo 4 de los PBCP).
 // Al costado, los datos del suceso y cuántos datos reservados hay: testigos, víctimas, lesiones, pedidos de informe y
-// descargos son datos personales (Ley 25.326) y acá solo se cuentan; su lectura auditada es otra pantalla (T1-87).
+// descargos son datos personales (Ley 25.326) y acá se cuentan; solo quien tiene el rol `datos_reservados` los ve,
+// diciendo para qué, con la lectura auditada de `LecturaReservada.tsx` (T1-87).
 // Cada sección carga, falla y se reintenta sola: un aviso que no llega no tapa los relojes.
 import {
   Cargando,
@@ -20,6 +21,7 @@ import {
   RelojDePlazo,
   Tabla,
   useAhora,
+  useUsuario,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -43,6 +45,7 @@ import {
   tipoDeContacto,
   ubicacionDe,
 } from "./detalle.ts";
+import { LecturaReservada } from "./LecturaReservada.tsx";
 import { RUTA_DE_SUCESOS } from "./modelo.ts";
 import { Fila, mensajeDe, PROHIBIDO, Seccion, sePuedeReintentar } from "./secciones.tsx";
 
@@ -437,6 +440,8 @@ function DatosDelSuceso({ suceso }: { suceso: SucesoDelDetalle }) {
 // --- Datos reservados ---------------------------------------------------------------------------------------------
 
 function Reservados({ ruta, cliente }: PropsDeSeccion) {
+  // Esconder el botón es comodidad: la API vuelve a exigir el rol y el alcance del suceso (ADR 0004).
+  const conElRol = useUsuario()?.roles.includes("datos_reservados") ?? false;
   const opciones = { cliente, prohibido: PROHIBIDO };
   const personas = useQuery({
     queryKey: ["sucesos", ruta, "personas", "cantidad"],
@@ -491,10 +496,18 @@ function Reservados({ ruta, cliente }: PropsDeSeccion) {
     <Panel titulo="Datos reservados" detalle="Ley 25.326">
       <div className="sucesos-detalle__pila">
         {cuerpo}
-        <p className="sucesos-detalle__nota">
-          Son datos personales reservados (Ley 25.326): esta pantalla solo dice cuántos hay, nunca quiénes son ni qué
-          declararon.
-        </p>
+        {conElRol ? (
+          <p className="sucesos-detalle__nota">
+            Son datos personales reservados (Ley 25.326). Con tu rol podés verlos diciendo para qué: cada consulta queda
+            en la auditoría.
+          </p>
+        ) : (
+          <p className="sucesos-detalle__nota">
+            Son datos personales reservados (Ley 25.326): esta pantalla solo dice cuántos hay, nunca quiénes son ni qué
+            declararon.
+          </p>
+        )}
+        {conElRol && <LecturaReservada ruta={ruta} cliente={cliente} />}
       </div>
     </Panel>
   );
