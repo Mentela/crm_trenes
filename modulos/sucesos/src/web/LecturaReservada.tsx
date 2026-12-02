@@ -2,7 +2,8 @@
 // tiene el rol `datos_reservados` (esconderlo es comodidad: la API vuelve a exigir el rol y el alcance). Pide el motivo,
 // que queda en la auditoría, y muestra testigos, víctimas, lesiones, los documentos reservados y los pedidos de informe
 // con sus descargos. Lo leído vive solo en el estado de este componente: no pasa por TanStack Query ni por ninguna
-// caché, y se va al ocultarlo o al salir de la página.
+// caché, y se va al ocultarlo, al salir de la página o al pasar a otro suceso (el detalle lo monta con `key` por suceso;
+// una respuesta que llega después de desmontarlo se descarta).
 import { Boton, EstadoError, type Pedir } from "@crm/ui";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { CampoDeTextoLargo } from "./comun.tsx";
@@ -33,6 +34,14 @@ export function LecturaReservada({ ruta, cliente }: Props) {
   const [leyendo, setLeyendo] = useState(false);
   const raiz = useRef<HTMLDivElement>(null);
   const volverAlBoton = useRef(false);
+  // REQ-SUC-024: si se pasó a otro suceso mientras se leía, la respuesta no se muestra (ni bajo el suceso nuevo).
+  const montado = useRef(true);
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+    };
+  }, []);
 
   // El foco sigue a la tarea: al pedir el motivo, al campo; al mostrar los datos, a su título; al ocultarlos, al botón.
   useEffect(() => {
@@ -64,6 +73,7 @@ export function LecturaReservada({ ruta, cliente }: Props) {
     setError(null);
     setLeyendo(true);
     const r = await leerDatosReservados(ruta, limpio, cliente);
+    if (!montado.current) return;
     setLeyendo(false);
     if (r.ok) {
       setMotivo("");

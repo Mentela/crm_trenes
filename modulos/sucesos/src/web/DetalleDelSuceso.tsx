@@ -507,7 +507,9 @@ function Reservados({ ruta, cliente }: PropsDeSeccion) {
             declararon.
           </p>
         )}
-        {conElRol && <LecturaReservada ruta={ruta} cliente={cliente} />}
+        {/* La key por suceso: el router no vuelve a montar la página al cambiar `$id`, y lo leído de un suceso no puede
+            quedar bajo el encabezado de otro (REQ-SUC-024; Ley 25.326). */}
+        {conElRol && <LecturaReservada key={ruta} ruta={ruta} cliente={cliente} />}
       </div>
     </Panel>
   );

@@ -3,6 +3,7 @@
 import type { UsuarioWeb } from "@crm/ui";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import DetalleDelSuceso from "./DetalleDelSuceso.tsx";
 import type { DatosReservados } from "./datosReservados.ts";
@@ -170,6 +171,19 @@ const abrir = (r: Responder = responder(), quien?: UsuarioWeb) =>
 
 const titulo = () => screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0007" });
 const region = (nombre: string) => screen.getByRole("region", { name: nombre });
+
+/** El detalle con un botón que cambia `params.id` sin desmontarlo, como hace el router al navegar entre sucesos. */
+function Navegable({ cliente }: { cliente: Parameters<typeof DetalleDelSuceso>[0]["cliente"] }) {
+  const [id, setId] = useState("suc_2");
+  return (
+    <>
+      <button type="button" onClick={() => setId(id === "suc_1" ? "suc_2" : "suc_1")}>
+        Cambiar de suceso
+      </button>
+      <DetalleDelSuceso params={{ id }} ahora={AHORA} cliente={cliente} />
+    </>
+  );
+}
 
 afterEach(cleanup);
 
@@ -592,5 +606,64 @@ describe("detalle del suceso: lectura de los datos reservados", () => {
     const alerta = await within(region("Datos reservados")).findByRole("alert");
     expect(alerta.textContent).toContain("Tu usuario no tiene el rol de datos reservados");
     expect(within(region("Datos reservados")).queryByRole("heading", { name: "Personas" })).toBeNull();
+  });
+
+  describe("al pasar a otro suceso sin salir de la página", () => {
+    // El router no vuelve a montar la página cuando cambia `$id`: si el otro suceso ya está en la caché, el detalle
+    // sigue montado y solo cambian los parámetros. Lo leído de un suceso no puede quedar bajo el encabezado de otro.
+    const OTRO = "/api/sucesos/suc_2";
+    const SUCESO_2 = sucesoDeEjemplo({ id: "suc_2", numero: "LB-2026-0008" });
+    /** Responde los dos sucesos: el 2 con su propio encabezado y las mismas secciones que el 1. */
+    const dosSucesos = (lectura: () => Response | Promise<Response> = () => json(LEIDOS)): Responder => {
+      const delPrimero = responder({ [LECTURA]: lectura });
+      return (pedido) => {
+        if (pedido.ruta === OTRO) return json(SUCESO_2);
+        if (!pedido.ruta.startsWith(`${OTRO}/`)) return delPrimero(pedido);
+        return delPrimero({ ...pedido, ruta: BASE + pedido.ruta.slice(OTRO.length) });
+      };
+    };
+
+    const abrirNavegable = (r: Responder) => montar((cliente) => <Navegable cliente={cliente} />, r, TODO, CON_ROL);
+    const cambiar = (usuario: ReturnType<typeof userEvent.setup>) =>
+      usuario.click(screen.getByRole("button", { name: "Cambiar de suceso" }));
+
+    it("REQ-SUC-024: lo leído de un suceso se va al pasar a otro que ya estaba en la caché y vuelve el botón", async () => {
+      abrirNavegable(dosSucesos());
+      const usuario = userEvent.setup();
+      // Primero el suceso 2, para que quede en la caché; después el 1, donde se leen los datos reservados.
+      await screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0008" });
+      await cambiar(usuario);
+      await leerConMotivo();
+      expect(await within(region("Datos reservados")).findByRole("heading", { name: "Personas" })).toBeTruthy();
+      expect(region("Datos reservados").textContent).toContain("María Testigo");
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      const reservados = region("Datos reservados");
+      expect(reservados.textContent).not.toContain("María Testigo");
+      expect(reservados.textContent).not.toContain("Datos reservados leídos");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+    });
+
+    it("REQ-SUC-024: si la lectura llega después de pasar a otro suceso, no se muestra bajo ese suceso", async () => {
+      let entregar: (r: Response) => void = () => {};
+      const tardia = new Promise<Response>((resolver) => {
+        entregar = resolver;
+      });
+      abrirNavegable(dosSucesos(() => tardia));
+      const usuario = userEvent.setup();
+      await screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0008" });
+      await cambiar(usuario);
+      await leerConMotivo();
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      entregar(json(LEIDOS));
+      const reservados = region("Datos reservados");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(reservados.textContent).not.toContain("María Testigo");
+      expect(reservados.textContent).not.toContain("Datos reservados leídos");
+    });
   });
 });
