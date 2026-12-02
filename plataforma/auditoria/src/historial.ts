@@ -11,7 +11,11 @@
 // - Ley 25.326, art. 4 y 5 (finalidad y consentimiento): de un registro de un pedido de otra autoridad no sale el
 //   motivo ni los datos de quien lo pidió. Tampoco su `huella` ni el `huellaAnterior` del registro que lo sigue en
 //   la cadena: son SHA-256 sin sal sobre un contenido que sale casi entero, y un motivo previsible se confirmaría
-//   probando valores (revisión de la PR #214, decidido por delegación de Lorenzo el 2026-12-02, sin ADR). Ojo:
+//   probando valores (revisión de la PR #214, decidido por delegación de Lorenzo el 2026-12-02, sin ADR). No
+//   alcanza (pendiente de decisión humana, revisión sobre 87c50d0): el registro siguiente sale con su `huella`, que
+//   es SHA-256(huella del depurado + su contenido), así que un motivo previsible todavía se confirma calculando
+//   huella(N) y huella(N+1) y comparándola con la publicada. Cerrarlo pide no devolver huellas posteriores a un
+//   depurado o un compromiso con clave (ADR). Ojo:
 //   `comprobarRegistro` no sirve para que una autoridad verifique la cadena: devuelve el registro completo (con
 //   motivo, solicitante y huella), no audita y dice si una huella candidata coincide. Es de uso interno y no se
 //   expone a una autoridad; una verificación para terceros (solo el estado, auditada y con tope) es otra tarea.
