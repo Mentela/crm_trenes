@@ -6,7 +6,12 @@
 // La identidad de los ocupantes (dato personal, Ley 25.326) entra al informe solo por `identidadesDeOcupantes` de T1-88:
 // con el rol `datos_reservados`, el motivo y una entrada de auditoría por ocupación leída. Sin el rol, el informe no se
 // genera (403). El informe guardado no la lleva: vive solo en `bienes.ocupantes`, y el documento para el Concedente la
-// vuelve a leer por la misma función.
+// vuelve a leer por la misma función. En los dos casos se piden solo las ocupaciones de los bienes del informe, de su
+// empresa (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133).
+//
+// Contrato 6.3.5 (T1-133): el cierre fija cada bien con la línea y la clase que tenía al cerrar
+// (`bienes.bienes_de_informe_conjunto`): la observación lo busca por el bien, así que cambiarlo de línea o de clase no
+// le devuelve la oportunidad de observar.
 //
 // Autorización por recurso (contrato 7.2.10.2): el informe es de una empresa y una línea, sin ramal (quien está
 // restringido a algunos ramales no lo cierra ni lo ve); el cierre toma la empresa del usuario; leer por id carga el
@@ -105,6 +110,14 @@ export async function armarContenido(trx: Trx, empresa: string, linea: string): 
   });
 }
 
+/** Lo que el informe pide leer de los ocupantes: su empresa, su línea, sus bienes y sus ocupaciones (T1-133). */
+const delInforme = (informe: { empresaId: string; linea: string }, bienes: readonly BienDelInformeCerrado[]) => ({
+  empresa: informe.empresaId,
+  linea: informe.linea,
+  bienIds: bienes.map((b) => b.bienId),
+  ocupacionIds: bienes.flatMap((b) => b.ocupaciones.map((o) => o.id)),
+});
+
 /** El documento para el Concedente: cada ocupación del informe con la identidad leída por T1-88. */
 function conIdentidades(informe: InformeConjunto, identidades: IdentidadDeOcupante[]): InformeConjunto {
   const porOcupacion = new Map(identidades.map((i) => [i.ocupacionId, i.identidad]));
@@ -164,12 +177,13 @@ export async function cerrarInformeConjunto(
     if (await candadoDelInforme(trx, empresa, linea)) {
       throw conflicto(`El informe conjunto de la línea ${linea} ya está cerrado: es uno solo (contrato 6.1.1)`);
     }
-    // Contrato 6.1.2 iii: la identidad de los ocupantes entra solo por la lectura auditada de T1-88 (rol y motivo).
+    const bienes = await armarContenido(trx, empresa, linea);
+    // Contrato 6.1.2 iii: la identidad de los ocupantes entra solo por la lectura auditada de T1-88 (rol y motivo), y
+    // solo la de los bienes de este informe (Ley 25.326, art. 4).
     const identidades = await identidadesDeOcupantes({ ...deps, db: trx }, usuario, {
-      linea,
+      ...delInforme({ empresaId: empresa, linea }, bienes),
       motivo: pedido.motivo,
     });
-    const bienes = await armarContenido(trx, empresa, linea);
     validarCierreDelInforme(bienes);
 
     const id = nuevoId("inc");
@@ -186,6 +200,14 @@ export async function cerrarInformeConjunto(
         cerrado_por: actorDe(usuario),
         cerrado_en: ahora,
       })
+      .execute();
+    // Contrato 6.3.5: la única oportunidad de observar es la del bien que entró al informe, con la línea y la clase que
+    // tiene hoy (el informe lleva solo transferidos, 6.1.1); si después cambian, el bien sigue cerrado.
+    await trx
+      .insertInto("bienes.bienes_de_informe_conjunto")
+      .values(
+        bienes.map((b) => ({ informe_id: id, bien_id: b.bienId, empresa_id: empresa, linea, clase: "transferido" })),
+      )
       .execute();
     const informe = (await leerPorId(trx, id)) as InformeConjunto;
     const { contenido: _, ...resumen } = informe;
@@ -235,7 +257,10 @@ export async function documentoDelInformeConjunto(
     const informe = await leerPorId(trx, id);
     if (!informe) throw noEncontrado(TIPO, id);
     exigir(usuario, "leer", recursoDelInforme(informe));
-    const identidades = await identidadesDeOcupantes({ ...deps, db: trx }, usuario, { linea: informe.linea, motivo });
+    const identidades = await identidadesDeOcupantes({ ...deps, db: trx }, usuario, {
+      ...delInforme(informe, informe.contenido.bienes),
+      motivo,
+    });
     return conIdentidades(informe, identidades);
   });
 }

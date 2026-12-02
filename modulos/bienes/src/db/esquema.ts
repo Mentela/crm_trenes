@@ -3,6 +3,12 @@
 import type { ColumnType } from "kysely";
 
 type Fija<T> = ColumnType<T, T, never>;
+
+/**
+ * T1-135: una foto es una intención de carga hasta que el almacén guarda su archivo; `fallida` si la conciliación
+ * encuentra que el archivo no llegó (no ocupa la huella ni el tope).
+ */
+export type EstadoDeFoto = "pendiente" | "guardada" | "fallida";
 type Instante = ColumnType<Date, Date | string, Date | string>;
 /** Se escribe solo en el alta (puede faltar) y nunca en un UPDATE: el origen en los anexos (REQ-BIE-002). */
 type DelAlta<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -124,6 +130,17 @@ export type TablasDeBienes = {
     cerrado_por: Fija<string>;
     cerrado_en: Fija<Date | string>;
   };
+  /**
+   * T1-133 (contrato 6.3.5): cada bien de un informe cerrado, con la línea y la clase que tenía al cierre. No cambia ni
+   * se borra.
+   */
+  "bienes.bienes_de_informe_conjunto": {
+    informe_id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    clase: Fija<string>;
+  };
   /** REQ-BIE-005: una observación del concesionario sobre el estado de un bien transferido. No cambia. */
   "bienes.observaciones": {
     id: Fija<string>;
@@ -149,6 +166,14 @@ export type TablasDeBienes = {
     registrada_en: Fija<Date | string>;
     /** El orden de carga: lo pone la base. */
     secuencia: ColumnType<string, never, never>;
+    /** T1-135: el archivo en el almacén (nulos en las fotos de antes, que eran solo metadatos). */
+    archivo_clave: ColumnType<string | null, string, never>;
+    /** La versión que devolvió el almacén: se completa una sola vez, al pasar a `guardada`. */
+    archivo_version: ColumnType<string | null, never, string>;
+    tipo: ColumnType<string | null, string, never>;
+    tamano: ColumnType<string | null, number, never>;
+    /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
+    estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
   };
   /** REQ-BIE-006: el inventario inicial firmado en el Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
   "bienes.inventarios_iniciales": {

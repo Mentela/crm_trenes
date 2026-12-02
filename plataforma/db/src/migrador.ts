@@ -132,6 +132,26 @@ function faltantes({ archivos, porClave }: Plan, registradas: MigracionAplicada[
 
 const sinContenido = ({ esquema, nombre, huella }: Archivo): MigracionAplicada => ({ esquema, nombre, huella });
 
+const VERSION = /^\d{4}$/;
+const versionDe = (nombre: string) => nombre.slice(0, 4);
+
+/**
+ * Qué archivos de `plan` entran con el tope por esquema `hasta`. Cada tope tiene que ser la versión de una migración
+ * de ese esquema: un error de tipeo no puede migrar de más ni de menos sin avisar.
+ */
+function filtroDeTope(plan: Plan, hasta: Readonly<Record<string, string>>): (archivo: Archivo) => boolean {
+  for (const [esquema, version] of Object.entries(hasta)) {
+    const existe =
+      VERSION.test(version) && plan.archivos.some((a) => a.esquema === esquema && versionDe(a.nombre) === version);
+    if (!existe) {
+      throw new ErrorDeMigracion(`${esquema}: el tope "${version}" no es la versión NNNN de una de sus migraciones`);
+    }
+  }
+  // `Object.hasOwn`: un esquema que se llame como una propiedad heredada (`constructor`) no tiene tope.
+  return (archivo) =>
+    !Object.hasOwn(hasta, archivo.esquema) || versionDe(archivo.nombre) <= (hasta[archivo.esquema] ?? "");
+}
+
 /** Crea el registro de migraciones y los helpers de permisos (otorgamientos.ts) si todavía no existen. */
 async function prepararRegistro(cliente: pg.PoolClient) {
   await cliente.query(`
@@ -162,9 +182,17 @@ async function prepararRegistro(cliente: pg.PoolClient) {
 export async function migrar(
   pool: pg.Pool,
   fuentes: FuenteDeMigraciones[],
-  opciones: { avisar?: (aviso: string) => void } = {},
+  opciones: {
+    avisar?: (aviso: string) => void;
+    /**
+     * Solo para pruebas (`BaseDePrueba.migrar`, T1-183): por esquema, la última versión (`NNNN`) a aplicar, inclusive.
+     * Las aplicadas se verifican igual todas. El migrador de la API y el worker no lo pasan.
+     */
+    hasta?: Readonly<Record<string, string>>;
+  } = {},
 ): Promise<MigracionAplicada[]> {
   const plan = await planDe(fuentes);
+  const dentroDelTope = filtroDeTope(plan, opciones.hasta ?? {});
 
   const cliente = await pool.connect();
   try {
@@ -172,7 +200,7 @@ export async function migrar(
     try {
       await prepararRegistro(cliente);
       const aplicadas: MigracionAplicada[] = [];
-      for (const archivo of faltantes(plan, await registradasEn(cliente, plan.esquemas))) {
+      for (const archivo of faltantes(plan, await registradasEn(cliente, plan.esquemas)).filter(dentroDelTope)) {
         await aplicar(cliente, archivo);
         aplicadas.push(sinContenido(archivo));
       }

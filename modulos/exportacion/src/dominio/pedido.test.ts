@@ -9,6 +9,8 @@ import {
   esEstadoDelPedido,
   puedePasar,
   validarCuatroOjos,
+  validarMotivoDeRechazo,
+  validarNuevoPedido,
   validarTransicion,
 } from "./pedido.ts";
 
@@ -113,5 +115,48 @@ describe("cuatro ojos sin variantes del id (T1-166)", () => {
 
   it("REQ-PLA-011: otra persona sigue pudiendo resolver aunque su id difiera solo en mayúsculas de otro", () => {
     expect(() => validarCuatroOjos(pedido, { usuarioId: "usuario:anabel", empresaId: "concesionaria" })).not.toThrow();
+  });
+});
+
+describe("datos del pedido y del rechazo (T1-148)", () => {
+  it("REQ-PLA-011: un pedido lleva si incluye los reservados y un motivo; el alcance, por omisión, es la exportación completa", () => {
+    expect(validarNuevoPedido({ incluyeReservados: true, motivo: "  Entrega a la CNRT  " })).toEqual({
+      alcance: "completa",
+      incluyeReservados: true,
+      motivo: "Entrega a la CNRT",
+    });
+    expect(validarNuevoPedido({ alcance: "completa", incluyeReservados: false, motivo: "Prueba" })).toMatchObject({
+      incluyeReservados: false,
+    });
+  });
+
+  it("REQ-PLA-011: un pedido sin motivo, sin decir si incluye los reservados o con otro alcance da 422 con todos los campos", () => {
+    expect(() => validarNuevoPedido({ alcance: "parcial", motivo: "   " })).toThrow(
+      expect.objectContaining({
+        codigo: "pedido-invalido",
+        estado: 422,
+        errores: [
+          { campo: "alcance", mensaje: expect.any(String) },
+          { campo: "incluyeReservados", mensaje: expect.any(String) },
+          { campo: "motivo", mensaje: expect.any(String) },
+        ],
+      }),
+    );
+    expect(() => validarNuevoPedido({ incluyeReservados: true, motivo: "x".repeat(2001) })).toThrow(
+      expect.objectContaining({ errores: [{ campo: "motivo", mensaje: expect.any(String) }] }),
+    );
+  });
+
+  it("REQ-PLA-011: el rechazo lleva su motivo, sin espacios al borde y hasta 2000 caracteres", () => {
+    expect(validarMotivoDeRechazo("  No corresponde todavía ")).toBe("No corresponde todavía");
+    for (const motivo of [undefined, null, "", "   ", "x".repeat(2001)]) {
+      expect(() => validarMotivoDeRechazo(motivo), String(motivo)).toThrow(
+        expect.objectContaining({
+          codigo: "motivo-obligatorio",
+          estado: 422,
+          errores: [{ campo: "motivo", mensaje: expect.any(String) }],
+        }),
+      );
+    }
   });
 });

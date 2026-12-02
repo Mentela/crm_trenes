@@ -3,6 +3,8 @@
 // `@crm/red`; la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`. `ConsultasDeRed` es una implementación en memoria de la interfaz (ADR 0009 §2): el dueño
 // prueba la suya contra la base.
 import path from "node:path";
+import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
@@ -78,6 +80,31 @@ export const USUARIOS = {
   }),
   /** Solo el rol reservado: no da acceso por sí solo (T1-86). */
   soloReservado: usuario("u-solo-reservado", "concesionaria", ["datos_reservados"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /**
+   * T1-133: de la concesionaria, con el rol reservado y alcance también sobre otra empresa. El informe que cierra es
+   * el de su empresa: no lee ni audita ocupantes de la otra.
+   */
+  reservadoDosEmpresas: usuario("u-reservado-dos", "concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["concesionaria", "otra-concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /**
+   * T1-133: de otra empresa, con el rol reservado y alcance también sobre la concesionaria. Su token no pasa el
+   * verificador de `apps/api` (T1-86: los roles reservados son de la concesionaria); el caso de uso igual cierra solo
+   * el informe de su empresa.
+   */
+  reservadoOtraEmpresa: usuario("u-reservado-otra", "otra-concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["otra-concesionaria", "concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** T1-133: un contratista de otra empresa con alcance de escritura sobre los bienes de la concesionaria. */
+  contratista: usuario("u-contratista", "contratista-sa", ["subcontratista"], {
     empresas: ["concesionaria"],
     lineas: SIN_RESTRICCION,
     ramales: SIN_RESTRICCION,
@@ -203,12 +230,32 @@ function normalizar(error: unknown): unknown {
 }
 
 /**
+ * T1-135: un almacén con bloqueo de objetos sobre el MinIO real de `@crm/archivos/pruebas` (ADR 0006: nunca mocks),
+ * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos.
+ */
+export async function levantarAlmacenDePrueba(): Promise<{ almacen: Almacen; detener(): Promise<void> }> {
+  const s3 = await levantarS3DePrueba();
+  const almacen = crearAlmacen(
+    configuracionDesdeEntorno({
+      ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+      ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+      ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+      ARCHIVOS_S3_BUCKET: "crm-pruebas-bienes",
+      ARCHIVOS_RETENCION_DIAS: "1",
+    }),
+  );
+  await almacen.prepararBucket();
+  return { almacen, detener: () => s3.detener() };
+}
+
+/**
  * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
- * red de mentira, si el test necesita otra (por omisión, `TRAMOS`).
+ * red de mentira, si el test necesita otra (por omisión, `TRAMOS`). `almacen` y `tamanoMaximoDeArchivo`: los del
+ * módulo (T1-135); sin almacén, cargar fotos da 503.
  */
 export async function prepararEntorno(
   inicio = "2027-03-01T12:00:00-03:00",
-  opciones: { tramos?: readonly TramoDePrueba[] } = {},
+  opciones: { tramos?: readonly TramoDePrueba[]; almacen?: Almacen; tamanoMaximoDeArchivo?: number } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
@@ -231,7 +278,13 @@ export async function prepararEntorno(
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
-  const dependencias: DependenciasDeBienes = { db, consultasDeRed: red.implementacion, reloj };
+  const dependencias: DependenciasDeBienes = {
+    db,
+    consultasDeRed: red.implementacion,
+    reloj,
+    ...(opciones.almacen ? { almacen: opciones.almacen } : {}),
+    ...(opciones.tamanoMaximoDeArchivo ? { tamanoMaximoDeArchivo: opciones.tamanoMaximoDeArchivo } : {}),
+  };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {

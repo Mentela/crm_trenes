@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { avisarInformeConjunto } from "../aplicacion/index.ts";
+import { avisarInformeConjunto, cerrarInformeConjunto, documentoDelInformeConjunto } from "../aplicacion/index.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
@@ -27,55 +27,108 @@ const INFORMES = "/bienes/informes-conjuntos";
 const IDENTIDAD = "María Esther Duarte, DNI 30111222";
 const MOTIVO = "Cierre del informe inicial de Belgrano (contrato 6.1)";
 
-async function pedir(usuario: Usuario | null, metodo: "GET" | "POST", url: string, cuerpo?: unknown) {
-  return entorno.app.inject({
+async function pedir(usuario: Usuario | null, metodo: "GET" | "POST", url: string, cuerpo?: unknown, en = entorno) {
+  return en.app.inject({
     method: metodo,
     url,
-    headers: usuario ? { authorization: `Bearer ${await entorno.token(usuario)}` } : {},
+    headers: usuario ? { authorization: `Bearer ${await en.token(usuario)}` } : {},
     ...(cuerpo === undefined ? {} : { payload: cuerpo as object }),
   });
 }
 
-async function crear(url: string, cuerpo: Record<string, unknown>, usuario: Usuario = USUARIOS.concesionario) {
-  const respuesta = await pedir(usuario, "POST", url, cuerpo);
+async function crear(
+  url: string,
+  cuerpo: Record<string, unknown>,
+  usuario: Usuario = USUARIOS.concesionario,
+  en = entorno,
+) {
+  const respuesta = await pedir(usuario, "POST", url, cuerpo, en);
   expect(respuesta.statusCode, respuesta.body).toBe(201);
   return respuesta.json();
 }
 
-const bien = (cambios: Record<string, unknown> = {}) =>
-  crear(INVENTARIO, {
-    clase: "transferido",
-    linea: "belgrano",
-    tipo: "estacion",
-    descripcion: "Estación del km 20",
-    ramal: "c3",
-    km: 20,
-    ...cambios,
-  });
+const bien = (cambios: Record<string, unknown> = {}, usuario: Usuario = USUARIOS.concesionario, en = entorno) =>
+  crear(
+    INVENTARIO,
+    {
+      clase: "transferido",
+      linea: "belgrano",
+      tipo: "estacion",
+      descripcion: "Estación del km 20",
+      ramal: "c3",
+      km: 20,
+      ...cambios,
+    },
+    usuario,
+    en,
+  );
 
-const relevar = (bienId: string, existencia: "verificada" | "faltante" = "verificada") =>
-  crear(RELEVAMIENTOS, {
-    bienId,
-    existencia,
-    ...(existencia === "verificada" ? { estadoFisico: "Regular", estadoJuridico: "Dominio del Estado nacional" } : {}),
-    fecha: "2027-03-05",
-    responsable: "Ana Pérez (CNRT)",
-  });
+const relevar = (
+  bienId: string,
+  existencia: "verificada" | "faltante" = "verificada",
+  usuario: Usuario = USUARIOS.concesionario,
+  en = entorno,
+) =>
+  crear(
+    RELEVAMIENTOS,
+    {
+      bienId,
+      existencia,
+      ...(existencia === "verificada"
+        ? { estadoFisico: "Regular", estadoJuridico: "Dominio del Estado nacional" }
+        : {}),
+      fecha: "2027-03-05",
+      responsable: "Ana Pérez (CNRT)",
+    },
+    usuario,
+    en,
+  );
+
+/** Un inmueble con una ocupación cuyo ocupante se guarda reservado. */
+async function inmuebleOcupado(cambios: Record<string, unknown>, usuario: Usuario, en = entorno) {
+  const { id: bienId } = await bien(
+    { tipo: "inmueble", descripcion: "Terreno aledaño a la vía", km: 30, ...cambios },
+    usuario,
+    en,
+  );
+  const ocupada = await crear(
+    OCUPACIONES,
+    {
+      bienId,
+      zona: { tramo: { ramal: "c3", kmDesde: 30, kmHasta: 30.1 } },
+      caracter: "usurpacion",
+      ocupante: `${IDENTIDAD} (${usuario.id})`,
+    },
+    usuario,
+    en,
+  );
+  return { bienId, ocupacionId: ocupada.id as string };
+}
 
 const cerrar = (usuario: Usuario, linea = "belgrano", motivo = MOTIVO) =>
   pedir(usuario, "POST", INFORMES, { linea, motivo });
 
-async function auditoria(recurso: string) {
+async function auditoria(recurso: string, en = entorno) {
   const { rows } = await sql<{ accion: string; actor: string; despues: unknown }>`
     select accion, actor, despues from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
-    entorno.dbAdmin,
+    en.dbAdmin,
   );
   return rows;
 }
 
 /** Las lecturas auditadas de la identidad de un ocupante (T1-88), sin el alta de la ocupación. */
-const lecturas = async (ocupacionId: string) =>
-  (await auditoria(`bienes.ocupante/${ocupacionId}`)).filter((r) => r.accion === "leer");
+const lecturas = async (ocupacionId: string, en = entorno) =>
+  (await auditoria(`bienes.ocupante/${ocupacionId}`, en)).filter((r) => r.accion === "leer");
+
+/** Las lecturas auditadas de identidades de ocupantes que hizo un usuario. */
+async function lecturasDe(usuario: Usuario, en = entorno) {
+  const { rows } = await sql<{ recurso: string }>`
+    select recurso from auditoria.registro
+     where accion = 'leer' and recurso like 'bienes.ocupante/%' and actor = ${`usuario:${usuario.id}`}`.execute(
+    en.dbAdmin,
+  );
+  return rows.map((r) => r.recurso);
+}
 
 async function informesGuardados() {
   const { rows } = await sql<{ n: number }>`select count(*)::int as n from bienes.informes_conjuntos`.execute(
@@ -118,9 +171,7 @@ describe("cierre del informe conjunto de Belgrano", () => {
         texto: "El techo está caído: no sirve para el servicio",
         datoDelAnexo: { campo: "estado", valor: "Bueno" },
         pideDesafectacion: true,
-        fotos: [
-          { huella: "f".repeat(64), nombre: "techo.jpg", autor: "Ana Pérez", capturadaEn: "2027-03-08T09:00:00Z" },
-        ],
+        // Sin fotos: desde T1-135 van al almacén, que este entorno no tiene (las prueba `observaciones.test.ts`).
       })
     ).id;
     // Un bien de Urquiza sin relevar no traba el cierre de Belgrano.
@@ -271,6 +322,16 @@ describe("autorización por empresa y línea", () => {
     const ajeno = await pedir(USUARIOS.otraEmpresa, "GET", INFORMES);
     expect(ajeno.json()).toEqual({ informes: [], siguiente: null });
     expect((await pedir(USUARIOS.otraEmpresa, "GET", `${INFORMES}/${informe?.id}`)).statusCode).toBe(404);
+    // Su documento: por la ruta le falta el rol reservado (403); con el rol, el caso de uso responde 404 sin leer nada.
+    expect(
+      (await pedir(USUARIOS.otraEmpresa, "POST", `${INFORMES}/${informe?.id}/documento`, { motivo: "Consulta" }))
+        .statusCode,
+    ).toBe(403);
+    const otraConRol: Usuario = { ...USUARIOS.otraEmpresa, roles: ["concesionario", "datos_reservados"] };
+    await expect(
+      documentoDelInformeConjunto(entorno.dependencias, otraConRol, informe?.id ?? "", "Consulta"),
+    ).rejects.toMatchObject({ estado: 404 });
+    expect(await lecturasDe(otraConRol)).toEqual([]);
     // Restringidos a un ramal o a otra línea: el informe es de toda la línea.
     expect((await pedir(USUARIOS.subcontratistaC3, "GET", INFORMES)).json().informes).toEqual([]);
     expect((await pedir(USUARIOS.subcontratistaC3, "GET", `${INFORMES}/${informe?.id}`)).statusCode).toBe(404);
@@ -284,11 +345,34 @@ describe("autorización por empresa y línea", () => {
   it("REQ-BIE-003: el cierre toma la empresa del usuario y rechaza una línea fuera de su alcance", async () => {
     const fuera = await pedir(USUARIOS.reservadoUrquiza, "POST", INFORMES, { linea: "belgrano", motivo: MOTIVO });
     expect(fuera.statusCode).toBe(404);
-    // Otra empresa sin bienes transferidos en la línea: no hay informe que cerrar (y nunca toca el de la concesionaria).
-    const { rows } = await sql<{ empresa_id: string }>`select empresa_id from bienes.informes_conjuntos`.execute(
-      entorno.dbAdmin,
-    );
-    expect(rows).toEqual([{ empresa_id: "concesionaria" }]);
+
+    // Un usuario de otra empresa con el rol reservado y alcance también sobre la concesionaria. Por la API su token no
+    // pasa (T1-86: los roles reservados son de la concesionaria); el caso de uso igual cierra solo lo de su empresa.
+    const usuario = USUARIOS.reservadoOtraEmpresa;
+    const porRuta = await pedir(usuario, "POST", INFORMES, { linea: "belgrano", motivo: MOTIVO });
+    expect(porRuta.statusCode).toBe(403);
+    const deLaConcesionaria = async () =>
+      (
+        await sql<{ id: string; contenido: unknown }>`
+          select id, contenido from bienes.informes_conjuntos where empresa_id = 'concesionaria'`.execute(
+          entorno.dbAdmin,
+        )
+      ).rows;
+    const antes = await deLaConcesionaria();
+
+    // Sin bienes transferidos propios en la línea: no hay informe que cerrar, aunque la concesionaria tenga los suyos.
+    await expect(
+      cerrarInformeConjunto(entorno.dependencias, usuario, { linea: "belgrano", motivo: MOTIVO }),
+    ).rejects.toMatchObject({ estado: 422, codigo: "informe-sin-bienes" });
+
+    const { id: propio } = await bien({ descripcion: "Estación de otra concesionaria" }, USUARIOS.otraEmpresa);
+    await relevar(propio, "verificada", USUARIOS.otraEmpresa);
+    const cerrado = await cerrarInformeConjunto(entorno.dependencias, usuario, { linea: "belgrano", motivo: MOTIVO });
+    expect(cerrado).toMatchObject({ empresaId: "otra-concesionaria", linea: "belgrano", bienes: 1, enDiscrepancia: 0 });
+    expect(cerrado.contenido.bienes.map((b) => [b.bienId, b.ocupaciones])).toEqual([[propio, []]]);
+    // Ninguna lectura de identidades de la concesionaria, y su informe sigue como estaba.
+    expect(await lecturasDe(usuario)).toEqual([]);
+    expect(await deLaConcesionaria()).toEqual(antes);
   });
 
   it("REQ-BIE-003: las rutas declaran su permiso y salen en el OpenAPI", async () => {
@@ -297,5 +381,74 @@ describe("autorización por empresa y línea", () => {
     expect(Object.keys(documento.paths[INFORMES] ?? {})).toEqual(["get", "post"]);
     expect(Object.keys(documento.paths[`${INFORMES}/{id}`] ?? {})).toEqual(["get"]);
     expect(Object.keys(documento.paths[`${INFORMES}/{id}/documento`] ?? {})).toEqual(["post"]);
+  });
+});
+
+describe("ocupantes que no son del informe (Ley 25.326, art. 4; contrato 6.1.2 iii)", () => {
+  // Una base propia: el informe de Belgrano de la concesionaria ya se cerró en la compartida.
+  let propio: Entorno;
+  let ocupacionPropia: string;
+  let ocupacionAjena: string;
+  let ocupacionFueraDelInforme: string;
+  let informe: { id: string; contenido: { bienes: BienDelInforme[] } };
+
+  beforeAll(async () => {
+    propio = await prepararEntorno("2027-03-10T12:00:00-03:00");
+    const { id: estacion } = await bien({}, USUARIOS.concesionario, propio);
+    await relevar(estacion, "verificada", USUARIOS.concesionario, propio);
+    const enElInforme = await inmuebleOcupado({}, USUARIOS.concesionario, propio);
+    await relevar(enElInforme.bienId, "verificada", USUARIOS.concesionario, propio);
+    ocupacionPropia = enElInforme.ocupacionId;
+    // Un inmueble de la misma empresa y línea que no es transferido: no entra al informe.
+    ocupacionFueraDelInforme = (await inmuebleOcupado({ clase: "incorporado" }, USUARIOS.concesionario, propio))
+      .ocupacionId;
+    // Un inmueble de otra empresa en Belgrano.
+    ocupacionAjena = (await inmuebleOcupado({}, USUARIOS.otraEmpresa, propio)).ocupacionId;
+  });
+
+  afterAll(() => propio?.cerrar());
+
+  const ocupacionesDe = (bienes: BienDelInforme[]) => bienes.flatMap((b) => b.ocupaciones.map((o) => o.id));
+
+  it("REQ-BIE-003: el cierre lee y audita solo los ocupantes de los bienes del informe, aunque el usuario alcance otra empresa", async () => {
+    const respuesta = await pedir(
+      USUARIOS.reservadoDosEmpresas,
+      "POST",
+      INFORMES,
+      { linea: "belgrano", motivo: MOTIVO },
+      propio,
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    informe = respuesta.json();
+    expect(informe).toMatchObject({ empresaId: "concesionaria", bienes: 2 });
+    expect(ocupacionesDe(informe.contenido.bienes)).toEqual([ocupacionPropia]);
+    expect(respuesta.body).not.toContain(ocupacionAjena);
+    expect(respuesta.body).not.toContain(ocupacionFueraDelInforme);
+    expect(respuesta.body).not.toContain("u-otra");
+
+    expect((await lecturas(ocupacionPropia, propio)).map((r) => r.actor)).toEqual(["usuario:u-reservado-dos"]);
+    expect(await lecturas(ocupacionAjena, propio)).toEqual([]);
+    expect(await lecturas(ocupacionFueraDelInforme, propio)).toEqual([]);
+  });
+
+  it("REQ-BIE-003: el documento para el Concedente vuelve a leer solo los ocupantes de los bienes del informe", async () => {
+    const documento = await pedir(
+      USUARIOS.reservadoDosEmpresas,
+      "POST",
+      `${INFORMES}/${informe.id}/documento`,
+      { motivo: "Envío al Concedente" },
+      propio,
+    );
+    expect(documento.statusCode, documento.body).toBe(200);
+    expect(ocupacionesDe(documento.json().contenido.bienes)).toEqual([ocupacionPropia]);
+    expect(documento.body).not.toContain(ocupacionAjena);
+    expect(documento.body).not.toContain(ocupacionFueraDelInforme);
+
+    expect((await lecturas(ocupacionPropia, propio)).map((r) => (r.despues as { motivo: string }).motivo)).toEqual([
+      MOTIVO,
+      "Envío al Concedente",
+    ]);
+    expect(await lecturas(ocupacionAjena, propio)).toEqual([]);
+    expect(await lecturas(ocupacionFueraDelInforme, propio)).toEqual([]);
   });
 });

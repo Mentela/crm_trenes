@@ -81,6 +81,11 @@
   color: var(--tenue);
 }
 
+.reloj__estado {
+  font-weight: var(--peso-medio);
+  color: var(--trigo-tinta);
+}
+
 .reloj__pie {
   grid-column: 1 / -1;
   font-size: var(--texto-etiqueta);

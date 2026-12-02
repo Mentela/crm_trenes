@@ -3,7 +3,7 @@ id: T1-133
 titulo: Bienes: el informe conjunto solo lee ocupantes de sus bienes y fija línea y clase al cierre
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-76]
 requisitos: []
 requiere_humano: true
@@ -37,3 +37,21 @@ Fuera de esta tarea: la huella de las fotos calculada por el servidor va en T1-1
 - Creada por T1-128 (2026-11-30). Se toma después de que se integre T1-76.
 - La PR #146 (T1-76) se integra con dos hallazgos medios de datos personales abiertos (los puntos 1 y 2 de su revisión: ocupantes no incluidos leídos y auditados; «única oportunidad» con línea y clase actuales). Los corrige esta tarea; constancia en `plan/decisiones.md` (Pendientes de revisar).
 - Nombres tomados de la rama `tarea/T1-76` (PR #146 sin integrar al 2026-11-30): `cerrarInformeConjunto`, `documentoDelInformeConjunto`, `armarContenido`, `identidadesDeOcupantes`, `auditarLectura`, `exigirObservable`, `candadoDelInforme`, `agregarFotos`, `observacionAutorizada`, `exigirEmpresaDelUsuario` (`src/aplicacion/comun.ts`). Si cambian al integrarse, se usan los de `desarrollo`.
+
+### Plan (2026-12-01)
+
+1. Tests de los cuatro criterios en `src/http/informesConjuntos.test.ts` y `src/http/observaciones.test.ts`, con usuarios de prueba nuevos (`reservadoDosEmpresas`, `reservadoOtraEmpresa`, `contratista`), corridos contra el código de T1-76 para ver que fallan.
+2. `identidadesDeOcupantes` filtra en SQL por empresa, línea, bienes y (si vienen) ocupaciones del informe; el cierre y el documento le pasan lo del informe.
+3. Migración `0007-bienes-de-informe-conjunto.sql` (tabla `bienes.bienes_de_informe_conjunto`, inmutable, con la línea y la clase al cierre y relleno desde los informes ya cerrados); el cierre la escribe y `exigirObservable` la consulta.
+4. `agregarFotos` llama a `exigirEmpresaDelUsuario`.
+
+### Hecho (2026-12-01)
+
+- Constancia de que los tests nuevos fallan con el código de T1-76 (corrida antes de cambiar el código): fallaron los 6. «el cierre toma la empresa del usuario…» (lecturas de la concesionaria por el usuario de otra empresa), «el cierre lee y audita solo los ocupantes de los bienes del informe…» y «el documento… vuelve a leer solo…» (lecturas de `ocupacionAjena` y `ocupacionFueraDelInforme`), «pasa a una línea con el informe abierto» (201 en vez de 422), «cambia de clase y vuelve a transferido» (`bien-no-transferido` en vez de `informe-inicial-cerrado`) y «otra empresa… no suma fotos» (200 en vez de 404).
+- 1: `PedidoDeIdentidades` pasa a `{ empresa, linea, bienIds, ocupacionIds?, motivo }`; `delInforme` en `informesConjuntos.ts` lo arma desde `armarContenido` (cierre) o desde `contenido.bienes` (documento), con los ids de las ocupaciones que lleva el informe: una ocupación cargada después del cierre tampoco se lee en el documento. El cierre arma el contenido antes de leer identidades (sigue respondiendo 403 sin el rol antes que 422).
+- 2: `bienes.bienes_de_informe_conjunto` (`informe_id`, `bien_id`, `empresa_id`, `linea`, `clase`; claves foráneas compuestas con la empresa al informe y al bien; `unique (id, empresa_id)` nuevo en `informes_conjuntos` para eso). `exigirObservable` rechaza con 422 `informe-inicial-cerrado` todo bien que figure ahí, antes de mirar la clase y la línea de hoy.
+- 3: `agregarFotos` exige la empresa del usuario después de `observacionAutorizada`.
+- 4: el test corregido cierra por el caso de uso (`cerrarInformeConjunto`) con `reservadoOtraEmpresa`, porque por la API su token se rechaza (403, T1-86/T1-103: los roles reservados son solo de la concesionaria; también se comprueba). El usuario tiene alcance también sobre la concesionaria, para que el test pruebe que se toma la empresa del usuario y no el alcance. Revisados los demás títulos `REQ-BIE-003`: «un usuario de otra empresa… recibe 404 al leer el informe o su documento» no probaba el documento para otra empresa; se suma (403 por la ruta sin rol; 404 por el caso de uso con el rol, sin lecturas auditadas).
+- `src/http/ocupantes.test.ts`: solo se adaptan los argumentos de `identidadesDeOcupantes` a la firma nueva (empresa, línea y los bienes creados); las aserciones no cambian. `src/db/migraciones.test.ts`: la tabla nueva en la lista de columnas `empresa_id`/`linea` y un test de sus claves foráneas e inmutabilidad.
+- Queda abierto (no lo pide la tarea): si un bien cambia de línea después del cierre, sus ocupaciones pasan a otra línea y el documento del informe viejo ya no las lee (sale `identidad: null`), porque la consulta mantiene el filtro por línea de T1-76.
+- Revisión: no hay herramienta de subagentes en esta sesión; la revisión de código y seguridad se hizo en el mismo contexto siguiendo los roles `revisor-codigo` y `revisor-seguridad`. Sin hallazgos críticos ni altos.

@@ -469,8 +469,17 @@ export async function ocupacionesDeBienes(
 /** La identidad del ocupante de una ocupación, como la devuelve la lectura auditada; `null` si no se cargó. */
 export type IdentidadDeOcupante = { ocupacionId: string; bienId: string; identidad: string | null };
 
-/** Qué ocupantes lee el informe inicial (T1-76): los de una línea, con el motivo de la lectura. */
-export type PedidoDeIdentidades = { linea: string; motivo: string };
+/**
+ * Las identidades que pide el informe conjunto de una empresa y una línea: solo las de las ocupaciones de sus bienes
+ * (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133). Con `ocupacionIds`, además, solo esas ocupaciones.
+ */
+export type PedidoDeIdentidades = {
+  empresa: string;
+  linea: string;
+  bienIds: readonly string[];
+  ocupacionIds?: readonly string[];
+  motivo: string;
+};
 
 /**
  * Ley 25.326: la identidad del ocupante solo la lee quien tiene el rol `datos_reservados` (T1-86) por nombre, además
@@ -520,11 +529,12 @@ export async function leerOcupante(
 }
 
 /**
- * La identidad de los ocupantes de una línea para el informe inicial (contrato 6.1.2 iii; T1-76), con la misma
+ * La identidad de los ocupantes de los bienes de un informe inicial (contrato 6.1.2 iii; T1-76), con la misma
  * exigencia que `leerOcupante`: rol `datos_reservados` (403), motivo obligatorio (422), solo las ocupaciones que el
  * usuario puede leer (alcance filtrado en SQL sobre la ocupación y sobre su bien) y una entrada de auditoría por
- * ocupación leída. Devuelve todas las ocupaciones visibles de la línea, en orden de id, con `identidad: null` si no se
- * cargó.
+ * ocupación leída. Ley 25.326, art. 4 (T1-133): la consulta se limita en SQL a la empresa y la línea del informe y a
+ * sus bienes (y, si se piden, a sus ocupaciones), así que no lee ni audita ocupantes que el informe no lleva aunque el
+ * usuario los alcance. Devuelve esas ocupaciones en orden de id, con `identidad: null` si no se cargó.
  */
 export async function identidadesDeOcupantes(
   deps: DependenciasDeBienes,
@@ -534,8 +544,10 @@ export async function identidadesDeOcupantes(
   exigirRolDeDatosReservados(usuario);
   const motivo = validarMotivoDeLectura(pedido.motivo);
   const alcance = alcanceDeLectura(usuario);
+  const { empresa, linea, bienIds, ocupacionIds } = pedido;
+  if (bienIds.length === 0 || ocupacionIds?.length === 0) return [];
   return enTransaccion(deps.db, async (trx) => {
-    const filas = await trx
+    let consulta = trx
       .selectFrom("bienes.ocupaciones as o")
       .innerJoin("bienes.bienes as b", (j) =>
         j.onRef("b.id", "=", "o.bien_id").onRef("b.empresa_id", "=", "o.empresa_id"),
@@ -546,9 +558,12 @@ export async function identidadesDeOcupantes(
       .select(["o.id", "o.bien_id", "p.identidad"])
       .where(alcance.enAlias("o"))
       .where(alcance.enAlias("b"))
-      .where("o.linea", "=", pedido.linea)
-      .orderBy("o.id")
-      .execute();
+      .where("o.empresa_id", "=", empresa)
+      .where("o.linea", "=", linea)
+      .where("o.bien_id", "in", [...bienIds])
+      .orderBy("o.id");
+    if (ocupacionIds) consulta = consulta.where("o.id", "in", [...ocupacionIds]);
+    const filas = await consulta.execute();
     for (const fila of filas) await auditarLectura(trx, usuario, fila.id, motivo);
     return filas.map((f) => ({ ocupacionId: f.id, bienId: f.bien_id, identidad: f.identidad ?? null }));
   });

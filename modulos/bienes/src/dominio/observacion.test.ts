@@ -1,6 +1,13 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { exigirInformeAbierto, validarCierreDelInforme, validarFotos, validarObservacion } from "./observacion.ts";
+import {
+  exigirInformeAbierto,
+  MAXIMO_DE_FOTOS,
+  MAXIMO_DE_FOTOS_POR_PEDIDO,
+  validarCierreDelInforme,
+  validarFotos,
+  validarObservacion,
+} from "./observacion.ts";
 
 const AHORA = new Date("2027-03-10T15:00:00Z");
 const HUELLA = "a".repeat(64);
@@ -71,6 +78,52 @@ describe("observación del estado de un bien (contrato 6.1.3 y 6.1.5)", () => {
   it("REQ-BIE-005: la misma foto (misma huella) no se carga dos veces", () => {
     const foto = { huella: HUELLA, nombre: "a.jpg", autor: "Ana", capturadaEn: "2027-03-09T10:00:00Z" };
     expect(campos(() => validarFotos([foto, { ...foto, nombre: "copia.jpg" }], AHORA))).toEqual(["fotos/1/huella"]);
+  });
+});
+
+describe("fotos con su archivo (T1-135)", () => {
+  const foto = (n: number) => ({
+    huella: n.toString(16).padStart(64, "0"),
+    nombre: `${n}.jpg`,
+    autor: "Ana",
+    capturadaEn: "2027-03-09T10:00:00Z",
+  });
+  const fotos = (cantidad: number, desde = 1) => Array.from({ length: cantidad }, (_, i) => foto(desde + i));
+
+  it("REQ-BIE-005: hay un tope de fotos por pedido y por observación, contando las pendientes", () => {
+    expect(validarFotos(fotos(MAXIMO_DE_FOTOS_POR_PEDIDO), AHORA)).toHaveLength(MAXIMO_DE_FOTOS_POR_PEDIDO);
+    expect(campos(() => validarFotos(fotos(MAXIMO_DE_FOTOS_POR_PEDIDO + 1), AHORA))).toEqual(["fotos"]);
+    expect(
+      campos(() =>
+        validarObservacion(
+          {
+            texto: "Algo",
+            datoDelAnexo: { campo: "estado", valor: "Bueno" },
+            fotos: fotos(MAXIMO_DE_FOTOS_POR_PEDIDO + 1),
+          },
+          AHORA,
+        ),
+      ),
+    ).toEqual(["fotos"]);
+    const yaCargadas = fotos(MAXIMO_DE_FOTOS - 1, 100).map((f) => f.huella);
+    expect(validarFotos(fotos(1), AHORA, yaCargadas)).toHaveLength(1);
+    expect(campos(() => validarFotos(fotos(2), AHORA, yaCargadas))).toEqual(["fotos"]);
+  });
+
+  it("REQ-BIE-005: las faltas del archivo van junto con las de la foto, sin repetir la de la huella", () => {
+    const sinArchivo = { ...foto(1), huella: null, autor: " " };
+    expect(
+      campos(() =>
+        validarFotos([sinArchivo, foto(2)], AHORA, [], [{ campo: "fotos/0/contenido", mensaje: "No es una imagen" }]),
+      ),
+    ).toEqual(["fotos/0/contenido", "fotos/0/autor"]);
+    expect(
+      campos(() =>
+        validarObservacion({ texto: "", fotos: [sinArchivo] }, AHORA, [
+          { campo: "fotos/0/tipo", mensaje: "Solo JPEG o PNG" },
+        ]),
+      ),
+    ).toEqual(["texto", "datoDelAnexo", "fotos/0/tipo", "fotos/0/autor"]);
   });
 });
 
