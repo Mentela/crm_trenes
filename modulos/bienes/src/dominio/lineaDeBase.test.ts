@@ -1,5 +1,5 @@
 // Reglas puras del inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y de la línea de base de los dos primeros
-// años (REQ-BIE-007): las firmas de las tres partes, la huella del contenido, el estado peor y el reclamo de la AC.
+// años (REQ-BIE-007): el acta con que se congela, la huella del contenido, el estado peor y el reclamo de la AC.
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import { huellaDeContenido, jsonCanonico } from "./huella.ts";
@@ -17,22 +17,7 @@ import {
 
 const HOY = "2027-06-01";
 
-const concesionario = {
-  parte: "concesionario",
-  firmante: "Juan Gómez",
-  representacion: "Apoderado",
-  fecha: "2027-05-31",
-};
-const concedente = {
-  parte: "concedente",
-  firmante: "Laura Díaz",
-  representacion: "Ministerio de Transporte",
-  fecha: "2027-05-31",
-};
-const bcyl = { parte: "bcyl", firmante: "Pedro Ruiz", representacion: "Gerente de BCyL", fecha: "2027-05-31" };
-const firmas = [concesionario, concedente, bcyl];
-
-const acta: EntradaDelActa = { fechaDelActa: "2027-05-31", referenciaDelActa: "Acta de TdP Belgrano N.º 1", firmas };
+const acta: EntradaDelActa = { fechaDelActa: "2027-05-31", referenciaDelActa: "Acta de TdP Belgrano N.º 1" };
 
 function errorDe(accion: () => unknown): ErrorDeDominio {
   try {
@@ -44,57 +29,29 @@ function errorDe(accion: () => unknown): ErrorDeDominio {
   throw new Error("no lanzó");
 }
 
-describe("acta de TdP con el inventario firmado (REQ-BIE-006)", () => {
-  it("REQ-BIE-006: el acta lleva la fecha, la referencia y la constancia de firma de las tres partes", () => {
-    expect(validarActa({ ...acta, referenciaDelActa: "  Acta N.º 1  " }, HOY)).toEqual({
-      fechaDelActa: "2027-05-31",
-      referenciaDelActa: "Acta N.º 1",
-      firmas,
-    });
+describe("acta de TdP con el inventario firmado fuera del sistema (REQ-BIE-006)", () => {
+  // ADR 0017 (A): el congelamiento lleva solo la fecha y la referencia del acta; quién firmó según el acta se carga
+  // con el PDF firmado (`actaDelInventario.test.ts`), así el servidor no arma constancias de algo que no vio.
+  it("REQ-BIE-006: el congelamiento lleva la fecha y la referencia del acta, y nada que diga que alguien firmó", () => {
+    const datos = validarActa({ ...acta, referenciaDelActa: "  Acta N.º 1  " }, HOY);
+    expect(datos).toEqual({ fechaDelActa: "2027-05-31", referenciaDelActa: "Acta N.º 1" });
+    expect(JSON.stringify(datos)).not.toMatch(/firma/i);
   });
 
-  it("REQ-BIE-006: sin alguna de las tres partes, con una parte repetida o con una firma incompleta, 422 con todas las faltas", () => {
-    const error = errorDe(() =>
-      validarActa(
-        {
-          fechaDelActa: "2027-13-01",
-          referenciaDelActa: " ",
-          firmas: [
-            concesionario,
-            { ...concesionario, firmante: "" },
-            { parte: "otra", firmante: "X", fecha: "2027-07-01" },
-          ],
-        },
-        HOY,
-      ),
-    );
+  it("REQ-BIE-006: sin fecha válida ni referencia, 422 con todas las faltas", () => {
+    const error = errorDe(() => validarActa({ fechaDelActa: "2027-13-01", referenciaDelActa: " " }, HOY));
     expect(error.estado).toBe(422);
     expect(error.codigo).toBe("acta-invalida");
-    expect(error.errores?.map((e) => e.campo)).toEqual([
+    expect(error.errores?.map((e) => e.campo)).toEqual(["fechaDelActa", "referenciaDelActa"]);
+    expect(errorDe(() => validarActa({}, HOY)).errores?.map((e) => e.campo)).toEqual([
       "fechaDelActa",
       "referenciaDelActa",
-      "firmas/1/parte",
-      "firmas/1/firmante",
-      "firmas/2/parte",
-      "firmas/2/representacion",
-      "firmas/2/fecha",
-      "firmas/concedente",
-      "firmas/bcyl",
     ]);
   });
 
-  it("REQ-BIE-006: el acta no puede ser futura ni firmarse antes de su fecha", () => {
-    const error = errorDe(() =>
-      validarActa(
-        { ...acta, fechaDelActa: "2027-06-02", firmas: [{ ...concesionario, fecha: "2027-06-01" }, concedente, bcyl] },
-        HOY,
-      ),
-    );
-    expect(error.errores?.map((e) => e.campo)).toEqual(["fechaDelActa"]);
-    const antes = errorDe(() =>
-      validarActa({ ...acta, firmas: [{ ...concesionario, fecha: "2027-05-30" }, concedente, bcyl] }, HOY),
-    );
-    expect(antes.errores).toEqual([{ campo: "firmas/0/fecha", mensaje: expect.stringContaining("no antes del acta") }]);
+  it("REQ-BIE-006: el acta no puede ser futura", () => {
+    const error = errorDe(() => validarActa({ ...acta, fechaDelActa: "2027-06-02" }, HOY));
+    expect(error.errores).toEqual([{ campo: "fechaDelActa", mensaje: expect.stringContaining("futura") }]);
   });
 
   it("REQ-BIE-006: la huella es la del JSON canónico: el mismo contenido da la misma huella y un cambio la altera", () => {
