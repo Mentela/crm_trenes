@@ -72,3 +72,36 @@ test("un 403 con otro código no muestra el aviso de asignación de roles", asyn
   await expect(page.getByRole("alert", { name: "Asignación de roles" })).toHaveCount(0);
   await expect(page).toHaveURL(/\/$/);
 });
+
+test("T1-138: ante el 403 rol-reservado-no-habilitado queda una sola alerta, la de asignación de roles", async ({
+  page,
+}, info) => {
+  // Las dos consultas de la shell (la salud del panorama y los ramales del selector) chocan con el mismo 403.
+  await page.route("**/api/salud", (ruta) => ruta.fulfill(problema("rol-reservado-no-habilitado")));
+  await page.route("**/api/red/ramales", (ruta) => ruta.fulfill(problema("rol-reservado-no-habilitado")));
+  await page.goto("/");
+
+  await expect(page.getByRole("alert", { name: "Asignación de roles" })).toContainText(TEXTO);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Panorama");
+  // La API respondió: el panorama la da en línea y no suma «Sin conexión con el servidor».
+  await expect(page.getByTestId("estado-servidor")).toContainText("En línea");
+  await expect(page.getByRole("alert")).toHaveCount(1);
+
+  // El selector de alcance no suma «No se pudieron cargar los ramales» ni «Tu rol no permite…»: remite a la franja.
+  if (info.project.name.startsWith("movil")) {
+    await page.getByRole("banner").getByRole("button", { name: "Menú" }).click();
+  }
+  await page.getByRole("button", { name: /^Alcance:/ }).click();
+  const lista = page.getByRole("listbox", { name: "Líneas y ramales" });
+  await expect(lista.getByRole("option", { name: "Todos los ramales", exact: true })).toHaveAccessibleDescription(
+    "Los ramales se eligen cuando corrijan tu asignación de roles.",
+  );
+  await expect(page.getByText("No se pudieron cargar los ramales")).toHaveCount(0);
+  await expect(page.getByText(/Tu rol no permite/)).toHaveCount(0);
+  await expect(page.getByText("Tu sesión venció")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reintentar" })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  await page.screenshot({ path: info.outputPath(`una-sola-alerta-${info.project.name}.png`) });
+});

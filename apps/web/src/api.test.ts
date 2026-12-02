@@ -1,7 +1,8 @@
-import { ErrorDeApi } from "@crm/ui";
+import { CODIGO_ROL_RESERVADO_NO_HABILITADO, ErrorDeApi } from "@crm/ui";
 import { crearClienteHttp } from "@crm/ui/sesion";
 import { describe, expect, it, vi } from "vitest";
 import { obtenerRamales, obtenerSalud } from "./api.ts";
+import { ErrorDeRolNoHabilitado, esRolNoHabilitado } from "./logica/errores.ts";
 
 // El cliente HTTP (token solo a la API del mismo origen, renovación ante un 401) es de @crm/ui y se prueba allá
 // (plataforma/ui/src/http.test.ts). Acá, la consulta propia del shell.
@@ -63,5 +64,40 @@ describe("ramales de la red (T1-63)", () => {
     await expect(
       obtenerRamales(undefined, crearClienteHttp({ ...sesion, fetch: servidor(200, { ramales: [] }) })),
     ).rejects.toThrow("La API respondió algo inesperado");
+  });
+});
+
+describe("403 rol-reservado-no-habilitado (T1-138)", () => {
+  /** Un fetch de prueba que responde un 403 problem+json con ese código. */
+  const prohibido = (codigo: string) =>
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ title: "Prohibido", status: 403, codigo }), {
+          status: 403,
+          headers: { "content-type": "application/problem+json" },
+        }),
+    ) as unknown as typeof fetch;
+
+  it("la salud y los ramales lo distinguen con ErrorDeRolNoHabilitado, que sigue siendo un ErrorDeApi 403", async () => {
+    for (const consulta of [obtenerSalud, obtenerRamales]) {
+      const cliente = crearClienteHttp({ ...sesion, fetch: prohibido(CODIGO_ROL_RESERVADO_NO_HABILITADO) });
+      const error: unknown = await consulta(undefined, cliente).catch((e) => e);
+      expect(error).toBeInstanceOf(ErrorDeRolNoHabilitado);
+      expect(error).toBeInstanceOf(ErrorDeApi);
+      expect(error).toMatchObject({ estado: 403 });
+      expect(esRolNoHabilitado(error)).toBe(true);
+    }
+  });
+
+  it("otro 403, un 401 o un error suelto no son el rol reservado no habilitado", async () => {
+    for (const consulta of [obtenerSalud, obtenerRamales]) {
+      const cliente = crearClienteHttp({ ...sesion, fetch: prohibido("sin-permiso") });
+      const error: unknown = await consulta(undefined, cliente).catch((e) => e);
+      expect(error).toMatchObject({ estado: 403 });
+      expect(esRolNoHabilitado(error)).toBe(false);
+    }
+    expect(esRolNoHabilitado(new ErrorDeApi(401, "x"))).toBe(false);
+    expect(esRolNoHabilitado(new ErrorDeApi(403, "x"))).toBe(false);
+    expect(esRolNoHabilitado(new TypeError("Failed to fetch"))).toBe(false);
   });
 });
