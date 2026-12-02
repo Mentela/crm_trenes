@@ -36,15 +36,15 @@ import {
   validarTransicion,
 } from "../dominio/pedido.ts";
 
-/** Lo que los casos de uso reciben de las apps: la base (con `crm_app`). */
+/** Lo que los casos de uso del pedido reciben de las apps: la base (con `crm_app`). */
 export type DependenciasDeExportacion = { db: Kysely<TablasDeExportacion> };
 
 type Db = Kysely<TablasDeExportacion>;
 type Trx = Transaction<TablasDeExportacion>;
 
 /**
- * El pedido tal como lo devuelven las rutas: lo que se pidió, su estado y quién lo resolvió. El archivo (clave,
- * versión, manifiesto) no va: el manifiesto y la descarga son solo de quien lo pidió (T1-149).
+ * El pedido tal como lo devuelven las rutas: lo que se pidió, su estado y quién lo resolvió. La clave y la versión del
+ * archivo no van nunca; el manifiesto va solo a quien lo pidió, cuando está `listo`, en la consulta del pedido (T1-149).
  */
 export type Pedido = {
   id: string;
@@ -59,6 +59,8 @@ export type Pedido = {
   motivoDeResolucion: string | null;
   motivoDeFalla: string | null;
   venceEl: string | null;
+  /** El manifiesto único de huellas del archivo: solo para quien lo pidió, con el pedido `listo` (T1-149). */
+  manifiesto?: Record<string, unknown>;
 };
 
 export type FiltroDePedidos = { estado?: EstadoDelPedido; despuesDe?: string; limite?: number };
@@ -77,7 +79,7 @@ const instante = (valor: Date | null): string | null => (valor === null ? null :
  * Técnico 9.2.6 y T1-86: el rol `administracion` por nombre, junto con uno que permita la acción, y nunca en un
  * subcontratista, un operador o la CNRT (el verificador ya rechaza esos tokens; acá se vuelve a cerrar).
  */
-function exigirAdministracion(usuario: Usuario, accion: Accion): void {
+export function exigirAdministracion(usuario: Usuario, accion: Accion): void {
   const vedado = ROLES_VEDADOS_A_RESERVADOS.some((rol) => tieneRol(usuario, rol));
   if (!tieneRol(usuario, "administracion") || !rolPermite(usuario, accion) || vedado) {
     throw prohibido("La exportación completa exige el rol administracion de la concesión (técnico 9.2.6)");
@@ -265,7 +267,15 @@ export async function leerPedido(deps: DependenciasDeExportacion, usuario: Usuar
   exigirAdministracion(usuario, "leer");
   const fila = await cargar(deps.db, id);
   exigirSobreElPedido(usuario, "leer", fila);
-  return pedidoDe(fila);
+  const pedido = pedidoDe(fila);
+  // T1-149: el manifiesto lo ve solo quien pidió, y solo cuando el pedido está `listo` (no quien lo aprobó).
+  if (fila.estado !== "listo" || fila.pedido_por !== usuario.id) return pedido;
+  const { manifiesto } = await deps.db
+    .selectFrom("exportacion.pedidos")
+    .select("manifiesto")
+    .where("id", "=", fila.id)
+    .executeTakeFirstOrThrow();
+  return manifiesto === null ? pedido : { ...pedido, manifiesto };
 }
 
 export const LIMITE_DE_LISTADO = { porOmision: 50, maximo: 200 } as const;

@@ -10,19 +10,19 @@ El módulo no importa otros módulos ni lee tablas de otros esquemas. La lectura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests: estados y transiciones del pedido y la regla de cuatro ojos (`pedido.ts`); el evento, el trabajo y el esquema del payload (`eventos.ts`) |
-| `src/aplicacion/` | Casos de uso: pedir, aprobar, rechazar, leer y listar (`pedidos.ts`, T1-148); el avance del trabajo llega con T1-149. Toda escritura, en una transacción que audita y publica el evento |
-| `src/http/` | `crearPluginDeExportacion(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-61), con las rutas del pedido (T1-148) |
+| `src/dominio/` | Reglas puras con tests: estados y transiciones del pedido y la regla de cuatro ojos (`pedido.ts`); qué pedido se exporta, el archivo listo, la falla, el vencimiento y la excepción `listo` → `fallido` por archivo no disponible (`avance.ts`, T1-149); el evento, el trabajo y el esquema del payload (`eventos.ts`) |
+| `src/aplicacion/` | Casos de uso: pedir, aprobar, rechazar, leer y listar (`pedidos.ts`, T1-148); el avance por el trabajo y el barrido de vencidos (`avance.ts`) y la descarga por URL firmada (`descarga.ts`), T1-149. Toda escritura, en una transacción que audita (y, al aprobar, publica el evento) |
+| `src/http/` | `crearPluginDeExportacion(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-61), con las rutas del pedido (T1-148) y la descarga (T1-149) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (T1-126); vacías por ahora |
+| `src/worker.ts` | Lo que usa `apps/worker` (T1-126): `suscriptores` (vacía), `tareas` (`exportacion.vencer-pedidos`) y los casos de uso del avance del pedido |
 | `src/contratos.ts` | Lo único que puede importar otro paquete: el evento, su payload y su esquema, y el nombre del trabajo |
 
 Sin pantallas por ahora (no hay `src/web`).
 
 ## Montaje
 
-- `crearPluginDeExportacion({ db })` (`@crm/exportacion/http`): `db` es el Kysely de la base única, con `crm_app`.
-- `suscriptores` y `tareas` (`@crm/exportacion/worker`): vacías.
+- `crearPluginDeExportacion({ db, almacen })` (`@crm/exportacion/http`): `db` es el Kysely de la base única, con `crm_app`; `almacen` es el puerto `AlmacenDeExportaciones` de la descarga (`existe(clave, version)` y `urlFirmada(clave, version, segundos)`), que en `apps/api` implementa el almacén de T1-125 con lo que agrega T1-164 y conecta T1-61. Opcionales: `reloj` (tests) y `segundosDeLaUrl` (300 por omisión).
+- `@crm/exportacion/worker` (solo `apps/worker`, T1-126): `suscriptores` (vacía), `tareas` (`exportacion.vencer-pedidos`) y el avance del pedido: `cargarPedidoParaExportar`, `marcarEnCurso`, `marcarListo`, `marcarFallido`, `marcarVencido` y `vencerPedidos`. El worker no recibe ni implementa el almacén de la descarga.
 - `fuenteDeMigracionesExportacion` (`@crm/exportacion/migraciones`).
 
 ## Rutas (T1-148)
@@ -33,11 +33,37 @@ Todas exigen el rol `administracion` por nombre (`config.permiso: { rol: "admini
 | --- | --- | --- |
 | `POST /exportacion/pedidos` | Pide: `{ incluyeReservados, motivo, alcance? }` (`alcance` solo `completa`). Queda en `pedido`, auditado (`pedir`); no publica ni encola nada | 201, 400, 401, 403, 422 |
 | `GET /exportacion/pedidos?estado=&despuesDe=&limite=` | Los pedidos de la empresa del usuario por id, de a páginas (`{ pedidos, siguiente }`); `estado=pedido`: los pendientes de aprobación | 200, 400, 401, 403 |
-| `GET /exportacion/pedidos/:id` | El pedido: alcance, reservados, motivo, estado, quién lo pidió y cuándo, quién lo resolvió y cuándo, el motivo del rechazo o de la falla y hasta cuándo se descarga. Para quien va a aprobar y para quien lo pidió. Sin el archivo (clave, versión, manifiesto: T1-149) | 200, 401, 403, 404 |
+| `GET /exportacion/pedidos/:id` | El pedido: alcance, reservados, motivo, estado, quién lo pidió y cuándo, quién lo resolvió y cuándo, el motivo del rechazo o de la falla y hasta cuándo se descarga. Para quien va a aprobar y para quien lo pidió. Nunca la clave ni la versión; el `manifiesto`, solo a quien lo pidió y con el pedido `listo` (T1-149) | 200, 401, 403, 404 |
 | `POST /exportacion/pedidos/:id/aprobar` | Cuatro ojos: otra persona de la misma empresa (la comparación es por usuario, con `lower(btrim())` como la base; no por sesión). Bloquea el pedido (`for update`), lo pasa a `aprobado`, publica `exportacion.pedido-aprobado` `{ pedidoId }` y audita (`aprobar`), todo en una transacción | 200, 401, 403 (`cuatro-ojos`), 404, 409 |
 | `POST /exportacion/pedidos/:id/rechazar` | Igual, con `{ motivo }` obligatorio; no publica nada (`rechazar`) | 200, 400, 401, 403, 404, 409, 422 |
+| `GET /exportacion/pedidos/:id/descarga` | `{ url, venceEn }`: URL firmada de 5 minutos del archivo, solo para quien pidió un pedido `listo` (T1-149; ver «Descarga») | 200, 401, 403, 404, 409, 410, 502 |
 
 Dos aprobaciones en paralelo del mismo pedido dejan una sola aprobación y una sola fila en el outbox: la segunda espera el bloqueo, ve el pedido ya aprobado y recibe 409. La auditoría guarda en `despues` el pedido, la empresa, el estado, quién resolvió y el motivo del rechazo; quién y cuándo, en el registro.
+
+## Descarga (T1-149)
+
+Orden de los controles (seguridad), y ninguno de los rechazos de 1 a 3 escribe nada (ni estado ni auditoría):
+
+1. El rol `administracion` vigente: si no, 403.
+2. La empresa del pedido: otra, 404 (como si no existiera; también un id que no existe o no es uuid).
+3. Quien lo pidió (`pedido_por`): cualquier otro usuario de la misma empresa, incluido quien lo aprobó, 404.
+4. El vencimiento, antes que el almacén: si `vence_el <= ahora`, `marcarVencido` (en su transacción, auditado a nombre de quien descarga) y 409 `pedido-vencido`. Un pedido que no está `listo`: 409 `pedido-no-listo` (`vencido`: `pedido-vencido`; `fallido` por archivo: 410).
+5. `almacen.existe(clave, version)`: si lanza (permiso, red), 502 `almacen-no-disponible` y el pedido no cambia. Si el archivo falta, `listo` → `fallido` con `archivo-no-disponible` por un `update ... where estado = 'listo' and vence_el > ahora` que audita solo si cambió la fila, y 410 `archivo-no-disponible`. Si no cambió (otra descarga o la tarea lo cambiaron), se relee y se responde 409 o 410 según cómo quedó, nunca 500.
+6. `almacen.urlFirmada(clave, version, 300)` y la auditoría `descargar` con quien descargó, el pedido, quién lo aprobó, la clave, la versión y hasta cuándo vale la URL (si el pedido sigue `listo` y sin vencer, con `for share`).
+
+## Avance por el trabajo (T1-149)
+
+Casos de uso de `src/aplicacion/avance.ts`, que `apps/worker` llama con su `Kysely` (o una transacción abierta) con `crm_app`. Cada uno corre en una transacción que audita (actor `sistema:exportacion.completa`, o el que se pase):
+
+| Caso de uso | Qué hace | Rechaza |
+| --- | --- | --- |
+| `cargarPedidoParaExportar(db, id)` | Devuelve el pedido `aprobado` o `en-curso` que resolvió otra persona (auditoría `cargar-para-exportar`) | `PedidoNoExportable` (409 `pedido-no-exportable`, con `motivo`: `sin-aprobar`, `rechazado`, `ya-terminado:<estado>`, `sin-cuatro-ojos`), auditado como `no-exportar`; 404 |
+| `marcarEnCurso(db, id)` | `aprobado` o `en-curso` → `en-curso`, suma un intento (el reintento es válido) | 409 `transicion-invalida` |
+| `marcarListo(db, id, { clave, version, manifiesto, venceEl })` | `en-curso` → `listo` con el archivo y `venceEl` (lo calcula el trabajo con el vencimiento del almacén de T1-125) | 422 `archivo-incompleto` (falta algo, o `venceEl` no es posterior a ahora); 409 |
+| `marcarFallido(db, id, motivo)` | `aprobado` o `en-curso` → `fallido` con su motivo | 422 `motivo-obligatorio`; 409 `transicion-invalida` desde `pedido`, `rechazado`, `listo` o `vencido` (no cambia nada) |
+| `marcarVencido(db, id)` | `listo` → `vencido` si `vence_el <= ahora`, por `update` condicional; audita solo si cambió la fila. Devuelve si lo venció | Nada: si ya está vencido o no venció, termina sin auditar |
+
+Tarea programada `exportacion.vencer-pedidos` (`17 3 * * *`, zona horaria por omisión del worker): barre los `listo` con `vence_el <= ahora` (en instante, no por día) y los vence uno por transacción con `marcarVencido` (actor `sistema:exportacion.vencer-pedidos`). Correrla dos veces da lo mismo; la tarea y una descarga a la vez dejan una sola transición.
 
 ## Pedido de exportación (REQ-PLA-011)
 
@@ -48,11 +74,11 @@ Estados: `pedido`, `aprobado`, `rechazado`, `en-curso`, `listo`, `fallido` y `ve
 | `pedido` | `aprobado`, `rechazado` |
 | `aprobado` | `en-curso`, `fallido` |
 | `en-curso` | `en-curso` (reintento: suma un intento), `listo`, `fallido` |
-| `listo` | `vencido` |
+| `listo` | `vencido`; `fallido` solo con `archivo-no-disponible` (la descarga, T1-149; fuera de la tabla del dominio: `puedeFallarPorArchivo`) |
 | `rechazado`, `fallido`, `vencido` | ninguno (finales) |
 
 - **Cuatro ojos**: aprueba o rechaza otra persona con rol `administracion` de la misma empresa, nunca quien pidió. El rechazo lleva motivo.
-- **Fallido** solo desde `aprobado` o `en-curso`, con motivo: un pedido sin aprobar termina sin cambiar.
+- **Fallido** solo desde `aprobado` o `en-curso`, con motivo: un pedido sin aprobar termina sin cambiar. La única excepción es la descarga que encuentra el archivo faltante antes de vencer (`listo` → `fallido`, motivo `archivo-no-disponible`); `marcarFallido` no la acepta.
 - **Listo** guarda la clave y la versión del archivo en el almacén de exportaciones, hasta cuándo se puede descargar (`vence_el`) y el manifiesto.
 - La tabla de transiciones de `src/dominio/pedido.ts` es la misma que hace cumplir la base.
 
@@ -64,6 +90,7 @@ Estados: `pedido`, `aprobado`, `rechazado`, `en-curso`, `listo`, `fallido` y `ve
   - Trigger `pedido_nace_pedido` (before insert): un pedido solo nace en `pedido`, sin resolución, sin archivo, sin falla y con cero intentos.
   - Trigger `pedido_sin_retroceso` (before update): solo las transiciones válidas; al resolver, `resuelto_por` no nulo, distinto de `pedido_por` (`is distinct from`) y de la misma empresa, con fecha; campos congelados (`empresa_id`, `pedido_por`, alcance, `incluye_reservados`, motivo y fecha del pedido siempre; la resolución, `clave` y `version` una vez fijadas).
   - Migración `0003-pedido-congelado-por-estado.sql` (T1-166): `pedido_sin_retroceso` hace que cada transición escriba solo las columnas de su estado destino (la resolución al salir de `pedido`; `en_curso_en` e `intentos` al entrar en `en-curso`, con `intentos` = anterior + 1 y `en_curso_en` sin retroceder; el archivo en `en-curso` → `listo`; la falla al pasar a `fallido`; `vencido_en` en `listo` → `vencido`) y nada de eso vuelve a cambiar; cuatro ojos con `lower(btrim(...))`. `check` nuevos: `pedido_por` y `resuelto_por` con formato de `sub` (sin espacios al borde, minúsculas, `^[a-z0-9][a-z0-9._:@-]*$`, hasta 255), `resuelto_en >= pedido_en` y el archivo nulo en `pedido`, `aprobado`, `rechazado` y `en-curso`.
+  - Migración `0004-archivo-no-disponible.sql` (T1-149): reemplaza `pedido_sin_retroceso` con todo lo anterior y una sola excepción, `listo` → `fallido` solo con `motivo_de_falla = 'archivo-no-disponible'` exacto y su `fallido_en` (la clave, la versión, el vencimiento y el manifiesto quedan como estaban); con otro motivo o sin motivo, 42501. Suma el índice parcial `pedidos_listos_por_vencimiento` del barrido.
   - `exportacion.rechazar_borrado()` rechaza `DELETE` y `TRUNCATE` (migración `0001-inalterabilidad.sql`; contrato 24.3.3).
 - `crm_app` tiene `select`, `insert` y `update` sobre `pedidos` (sin `delete`). `crm_exportacion` la lee como a cualquier otra tabla (ADR 0015).
 - Errores de la base: `23514` (`check_violation`) para lo incompleto o incoherente; `42501` (`insufficient_privilege`) para lo que no se permite (volver atrás, cambiar lo congelado, resolver el pedido propio, borrar).
