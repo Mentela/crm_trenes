@@ -110,6 +110,7 @@ import {
 } from "./esquemasDeSucesos.ts";
 import { rutasDeEvidencias, rutasDePersonas } from "./evidencias.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeExportacion } from "./exportacion.ts";
 import { rutasDeIndicadores } from "./indicadores.ts";
 import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
@@ -292,6 +293,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     // --- Comunicaciones con constancia: hecho relevante, arrollamiento e informe a pasajeros (REQ-SUC-006, 026 y 028)
 
     rutasDeComunicaciones(app, dependencias);
+
+    // --- Exportación del expediente para una autoridad y del módulo completo con huellas (REQ-SUC-016 y 017) -----
+
+    rutasDeExportacion(app, dependencias);
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 
