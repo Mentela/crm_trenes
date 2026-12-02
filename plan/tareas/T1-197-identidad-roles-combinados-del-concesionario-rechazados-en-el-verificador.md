@@ -3,7 +3,7 @@ id: T1-197
 titulo: Identidad: el verificador rechaza el rol concesionario combinado con subcontratista u operador
 etapa: 1
 modulo: plataforma/identidad
-estado: lista
+estado: hecha
 depende: [T1-75]
 requisitos: [REQ-PLA-006]
 requiere_humano: true
@@ -40,3 +40,12 @@ Por qué no un código nuevo (revisión de la PR #210, 2026-12-02): la web trata
 - Ajustada por T1-202 (2026-12-02): el criterio pasa de un código propio a reusar `rol-reservado-no-habilitado`. La fila «Cuándo» del contrato en `plataforma/ui/SPEC.md` habla de «un rol reservado que no corresponde»; si hace falta nombrar ahí la combinación del concesionario, es otra tarea (`plataforma/ui`), no bloquea esta: el comportamiento de la web no cambia.
 - Alternativa que queda escrita en `plan/decisiones.md`: una política explícita (por ejemplo, que con roles combinados prevalezca el más restrictivo). Si al implementarla aparece que Keycloak asigna estas combinaciones a propósito (por ejemplo, un empleado del concesionario que también opera), se escribe un ADR `Propuesta` y la tarea pasa a `bloqueada`.
 - `concesionario` con `cnrt`: la CNRT es solo lectura (`soloLectura`), pero `exigirConcesionarioDelSuceso` solo mira `concesionario`. La tarea comprueba si esa combinación también pasa el expediente para la autoridad y, si pasa, la suma a la lista con su test (técnico 10.2).
+- Hecha (2026-12-02). Plan: tests primero (rojos), regla en `permisos.ts`, chequeo en el verificador, SPEC. Qué se hizo:
+  - `plataforma/identidad/src/permisos.ts`: `ROLES_INCOMPATIBLES_CON_CONCESIONARIO` (`subcontratista`, `operador`, `cnrt`; contrato 7.2.10.2 y técnico 10.2) junto a `ROLES_VEDADOS_A_RESERVADOS`, y `rolesDelConcesionarioValidos(usuario)`.
+  - `plataforma/identidad/src/verificador.ts`: después de firma, emisor, audiencia, `typ`, claims y del chequeo de roles reservados, un token con `concesionario` y un rol incompatible se rechaza con `rolReservadoNoHabilitado()` (mismo código `rol-reservado-no-habilitado`; ahora acepta un `detalle` opcional para decir que es la combinación del concesionario). El comentario dice que el código cubre también este caso. No depende de `empresaConcesionaria`: se rechaza con o sin ella.
+  - `concesionario` + `cnrt`: comprobado que pasaba el expediente para la autoridad (`exportarExpedienteParaAutoridad` solo lee y `exigirConcesionarioDelSuceso` solo mira `concesionario`; el `soloLectura` de la CNRT no frena una lectura), así que se suma a la lista con su test.
+  - El realm de desarrollo (`keycloak/realm-crm.json`) no asigna ninguna de estas combinaciones: no hizo falta ADR.
+  - `SPEC.md`: la fila del 403 y la fila «Cuándo» del contrato nombran la combinación del concesionario.
+  - Tests (REQ-PLA-006): `src/verificador.test.ts` (concesionario + operador, + subcontratista y + cnrt dan 403 con y sin empresa del concesionario; los tokens inválidos o vencidos con la combinación siguen en 401; cada rol solo sigue pasando) y `src/plugin.test.ts` (respuesta HTTP 403 problem+json sin `WWW-Authenticate`). Los tests de la web del 403 no cambiaron.
+  - Sin tocar `modulos/sucesos` ni `@crm/ui`/`apps/web`. El test de `modulos/trafico/src/http/decisiones.test.ts` con usuarios mixtos sigue en 403 (ahora lo da el verificador).
+  - Revisión: en esta sesión no había herramienta de subagentes; la revisión de código y seguridad se hizo leyendo los roles de `agents/revisor-codigo.md` y `revisor-seguridad.md` sobre el diff, sin hallazgos críticos ni altos.
