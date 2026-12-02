@@ -17,7 +17,7 @@ El plugin los responde como `application/problem+json` (RFC 9457) con el `codigo
 | --- | --- | --- | --- |
 | Sin token, firma inválida, otro emisor, otra audiencia, `typ` que no es `Bearer`, claims faltantes o mal formados | 401 | `no-autenticado` | sí |
 | Token vencido | 401 | `token-vencido` | sí |
-| Token válido con un rol reservado que no corresponde | 403 | `rol-reservado-no-habilitado` | no |
+| Token válido con un rol reservado que no corresponde, o con `concesionario` combinado con subcontratista, operador o CNRT (T1-197) | 403 | `rol-reservado-no-habilitado` | no |
 | El JWKS del realm no responde o es inválido | 500 (se propaga) | — | — |
 
 ## Contrato del 403 de rol reservado no habilitado
@@ -26,11 +26,11 @@ Lo fija el consumidor (`@crm/ui`, T1-113, por analogía con el [ADR 0012](../../
 
 | Qué | Valor |
 | --- | --- |
-| Cuándo | El token es válido (firma, emisor, audiencia, `typ` y claims ya verificados) pero `rolesReservadosValidos` lo rechaza: un rol reservado (`administracion`, `datos_reservados`) en un usuario de otra empresa, sin `empresaConcesionaria` configurada, o combinado con un rol que no lo admite (subcontratista, operador, CNRT). Contrato 7.2.10.2 y Ley 25.326. |
+| Cuándo | El token es válido (firma, emisor, audiencia, `typ` y claims ya verificados) pero `rolesReservadosValidos` lo rechaza: un rol reservado (`administracion`, `datos_reservados`) en un usuario de otra empresa, sin `empresaConcesionaria` configurada, o combinado con un rol que no lo admite (subcontratista, operador, CNRT). También cuando `rolesDelConcesionarioValidos` lo rechaza: `concesionario` combinado con un rol de `ROLES_INCOMPATIBLES_CON_CONCESIONARIO` (subcontratista, operador, CNRT; T1-197). Mismo código y no uno propio: la web toma cualquier otro 403 como rechazo definitivo. Contrato 7.2.10.2 y Ley 25.326. |
 | Orden | El chequeo va **después** de toda la verificación del token: un token falsificado, vencido o mal formado sigue en 401 aunque traiga un rol reservado. |
 | Estado HTTP | **403** (RFC 9110: autenticado sin permiso), nunca 401: no es una sesión vencida y renovar el token no lo arregla. Sin `WWW-Authenticate`. |
 | Cuerpo | `application/problem+json` con `codigo: "rol-reservado-no-habilitado"` (`CODIGO_ROL_RESERVADO_NO_HABILITADO`, el mismo valor que exporta `@crm/ui`). `title` y `detail` son libres. |
 | Error | `rolReservadoNoHabilitado()` de `src/verificador.ts`, un `ErrorDeDominio` con `estado: 403`. |
 | Consumidores | El cliente HTTP de `@crm/ui` avisa a la sesión sin renovar ni vencerla; la cola sin conexión se detiene con `detenido: "rol-reservado-no-habilitado"`; `apps/web` muestra su aviso propio (T1-109). |
 
-Tests: `src/verificador.test.ts` (los tres casos en 403 y los tokens inválidos con rol reservado en 401) y `src/plugin.test.ts` (la respuesta HTTP).
+Tests: `src/verificador.test.ts` (los tres casos en 403, los roles combinados del concesionario en 403 y los tokens inválidos con esos roles en 401) y `src/plugin.test.ts` (la respuesta HTTP).

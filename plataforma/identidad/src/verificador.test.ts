@@ -193,6 +193,68 @@ describe("roles reservados: administración y datos reservados", () => {
   });
 });
 
+describe("roles combinados del concesionario (T1-197)", () => {
+  // Contrato 7.2.10.2: el concesionario se separa del operador vinculado y de sus subcontratistas. Un token que suma
+  // `concesionario` a otro de esos roles pasaría los controles que piden «concesionario de la empresa del suceso»
+  // (`exigirConcesionarioDelSuceso`, `validarDifusion`): se rechaza entero con el mismo 403 de los roles reservados.
+  const conEmpresa = () =>
+    crearVerificador({
+      emisor: EMISOR,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: "concesionaria",
+    });
+  const concesionario = USUARIOS_DE_EJEMPLO.concesionario;
+  const con = (base: Usuario, ...roles: Rol[]): Usuario => ({ ...base, roles: [...base.roles, ...roles] });
+  const rolNoHabilitado = { estado: 403, codigo: "rol-reservado-no-habilitado" };
+
+  for (const incompatible of ["operador", "subcontratista", "cnrt"] as const) {
+    it(`REQ-PLA-006: concesionario + ${incompatible} se rechaza con 403 rol-reservado-no-habilitado, con o sin la empresa del concesionario configurada`, async () => {
+      for (const usuario of [
+        con(concesionario, incompatible),
+        con(USUARIOS_DE_EJEMPLO[incompatible], "concesionario"),
+      ]) {
+        const token = await emisor.tokenDe(usuario);
+        await expect(conEmpresa()(token)).rejects.toBeInstanceOf(ErrorDeDominio);
+        await expect(conEmpresa()(token)).rejects.toMatchObject(rolNoHabilitado);
+        await expect(verificador()(token)).rejects.toMatchObject(rolNoHabilitado);
+      }
+    });
+
+    it(`REQ-PLA-006: un token con concesionario + ${incompatible} que no pasa la verificación sigue en 401, no en 403`, async () => {
+      const usuario = con(concesionario, incompatible);
+      const invalidos = [
+        await otroEmisor.tokenDe(usuario),
+        await emisor.tokenDe(usuario, { emisor: "http://otro/realms/crm" }),
+        await emisor.tokenDe(usuario, { audiencia: "otra-api" }),
+        await emisor.firmar({ ...claimsDe(usuario), typ: "ID" }),
+        await emisor.firmar({ ...claimsDe(usuario), empresa: undefined }),
+      ];
+      const [cabecera, cuerpo] = (await emisor.tokenDe(usuario)).split(".");
+      invalidos.push(`${cabecera}.${cuerpo}.firma-rota`);
+      for (const token of invalidos) {
+        await expect(conEmpresa()(token)).rejects.toMatchObject({ estado: 401, codigo: "no-autenticado" });
+      }
+      const vencido = await emisor.tokenDe(usuario, { expiraEn: "5m" });
+      const verificarMasTarde = crearVerificador({
+        emisor: EMISOR,
+        audiencia: emisor.audiencia,
+        claves: emisor.claves,
+        empresaConcesionaria: "concesionaria",
+        reloj: relojFijo(new Date(Date.now() + 10 * 60 * 1000)),
+      });
+      await expect(verificarMasTarde(vencido)).rejects.toMatchObject({ estado: 401, codigo: "token-vencido" });
+    });
+  }
+
+  it("REQ-PLA-006: concesionario solo, subcontratista solo, operador solo y CNRT sola siguen pasando", async () => {
+    for (const rol of ["concesionario", "subcontratista", "operador", "cnrt"] as const) {
+      const usuario = USUARIOS_DE_EJEMPLO[rol];
+      await expect(conEmpresa()(await emisor.tokenDe(usuario))).resolves.toEqual(usuario);
+    }
+  });
+});
+
 describe("claims de Keycloak a usuario", () => {
   it("REQ-PLA-006: sin alcance declarado no ve ninguna línea ni ramal, solo su propia empresa", () => {
     const usuario = usuarioDesdeClaims({
