@@ -13,6 +13,7 @@ import {
   validarExpediente,
   validarFirmante,
   validarQuienFirma,
+  validarQuienPresenta,
 } from "./expediente.ts";
 
 const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
@@ -325,6 +326,21 @@ describe("documentos reservados y firmas", () => {
         expect(
           errorDe(() => validarQuienFirma(cargo, { empresa: "emp-otra", roles: ["concesionario"] }, partes)).estado,
         ).toBe(403);
+      }
+    });
+  });
+
+  describe("quién presenta", () => {
+    it("REQ-SUC-008: el expediente lo presenta solo un usuario con rol concesionario de la empresa del suceso", () => {
+      expect(() => validarQuienPresenta({ empresa: "emp-conc", roles: ["concesionario"] }, "emp-conc")).not.toThrow();
+      for (const quien of [
+        { empresa: "emp-conc", roles: ["subcontratista"] },
+        { empresa: "emp-conc", roles: ["operador"] },
+        { empresa: "emp-otra", roles: ["concesionario"] },
+        { empresa: "emp-conc", roles: [] },
+      ]) {
+        const error = errorDe(() => validarQuienPresenta(quien, "emp-conc"));
+        expect(error.estado, JSON.stringify(quien)).toBe(403);
       }
     });
   });
