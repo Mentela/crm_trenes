@@ -3,7 +3,7 @@ id: T1-183
 titulo: DB: la exportación saltea una tabla ilegible con nombre no exportable y bases de prueba migradas hasta una versión
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -31,3 +31,7 @@ Dos seguimientos de `plataforma/db`:
 ## Notas
 
 - Creada por T1-181 (2026-12-01). `requiere_humano: true`: cambia qué sale en la exportación completa de los datos de la concesión (técnico 9.2.6), como T1-152, y la necesita T1-180 (humana).
+- Plan (T1-183, 2026-12-01): 1) tests de integración primero (REQ-PLA-011) en `lecturaDeExportacion.test.ts` (ilegible con nombre raro se saltea y va a `tablasSinPermiso`; legible con nombre raro sigue fallando) y en `pruebas.test.ts` (tope `hasta`); 2) `leerCatalogo` controla `IDENTIFICADOR` solo si `tabla.legible`; 3) tope por esquema en `migrar` como opción interna `hasta`, que solo pasa `BaseDePrueba.migrar`; 4) `pnpm verificar`.
+- Hecho: `src/exportacion.ts` controla el nombre solo de las tablas legibles (técnico 9.2.6); la ilegible se saltea y sale en `excluidos.tablasSinPermiso` con su dueño. `src/pruebas.ts` suma `FuenteDePrueba = FuenteDeMigraciones & { hasta?: string }`: `base.migrar([{ esquema, carpeta, hasta: "0002" }])` aplica hasta la 0002 inclusive y una llamada siguiente sin tope aplica el resto. Por debajo, `migrar` (`src/migrador.ts`) acepta `opciones.hasta` (esquema → `NNNN`), documentada como solo para pruebas: las aplicadas se verifican todas igual (huellas), y un tope que no es la versión de una migración del esquema falla sin aplicar nada. `FuenteDeMigraciones` no cambia y la API y el worker no pasan el tope.
+- Tests nuevos: dos en `lecturaDeExportacion.test.ts` y tres en `pruebas.test.ts` (hasta 0002 y después el resto con huellas; tope con una aplicada alterada falla; tope inexistente falla sin crear el esquema). Ningún test existente cambió.
+- Revisión: en esta sesión no había herramienta de subagentes; se hizo una pasada con los criterios de `revisor-codigo` y `revisor-seguridad` sobre el diff (sin hallazgos críticos ni altos). Conviene que la revisión humana (`requiere_humano`) la complete.

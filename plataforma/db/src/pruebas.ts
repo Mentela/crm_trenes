@@ -29,6 +29,9 @@ import {
 
 export { asegurarRolesDePrueba, type ClavesDePrueba, clavesDePrueba, ROLES, type RolesDeBase };
 
+/** Una fuente de migraciones con un tope opcional: `hasta: "0002"` aplica hasta la 0002 inclusive (T1-183). */
+export type FuenteDePrueba = FuenteDeMigraciones & { hasta?: string };
+
 export type BaseDePrueba<Esquema = Record<string, never>> = {
   /** Nombre de la base creada. */
   nombre: string;
@@ -46,11 +49,22 @@ export type BaseDePrueba<Esquema = Record<string, never>> = {
   /** Pool conectado como crm_app: solo el DML que las migraciones le otorgaron. */
   poolApp: pg.Pool;
   dbApp: Kysely<Esquema>;
-  /** Aplica migraciones como crm_migrador: las de `fuentes`, o las de todo el monorepo con raíz en `raiz`. */
-  migrar(fuentesORaiz: FuenteDeMigraciones[] | string): Promise<MigracionAplicada[]>;
+  /**
+   * Aplica migraciones como crm_migrador: las de `fuentes`, o las de todo el monorepo con raíz en `raiz`. Una fuente
+   * con `hasta` se migra hasta esa versión inclusive; una llamada siguiente sin tope aplica el resto.
+   */
+  migrar(fuentesORaiz: FuenteDePrueba[] | string): Promise<MigracionAplicada[]>;
   /** Cierra las conexiones y borra la base. */
   cerrar(): Promise<void>;
 };
+
+const sinTope = ({ esquema, carpeta }: FuenteDePrueba): FuenteDeMigraciones => ({ esquema, carpeta });
+
+function topesDe(fuentes: FuenteDePrueba[]): Record<string, string> {
+  const topes: Record<string, string> = {};
+  for (const { esquema, hasta } of fuentes) if (hasta !== undefined) topes[esquema] = hasta;
+  return topes;
+}
 
 async function comoAdministrador(url: string, sentencia: string) {
   const cliente = new pg.Client({ connectionString: url });
@@ -121,7 +135,7 @@ export async function crearBaseDePrueba<Esquema = Record<string, never>>(
       try {
         return typeof fuentesORaiz === "string"
           ? await migrarMonorepo(poolMigrador, fuentesORaiz)
-          : await migrar(poolMigrador, fuentesORaiz);
+          : await migrar(poolMigrador, fuentesORaiz.map(sinTope), { hasta: topesDe(fuentesORaiz) });
       } finally {
         await poolMigrador.end();
       }
