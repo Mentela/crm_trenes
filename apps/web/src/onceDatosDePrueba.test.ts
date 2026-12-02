@@ -3,6 +3,7 @@
 // réplica (`e2e/once-datos-de-prueba.ts`) y este test le manda los mismos avisos a la API real (`@crm/sucesos/http`,
 // montada como en `apps/api`, contra PostgreSQL) y a la de prueba, y compara lo que responden (revisión de la PR #140,
 // T1-132). Si la de prueba aceptara lo que la real rechaza, el e2e de sucesos daría verde con la pantalla mal.
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { crearDb, descubrirFuentes } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -33,7 +34,20 @@ const RED: ConsultasDeRed = {
   jurisdiccion: async () => null,
 };
 
-/** Normaliza los 4xx de Fastify como `apps/api/src/app.ts`: problem+json con los errores de validación. */
+/**
+ * Los títulos de los 4xx de `apps/api/src/app.ts` (`TITULOS_4XX`). `apps/web` no puede importar una app (`pnpm limites`),
+ * así que se copian y el test de abajo los contrasta con el código fuente de `apps/api`.
+ */
+const TITULOS_4XX: Record<number, string> = {
+  400: "Solicitud inválida",
+  404: "Recurso no encontrado",
+  405: "Método no permitido",
+  413: "La solicitud es demasiado grande",
+  415: "Tipo de contenido no soportado",
+  429: "Demasiadas solicitudes",
+};
+
+/** Normaliza los 4xx de Fastify igual que `normalizar` de `apps/api/src/app.ts`: problem+json con los errores de validación. */
 function normalizar(error: unknown): unknown {
   if (error instanceof ErrorDeDominio) return error;
   const e = error as Partial<FastifyError>;
@@ -41,10 +55,15 @@ function normalizar(error: unknown): unknown {
   if (estado < 400 || estado > 499) return error;
   return new ErrorDeDominio({
     codigo: e.validation ? "validacion" : `http-${estado}`,
-    titulo: "Solicitud rechazada",
+    titulo: TITULOS_4XX[estado] ?? "Solicitud rechazada",
     estado,
     ...(e.validation
-      ? { errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })) }
+      ? {
+          errores: e.validation.map((v) => ({
+            campo: v.instancePath || String(v.params?.missingProperty ?? ""),
+            mensaje: v.message ?? "valor inválido",
+          })),
+        }
       : {}),
   });
 }
@@ -151,7 +170,9 @@ async function instalarLaDePrueba(): Promise<Pedir> {
 
 /** Lo que importa de la respuesta para la regla: el estado y, según el caso, los errores o los datos que faltan. */
 const loQueImporta = ({ estado, cuerpo }: Respuesta) =>
-  estado === 201 ? { estado, datosFaltantes: cuerpo.datosFaltantes } : { estado, errores: cuerpo.errores };
+  estado === 201
+    ? { estado, datosFaltantes: cuerpo.datosFaltantes }
+    : { estado, titulo: cuerpo.title, errores: cuerpo.errores };
 
 async function comparar(aviso: unknown) {
   const real = loQueImporta(await enLaReal(aviso));
@@ -428,6 +449,23 @@ describe("API de sucesos de prueba: el cuerpo del alta pasa por el mismo esquema
       expect(await comparar(aviso({ [campo]: undefined }))).toMatchObject({ estado: 400 });
     },
   );
+
+  it("REQ-SUC-001: sin linea las dos responden 400 «Solicitud inválida» con el campo linea, como apps/api", async () => {
+    expect(await comparar(aviso({ linea: undefined }))).toEqual({
+      estado: 400,
+      titulo: "Solicitud inválida",
+      errores: [{ campo: "linea", mensaje: "must have required property 'linea'" }],
+    });
+  });
+
+  it("REQ-SUC-001: la normalización de los 400 del test es la de apps/api (título y campo del error)", () => {
+    // `apps/web` no puede importar `apps/api` (`pnpm limites`): se contrasta con su código fuente para que la copia de
+    // arriba no se aparte sin que nadie lo note.
+    const fuente = readFileSync(path.resolve(import.meta.dirname, "../../api/src/app.ts"), "utf8");
+    expect(fuente).toContain(`400: "${TITULOS_4XX[400]}"`);
+    expect(fuente).toContain('campo: v.instancePath || String(v.params?.missingProperty ?? "")');
+    expect(fuente).toContain('titulo: TITULOS_4XX[estado] ?? "Solicitud rechazada"');
+  });
 
   it("REQ-SUC-001: un ramal fuera del pattern del esquema lo rechazan las dos con 400", async () => {
     for (const ramal of ["C3", "c 3", "-c3", "c3/x"]) {

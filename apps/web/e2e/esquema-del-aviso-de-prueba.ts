@@ -8,7 +8,9 @@
 // La validación no se imita a mano: la hace Fastify con sus opciones de Ajv por omisión, las mismas de `apps/api`
 // (`coerceTypes: "array"`, `removeAdditional: true`, `useDefaults: true`, `allErrors: false`), así que `required`,
 // `pattern`, `maxLength`, la coerción de tipos (`km: "12.5"`) y el descarte de propiedades no declaradas son los de la
-// real, y el error de validación sale normalizado como lo hace `apps/api/src/app.ts` (`campo` = `instancePath`).
+// real, y el error de validación sale normalizado como lo hace `normalizar` de `apps/api/src/app.ts`: `campo` es el
+// `instancePath` o, si falta una propiedad obligatoria, su nombre (`params.missingProperty`), y el 400 lleva el título
+// `TITULO_DEL_400` («Solicitud inválida», `TITULOS_4XX[400]` de la real).
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { ErrorDeCampo } from "./once-datos-de-prueba.ts";
 
@@ -151,6 +153,9 @@ export const ESQUEMA_DEL_ALTA = {
   },
 } as const;
 
+/** El título del 400 de validación en la API real (`TITULOS_4XX[400]` de `apps/api/src/app.ts`). */
+export const TITULO_DEL_400 = "Solicitud inválida";
+
 /** El cuerpo como lo recibe el caso de uso (coercionado y sin lo no declarado), o el error de validación (400). */
 export type AltaValidada = { cuerpo: unknown } | { errores: ErrorDeCampo[] };
 
@@ -159,8 +164,11 @@ async function crearValidador(): Promise<FastifyInstance> {
   const app = Fastify();
   app.setErrorHandler((error: FastifyError, _request, reply) => {
     if (!error.validation) return reply.status(500).send({ error: error.message });
-    // Como `normalizar` de `apps/api/src/app.ts`: cada error de Ajv con su ruta y su mensaje.
-    const errores = error.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" }));
+    // Como `normalizar` de `apps/api/src/app.ts`: cada error de Ajv con su ruta (o la propiedad que falta) y su mensaje.
+    const errores = error.validation.map((v) => ({
+      campo: v.instancePath || String(v.params?.missingProperty ?? ""),
+      mensaje: v.message ?? "valor inválido",
+    }));
     return reply.status(400).send({ errores });
   });
   app.post("/", { schema: { body: ESQUEMA_DEL_ALTA } }, async (request) => ({ cuerpo: request.body }));

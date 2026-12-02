@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
-import { validarAlta } from "./esquema-del-aviso-de-prueba.ts";
+import { TITULO_DEL_400, validarAlta } from "./esquema-del-aviso-de-prueba.ts";
 import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 
 // API de sucesos de prueba para los e2e: atiende `/api/sucesos*` dentro del navegador de Playwright (page.route), como
@@ -359,7 +359,7 @@ export class ApiDeSucesosFalsa {
    */
   private async registrar(route: Route, cuerpo: unknown) {
     const validado = await validarAlta(cuerpo);
-    if ("errores" in validado) return problema(route, 400, "Solicitud rechazada", { errores: validado.errores });
+    if ("errores" in validado) return problema(route, 400, TITULO_DEL_400, { errores: validado.errores });
     const alta = validado.cuerpo as AltaDeSuceso;
     const revision = revisarAlta(alta);
     if (revision.estado !== 201)
