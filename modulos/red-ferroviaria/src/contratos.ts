@@ -13,6 +13,7 @@ import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
   ElementoDeLaRed,
+  EstadoDeLaCorreccion,
   FuenteDelRelevamiento,
   MotivoDeCorreccionNoAplicada,
   TipoDeDiscrepancia,
@@ -86,6 +87,7 @@ export type { EstadoDelPedido, ObraAdicionalEnCurso, ResultadoDeLaRespuesta } fr
 export { DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, RESULTADOS_DE_LA_RESPUESTA } from "./dominio/desafectacion.ts";
 export type {
   ElementoDeLaRed,
+  EstadoDeLaCorreccion,
   FotoDelRelevamiento,
   FuenteDelRelevamiento,
   MotivoDeCorreccionNoAplicada,
@@ -96,6 +98,7 @@ export {
   ATRIBUTOS_COMPARABLES,
   CAPAS_DEL_INVENTARIO,
   DIAS_DEL_INFORME_INICIAL,
+  ESTADOS_DE_LA_CORRECCION,
   MOTIVOS_DE_CORRECCION_NO_APLICADA,
   TIPOS_DE_DISCREPANCIA,
   TIPOS_DE_ELEMENTO,
@@ -1103,7 +1106,8 @@ export type CorreccionEnLaLineaDeBase = UbicacionDelElemento & {
 
 /**
  * Una corrección del informe inicial que no entró en la línea de base y por qué: relevada después del plazo del
- * informe inicial, hecha sobre un valor que no es el del acta de TdP o con un valor que no se puede comparar.
+ * informe inicial, hecha sobre un valor que no es el vigente (el del acta o el de la última corrección aplicada), con
+ * un valor que no se puede comparar o todavía sin la conformidad de BCyL o de la CNRT (ADR 0017, A + D).
  */
 export type CorreccionNoAplicadaEnLaLineaDeBase = CorreccionEnLaLineaDeBase & { motivo: MotivoDeCorreccionNoAplicada };
 
@@ -1134,6 +1138,11 @@ export type DiscrepanciaDelInformeInicial = UbicacionDelElemento & {
   atributo: string | null;
   valorOriginal: unknown;
   valorNuevo: unknown;
+  /**
+   * En una corrección, `propuesta` hasta que se registra la conformidad de BCyL o de la CNRT (ADR 0017, A + D): solo
+   * una corrección `conforme` mueve la línea de base. `null` en una observación de estado.
+   */
+  estadoDeLaCorreccion: EstadoDeLaCorreccion | null;
   observacion: string | null;
   relevadoEl: FechaCivil;
   fuente: FuenteDelRelevamiento;

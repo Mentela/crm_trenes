@@ -89,11 +89,12 @@ const discrepancia = (cambios: Record<string, unknown> = {}) => ({
   tipo: "correccion",
   atributo: "proteccion",
   valorNuevo: "senalizacion-pasiva",
-  relevadoEl: "2027-02-10",
+  // Contrato 6.1.1 y 6.3.5: el informe inicial se releva desde la TdP.
+  relevadoEl: "2027-03-10",
   fuente: {
     acta: "Acta de relevamiento conjunto BCyL-CNRT 3/2027",
     fotos: [
-      { huella: HUELLA_FOTO, nombre: "pan-974.jpg", tomadaEn: "2027-02-10T11:30:00-03:00", ramal: "c", km: "974,5" },
+      { huella: HUELLA_FOTO, nombre: "pan-974.jpg", tomadaEn: "2027-03-10T11:30:00-03:00", ramal: "c", km: "974,5" },
     ],
   },
   ...cambios,
@@ -365,7 +366,7 @@ describe("compararConElInventarioDeInicio", () => {
 
 describe("discrepancias del informe inicial", () => {
   it("REQ-RED-023: corregir un dato del pliego deja el valor original, el nuevo, la fuente del relevamiento y quién lo cargó", async () => {
-    const corregida = await registrarDiscrepancia(base.db, discrepancia(), ACTOR, relojDel("2027-02-12"));
+    const corregida = await registrarDiscrepancia(base.db, discrepancia(), ACTOR, relojDel("2027-03-12"));
     expect(corregida).toEqual({
       discrepanciaId: expect.stringMatching(/^\d+$/),
       linea: "belgrano",
@@ -380,12 +381,14 @@ describe("discrepancias del informe inicial", () => {
       // El valor original lo lee la red el día del relevamiento, no lo informa quien carga.
       valorOriginal: "barrera-automatica",
       valorNuevo: "senalizacion-pasiva",
+      // ADR 0017 (A + D): hasta la conformidad de BCyL o de la CNRT, la corrección es una propuesta.
+      estadoDeLaCorreccion: "propuesta",
       observacion: null,
-      relevadoEl: "2027-02-10",
+      relevadoEl: "2027-03-10",
       fuente: {
         acta: "Acta de relevamiento conjunto BCyL-CNRT 3/2027",
         fotos: [
-          { huella: HUELLA_FOTO, nombre: "pan-974.jpg", tomadaEn: "2027-02-10T11:30:00-03:00", ramal: "c", km: 974.5 },
+          { huella: HUELLA_FOTO, nombre: "pan-974.jpg", tomadaEn: "2027-03-10T11:30:00-03:00", ramal: "c", km: 974.5 },
         ],
       },
       autor: "usuario:vyo-1",
@@ -410,7 +413,7 @@ describe("discrepancias del informe inicial", () => {
         fuente: { acta: "Acta de relevamiento conjunto BCyL-CNRT 4/2027", fotos: [] },
       }),
       { actor: "usuario:vyo-2" },
-      relojDel("2027-02-12"),
+      relojDel("2027-03-12"),
     );
     await registrarDiscrepancia(
       base.db,
@@ -422,7 +425,7 @@ describe("discrepancias del informe inicial", () => {
         observacion: "Corrosión en los cajones longitudinales",
       }),
       ACTOR,
-      relojDel("2027-02-12"),
+      relojDel("2027-03-12"),
     );
     const listado = await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" });
     expect(listado.cierre).toBeNull();
@@ -448,6 +451,7 @@ describe("discrepancias del informe inicial", () => {
       [`obra-de-arte/${obraDeArteId}`, "observacion-de-estado", null, null, null, "usuario:vyo-1"],
     ]);
     expect(listado.discrepancias[2]?.observacion).toBe("Corrosión en los cajones longitudinales");
+    expect(listado.discrepancias.map((d) => d.estadoDeLaCorreccion)).toEqual(["propuesta", "propuesta", null]);
     expect(await discrepanciasDelInformeInicial(base.db, { linea: "urquiza" })).toEqual({
       linea: "urquiza",
       cierre: null,
@@ -456,7 +460,7 @@ describe("discrepancias del informe inicial", () => {
   });
 
   it("REQ-RED-023: rechaza un atributo que el elemento no tiene, el mismo valor del pliego, un elemento que no rige y una foto de otra línea", async () => {
-    const reloj = relojDel("2027-02-12");
+    const reloj = relojDel("2027-03-12");
     expect(
       await errorDe(registrarDiscrepancia(base.db, discrepancia({ atributo: "color" }), ACTOR, reloj)),
     ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422 });
@@ -484,6 +488,42 @@ describe("discrepancias del informe inicial", () => {
     expect((await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" })).discrepancias).toHaveLength(3);
   });
 
+  it("REQ-RED-023: rechaza un relevamiento anterior a la TdP y un texto con el carácter nulo (422, no 500)", async () => {
+    const reloj = relojDel("2027-03-12");
+    // Contrato 6.1.1 y 6.3.5: el informe inicial sigue a la TdP (2027-03-01).
+    const antes = await errorDe(
+      registrarDiscrepancia(base.db, discrepancia({ relevadoEl: "2027-02-28" }), ACTOR, reloj),
+    );
+    expect(antes).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "relevadoEl" }] });
+    expect(antes.message).toContain(TDP);
+    const observacion = discrepancia({
+      elemento: { tipo: "obra-de-arte", id: obraDeArteId },
+      tipo: "observacion-de-estado",
+      atributo: undefined,
+      valorNuevo: undefined,
+      observacion: "Pilares\u0000 fisurados",
+    });
+    expect(await errorDe(registrarDiscrepancia(base.db, observacion, ACTOR, reloj))).toMatchObject({
+      codigo: "discrepancia-invalida",
+      estado: 422,
+      errores: [{ campo: "observacion" }],
+    });
+    expect(
+      await errorDe(registrarDiscrepancia(base.db, discrepancia({ valorNuevo: "senalizacion\u0000" }), ACTOR, reloj)),
+    ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "valorNuevo" }] });
+    expect(
+      await errorDe(
+        cerrarInformeInicial(
+          base.db,
+          { linea: "belgrano", cerradoEl: "2027-03-12", acta: "Cierre\u0000" },
+          ACTOR,
+          reloj,
+        ),
+      ),
+    ).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "acta" }] });
+    expect((await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" })).discrepancias).toHaveLength(3);
+  });
+
   it("REQ-RED-023: el cierre exige el inventario de inicio de la línea y no puede ser anterior a una discrepancia ya relevada", async () => {
     const sinActa = await errorDe(
       cerrarInformeInicial(
@@ -496,13 +536,13 @@ describe("discrepancias del informe inicial", () => {
     expect(sinActa).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "linea" }] });
     expect((await discrepanciasDelInformeInicial(base.db, { linea: "urquiza" })).cierre).toBeNull();
 
-    // Las discrepancias de Belgrano se relevaron el 2027-02-10: un cierre del día anterior las dejaría fuera de término.
+    // Las discrepancias de Belgrano se relevaron el 2027-03-10: un cierre del día anterior las dejaría fuera de término.
     const retroactivo = await errorDe(
       cerrarInformeInicial(
         base.db,
-        { linea: "belgrano", cerradoEl: "2027-02-09", acta: "Cierre retroactivo" },
+        { linea: "belgrano", cerradoEl: "2027-03-09", acta: "Cierre retroactivo" },
         ACTOR,
-        relojDel("2027-02-12"),
+        relojDel("2027-03-12"),
       ),
     );
     expect(retroactivo).toMatchObject({
@@ -510,17 +550,32 @@ describe("discrepancias del informe inicial", () => {
       estado: 422,
       errores: [{ campo: "cerradoEl" }],
     });
+    // Contrato 6.1.1 y 6.3.5: el informe inicial empieza con la TdP; un cierre anterior no tiene sentido.
+    const antesDeLaTdP = await errorDe(
+      cerrarInformeInicial(
+        base.db,
+        { linea: "belgrano", cerradoEl: "2027-02-28", acta: "Cierre anterior a la TdP" },
+        ACTOR,
+        relojDel("2027-03-12"),
+      ),
+    );
+    expect(antesDeLaTdP).toMatchObject({
+      codigo: "informe-inicial-invalido",
+      estado: 422,
+      errores: [{ campo: "cerradoEl" }],
+    });
+    expect(antesDeLaTdP.message).toContain(TDP);
     expect((await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" })).cierre).toBeNull();
   });
 
   it("REQ-RED-023: cerrado el informe inicial, una observación de estado nueva sobre un elemento del inventario inicial se rechaza como fuera de término", async () => {
     const cierre = await cerrarInformeInicial(
       base.db,
-      { linea: "belgrano", cerradoEl: "2027-02-27", acta: "Acta de cierre del informe inicial" },
+      { linea: "belgrano", cerradoEl: "2027-03-27", acta: "Acta de cierre del informe inicial" },
       ACTOR,
-      relojDel("2027-02-27"),
+      relojDel("2027-03-27"),
     );
-    expect(cierre).toMatchObject({ linea: "belgrano", cerradoEl: "2027-02-27", autor: "usuario:vyo-1" });
+    expect(cierre).toMatchObject({ linea: "belgrano", cerradoEl: "2027-03-27", autor: "usuario:vyo-1" });
     expect(
       await contar("red-ferroviaria.informe-inicial-cerrado", `red-ferroviaria.informe-inicial/${cierre.cierreId}`),
     ).toEqual({ eventos: 1, auditorias: 1 });
@@ -534,10 +589,10 @@ describe("discrepancias del informe inicial", () => {
           atributo: undefined,
           valorNuevo: undefined,
           observacion: "Pilares fisurados",
-          relevadoEl: "2027-03-05",
+          relevadoEl: "2027-04-05",
         }),
         ACTOR,
-        relojDel("2027-03-05"),
+        relojDel("2027-04-05"),
       ),
     );
     expect(tarde).toMatchObject({ codigo: "fuera-de-termino", estado: 422 });
@@ -546,9 +601,9 @@ describe("discrepancias del informe inicial", () => {
       await errorDe(
         cerrarInformeInicial(
           base.db,
-          { linea: "belgrano", cerradoEl: "2027-03-05", acta: "Otro" },
+          { linea: "belgrano", cerradoEl: "2027-04-05", acta: "Otro" },
           ACTOR,
-          relojDel("2027-03-05"),
+          relojDel("2027-04-05"),
         ),
       ),
     ).toMatchObject({ codigo: "informe-inicial-cerrado", estado: 409 });
@@ -559,11 +614,15 @@ describe("discrepancias del informe inicial", () => {
 });
 
 describe("comparación con el informe inicial", () => {
-  it("REQ-RED-022: la línea de base suma las correcciones del informe inicial: poner la red al día con lo relevado no es un empeoramiento", async () => {
-    // Asentadas arriba: el PaN relevado con señalización pasiva y el tramo sin circulación (relevamiento del 2027-02-10).
-    // La red se puso al día después de la TdP (el PaN el 2027-04-01, el tramo el 2027-09-01).
+  // Revisión de la PR #215 (ADR 0017, A + D, por delegación): antes, una corrección asentada movía la línea de base de
+  // inmediato. Ahora queda «propuesta» hasta la conformidad de BCyL o de la CNRT, cuya carga va en otra tarea; hasta
+  // entonces la comparación la muestra aparte y sigue midiendo contra el acta de TdP.
+  it("REQ-RED-022: una corrección del informe inicial queda propuesta: sin la conformidad de BCyL o de la CNRT no mueve la línea de base", async () => {
+    // Asentadas arriba: el PaN relevado con señalización pasiva y el tramo sin circulación (relevamiento del 2027-03-10).
+    // La red cambió después (el PaN el 2027-04-01, el tramo el 2027-06-01 y el 2027-09-01).
     const comparacion = await compararConElInventarioDeInicio(base.db, { linea: "belgrano", fecha: "2027-12-31" });
     expect(comparacion.empeorados.map((e) => [e.clave, e.atributo, e.inicial, e.actual, e.desde])).toEqual([
+      [`tramo/${tramoEnOperacion}`, "situacion", "en-operacion", "sin-circulacion", "2027-06-01"],
       [
         `segmento-de-capa/${segmentoDeClase}`,
         "clase",
@@ -571,11 +630,21 @@ describe("comparación con el informe inicial", () => {
         { recibida: "III", actual: "II", exigida: "IV" },
         "2027-05-01",
       ],
+      [`paso-a-nivel/${pasoANivelId}`, "proteccion", "barrera-automatica", "senalizacion-pasiva", "2027-04-01"],
       [`obra-de-arte/${obraDeArteId}`, "calificacion", "bueno", "malo", "2027-07-11"],
     ]);
     const { discrepancias } = await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" });
     const idDe = (clave: string) => discrepancias.find((d) => d.clave === clave)?.discrepanciaId;
-    expect(comparacion.correcciones).toEqual([
+    expect(comparacion.correcciones).toEqual([]);
+    expect(comparacion.correccionesNoAplicadas).toEqual([
+      expect.objectContaining({
+        clave: `paso-a-nivel/${pasoANivelId}`,
+        atributo: "proteccion",
+        discrepanciaId: idDe(`paso-a-nivel/${pasoANivelId}`),
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+        motivo: "sin-conformidad",
+      }),
       {
         clave: `tramo/${tramoEnOperacion}`,
         tipo: "tramo",
@@ -587,27 +656,23 @@ describe("comparación con el informe inicial", () => {
         discrepanciaId: idDe(`tramo/${tramoEnOperacion}`),
         valorDelActa: "en-operacion",
         valorRelevado: "sin-circulacion",
-        relevadoEl: "2027-02-10",
+        relevadoEl: "2027-03-10",
+        motivo: "sin-conformidad",
       },
-      expect.objectContaining({
-        clave: `paso-a-nivel/${pasoANivelId}`,
-        atributo: "proteccion",
-        discrepanciaId: idDe(`paso-a-nivel/${pasoANivelId}`),
-        valorDelActa: "barrera-automatica",
-        valorRelevado: "senalizacion-pasiva",
-      }),
     ]);
-    // El inventario congelado con su huella no cambia: la corrección se suma al comparar.
+    // El inventario congelado con su huella no cambia.
     expect((await inventarioDeInicio(base.db, { linea: "belgrano" }))?.verificacion.coincide).toBe(true);
     expect(
-      (await compararConElInventarioDeInicio(base.db, { linea: "belgrano", fecha: "2027-04-15" })).empeorados,
-    ).toEqual([]);
+      (await compararConElInventarioDeInicio(base.db, { linea: "belgrano", fecha: "2027-04-15" })).empeorados.map(
+        (e) => [e.clave, e.desde],
+      ),
+    ).toEqual([[`paso-a-nivel/${pasoANivelId}`, "2027-04-01"]]);
   });
 });
 
 describe("línea de base acotada al informe inicial", () => {
-  it("REQ-RED-022: solo entran en la línea de base las correcciones del valor que congeló el acta y con un valor comparable; pasados 120 días de la TdP no se asienta ninguna", async () => {
-    // Urquiza: un tramo en operación que pasa a la demanda antes de la TdP; el acta congela «a-la-demanda».
+  it("REQ-RED-022: sin inventario de inicio o antes de la TdP no se asienta una corrección; una sobre otro valor que el del acta o no comparable no entra en la línea de base; pasados 120 días de la TdP no se asienta ninguna", async () => {
+    // Urquiza: un tramo en operación; el acta congela «en-operacion» y después de la TdP pasa a la demanda.
     const tramoId = (
       await registrarTramo(
         base.db,
@@ -622,7 +687,6 @@ describe("línea de base acotada al informe inicial", () => {
       )
     ).tramoId;
     await situacion(tramoId, "en-operacion", "2026-01-01");
-    await situacion(tramoId, "a-la-demanda", "2027-01-15");
     const correccion = (cambios: Record<string, unknown>) =>
       discrepancia({
         linea: "urquiza",
@@ -631,20 +695,35 @@ describe("línea de base acotada al informe inicial", () => {
         fuente: { acta: "Acta de relevamiento conjunto Urquiza 1/2027", fotos: [] },
         ...cambios,
       });
-    // Relevada sobre «en-operacion»: la red cambió antes de la TdP y el acta congeló otro valor.
-    const sobreOtroValor = await registrarDiscrepancia(
-      base.db,
-      correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-01-10" }),
-      ACTOR,
-      relojDel("2027-02-12"),
-    );
+    // Contrato 6.1.1 y 6.3.5: sin el acta de TdP no hay inventario que corregir.
+    expect(
+      await errorDe(
+        registrarDiscrepancia(
+          base.db,
+          correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-02-20" }),
+          ACTOR,
+          relojDel("2027-02-25"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "sin-inventario-de-inicio", estado: 422 });
     await registrarActaDeTdP(
       base.db,
       { linea: "urquiza", fechaDeTdP: TDP, acta: "Acta TdP Urquiza" },
       ACTOR,
       relojDel(TDP),
     );
+    expect(
+      await errorDe(
+        registrarDiscrepancia(
+          base.db,
+          correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-02-28" }),
+          ACTOR,
+          relojDel("2027-03-02"),
+        ),
+      ),
+    ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "relevadoEl" }] });
 
+    await situacion(tramoId, "a-la-demanda", "2027-03-05");
     // Un valor que no se puede ordenar apagaría el control del escudo de los 2 primeros años sobre el tramo.
     for (const valorNuevo of ["Sin-Operacion", { situacion: "sin-operacion" }]) {
       expect(
@@ -658,7 +737,15 @@ describe("línea de base acotada al informe inicial", () => {
         ),
       ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "valorNuevo" }] });
     }
+    // Relevada sobre el valor del acta: válida, pero propuesta hasta la conformidad (ADR 0017, A + D).
     const valida = await registrarDiscrepancia(
+      base.db,
+      correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-03-03" }),
+      ACTOR,
+      relojDel("2027-03-10"),
+    );
+    // Relevada sobre «a-la-demanda»: la red cambió después de la TdP y el acta congeló otro valor.
+    const sobreOtroValor = await registrarDiscrepancia(
       base.db,
       correccion({ valorNuevo: "sin-operacion", relevadoEl: "2027-03-10" }),
       ACTOR,
@@ -681,24 +768,27 @@ describe("línea de base acotada al informe inicial", () => {
 
     const comparacion = await compararConElInventarioDeInicio(base.db, { linea: "urquiza", fecha: "2027-12-31" });
     expect(comparacion.empeorados.map((e) => [e.clave, e.atributo, e.inicial, e.actual, e.desde])).toEqual([
-      [`tramo/${tramoId}`, "situacion", "sin-operacion", "clausurado-definitivo", "2027-08-01"],
+      [`tramo/${tramoId}`, "situacion", "en-operacion", "clausurado-definitivo", "2027-03-05"],
     ]);
-    expect(comparacion.correcciones.map((c) => [c.discrepanciaId, c.valorDelActa, c.valorRelevado])).toEqual([
-      [valida.discrepanciaId, "a-la-demanda", "sin-operacion"],
-    ]);
+    expect(comparacion.correcciones).toEqual([]);
+    const ubicacion = { clave: `tramo/${tramoId}`, tipo: "tramo", id: tramoId, ramal: "u1", kmDesde: 0, kmHasta: 10 };
     expect(comparacion.correccionesNoAplicadas).toEqual([
       {
-        clave: `tramo/${tramoId}`,
-        tipo: "tramo",
-        id: tramoId,
-        ramal: "u1",
-        kmDesde: 0,
-        kmHasta: 10,
+        ...ubicacion,
+        atributo: "situacion",
+        discrepanciaId: valida.discrepanciaId,
+        valorDelActa: "en-operacion",
+        valorRelevado: "sin-operacion",
+        relevadoEl: "2027-03-03",
+        motivo: "sin-conformidad",
+      },
+      {
+        ...ubicacion,
         atributo: "situacion",
         discrepanciaId: sobreOtroValor.discrepanciaId,
-        valorDelActa: "a-la-demanda",
+        valorDelActa: "en-operacion",
         valorRelevado: "sin-operacion",
-        relevadoEl: "2027-01-10",
+        relevadoEl: "2027-03-10",
         motivo: "otro-valor-del-acta",
       },
     ]);

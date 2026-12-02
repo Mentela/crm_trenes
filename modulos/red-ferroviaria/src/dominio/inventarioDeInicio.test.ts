@@ -141,6 +141,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "proteccion",
         valorNuevo: "fonoluminosa",
         relevadoEl: "2027-02-01",
+        conforme: true,
       },
       {
         discrepanciaId: "9",
@@ -148,6 +149,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "proteccion",
         valorNuevo: "senalizacion-pasiva",
         relevadoEl: "2027-02-10",
+        conforme: true,
       },
       {
         discrepanciaId: "8",
@@ -155,6 +157,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "proteccion",
         valorNuevo: "barrera-manual",
         relevadoEl: "2027-02-05",
+        conforme: true,
       },
       // Un elemento que no está en el inventario o un atributo que no tiene no cambian nada.
       {
@@ -163,8 +166,16 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "situacion",
         valorNuevo: "sin-operacion",
         relevadoEl: "2027-02-10",
+        conforme: true,
       },
-      { discrepanciaId: "11", clave: "tramo/1", atributo: "color", valorNuevo: "rojo", relevadoEl: "2027-02-10" },
+      {
+        discrepanciaId: "11",
+        clave: "tramo/1",
+        atributo: "color",
+        valorNuevo: "rojo",
+        relevadoEl: "2027-02-10",
+        conforme: true,
+      },
     ];
     const base = lineaDeBase(inicial, correcciones);
     expect(base.elementos.map((e) => e.atributos)).toEqual([
@@ -205,6 +216,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "calificacion",
         valorNuevo: "Regular",
         relevadoEl: "2027-02-10",
+        conforme: true,
       },
       {
         discrepanciaId: "2",
@@ -212,6 +224,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "clase",
         valorNuevo: "II",
         relevadoEl: "2027-02-10",
+        conforme: true,
       },
       {
         discrepanciaId: "3",
@@ -219,6 +232,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
         atributo: "velocidad",
         valorNuevo: 40,
         relevadoEl: "2027-02-10",
+        conforme: true,
       },
     ];
     const base = lineaDeBase(inicial, correcciones);
@@ -248,6 +262,7 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
       atributo: "proteccion",
       valorNuevo: "senalizacion-pasiva",
       relevadoEl: "2027-02-10",
+      conforme: true,
     };
     // Relevada sobre «barrera-manual»: la red cambió antes de la TdP y el acta ya congeló otro valor.
     const sobreOtroValor = lineaDeBase(inicial, [{ ...correccion, valorOriginal: "barrera-manual" }]);
@@ -310,9 +325,128 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
     ] as const) {
       expect(erroresDelValorCorregido(tipo, atributo, original, nuevo).map((e) => e.campo)).toEqual(["valorNuevo"]);
     }
-    // Lo que no tiene orden, o un original sin dato, no se controla.
+    // Lo que no tiene orden no se controla.
     expect(erroresDelValorCorregido("segmento-de-capa", "superestructura", { riel: "54" }, "otro")).toEqual([]);
     expect(erroresDelValorCorregido("obra-de-arte", "calificacion", null, "bueno")).toEqual([]);
+  });
+
+  it("REQ-RED-023: con el original sin dato (una OdA sin inspección) el valor relevado igual tiene que ser del dominio del atributo", () => {
+    expect(erroresDelValorCorregido("obra-de-arte", "calificacion", null, "regular")).toEqual([]);
+    expect(erroresDelValorCorregido("segmento-de-capa", "velocidad", null, { kmPorHora: 40 })).toEqual([]);
+    for (const [tipo, atributo, nuevo] of [
+      ["obra-de-arte", "calificacion", "Regular"],
+      ["obra-de-arte", "calificacion", "excelente"],
+      ["segmento-de-capa", "velocidad", 40],
+      ["segmento-de-capa", "clase", "II"],
+      ["tramo", "situacion", "operativa"],
+      ["paso-a-nivel", "senalP1", "si"],
+    ] as const) {
+      expect(erroresDelValorCorregido(tipo, atributo, null, nuevo).map((e) => e.campo)).toEqual(["valorNuevo"]);
+    }
+    // Un original fuera de dominio tampoco habilita cualquier valor nuevo.
+    expect(erroresDelValorCorregido("obra-de-arte", "calificacion", "Bueno", "Malo").map((e) => e.campo)).toEqual([
+      "valorNuevo",
+    ]);
+    // En la línea de base, una corrección así queda fuera aunque tenga la conformidad.
+    const inicial = [elemento("obra-de-arte", "4", { calificacion: null })];
+    const base = lineaDeBase(inicial, [
+      {
+        discrepanciaId: "1",
+        clave: "obra-de-arte/4",
+        atributo: "calificacion",
+        valorNuevo: "excelente",
+        relevadoEl: "2027-03-10",
+        conforme: true,
+      },
+    ]);
+    expect(base.elementos).toEqual(inicial);
+    expect(base.noAplicadas.map((c) => c.motivo)).toEqual(["valor-no-comparable"]);
+  });
+
+  it("REQ-RED-022: una corrección sin la conformidad de BCyL o de la CNRT queda propuesta y no mueve la línea de base (ADR 0017, A + D)", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    const propuesta = {
+      discrepanciaId: "1",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorNuevo: "senalizacion-pasiva",
+      valorOriginal: "barrera-automatica",
+      relevadoEl: "2027-03-10",
+      conforme: false,
+    };
+    const base = lineaDeBase(inicial, [propuesta], { relevadasHasta: "2027-06-29" });
+    expect(base.elementos).toEqual(inicial);
+    expect(base.aplicadas).toEqual([]);
+    expect(base.noAplicadas).toEqual([
+      {
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        discrepanciaId: "1",
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+        relevadoEl: "2027-03-10",
+        motivo: "sin-conformidad",
+      },
+    ]);
+    // Sin la conformidad, el PaN con señalización pasiva sigue siendo un empeoramiento respecto del acta.
+    const actual = [elemento("paso-a-nivel", "3", { proteccion: "senalizacion-pasiva" }, { kmHasta: 0 })];
+    expect(empeoramientos(base.elementos, actual).empeorados.map((e) => e.atributo)).toEqual(["proteccion"]);
+    // Con la conformidad registrada, la misma corrección entra.
+    const conforme = lineaDeBase(inicial, [{ ...propuesta, conforme: true }], { relevadasHasta: "2027-06-29" });
+    expect(conforme.aplicadas.map((c) => c.discrepanciaId)).toEqual(["1"]);
+    expect(empeoramientos(conforme.elementos, actual).empeorados).toEqual([]);
+    // Un defecto de la corrección se informa antes que la falta de conformidad.
+    expect(
+      lineaDeBase(inicial, [{ ...propuesta, valorOriginal: "barrera-manual" }]).noAplicadas.map((c) => c.motivo),
+    ).toEqual(["otro-valor-del-acta"]);
+  });
+
+  it("REQ-RED-022: las correcciones encadenan: el valor original se compara con el vigente (el acta con las ya aplicadas), no solo con el acta", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    const c = (id: string, relevadoEl: string, valorOriginal: string, valorNuevo: string, conforme = true) => ({
+      discrepanciaId: id,
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorOriginal,
+      valorNuevo,
+      relevadoEl,
+      conforme,
+    });
+    // De barrera automática a fonoluminosa y de fonoluminosa a señalización pasiva: rige la segunda, en cualquier orden
+    // de carga.
+    const encadenadas = lineaDeBase(inicial, [
+      c("2", "2027-03-20", "fonoluminosa", "senalizacion-pasiva"),
+      c("1", "2027-03-10", "barrera-automatica", "fonoluminosa"),
+    ]);
+    expect(encadenadas.elementos[0]?.atributos.proteccion).toBe("senalizacion-pasiva");
+    expect(encadenadas.aplicadas).toEqual([
+      {
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        discrepanciaId: "2",
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+        relevadoEl: "2027-03-20",
+      },
+    ]);
+    expect(encadenadas.noAplicadas).toEqual([]);
+    // Una posterior que corrige el valor del acta cuando ya rige otro no encadena: no pisa la aplicada.
+    const desfasada = lineaDeBase(inicial, [
+      c("1", "2027-03-10", "barrera-automatica", "fonoluminosa"),
+      c("2", "2027-03-20", "barrera-automatica", "barrera-manual"),
+    ]);
+    expect(desfasada.elementos[0]?.atributos.proteccion).toBe("fonoluminosa");
+    expect(desfasada.noAplicadas.map((x) => [x.discrepanciaId, x.motivo])).toEqual([["2", "otro-valor-del-acta"]]);
+    // Si la primera no tiene la conformidad, el vigente sigue siendo el del acta y la segunda no encadena.
+    const sinLaPrimera = lineaDeBase(inicial, [
+      c("1", "2027-03-10", "barrera-automatica", "fonoluminosa", false),
+      c("2", "2027-03-20", "fonoluminosa", "senalizacion-pasiva"),
+    ]);
+    expect(sinLaPrimera.elementos).toEqual(inicial);
+    expect(sinLaPrimera.noAplicadas.map((x) => [x.discrepanciaId, x.motivo])).toEqual([
+      ["1", "sin-conformidad"],
+      ["2", "otro-valor-del-acta"],
+    ]);
   });
 });
 
@@ -431,6 +565,46 @@ describe("validaciones", () => {
       codigo: "discrepancia-invalida",
       estado: 422,
     });
+  });
+
+  it("REQ-RED-023: el carácter nulo (U+0000) en un texto se rechaza con el campo (422), no llega a la base", () => {
+    expect(
+      campos(() =>
+        validarDiscrepancia(
+          {
+            ...correccion,
+            valorNuevo: { kmPorHora: 40, "x\u0000": 1 },
+            fuente: {
+              acta: "Acta\u0000 3/2027",
+              fotos: [{ ...correccion.fuente.fotos[0], nombre: "pan\u0000.jpg" }],
+            },
+          },
+          HOY,
+        ),
+      ),
+    ).toEqual(["valorNuevo", "fuente/acta", "fuente/fotos/0/nombre"]);
+    expect(
+      errorDe(() =>
+        validarDiscrepancia(
+          {
+            ...correccion,
+            tipo: "observacion-de-estado",
+            atributo: undefined,
+            valorNuevo: undefined,
+            observacion: "Barrera\u0000",
+          },
+          HOY,
+        ),
+      ),
+    ).toMatchObject({ codigo: "discrepancia-invalida", estado: 422, errores: [{ campo: "observacion" }] });
+    expect(
+      errorDe(() => validarActaDeTdP({ linea: "belgrano", fechaDeTdP: "2027-03-01", acta: "Acta\u0000" }, HOY)),
+    ).toMatchObject({ codigo: "inventario-de-inicio-invalido", estado: 422, errores: [{ campo: "acta" }] });
+    expect(
+      errorDe(() =>
+        validarCierreDelInformeInicial({ linea: "belgrano", cerradoEl: "2027-03-01", acta: "Nota\u0000" }, HOY),
+      ),
+    ).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "acta" }] });
   });
 
   it("REQ-RED-023: una foto tomada después de hoy no es fuente del relevamiento", () => {

@@ -55,6 +55,7 @@ import {
   inventarioDeInicioRegistrado,
   inventarioDeInicioVacio,
   lineaDeBase,
+  sinInventarioDeInicio,
   TIPOS_DE_ELEMENTO,
   type TipoDeDiscrepancia,
   type TipoDeElemento,
@@ -346,7 +347,10 @@ const ubicacionDe = (e: ElementoDeLaRed): UbicacionDelElemento => ({
   kmHasta: e.kmHasta,
 });
 
-/** Las correcciones asentadas en el informe inicial de la línea, para la línea de base de la comparación. */
+/**
+ * Las correcciones asentadas en el informe inicial de la línea, para la línea de base de la comparación. Todas
+ * `propuesta`: todavía no se registra la conformidad (ADR 0017, A + D).
+ */
 async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
   const { rows } = await sql<{
     id: string;
@@ -369,6 +373,11 @@ async function correccionesDelInforme(conexion: Conexion, linea: string): Promis
     valorNuevo: f.valor_nuevo,
     relevadoEl: f.relevado_el,
     valorOriginal: f.valor_original,
+    // ADR 0017 (A + D), por decisión de la revisión de la PR #215: la corrección que carga el concesionario queda
+    // «propuesta» hasta que se registre la conformidad de BCyL o de la CNRT (acta o nota de conformidad con su huella
+    // y la comunicación fehaciente, contrato 34.3). Esa carga necesita el almacén y va en otra tarea: hasta entonces
+    // ninguna corrección mueve la línea de base y todas salen en `correccionesNoAplicadas` («sin-conformidad»).
+    conforme: false,
   }));
 }
 
@@ -511,6 +520,8 @@ const aDiscrepancia = (f: FilaDeDiscrepancia): DiscrepanciaDelInformeInicial => 
   atributo: f.atributo,
   valorOriginal: f.tipo === "correccion" ? f.valor_original : null,
   valorNuevo: f.tipo === "correccion" ? f.valor_nuevo : null,
+  // ADR 0017 (A + D): sin la conformidad de BCyL o de la CNRT, la corrección es una propuesta (ver `correccionesDelInforme`).
+  estadoDeLaCorreccion: f.tipo === "correccion" ? "propuesta" : null,
   observacion: f.observacion,
   relevadoEl: f.relevado_el,
   fuente: { acta: f.acta, fotos: f.fotos },
@@ -528,10 +539,12 @@ const describirCierre = (c: CierreDelInformeInicial) =>
  * relevado, o una observación de estado; con la fuente del relevamiento (acta y fotos con su fecha y ubicación) y quién
  * la cargó. Rechaza una entrada inválida (`discrepancia-invalida`, 422: también un atributo que el elemento no tiene,
  * un valor igual al del pliego, un valor de un atributo comparable que no es de su dominio o no tiene la forma del que
- * corrige, o una foto en un ramal de otra línea), un elemento que no rige en la línea el día del relevamiento (404) y,
- * cerrado el informe inicial de la línea o pasados 120 días de su TdP, cualquier discrepancia nueva
- * (`fuera-de-termino`, 422; contrato 6.1.1 y 6.3.5). Toma el mismo candado por línea que el cierre: ninguna entra a
- * medio cerrar.
+ * corrige, aunque el original no tenga dato, un día de relevamiento anterior a la TdP, un texto con U+0000 o una foto
+ * en un ramal de otra línea), una línea sin inventario de inicio (`sin-inventario-de-inicio`, 422), un elemento que no
+ * rige en la línea el día del relevamiento (404) y, cerrado el informe inicial de la línea o pasados 120 días de su
+ * TdP, cualquier discrepancia nueva (`fuera-de-termino`, 422; contrato 6.1.1 y 6.3.5). Una corrección queda
+ * `propuesta` (`estadoDeLaCorreccion`) hasta la conformidad de BCyL o de la CNRT (ADR 0017, A + D). Toma el mismo
+ * candado por línea que el cierre: ninguna entra a medio cerrar.
  */
 export async function registrarDiscrepancia<E>(
   db: Kysely<E> | Transaction<E>,
@@ -552,7 +565,24 @@ export async function registrarDiscrepancia<E>(
       select fecha_de_tdp::text as fecha_de_tdp from red_ferroviaria.inventarios_de_inicio
        where linea = ${datos.linea}`.execute(trx);
     const fechaDeTdP = tdp[0]?.fecha_de_tdp;
-    if (fechaDeTdP !== undefined && hoy > finDelInformeInicial(fechaDeTdP)) {
+    // Contrato 6.1.1 y 6.3.5: el informe inicial es el relevamiento que sigue a la TdP; sin el acta que congela la red
+    // no hay inventario que corregir ni sobre el cual observar (revisión de la PR #215).
+    if (fechaDeTdP === undefined) {
+      throw sinInventarioDeInicio(
+        `${datos.linea} no tiene su inventario de inicio: primero el acta de TdP (contrato 6.1.1 y 6.3.5)`,
+      );
+    }
+    // Contrato 6.1.1 y 6.3.5: lo relevado antes de la TdP no es del informe inicial. Criterio conservador de la
+    // revisión de la PR #215, pendiente del asesor.
+    if (datos.relevadoEl < fechaDeTdP) {
+      throw discrepanciaInvalida([
+        {
+          campo: "relevadoEl",
+          mensaje: `El informe inicial se releva desde la TdP (${fechaDeTdP}): no puede ser anterior`,
+        },
+      ]);
+    }
+    if (hoy > finDelInformeInicial(fechaDeTdP)) {
       throw fueraDeTermino(
         `El informe inicial de ${datos.linea} venció el ${finDelInformeInicial(fechaDeTdP)}, a los 120 días de la TdP ` +
           `(${fechaDeTdP}): pasada esa oportunidad no se asientan discrepancias (contrato 6.1.1 y 6.3.5)`,
@@ -622,7 +652,7 @@ export async function registrarDiscrepancia<E>(
 /**
  * Registra el cierre del informe inicial de una línea (contrato 6.1.1 y 6.1.4 a 6.1.6): desde entonces una
  * discrepancia nueva está fuera de término (6.3.5). Uno por línea. Rechaza una entrada inválida, un cierre posterior a
- * hoy, una línea sin inventario de inicio o un cierre anterior a la última discrepancia relevada
+ * hoy, una línea sin inventario de inicio, un cierre anterior a la TdP o a la última discrepancia relevada
  * (`informe-inicial-invalido`, 422), una línea que no existe (404) y un segundo cierre (`informe-inicial-cerrado`, 409).
  */
 export async function cerrarInformeInicial<E>(
@@ -638,9 +668,20 @@ export async function cerrarInformeInicial<E>(
     const previo = await leerCierre(trx, datos.linea);
     if (previo) throw informeInicialYaCerrado(describirCierre(previo));
     // Contrato 6.1.1 y 6.3.5: el informe inicial es el relevamiento que sigue a la TdP; sin el acta no hay qué cerrar.
-    if (!(await leerInventario(trx, datos.linea))) {
+    const inventario = await leerInventario(trx, datos.linea);
+    if (!inventario) {
       throw informeInicialInvalido([
         { campo: "linea", mensaje: `${datos.linea} no tiene su inventario de inicio: primero el acta de TdP` },
+      ]);
+    }
+    // Contrato 6.1.1 y 6.3.5: el informe inicial sigue a la TdP; no se cierra antes de que empiece. Criterio
+    // conservador de la revisión de la PR #215, pendiente del asesor.
+    if (datos.cerradoEl < inventario.fecha_de_tdp) {
+      throw informeInicialInvalido([
+        {
+          campo: "cerradoEl",
+          mensaje: `El informe inicial empieza con la TdP (${inventario.fecha_de_tdp}): el cierre no puede ser anterior`,
+        },
       ]);
     }
     // Contrato 6.1.3 y 6.3.5: un cierre retroactivo dejaría fuera de término lo ya relevado dentro de la oportunidad.
