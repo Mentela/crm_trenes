@@ -61,7 +61,7 @@ describe("RelojDePlazo compacto: la leyenda no desborda su columna", () => {
     const { cifra, leyenda } = reloj("Hecho relevante a la CNRT", false);
     expect(getComputedStyle(cifra).whiteSpace).toBe("nowrap");
     expect(getComputedStyle(leyenda).whiteSpace).toBe("nowrap");
-    expect(getComputedStyle(leyenda).overflowWrap).not.toBe("anywhere");
+    expect(getComputedStyle(leyenda).overflowWrap).toBe("normal");
   });
 
   it("el orden de lectura no cambia: nombre, cifra y después la leyenda con el estado", () => {
