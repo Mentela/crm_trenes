@@ -9,7 +9,18 @@
 // anclada fuera de la base (`anclarCabeza()`, publicada donde nadie de la base la pueda reescribir) y pasada a
 // `verificarCadena()` en `anclajes`: un registro anclado tiene que seguir teniendo la huella que se publicó.
 import { type Kysely, sql, type Transaction } from "@crm/db";
-import { GENESIS, huellaDeRegistro } from "./huella.ts";
+import {
+  type Anclaje,
+  type Cursor,
+  contraAnclajes,
+  type Fila,
+  indexarAnclajes,
+  leerLote,
+  problemaDe,
+} from "./cadena.ts";
+import { GENESIS } from "./huella.ts";
+
+export type { Anclaje } from "./cadena.ts";
 
 export type ResultadoDeVerificacion = {
   integra: boolean;
@@ -20,9 +31,6 @@ export type ResultadoDeVerificacion = {
   primerError: { secuencia: number; motivo: string } | null;
 };
 
-/** La cabeza de la cadena en un momento: registro `secuencia` con huella `huella` (0 y GENESIS si estaba vacía). */
-export type Anclaje = { secuencia: number; huella: string };
-
 export type OpcionesDeVerificacion = {
   /** Registros por lote al recorrer la cadena. */
   lote?: number;
@@ -32,84 +40,6 @@ export type OpcionesDeVerificacion = {
    */
   anclajes?: readonly Anclaje[];
 };
-
-const HUELLA = /^[0-9a-f]{64}$/;
-
-/** Agrupa los anclajes por secuencia. Uno mal formado es un error de uso, no una cadena rota: se lanza. */
-function indexarAnclajes(anclajes: readonly Anclaje[]): Map<number, string[]> {
-  const porSecuencia = new Map<number, string[]>();
-  for (const anclaje of anclajes) {
-    if (!Number.isSafeInteger(anclaje.secuencia) || anclaje.secuencia < 0 || !HUELLA.test(anclaje.huella)) {
-      throw new Error(`anclaje inválido: ${JSON.stringify(anclaje)}`);
-    }
-    porSecuencia.set(anclaje.secuencia, [...(porSecuencia.get(anclaje.secuencia) ?? []), anclaje.huella]);
-  }
-  return porSecuencia;
-}
-
-/** Motivo del error si la huella del registro `secuencia` no es la de todos sus anclajes, o `null`. */
-function contraAnclajes(anclajes: Map<number, string[]>, secuencia: number, huella: string): string | null {
-  const publicadas = anclajes.get(secuencia) ?? [];
-  if (publicadas.every((h) => h === huella)) return null;
-  return `la huella del registro ${secuencia} no coincide con el anclaje publicado fuera de la base: la cadena se reescribió`;
-}
-
-type Fila = {
-  secuencia: string;
-  registrado_en: Date;
-  actor: string;
-  accion: string;
-  recurso: string;
-  antes: unknown;
-  despues: unknown;
-  huella_anterior: string;
-  huella: string;
-  /** `registrado_en` como texto, con toda su precisión: la clave del cursor. */
-  marca: string;
-};
-
-/** El registro anterior ya verificado: su huella y su `registrado_en` (null antes del primero). */
-type Anterior = { huella: string; registradoEn: Date | null };
-
-/** Compara una fila con lo esperado: devuelve el motivo del error o `null` si está bien. */
-function problemaDe(fila: Fila, esperada: number, anterior: Anterior): string | null {
-  const secuencia = Number(fila.secuencia);
-  if (secuencia < esperada) return `el registro ${secuencia} está repetido`;
-  if (secuencia > esperada) return `falta el registro ${esperada}: la cadena salta al ${secuencia}`;
-  if (fila.huella_anterior !== anterior.huella) return "el enlace con el registro anterior no coincide con su huella";
-  // Contrato 7.2.9.1 y técnico 9.2.5: el orden de la cadena es el del tiempo (el trigger lo exige desde T0-36).
-  if (anterior.registradoEn && fila.registrado_en.getTime() < anterior.registradoEn.getTime()) {
-    return `el registrado_en del registro ${secuencia} retrocede respecto del registro ${secuencia - 1}`;
-  }
-  const recalculada = huellaDeRegistro({
-    secuencia,
-    registradoEn: fila.registrado_en,
-    actor: fila.actor,
-    accion: fila.accion,
-    recurso: fila.recurso,
-    antes: fila.antes,
-    despues: fila.despues,
-    huellaAnterior: fila.huella_anterior,
-  });
-  if (recalculada !== fila.huella) return "el contenido del registro no coincide con su huella";
-  return null;
-}
-
-type Cursor = { secuencia: string; marca: string };
-
-/** Un lote de la cadena, paginado por (secuencia, registrado_en): la clave primaria, así un repetido no se saltea. */
-async function leerLote<E>(trx: Transaction<E>, cursor: Cursor | null, lote: number): Promise<Fila[]> {
-  const desde = cursor
-    ? sql`where (secuencia, registrado_en) > (${cursor.secuencia}::bigint, ${cursor.marca}::timestamptz)`
-    : sql``;
-  const { rows } = await sql<Fila>`
-    select secuencia, registrado_en, actor, accion, recurso, antes, despues, huella_anterior, huella,
-           registrado_en::text as marca
-      from auditoria.registro ${desde}
-     order by secuencia, registrado_en
-     limit ${lote}`.execute(trx);
-  return rows;
-}
 
 async function recorrer<E>(
   trx: Transaction<E>,
