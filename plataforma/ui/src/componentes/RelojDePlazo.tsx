@@ -26,8 +26,8 @@ type Props = {
 
 /**
  * Reloj de plazo: un renglón de informe con el nombre y su norma, la cinta del plazo dividida en cuartos
- * y la cifra tabular alineada a la derecha. El estado se lee en palabras («restan», «vencido hace»),
- * no solo en el color de la cinta.
+ * y la cifra tabular alineada a la derecha. El estado se lee en palabras («restan», «vencido hace»,
+ * «por vencer»), no solo en el color de la cinta (WCAG 2.2, 1.4.1 y 1.3.1).
  */
 export function RelojDePlazo({
   nombre,
@@ -60,7 +60,18 @@ export function RelojDePlazo({
       </span>
       <p className="reloj__cifra">
         <time dateTime={instante.toISOString()}>{vista.figura}</time>
-        <small>{vista.leyenda}</small>
+        <small>
+          {vista.estado === "por-vencer" ? (
+            // Corriendo y por vencer comparten la leyenda «restan»: el estado va aparte, en palabras (T1-176).
+            <>
+              {/* Los espacios quedan fuera del punto oculto: el lector no junta «restan» con «por vencer». */}
+              <span>{vista.leyenda}</span> <span aria-hidden="true">·</span>{" "}
+              <span className="reloj__estado">por vencer</span>
+            </>
+          ) : (
+            vista.leyenda
+          )}
+        </small>
       </p>
       {pie && !compacto && <p className="reloj__pie">{pie}</p>}
     </div>
