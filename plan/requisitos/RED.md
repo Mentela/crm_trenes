@@ -202,7 +202,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Al labrar el acta de TdP; sin multa propia (el escudo de los 2 primeros años depende de este registro)
 - Criterio de aceptación: Al registrar el acta de TdP se congela una versión de toda la red (tramos, situación, clases, velocidades, superestructura, PaN, OdA y sus calificaciones) con su huella; ningún cambio posterior la modifica y un intento de editarla falla; la comparación entre el inventario de inicio y la red vigente a una fecha lista, por elemento, qué atributo empeoró y desde cuándo
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-023 · Discrepancias para el informe inicial
 
@@ -211,7 +211,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Transición (120 días); sin multa, pero lo que no se asiente se pierde
 - Criterio de aceptación: Corregir un dato que vino del pliego deja el valor original, el nuevo, la fuente del relevamiento (acta, fotos con fecha y ubicación) y quién lo cargó; el listado de discrepancias por línea sale para el informe inicial; registrado el cierre del informe inicial, una nueva observación de estado sobre un elemento del inventario inicial se rechaza como fuera de término
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-024 · Eje georreferenciado de la red real
 

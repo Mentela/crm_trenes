@@ -61,6 +61,15 @@ export {
   capaDeLaConcesion,
   registrarEjeDeRamal,
 } from "./eje.ts";
+export {
+  cerrarInformeInicial,
+  compararConElInventarioDeInicio,
+  discrepanciasDelInformeInicial,
+  elementosDeLaRedALaFecha,
+  inventarioDeInicio,
+  registrarActaDeTdP,
+  registrarDiscrepancia,
+} from "./inventarioDeInicio.ts";
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";
