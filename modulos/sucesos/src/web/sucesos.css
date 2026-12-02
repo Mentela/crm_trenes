@@ -845,3 +845,55 @@
 .sucesos-anio {
   min-width: var(--ancho-minimo-columna);
 }
+
+/* ---------- Lectura de los datos reservados (T1-87) ---------- */
+
+.sucesos-reservados,
+.sucesos-reservados__motivo,
+.sucesos-reservados__leidos {
+  display: grid;
+  gap: var(--esp-4);
+  min-width: 0;
+}
+
+.sucesos-reservados__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+}
+
+.sucesos-reservados__titulo,
+.sucesos-reservados__grupo,
+.sucesos-reservados__nombre {
+  margin: 0;
+  color: var(--tinta);
+}
+
+.sucesos-reservados__grupo {
+  padding-top: var(--esp-3);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+}
+
+.sucesos-reservados__lista {
+  display: grid;
+  gap: var(--esp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-reservados__item {
+  display: grid;
+  gap: var(--esp-2);
+  padding: var(--esp-3);
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r);
+}
+
+.sucesos-reservados__nombre {
+  font-size: var(--texto-dato);
+  font-weight: var(--peso-medio);
+  overflow-wrap: anywhere;
+}
