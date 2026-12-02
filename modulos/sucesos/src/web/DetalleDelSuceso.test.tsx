@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
+
+import type { UsuarioWeb } from "@crm/ui";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import DetalleDelSuceso from "./DetalleDelSuceso.tsx";
+import type { DatosReservados } from "./datosReservados.ts";
 import { sucesoDeEjemplo } from "./detalle.test-utils.ts";
 import type {
   CantidadDePedidos,
@@ -12,7 +16,7 @@ import type {
   NormalizacionDelSuceso,
   SucesoDelDetalle,
 } from "./detalle.ts";
-import { json, montar, nunca, type Pedido, type Responder } from "./pruebas.test-utils.tsx";
+import { json, montar, nunca, type Pedido, type Responder, TODO } from "./pruebas.test-utils.tsx";
 
 /** 09:00 del 28/11 en la hora oficial. */
 const AHORA = new Date("2026-11-28T12:00:00Z");
@@ -162,11 +166,24 @@ const responder =
     return respuesta ? respuesta() : json({ title: "Ruta no esperada" }, 500);
   };
 
-const abrir = (r: Responder = responder()) =>
-  montar((cliente) => <DetalleDelSuceso params={{ id: "suc_1" }} ahora={AHORA} cliente={cliente} />, r);
+const abrir = (r: Responder = responder(), quien?: UsuarioWeb) =>
+  montar((cliente) => <DetalleDelSuceso params={{ id: "suc_1" }} ahora={AHORA} cliente={cliente} />, r, TODO, quien);
 
 const titulo = () => screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0007" });
 const region = (nombre: string) => screen.getByRole("region", { name: nombre });
+
+/** El detalle con un botón que cambia `params.id` sin desmontarlo, como hace el router al navegar entre sucesos. */
+function Navegable({ cliente }: { cliente: Parameters<typeof DetalleDelSuceso>[0]["cliente"] }) {
+  const [id, setId] = useState("suc_2");
+  return (
+    <>
+      <button type="button" onClick={() => setId(id === "suc_1" ? "suc_2" : "suc_1")}>
+        Cambiar de suceso
+      </button>
+      <DetalleDelSuceso params={{ id }} ahora={AHORA} cliente={cliente} />
+    </>
+  );
+}
 
 afterEach(cleanup);
 
@@ -403,5 +420,250 @@ describe("detalle del suceso: secciones vacías y con error", () => {
     expect(within(region("Convenio de pasajeros")).getByRole("status").textContent).toBe(
       "Cargando el convenio de pasajeros…",
     );
+  });
+});
+
+describe("detalle del suceso: lectura de los datos reservados", () => {
+  const LECTURA = `${BASE}/datos-reservados/lecturas`;
+  const CON_ROL: UsuarioWeb = {
+    id: "u-res",
+    nombre: "Seguridad Operacional",
+    empresa: "concesionaria",
+    roles: ["concesionario", "datos_reservados"],
+  };
+  const CNRT: UsuarioWeb = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] };
+  const MOTIVO = "Pedido de la Junta de Seguridad en el Transporte";
+  const LEIDOS: DatosReservados = {
+    sucesoId: "suc_1",
+    personas: [
+      {
+        id: "per_1",
+        rol: "testigo",
+        nombre: "María Testigo",
+        documento: "DNI 30111222",
+        legajo: null,
+        domicilio: "Mitre 123",
+        contacto: "341 555-0101",
+        lesiones: null,
+        registradaEn: "2026-11-27T14:00:00.000Z",
+      },
+      {
+        id: "per_2",
+        rol: "victima",
+        nombre: "Jorge Herido",
+        documento: null,
+        legajo: null,
+        domicilio: null,
+        contacto: null,
+        lesiones: "Fractura de tibia",
+        registradaEn: "2026-11-27T14:05:00.000Z",
+      },
+    ],
+    documentos: [
+      {
+        id: "doc_1",
+        tipo: "denuncia",
+        nombre: "Denuncia policial o exposición civil",
+        formulario: "Denuncia",
+        versiones: [
+          {
+            numero: 1,
+            contenido: { numero: "D-4455/27" },
+            huella: "a".repeat(64),
+            motivo: null,
+            registradaEn: "2026-11-27T15:00:00.000Z",
+          },
+          {
+            numero: 2,
+            contenido: { comisaria: "Comisaría 5ta", numero: "D-4456/27" },
+            huella: "b".repeat(64),
+            motivo: "Número mal transcripto",
+            registradaEn: "2026-11-27T16:00:00.000Z",
+          },
+        ],
+      },
+    ],
+    pedidosDeInforme: [
+      {
+        id: "pin_1",
+        notificadoEn: "2026-11-27T18:00:00.000Z",
+        agente: { nombre: "Ramón Quiroga", legajo: "LEG-77123" },
+        contenido: { preguntas: "Describa la maniobra previa" },
+        huella: "c".repeat(64),
+        descargo: {
+          id: "des_1",
+          firmadoEn: "2026-11-28T11:00:00.000Z",
+          recibidoEn: "2026-11-28T11:30:00.000Z",
+          contenido: { respuesta: "Frené al ver la señal en peligro" },
+          huella: "d".repeat(64),
+        },
+      },
+      {
+        id: "pin_2",
+        notificadoEn: "2026-11-27T19:00:00.000Z",
+        agente: { nombre: null, legajo: "LEG-2" },
+        contenido: { preguntas: "Indique la velocidad" },
+        huella: "e".repeat(64),
+        descargo: null,
+      },
+    ],
+  };
+  const conLectura = (respuesta: () => Response = () => json(LEIDOS)) => responder({ [LECTURA]: respuesta });
+  const boton = () => within(region("Datos reservados")).queryByRole("button", { name: "Ver datos reservados" });
+
+  async function leerConMotivo(motivo = MOTIVO) {
+    const usuario = userEvent.setup();
+    await titulo();
+    const ver = await within(region("Datos reservados")).findByRole("button", { name: "Ver datos reservados" });
+    await usuario.click(ver);
+    const campo = within(region("Datos reservados")).getByRole("textbox", { name: "Motivo de la consulta" });
+    expect(document.activeElement).toBe(campo);
+    if (motivo) await usuario.type(campo, motivo);
+    await usuario.click(within(region("Datos reservados")).getByRole("button", { name: "Ver los datos" }));
+    return usuario;
+  }
+
+  it("REQ-SUC-024: sin el rol de datos reservados no ofrece verlos, ni al concesionario ni a la CNRT", async () => {
+    for (const quien of [undefined, CNRT]) {
+      const { pedidos } = abrir(conLectura(), quien);
+      await titulo();
+      await waitFor(() => expect(within(region("Datos reservados")).queryByRole("status")).toBeNull());
+      expect(boton()).toBeNull();
+      expect(pedidos.some((p) => p.ruta === LECTURA)).toBe(false);
+      cleanup();
+    }
+  });
+
+  it("REQ-SUC-024: con el rol, pide el motivo y muestra testigos, víctimas, lesiones y la denuncia sin guardarlos en la caché", async () => {
+    const { pedidos, consultas } = abrir(conLectura(), CON_ROL);
+    const usuario = await leerConMotivo(`  ${MOTIVO}`);
+    const reservados = region("Datos reservados");
+    expect(await within(reservados).findByRole("heading", { name: "Personas" })).toBeTruthy();
+    expect(pedidos.filter((p) => p.ruta === LECTURA)).toEqual([
+      { metodo: "POST", ruta: LECTURA, cuerpo: { motivo: MOTIVO } },
+    ]);
+    const personas = within(reservados).getByRole("list", { name: "Personas del suceso" });
+    expect(within(personas).getByRole("heading", { name: "Testigo: María Testigo" })).toBeTruthy();
+    expect(personas.textContent).toContain("DNI 30111222");
+    expect(personas.textContent).toContain("Mitre 123");
+    expect(within(personas).getByRole("heading", { name: "Víctima: Jorge Herido" })).toBeTruthy();
+    expect(personas.textContent).toContain("Fractura de tibia");
+    const documentos = within(reservados).getByRole("list", { name: "Documentos reservados" });
+    // La versión vigente, con el motivo de la corrección.
+    expect(documentos.textContent).toContain("D-4456/27");
+    expect(documentos.textContent).not.toContain("D-4455/27");
+    expect(documentos.textContent).toContain("Versión 2 de 2: Número mal transcripto");
+
+    // Nada de lo leído queda en la caché de TanStack Query.
+    const enCache = JSON.stringify([
+      consultas
+        .getQueryCache()
+        .getAll()
+        .map((q) => [q.queryKey, q.state.data]),
+      consultas
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state.data),
+    ]);
+    expect(enCache).not.toContain("María Testigo");
+    expect(enCache).not.toContain("datos-reservados");
+
+    await usuario.click(within(reservados).getByRole("button", { name: "Ocultar datos reservados" }));
+    expect(reservados.textContent).not.toContain("María Testigo");
+    expect(within(reservados).getByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+  });
+
+  it("REQ-SUC-007: con el rol, muestra cada pedido de informe con el agente y lo pedido, y su descargo", async () => {
+    abrir(conLectura(), CON_ROL);
+    await leerConMotivo();
+    const pedidos = await within(region("Datos reservados")).findByRole("list", { name: "Pedidos de informe" });
+    const [primero, segundo] = within(pedidos).getAllByRole("listitem");
+    expect(
+      within(primero as HTMLElement).getByRole("heading", { name: "Ramón Quiroga, legajo LEG-77123" }),
+    ).toBeTruthy();
+    expect(primero?.textContent).toContain("Describa la maniobra previa");
+    expect(primero?.textContent).toContain("Frené al ver la señal en peligro");
+    expect(primero?.textContent).toContain("28/11/2026 08:30");
+    expect(within(segundo as HTMLElement).getByRole("heading", { name: "legajo LEG-2" })).toBeTruthy();
+    expect(segundo?.textContent).toContain("Todavía sin descargo");
+  });
+
+  it("REQ-SUC-024: sin motivo no pide nada y dice qué falta", async () => {
+    const { pedidos } = abrir(conLectura(), CON_ROL);
+    await leerConMotivo("");
+    const campo = within(region("Datos reservados")).getByRole("textbox", { name: "Motivo de la consulta" });
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(region("Datos reservados").textContent).toContain("Escribí para qué necesitás verlos");
+    expect(pedidos.some((p) => p.ruta === LECTURA)).toBe(false);
+  });
+
+  it("si la API rechaza la lectura, lo dice y no muestra nada", async () => {
+    abrir(
+      conLectura(() => json({ title: "Prohibido", status: 403 }, 403)),
+      CON_ROL,
+    );
+    await leerConMotivo();
+    const alerta = await within(region("Datos reservados")).findByRole("alert");
+    expect(alerta.textContent).toContain("Tu usuario no tiene el rol de datos reservados");
+    expect(within(region("Datos reservados")).queryByRole("heading", { name: "Personas" })).toBeNull();
+  });
+
+  describe("al pasar a otro suceso sin salir de la página", () => {
+    // El router no vuelve a montar la página cuando cambia `$id`: si el otro suceso ya está en la caché, el detalle
+    // sigue montado y solo cambian los parámetros. Lo leído de un suceso no puede quedar bajo el encabezado de otro.
+    const OTRO = "/api/sucesos/suc_2";
+    const SUCESO_2 = sucesoDeEjemplo({ id: "suc_2", numero: "LB-2026-0008" });
+    /** Responde los dos sucesos: el 2 con su propio encabezado y las mismas secciones que el 1. */
+    const dosSucesos = (lectura: () => Response | Promise<Response> = () => json(LEIDOS)): Responder => {
+      const delPrimero = responder({ [LECTURA]: lectura });
+      return (pedido) => {
+        if (pedido.ruta === OTRO) return json(SUCESO_2);
+        if (!pedido.ruta.startsWith(`${OTRO}/`)) return delPrimero(pedido);
+        return delPrimero({ ...pedido, ruta: BASE + pedido.ruta.slice(OTRO.length) });
+      };
+    };
+
+    const abrirNavegable = (r: Responder) => montar((cliente) => <Navegable cliente={cliente} />, r, TODO, CON_ROL);
+    const cambiar = (usuario: ReturnType<typeof userEvent.setup>) =>
+      usuario.click(screen.getByRole("button", { name: "Cambiar de suceso" }));
+
+    it("REQ-SUC-024: lo leído de un suceso se va al pasar a otro que ya estaba en la caché y vuelve el botón", async () => {
+      abrirNavegable(dosSucesos());
+      const usuario = userEvent.setup();
+      // Primero el suceso 2, para que quede en la caché; después el 1, donde se leen los datos reservados.
+      await screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0008" });
+      await cambiar(usuario);
+      await leerConMotivo();
+      expect(await within(region("Datos reservados")).findByRole("heading", { name: "Personas" })).toBeTruthy();
+      expect(region("Datos reservados").textContent).toContain("María Testigo");
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      const reservados = region("Datos reservados");
+      expect(reservados.textContent).not.toContain("María Testigo");
+      expect(reservados.textContent).not.toContain("Datos reservados leídos");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+    });
+
+    it("REQ-SUC-024: si la lectura llega después de pasar a otro suceso, no se muestra bajo ese suceso", async () => {
+      let entregar: (r: Response) => void = () => {};
+      const tardia = new Promise<Response>((resolver) => {
+        entregar = resolver;
+      });
+      abrirNavegable(dosSucesos(() => tardia));
+      const usuario = userEvent.setup();
+      await screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0008" });
+      await cambiar(usuario);
+      await leerConMotivo();
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      entregar(json(LEIDOS));
+      const reservados = region("Datos reservados");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(reservados.textContent).not.toContain("María Testigo");
+      expect(reservados.textContent).not.toContain("Datos reservados leídos");
+    });
   });
 });

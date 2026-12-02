@@ -1,0 +1,194 @@
+// El esquema JSON del cuerpo del alta de un suceso (`POST /sucesos`) que valida la API de sucesos de prueba del e2e, y el
+// validador que lo aplica como la API real (REQ-SUC-001; SO-PE-001 V.1.1.1). Es una réplica de `nuevoSuceso` de
+// `modulos/sucesos/src/http/esquemasDeSucesos.ts`: el módulo no publica ese esquema por un export (solo `contratos`,
+// `http`, `web`, `worker` y `migraciones`), y `apps/web` no puede importar sus archivos internos. Para que la réplica no
+// se aparte, `src/onceDatosDePrueba.test.ts` toma el esquema que registra la ruta real (`@crm/sucesos/http`, con un
+// hook `onRoute`) y lo compara propiedad por propiedad con este (T1-185, revisión de la PR #185).
+//
+// La validación no se imita a mano: la hace Fastify con sus opciones de Ajv por omisión, las mismas de `apps/api`
+// (`coerceTypes: "array"`, `removeAdditional: true`, `useDefaults: true`, `allErrors: false`), así que `required`,
+// `pattern`, `maxLength`, la coerción de tipos (`km: "12.5"`) y el descarte de propiedades no declaradas son los de la
+// real, y el error de validación sale normalizado como lo hace `normalizar` de `apps/api/src/app.ts`: `campo` es el
+// `instancePath` o, si falta una propiedad obligatoria, su nombre (`params.missingProperty`), y el 400 lleva el título
+// `TITULO_DEL_400` («Solicitud inválida», `TITULOS_4XX[400]` de la real).
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import type { ErrorDeCampo } from "./once-datos-de-prueba.ts";
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const instante = { type: "string", maxLength: 40, description: "ISO 8601 con zona horaria" } as const;
+const textoONulo = (maxLength: number) => ({ type: ["string", "null"], maxLength }) as const;
+const booleanoONulo = { type: ["boolean", "null"] } as const;
+
+/** Los ids de los once datos (`DATOS_MINIMOS` del dominio del módulo), que admite `noAplica[].dato`. */
+const DATOS = [
+  "fecha_hora",
+  "tren",
+  "conductor",
+  "origen_destino",
+  "lugar",
+  "via_principal",
+  "magnitud",
+  "danos_via",
+  "clima",
+  "acceso_vehicular",
+  "otros_datos",
+];
+/** `CATEGORIAS`, `GRAVEDADES` y `NO_CONFORMIDADES` de `dominio/catalogos.ts` del módulo. */
+const CATEGORIAS = [
+  "colision",
+  "semicolision",
+  "descarrilamiento",
+  "suicida",
+  "incendio_derrame",
+  "danos_humanos",
+  "otros",
+  "incidencia",
+];
+const GRAVEDADES = ["accidente_grave", "accidente_leve", "incidente_grave", "incidente"];
+const NO_CONFORMIDADES = ["no_conformidad", "deficiencia_seguridad"];
+
+const victimas = {
+  type: "object",
+  required: ["fatales", "heridosGraves", "heridosLeves"],
+  additionalProperties: false,
+  description: "Cantidades, nunca identidades (SO-001 III.1.3)",
+  properties: {
+    fatales: { type: "integer", minimum: 0 },
+    heridosGraves: { type: "integer", minimum: 0 },
+    heridosLeves: { type: "integer", minimum: 0 },
+  },
+} as const;
+
+const marcas = {
+  type: "object",
+  required: ["incendio", "derrame", "danoAmbiental"],
+  additionalProperties: false,
+  properties: {
+    incendio: { type: "boolean" },
+    derrame: { type: "boolean" },
+    danoAmbiental: { type: "boolean" },
+  },
+} as const;
+
+const magnitud = {
+  type: ["object", "null"],
+  required: ["vagones", "detalle"],
+  additionalProperties: false,
+  description: "Dato 7: vagones afectados y su posición, o un detalle",
+  properties: {
+    vagones: {
+      type: "array",
+      maxItems: 200,
+      items: {
+        type: "object",
+        required: ["numero", "posicion", "estado"],
+        additionalProperties: false,
+        properties: {
+          numero: { type: "string", maxLength: 40 },
+          posicion: { type: ["integer", "null"], minimum: 1 },
+          estado: { type: "string", maxLength: 200 },
+        },
+      },
+    },
+    detalle: { type: "string", maxLength: 4000 },
+  },
+} as const;
+
+// `null` vale lo mismo que ausente (T1-173): el dato queda faltante de los once (contrato 24.3.1; REQ-SUC-001).
+const persona = {
+  type: ["object", "null"],
+  additionalProperties: false,
+  description:
+    "Dato reservado (Ley 25.326): se guarda aparte y no sale en la respuesta ni en los eventos. `null` equivale a " +
+    "no mandarlo: no se guarda nada y, en el alta, el dato queda faltante",
+  properties: { nombre: textoONulo(200), legajo: textoONulo(40) },
+} as const;
+
+const noAplica = {
+  type: "array",
+  maxItems: 11,
+  description: "Datos de los once que no aplican, cada uno con su fundamento (REQ-SUC-001)",
+  items: {
+    type: "object",
+    required: ["dato", "fundamento"],
+    additionalProperties: false,
+    properties: { dato: { type: "string", enum: DATOS }, fundamento: { type: "string", maxLength: 2000 } },
+  },
+} as const;
+
+/** Réplica de `nuevoSuceso` (`modulos/sucesos/src/http/esquemasDeSucesos.ts`), en el mismo orden de propiedades. */
+export const ESQUEMA_DEL_ALTA = {
+  type: "object",
+  // La hora, el ramal y el km los exige el caso de uso, con un 422 que dice todo lo que falta (REQ-SUC-001).
+  required: ["linea", "clase", "gravedad", "interrumpe"],
+  additionalProperties: false,
+  properties: {
+    linea: codigo,
+    ramal: { type: ["string", "null"], pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 },
+    km: { type: ["number", "null"] },
+    horaSuceso: { ...instante, type: ["string", "null"] },
+    horaConocimiento: { ...instante, type: ["string", "null"], description: "Cuándo lo supo el centro de control" },
+    clase: { type: "string", enum: ["accidente", "incidente"] },
+    categoria: { type: ["string", "null"], enum: [...CATEGORIAS, null] },
+    subtipo: textoONulo(60),
+    gravedad: { type: "string", enum: GRAVEDADES },
+    victimas,
+    conTerceros: { type: "boolean" },
+    noConformidad: { type: ["string", "null"], enum: [...NO_CONFORMIDADES, null] },
+    interrumpe: { type: "boolean", description: "Interrumpe la circulación" },
+    afectaViaPrincipal: booleanoONulo,
+    marcas,
+    tren: textoONulo(60),
+    locomotora: textoONulo(60),
+    conductor: persona,
+    jefeTren: persona,
+    origen: textoONulo(200),
+    destino: textoONulo(200),
+    magnitud,
+    danosViaM: { type: ["number", "null"], minimum: 0, description: "Metros de vía dañada (dato 8)" },
+    clima: textoONulo(200),
+    accesoVehicular: booleanoONulo,
+    otrosDatos: textoONulo(4000),
+    noAplica,
+  },
+} as const;
+
+/** El título del 400 de validación en la API real (`TITULOS_4XX[400]` de `apps/api/src/app.ts`). */
+export const TITULO_DEL_400 = "Solicitud inválida";
+
+/** El cuerpo como lo recibe el caso de uso (coercionado y sin lo no declarado), o el error de validación (400). */
+export type AltaValidada = { cuerpo: unknown } | { errores: ErrorDeCampo[] };
+
+/** Un Fastify con sus opciones por omisión y una sola ruta que valida el alta y devuelve el cuerpo ya validado. */
+async function crearValidador(): Promise<FastifyInstance> {
+  const app = Fastify();
+  app.setErrorHandler((error: FastifyError, _request, reply) => {
+    if (!error.validation) return reply.status(500).send({ error: error.message });
+    // Como `normalizar` de `apps/api/src/app.ts`: cada error de Ajv con su ruta (o la propiedad que falta) y su mensaje.
+    const errores = error.validation.map((v) => ({
+      campo: v.instancePath || String(v.params?.missingProperty ?? ""),
+      mensaje: v.message ?? "valor inválido",
+    }));
+    return reply.status(400).send({ errores });
+  });
+  app.post("/", { schema: { body: ESQUEMA_DEL_ALTA } }, async (request) => ({ cuerpo: request.body }));
+  await app.ready();
+  return app;
+}
+
+let validador: Promise<FastifyInstance> | undefined;
+
+/** Valida el cuerpo del alta con el esquema de la API real y las opciones de Ajv de Fastify. */
+export async function validarAlta(cuerpo: unknown): Promise<AltaValidada> {
+  validador ??= crearValidador();
+  const r = await (await validador).inject({
+    method: "POST",
+    url: "/",
+    headers: { "content-type": "application/json" },
+    payload: JSON.stringify(cuerpo ?? null),
+  });
+  const respuesta = r.json() as { cuerpo?: unknown; errores?: ErrorDeCampo[]; error?: string };
+  if (r.statusCode === 200) return { cuerpo: respuesta.cuerpo };
+  if (r.statusCode === 400 && respuesta.errores) return { errores: respuesta.errores };
+  throw new Error(`El validador del alta respondió ${r.statusCode}: ${respuesta.error ?? r.body}`);
+}
