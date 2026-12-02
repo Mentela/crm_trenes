@@ -9,7 +9,10 @@
 //   los de cada recurso (los que leyó de su tabla al pasar su `exigir`) y acá se descarta todo recurso de otra
 //   empresa o de un ramal fuera de los pedidos, antes de leer.
 // - Ley 25.326, art. 4 y 5 (finalidad y consentimiento): de un registro de un pedido de otra autoridad no sale el
-//   motivo ni los datos de quien lo pidió.
+//   motivo ni los datos de quien lo pidió. Tampoco su `huella` ni el `huellaAnterior` del registro que lo sigue en
+//   la cadena: son SHA-256 sin sal sobre un contenido que sale casi entero, y un motivo previsible se confirmaría
+//   probando valores (revisión de la PR #214, decidido por delegación de Lorenzo el 2026-12-02, sin ADR). Quien
+//   necesite verificar la cadena usa `comprobarRegistro`, que se audita y no expone contenido.
 //
 // Solo lee, con el SELECT que `crm_app` ya tiene sobre `auditoria.registro` (0003-dueno-propio.sql). No se audita
 // acá: lo audita la exportación que lo usa.
@@ -54,9 +57,10 @@ export type RegistroDelHistorial = {
   recurso: string;
   antes: unknown;
   despues: unknown;
-  huellaAnterior: string;
-  /** La huella de la cadena; si `depurado`, ya no se recalcula desde lo que sale. */
-  huella: string;
+  /** La huella del registro anterior de la cadena; no sale si ese registro se depuraría (Ley 25.326, art. 4 y 5). */
+  huellaAnterior?: string;
+  /** La huella de la cadena; no sale si `depurado` (Ley 25.326, art. 4 y 5: confirmaría el motivo quitado). */
+  huella?: string;
   /** Se le quitó lo de un pedido de otra autoridad. */
   depurado?: true;
 };
@@ -137,7 +141,14 @@ type Fila = {
   despues: unknown;
   huella_anterior: string;
   huella: string;
+  /** `antes` y `despues` del registro anterior de la cadena (`secuencia - 1`), o null si es el primero. */
+  antes_previo: unknown;
+  despues_previo: unknown;
 };
+
+/** Si un `antes` o `despues` de otra autoridad pierde algo al depurarse. */
+const seDepura = (antes: unknown, despues: unknown, autoridad: string | null) =>
+  depurar(antes, autoridad) !== null || depurar(despues, autoridad) !== null;
 
 function registroDe(fila: Fila, autoridad: string | null): RegistroDelHistorial {
   const registro: RegistroDelHistorial = {
@@ -148,12 +159,12 @@ function registroDe(fila: Fila, autoridad: string | null): RegistroDelHistorial 
     recurso: fila.recurso,
     antes: fila.antes,
     despues: fila.despues,
-    huellaAnterior: fila.huella_anterior,
-    huella: fila.huella,
   };
+  // Ley 25.326, art. 4 y 5: la huella de un registro depurado no sale, ni como huella ni como enlace del siguiente.
+  if (!seDepura(fila.antes_previo, fila.despues_previo, autoridad)) registro.huellaAnterior = fila.huella_anterior;
   const antes = depurar(fila.antes, autoridad);
   const despues = depurar(fila.despues, autoridad);
-  if (!antes && !despues) return registro;
+  if (!antes && !despues) return { ...registro, huella: fila.huella };
   return { ...registro, ...(antes ? { antes } : {}), ...(despues ? { despues } : {}), depurado: true };
 }
 
@@ -169,12 +180,20 @@ export function historialDelModulo(modulo: string): HistorialDeRecursos {
     const limite = pedido.limite ?? LIMITES_DEL_HISTORIAL.registros;
     // Uno más que el tope: dice si hay otra página sin cargar todo el historial en memoria.
     const { rows } = await sql<Fila>`
-      select secuencia, registrado_en, actor, accion, recurso, antes, despues, huella_anterior, huella
-        from auditoria.registro
-       where recurso = any(${recursos}::text[])
-         and secuencia > ${pedido.despuesDe ?? 0}::bigint
-       order by secuencia
-       limit ${limite + 1}`.execute(db);
+      select r.secuencia, r.registrado_en, r.actor, r.accion, r.recurso, r.antes, r.despues, r.huella_anterior,
+             r.huella, previo.antes as antes_previo, previo.despues as despues_previo
+        from (select secuencia, registrado_en, actor, accion, recurso, antes, despues, huella_anterior, huella
+                from auditoria.registro
+               where recurso = any(${recursos}::text[])
+                 and secuencia > ${pedido.despuesDe ?? 0}::bigint
+               order by secuencia
+               limit ${limite + 1}) as r
+        -- El anterior de la cadena (el trigger exige secuencias consecutivas): solo para saber si se depura.
+        left join lateral (select p.antes, p.despues
+                             from auditoria.registro as p
+                            where p.secuencia = r.secuencia - 1
+                            limit 1) as previo on true
+       order by r.secuencia`.execute(db);
     const autoridad = pedido.autoridad === undefined ? null : pedido.autoridad.trim();
     const registros = rows.slice(0, limite).map((fila) => registroDe(fila, autoridad));
     const ultimo = registros.at(-1);

@@ -66,6 +66,20 @@ const pedido = (cambios: Partial<PedidoDeHistorial> = {}): PedidoDeHistorial => 
   ...cambios,
 });
 
+/** Los campos de un registro del historial, ordenados: los que salen y los que no. */
+const campos = (registro: object | undefined) => Object.keys(registro ?? {}).sort();
+const CAMPOS_CON_CADENA = [
+  "secuencia",
+  "registradoEn",
+  "actor",
+  "accion",
+  "recurso",
+  "antes",
+  "despues",
+  "huellaAnterior",
+  "huella",
+];
+
 const secuencias = (pagina: { registros: { secuencia: number }[] }) => pagina.registros.map((r) => r.secuencia);
 
 /** Lo que lanza `promesa`, o falla si no lanza. */
@@ -167,8 +181,15 @@ describe("historialDelModulo", () => {
       const exportacion = pagina.registros.find((r) => r.accion === "exportar");
       expect(exportacion?.despues, String(autoridad)).toEqual({ autoridad: "JST", formato: "csv" });
       expect(exportacion?.depurado).toBe(true);
-      // La huella es la de la cadena: quien recibe ve que el registro existe, aunque no lo pueda recalcular.
-      expect(exportacion?.huella).toBe(registros[7]?.huella);
+      // Sin huella ni la huellaAnterior del que lo sigue: SHA-256 sin sal sobre el resto del contenido, que sale,
+      // confirmaría por fuerza bruta un motivo previsible (revisión de la PR #214). La cadena se verifica con
+      // `comprobarRegistro`, que no expone contenido.
+      expect(campos(exportacion)).toEqual([...CAMPOS_CON_CADENA.filter((c) => c !== "huella"), "depurado"].sort());
+      expect(exportacion?.huellaAnterior).toBe(registros[7]?.huellaAnterior);
+      const siguiente = pagina.registros.find((r) => r.secuencia === (exportacion?.secuencia ?? 0) + 1);
+      expect(campos(siguiente)).toEqual(CAMPOS_CON_CADENA.filter((c) => c !== "huellaAnterior").sort());
+      expect(siguiente?.huella).toBe(registros[8]?.huella);
+      expect(JSON.stringify(pagina)).not.toContain(registros[7]?.huella ?? "falta el registro 8");
       expect(JSON.stringify(pagina)).not.toContain("Nota JST");
       expect(JSON.stringify(pagina)).not.toContain("jst.example");
       // Los demás registros salen completos.
@@ -181,6 +202,38 @@ describe("historialDelModulo", () => {
     const exportacion = pagina.registros.find((r) => r.accion === "exportar");
     expect(exportacion).toEqual(registros[7]);
     expect(exportacion?.depurado).toBeUndefined();
+    expect(pagina.registros.find((r) => r.secuencia === 9)?.huellaAnterior).toBe(registros[8]?.huellaAnterior);
+  });
+
+  it("REQ-PLA-003: el registro que sigue a uno depurado sale sin huellaAnterior aunque venga en otra página o de otro recurso", async () => {
+    // El depurado (8) cierra la primera página; el 9 viene en la segunda y no tiene que delatar su huella.
+    const primera = await historialDeSucesos(base.db, pedido({ recursos: [S1], limite: 3 }));
+    expect(secuencias(primera)).toEqual([1, 6, 8]);
+    const segunda = await historialDeSucesos(
+      base.db,
+      pedido({ recursos: [S1], limite: 3, despuesDe: primera.siguiente ?? 0 }),
+    );
+    expect(secuencias(segunda)).toEqual([9]);
+    expect(campos(segunda.registros[0])).toEqual(CAMPOS_CON_CADENA.filter((c) => c !== "huellaAnterior").sort());
+    expect(segunda.registros[0]?.huella).toBe(registros[8]?.huella);
+
+    // Un depurado de otro recurso (no pedido): el que lo sigue en la cadena tampoco lleva su huella.
+    const depurado = await registrar("sucesos.suceso/S-3", {
+      autoridad: "JST",
+      motivo: "Oficio 13/2026",
+      formato: "pdf",
+    });
+    const despues = await registrar("sucesos.suceso/S-2", { estado: "cerrado" });
+    const deS2 = await historialDeSucesos(base.db, pedido({ recursos: [S2], despuesDe: depurado.secuencia - 1 }));
+    expect(deS2.registros.map((r) => r.secuencia)).toEqual([despues.secuencia]);
+    expect(campos(deS2.registros[0])).toEqual(CAMPOS_CON_CADENA.filter((c) => c !== "huellaAnterior").sort());
+    expect(JSON.stringify(deS2)).not.toContain(depurado.huella);
+    // Para la misma autoridad, el contenido sale completo y la cadena también.
+    const paraJst = await historialDeSucesos(
+      base.db,
+      pedido({ recursos: [S2], autoridad: "JST", despuesDe: depurado.secuencia - 1 }),
+    );
+    expect(paraJst.registros[0]?.huellaAnterior).toBe(depurado.huella);
   });
 
   it("REQ-PLA-003: el tope de registros se respeta y se pagina por secuencia", async () => {
