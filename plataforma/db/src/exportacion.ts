@@ -356,7 +356,9 @@ async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise
     if (fila.en_clave !== null) claves.get(fila.tabla)?.push([fila.en_clave, fila.columna]);
   }
   for (const tabla of tablas.values()) {
-    if (!IDENTIFICADOR.test(tabla.nombre)) {
+    // Técnico 9.2.6 (T1-183): el nombre se controla solo en lo que se va a leer. Una tabla ilegible no se lee: la
+    // exportación completa la saltea y la lista en `tablasSinPermiso`, tenga el nombre que tenga.
+    if (tabla.legible && !IDENTIFICADOR.test(tabla.nombre)) {
       throw new ErrorDeExportacion(`La tabla "${esquema}.${tabla.nombre}" no tiene un nombre exportable`);
     }
     tabla.clave = (claves.get(tabla.nombre) ?? []).sort(([a], [b]) => a - b).map(([, columna]) => columna);

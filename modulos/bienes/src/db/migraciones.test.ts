@@ -172,6 +172,9 @@ describe("esquema bienes", () => {
       { table_name: "bienes", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "bienes", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "ramal", is_nullable: "YES" },
+      // T1-133: cada bien de un informe cerrado, con la línea que tenía al cierre.
+      { table_name: "bienes_de_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "bienes_de_informe_conjunto", column_name: "linea", is_nullable: "NO" },
       // T1-76: las fotos y las observaciones se autorizan a través de su bien; el informe conjunto es de toda la línea.
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
@@ -448,5 +451,40 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
       base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(4), id(72)]),
     ).rejects.toMatchObject({ code: "42501" });
     await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
+  });
+});
+
+describe("bienes de un informe conjunto cerrado (T1-133)", () => {
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const tabla = "bienes.bienes_de_informe_conjunto";
+  const delInforme = (bienN: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into ${tabla} (informe_id, bien_id, empresa_id, linea, clase) values ($1, $2, $3, 'belgrano', 'transferido')`,
+      [inc(90), id(bienN), empresa],
+    );
+
+  beforeAll(async () => {
+    await bien(90);
+    await bien(91, "otra");
+    await base.pool.query(
+      `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+         cerrado_en)
+       values ($1, 'concesionaria', 'tren-del-valle', '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+      [inc(90)],
+    );
+  });
+
+  it("REQ-BIE-005: cada bien del informe es de la empresa del informe y de la del bien, y no cambia ni se borra", async () => {
+    await expect(delInforme(91, "otra")).rejects.toMatchObject({ code: "23503" });
+    await expect(delInforme(91)).rejects.toMatchObject({ code: "23503" });
+    await delInforme(90);
+    await expect(delInforme(90)).rejects.toMatchObject({ code: "23505" });
+    await expect(base.pool.query(`update ${tabla} set linea = 'urquiza'`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query(`truncate ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query(`update ${tabla} set linea = linea`)).rejects.toMatchObject({ code: "42501" });
+    const { rows } = await base.poolApp.query(`select count(*)::int as n from ${tabla}`);
+    expect(rows).toEqual([{ n: 1 }]);
   });
 });

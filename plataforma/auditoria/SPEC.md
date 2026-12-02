@@ -6,7 +6,26 @@ Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; t
 
 - `auditar(db, entrada)` y `auditarConsulta(db, consulta)`: agregan un registro al final de la cadena, en la transacción del llamador.
 - `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican la cabeza fuera de la base.
+- `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y devuelve su contenido (ver abajo).
 - `asegurarParticiones(db)`: particiones mensuales por adelantado, las del mes actual de la base (UTC) y los 12 siguientes; la aplicación no elige desde cuándo ni cuántas.
+
+## Comprobar un registro desde un módulo
+
+Un módulo no lee `auditoria.registro` (nunca tablas de otro esquema; lo verifica `pnpm limites`). Para dejar algo encadenado y comprobarlo después (por ejemplo la huella de un acta y la de su comunicación fehaciente, ADR 0017 opción D):
+
+1. En la transacción del caso de uso, `const { secuencia, huella } = await auditar(trx, { actor, accion, recurso, despues })`, y se guardan `secuencia` y `huella` en la tabla propia del módulo.
+2. Más tarde, `await comprobarRegistro(db, { secuencia, huella }, { anclajes })`, con los anclajes publicados por `anclarCabeza()` si los hay.
+
+Lee en una foto consistente (REPEATABLE READ, o la transacción del llamador si `db` ya lo es) con el SELECT que `crm_app` ya tiene; no escribe nada. Recorre la cadena desde el génesis, o desde el último anclaje que no sea posterior al registro (que tiene que seguir con la huella publicada), hasta el registro y, si hay un anclaje posterior, hasta el primero de ellos. Devuelve, sin lanzar por un registro alterado:
+
+| `estado` | Cuándo | Trae |
+| --- | --- | --- |
+| `coincide` | El contenido da la huella, que es la guardada; los enlaces y los anclajes del tramo coinciden | `registro` (actor, acción, recurso, `antes`, `despues`, `registradoEn`, huellas) |
+| `huella-distinta` | El contenido ya no da su huella, o su huella no es la que guardó el módulo | `registro` como está ahora y `motivo` |
+| `no-existe` | No hay registro con esa secuencia | `secuencia` |
+| `cadena-rota` | Un registro anterior alterado, borrado o repetido, el enlace del registro roto, un anclaje que no coincide o un anclaje posterior al final de la cadena | `registro` y `primerError` (`secuencia`, `motivo`) |
+
+Una secuencia, huella o anclaje mal formado es un error de uso y lanza. Mismo límite que `verificarCadena()`: si el dueño de las tablas reescribe la cadena desde el registro y también lo que guardó el módulo, contra la base sola coincide; lo delata un anclaje publicado posterior al registro.
 
 ## Límites de un registro
 
