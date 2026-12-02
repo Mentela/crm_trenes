@@ -172,6 +172,33 @@ describe("orden de los controles con un pedido listo ya vencido", () => {
     expect((await descargar(USUARIOS.ana, id)).json()).toMatchObject({ codigo: "pedido-vencido" });
     expect((await auditoriaDe(id)).slice(auditoria.length)).toHaveLength(1);
   });
+
+  it("REQ-PLA-011: la descarga y `exportacion.vencer-pedidos` a la vez sobre el mismo pedido vencido dejan una sola transición y un solo registro de auditoría", async () => {
+    for (let vuelta = 0; vuelta < 5; vuelta++) {
+      const id = await pedidoEn("listo");
+      const vencido = new Date(BASE.getTime() + HORA);
+      entorno.reloj.fijar(vencido);
+      const [respuesta] = await Promise.all([
+        descargar(USUARIOS.ana, id),
+        vencerPedidos(entorno.db, { reloj: relojFijo(vencido) }),
+      ]);
+      expect(respuesta?.statusCode, respuesta?.body).toBe(409);
+      expect(respuesta?.json()).toMatchObject({ codigo: "pedido-vencido" });
+      expect((await fila(id)).estado).toBe("vencido");
+      expect((await auditoriaDe(id)).filter((r) => r.accion === "vencer")).toHaveLength(1);
+      expect(entorno.almacen.llamadas).toEqual([]);
+      entorno.reloj.fijar(BASE);
+    }
+  });
+
+  it("REQ-PLA-011: un pedido ya vencido por la tarea da 409 `pedido-vencido` a quien lo pidió", async () => {
+    const id = await pedidoEn("listo");
+    const auditoria = await auditoriaDe(id);
+    await vencerPedidos(entorno.db, { reloj: relojFijo(new Date(BASE.getTime() + HORA)) });
+    entorno.reloj.fijar(new Date(BASE.getTime() + HORA));
+    expect((await descargar(USUARIOS.ana, id)).json()).toMatchObject({ codigo: "pedido-vencido" });
+    expect((await auditoriaDe(id)).slice(auditoria.length)).toHaveLength(1);
+  });
 });
 
 describe("archivo no disponible", () => {
