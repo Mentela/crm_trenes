@@ -12,6 +12,7 @@ import {
   type CambiosDeOcupacion,
   type CambiosDeReclamo,
   type CambiosDeRelevamiento,
+  CargaDeFotosIncompleta,
   capaDeBienes,
   cerrarInformeConjunto,
   congelarInventarioInicial,
@@ -520,10 +521,18 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) => {
         const { fotos, ...resto } = request.body;
-        const creada = await registrarObservacion(dependencias, usuarioDe(request), {
-          ...resto,
-          ...(fotos ? { fotos: fotos.map(fotoDesdeElCuerpo) } : {}),
-        });
+        let creada: Awaited<ReturnType<typeof registrarObservacion>>;
+        try {
+          creada = await registrarObservacion(dependencias, usuarioDe(request), {
+            ...resto,
+            ...(fotos ? { fotos: fotos.map(fotoDesdeElCuerpo) } : {}),
+          });
+        } catch (error) {
+          // La observación quedó registrada aunque sus fotos no: el error lleva dónde está, para sumarlas ahí.
+          if (error instanceof CargaDeFotosIncompleta)
+            reply.header("location", `${OBSERVACIONES}/${error.observacionId}`);
+          throw error;
+        }
         return reply.status(201).header("location", `${OBSERVACIONES}/${creada.id}`).send(creada);
       },
     );

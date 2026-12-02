@@ -399,6 +399,36 @@ describe("informe conjunto y observaciones (T1-76)", () => {
     );
     expect(rows).toEqual([{ estado: "guardada", archivo_version: "v1" }]);
   });
+
+  it("REQ-BIE-005: una pendiente cuyo archivo no llegó se marca fallida, sin versión, y la misma foto se puede volver a cargar (T1-135)", async () => {
+    const e = "e".repeat(64);
+    await foto(20, e);
+    // Mientras está pendiente, la misma foto no se repite en la observación.
+    await expect(foto(21, e)).rejects.toMatchObject({ code: "23505" });
+
+    const cambiar = (n: number, cambios: string) =>
+      base.poolApp.query(`update bienes.fotos_de_observacion set ${cambios} where id = $1`, [fob(n)]);
+    // Fallida no lleva versión ni cambia otra cosa; una guardada no pasa a fallida.
+    await expect(cambiar(20, "estado = 'fallida', archivo_version = 'v1'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(20, "estado = 'fallida', nombre = 'otra.jpg'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(2, "estado = 'fallida', archivo_version = null")).rejects.toMatchObject({ code: "42501" });
+    await cambiar(20, "estado = 'fallida'");
+    // Fallida es final: no vuelve a pendiente ni pasa a guardada.
+    await expect(cambiar(20, "estado = 'pendiente'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(20, "estado = 'guardada', archivo_version = 'v1'")).rejects.toMatchObject({ code: "42501" });
+
+    // La fallida ya no ocupa la huella: la misma foto se vuelve a cargar, con otra clave, y no se repite otra vez.
+    await foto(22, e);
+    await expect(foto(23, e)).rejects.toMatchObject({ code: "23505" });
+    const { rows } = await base.poolApp.query(
+      "select id, estado from bienes.fotos_de_observacion where huella = $1 order by secuencia",
+      [e],
+    );
+    expect(rows).toEqual([
+      { id: fob(20), estado: "fallida" },
+      { id: fob(22), estado: "pendiente" },
+    ]);
+  });
 });
 
 describe("inventario inicial y reclamos de la AC (T1-77)", () => {

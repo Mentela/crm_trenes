@@ -36,6 +36,9 @@ const problema = (description: string) => ({ description, ...esquemaDeProblema }
 /** Las respuestas propias de la carga de fotos (T1-135). */
 export const erroresDeCargaDeFotos = {
   413: problema("El cuerpo supera el tamaño máximo de un archivo (en base64) más el resto del pedido"),
-  502: problema("El almacén no guardó la foto: la carga queda pendiente para conciliar (`foto-no-subida`)"),
+  502: problema(
+    "El almacén no guardó la foto: la carga queda pendiente para conciliar (`foto-no-subida`). En el alta, la " +
+      "observación ya quedó registrada: el header `Location` y el detalle la nombran, para sumarle las fotos ahí.",
+  ),
   503: problema("La API no tiene configurado el almacén de las fotos (`almacen-no-configurado`)"),
 } as const;

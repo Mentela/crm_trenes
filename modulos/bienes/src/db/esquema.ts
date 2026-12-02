@@ -4,8 +4,11 @@ import type { ColumnType } from "kysely";
 
 type Fija<T> = ColumnType<T, T, never>;
 
-/** T1-135: una foto es una intención de carga hasta que el almacén guarda su archivo. */
-export type EstadoDeFoto = "pendiente" | "guardada";
+/**
+ * T1-135: una foto es una intención de carga hasta que el almacén guarda su archivo; `fallida` si la conciliación
+ * encuentra que el archivo no llegó (no ocupa la huella ni el tope).
+ */
+export type EstadoDeFoto = "pendiente" | "guardada" | "fallida";
 type Instante = ColumnType<Date, Date | string, Date | string>;
 /** Se escribe solo en el alta (puede faltar) y nunca en un UPDATE: el origen en los anexos (REQ-BIE-002). */
 type DelAlta<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -169,7 +172,7 @@ export type TablasDeBienes = {
     archivo_version: ColumnType<string | null, never, string>;
     tipo: ColumnType<string | null, string, never>;
     tamano: ColumnType<string | null, number, never>;
-    /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada`. */
+    /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
     estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
   };
   /** REQ-BIE-006: el inventario inicial firmado en el Acta de TdP, uno por empresa y línea. No cambia ni se borra. */

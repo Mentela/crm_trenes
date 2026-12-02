@@ -138,6 +138,27 @@ export function cargasDe(empresa: string, observacionId: string, archivos: reado
   });
 }
 
+/**
+ * En el alta, la observación ya quedó registrada (y auditada y publicada) cuando la carga de sus fotos falla: el error
+ * nombra la observación para que el cliente le sume las fotos en vez de repetir el alta (que crearía otra observación
+ * del bien y subiría otra copia al almacén, que no se borra).
+ */
+export class CargaDeFotosIncompleta extends ErrorDeDominio {
+  readonly observacionId: string;
+
+  constructor(observacionId: string, error: ErrorDeDominio) {
+    super({
+      codigo: error.codigo,
+      titulo: error.titulo,
+      estado: error.estado,
+      detalle: `La observación ${observacionId} quedó registrada sin estas fotos. ${error.message}`,
+      ...(error.errores ? { errores: error.errores } : {}),
+    });
+    this.observacionId = observacionId;
+    this.cause = error;
+  }
+}
+
 const noSubida = (cargas: readonly CargaDeFoto[], causa: unknown) => {
   const error = new ErrorDeDominio({
     codigo: "foto-no-subida",

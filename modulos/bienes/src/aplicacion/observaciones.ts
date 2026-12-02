@@ -14,7 +14,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
-import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
+import { conflicto, ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosObservacion, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
@@ -42,6 +42,7 @@ import {
   type ArchivoDeFoto,
   almacenDeFotos,
   type CargaDeFoto,
+  CargaDeFotosIncompleta,
   cargasDe,
   exigirHuellasDelCliente,
   type FotoNueva,
@@ -180,12 +181,16 @@ const publicada = (o: Observacion, autor: string): DatosObservacion => ({
   autor,
 });
 
-/** Las huellas de todas las fotos de la observación, también las pendientes: cuentan para el tope y para no repetir. */
+/**
+ * Las huellas de las fotos de la observación, también las pendientes: cuentan para el tope y para no repetir. Una
+ * `fallida` (el archivo no llegó al almacén) no cuenta: la misma foto se vuelve a cargar (contrato 6.3.5).
+ */
 async function huellasDeLaObservacion(trx: Trx, observacionId: string): Promise<string[]> {
   const filas = await trx
     .selectFrom("bienes.fotos_de_observacion")
     .select("huella")
     .where("observacion_id", "=", observacionId)
+    .where("estado", "<>", "fallida")
     .execute();
   return filas.map((f) => f.huella);
 }
@@ -323,7 +328,13 @@ export async function registrarObservacion(
     return { observacion, cargas };
   });
   if (!almacen || cargas.length === 0) return observacion;
-  return completarCarga(deps, usuario, observacion.id, cargas, await subirFotos(almacen, cargas));
+  try {
+    return await completarCarga(deps, usuario, observacion.id, cargas, await subirFotos(almacen, cargas));
+  } catch (error) {
+    // La observación ya está registrada: el error la nombra para no repetir el alta.
+    if (error instanceof ErrorDeDominio) throw new CargaDeFotosIncompleta(observacion.id, error);
+    throw error;
+  }
 }
 
 /**

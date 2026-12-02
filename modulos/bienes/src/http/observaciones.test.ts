@@ -608,6 +608,63 @@ describe("el archivo de las fotos (T1-135)", () => {
     expect(campos(otraVez)).toEqual(["fotos/0/huella"]);
   });
 
+  it("REQ-BIE-005: si falla la subida en el alta, el 502 nombra la observación que quedó registrada (Location y detalle)", async () => {
+    const { id: bienId } = await bien();
+    almacenDePrueba.fallar = true;
+    let alta: Awaited<ReturnType<typeof pedir>>;
+    try {
+      alta = await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(bienId, { fotos: [foto("t")] }));
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    expect(alta.statusCode, alta.body).toBe(502);
+    expect(alta.json()).toMatchObject({ codigo: "foto-no-subida" });
+    const listado = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}?bienId=${bienId}`);
+    const [registrada] = listado.json().observaciones as { id: string; fotos: unknown[] }[];
+    expect(registrada?.fotos).toEqual([]);
+    expect(alta.headers.location).toBe(`${OBSERVACIONES}/${registrada?.id}`);
+    expect(alta.json().detail).toContain(String(registrada?.id));
+    // Con la observación que nombra el error, la foto se suma ahí en vez de repetir el alta.
+    const sumada = await pedir(USUARIOS.concesionario, "POST", `${alta.headers.location}/fotos`, {
+      fotos: [foto("u")],
+    });
+    expect(sumada.statusCode, sumada.body).toBe(200);
+    expect(sumada.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("u")]);
+  });
+
+  it("REQ-BIE-005: una pendiente que la conciliación marca fallida no ocupa la huella: la misma foto se vuelve a cargar", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    almacenDePrueba.fallar = true;
+    try {
+      const fallida = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+        fotos: [foto("s")],
+      });
+      expect(fallida.statusCode, fallida.body).toBe(502);
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    // La conciliación encuentra que el archivo no llegó al almacén y la marca fallida.
+    await entorno.dbAdmin
+      .updateTable("bienes.fotos_de_observacion")
+      .set({ estado: "fallida" })
+      .where("observacion_id", "=", observacion.id)
+      .where("estado", "=", "pendiente")
+      .execute();
+    const otraVez = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("s")],
+    });
+    expect(otraVez.statusCode, otraVez.body).toBe(200);
+    expect(otraVez.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("a"), huella("s")]);
+    const filas = await filasDeFotos(observacion.id);
+    expect(filas.map((f) => [f.huella, f.estado, f.archivo_version === null])).toEqual([
+      [huella("a"), "guardada", false],
+      [huella("s"), "fallida", true],
+      [huella("s"), "guardada", false],
+    ]);
+    expect(filas[1]?.archivo_clave).not.toBe(filas[2]?.archivo_clave);
+  });
+
   it("REQ-BIE-005: hay un tope de fotos por pedido y por observación, y las pendientes cuentan para el tope", async () => {
     const { id: bienId } = await bien();
     const observacion = await observar(pedido(bienId));
