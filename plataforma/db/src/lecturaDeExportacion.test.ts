@@ -2,13 +2,21 @@
 // entregan datos, configuraciones y bases). Lee todas las tablas de la aplicación, incluida la auditoría, y no
 // escribe nada; crm_app no cambia (ADR 0011).
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ARCHIVO_DE_MANIFIESTO, exportarEsquemaCompleto, type Manifiesto } from "./exportacion.ts";
+import {
+  ARCHIVO_DE_MANIFIESTO,
+  condicionDeAlcance,
+  ErrorDeExportacion,
+  exportarEsquema,
+  exportarEsquemaCompleto,
+  type Manifiesto,
+  SIN_RESTRICCION,
+} from "./exportacion.ts";
 import {
   AVISO_DE_MIGRACIONES_APLICADAS,
   otorgarLecturaDeExportacion,
@@ -399,9 +407,9 @@ describe("dueños que el migrador no puede asumir", () => {
     expect(escrito.excluidos).toHaveProperty("tablasSinPermiso", []);
   });
 
-  // T1-183: el nombre se controla solo en lo que se va a leer. Una tabla ajena e ilegible con un nombre que no es un
-  // identificador simple (p. ej. de una herramienta externa) se saltea como las otras sin permiso (técnico 9.2.6:
-  // la entrega lista lo que no se exportó) en lugar de hacer fallar la exportación completa.
+  // T1-183 y T1-201: el nombre se controla en lo que se va a escribir. Una tabla ajena e ilegible con un nombre que no
+  // es un identificador simple (p. ej. de una herramienta externa) se saltea como las otras sin permiso (técnico
+  // 9.2.6: la entrega lista lo que no se exportó) en lugar de hacer fallar la exportación completa.
   it("REQ-PLA-011: exportarEsquemaCompleto saltea una tabla ilegible con nombre no exportable y la lista en tablasSinPermiso", async () => {
     const carpetaRara = path.join(carpeta, "rara");
     await mkdir(carpetaRara);
@@ -436,5 +444,38 @@ describe("dueños que el migrador no puede asumir", () => {
       exportarEsquemaCompleto(crearDb(exportacion), { esquema: "raro_legible_exp", destino }),
     ).rejects.toThrow('La tabla "raro_legible_exp.Legible Rara" no tiene un nombre exportable');
     await expect(readFile(path.join(destino, ARCHIVO_DE_MANIFIESTO))).rejects.toThrow();
+  });
+
+  // T1-201: con filtros, una tabla ilegible entra en lo que se exporta; si su nombre no es exportable, la exportación
+  // abría `path.join(destino, archivo)` para escribir (lo truncaba) y al fallar la lectura lo borraba, fuera de destino.
+  it("REQ-PLA-011: exportarEsquema con un filtro para una tabla ilegible con nombre no exportable da ErrorDeExportacion y no toca el archivo fuera de destino", async () => {
+    await base.pool.query(`
+      create schema fuera_exp;
+      create table fuera_exp.propia (id int primary key);
+      create table fuera_exp."../fuera" (id int primary key);
+      alter table fuera_exp."../fuera" owner to ${ajeno};
+      grant usage on schema fuera_exp to ${ROL_DE_EXPORTACION};
+      grant select on fuera_exp.propia to ${ROL_DE_EXPORTACION};`);
+    const raizDeLaPrueba = path.join(carpeta, "export-fuera");
+    const destino = path.join(raizDeLaPrueba, "destino");
+    const fuera = path.join(raizDeLaPrueba, "fuera.csv");
+    await mkdir(raizDeLaPrueba);
+    await writeFile(fuera, "contenido que no se toca\n");
+    const todo = condicionDeAlcance(
+      { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+      {},
+    );
+
+    const intento = exportarEsquema(crearDb(exportacion), {
+      esquema: "fuera_exp",
+      destino,
+      filtros: { "../fuera": { condicion: todo }, propia: { condicion: todo } },
+    });
+
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    await expect(intento).rejects.toThrow('La tabla "fuera_exp.../fuera" no tiene un nombre exportable');
+    expect(await readFile(fuera, "utf8")).toBe("contenido que no se toca\n");
+    // Ni siquiera se crea la carpeta destino: el nombre se controla antes de escribir nada.
+    await expect(stat(destino)).rejects.toThrow();
   });
 });

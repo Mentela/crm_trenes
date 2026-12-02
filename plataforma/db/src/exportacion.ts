@@ -251,6 +251,15 @@ async function exportarEnFoto(
   // La exportación completa saltea lo que no puede leer y lo lista en el manifiesto; la filtrada lee lo que pide.
   const sinPermiso = filtros ? [] : tablas.filter((t) => !t.legible);
   const aExportar = tablas.filter((t) => (incluirReservados || !t.reservada) && !sinPermiso.includes(t));
+  // Técnico 9.2.6 (T1-183, T1-201): el nombre se controla en todo lo que se va a escribir, sea legible o no, antes de
+  // crear, abrir o borrar ningún archivo: es parte de la ruta y uno como `../x` escribiría fuera de `destino`. Lo que
+  // no se escribe no se controla: la exportación completa saltea una tabla ilegible y la lista en `tablasSinPermiso`,
+  // tenga el nombre que tenga.
+  for (const tabla of aExportar) {
+    if (!IDENTIFICADOR.test(tabla.nombre)) {
+      throw new ErrorDeExportacion(`La tabla "${esquema}.${tabla.nombre}" no tiene un nombre exportable`);
+    }
+  }
   if (filtros) validarFiltros(tablas, aExportar, filtros);
 
   await mkdir(destino, { recursive: true });
@@ -356,11 +365,6 @@ async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise
     if (fila.en_clave !== null) claves.get(fila.tabla)?.push([fila.en_clave, fila.columna]);
   }
   for (const tabla of tablas.values()) {
-    // Técnico 9.2.6 (T1-183): el nombre se controla solo en lo que se va a leer. Una tabla ilegible no se lee: la
-    // exportación completa la saltea y la lista en `tablasSinPermiso`, tenga el nombre que tenga.
-    if (tabla.legible && !IDENTIFICADOR.test(tabla.nombre)) {
-      throw new ErrorDeExportacion(`La tabla "${esquema}.${tabla.nombre}" no tiene un nombre exportable`);
-    }
     tabla.clave = (claves.get(tabla.nombre) ?? []).sort(([a], [b]) => a - b).map(([, columna]) => columna);
   }
   return [...tablas.values()];
