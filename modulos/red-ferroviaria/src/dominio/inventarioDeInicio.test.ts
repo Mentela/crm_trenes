@@ -7,6 +7,7 @@ import {
   empeoramientos,
   esPeor,
   inicioDelEmpeoramiento,
+  lineaDeBase,
   validarActaDeTdP,
   validarCierreDelInformeInicial,
   validarDiscrepancia,
@@ -121,6 +122,72 @@ describe("qué atributo empeoró", () => {
     expect(inicioDelEmpeoramiento(historia, peorQueBueno, "2027-08-01")).toBeNull();
     // Desordenada da lo mismo.
     expect(inicioDelEmpeoramiento([...historia].reverse(), peorQueBueno, "2028-03-01")).toBe("2027-09-01");
+  });
+});
+
+describe("línea de base: inventario de inicio más informe inicial", () => {
+  it("REQ-RED-022: la última corrección asentada en el informe inicial reemplaza el valor del acta; un valor relevado no es un empeoramiento", () => {
+    const inicial = [
+      elemento("tramo", "1", { situacion: "en-operacion" }),
+      elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica", senalP3: true }, { kmHasta: 0 }),
+      elemento("obra-de-arte", "4", { calificacion: "bueno" }),
+    ];
+    const correcciones = [
+      {
+        discrepanciaId: "7",
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        valorNuevo: "fonoluminosa",
+        relevadoEl: "2027-02-01",
+      },
+      {
+        discrepanciaId: "9",
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        valorNuevo: "senalizacion-pasiva",
+        relevadoEl: "2027-02-10",
+      },
+      {
+        discrepanciaId: "8",
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        valorNuevo: "barrera-manual",
+        relevadoEl: "2027-02-05",
+      },
+      // Un elemento que no está en el inventario o un atributo que no tiene no cambian nada.
+      {
+        discrepanciaId: "10",
+        clave: "tramo/99",
+        atributo: "situacion",
+        valorNuevo: "sin-operacion",
+        relevadoEl: "2027-02-10",
+      },
+      { discrepanciaId: "11", clave: "tramo/1", atributo: "color", valorNuevo: "rojo", relevadoEl: "2027-02-10" },
+    ];
+    const base = lineaDeBase(inicial, correcciones);
+    expect(base.elementos.map((e) => e.atributos)).toEqual([
+      { situacion: "en-operacion" },
+      { proteccion: "senalizacion-pasiva", senalP3: true },
+      { calificacion: "bueno" },
+    ]);
+    // El inventario congelado no se toca.
+    expect(inicial[1]?.atributos.proteccion).toBe("barrera-automatica");
+    expect(base.aplicadas).toEqual([
+      {
+        clave: "paso-a-nivel/3",
+        atributo: "proteccion",
+        discrepanciaId: "9",
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+        relevadoEl: "2027-02-10",
+      },
+    ]);
+    const actual = [
+      elemento("tramo", "1", { situacion: "en-operacion" }),
+      elemento("paso-a-nivel", "3", { proteccion: "senalizacion-pasiva", senalP3: true }, { kmHasta: 0 }),
+      elemento("obra-de-arte", "4", { calificacion: "bueno" }),
+    ];
+    expect(empeoramientos(base.elementos, actual).empeorados).toEqual([]);
   });
 });
 

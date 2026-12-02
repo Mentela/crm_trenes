@@ -132,6 +132,67 @@ export function empeoramientos(
   return { empeorados, sinVigencia };
 }
 
+/** Una corrección asentada en el informe inicial: el valor relevado de un atributo de un elemento. */
+export type CorreccionDelInforme = {
+  discrepanciaId: string;
+  clave: string;
+  atributo: string;
+  valorNuevo: unknown;
+  relevadoEl: FechaCivil;
+};
+
+/** Una corrección que cambió la línea de base: el valor del acta de TdP y el relevado que lo reemplaza. */
+export type CorreccionAplicada = {
+  clave: string;
+  atributo: string;
+  discrepanciaId: string;
+  valorDelActa: unknown;
+  valorRelevado: unknown;
+  relevadoEl: FechaCivil;
+};
+
+/**
+ * La línea de base de la comparación: el inventario de inicio congelado en el acta de TdP con las correcciones del
+ * informe inicial encima. Contrato 6.1.4 a 6.1.6: el informe inicial y los anexos forman el inventario inicial, y sus
+ * discrepancias se asientan expresamente; circular 5, C125 (b): se sanciona lo que modifique las condiciones
+ * relevadas. Por elemento y atributo rige la última corrección (por fecha de relevamiento y orden de carga). Una
+ * corrección de un elemento que no está en el inventario o de un atributo que no tiene no cambia nada. No modifica
+ * `inicial`. Interpretación: validar con el asesor.
+ */
+export function lineaDeBase(
+  inicial: readonly ElementoDeLaRed[],
+  correcciones: readonly CorreccionDelInforme[],
+): { elementos: ElementoDeLaRed[]; aplicadas: CorreccionAplicada[] } {
+  const ultima = new Map<string, CorreccionDelInforme>();
+  const posterior = (a: CorreccionDelInforme, b: CorreccionDelInforme) =>
+    a.relevadoEl !== b.relevadoEl ? a.relevadoEl > b.relevadoEl : BigInt(a.discrepanciaId) > BigInt(b.discrepanciaId);
+  for (const c of correcciones) {
+    const llave = `${c.clave}\u0000${c.atributo}`;
+    const previa = ultima.get(llave);
+    if (!previa || posterior(c, previa)) ultima.set(llave, c);
+  }
+  const aplicadas: CorreccionAplicada[] = [];
+  const elementos = inicial.map((elemento) => {
+    let atributos = elemento.atributos;
+    for (const atributo of Object.keys(elemento.atributos)) {
+      const c = ultima.get(`${elemento.clave}\u0000${atributo}`);
+      if (!c) continue;
+      if (atributos === elemento.atributos) atributos = { ...elemento.atributos };
+      atributos[atributo] = c.valorNuevo;
+      aplicadas.push({
+        clave: elemento.clave,
+        atributo,
+        discrepanciaId: c.discrepanciaId,
+        valorDelActa: elemento.atributos[atributo],
+        valorRelevado: c.valorNuevo,
+        relevadoEl: c.relevadoEl,
+      });
+    }
+    return atributos === elemento.atributos ? elemento : { ...elemento, atributos };
+  });
+  return { elementos, aplicadas };
+}
+
 /**
  * Desde cuándo rige el empeoramiento: el primer día de la última racha de valores peores que llega hasta `fecha`. La
  * historia son los valores con el día desde el que rigen, en cualquier orden. `null` si en `fecha` no es peor.

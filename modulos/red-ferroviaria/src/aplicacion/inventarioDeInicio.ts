@@ -22,6 +22,7 @@ import {
   type ComparacionConElInventarioDeInicio,
   type Conexion,
   type ContenidoDelInventarioDeInicio,
+  type CorreccionEnLaLineaDeBase,
   type DiscrepanciaDelInformeInicial,
   type DiscrepanciasDelInformeInicial,
   EVENTOS_DE_RED_FERROVIARIA,
@@ -37,6 +38,7 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { huellaDeContenido, jsonCanonico } from "../dominio/huella.ts";
 import {
   CAPAS_DEL_INVENTARIO,
+  type CorreccionDelInforme,
   claveDeElemento,
   discrepanciaInvalida,
   type ElementoDeLaRed,
@@ -44,10 +46,12 @@ import {
   esPeor,
   type FuenteDelRelevamiento,
   fueraDeTermino,
+  informeInicialInvalido,
   informeInicialYaCerrado,
   inicioDelEmpeoramiento,
   inventarioDeInicioRegistrado,
   inventarioDeInicioVacio,
+  lineaDeBase,
   TIPOS_DE_ELEMENTO,
   type TipoDeDiscrepancia,
   type TipoDeElemento,
@@ -339,9 +343,35 @@ const ubicacionDe = (e: ElementoDeLaRed): UbicacionDelElemento => ({
   kmHasta: e.kmHasta,
 });
 
+/** Las correcciones asentadas en el informe inicial de la línea, para la línea de base de la comparación. */
+async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
+  const { rows } = await sql<{
+    id: string;
+    elemento_tipo: TipoDeElemento;
+    elemento_id: string;
+    atributo: string;
+    valor_nuevo: unknown;
+    relevado_el: string;
+  }>`
+    select id::text as id, elemento_tipo, elemento_id::text as elemento_id, atributo, valor_nuevo,
+           relevado_el::text as relevado_el
+      from red_ferroviaria.discrepancias_del_informe_inicial
+     where linea = ${linea} and tipo = 'correccion'
+     order by relevado_el, id`.execute(conexion);
+  return rows.map((f) => ({
+    discrepanciaId: f.id,
+    clave: claveDeElemento(f.elemento_tipo, f.elemento_id),
+    atributo: f.atributo,
+    valorNuevo: f.valor_nuevo,
+    relevadoEl: f.relevado_el,
+  }));
+}
+
 /**
  * Compara el inventario de inicio de la línea con la red que rige en `fecha` (REQ-RED-022; contrato 9.6.7; circular 5,
- * C125 (b): en los 2 primeros años solo se sanciona el deterioro de lo relevado): por elemento, qué atributo empeoró,
+ * C125 (b): en los 2 primeros años solo se sanciona el deterioro de lo relevado). La línea de base es el acta de TdP
+ * con las correcciones del informe inicial encima (contrato 6.1.4 a 6.1.6), que salen en `correcciones`. Por
+ * elemento, qué atributo empeoró,
  * el valor inicial y el de la fecha, y desde cuándo rige peor; y qué elementos del inventario ya no rigen. Rechaza una
  * fecha inválida (`ubicacion-invalida`, 400), una línea sin inventario de inicio (404) y una fecha anterior a la TdP
  * (`comparacion-invalida`, 422).
@@ -362,7 +392,12 @@ export async function compararConElInventarioDeInicio(
       errores: [{ campo: "fecha", mensaje: `Desde la TdP (${fila.fecha_de_tdp})` }],
     });
   }
-  const inicial = fila.contenido.elementos;
+  // Contrato 6.1.4 a 6.1.6: el inventario inicial es el acta de TdP más el informe inicial; circular 5, C125 (b): lo
+  // relevado no es un deterioro. La huella sigue siendo la del acta: las correcciones se suman al comparar.
+  const { elementos: inicial, aplicadas } = lineaDeBase(
+    fila.contenido.elementos,
+    await correccionesDelInforme(conexion, fila.linea),
+  );
   const actual = await elementosDeLaRedALaFecha(conexion, { linea: fila.linea, fecha: consulta.fecha });
   const { empeorados, sinVigencia } = empeoramientos(inicial, actual);
   const porClave = new Map(inicial.map((e) => [e.clave, e]));
@@ -382,6 +417,16 @@ export async function compararConElInventarioDeInicio(
     fecha: consulta.fecha,
     inventario: { inventarioId: fila.id, fechaDeTdP: fila.fecha_de_tdp, acta: fila.acta, huella: fila.huella },
     empeorados: resultado,
+    correcciones: aplicadas.map(
+      ({ clave, ...c }): CorreccionEnLaLineaDeBase => ({
+        ...ubicacionDe(porClave.get(clave) as ElementoDeLaRed),
+        atributo: c.atributo,
+        discrepanciaId: c.discrepanciaId,
+        valorDelActa: c.valorDelActa,
+        valorRelevado: c.valorRelevado,
+        relevadoEl: c.relevadoEl,
+      }),
+    ),
     sinVigencia: sinVigencia.map((clave) => ubicacionDe(porClave.get(clave) as ElementoDeLaRed)),
   };
 }
@@ -535,9 +580,9 @@ export async function registrarDiscrepancia<E>(
 
 /**
  * Registra el cierre del informe inicial de una línea (contrato 6.1.1 y 6.1.4 a 6.1.6): desde entonces una
- * discrepancia nueva está fuera de término (6.3.5). Uno por línea. Rechaza una entrada inválida o un cierre posterior a
- * hoy (`informe-inicial-invalido`, 422), una línea que no existe (404) y un segundo cierre (`informe-inicial-cerrado`,
- * 409).
+ * discrepancia nueva está fuera de término (6.3.5). Uno por línea. Rechaza una entrada inválida, un cierre posterior a
+ * hoy, una línea sin inventario de inicio o un cierre anterior a la última discrepancia relevada
+ * (`informe-inicial-invalido`, 422), una línea que no existe (404) y un segundo cierre (`informe-inicial-cerrado`, 409).
  */
 export async function cerrarInformeInicial<E>(
   db: Kysely<E> | Transaction<E>,
@@ -551,6 +596,25 @@ export async function cerrarInformeInicial<E>(
     await exigirLinea(trx, datos.linea);
     const previo = await leerCierre(trx, datos.linea);
     if (previo) throw informeInicialYaCerrado(describirCierre(previo));
+    // Contrato 6.1.1 y 6.3.5: el informe inicial es el relevamiento que sigue a la TdP; sin el acta no hay qué cerrar.
+    if (!(await leerInventario(trx, datos.linea))) {
+      throw informeInicialInvalido([
+        { campo: "linea", mensaje: `${datos.linea} no tiene su inventario de inicio: primero el acta de TdP` },
+      ]);
+    }
+    // Contrato 6.1.3 y 6.3.5: un cierre retroactivo dejaría fuera de término lo ya relevado dentro de la oportunidad.
+    const { rows: ultimas } = await sql<{ relevado_el: string | null }>`
+      select max(relevado_el)::text as relevado_el from red_ferroviaria.discrepancias_del_informe_inicial
+       where linea = ${datos.linea}`.execute(trx);
+    const ultimaRelevada = ultimas[0]?.relevado_el ?? null;
+    if (ultimaRelevada !== null && datos.cerradoEl < ultimaRelevada) {
+      throw informeInicialInvalido([
+        {
+          campo: "cerradoEl",
+          mensaje: `Hay discrepancias relevadas hasta el ${ultimaRelevada}: el cierre no puede ser anterior`,
+        },
+      ]);
+    }
     await sql`
       insert into red_ferroviaria.cierres_del_informe_inicial (linea, cerrado_el, acta, autor)
       values (${datos.linea}, ${datos.cerradoEl}::date, ${datos.acta}, ${contexto.actor})`.execute(trx);

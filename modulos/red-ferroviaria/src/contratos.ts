@@ -1085,12 +1085,27 @@ export type AtributoEmpeorado = UbicacionDelElemento & {
   desde: FechaCivil | null;
 };
 
+/**
+ * Una corrección del informe inicial que la comparación usa como valor inicial en lugar del valor del acta de TdP
+ * (contrato 6.1.4 a 6.1.6; circular 5, C125 (b)).
+ */
+export type CorreccionEnLaLineaDeBase = UbicacionDelElemento & {
+  atributo: string;
+  discrepanciaId: string;
+  valorDelActa: unknown;
+  valorRelevado: unknown;
+  relevadoEl: FechaCivil;
+};
+
 /** La comparación del inventario de inicio con la red a una fecha (REQ-RED-022; contrato 9.6.7; circular 5, C125). */
 export type ComparacionConElInventarioDeInicio = {
   linea: string;
   fecha: FechaCivil;
   inventario: Pick<InventarioDeInicio, "inventarioId" | "fechaDeTdP" | "acta" | "huella">;
+  /** Los atributos peores que la línea de base: el acta de TdP con las correcciones del informe inicial encima. */
   empeorados: AtributoEmpeorado[];
+  /** Las correcciones del informe inicial que reemplazaron un valor del acta en la línea de base. */
+  correcciones: CorreccionEnLaLineaDeBase[];
   /** Los elementos del inventario que ya no rigen en la fecha (desafectados o dados de baja). */
   sinVigencia: UbicacionDelElemento[];
 };

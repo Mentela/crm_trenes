@@ -484,6 +484,35 @@ describe("discrepancias del informe inicial", () => {
     expect((await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" })).discrepancias).toHaveLength(3);
   });
 
+  it("REQ-RED-023: el cierre exige el inventario de inicio de la línea y no puede ser anterior a una discrepancia ya relevada", async () => {
+    const sinActa = await errorDe(
+      cerrarInformeInicial(
+        base.db,
+        { linea: "urquiza", cerradoEl: "2027-02-12", acta: "Cierre por error" },
+        ACTOR,
+        relojDel("2027-02-12"),
+      ),
+    );
+    expect(sinActa).toMatchObject({ codigo: "informe-inicial-invalido", estado: 422, errores: [{ campo: "linea" }] });
+    expect((await discrepanciasDelInformeInicial(base.db, { linea: "urquiza" })).cierre).toBeNull();
+
+    // Las discrepancias de Belgrano se relevaron el 2027-02-10: un cierre del día anterior las dejaría fuera de término.
+    const retroactivo = await errorDe(
+      cerrarInformeInicial(
+        base.db,
+        { linea: "belgrano", cerradoEl: "2027-02-09", acta: "Cierre retroactivo" },
+        ACTOR,
+        relojDel("2027-02-12"),
+      ),
+    );
+    expect(retroactivo).toMatchObject({
+      codigo: "informe-inicial-invalido",
+      estado: 422,
+      errores: [{ campo: "cerradoEl" }],
+    });
+    expect((await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" })).cierre).toBeNull();
+  });
+
   it("REQ-RED-023: cerrado el informe inicial, una observación de estado nueva sobre un elemento del inventario inicial se rechaza como fuera de término", async () => {
     const cierre = await cerrarInformeInicial(
       base.db,
@@ -526,5 +555,52 @@ describe("discrepancias del informe inicial", () => {
     const listado = await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" });
     expect(listado.cierre).toEqual(cierre);
     expect(listado.discrepancias).toHaveLength(3);
+  });
+});
+
+describe("comparación con el informe inicial", () => {
+  it("REQ-RED-022: la línea de base suma las correcciones del informe inicial: poner la red al día con lo relevado no es un empeoramiento", async () => {
+    // Asentadas arriba: el PaN relevado con señalización pasiva y el tramo sin circulación (relevamiento del 2027-02-10).
+    // La red se puso al día después de la TdP (el PaN el 2027-04-01, el tramo el 2027-09-01).
+    const comparacion = await compararConElInventarioDeInicio(base.db, { linea: "belgrano", fecha: "2027-12-31" });
+    expect(comparacion.empeorados.map((e) => [e.clave, e.atributo, e.inicial, e.actual, e.desde])).toEqual([
+      [
+        `segmento-de-capa/${segmentoDeClase}`,
+        "clase",
+        { recibida: "III", actual: "III", exigida: "IV" },
+        { recibida: "III", actual: "II", exigida: "IV" },
+        "2027-05-01",
+      ],
+      [`obra-de-arte/${obraDeArteId}`, "calificacion", "bueno", "malo", "2027-07-11"],
+    ]);
+    const { discrepancias } = await discrepanciasDelInformeInicial(base.db, { linea: "belgrano" });
+    const idDe = (clave: string) => discrepancias.find((d) => d.clave === clave)?.discrepanciaId;
+    expect(comparacion.correcciones).toEqual([
+      {
+        clave: `tramo/${tramoEnOperacion}`,
+        tipo: "tramo",
+        id: tramoEnOperacion,
+        ramal: "c",
+        kmDesde: 970,
+        kmHasta: 990,
+        atributo: "situacion",
+        discrepanciaId: idDe(`tramo/${tramoEnOperacion}`),
+        valorDelActa: "en-operacion",
+        valorRelevado: "sin-circulacion",
+        relevadoEl: "2027-02-10",
+      },
+      expect.objectContaining({
+        clave: `paso-a-nivel/${pasoANivelId}`,
+        atributo: "proteccion",
+        discrepanciaId: idDe(`paso-a-nivel/${pasoANivelId}`),
+        valorDelActa: "barrera-automatica",
+        valorRelevado: "senalizacion-pasiva",
+      }),
+    ]);
+    // El inventario congelado con su huella no cambia: la corrección se suma al comparar.
+    expect((await inventarioDeInicio(base.db, { linea: "belgrano" }))?.verificacion.coincide).toBe(true);
+    expect(
+      (await compararConElInventarioDeInicio(base.db, { linea: "belgrano", fecha: "2027-04-15" })).empeorados,
+    ).toEqual([]);
   });
 });
