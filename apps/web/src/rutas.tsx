@@ -214,6 +214,7 @@ declare module "@tanstack/react-router" {
   }
   interface StaticDataRouteOption {
     miga?: DeclaracionDeRuta["miga"];
+    antecesoras?: DeclaracionDeRuta["antecesoras"];
     ancho?: Ancho;
   }
 }
