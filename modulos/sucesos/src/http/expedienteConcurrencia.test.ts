@@ -222,6 +222,81 @@ describe("orden de los bloqueos", () => {
     expect(corregido?.statusCode, corregido?.body).toBe(201);
     expect(firmado?.statusCode, firmado?.body).toBe(409);
   });
+
+  it("REQ-SUC-010: la firma que espera detrás de un cambio del expediente que no toca a quién firma (con daños) firma igual", async () => {
+    const usuario = concesionarioDe("emp-conc-firma-danos");
+    const id = await suceso(usuario, incidente());
+    const informe = await documento(usuario, id, "informe_incidente", { descripcion: "Señal transpuesta" });
+
+    const [editado, firmado] = await enCola(id, [
+      () => pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, { version: 1, conDanos: true }),
+      () =>
+        pedir({ ...usuario, id: `${usuario.id}-referente` }, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+          firmante: "referente_so",
+          version: 1,
+        }),
+    ]);
+    expect(editado?.statusCode, editado?.body).toBe(200);
+    expect(firmado?.statusCode, firmado?.body).toBe(201);
+  });
+});
+
+describe("alcance antes que los bloqueos", () => {
+  /** El pedido con la fila del suceso bloqueada desde otra conexión: si el pedido espera ese bloqueo, no responde. */
+  async function conElSucesoBloqueado(sucesoId: string, pedido: () => Promise<LightMyRequestResponse>) {
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select id from sucesos.sucesos where id = $1 for update", [sucesoId]);
+      const enCurso = pedido();
+      const respuesta = await Promise.race([
+        enCurso,
+        new Promise<"esperando">((r) => setTimeout(() => r("esperando"), 2000)),
+      ]);
+      await cliente.query("commit");
+      await enCurso;
+      return respuesta;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  it("REQ-SUC-010: quien no tiene el suceso en su alcance recibe 404 sin esperar el bloqueo de otra transacción ni tomar uno", async () => {
+    const usuario = concesionarioDe("emp-conc-alcance");
+    const id = await suceso(usuario, incidente());
+    const informe = await documento(usuario, id, "informe_incidente", { descripcion: "Señal transpuesta" });
+    const ajeno = concesionarioDe("emp-conc-alcance-otro");
+
+    const pedidos: [string, () => Promise<LightMyRequestResponse>][] = [
+      [
+        "corregir",
+        () =>
+          pedir(ajeno, "POST", `/sucesos/documentos/${informe.id}/versiones`, {
+            contenido: { descripcion: "x" },
+            motivo: "y",
+          }),
+      ],
+      [
+        "firmar",
+        () =>
+          pedir(ajeno, "POST", `/sucesos/documentos/${informe.id}/firmas`, { firmante: "referente_so", version: 1 }),
+      ],
+      [
+        "cargar",
+        () =>
+          pedir(ajeno, "POST", `/sucesos/${id}/expediente/documentos`, {
+            tipo: "informe_incidente",
+            contenido: { descripcion: "x" },
+          }),
+      ],
+      ["editar", () => pedir(ajeno, "PATCH", `/sucesos/${id}/expediente`, { version: 1, conDanos: true })],
+      ["presentar", () => pedir(ajeno, "POST", `/sucesos/${id}/expediente/presentar`, { version: 1 })],
+    ];
+    for (const [operacion, pedido] of pedidos) {
+      const respuesta = await conElSucesoBloqueado(id, pedido);
+      expect(respuesta === "esperando" ? "esperando" : respuesta.statusCode, operacion).toBe(404);
+    }
+  });
 });
 
 describe("cierre del cruce irregular", () => {

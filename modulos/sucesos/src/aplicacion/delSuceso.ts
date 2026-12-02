@@ -50,11 +50,19 @@ export const alcanceDe = (s: SucesoDelExpediente) => ({
  * a la vez terminaba en deadlock). `actualizar` (FOR UPDATE) es para lo que depende de la clasificación del suceso y de
  * los datos del expediente (editarlo, presentarlo); `compartir` (FOR KEY SHARE, el bloqueo que ya toma la clave foránea
  * de los documentos y firmas) es para lo que agrega al expediente: espera a quien lo edita, sin trabarse con quien lo
- * completa en paralelo.
+ * completa en paralelo. `documentos` (FOR NO KEY UPDATE) es para quien corrige o firma un documento: también deja pasar a
+ * quien carga, pero las correcciones y las firmas del suceso se esperan entre sí en el orden en que llegaron, así una
+ * firma que llega detrás de una corrección ve la versión nueva (409) en lugar de correr en paralelo con ella.
  */
-export type BloqueoDelSuceso = "actualizar" | "compartir";
+export type BloqueoDelSuceso = "actualizar" | "compartir" | "documentos";
 
-/** Carga el suceso y exige el alcance del usuario sobre él; si no existe o no lo ve, 404 con el id pedido. */
+/**
+ * Carga el suceso y exige el alcance del usuario sobre él; si no existe o no lo ve, 404 con el id pedido.
+ *
+ * Con bloqueo, primero autoriza sin bloquear y recién después bloquea y vuelve a autorizar con la fila bloqueada: quien
+ * no tiene el suceso en su alcance no toma bloqueos sobre él ni espera los de otros (si esperara, la demora antes del
+ * 404 le diría que el suceso existe y que alguien lo está editando; contrato 7.2.10.2).
+ */
 export async function sucesoAutorizado(
   db: Db | Trx,
   usuario: Usuario,
@@ -63,22 +71,27 @@ export async function sucesoAutorizado(
   pedido: { tipo: string; id: string } = { tipo: SUCESO, id: sucesoId },
   bloqueo?: BloqueoDelSuceso,
 ): Promise<SucesoDelExpediente> {
-  const consulta = consultaDelSuceso(db).where("s.id", "=", sucesoId);
-  const suceso = await (bloqueo === "actualizar"
-    ? consulta.forUpdate()
-    : bloqueo === "compartir"
-      ? consulta.forKeyShare()
-      : consulta
-  ).executeTakeFirst();
-  if (!suceso) throw noEncontrado(pedido.tipo, pedido.id);
-  try {
-    exigir(usuario, accion, alcanceDe(suceso));
-  } catch (error) {
-    // Lo que el usuario no ve se responde como inexistente, con el id que pidió (contrato 7.2.10.2).
-    if (error instanceof ErrorDeDominio && error.estado === 404) throw noEncontrado(pedido.tipo, pedido.id);
-    throw error;
-  }
-  return suceso;
+  const autorizar = (suceso: SucesoDelExpediente | undefined) => {
+    if (!suceso) throw noEncontrado(pedido.tipo, pedido.id);
+    try {
+      exigir(usuario, accion, alcanceDe(suceso));
+    } catch (error) {
+      // Lo que el usuario no ve se responde como inexistente, con el id que pidió (contrato 7.2.10.2).
+      if (error instanceof ErrorDeDominio && error.estado === 404) throw noEncontrado(pedido.tipo, pedido.id);
+      throw error;
+    }
+    return suceso;
+  };
+  const consulta = () => consultaDelSuceso(db).where("s.id", "=", sucesoId);
+  const libre = autorizar(await consulta().executeTakeFirst());
+  if (!bloqueo) return libre;
+  const bloqueada =
+    bloqueo === "actualizar"
+      ? consulta().forUpdate()
+      : bloqueo === "compartir"
+        ? consulta().forKeyShare()
+        : consulta().forNoKeyUpdate();
+  return autorizar(await bloqueada.executeTakeFirst());
 }
 
 export const es404 = (error: unknown) => error instanceof ErrorDeDominio && error.estado === 404;

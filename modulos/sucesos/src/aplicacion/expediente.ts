@@ -179,27 +179,34 @@ async function empresaOperadoraDe(db: Db | Trx, sucesoId: string) {
   return fila?.empresa_operadora ?? null;
 }
 
-/** El suceso del que cuelga un documento, sin autorizar todavía: 404 si el documento no existe. */
-async function sucesoDelDocumento(db: Db | Trx, documentoId: string) {
-  const fila = await db
-    .selectFrom("sucesos.documentos_del_suceso")
-    .select("suceso_id")
-    .where("id", "=", documentoId)
-    .executeTakeFirst();
-  if (!fila) throw noEncontrado("Documento", documentoId);
-  return fila.suceso_id;
-}
-
 /**
- * Bloquea, en el orden de todo el expediente (`BloqueoDelSuceso`), lo que necesita quien le agrega algo: el suceso con
- * FOR KEY SHARE y el expediente con FOR SHARE. Espera a quien edita el suceso o el expediente o lo presenta, y deja
- * pasar a los demás que cargan, corrigen o firman. Devuelve la versión del expediente bloqueado.
+ * Bloquea, en el orden de todo el expediente (`BloqueoDelSuceso`), lo que necesita quien le carga un documento: el
+ * suceso con FOR KEY SHARE y el expediente con FOR SHARE. Espera a quien edita el suceso o el expediente o lo presenta,
+ * y deja pasar a los demás que cargan, corrigen o firman. Devuelve la versión del expediente bloqueado.
  */
 async function bloquearParaAgregar(trx: Trx, sucesoId: string) {
   await trx.selectFrom("sucesos.sucesos").select("id").where("id", "=", sucesoId).forKeyShare().execute();
   const fila = await trx
     .selectFrom("sucesos.expedientes_del_suceso")
     .select(["id", "version"])
+    .where("suceso_id", "=", sucesoId)
+    .forShare()
+    .executeTakeFirst();
+  return fila ?? null;
+}
+
+/**
+ * Bloquea lo que necesita quien corrige o firma un documento del suceso, en el orden de todo el expediente: el suceso
+ * con FOR NO KEY UPDATE (`BloqueoDelSuceso` `documentos`) y el expediente con FOR SHARE. Las correcciones y firmas del
+ * suceso se esperan entre sí en el orden en que llegaron al suceso, sin trabar a quien carga documentos. Se llama
+ * después de autorizar: quien no ve el suceso no bloquea ni espera nada (contrato 7.2.10.2). Devuelve lo del
+ * expediente bloqueado que decide quién firma.
+ */
+async function bloquearParaCorregirOFirmar(trx: Trx, sucesoId: string) {
+  await trx.selectFrom("sucesos.sucesos").select("id").where("id", "=", sucesoId).forNoKeyUpdate().execute();
+  const fila = await trx
+    .selectFrom("sucesos.expedientes_del_suceso")
+    .select(["id", "con_operador", "empresa_operadora"])
     .where("suceso_id", "=", sucesoId)
     .forShare()
     .executeTakeFirst();
@@ -892,8 +899,11 @@ export async function corregirDocumento(
   entrada: { contenido: Record<string, string>; motivo: string },
 ): Promise<DocumentoDelSuceso> {
   return enTransaccion(deps.db, async (trx) => {
-    // Suceso, expediente y después el documento: la corrección espera a quien edita el suceso o presenta.
-    await bloquearParaAgregar(trx, await sucesoDelDocumento(trx, documentoId));
+    // Primero el alcance, sin bloquear nada: quien no ve el documento recibe 404 sin esperar bloqueos ajenos.
+    const { documento: pedido } = await documentoAutorizado(trx, usuario, "escribir", documentoId);
+    // Suceso, expediente y después el documento: la corrección espera a quien edita el suceso o presenta, y a las
+    // correcciones y firmas que llegaron antes. Con las filas bloqueadas, se vuelve a autorizar.
+    await bloquearParaCorregirOFirmar(trx, pedido.suceso_id);
     const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId);
     const motivo = textoDe(entrada.motivo);
     if (!motivo) {
@@ -965,13 +975,23 @@ export async function firmarDocumento(
   entrada: { firmante: Firmante; version: number },
 ): Promise<FirmaRegistrada> {
   return enTransaccion(deps.db, async (trx) => {
-    const sucesoId = await sucesoDelDocumento(trx, documentoId);
-    // Lo que vio quien firma (con su autorización) y después los bloqueos: si en el medio una edición del expediente
-    // cambió lo que decide quién firma o qué se exige, la firma no se pone sobre algo que ya no es lo que leyó (409).
-    await documentoAutorizado(trx, usuario, "escribir", documentoId, { delOperador: true });
-    const vista = await filaDelExpediente(trx, sucesoId);
-    const bloqueado = await bloquearParaAgregar(trx, sucesoId);
-    if (!vista || !bloqueado || vista.version !== bloqueado.version) throw expedienteCambiado();
+    // Lo que vio quien firma (con su autorización, sin bloquear nada: quien no ve el documento recibe 404 sin esperar
+    // bloqueos ajenos) y después los bloqueos. Si en el medio una edición del expediente cambió quién firma (el
+    // operador o su empresa), la firma no se pone sobre algo que ya no es lo que leyó (409). Otro cambio del
+    // expediente no la frena: lo que exige la firma lo deciden `validarQuienFirma` y la versión vigente.
+    const { documento: pedido } = await documentoAutorizado(trx, usuario, "escribir", documentoId, {
+      delOperador: true,
+    });
+    const vista = await filaDelExpediente(trx, pedido.suceso_id);
+    const bloqueado = await bloquearParaCorregirOFirmar(trx, pedido.suceso_id);
+    if (
+      !vista ||
+      !bloqueado ||
+      vista.con_operador !== bloqueado.con_operador ||
+      vista.empresa_operadora !== bloqueado.empresa_operadora
+    ) {
+      throw expedienteCambiado();
+    }
     const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId, {
       delOperador: true,
     });
@@ -1046,9 +1066,9 @@ export async function firmarDocumento(
 const expedienteCambiado = () =>
   new ErrorDeDominio({
     codigo: "conflicto",
-    titulo: "El expediente cambió mientras firmabas",
+    titulo: "Cambió quién firma mientras firmabas",
     estado: 409,
-    detalle: "Otra persona editó el expediente: volvé a leer el documento antes de firmarlo",
+    detalle: "Otra persona cambió el operador del expediente o su empresa: volvé a leer el documento antes de firmarlo",
   });
 
 /** Una persona firma un solo cargo por versión: el acta conjunta no la completa una sola persona (SO-PE-001 V.5). */
