@@ -22,6 +22,7 @@ Cargar al plan los cambios pedidos por la sesión de revisión del 2026-12-02, d
 - T1-220 (`plataforma/db`, humana): la exportación rechaza una tabla cuyo archivo pisa `manifiesto.json`, abre con `"wx"` y exige un destino nuevo o vacío.
 - T1-221 (`apps/worker`, humana, prioridad alta, después de T1-208): `fallar(...)` en el apagado y en la carga del pedido cuando es el último intento, y limpieza al arrancar de los restos `crm-exportacion-*`.
 - T1-222 (`modulos/exportacion`, humana): el barrido diario pasa a `fallido` los pedidos `en-curso` que superan un tiempo máximo configurable, con motivo propio.
+- T1-223 (`modulos/sucesos`, automática, depende de T1-89): editar el suceso autoriza antes de bloquear la fila; seguimiento bajo de la revisión de la PR #229.
 - `plan/decisiones.md`: diez filas del 2026-12-02 en «Aceptadas por delegación» (una reemplaza a la de «Huella de un registro depurado en el historial», que queda marcada como superada sin borrarse; una es la que faltaba de la revisión de la PR #221).
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
