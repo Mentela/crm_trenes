@@ -292,7 +292,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Respuesta del Concedente en 30 días corridos (6.3.4); sin multa propia
 - Criterio de aceptación: Un pedido de desafectación de un tramo con un pedido de Obra Adicional en curso se rechaza; el pedido abre un reloj de 30 días corridos para la respuesta del Concedente; una desafectación o afectación aprobada cambia el alcance (REQ-RED-001) desde la fecha del acto y conserva la historia; un tramo desafectado ya no se cuenta en los totales ni en la capa de la concesión desde esa fecha
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-033 · La red a una fecha
 

@@ -445,6 +445,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/plazos':
+        specifier: workspace:*
+        version: link:../../plataforma/plazos
       '@crm/red':
         specifier: workspace:*
         version: link:../../plataforma/red
