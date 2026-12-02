@@ -3,6 +3,7 @@
 // implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
@@ -10,6 +11,8 @@ import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
+export type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
+export { DESTINATARIOS_DE_LA_HUELLA, MEDIOS_FEHACIENTES } from "./dominio/actaDelInventario.ts";
 export type { Anexo } from "./dominio/anexos.ts";
 export { ANEXOS } from "./dominio/anexos.ts";
 export type {
@@ -42,7 +45,10 @@ export const EVENTOS_DE_BIENES = {
   observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 1 },
   observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 1 },
   informeConjuntoCerrado: { tipo: "bienes.informe-conjunto-cerrado", version: 1 },
-  inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 1 },
+  // v2 (T1-167; ADR 0017): sin `partes`, el congelamiento ya no dice quién firmó.
+  inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 2 },
+  actaDelInventarioCargada: { tipo: "bienes.acta-del-inventario-cargada", version: 1 },
+  huellaDelInventarioComunicada: { tipo: "bienes.huella-del-inventario-comunicada", version: 1 },
   reclamoRegistrado: { tipo: "bienes.reclamo-registrado", version: 1 },
   reclamoModificado: { tipo: "bienes.reclamo-modificado", version: 1 },
 } as const;
@@ -206,8 +212,8 @@ export type DatosInformeConjuntoCerrado = {
 };
 
 /**
- * El inventario inicial de una empresa y una línea, congelado y firmado en el Acta de TdP (REQ-BIE-006; contrato
- * 5.4.2), tal como se publica. Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7).
+ * El inventario inicial de una empresa y una línea, congelado para el Acta de TdP (REQ-BIE-006; contrato 5.4.2), tal
+ * como se publica. Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7).
  */
 export type DatosInventarioInicialCongelado = {
   inventarioId: string;
@@ -220,13 +226,47 @@ export type DatosInventarioInicialCongelado = {
   referenciaDelActa: string;
   /** SHA-256 del JSON canónico del contenido congelado. */
   huella: string;
-  /** Las partes que firmaron (las tres del contrato 5.4.2). */
-  partes: ParteDelActa[];
   bienes: number;
   /** Los bienes con observaciones: salen «en discrepancia» (contrato 6.1.5). */
   bienesEnDiscrepancia: string[];
   /** ISO 8601 del congelamiento. */
   congeladoEn: string;
+  autor: string;
+};
+
+/**
+ * El acta del inventario inicial firmada fuera del sistema, cargada con su PDF (REQ-BIE-006; ADR 0017, A). `partes`
+ * son las que figuran en la constancia de quién firmó según el acta: lo que cargó una persona mirando el PDF.
+ */
+export type DatosActaDelInventarioCargada = {
+  actaId: string;
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
+  /** La huella del contenido congelado, la impresa en el acta. */
+  huellaDelContenido: string;
+  /** SHA-256 del PDF del acta. */
+  huellaDelActa: string;
+  partes: ParteDelActa[];
+  /** ISO 8601 de la carga. */
+  cargadaEn: string;
+  autor: string;
+};
+
+/** La comunicación fehaciente de la huella del inventario y la del acta (REQ-BIE-006; contrato 34.3; ADR 0017, D). */
+export type DatosHuellaDelInventarioComunicada = {
+  comunicacionId: string;
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
+  medio: MedioFehaciente;
+  destinatarios: DestinatarioDeLaHuella[];
+  /** AAAA-MM-DD del envío. */
+  fechaDeEnvio: string;
+  huellaDelContenido: string;
+  huellaDelActa: string;
+  /** ISO 8601 del registro. */
+  registradaEn: string;
   autor: string;
 };
 
@@ -269,6 +309,14 @@ export type EventoInformeConjuntoCerrado = Evento<"bienes.informe-conjunto-cerra
 export type EventoInventarioInicialCongelado = Evento<
   "bienes.inventario-inicial-congelado",
   DatosInventarioInicialCongelado
+>;
+export type EventoActaDelInventarioCargada = Evento<
+  "bienes.acta-del-inventario-cargada",
+  DatosActaDelInventarioCargada
+>;
+export type EventoHuellaDelInventarioComunicada = Evento<
+  "bienes.huella-del-inventario-comunicada",
+  DatosHuellaDelInventarioComunicada
 >;
 export type EventoReclamoRegistrado = Evento<"bienes.reclamo-registrado", DatosReclamo>;
 export type EventoReclamoModificado = Evento<"bienes.reclamo-modificado", DatosReclamoModificado>;

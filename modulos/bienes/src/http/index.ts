@@ -14,6 +14,7 @@ import {
   type CambiosDeRelevamiento,
   CargaDeFotosIncompleta,
   capaDeBienes,
+  cargarActaDelInventarioInicial,
   cerrarInformeConjunto,
   congelarInventarioInicial,
   type DatosDeImportacionDeAnexo,
@@ -53,9 +54,12 @@ import {
   type NuevoReclamo,
   type NuevoRelevamiento,
   ocupacionDelInmueble,
+  type PedidoDeActa,
   type PedidoDeCierre,
+  type PedidoDeComunicacion,
   type PedidoDeCongelamiento,
   registrarBien,
+  registrarComunicacionDeLaHuella,
   registrarObservacion,
   registrarOcupacion,
   registrarReclamo,
@@ -85,9 +89,13 @@ import {
   cambiosDeReclamo,
   consultaDeLineaDeBase,
   erroresDeEscrituraDeReclamos,
+  erroresDeLaCargaDelActa,
+  erroresDeLaComunicacion,
   erroresDeLecturaDelInventario,
   erroresDeLecturaDeReclamos,
   erroresDelCongelamiento,
+  actaDelInventario as esquemaDeActa,
+  comunicacionDeLaHuella as esquemaDeComunicacion,
   lineaDeBaseDelBien as esquemaDeLineaDeBase,
   filtroDeInventarios,
   filtroDeReclamos,
@@ -95,6 +103,8 @@ import {
   nuevoReclamo,
   paginaDeInventarios,
   paginaDeReclamos,
+  pedidoDeActa,
+  pedidoDeComunicacion,
   pedidoDeCongelamiento,
   reclamo,
   verificacionDelInventario,
@@ -141,6 +151,8 @@ import {
   fotoDesdeElCuerpo,
   limiteDelCuerpoConFotos,
   type ObservacionEnCuerpo,
+  type PdfsEnCuerpo,
+  pdfDesdeElCuerpo,
 } from "./fotos.ts";
 
 /**
@@ -661,7 +673,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         return reply.header("cache-control", "no-store").send(documento);
       },
     );
-    // Inventario inicial firmado en el Acta de TdP (REQ-BIE-006; contrato 5.4.2) y línea de base de los dos primeros
+    // Inventario inicial del Acta de TdP (REQ-BIE-006; contrato 5.4.2) y línea de base de los dos primeros
     // años con los reclamos de la AC (REQ-BIE-007; contrato 9.6.7). La verificación es POST: deja su resultado en la
     // auditoría.
     const leerInventarios = { accion: "leer", recurso: "bienes.inventario-inicial" } as const;
@@ -687,12 +699,13 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       {
         config: { permiso: escribirInventarios },
         schema: {
-          summary: "Congela el inventario inicial de una línea con el Acta de TdP y sus firmas (REQ-BIE-006)",
+          summary: "Congela el inventario inicial de una línea para el Acta de TdP (REQ-BIE-006)",
           description:
             "Cada bien transferido de la línea con su versión del maestro y su estado, su relevamiento, sus " +
-            "observaciones («en discrepancia») y sus ocupaciones, con la huella SHA-256 del contenido y la constancia " +
-            "de firma del concesionario, el Concedente y BCyL (contrato 5.4.2). Sale del informe conjunto cerrado. " +
-            "Uno por línea; no cambia: los cambios posteriores son versiones nuevas del inventario vivo.",
+            "observaciones («en discrepancia») y sus ocupaciones, con la huella SHA-256 del contenido: la respuesta " +
+            "la da para imprimirla en el acta antes de que las partes la firmen fuera del sistema (ADR 0017; contrato " +
+            "5.4.2). Se encadena en la auditoría. Sale del informe conjunto cerrado. Uno por línea; no cambia: los " +
+            "cambios posteriores son versiones nuevas del inventario vivo.",
           tags: TAGS_DE_LINEA_DE_BASE,
           body: pedidoDeCongelamiento,
           response: { 201: inventarioInicial, ...erroresDelCongelamiento },
@@ -709,7 +722,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       {
         config: { permiso: leerInventarios },
         schema: {
-          summary: "Un inventario inicial congelado, con su contenido y sus firmas (REQ-BIE-006)",
+          summary:
+            "Un inventario inicial congelado, con su contenido, su acta y la comunicación de su huella (REQ-BIE-006)",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,
           response: { 200: inventarioInicial, ...erroresDeLecturaDelInventario },
@@ -723,13 +737,78 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       {
         config: { permiso: leerInventarios },
         schema: {
-          summary: "Verifica el inventario inicial: recalcula la huella y la compara con la firmada (REQ-BIE-006)",
+          summary: "Verifica el inventario inicial contra su huella, el almacén y la auditoría (REQ-BIE-006)",
+          description:
+            "Recalcula la huella del contenido, lee el PDF del acta y las constancias de envío del almacén (que " +
+            "verifica su SHA-256) y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
+            "comprobó y contra qué; quién firmó lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,
           response: { 200: verificacionDelInventario, ...erroresDeLecturaDelInventario },
         },
       },
       (request) => verificarInventarioInicial(dependencias, usuarioDe(request), request.params.id),
+    );
+
+    // T1-167 (ADR 0017, A + D): el acta firmada fuera del sistema y la comunicación fehaciente de la huella. Los PDF
+    // viajan en base64 dentro del JSON, como las fotos: el cuerpo admite un archivo del tamaño máximo.
+    const limiteDelPdf = limiteDelCuerpoConFotos(tamanoMaximoDe(dependencias));
+
+    app.post<{ Params: { id: string }; Body: PdfsEnCuerpo<PedidoDeActa, "archivo"> }>(
+      `${INVENTARIOS_INICIALES}/:id/acta`,
+      {
+        config: { permiso: escribirInventarios },
+        bodyLimit: limiteDelPdf,
+        schema: {
+          summary: "Carga el PDF del acta firmada fuera del sistema y quién firmó según el acta (REQ-BIE-006)",
+          description:
+            "ADR 0017 (A): el PDF del acta firmada (con la huella del contenido impresa) va al almacén con su SHA-256, " +
+            "y se registra la constancia de quién firmó según el acta de cada parte (concesionario, Concedente y " +
+            "BCyL), con quién la cargó y cuándo. El sistema no afirma que alguien firmó: lo verifica una persona " +
+            "mirando el PDF. La carga se encadena en la auditoría (D). Una sola por inventario; no se edita ni se borra.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          body: pedidoDeActa,
+          response: { 201: esquemaDeActa, ...erroresDeLaCargaDelActa },
+        },
+      },
+      async (request, reply) => {
+        const { archivo, ...resto } = request.body;
+        const acta = await cargarActaDelInventarioInicial(dependencias, usuarioDe(request), request.params.id, {
+          ...resto,
+          archivo: pdfDesdeElCuerpo(archivo),
+        });
+        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(acta);
+      },
+    );
+
+    app.post<{ Params: { id: string }; Body: PdfsEnCuerpo<PedidoDeComunicacion, "constanciaDeEnvio"> }>(
+      `${INVENTARIOS_INICIALES}/:id/comunicaciones`,
+      {
+        config: { permiso: escribirInventarios },
+        bodyLimit: limiteDelPdf,
+        schema: {
+          summary: "Registra la comunicación fehaciente de la huella del inventario y la del acta (REQ-BIE-006)",
+          description:
+            "Contrato 34.3 y ADR 0017 (D): medio (carta documento, nota con cargo o correo electrónico), destinatarios " +
+            "(CNRT, Concedente, BCyL), fecha de envío y la constancia de envío o recepción en PDF, que va al almacén " +
+            "con su huella. Se encadena en la auditoría con la huella del contenido y la del PDF del acta.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          body: pedidoDeComunicacion,
+          response: { 201: esquemaDeComunicacion, ...erroresDeLaComunicacion },
+        },
+      },
+      async (request, reply) => {
+        const { constanciaDeEnvio, ...resto } = request.body;
+        const comunicacion = await registrarComunicacionDeLaHuella(
+          dependencias,
+          usuarioDe(request),
+          request.params.id,
+          { ...resto, constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio) },
+        );
+        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(comunicacion);
+      },
     );
 
     app.get<{ Params: { id: string }; Querystring: { fecha?: string } }>(

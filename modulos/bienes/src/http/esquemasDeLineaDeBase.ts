@@ -1,7 +1,8 @@
 // Esquemas JSON de las rutas del inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y de la línea de base de
 // los dos primeros años con los reclamos de la AC (REQ-BIE-007): validan la forma de la entrada y alimentan el OpenAPI.
-// Las reglas (las tres firmas, las fechas, el informe cerrado, la calificación del 9.6.7) las aplica el dominio, con
-// todas las faltas juntas en un 422.
+// Las reglas (las tres partes de la constancia del acta, las fechas, el informe cerrado, la calificación del 9.6.7) las
+// aplica el dominio, con todas las faltas juntas en un 422.
+import { DESTINATARIOS_DE_LA_HUELLA, MEDIOS_FEHACIENTES } from "../dominio/actaDelInventario.ts";
 import { ESTADOS_DE_BIEN } from "../dominio/bienes.ts";
 import { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "../dominio/lineaDeBase.ts";
 import { EXISTENCIAS } from "../dominio/relevamiento.ts";
@@ -27,34 +28,138 @@ export const pedidoDeCongelamiento = {
     linea: codigo,
     fechaDelActa: textoONulo(10, "AAAA-MM-DD del Acta de TdP: desde ahí corren los 2 años del contrato 9.6.7"),
     referenciaDelActa: textoONulo(300, "Número o identificación del acta"),
-    firmas: {
+  },
+} as const;
+
+/** Un PDF en el cuerpo: el contenido en base64 (ADR 0017: el acta y la constancia de envío van al almacén). */
+const pdfEnCuerpo = (description: string) =>
+  ({
+    type: ["object", "null"],
+    additionalProperties: false,
+    description,
+    properties: {
+      tipo: textoONulo(100, "Solo `application/pdf` (otro tipo, 415)"),
+      contenido: { type: ["string", "null"], description: "El PDF en base64; hasta el tamaño máximo (si no, 413)" },
+    },
+  }) as const;
+
+export const pedidoDeActa = {
+  type: "object",
+  additionalProperties: false,
+  description:
+    "El acta firmada fuera del sistema (ADR 0017, A): su PDF y la constancia de quién firmó según el acta, por parte. " +
+    "Nada de esto dice que alguien firmó en el sistema.",
+  properties: {
+    archivo: pdfEnCuerpo("El PDF del acta firmada, con la huella del contenido impresa"),
+    constancias: {
       type: ["array", "null"],
       maxItems: 10,
-      description: "Contrato 5.4.2: una constancia por parte (concesionario, Concedente y BCyL)",
+      description: "Contrato 5.4.2: una por parte (concesionario, Concedente y BCyL), con lo que figura en el acta",
       items: {
         type: "object",
         additionalProperties: false,
         properties: {
           parte: textoONulo(30, PARTES_DEL_ACTA.join(", ")),
-          firmante: textoONulo(300, "Nombre y documento de quien firma"),
-          representacion: textoONulo(300, "Cargo o poder con que firma"),
-          fecha: textoONulo(10, "AAAA-MM-DD de la firma"),
+          representante: textoONulo(300, "Nombre y documento del representante que figura en el acta"),
+          cargo: textoONulo(300, "Cargo o poder que figura en el acta"),
+          fecha: textoONulo(10, "AAAA-MM-DD que figura en el acta junto a la parte"),
         },
       },
     },
   },
 } as const;
 
-const firma = {
+export const pedidoDeComunicacion = {
   type: "object",
-  required: ["parte", "firmante", "representacion", "fecha", "huellaFirmada"],
+  additionalProperties: false,
+  description: "Contrato 34.3: la comunicación fehaciente de la huella del contenido y la del PDF del acta.",
+  properties: {
+    medio: textoONulo(30, MEDIOS_FEHACIENTES.join(", ")),
+    destinatarios: {
+      type: ["array", "null"],
+      maxItems: 10,
+      items: { type: ["string", "null"], maxLength: 30, description: DESTINATARIOS_DE_LA_HUELLA.join(", ") },
+    },
+    fechaDeEnvio: textoONulo(10, "AAAA-MM-DD del envío"),
+    constanciaDeEnvio: pdfEnCuerpo("La constancia de envío o recepción, en PDF"),
+  },
+} as const;
+
+const archivoGuardado = {
+  type: "object",
+  required: ["clave", "version", "huella", "tamano"],
   additionalProperties: false,
   properties: {
-    parte: { type: "string", enum: PARTES_DEL_ACTA },
-    firmante: { type: "string" },
-    representacion: { type: "string" },
-    fecha: { type: "string" },
-    huellaFirmada: { type: "string", description: "La huella del contenido que firmó la parte" },
+    clave: { type: "string" },
+    version: { type: "string" },
+    huella: { type: "string", description: "SHA-256 que calculó el servidor; `almacen.leer` la verifica" },
+    tamano: { type: "integer" },
+  },
+} as const;
+
+const registroEncadenado = {
+  type: "object",
+  required: ["secuencia", "huella"],
+  additionalProperties: false,
+  description: "El registro de la auditoría que encadena el paso (ADR 0017, D)",
+  properties: { secuencia: { type: "integer" }, huella: { type: "string" } },
+} as const;
+
+export const actaDelInventario = {
+  type: "object",
+  required: ["id", "huellaDelContenido", "archivo", "constancias", "cargadaPor", "cargadaEn", "registro"],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    huellaDelContenido: { type: "string", description: "La huella del contenido congelado, la impresa en el acta" },
+    archivo: archivoGuardado,
+    constancias: {
+      type: "array",
+      description: "Constancia de quién firmó según el acta: lo que figura en el PDF; lo verifica una persona",
+      items: {
+        type: "object",
+        required: ["parte", "representante", "cargo", "fecha"],
+        additionalProperties: false,
+        properties: {
+          parte: { type: "string", enum: PARTES_DEL_ACTA },
+          representante: { type: "string" },
+          cargo: { type: "string" },
+          fecha: { type: "string" },
+        },
+      },
+    },
+    cargadaPor: { type: "string" },
+    cargadaEn: { type: "string", format: "date-time" },
+    registro: registroEncadenado,
+  },
+} as const;
+
+export const comunicacionDeLaHuella = {
+  type: "object",
+  required: [
+    "id",
+    "medio",
+    "destinatarios",
+    "fechaDeEnvio",
+    "huellaDelContenido",
+    "huellaDelActa",
+    "constanciaDeEnvio",
+    "registradaPor",
+    "registradaEn",
+    "registro",
+  ],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    medio: { type: "string", enum: MEDIOS_FEHACIENTES },
+    destinatarios: { type: "array", items: { type: "string", enum: DESTINATARIOS_DE_LA_HUELLA } },
+    fechaDeEnvio: { type: "string" },
+    huellaDelContenido: { type: "string" },
+    huellaDelActa: { type: "string", description: "SHA-256 del PDF del acta" },
+    constanciaDeEnvio: archivoGuardado,
+    registradaPor: { type: "string" },
+    registradaEn: { type: "string", format: "date-time" },
+    registro: registroEncadenado,
   },
 } as const;
 
@@ -66,8 +171,10 @@ const camposDelResumen = {
   fechaDelActa: { type: "string" },
   referenciaDelActa: { type: "string" },
   finDeLaLineaDeBase: { type: "string", description: "AAAA-MM-DD, exclusive: 2 años desde la TdP (contrato 9.6.7)" },
-  huella: { type: "string", description: "SHA-256 del JSON canónico del contenido" },
-  firmas: { type: "array", items: firma },
+  huella: {
+    type: "string",
+    description: "SHA-256 del JSON canónico del contenido: la que se imprime en el acta antes de firmarla (ADR 0017)",
+  },
   bienes: { type: "integer" },
   enDiscrepancia: { type: "integer", description: "Bienes con alguna observación (contrato 6.1.5)" },
   congeladoPor: { type: "string" },
@@ -87,15 +194,18 @@ const bienDelInforme = informeConjunto.properties.contenido.properties.bienes.it
 
 export const inventarioInicial = {
   type: "object",
-  required: [...requeridosDelResumen, "contenido"],
+  required: [...requeridosDelResumen, "contenido", "registro", "acta", "comunicaciones"],
   additionalProperties: false,
   properties: {
     ...camposDelResumen,
+    registro: { anyOf: [registroEncadenado, { type: "null" }] },
+    acta: { anyOf: [actaDelInventario, { type: "null" }] },
+    comunicaciones: { type: "array", items: comunicacionDeLaHuella },
     contenido: {
       type: "object",
       required: ["empresaId", "linea", "informeConjuntoId", "fechaDelActa", "referenciaDelActa", "bienes"],
       additionalProperties: false,
-      description: "Lo que se congeló y firmó: su huella es la del JSON canónico de este objeto",
+      description: "Lo que se congeló: su huella es la del JSON canónico de este objeto",
       properties: {
         empresaId: { type: "string" },
         linea: { type: "string" },
@@ -122,22 +232,51 @@ export const inventarioInicial = {
 
 export const verificacionDelInventario = {
   type: "object",
-  required: ["inventarioId", "huella", "huellaRecalculada", "integro", "firmas"],
+  required: [
+    "inventarioId",
+    "huella",
+    "huellaRecalculada",
+    "integro",
+    "comprobaciones",
+    "actaCargada",
+    "comunicadaA",
+    "faltaComunicarA",
+    "autoria",
+  ],
   additionalProperties: false,
   properties: {
     inventarioId: { type: "string" },
     huella: { type: "string", description: "La guardada al congelar" },
     huellaRecalculada: { type: "string", description: "La del contenido tal como está hoy" },
-    integro: { type: "boolean", description: "El contenido coincide con su huella y con la que firmó cada parte" },
-    firmas: {
+    integro: { type: "boolean", description: "Todas las comprobaciones coinciden" },
+    comprobaciones: {
       type: "array",
+      description: "Qué se comprobó (contenido, PDF del acta, constancia de envío) y contra qué",
       items: {
         type: "object",
-        required: ["parte", "huellaFirmada", "coincide"],
+        required: ["comprobado", "contra", "coincide", "detalle"],
         additionalProperties: false,
-        properties: { parte: { type: "string" }, huellaFirmada: { type: "string" }, coincide: { type: "boolean" } },
+        properties: {
+          comprobado: { type: "string", enum: ["contenido", "pdf-del-acta", "constancia-de-envio"] },
+          contra: {
+            type: "string",
+            enum: [
+              "huella-guardada",
+              "almacen",
+              "registro-del-congelamiento",
+              "registro-de-la-carga-del-acta",
+              "registro-de-la-comunicacion",
+            ],
+          },
+          coincide: { type: "boolean" },
+          detalle: { type: "string" },
+        },
       },
     },
+    actaCargada: { type: "boolean" },
+    comunicadaA: { type: "array", items: { type: "string" } },
+    faltaComunicarA: { type: "array", items: { type: "string" } },
+    autoria: { type: "string", description: "Quién firmó lo verifica una persona mirando el PDF" },
   },
 } as const;
 
@@ -174,8 +313,34 @@ export const erroresDelCongelamiento = {
   404: problema("La línea está fuera del alcance del usuario (el inventario es de la línea entera)"),
   409: problema("El inventario inicial de la línea ya está congelado"),
   422: problema(
-    "El acta o sus firmas no están completas (todas las faltas en `errores`), el informe conjunto de la línea no está " +
-      "cerrado o la línea no tiene bienes transferidos",
+    "La fecha o la referencia del acta faltan (todas las faltas en `errores`), el informe conjunto de la línea no " +
+      "está cerrado o la línea no tiene bienes transferidos",
+  ),
+} as const;
+
+const erroresDeCargaDePdf = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite escribir (la CNRT es de solo lectura)"),
+  404: problema("El inventario no existe, es de otra empresa o está fuera del alcance: no se sube nada"),
+  413: problema("El PDF supera el tamaño máximo de las cargas de bienes: no se sube nada"),
+  415: problema("El archivo no es un PDF: no se sube nada"),
+  502: problema("El almacén no guardó el PDF: no se registró nada"),
+  503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),
+} as const;
+
+export const erroresDeLaCargaDelActa = {
+  ...erroresDeCargaDePdf,
+  409: problema("El acta ya está cargada (no se edita ni se reemplaza) o el contenido ya no da su huella"),
+  422: problema("Falta la constancia de alguna de las tres partes o el PDF (`acta-incompleta`, todas en `errores`)"),
+} as const;
+
+export const erroresDeLaComunicacion = {
+  ...erroresDeCargaDePdf,
+  409: problema("El contenido del inventario ya no da su huella"),
+  422: problema(
+    "Falta el medio, los destinatarios, la fecha o la constancia de envío (`comunicacion-incompleta`), o el acta " +
+      "firmada no está cargada (`acta-sin-cargar`)",
   ),
 } as const;
 
