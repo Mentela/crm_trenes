@@ -65,7 +65,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: 48 h desde la notificación del pedido; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Cada pedido de informe notificado abre un reloj de 48 h por agente, que se cumple al recibir el descargo firmado; pedido y descargo quedan en el expediente con su huella y son confidenciales (solo los ven los roles autorizados)
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-008 · Expediente del suceso en 5 días hábiles
 
@@ -218,7 +218,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Inmediato; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: Un suceso con terceros no se presenta sin la denuncia o la exposición civil (comisaría, fecha y número); los datos personales de testigos, víctimas y lesiones se guardan en campos reservados que solo ven los roles autorizados, y cada consulta queda auditada (Ley 25.326)
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-025 · Confidencialidad y difusión validada
 

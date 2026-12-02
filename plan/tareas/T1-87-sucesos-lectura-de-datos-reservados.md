@@ -3,7 +3,7 @@ id: T1-87
 titulo: Sucesos: lectura auditada de testigos, víctimas, lesiones y descargos con el rol de datos reservados
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-37, T1-38, T1-39, T1-40, T1-86]
 requisitos: [REQ-SUC-007, REQ-SUC-024]
 requiere_humano: true
@@ -30,3 +30,14 @@ Dar acceso a los datos reservados que guardan T1-25 y T1-29 solo a quien tiene e
 
 - Creada por la segunda revisión de la PR #40 (sesión principal): primer id libre de seguimiento. Es una hoja del grafo (regla 9 de T0-30) y va después de todas las tareas automáticas de sucesos.
 - Ajustada por la tercera revisión de la PR #40 (sesión principal): cierra REQ-SUC-007 y REQ-SUC-024 y suma los documentos reservados de T1-24.
+- Implementada (agente autónomo, PR de `tarea/T1-87`). Plan seguido, en TDD:
+  1. Dominio puro `modulos/sucesos/src/dominio/datosReservados.ts`: `validarMotivoDeLectura` (obligatorio, sin espacios de los bordes, hasta 500; 422 `motivo-obligatorio`) y `camposLeidos`, que nombra los campos que salieron (`personas.nombre`, `documentos.denuncia`, `pedidosDeInforme.agente.legajo`, `descargos.contenido`…) sin ningún valor.
+  2. Caso de uso `aplicacion/datosReservados.ts` (`leerDatosReservados`): exige `tieneRol(usuario, "datos_reservados")` y `rolPermite(usuario, "leer")` (403), el motivo (422) y, en la transacción, carga el suceso con `sucesoAutorizado`, que llama `exigir(usuario, "leer", { tipo, id, empresa, linea, ramal })` (404 fuera de alcance). Lee `personas_del_suceso`, todas las versiones del /03 y de la denuncia, `pedidos_de_informe_reservados` y `descargos_reservados`, y audita `leer` sobre `sucesos.datos-reservados/<sucesoId>` con `{ sucesoId, motivo, campos }` en la misma transacción.
+  3. Ruta `POST /sucesos/:id/datos-reservados/lecturas` (`http/datosReservados.ts`) con `config.permiso: { rol: "datos_reservados", accion: "leer", recurso: "sucesos.datos-reservados" }`, esquemas en `http/esquemasDeDatosReservados.ts` y `cache-control: no-store`.
+  4. Pantalla: en el panel «Datos reservados» del detalle (T1-37), `web/LecturaReservada.tsx` muestra «Ver datos reservados» solo con el rol, pide el motivo y muestra personas, documentos (versión vigente y motivo de la corrección) y pedidos con su descargo. La lectura va por `POST` directo con `cache: "no-store"`, fuera de TanStack Query: lo leído vive en el estado del componente y se va al ocultarlo. `montar` de `pruebas.test-utils.tsx` ahora devuelve también el `QueryClient`, para que el test compruebe que nada quedó en la caché.
+- Tests: `dominio/datosReservados.test.ts`, `http/datosReservados.test.ts` (contra PostgreSQL real: contenido devuelto, auditoría sin valores, motivo obligatorio, 403 al concesionario sin el rol, subcontratista, operador, CNRT y a quien tiene solo el rol reservado; 404 con el rol en otra empresa, en otro ramal o con un id inexistente; OpenAPI) y cinco tests de componentes nuevos en `web/DetalleDelSuceso.test.tsx`. `http/plugin.test.ts` suma la ruta nueva a la lista exhaustiva de rutas con su permiso.
+- REQ-SUC-007 y REQ-SUC-024 pasan a `Estado: hecho`.
+- Se actualizaron la SPEC del módulo y los comentarios que decían que ninguna ruta leía esas tablas; `docs/arquitectura.md` suma el patrón de pantalla que muestra datos reservados sin cachearlos.
+- Pendiente fuera del alcance de la tarea (otro paquete): el journey e2e de Playwright del botón a 375 y 1280 px va en `apps/web/e2e/sucesos.spec.ts` y en su API falsa `apps/web/e2e/api-sucesos-falsa.ts`, que esta tarea no puede tocar (un solo módulo por tarea). Conviene abrir una tarea de la web para cubrirlo; la suite e2e existente se corrió sin cambios.
+- La revisión de `delta4c-dev:revision` se hizo en esta misma sesión leyendo los roles de `revisor-codigo`, `revisor-seguridad` y `revisor-ui`: la sesión no tenía herramienta para lanzar subagentes. Hallazgo corregido: los estados vacíos de `EstadoVacio` (h3 con ícono) rompían la jerarquía de títulos dentro de las secciones h4 de lo leído; pasaron a notas de texto.
+- Decisión menor, sin ADR: la respuesta incluye la huella SHA-256 de cada versión, pedido y descargo, porque quien tiene el rol ya ve el dato; la auditoría nunca la guarda. Los archivos adjuntos a una versión (`archivo_clave`) no se devuelven: no hay todavía una ruta para bajarlos.
