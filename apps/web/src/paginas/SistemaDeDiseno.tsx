@@ -249,6 +249,19 @@ export function SistemaDeDiseno() {
             ahora={new Date(ahora)}
           />
         </div>
+        <Ejemplo titulo="Compacto, en tarjetas y listas">
+          <div className="diseno__relojes-compactos">
+            {/* El «por vencer» compacto: cifra chica y columna angosta, el estado sigue en palabras (T1-176). */}
+            <RelojDePlazo
+              nombre="Iniciar la restitución"
+              norma="Técnico 8.3.1 · 24 h"
+              inicio={new Date(ahora - 20 * H)}
+              vence={new Date(ahora + 4 * H)}
+              ahora={new Date(ahora)}
+              compacto
+            />
+          </div>
+        </Ejemplo>
       </Panel>
     </>
   );
