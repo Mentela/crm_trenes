@@ -15,6 +15,7 @@ import type { Page, Route } from "@playwright/test";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApiDeSucesosFalsa } from "../e2e/api-sucesos-falsa.ts";
+import { ESQUEMA_DEL_ALTA } from "../e2e/esquema-del-aviso-de-prueba.ts";
 
 const TOKEN_DE_PRUEBA = "token-del-e2e";
 
@@ -53,6 +54,8 @@ type Respuesta = { estado: number; cuerpo: Record<string, unknown> };
 let base: BaseDePrueba;
 let app: FastifyInstance;
 let emisor: EmisorDePrueba;
+/** El esquema del cuerpo de `POST /sucesos` tal como lo registra el plugin real (el módulo no lo publica por un export). */
+let esquemaReal: Record<string, unknown> | undefined;
 
 beforeAll(async () => {
   base = await crearBaseDePrueba();
@@ -67,6 +70,12 @@ beforeAll(async () => {
     const problema = aProblema(normalizar(error), { instance: request.url });
     if (problema.status >= 500) console.error(error);
     reply.status(problema.status).type("application/problem+json").send(problema);
+  });
+  app.addHook("onRoute", (opciones) => {
+    const metodos = [opciones.method].flat();
+    if (opciones.url === "/sucesos" && metodos.includes("POST")) {
+      esquemaReal = (opciones.schema as { body?: Record<string, unknown> } | undefined)?.body;
+    }
   });
   await app.register(identidad, {
     verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
@@ -104,6 +113,13 @@ async function enLaReal(aviso: unknown): Promise<Respuesta> {
  * La página y la ruta son dobles mínimos de Playwright: solo lo que la API de prueba usa.
  */
 async function enLaDePrueba(aviso: unknown): Promise<Respuesta> {
+  return (await instalarLaDePrueba())("POST", "/sucesos", aviso);
+}
+
+type Pedir = (metodo: "GET" | "POST", ruta: string, cuerpo?: unknown) => Promise<Respuesta>;
+
+/** Instala una API de prueba (con su estado) y devuelve cómo pedirle, como lo haría la página. */
+async function instalarLaDePrueba(): Promise<Pedir> {
   let atender: ((route: Route) => unknown) | undefined;
   const pagina = {
     route: async (_url: unknown, h: (route: Route) => unknown) => {
@@ -111,24 +127,26 @@ async function enLaDePrueba(aviso: unknown): Promise<Respuesta> {
     },
   };
   await new ApiDeSucesosFalsa(pagina as unknown as Page, TOKEN_DE_PRUEBA).instalar();
-  let respuesta: Respuesta | undefined;
-  const ruta = {
-    request: () => ({
-      url: () => "http://localhost/api/sucesos",
-      headers: () => ({ authorization: `Bearer ${TOKEN_DE_PRUEBA}` }),
-      method: () => "POST",
-      postDataJSON: () => JSON.parse(JSON.stringify(aviso)),
-    }),
-    fulfill: async (r: { status?: number; json?: unknown; body?: string }) => {
-      respuesta = {
-        estado: r.status ?? 200,
-        cuerpo: (r.json ?? JSON.parse(r.body ?? "null")) as Record<string, unknown>,
-      };
-    },
+  return async (metodo, ruta, cuerpo) => {
+    let respuesta: Respuesta | undefined;
+    const pedido = {
+      request: () => ({
+        url: () => `http://localhost/api${ruta}`,
+        headers: () => ({ authorization: `Bearer ${TOKEN_DE_PRUEBA}` }),
+        method: () => metodo,
+        postDataJSON: () => (cuerpo === undefined ? null : JSON.parse(JSON.stringify(cuerpo))),
+      }),
+      fulfill: async (r: { status?: number; json?: unknown; body?: string }) => {
+        respuesta = {
+          estado: r.status ?? 200,
+          cuerpo: (r.json ?? JSON.parse(r.body ?? "null")) as Record<string, unknown>,
+        };
+      },
+    };
+    await atender?.(pedido as unknown as Route);
+    if (!respuesta) throw new Error(`La API de prueba no respondió ${metodo} ${ruta}`);
+    return respuesta;
   };
-  await atender?.(ruta as unknown as Route);
-  if (!respuesta) throw new Error("La API de prueba no respondió el alta");
-  return respuesta;
 }
 
 /** Lo que importa de la respuesta para la regla: el estado y, según el caso, los errores o los datos que faltan. */
@@ -356,5 +374,88 @@ describe("API de sucesos de prueba: la regla de los once datos es la del módulo
   it("REQ-SUC-001: con el alta incompleta las dos responden por el alta antes que por las marcas", async () => {
     const real = await comparar(aviso({ km: null, noAplica: [{ dato: "lugar", fundamento: "" }] }));
     expect(real).toMatchObject({ estado: 422 });
+  });
+});
+
+/** El alta y después el suceso como lo devuelve `GET /sucesos/:id`, en la real. */
+async function altaYDetalleEnLaReal(aviso: unknown): Promise<Respuesta> {
+  const alta = await enLaReal(aviso);
+  expect(alta.estado).toBe(201);
+  const r = await app.inject({
+    method: "GET",
+    url: `/sucesos/${alta.cuerpo.id as string}`,
+    headers: { authorization: `Bearer ${await emisor.tokenDe(CONCESIONARIO)}` },
+  });
+  return { estado: r.statusCode, cuerpo: r.json() };
+}
+
+/** Lo mismo en la de prueba: el detalle sale del estado de la misma instancia. */
+async function altaYDetalleEnLaDePrueba(aviso: unknown): Promise<Respuesta> {
+  const pedir = await instalarLaDePrueba();
+  const alta = await pedir("POST", "/sucesos", aviso);
+  expect(alta.estado).toBe(201);
+  return pedir("GET", `/sucesos/${alta.cuerpo.id as string}`);
+}
+
+/** Lo que el esquema coerciona y la pantalla del detalle muestra. */
+const coercionados = ({ estado, cuerpo }: Respuesta) => ({
+  estado,
+  km: cuerpo.km,
+  danosViaM: cuerpo.danosViaM,
+  afectaViaPrincipal: cuerpo.afectaViaPrincipal,
+});
+
+describe("API de sucesos de prueba: el cuerpo del alta pasa por el mismo esquema que en la API real", () => {
+  it("REQ-SUC-001: el esquema de la de prueba tiene las mismas propiedades, obligatorias y extras que el de la real", () => {
+    expect(esquemaReal).toBeDefined();
+    const { properties: propiedadesReales, ...raizReal } = esquemaReal as { properties: Record<string, unknown> };
+    const { properties: propiedades, ...raiz } = ESQUEMA_DEL_ALTA;
+    expect(raiz).toEqual(raizReal);
+    expect(Object.keys(propiedades)).toEqual(Object.keys(propiedadesReales));
+  });
+
+  it.each(Object.keys(ESQUEMA_DEL_ALTA.properties))(
+    "REQ-SUC-001: la propiedad %s del alta se valida igual en la de prueba que en la real",
+    (propiedad) => {
+      const propiedadesReales = (esquemaReal as { properties: Record<string, unknown> }).properties;
+      expect((ESQUEMA_DEL_ALTA.properties as Record<string, unknown>)[propiedad]).toEqual(propiedadesReales[propiedad]);
+    },
+  );
+
+  it.each(["linea", "clase", "gravedad", "interrumpe"])(
+    "REQ-SUC-001: sin %s, que el esquema exige, las dos responden 400 con el mismo error",
+    async (campo) => {
+      expect(await comparar(aviso({ [campo]: undefined }))).toMatchObject({ estado: 400 });
+    },
+  );
+
+  it("REQ-SUC-001: un ramal fuera del pattern del esquema lo rechazan las dos con 400", async () => {
+    for (const ramal of ["C3", "c 3", "-c3", "c3/x"]) {
+      expect(await comparar(aviso({ ramal }))).toMatchObject({ estado: 400 });
+    }
+  });
+
+  it("REQ-SUC-001: una hora más larga que el maxLength del esquema la rechazan las dos con 400 antes que la regla", async () => {
+    const larga = "2027-04-10T08:15:00.000000000000000-03:00";
+    expect(larga.length).toBeGreaterThan(40);
+    expect(await comparar(aviso({ horaSuceso: larga }))).toMatchObject({ estado: 400 });
+    expect(await comparar(aviso({ horaConocimiento: larga }))).toMatchObject({ estado: 400 });
+  });
+
+  it('REQ-SUC-001: km "12.5", danosViaM "3" y afectaViaPrincipal "true" se coercionan igual en las dos', async () => {
+    const texto = aviso({ km: "12.5", danosViaM: "3", afectaViaPrincipal: "true" });
+    const real = coercionados(await altaYDetalleEnLaReal(texto));
+    expect(real).toEqual({ estado: 200, km: 12.5, danosViaM: 3, afectaViaPrincipal: true });
+    expect(coercionados(await altaYDetalleEnLaDePrueba(texto))).toEqual(real);
+  });
+
+  it("REQ-SUC-001: lo que no se coerciona al tipo del esquema lo rechazan las dos con 400", async () => {
+    for (const cambios of [{ km: "doce" }, { danosViaM: "-3" }, { afectaViaPrincipal: "quizás" }, { interrumpe: {} }]) {
+      expect(await comparar(aviso(cambios))).toMatchObject({ estado: 400 });
+    }
+  });
+
+  it("REQ-SUC-001: una propiedad que el esquema no declara la tratan igual las dos", async () => {
+    await comparar(aviso({ empresaId: "otra-empresa" }));
   });
 });

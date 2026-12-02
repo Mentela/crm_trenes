@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
+import { validarAlta } from "./esquema-del-aviso-de-prueba.ts";
 import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 
 // API de sucesos de prueba para los e2e: atiende `/api/sucesos*` dentro del navegador de Playwright (page.route), como
@@ -13,7 +14,9 @@ import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 // Como la API real (T1-22): el alta exige la hora del suceso y la de conocimiento (ISO 8601 con zona y una fecha que
 // existe), el ramal y el km desde cero (422 con cada campo), rechaza las marcas «no aplica» inválidas, rechaza con 403
 // al rol de solo lectura y devuelve el suceso con los datos de los once que faltan para informarlo (SO-PE-001
-// V.1.1.1). La regla de los once datos está en `once-datos-de-prueba.ts`, comparada con la del módulo (T1-132); el paso a
+// V.1.1.1). Antes, el cuerpo pasa por el mismo esquema JSON que la ruta real y con las mismas opciones de Ajv que Fastify
+// (`esquema-del-aviso-de-prueba.ts`, T1-185): 400 con lo que la real rechaza y la misma coerción de tipos. La regla de
+// los once datos está en `once-datos-de-prueba.ts`, comparada con la del módulo (T1-132); el paso a
 // «informado» responde 422 si falta alguno sin su «no aplica». Las respuestas tienen la forma de los esquemas de
 // `modulos/sucesos/src/http/` (solo lo que usan las pantallas), con datos sintéticos. Los plazos de los relojes son los
 // del dominio (`dominio/relojes.ts`), fijos para el escenario del e2e: no se cuentan feriados ni días hábiles acá.
@@ -295,7 +298,7 @@ export class ApiDeSucesosFalsa {
       return problema(route, 403, "Ningún rol permite escribir");
     }
 
-    if (metodo === "POST" && ruta === "/sucesos") return this.registrar(route, cuerpo as AltaDeSuceso);
+    if (metodo === "POST" && ruta === "/sucesos") return this.registrar(route, cuerpo);
     const informar = ruta.match(/^\/sucesos\/([^/]+)\/informar$/);
     if (metodo === "POST" && informar) return this.informar(route, decodeURIComponent(informar[1] ?? ""));
     if (metodo !== "GET") return problema(route, 404, "No existe en la API de sucesos de prueba");
@@ -351,10 +354,13 @@ export class ApiDeSucesosFalsa {
    * Alta (REQ-SUC-001): la regla de los once datos es la del módulo (`once-datos-de-prueba.ts`, comparada con la API
    * real en `src/onceDatosDePrueba.test.ts`). Sin la hora del suceso y la de conocimiento válidas, el ramal o el km no
    * hay suceso, y las marcas «no aplica» inválidas se rechazan; si no, queda «registrado» con lo que le falta. Antes
-   * aplica lo del esquema de la real (T1-173): el conductor o el jefe de tren en `null` valen como ausentes, sus
-   * propiedades extra se descartan, un tipo que no se convierte o una marca de un dato que no es de los once es 400.
+   * pasa por el esquema de la real (T1-185): `required`, `pattern`, `maxLength`, la coerción de tipos y el descarte de
+   * lo no declarado son los de Fastify, y lo que la real rechaza es 400 con el mismo error.
    */
-  private registrar(route: Route, alta: AltaDeSuceso) {
+  private async registrar(route: Route, cuerpo: unknown) {
+    const validado = await validarAlta(cuerpo);
+    if ("errores" in validado) return problema(route, 400, "Solicitud rechazada", { errores: validado.errores });
+    const alta = validado.cuerpo as AltaDeSuceso;
     const revision = revisarAlta(alta);
     if (revision.estado !== 201)
       return problema(route, revision.estado, revision.titulo, { errores: revision.errores });
@@ -371,7 +377,7 @@ export class ApiDeSucesosFalsa {
       version: 1,
       fueraDeLaConcesion: false,
       datosFaltantes: revision.datosFaltantes,
-      alta: revision.aviso,
+      alta,
       horaSuceso,
       horaConocimiento: new Date(alta.horaConocimiento ?? "").toISOString(),
       inicioTrabajos: null,
