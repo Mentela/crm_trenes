@@ -11,6 +11,12 @@ import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } f
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
+import type {
+  ElementoDeLaRed,
+  FuenteDelRelevamiento,
+  TipoDeDiscrepancia,
+  TipoDeElemento,
+} from "./dominio/inventarioDeInicio.ts";
 import type { CodigoDeProvincia } from "./dominio/jurisdiccion.ts";
 import type { TipoDeLimite } from "./dominio/limites.ts";
 import type { CalificacionFechada, CampoDeObraSinDato, DatosDeObraDeArte } from "./dominio/obrasDeArte.ts";
@@ -77,6 +83,19 @@ export type { CondicionLegal, CondicionLegalDePaso } from "./dominio/condicionLe
 export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/condicionLegal.ts";
 export type { EstadoDelPedido, ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 export { DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, RESULTADOS_DE_LA_RESPUESTA } from "./dominio/desafectacion.ts";
+export type {
+  ElementoDeLaRed,
+  FotoDelRelevamiento,
+  FuenteDelRelevamiento,
+  TipoDeDiscrepancia,
+  TipoDeElemento,
+} from "./dominio/inventarioDeInicio.ts";
+export {
+  ATRIBUTOS_COMPARABLES,
+  CAPAS_DEL_INVENTARIO,
+  TIPOS_DE_DISCREPANCIA,
+  TIPOS_DE_ELEMENTO,
+} from "./dominio/inventarioDeInicio.ts";
 export type { CodigoDeProvincia, HuecoDeJurisdiccion } from "./dominio/jurisdiccion.ts";
 export { PROVINCIAS } from "./dominio/jurisdiccion.ts";
 export type { TipoDeLimite } from "./dominio/limites.ts";
@@ -185,6 +204,9 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desafectacionPedida: { tipo: "red-ferroviaria.desafectacion-pedida", version: 1 },
   desafectacionRespondida: { tipo: "red-ferroviaria.desafectacion-respondida", version: 1 },
   tramoDesafectado: { tipo: "red-ferroviaria.tramo-desafectado", version: 1 },
+  inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
+  discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
+  informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -1000,6 +1022,125 @@ export type EjeDelRamal = {
 export type DatosEjeRegistrado = EjeDelRamal;
 
 export type EventoEjeRegistrado = Evento<"red-ferroviaria.eje-registrado", DatosEjeRegistrado>;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Inventario de inicio (REQ-RED-022) y discrepancias del informe inicial (REQ-RED-023), desde T1-71.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Cuántos elementos de cada tipo congeló el inventario de inicio. */
+export type CantidadesDelInventario = Record<TipoDeElemento, number>;
+
+/**
+ * La red de una línea congelada al labrar el acta de TdP (REQ-RED-022; contrato 6.1.4 a 6.1.6 y 9.6.7): la fecha de la
+ * TdP, la referencia del acta, la huella SHA-256 del contenido (JSON canónico de `{ linea, fechaDeTdP, acta,
+ * elementos }`), cuántos elementos tiene, quién lo registró y cuándo.
+ */
+export type InventarioDeInicio = {
+  inventarioId: string;
+  linea: string;
+  fechaDeTdP: FechaCivil;
+  acta: string;
+  huella: string;
+  cantidades: CantidadesDelInventario;
+  autor: string;
+  registradoEn: string;
+};
+
+/** Lo que se congeló: la red de la línea que regía el día de la TdP, elemento por elemento. */
+export type ContenidoDelInventarioDeInicio = {
+  linea: string;
+  fechaDeTdP: FechaCivil;
+  acta: string;
+  elementos: ElementoDeLaRed[];
+};
+
+/** El inventario con su contenido y la huella recalculada sobre lo guardado (`coincide`: no cambió). */
+export type InventarioDeInicioCompleto = InventarioDeInicio & {
+  contenido: ContenidoDelInventarioDeInicio;
+  verificacion: { huellaRecalculada: string; coincide: boolean };
+};
+
+export type DatosInventarioDeInicioCongelado = InventarioDeInicio;
+
+export type EventoInventarioDeInicioCongelado = Evento<
+  "red-ferroviaria.inventario-de-inicio-congelado",
+  DatosInventarioDeInicioCongelado
+>;
+
+/** Dónde está un elemento: su tipo, su id, su clave y su ubicación por ramal y km. */
+export type UbicacionDelElemento = {
+  clave: string;
+  tipo: TipoDeElemento;
+  id: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+};
+
+/** Un atributo de un elemento que empeoró respecto del inventario de inicio, con el día desde el que rige peor. */
+export type AtributoEmpeorado = UbicacionDelElemento & {
+  atributo: string;
+  inicial: unknown;
+  actual: unknown;
+  desde: FechaCivil | null;
+};
+
+/** La comparación del inventario de inicio con la red a una fecha (REQ-RED-022; contrato 9.6.7; circular 5, C125). */
+export type ComparacionConElInventarioDeInicio = {
+  linea: string;
+  fecha: FechaCivil;
+  inventario: Pick<InventarioDeInicio, "inventarioId" | "fechaDeTdP" | "acta" | "huella">;
+  empeorados: AtributoEmpeorado[];
+  /** Los elementos del inventario que ya no rigen en la fecha (desafectados o dados de baja). */
+  sinVigencia: UbicacionDelElemento[];
+};
+
+/**
+ * Una discrepancia asentada para el informe inicial (REQ-RED-023; contrato 6.1.1, 6.1.3 y 6.1.5): una corrección de
+ * un dato del pliego (el valor que regía el día del relevamiento y el relevado) o una observación de estado, con la
+ * fuente del relevamiento, quién la cargó y cuándo.
+ */
+export type DiscrepanciaDelInformeInicial = UbicacionDelElemento & {
+  discrepanciaId: string;
+  linea: string;
+  tipoDeDiscrepancia: TipoDeDiscrepancia;
+  atributo: string | null;
+  valorOriginal: unknown;
+  valorNuevo: unknown;
+  observacion: string | null;
+  relevadoEl: FechaCivil;
+  fuente: FuenteDelRelevamiento;
+  autor: string;
+  registradoEn: string;
+};
+
+export type DatosDiscrepanciaRegistrada = DiscrepanciaDelInformeInicial;
+
+export type EventoDiscrepanciaRegistrada = Evento<
+  "red-ferroviaria.discrepancia-registrada",
+  DatosDiscrepanciaRegistrada
+>;
+
+/** El cierre del informe inicial de una línea: desde entonces, una discrepancia nueva está fuera de término. */
+export type CierreDelInformeInicial = {
+  cierreId: string;
+  linea: string;
+  cerradoEl: FechaCivil;
+  acta: string;
+  autor: string;
+  registradoEn: string;
+};
+
+export type DatosInformeInicialCerrado = CierreDelInformeInicial & { discrepancias: number };
+
+export type EventoInformeInicialCerrado = Evento<"red-ferroviaria.informe-inicial-cerrado", DatosInformeInicialCerrado>;
+
+/** El listado de discrepancias de una línea para el informe inicial, con el cierre si ya se registró. */
+export type DiscrepanciasDelInformeInicial = {
+  linea: string;
+  cierre: CierreDelInformeInicial | null;
+  discrepancias: DiscrepanciaDelInformeInicial[];
+};
 
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 
