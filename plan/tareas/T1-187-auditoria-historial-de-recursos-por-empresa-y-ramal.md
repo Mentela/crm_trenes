@@ -3,7 +3,7 @@ id: T1-187
 titulo: Auditoría: historial de un conjunto de recursos filtrado por empresa y ramal, sin motivos de otras autoridades
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -37,3 +37,12 @@ Hoy `@crm/auditoria` (`src/index.ts`) exporta `auditar`, `auditarConsulta`, `ase
 - La usa T1-188 (`modulos/sucesos`). Sin ADR: la regla de no leer otro esquema ya está en CLAUDE.md.
 - El recorte de lo reservado de cada módulo (personas, pedidos de informe, descargos en sucesos) sigue en el módulo (lo vuelve a escribir T1-188 en `modulos/sucesos/src/dominio/exportacion.ts`, a partir de `historialExportable` del commit `6d364e2~1`): esta lectura no conoce el dominio.
 - Si esta tarea pasa a `bloqueada` por el ADR, T1-188 queda bloqueada con ella (depende de esta lectura).
+- Plan (T1-187, 2026-12-02): `plataforma/auditoria/src/historial.ts` con `historialDelModulo(modulo)`, que devuelve `historialDeRecursos(db, pedido)` atada al módulo; tests de integración en `historial.test.ts` contra la base real (como `crm_app`); `SPEC.md` con el uso desde un módulo; ejemplo en `docs/arquitectura.md`. Sin migraciones ni permisos nuevos, sin dependencias nuevas.
+- Hecho: el pedido es `{ modulo, tipo, recursos: [{ id, empresa, ramal }], empresa, ramales?, autoridad?, limite?, despuesDe? }` y devuelve `{ registros, siguiente }` (registros con `secuencia`, `registradoEn`, `actor`, `accion`, `recurso`, `antes`, `despues`, `huellaAnterior`, `huella` y `depurado?`). Los nombres: `recursos` en lugar de `ids`, porque cada id viaja con su empresa y su ramal.
+  - Módulo: se fija con la fábrica en la composición del módulo; otro `modulo` o un `tipo` fuera de `[a-z][a-z0-9-]*` (con punto, barra o prefijo) se rechaza con `prohibido` (403) antes de tocar la base (el test usa una conexión ya cerrada para probar que no lee). Límite: nada impide que un módulo llame `historialDelModulo("otro")`; `pnpm limites` no lo controla y tocarlo es `herramientas/` (fuera de alcance). Si se quiere, otra tarea puede sumar ese chequeo.
+  - Empresa y ramal (contrato 7.2.10.2): sin cambiar el registro. Cada recurso viaja con la empresa y el ramal que el módulo leyó de su tabla tras su `exigir`, y se descartan los de otra empresa o fuera de `ramales` antes de leer (`ramales: []` no ve nada). Garantía por contrato del que llama, documentada en `SPEC.md`; no hizo falta ADR.
+  - Otra autoridad (Ley 25.326, art. 4 y 5): un `antes`/`despues` con `autoridad` de texto que no es la pedida (o sin `autoridad` en el pedido) sale sin `motivo` ni `solicitante` (`CAMPOS_DEL_PEDIDO_DE_AUTORIDAD`, solo en el primer nivel) y con `depurado: true`. Convención para T1-188: guardar los datos de quien pidió en `solicitante`, en el primer nivel del `despues` de la exportación. La comparación de autoridad es exacta (sin espacios a los lados, con mayúsculas): ante la duda, se recorta.
+  - Para revisar (requiere humano): el registro depurado conserva su `huella` (la de la cadena, como pide el criterio). Como el resto del contenido sale, un motivo corto y adivinable sin `solicitante` (por ejemplo «Oficio 12/2026») podría confirmarse probando valores contra la huella. Si se prefiere, se puede omitir la huella de los depurados a costa de no poder contrastarlos con la cadena.
+  - Tope: `LIMITES_DEL_HISTORIAL` = 1000 registros por página (por defecto y máximo; se lee uno más para saber si hay `siguiente`) y 1000 recursos por pedido; error `historial-invalido` (422) para un pedido mal formado.
+- Verificación: `pnpm verificar` en verde (ver la PR). Revisión: no hubo herramienta de subagentes en la sesión; se hizo la revisión de código y seguridad con los criterios de `revisor-codigo` y `revisor-seguridad` en la misma sesión (hallazgo a considerar: el de la huella de arriba).
+
