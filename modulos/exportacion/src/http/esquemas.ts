@@ -53,6 +53,15 @@ export const erroresDeResolucion = {
   422: problema("El rechazo lleva su motivo"),
 } as const;
 
+export const erroresDeDescarga = {
+  ...ERRORES_DE_AUTORIZACION,
+  403: problema("Sin el rol administracion de la concesión"),
+  404: problema("No existe, es de otra empresa o no lo pidió este usuario"),
+  409: problema("El pedido no está listo (`pedido-no-listo`) o el archivo venció (`pedido-vencido`)"),
+  410: problema("El almacén ya no tiene el archivo: el pedido quedó fallido (`archivo-no-disponible`)"),
+  502: problema("El almacén de exportaciones no respondió (`almacen-no-disponible`)"),
+} as const;
+
 const instante = { type: "string", format: "date-time" } as const;
 const textoONulo = { type: ["string", "null"] } as const;
 const instanteONulo = { type: ["string", "null"], format: "date-time" } as const;
@@ -87,6 +96,21 @@ export const pedido = {
     motivoDeResolucion: { ...textoONulo, description: "Motivo del rechazo" },
     motivoDeFalla: { ...textoONulo, description: "Por qué falló el trabajo" },
     venceEl: { ...instanteONulo, description: "Hasta cuándo se puede descargar, cuando está listo" },
+    manifiesto: {
+      type: "object",
+      additionalProperties: true,
+      description: "Manifiesto único de huellas del archivo: solo para quien lo pidió, con el pedido listo",
+    },
+  },
+} as const;
+
+export const descarga = {
+  type: "object",
+  required: ["url", "venceEn"],
+  additionalProperties: false,
+  properties: {
+    url: { type: "string", description: "URL firmada del archivo en el almacén de exportaciones" },
+    venceEn: { ...instante, description: "Hasta cuándo vale la URL (5 minutos por omisión)" },
   },
 } as const;
 

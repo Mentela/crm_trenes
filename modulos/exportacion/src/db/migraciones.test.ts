@@ -588,3 +588,54 @@ describe("fechas en su estado (T1-166)", () => {
     expect(await fila(id)).toMatchObject({ estado: "pedido" });
   });
 });
+
+describe("listo → fallido solo por archivo no disponible (T1-149, migración 0004)", () => {
+  const fallarPorArchivo = (id: string, motivo: string | null, extra = "") =>
+    actualizar(id, `estado = 'fallido', motivo_de_falla = $2, fallido_en = now()${extra}`, [motivo]);
+
+  it("REQ-PLA-011: `listo` → `fallido` con el motivo `archivo-no-disponible` pasa y deja el archivo como estaba", async () => {
+    const id = await pedidoEn("listo");
+    const listo = await fila(id);
+    await fallarPorArchivo(id, "archivo-no-disponible");
+    const fallido = await fila(id);
+    expect(fallido).toMatchObject({ estado: "fallido", motivo_de_falla: "archivo-no-disponible" });
+    expect(fallido.fallido_en).toEqual(expect.any(Date));
+    for (const columna of ["clave", "version", "vence_el", "manifiesto", "listo_en", "intentos", "resuelto_por"]) {
+      expect(fallido[columna], columna).toEqual(listo[columna]);
+    }
+  });
+
+  it("REQ-PLA-011: `listo` → `fallido` sin motivo falla y el pedido sigue `listo`", async () => {
+    const id = await pedidoEn("listo");
+    await expect(fallarPorArchivo(id, null)).rejects.toMatchObject(PROHIBIDO);
+    expect(await fila(id)).toMatchObject({ estado: "listo", motivo_de_falla: null });
+  });
+
+  it("REQ-PLA-011: `listo` → `fallido` con cualquier otro motivo, aun con un espacio o mayúsculas de más, falla", async () => {
+    const id = await pedidoEn("listo");
+    for (const motivo of ["archivo-no-disponible ", " archivo-no-disponible", "Archivo-No-Disponible", "otro", ""]) {
+      await expect(fallarPorArchivo(id, motivo), JSON.stringify(motivo)).rejects.toMatchObject(PROHIBIDO);
+    }
+    expect(await fila(id)).toMatchObject({ estado: "listo" });
+  });
+
+  it("REQ-PLA-011: `listo` → `fallido` por archivo que cambia la clave, el vencimiento o el manifiesto falla con 42501", async () => {
+    const id = await pedidoEn("listo");
+    for (const extra of [
+      ", clave = 'otra.tar'",
+      ", vence_el = vence_el + interval '1 day'",
+      ", manifiesto = '{}'::jsonb",
+    ]) {
+      await expect(fallarPorArchivo(id, "archivo-no-disponible", extra), extra).rejects.toMatchObject(PROHIBIDO);
+    }
+    expect(await fila(id)).toMatchObject({ estado: "listo" });
+  });
+
+  it("REQ-PLA-011: `pedido`, `rechazado` y `vencido` → `fallido` siguen fallando, aun con `archivo-no-disponible`", async () => {
+    const pedido = await nuevoPedido();
+    for (const id of [pedido, await pedidoEn("rechazado"), await pedidoEn("vencido")]) {
+      await expect(fallarPorArchivo(id, "archivo-no-disponible")).rejects.toMatchObject(PROHIBIDO);
+    }
+    expect(await fila(pedido)).toMatchObject({ estado: "pedido" });
+  });
+});

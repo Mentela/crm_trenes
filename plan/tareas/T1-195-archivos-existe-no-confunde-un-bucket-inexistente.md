@@ -3,7 +3,7 @@ id: T1-195
 titulo: Archivos: existe() no confunde un bucket inexistente con una versión exportada que ya no está
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-164]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -29,3 +29,8 @@ Seguimiento bajo de la revisión de la PR #198 (T1-164, ya «Lista»). `existe()
 ## Notas
 
 - Creada por T1-186 (2026-12-01). `requiere_humano: true`: `plataforma/archivos` la integra siempre una persona, y depende de T1-164 (humana; la PR #198 ya está integrada).
+- Plan y resultado (2026-12-02, agente autónomo): se elige la primera opción del criterio. `existe()` sigue mandando un solo `HeadObject`; solo cuando responde «no existe» (404, `NotFound`, `NoSuchKey`, `NoSuchVersion`) pregunta con `HeadBucket`, porque `HeadObject` no trae cuerpo y el 404 de un bucket inexistente es igual al de una versión borrada. Si `HeadBucket` da 404, lanza un `Error` de configuración que nombra el bucket (con el original en `cause`), no `false` ni un `ErrorDeDominio`; cualquier otra falla de `HeadBucket` se propaga. La consulta de una versión vigente sigue costando una sola llamada. JSDoc de `existe` actualizada.
+- Test nuevo en `plataforma/archivos/src/exportaciones.test.ts` («REQ-PLA-011: con un bucket que no existe, lanza un error que lo nombra y no devuelve false»), contra MinIO real; ningún test existente cambió.
+- Riesgo a mirar por quien integra: `HeadBucket` pide `s3:ListBucket`. Sin ese permiso S3 ya responde 403 (no 404) al `HeadObject` de una clave que falta, así que el camino nuevo solo corre con permisos que lo admiten.
+- REQ-PLA-011 sigue `en-curso`: esta tarea no completa la exportación entera.
+- Verificación local: lint, tipos, límites y trazabilidad en verde; tests 3798 de 3799 en verde. Falló solo «REQ-PLA-002: crear y borrar una base desde la plantilla tarda menos de 1 s» (`plataforma/db/src/plantilla.test.ts`, 1,9 a 6,5 s) con la máquina a carga 20–55 sobre 4 núcleos por los otros agentes en paralelo; ese paquete no importa `plataforma/archivos` y no se tocó. La primera corrida además se cortó porque el Postgres compartido se reinició («the database system is shutting down»). Hay que confirmarlo en CI.
