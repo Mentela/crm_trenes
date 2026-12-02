@@ -226,7 +226,7 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
   };
-  /** Reservada (Ley 25.326): el agente y lo que se le pregunta. Ninguna ruta la lee (T1-87). */
+  /** Reservada (Ley 25.326): el agente y lo que se le pregunta. Solo la lee la lectura auditada (T1-87). */
   "sucesos.pedidos_de_informe_reservados": Conservacion & {
     pedido_id: string;
     suceso_id: string;
@@ -243,7 +243,7 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
   };
-  /** Reservada (Ley 25.326): lo que responde el agente. Ninguna ruta la lee (T1-87). */
+  /** Reservada (Ley 25.326): lo que responde el agente. Solo la lee la lectura auditada (T1-87). */
   "sucesos.descargos_reservados": Conservacion & {
     descargo_id: string;
     suceso_id: string;
