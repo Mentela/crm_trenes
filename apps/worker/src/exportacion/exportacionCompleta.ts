@@ -1,0 +1,415 @@
+// Trabajo `exportacion.completa` (técnico 9.2.6: al finalizar la concesión se entregan los datos, las configuraciones y
+// las bases; REQ-PLA-011; ADR 0015 opción A y ADR 0016 opción A; T1-126).
+//
+// Lo encola el suscriptor de `exportacion.pedido-aprobado` (contrato de `@crm/exportacion/contratos`) con `{ pedidoId }`
+// y `singletonKey` igual al pedido, en una cola `exclusive` (uno solo en cola o activo por pedido). El trabajo:
+//  1. Carga el pedido por la capa de aplicación del módulo (`cargarPedidoParaExportar`, con `crm_app`): solo exporta un
+//     pedido `aprobado` (o `en-curso`, si es un reintento) que aprobó otra persona (cuatro ojos, plan/decisiones.md).
+//     Cualquier otro termina sin exportar, sin cambiar el pedido y sin reintento; lo audita el módulo (`no-exportar`) y
+//     queda en el log.
+//  2. Pasa el pedido a `en-curso` y audita el inicio, con si lleva los datos reservados, ANTES de abrir la foto: así el
+//     archivo ya contiene ese registro (Ley 25.326: quien exporta reservados queda auditado).
+//  3. Abre UNA transacción REPEATABLE READ de solo lectura con `crm_exportacion` (DATABASE_URL_EXPORTACION, sin DML) y,
+//     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
+//     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo.
+//  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
+//     en streaming un tar en la carpeta temporal del intento.
+//  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
+//     no choca con la escritura única de la clave (412).
+//  6. Pasa el pedido a `listo` con la clave, la versión, el manifiesto y `venceEl` (vencimiento del almacén), auditado.
+// El pedido lo escribe siempre la capa de aplicación de `modulos/exportacion` con `crm_app`, nunca este trabajo directo.
+//
+// Fallas: la cadena rota y el vencimiento del trabajo pasan el pedido a `fallido` con su motivo, sin reintento; otra
+// falla (almacén, base) se reintenta y, en el último intento, deja el pedido `fallido`. Un aborto por apagado del worker
+// no es una falla del pedido: pg-boss devuelve el trabajo a la cola y el reintento lo retoma (`en-curso` → `en-curso`).
+// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos.
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { AlmacenDeExportaciones } from "@crm/archivos";
+import { auditar, verificarCadena } from "@crm/auditoria";
+import {
+  crearDb,
+  crearPool,
+  descubrirFuentes,
+  enTransaccion,
+  exportarEsquemaCompleto,
+  type Kysely,
+  type Manifiesto,
+  sql,
+} from "@crm/db";
+import {
+  type DatosPedidoAprobado,
+  EVENTOS_DE_EXPORTACION,
+  TRABAJO_DE_EXPORTACION_COMPLETA,
+  validarDatosDePedidoAprobado,
+} from "@crm/exportacion/contratos";
+import {
+  ACTOR_DEL_TRABAJO,
+  type BaseDelPedido,
+  cargarPedidoParaExportar,
+  marcarEnCurso,
+  marcarFallido,
+  marcarListo,
+  PedidoNoExportable,
+} from "@crm/exportacion/worker";
+import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
+import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
+import { RAIZ_DEL_MONOREPO } from "../worker.ts";
+import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
+
+/**
+ * `expireInSeconds` del trabajo: 6 h. Por omisión pg-boss vence un trabajo activo a los 900 s, y la exportación de toda
+ * la concesión (varios GB, todos los esquemas) tarda más: vencería a mitad y se reintentaría sin fin. 6 h alcanza con
+ * margen para una corrida fuera de horario (ADR 0016; a revisar en plan/decisiones.md).
+ */
+export const VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600;
+
+/** Reintentos después del primer intento, con espera exponencial desde 5 min (un corte del almacén o de la base). */
+export const REINTENTOS_DEL_TRABAJO = 2;
+export const ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300;
+
+/** Suscriptor del despachador que encola el trabajo al aprobarse el pedido. */
+export const SUSCRIPTOR_DEL_PEDIDO_APROBADO = "exportacion.encolar-exportacion-completa";
+
+/**
+ * Credenciales que no salen nunca, ni con los datos reservados (técnico 9.2.6, ADR 0003 y T1-127), por esquema y en el
+ * formato de `credenciales` de `exportarEsquemaCompleto` (`tabla.columna` del esquema exportado). Se suman a las que la
+ * migración marca con el comentario `credencial`. Una columna nueva con nombre de credencial hace fallar el test
+ * guardián hasta que se agrega acá o a `COLUMNAS_PERMITIDAS` con su motivo.
+ */
+export const CREDENCIALES_POR_ESQUEMA: Readonly<Record<string, readonly `${string}.${string}`[]>> = {
+  // Secreto HMAC con el que se firman los webhooks de cada suscripción (ADR 0003).
+  eventos: ["suscripciones.secreto"],
+};
+
+/**
+ * Columnas cuyo nombre parece de credencial pero que se exportan, con su motivo (`esquema.tabla.columna`). Vacía: hoy
+ * ninguna.
+ */
+export const COLUMNAS_PERMITIDAS: Readonly<Record<string, string>> = {};
+
+/** Motivo de la falla cuando el trabajo vence (`expireInSeconds`). */
+export const MOTIVO_VENCIMIENTO = "venció el trabajo";
+
+export const TIPO_DEL_PAQUETE = "application/x-tar";
+export const ARCHIVO_DEL_MANIFIESTO = "manifiesto.json";
+export const FORMATO_DEL_PAQUETE = "crm-exportacion-completa";
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+const LARGO_MAXIMO_DEL_MOTIVO = 4000;
+
+/** El manifiesto único del paquete (`manifiesto.json` en su raíz). */
+export type ManifiestoDelPaquete = {
+  formato: typeof FORMATO_DEL_PAQUETE;
+  version: 1;
+  pedidoId: string;
+  empresaId: string;
+  pedidoPor: string;
+  aprobadoPor: string | null;
+  incluyeReservados: boolean;
+  generadoEn: string;
+  /** La foto de la base de la que sale todo: el snapshot de la transacción de lectura (`pg_current_snapshot()`). */
+  foto: { snapshot: string; aislamiento: "repeatable read" };
+  /**
+   * La cabeza de la cadena verificada en esa foto: quien recibe la compara con el último registro de
+   * `auditoria/registro.csv` del paquete y recalcula la cadena desde el génesis.
+   */
+  cabeza: { secuencia: number; huella: string };
+  /** El manifiesto de cada esquema (`exportarEsquemaCompleto`), con lo excluido y las tablas sin permiso. */
+  esquemas: Manifiesto[];
+  /** Cada archivo del paquete, salvo este manifiesto, con su tamaño y su SHA-256. */
+  archivos: { ruta: string; bytes: number; sha256: string }[];
+};
+
+/** Lo que el pedido guarda en `manifiesto`: el del paquete más la huella del tar subido. */
+export type ManifiestoDelPedido = ManifiestoDelPaquete & { paquete: { sha256: string; bytes: number } };
+
+export type DependenciasDeExportacionCompleta = {
+  /** DATABASE_URL_EXPORTACION: `crm_exportacion`, solo lectura. */
+  databaseUrlExportacion: string;
+  /** El almacén de exportaciones de T1-125. `borrar` deshace una subida que no se pudo registrar en el pedido. */
+  almacen: Pick<AlmacenDeExportaciones, "subir" | "borrar">;
+  /** Días hasta que el almacén vence la exportación (`ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS`). */
+  vencimientoDias: number;
+  /** Los esquemas a exportar: por omisión, los que migra el monorepo (`descubrirFuentes`). */
+  esquemas?: () => Promise<string[]>;
+  reloj?: Reloj;
+  /** Dónde se crea la carpeta temporal de cada intento; por omisión, la del sistema. */
+  carpetaTemporal?: string;
+  /** Solo para los tests: cambia la política de reintentos y el vencimiento (nunca la política `exclusive`). */
+  cola?: Partial<Pick<ColaDeTrabajo<DatosPedidoAprobado>, "vencimientoSegundos" | "reintentos" | "esperaSegundos">>;
+  /** Solo para los tests: se llaman con la carpeta del intento ya creada y con la foto ya abierta. */
+  observar?: { alCrearCarpeta?(carpeta: string): Promise<void>; alAbrirFoto?(): Promise<void> };
+};
+
+/** La cadena de auditoría no verifica: el trabajo no sube nada y el pedido queda `fallido`. */
+export class CadenaRota extends Error {
+  constructor(secuencia: number, motivo: string) {
+    super(`la cadena de auditoría no verifica: registro ${secuencia}, ${motivo}`);
+    this.name = "CadenaRota";
+  }
+}
+
+const esquemasDelMonorepo = async () => (await descubrirFuentes(RAIZ_DEL_MONOREPO)).map((f) => f.esquema);
+
+const recursoDelPedido = (id: string) => `exportacion.pedido/${id}`;
+
+const motivoDe = (error: unknown) => {
+  const texto = error instanceof Error ? error.message : String(error);
+  return texto.length > LARGO_MAXIMO_DEL_MOTIVO ? `${texto.slice(0, LARGO_MAXIMO_DEL_MOTIVO - 1)}…` : texto;
+};
+
+async function sha256De(archivo: string): Promise<string> {
+  const huella = createHash("sha256");
+  for await (const trozo of createReadStream(archivo)) huella.update(trozo as Buffer);
+  return huella.digest("hex");
+}
+
+/** Lee el archivo por trozos y corta en cuanto el trabajo se aborta: la subida en curso se cancela (T1-125). */
+async function* leerConAborto(archivo: string, senal: AbortSignal): AsyncGenerator<Uint8Array> {
+  for await (const trozo of createReadStream(archivo, { highWaterMark: 1024 * 1024 })) {
+    senal.throwIfAborted();
+    yield trozo as Buffer;
+  }
+}
+
+/** Los archivos que dejó la exportación de cada esquema, como entradas del paquete (`<esquema>/<archivo>`). */
+async function archivosExportados(datos: string, esquemas: readonly string[]): Promise<EntradaDelPaquete[]> {
+  const entradas: EntradaDelPaquete[] = [];
+  for (const esquema of esquemas) {
+    const carpeta = path.join(datos, esquema);
+    for (const archivo of (await readdir(carpeta)).sort()) {
+      entradas.push({ nombre: `${esquema}/${archivo}`, origen: path.join(carpeta, archivo) });
+    }
+  }
+  return entradas;
+}
+
+export function crearTrabajoDeExportacionCompleta(
+  dependencias: DependenciasDeExportacionCompleta,
+): TrabajoADemanda<DatosPedidoAprobado> {
+  const reloj = dependencias.reloj ?? relojDelSistema;
+  const esquemas = dependencias.esquemas ?? esquemasDelMonorepo;
+
+  /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
+  async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
+    const pool = crearPool({ url: dependencias.databaseUrlExportacion, max: 1 });
+    pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa de la exportación"));
+    try {
+      const db = crearDb<object>(pool);
+      const lista = await esquemas();
+      return await db
+        .transaction()
+        .setIsolationLevel("repeatable read")
+        .setAccessMode("read only")
+        .execute(async (trx) => {
+          // La primera consulta fija la foto: todo lo de abajo la ve igual.
+          const { rows } = await sql<{ snapshot: string }>`select pg_current_snapshot()::text as snapshot`.execute(trx);
+          const snapshot = rows[0]?.snapshot ?? "";
+          await dependencias.observar?.alAbrirFoto?.();
+          // `verificarCadena` sobre la misma transacción: la cadena verificada es la que se exporta.
+          const cadena = await verificarCadenaEn(trx);
+          const manifiestos: Manifiesto[] = [];
+          for (const esquema of lista) {
+            senal.throwIfAborted();
+            manifiestos.push(
+              await exportarEsquemaCompleto(trx, {
+                esquema,
+                destino: path.join(destino, esquema),
+                formato: "csv",
+                incluirReservados: incluyeReservados,
+                credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
+                alLeerLote: () => senal.throwIfAborted(),
+              }),
+            );
+          }
+          return { snapshot, cadena, manifiestos, esquemas: lista };
+        });
+    } finally {
+      await pool.end();
+    }
+  }
+
+  async function exportar(
+    pedido: Awaited<ReturnType<typeof marcarEnCurso>>,
+    contexto: ContextoDeTrabajo,
+    carpeta: string,
+  ): Promise<{ clave: string; manifiesto: ManifiestoDelPedido; paquete: string }> {
+    const { senal } = contexto;
+    const datos = path.join(carpeta, "datos");
+    const foto = await exportarFoto(datos, pedido.incluyeReservados, contexto);
+
+    const entradas = await archivosExportados(datos, foto.esquemas);
+    const archivos: ManifiestoDelPaquete["archivos"] = [];
+    for (const { nombre, origen } of entradas) {
+      senal.throwIfAborted();
+      archivos.push({ ruta: nombre, bytes: (await stat(origen)).size, sha256: await sha256De(origen) });
+    }
+    const generadoEn = reloj.ahora();
+    const manifiesto: ManifiestoDelPaquete = {
+      formato: FORMATO_DEL_PAQUETE,
+      version: 1,
+      pedidoId: pedido.id,
+      empresaId: pedido.empresaId,
+      pedidoPor: pedido.pedidoPor,
+      aprobadoPor: pedido.resueltoPor,
+      incluyeReservados: pedido.incluyeReservados,
+      generadoEn: generadoEn.toISOString(),
+      foto: { snapshot: foto.snapshot, aislamiento: "repeatable read" },
+      cabeza: { secuencia: foto.cadena.registros, huella: foto.cadena.cabeza },
+      esquemas: foto.manifiestos,
+      archivos,
+    };
+    const rutaDelManifiesto = path.join(carpeta, ARCHIVO_DEL_MANIFIESTO);
+    await writeFile(rutaDelManifiesto, `${JSON.stringify(manifiesto, null, 2)}\n`, { mode: 0o600 });
+
+    // El paquete en claro, en la carpeta del intento: se escribe por trozos, sin juntarlo en memoria.
+    const paquete = path.join(carpeta, "paquete.tar");
+    await pipeline(
+      Readable.from(
+        empaquetar([{ nombre: ARCHIVO_DEL_MANIFIESTO, origen: rutaDelManifiesto }, ...entradas], {
+          fecha: generadoEn,
+          senal,
+        }),
+      ),
+      createWriteStream(paquete, { mode: 0o600 }),
+    );
+    const { size } = await stat(paquete);
+    return {
+      clave: `exportaciones/pedidos/${pedido.id}/intento-${pedido.intentos}.tar`,
+      manifiesto: { ...manifiesto, paquete: { sha256: await sha256De(paquete), bytes: size } },
+      paquete,
+    };
+  }
+
+  /** Deja el pedido `fallido` por la capa de aplicación; si ya no puede (otro lo cambió), lo deja en el log. */
+  async function fallar(db: BaseDelPedido, contexto: ContextoDeTrabajo, pedidoId: string, motivo: string) {
+    try {
+      await marcarFallido(db, pedidoId, motivo, { reloj });
+      contexto.log.error({ pedidoId, trabajoId: contexto.trabajoId, motivo }, "exportación completa fallida");
+    } catch (error) {
+      contexto.log.error(
+        { err: error, pedidoId, trabajoId: contexto.trabajoId, motivo },
+        "la exportación falló y el pedido no se pudo pasar a fallido",
+      );
+    }
+  }
+
+  async function manejar({ pedidoId }: DatosPedidoAprobado, contexto: ContextoDeTrabajo): Promise<void> {
+    const { log, senal } = contexto;
+    const db = contexto.db as unknown as BaseDelPedido;
+
+    let cargado: Awaited<ReturnType<typeof cargarPedidoParaExportar>>;
+    try {
+      cargado = await cargarPedidoParaExportar(db, pedidoId, { reloj });
+    } catch (error) {
+      // Cuatro ojos y estados finales: sin exportar, sin cambiar el pedido y sin reintento (lo auditó el módulo).
+      if (error instanceof PedidoNoExportable) {
+        log.warn(
+          { pedidoId, trabajoId: contexto.trabajoId, motivo: error.motivo },
+          "pedido no exportable: no se exporta",
+        );
+        return;
+      }
+      if (error instanceof ErrorDeDominio && error.estado === 404) {
+        log.warn({ pedidoId, trabajoId: contexto.trabajoId }, "pedido de exportación inexistente: no se exporta");
+        return;
+      }
+      throw error;
+    }
+
+    let carpeta: string | undefined;
+    try {
+      // El inicio, con si pide los reservados, auditado antes de abrir la foto: el archivo ya lo contiene.
+      const pedido = await enTransaccion(db, async (trx) => {
+        const enCurso = await marcarEnCurso(trx, pedidoId, { reloj });
+        await auditar(trx as unknown as Kysely<object>, {
+          actor: ACTOR_DEL_TRABAJO,
+          accion: "exportar",
+          recurso: recursoDelPedido(pedidoId),
+          despues: {
+            pedidoId,
+            empresaId: cargado.empresaId,
+            pedidoPor: cargado.pedidoPor,
+            aprobadoPor: cargado.resueltoPor,
+            incluyeReservados: cargado.incluyeReservados,
+            intento: enCurso.intentos,
+            trabajoId: contexto.trabajoId,
+          },
+        });
+        return enCurso;
+      });
+
+      carpeta = await mkdtemp(path.join(dependencias.carpetaTemporal ?? tmpdir(), "crm-exportacion-"));
+      await chmod(carpeta, 0o700);
+      await dependencias.observar?.alCrearCarpeta?.(carpeta);
+
+      const { clave, manifiesto, paquete } = await exportar(pedido, contexto, carpeta);
+      senal.throwIfAborted();
+      const guardada = await dependencias.almacen.subir({
+        clave,
+        tipo: TIPO_DEL_PAQUETE,
+        contenido: leerConAborto(paquete, senal),
+      });
+      const venceEl = new Date(reloj.ahora().getTime() + dependencias.vencimientoDias * DIA_MS);
+      try {
+        await marcarListo(db, pedidoId, { clave, version: guardada.version, manifiesto, venceEl }, { reloj });
+      } catch (error) {
+        // Sin el pedido `listo` nadie descargaría ni borraría la copia: se borra ya.
+        await dependencias.almacen.borrar({ clave, version: guardada.version }).catch((errorAlBorrar: unknown) => {
+          log.error({ err: errorAlBorrar, pedidoId, clave }, "no se pudo borrar una exportación sin registrar");
+        });
+        throw error;
+      }
+      log.info(
+        { pedidoId, trabajoId: contexto.trabajoId, clave, bytes: guardada.tamano },
+        "exportación completa lista",
+      );
+    } catch (error) {
+      if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
+      if (senal.aborted) {
+        // Un corte (apagado del worker): pg-boss lo devuelve a la cola y el reintento lo retoma.
+        if (contexto.apagando()) throw error;
+        return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
+      }
+      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, `reintentos agotados: ${motivoDe(error)}`);
+      throw error;
+    } finally {
+      if (carpeta) await rm(carpeta, { recursive: true, force: true });
+    }
+  }
+
+  return {
+    nombre: TRABAJO_DE_EXPORTACION_COMPLETA,
+    validar: validarDatosDePedidoAprobado,
+    cola: {
+      politica: "exclusive",
+      vencimientoSegundos: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS,
+      reintentos: REINTENTOS_DEL_TRABAJO,
+      esperaSegundos: ESPERA_ENTRE_REINTENTOS_SEGUNDOS,
+      ...dependencias.cola,
+      claveUnica: ({ pedidoId }) => pedidoId,
+    },
+    encoladoPor: {
+      suscriptor: SUSCRIPTOR_DEL_PEDIDO_APROBADO,
+      tipo: EVENTOS_DE_EXPORTACION.pedidoAprobado.tipo,
+      version: EVENTOS_DE_EXPORTACION.pedidoAprobado.version,
+    },
+    manejar,
+  };
+}
+
+/** `verificarCadena` sobre la transacción de la foto; si no verifica, `CadenaRota`. */
+async function verificarCadenaEn(trx: Parameters<typeof verificarCadena>[0]) {
+  const resultado = await verificarCadena(trx);
+  if (!resultado.integra) {
+    const { secuencia, motivo } = resultado.primerError ?? { secuencia: 0, motivo: "sin detalle" };
+    throw new CadenaRota(secuencia, motivo);
+  }
+  return resultado;
+}

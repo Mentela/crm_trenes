@@ -198,7 +198,9 @@ export async function cerrarCruceIrregular(
   entrada: NuevoCierreDelCruce,
 ): Promise<CierreDelCruce> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // Primero el suceso y después el expediente, como todo el expediente (`BloqueoDelSuceso`): el cierre depende de la
+    // clasificación y una edición simultánea del suceso lo espera en lugar de trabarse con él (40P01).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "actualizar");
     const { hora_suceso } = await trx
       .selectFrom("sucesos.sucesos")
       .select("hora_suceso")

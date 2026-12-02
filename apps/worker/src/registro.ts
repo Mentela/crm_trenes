@@ -1,5 +1,5 @@
 // Lo que corre el worker de cada módulo, uno por entrada: su nombre y las fábricas de sus handlers de eventos
-// (`Suscriptor` de @crm/eventos) y de sus tareas programadas, con los puertos que piden. Los puertos los arma
+// (`Suscriptor` de @crm/eventos), de sus tareas programadas y de sus trabajos a demanda, con los puertos que piden. Los puertos los arma
 // composicion.ts (ADR 0009 §2), el único lugar que conoce la implementación de un módulo; acá solo se elige qué recibe
 // cada fábrica. Cada fábrica devuelve la lista que exporta el `./worker` del módulo (más las de sus fábricas con
 // configuración): un suscriptor o una tarea que el módulo agregue después queda registrado sin tocar este archivo.
@@ -8,6 +8,7 @@ import { suscriptores as suscriptoresDeAcceso, tareas as tareasDeAcceso } from "
 import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeAmbiente } from "@crm/ambiente/worker";
 import { suscriptores as suscriptoresDeBienes, tareas as tareasDeBienes } from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
+import { suscriptores as suscriptoresDeExportacion, tareas as tareasDeExportacion } from "@crm/exportacion/worker";
 import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import {
@@ -25,13 +26,23 @@ import {
   tareas as tareasDeSucesos,
 } from "@crm/sucesos/worker";
 import type { ConcesionDelWorker } from "./configuracionDeLosModulos.ts";
+import {
+  crearTrabajoDeExportacionCompleta,
+  type DependenciasDeExportacionCompleta,
+} from "./exportacion/exportacionCompleta.ts";
 import type { TareaProgramada } from "./tareas.ts";
+import type { TrabajoADemanda } from "./trabajos.ts";
 
 /** Lo que el punto de composición pone a disposición de las fábricas. */
 export type Puertos = {
   concesion: ConcesionDelWorker;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
+  /**
+   * Lo que necesita el trabajo `exportacion.completa` (ADR 0015): la credencial de `crm_exportacion` y el almacén de
+   * exportaciones. `null` fuera de producción si falta su configuración: el trabajo no se registra.
+   */
+  exportacion: DependenciasDeExportacionCompleta | null;
 };
 
 export type ModuloDelWorker = {
@@ -39,6 +50,8 @@ export type ModuloDelWorker = {
   nombre: string;
   suscriptores?(puertos: Puertos): readonly Suscriptor[];
   tareas?(puertos: Puertos): readonly TareaProgramada[];
+  // biome-ignore lint/suspicious/noExplicitAny: cada trabajo tiene su payload; el worker lo valida con su esquema.
+  trabajos?(puertos: Puertos): readonly TrabajoADemanda<any>[];
 };
 
 export const modulos: readonly ModuloDelWorker[] = [
@@ -83,6 +96,15 @@ export const modulos: readonly ModuloDelWorker[] = [
   },
   { nombre: "peaje", suscriptores: () => suscriptoresDePeaje, tareas: () => tareasDePeaje },
   { nombre: "acceso", suscriptores: () => suscriptoresDeAcceso, tareas: () => tareasDeAcceso },
+  {
+    nombre: "exportacion",
+    suscriptores: () => suscriptoresDeExportacion,
+    // `exportacion.vencer-pedidos` (T1-149): con `crm_app`, corre siempre.
+    tareas: () => tareasDeExportacion,
+    // Técnico 9.2.6 y ADR 0015/0016: la exportación completa, encolada por `exportacion.pedido-aprobado` (T1-126). Lee
+    // con `crm_exportacion`: sin su configuración (solo fuera de producción) no se registra.
+    trabajos: ({ exportacion }) => (exportacion ? [crearTrabajoDeExportacionCompleta(exportacion)] : []),
+  },
 ];
 
 /** La configuración de la concesión que reciben todas las fábricas de tareas de sucesos: la misma para cada una. */

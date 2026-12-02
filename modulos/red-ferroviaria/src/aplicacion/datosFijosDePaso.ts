@@ -22,6 +22,7 @@ import {
   type CampoFijoDePaso,
   type DatosFijosDelPaso,
   type EntradaDeDatosFijos,
+  pasoANivelInvalido,
   rechazarSiYaTieneValor,
   validarCompletadoDeDatosFijos,
 } from "../dominio/pasosANivel.ts";
@@ -54,10 +55,31 @@ async function datosFijos(trx: Conexion, pasoANivelId: string): Promise<DatosFij
 }
 
 /**
+ * Técnico 27.10.4: la autoridad vial es la de la calzada; un paso peatonal no la tiene. Es la misma regla que aplica
+ * `asignarAutoridadVialDePaso` en el otro sentido: con el candado del PaN tomado, una asignación y un completado
+ * concurrentes se ordenan y el segundo ve lo que dejó el primero (T1-162).
+ */
+async function rechazarSiTieneAutoridadVialVigente(trx: Conexion, pasoANivelId: string): Promise<void> {
+  const { rows } = await sql<{ nombre: string }>`
+    select nombre from red_ferroviaria.autoridades_viales_de_pasos
+     where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_hasta is null`.execute(trx);
+  const vigente = rows[0];
+  if (vigente) {
+    throw pasoANivelInvalido([
+      {
+        campo: "tipo",
+        mensaje: `El paso a nivel ${pasoANivelId} tiene autoridad vial vigente (${vigente.nombre}): no puede ser peatonal`,
+      },
+    ]);
+  }
+}
+
+/**
  * Completa la denominación, la provincia, el tipo o el carácter de un PaN que quedaron «sin dato» (REQ-RED-013), con
  * el fundamento del relevamiento. Cada campo se completa una sola vez: un valor ya cargado no se pisa
  * (`paso-a-nivel-invalido`, 422). Rechaza un PaN que no existe (404), uno dado de baja (`cambio-invalido`, 422) y un
- * completado sin campos, sin fundamento o con valores que no son del pliego (`paso-a-nivel-invalido`, 422). Después,
+ * completado sin campos, sin fundamento o con valores que no son del pliego (`paso-a-nivel-invalido`, 422), y el tipo
+ * «peatonal» de un PaN con autoridad vial vigente (`paso-a-nivel-invalido`, 422; técnico 27.10.4). Después,
  * el campo deja de salir en el listado para relevar.
  */
 export async function completarDatosFijosDePasoANivel<E>(
@@ -72,6 +94,7 @@ export async function completarDatosFijosDePasoANivel<E>(
     const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
     const antes = await datosFijos(trx, pasoANivelId);
     rechazarSiYaTieneValor(antes, campos);
+    if (campos.tipo === "peatonal") await rechazarSiTieneAutoridadVialVigente(trx, pasoANivelId);
 
     const completados: DatoFijoCompletado[] = [];
     for (const campo of CAMPOS_FIJOS_DE_PASO) {

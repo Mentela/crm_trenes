@@ -6,8 +6,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`); acta de TdP con las firmas de las tres partes, escala del estado, deterioro respecto del inicio y calificación de un reclamo de la AC por el 9.6.7 (`lineaDeBase.ts`); JSON canónico y huella SHA-256 (`huella.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre del informe conjunto, `informesConjuntos.ts`; el inventario inicial y la línea de base de un bien, `inventarioInicial.ts`; los reclamos de la AC, `reclamos.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`); acta de TdP con su fecha y su referencia, escala del estado, deterioro respecto del inicio y calificación de un reclamo de la AC por el 9.6.7 (`lineaDeBase.ts`); constancia de quién firmó según el acta y comunicación fehaciente de la huella (`actaDelInventario.ts`); JSON canónico y huella SHA-256 (`huella.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre del informe conjunto, `informesConjuntos.ts`; el inventario inicial y la línea de base de un bien, `inventarioInicial.ts`; el acta firmada, la comunicación de la huella y lo que la verificación compara fuera de la fila, `actaDelInventario.ts`; los reclamos de la AC, `reclamos.ts`) |
 | `fixtures/anexos/` | Extractos de los anexos 1 a 3 del PBCP Belgrano transcriptos a planilla, para los tests (hay que cotejarlos con el PDF antes de usarlos como dato) |
 | `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`, `esquemasDeRelevamiento.ts`, `esquemasDelInforme.ts` y `esquemasDeLineaDeBase.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
@@ -84,17 +84,21 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Cierre** (`cerrarInformeConjunto`, `POST /bienes/informes-conjuntos` con `{ linea, motivo }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal: quien está restringido a algunos ramales no lo cierra; 404 fuera del alcance) y toma la empresa del usuario. Toma cada bien transferido vigente de la empresa en la línea con su relevamiento, sus observaciones y sus ocupaciones; no se cierra con bienes «no relevados» (422 `informe-con-bienes-sin-relevar`, cada uno en `errores`) ni sin bienes (422 `informe-sin-bienes`).
 - **Identidad de los ocupantes** (Ley 25.326): entra al informe solo por `identidadesDeOcupantes` de T1-88, con el rol `datos_reservados` (403 sin él: el informe no se genera; la ruta lo exige también en `config.permiso`), el motivo obligatorio (422) y un registro de auditoría `leer` por ocupación leída: solo las de los bienes del informe, de su empresa, aunque el usuario alcance otras (T1-133; Ley 25.326, art. 4). Todo va en una transacción: si el cierre falla, tampoco quedan esas lecturas. La respuesta del cierre es el documento para el Concedente, con `identidad` en cada ocupación y `cache-control: no-store`; el informe guardado (`bienes.informes_conjuntos.contenido`), su auditoría y el evento no la llevan.
 - **Lectura**: `GET /bienes/informes-conjuntos/:id` devuelve el informe tal como se cerró, sin la identidad; `POST /bienes/informes-conjuntos/:id/documento` con `{ motivo }` arma el documento otra vez, con la identidad que guarda hoy `bienes.ocupantes`, por la misma función de T1-88. El listado filtra el alcance (empresa y línea) en SQL y no trae el contenido.
-- **Efectos**: el cierre cumple el reloj de los 120 días (la tarea no avisa más por esa empresa y línea) y cierra la oportunidad de observar (contrato 6.3.5): guarda cada bien del informe con la línea y la clase que tenía (`bienes.bienes_de_informe_conjunto`, T1-133). El informe no cambia ni se borra; congelarlo con las firmas de las tres partes es REQ-BIE-006.
+- **Efectos**: el cierre cumple el reloj de los 120 días (la tarea no avisa más por esa empresa y línea) y cierra la oportunidad de observar (contrato 6.3.5): guarda cada bien del informe con la línea y la clase que tenía (`bienes.bienes_de_informe_conjunto`, T1-133). El informe no cambia ni se borra; congelarlo para el Acta de TdP es REQ-BIE-006.
 - **Pendientes**: la edición de un relevamiento después del cierre no está bloqueada (el informe guardado no cambia); `apps/api` todavía no le pasa el almacén ni `tamanoMaximoDeArchivo` al plugin de bienes (T1-136): hasta entonces, cargar fotos responde 503; la conciliación de las fotos `pendiente` (reintento o marca de fallida) queda para una tarea del worker.
 
-## Inventario inicial firmado en el Acta de TdP (REQ-BIE-006, T1-77)
+## Inventario inicial del Acta de TdP (REQ-BIE-006, T1-77 y T1-167)
 
-- Contrato 5.4.2 y 1.1.1.158; PBCG 2.1.1.1 y 2.1.1.16: el Acta de TdP la firman el concesionario, el Concedente y BCyL y va acompañada del inventario de la cláusula 6.1 firmado por representantes de las partes.
-- **Congelar** (`congelarInventarioInicial`, `POST /bienes/inventarios-iniciales` con `{ linea, fechaDelActa, referenciaDelActa, firmas }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal; 404 fuera del alcance) y toma la empresa del usuario. Sale del informe conjunto cerrado de la línea (422 `informe-conjunto-abierto` si no está cerrado; contrato 6.1) y toma el mismo candado por empresa y línea. Toma cada bien transferido vigente de la línea con lo del informe (existencia, relevamiento, observaciones con `enDiscrepancia`, ocupaciones sin la identidad de los ocupantes) más su versión del maestro, su km y su estado. Sin bienes, 422 `inventario-sin-bienes`.
-- **Acta y firmas** (`validarActa`): la fecha del acta (no futura), su referencia y una constancia por parte (`concesionario`, `concedente`, `bcyl`) con el firmante, a quién representa y la fecha (no antes del acta ni futura); todas las faltas juntas en un 422 `acta-invalida`. Cada firma guarda `huellaFirmada`: la huella del contenido que firmó.
+- Contrato 5.4.2 y 1.1.1.158; PBCG 2.1.1.1 y 2.1.1.16: el Acta de TdP la firman el concesionario, el Concedente y BCyL y va acompañada del inventario de la cláusula 6.1 firmado por representantes de las partes, sin decir qué tipo de firma (hallazgo C-121). [ADR 0017](../../docs/adr/0017-firma-y-huella-de-las-actas.md), opción A + D: el acta se firma fuera del sistema y el sistema no fabrica ni afirma firmas.
+- **Congelar** (`congelarInventarioInicial`, `POST /bienes/inventarios-iniciales` con `{ linea, fechaDelActa, referenciaDelActa }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal; 404 fuera del alcance) y toma la empresa del usuario. Sale del informe conjunto cerrado de la línea (422 `informe-conjunto-abierto` si no está cerrado; contrato 6.1) y toma el mismo candado por empresa y línea. Toma cada bien transferido vigente de la línea con lo del informe (existencia, relevamiento, observaciones con `enDiscrepancia`, ocupaciones sin la identidad de los ocupantes) más su versión del maestro, su km y su estado. Sin bienes, 422 `inventario-sin-bienes`. Sin la fecha (no futura) o la referencia del acta, 422 `acta-invalida` (`validarActa`). Guarda el contenido y su huella **sin partes ni firmas**: la respuesta da la huella para imprimirla en el acta antes de firmarla. Un cuerpo con las `firmas` de T1-77 se descarta.
 - **Huella**: SHA-256 del JSON canónico (claves ordenadas, `dominio/huella.ts`) del contenido: empresa, línea, informe conjunto, fecha y referencia del acta, y los bienes. El inventario no cambia ni se borra (la base lo rechaza); los cambios posteriores son versiones nuevas del inventario vivo.
-- **Verificación** (`POST /bienes/inventarios-iniciales/:id/verificacion`): recalcula la huella del contenido tal como está en la base y la compara con la guardada y con la de cada firma; `integro: false` ante una alteración, aunque se reescriba también la huella. El resultado queda en la auditoría (`verificar`).
-- **Lectura**: `GET /bienes/inventarios-iniciales/:id` con el contenido y las firmas; el listado filtra el alcance (empresa y línea) en SQL y no trae el contenido.
+- **Encadenada** (ADR 0017, D): el congelamiento, la carga del acta y cada comunicación se auditan (`auditar`, en la misma transacción) con la huella del contenido (y la del PDF y la de la constancia), y el inventario, el acta y cada comunicación guardan la `secuencia` y la `huella` de ese registro (`registro` en la API).
+- **Acta firmada** (`cargarActaDelInventarioInicial`, `POST /bienes/inventarios-iniciales/:id/acta` con `{ archivo: { tipo, contenido }, constancias }`): el PDF del acta firmada (base64) va al almacén (`subir` de `@crm/archivos`: SHA-256 y bloqueo COMPLIANCE) en `bienes/<empresa>/inventarios-iniciales/<id>/actas/<aii>.pdf`, y el acta guarda clave, versión, huella y tamaño. Junto al PDF, la **constancia de quién firmó según el acta** de cada parte (`concesionario`, `concedente`, `bcyl`): representante, cargo y fecha que figuran en el acta (no antes del acta ni futura), con quién la cargó y cuándo. Ningún campo se llama «firma»: quién firmó lo verifica una persona mirando el PDF. Sin las tres partes o sin el PDF, 422 `acta-incompleta` con todas las faltas. Una sola por inventario (409); no se edita ni se borra (la base lo rechaza). El contenido tiene que seguir dando su huella (409 si no).
+- **Comunicación de la huella** (`registrarComunicacionDeLaHuella`, `POST /bienes/inventarios-iniciales/:id/comunicaciones` con `{ medio, destinatarios, fechaDeEnvio, constanciaDeEnvio: { tipo, contenido } }`; contrato 34.3): medio (`carta_documento`, `nota_con_cargo` o `correo_electronico`), destinatarios (`cnrt`, `concedente`, `bcyl`, sin repetir), fecha de envío (no antes del acta ni futura) y la constancia de envío o recepción en PDF, al almacén con su huella en `…/comunicaciones/<chi>.pdf`. Se comunica la huella del contenido y la del PDF del acta: sin el acta cargada, 422 `acta-sin-cargar`; con faltas, 422 `comunicacion-incompleta`. Puede haber varias (una por destinatario o por medio); no se editan ni se borran.
+- **Antes de subir nada** (lo que entra en COMPLIANCE no se borra), en los dos pasos: el inventario se busca con la empresa del usuario (nunca la del cuerpo) y se llama `exigir(usuario, "escribir", …)` con su empresa y línea (404 si es de otra empresa o está fuera del alcance; `cnrt`, 403 por el permiso de la ruta); solo `application/pdf` (415; el almacén acepta también JPEG y PNG), con la firma del formato (415); hasta `tamanoMaximoDeArchivo` (413); y el almacén configurado (503 `almacen-no-configurado`: `apps/api` todavía no se lo pasa, T1-136). Si el almacén falla o guarda otro archivo, 502 y no se registra nada.
+- **Verificación** (`POST /bienes/inventarios-iniciales/:id/verificacion`): recalcula la huella del contenido y la compara con la guardada y con el registro del congelamiento; lee el PDF del acta y cada constancia de envío con `almacen.leer` (que verifica su SHA-256) y compara la huella del contenido, la del PDF, las constancias de las partes y cada comunicación contra su registro encadenado, que comprueba `comprobarRegistro` de `@crm/auditoria` (T1-182: sigue en la cadena con su huella y la cadena es íntegra hasta él) sin leer el esquema `auditoria`. Responde `integro`, `comprobaciones` (qué se comprobó: `contenido`, `pdf-del-acta` o `constancia-de-envio`; contra qué: `huella-guardada`, `almacen`, `registro-del-congelamiento`, `registro-de-la-carga-del-acta` o `registro-de-la-comunicacion`; si coincide y el detalle), `actaCargada`, `comunicadaA`, `faltaComunicarA` y `autoria` (quién firmó lo verifica una persona mirando el PDF). Reescribir el contenido, la huella y las constancias de la fila, aun saltando los triggers, da `integro: false`: no coinciden con el registro encadenado. El resultado queda en la auditoría (`verificar`). Con el acta cargada y sin almacén, 503.
+- **Lectura**: `GET /bienes/inventarios-iniciales/:id` con el contenido, su `registro`, el `acta` (o `null`) y las `comunicaciones`; el listado filtra el alcance (empresa y línea) en SQL y no trae el contenido.
+- **Límite** (ADR 0017): contra la base sola, quien sea dueño de las tablas puede rehacer la cadena de la auditoría desde el registro; el ancla que el sistema no puede reescribir es lo que recibieron la CNRT, el Concedente y BCyL por medio fehaciente.
 
 ## Línea de base de los dos primeros años (REQ-BIE-007, T1-77)
 
@@ -141,9 +145,11 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `GET /bienes/informes-conjuntos/:id` | leer `bienes.informe-conjunto` | El informe cerrado, sin la identidad de los ocupantes; 404 si es de otra empresa o línea |
 | `POST /bienes/informes-conjuntos/:id/documento` | rol `datos_reservados`, leer `bienes.informe-conjunto` | El documento para el Concedente con la identidad de los ocupantes, leída por T1-88 con `{ motivo }`; 403, 404 o 422 |
 | `GET /bienes/inventarios-iniciales` | leer `bienes.inventario-inicial` | Inventarios iniciales congelados (sin contenido) filtrados por el alcance en SQL y por `linea`, paginados por id |
-| `POST /bienes/inventarios-iniciales` | escribir `bienes.inventario-inicial` | Congela el inventario inicial de una línea con el Acta de TdP y las firmas de las tres partes (201 con `location`); 404, 409 o 422 |
-| `GET /bienes/inventarios-iniciales/:id` | leer `bienes.inventario-inicial` | El inventario congelado con su contenido y sus firmas; 404 si es de otra empresa o línea |
-| `POST /bienes/inventarios-iniciales/:id/verificacion` | leer `bienes.inventario-inicial` | Recalcula la huella y la compara con la guardada y la firmada; deja el resultado en la auditoría |
+| `POST /bienes/inventarios-iniciales` | escribir `bienes.inventario-inicial` | Congela el inventario inicial de una línea con la fecha y la referencia del Acta de TdP; da la huella para imprimirla en el acta (201 con `location`); 404, 409 o 422 |
+| `GET /bienes/inventarios-iniciales/:id` | leer `bienes.inventario-inicial` | El inventario congelado con su contenido, su registro encadenado, el acta y las comunicaciones de su huella; 404 si es de otra empresa o línea |
+| `POST /bienes/inventarios-iniciales/:id/verificacion` | leer `bienes.inventario-inicial` | Recalcula la huella y la compara con la guardada, el almacén y los registros encadenados en la auditoría; dice qué comprobó y contra qué; deja el resultado en la auditoría |
+| `POST /bienes/inventarios-iniciales/:id/acta` | escribir `bienes.inventario-inicial` | Carga el PDF del acta firmada fuera del sistema y la constancia de quién firmó según el acta (201); 403, 404, 409, 413, 415, 422, 502 o 503 |
+| `POST /bienes/inventarios-iniciales/:id/comunicaciones` | escribir `bienes.inventario-inicial` | Registra la comunicación fehaciente de la huella con su constancia de envío en PDF (201); 403, 404, 409, 413, 415, 422, 502 o 503 |
 | `GET /bienes/inventario/:id/linea-de-base` | leer `bienes.bien` | Estado inicial y estado a una `fecha` de un bien, con el deterioro respecto del inicio (REQ-BIE-007); 404 o 422 |
 | `GET /bienes/reclamos` | leer `bienes.reclamo` | Reclamos de la AC con su calificación, filtrados por el alcance en SQL y por `bienId`, `linea` y `ramal`, paginados por id |
 | `POST /bienes/reclamos` | escribir `bienes.reclamo` | Alta de un reclamo de la AC sobre un bien (201 con `location`); 404 o 422 |
@@ -167,7 +173,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - `bienes.observaciones`: con `empresa_id` y clave foránea compuesta al bien, como el relevamiento; texto, `anexo_campo`, `anexo_valor` y `pide_desafectacion`. `bienes.fotos_de_observacion`: con `empresa_id` y clave foránea compuesta a la observación, la huella (`^[0-9a-f]{64}$`, única por observación), el nombre, el autor, la hora de captura y el orden de carga. Desde `0008-archivo-de-las-fotos.sql` (T1-135), también el archivo: `archivo_clave` (única), `archivo_version`, `tipo`, `tamano` y `estado` (`pendiente`, `guardada` o `fallida`). Una foto nace `pendiente`, con su archivo y sin versión, y sus únicos cambios son pasar a `guardada` con la versión o a `fallida` sin versión (triggers `foto_nace_pendiente` y `foto_se_guarda`); la huella es única por observación salvo entre las `fallida` (índice único parcial `una_foto_por_huella`); las de antes de T1-135 quedan `guardada` sin archivo.
 - En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE` (`bienes.constancia_inmutable()`); `crm_app` solo tiene `select` e `insert`.
 - `versiones_bien.estado` (migración `0006-inventario-inicial-y-linea-de-base.sql`): el estado de la versión, de la escala o nulo.
-- `bienes.inventarios_iniciales`: uno por empresa y línea (`un_inventario_inicial_por_linea`) y por informe conjunto, con `empresa_id` y `linea` e índice por las dos (es de la línea entera), el informe conjunto del que sale, la fecha y la referencia del acta, el contenido (JSON), su huella (`^[0-9a-f]{64}$`), las tres firmas (JSON), cuántos bienes y cuántos en discrepancia, quién y cuándo.
+- `bienes.inventarios_iniciales`: uno por empresa y línea (`un_inventario_inicial_por_linea`) y por informe conjunto, con `empresa_id` y `linea` e índice por las dos (es de la línea entera), el informe conjunto del que sale, la fecha y la referencia del acta, el contenido (JSON), su huella (`^[0-9a-f]{64}$`), cuántos bienes y cuántos en discrepancia, quién y cuándo, y desde `0009-acta-del-inventario-inicial.sql` (T1-167) la secuencia y la huella del registro de la auditoría del congelamiento (las dos o ninguna); la columna `firmas` de T1-77 se quitó.
+- `bienes.actas_de_inventario_inicial` (T1-167): una por inventario (`un_acta_por_inventario`), con `empresa_id` y `linea` e índice por las dos, la huella del contenido, el PDF (`archivo_clave`, `archivo_version`, `archivo_huella`, `archivo_tamano`), las tres constancias de las partes (JSON), quién y cuándo, y la secuencia y la huella del registro de la auditoría. `bienes.comunicaciones_de_la_huella` (T1-167): medio (del 34.3), destinatarios (`cnrt`, `concedente`, `bcyl`, al menos uno), fecha de envío, las huellas del contenido y del acta, la constancia de envío (`constancia_clave`, `constancia_version`, `constancia_huella`, `constancia_tamano`), quién y cuándo, y el registro de la auditoría. En las dos, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
 - `bienes.bienes_de_informe_conjunto` (migración `0007-bienes-de-informe-conjunto.sql`, T1-133): cada bien de un informe cerrado con su `empresa_id` (claves foráneas compuestas al informe y al bien), la `linea` y la `clase` que tenía al cierre. No cambia ni se borra; la migración la completa con los informes ya cerrados. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
 - `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción, `estado_constatado` (opcional, de la escala) y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
@@ -338,9 +345,9 @@ Lo publica la tarea del reloj del informe conjunto (REQ-BIE-003), una vez por em
 
 Reservados: ninguno.
 
-### `bienes.inventario-inicial-congelado` · versión 1
+### `bienes.inventario-inicial-congelado` · versión 2
 
-Lo publica el congelamiento del inventario inicial de una empresa y una línea con el Acta de TdP (REQ-BIE-006). Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7). Datos:
+Lo publica el congelamiento del inventario inicial de una empresa y una línea para el Acta de TdP (REQ-BIE-006). Lo leen OBR, MAN y REG: es la línea de base de los dos primeros años (contrato 9.6.7). La versión 2 (T1-167; ADR 0017) quita `partes`: el congelamiento no dice quién firmó. Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -350,12 +357,49 @@ Lo publica el congelamiento del inventario inicial de una empresa y una línea c
 | `informeConjuntoId` | string | El informe conjunto cerrado del que sale |
 | `fechaDelActa` | string | AAAA-MM-DD del Acta de TdP |
 | `referenciaDelActa` | string | Número o identificación del acta |
-| `huella` | string | SHA-256 del JSON canónico del contenido |
-| `partes` | string[] | Las partes que firmaron: `concesionario`, `concedente` y `bcyl` |
+| `huella` | string | SHA-256 del JSON canónico del contenido: la que se imprime en el acta |
 | `bienes` | number | Bienes transferidos del inventario |
 | `bienesEnDiscrepancia` | string[] | Los bienes con alguna observación (contrato 6.1.5) |
 | `congeladoEn` | string | Instante del congelamiento |
 | `autor` | string | `usuario:<id>` de quien lo congeló |
+
+Reservados: ninguno.
+
+### `bienes.acta-del-inventario-cargada` · versión 1
+
+Lo publica la carga del acta del inventario inicial firmada fuera del sistema (REQ-BIE-006; ADR 0017, A). Lo leen REG y OBR. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `actaId` | string | Id del acta (`aii_…`) |
+| `inventarioId` | string | Id del inventario |
+| `empresaId` | string | Empresa del inventario |
+| `linea` | string | Línea |
+| `huellaDelContenido` | string | La huella del contenido congelado, la impresa en el acta |
+| `huellaDelActa` | string | SHA-256 del PDF del acta |
+| `partes` | string[] | Las partes de la constancia de quién firmó según el acta (lo que cargó una persona mirando el PDF) |
+| `cargadaEn` | string | Instante de la carga |
+| `autor` | string | `usuario:<id>` de quien la cargó |
+
+Reservados: ninguno.
+
+### `bienes.huella-del-inventario-comunicada` · versión 1
+
+Lo publica el registro de la comunicación fehaciente de la huella del inventario y la del acta (REQ-BIE-006; contrato 34.3; ADR 0017, D). Lo lee REG. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `comunicacionId` | string | Id de la comunicación (`chi_…`) |
+| `inventarioId` | string | Id del inventario |
+| `empresaId` | string | Empresa del inventario |
+| `linea` | string | Línea |
+| `medio` | string | `carta_documento`, `nota_con_cargo` o `correo_electronico` |
+| `destinatarios` | string[] | `cnrt`, `concedente` y/o `bcyl` |
+| `fechaDeEnvio` | string | AAAA-MM-DD del envío |
+| `huellaDelContenido` | string | La huella del contenido congelado |
+| `huellaDelActa` | string | SHA-256 del PDF del acta |
+| `registradaEn` | string | Instante del registro |
+| `autor` | string | `usuario:<id>` de quien la registró |
 
 Reservados: ninguno.
 

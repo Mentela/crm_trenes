@@ -3,12 +3,13 @@
 import { instalarApagado } from "./apagado.ts";
 import { componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
+import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado } from "./esquema.ts";
 import { crearLog } from "./log.ts";
 import { crearWorker } from "./worker.ts";
 
-/** Lee las dos configuraciones y, si alguna falla, nombra juntos los problemas de ambas. */
+/** Lee las configuraciones y, si alguna falla, nombra juntos los problemas de todas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
   try {
     return lectura();
@@ -22,7 +23,9 @@ function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
 const problemas: string[] = [];
 const leida = leer(() => leerConfiguracion(process.env), problemas);
 const deLosModulos = leer(() => leerConfiguracionDeLosModulos(process.env), problemas);
-if (problemas.length || !leida || !deLosModulos) {
+// DATABASE_URL_EXPORTACION y el almacén: obligatorios en producción (ADR 0015); fuera, sin ellos, solo un aviso.
+const deExportacion = leer(() => leerConfiguracionDeExportacion(process.env), problemas);
+if (problemas.length || !leida || !deLosModulos || !deExportacion) {
   console.error(new ErrorDeConfiguracion(problemas).message);
   process.exit(1);
 }
@@ -30,9 +33,14 @@ const configuracion: Configuracion = leida;
 const modulos: ConfiguracionDeLosModulos = deLosModulos;
 
 const log = crearLog(configuracion.nivelDeLog);
-// Los suscriptores y las tareas de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja arrancar.
-const { suscriptores, tareas } = componerModulos({ configuracion: modulos });
-const worker = crearWorker({ configuracion, suscriptores, tareas, log });
+for (const aviso of deExportacion.avisos) log.warn(aviso);
+// Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
+// arrancar.
+const { suscriptores, tareas, trabajos } = componerModulos({
+  configuracion: modulos,
+  exportacion: deExportacion.exportacion,
+});
+const worker = crearWorker({ configuracion, suscriptores, tareas, trabajos, log });
 instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
 
 try {

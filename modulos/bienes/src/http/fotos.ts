@@ -31,6 +31,17 @@ export const fotoDesdeElCuerpo = ({ contenido, ...foto }: FotoEnCuerpo): FotoNue
   contenido: desdeBase64(contenido),
 });
 
+/** T1-167: un PDF tal como llega en el cuerpo (el acta firmada o la constancia de envío): el contenido en base64. */
+export type PdfEnCuerpo = { tipo?: string | null; contenido?: string | null };
+
+/** El pedido con el PDF de `campo` tal como llega en el cuerpo. */
+export type PdfsEnCuerpo<Pedido, Campo extends keyof Pedido> = Omit<Pedido, Campo> & {
+  [C in Campo]?: PdfEnCuerpo | null;
+};
+
+export const pdfDesdeElCuerpo = (pdf: PdfEnCuerpo | null | undefined) =>
+  pdf ? { tipo: pdf.tipo ?? null, contenido: desdeBase64(pdf.contenido) } : null;
+
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
 /** Las respuestas propias de la carga de fotos (T1-135). */

@@ -167,6 +167,9 @@ describe("esquema bienes", () => {
     expect(columnas).toEqual([
       // T1-44: los avisos del informe conjunto son de toda la línea; el relevamiento y el ocupante se autorizan a
       // través de su bien y su ocupación.
+      // T1-167: el acta del inventario inicial y la comunicación de su huella son de la línea, como el inventario.
+      { table_name: "actas_de_inventario_inicial", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "actas_de_inventario_inicial", column_name: "linea", is_nullable: "NO" },
       { table_name: "avisos_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "avisos_informe_conjunto", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "empresa_id", is_nullable: "NO" },
@@ -176,6 +179,8 @@ describe("esquema bienes", () => {
       { table_name: "bienes_de_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "bienes_de_informe_conjunto", column_name: "linea", is_nullable: "NO" },
       // T1-76: las fotos y las observaciones se autorizan a través de su bien; el informe conjunto es de toda la línea.
+      { table_name: "comunicaciones_de_la_huella", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "comunicaciones_de_la_huella", column_name: "linea", is_nullable: "NO" },
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
@@ -435,14 +440,38 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
   const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const bii = (n: number) => `bii_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const rac = (n: number) => `rac_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-  const firmas = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
+  const aii = (n: number) => `aii_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const chi = (n: number) => `chi_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const huella = (letra: string) => letra.repeat(64);
+  const constancias = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
 
-  const inventario = (n: number, informe = inc(70), linea = "urquiza", firmasDelActa = firmas) =>
+  const inventario = (n: number, informe = inc(70), linea = "urquiza") =>
     base.pool.query(
       `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-         referencia_del_acta, contenido, huella, firmas, bienes, en_discrepancia, congelado_por, congelado_en)
-       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, $5, 1, 0, 'usuario:u', now())`,
-      [bii(n), linea, informe, "a".repeat(64), firmasDelActa],
+         referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+         auditoria_secuencia, auditoria_huella)
+       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
+         1, $5)`,
+      [bii(n), linea, informe, huella("a"), huella("c")],
+    );
+
+  const actaFirmada = (n: number, inventarioN = 1, constanciasDelActa = constancias, pool = base.pool) =>
+    pool.query(
+      `insert into bienes.actas_de_inventario_inicial (id, inventario_id, empresa_id, linea, huella_del_contenido,
+         archivo_clave, archivo_version, archivo_huella, archivo_tamano, constancias, cargada_por, cargada_en,
+         auditoria_secuencia, auditoria_huella)
+       values ($1, $2, 'concesionaria', 'urquiza', $3, 'bienes/acta.pdf', 'v1', $4, 10, $5, 'usuario:u', now(), 2, $6)`,
+      [aii(n), bii(inventarioN), huella("a"), huella("d"), constanciasDelActa, huella("e")],
+    );
+
+  const comunicacion = (n: number, destinatarios = ["cnrt", "concedente", "bcyl"], pool = base.pool) =>
+    pool.query(
+      `insert into bienes.comunicaciones_de_la_huella (id, inventario_id, acta_id, empresa_id, linea, medio,
+         destinatarios, fecha_de_envio, huella_del_contenido, huella_del_acta, constancia_clave, constancia_version,
+         constancia_huella, constancia_tamano, registrada_por, registrada_en, auditoria_secuencia, auditoria_huella)
+       values ($1, $2, $3, 'concesionaria', 'urquiza', 'carta_documento', $4, '2027-06-01', $5, $6,
+         'bienes/constancia.pdf', 'v1', $7, 10, 'usuario:u', now(), 3, $8)`,
+      [chi(n), bii(1), aii(1), destinatarios, huella("a"), huella("d"), huella("f"), huella("b")],
     );
 
   const reclamo = (n: number, empresa = "concesionaria") =>
@@ -483,21 +512,82 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     await conEstado("fuera_de_servicio");
   });
 
-  it("REQ-BIE-006: un inventario inicial por empresa y línea, con las tres firmas, y que no cambia ni se borra", async () => {
-    await expect(inventario(2, inc(70), "urquiza", "[]")).rejects.toMatchObject({ code: "23514" });
+  it("REQ-BIE-006: un inventario inicial por empresa y línea, con el registro completo de su congelamiento, y que no cambia ni se borra", async () => {
+    await expect(
+      base.pool.query(
+        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+           auditoria_secuencia)
+         values ($1, 'concesionaria', 'urquiza', $2, '2027-05-31', 'Acta 1', '{"bienes":[]}', $3, 1, 0, 'usuario:u',
+           now(), 1)`,
+        [bii(2), inc(70), huella("a")],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
     await inventario(1);
     await expect(inventario(3, inc(71), "urquiza")).rejects.toMatchObject({ code: "23505" });
     await expect(
       base.pool.query("update bienes.inventarios_iniciales set huella = $1", ["b".repeat(64)]),
     ).rejects.toMatchObject({ code: "42501" });
     await expect(base.pool.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({ code: "42501" });
-    await expect(base.pool.query("truncate bienes.inventarios_iniciales")).rejects.toMatchObject({ code: "42501" });
+    // Con `cascade`, como las demás tablas: el acta y la comunicación (T1-167) la referencian.
+    await expect(base.pool.query("truncate bienes.inventarios_iniciales cascade")).rejects.toMatchObject({
+      code: "42501",
+    });
     await expect(base.poolApp.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({
       code: "42501",
     });
     await expect(base.poolApp.query("update bienes.inventarios_iniciales set linea = linea")).rejects.toMatchObject({
       code: "42501",
     });
+    // ADR 0017: el inventario ya no guarda «firmas» que arme el servidor.
+    const { rows } = await base.pool.query(
+      `select column_name from information_schema.columns
+        where table_schema = 'bienes' and table_name = 'inventarios_iniciales' and column_name ilike '%firma%'`,
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("REQ-BIE-006: un acta cargada por inventario, con la constancia de las tres partes, que no cambia ni se borra", async () => {
+    await expect(actaFirmada(2, 1, "[]")).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      actaFirmada(2, 1, JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }])),
+    ).rejects.toMatchObject({ code: "23514" });
+    await actaFirmada(1, 1, constancias, base.poolApp);
+    await expect(actaFirmada(3)).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      base.pool.query("update bienes.actas_de_inventario_inicial set constancias = '[]'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.actas_de_inventario_inicial")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.pool.query("truncate bienes.actas_de_inventario_inicial cascade")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.actas_de_inventario_inicial")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      base.poolApp.query("update bienes.actas_de_inventario_inicial set linea = linea"),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-006: la comunicación de la huella va por un medio del 34.3 a la CNRT, el Concedente o BCyL, y no cambia ni se borra", async () => {
+    await expect(comunicacion(2, [])).rejects.toMatchObject({ code: "23514" });
+    await expect(comunicacion(2, ["cnrt", "prensa"])).rejects.toMatchObject({ code: "23514" });
+    await comunicacion(1, ["cnrt", "concedente", "bcyl"], base.poolApp);
+    await comunicacion(3, ["cnrt"], base.poolApp);
+    await expect(
+      base.pool.query("update bienes.comunicaciones_de_la_huella set medio = 'nota_con_cargo'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.comunicaciones_de_la_huella")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.comunicaciones_de_la_huella")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      base.poolApp.query("update bienes.comunicaciones_de_la_huella set linea = linea"),
+    ).rejects.toMatchObject({ code: "42501" });
   });
 
   it("REQ-BIE-007: un reclamo es de la empresa de su bien, la empresa no cambia y no se borra", async () => {

@@ -625,11 +625,16 @@ async function pasosCargados(
     fila: number;
     importacion_id: string;
   }>`
-    select ramal, km::text as km, denominacion, sin_dato, pagina, fila, importacion_id::text as importacion_id
-      from red_ferroviaria.pasos_a_nivel
-     where ramal in (${sql.join(ramales)})`.execute(trx);
+    select p.ramal, p.km::text as km, coalesce(d.texto_del_anexo, p.denominacion) as denominacion, p.sin_dato,
+           p.pagina, p.fila, p.importacion_id::text as importacion_id
+      from red_ferroviaria.pasos_a_nivel p
+      left join red_ferroviaria.datos_fijos_completados_de_pasos d
+        on d.paso_a_nivel_id = p.id and d.campo = 'denominacion'
+     where p.ramal in (${sql.join(ramales)})`.execute(trx);
   return new Map(
     rows.map((f) => [
+      // La clave lleva la denominación que imprimió el anexo, no la completada después (T1-162): así una nueva carga
+      // del mismo anexo sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
       claveDePaso({
         ramal: f.ramal,
         km: Number(f.km),
