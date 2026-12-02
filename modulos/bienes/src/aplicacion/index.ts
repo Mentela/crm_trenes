@@ -5,6 +5,7 @@ export type { DatosDeBien, EntradaDeBien } from "../dominio/bienes.ts";
 export * from "./anexos.ts";
 export * from "./bienes.ts";
 export * from "./capa.ts";
+export * from "./fotos.ts";
 export * from "./informeConjunto.ts";
 export * from "./informesConjuntos.ts";
 export * from "./inventarioInicial.ts";

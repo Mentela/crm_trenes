@@ -5,10 +5,20 @@
 /** De lectura (formularios, informes, expedientes, hasta ~1200 px) o completo (tablas, mapas, tableros). */
 export type Ancho = "lectura" | "completo";
 
+/** El tramo que una ruta suma a las migas; una función si depende de los parámetros (el nombre del módulo). */
+export type TramoDeMiga = string | ((params: Record<string, string>) => string | undefined);
+
+/**
+ * Una página del mismo módulo de la que cuelga la ruta: su ruta completa (con `$parametro`, `/modulos/sucesos/$id`) y
+ * su tramo. El router la registra como hermana, así que no aparece entre las coincidencias (T1-160).
+ */
+export type PaginaAntecesora = { ruta: string; miga: TramoDeMiga };
+
 /** Lo que una ruta declara en `staticData`. */
 export type DeclaracionDeRuta = {
-  /** El tramo que la ruta suma a las migas; una función si depende de los parámetros (el nombre del módulo). */
-  miga?: string | ((params: Record<string, string>) => string | undefined);
+  miga?: TramoDeMiga;
+  /** Las páginas de las que cuelga, de la más cercana al módulo a la más cercana a esta. */
+  antecesoras?: readonly PaginaAntecesora[];
   ancho?: Ancho;
 };
 
@@ -30,9 +40,27 @@ export const MIGA_NO_ENCONTRADA = "Página no encontrada";
 
 const normalizar = (ruta: string) => (ruta.length > 1 ? ruta.replace(/\/+$/, "") : ruta);
 
-function textoDeMiga(c: Coincidencia): string | undefined {
-  const { miga } = c.declaracion;
-  return typeof miga === "function" ? miga(c.params) : miga;
+function textoDeTramo(miga: TramoDeMiga | undefined, params: Record<string, string>): string | undefined {
+  return typeof miga === "function" ? miga(params) : miga;
+}
+
+/** La dirección de una ruta con sus parámetros puestos; sin alguno de ellos, ninguna (no se enlaza a medias). */
+function direccionDeRuta(ruta: string, params: Record<string, string>): string | undefined {
+  const tramos = ruta.split("/").map((tramo) => {
+    if (!tramo.startsWith("$")) return tramo;
+    const valor = params[tramo.slice(1)];
+    return valor ? encodeURIComponent(valor) : undefined;
+  });
+  return tramos.includes(undefined) ? undefined : normalizar(tramos.join("/"));
+}
+
+/** Los tramos de las páginas de las que cuelga la coincidencia, con enlace; se omite el que no da texto. */
+function tramosAntecesores(c: Coincidencia): Miga[] {
+  return (c.declaracion.antecesoras ?? []).flatMap((antecesora) => {
+    const texto = textoDeTramo(antecesora.miga, c.params);
+    const href = direccionDeRuta(antecesora.ruta, c.params);
+    return texto && href ? [{ texto, href }] : [];
+  });
 }
 
 /** «Alcance › Módulo › Pantalla»: el alcance lleva al panorama y el último tramo es la página actual, sin enlace. */
@@ -46,13 +74,14 @@ export function migasDeRuta(coincidencias: readonly Coincidencia[], alcance = AL
 
   const migas: Miga[] = [inicio];
   for (const c of coincidencias) {
-    const texto = textoDeMiga(c);
+    const texto = textoDeTramo(c.declaracion.miga, c.params);
     if (!texto) continue;
     const href = normalizar(c.pathname);
     // La portada de un módulo montado (ruta `/` de sus páginas, ADR 0010) comparte camino con el módulo: su tramo
     // reemplaza al del módulo en lugar de repetir la misma dirección.
     if (migas.length > 1 && migas.at(-1)?.href === href) migas.pop();
-    migas.push({ texto, href });
+    // Una página que cuelga de otra del módulo (el expediente, del detalle del suceso) pasa por ella (T1-160).
+    migas.push(...tramosAntecesores(c), { texto, href });
   }
   const ultima = migas.at(-1);
   if (ultima) migas[migas.length - 1] = { texto: ultima.texto };

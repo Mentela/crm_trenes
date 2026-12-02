@@ -6,6 +6,7 @@
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario autenticado y exige su alcance
 // sobre la línea y el ramal; la lectura y la edición cargan el bien y llaman `exigir` antes de tocarlo; la edición
 // nunca cambia la empresa y exige también la ubicación nueva; los listados filtran el alcance en SQL.
+import type { Almacen } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, type Insertable, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -39,6 +40,16 @@ export type DependenciasDeBienes = {
   consultasDeRed: ConsultasDeRed;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
   reloj?: Reloj;
+  /**
+   * Almacén con bloqueo de objetos donde quedan las fotos de las observaciones (`crearAlmacen` de @crm/archivos;
+   * T1-135). Sin él, cargar una foto responde 503 `almacen-no-configurado`.
+   */
+  almacen?: Almacen;
+  /**
+   * Tamaño máximo de una foto, en bytes (la API pasa `configuracion.archivos.tamanoMaximo`, T1-136): valida cada foto y
+   * acota el cuerpo de las rutas que las cargan. Sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
+   */
+  tamanoMaximoDeArchivo?: number;
 };
 
 /** Un bien en una de sus versiones: la vigente o la que regía a una fecha. */
