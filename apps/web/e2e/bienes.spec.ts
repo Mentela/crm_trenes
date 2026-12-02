@@ -43,6 +43,8 @@ const filaDe = (page: Page, tabla: string, texto: string) =>
   page.getByRole("table", { name: tabla }).getByRole("row").filter({ hasText: texto });
 
 const PUENTE = "Puente ferroviario sobre arroyo Las Garzas";
+/** El bien sintético ubicado por ramal y km fuera de todo tramo del anexo I (api-bienes-falsa.ts). */
+const TERRAPLEN = "Terraplén de un desvío fuera del anexo I";
 
 /** El relevamiento sintético del puente, como lo mandará el formulario de alta (contrato 6.1.1 a 6.1.6). */
 const RELEVAMIENTO_DEL_PUENTE = {
@@ -182,4 +184,53 @@ test("si la API de bienes no responde, el inventario lo dice y deja reintentar",
   await expect(filaDe(page, "Inventario de bienes", PUENTE)).toHaveCount(1);
   expect(api.pedidos.some((p) => p.ruta === "/bienes/inventario")).toBe(true);
   await sinViolacionesDeAxe(page);
+});
+
+test("REQ-BIE-008: un bien fuera de la concesión se ve en la capa como un rombo en su km, con su nombre accesible", async ({
+  page,
+}) => {
+  const { token } = await ingresarComo(page, "concesionario");
+  await page.goto("/modulos/bienes/capa");
+  await expect(titulo(page)).toHaveText("Capa geográfica de bienes");
+
+  // La API de prueba lo responde como la real (modulos/bienes/src/aplicacion/capa.ts): sin tramo ni situación.
+  const capa = await page.evaluate(async (token) => {
+    const respuesta = await fetch("/api/bienes/capa", { headers: { authorization: `Bearer ${token}` } });
+    return (await respuesta.json()) as { bienes: Record<string, unknown>[] };
+  }, token);
+  expect(capa.bienes.find((b) => b.descripcion === TERRAPLEN)).toMatchObject({
+    ramal: "c12",
+    km: 45.3,
+    tramo: null,
+    situacion: null,
+    estado: "fuera_de_la_concesion",
+  });
+
+  // El terraplén del ramal C12 no cae en ningún tramo del anexo I: la tira lo dice en palabras, con su km.
+  const tira = page.getByRole("img", { name: /^Ramal C12 de Belgrano/ });
+  await expect(tira).toHaveAccessibleName(
+    "Ramal C12 de Belgrano, del km 45,300 al 45,300: km 45,300 fuera de la concesión (1 bien)",
+  );
+  // El estado se reconoce por la marca además del color (WCAG 1.4.1): un rombo en el km, sin rango, a la vista.
+  const rombo = tira.locator(".capa__tramo--fuera_de_la_concesion");
+  await expect(rombo).toHaveCount(1);
+  await expect(rombo).toHaveClass(/capa__marca--rombo/);
+  await expect(rombo).toBeVisible();
+  const giro = await rombo.evaluate((el) => {
+    const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+    return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+  });
+  expect(giro).toBe(45);
+  await expect(page.getByRole("list", { name: "Estados del tramo" })).toContainText("Fuera de la concesión");
+
+  // En la tabla: un punto en el km, sin tramo, fuera del anexo I.
+  const fila = filaDe(page, "Tramos y bienes", TERRAPLEN);
+  await expect(fila).toHaveCount(1);
+  await expect(fila).toContainText("C12");
+  await expect(fila).toContainText("km 45,300");
+  await expect(fila).toContainText("Fuera de la concesión");
+  await expect(fila).toContainText("Fuera del anexo I");
+  await expect(fila).toContainText(`${TERRAPLEN} · km 45,300`);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
 });
