@@ -29,8 +29,9 @@ export const erroresDeEscrituraDeObservaciones = {
   403: problema("Ningún rol permite escribir"),
   404: problema("El bien o la observación están fuera del alcance del usuario"),
   422: problema(
-    "No cumple con las reglas de la observación (todas las faltas en `errores`), el bien no es transferido, o el " +
-      "informe inicial de su línea ya se cerró (contrato 6.3.5)",
+    "No cumple con las reglas de la observación (todas las faltas en `errores`, también las del archivo de cada " +
+      "foto o pasar el tope de fotos), la huella que mandó el cliente no es la del archivo (`huella-no-coincide`), " +
+      "el bien no es transferido, o el informe inicial de su línea ya se cerró (contrato 6.3.5)",
   ),
 } as const;
 
@@ -38,7 +39,17 @@ const fotoDeEntrada = {
   type: "object",
   additionalProperties: false,
   properties: {
-    huella: textoONulo(64, "SHA-256 del archivo de la foto, en hexadecimal"),
+    // T1-135: el cuerpo entero lo acota el `bodyLimit` de la ruta (el tamaño máximo de un archivo en base64).
+    contenido: {
+      type: ["string", "null"],
+      contentEncoding: "base64",
+      description: "El archivo de la foto en base64 (JPEG o PNG): el servidor calcula su SHA-256",
+    },
+    tipo: textoONulo(100, "Tipo del archivo: image/jpeg o image/png (se coteja con el contenido)"),
+    huella: textoONulo(
+      64,
+      "Opcional: la SHA-256 que calculó el cliente, en hexadecimal. Si no coincide con la del servidor, 422",
+    ),
     nombre: textoONulo(300, "Nombre del archivo"),
     autor: textoONulo(300, "Quién tomó la foto"),
     capturadaEn: textoONulo(40, "Hora de captura (no la de carga), ISO 8601 con zona horaria"),

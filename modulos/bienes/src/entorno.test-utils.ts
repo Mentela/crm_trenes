@@ -3,6 +3,8 @@
 // `@crm/red`; la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`. `ConsultasDeRed` es una implementación en memoria de la interfaz (ADR 0009 §2): el dueño
 // prueba la suya contra la base.
 import path from "node:path";
+import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
@@ -228,12 +230,32 @@ function normalizar(error: unknown): unknown {
 }
 
 /**
+ * T1-135: un almacén con bloqueo de objetos sobre el MinIO real de `@crm/archivos/pruebas` (ADR 0006: nunca mocks),
+ * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos.
+ */
+export async function levantarAlmacenDePrueba(): Promise<{ almacen: Almacen; detener(): Promise<void> }> {
+  const s3 = await levantarS3DePrueba();
+  const almacen = crearAlmacen(
+    configuracionDesdeEntorno({
+      ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+      ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+      ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+      ARCHIVOS_S3_BUCKET: "crm-pruebas-bienes",
+      ARCHIVOS_RETENCION_DIAS: "1",
+    }),
+  );
+  await almacen.prepararBucket();
+  return { almacen, detener: () => s3.detener() };
+}
+
+/**
  * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
- * red de mentira, si el test necesita otra (por omisión, `TRAMOS`).
+ * red de mentira, si el test necesita otra (por omisión, `TRAMOS`). `almacen` y `tamanoMaximoDeArchivo`: los del
+ * módulo (T1-135); sin almacén, cargar fotos da 503.
  */
 export async function prepararEntorno(
   inicio = "2027-03-01T12:00:00-03:00",
-  opciones: { tramos?: readonly TramoDePrueba[] } = {},
+  opciones: { tramos?: readonly TramoDePrueba[]; almacen?: Almacen; tamanoMaximoDeArchivo?: number } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
@@ -256,7 +278,13 @@ export async function prepararEntorno(
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
-  const dependencias: DependenciasDeBienes = { db, consultasDeRed: red.implementacion, reloj };
+  const dependencias: DependenciasDeBienes = {
+    db,
+    consultasDeRed: red.implementacion,
+    reloj,
+    ...(opciones.almacen ? { almacen: opciones.almacen } : {}),
+    ...(opciones.tamanoMaximoDeArchivo ? { tamanoMaximoDeArchivo: opciones.tamanoMaximoDeArchivo } : {}),
+  };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {

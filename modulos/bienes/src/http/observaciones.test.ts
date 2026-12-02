@@ -2,26 +2,53 @@
 // 6.1.3, 6.1.5 y 6.3.5) contra PostgreSQL real (ADR 0006), con `fastify.inject`: una observación por bien con texto,
 // fotos (huella SHA-256, autor y hora de captura) y el dato del anexo que contradice; el bien queda «en discrepancia»;
 // cerrado el informe inicial de la línea, una observación nueva se rechaza. Autorización a través del bien, auditoría,
-// outbox y OpenAPI.
+// outbox y OpenAPI. T1-135: cada foto llega con su archivo, que queda en el almacén (MinIO real) con la huella que
+// calcula el servidor; primero se registra la intención en la base y después se sube.
+import { createHash } from "node:crypto";
+import type { Almacen } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
+let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
+
+/** Las claves que recibió `subir`, y si tiene que fallar (como un S3 caído). */
+const almacenDePrueba = { subidas: [] as string[], fallar: false };
+
+/** El almacén del módulo: el de MinIO, con un registro de lo que se sube y la opción de que la subida falle. */
+const almacen: Almacen = {
+  prepararBucket: () => (real as NonNullable<typeof real>).almacen.prepararBucket(),
+  async subir(entrada) {
+    almacenDePrueba.subidas.push(entrada.clave);
+    if (almacenDePrueba.fallar) throw new Error("El S3 no responde");
+    return (real as NonNullable<typeof real>).almacen.subir(entrada);
+  },
+  leer: (referencia) => (real as NonNullable<typeof real>).almacen.leer(referencia),
+  urlFirmada: (referencia) => (real as NonNullable<typeof real>).almacen.urlFirmada(referencia),
+};
 
 beforeAll(async () => {
-  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00");
+  real = await levantarAlmacenDePrueba();
+  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00", { almacen });
 });
 
-afterAll(() => entorno?.cerrar());
+afterAll(async () => {
+  await entorno?.cerrar();
+  await real?.detener();
+});
 
 const INVENTARIO = "/bienes/inventario";
 const RELEVAMIENTOS = "/bienes/relevamientos";
 const OBSERVACIONES = "/bienes/observaciones";
 const INFORMES = "/bienes/informes-conjuntos";
 
-const huella = (letra: string) => letra.repeat(64);
+/** Una foto JPEG (empieza con la firma del formato) distinta para cada letra. */
+const jpeg = (letra: string) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(`foto ${letra}`)]);
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+/** La SHA-256 del archivo de la foto: la que calcula el servidor. */
+const huella = (letra: string) => createHash("sha256").update(jpeg(letra)).digest("hex");
 
 async function pedir(usuario: Usuario | null, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
   return entorno.app.inject({
@@ -47,7 +74,8 @@ async function bien(cambios: Record<string, unknown> = {}, usuario: Usuario = US
 }
 
 const foto = (letra: string, cambios: Record<string, unknown> = {}) => ({
-  huella: huella(letra),
+  tipo: "image/jpeg",
+  contenido: base64(jpeg(letra)),
   nombre: `foto-${letra}.jpg`,
   autor: "Ana Pérez (concesionario)",
   capturadaEn: "2027-03-09T10:30:00-03:00",
@@ -130,20 +158,67 @@ describe("alta de una observación", () => {
     expect(leida.statusCode, leida.body).toBe(200);
     expect(leida.json()).toEqual(observacion);
 
+    // T1-135: la foto quedó en el almacén, en la clave de su intención de carga, con la huella del servidor.
+    const [fila] = await entorno.dbAdmin
+      .selectFrom("bienes.fotos_de_observacion")
+      .select(["archivo_clave", "archivo_version", "tipo", "tamano", "estado", "huella"])
+      .where("observacion_id", "=", observacion.id)
+      .execute();
+    expect(fila).toEqual({
+      archivo_clave: `bienes/concesionaria/observaciones/${observacion.id}/fotos/${observacion.fotos[0].id}.jpg`,
+      archivo_version: expect.any(String),
+      tipo: "image/jpeg",
+      tamano: String(jpeg("a").length),
+      estado: "guardada",
+      huella: huella("a"),
+    });
+    const guardado = await almacen.leer({ clave: String(fila?.archivo_clave), version: String(fila?.archivo_version) });
+    expect(guardado.huella).toBe(huella("a"));
+    expect(Buffer.from(guardado.contenido)).toEqual(Buffer.from(jpeg("a")));
+
+    // Primero la base (la observación y la intención de carga, auditadas), después el almacén y su registro.
+    const sinFotos = { ...observacion, fotos: [] };
     expect(await auditados(observacion.id)).toEqual([
-      { accion: "crear", actor: "usuario:u-concesionario", antes: null, despues: observacion },
-    ]);
-    expect(await eventos(observacion.id)).toEqual([
       {
-        tipo: "bienes.observacion-registrada",
+        accion: "crear",
+        actor: "usuario:u-concesionario",
+        antes: null,
+        despues: {
+          ...sinFotos,
+          fotosPendientes: [
+            {
+              id: observacion.fotos[0].id,
+              clave: fila?.archivo_clave,
+              huella: huella("a"),
+              tipo: "image/jpeg",
+              tamano: jpeg("a").length,
+            },
+          ],
+        },
+      },
+      {
+        accion: "guardar-fotos",
+        actor: "usuario:u-concesionario",
+        antes: sinFotos,
+        despues: { ...observacion, versiones: [{ id: observacion.fotos[0].id, version: fila?.archivo_version }] },
+      },
+    ]);
+    const datos = {
+      observacionId: observacion.id,
+      bienId,
+      empresaId: "concesionaria",
+      texto: observacion.texto,
+      datoDelAnexo: { campo: "estado", valor: "Bueno" },
+      pideDesafectacion: true,
+      autor: "usuario:u-concesionario",
+    };
+    expect(await eventos(observacion.id)).toEqual([
+      { tipo: "bienes.observacion-registrada", version: 1, datos: { ...datos, fotos: [] } },
+      {
+        tipo: "bienes.observacion-ampliada",
         version: 1,
         datos: {
-          observacionId: observacion.id,
-          bienId,
-          empresaId: "concesionaria",
-          texto: observacion.texto,
-          datoDelAnexo: { campo: "estado", valor: "Bueno" },
-          pideDesafectacion: true,
+          ...datos,
           fotos: [
             {
               huella: huella("a"),
@@ -152,22 +227,22 @@ describe("alta de una observación", () => {
               capturadaEn: "2027-03-09T13:30:00.000Z",
             },
           ],
-          autor: "usuario:u-concesionario",
         },
       },
     ]);
   });
 
-  it("REQ-BIE-005: sin texto ni dato del anexo, o con una foto sin huella, no se guarda; un bien que no es transferido no se observa", async () => {
+  it("REQ-BIE-005: sin texto ni dato del anexo, o con una foto sin archivo, no se guarda; un bien que no es transferido no se observa", async () => {
     const { id: bienId } = await bien();
+    const subidas = almacenDePrueba.subidas.length;
     const incompleta = await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, {
       bienId,
       texto: "  ",
-      fotos: [foto("b", { huella: "no-es-una-huella", capturadaEn: "2027-03-11T10:00:00-03:00" })],
+      fotos: [foto("b", { contenido: null, capturadaEn: "2027-03-11T10:00:00-03:00" })],
     });
     expect(incompleta.statusCode).toBe(422);
     expect(incompleta.json()).toMatchObject({ codigo: "observacion-invalida" });
-    expect(campos(incompleta)).toEqual(["texto", "datoDelAnexo", "fotos/0/huella", "fotos/0/capturadaEn"]);
+    expect(campos(incompleta)).toEqual(["texto", "datoDelAnexo", "fotos/0/contenido", "fotos/0/capturadaEn"]);
 
     const { id: incorporado } = await bien({ clase: "incorporado" });
     const otraClase = await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(incorporado));
@@ -178,6 +253,7 @@ describe("alta de una observación", () => {
       entorno.dbAdmin,
     );
     expect(rows).toEqual([{ n: 0 }]);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas);
   });
 
   it("REQ-BIE-005: se suman fotos a una observación hasta el cierre, sin repetir una foto", async () => {
@@ -193,19 +269,25 @@ describe("alta de una observación", () => {
       [huella("a"), "usuario:u-concesionario"],
       [huella("c"), "usuario:u-colega"],
     ]);
+    // La misma foto con otro nombre: la huella del servidor es la misma, y no llega al almacén.
+    const subidas = almacenDePrueba.subidas.length;
     const repetida = await pedir(USUARIOS.colega, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
-      fotos: [foto("a")],
+      fotos: [foto("a", { nombre: "copia.jpg" })],
     });
     expect(repetida.statusCode).toBe(422);
     expect(campos(repetida)).toEqual(["fotos/0/huella"]);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas);
 
     const registros = await auditados(observacion.id);
     expect(registros.map((r) => [r.accion, r.actor])).toEqual([
       ["crear", "usuario:u-concesionario"],
-      ["modificar", "usuario:u-colega"],
+      ["guardar-fotos", "usuario:u-concesionario"],
+      ["registrar-carga-de-fotos", "usuario:u-colega"],
+      ["guardar-fotos", "usuario:u-colega"],
     ]);
     expect((await eventos(observacion.id)).map((e) => [e.tipo, (e.datos.fotos as unknown[]).length])).toEqual([
-      ["bienes.observacion-registrada", 1],
+      ["bienes.observacion-registrada", 0],
+      ["bienes.observacion-ampliada", 1],
       ["bienes.observacion-ampliada", 1],
     ]);
   });
@@ -338,7 +420,8 @@ describe("autorización a través del bien", () => {
     expect(fotos.statusCode).toBe(404);
     const alta = await pedir(USUARIOS.otraEmpresa, "POST", OBSERVACIONES, pedido(bienId, { fotos: [foto("g")] }));
     expect(alta.statusCode).toBe(404);
-    expect(await auditados(observacion.id)).toHaveLength(1);
+    // Solo lo del alta (T1-135: la observación y después la foto guardada).
+    expect((await auditados(observacion.id)).map((r) => r.accion)).toEqual(["crear", "guardar-fotos"]);
   });
 
   it("REQ-BIE-005: un usuario de otra empresa con alcance sobre los bienes de la concesionaria no suma fotos a una observación", async () => {
@@ -350,8 +433,12 @@ describe("autorización a través del bien", () => {
     expect(fotos.statusCode).toBe(404);
     const leida = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}/${observacion.id}`);
     expect(leida.json()).toEqual(observacion);
-    expect(await auditados(observacion.id)).toHaveLength(1);
-    expect(await eventos(observacion.id)).toHaveLength(1);
+    // Solo lo del alta (T1-135: la observación y después la foto guardada).
+    expect((await auditados(observacion.id)).map((r) => r.accion)).toEqual(["crear", "guardar-fotos"]);
+    expect((await eventos(observacion.id)).map((e) => e.tipo)).toEqual([
+      "bienes.observacion-registrada",
+      "bienes.observacion-ampliada",
+    ]);
   });
 
   it("REQ-BIE-005: el listado filtra el alcance en la consulta: un subcontratista del C-3 no ve lo del C-14, y la CNRT solo lee", async () => {
@@ -379,5 +466,325 @@ describe("autorización a través del bien", () => {
     expect(Object.keys(documento.paths[OBSERVACIONES] ?? {})).toEqual(["get", "post"]);
     expect(Object.keys(documento.paths[`${OBSERVACIONES}/{id}`] ?? {})).toEqual(["get"]);
     expect(Object.keys(documento.paths[`${OBSERVACIONES}/{id}/fotos`] ?? {})).toEqual(["post"]);
+  });
+});
+
+async function filasDeFotos(observacionId: string) {
+  return entorno.dbAdmin
+    .selectFrom("bienes.fotos_de_observacion")
+    .select(["id", "estado", "archivo_clave", "archivo_version", "huella"])
+    .where("observacion_id", "=", observacionId)
+    .orderBy("secuencia")
+    .execute();
+}
+
+describe("el archivo de las fotos (T1-135)", () => {
+  /** Una foto con otro contenido y tipo, armada a mano. */
+  const conArchivo = (bytes: Uint8Array, tipo: string, nombre = "otra.jpg") => ({
+    ...foto("x", { nombre }),
+    tipo,
+    contenido: base64(bytes),
+  });
+
+  it("REQ-BIE-005: la huella guardada es el SHA-256 del contenido subido; la del cliente es opcional y, si viene, tiene que coincidir", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from("plano del andén")]);
+    const huellaDelPng = createHash("sha256").update(png).digest("hex");
+    const { id: bienId } = await bien();
+    const observacion = await observar(
+      pedido(bienId, {
+        fotos: [foto("h", { huella: huella("h").toUpperCase() }), conArchivo(png, "image/png", "plano.png")],
+      }),
+    );
+    expect(observacion.fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("h"), huellaDelPng]);
+    const filas = await filasDeFotos(observacion.id);
+    expect(filas.map((f) => [f.estado, f.archivo_clave?.endsWith(".png")])).toEqual([
+      ["guardada", false],
+      ["guardada", true],
+    ]);
+    for (const fila of filas) {
+      const leido = await almacen.leer({ clave: String(fila.archivo_clave), version: String(fila.archivo_version) });
+      expect(createHash("sha256").update(leido.contenido).digest("hex")).toBe(fila.huella);
+    }
+  });
+
+  it("REQ-BIE-005: una huella del cliente distinta da 422 y no se registra ni se sube nada", async () => {
+    const { id: bienId } = await bien();
+    const subidas = almacenDePrueba.subidas.length;
+    const distinta = await pedir(
+      USUARIOS.concesionario,
+      "POST",
+      OBSERVACIONES,
+      pedido(bienId, { fotos: [foto("i"), foto("j", { huella: huella("k") })] }),
+    );
+    expect(distinta.statusCode, distinta.body).toBe(422);
+    expect(distinta.json()).toMatchObject({ codigo: "huella-no-coincide" });
+    expect(campos(distinta)).toEqual(["fotos/1/huella"]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from bienes.observaciones where bien_id = ${bienId}`.execute(entorno.dbAdmin);
+    expect(rows).toEqual([{ n: 0 }]);
+
+    const observacion = await observar(pedido(bienId));
+    const alSumar = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("l", { huella: "no-es-una-huella" })],
+    });
+    expect(alSumar.statusCode, alSumar.body).toBe(422);
+    expect(alSumar.json()).toMatchObject({ codigo: "huella-no-coincide" });
+    expect(await filasDeFotos(observacion.id)).toHaveLength(1);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas + 1);
+  });
+
+  it("REQ-BIE-005: un PDF o un ejecutable con tipo image/jpeg, o un tipo que no es de imagen, dan 422 sin subir nada", async () => {
+    const { id: bienId } = await bien();
+    const subidas = almacenDePrueba.subidas.length;
+    const pdf = new Uint8Array([...Buffer.from("%PDF-1.7\n")]);
+    const ejecutable = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, ...Buffer.from("This program")]);
+    const respuesta = await pedir(
+      USUARIOS.concesionario,
+      "POST",
+      OBSERVACIONES,
+      pedido(bienId, {
+        fotos: [
+          conArchivo(pdf, "image/jpeg", "a.jpg"),
+          conArchivo(ejecutable, "image/jpeg", "b.jpg"),
+          conArchivo(pdf, "application/pdf", "c.pdf"),
+          foto("m", { contenido: "esto no es base64!" }),
+        ],
+      }),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(422);
+    expect(respuesta.json()).toMatchObject({ codigo: "observacion-invalida" });
+    expect(campos(respuesta)).toEqual(["fotos/0/contenido", "fotos/1/contenido", "fotos/2/tipo", "fotos/3/contenido"]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from bienes.observaciones where bien_id = ${bienId}`.execute(entorno.dbAdmin);
+    expect(rows).toEqual([{ n: 0 }]);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas);
+  });
+
+  it("REQ-BIE-005: si la subida falla, la foto queda pendiente, sin versión del almacén, y no sale en la observación", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    almacenDePrueba.fallar = true;
+    try {
+      const fallida = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+        fotos: [foto("n")],
+      });
+      expect(fallida.statusCode, fallida.body).toBe(502);
+      expect(fallida.json()).toMatchObject({ codigo: "foto-no-subida" });
+      expect(fallida.body).not.toContain("S3 no responde");
+
+      // En el alta: la observación queda registrada, sin la foto que no se subió.
+      const { id: otroBien } = await bien();
+      const alta = await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(otroBien, { fotos: [foto("o")] }));
+      expect(alta.statusCode, alta.body).toBe(502);
+      const listado = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}?bienId=${otroBien}`);
+      expect(listado.json().observaciones.map((o: { fotos: unknown[] }) => o.fotos)).toEqual([[]]);
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    const filas = await filasDeFotos(observacion.id);
+    expect(filas.map((f) => [f.huella, f.estado, f.archivo_version])).toEqual([
+      [huella("a"), "guardada", expect.any(String)],
+      [huella("n"), "pendiente", null],
+    ]);
+    expect(almacenDePrueba.subidas).toContain(filas[1]?.archivo_clave);
+    const leida = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}/${observacion.id}`);
+    expect(leida.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("a")]);
+    // La intención quedó auditada; la foto no se publicó.
+    expect((await auditados(observacion.id)).map((r) => r.accion)).toEqual([
+      "crear",
+      "guardar-fotos",
+      "registrar-carga-de-fotos",
+    ]);
+    expect((await eventos(observacion.id)).map((e) => e.tipo)).toEqual([
+      "bienes.observacion-registrada",
+      "bienes.observacion-ampliada",
+    ]);
+
+    // La pendiente cuenta como foto cargada: la misma foto no se vuelve a registrar.
+    const otraVez = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("n")],
+    });
+    expect(otraVez.statusCode).toBe(422);
+    expect(campos(otraVez)).toEqual(["fotos/0/huella"]);
+  });
+
+  it("REQ-BIE-005: si falla la subida en el alta, el 502 nombra la observación que quedó registrada (Location y detalle)", async () => {
+    const { id: bienId } = await bien();
+    almacenDePrueba.fallar = true;
+    let alta: Awaited<ReturnType<typeof pedir>>;
+    try {
+      alta = await pedir(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(bienId, { fotos: [foto("t")] }));
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    expect(alta.statusCode, alta.body).toBe(502);
+    expect(alta.json()).toMatchObject({ codigo: "foto-no-subida" });
+    const listado = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}?bienId=${bienId}`);
+    const [registrada] = listado.json().observaciones as { id: string; fotos: unknown[] }[];
+    expect(registrada?.fotos).toEqual([]);
+    expect(alta.headers.location).toBe(`${OBSERVACIONES}/${registrada?.id}`);
+    expect(alta.json().detail).toContain(String(registrada?.id));
+    // Con la observación que nombra el error, la foto se suma ahí en vez de repetir el alta.
+    const sumada = await pedir(USUARIOS.concesionario, "POST", `${alta.headers.location}/fotos`, {
+      fotos: [foto("u")],
+    });
+    expect(sumada.statusCode, sumada.body).toBe(200);
+    expect(sumada.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("u")]);
+  });
+
+  it("REQ-BIE-005: una pendiente que la conciliación marca fallida no ocupa la huella: la misma foto se vuelve a cargar", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    almacenDePrueba.fallar = true;
+    try {
+      const fallida = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+        fotos: [foto("s")],
+      });
+      expect(fallida.statusCode, fallida.body).toBe(502);
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    // La conciliación encuentra que el archivo no llegó al almacén y la marca fallida.
+    await entorno.dbAdmin
+      .updateTable("bienes.fotos_de_observacion")
+      .set({ estado: "fallida" })
+      .where("observacion_id", "=", observacion.id)
+      .where("estado", "=", "pendiente")
+      .execute();
+    const otraVez = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("s")],
+    });
+    expect(otraVez.statusCode, otraVez.body).toBe(200);
+    expect(otraVez.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("a"), huella("s")]);
+    const filas = await filasDeFotos(observacion.id);
+    expect(filas.map((f) => [f.huella, f.estado, f.archivo_version === null])).toEqual([
+      [huella("a"), "guardada", false],
+      [huella("s"), "fallida", true],
+      [huella("s"), "guardada", false],
+    ]);
+    expect(filas[1]?.archivo_clave).not.toBe(filas[2]?.archivo_clave);
+  });
+
+  it("REQ-BIE-005: hay un tope de fotos por pedido y por observación, y las pendientes cuentan para el tope", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    const tanda = (desde: number, cantidad: number) =>
+      Array.from({ length: cantidad }, (_, i) => foto(`tope-${desde + i}`));
+    const demasiadas = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: tanda(0, 11),
+    });
+    expect(demasiadas.statusCode, demasiadas.body).toBe(422);
+    expect(campos(demasiadas)).toEqual(["fotos"]);
+
+    // Cuatro tandas de diez que el almacén no guarda: 41 fotos contando la del alta, 40 pendientes.
+    almacenDePrueba.fallar = true;
+    try {
+      for (let i = 0; i < 4; i++) {
+        const tandaFallida = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+          fotos: tanda(10 * (i + 1), 10),
+        });
+        expect(tandaFallida.statusCode, tandaFallida.body).toBe(502);
+      }
+    } finally {
+      almacenDePrueba.fallar = false;
+    }
+    const subidas = almacenDePrueba.subidas.length;
+    const pasada = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: tanda(100, 10),
+    });
+    expect(pasada.statusCode, pasada.body).toBe(422);
+    expect(campos(pasada)).toEqual(["fotos"]);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas);
+    const justa = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: tanda(200, 9),
+    });
+    expect(justa.statusCode, justa.body).toBe(200);
+    expect(justa.json().fotos).toHaveLength(10);
+    expect(await filasDeFotos(observacion.id)).toHaveLength(50);
+  });
+
+  it("REQ-BIE-005: un pedido sin permiso o sobre una observación de otra empresa no llega al almacén", async () => {
+    const { id: bienId } = await bien();
+    const observacion = await observar(pedido(bienId));
+    const subidas = almacenDePrueba.subidas.length;
+    for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.contratista]) {
+      const ajena = await pedir(usuario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, { fotos: [foto("p")] });
+      expect(ajena.statusCode, usuario.id).toBe(404);
+    }
+    const sinPermiso = await pedir(USUARIOS.cnrt, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
+      fotos: [foto("p")],
+    });
+    expect(sinPermiso.statusCode).toBe(403);
+    expect((await pedir(USUARIOS.cnrt, "POST", OBSERVACIONES, pedido(bienId, { fotos: [foto("p")] }))).statusCode).toBe(
+      403,
+    );
+    expect((await pedir(USUARIOS.otraEmpresa, "POST", OBSERVACIONES, pedido(bienId))).statusCode).toBe(404);
+    expect(almacenDePrueba.subidas).toHaveLength(subidas);
+    expect(await filasDeFotos(observacion.id)).toHaveLength(1);
+  });
+});
+
+describe("sin almacén y con un tamaño máximo bajo (T1-135)", () => {
+  const TAMANO_MAXIMO = 4096;
+  let sinAlmacen: Entorno;
+
+  beforeAll(async () => {
+    sinAlmacen = await prepararEntorno("2027-03-10T12:00:00-03:00", { tamanoMaximoDeArchivo: TAMANO_MAXIMO });
+  });
+
+  afterAll(() => sinAlmacen?.cerrar());
+
+  const pedirSinAlmacen = async (metodo: "POST" | "GET", url: string, cuerpo?: unknown) =>
+    sinAlmacen.app.inject({
+      method: metodo,
+      url,
+      headers: {
+        authorization: `Bearer ${await sinAlmacen.token(USUARIOS.concesionario)}`,
+        "content-type": "application/json",
+      },
+      ...(cuerpo === undefined ? {} : { payload: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo) }),
+    });
+
+  it("REQ-BIE-005: sin almacén, una observación con fotos y sumar fotos dan 503; sin fotos se sigue registrando", async () => {
+    const alta = await pedirSinAlmacen("POST", INVENTARIO, {
+      clase: "transferido",
+      linea: "belgrano",
+      tipo: "estacion",
+      descripcion: "Estación del km 20",
+      ramal: "c3",
+      km: 20,
+    });
+    expect(alta.statusCode, alta.body).toBe(201);
+    const bienId = alta.json().id;
+    const conFotos = await pedirSinAlmacen("POST", OBSERVACIONES, pedido(bienId));
+    expect(conFotos.statusCode, conFotos.body).toBe(503);
+    expect(conFotos.json()).toMatchObject({ codigo: "almacen-no-configurado" });
+    const sinFotos = await pedirSinAlmacen("POST", OBSERVACIONES, pedido(bienId, { fotos: [] }));
+    expect(sinFotos.statusCode, sinFotos.body).toBe(201);
+    const fotos = await pedirSinAlmacen("POST", `${OBSERVACIONES}/${sinFotos.json().id}/fotos`, {
+      fotos: [foto("q")],
+    });
+    expect(fotos.statusCode, fotos.body).toBe(503);
+    expect(fotos.json()).toMatchObject({ codigo: "almacen-no-configurado" });
+    const { rows } = await sql<{ observaciones: number; fotos: number }>`
+      select (select count(*)::int from bienes.observaciones) as observaciones,
+             (select count(*)::int from bienes.fotos_de_observacion) as fotos`.execute(sinAlmacen.dbAdmin);
+    expect(rows).toEqual([{ observaciones: 1, fotos: 0 }]);
+  });
+
+  it("REQ-BIE-005: el cuerpo se acota con el tamaño máximo inyectado: por encima, 413; por debajo, llega a la aplicación", async () => {
+    // base64 ocupa 4/3 de los bytes, más el margen para el resto del cuerpo (64 KiB).
+    const limite = Math.ceil(TAMANO_MAXIMO / 3) * 4 + 64 * 1024;
+    const cuerpo = (largo: number) => {
+      const base = JSON.stringify({ fotos: [{ ...foto("r"), contenido: "" }] });
+      return base.replace('"contenido":""', `"contenido":"${"A".repeat(largo - Buffer.byteLength(base))}"`);
+    };
+    const id = "obs_00000000-0000-4000-8000-000000000000";
+    const encima = await pedirSinAlmacen("POST", `${OBSERVACIONES}/${id}/fotos`, cuerpo(limite + 1));
+    expect(encima.statusCode, encima.body).toBe(413);
+    const debajo = await pedirSinAlmacen("POST", `${OBSERVACIONES}/${id}/fotos`, cuerpo(limite));
+    expect(debajo.statusCode, debajo.body).toBe(503);
+    const alta = await pedirSinAlmacen("POST", OBSERVACIONES, cuerpo(limite + 1));
+    expect(alta.statusCode, alta.body).toBe(413);
   });
 });

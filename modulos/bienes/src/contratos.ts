@@ -173,7 +173,9 @@ export type DatosAvisoDelInformeConjunto = {
 
 /**
  * Una observación del concesionario sobre el estado de un bien transferido (REQ-BIE-005; contrato 6.1.3 y 6.1.5), tal
- * como se publica. En `bienes.observacion-ampliada`, `fotos` son solo las que se sumaron.
+ * como se publica. En `bienes.observacion-ampliada`, `fotos` son solo las que se sumaron. Desde T1-135, el alta sale
+ * antes de subir las fotos (`fotos` vacío) y cada foto llega con `bienes.observacion-ampliada` cuando el almacén la
+ * guarda.
  */
 export type DatosObservacion = {
   observacionId: string;
