@@ -82,6 +82,31 @@ export const USUARIOS = {
     lineas: SIN_RESTRICCION,
     ramales: SIN_RESTRICCION,
   }),
+  /**
+   * T1-133: de la concesionaria, con el rol reservado y alcance también sobre otra empresa. El informe que cierra es
+   * el de su empresa: no lee ni audita ocupantes de la otra.
+   */
+  reservadoDosEmpresas: usuario("u-reservado-dos", "concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["concesionaria", "otra-concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /**
+   * T1-133: de otra empresa, con el rol reservado y alcance también sobre la concesionaria. Su token no pasa el
+   * verificador de `apps/api` (T1-86: los roles reservados son de la concesionaria); el caso de uso igual cierra solo
+   * el informe de su empresa.
+   */
+  reservadoOtraEmpresa: usuario("u-reservado-otra", "otra-concesionaria", ["concesionario", "datos_reservados"], {
+    empresas: ["otra-concesionaria", "concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
+  /** T1-133: un contratista de otra empresa con alcance de escritura sobre los bienes de la concesionaria. */
+  contratista: usuario("u-contratista", "contratista-sa", ["subcontratista"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
   /** Operador de pasajeros con alcance sobre lo de la concesionaria (otra empresa, rol operador). */
   operador: usuario("u-operador", "operador-pasajeros", ["operador"], {
     empresas: ["concesionaria"],

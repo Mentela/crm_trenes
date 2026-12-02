@@ -146,7 +146,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Plazo de vigencia (50 años) más 10 años; —
 - Criterio de aceptación: Sucesos, expedientes, evidencias y registros emitidos no se pueden borrar: la base rechaza el DELETE; cada uno lleva su fecha de conservación (fin de la concesión más 10 años) y la exportación completa en formato abierto los incluye con sus huellas verificables
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-017 · Colaborar con la JST sin omisiones
 
@@ -155,7 +155,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: A pedido de la autoridad; 10.000 UP por infracción al PRE (anexo IV 5.2)
 - Criterio de aceptación: La exportación del expediente de un suceso para una autoridad incluye todos sus documentos, evidencias con huella, comunicaciones e historial de auditoría; incluye los datos personales reservados solo si se registra la autoridad y el motivo del pedido, y queda auditada
 - Etapa: 1
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-SUC-018 · Parte diario de novedades a la CNRT
 

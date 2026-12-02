@@ -78,7 +78,8 @@ const EVIDENCIA = "Evidencia";
 const recursoDeLaEvidencia = (id: string) => `sucesos.evidencia/${id}`;
 const EXTENSIONES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
 
-function almacenDe(deps: DependenciasDeSucesos): Almacen {
+/** El almacén de evidencias; 503 si la API no lo tiene configurado. */
+export function almacenDeEvidencias(deps: DependenciasDeSucesos): Almacen {
   if (!deps.almacen) {
     throw new ErrorDeDominio({
       codigo: "almacen-no-configurado",
@@ -144,7 +145,7 @@ export async function registrarEvidencia(
   /** La medida del suceso que prueba (técnico 8.3.5; `registrarEvidenciaDeMedida`, T1-30). */
   opciones: { medidaId?: string } = {},
 ): Promise<Evidencia> {
-  const almacen = almacenDe(deps);
+  const almacen = almacenDeEvidencias(deps);
   await sucesoAutorizado(deps.db, usuario, "escribir", sucesoId);
   const ahora = ahoraDe(deps);
   const autor = textoONulo(entrada.autor) ?? actorDe(usuario);
@@ -270,7 +271,7 @@ export async function verificarExpediente(
   usuario: Usuario,
   sucesoId: string,
 ): Promise<VerificacionDelExpediente> {
-  const almacen = almacenDe(deps);
+  const almacen = almacenDeEvidencias(deps);
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
 
   const evidencias: VerificacionDelExpediente["evidencias"] = [];

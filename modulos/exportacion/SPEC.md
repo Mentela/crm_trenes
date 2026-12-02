@@ -11,8 +11,8 @@ El módulo no importa otros módulos ni lee tablas de otros esquemas. La lectura
 | Carpeta | Qué tiene |
 | --- | --- |
 | `src/dominio/` | Reglas puras con tests: estados y transiciones del pedido y la regla de cuatro ojos (`pedido.ts`); el evento, el trabajo y el esquema del payload (`eventos.ts`) |
-| `src/aplicacion/` | Casos de uso (T1-148 y T1-149): toda escritura, en una transacción que audita y publica el evento |
-| `src/http/` | `crearPluginDeExportacion(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-61); sin rutas todavía |
+| `src/aplicacion/` | Casos de uso: pedir, aprobar, rechazar, leer y listar (`pedidos.ts`, T1-148); el avance del trabajo llega con T1-149. Toda escritura, en una transacción que audita y publica el evento |
+| `src/http/` | `crearPluginDeExportacion(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-61), con las rutas del pedido (T1-148) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (T1-126); vacías por ahora |
 | `src/contratos.ts` | Lo único que puede importar otro paquete: el evento, su payload y su esquema, y el nombre del trabajo |
@@ -24,6 +24,20 @@ Sin pantallas por ahora (no hay `src/web`).
 - `crearPluginDeExportacion({ db })` (`@crm/exportacion/http`): `db` es el Kysely de la base única, con `crm_app`.
 - `suscriptores` y `tareas` (`@crm/exportacion/worker`): vacías.
 - `fuenteDeMigracionesExportacion` (`@crm/exportacion/migraciones`).
+
+## Rutas (T1-148)
+
+Todas exigen el rol `administracion` por nombre (`config.permiso: { rol: "administracion", accion, recurso: "exportacion.pedido" }`; el plugin de identidad responde 403 y audita cada uso) y el caso de uso lo vuelve a exigir con `tieneRol` y `rolPermite`, y rechaza además a un subcontratista, un operador o la CNRT. El usuario y la empresa salen siempre del token: un campo de más en el cuerpo se descarta. Un pedido de otra empresa (o un id que no existe o no es uuid) da 404.
+
+| Ruta | Qué hace | Respuestas |
+| --- | --- | --- |
+| `POST /exportacion/pedidos` | Pide: `{ incluyeReservados, motivo, alcance? }` (`alcance` solo `completa`). Queda en `pedido`, auditado (`pedir`); no publica ni encola nada | 201, 400, 401, 403, 422 |
+| `GET /exportacion/pedidos?estado=&despuesDe=&limite=` | Los pedidos de la empresa del usuario por id, de a páginas (`{ pedidos, siguiente }`); `estado=pedido`: los pendientes de aprobación | 200, 400, 401, 403 |
+| `GET /exportacion/pedidos/:id` | El pedido: alcance, reservados, motivo, estado, quién lo pidió y cuándo, quién lo resolvió y cuándo, el motivo del rechazo o de la falla y hasta cuándo se descarga. Para quien va a aprobar y para quien lo pidió. Sin el archivo (clave, versión, manifiesto: T1-149) | 200, 401, 403, 404 |
+| `POST /exportacion/pedidos/:id/aprobar` | Cuatro ojos: otra persona de la misma empresa (la comparación es por usuario, con `lower(btrim())` como la base; no por sesión). Bloquea el pedido (`for update`), lo pasa a `aprobado`, publica `exportacion.pedido-aprobado` `{ pedidoId }` y audita (`aprobar`), todo en una transacción | 200, 401, 403 (`cuatro-ojos`), 404, 409 |
+| `POST /exportacion/pedidos/:id/rechazar` | Igual, con `{ motivo }` obligatorio; no publica nada (`rechazar`) | 200, 400, 401, 403, 404, 409, 422 |
+
+Dos aprobaciones en paralelo del mismo pedido dejan una sola aprobación y una sola fila en el outbox: la segunda espera el bloqueo, ve el pedido ya aprobado y recibe 409. La auditoría guarda en `despues` el pedido, la empresa, el estado, quién resolvió y el motivo del rechazo; quién y cuándo, en el registro.
 
 ## Pedido de exportación (REQ-PLA-011)
 

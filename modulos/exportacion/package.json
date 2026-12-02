@@ -14,10 +14,15 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@crm/auditoria": "workspace:*",
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",
+    "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "fastify": "^5.12.8",
     "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@fastify/swagger": "9.9.5"
   }
 }

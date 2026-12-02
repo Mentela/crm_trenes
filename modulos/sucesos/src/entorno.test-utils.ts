@@ -104,6 +104,8 @@ export async function prepararEntorno(opciones: {
   conAlmacen?: boolean;
   /** Otra concesión (por ejemplo, con la empresa concesionaria); por omisión, `CONCESION`. */
   concesion?: DependenciasDeSucesos["concesion"];
+  /** La empresa del concesionario, la única cuyos usuarios pueden tener el rol `datos_reservados` (T1-86). */
+  empresaConcesionaria?: string;
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -148,7 +150,12 @@ export async function prepararEntorno(opciones: {
   });
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
   await app.register(identidad, {
-    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    verificar: crearVerificador({
+      emisor: emisor.emisor,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      ...(opciones.empresaConcesionaria ? { empresaConcesionaria: opciones.empresaConcesionaria } : {}),
+    }),
     auditarConsulta: async () => {},
   });
   await app.register(crearPluginDeSucesos(dependencias));
