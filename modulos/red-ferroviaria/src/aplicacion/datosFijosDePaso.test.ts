@@ -9,6 +9,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { asignarAutoridadVialDePaso } from "./autoridadVial.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
@@ -209,5 +210,119 @@ describe("completarDatosFijosDePasoANivel", () => {
     );
     expect([error.codigo, error.estado]).toEqual(["cambio-invalido", 422]);
     expect(await datosFijosCompletadosDelPasoANivel(base.db, { pasoANivelId: deBaja })).toEqual([]);
+  });
+});
+
+// Un extracto armado para estos casos, con páginas que el de Urquiza no usa: cuatro PaN de tipo «sin dato» para la
+// autoridad vial y uno sin denominación para la detección de duplicados (T1-162).
+const EXTRACTO = [
+  "pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3",
+  "60;1;U2;20,000;Calle Ituzaingó;Entre Ríos;Paso a nivel;;;;;",
+  "60;2;U2;21,000;Calle Pellegrini;Entre Ríos;Paso a nivel;;;;;",
+  "60;3;U2;22,000;Calle Mitre;Entre Ríos;Paso a nivel;;;;;",
+  "60;4;U2;23,000;Calle Rivadavia;Entre Ríos;Paso a nivel;;;;;",
+  "60;5;U2;24,000;;Entre Ríos;Paso a nivel;;;;;",
+].join("\n");
+
+const importarExtracto = (contenido: string, archivo = "u2-extracto.csv") =>
+  importarPasosANivel(
+    base.db,
+    { linea: "urquiza", archivo, contenido, vigenteDesde: "2026-01-01" },
+    ACTOR,
+    relojDel("2026-01-01"),
+  );
+
+const asignarAutoridad = (pasoANivelId: string) =>
+  asignarAutoridadVialDePaso(
+    base.db,
+    {
+      pasoANivelId,
+      nivel: "municipal",
+      nombre: "Municipalidad de Concordia",
+      vigenteDesde: "2026-02-01",
+      fundamento: "Relevamiento de autoridades viales",
+    },
+    ACTOR,
+    relojDel("2026-02-01"),
+  );
+
+describe("completarDatosFijosDePasoANivel con la autoridad vial y la nueva carga del anexo (T1-162)", () => {
+  beforeAll(async () => {
+    await importarExtracto(EXTRACTO);
+  });
+
+  it("REQ-RED-013: rechaza completar como peatonal un PaN con autoridad vial vigente (técnico 27.10.4); el tipo sigue «sin dato» y no queda nada escrito", async () => {
+    const { pasoANivelId } = await pasoEn("u2", 20);
+    await asignarAutoridad(pasoANivelId);
+    const antes = await completados();
+
+    const error = await errorDe(
+      completarDatosFijosDePasoANivel(base.db, { pasoANivelId, tipo: "peatonal", fundamento: FUNDAMENTO }, ACTOR),
+    );
+    expect([error.codigo, error.estado]).toEqual(["paso-a-nivel-invalido", 422]);
+    expect(error.errores?.map((e) => e.campo)).toEqual(["tipo"]);
+    expect(error.errores?.[0]?.mensaje).toMatch(/autoridad vial vigente/);
+    expect(await completados()).toBe(antes);
+    expect((await pasoEn("u2", 20)).tipo).toEqual({ sinDato: true, texto: "Paso a nivel" });
+  });
+
+  it("REQ-RED-013: completa como vehicular un PaN con autoridad vial vigente", async () => {
+    const { pasoANivelId } = await pasoEn("u2", 21);
+    await asignarAutoridad(pasoANivelId);
+    await completarDatosFijosDePasoANivel(base.db, { pasoANivelId, tipo: "vehicular", fundamento: FUNDAMENTO }, ACTOR);
+    expect((await pasoEn("u2", 21)).tipo).toBe("vehicular");
+  });
+
+  it("REQ-RED-013: completa como peatonal un PaN sin autoridad vial o con la autoridad vial ya cerrada", async () => {
+    const { pasoANivelId: sinAutoridad } = await pasoEn("u2", 22);
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId: sinAutoridad, tipo: "peatonal", fundamento: FUNDAMENTO },
+      ACTOR,
+    );
+    expect((await pasoEn("u2", 22)).tipo).toBe("peatonal");
+
+    // Una autoridad que rigió y ya no rige (la historia que puede traer una migración): no impide el tipo peatonal.
+    // Ningún caso de uso cierra la autoridad de un PaN vivo, por eso se inserta directo.
+    const { pasoANivelId: cerrada } = await pasoEn("u2", 23);
+    await sql`
+      insert into red_ferroviaria.autoridades_viales_de_pasos (paso_a_nivel_id, nivel, nombre, cambio_id, vigente_desde,
+             vigente_hasta)
+      values (${cerrada}::bigint, 'municipal', 'Municipalidad de Concordia', 1, '2026-01-01', '2026-02-01')`.execute(
+      base.db,
+    );
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId: cerrada, tipo: "peatonal", fundamento: FUNDAMENTO },
+      ACTOR,
+    );
+    expect((await pasoEn("u2", 23)).tipo).toBe("peatonal");
+  });
+
+  it("REQ-RED-013: completada la denominación «sin dato» de un PaN, una nueva carga del mismo anexo lo sigue dando por duplicado (por el texto que imprimió el anexo)", async () => {
+    const { pasoANivelId } = await pasoEn("u2", 24);
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId, denominacion: "Calle Urquiza", fundamento: FUNDAMENTO },
+      ACTOR,
+    );
+
+    // El mismo anexo en otra edición que numera las páginas distinto: las filas no coinciden y decide la clave.
+    const otraEdicion = EXTRACTO.replaceAll(/^60;/gm, "61;");
+    const { pasosNuevos, informe } = await importarExtracto(otraEdicion, "u2-extracto-2.csv");
+    expect(pasosNuevos).toBe(0);
+    expect(informe.entradas.map((e) => [e.pagina, e.fila, e.motivo])).toEqual([
+      [61, 1, "duplicado"],
+      [61, 2, "duplicado"],
+      [61, 3, "duplicado"],
+      [61, 4, "duplicado"],
+      [61, 5, "duplicado"],
+    ]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from red_ferroviaria.pasos_a_nivel where ramal = 'u2' and km = 24`.execute(base.db);
+    expect(rows[0]?.n).toBe(1);
+
+    // Y el mismo archivo otra vez no carga nada.
+    expect((await importarExtracto(EXTRACTO)).pasosNuevos).toBe(0);
   });
 });
