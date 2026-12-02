@@ -1,0 +1,36 @@
+---
+id: T1-211
+titulo: Red ferroviaria: la base rechaza relevamientos y cierres anteriores a la TdP y el valor nuevo tiene profundidad acotada
+etapa: 1
+modulo: modulos/red-ferroviaria
+estado: lista
+depende: [T1-71]
+requisitos: [REQ-RED-023]
+requiere_humano: true
+---
+
+## Objetivo
+
+Seguimientos de la revisión de la PR #215 (T1-71, integrada en `91b15b7`), sesión del 2026-12-02:
+
+- **Controles en la base.** `registrarDiscrepancia` rechaza con 422 un `relevadoEl` anterior a la TdP y `cerrarInformeInicial` un `cerradoEl` anterior a la TdP o a la última discrepancia relevada (`src/aplicacion/inventarioDeInicio.ts`; criterio conservador pendiente del asesor, `plan/decisiones.md`, «Pendientes de revisar», fila «Cierre o relevamiento del informe inicial anterior a la TdP»). Solo lo controla la aplicación: la migración `0016-inventario-de-inicio-y-discrepancias.sql` solo tiene el trigger `fuera_de_termino` (rechaza una discrepancia con el informe ya cerrado) y la inalterabilidad.
+- **Bajo: profundidad del valor nuevo.** `camposQueLaBaseNoAdmite` (`src/dominio/inventarioDeInicio.ts`; la revisión la llamó `camposConNulo`) deja de mirar a más de `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA` (32) niveles y rechaza la entrada. El valor nuevo de un atributo comparable es un escalar o un objeto chico (lo valida `erroresDelValorCorregido`), pero en un atributo no comparable puede llegar cualquier JSON anidado hasta ese tope.
+
+## Criterio de aceptación
+
+- Migración nueva (no se edita la 0016) con triggers que cite el contrato 6.1.1 y 6.3.5: un INSERT en `discrepancias_del_informe_inicial` con `relevado_el` anterior a la `fecha_de_tdp` del inventario de inicio de su línea, o sin inventario de inicio de la línea, se rechaza; un INSERT en `cierres_del_informe_inicial` con `cerrado_el` anterior a la `fecha_de_tdp` o a la última `relevado_el` de la línea, también. `errcode` y mensaje como los de `rechazar_discrepancia_fuera_de_termino`. La aplicación sigue respondiendo 422 antes de llegar a la base; el trigger es la red de seguridad.
+- La validación de la entrada acota la profundidad del `valorNuevo` de una corrección con una constante propia del dominio, mucho menor que 32 (por ejemplo 4), con un comentario que cite el motivo (un dato del pliego es un escalar o un objeto chico; contrato 6.1.5), y rechaza con 422 `discrepancia-invalida` en el campo `valorNuevo` un valor más hondo. `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA` sigue para el resto de la entrada.
+- Tests con REQ-RED-023 en el título: de la migración (`db/`), un INSERT directo con `relevado_el` anterior a la TdP, sin inventario de la línea, y un cierre anterior a la TdP o a la última discrepancia se rechazan; del dominio, un `valorNuevo` por encima del tope nuevo da 422 en `valorNuevo` y uno en el tope pasa. Si un test existente de la migración inserta filas que el control nuevo rechaza, la tarea no lo cambia: se detiene, lo anota en Notas y pasa a `bloqueada` (CLAUDE.md: los tests no se aflojan).
+- `pnpm verificar` pasa.
+
+## Fuentes
+
+- Revisión de la PR #215 (T1-71), sesión del 2026-12-02: seguimientos (controles en la base y, bajo, profundidad del valor nuevo).
+- REQ-RED-023; contrato 6.1.1, 6.1.5 y 6.3.5.
+- Verificado contra `origin/desarrollo` (`91b15b7`): `modulos/red-ferroviaria/src/aplicacion/inventarioDeInicio.ts` (`registrarDiscrepancia`, `cerrarInformeInicial`), `src/dominio/inventarioDeInicio.ts` (`PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA`, `camposQueLaBaseNoAdmite`), `db/migraciones/0016-inventario-de-inicio-y-discrepancias.sql` (`rechazar_discrepancia_fuera_de_termino`).
+
+## Notas
+
+- Creada por T1-209 (2026-12-02). Humana: toca las discrepancias del informe inicial, que fijan la línea de base del escudo del contrato 9.6.7 (dato con efecto legal), y la regla del cierre anterior a la TdP está pendiente del asesor.
+- Si el asesor decide que el cierre o el relevamiento pueden ser anteriores a la TdP, la regla cambia en la aplicación y en el trigger a la vez.
+- T1-210 toca la misma migración y el mismo caso de uso: si se toman a la vez, la segunda se rebasa sobre la primera.
