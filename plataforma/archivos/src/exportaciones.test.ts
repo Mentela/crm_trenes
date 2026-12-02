@@ -310,6 +310,22 @@ describe("existe", () => {
     expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
     await exportaciones.borrar(guardado);
   });
+
+  it("REQ-PLA-011: con un bucket que no existe, lanza un error que lo nombra y no devuelve false", async () => {
+    // Un bucket mal configurado (o borrado) también da 404 al HeadObject: la descarga no debe decir «archivo no
+    // disponible» (410) por un problema de configuración.
+    const inexistente = `crm-pruebas-no-existe-${corrida.slice(0, 8)}`;
+    const sinBucket = crearAlmacenDeExportaciones(
+      { ...config, bucket: inexistente },
+      configuracionDeExportacionesDesdeEntorno({}),
+    );
+
+    const error = await errorDe(sinBucket.existe({ clave: clave("cualquiera.zip"), version: randomUUID() }));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(inexistente);
+    expect((error as Error).message).toContain("no existe");
+  });
 });
 
 describe("urlFirmada", () => {

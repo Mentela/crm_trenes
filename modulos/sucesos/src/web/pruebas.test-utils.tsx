@@ -66,7 +66,7 @@ export function montar(
       </ProveedorAlcance>
     </ProveedorSesion>,
   );
-  return { ...resultado, pedidos, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
+  return { ...resultado, pedidos, consultas, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
 }
 
 /** Responde por ruta (sin la consulta); lo que no está, 404. */

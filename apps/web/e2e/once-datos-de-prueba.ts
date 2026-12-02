@@ -11,8 +11,8 @@ export type ErrorDeCampo = { campo: string; mensaje: string };
 
 /**
  * El conductor o el jefe de tren (dato reservado, Ley 25.326). La API real lo recibe como objeto, ausente o `null`, que
- * vale lo mismo que ausente (T1-173): no se guarda persona y el dato queda faltante. Lo demás lo resuelve el esquema
- * (`aplicarEsquema`).
+ * vale lo mismo que ausente (T1-173): no se guarda persona y el dato queda faltante. Los tipos y la coerción los
+ * resuelve antes el esquema (`esquema-del-aviso-de-prueba.ts`).
  */
 export type PersonaDelAviso = { nombre?: string | null; legajo?: string | null } | null;
 
@@ -169,149 +169,18 @@ export function datosFaltantes(a: AvisoDePrueba): string[] {
   return DATOS_DEL_AVISO.filter((d) => !d.completo(a) && !justificados.has(d.id)).map((d) => d.id);
 }
 
-/** Los campos del alta con el esquema `persona` de la API real (`modulos/sucesos/src/http/esquemasDeSucesos.ts`). */
-const PERSONAS = ["conductor", "jefeTren"] as const;
-/** Las propiedades de `persona`, en el orden del esquema, con su `maxLength`; las demás se descartan. */
-const PROPIEDADES_DE_PERSONA = [
-  ["nombre", 200],
-  ["legajo", 40],
-] as const;
-
-const FUERA_DEL_ENUM = "must be equal to one of the allowed values";
-/** `maxLength` de `noAplica[].fundamento` y `maxItems` de `noAplica` en el esquema real. */
-const MAX_FUNDAMENTO = 2000;
-const MAX_MARCAS = 11;
-
-/** Lo que pasó por el esquema: el valor que llega al caso de uso, o el primer error (Ajv corta en el primero). */
-type Paso<T> = { valor: T } | { error: ErrorDeCampo };
-
-const esObjeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** `coerceTypes: "array"` de Fastify: un arreglo de un solo elemento se convierte como si fuera ese elemento. */
-const desenvolver = (v: unknown) => (Array.isArray(v) && v.length === 1 ? v[0] : v);
-const largo = (campo: string, texto: string, maxLength: number): Paso<string> =>
-  // Ajv cuenta caracteres Unicode, no unidades UTF-16.
-  [...texto].length > maxLength
-    ? { error: { campo, mensaje: `must NOT have more than ${maxLength} characters` } }
-    : { valor: texto };
-
 /**
- * `type: "string"` con la coerción de Fastify (lo midió la PR #185 contra la real): números y booleanos pasan a texto,
- * `null` a `""` y un arreglo de un elemento vale por ese elemento; lo demás es 400.
+ * La respuesta del alta según los once datos, en el orden en que valida la API real después del esquema (que aplica
+ * `validarAlta` de `esquema-del-aviso-de-prueba.ts`, con el 400): primero lo que impide el alta (422 sin mirar las
+ * marcas), las marcas «no aplica» (422) y, si todo está bien, el suceso queda registrado con los datos que le faltan
+ * para informarlo.
  */
-function textoDelEsquema(v: unknown, campo: string, maxLength: number): Paso<string> {
-  const dato = desenvolver(v);
-  if (typeof dato === "string") return largo(campo, dato, maxLength);
-  if (typeof dato === "number" || typeof dato === "boolean") return largo(campo, String(dato), maxLength);
-  if (dato === null) return { valor: "" };
-  return { error: { campo, mensaje: "must be string" } };
-}
-
-/**
- * `type: ["string", "null"]`: el texto o `null` pasan tal cual; si no, se convierte el valor (o el único elemento del
- * arreglo) como texto primero (número o booleano a texto, `null` a `""`) y después como `null` (`""`); lo demás es 400.
- */
-function textoONuloDelEsquema(v: unknown, campo: string, maxLength: number): Paso<string | null> {
-  if (v === null) return { valor: null };
-  if (typeof v === "string") return largo(campo, v, maxLength);
-  const dato = desenvolver(v);
-  if (typeof dato === "number" || typeof dato === "boolean") return largo(campo, String(dato), maxLength);
-  if (dato === null) return { valor: "" };
-  if (dato === "") return { valor: null };
-  return { error: { campo, mensaje: "must be string,null" } };
-}
-
-/**
- * `persona` de la API real (T1-173): `type: ["object", "null"]` con `additionalProperties: false`, que Fastify cumple
- * descartando lo que no declara (`removeAdditional`). Por coerción `""`, `0` y `false` (o un arreglo con uno de ellos)
- * se vuelven `null`; cualquier otro valor que no sea objeto (texto, número, `true`, arreglo) es 400.
- */
-function personaDelEsquema(v: unknown, campo: string): Paso<PersonaDelAviso> {
-  if (v === null) return { valor: null };
-  if (!esObjeto(v)) {
-    const dato = desenvolver(v);
-    if (dato === "" || dato === 0 || dato === false) return { valor: null };
-    return { error: { campo, mensaje: "must be object,null" } };
-  }
-  const persona: { nombre?: string | null; legajo?: string | null } = {};
-  for (const [propiedad, maxLength] of PROPIEDADES_DE_PERSONA) {
-    if (v[propiedad] === undefined) continue;
-    const paso = textoONuloDelEsquema(v[propiedad], `${campo}/${propiedad}`, maxLength);
-    if ("error" in paso) return paso;
-    persona[propiedad] = paso.valor;
-  }
-  return { valor: persona };
-}
-
-/**
- * `noAplica` de la API real: arreglo de hasta once marcas, cada una un objeto con `dato` (enum de los once, así que uno
- * desconocido es 400 y no llega a la regla) y `fundamento` (texto), las dos obligatorias; lo demás se descarta.
- */
-function marcasDelEsquema(v: unknown): Paso<readonly MarcaNoAplica[] | undefined> {
-  if (v === undefined) return { valor: undefined };
-  if (esObjeto(v)) return { error: { campo: "/noAplica", mensaje: "must be array" } };
-  const lista: unknown[] = Array.isArray(v) ? v : [v];
-  if (lista.length > MAX_MARCAS) {
-    return { error: { campo: "/noAplica", mensaje: `must NOT have more than ${MAX_MARCAS} items` } };
-  }
-  const marcas: MarcaNoAplica[] = [];
-  for (const [i, marca] of lista.entries()) {
-    const ruta = `/noAplica/${i}`;
-    if (!esObjeto(marca)) return { error: { campo: ruta, mensaje: "must be object" } };
-    for (const requerida of ["dato", "fundamento"]) {
-      if (marca[requerida] === undefined) {
-        return { error: { campo: ruta, mensaje: `must have required property '${requerida}'` } };
-      }
-    }
-    const dato = textoDelEsquema(marca.dato, `${ruta}/dato`, Number.POSITIVE_INFINITY);
-    if ("error" in dato) return dato;
-    if (!DATOS_DEL_AVISO.some((d) => d.id === dato.valor)) {
-      return { error: { campo: `${ruta}/dato`, mensaje: FUERA_DEL_ENUM } };
-    }
-    const fundamento = textoDelEsquema(marca.fundamento, `${ruta}/fundamento`, MAX_FUNDAMENTO);
-    if ("error" in fundamento) return fundamento;
-    marcas.push({ dato: dato.valor, fundamento: fundamento.valor });
-  }
-  return { valor: marcas };
-}
-
-/**
- * Lo que hace el esquema JSON de la API real antes de la regla, en el orden de sus propiedades: el conductor y el jefe
- * de tren (objeto, ausente o `null`; propiedades extra descartadas) y el dato de cada marca «no aplica» (uno de los
- * once). Devuelve el aviso como lo recibe el caso de uso, o el primer error (400, con el error de Ajv como lo normaliza
- * `apps/api`). Solo replica lo que toca a los once datos: el resto del esquema no cambia la regla.
- */
-export function aplicarEsquema<T extends AvisoDePrueba>(a: T): { aviso: T } | { errores: ErrorDeCampo[] } {
-  const aviso: T = { ...a };
-  for (const campo of PERSONAS) {
-    if (a[campo] === undefined) continue;
-    const paso = personaDelEsquema(a[campo], `/${campo}`);
-    if ("error" in paso) return { errores: [paso.error] };
-    aviso[campo] = paso.valor;
-  }
-  if ("noAplica" in a) {
-    const marcas = marcasDelEsquema(a.noAplica);
-    if ("error" in marcas) return { errores: [marcas.error] };
-    aviso.noAplica = marcas.valor;
-  }
-  return { aviso };
-}
-
-/**
- * La respuesta del alta según los once datos, en el orden en que valida la API real: primero el esquema (400),
- * después lo que impide el alta (422 sin mirar las marcas), las marcas «no aplica» (422) y, si todo está bien, el
- * suceso queda registrado con los datos que le faltan para informarlo y el aviso como lo dejó el esquema.
- */
-export function revisarAlta<T extends AvisoDePrueba>(
-  entrada: T,
-):
-  | { estado: 400 | 422; titulo: string; errores: ErrorDeCampo[] }
-  | { estado: 201; datosFaltantes: string[]; aviso: T } {
-  const esquema = aplicarEsquema(entrada);
-  if ("errores" in esquema) return { estado: 400, titulo: "Solicitud rechazada", errores: esquema.errores };
-  const a = esquema.aviso;
+export function revisarAlta(
+  a: AvisoDePrueba,
+): { estado: 422; titulo: string; errores: ErrorDeCampo[] } | { estado: 201; datosFaltantes: string[] } {
   const delAlta = erroresDelAlta(a);
   if (delAlta.length > 0) return { estado: 422, titulo: "Al aviso le faltan datos obligatorios", errores: delAlta };
   const deNoAplica = erroresDeNoAplica(a.noAplica ?? []);
   if (deNoAplica.length > 0) return { estado: 422, titulo: "Marca «no aplica» inválida", errores: deNoAplica };
-  return { estado: 201, datosFaltantes: datosFaltantes(a), aviso: a };
+  return { estado: 201, datosFaltantes: datosFaltantes(a) };
 }
