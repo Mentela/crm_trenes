@@ -44,6 +44,16 @@ export const alcanceDe = (s: SucesoDelExpediente) => ({
   ramal: s.ramal,
 });
 
+/**
+ * Cómo se bloquea la fila del suceso al cargarlo. Lo que toca el expediente bloquea siempre en el mismo orden: primero
+ * el suceso, después el expediente, después sus documentos (T1-89: sin ese orden, editar el suceso y cargar un documento
+ * a la vez terminaba en deadlock). `actualizar` (FOR UPDATE) es para lo que depende de la clasificación del suceso y de
+ * los datos del expediente (editarlo, presentarlo); `compartir` (FOR KEY SHARE, el bloqueo que ya toma la clave foránea
+ * de los documentos y firmas) es para lo que agrega al expediente: espera a quien lo edita, sin trabarse con quien lo
+ * completa en paralelo.
+ */
+export type BloqueoDelSuceso = "actualizar" | "compartir";
+
 /** Carga el suceso y exige el alcance del usuario sobre él; si no existe o no lo ve, 404 con el id pedido. */
 export async function sucesoAutorizado(
   db: Db | Trx,
@@ -51,8 +61,15 @@ export async function sucesoAutorizado(
   accion: "leer" | "escribir",
   sucesoId: string,
   pedido: { tipo: string; id: string } = { tipo: SUCESO, id: sucesoId },
+  bloqueo?: BloqueoDelSuceso,
 ): Promise<SucesoDelExpediente> {
-  const suceso = await consultaDelSuceso(db).where("s.id", "=", sucesoId).executeTakeFirst();
+  const consulta = consultaDelSuceso(db).where("s.id", "=", sucesoId);
+  const suceso = await (bloqueo === "actualizar"
+    ? consulta.forUpdate()
+    : bloqueo === "compartir"
+      ? consulta.forKeyShare()
+      : consulta
+  ).executeTakeFirst();
   if (!suceso) throw noEncontrado(pedido.tipo, pedido.id);
   try {
     exigir(usuario, accion, alcanceDe(suceso));

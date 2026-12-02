@@ -34,6 +34,7 @@ import {
   validarExpediente,
   validarFirmante,
   validarQuienFirma,
+  validarQuienPresenta,
 } from "../dominio/expediente.ts";
 import {
   actorDe,
@@ -176,6 +177,33 @@ async function empresaOperadoraDe(db: Db | Trx, sucesoId: string) {
     .where("suceso_id", "=", sucesoId)
     .executeTakeFirst();
   return fila?.empresa_operadora ?? null;
+}
+
+/** El suceso del que cuelga un documento, sin autorizar todavía: 404 si el documento no existe. */
+async function sucesoDelDocumento(db: Db | Trx, documentoId: string) {
+  const fila = await db
+    .selectFrom("sucesos.documentos_del_suceso")
+    .select("suceso_id")
+    .where("id", "=", documentoId)
+    .executeTakeFirst();
+  if (!fila) throw noEncontrado("Documento", documentoId);
+  return fila.suceso_id;
+}
+
+/**
+ * Bloquea, en el orden de todo el expediente (`BloqueoDelSuceso`), lo que necesita quien le agrega algo: el suceso con
+ * FOR KEY SHARE y el expediente con FOR SHARE. Espera a quien edita el suceso o el expediente o lo presenta, y deja
+ * pasar a los demás que cargan, corrigen o firman. Devuelve la versión del expediente bloqueado.
+ */
+async function bloquearParaAgregar(trx: Trx, sucesoId: string) {
+  await trx.selectFrom("sucesos.sucesos").select("id").where("id", "=", sucesoId).forKeyShare().execute();
+  const fila = await trx
+    .selectFrom("sucesos.expedientes_del_suceso")
+    .select(["id", "version"])
+    .where("suceso_id", "=", sucesoId)
+    .forShare()
+    .executeTakeFirst();
+  return fila ?? null;
 }
 
 /**
@@ -564,7 +592,9 @@ export async function editarExpediente(
   cambios: CambiosDelExpediente,
 ): Promise<Expediente> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // Primero el suceso y después el expediente, como todo lo que los toca: una reclasificación, una firma o una
+    // presentación simultáneas esperan a esta edición (o esta a ellas) en lugar de pisarse.
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "actualizar");
     const fila = await filaDelExpediente(trx, sucesoId, true);
     if (!fila) throw noEncontrado("Expediente del suceso", sucesoId);
     if (fila.presentado_en) throw yaPresentado();
@@ -578,7 +608,8 @@ export async function editarExpediente(
       empresaOperadora: cambios.empresaOperadora,
     });
     // REQ-SUC-008 y REQ-SUC-011: el cambio no libera a nadie de un documento cargado ni del acta con el operador.
-    // Los documentos se leen con el expediente bloqueado: un alta concurrente (FOR SHARE del expediente) espera.
+    // Los documentos y las firmas se leen con el expediente bloqueado: un alta o una firma concurrentes (FOR SHARE del
+    // expediente) esperan.
     const cargados = await trx
       .selectFrom("sucesos.documentos_del_suceso")
       .select("tipo")
@@ -660,7 +691,11 @@ export async function presentarExpediente(
   pedido: { version: number },
 ): Promise<Expediente> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // El suceso con FOR UPDATE: la clasificación con la que se calcula lo exigido no cambia hasta presentar (una
+    // reclasificación simultánea espera, o esta presentación la ve).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "actualizar");
+    // Técnico 8.3.2 y 8.3.3: presenta el concesionario dueño del suceso, aunque otros lo tengan en su alcance.
+    validarQuienPresenta(usuario, suceso.empresa_id);
     const fila = await filaDelExpediente(trx, sucesoId, true);
     if (!fila) throw noEncontrado("Expediente del suceso", sucesoId);
     if (fila.presentado_en) throw yaPresentado();
@@ -804,13 +839,10 @@ export async function registrarDocumento(
   entrada: { tipo: TipoDeDocumento; contenido: Record<string, string> },
 ): Promise<DocumentoDelSuceso> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
-    const expediente = await trx
-      .selectFrom("sucesos.expedientes_del_suceso")
-      .select("id")
-      .where("suceso_id", "=", sucesoId)
-      .forShare()
-      .executeTakeFirst();
+    // Primero el suceso y después el expediente, en el mismo orden que `editarSuceso`: si no, cada uno espera al otro
+    // (40P01).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "compartir");
+    const expediente = await bloquearParaAgregar(trx, sucesoId);
     if (!expediente) throw sinExpediente(sucesoId);
     const id = nuevoId("doc");
     const conservar = conservarDe(deps);
@@ -860,6 +892,8 @@ export async function corregirDocumento(
   entrada: { contenido: Record<string, string>; motivo: string },
 ): Promise<DocumentoDelSuceso> {
   return enTransaccion(deps.db, async (trx) => {
+    // Suceso, expediente y después el documento: la corrección espera a quien edita el suceso o presenta.
+    await bloquearParaAgregar(trx, await sucesoDelDocumento(trx, documentoId));
     const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId);
     const motivo = textoDe(entrada.motivo);
     if (!motivo) {
@@ -931,6 +965,13 @@ export async function firmarDocumento(
   entrada: { firmante: Firmante; version: number },
 ): Promise<FirmaRegistrada> {
   return enTransaccion(deps.db, async (trx) => {
+    const sucesoId = await sucesoDelDocumento(trx, documentoId);
+    // Lo que vio quien firma (con su autorización) y después los bloqueos: si en el medio una edición del expediente
+    // cambió lo que decide quién firma o qué se exige, la firma no se pone sobre algo que ya no es lo que leyó (409).
+    await documentoAutorizado(trx, usuario, "escribir", documentoId, { delOperador: true });
+    const vista = await filaDelExpediente(trx, sucesoId);
+    const bloqueado = await bloquearParaAgregar(trx, sucesoId);
+    if (!vista || !bloqueado || vista.version !== bloqueado.version) throw expedienteCambiado();
     const { documento, suceso } = await documentoAutorizado(trx, usuario, "escribir", documentoId, {
       delOperador: true,
     });
@@ -1002,6 +1043,14 @@ export async function firmarDocumento(
   });
 }
 
+const expedienteCambiado = () =>
+  new ErrorDeDominio({
+    codigo: "conflicto",
+    titulo: "El expediente cambió mientras firmabas",
+    estado: 409,
+    detalle: "Otra persona editó el expediente: volvé a leer el documento antes de firmarlo",
+  });
+
 /** Una persona firma un solo cargo por versión: el acta conjunta no la completa una sola persona (SO-PE-001 V.5). */
 const firmoOtroCargo = (cargo: Firmante) =>
   new ErrorDeDominio({
@@ -1056,7 +1105,7 @@ export async function leerDocumento(
   };
 }
 
-/** Una firma por su id, si el usuario ve el suceso del que cuelga. */
+/** Una firma por su id, si el usuario ve el suceso del que cuelga o es la que él mismo puso por el operador. */
 export async function leerFirma(deps: DependenciasDelPlan, usuario: Usuario, firmaId: string) {
   const fila = await deps.db
     .selectFrom("sucesos.firmas_de_documento as f")
@@ -1077,7 +1126,21 @@ export async function leerFirma(deps: DependenciasDelPlan, usuario: Usuario, fir
     .where("f.id", "=", firmaId)
     .executeTakeFirst();
   if (!fila) throw noEncontrado("Firma", firmaId);
-  await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: "Firma", id: firmaId });
+  const pedido = { tipo: "Firma", id: firmaId };
+  try {
+    await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, pedido);
+  } catch (error) {
+    // SO-001 IV.4.5 y SO-PE-001 V.5: quien firmó por el operador lee su propia firma, con el alcance con que llega al
+    // documento firmado; del resto del suceso, nada (contrato 7.2.10.2).
+    const propiaDelOperador = CARGOS_DEL_OPERADOR.includes(fila.firmante) && fila.firmado_por === actorDe(usuario);
+    if (!es404(error) || !propiaDelOperador) throw error;
+    try {
+      await documentoAutorizado(deps.db, usuario, "leer", fila.documento_id, { delOperador: true });
+    } catch (otro) {
+      if (es404(otro)) throw noEncontrado(pedido.tipo, pedido.id);
+      throw otro;
+    }
+  }
   return firmaRegistradaDe(
     fila,
     { id: fila.documento_id, suceso_id: fila.suceso_id, reservado: fila.reservado },
