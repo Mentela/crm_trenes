@@ -3,7 +3,7 @@ id: T1-205
 titulo: Archivos: el almacén consulta por su clave si un archivo llegó, con su versión y su huella
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: true
@@ -34,3 +34,16 @@ La conciliación de las fotos `pendiente` de bienes (T1-206) tiene que saber si 
 - Solo lee: no cambia qué se sube ni la retención.
 - **Orden con T1-204:** son independientes y se integran en cualquier orden: con `consultar` opcional, ningún doble de `Almacen` deja de compilar.
 - T1-206 depende de esta tarea: exige `consultar` al armar su tarea programada (falla de configuración si el almacén no lo trae).
+
+### Lo hecho (2026-12-02, agente)
+
+1. Tests primero en `plataforma/archivos/src/almacen.test.ts` (`describe("consultar")`, contra MinIO): recién subido (versión, huella igual a la de `subir`, tipo y tamaño), clave nunca subida → `null`, objeto sin el metadato `sha256` → error `archivo-sin-huella` (500), credenciales inválidas → el 403 de S3 se propaga, bucket inexistente → error que lo nombra (no `null`), clave inválida → `clave-invalida`.
+2. `Almacen.consultar?(clave)` opcional; `crearAlmacen` devuelve `AlmacenS3` (`Almacen` con `consultar` obligatorio), así quien arma el almacén real no necesita `?.` y los dobles literales de `Almacen` siguen compilando sin tocarlos. Tipo nuevo `ArchivoConsultado`.
+3. La lógica de «404 es no existe, pero confirmá que el bucket existe» de `existe` (exportaciones) pasó a `cabeceraDelObjeto` en `src/s3.ts`; `existe` y `consultar` la comparten (los tests de `existe` siguen iguales y en verde).
+4. La huella devuelta es la del metadato que registró `subir` (se exige SHA-256 hexadecimal); no se recalcula: para verificar el contenido está `leer`.
+
+Límites conocidos (para T1-206; no se resolvieron acá porque el criterio pide un `HeadObject` sin versión):
+
+- Si alguien agrega una marca de borrado sobre la clave (un `DeleteObject` sin `VersionId` se acepta aun con COMPLIANCE), `HeadObject` da 404 y `consultar` devuelve `null` aunque la versión bloqueada siga en el bucket.
+- Una escritura directa en S3 sobre la clave, salteando `subir`, deja otra versión encima: sin metadato, `consultar` falla con `archivo-sin-huella`; con un metadato falso, devuelve esa versión. `leer` con la versión devuelta detecta el contenido que no coincide con la huella.
+- La revisión de `delta4c-dev:revision` la hizo el propio agente con el rol de `revisor-codigo`: en esta sesión no había herramienta para lanzar subagentes.
