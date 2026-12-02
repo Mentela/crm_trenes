@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-Una foto de observación queda `pendiente` si la subida se cortó entre el paso 1 (intención) y el 3 (versión) de la carga de T1-135. Nadie la cierra: no sale en la observación pero ocupa su huella y su lugar en el tope. La migración `0008-archivo-de-las-fotos.sql` ya trae el estado `fallida` (transición `pendiente` → `fallida` sin versión) y el índice parcial `fotos_de_observacion_pendientes` (`empresa_id, registrada_en`) para esto. Esta tarea agrega el caso de uso y lo exporta desde `@crm/bienes/worker`, como `modulos/exportacion` exporta su tarea programada para que `apps/worker` la registre (T1-149 y T1-126); el registro va en T1-207.
+Una foto de observación queda `pendiente` si la subida se cortó entre el paso 1 (intención) y el 3 (versión) de la carga de T1-135. Nadie la cierra: no sale en la observación pero ocupa su huella y su lugar en el tope. La migración `0008-archivo-de-las-fotos.sql` ya trae el estado `fallida` (transición `pendiente` → `fallida` sin versión) y el índice parcial `fotos_de_observacion_pendientes` (`empresa_id, registrada_en`) para esto. Esta tarea agrega el caso de uso y lo exporta desde `@crm/bienes/worker` con la forma que ya tienen `modulos/acceso/src/worker.ts` y `modulos/exportacion/src/worker.ts` (`TareaDe<Módulo>` compatible con `TareaProgramada` de `apps/worker`; hoy las dos exportan `tareas` vacías: el registro de tareas de un módulo en `apps/worker` está planeado en T1-126 y T1-149, ambas `lista`, no implementado); el registro va en T1-207.
 
 ## Criterio de aceptación
 
@@ -35,4 +35,5 @@ Una foto de observación queda `pendiente` si la subida se cortó entre el paso 
 ## Notas
 
 - Creada por T1-203 (2026-12-02). Humana porque depende de T1-205 (`plataforma/archivos`, humana; ninguna automática depende de una humana, T0-30 inst. 9 y ADR 0012) y porque marca como fallida o asienta evidencia de las observaciones que caducan con el informe (contrato 6.1.5 y 6.3.5).
+- Depende de T1-205 por `Almacen.consultar`, que es miembro obligatorio del puerto: el doble de `src/http/observaciones.test.ts` ya lo trae delegado al real (lo agrega T1-205) y los dobles de T1-204 se arman esparciendo el real. Los dobles nuevos de esta tarea siguen la misma forma (`{ ...real.almacen, consultar }`).
 - Depende de T1-204 porque las dos tocan las pendientes: el reintento reusa la intención y la conciliación la cierra; con el `skip locked` y el `where estado = 'pendiente'` del paso 3 no se pisan.
