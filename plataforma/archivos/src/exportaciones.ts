@@ -11,8 +11,6 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetBucketLifecycleConfigurationCommand,
-  HeadBucketCommand,
-  HeadObjectCommand,
   type LifecycleRule,
   PutBucketLifecycleConfigurationCommand,
   UploadPartCommand,
@@ -20,7 +18,7 @@ import {
 import { conflicto, ErrorDeDominio } from "@crm/nucleo";
 import { crearClienteS3 } from "./almacen.ts";
 import type { ConfiguracionArchivos, ConfiguracionExportaciones } from "./configuracion.ts";
-import { asegurarBucketConBloqueo, estadoHttp, firmarUrl } from "./s3.ts";
+import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl } from "./s3.ts";
 import {
   PREFIJO_EXPORTACIONES,
   type TipoEmpaquetado,
@@ -61,9 +59,6 @@ export type AlmacenDeExportaciones = {
    */
   existe(referencia: { clave: string; version: string }): Promise<boolean>;
 };
-
-/** Códigos con los que S3 dice que la clave o la versión no existen (HeadObject no trae cuerpo: a veces solo el 404). */
-const NO_EXISTE = new Set(["NotFound", "NoSuchKey", "NoSuchVersion"]);
 
 /** Id de la regla de ciclo de vida del prefijo de exportaciones en el bucket. */
 export const REGLA_DE_VENCIMIENTO = "crm-exportaciones-vencimiento";
@@ -244,26 +239,7 @@ export function crearAlmacenDeExportaciones(
     // vigente: urlFirmada firma igual aunque la versión ya no exista.
     async existe({ clave, version }) {
       validarClaveDeExportacion(clave);
-      return s3.send(new HeadObjectCommand({ Bucket, Key: clave, VersionId: version })).then(
-        () => true,
-        (error: unknown) => {
-          if (!(estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name)))) throw error;
-          // HeadObject no trae cuerpo: el 404 de un bucket inexistente no se distingue del de una versión borrada
-          // sin preguntarle al bucket. Solo se pregunta en este camino, así la consulta de una vigente sigue siendo una.
-          return s3.send(new HeadBucketCommand({ Bucket })).then(
-            () => false,
-            (errorDelBucket: unknown) => {
-              if (estadoHttp(errorDelBucket) === 404) {
-                throw new Error(
-                  `El bucket ${Bucket} no existe: revisá ARCHIVOS_S3_BUCKET o corré prepararBucket al desplegar`,
-                  { cause: errorDelBucket },
-                );
-              }
-              throw errorDelBucket;
-            },
-          );
-        },
-      );
+      return (await cabeceraDelObjeto(s3, Bucket, { clave, version })) !== null;
     },
   };
 }

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { conflicto, ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ConfiguracionArchivos } from "./configuracion.ts";
-import { asegurarBucketConBloqueo, estadoHttp, firmarUrl } from "./s3.ts";
+import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl } from "./s3.ts";
 import { huellaSha256, type TipoArchivo, validarArchivo, validarClaveComun } from "./validacion.ts";
 
 export type ArchivoGuardado = {
@@ -30,6 +30,16 @@ export type ArchivoLeido = {
   contenido: Uint8Array;
 };
 
+/** Lo que el almacén sabe de un archivo que llegó, sin bajar su contenido. */
+export type ArchivoConsultado = {
+  clave: string;
+  version: string;
+  /** SHA-256 registrado por `subir` al guardarlo (no se recalcula: para eso está `leer`). */
+  huella: string;
+  tipo: string;
+  tamano: number;
+};
+
 export type Almacen = {
   /** Crea el bucket con bloqueo de objetos si no existe y se niega a seguir si existe sin bloqueo. */
   prepararBucket(): Promise<void>;
@@ -38,10 +48,21 @@ export type Almacen = {
   leer(referencia: { clave: string; version: string }): Promise<ArchivoLeido>;
   /** URL de descarga temporal de una versión exacta (de 1 s a 1 h; 5 min por omisión). */
   urlFirmada(referencia: { clave: string; version: string; expiraEnSegundos?: number }): Promise<string>;
+  /**
+   * Si el archivo de una clave llegó al almacén, con su versión y su huella; `null` solo si S3 dice que la clave no
+   * existe. Para quien guardó la clave pero perdió la versión (la respuesta de `subir` no llegó). Cualquier otra falla
+   * se propaga. Opcional para que los dobles de `Almacen` sigan compilando: `crearAlmacen` siempre lo trae y quien lo
+   * necesita lo exige al armarse.
+   */
+  consultar?(clave: string): Promise<ArchivoConsultado | null>;
 };
+
+/** El almacén real: siempre trae `consultar`. */
+export type AlmacenS3 = Almacen & { consultar(clave: string): Promise<ArchivoConsultado | null> };
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const META_HUELLA = "sha256";
+const HUELLA_SHA256 = /^[0-9a-f]{64}$/;
 
 export function crearClienteS3(config: ConfiguracionArchivos): S3Client {
   return new S3Client({
@@ -61,7 +82,15 @@ const huellaNoCoincide = (clave: string) =>
     detalle: `El contenido de ${clave} no coincide con la huella SHA-256 registrada al subirlo`,
   });
 
-export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = relojDelSistema): Almacen {
+const sinHuella = (clave: string) =>
+  new ErrorDeDominio({
+    codigo: "archivo-sin-huella",
+    titulo: "El archivo no tiene huella registrada",
+    estado: 500,
+    detalle: `${clave} no tiene la huella SHA-256 que el almacén registra al subir: no lo subió el almacén`,
+  });
+
+export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = relojDelSistema): AlmacenS3 {
   const s3 = crearClienteS3(config);
   const Bucket = config.bucket;
 
@@ -133,6 +162,24 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
     async urlFirmada({ clave, version, expiraEnSegundos = 300 }) {
       validarClaveComun(clave);
       return firmarUrl(s3, Bucket, { clave, version, expiraEnSegundos });
+    },
+
+    // Sin VersionId: como `subir` escribe con IfNoneMatch "*", una clave del almacén tiene a lo sumo una versión.
+    async consultar(clave) {
+      validarClaveComun(clave);
+      const cabecera = await cabeceraDelObjeto(s3, Bucket, { clave });
+      if (!cabecera) return null;
+      const huella = cabecera.Metadata?.[META_HUELLA];
+      if (!huella || !HUELLA_SHA256.test(huella)) throw sinHuella(clave);
+      if (!cabecera.VersionId)
+        throw new Error(`El bucket ${Bucket} no devolvió versión de ${clave}: ¿tiene bloqueo de objetos?`);
+      return {
+        clave,
+        version: cabecera.VersionId,
+        huella,
+        tipo: cabecera.ContentType ?? "",
+        tamano: cabecera.ContentLength ?? 0,
+      };
     },
   };
 }
