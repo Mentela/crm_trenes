@@ -11,8 +11,10 @@
 // - Ley 25.326, art. 4 y 5 (finalidad y consentimiento): de un registro de un pedido de otra autoridad no sale el
 //   motivo ni los datos de quien lo pidió. Tampoco su `huella` ni el `huellaAnterior` del registro que lo sigue en
 //   la cadena: son SHA-256 sin sal sobre un contenido que sale casi entero, y un motivo previsible se confirmaría
-//   probando valores (revisión de la PR #214, decidido por delegación de Lorenzo el 2026-12-02, sin ADR). Quien
-//   necesite verificar la cadena usa `comprobarRegistro`, que se audita y no expone contenido.
+//   probando valores (revisión de la PR #214, decidido por delegación de Lorenzo el 2026-12-02, sin ADR). Ojo:
+//   `comprobarRegistro` no sirve para que una autoridad verifique la cadena: devuelve el registro completo (con
+//   motivo, solicitante y huella), no audita y dice si una huella candidata coincide. Es de uso interno y no se
+//   expone a una autoridad; una verificación para terceros (solo el estado, auditada y con tope) es otra tarea.
 //
 // Solo lee, con el SELECT que `crm_app` ya tiene sobre `auditoria.registro` (0003-dueno-propio.sql). No se audita
 // acá: lo audita la exportación que lo usa.
@@ -141,9 +143,12 @@ type Fila = {
   despues: unknown;
   huella_anterior: string;
   huella: string;
-  /** `antes` y `despues` del registro anterior de la cadena (`secuencia - 1`), o null si es el primero. */
-  antes_previo: unknown;
-  despues_previo: unknown;
+  /**
+   * `antes` y `despues` de los registros con `secuencia - 1` (uno solo si nadie se salteó los triggers), o null si
+   * es el primero de la cadena.
+   */
+  antes_previos: unknown[] | null;
+  despues_previos: unknown[] | null;
 };
 
 /** Si un `antes` o `despues` de otra autoridad pierde algo al depurarse. */
@@ -161,7 +166,10 @@ function registroDe(fila: Fila, autoridad: string | null): RegistroDelHistorial 
     despues: fila.despues,
   };
   // Ley 25.326, art. 4 y 5: la huella de un registro depurado no sale, ni como huella ni como enlace del siguiente.
-  if (!seDepura(fila.antes_previo, fila.despues_previo, autoridad)) registro.huellaAnterior = fila.huella_anterior;
+  // Si hubiera más de un anterior con esa secuencia (alguien se salteó los triggers), basta con que uno se depure.
+  const previos = fila.antes_previos ?? [];
+  const algunPrevioSeDepura = previos.some((antes, i) => seDepura(antes, fila.despues_previos?.[i], autoridad));
+  if (!algunPrevioSeDepura) registro.huellaAnterior = fila.huella_anterior;
   const antes = depurar(fila.antes, autoridad);
   const despues = depurar(fila.despues, autoridad);
   if (!antes && !despues) return { ...registro, huella: fila.huella };
@@ -181,18 +189,20 @@ export function historialDelModulo(modulo: string): HistorialDeRecursos {
     // Uno más que el tope: dice si hay otra página sin cargar todo el historial en memoria.
     const { rows } = await sql<Fila>`
       select r.secuencia, r.registrado_en, r.actor, r.accion, r.recurso, r.antes, r.despues, r.huella_anterior,
-             r.huella, previo.antes as antes_previo, previo.despues as despues_previo
+             r.huella, previo.antes_previos, previo.despues_previos
         from (select secuencia, registrado_en, actor, accion, recurso, antes, despues, huella_anterior, huella
                 from auditoria.registro
                where recurso = any(${recursos}::text[])
                  and secuencia > ${pedido.despuesDe ?? 0}::bigint
                order by secuencia
                limit ${limite + 1}) as r
-        -- El anterior de la cadena (el trigger exige secuencias consecutivas): solo para saber si se depura.
-        left join lateral (select p.antes, p.despues
+        -- El anterior de la cadena (el trigger exige secuencias consecutivas): solo para saber si se depura. Se
+        -- agregan todos los de esa secuencia, sin limit 1: si alguien se salteó los triggers y la repitió, no
+        -- importa cuál tome la base.
+        left join lateral (select jsonb_agg(p.antes order by p.registrado_en) as antes_previos,
+                                  jsonb_agg(p.despues order by p.registrado_en) as despues_previos
                              from auditoria.registro as p
-                            where p.secuencia = r.secuencia - 1
-                            limit 1) as previo on true
+                            where p.secuencia = r.secuencia - 1) as previo on true
        order by r.secuencia`.execute(db);
     const autoridad = pedido.autoridad === undefined ? null : pedido.autoridad.trim();
     const registros = rows.slice(0, limite).map((fila) => registroDe(fila, autoridad));
