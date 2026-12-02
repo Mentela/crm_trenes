@@ -22,10 +22,10 @@ Cargar al plan los seguimientos de las revisiones de las PR #201 (T1-148), #202 
 - T1-214 (`apps/web`, humana): e2e del botón «Ver datos reservados» a 375 y 1280 px.
 - T1-215 (`plataforma/ui`, humana): la cifra del reloj compacto parte entre grupos y la leyenda usa el interlineado del texto corrido.
 - T1-216 (`modulos/bienes`, humana; depende de T1-167 y T1-187): la verificación del inventario inicial cruza el acta y las comunicaciones con sus registros de la auditoría (un registro sin fila o una fila desenganchada da `integro: false`), compara las columnas de la línea de base con el registro del congelamiento, responde `integro: false` ante una clave inválida y pone tope a las comunicaciones por inventario.
-- T1-217 (`modulos/bienes`, humana; depende de T1-167 y T1-205): intención de cada PDF del acta y de las comunicaciones, y conciliación que marca los huérfanos (sin borrarlos: COMPLIANCE).
+- T1-217 (`modulos/bienes`, humana; depende de T1-167, T1-205 y T1-206): intención de cada PDF del acta y de las comunicaciones, y conciliación que marca los huérfanos (sin borrarlos: COMPLIANCE).
 - T1-218 (`apps/worker`, humana; depende de T1-207 y T1-217): registrar en el worker la conciliación de T1-217.
 - `docs/adr/0017-firma-y-huella-de-las-actas.md`: nota (sin cambiar su estado ni sus opciones) de que el patrón A + D también cubre las correcciones del informe inicial de la red.
-- `plan/requisitos/BIE.md`: el criterio de REQ-BIE-006 dice acta firmada fuera del sistema, con PDF y huella comunicada (ADR 0017), no «constancias de firma» (pendiente para una persona en las Notas de T1-167; confirmado por la revisión de la PR #223, sin duplicarlo en las tareas nuevas). Su línea `Estado` no cambia.
+- `plan/requisitos/BIE.md`: el criterio de REQ-BIE-006 dice acta firmada fuera del sistema, con PDF y huella comunicada (ADR 0017), no «constancias de firma» (pendiente para una persona en las Notas de T1-167, línea 53 en `88ef35c`; confirmado por la revisión de la PR #223, sin duplicarlo en las tareas nuevas). Su línea `Estado` no cambia.
 - `plan/decisiones.md`: filas del 2026-12-02 en «Aceptadas por delegación» (cinco de la PR #215, cuatro de la PR #214 y cuatro de la PR #223) y una en «Pendientes de revisar» (cierre o relevamiento anterior a la TdP, para el asesor).
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
