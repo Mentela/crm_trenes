@@ -31,7 +31,6 @@ import {
   type FiltroDeOcupaciones,
   type FiltroDeReclamos,
   type FiltroDeRelevamientos,
-  type FotosNuevas,
   importarAnexo,
   leerBien,
   leerInformeConjunto,
@@ -49,7 +48,6 @@ import {
   listarOcupaciones,
   listarReclamos,
   listarRelevamientos,
-  type NuevaObservacion,
   type NuevaOcupacion,
   type NuevoReclamo,
   type NuevoRelevamiento,
@@ -61,6 +59,7 @@ import {
   registrarOcupacion,
   registrarReclamo,
   registrarRelevamiento,
+  tamanoMaximoDe,
   verificarInventarioInicial,
   versionesDeBien,
 } from "../aplicacion/index.ts";
@@ -135,8 +134,18 @@ import {
   pedidoDeLecturaDelOcupante,
   relevamiento,
 } from "./esquemasDeRelevamiento.ts";
+import {
+  erroresDeCargaDeFotos,
+  type FotoEnCuerpo,
+  fotoDesdeElCuerpo,
+  limiteDelCuerpoConFotos,
+  type ObservacionEnCuerpo,
+} from "./fotos.ts";
 
-/** Puertos que el módulo recibe de las apps: la base, las consultas de la red y, en los tests, el reloj. */
+/**
+ * Puertos que el módulo recibe de las apps: la base, las consultas de la red, el almacén de las fotos con su tamaño
+ * máximo (T1-135) y, en los tests, el reloj.
+ */
 export type DependenciasDelModuloDeBienes = DependenciasDeBienes;
 
 const INVENTARIO = "/bienes/inventario";
@@ -489,23 +498,32 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       (request) => listarObservaciones(dependencias, usuarioDe(request), request.query),
     );
 
-    app.post<{ Body: NuevaObservacion }>(
+    // T1-135: las fotos viajan en base64 dentro del JSON; el cuerpo admite un archivo del tamaño máximo.
+    const limiteDeLasFotos = limiteDelCuerpoConFotos(tamanoMaximoDe(dependencias));
+
+    app.post<{ Body: ObservacionEnCuerpo }>(
       OBSERVACIONES,
       {
+        bodyLimit: limiteDeLasFotos,
         config: { permiso: escribirObservaciones },
         schema: {
           summary: "Observación del estado de un bien transferido (REQ-BIE-005)",
           description:
-            "Texto, el dato del anexo que contradice, si pide la desafectación y fotos con huella SHA-256, autor y " +
-            "hora de captura (contrato 6.1.3 y 6.1.5). El bien queda «en discrepancia». Cerrado el informe inicial de " +
-            "la línea, 422 (contrato 6.3.5).",
+            "Texto, el dato del anexo que contradice, si pide la desafectación y fotos con su archivo (JPEG o PNG en " +
+            "base64), autor y hora de captura (contrato 6.1.3 y 6.1.5). Cada foto se guarda en el almacén con bloqueo " +
+            "de objetos y su huella SHA-256 la calcula el servidor (T1-135). El bien queda «en discrepancia». Cerrado " +
+            "el informe inicial de la línea, 422 (contrato 6.3.5).",
           tags: TAGS_DE_OBSERVACION,
           body: nuevaObservacion,
-          response: { 201: observacion, ...erroresDeEscrituraDeObservaciones },
+          response: { 201: observacion, ...erroresDeEscrituraDeObservaciones, ...erroresDeCargaDeFotos },
         },
       },
       async (request, reply) => {
-        const creada = await registrarObservacion(dependencias, usuarioDe(request), request.body);
+        const { fotos, ...resto } = request.body;
+        const creada = await registrarObservacion(dependencias, usuarioDe(request), {
+          ...resto,
+          ...(fotos ? { fotos: fotos.map(fotoDesdeElCuerpo) } : {}),
+        });
         return reply.status(201).header("location", `${OBSERVACIONES}/${creada.id}`).send(creada);
       },
     );
@@ -524,22 +542,27 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       (request) => leerObservacion(dependencias, usuarioDe(request), request.params.id),
     );
 
-    app.post<{ Params: { id: string }; Body: FotosNuevas }>(
+    app.post<{ Params: { id: string }; Body: { fotos: FotoEnCuerpo[] } }>(
       `${OBSERVACIONES}/:id/fotos`,
       {
+        bodyLimit: limiteDeLasFotos,
         config: { permiso: escribirObservaciones },
         schema: {
           summary: "Suma fotos a una observación (REQ-BIE-005)",
           description:
-            "La observación no se edita: solo se le suman fotos, sin repetir una huella, hasta el cierre del informe " +
-            "inicial de la línea (contrato 6.3.5).",
+            "La observación no se edita: solo se le suman fotos, sin repetir una foto, hasta el cierre del informe " +
+            "inicial de la línea (contrato 6.3.5). Cada foto se guarda en el almacén con bloqueo de objetos y su " +
+            "huella SHA-256 la calcula el servidor (T1-135).",
           tags: TAGS_DE_OBSERVACION,
           params: parametroId,
           body: fotosNuevas,
-          response: { 200: observacion, ...erroresDeEscrituraDeObservaciones },
+          response: { 200: observacion, ...erroresDeEscrituraDeObservaciones, ...erroresDeCargaDeFotos },
         },
       },
-      (request) => agregarFotos(dependencias, usuarioDe(request), request.params.id, request.body),
+      (request) =>
+        agregarFotos(dependencias, usuarioDe(request), request.params.id, {
+          fotos: request.body.fotos.map(fotoDesdeElCuerpo),
+        }),
     );
 
     // Cierre del informe conjunto (REQ-BIE-003; contrato 6.1). Cerrarlo y generar su documento leen la identidad de

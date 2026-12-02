@@ -307,6 +307,9 @@ importers:
 
   modulos/bienes:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria

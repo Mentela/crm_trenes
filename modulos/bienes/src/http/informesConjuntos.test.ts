@@ -171,9 +171,7 @@ describe("cierre del informe conjunto de Belgrano", () => {
         texto: "El techo está caído: no sirve para el servicio",
         datoDelAnexo: { campo: "estado", valor: "Bueno" },
         pideDesafectacion: true,
-        fotos: [
-          { huella: "f".repeat(64), nombre: "techo.jpg", autor: "Ana Pérez", capturadaEn: "2027-03-08T09:00:00Z" },
-        ],
+        // Sin fotos: desde T1-135 van al almacén, que este entorno no tiene (las prueba `observaciones.test.ts`).
       })
     ).id;
     // Un bien de Urquiza sin relevar no traba el cierre de Belgrano.

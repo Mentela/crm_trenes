@@ -5,11 +5,16 @@
 //
 // Autorización por recurso (contrato 7.2.10.2): una observación se autoriza a través de su bien (empresa, línea y ramal
 // actuales), como el relevamiento; el alta toma la empresa del usuario; el listado filtra el alcance en SQL.
+//
+// Fotos (T1-135, `fotos.ts`): llegan con su contenido y la huella es la que calcula el servidor. Primero la base,
+// después el almacén COMPLIANCE: una transacción autoriza y registra la intención de carga (`pendiente`, auditada),
+// después se sube a esa clave y otra transacción la completa (`guardada`), audita y publica. Una foto pendiente no sale
+// en las lecturas de la observación, pero cuenta para el tope y para no repetir una foto.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
+import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosObservacion, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
@@ -17,6 +22,7 @@ import {
   type EntradaDeObservacion,
   exigirInformeAbierto,
   type FotoDeObservacion,
+  MAXIMO_DE_FOTOS_POR_PEDIDO,
   validarFotos,
   validarObservacion,
 } from "../dominio/observacion.ts";
@@ -32,6 +38,16 @@ import {
   limiteDeListado,
   type Trx,
 } from "./comun.ts";
+import {
+  type ArchivoDeFoto,
+  almacenDeFotos,
+  type CargaDeFoto,
+  cargasDe,
+  exigirHuellasDelCliente,
+  type FotoNueva,
+  prepararFotos,
+  subirFotos,
+} from "./fotos.ts";
 
 /** Una foto de la observación, con quién la cargó y cuándo. */
 export type FotoGuardada = FotoDeObservacion & { id: string; registradaPor: string; registradaEn: string };
@@ -49,9 +65,10 @@ export type Observacion = {
   registradaEn: string;
 };
 
-export type NuevaObservacion = EntradaDeObservacion & { bienId: string };
+/** El alta: los datos de la observación y, si las hay, las fotos con su archivo (T1-135). */
+export type NuevaObservacion = Omit<EntradaDeObservacion, "fotos"> & { bienId: string; fotos?: FotoNueva[] | null };
 
-export type FotosNuevas = { fotos: NonNullable<EntradaDeObservacion["fotos"]> };
+export type FotosNuevas = { fotos: FotoNueva[] };
 
 export type FiltroDeObservaciones = {
   bienId?: string;
@@ -104,6 +121,8 @@ export async function observacionesPorId(db: Db | Trx, ids: readonly string[]): 
       "registrada_en",
     ])
     .where("observacion_id", "in", [...ids])
+    // T1-135: una foto pendiente de subir todavía no es una foto de la observación.
+    .where("estado", "=", "guardada")
     .orderBy("secuencia")
     .execute();
   return filas.map((f) => ({
@@ -161,32 +180,70 @@ const publicada = (o: Observacion, autor: string): DatosObservacion => ({
   autor,
 });
 
-async function guardarFotos(
+/** Las huellas de todas las fotos de la observación, también las pendientes: cuentan para el tope y para no repetir. */
+async function huellasDeLaObservacion(trx: Trx, observacionId: string): Promise<string[]> {
+  const filas = await trx
+    .selectFrom("bienes.fotos_de_observacion")
+    .select("huella")
+    .where("observacion_id", "=", observacionId)
+    .execute();
+  return filas.map((f) => f.huella);
+}
+
+/**
+ * Paso 1 de la carga: registra la intención de cada foto (`pendiente`, con la clave, el tipo, el tamaño y la huella
+ * calculada). `fotos` (ya validadas) y `archivos` van en el mismo orden. Devuelve lo que hay que subir.
+ */
+async function registrarIntenciones(
   trx: Trx,
   usuario: Usuario,
   observacionId: string,
   empresa: string,
   fotos: FotoDeObservacion[],
+  archivos: readonly (ArchivoDeFoto | null)[],
   ahora: Date,
-) {
-  if (fotos.length === 0) return;
+): Promise<CargaDeFoto[]> {
+  if (fotos.length === 0) return [];
+  const cargas = cargasDe(
+    empresa,
+    observacionId,
+    archivos.filter((a): a is ArchivoDeFoto => a !== null),
+  );
   await trx
     .insertInto("bienes.fotos_de_observacion")
     .values(
-      fotos.map((foto) => ({
-        id: nuevoId("fob"),
-        observacion_id: observacionId,
-        empresa_id: empresa,
-        huella: foto.huella,
-        nombre: foto.nombre,
-        autor: foto.autor,
-        capturada_en: foto.capturadaEn,
-        registrada_por: actorDe(usuario),
-        registrada_en: ahora,
-      })),
+      fotos.map((foto, i) => {
+        const carga = cargas[i];
+        if (!carga || carga.huella !== foto.huella)
+          throw new Error("Las fotos y sus archivos no van en el mismo orden");
+        return {
+          id: carga.id,
+          observacion_id: observacionId,
+          empresa_id: empresa,
+          huella: carga.huella,
+          nombre: foto.nombre,
+          autor: foto.autor,
+          capturada_en: foto.capturadaEn,
+          registrada_por: actorDe(usuario),
+          registrada_en: ahora,
+          archivo_clave: carga.clave,
+          tipo: carga.tipo,
+          tamano: carga.contenido.length,
+        };
+      }),
     )
     .execute();
+  return cargas;
 }
+
+/** Lo que la auditoría guarda de una intención de carga: nunca el contenido. */
+const intencion = (carga: CargaDeFoto) => ({
+  id: carga.id,
+  clave: carga.clave,
+  huella: carga.huella,
+  tipo: carga.tipo,
+  tamano: carga.contenido.length,
+});
 
 /** La línea del informe cerrado en que entró el bien, si entró en alguno (T1-133). */
 async function lineaDelInformeCerrado(trx: Trx, bien: BienDeReferencia): Promise<string | null> {
@@ -213,8 +270,11 @@ async function exigirObservable(trx: Trx, bien: BienDeReferencia): Promise<void>
 
 /**
  * Alta de una observación sobre el estado de un bien transferido (REQ-BIE-005; contrato 6.1.3 y 6.1.5): texto, dato
- * del anexo que contradice, si pide la desafectación y fotos con huella, autor y hora de captura. El bien queda «en
+ * del anexo que contradice, si pide la desafectación y fotos con su archivo, autor y hora de captura. El bien queda «en
  * discrepancia». Cerrado el informe inicial de su línea, 422 `informe-inicial-cerrado` (contrato 6.3.5).
+ *
+ * La observación nace en la transacción que autoriza y registra la intención de carga de sus fotos (y publica
+ * `observacion-registrada`, todavía sin fotos); las fotos se suben después y se completan como en `agregarFotos`.
  */
 export async function registrarObservacion(
   deps: DependenciasDeBienes,
@@ -222,12 +282,16 @@ export async function registrarObservacion(
   entrada: NuevaObservacion,
 ): Promise<Observacion> {
   const ahora = ahoraDe(deps);
-  const { bienId, ...pedido } = entrada;
-  return enTransaccion(deps.db, async (trx) => {
+  const { bienId, fotos: pedidas, ...pedido } = entrada;
+  const fotosPedidas = pedidas ?? [];
+  const almacen = fotosPedidas.length > 0 ? almacenDeFotos(deps) : undefined;
+  const preparadas = prepararFotos(deps, fotosPedidas, MAXIMO_DE_FOTOS_POR_PEDIDO);
+  const { observacion, cargas } = await enTransaccion(deps.db, async (trx) => {
     const bien = await bienAutorizado(trx, usuario, "escribir", bienId, { bloquear: true });
     const empresa = exigirEmpresaDelUsuario(usuario, bien);
     await exigirObservable(trx, bien);
-    const datos = validarObservacion(pedido, ahora);
+    const datos = validarObservacion({ ...pedido, fotos: preparadas.entradas }, ahora, preparadas.errores);
+    exigirHuellasDelCliente(preparadas.noCoinciden);
     const id = nuevoId("obs");
     await trx
       .insertInto("bienes.observaciones")
@@ -243,21 +307,23 @@ export async function registrarObservacion(
         registrada_en: ahora,
       })
       .execute();
-    await guardarFotos(trx, usuario, id, empresa, datos.fotos, ahora);
+    const cargas = await registrarIntenciones(trx, usuario, id, empresa, datos.fotos, preparadas.archivos, ahora);
     const [observacion] = await observacionesPorId(trx, [id]);
     if (!observacion) throw noEncontrado(TIPO, id);
     await auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: observacion,
+      despues: cargas.length > 0 ? { ...observacion, fotosPendientes: cargas.map(intencion) } : observacion,
     });
     await publicar(trx, {
       ...EVENTOS_DE_BIENES.observacionRegistrada,
       datos: publicada(observacion, actorDe(usuario)),
     });
-    return observacion;
+    return { observacion, cargas };
   });
+  if (!almacen || cargas.length === 0) return observacion;
+  return completarCarga(deps, usuario, observacion.id, cargas, await subirFotos(almacen, cargas));
 }
 
 /**
@@ -282,8 +348,64 @@ async function observacionAutorizada(
 }
 
 /**
+ * La observación para sumarle fotos, con el candado de su línea tomado: alguien de la empresa del bien (contrato
+ * 7.2.10.2; 404 como fuera del alcance) y el informe inicial todavía abierto (contrato 6.3.5).
+ */
+async function observacionParaFotos(trx: Trx, usuario: Usuario, id: string): Promise<Observacion> {
+  const { observacion: pedida, bien } = await observacionAutorizada(trx, usuario, id, "escribir", true);
+  exigirEmpresaDelUsuario(usuario, bien);
+  await exigirObservable(trx, bien);
+  // Con el candado de la línea tomado: las fotos que sumó otro pedido en paralelo ya están y no se repiten.
+  const [anterior = pedida] = await observacionesPorId(trx, [id]);
+  return anterior;
+}
+
+/**
+ * Paso 3 de la carga: con las fotos ya en el almacén, completa cada intención con la versión del archivo (`guardada`),
+ * audita y publica `observacion-ampliada` con las fotos nuevas. Vuelve a autorizar: si el usuario ya no puede, o el
+ * informe se cerró mientras subía, las fotos quedan `pendiente` (contrato 6.3.5).
+ */
+async function completarCarga(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+  cargas: readonly CargaDeFoto[],
+  subidas: readonly { id: string; version: string }[],
+): Promise<Observacion> {
+  return enTransaccion(deps.db, async (trx) => {
+    const anterior = await observacionParaFotos(trx, usuario, id);
+    for (const subida of subidas) {
+      const completada = await trx
+        .updateTable("bienes.fotos_de_observacion")
+        .set({ estado: "guardada", archivo_version: subida.version })
+        .where("id", "=", subida.id)
+        .where("observacion_id", "=", id)
+        .where("estado", "=", "pendiente")
+        .executeTakeFirst();
+      if (completada.numUpdatedRows !== 1n) throw conflicto(`La foto ${subida.id} ya no está pendiente`);
+    }
+    const [observacion] = await observacionesPorId(trx, [id]);
+    if (!observacion) throw noEncontrado(TIPO, id);
+    const nuevas = observacion.fotos.filter((f) => cargas.some((c) => c.id === f.id));
+    await auditar<TablasDeBienes>(trx, {
+      actor: actorDe(usuario),
+      accion: "guardar-fotos",
+      recurso: recurso(id),
+      antes: anterior,
+      despues: { ...observacion, versiones: subidas },
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_BIENES.observacionAmpliada,
+      datos: { ...publicada(observacion, actorDe(usuario)), fotos: nuevas.map(sinRegistro) },
+    });
+    return observacion;
+  });
+}
+
+/**
  * Suma fotos a una observación (REQ-BIE-005) mientras el informe inicial de la línea siga abierto (contrato 6.3.5). La
- * observación no cambia: solo se agregan fotos, sin repetir una huella. Audita antes y después y publica las nuevas.
+ * observación no cambia: solo se agregan fotos, sin repetir una foto (por la huella del servidor) y hasta el tope,
+ * contando las pendientes. Registra la intención y la audita, sube al almacén y completa la carga.
  */
 export async function agregarFotos(
   deps: DependenciasDeBienes,
@@ -291,35 +413,23 @@ export async function agregarFotos(
   id: string,
   entrada: FotosNuevas,
 ): Promise<Observacion> {
+  const almacen = almacenDeFotos(deps);
   const ahora = ahoraDe(deps);
-  return enTransaccion(deps.db, async (trx) => {
-    const { observacion: pedida, bien } = await observacionAutorizada(trx, usuario, id, "escribir", true);
-    // Contrato 7.2.10.2: como el alta, solo alguien de la empresa del bien suma fotos (404 como fuera del alcance).
-    exigirEmpresaDelUsuario(usuario, bien);
-    await exigirObservable(trx, bien);
-    // Con el candado de la línea tomado: las fotos que sumó otro pedido en paralelo ya están y no se repiten.
-    const [anterior = pedida] = await observacionesPorId(trx, [id]);
-    const fotos = validarFotos(
-      entrada.fotos,
-      ahora,
-      anterior.fotos.map((f) => f.huella),
-    );
-    await guardarFotos(trx, usuario, id, anterior.empresaId, fotos, ahora);
-    const [observacion] = await observacionesPorId(trx, [id]);
-    if (!observacion) throw noEncontrado(TIPO, id);
+  const preparadas = prepararFotos(deps, entrada.fotos, MAXIMO_DE_FOTOS_POR_PEDIDO);
+  const cargas = await enTransaccion(deps.db, async (trx) => {
+    const anterior = await observacionParaFotos(trx, usuario, id);
+    const fotos = validarFotos(preparadas.entradas, ahora, await huellasDeLaObservacion(trx, id), preparadas.errores);
+    exigirHuellasDelCliente(preparadas.noCoinciden);
+    const cargas = await registrarIntenciones(trx, usuario, id, anterior.empresaId, fotos, preparadas.archivos, ahora);
     await auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
-      accion: "modificar",
+      accion: "registrar-carga-de-fotos",
       recurso: recurso(id),
-      antes: anterior,
-      despues: observacion,
+      despues: { fotosPendientes: cargas.map(intencion) },
     });
-    await publicar(trx, {
-      ...EVENTOS_DE_BIENES.observacionAmpliada,
-      datos: { ...publicada(observacion, actorDe(usuario)), fotos },
-    });
-    return observacion;
+    return cargas;
   });
+  return completarCarga(deps, usuario, id, cargas, await subirFotos(almacen, cargas));
 }
 
 /** Una observación; 404 si no existe o su bien es de otro alcance. */
