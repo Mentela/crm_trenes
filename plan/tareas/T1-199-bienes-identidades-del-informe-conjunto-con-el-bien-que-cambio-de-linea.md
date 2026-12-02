@@ -13,7 +13,7 @@ requiere_humano: true
 
 Seguimiento de la revisión de la PR #207 (T1-133), aplicado por delegación de Lorenzo (sesión de revisión, 2026-12-01; `plan/decisiones.md`, «Aceptadas por delegación»).
 
-`identidadesDeOcupantes` (`modulos/bienes/src/aplicacion/ocupaciones.ts`; línea 549 en `origin/desarrollo`, 562 en `origin/tarea/T1-133`) filtra `o.linea = linea del informe`. La línea de la ocupación se fija al crearla y no sigue al bien: si el bien cambió de línea **antes** del cierre, entra al informe de su línea nueva, pero sus ocupaciones siguen con la vieja y el filtro las deja afuera. El cierre y el documento del informe salen con `identidad: null` para ese bien aunque el ocupante esté cargado.
+`identidadesDeOcupantes` (`modulos/bienes/src/aplicacion/ocupaciones.ts`; línea 561 en `origin/desarrollo`, 562 en `origin/tarea/T1-133`) filtra `o.linea = linea del informe`. La línea de la ocupación se fija al crearla y no sigue al bien: si el bien cambió de línea **antes** del cierre, entra al informe de su línea nueva, pero sus ocupaciones siguen con la vieja y el filtro las deja afuera. El cierre y el documento del informe salen con `identidad: null` para ese bien aunque el ocupante esté cargado.
 
 La nota «Queda abierto» de T1-133 (en la rama `origin/tarea/T1-133`) lo explica al revés: dice que pasa cuando el bien cambia de línea **después** del cierre. T1-133 no está integrada en `origin/desarrollo` (PR #207 abierta), así que esa nota no se corrige en esta PR de plan: la corrige esta tarea, o la rama de la #207 si se ajusta antes de integrarse.
 
@@ -22,8 +22,8 @@ La nota «Queda abierto» de T1-133 (en la rama `origin/tarea/T1-133`) lo explic
 - Contrato 6.1.2 iii: el informe conjunto lee la identidad de los ocupantes de cada bien que lleva, aunque la línea de la ocupación sea otra. La consulta se acota por la empresa del informe y por sus bienes (los de `bienes_de_informe_conjunto` al cierre, T1-133), no por `o.linea`; sigue sin leer ni auditar ocupantes de bienes que el informe no lleva (Ley 25.326, art. 4; T1-133).
 - El alcance del usuario se sigue filtrando en SQL sobre la ocupación y sobre su bien (T1-88), y cada ocupación leída deja su registro de auditoría.
 - Tests con REQ-BIE-004 en el título: un bien con ocupante que cambió de línea antes del cierre sale con su identidad en el cierre y en el documento del informe; un bien de otra línea que no está en el informe no se lee ni se audita; los tests de T1-133 y T1-88 siguen pasando sin aflojarse.
-- La nota «Queda abierto» de T1-133 queda corregida: la causa es el cambio de línea antes del cierre, y esta tarea la resuelve.
-- La Nota de T1-88 que dice que `identidadesDeOcupantes` lee por línea (`{ linea, motivo }`) se actualiza: ahora lee los bienes del informe.
+- La nota «Queda abierto» de T1-133 queda corregida (edición del archivo de plan de T1-133, no de código de otro módulo): la causa es el cambio de línea antes del cierre, y esta tarea la resuelve.
+- La Nota de T1-88 (edición del archivo de plan de T1-88, no de código) que dice que `identidadesDeOcupantes` lee por línea (`{ linea, motivo }`) se actualiza: ahora lee los bienes del informe.
 
 ## Fuentes
 

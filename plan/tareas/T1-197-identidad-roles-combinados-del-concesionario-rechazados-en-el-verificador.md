@@ -16,7 +16,7 @@ Seguimiento de la revisión de la PR #199 (T1-75), aplicado por delegación de L
 Hoy en `origin/desarrollo` (`bb97b5c`):
 
 - `plataforma/identidad/src/permisos.ts` define `ROLES_VEDADOS_A_RESERVADOS = ["subcontratista", "operador", "cnrt"]`, y `rolesReservadosValidos` (`verificador.ts`) lo usa solo cuando el token trae un rol reservado (`administracion`, `datos_reservados`). Sin rol reservado, el verificador acepta cualquier combinación de `concesionario`, `subcontratista` y `operador`.
-- `exigirConcesionarioDelSuceso` (`modulos/sucesos/src/aplicacion/exportacion.ts`, desde la PR #199) y `validarDifusion` (`modulos/sucesos/src/aplicacion/avisos.ts`) piden `tieneRol(usuario, "concesionario")` y la empresa del suceso: un token con `concesionario` y `operador` los pasa, aunque el contrato 7.2.10.2 separa al concesionario del operador vinculado.
+- `exigirConcesionarioDelSuceso` (`modulos/sucesos/src/aplicacion/exportacion.ts`; llega con la PR #199 y no existe en `origin/desarrollo` hasta que se integre) y `validarDifusion` (`modulos/sucesos/src/aplicacion/avisos.ts`) piden `tieneRol(usuario, "concesionario")` y la empresa del suceso: un token con `concesionario` y `operador` los pasa, aunque el contrato 7.2.10.2 separa al concesionario del operador vinculado.
 
 ## Criterio de aceptación
 
