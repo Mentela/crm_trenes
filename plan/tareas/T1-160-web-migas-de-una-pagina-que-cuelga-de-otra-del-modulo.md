@@ -3,7 +3,7 @@ id: T1-160
 titulo: Web: migas de una página del módulo que cuelga de otra, con la vuelta del teléfono a la página padre
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-66]
 requisitos: []
 requiere_humano: false
@@ -28,3 +28,6 @@ Que la miga del expediente de un suceso diga «… › Sucesos › Detalle del s
 ## Notas
 
 - Creada por T1-158 (2026-12-01). Es la parte de la navegación de T1-159 que no cabe en `modulos/sucesos`.
+- Plan (T1-160, 2026-12-02): el montaje (`apps/web/src/modulos.ts`, `antecesorasDe`) calcula, para cada página, las páginas del mismo módulo cuya ruta completa es el comienzo de la suya (`/$id` para `/$id/expediente`, sin contar la portada `/`) y las declara en `staticData.antecesoras` con su ruta completa (`/modulos/<slug>/$id`) y su tramo. `migasDeRuta` (`src/logica/migas.ts`) inserta esos tramos antes del de la página, con el enlace armado con los parámetros actuales (codificados); si el tramo no da texto o falta un parámetro, se omite. `destinoDeVuelta` no cambia: el tramo anterior con enlace ahora es la página padre. No se tocó `DescriptorDePagina` ni las rutas de los módulos.
+- Hecho: tests en `src/logica/migas.test.ts` (padre con enlace, vuelta, codificación, tramo función/omitido, parámetro faltante, varias generaciones) y en `src/modulos.test.tsx` con los descriptores reales de sucesos (expediente «Todas las líneas › Sucesos y emergencias › Detalle del suceso › Expediente» con enlace y vuelta a `/modulos/sucesos/<id>`; parte diario sin padre; detalle; portada que reemplaza al módulo). El e2e de sucesos ahora espera la miga de cuatro tramos y verifica el enlace al detalle (escritorio) y la vuelta (teléfono). La tarea no tiene requisitos asociados.
+- Revisión: hecha en la misma sesión con el rol de `revisor-codigo` (no había herramienta de subagentes disponible); sin hallazgos críticos ni altos.
