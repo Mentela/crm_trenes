@@ -3,7 +3,7 @@ id: T1-89
 titulo: Sucesos: expediente sin carreras ni deadlocks entre ediciones, firmas y presentación, y presentación solo del concesionario
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-24]
 requisitos: []
 requiere_humano: false
@@ -31,3 +31,22 @@ Cerrar lo que quedó de la revisión de la PR #86 (T1-24) en el expediente del s
 ## Notas
 
 - Creada por la sesión de revisión el 2026-11-28 con lo que quedó pendiente al integrar la PR #86 (comentarios de revisión en la PR).
+
+### Plan (2026-12-02, corrida autónoma)
+
+1. Tests primero en `src/http/expedienteConcurrencia.test.ts`: la fila del suceso se bloquea desde otra conexión, los pedidos se encolan de a uno (`pg_blocking_pids`) y se suelta, así cada carrera se reproduce siempre (con el código anterior: 40P01 y 500, presentación de un expediente incompleto, firma que no espera a la edición).
+2. Un solo orden de bloqueos para todo el expediente: suceso, expediente, documentos (`BloqueoDelSuceso` en `aplicacion/delSuceso.ts`).
+3. Separación de funciones en el dominio (`validarQuienPresenta`) y lectura de la firma propia del operador.
+
+### Hecho (2026-12-02)
+
+- `sucesoAutorizado` acepta un bloqueo: `actualizar` (FOR UPDATE) en `editarExpediente`, `presentarExpediente` y `cerrarCruceIrregular`; `compartir` (FOR KEY SHARE) en `registrarDocumento`. `corregirDocumento` y `firmarDocumento` bloquean suceso y expediente (`bloquearParaAgregar`) antes del documento. `editarSuceso` ya bloqueaba suceso y después expediente.
+- `firmarDocumento` compara la versión del expediente que vio con la que tiene bloqueada: si una edición la cambió en el medio, 409 («El expediente cambió mientras firmabas»). Con la firma primero, la edición sigue respondiendo 409 (el operador ya firmó). Una corrección simultánea sigue dando 409 por versión no vigente, ahora siempre (la firma espera).
+- `presentarExpediente` exige el rol `concesionario` de la empresa del suceso (`validarQuienPresenta`, `dominio/expediente.ts`): subcontratista u operador con el suceso en su alcance, 403.
+- `leerFirma`: el usuario que firmó por el operador lee su propia firma, con el mismo alcance con que llega al acta; la del concesionario, el suceso y el expediente le siguen dando 404.
+- Fuera de los criterios, mismo defecto: `cerrarCruceIrregular` (`aplicacion/pasoANivel.ts`) bloqueaba el expediente antes que el suceso y se trababa con `editarSuceso` (40P01, reproducido en el test). Ahora bloquea el suceso primero.
+- Test existente ajustado (no aflojado): en `http/expediente.test.ts` («con la empresa operadora registrada no se quita el operador…») el subcontratista presentaba y esperaba 422; esta tarea hace que reciba 403, así que el 422 con `acta_conjunta` se comprueba con el concesionario y el subcontratista ahora espera 403.
+- Sin migraciones: los bloqueos son de las consultas. `SPEC.md` del módulo y una línea nueva en `docs/arquitectura.md` (orden de bloqueos y test que fija el orden de llegada).
+- Revisión: esta sesión no tiene herramienta para lanzar subagentes; la revisión de `revision/SKILL.md` se hizo en una pasada propia con el rol de `revisor-codigo` y `revisor-seguridad` (sin pantallas, sin `revisor-ui`). Se revisaron los ciclos posibles entre todos los caminos que bloquean suceso, expediente o documentos (editar suceso, cierre del suceso, cierre del cruce, editar y presentar el expediente, cargar, corregir y firmar); el único que faltaba era el cierre del cruce, corregido arriba.
+- Rama: `tarea/T1-89` tenía un commit de plan de una corrida vieja (cuando T1-89 era otra tarea, ya integrado en desarrollo como T1-97 a T1-103); se integró desarrollo tomando su contenido, así la PR no lo arrastra.
+- Verificación: `pnpm lint`, `pnpm typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde; `pnpm test:cobertura --maxWorkers=2` (el `pnpm verificar` con todos los workers lo mató el OOM de la máquina compartida): 4059 de 4061; los dos rojos son de otros paquetes y de tiempos bajo carga (`apps/worker/src/worker.test.ts` cuenta conexiones abiertas y `plataforma/red/src/ubicacion.test.ts` mide < 300 ms) y pasan solos (33 de 33).
