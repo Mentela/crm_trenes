@@ -40,7 +40,7 @@ async function comoDueño(base: BaseDePrueba, cargar: (sql: Consulta) => Promise
   const cliente = await base.pool.connect();
   try {
     await cliente.query("set role crm_migrador");
-    const dueño = "select tableowner from pg_tableswhere schemaname = 'exportacion' and tablename = 'pedidos'";
+    const dueño = "select tableowner from pg_tables where schemaname = 'exportacion' and tablename = 'pedidos'";
     expect((await cliente.query(dueño)).rows).toEqual([{ tableowner: "crm_migrador" }]);
     await cargar((texto, valores) => cliente.query(texto, valores));
   } finally {
