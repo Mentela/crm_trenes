@@ -8,10 +8,10 @@ import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario, type Verificador } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
-import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, type Reloj, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
-import type { DependenciasDeExportacion } from "./aplicacion/index.ts";
+import type { AlmacenDeExportaciones, DependenciasDeDescarga } from "./aplicacion/index.ts";
 import type { TablasDeExportacion } from "./db/esquema.ts";
 import { crearPluginDeExportacion } from "./http/index.ts";
 
@@ -55,10 +55,70 @@ export const USUARIOS = {
   cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
 } as const;
 
+/** Una llamada al almacén de exportaciones, tal como la registró el almacén falso. */
+export type LlamadaAlAlmacen =
+  | { metodo: "existe"; clave: string; version: string }
+  | { metodo: "urlFirmada"; clave: string; version: string; segundos: number };
+
+/**
+ * Almacén de exportaciones falso (el puerto del módulo; el real es el de T1-125 con T1-164, que conecta T1-61):
+ * registra cada llamada, tiene los archivos que se le cargan y, con `fallar`, lanza como un error de red o de permiso.
+ */
+export type AlmacenFalso = AlmacenDeExportaciones & {
+  llamadas: LlamadaAlAlmacen[];
+  archivos: Set<string>;
+  fallar: Error | null;
+  guardar(clave: string, version: string): void;
+  borrar(clave: string, version: string): void;
+  reiniciar(): void;
+};
+
+export function crearAlmacenFalso(): AlmacenFalso {
+  const nombre = (clave: string, version: string) => `${clave}@${version}`;
+  const almacen: AlmacenFalso = {
+    llamadas: [],
+    archivos: new Set(),
+    fallar: null,
+    guardar: (clave, version) => void almacen.archivos.add(nombre(clave, version)),
+    borrar: (clave, version) => void almacen.archivos.delete(nombre(clave, version)),
+    reiniciar() {
+      almacen.llamadas.length = 0;
+      almacen.archivos.clear();
+      almacen.fallar = null;
+    },
+    async existe(clave, version) {
+      almacen.llamadas.push({ metodo: "existe", clave, version });
+      if (almacen.fallar) throw almacen.fallar;
+      return almacen.archivos.has(nombre(clave, version));
+    },
+    async urlFirmada(clave, version, segundos) {
+      almacen.llamadas.push({ metodo: "urlFirmada", clave, version, segundos });
+      return `https://almacen.prueba/${encodeURIComponent(clave)}?version=${encodeURIComponent(version)}&vence=${segundos}`;
+    },
+  };
+  return almacen;
+}
+
+/** Reloj de los tests que se puede fijar en cualquier instante (el de `@crm/nucleo` solo avanza). */
+export type RelojDePrueba = Reloj & { fijar(instante: Date | string): void; avanzar(ms: number): void };
+
+export function crearRelojDePrueba(inicio: Date | string = new Date()): RelojDePrueba {
+  let actual = relojFijo(inicio);
+  return {
+    ahora: () => actual.ahora(),
+    avanzar: (ms) => actual.avanzar(ms),
+    fijar(instante) {
+      actual = relojFijo(instante);
+    },
+  };
+}
+
 export type Entorno = {
   base: BaseDePrueba;
   db: Kysely<TablasDeExportacion>;
-  dependencias: DependenciasDeExportacion;
+  dependencias: DependenciasDeDescarga;
+  almacen: AlmacenFalso;
+  reloj: RelojDePrueba;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
   cerrar(): Promise<void>;
@@ -112,7 +172,9 @@ export async function prepararEntorno(): Promise<Entorno> {
   // conexión con privilegios. Lo que crm_app puede en `exportacion` lo prueba `db/migraciones.test.ts`, y los
   // triggers del pedido valen igual para el dueño.
   const db = crearDb<TablasDeExportacion>(base.pool);
-  const dependencias: DependenciasDeExportacion = { db };
+  const almacen = crearAlmacenFalso();
+  const reloj = crearRelojDePrueba();
+  const dependencias: DependenciasDeDescarga = { db, almacen, reloj };
 
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
@@ -136,6 +198,8 @@ export async function prepararEntorno(): Promise<Entorno> {
     base,
     db,
     dependencias,
+    almacen,
+    reloj,
     app,
     token: (u) => emisor.tokenDe(u),
     async cerrar() {

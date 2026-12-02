@@ -1,7 +1,8 @@
 // Rutas HTTP del módulo de exportación. `apps/api` monta el plugin una sola vez (T1-61), con sus dependencias armadas
-// en el punto de composición (`crearPluginDeExportacion({ db })`); la descarga llega con T1-149.
+// en el punto de composición (`crearPluginDeExportacion({ db, almacen })`).
 //
-// Pedido de exportación completa (REQ-PLA-011; técnico 9.2.6; ADR 0016): pedir, listar, leer, aprobar y rechazar.
+// Pedido de exportación completa (REQ-PLA-011; técnico 9.2.6; ADR 0016): pedir, listar, leer, aprobar y rechazar
+// (T1-148), y descargar el archivo por URL firmada, solo quien lo pidió (T1-149).
 // Cada ruta exige el rol `administracion` por nombre (`config.permiso`, ADR 0004: el plugin de identidad responde 403
 // y audita cada uso) y el caso de uso lo vuelve a exigir; el usuario y la empresa salen siempre del token. Toda
 // escritura pasa por `../aplicacion/`.
@@ -11,7 +12,8 @@ import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
   aprobarPedido,
-  type DependenciasDeExportacion,
+  type DependenciasDeDescarga,
+  descargarExportacion,
   type FiltroDePedidos,
   leerPedido,
   listarPedidos,
@@ -20,6 +22,8 @@ import {
 } from "../aplicacion/index.ts";
 import type { EntradaDePedido } from "../dominio/pedido.ts";
 import {
+  descarga,
+  erroresDeDescarga,
   erroresDeLectura,
   erroresDelPedido,
   erroresDeResolucion,
@@ -31,8 +35,13 @@ import {
   rechazo,
 } from "./esquemas.ts";
 
-/** Puertos que el módulo recibe de las apps: por ahora, solo la base. */
-export type DependenciasDelModuloDeExportacion = DependenciasDeExportacion;
+export type { AlmacenDeExportaciones, Descarga } from "../aplicacion/index.ts";
+
+/**
+ * Puertos que el módulo recibe de `apps/api` (T1-61): la base (con `crm_app`) y el almacén de exportaciones de la
+ * descarga (el de T1-125 con `existe` de T1-164); el reloj y la vida de la URL, en los tests.
+ */
+export type DependenciasDelModuloDeExportacion = DependenciasDeDescarga;
 
 const PEDIDOS = "/exportacion/pedidos";
 const TAGS = ["Exportación"];
@@ -119,6 +128,24 @@ export function crearPluginDeExportacion(dependencias: DependenciasDelModuloDeEx
         },
       },
       (request) => rechazarPedido(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    app.get<{ Params: { id: string } }>(
+      `${PEDIDOS}/:id/descarga`,
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Descargar el archivo de la exportación: URL firmada de vida corta, solo para quien lo pidió",
+          description:
+            "Con el rol administracion vigente y solo quien pidió el pedido (cualquier otro, aun quien lo aprobó, " +
+            "recibe 404). Si el archivo venció, el pedido pasa a `vencido` (409 `pedido-vencido`); si el almacén ya " +
+            "no lo tiene, a `fallido` (410 `archivo-no-disponible`). Cada descarga queda auditada.",
+          tags: TAGS,
+          params: parametroId,
+          response: { 200: descarga, ...erroresDeDescarga },
+        },
+      },
+      (request) => descargarExportacion(dependencias, usuarioDe(request), request.params.id),
     );
   };
 }
