@@ -12,16 +12,22 @@
   "dependencies": {
     "@crm/acceso": "workspace:*",
     "@crm/ambiente": "workspace:*",
+    "@crm/archivos": "workspace:*",
+    "@crm/auditoria": "workspace:*",
     "@crm/bienes": "workspace:*",
     "@crm/db": "workspace:*",
     "@crm/eventos": "workspace:*",
+    "@crm/exportacion": "workspace:*",
+    "@crm/nucleo": "workspace:*",
     "@crm/peaje": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
     "@crm/sucesos": "workspace:*",
+    "kysely": "0.29.9",
     "pg-boss": "12.38.1",
     "pino": "10.4.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "3.1166.0",
     "@crm/red": "workspace:*"
   }
 }

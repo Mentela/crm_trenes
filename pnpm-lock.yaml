@@ -178,6 +178,12 @@ importers:
       '@crm/ambiente':
         specifier: workspace:*
         version: link:../../modulos/ambiente
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
       '@crm/bienes':
         specifier: workspace:*
         version: link:../../modulos/bienes
@@ -187,6 +193,12 @@ importers:
       '@crm/eventos':
         specifier: workspace:*
         version: link:../../plataforma/eventos
+      '@crm/exportacion':
+        specifier: workspace:*
+        version: link:../../modulos/exportacion
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
       '@crm/peaje':
         specifier: workspace:*
         version: link:../../modulos/peaje
@@ -196,6 +208,9 @@ importers:
       '@crm/sucesos':
         specifier: workspace:*
         version: link:../../modulos/sucesos
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
       pg-boss:
         specifier: 12.38.1
         version: 12.38.1(@opentelemetry/api@1.10.0)
@@ -203,6 +218,9 @@ importers:
         specifier: 10.4.0
         version: 10.4.0
     devDependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1166.0
+        version: 3.1166.0
       '@crm/red':
         specifier: workspace:*
         version: link:../../plataforma/red

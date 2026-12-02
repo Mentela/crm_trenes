@@ -3,7 +3,8 @@
 //    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
 //  - levanta pg-boss con su cron y su mantenimiento,
 //  - corre el despachador del outbox de @crm/eventos con los handlers (`Suscriptor`) de cada módulo,
-//  - y las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts).
+//  - las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts),
+//  - y los trabajos a demanda con payload, con la política de cola de cada uno (ver trabajos.ts).
 // Nada de estado de negocio en memoria: pasar a dos instancias es solo levantar otra.
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool } from "@crm/db";
@@ -13,6 +14,13 @@ import type { Configuracion } from "./configuracion.ts";
 import { prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
 import { registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
+import {
+  encolarTrabajo,
+  registrarTrabajos,
+  suscriptoresDeTrabajos,
+  type TrabajoADemanda,
+  validarTrabajos,
+} from "./trabajos.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -20,6 +28,8 @@ export type OpcionesDeWorker = {
   configuracion: Configuracion;
   suscriptores?: readonly Suscriptor[];
   tareas?: readonly TareaProgramada[];
+  /** Trabajos a demanda con payload; los que tienen `encoladoPor` suman su suscriptor al despachador. */
+  trabajos?: readonly TrabajoADemanda[];
   log: Log;
 };
 
@@ -27,6 +37,11 @@ export type Worker = {
   iniciar(): Promise<void>;
   /** Encola ya una tarea programada, fuera de su cron (respeta la política singleton). Devuelve el id del trabajo. */
   ejecutarAhora(nombre: string): Promise<string>;
+  /**
+   * Encola un trabajo a demanda con su payload (validado con su esquema). Devuelve el id, o `null` si la política de
+   * su cola no lo dejó entrar (ya hay uno con la misma `singletonKey`).
+   */
+  encolar(nombre: string, payload: unknown): Promise<string | null>;
   /** Apagado prolijo: deja de tomar trabajo, espera el que está en curso (hasta `apagadoMaxMs`) y cierra. */
   detener(): Promise<void>;
 };
@@ -44,9 +59,21 @@ async function conTope(promesa: Promise<unknown>, ms: number): Promise<boolean> 
   }
 }
 
-export function crearWorker({ configuracion, suscriptores = [], tareas = [], log }: OpcionesDeWorker): Worker {
+export function crearWorker({
+  configuracion,
+  suscriptores = [],
+  tareas = [],
+  trabajos = [],
+  log,
+}: OpcionesDeWorker): Worker {
   validarTareas(tareas);
+  validarTrabajos(trabajos, tareas);
   const porNombre = new Set(tareas.map((t) => t.nombre));
+  const trabajosPorNombre = new Map(trabajos.map((t) => [t.nombre, t]));
+  const deLosTrabajos = suscriptoresDeTrabajos(trabajos, () => {
+    if (!boss) throw new Error("El worker no está iniciado");
+    return boss;
+  });
 
   let pool: ReturnType<typeof crearPool> | undefined;
   let boss: PgBoss | undefined;
@@ -72,15 +99,26 @@ export function crearWorker({ configuracion, suscriptores = [], tareas = [], log
     boss.on("error", (error) => log.error({ err: error }, "error de pg-boss"));
     await boss.start();
 
+    // Las colas de los trabajos existen antes de que el despachador entregue un evento que los encola.
+    await registrarTrabajos(trabajos, {
+      boss,
+      db,
+      log,
+      sondeoSegundos: configuracion.sondeoSegundos,
+      apagando: () => deteniendo !== undefined,
+    });
     despachador = crearDespachador({
       db,
       boss,
-      suscriptores,
+      suscriptores: [...suscriptores, ...deLosTrabajos],
       alFallar: (error) => log.error({ err: error }, "error al despachar el outbox"),
     });
     await despachador.iniciar({ cadaMs: configuracion.despachoCadaMs, sondeoSegundos: configuracion.sondeoSegundos });
     await registrarTareas(tareas, { boss, db, log, sondeoSegundos: configuracion.sondeoSegundos });
-    log.info({ suscriptores: suscriptores.length, tareas: tareas.length }, "worker iniciado");
+    log.info(
+      { suscriptores: suscriptores.length + deLosTrabajos.length, tareas: tareas.length, trabajos: trabajos.length },
+      "worker iniciado",
+    );
   }
 
   async function iniciar() {
@@ -101,6 +139,13 @@ export function crearWorker({ configuracion, suscriptores = [], tareas = [], log
     const id = await boss.send(nombre, null);
     if (!id) throw new Error(`pg-boss no encoló la tarea ${nombre}`);
     return id;
+  }
+
+  async function encolar(nombre: string, payload: unknown): Promise<string | null> {
+    const trabajo = trabajosPorNombre.get(nombre);
+    if (!trabajo) throw new Error(`El trabajo ${nombre} no está registrado en este worker`);
+    if (!boss || deteniendo) throw new Error("El worker no está iniciado");
+    return encolarTrabajo(boss, trabajo, payload);
   }
 
   async function apagar() {
@@ -124,5 +169,5 @@ export function crearWorker({ configuracion, suscriptores = [], tareas = [], log
     return deteniendo;
   }
 
-  return { iniciar, ejecutarAhora, detener };
+  return { iniciar, ejecutarAhora, encolar, detener };
 }
