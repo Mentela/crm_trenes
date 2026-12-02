@@ -67,7 +67,7 @@ export type Resolutor = { usuarioId: string; empresaId: string };
  * `pedido_sin_retroceso` (`lower(btrim(...))`, db/migraciones/0003-pedido-congelado-por-estado.sql). `trim` quita
  * también tabulaciones y saltos, que el `check` de formato de la base ya rechaza: nunca es más laxo que la base.
  */
-const mismoUsuario = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const mismoUsuario = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
  * Cuatro ojos (plan/decisiones.md, 2026-11-30; técnico 9.2.6): aprueba o rechaza otra persona de la misma empresa,
