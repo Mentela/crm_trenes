@@ -175,7 +175,7 @@ export type TablasDeBienes = {
     /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
     estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
   };
-  /** REQ-BIE-006: el inventario inicial firmado en el Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
+  /** REQ-BIE-006: el inventario inicial del Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
   "bienes.inventarios_iniciales": {
     id: Fija<string>;
     empresa_id: Fija<string>;
@@ -185,11 +185,51 @@ export type TablasDeBienes = {
     referencia_del_acta: Fija<string>;
     contenido: ColumnType<unknown, string, never>;
     huella: Fija<string>;
-    firmas: ColumnType<unknown, string, never>;
     bienes: Fija<number>;
     en_discrepancia: Fija<number>;
     congelado_por: Fija<string>;
     congelado_en: Fija<Date | string>;
+    /** ADR 0017 (D): el registro de la auditoría del congelamiento; nulo solo antes de T1-167. */
+    auditoria_secuencia: ColumnType<string | null, number, never>;
+    auditoria_huella: Fija<string | null>;
+  };
+  /** REQ-BIE-006 (T1-167): el acta firmada fuera del sistema, con su PDF y quién firmó según el acta. Una por inventario. */
+  "bienes.actas_de_inventario_inicial": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    huella_del_contenido: Fija<string>;
+    archivo_clave: Fija<string>;
+    archivo_version: Fija<string>;
+    archivo_huella: Fija<string>;
+    archivo_tamano: ColumnType<string, number, never>;
+    constancias: ColumnType<unknown, string, never>;
+    cargada_por: Fija<string>;
+    cargada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-006 (T1-167; contrato 34.3): cada comunicación fehaciente de la huella, con su constancia. */
+  "bienes.comunicaciones_de_la_huella": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    acta_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    medio: Fija<string>;
+    destinatarios: Fija<string[]>;
+    fecha_de_envio: Fija<string>;
+    huella_del_contenido: Fija<string>;
+    huella_del_acta: Fija<string>;
+    constancia_clave: Fija<string>;
+    constancia_version: Fija<string>;
+    constancia_huella: Fija<string>;
+    constancia_tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
   };
   /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
   "bienes.reclamos_de_la_ac": {

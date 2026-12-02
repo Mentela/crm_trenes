@@ -13,44 +13,37 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, esEstadoDeBien, fechaValida } from "./bienes.ts";
 import type { Existencia } from "./relevamiento.ts";
 
-/** Contrato 5.4.2: las tres partes que firman el Acta de TdP y el inventario que la acompaña. */
+/** Contrato 5.4.2: las tres partes del Acta de TdP y del inventario que la acompaña (lo firman fuera del sistema). */
 export const PARTES_DEL_ACTA = ["concesionario", "concedente", "bcyl"] as const;
 
 export type ParteDelActa = (typeof PARTES_DEL_ACTA)[number];
-
-/** La constancia de firma de una parte: quién firmó, en representación de qué y cuándo. */
-export type FirmaDelActa = { parte: ParteDelActa; firmante: string; representacion: string; fecha: string };
 
 export type DatosDelActa = {
   /** AAAA-MM-DD del Acta de TdP: desde ahí corren los 2 años del contrato 9.6.7. */
   fechaDelActa: string;
   /** Número o identificación del acta. */
   referenciaDelActa: string;
-  firmas: FirmaDelActa[];
 };
 
 /** Lo que llega del pedido: cualquier campo puede faltar; la validación los informa todos juntos. */
 export type EntradaDelActa = {
   fechaDelActa?: string | null;
   referenciaDelActa?: string | null;
-  firmas?:
-    | { parte?: string | null; firmante?: string | null; representacion?: string | null; fecha?: string | null }[]
-    | null;
 };
 
-const texto = (valor: string | null | undefined) =>
+export const texto = (valor: string | null | undefined) =>
   valor === null || valor === undefined ? null : valor.trim() || null;
-const esParte = (valor: string): valor is ParteDelActa => (PARTES_DEL_ACTA as readonly string[]).includes(valor);
+export const esParte = (valor: string): valor is ParteDelActa => (PARTES_DEL_ACTA as readonly string[]).includes(valor);
 
 /**
- * Valida el acta y las constancias de firma (REQ-BIE-006): la fecha del acta (no futura), su referencia y una firma de
- * cada una de las tres partes, con el firmante, a quién representa y la fecha (no antes del acta ni futura). Con alguna
- * falta, un 422 `acta-invalida` con todas en `errores`.
+ * Valida los datos del acta con que se congela el inventario (REQ-BIE-006): la fecha del acta (no futura) y su
+ * referencia. Las partes no van acá: ADR 0017 (opción A), el acta se firma fuera del sistema con la huella del contenido
+ * congelado impresa, y quién firmó según el acta se registra al cargar el PDF (`dominio/actaDelInventario.ts`). Con
+ * alguna falta, un 422 `acta-invalida` con todas en `errores`.
  */
 export function validarActa(entrada: EntradaDelActa, hoy: string): DatosDelActa {
   const errores: ErrorDeCampo[] = [];
   const fechaDelActa = entrada.fechaDelActa ?? null;
-  const fechaUtil = fechaDelActa !== null && fechaValida(fechaDelActa) && fechaDelActa <= hoy;
   if (fechaDelActa === null || !fechaValida(fechaDelActa)) {
     errores.push({ campo: "fechaDelActa", mensaje: "Fecha AAAA-MM-DD del Acta de TdP" });
   } else if (fechaDelActa > hoy) {
@@ -59,37 +52,6 @@ export function validarActa(entrada: EntradaDelActa, hoy: string): DatosDelActa 
   const referenciaDelActa = texto(entrada.referenciaDelActa);
   if (referenciaDelActa === null || referenciaDelActa.length > 300) {
     errores.push({ campo: "referenciaDelActa", mensaje: "Número o identificación del acta, hasta 300 caracteres" });
-  }
-
-  const firmas: FirmaDelActa[] = [];
-  const vistas = new Set<string>();
-  (entrada.firmas ?? []).forEach((firma, i) => {
-    const campo = (nombre: string) => `firmas/${i}/${nombre}`;
-    const parte = firma.parte ?? "";
-    if (!esParte(parte)) {
-      errores.push({ campo: campo("parte"), mensaje: `Una de: ${PARTES_DEL_ACTA.join(", ")} (contrato 5.4.2)` });
-    } else if (vistas.has(parte)) {
-      errores.push({ campo: campo("parte"), mensaje: "Una sola firma por parte" });
-    }
-    vistas.add(parte);
-    const firmante = texto(firma.firmante);
-    if (firmante === null || firmante.length > 300) {
-      errores.push({ campo: campo("firmante"), mensaje: "Nombre y documento de quien firma, hasta 300 caracteres" });
-    }
-    const representacion = texto(firma.representacion);
-    if (representacion === null || representacion.length > 300) {
-      errores.push({ campo: campo("representacion"), mensaje: "Cargo o poder con que firma, hasta 300 caracteres" });
-    }
-    const fecha = firma.fecha ?? null;
-    if (fecha === null || !fechaValida(fecha) || fecha > hoy) {
-      errores.push({ campo: campo("fecha"), mensaje: "Fecha AAAA-MM-DD de la firma, no futura" });
-    } else if (fechaUtil && fecha < (fechaDelActa as string)) {
-      errores.push({ campo: campo("fecha"), mensaje: "La firma va con el acta: no antes del acta" });
-    }
-    if (esParte(parte) && firmante && representacion && fecha) firmas.push({ parte, firmante, representacion, fecha });
-  });
-  for (const parte of PARTES_DEL_ACTA) {
-    if (!vistas.has(parte)) errores.push({ campo: `firmas/${parte}`, mensaje: "Falta la firma de esta parte (5.4.2)" });
   }
 
   if (errores.length > 0) {
@@ -101,7 +63,7 @@ export function validarActa(entrada: EntradaDelActa, hoy: string): DatosDelActa 
       errores,
     });
   }
-  return { fechaDelActa: fechaDelActa as string, referenciaDelActa: referenciaDelActa as string, firmas };
+  return { fechaDelActa: fechaDelActa as string, referenciaDelActa: referenciaDelActa as string };
 }
 
 /** Contrato 9.6.7 y técnico 26.2.6: los primeros 2 años desde la TdP. */

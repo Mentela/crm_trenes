@@ -1,12 +1,14 @@
-// Inventario inicial firmado en el Acta de TdP (REQ-BIE-006; contrato 5.4.2 y 1.1.1.158) y línea de base de los dos
-// primeros años (REQ-BIE-007; contrato 9.6.7, técnico 26.2.6).
+// Inventario inicial del Acta de TdP (REQ-BIE-006; contrato 5.4.2 y 1.1.1.158) y línea de base de los dos primeros años
+// (REQ-BIE-007; contrato 9.6.7, técnico 26.2.6).
 //
 // Congelar toma, en una transacción, cada bien transferido vigente de la empresa en la línea con su versión del maestro
 // y su estado, su relevamiento, sus observaciones («en discrepancia», contrato 6.1.5) y sus ocupaciones (sin la
-// identidad de los ocupantes), y lo guarda con la huella SHA-256 de su JSON canónico y las constancias de firma de las
-// tres partes, cada una sobre esa huella. Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay
-// inventario inicial. No cambia ni se borra (la base lo rechaza): los cambios posteriores son versiones nuevas del
-// inventario vivo. La verificación recalcula la huella y detecta una alteración.
+// identidad de los ocupantes), y lo guarda con la huella SHA-256 de su JSON canónico, sin nada que diga que alguien
+// firmó: ADR 0017 (A), la huella se imprime en el acta, las partes la firman fuera del sistema y el PDF se carga después
+// (`actaDelInventario.ts`). El congelamiento se encadena en la auditoría y el inventario guarda la secuencia y la huella
+// de ese registro (ADR 0017, D). Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay inventario
+// inicial. No cambia ni se borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo.
+// La verificación recalcula la huella y la compara con la guardada y con los registros encadenados.
 //
 // Autorización por recurso (contrato 7.2.10.2): el inventario es de una empresa y una línea, sin ramal (quien está
 // restringido a algunos ramales no lo congela ni lo lee entero); el alta toma la empresa del usuario; leer o verificar
@@ -15,7 +17,7 @@
 import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, filtroDeAlcance, type Recurso, type Usuario } from "@crm/identidad";
+import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import type { RawBuilder } from "kysely";
 import { type DatosInventarioInicialCongelado, EVENTOS_DE_BIENES } from "../contratos.ts";
@@ -27,10 +29,22 @@ import {
   dentroDeLaLineaDeBase,
   type EntradaDelActa,
   type EstadoInicial,
-  type FirmaDelActa,
   finDeLaLineaDeBase,
   validarActa,
 } from "../dominio/lineaDeBase.ts";
+import {
+  ACCIONES_ENCADENADAS,
+  type ActaDelInventario,
+  type Comprobacion,
+  type ComunicacionDeLaHuella,
+  leerArchivos,
+  pruebaDelInventario,
+  pruebasDelInventario,
+  type RegistroEncadenado,
+  recursoDeInventario as recurso,
+  recursoDelInventario,
+  TIPO_DEL_INVENTARIO as TIPO,
+} from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import { armarContenido, type BienDelInformeCerrado } from "./informesConjuntos.ts";
@@ -45,7 +59,7 @@ export type BienDelInventarioInicial = BienDelInformeCerrado & {
   estado: EstadoDeBien | null;
 };
 
-/** Lo que se congela y firma: su huella es la del JSON canónico de este objeto. */
+/** Lo que se congela: su huella es la del JSON canónico de este objeto, y es la que se imprime en el acta. */
 export type ContenidoDelInventarioInicial = {
   empresaId: string;
   linea: string;
@@ -54,9 +68,6 @@ export type ContenidoDelInventarioInicial = {
   referenciaDelActa: string;
   bienes: BienDelInventarioInicial[];
 };
-
-/** La constancia de firma de una parte, con la huella del contenido que firmó. */
-export type FirmaConstatada = FirmaDelActa & { huellaFirmada: string };
 
 export type ResumenDelInventarioInicial = {
   id: string;
@@ -67,19 +78,32 @@ export type ResumenDelInventarioInicial = {
   referenciaDelActa: string;
   /** AAAA-MM-DD, exclusive: hasta ahí rige la línea de base del contrato 9.6.7. */
   finDeLaLineaDeBase: string;
+  /** SHA-256 del JSON canónico del contenido: la que se imprime en el acta antes de firmarla (ADR 0017). */
   huella: string;
-  firmas: FirmaConstatada[];
   bienes: number;
   enDiscrepancia: number;
   congeladoPor: string;
   congeladoEn: string;
 };
 
-export type InventarioInicial = ResumenDelInventarioInicial & { contenido: ContenidoDelInventarioInicial };
+export type InventarioInicial = ResumenDelInventarioInicial & {
+  contenido: ContenidoDelInventarioInicial;
+  /** El registro de la auditoría que encadena el congelamiento (ADR 0017, D); nulo solo antes de T1-167. */
+  registro: RegistroEncadenado | null;
+  /** El acta firmada fuera del sistema, con su PDF y la constancia de quién firmó según el acta; nula hasta cargarla. */
+  acta: ActaDelInventario | null;
+  /** Las comunicaciones fehacientes de la huella (contrato 34.3). */
+  comunicaciones: ComunicacionDeLaHuella[];
+};
 
 export type PedidoDeCongelamiento = EntradaDelActa & { linea: string };
 
 export type FiltroDeInventariosIniciales = { linea?: string; despuesDe?: string; limite?: number };
+
+/** Lo que la verificación dice siempre: quién firmó no lo comprueba el sistema. */
+export const AUTORIA_DEL_ACTA =
+  "Quién firmó el acta lo verifica una persona mirando el PDF: el sistema no lo afirma, solo comprueba que el " +
+  "contenido, el PDF y las constancias de envío son los que quedaron registrados.";
 
 export type VerificacionDelInventarioInicial = {
   inventarioId: string;
@@ -87,19 +111,15 @@ export type VerificacionDelInventarioInicial = {
   huella: string;
   /** La huella del contenido tal como está hoy en la base. */
   huellaRecalculada: string;
-  /** El contenido coincide con su huella y cada firma con la huella que firmó. */
+  /** Todas las comprobaciones coinciden. */
   integro: boolean;
-  firmas: { parte: string; huellaFirmada: string; coincide: boolean }[];
+  /** Qué se comprobó y contra qué (ADR 0017, D). */
+  comprobaciones: Comprobacion[];
+  actaCargada: boolean;
+  comunicadaA: string[];
+  faltaComunicarA: string[];
+  autoria: string;
 };
-
-const TIPO = "InventarioInicial";
-const recurso = (id: string) => `bienes.inventario-inicial/${id}`;
-const recursoDelInventario = (inventario: { id?: string; empresaId: string; linea: string }): Recurso => ({
-  tipo: TIPO,
-  ...(inventario.id ? { id: inventario.id } : {}),
-  empresa: inventario.empresaId,
-  linea: inventario.linea,
-});
 
 const informeAbierto = (linea: string) =>
   new ErrorDeDominio({
@@ -122,7 +142,6 @@ function consultaDeInventarios(db: Db | Trx) {
       sql<string>`i.fecha_del_acta::text`.as("fecha_del_acta"),
       "i.referencia_del_acta",
       "i.huella",
-      "i.firmas",
       "i.bienes",
       "i.en_discrepancia",
       "i.congelado_por",
@@ -141,7 +160,6 @@ const resumenDe = (f: Fila): ResumenDelInventarioInicial => ({
   referenciaDelActa: f.referencia_del_acta,
   finDeLaLineaDeBase: finDeLaLineaDeBase(f.fecha_del_acta),
   huella: f.huella,
-  firmas: f.firmas as FirmaConstatada[],
   bienes: f.bienes,
   enDiscrepancia: f.en_discrepancia,
   congeladoPor: f.congelado_por,
@@ -149,9 +167,20 @@ const resumenDe = (f: Fila): ResumenDelInventarioInicial => ({
 });
 
 async function leerPorId(db: Db | Trx, id: string): Promise<InventarioInicial | null> {
-  const fila = await consultaDeInventarios(db).select("i.contenido").where("i.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeInventarios(db)
+    .select(["i.contenido", "i.auditoria_secuencia", "i.auditoria_huella"])
+    .where("i.id", "=", id)
+    .executeTakeFirst();
   if (!fila) return null;
-  return { ...resumenDe(fila), contenido: fila.contenido as ContenidoDelInventarioInicial };
+  return {
+    ...resumenDe(fila),
+    contenido: fila.contenido as ContenidoDelInventarioInicial,
+    registro:
+      fila.auditoria_secuencia === null || fila.auditoria_huella === null
+        ? null
+        : { secuencia: Number(fila.auditoria_secuencia), huella: fila.auditoria_huella },
+    ...(await pruebasDelInventario(db, id)),
+  };
 }
 
 /** Carga el inventario y exige la acción sobre su empresa y línea; si no existe o es de otro alcance, 404. */
@@ -194,10 +223,12 @@ async function conSuVersion(
 }
 
 /**
- * Congela el inventario inicial de la línea de la empresa del usuario con el Acta de TdP y las constancias de firma de
- * las tres partes (REQ-BIE-006). Exige escribir en la línea entera (404 fuera del alcance), el informe conjunto de la
- * línea cerrado (422) y un acta completa (422 `acta-invalida`). Uno solo por empresa y línea (409). Todo en una
- * transacción: el inventario, su auditoría y el evento.
+ * Congela el inventario inicial de la línea de la empresa del usuario con la fecha y la referencia del Acta de TdP
+ * (REQ-BIE-006). Sin las partes: la respuesta da la huella para imprimirla en el acta antes de firmarla (ADR 0017, A).
+ * Exige escribir en la línea entera (404 fuera del alcance), el informe conjunto de la línea cerrado (422) y la fecha y
+ * la referencia del acta (422 `acta-invalida`). Uno solo por empresa y línea (409). Todo en una transacción: la
+ * auditoría encadena la huella (el inventario guarda la secuencia y la huella de ese registro), el inventario y el
+ * evento.
  */
 export async function congelarInventarioInicial(
   deps: DependenciasDeBienes,
@@ -254,9 +285,31 @@ export async function congelarInventarioInicial(
       bienes,
     };
     const huella = huellaDeContenido(contenido);
-    const firmas: FirmaConstatada[] = acta.firmas.map((f) => ({ ...f, huellaFirmada: huella }));
     const enDiscrepancia = bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
     const id = nuevoId("bii");
+    const congeladoPor = actorDe(usuario);
+    const congeladoEn = instante(ahora);
+    // ADR 0017 (D): primero la auditoría, así el inventario guarda la secuencia y la huella del registro que lo encadena.
+    const registro = await auditar<TablasDeBienes>(trx, {
+      actor: congeladoPor,
+      accion: ACCIONES_ENCADENADAS.congelar,
+      recurso: recurso(id),
+      despues: {
+        id,
+        empresaId: empresa,
+        linea,
+        informeConjuntoId: informe.id,
+        fechaDelActa: acta.fechaDelActa,
+        referenciaDelActa: acta.referenciaDelActa,
+        finDeLaLineaDeBase: finDeLaLineaDeBase(acta.fechaDelActa),
+        huella,
+        bienes: bienes.length,
+        enDiscrepancia: enDiscrepancia.length,
+        bienesEnDiscrepancia: enDiscrepancia,
+        congeladoPor,
+        congeladoEn,
+      },
+    });
     await trx
       .insertInto("bienes.inventarios_iniciales")
       .values({
@@ -268,21 +321,15 @@ export async function congelarInventarioInicial(
         referencia_del_acta: acta.referenciaDelActa,
         contenido: JSON.stringify(contenido),
         huella,
-        firmas: JSON.stringify(firmas),
         bienes: bienes.length,
         en_discrepancia: enDiscrepancia.length,
-        congelado_por: actorDe(usuario),
-        congelado_en: ahora,
+        congelado_por: congeladoPor,
+        congelado_en: congeladoEn,
+        auditoria_secuencia: registro.secuencia,
+        auditoria_huella: registro.huella,
       })
       .execute();
     const inventario = (await leerPorId(trx, id)) as InventarioInicial;
-    const { contenido: _, ...resumen } = inventario;
-    await auditar<TablasDeBienes>(trx, {
-      actor: actorDe(usuario),
-      accion: "congelar",
-      recurso: recurso(id),
-      despues: { ...resumen, bienesEnDiscrepancia: enDiscrepancia },
-    });
     const datos: DatosInventarioInicialCongelado = {
       inventarioId: id,
       empresaId: empresa,
@@ -291,11 +338,10 @@ export async function congelarInventarioInicial(
       fechaDelActa: acta.fechaDelActa,
       referenciaDelActa: acta.referenciaDelActa,
       huella,
-      partes: firmas.map((f) => f.parte),
       bienes: bienes.length,
       bienesEnDiscrepancia: enDiscrepancia,
-      congeladoEn: resumen.congeladoEn,
-      autor: actorDe(usuario),
+      congeladoEn,
+      autor: congeladoPor,
     };
     await publicar(trx, { ...EVENTOS_DE_BIENES.inventarioInicialCongelado, datos });
     return inventario;
@@ -312,29 +358,51 @@ export async function leerInventarioInicial(
 }
 
 /**
- * Verifica el inventario inicial (REQ-BIE-006): recalcula la huella del contenido tal como está en la base y la compara
- * con la guardada y con la que firmó cada parte. Una alteración (aun saltando los triggers) da `integro: false`. Deja
- * el resultado en la auditoría.
+ * Verifica el inventario inicial (REQ-BIE-006; ADR 0017, D): recalcula la huella del contenido tal como está en la base
+ * y la compara con la guardada y con el registro encadenado del congelamiento; lee el PDF del acta y cada constancia de
+ * envío del almacén (que verifica su SHA-256) y compara el contenido, el PDF y las constancias contra los registros de
+ * la carga del acta y de cada comunicación, comprobados en la cadena de la auditoría (`comprobarRegistro`). Reescribir
+ * la fila (aun saltando los triggers) da `integro: false`. Dice qué comprobó y contra qué, sin afirmar quién firmó.
+ * Deja el resultado en la auditoría.
  */
 export async function verificarInventarioInicial(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   id: string,
 ): Promise<VerificacionDelInventarioInicial> {
+  // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
+  const archivos = await leerArchivos(deps, await inventarioAutorizado(deps.db, usuario, id));
   return enTransaccion(deps.db, async (trx) => {
     const inventario = await inventarioAutorizado(trx, usuario, id);
     const huellaRecalculada = huellaDeContenido(inventario.contenido);
-    const firmas = inventario.firmas.map((f) => ({
-      parte: f.parte,
-      huellaFirmada: f.huellaFirmada,
-      coincide: f.huellaFirmada === huellaRecalculada,
-    }));
+    const prueba = await pruebaDelInventario(
+      trx,
+      { id, registro: inventario.registro, huellaRecalculada },
+      inventario,
+      archivos,
+    );
+    const guardada = inventario.huella === huellaRecalculada;
+    const comprobaciones: Comprobacion[] = [
+      {
+        comprobado: "contenido",
+        contra: "huella-guardada",
+        coincide: guardada,
+        detalle: guardada
+          ? "La huella recalculada del contenido es la guardada en el inventario"
+          : "El contenido ya no da la huella guardada en el inventario",
+      },
+      ...prueba.comprobaciones,
+    ];
     const resultado: VerificacionDelInventarioInicial = {
       inventarioId: id,
       huella: inventario.huella,
       huellaRecalculada,
-      integro: inventario.huella === huellaRecalculada && firmas.every((f) => f.coincide),
-      firmas,
+      integro: comprobaciones.every((c) => c.coincide),
+      comprobaciones,
+      actaCargada: prueba.actaCargada,
+      comunicadaA: prueba.comunicadaA,
+      faltaComunicarA: prueba.faltaComunicarA,
+      autoria: AUTORIA_DEL_ACTA,
     };
     await auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),

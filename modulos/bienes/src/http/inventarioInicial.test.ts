@@ -1,8 +1,10 @@
-// Inventario inicial firmado en el Acta de TdP (REQ-BIE-006; contrato 5.4.2 y 1.1.1.158) y línea de base de un bien
-// (REQ-BIE-007; contrato 9.6.7) contra PostgreSQL real (ADR 0006), con `fastify.inject`: se congela con la huella de su
-// contenido y las firmas de las tres partes, sale del informe conjunto cerrado con los bienes en discrepancia, no cambia
-// (los cambios son versiones nuevas del inventario vivo) y la verificación detecta una alteración; el estado inicial y
-// el actual de un bien a una fecha, con el deterioro respecto del inicio. Autorización por empresa, línea y ramal.
+// Inventario inicial del Acta de TdP (REQ-BIE-006; contrato 5.4.2 y 1.1.1.158) y línea de base de un bien (REQ-BIE-007;
+// contrato 9.6.7) contra PostgreSQL real (ADR 0006), con `fastify.inject`: se congela con la huella de su contenido,
+// encadenada en la auditoría y sin nada que diga que alguien firmó (ADR 0017: el acta se firma fuera del sistema y su
+// PDF se carga después, `actaDelInventario.test.ts`), sale del informe conjunto cerrado con los bienes en discrepancia,
+// no cambia (los cambios son versiones nuevas del inventario vivo) y la verificación detecta una alteración; el estado
+// inicial y el actual de un bien a una fecha, con el deterioro respecto del inicio. Autorización por empresa, línea y
+// ramal.
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -60,19 +62,28 @@ const relevar = (bienId: string) =>
     responsable: "Ana Pérez (CNRT)",
   });
 
-const FIRMAS = [
-  { parte: "concesionario", firmante: "Juan Gómez, DNI 20111222", representacion: "Apoderado", fecha: "2027-03-10" },
-  { parte: "concedente", firmante: "Laura Díaz", representacion: "Ministerio de Transporte", fecha: "2027-03-10" },
-  { parte: "bcyl", firmante: "Pedro Ruiz", representacion: "Gerente de BCyL", fecha: "2027-03-10" },
-];
-
 const acta = (cambios: Record<string, unknown> = {}) => ({
   linea: "belgrano",
   fechaDelActa: "2027-03-10",
   referenciaDelActa: "Acta de TdP Belgrano N.º 1",
-  firmas: FIRMAS,
   ...cambios,
 });
+
+/** Lo que un cliente de T1-77 todavía mandaba: el servidor ya no lo guarda ni arma firmas con eso (ADR 0017). */
+const FIRMAS_DE_ANTES = [
+  { parte: "concesionario", firmante: "Juan Gómez", representacion: "Apoderado", fecha: "2027-03-10" },
+  { parte: "concedente", firmante: "Laura Díaz", representacion: "Ministerio de Transporte", fecha: "2027-03-10" },
+  { parte: "bcyl", firmante: "Pedro Ruiz", representacion: "Gerente de BCyL", fecha: "2027-03-10" },
+];
+
+/** Todas las claves de un JSON, a cualquier profundidad. */
+function claves(valor: unknown): string[] {
+  if (Array.isArray(valor)) return valor.flatMap(claves);
+  if (valor && typeof valor === "object") {
+    return Object.entries(valor).flatMap(([clave, hijo]) => [clave, ...claves(hijo)]);
+  }
+  return [];
+}
 
 const congelar = (usuario: Usuario, cuerpo: Record<string, unknown> = acta()) =>
   pedir(usuario, "POST", INVENTARIOS_INICIALES, cuerpo);
@@ -101,7 +112,7 @@ async function saltandoTriggers(sentencia: string, parametros: unknown[]) {
 
 type BienCongelado = { bienId: string; enDiscrepancia: boolean; estado: string | null; version: number };
 
-describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
+describe("inventario inicial de Belgrano para el Acta de TdP", () => {
   let estacion: string;
   let galpon: string;
   let deUrquiza: string;
@@ -109,7 +120,7 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
     id: string;
     huella: string;
     contenido: { bienes: BienCongelado[] };
-    firmas: { parte: string; huellaFirmada: string }[];
+    registro: { secuencia: number; huella: string };
   };
 
   beforeAll(async () => {
@@ -137,23 +148,29 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
     expect(await inventariosGuardados()).toBe(0);
   });
 
-  it("REQ-BIE-006: sin la firma de las tres partes no se congela nada", async () => {
-    const respuesta = await congelar(USUARIOS.concesionario, acta({ firmas: FIRMAS.slice(0, 2) }));
+  it("REQ-BIE-006: sin la fecha y la referencia del acta no se congela nada", async () => {
+    // Reemplaza a «sin la firma de las tres partes no se congela nada» (ADR 0017): las tres partes se exigen al cargar
+    // el acta firmada (`actaDelInventario.test.ts`, 422 con todas las faltas), no en el congelamiento.
+    const respuesta = await congelar(USUARIOS.concesionario, acta({ fechaDelActa: null, referenciaDelActa: " " }));
     expect(respuesta.statusCode).toBe(422);
     expect(respuesta.json()).toMatchObject({
       codigo: "acta-invalida",
-      errores: [{ campo: "firmas/bcyl" }],
+      errores: [{ campo: "fechaDelActa" }, { campo: "referenciaDelActa" }],
     });
     expect(await inventariosGuardados()).toBe(0);
   });
 
-  it("REQ-BIE-006: el inventario se congela fechado, con la huella de su contenido, las firmas de las tres partes y los bienes en discrepancia", async () => {
+  it("REQ-BIE-006: el inventario se congela fechado, con la huella de su contenido encadenada en la auditoría, sin firmas armadas por el servidor y con los bienes en discrepancia", async () => {
     // El inventario es de la línea entera: quien solo ve un ramal no lo congela, y otra empresa no tiene informe.
     expect((await congelar(USUARIOS.subcontratistaC3)).statusCode).toBe(404);
     expect((await congelar(USUARIOS.otraEmpresa)).statusCode).toBe(422);
 
-    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta.
-    const creada = await congelar(USUARIOS.concesionario, { ...acta(), empresaId: "otra-concesionaria" });
+    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta. Las «firmas» de T1-77, también.
+    const creada = await congelar(USUARIOS.concesionario, {
+      ...acta(),
+      empresaId: "otra-concesionaria",
+      firmas: FIRMAS_DE_ANTES,
+    });
     expect(creada.statusCode, creada.body).toBe(201);
     inventario = creada.json();
     expect(creada.headers.location).toBe(`${INVENTARIOS_INICIALES}/${inventario.id}`);
@@ -167,9 +184,11 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
       enDiscrepancia: 1,
       congeladoPor: "usuario:u-concesionario",
     });
+    // La respuesta da la huella para imprimirla en el acta; nada dice que alguien firmó (ADR 0017, A).
     expect(inventario.huella).toBe(huellaDeContenido(inventario.contenido));
-    expect(inventario.firmas.map((f) => f.parte)).toEqual(["concesionario", "concedente", "bcyl"]);
-    for (const firma of inventario.firmas) expect(firma.huellaFirmada).toBe(inventario.huella);
+    expect(inventario).toMatchObject({ acta: null, comunicaciones: [] });
+    expect(claves(creada.json()).filter((c) => /firma/i.test(c))).toEqual([]);
+    expect(creada.body).not.toContain("Juan Gómez");
     // En orden de id del bien; el de Urquiza no es de esta línea.
     expect(inventario.contenido.bienes).toHaveLength(2);
     expect(inventario.contenido.bienes).toEqual(
@@ -181,23 +200,33 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
     const enDiscrepancia = inventario.contenido.bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
     expect(enDiscrepancia).toEqual([galpon]);
 
-    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
-      select datos from eventos.outbox where tipo = 'bienes.inventario-inicial-congelado'`.execute(entorno.dbAdmin);
+    const { rows: eventos } = await sql<{ version: number; datos: Record<string, unknown> }>`
+      select version, datos from eventos.outbox where tipo = 'bienes.inventario-inicial-congelado'`.execute(
+      entorno.dbAdmin,
+    );
     expect(eventos).toEqual([
       {
+        version: 2,
         datos: expect.objectContaining({
           inventarioId: inventario.id,
           huella: inventario.huella,
-          partes: ["concesionario", "concedente", "bcyl"],
           bienesEnDiscrepancia: [galpon],
         }),
       },
     ]);
-    const { rows: auditoria } = await sql<{ accion: string }>`
-      select accion from auditoria.registro where recurso = ${`bienes.inventario-inicial/${inventario.id}`}`.execute(
-      entorno.dbAdmin,
-    );
-    expect(auditoria).toEqual([{ accion: "congelar" }]);
+    expect(eventos[0]?.datos).not.toHaveProperty("partes");
+    // ADR 0017 (D): el congelamiento queda encadenado en la auditoría y el inventario guarda su secuencia y su huella.
+    const { rows: auditoria } = await sql<{ accion: string; secuencia: string; huella: string; despues: unknown }>`
+      select accion, secuencia, huella, despues from auditoria.registro
+       where recurso = ${`bienes.inventario-inicial/${inventario.id}`}`.execute(entorno.dbAdmin);
+    expect(auditoria).toEqual([
+      {
+        accion: "congelar",
+        secuencia: String(inventario.registro.secuencia),
+        huella: inventario.registro.huella,
+        despues: expect.objectContaining({ id: inventario.id, huella: inventario.huella }),
+      },
+    ]);
   });
 
   it("REQ-BIE-006: después de congelado no se modifica: otro congelamiento es 409 y un cambio del bien es una versión nueva del inventario vivo", async () => {
@@ -215,13 +244,41 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
     expect(leido.json()).toEqual(inventario);
     const verificacion = await pedir(USUARIOS.cnrt, "POST", `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`);
     expect(verificacion.statusCode, verificacion.body).toBe(200);
+    // Sin el acta cargada, la verificación compara contra la huella guardada y el registro del congelamiento, y dice
+    // que falta el acta y la comunicación de la huella.
     expect(verificacion.json()).toEqual({
       inventarioId: inventario.id,
       huella: inventario.huella,
       huellaRecalculada: inventario.huella,
       integro: true,
-      firmas: FIRMAS.map((f) => ({ parte: f.parte, huellaFirmada: inventario.huella, coincide: true })),
+      comprobaciones: [
+        { comprobado: "contenido", contra: "huella-guardada", coincide: true, detalle: expect.any(String) },
+        {
+          comprobado: "contenido",
+          contra: "registro-del-congelamiento",
+          coincide: true,
+          detalle: expect.stringContaining(`registro ${inventario.registro.secuencia}`),
+        },
+      ],
+      actaCargada: false,
+      comunicadaA: [],
+      faltaComunicarA: ["cnrt", "concedente", "bcyl"],
+      autoria: expect.stringContaining("lo verifica una persona mirando el PDF"),
     });
+  });
+
+  it("REQ-BIE-006: sin el almacén (la API todavía no se lo pasa al plugin, T1-136) cargar el acta firmada responde 503", async () => {
+    const pdf = Buffer.from("%PDF-1.7\nActa de TdP\n%%EOF\n").toString("base64");
+    const respuesta = await pedir(USUARIOS.concesionario, "POST", `${INVENTARIOS_INICIALES}/${inventario.id}/acta`, {
+      archivo: { tipo: "application/pdf", contenido: pdf },
+      constancias: [
+        { parte: "concesionario", representante: "Juan Gómez", cargo: "Apoderado", fecha: "2027-03-10" },
+        { parte: "concedente", representante: "Laura Díaz", cargo: "Ministerio de Transporte", fecha: "2027-03-10" },
+        { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-10" },
+      ],
+    });
+    expect(respuesta.statusCode, respuesta.body).toBe(503);
+    expect(respuesta.json()).toMatchObject({ codigo: "almacen-no-configurado" });
   });
 
   it("REQ-BIE-007: dados un bien y una fecha se obtienen su estado inicial y el actual, y solo uno peor es deterioro respecto del inicio", async () => {
@@ -324,7 +381,7 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
     expect(alterado.statusCode).toBe(200);
     expect(alterado.json()).toMatchObject({ huella: inventario.huella, integro: false });
     expect(alterado.json().huellaRecalculada).not.toBe(inventario.huella);
-    // Reescribir también la huella no alcanza: no coincide con la que firmó cada parte.
+    // Reescribir también la huella no alcanza: no coincide con el registro del congelamiento en la auditoría.
     const recalculada = alterado.json().huellaRecalculada;
     await saltandoTriggers("update bienes.inventarios_iniciales set huella = $1 where id = $2", [
       recalculada,
@@ -334,7 +391,10 @@ describe("inventario inicial de Belgrano firmado en el Acta de TdP", () => {
       await pedir(USUARIOS.concesionario, "POST", `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`)
     ).json();
     expect(tapado).toMatchObject({ huella: recalculada, huellaRecalculada: recalculada, integro: false });
-    expect(tapado.firmas.every((f: { coincide: boolean }) => !f.coincide)).toBe(true);
+    expect(tapado.comprobaciones).toEqual([
+      expect.objectContaining({ contra: "huella-guardada", coincide: true }),
+      expect.objectContaining({ contra: "registro-del-congelamiento", coincide: false }),
+    ]);
     const { rows } = await sql<{ despues: { integro: boolean } }>`
       select despues from auditoria.registro
        where recurso = ${`bienes.inventario-inicial/${inventario.id}`} and accion = 'verificar' order by secuencia`.execute(
