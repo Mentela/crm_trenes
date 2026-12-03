@@ -3,7 +3,7 @@ id: T1-61
 titulo: API: exportación completa en formato abierto con la cadena de auditoría verificable
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-56, T1-60, T1-86, T1-103, T1-126, T1-149, T1-164]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -29,6 +29,14 @@ Exponer la entrega de datos del final de la concesión: todos los esquemas expor
 - `plataforma/auditoria/src/verificar.ts`
 
 ## Notas
+
+- Hecha (2026-12-03, agente autónomo). Plan: 1) tests de los criterios; 2) configuración del almacén de exportaciones; 3) adaptador del puerto y montaje; 4) prueba de punta a punta; 5) verificación y revisión. Qué se hizo:
+  - `apps/api/src/configuracionDeLosModulos.ts`: suma `exportaciones` (`configuracionDeExportacionesDesdeEntorno` de `@crm/archivos`: `ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS`, `ARCHIVOS_S3_KMS_KEY_ID`) sobre el mismo bucket; en producción sin `ARCHIVOS_S3_BUCKET` o con un vencimiento inválido la API no arranca.
+  - `apps/api/src/composicion.ts`: `adaptarAlmacenDeExportaciones` da al módulo su `AlmacenDeExportaciones` (T1-149) con el almacén de T1-125 y `existe` de T1-164; los puertos suman `almacenDeExportaciones` y `reloj`.
+  - `apps/api/src/registro.ts`: la entrada `exportacion` con prefijo `/exportacion` y `crearPluginDeExportacion({ db, reloj, almacen })`. `@crm/exportacion` en `apps/api/package.json` (solo se importa su entrada `http`).
+  - Tests: `exportacion.test.ts` (rutas montadas con el verificador real y `empresaConcesionaria`: pedir, leer y aprobar o rechazar por otro; 403 a quien pidió, también con otro token; operador, subcontratista, CNRT y otra empresa, con y sin `administracion`, reciben 403 o 404 en las seis rutas sin cambiar nada; ningún import de `@crm/exportacion` fuera de `/http`, ninguna ruta `/exportacion/*` en la API y las montadas son exactamente las del plugin; el almacén común no firma `exportaciones/*` y el adaptador solo firma esas), `exportacionDePuntaAPunta.test.ts` (API en el proceso, worker con `node --import tsx apps/worker/src/principal.ts`, misma base y MinIO de prueba: pedido, aprobación, outbox, trabajo, `listo`, descarga solo para quien pidió con la huella del paquete, manifiesto con la cabeza de la cadena y sin `suscripciones.secreto`; con la cadena alterada el pedido queda `fallido` y la descarga da 409), `configuracionDeLosModulos.test.ts` y `composicion.test.ts` (el séptimo módulo).
+  - REQ-PLA-011 pasa a `Estado: hecho`. `docs/arquitectura.md`: ejemplo del puerto de un módulo implementado con un adaptador en la composición y de la prueba de punta a punta API + worker.
+- Pendiente fuera de esta tarea (para el orquestador): `plataforma/eventos` no otorga nada a `crm_app` (ni USAGE en el esquema): aprobar un pedido como `crm_app` falla con «permission denied for schema eventos» al publicar en el outbox, igual que cualquier módulo que publique desde la API. Por eso estos tests usan la credencial dueña de la base de prueba, como los demás tests de rutas (ver T1-02, T1-33, T1-42 y T0-41). Hace falta una tarea en `plataforma/eventos` con los grants de `crm_app` (INSERT en `eventos.outbox` como mínimo). El worker de la prueba de punta a punta corre con la credencial dueña por lo mismo y porque pg-boss crea su esquema al arrancar (T0-41).
 
 - T1-146 (2026-11-30): ADR 0016 aceptado (opción A). Se suma T1-149 a `depende` y vuelve a `lista`. Los criterios de pedido, cuatro ojos, consulta y descarga pasaron a T1-148 y T1-149 (`modulos/exportacion`); acá queda montar el plugin, pasarle el almacén de exportaciones y la prueba de punta a punta.
 
