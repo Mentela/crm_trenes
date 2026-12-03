@@ -1,15 +1,17 @@
 # Extracto del listado de pasos a nivel, PBCP Urquiza anexo 1, p. 40–53 (licitación 504/2-0004-LPU26).
 # Fuente de los campos: docs/fuentes/hallazgos/13_PBCP_LU.md (pasos a nivel): división, ramal, km, tipo («paso a nivel»
-# o «eje de estación»), provincia y denominación (calle o ruta, o «Ver»). No dice el tipo de protección ni si el paso es
-# urbano, ni trae las señales P.1 y P.3: esas columnas van vacías y quedan «sin dato». La columna `ramal` lleva el
-# código del ramal de la red. Las filas con «cotejar» se armaron con las progresivas del listado de ramales: hay que
-# cotejarlas con el PDF antes de usar el extracto como dato.
+# o «eje de estación»), provincia y denominación (calle o ruta, o «Ver»). La columna tipo imita la fuente: dice si la
+# fila es un paso a nivel o un eje de estación, no si es vehicular o peatonal. No dice el carácter (público o
+# particular), el tipo de protección ni si el paso es urbano, ni trae las señales P.1 y P.3: esas columnas van vacías y
+# quedan «sin dato». La columna `ramal` lleva el código del ramal de la red. Las filas con «cotejar» se armaron con las
+# progresivas del listado de ramales: hay que cotejarlas con el PDF antes de usar el extracto como dato.
 pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3
-40;1;UC;236,450;Av. San Lorenzo (cotejar);Entre Ríos;Vehicular;Público;;;;
-40;2;UC;241,200;Ruta Nacional 14 (cotejar);Entre Ríos;Vehicular;Público;;;;
-40;3;UC;262,100;Camino vecinal (cotejar);Entre Ríos;Vehicular;;;;;
-40;4;U2;5,300;Calle Salto Grande (cotejar);Entre Ríos;Peatonal;Público;;;;
-40;5;;10,000;Fila sin ramal (cotejar);Entre Ríos;Vehicular;;;;;
-40;6;UC;236,450;AV. SAN LORENZO (cotejar);Entre Ríos;Vehicular;Público;;;;
-41;1;UX;12,000;Ramal que no está en la red (cotejar);Corrientes;Vehicular;;;;;
+40;1;UC;236,450;Av. San Lorenzo (cotejar);Entre Ríos;Paso a nivel;;;;;
+40;2;UC;241,200;Ruta Nacional 14 (cotejar);Entre Ríos;Paso a nivel;;;;;
+40;3;UC;262,100;Camino vecinal (cotejar);Entre Ríos;Paso a nivel;;;;;
+40;4;U2;5,300;Calle Salto Grande (cotejar);Entre Ríos;Paso a nivel;;;;;
+40;5;;10,000;Fila sin ramal (cotejar);Entre Ríos;Paso a nivel;;;;;
+40;6;UC;236,450;AV. SAN LORENZO (cotejar);Entre Ríos;Paso a nivel;;;;;
+41;1;UX;12,000;Ramal que no está en la red (cotejar);Corrientes;Paso a nivel;;;;;
 41;2;UC;270,000;Ver (cotejar);Corrientes;Eje de estación;;;;;
+41;3;UC;270,000;Calle Belgrano (cotejar);Corrientes;Paso a nivel;;;;;

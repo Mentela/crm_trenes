@@ -199,7 +199,7 @@ describe("calificación", () => {
     expect(error.errores?.map((e) => e.campo)).toEqual(["calificacion", "fecha", "inspector"]);
   });
 
-  it("REQ-RED-018: la vigente a una fecha es la última hasta ese día; a igual fecha, la registrada después", () => {
+  it("REQ-RED-018: la vigente a una fecha es la última anterior a ese día (la del mismo día rige desde el siguiente); a igual fecha, la registrada después", () => {
     const calificaciones = [
       { fecha: "2026-01-01", orden: 1, calificacion: "bueno" },
       { fecha: "2026-06-01", orden: 3, calificacion: "malo" },
@@ -207,8 +207,11 @@ describe("calificación", () => {
       { fecha: "2026-03-01", orden: 4, calificacion: "malo" },
     ];
     expect(calificacionVigenteEn(calificaciones, "2025-12-31")).toBeNull();
-    expect(calificacionVigenteEn(calificaciones, "2026-02-28")?.calificacion).toBe("bueno");
-    expect(calificacionVigenteEn(calificaciones, "2026-03-01")?.orden).toBe(4);
+    expect(calificacionVigenteEn(calificaciones, "2026-01-01")).toBeNull();
+    expect(calificacionVigenteEn(calificaciones, "2026-01-02")?.calificacion).toBe("bueno");
+    expect(calificacionVigenteEn(calificaciones, "2026-03-01")?.calificacion).toBe("bueno");
+    expect(calificacionVigenteEn(calificaciones, "2026-03-02")?.orden).toBe(4);
+    expect(calificacionVigenteEn(calificaciones, "2026-06-01")?.orden).toBe(4);
     expect(calificacionVigenteEn(calificaciones, "2026-12-31")?.orden).toBe(3);
   });
 });

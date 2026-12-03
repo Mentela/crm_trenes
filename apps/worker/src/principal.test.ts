@@ -28,9 +28,22 @@ const CONCESION_DE_PRODUCCION = {
   CONCESION_FIN: "2077-02-28",
 };
 
+/** Lo que la exportación completa necesita en producción (configuracionDeExportacion.ts, ADR 0015; T1-126). */
+const EXPORTACION_DE_PRODUCCION = {
+  DATABASE_URL_EXPORTACION: "postgres://crm_exportacion:clave@localhost:5432/crm",
+  ARCHIVOS_S3_BUCKET: "crm-archivos",
+};
+
 function lanzar(entorno: Record<string, string | undefined>) {
   // Sin las credenciales ni el modo del entorno de quien corre los tests: cada caso pone los suyos.
-  const { DATABASE_URL: _, DATABASE_URL_MIGRACION: ___, NODE_ENV: __, ...heredado } = process.env;
+  const {
+    DATABASE_URL: _,
+    DATABASE_URL_MIGRACION: ___,
+    DATABASE_URL_EXPORTACION: ____,
+    ARCHIVOS_S3_BUCKET: _____,
+    NODE_ENV: __,
+    ...heredado
+  } = process.env;
   const proceso = spawn(process.execPath, ["--import", "tsx", "src/principal.ts"], {
     cwd: carpeta,
     env: { ...heredado, ...entorno },
@@ -54,6 +67,9 @@ describe("proceso del worker", () => {
     });
     const listo = salida.stdout.split("\n").find((linea) => linea.includes("worker iniciado"));
     expect(JSON.parse(listo ?? "{}")).toMatchObject({ proceso: "worker", level: 30 });
+    // Fuera de producción, sin DATABASE_URL_EXPORTACION, la exportación completa no se registra y lo avisa (T1-126).
+    const aviso = salida.stdout.split("\n").find((linea) => linea.includes("exportacion.completa no se registra"));
+    expect(JSON.parse(aviso ?? "{}")).toMatchObject({ proceso: "worker", level: 40 });
     // Migró el esquema de eventos y pg-boss instaló el suyo.
     const { rows } = await base.pool.query<{ esquema: string }>(
       "select schema_name as esquema from information_schema.schemata where schema_name in ('eventos', 'pgboss') order by 1",
@@ -77,10 +93,26 @@ describe("proceso del worker", () => {
     }
   }, 30_000);
 
+  it("REQ-PLA-011: en producción, sin DATABASE_URL_EXPORTACION, el worker no arranca y la nombra", async () => {
+    const { DATABASE_URL_EXPORTACION: _, ...sinCredencial } = EXPORTACION_DE_PRODUCCION;
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      ...sinCredencial,
+      DATABASE_URL: "postgres://crm_app:clave@localhost:5432/crm",
+      NODE_ENV: "production",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("DATABASE_URL_EXPORTACION: obligatoria en producción");
+    expect(salida.stderr).not.toContain("CONCESION_");
+  }, 30_000);
+
   it("REQ-PLA-003: en producción, con migraciones pendientes, no migra, sale con 1 y dice cómo migrar", async () => {
     base = await crearBaseDePrueba();
     const { proceso, salida } = lanzar({
       ...CONCESION_DE_PRODUCCION,
+      // Obligatorias en producción desde T1-126: sin ellas no se llega a comprobar el esquema.
+      ...EXPORTACION_DE_PRODUCCION,
       DATABASE_URL: base.urlApp,
       NODE_ENV: "production",
       LOG_LEVEL: "info",

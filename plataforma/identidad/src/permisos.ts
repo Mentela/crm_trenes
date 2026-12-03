@@ -5,6 +5,7 @@
 // exigen por nombre (`administracion`, `datos_reservados`) y que no dan acceso por sí solos a ningún recurso.
 
 import { noEncontrado, prohibido } from "@crm/nucleo";
+import type { CargoOcupado } from "./cargos.ts";
 
 export type Accion = "leer" | "escribir";
 
@@ -63,6 +64,21 @@ export const esRolReservado = (valor: unknown): valor is RolReservado =>
  */
 export const ROLES_VEDADOS_A_RESERVADOS: readonly Rol[] = ["subcontratista", "operador", "cnrt"];
 
+/**
+ * Roles que no pueden convivir con `concesionario` en un mismo usuario. Contrato 7.2.10.2: el concesionario se separa
+ * del operador vinculado y de sus subcontratistas; con los dos roles, el usuario pasaría los controles que piden el
+ * concesionario de la empresa del recurso (el expediente para la autoridad, la validación de la difusión). Técnico
+ * 10.2: la CNRT es solo lectura y pide el expediente por su vía, pero el rol de solo lectura no frena una exportación
+ * que solo lee, así que tampoco se combina (T1-197).
+ */
+export const ROLES_INCOMPATIBLES_CON_CONCESIONARIO: readonly Rol[] = ["subcontratista", "operador", "cnrt"];
+
+/** El usuario no combina `concesionario` con un rol de `ROLES_INCOMPATIBLES_CON_CONCESIONARIO` (contrato 7.2.10.2). */
+export function rolesDelConcesionarioValidos(usuario: Usuario): boolean {
+  if (!tieneRol(usuario, "concesionario")) return true;
+  return !usuario.roles.some((rol) => ROLES_INCOMPATIBLES_CON_CONCESIONARIO.includes(rol));
+}
+
 /** Una dimensión del alcance sin restricción (en Keycloak, el valor `*` del atributo). */
 export const SIN_RESTRICCION = "sin-restriccion";
 
@@ -78,6 +94,11 @@ export type Usuario = {
   empresa: string;
   roles: readonly Rol[];
   alcance: Alcance;
+  /**
+   * Cargos funcionales que ocupa (ADR 0013), aparte de los roles: no dan acciones ni alcance, solo habilitan a firmar
+   * por el cargo (`ocupaCargo`). El verificador siempre los trae; es opcional para los usuarios armados a mano.
+   */
+  cargos?: readonly CargoOcupado[];
 };
 
 /** Lo mínimo que hace falta saber de un recurso para autorizar: de qué empresa es y dónde está. */

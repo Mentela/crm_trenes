@@ -1,7 +1,7 @@
 // Piezas que comparten los casos de uso de tráfico: dependencias, filtro de alcance en SQL y conflictos.
 import type { Almacen } from "@crm/archivos";
 import { condicionDeAlcance, type Kysely, type Transaction } from "@crm/db";
-import type { Alcance, Usuario } from "@crm/identidad";
+import { type Alcance, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, prohibido, type Reloj } from "@crm/nucleo";
 import type { TablasDeTrafico } from "../db/esquema.ts";
 
@@ -30,6 +30,26 @@ export const condicionDeLinea = (alcance: Alcance, alias: string) =>
 export function alcanceDeLectura(filtro: Alcance | null): Alcance {
   if (!filtro) throw prohibido();
   return filtro;
+}
+
+/** Roles de quien ejecuta o subcontrata en la línea: sumados al de concesionario, no lo representan. */
+const ROLES_AJENOS_AL_CONCESIONARIO = ["subcontratista", "operador"] as const;
+
+/**
+ * Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): la decisión del sistema de tráfico de una línea y
+ * su comunicación a la AC son actos del concesionario de esa línea. Recibe 403 quien no tiene el rol `concesionario`,
+ * quien además es subcontratista u operador (su opinión no es la del concesionario) y quien es concesionario de otra
+ * empresa aunque la decisión esté en su alcance (contrato 7.2.10.2: cada empresa responde solo por lo suyo). Va
+ * después de `exigir`: fuera del alcance sigue siendo 404.
+ */
+export function exigirConcesionario(usuario: Usuario, empresaDelRecurso: string): void {
+  const esConcesionario =
+    tieneRol(usuario, "concesionario") && !ROLES_AJENOS_AL_CONCESIONARIO.some((rol) => tieneRol(usuario, rol));
+  if (!esConcesionario || usuario.empresa !== empresaDelRecurso) {
+    throw prohibido(
+      "La decisión del sistema de tráfico y su comunicación a la AC las registra el concesionario de la línea",
+    );
+  }
 }
 
 /** Límite de un listado: 50 por omisión, hasta 200. */

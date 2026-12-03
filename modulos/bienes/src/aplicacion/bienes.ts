@@ -6,6 +6,7 @@
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario autenticado y exige su alcance
 // sobre la línea y el ramal; la lectura y la edición cargan el bien y llaman `exigir` antes de tocarlo; la edición
 // nunca cambia la empresa y exige también la ubicación nueva; los listados filtran el alcance en SQL.
+import type { Almacen } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, type Insertable, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -19,6 +20,7 @@ import {
   camposCambiados,
   type DatosDeBien,
   type EntradaDeBien,
+  type EstadoDeBien,
   exigirDentroDelAnexoI,
   fechaArgentina,
   fechaValida,
@@ -38,6 +40,16 @@ export type DependenciasDeBienes = {
   consultasDeRed: ConsultasDeRed;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
   reloj?: Reloj;
+  /**
+   * Almacén con bloqueo de objetos donde quedan las fotos de las observaciones (`crearAlmacen` de @crm/archivos;
+   * T1-135). Sin él, cargar una foto responde 503 `almacen-no-configurado`.
+   */
+  almacen?: Almacen;
+  /**
+   * Tamaño máximo de una foto, en bytes (la API pasa `configuracion.archivos.tamanoMaximo`, T1-136): valida cada foto y
+   * acota el cuerpo de las rutas que las cargan. Sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
+   */
+  tamanoMaximoDeArchivo?: number;
 };
 
 /** Un bien en una de sus versiones: la vigente o la que regía a una fecha. */
@@ -92,6 +104,7 @@ function consultaDeVersiones(db: Db | Trx) {
       sql<string | null>`v.acto_afectacion_fecha::text`.as("acto_afectacion_fecha"),
       "v.tramo_id",
       "v.sin_ubicar",
+      "v.estado",
       "v.autor",
       "v.vigente_desde",
       "v.vigente_hasta",
@@ -123,6 +136,7 @@ function bienDe(fila: Fila): Bien {
     vigenteDesde: instante(fila.vigente_desde),
     vigenteHasta: fila.vigente_hasta === null ? null : instante(fila.vigente_hasta),
     ...(fila.sin_ubicar ? { sinUbicar: true as const } : {}),
+    ...(fila.estado === null ? {} : { estado: fila.estado as EstadoDeBien }),
   };
 }
 
@@ -136,6 +150,7 @@ const datosDe = (bien: Bien): DatosDeBien => ({
   coordenadas: bien.coordenadas,
   actoDeAfectacion: bien.actoDeAfectacion,
   ...(bien.sinUbicar ? { sinUbicar: true as const } : {}),
+  ...(bien.estado === undefined ? {} : { estado: bien.estado }),
 });
 
 const publicado = (bien: Bien): DatosBienRegistrado => ({
@@ -265,6 +280,7 @@ async function insertarVersion(
       acto_afectacion_fecha: datos.actoDeAfectacion?.fecha ?? null,
       tramo_id: extra.tramoId,
       sin_ubicar: datos.sinUbicar === true,
+      estado: datos.estado ?? null,
       autor: extra.autor,
       vigente_desde: extra.desde,
     })

@@ -6,6 +6,7 @@ import {
   CLASES_DE_BIEN,
   camposCambiados,
   type EntradaDeBien,
+  ESTADOS_DE_BIEN,
   erroresDeBien,
   exigirDentroDelAnexoI,
   fechaArgentina,
@@ -181,6 +182,7 @@ describe("fechas", () => {
     expect(fechaValida("2028-02-29")).toBe(true);
     expect(fechaValida("2027-02-29")).toBe(false);
     expect(fechaValida("10/03/2027")).toBe(false);
+    expect(fechaValida("2027-13-01")).toBe(false);
   });
 });
 
@@ -195,5 +197,19 @@ describe("cambios de un bien", () => {
         actoDeAfectacion: { referencia: "R 1", fecha: HOY },
       }),
     ).toEqual(["km", "actoDeAfectacion"]);
+  });
+});
+
+describe("estado del bien (T1-77)", () => {
+  it("REQ-BIE-007: el bien lleva su estado de la escala (bueno a fuera de servicio) solo si se cargó, y cambiarlo es un cambio", () => {
+    expect(ESTADOS_DE_BIEN).toEqual(["bueno", "regular", "malo", "fuera_de_servicio"]);
+    const sinEstado = validarBien(via, HOY);
+    expect(sinEstado).not.toHaveProperty("estado");
+    const regular = validarBien({ ...via, estado: "regular" }, HOY);
+    expect(regular.estado).toBe("regular");
+    expect(validarBien({ ...via, estado: null }, HOY)).not.toHaveProperty("estado");
+    expect(campos({ ...via, estado: "excelente" })).toEqual(["estado"]);
+    expect(camposCambiados(regular, { ...regular, estado: "malo" })).toEqual(["estado"]);
+    expect(camposCambiados(regular, sinEstado)).toEqual(["estado"]);
   });
 });

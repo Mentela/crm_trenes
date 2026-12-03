@@ -3,6 +3,12 @@
 import type { ColumnType } from "kysely";
 
 type Fija<T> = ColumnType<T, T, never>;
+
+/**
+ * T1-135: una foto es una intención de carga hasta que el almacén guarda su archivo; `fallida` si la conciliación
+ * encuentra que el archivo no llegó (no ocupa la huella ni el tope).
+ */
+export type EstadoDeFoto = "pendiente" | "guardada" | "fallida";
 type Instante = ColumnType<Date, Date | string, Date | string>;
 /** Se escribe solo en el alta (puede faltar) y nunca en un UPDATE: el origen en los anexos (REQ-BIE-002). */
 type DelAlta<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -49,6 +55,8 @@ export type TablasDeBienes = {
     tramo_id: Fija<string | null>;
     /** REQ-BIE-002: la fila del anexo no se pudo ubicar; la versión va por línea. */
     sin_ubicar: ColumnType<boolean, boolean | undefined, never>;
+    /** REQ-BIE-007: el estado del bien en esta versión (`bueno`, `regular`, `malo` o `fuera_de_servicio`). */
+    estado: ColumnType<string | null, string | null | undefined, never>;
     autor: Fija<string>;
     vigente_desde: Fija<Date | string>;
     vigente_hasta: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
@@ -110,5 +118,135 @@ export type TablasDeBienes = {
     vence: Fija<Date | string>;
     sin_relevar: Fija<number>;
     registrado_en: Fija<Date | string>;
+  };
+  /** REQ-BIE-003: el informe conjunto cerrado, uno por empresa y línea. No cambia ni se borra. */
+  "bienes.informes_conjuntos": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    contenido: ColumnType<unknown, string, never>;
+    bienes: Fija<number>;
+    en_discrepancia: Fija<number>;
+    cerrado_por: Fija<string>;
+    cerrado_en: Fija<Date | string>;
+  };
+  /**
+   * T1-133 (contrato 6.3.5): cada bien de un informe cerrado, con la línea y la clase que tenía al cierre. No cambia ni
+   * se borra.
+   */
+  "bienes.bienes_de_informe_conjunto": {
+    informe_id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    clase: Fija<string>;
+  };
+  /** REQ-BIE-005: una observación del concesionario sobre el estado de un bien transferido. No cambia. */
+  "bienes.observaciones": {
+    id: Fija<string>;
+    bien_id: Fija<string>;
+    empresa_id: Fija<string>;
+    texto: Fija<string>;
+    anexo_campo: Fija<string>;
+    anexo_valor: Fija<string>;
+    pide_desafectacion: ColumnType<boolean, boolean | undefined, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+  };
+  /** REQ-BIE-005: una foto de una observación, con su huella SHA-256, autor y hora de captura. No cambia. */
+  "bienes.fotos_de_observacion": {
+    id: Fija<string>;
+    observacion_id: Fija<string>;
+    empresa_id: Fija<string>;
+    huella: Fija<string>;
+    nombre: Fija<string>;
+    autor: Fija<string>;
+    capturada_en: Fija<Date | string>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    /** El orden de carga: lo pone la base. */
+    secuencia: ColumnType<string, never, never>;
+    /** T1-135: el archivo en el almacén (nulos en las fotos de antes, que eran solo metadatos). */
+    archivo_clave: ColumnType<string | null, string, never>;
+    /** La versión que devolvió el almacén: se completa una sola vez, al pasar a `guardada`. */
+    archivo_version: ColumnType<string | null, never, string>;
+    tipo: ColumnType<string | null, string, never>;
+    tamano: ColumnType<string | null, number, never>;
+    /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
+    estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
+  };
+  /** REQ-BIE-006: el inventario inicial del Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
+  "bienes.inventarios_iniciales": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    informe_conjunto_id: Fija<string>;
+    fecha_del_acta: Fija<string>;
+    referencia_del_acta: Fija<string>;
+    contenido: ColumnType<unknown, string, never>;
+    huella: Fija<string>;
+    bienes: Fija<number>;
+    en_discrepancia: Fija<number>;
+    congelado_por: Fija<string>;
+    congelado_en: Fija<Date | string>;
+    /** ADR 0017 (D): el registro de la auditoría del congelamiento; nulo solo antes de T1-167. */
+    auditoria_secuencia: ColumnType<string | null, number, never>;
+    auditoria_huella: Fija<string | null>;
+  };
+  /** REQ-BIE-006 (T1-167): el acta firmada fuera del sistema, con su PDF y quién firmó según el acta. Una por inventario. */
+  "bienes.actas_de_inventario_inicial": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    huella_del_contenido: Fija<string>;
+    archivo_clave: Fija<string>;
+    archivo_version: Fija<string>;
+    archivo_huella: Fija<string>;
+    archivo_tamano: ColumnType<string, number, never>;
+    constancias: ColumnType<unknown, string, never>;
+    cargada_por: Fija<string>;
+    cargada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-006 (T1-167; contrato 34.3): cada comunicación fehaciente de la huella, con su constancia. */
+  "bienes.comunicaciones_de_la_huella": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    acta_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    medio: Fija<string>;
+    destinatarios: Fija<string[]>;
+    fecha_de_envio: Fija<string>;
+    huella_del_contenido: Fija<string>;
+    huella_del_acta: Fija<string>;
+    constancia_clave: Fija<string>;
+    constancia_version: Fija<string>;
+    constancia_huella: Fija<string>;
+    constancia_tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
+  "bienes.reclamos_de_la_ac": {
+    id: Fija<string>;
+    bien_id: string;
+    empresa_id: Fija<string>;
+    linea: string;
+    ramal: string | null;
+    fecha: string;
+    referencia: string;
+    descripcion: string;
+    /** El estado que constató la AC: dato de la AC, se escribe en el alta y no se cambia. */
+    estado_constatado: DelAlta<string>;
+    version: ColumnType<number, number | undefined, number>;
+    registrado_por: Fija<string>;
+    registrado_en: Fija<Date | string>;
+    actualizado_por: string;
+    actualizado_en: Instante;
   };
 };

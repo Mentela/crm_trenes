@@ -45,6 +45,32 @@ describe("montaje del módulo", () => {
       `GET /bienes/ocupaciones/:id ${permisoDe("leer", "bienes.ocupacion")}`,
       `PATCH /bienes/ocupaciones/:id ${permisoDe("escribir", "bienes.ocupacion")}`,
       `GET /bienes/inventario/:id/ocupacion ${permisoDe("leer", "bienes.ocupacion")}`,
+      // T1-88: lectura auditada de la identidad del ocupante, solo con el rol de datos reservados (REQ-BIE-004).
+      `POST /bienes/ocupaciones/:id/ocupante/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.ocupante" })}`,
+      // T1-76: observaciones y discrepancias (REQ-BIE-005) y cierre del informe conjunto (REQ-BIE-003), que lee la
+      // identidad de los ocupantes por T1-88 con el rol de datos reservados.
+      `GET /bienes/observaciones ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/observaciones ${permisoDe("escribir", "bienes.observacion")}`,
+      `GET /bienes/observaciones/:id ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/observaciones/:id/fotos ${permisoDe("escribir", "bienes.observacion")}`,
+      `GET /bienes/informes-conjuntos ${permisoDe("leer", "bienes.informe-conjunto")}`,
+      `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
+      `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,
+      `POST /bienes/informes-conjuntos/:id/documento ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: "bienes.informe-conjunto" })}`,
+      // T1-77: inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y línea de base de los dos primeros años
+      // con los reclamos de la AC (REQ-BIE-007).
+      `GET /bienes/inventarios-iniciales ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/inventarios-iniciales ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `GET /bienes/inventarios-iniciales/:id ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/inventarios-iniciales/:id/verificacion ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      // T1-167 (ADR 0017): el acta firmada fuera del sistema y la comunicación fehaciente de su huella.
+      `POST /bienes/inventarios-iniciales/:id/acta ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `POST /bienes/inventarios-iniciales/:id/comunicaciones ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `GET /bienes/inventario/:id/linea-de-base ${permiso("leer")}`,
+      `GET /bienes/reclamos ${permisoDe("leer", "bienes.reclamo")}`,
+      `POST /bienes/reclamos ${permisoDe("escribir", "bienes.reclamo")}`,
+      `GET /bienes/reclamos/:id ${permisoDe("leer", "bienes.reclamo")}`,
+      `PATCH /bienes/reclamos/:id ${permisoDe("escribir", "bienes.reclamo")}`,
     ]);
     await app.close();
   });

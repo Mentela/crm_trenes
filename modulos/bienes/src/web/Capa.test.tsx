@@ -102,6 +102,61 @@ describe("pantalla de la capa geográfica de bienes", () => {
     ).toEqual(["En operación", "Sin operación", "En traspaso", "Fuera de la concesión", "Sin situación registrada"]);
   });
 
+  it("REQ-BIE-008: cada tramo de la tira lleva la marca de su estado (no solo el color) y la leyenda usa las mismas muestras", async () => {
+    mostrar(() => pagina(CAPA));
+    const c3 = await screen.findByRole("img", { name: /Ramal C3/ });
+    const marcaDe = (elemento: Element) =>
+      [...elemento.classList]
+        .filter((c) => /^capa__(tramo|marca)--/.test(c))
+        .sort()
+        .join(" ");
+    const tramos = [...c3.querySelectorAll(".capa__tramo")].map(marcaDe);
+    expect(tramos).toEqual([
+      "capa__marca--lisa capa__tramo--en_operacion",
+      "capa__marca--punteada capa__tramo--en_traspaso",
+      "capa__marca--rombo capa__tramo--fuera_de_la_concesion",
+    ]);
+    const leyenda = screen.getByRole("list", { name: "Estados del tramo" });
+    const muestras = [...leyenda.querySelectorAll(".capa__muestra")].map(marcaDe);
+    expect(muestras).toEqual([
+      "capa__marca--lisa capa__tramo--en_operacion",
+      "capa__marca--rayada capa__tramo--sin_operacion",
+      "capa__marca--punteada capa__tramo--en_traspaso",
+      "capa__marca--rombo capa__tramo--fuera_de_la_concesion",
+      "capa__marca--contorno capa__tramo--sin_situacion",
+    ]);
+    for (const tramo of tramos) expect(muestras).toContain(tramo);
+  });
+
+  it("REQ-BIE-008: los bienes fuera de la concesión a los dos lados de un tramo se dibujan por km, sin taparlo", async () => {
+    const fuera = { tramo: null, situacion: null, estado: "fuera_de_la_concesion" } as const;
+    mostrar(() =>
+      pagina([
+        item("antes", { km: 0, ...fuera }),
+        item("dentro", { km: 70, tramo: { tramoId: "trm_c3", kmDesde: 50, kmHasta: 100 } }),
+        item("despues", { km: 200, ...fuera }),
+      ]),
+    );
+    const c3 = await screen.findByRole("img", { name: /Ramal C3/ });
+    expect(c3.getAttribute("aria-label")).toBe(
+      "Ramal C3 de Belgrano, del km 0,000 al 200,000: km 0,000 fuera de la concesión (1 bien); " +
+        "km 50,000 a 100,000 en operación (1 bien); km 200,000 fuera de la concesión (1 bien)",
+    );
+    const posiciones = [...c3.querySelectorAll<HTMLElement>(".capa__tramo")].map((t) => [
+      t.style.getPropertyValue("--desde"),
+      t.style.getPropertyValue("--largo"),
+    ]);
+    expect(posiciones).toEqual([
+      ["0%", "0%"],
+      ["25%", "25%"],
+      ["100%", "0%"],
+    ]);
+    const filas = within(screen.getByRole("table", { name: "Tramos y bienes" }))
+      .getAllByRole("row")
+      .slice(1);
+    expect(filas.map((f) => f.textContent?.includes("Fuera de la concesión"))).toEqual([true, false, true]);
+  });
+
   it("REQ-BIE-008: la alternativa en tabla lista cada tramo con su estado, la situación en la red y sus bienes", async () => {
     mostrar(() => pagina(CAPA));
     await screen.findByRole("img", { name: /Ramal C3/ });

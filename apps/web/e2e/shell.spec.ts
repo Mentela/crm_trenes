@@ -54,6 +54,7 @@ test("la shell abre en el panorama con las etapas y el estado del servidor", asy
 });
 
 test("la navegación por módulo lleva a la página del módulo y marca el actual", async ({ page }) => {
+  // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await page.goto("/");
   if (esTelefono(page)) {
     await expect(page.getByRole("navigation", { name: "Módulos" })).toHaveCount(0);
@@ -61,25 +62,25 @@ test("la navegación por módulo lleva a la página del módulo y marca el actua
     const panel = page.getByRole("dialog", { name: "Menú" });
     await expect(panel).toBeVisible();
     await sinViolacionesDeAxe(page);
-    await panel.getByRole("link", { name: /Sucesos y emergencias/ }).click();
+    await panel.getByRole("link", { name: /Integración con el ERP/ }).click();
     await expect(panel).toBeHidden();
   } else {
     await expect(page.getByRole("button", { name: "Menú" })).toBeHidden();
     await page
       .getByRole("navigation", { name: "Módulos" })
-      .getByRole("link", { name: /Sucesos y emergencias/ })
+      .getByRole("link", { name: /Integración con el ERP/ })
       .click();
     await expect(
-      page.getByRole("navigation", { name: "Módulos" }).getByRole("link", { name: /Sucesos y emergencias/ }),
+      page.getByRole("navigation", { name: "Módulos" }).getByRole("link", { name: /Integración con el ERP/ }),
     ).toHaveAttribute("aria-current", "page");
   }
-  await expect(page).toHaveURL(/\/modulos\/sucesos$/);
-  await expect(page).toHaveTitle("Sucesos y emergencias · CRM ferroviario");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sucesos y emergencias");
-  await expect(page.getByRole("heading", { name: "Sucesos y emergencias todavía no tiene pantallas" })).toHaveText(
-    "Sucesos y emergencias todavía no tiene pantallas",
+  await expect(page).toHaveURL(/\/modulos\/erp$/);
+  await expect(page).toHaveTitle("Integración con el ERP · CRM ferroviario");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Integración con el ERP");
+  await expect(page.getByRole("heading", { name: "Integración con el ERP todavía no tiene pantallas" })).toHaveText(
+    "Integración con el ERP todavía no tiene pantallas",
   );
-  await expect(page.getByText("Técnico 8; contrato 7.6 y 24.3.1")).toHaveText("Técnico 8; contrato 7.6 y 24.3.1");
+  await expect(page.getByText("Técnico 9.3.1")).toHaveText("Técnico 9.3.1");
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 });
@@ -119,9 +120,12 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
   );
   await expect(page.getByRole("button", { name: "Enviando" })).toHaveAttribute("aria-busy", "true");
   await expect(page.getByLabel("Ramal", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  // Un reloj normal por estado y, aparte, el «por vencer» compacto de tarjetas y listas (T1-191).
   for (const estado of ["corriendo", "por-vencer", "vencido", "cumplido"]) {
-    await expect(page.locator(`.reloj--${estado}`)).toHaveCount(1);
+    await expect(page.locator(`.reloj--${estado}:not(.reloj--compacto)`)).toHaveCount(1);
   }
+  await expect(page.locator(".reloj--compacto")).toHaveCount(1);
+  await expect(page.locator(".reloj--por-vencer.reloj--compacto")).toHaveCount(1);
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 
@@ -137,6 +141,41 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
+});
+
+test("el reloj por vencer, normal y compacto, dice su estado en palabras con contraste AA en los dos temas", async ({
+  page,
+}) => {
+  await page.goto("/sistema-de-diseno");
+  for (const tema of ["claro", "oscuro"] as const) {
+    // El tema elegido en el menú de cuenta queda en este navegador (shell/tema.ts) y se aplica al cargar.
+    await page.evaluate((tema) => localStorage.setItem("crm.tema", tema), tema);
+    await page.reload();
+    if (tema === "oscuro") await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
+    else await expect(page.locator("html")).not.toHaveAttribute("data-tema", "oscuro");
+    const relojes = page.getByRole("region", { name: "Relojes de plazo" });
+    const normal = relojes.getByRole("group", { name: "Expediente del suceso" });
+    const compacto = relojes.getByRole("group", { name: "Iniciar la restitución" });
+    await expect(normal).toHaveClass(/reloj--por-vencer/);
+    await expect(compacto).toHaveClass(/reloj--por-vencer/);
+    await expect(compacto).toHaveClass(/reloj--compacto/);
+    // El estado no queda solo en el color de la cinta (WCAG 1.4.1): «por vencer» en palabras en los dos.
+    await expect(normal.locator(".reloj__estado")).toHaveText("por vencer");
+    await expect(compacto.locator(".reloj__estado")).toHaveText("por vencer");
+    await expect(compacto.locator(".reloj__pie")).toHaveCount(0);
+
+    // Contraste (WCAG 1.4.3) medido por axe sobre los dos: ningún texto con contraste bajo ni sin poder medir.
+    const contraste = await new AxeBuilder({ page })
+      .include(".reloj--por-vencer")
+      .withRules(["color-contrast"])
+      .analyze();
+    expect(contraste.violations.flatMap((v) => v.nodes.map((n) => n.html))).toEqual([]);
+    expect(contraste.incomplete.flatMap((v) => v.nodes.map((n) => n.html))).toEqual([]);
+    const medidos = contraste.passes.flatMap((v) => v.nodes.map((n) => n.html));
+    expect(medidos.filter((html) => html.includes("reloj__estado"))).toHaveLength(2);
+    // La página entera, con todas las normas de axe y en los dos temas, la mide el test anterior.
+    await sinScrollHorizontal(page);
+  }
 });
 
 test("el foco se ve en enlaces, botones y campos usados con teclado", async ({ page }) => {

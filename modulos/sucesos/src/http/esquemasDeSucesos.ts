@@ -77,10 +77,14 @@ const magnitud = {
   },
 } as const;
 
+// `null` vale lo mismo que ausente (T1-173): la pantalla del aviso nuevo lo manda con el campo vacío, y el dato queda
+// faltante de los once hasta completarlo o marcarlo «no aplica» con fundamento (contrato 24.3.1; REQ-SUC-001).
 const persona = {
-  type: "object",
+  type: ["object", "null"],
   additionalProperties: false,
-  description: "Dato reservado (Ley 25.326): se guarda aparte y no sale en la respuesta ni en los eventos",
+  description:
+    "Dato reservado (Ley 25.326): se guarda aparte y no sale en la respuesta ni en los eventos. `null` equivale a " +
+    "no mandarlo: no se guarda nada y, en el alta, el dato queda faltante",
   properties: { nombre: textoONulo(200), legajo: textoONulo(40) },
 } as const;
 
@@ -220,6 +224,8 @@ export const suceso = {
     },
     datosFaltantes: { type: "array", items: { type: "string" }, description: "Ids de los once que faltan" },
     motivosDeHechoRelevante: { type: "array", items: { type: "string" } },
+    inicioTrabajos: { ...tiposDeRespuesta.textoONulo, description: "Inicio de los trabajos de restitución (8.3.1)" },
+    normalizadoEn: { ...tiposDeRespuesta.textoONulo, description: "Hora real de la normalización (7.6.4.1)" },
     conservarHasta: { type: "string" },
     version: { type: "integer" },
     registradoPor: { type: "string" },

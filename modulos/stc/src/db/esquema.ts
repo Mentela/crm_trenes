@@ -25,6 +25,24 @@ export type TablasDeStc = {
     registrado_en: Instante;
     actualizado_en: Instante;
   };
+  /** Licencias o contratos cargados después del alta, con su vigencia (historial; migración 0003). */
+  "stc.renovaciones": {
+    id: string;
+    /** Inmutable, y siempre la del sistema (clave foránea compuesta). */
+    empresa_id: string;
+    /** La del sistema: si se corrige la línea del sistema, la sigue. */
+    linea: string;
+    sistema_id: string;
+    tipo: string;
+    referencia: string;
+    vigente_desde: Fecha;
+    vence_el: Fecha;
+    conservar_hasta: Fecha;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Instante;
+    actualizado_en: Instante;
+  };
   "stc.avisos_de_licencia": {
     id: string;
     empresa_id: string;

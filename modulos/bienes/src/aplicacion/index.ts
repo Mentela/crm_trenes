@@ -2,9 +2,15 @@
 // (`auditar` de @crm/auditoria) y publica el evento en el outbox (`publicar` de @crm/eventos), con los eventos y sus
 // formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
 export type { DatosDeBien, EntradaDeBien } from "../dominio/bienes.ts";
+export * from "./actaDelInventario.ts";
 export * from "./anexos.ts";
 export * from "./bienes.ts";
 export * from "./capa.ts";
+export * from "./fotos.ts";
 export * from "./informeConjunto.ts";
+export * from "./informesConjuntos.ts";
+export * from "./inventarioInicial.ts";
+export * from "./observaciones.ts";
 export * from "./ocupaciones.ts";
+export * from "./reclamos.ts";
 export * from "./relevamientos.ts";

@@ -504,6 +504,42 @@ describe("rutas de administración y de datos reservados", () => {
     expect(auditadas.filter((a) => a.motivo === "administracion")).toHaveLength(0);
   });
 
+  it("un token válido con un rol reservado no habilitado responde 403 rol-reservado-no-habilitado, sin pedir otro token", async () => {
+    // Contrato en plataforma/ui/SPEC.md (T1-113): 403 problem+json con `codigo` en la raíz y sin WWW-Authenticate,
+    // así la web no lo toma como sesión vencida.
+    const instancia = await crearAppReservada();
+    const casos = [
+      conRoles(concesionario, "administracion", "subcontratista"),
+      conRoles(USUARIOS_DE_EJEMPLO.operador, "datos_reservados"),
+    ];
+    for (const usuario of casos) {
+      const respuesta = await pedir(instancia, usuario, "/exportacion?pagina=2");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.headers["content-type"]).toContain("application/problem+json");
+      expect(respuesta.headers["www-authenticate"]).toBeUndefined();
+      expect(respuesta.json()).toMatchObject({
+        status: 403,
+        codigo: "rol-reservado-no-habilitado",
+        instance: "/exportacion",
+      });
+      expect(respuesta.body).not.toContain("la concesión");
+    }
+    expect(auditadas).toHaveLength(0);
+  });
+
+  it("REQ-PLA-006: un token del concesionario combinado con operador o subcontratista responde el mismo 403 rol-reservado-no-habilitado", async () => {
+    // T1-197, contrato 7.2.10.2: mismo código que el de los roles reservados, así la cola sin conexión retiene lo
+    // capturado y la web muestra el aviso de asignación de roles sin cambios.
+    const instancia = await crearAppReservada();
+    for (const usuario of [conRoles(concesionario, "operador"), conRoles(concesionario, "subcontratista")]) {
+      const respuesta = await pedir(instancia, usuario, "/exportacion");
+      expect(respuesta.statusCode, usuario.roles.join(",")).toBe(403);
+      expect(respuesta.headers["www-authenticate"]).toBeUndefined();
+      expect(respuesta.json()).toMatchObject({ status: 403, codigo: "rol-reservado-no-habilitado" });
+    }
+    expect(auditadas).toHaveLength(0);
+  });
+
   it("con el rol de administración y el que permite la acción, responde", async () => {
     const instancia = await crearAppReservada();
     const administrador = conRoles(concesionario, "administracion");

@@ -6,7 +6,8 @@
 // - Vencimiento de los convenios y permisos de paso con la comunidad (REQ-AMB-012; contrato 19.6.8): igual, con la
 //   anticipación de cada uno.
 // - Reloj del SGAS hasta la TdP (REQ-AMB-004; contrato 19.1.2 y 19.6.1; anexo IV 5.5): por cada empresa con SGAS en
-//   curso (alguna versión) o configurada como obligada, vence en la TdP y avisa antes si no hay versión presentada.
+//   curso (alguna versión) o configurada como obligada, vence en la TdP y avisa antes si no hay versión presentada;
+//   una presentación posterior a la TdP no oculta el incumplimiento: avisa «vencido» igual (T1-95).
 // Cada aviso queda una sola vez por documento (o empresa) y estado, auditado y publicado en el outbox para quien
 // notifique: las tareas son idempotentes aunque corran muchas veces.
 import { auditar } from "@crm/auditoria";
@@ -18,7 +19,7 @@ import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { vigencia } from "../dominio/documentos.ts";
 import { type Concesion, fechaArgentina } from "../dominio/lineaDeBase.ts";
-import { relojDeLaTdp } from "../dominio/versiones.ts";
+import { estadoDelAviso, relojDeLaTdp } from "../dominio/versiones.ts";
 import type { Db } from "./comun.ts";
 
 export type DependenciasDeLosAvisos = {
@@ -157,10 +158,11 @@ export async function avisarRelojesDelSgas(deps: DependenciasDelRelojDelSgas): P
       },
       ahora,
     );
-    if (reloj.estado !== "por_vencer" && reloj.estado !== "vencido") continue;
+    const estado = estadoDelAviso(reloj);
+    if (estado === null) continue;
     const aviso: DatosRelojDelSgas = {
       empresaId: empresa.empresa_id,
-      estado: reloj.estado,
+      estado,
       vence: reloj.vence.toISOString(),
     };
     const avisado = await enTransaccion(deps.db, async (trx) => {

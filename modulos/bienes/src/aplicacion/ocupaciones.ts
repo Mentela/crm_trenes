@@ -3,15 +3,16 @@
 //
 // La identidad del ocupante (contrato 6.1.2 iii) es un dato personal (Ley 25.326): se guarda en `bienes.ocupantes`
 // (tabla `reservado`), ningún caso de uso de este archivo la devuelve ni la lee, y la auditoría guarda solo el id del
-// registro, nunca el valor ni una huella suya. Su lectura auditada por los roles autorizados es T1-88.
+// registro, nunca el valor ni una huella suya. Solo la leen `leerOcupante` e `identidadesDeOcupantes` (T1-88), al final
+// del archivo: con el rol `datos_reservados` (T1-86), dentro del alcance y con cada lectura auditada con su motivo.
 //
 // Autorización por recurso (contrato 7.2.10.2): una ocupación se autoriza a través de su bien y, además, por su propia
 // línea y ramal (el de su zona); el alta toma la empresa del usuario; si cambia el ramal, se exige también el nuevo.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { exigir, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { type DatosOcupacion, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import type { Coordenadas } from "../dominio/bienes.ts";
@@ -23,6 +24,7 @@ import {
   type EstadoDeOcupacion,
   estadoDeOcupacion,
   exigirInmueble,
+  validarMotivoDeLectura,
   validarOcupacion,
   validarOcupante,
 } from "../dominio/ocupacion.ts";
@@ -79,7 +81,8 @@ const recurso = (id: string) => `bienes.ocupacion/${id}`;
 /** El registro reservado de la identidad del ocupante: la auditoría lo nombra solo por el id de la ocupación. */
 const recursoDelOcupante = (id: string) => `bienes.ocupante/${id}`;
 
-// Solo columnas de `bienes.ocupaciones`: ninguna consulta de este archivo toca `bienes.ocupantes` para leer.
+// Solo columnas de `bienes.ocupaciones`: fuera de la lectura auditada de T1-88, ninguna consulta de este archivo toca
+// `bienes.ocupantes` para leer.
 function consultaDeOcupaciones(db: Db | Trx) {
   return db
     .selectFrom("bienes.ocupaciones as o")
@@ -365,7 +368,7 @@ export async function editarOcupacion(
 }
 
 /** Exige leer la ocupación a través de su bien y por su propia línea y ramal; si no, 404. */
-async function exigirLectura(db: Db, usuario: Usuario, ocupacion: Ocupacion) {
+async function exigirLectura(db: Db | Trx, usuario: Usuario, ocupacion: Ocupacion) {
   const bien = await bienAutorizado(db, usuario, "leer", ocupacion.bienId, {
     registro: { tipo: TIPO, id: ocupacion.id },
   });
@@ -446,4 +449,122 @@ export async function ocupacionDelInmueble(
     .orderBy("o.id")
     .execute();
   return { bienId: bien.id, estado, ocupaciones: visibles.map(ocupacionDe) };
+}
+
+/** Las ocupaciones de unos inmuebles de una empresa (para el informe conjunto, T1-76), sin la identidad del ocupante. */
+export async function ocupacionesDeBienes(
+  db: Db | Trx,
+  empresa: string,
+  bienIds: readonly string[],
+): Promise<Ocupacion[]> {
+  if (bienIds.length === 0) return [];
+  const filas = await consultaDeOcupaciones(db)
+    .where("o.empresa_id", "=", empresa)
+    .where("o.bien_id", "in", [...bienIds])
+    .orderBy("o.id")
+    .execute();
+  return filas.map(ocupacionDe);
+}
+
+/** La identidad del ocupante de una ocupación, como la devuelve la lectura auditada; `null` si no se cargó. */
+export type IdentidadDeOcupante = { ocupacionId: string; bienId: string; identidad: string | null };
+
+/**
+ * Las identidades que pide el informe conjunto de una empresa y una línea: solo las de las ocupaciones de sus bienes
+ * (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133). Con `ocupacionIds`, además, solo esas ocupaciones.
+ */
+export type PedidoDeIdentidades = {
+  empresa: string;
+  linea: string;
+  bienIds: readonly string[];
+  ocupacionIds?: readonly string[];
+  motivo: string;
+};
+
+/**
+ * Ley 25.326: la identidad del ocupante solo la lee quien tiene el rol `datos_reservados` (T1-86) por nombre, además
+ * de un rol que permita leer; el rol no amplía el alcance (empresa, línea y ramal), que sigue aplicando `exigir`.
+ */
+function exigirRolDeDatosReservados(usuario: Usuario) {
+  if (!tieneRol(usuario, "datos_reservados") || !rolPermite(usuario, "leer")) {
+    throw prohibido("Leer la identidad de los ocupantes exige el rol de datos reservados (Ley 25.326)");
+  }
+}
+
+/** Cada lectura queda en la auditoría con el usuario, la ocupación y el motivo; nunca con el valor leído. */
+const auditarLectura = (trx: Trx, usuario: Usuario, ocupacionId: string, motivo: string) =>
+  auditar<TablasDeBienes>(trx, {
+    actor: actorDe(usuario),
+    accion: "leer",
+    recurso: recursoDelOcupante(ocupacionId),
+    despues: { ocupacionId, motivo },
+  });
+
+/**
+ * Lectura auditada de la identidad del ocupante de una ocupación (REQ-BIE-004; contrato 6.1.2 iii; Ley 25.326). Sin el
+ * rol `datos_reservados`, 403; la ocupación se carga y se autoriza a través de su bien y por su propia línea y ramal
+ * (404 si es de otro alcance); el motivo es obligatorio (422). La lectura y su auditoría van en la misma transacción.
+ */
+export async function leerOcupante(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+  motivo: string | null | undefined,
+): Promise<IdentidadDeOcupante> {
+  exigirRolDeDatosReservados(usuario);
+  const motivoValido = validarMotivoDeLectura(motivo);
+  return enTransaccion(deps.db, async (trx) => {
+    const ocupacion = await leerPorId(trx, id);
+    if (!ocupacion) throw noEncontrado(TIPO, id);
+    await exigirLectura(trx, usuario, ocupacion);
+    const ocupante = await trx
+      .selectFrom("bienes.ocupantes")
+      .select("identidad")
+      .where("ocupacion_id", "=", ocupacion.id)
+      .where("empresa_id", "=", ocupacion.empresaId)
+      .executeTakeFirst();
+    await auditarLectura(trx, usuario, ocupacion.id, motivoValido);
+    return { ocupacionId: ocupacion.id, bienId: ocupacion.bienId, identidad: ocupante?.identidad ?? null };
+  });
+}
+
+/**
+ * La identidad de los ocupantes de los bienes de un informe inicial (contrato 6.1.2 iii; T1-76), con la misma
+ * exigencia que `leerOcupante`: rol `datos_reservados` (403), motivo obligatorio (422), solo las ocupaciones que el
+ * usuario puede leer (alcance filtrado en SQL sobre la ocupación y sobre su bien) y una entrada de auditoría por
+ * ocupación leída. Ley 25.326, art. 4 (T1-133): la consulta se limita en SQL a la empresa y la línea del informe y a
+ * sus bienes (y, si se piden, a sus ocupaciones), así que no lee ni audita ocupantes que el informe no lleva aunque el
+ * usuario los alcance. Devuelve esas ocupaciones en orden de id, con `identidad: null` si no se cargó.
+ */
+export async function identidadesDeOcupantes(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  pedido: PedidoDeIdentidades,
+): Promise<IdentidadDeOcupante[]> {
+  exigirRolDeDatosReservados(usuario);
+  const motivo = validarMotivoDeLectura(pedido.motivo);
+  const alcance = alcanceDeLectura(usuario);
+  const { empresa, linea, bienIds, ocupacionIds } = pedido;
+  if (bienIds.length === 0 || ocupacionIds?.length === 0) return [];
+  return enTransaccion(deps.db, async (trx) => {
+    let consulta = trx
+      .selectFrom("bienes.ocupaciones as o")
+      .innerJoin("bienes.bienes as b", (j) =>
+        j.onRef("b.id", "=", "o.bien_id").onRef("b.empresa_id", "=", "o.empresa_id"),
+      )
+      .leftJoin("bienes.ocupantes as p", (j) =>
+        j.onRef("p.ocupacion_id", "=", "o.id").onRef("p.empresa_id", "=", "o.empresa_id"),
+      )
+      .select(["o.id", "o.bien_id", "p.identidad"])
+      .where(alcance.enAlias("o"))
+      .where(alcance.enAlias("b"))
+      .where("o.empresa_id", "=", empresa)
+      .where("o.linea", "=", linea)
+      .where("o.bien_id", "in", [...bienIds])
+      .orderBy("o.id");
+    if (ocupacionIds) consulta = consulta.where("o.id", "in", [...ocupacionIds]);
+    const filas = await consulta.execute();
+    for (const fila of filas) await auditarLectura(trx, usuario, fila.id, motivo);
+    return filas.map((f) => ({ ocupacionId: f.id, bienId: f.bien_id, identidad: f.identidad ?? null }));
+  });
 }

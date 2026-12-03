@@ -4,6 +4,9 @@
 // abiertas (atributos, condición legal y autoridad vial) desde esa fecha, con un cambio que la respalda (REQ-RED-033):
 // después de la baja el PaN deja de salir en las lecturas a una fecha, y antes sigue igual. Sus acciones legales y
 // señales colocadas quedan. La baja por el cierre de un cruce irregular que informa sucesos (REQ-SUC-032) la usa T1-41.
+//
+// Una baja retroactiva no puede quedar antes de un hecho ya registrado del PaN (una acción legal o una señal colocada
+// con fecha igual o posterior a la baja): ese hecho quedaría después de que el paso dejó de existir (T1-100).
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -24,8 +27,9 @@ const VERSIONADAS = [
 
 /**
  * Da de baja un PaN desde `vigenteDesde` (o la fecha del acto), con el acto o el fundamento (REQ-RED-014 y
- * REQ-RED-033). Rechaza un PaN que no existe (404), uno que ya tiene su baja, una baja sin acto ni fundamento o que no
- * es posterior al inicio de alguna de sus versiones vigentes (`cambio-invalido`, 422).
+ * REQ-RED-033). Rechaza un PaN que no existe (404), uno que ya tiene su baja, una baja sin acto ni fundamento, que no
+ * es posterior al inicio de alguna de sus versiones vigentes o que queda en la fecha de una acción legal o una señal
+ * colocada, o antes (`cambio-invalido`, 422).
  */
 export async function darDeBajaPasoANivel<E>(
   db: Kysely<E> | Transaction<E>,
@@ -51,6 +55,23 @@ export async function darDeBajaPasoANivel<E>(
           },
         ]);
       }
+    }
+    // Contrato 24.3.3: lo registrado se conserva y sigue teniendo sentido; ningún hecho del PaN queda después de su baja.
+    const { rows: hechos } = await sql<{ hecho: string; fecha: string }>`
+      select 'acción legal' as hecho, fecha::text as fecha from red_ferroviaria.acciones_legales_de_pasos
+       where paso_a_nivel_id = ${pasoANivelId}::bigint and fecha >= ${baja.vigenteDesde}::date
+      union all
+      select 'señal ' || case senal when 'p1' then 'P.1' else 'P.3' end, fecha::text
+        from red_ferroviaria.senales_colocadas_en_pasos
+       where paso_a_nivel_id = ${pasoANivelId}::bigint and fecha >= ${baja.vigenteDesde}::date
+       order by 2, 1`.execute(trx);
+    if (hechos.length > 0) {
+      throw cambioInvalido(
+        hechos.map((h) => ({
+          campo: "vigenteDesde",
+          mensaje: `La baja tiene que ser posterior a la ${h.hecho} del ${h.fecha}, registrada en el paso a nivel`,
+        })),
+      );
     }
     await insertarCambio(trx, recursoDePaso(pasoANivelId), "baja", baja);
     for (const tabla of VERSIONADAS) {

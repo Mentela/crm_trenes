@@ -2,7 +2,7 @@
 // lectura, listado y edición con autorización por recurso, comunicación a la AC con su constancia, auditoría y outbox.
 import { huellaSha256 } from "@crm/archivos";
 import { sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { concesionarioDe, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
@@ -385,10 +385,19 @@ describe("comunicación a la AC", () => {
     });
     expect(vuelta.statusCode).toBe(200);
     expect(vuelta.json().comunicacionVigente).toBe(false);
-    expect(vuelta.json().hitos.map((h: { estado: string }) => h.estado)).not.toContain("cumplido");
-    // Comunicada de nuevo, los hitos se cumplen con esa nota y no con la primera.
+    // Sin comunicación vigente, el 15 de enero los dos hitos siguen corriendo (faltan más de 30 días).
+    expect(vuelta.json().hitos).toEqual([
+      { hito: "dia-120", venceEl: "2027-03-02", estado: "en_curso" },
+      { hito: "toma-de-posesion", venceEl: "2027-02-28", estado: "en_curso" },
+    ]);
+    // Comunicada de nuevo, los dos hitos quedan cumplidos con esa nota.
     const tercera = await comunicar(usuario, vuelta.json(), { comunicadaEl: "2027-01-14" });
+    expect(tercera.respuesta.statusCode, tercera.respuesta.body).toBe(201);
     expect(tercera.respuesta.json()).toMatchObject({ comunicacionVigente: true });
+    expect(tercera.respuesta.json().hitos).toEqual([
+      { hito: "dia-120", venceEl: "2027-03-02", estado: "cumplido" },
+      { hito: "toma-de-posesion", venceEl: "2027-02-28", estado: "cumplido" },
+    ]);
     expect(tercera.respuesta.json().comunicaciones).toHaveLength(3);
   });
 
@@ -436,9 +445,164 @@ describe("comunicación a la AC", () => {
     expect(falsa.respuesta.statusCode).toBe(422);
   });
 
+  it("REQ-TRA-002: una nota con fecha anterior a la de la última comunicación de la decisión es un 422 con el motivo", async () => {
+    const usuario = concesionarioDe("comunicacion-anterior");
+    const decidida = await crear(usuario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    const primera = await comunicar(usuario, decidida, { comunicadaEl: "2027-01-10" });
+    expect(primera.respuesta.statusCode, primera.respuesta.body).toBe(201);
+    const anterior = await comunicar(usuario, primera.respuesta.json(), { comunicadaEl: "2027-01-09" });
+    expect(anterior.respuesta.statusCode).toBe(422);
+    expect(anterior.respuesta.json()).toMatchObject({
+      codigo: "comunicacion-invalida",
+      errores: [{ campo: "comunicadaEl", mensaje: "No anterior a la última comunicación registrada (2027-01-10)" }],
+    });
+    // La misma fecha sí: dos notas del mismo día se ordenan por registro.
+    const mismoDia = await comunicar(usuario, primera.respuesta.json(), { comunicadaEl: "2027-01-10" });
+    expect(mismoDia.respuesta.statusCode, mismoDia.respuesta.body).toBe(201);
+    const leida = (await pedir(usuario, "GET", `${DECISIONES}/${decidida.id}`)).json();
+    expect(leida.comunicaciones.map((c: { comunicadaEl: string }) => c.comunicadaEl)).toEqual([
+      "2027-01-10",
+      "2027-01-10",
+    ]);
+    expect((await auditados(`trafico.decision-de-sistema/${decidida.id}`)).map((a) => a.accion)).toEqual([
+      "crear",
+      "comunicar",
+      "comunicar",
+    ]);
+    expect(await eventos("trafico.sistema-comunicado-a-la-ac", decidida.id)).toHaveLength(2);
+  });
+
   it("la CNRT no comunica", async () => {
     const usuario = concesionarioDe("comunicacion-5");
     const decidida = await crear(usuario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
     expect((await comunicar(USUARIOS.cnrt, decidida)).respuesta.statusCode).toBe(403);
+  });
+});
+
+describe("separación de funciones: la decisión y su comunicación a la AC son del concesionario", () => {
+  const empresa = "separacion";
+  /** Un operador de la misma empresa, con la línea en su alcance: ve la decisión pero no la escribe. */
+  const operador: Usuario = {
+    id: "u-operador-separacion",
+    nombre: "operador",
+    empresa,
+    roles: ["operador"],
+    alcance: { empresas: [empresa], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+  };
+  /** Un subcontratista con la línea entera (sin restricción de ramal) en su alcance. */
+  const subcontratista: Usuario = {
+    id: "u-subcontratista-separacion",
+    nombre: "subcontratista",
+    empresa: "via-separacion",
+    roles: ["subcontratista"],
+    alcance: { empresas: ["via-separacion", empresa], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+  };
+
+  it("REQ-TRA-002: un operador o un subcontratista con la línea en su alcance no registra la decisión: 403", async () => {
+    expect((await pedir(operador, "POST", DECISIONES, nuevaDecision())).statusCode).toBe(403);
+    expect((await pedir(subcontratista, "POST", DECISIONES, nuevaDecision())).statusCode).toBe(403);
+    // En la empresa del subcontratista la línea sigue libre: el rechazo no dejó nada registrado.
+    expect((await pedir(concesionarioDe("via-separacion"), "POST", DECISIONES, nuevaDecision())).statusCode).toBe(201);
+  });
+
+  it("REQ-TRA-002: un operador o un subcontratista que ve la decisión no la edita ni la comunica a la AC: 403", async () => {
+    const concesionario = concesionarioDe(empresa);
+    const decidida = await crear(concesionario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    for (const usuario of [operador, subcontratista]) {
+      expect((await pedir(usuario, "GET", `${DECISIONES}/${decidida.id}`)).statusCode).toBe(200);
+      const edicion = await pedir(usuario, "PATCH", `${DECISIONES}/${decidida.id}`, {
+        version: decidida.version,
+        fundamento: "ajeno",
+      });
+      expect(edicion.statusCode).toBe(403);
+      expect((await comunicar(usuario, decidida)).respuesta.statusCode).toBe(403);
+    }
+    expect((await pedir(concesionario, "GET", `${DECISIONES}/${decidida.id}`)).json()).toMatchObject({
+      fundamento: null,
+      version: 1,
+      comunicaciones: [],
+    });
+    expect((await auditados(`trafico.decision-de-sistema/${decidida.id}`)).map((a) => a.accion)).toEqual(["crear"]);
+  });
+
+  it("REQ-TRA-002: un concesionario de otra empresa con la decisión en su alcance la ve pero no la edita ni la comunica: 403", async () => {
+    const duenia = concesionarioDe("separacion-duenia");
+    const decidida = await crear(duenia, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    // Contrato 5.2.2 inc. 2: comunica a la AC el concesionario de la línea, no otro que tenga acceso a sus datos.
+    const ajeno: Usuario = {
+      id: "u-concesionario-ajeno",
+      nombre: "concesionario ajeno",
+      empresa: "separacion-ajena",
+      roles: ["concesionario"],
+      alcance: {
+        empresas: ["separacion-ajena", "separacion-duenia"],
+        lineas: SIN_RESTRICCION,
+        ramales: SIN_RESTRICCION,
+      },
+    };
+    expect((await pedir(ajeno, "GET", `${DECISIONES}/${decidida.id}`)).statusCode).toBe(200);
+    const edicion = await pedir(ajeno, "PATCH", `${DECISIONES}/${decidida.id}`, {
+      version: decidida.version,
+      fundamento: "ajeno",
+    });
+    expect(edicion.statusCode).toBe(403);
+    expect((await comunicar(ajeno, decidida)).respuesta.statusCode).toBe(403);
+    expect((await pedir(duenia, "GET", `${DECISIONES}/${decidida.id}`)).json()).toMatchObject({
+      fundamento: null,
+      version: 1,
+      comunicaciones: [],
+    });
+    expect((await auditados(`trafico.decision-de-sistema/${decidida.id}`)).map((a) => a.accion)).toEqual(["crear"]);
+  });
+
+  it("REQ-TRA-002: quien suma el rol de subcontratista u operador al de concesionario no registra, edita ni comunica: 403", async () => {
+    const empresaMixta = "separacion-mixta";
+    const concesionario = concesionarioDe(empresaMixta);
+    const decidida = await crear(concesionario, {
+      linea: "san-martin",
+      decision: "mantener_bcyl",
+      decididaEl: "2026-12-10",
+    });
+    const alcance: Usuario["alcance"] = { empresas: [empresaMixta], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION };
+    const mixtos: Usuario[] = [
+      {
+        id: "u-mixto-sub",
+        nombre: "mixto",
+        empresa: empresaMixta,
+        roles: ["subcontratista", "concesionario"],
+        alcance,
+      },
+      { id: "u-mixto-op", nombre: "mixto", empresa: empresaMixta, roles: ["concesionario", "operador"], alcance },
+    ];
+    for (const usuario of mixtos) {
+      expect((await pedir(usuario, "POST", DECISIONES, nuevaDecision({ linea: "urquiza" }))).statusCode).toBe(403);
+      const edicion = await pedir(usuario, "PATCH", `${DECISIONES}/${decidida.id}`, {
+        version: decidida.version,
+        fundamento: "mixto",
+      });
+      expect(edicion.statusCode).toBe(403);
+      expect((await comunicar(usuario, decidida)).respuesta.statusCode).toBe(403);
+    }
+    // Urquiza sigue libre en la empresa: ningún rechazo dejó nada registrado.
+    expect((await crear(concesionario, { linea: "urquiza" })).linea).toBe("urquiza");
+    expect((await auditados(`trafico.decision-de-sistema/${decidida.id}`)).map((a) => a.accion)).toEqual(["crear"]);
+  });
+
+  it("REQ-TRA-002: en el alta, quien no puede registrar recibe 403 antes de que se valide el cuerpo", async () => {
+    // Datos que el dominio rechaza (TdP antes de la firma, alternativo sin nombre): sin permiso, 403 y no 422.
+    const invalidos = nuevaDecision({
+      tomaDePosesion: "2026-10-01",
+      decision: "sistema_alternativo",
+      decididaEl: "2026-12-10",
+    });
+    expect((await pedir(operador, "POST", DECISIONES, invalidos)).statusCode).toBe(403);
+    expect((await pedir(subcontratista, "POST", DECISIONES, invalidos)).statusCode).toBe(403);
+    // Un cuerpo que ni siquiera cumple el esquema (faltan las fechas, tipos equivocados): 403 y no 400.
+    const malformado = { linea: "belgrano", firmaDelContrato: 20261102 };
+    expect((await pedir(operador, "POST", DECISIONES, malformado)).statusCode).toBe(403);
+    expect((await pedir(subcontratista, "POST", DECISIONES, malformado)).statusCode).toBe(403);
+    // Fuera del alcance sigue siendo 404 aunque el cuerpo esté mal (contrato 7.2.10.2); el concesionario ve el 422.
+    expect((await pedir(USUARIOS.subcontratista, "POST", DECISIONES, malformado)).statusCode).toBe(404);
+    expect((await pedir(concesionarioDe(empresa), "POST", DECISIONES, invalidos)).statusCode).toBe(422);
   });
 });

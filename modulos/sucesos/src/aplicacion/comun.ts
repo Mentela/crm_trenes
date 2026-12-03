@@ -18,11 +18,21 @@ export type Concesion = {
   finDeConcesion: string;
   aniosDeConservacion?: number;
   /**
+   * Empresa concesionaria (la `empresa` de su token). Es la obligada a tener PRE en cada línea (contrato 7.6.2): la
+   * situación del plan que consulta la CNRT, que no tiene uno propio, es la suya salvo que pida otra empresa.
+   */
+  empresa?: string;
+  /**
    * Empresas y líneas obligadas a tener PRE (contrato 7.6.2): la concesionaria en cada línea de la concesión. Sus
    * relojes de revisión y simulacro corren desde la TdP aunque no hayan cargado nada (contrato 7.6.2.3 y 7.6.2.4),
    * así que la tarea de alertas las mira siempre, además de las que ya tienen algún registro del plan.
    */
   obligadasAlPlan?: readonly { empresa: string; linea: string }[];
+  /**
+   * Fecha de remisión del registro semestral (REQ-SUC-014; el contrato no la fija: «Interpretación: validar con el
+   * asesor»): días corridos desde el cierre del semestre (por omisión, 30) y días antes en que avisa (por omisión, 10).
+   */
+  registroSemestral?: { diasParaRemitir?: number; avisoDiasAntes?: number };
 };
 
 export type DependenciasDelPlan = {

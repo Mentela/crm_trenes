@@ -144,7 +144,7 @@ export async function registrarPersonal(
   });
 }
 
-export type FiltroDePersonal = { linea?: string; despuesDe?: string; limite?: number };
+export type FiltroDePersonal = { linea?: string; empresa?: string; despuesDe?: string; limite?: number };
 
 export async function listarPersonal(
   deps: DependenciasDelPlan,
@@ -157,6 +157,7 @@ export async function listarPersonal(
     .orderBy("p.id")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
+  if (filtro.empresa) consulta = consulta.where("p.empresa_id", "=", filtro.empresa);
   if (filtro.despuesDe) consulta = consulta.where("p.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
@@ -348,7 +349,13 @@ export async function leerCapacitacion(deps: DependenciasDelPlan, usuario: Usuar
   return capacitacionDe(fila);
 }
 
-export type FiltroDeCapacitaciones = { linea?: string; anio?: number; despuesDe?: string; limite?: number };
+export type FiltroDeCapacitaciones = {
+  linea?: string;
+  empresa?: string;
+  anio?: number;
+  despuesDe?: string;
+  limite?: number;
+};
 
 const delAnio = (alias: string, anio: number) =>
   sql<boolean>`${sql.ref(`${alias}.fecha`)} between ${`${anio}-01-01`}::date and ${`${anio}-12-31`}::date`;
@@ -364,6 +371,7 @@ export async function listarCapacitaciones(
     .orderBy("c.id")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("c.linea", "=", filtro.linea);
+  if (filtro.empresa) consulta = consulta.where("c.empresa_id", "=", filtro.empresa);
   if (filtro.anio) consulta = consulta.where(delAnio("c", filtro.anio));
   if (filtro.despuesDe) consulta = consulta.where("c.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();

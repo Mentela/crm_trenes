@@ -27,6 +27,7 @@ import {
   EVENTOS_DE_RED_FERROVIARIA,
   type PasoANivelCercano,
   type PasoANivelDeLaRed,
+  type PasoANivelPorId,
   type PasoANivelSinDato,
   type VersionDeAtributosDePaso,
 } from "../contratos.ts";
@@ -570,6 +571,32 @@ export async function pasosANivelCercanos(
   }));
 }
 
+/**
+ * Un PaN por su id (la usa el puerto `ConsultasDeRed` para que SUC valide el cruce antes de publicar el cierre): su
+ * línea, ramal y km, y si rige en `fecha`, o `null` si no existe (también si el id no tiene forma de id). Rige si una
+ * versión de sus atributos cubre la fecha y no tiene su baja para entonces (REQ-RED-033; contrato 24.3.3: el PaN dado
+ * de baja se conserva, así que sigue existiendo con `vigente: false`). Rechaza una fecha inválida (`ubicacion-invalida`,
+ * 400).
+ */
+export async function pasoANivelPorId(
+  conexion: Conexion,
+  consulta: { id: string; fecha: FechaCivil },
+): Promise<PasoANivelPorId | null> {
+  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
+  if (typeof consulta.id !== "string" || !RE_ID.test(consulta.id)) return null;
+  const { rows } = await sql<{ id: string; linea: string; ramal: string; km: string; vigente: boolean }>`
+    select p.id::text as id, p.linea, p.ramal, p.km::text as km,
+           (p.vigente_hasta is null or ${consulta.fecha}::date < p.vigente_hasta) and exists (
+             select 1 from red_ferroviaria.atributos_de_pasos_a_nivel a
+              where a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${consulta.fecha}::date
+           ) as vigente
+      from red_ferroviaria.pasos_a_nivel p
+     where p.id = ${consulta.id}::bigint`.execute(conexion);
+  const fila = rows[0];
+  if (!fila) return null;
+  return { id: fila.id, linea: fila.linea, ramal: fila.ramal, km: Number(fila.km), vigente: fila.vigente };
+}
+
 async function filasYaCargadas(
   trx: Transaction<Tablas>,
   linea: string,
@@ -598,11 +625,16 @@ async function pasosCargados(
     fila: number;
     importacion_id: string;
   }>`
-    select ramal, km::text as km, denominacion, sin_dato, pagina, fila, importacion_id::text as importacion_id
-      from red_ferroviaria.pasos_a_nivel
-     where ramal in (${sql.join(ramales)})`.execute(trx);
+    select p.ramal, p.km::text as km, coalesce(d.texto_del_anexo, p.denominacion) as denominacion, p.sin_dato,
+           p.pagina, p.fila, p.importacion_id::text as importacion_id
+      from red_ferroviaria.pasos_a_nivel p
+      left join red_ferroviaria.datos_fijos_completados_de_pasos d
+        on d.paso_a_nivel_id = p.id and d.campo = 'denominacion'
+     where p.ramal in (${sql.join(ramales)})`.execute(trx);
   return new Map(
     rows.map((f) => [
+      // La clave lleva la denominación que imprimió el anexo, no la completada después (T1-162): así una nueva carga
+      // del mismo anexo sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
       claveDePaso({
         ramal: f.ramal,
         km: Number(f.km),

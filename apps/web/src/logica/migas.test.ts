@@ -129,3 +129,87 @@ describe("vuelta atrás en el teléfono", () => {
     expect(destinoDeVuelta(migasDeRuta([raiz, app, panorama]))).toBeUndefined();
   });
 });
+
+describe("una página del módulo que cuelga de otra (T1-160)", () => {
+  // Así declara el montaje (modulos.ts) el expediente de sucesos: su ruta empieza con la del detalle, `/$id`.
+  const detalle = { ruta: "/modulos/sucesos/$id", miga: "Detalle del suceso" };
+  const expediente: Coincidencia = {
+    pathname: "/modulos/sucesos/BEL-2026-0001/expediente",
+    params: { id: "BEL-2026-0001" },
+    declaracion: { miga: "Expediente", antecesoras: [detalle] },
+  };
+
+  it("suma el tramo de la página padre, enlazado con los parámetros actuales, entre el módulo y la página", () => {
+    expect(migasDeRuta([raiz, app, modulo, expediente])).toEqual([
+      { texto: ALCANCE_INICIAL, href: "/" },
+      { texto: "Sucesos", href: "/modulos/sucesos" },
+      { texto: "Detalle del suceso", href: "/modulos/sucesos/BEL-2026-0001" },
+      { texto: "Expediente" },
+    ]);
+  });
+
+  it("la vuelta del teléfono lleva a la página padre, no a la portada del módulo", () => {
+    expect(destinoDeVuelta(migasDeRuta([raiz, app, modulo, expediente]))).toEqual({
+      texto: "Detalle del suceso",
+      href: "/modulos/sucesos/BEL-2026-0001",
+    });
+  });
+
+  it("codifica los parámetros en el enlace del tramo padre", () => {
+    const conEspacio: Coincidencia = { ...expediente, params: { id: "A B/1" } };
+    expect(migasDeRuta([raiz, app, modulo, conEspacio])[2]).toEqual({
+      texto: "Detalle del suceso",
+      href: "/modulos/sucesos/A%20B%2F1",
+    });
+  });
+
+  it("si el tramo padre depende de los parámetros, se resuelve con los actuales; si no da texto, se omite", () => {
+    const conFuncion: Coincidencia = {
+      ...expediente,
+      declaracion: { miga: "Expediente", antecesoras: [{ ...detalle, miga: (p) => `Suceso ${p.id}` }] },
+    };
+    expect(migasDeRuta([raiz, app, modulo, conFuncion]).map((m) => m.texto)).toEqual([
+      ALCANCE_INICIAL,
+      "Sucesos",
+      "Suceso BEL-2026-0001",
+      "Expediente",
+    ]);
+    const sinTexto: Coincidencia = {
+      ...expediente,
+      declaracion: { miga: "Expediente", antecesoras: [{ ...detalle, miga: () => undefined }] },
+    };
+    expect(migasDeRuta([raiz, app, modulo, sinTexto])).toEqual([
+      { texto: ALCANCE_INICIAL, href: "/" },
+      { texto: "Sucesos", href: "/modulos/sucesos" },
+      { texto: "Expediente" },
+    ]);
+    expect(destinoDeVuelta(migasDeRuta([raiz, app, modulo, sinTexto]))?.href).toBe("/modulos/sucesos");
+  });
+
+  it("si falta un parámetro de la ruta padre, el tramo se omite en lugar de enlazar a una dirección rota", () => {
+    const sinParametro: Coincidencia = { ...expediente, params: {} };
+    expect(migasDeRuta([raiz, app, modulo, sinParametro]).map((m) => m.texto)).toEqual([
+      ALCANCE_INICIAL,
+      "Sucesos",
+      "Expediente",
+    ]);
+  });
+
+  it("varias generaciones se suman en orden, de la más cercana al módulo a la más cercana a la página", () => {
+    const nieta: Coincidencia = {
+      pathname: "/modulos/sucesos/7/expediente/evidencias",
+      params: { id: "7" },
+      declaracion: {
+        miga: "Evidencias",
+        antecesoras: [detalle, { ruta: "/modulos/sucesos/$id/expediente", miga: "Expediente" }],
+      },
+    };
+    expect(migasDeRuta([raiz, app, modulo, nieta])).toEqual([
+      { texto: ALCANCE_INICIAL, href: "/" },
+      { texto: "Sucesos", href: "/modulos/sucesos" },
+      { texto: "Detalle del suceso", href: "/modulos/sucesos/7" },
+      { texto: "Expediente", href: "/modulos/sucesos/7/expediente" },
+      { texto: "Evidencias" },
+    ]);
+  });
+});

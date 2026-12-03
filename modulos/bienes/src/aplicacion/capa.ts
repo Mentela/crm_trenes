@@ -7,7 +7,7 @@
 import type { Usuario } from "@crm/identidad";
 import type { Conexion, UbicacionEnLaRed } from "@crm/red-ferroviaria/contratos";
 import { fechaArgentina } from "../dominio/bienes.ts";
-import { type EstadoDeTramo, estadoDelTramo } from "../dominio/capa.ts";
+import { type EstadoDeTramo, estadoDelTramo, tramoQueContiene } from "../dominio/capa.ts";
 import { ahoraDe, type Bien, type DependenciasDeBienes, listarBienes } from "./bienes.ts";
 
 export type FiltroDeLaCapa = {
@@ -43,14 +43,21 @@ export async function capaDeBienes(
 ): Promise<{ fecha: string; bienes: BienEnLaCapa[]; siguiente: string | null }> {
   const fecha = filtro.fecha ?? fechaArgentina(ahoraDe(deps));
   const pagina = await listarBienes(deps, usuario, { ...filtro, fecha }, { soloUbicadosPorKm: true });
-  // Un mismo km se pregunta una sola vez por página.
-  const ubicaciones = new Map<string, Promise<UbicacionEnLaRed>>();
-  const ubicar = (ramal: string, km: number) => {
+  // T1-102: RED se consulta una vez por tramo y no por km. Un km ya preguntado se reusa; uno que cae por dentro de un
+  // tramo ya resuelto del mismo ramal toma ese tramo y su situación (que es del tramo entero, REQ-RED-005). Los
+  // extremos y lo que queda fuera de la concesión se siguen preguntando km por km.
+  const porKm = new Map<string, UbicacionEnLaRed>();
+  const tramosPorRamal = new Map<string, { kmDesde: number; kmHasta: number; ubicacion: UbicacionEnLaRed }[]>();
+  const ubicar = async (ramal: string, km: number): Promise<UbicacionEnLaRed> => {
     const clave = `${ramal}|${km}`;
-    let ubicacion = ubicaciones.get(clave);
-    if (!ubicacion) {
-      ubicacion = deps.consultasDeRed.tramo(deps.db as Conexion, { ramal, km, fecha });
-      ubicaciones.set(clave, ubicacion);
+    const tramos = tramosPorRamal.get(ramal) ?? [];
+    const conocida = porKm.get(clave) ?? tramoQueContiene(tramos, km)?.ubicacion;
+    if (conocida) return conocida;
+    const ubicacion = await deps.consultasDeRed.tramo(deps.db as Conexion, { ramal, km, fecha });
+    porKm.set(clave, ubicacion);
+    if (ubicacion.dentro) {
+      const { kmDesde, kmHasta } = ubicacion.tramo;
+      tramosPorRamal.set(ramal, [...tramos, { kmDesde, kmHasta, ubicacion }]);
     }
     return ubicacion;
   };

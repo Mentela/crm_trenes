@@ -7,6 +7,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { darDeBajaPasoANivel } from "./aplicacion/bajaDePasoANivel.ts";
 import { cambiarAtributosDePasoANivel, importarPasosANivel, pasosANivelALaFecha } from "./aplicacion/pasosANivel.ts";
 import { crearConsultasDeRed } from "./consultas.ts";
 import type { ConsultasDeRed } from "./contratos.ts";
@@ -15,6 +16,8 @@ const RAIZ = path.resolve(import.meta.dirname, "../../..");
 const ACTOR = { actor: "usuario:vyo-1" };
 
 let base: BaseDePrueba;
+let circunvalacionId: string;
+let rutaId: string;
 const consultas: ConsultasDeRed = crearConsultasDeRed();
 
 async function errorDe(promesa: Promise<unknown>) {
@@ -58,10 +61,25 @@ beforeAll(async () => {
     kmDesde: 133,
     kmHasta: 133,
   });
+  circunvalacionId = circunvalacion?.pasoANivelId ?? "";
+  const [ruta] = await pasosANivelALaFecha(base.db, {
+    fecha: "2026-01-01",
+    ramal: "sb",
+    kmDesde: 140.25,
+    kmHasta: 140.25,
+  });
+  rutaId = ruta?.pasoANivelId ?? "";
+  // La Ruta Provincial 46 se da de baja desde el 1 de febrero (REQ-RED-014): desde esa fecha ya no rige.
+  await darDeBajaPasoANivel(
+    base.db,
+    { pasoANivelId: rutaId, fundamento: "Cierre del cruce", vigenteDesde: "2026-02-01" },
+    ACTOR,
+    relojFijo("2026-02-01T15:00:00Z"),
+  );
   await cambiarAtributosDePasoANivel(
     base.db,
     {
-      pasoANivelId: circunvalacion?.pasoANivelId ?? "",
+      pasoANivelId: circunvalacionId,
       proteccion: "barrera-automatica",
       fundamento: "Obra LSM 1",
       vigenteDesde: "2026-05-01",
@@ -129,5 +147,47 @@ describe("ConsultasDeRed.pasosANivelCercanos", () => {
     expect((await errorDe(pedir({ fecha: "ayer" }))).codigo).toBe("ubicacion-invalida");
     expect((await errorDe(pedir({ km: Number.NaN }))).codigo).toBe("km-invalido");
     expect((await errorDe(pedir({ distanciaKm: 5000 }))).codigo).toBe("ubicacion-invalida");
+  });
+});
+
+describe("ConsultasDeRed.pasoANivel", () => {
+  const pedir = (conexion: Parameters<NonNullable<ConsultasDeRed["pasoANivel"]>>[0], id: string, fecha: string) =>
+    consultas.pasoANivel?.(conexion, { id, fecha }) ?? Promise.reject(new Error("falta pasoANivel"));
+
+  it("REQ-RED-013: un PaN vigente a la fecha devuelve su id, línea, ramal y km, leído en la transacción del consumidor", async () => {
+    const paso = await base.db
+      .transaction()
+      .execute((trx) =>
+        pedir(trx as unknown as Kysely<{ "consumidor.sucesos": { id: string } }>, circunvalacionId, "2026-03-01"),
+      );
+    expect(paso).toEqual({ id: circunvalacionId, linea: "san-martin", ramal: "sb", km: 133, vigente: true });
+    expect(Object.isFrozen(paso)).toBe(true);
+    // Solo lo que pide el contrato: ninguna columna de la base ni atributos de la versión.
+    expect(Object.keys(paso ?? {}).sort()).toEqual(["id", "km", "linea", "ramal", "vigente"]);
+  });
+
+  it("REQ-RED-014: un PaN dado de baja antes de la fecha existe pero no está vigente; antes de la baja sí", async () => {
+    expect(await pedir(base.db, rutaId, "2026-03-01")).toEqual({
+      id: rutaId,
+      linea: "san-martin",
+      ramal: "sb",
+      km: 140.25,
+      vigente: false,
+    });
+    // El día de la baja ya no rige; el día anterior, sí.
+    expect((await pedir(base.db, rutaId, "2026-02-01"))?.vigente).toBe(false);
+    expect((await pedir(base.db, rutaId, "2026-01-31"))?.vigente).toBe(true);
+    // Antes de que el listado lo cargara tampoco rige.
+    expect((await pedir(base.db, circunvalacionId, "2025-12-31"))?.vigente).toBe(false);
+  });
+
+  it("REQ-RED-013: un id inexistente o que no es un id devuelve null", async () => {
+    expect(await pedir(base.db, "999999", "2026-03-01")).toBeNull();
+    expect(await pedir(base.db, "no-es-un-id", "2026-03-01")).toBeNull();
+    expect(await pedir(base.db, "99999999999999999999", "2026-03-01")).toBeNull();
+  });
+
+  it("rechaza una fecha inválida", async () => {
+    expect((await errorDe(pedir(base.db, circunvalacionId, "ayer"))).codigo).toBe("ubicacion-invalida");
   });
 });

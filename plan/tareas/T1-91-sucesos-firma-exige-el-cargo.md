@@ -4,7 +4,7 @@ titulo: Sucesos: firmar un documento del expediente exige ocupar el cargo con el
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-24, T1-89, T1-90]
+depende: [T1-24, T1-89, T1-90, T1-117]
 requisitos: []
 requiere_humano: true
 ---
@@ -29,6 +29,8 @@ Segunda parte del [ADR 0013](../../docs/adr/0013-cargos-firmantes-como-roles-fun
 - SO-PE-001 V.1.6 a V.1.10, V.2.5, V.3.7 y V.5; SO-001 IV.4.5
 
 ## Notas
+
+- T1-119 (2026-11-30): depende de T1-117, porque los tests de firma necesitan un cargo con línea y ramal bien formado en el emisor de tokens de prueba.
 
 - Creada por la sesión de revisión el 2026-11-28 con lo que quedó pendiente al integrar la PR #86 (comentarios de revisión en la PR).
 - `requiere_humano: true`: firmas con efecto legal ante Seguridad Operacional y la AC, y depende de T1-90, que requiere a una persona.

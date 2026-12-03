@@ -5,6 +5,7 @@
 // Con ella se cumple el reloj de la TdP.
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { ErrorDeCampo } from "./captura.ts";
+import { fechaValida } from "./documentos.ts";
 import type { EstadoDeVersion } from "./versiones.ts";
 
 /** Cómo se entregó a la AC: por mesa de entradas (en papel), en un expediente electrónico o por correo electrónico. */
@@ -21,7 +22,26 @@ export type DatosDePresentacion = {
   referencia: string;
 };
 
-const ISO_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const ISO_CON_ZONA =
+  /^(?<fecha>\d{4}-\d{2}-\d{2})T(?<hora>\d{2}):(?<minuto>\d{2})(:(?<segundo>\d{2})(\.\d+)?)?(Z|(?<zonaSigno>[+-])(?<zonaHora>\d{2}):(?<zonaMinuto>\d{2}))$/;
+
+/**
+ * El instante de una fecha y hora ISO 8601 con zona que existe en el calendario, o null. `new Date` corre al día
+ * siguiente el 31 de noviembre o las 24:00 en vez de rechazarlos: se valida cada parte (T1-95).
+ */
+function instanteValido(texto: string): Date | null {
+  const partes = ISO_CON_ZONA.exec(texto)?.groups;
+  if (!partes?.fecha || !fechaValida(partes.fecha)) return null;
+  const menorQue = (valor: string | undefined, tope: number) => valor === undefined || Number(valor) < tope;
+  if (!(menorQue(partes.hora, 24) && menorQue(partes.minuto, 60) && menorQue(partes.segundo, 60))) return null;
+  // Las zonas horarias van de -12:00 a +14:00, con su signo (T1-122).
+  if (!menorQue(partes.zonaMinuto, 60)) return null;
+  const desfase =
+    (partes.zonaSigno === "-" ? -1 : 1) * (Number(partes.zonaHora ?? 0) * 60 + Number(partes.zonaMinuto ?? 0));
+  if (desfase < -12 * 60 || desfase > 14 * 60) return null;
+  const instante = new Date(texto);
+  return Number.isNaN(instante.getTime()) ? null : instante;
+}
 
 /**
  * Faltas de la presentación: fecha y hora con zona, que no sea futura ni anterior a `desde` (el congelamiento de la
@@ -32,9 +52,12 @@ export function erroresDePresentacion(
   contexto: { ahora: Date; desde: string | null },
 ): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
-  const presentada = ISO_CON_ZONA.test(datos.presentadaEn) ? new Date(datos.presentadaEn) : null;
-  if (!presentada || Number.isNaN(presentada.getTime())) {
-    errores.push({ campo: "presentadaEn", mensaje: "Fecha y hora ISO 8601 con zona horaria" });
+  const presentada = instanteValido(datos.presentadaEn);
+  if (!presentada) {
+    errores.push({
+      campo: "presentadaEn",
+      mensaje: "Fecha y hora ISO 8601 con zona horaria que exista en el calendario",
+    });
   } else if (presentada.getTime() > contexto.ahora.getTime()) {
     errores.push({ campo: "presentadaEn", mensaje: "La presentación no puede ser futura" });
   } else if (contexto.desde !== null && presentada.getTime() < new Date(contexto.desde).getTime()) {
@@ -66,9 +89,7 @@ export function exigirPresentable(datos: {
   estado?: EstadoDeVersion;
   reemplazada: boolean;
 }): void {
-  if (datos.presentada) {
-    throw conflicto("version-ya-presentada", "La versión ya se presentó a la AC", "Cada versión se presenta una vez");
-  }
+  // Una resuelta también está presentada (la AC solo resuelve lo presentado): se dice lo más preciso.
   if (datos.estado === "aprobada" || datos.estado === "observada") {
     throw conflicto(
       "version-ya-resuelta",
@@ -76,11 +97,28 @@ export function exigirPresentable(datos: {
       `La versión está ${datos.estado}: un cambio se congela como versión nueva y se presenta esa`,
     );
   }
+  if (datos.presentada) {
+    throw conflicto("version-ya-presentada", "La versión ya se presentó a la AC", "Cada versión se presenta una vez");
+  }
   if (datos.reemplazada) {
     throw conflicto(
       "version-reemplazada",
       "Hay una versión posterior",
       "Se presenta la última versión: la posterior reemplaza a esta",
+    );
+  }
+}
+
+/**
+ * Contrato 19.4.1 (decisión de dominio del 2026-11-28, T1-95): la AC no resuelve una versión que no se le presentó por
+ * el CRM. El acto de la AC exige la presentación registrada de esa misma versión; la base también lo exige.
+ */
+export function exigirPresentadaParaResolver(datos: { presentada: boolean }): void {
+  if (!datos.presentada) {
+    throw conflicto(
+      "version-sin-presentar",
+      "La versión no se presentó a la AC",
+      "La AC resuelve sobre lo que se le presentó: primero se registra la presentación con su constancia",
     );
   }
 }

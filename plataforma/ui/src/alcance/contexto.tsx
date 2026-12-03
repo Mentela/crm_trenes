@@ -16,11 +16,6 @@ export type ValorDeAlcance = {
   opciones: readonly OpcionDeAlcance[];
   /** Los ramales del selector: sin catálogo, cargando, error o sin ramales (con el motivo), o listos (ADR 0014). */
   ramales: EstadoDeRamales;
-  /**
-   * Puede ver todos los ramales pero no hay catálogo con qué elegirlos.
-   * @deprecated Usar `ramales`. Queda hasta que apps/web pase el catálogo (T1-63).
-   */
-  ramalesPendientes: boolean;
   /** El alcance que rige en todas las pantallas; `null` si el usuario no tiene líneas. */
   actual: OpcionDeAlcance | null;
   elegir: (opcion: AlcanceElegido) => void;
@@ -38,7 +33,7 @@ const Contexto = createContext<ValorDeAlcance | null>(null);
 export function ProveedorAlcance({ children, catalogo }: { children: ReactNode; catalogo?: CatalogoDeRamales }) {
   const usuarioId = useUsuario()?.id ?? null;
   const permitido = useAlcancePermitido();
-  const { opciones, ramalesPendientes } = useMemo(() => opcionesDeAlcance(permitido, catalogo), [permitido, catalogo]);
+  const { opciones } = useMemo(() => opcionesDeAlcance(permitido, catalogo), [permitido, catalogo]);
   const ramales = useMemo(() => estadoDeRamales(permitido, catalogo), [permitido, catalogo]);
   // Por usuario: si cambia la cuenta en la pestaña, rige lo guardado de la cuenta nueva.
   const [elegidos, setElegidos] = useState<Record<string, AlcanceElegido>>({});
@@ -54,10 +49,7 @@ export function ProveedorAlcance({ children, catalogo }: { children: ReactNode; 
     [usuarioId],
   );
 
-  const valor = useMemo(
-    () => ({ opciones, ramales, ramalesPendientes, actual, elegir }),
-    [opciones, ramales, ramalesPendientes, actual, elegir],
-  );
+  const valor = useMemo(() => ({ opciones, ramales, actual, elegir }), [opciones, ramales, actual, elegir]);
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }
 

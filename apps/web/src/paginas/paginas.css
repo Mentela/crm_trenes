@@ -171,6 +171,13 @@
   padding-bottom: var(--esp-2);
 }
 
+/* El reloj compacto no tiene margen propio (va dentro de tarjetas y listas): aquí lo pone el ejemplo, con el ancho
+   de una tarjeta. En el teléfono el reloj ya trae el suyo (reloj.css). */
+.diseno__relojes-compactos {
+  max-width: var(--medida-lectura);
+  padding: 0 var(--esp-4-5) var(--esp-2);
+}
+
 .diseno__estados .estado,
 .diseno__estados .cargando {
   padding-top: var(--esp-2);
@@ -190,5 +197,9 @@
   .ficha__fila {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--esp-0-5);
+  }
+
+  .diseno__relojes-compactos {
+    padding-inline: 0;
   }
 }

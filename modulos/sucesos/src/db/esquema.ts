@@ -1,15 +1,23 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
-// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql y 0008-pedidos-de-informe-y-cruces.sql). `numeric` llega de pg como
-// texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los convierten. Ninguna tabla
-// admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
+// 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
+// 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
+// 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql y
+// 0014-convenios-de-pasajeros.sql, 0015-parte-y-registro.sql y 0016-comunicaciones-con-constancia.sql). `numeric`
+// llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
+// convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
+import type { PapelDelDestino } from "../dominio/comunicaciones.ts";
+import type { MedioDeAviso, TipoDeDemanda } from "../dominio/convenios.ts";
+import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
+import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "../dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
+import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
-import type { TipoDeReloj } from "../dominio/relojes.ts";
+import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
 type Opcional<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -21,7 +29,14 @@ type Automatico = ColumnType<Date, Date | string | undefined, Date | string>;
 type Json<T> = ColumnType<T, string | undefined, string>;
 
 type EstadoDelSuceso = "registrado" | "informado" | "normalizado" | "en_investigacion" | "cerrado";
-type RolDePersona = "conductor" | "jefe_tren" | "testigo" | "victima" | "personal";
+type RolDePersona =
+  | "conductor"
+  | "jefe_tren"
+  | "testigo"
+  | "victima"
+  | "personal"
+  | "conductor_vehiculo"
+  | "socorrista";
 type TipoDeComunicacion =
   | "hecho_relevante"
   | "arrollamiento"
@@ -80,6 +95,9 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
+    /** Técnico 8.3: cierre del suceso (T1-30); cerrado, el suceso no cambia más. */
+    cerrado_en: InstanteOpcional;
+    cerrado_por: Opcional<string>;
     /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
     fuera_de_la_concesion: Generated<boolean>;
     /** Tramo concesionado que contiene la ubicación a la fecha del suceso; null si está fuera. */
@@ -102,6 +120,8 @@ export type TablasDeSucesos = {
     documento: Opcional<string>;
     legajo: Opcional<string>;
     contacto: Opcional<string>;
+    /** 0011 (T1-29). */
+    domicilio: Opcional<string>;
     lesiones: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
@@ -129,6 +149,8 @@ export type TablasDeSucesos = {
     canal: Opcional<string>;
     enviado_en: InstanteOpcional;
     huella: Opcional<string>;
+    /** La validación de Seguridad Operacional que cita un aviso externo que no va a una autoridad (0009). */
+    validacion_id: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
@@ -141,6 +163,9 @@ export type TablasDeSucesos = {
     texto: string;
     /** SHA-256 del texto: la constancia de lo enviado. Ni el texto ni la huella cambian. */
     huella: string;
+    /** Destino de la derivación al que fue y su papel (0016, T1-73); null en las filas de antes. */
+    destino: Opcional<string>;
+    papel: Opcional<PapelDelDestino>;
     enviada_en: InstanteOpcional;
     constancia: Opcional<string>;
     registrado_por: string;
@@ -201,7 +226,7 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
   };
-  /** Reservada (Ley 25.326): el agente y lo que se le pregunta. Ninguna ruta la lee (T1-87). */
+  /** Reservada (Ley 25.326): el agente y lo que se le pregunta. Solo la lee la lectura auditada (T1-87). */
   "sucesos.pedidos_de_informe_reservados": Conservacion & {
     pedido_id: string;
     suceso_id: string;
@@ -218,7 +243,7 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
   };
-  /** Reservada (Ley 25.326): lo que responde el agente. Ninguna ruta la lee (T1-87). */
+  /** Reservada (Ley 25.326): lo que responde el agente. Solo la lee la lectura auditada (T1-87). */
   "sucesos.descargos_reservados": Conservacion & {
     descargo_id: string;
     suceso_id: string;
@@ -250,6 +275,9 @@ export type TablasDeSucesos = {
     cumplida_en: InstanteOpcional;
     verificada_en: InstanteOpcional;
     evaluacion_de_eficacia: Opcional<string>;
+    /** El informe de investigación del que sale (solo las de origen «investigacion»; 0012, T1-30). */
+    informe_id: Opcional<string>;
+    version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
@@ -370,5 +398,188 @@ export type TablasDeSucesos = {
     referencia: string;
     detalle: Json<Record<string, unknown>>;
     registrado_en: Automatico;
+  };
+  /** Inalterable (0009, T1-27): la validación de Seguridad Operacional de un texto para un destino externo. */
+  "sucesos.validaciones_de_difusion": DelSuceso & {
+    destino: string;
+    huella: string;
+    validado_por: string;
+    validado_en: Automatico;
+  };
+  /** Datos maestros por empresa, línea y ramal (0009, T1-27; REQ-SUC-023). */
+  "sucesos.contactos_de_emergencia": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    tipo: TipoDeContacto;
+    /** El servicio u oficina: institucional, nunca una persona. */
+    denominacion: string;
+    telefono: string;
+    canal_alternativo: Opcional<string>;
+    provincia: Opcional<string>;
+    departamento: Opcional<string>;
+    municipio: Opcional<string>;
+    activo: Generated<boolean>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  "sucesos.recursos_de_auxilio": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    tipo: TipoDeRecurso;
+    descripcion: string;
+    base: string;
+    base_km: Numero;
+    estado: EstadoDeRecurso;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Inalterable: una por reloj de 24 h y estado. */
+  "sucesos.alertas_de_reloj_del_suceso": DelSuceso & {
+    reloj_id: string;
+    estado: "por_vencer" | "vencido";
+    avisado_en: Automatico;
+  };
+  /**
+   * Inalterable: una por suceso (0010, T1-28; REQ-SUC-005 y REQ-SUC-033). La interrupción, si la hubo, va del suceso a
+   * la normalización; `duracion_minutos` la calcula la base.
+   */
+  "sucesos.normalizaciones_del_suceso": DelSuceso & {
+    normalizado_en: Instante;
+    interrupcion_desde: InstanteOpcional;
+    interrupcion_hasta: InstanteOpcional;
+    duracion_minutos: ColumnType<number | null, never, never>;
+    danos_en_la_via: boolean;
+    boletin_de_precaucion: Opcional<string>;
+    fundamento_sin_precaucion: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /**
+   * Informe de la investigación interna, uno por suceso (0012, T1-30; REQ-SUC-009): firmado no cambia más.
+   * `causas` es un arreglo de textos.
+   */
+  "sucesos.informes_de_investigacion": DelSuceso & {
+    causas: Json<string[]>;
+    conclusiones: Opcional<string>;
+    fundamento_sin_medidas: Opcional<string>;
+    version: Generated<number>;
+    firmado_por: Opcional<string>;
+    firmado_en: InstanteOpcional;
+    huella: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
+  "sucesos.alertas_de_medida": DelSuceso & {
+    medida_id: string;
+    avisado_en: Automatico;
+  };
+  /**
+   * Daño por terceros, uno por suceso (0013, T1-31; REQ-SUC-027; contrato 9.3.3): la reconstrucción solo avanza y la
+   * planilla /04 firmada no cambia.
+   */
+  "sucesos.danos_de_terceros": DelSuceso & {
+    descripcion: string;
+    reconstruccion: ColumnType<EstadoDeReconstruccion, EstadoDeReconstruccion | undefined, EstadoDeReconstruccion>;
+    reconstruccion_iniciada_en: InstanteOpcional;
+    reconstruccion_cerrada_en: InstanteOpcional;
+    planilla_inicio: InstanteOpcional;
+    planilla_fin: InstanteOpcional;
+    firmado_por: Opcional<string>;
+    firmado_en: InstanteOpcional;
+    huella: Opcional<string>;
+    version: Generated<number>;
+    registrado_por: string;
+    registrado_en: Automatico;
+    actualizado_en: Automatico;
+  };
+  /** Un bien afectado por el daño, por ramal y km (0013). Inalterable. */
+  "sucesos.bienes_afectados_del_dano": DelSuceso & {
+    dano_id: string;
+    tipo: TipoDeBien;
+    descripcion: string;
+    ramal: string;
+    km: Numero;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Un renglón de la planilla SO-PE-001/04 (0013): importes como texto con dos decimales. Inalterable. */
+  "sucesos.costos_del_dano": DelSuceso & {
+    dano_id: string;
+    area: AreaDeLaPlanilla;
+    rubro: string;
+    cantidad: Numero;
+    unidad: string;
+    precio_unitario: Numero;
+    total: Numero;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Arrollamiento con el conductor identificado, uno por suceso (0013; REQ-SUC-026). Inalterable. */
+  "sucesos.arrollamientos_del_suceso": DelSuceso & {
+    persona_id: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** El convenio de pasajeros del suceso, uno por suceso (0014, T1-32; REQ-SUC-028). Inalterable. */
+  "sucesos.vinculos_con_convenio": DelSuceso & {
+    convenio: string;
+    tren: string;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** Demanda o reclamo con el plazo de su convenio y el aviso, que se completa una vez (0014; REQ-SUC-029). */
+  "sucesos.demandas_del_suceso": DelSuceso & {
+    vinculo_id: string;
+    tipo: TipoDeDemanda;
+    referencia: string;
+    recibida_en: Instante;
+    plazo: PlazoDeConvenio;
+    aviso_enviado_en: InstanteOpcional;
+    aviso_medio: Opcional<MedioDeAviso>;
+    aviso_destinatario: Opcional<string>;
+    copia_nombre: Opcional<string>;
+    copia_huella: Opcional<string>;
+    constancia_referencia: Opcional<string>;
+    constancia_huella: Opcional<string>;
+    aviso_registrado_por: Opcional<string>;
+    aviso_registrado_en: InstanteOpcional;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /**
+   * Que el parte de un día o el registro de un semestre se remitió a la CNRT (0015, T1-36; REQ-SUC-014 y REQ-SUC-018).
+   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Inalterable.
+   */
+  "sucesos.envios_a_la_cnrt": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    /** `AAAA-MM-DD` del parte o el número del semestre, como texto. */
+    periodo: string;
+    enviado_en: Instante;
+    registrado_por: string;
+    registrado_en: Automatico;
+  };
+  /** El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015). Inalterable. */
+  "sucesos.alertas_de_remision": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    periodo: string;
+    estado: EstadoDeRemision;
+    vence: Instante;
+    avisado_en: Instante;
   };
 };

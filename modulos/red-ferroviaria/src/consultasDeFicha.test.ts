@@ -527,7 +527,10 @@ describe("ConsultasDeRed.ficha", () => {
     expect(Array.isArray(despues.clase) && despues.clase[0]?.valor.actual).toBe("III");
     expect(despues.zona).toBeNull();
     expect(despues.pasosANivel.map((p) => p.proteccion)).toEqual(["barrera-automatica"]);
-    expect(despues.obrasDeArte[0]?.calificacion?.calificacion).toBe("malo");
+    // REQ-RED-018: la inspección del 1 de septiembre rige desde el día siguiente.
+    expect(despues.obrasDeArte[0]?.calificacion?.calificacion).toBe("bueno");
+    const alDiaSiguiente = await ficha({ ...consulta, fecha: "2026-09-02" });
+    expect(alDiaSiguiente.obrasDeArte[0]?.calificacion?.calificacion).toBe("malo");
     expect(despues.estaciones).toEqual([]);
     // Y la versión anterior de cada capa quedó con su baja: la ficha pasada la muestra como regía.
     const otraVez = await ficha(consulta);

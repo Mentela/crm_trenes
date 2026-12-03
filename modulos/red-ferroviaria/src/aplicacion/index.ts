@@ -28,12 +28,31 @@ export {
   versionesDelSegmento,
 } from "./capas.ts";
 export {
+  BAJA_POR_CIERRE_DE_CRUCE,
+  bajaPorCierreDeCruce,
+  type MensajeRechazado,
+  type MotivoDeRechazo,
+  mensajesRechazados,
+  type ResultadoDelCierre,
+} from "./cierreDeCruce.ts";
+export {
   cambiarCondicionLegalDePasoANivel,
   condicionesLegalesALaFecha,
   historiaLegalDelPasoANivel,
   pasosNoAutorizadosExpuestos,
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
+export { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
+export {
+  afectarTramo,
+  type DatosDeAfectacion,
+  desafectarTramo,
+  kmConcesionadosALaFecha,
+  type PedidoALaFecha,
+  pedidosDeDesafectacion,
+  pedirDesafectacion,
+  responderPedidoDeDesafectacion,
+} from "./desafectacion.ts";
 export { darDeBajaDesvioParticular, desviosParticularesHabilitados, registrarDesvioParticular } from "./desvios.ts";
 export {
   type CapaDeLaConcesion,
@@ -42,6 +61,15 @@ export {
   capaDeLaConcesion,
   registrarEjeDeRamal,
 } from "./eje.ts";
+export {
+  cerrarInformeInicial,
+  compararConElInventarioDeInicio,
+  discrepanciasDelInformeInicial,
+  elementosDeLaRedALaFecha,
+  inventarioDeInicio,
+  registrarActaDeTdP,
+  registrarDiscrepancia,
+} from "./inventarioDeInicio.ts";
 export { huecosDeJurisdiccion, jurisdiccionesALaFecha, registrarJurisdiccion } from "./jurisdicciones.ts";
 export { limitesALaFecha, registrarLimite } from "./limites.ts";
 export { type DatosDeImportacion, importarListadoDeRamales, type ResultadoDeImportacion } from "./listados.ts";

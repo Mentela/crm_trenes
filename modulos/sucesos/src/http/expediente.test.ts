@@ -426,7 +426,9 @@ describe("datos del expediente que deciden qué se exige", () => {
     const leido = await expediente(usuario, id);
     expect(leido).toMatchObject({ conOperador: true, empresaOperadora: operador.empresa, version: 1 });
     expect(leido.faltantes.map((f: { tipo: string }) => f.tipo)).toEqual(["acta_conjunta"]);
-    expect(camposDe(await presentar(subcontratista, id, 1))).toEqual(["acta_conjunta"]);
+    expect(camposDe(await presentar(usuario, id, 1))).toEqual(["acta_conjunta"]);
+    // T1-89: el subcontratista carga documentos, pero presentar es del concesionario (separación de funciones).
+    expect((await presentar(subcontratista, id, 1)).statusCode).toBe(403);
     expect((await entorno.eventos("sucesos.expediente-actualizado", "sucesoId", id)).length).toBe(0);
   });
 

@@ -90,7 +90,10 @@ async function auditados(recurso: string) {
 
 let operadorDelNorte: { id: string };
 
-/** Versión 1 del convenio modelo (REQ-ACC-003): el convenio solo se registra con una versión existente. */
+/**
+ * Versión 1 del convenio modelo (REQ-ACC-003), aprobada antes de las firmas: el convenio solo se registra con una
+ * versión que rige a la fecha de la firma (técnico 5.4.2.3).
+ */
 let modeloDePrueba: { id: string };
 
 beforeAll(async () => {
@@ -101,6 +104,17 @@ beforeAll(async () => {
   });
   expect(modelo.statusCode, modelo.body).toBe(201);
   modeloDePrueba = modelo.json();
+  const ruta = `/acceso/convenio-modelo/versiones/${modeloDePrueba.id}`;
+  const presentada = await pedir(concesionarioA, "POST", `${ruta}/presentacion`, {
+    presentadaEl: "2026-06-01",
+    constancia: "Nota de presentación",
+  });
+  expect(presentada.statusCode, presentada.body).toBe(200);
+  const aprobada = await pedir(concesionarioB, "POST", `${ruta}/aprobacion`, {
+    aprobadaEl: "2026-06-02",
+    acto: "Resolución AR 1/2026",
+  });
+  expect(aprobada.statusCode, aprobada.body).toBe(200);
   operadorDelNorte = await altaDeOperador("cargas-norte");
   // cargas-sur está inscripto, pero su inscripción venció antes de la transición.
   await altaDeOperador("cargas-sur", {

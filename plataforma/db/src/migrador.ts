@@ -6,6 +6,11 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type pg from "pg";
+import {
+  AVISO_DE_MIGRACIONES_APLICADAS,
+  otorgarLecturaDeExportacion,
+  ROL_DE_EXPORTACION,
+} from "./lecturaDeExportacion.ts";
 import { FIRMA_DE_OTORGAMIENTOS, SQL_DE_LECTURA_DE_MIGRACIONES, SQL_DE_OTORGAMIENTOS } from "./otorgamientos.ts";
 
 export type FuenteDeMigraciones = {
@@ -127,6 +132,26 @@ function faltantes({ archivos, porClave }: Plan, registradas: MigracionAplicada[
 
 const sinContenido = ({ esquema, nombre, huella }: Archivo): MigracionAplicada => ({ esquema, nombre, huella });
 
+const VERSION = /^\d{4}$/;
+const versionDe = (nombre: string) => nombre.slice(0, 4);
+
+/**
+ * Qué archivos de `plan` entran con el tope por esquema `hasta`. Cada tope tiene que ser la versión de una migración
+ * de ese esquema: un error de tipeo no puede migrar de más ni de menos sin avisar.
+ */
+function filtroDeTope(plan: Plan, hasta: Readonly<Record<string, string>>): (archivo: Archivo) => boolean {
+  for (const [esquema, version] of Object.entries(hasta)) {
+    const existe =
+      VERSION.test(version) && plan.archivos.some((a) => a.esquema === esquema && versionDe(a.nombre) === version);
+    if (!existe) {
+      throw new ErrorDeMigracion(`${esquema}: el tope "${version}" no es la versión NNNN de una de sus migraciones`);
+    }
+  }
+  // `Object.hasOwn`: un esquema que se llame como una propiedad heredada (`constructor`) no tiene tope.
+  return (archivo) =>
+    !Object.hasOwn(hasta, archivo.esquema) || versionDe(archivo.nombre) <= (hasta[archivo.esquema] ?? "");
+}
+
 /** Crea el registro de migraciones y los helpers de permisos (otorgamientos.ts) si todavía no existen. */
 async function prepararRegistro(cliente: pg.PoolClient) {
   await cliente.query(`
@@ -149,10 +174,25 @@ async function prepararRegistro(cliente: pg.PoolClient) {
 /**
  * Aplica, en el orden de `fuentes` y por nombre dentro de cada una, las migraciones que falten.
  * Antes verifica que ninguna migración ya aplicada de esos esquemas haya cambiado. Devuelve las que aplicó.
+ * Después, en cada corrida, da lectura a crm_exportacion sobre esos esquemas si el rol existe (lecturaDeExportacion.ts).
+ * Lo que ese paso saltea (objetos de un dueño que el migrador no puede asumir, T1-152) queda en el log con `avisar`;
+ * si el paso falla, el error dice que las migraciones quedaron aplicadas.
  * El pool tiene que ser el del migrador (ADR 0011: `urlDeMigracion()`), dueño de los esquemas.
  */
-export async function migrar(pool: pg.Pool, fuentes: FuenteDeMigraciones[]): Promise<MigracionAplicada[]> {
+export async function migrar(
+  pool: pg.Pool,
+  fuentes: FuenteDeMigraciones[],
+  opciones: {
+    avisar?: (aviso: string) => void;
+    /**
+     * Solo para pruebas (`BaseDePrueba.migrar`, T1-183): por esquema, la última versión (`NNNN`) a aplicar, inclusive.
+     * Las aplicadas se verifican igual todas. El migrador de la API y el worker no lo pasan.
+     */
+    hasta?: Readonly<Record<string, string>>;
+  } = {},
+): Promise<MigracionAplicada[]> {
   const plan = await planDe(fuentes);
+  const dentroDelTope = filtroDeTope(plan, opciones.hasta ?? {});
 
   const cliente = await pool.connect();
   try {
@@ -160,10 +200,19 @@ export async function migrar(pool: pg.Pool, fuentes: FuenteDeMigraciones[]): Pro
     try {
       await prepararRegistro(cliente);
       const aplicadas: MigracionAplicada[] = [];
-      for (const archivo of faltantes(plan, await registradasEn(cliente, plan.esquemas))) {
+      for (const archivo of faltantes(plan, await registradasEn(cliente, plan.esquemas)).filter(dentroDelTope)) {
         await aplicar(cliente, archivo);
         aplicadas.push(sinContenido(archivo));
       }
+      await otorgarLecturaDeExportacion(cliente, plan.esquemas, ROL_DE_EXPORTACION, opciones.avisar).catch(
+        (error: unknown) => {
+          const motivo = error instanceof Error ? error.message : String(error);
+          throw new ErrorDeMigracion(
+            `La lectura de ${ROL_DE_EXPORTACION} no se otorgó: ${AVISO_DE_MIGRACIONES_APLICADAS}. Motivo: ${motivo}`,
+            { cause: error },
+          );
+        },
+      );
       return aplicadas;
     } finally {
       await cliente.query("select pg_advisory_unlock($1)", [CLAVE_DEL_LOCK]);

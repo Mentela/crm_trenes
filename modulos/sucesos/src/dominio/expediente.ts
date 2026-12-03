@@ -211,6 +211,16 @@ export function validarQuienFirma(firmante: Firmante, quien: QuienFirma, partes:
   throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario del concesionario dueño del suceso`);
 }
 
+/**
+ * Separación de funciones (técnico 8.3.2 y 8.3.3; SO-PE-001 V.1.11): el expediente lo presenta a Seguridad Operacional
+ * el concesionario dueño del suceso. Un subcontratista o un operador pueden cargar o firmar lo suyo, pero presentar es
+ * del concesionario, aunque el suceso esté en su alcance.
+ */
+export function validarQuienPresenta(quien: QuienFirma, empresaDelSuceso: string): void {
+  if (quien.roles.includes("concesionario") && quien.empresa === empresaDelSuceso) return;
+  throw prohibido("El expediente lo presenta a Seguridad Operacional un usuario del concesionario dueño del suceso");
+}
+
 /** Lo que el expediente necesita saber del suceso. */
 export type SucesoParaExpediente = {
   clase: Clase;

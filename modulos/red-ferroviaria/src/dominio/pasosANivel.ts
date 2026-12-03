@@ -11,6 +11,11 @@
 // «sin dato» con su texto original (contrato 5.2.7: lo que no está no se adivina). Lo «sin dato» no se observa en el
 // informe (lo haría con cada fila de Urquiza): sale en el listado para relevar. Sí se observa un valor impreso que no
 // se reconoce, porque puede ser un error de la transcripción.
+//
+// En Urquiza la columna tipo (p. 40–53) trae «paso a nivel» o «eje de estación» (hallazgo 13), no vehicular o peatonal:
+// «paso a nivel» se carga sin observar la fila, con el tipo «sin dato» (y el carácter, que Urquiza no imprime) para
+// relevar; «eje de estación» no es un paso a nivel y sale en el informe como referencia, como en el listado de obras de
+// arte (T1-100). Lo que quedó «sin dato» de lo fijo se completa una sola vez con su fundamento; lo cargado no se pisa.
 import { ErrorDeDominio } from "@crm/nucleo";
 import { leerCampoDeSuperestructura } from "./activosLineales.ts";
 import type { CampoSinDato } from "./capas.ts";
@@ -96,6 +101,9 @@ export type CampoDePasoANivel = (typeof CAMPOS_DE_PASO_A_NIVEL)[number];
 /** Un campo sin dato de un PaN, con el texto que imprimió el anexo (vacío si no imprimió nada). */
 export type CampoDePasoSinDato = { campo: CampoDePasoANivel; texto: string };
 
+/** Una fila de «eje de estación» del listado de Urquiza: referencia, no PaN (REQ-RED-013). */
+export type EjeDeEstacionDelListado = UbicacionEnElArchivo & { codigoDeRamal: string; ramal: string; km: number };
+
 /** Una fila del listado de PaN que se puede cargar si el ramal está en la red y es de la línea. */
 export type FilaDePasoANivel = UbicacionEnElArchivo & {
   origen: { archivo: string; pagina: number; fila: number };
@@ -111,14 +119,18 @@ export type PasosANivelAnalizados = {
   linea: string;
   leidas: number;
   filas: FilaDePasoANivel[];
+  ejesDeEstacion: EjeDeEstacionDelListado[];
   entradas: EntradaSinArchivo[];
 };
 
-/** El informe de la carga de los PaN de una línea. Importar dos veces el mismo archivo da el mismo. */
+/**
+ * El informe de la carga de los PaN de una línea. Importar dos veces el mismo archivo da el mismo. `referencias` son
+ * las filas de «eje de estación» de Urquiza, que no se cargan como PaN.
+ */
 export type InformeDePasosANivel = {
   archivo: string;
   linea: string;
-  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number };
+  filas: { leidas: number; cargadas: number; observadas: number; rechazadas: number; referencias: number };
   entradas: EntradaDelInforme[];
 };
 
@@ -152,6 +164,9 @@ export function leerProvincia(texto: string): CodigoDeProvincia | null {
 }
 
 const TIPOS: Record<string, TipoDePaso> = { vehicular: "vehicular", peatonal: "peatonal" };
+/** PBCP Urquiza anexo 1, p. 40–53: la columna tipo dice si la fila es un paso a nivel o un eje de estación. */
+const TIPO_PASO_A_NIVEL = "paso a nivel";
+const TIPO_EJE_DE_ESTACION = "eje de estacion";
 const CARACTERES: Record<string, CaracterDePaso> = { publico: "publico", particular: "particular" };
 const PROTECCIONES: Record<string, ProteccionDePaso> = {
   "senalizacion pasiva": "senalizacion-pasiva",
@@ -220,6 +235,7 @@ export function analizarPasosANivel(entrada: {
   const { filas: leidas, rechazos } = leerPlanilla(entrada.contenido, COLUMNAS_DE_PASOS_A_NIVEL);
   const entradas: EntradaSinArchivo[] = [...rechazos];
   const filas: FilaDePasoANivel[] = [];
+  const ejesDeEstacion: EjeDeEstacionDelListado[] = [];
   const vistas = new Map<string, FilaDePasoANivel>();
 
   for (const f of leidas) {
@@ -238,10 +254,23 @@ export function analizarPasosANivel(entrada: {
       entradas.push(rechazo(ubicacion, "progresiva-invalida", `El km «${c.km}» no se puede leer: ${error.message}`));
       continue;
     }
+    const tipoDeUrquiza = comparable(c.tipo);
+    if (tipoDeUrquiza === TIPO_EJE_DE_ESTACION) {
+      // PBCP Urquiza anexo 1, p. 40–53: el eje de estación es una referencia, no un paso a nivel.
+      entradas.push(
+        rechazo(ubicacion, "eje-de-estacion", "Eje de estación: se usa como referencia y no se carga como PaN"),
+      );
+      ejesDeEstacion.push({ ...ubicacion, codigoDeRamal: c.ramal, ramal, km });
+      continue;
+    }
     const celdas = {
       denominacion: leerCelda(c.denominacion, (t) => t),
       provincia: leerCelda(c.provincia, leerProvincia),
-      tipo: leerCelda(c.tipo, deTabla(TIPOS)),
+      // PBCP Urquiza anexo 1, p. 40–53: «paso a nivel» no dice si es vehicular o peatonal; queda para relevar.
+      tipo:
+        tipoDeUrquiza === TIPO_PASO_A_NIVEL
+          ? { valor: { sinDato: true as const, texto: c.tipo }, noReconocido: false }
+          : leerCelda(c.tipo, deTabla(TIPOS)),
       caracter: leerCelda(c.caracter, deTabla(CARACTERES)),
       proteccion: leerCelda(c.proteccion, deTabla(PROTECCIONES)),
       zonaUrbana: leerCelda(c.zona_urbana, deTabla(SI_NO)),
@@ -290,7 +319,14 @@ export function analizarPasosANivel(entrada: {
     vistas.set(clave, fila);
     filas.push(fila);
   }
-  return { archivo: entrada.archivo, linea: entrada.linea, leidas: leidas.length + rechazos.length, filas, entradas };
+  return {
+    archivo: entrada.archivo,
+    linea: entrada.linea,
+    leidas: leidas.length + rechazos.length,
+    filas,
+    ejesDeEstacion,
+    entradas,
+  };
 }
 
 /**
@@ -314,7 +350,8 @@ export function provinciaDistinta(
 
 /**
  * Cierra el informe: saca las filas que la aplicación rechazó con datos de la base (y sus observaciones), suma las
- * observaciones que salen de la base (la provincia distinta de la jurisdicción) y cuenta las filas.
+ * observaciones que salen de la base (la provincia distinta de la jurisdicción) y cuenta las filas. Una fila de «eje de
+ * estación» cuenta como referencia y no como rechazada.
  */
 export function cerrarInformeDePasosANivel(
   analizado: PasosANivelAnalizados,
@@ -334,8 +371,11 @@ export function cerrarInformeDePasosANivel(
     if (f) entradas.push(observacion(f, o.motivo, o.detalle));
   }
   const ordenadas = ordenarEntradas(entradas).map((e) => ({ archivo: analizado.archivo, ...e }));
+  const referencias = new Set(analizado.ejesDeEstacion.map((e) => e.lineaDelArchivo));
   const contar = (estado: EntradaDelInforme["estado"]) =>
-    new Set(ordenadas.filter((e) => e.estado === estado).map((e) => e.lineaDelArchivo)).size;
+    new Set(
+      ordenadas.filter((e) => e.estado === estado && !referencias.has(e.lineaDelArchivo)).map((e) => e.lineaDelArchivo),
+    ).size;
   return {
     filas,
     informe: {
@@ -346,6 +386,7 @@ export function cerrarInformeDePasosANivel(
         cargadas: filas.length,
         observadas: contar("observada"),
         rechazadas: contar("rechazada"),
+        referencias: referencias.size,
       },
       entradas: ordenadas,
     },
@@ -422,4 +463,82 @@ export function validarCambioDeAtributos(entrada: CambioDeAtributos): CambioDeAt
   }
   if (errores.length > 0) throw pasoANivelInvalido(errores);
   return cambio;
+}
+
+/** Los campos fijos de un PaN (lo que imprime el anexo y no cambia con el tiempo). */
+export const CAMPOS_FIJOS_DE_PASO = ["denominacion", "provincia", "tipo", "caracter"] as const;
+export type CampoFijoDePaso = (typeof CAMPOS_FIJOS_DE_PASO)[number];
+
+/** Los valores con que se completan campos fijos que quedaron «sin dato». */
+export type ValoresDeDatosFijos = Partial<{
+  denominacion: string;
+  provincia: CodigoDeProvincia;
+  tipo: TipoDePaso;
+  caracter: CaracterDePaso;
+}>;
+
+/** Lo que pide completar campos fijos de un PaN: uno o varios, con el fundamento (el relevamiento que los respalda). */
+export type EntradaDeDatosFijos = Partial<{
+  denominacion: string;
+  provincia: string;
+  tipo: TipoDePaso;
+  caracter: CaracterDePaso;
+}> & { fundamento: string };
+
+/**
+ * Valida el completado de campos fijos de un PaN (REQ-RED-013: lo que el anexo no trae se releva): al menos uno, cada
+ * uno con un valor del pliego (la provincia por su nombre o su código ISO), y un fundamento. Lanza
+ * `paso-a-nivel-invalido` (422) con todos los problemas juntos.
+ */
+export function validarCompletadoDeDatosFijos(entrada: EntradaDeDatosFijos): {
+  campos: ValoresDeDatosFijos;
+  fundamento: string;
+} {
+  const e = (typeof entrada === "object" && entrada !== null ? entrada : {}) as Record<string, unknown>;
+  const errores: ErrorDeCampo[] = [];
+  const campos: ValoresDeDatosFijos = {};
+  if (e.denominacion !== undefined) {
+    if (typeof e.denominacion === "string" && e.denominacion.trim() !== "") campos.denominacion = e.denominacion.trim();
+    else errores.push({ campo: "denominacion", mensaje: "La denominación no puede quedar vacía" });
+  }
+  if (e.provincia !== undefined) {
+    const provincia = typeof e.provincia === "string" ? leerProvincia(e.provincia) : null;
+    if (provincia !== null) campos.provincia = provincia;
+    else errores.push({ campo: "provincia", mensaje: "La provincia va por su nombre o su código ISO 3166-2:AR" });
+  }
+  if (e.tipo !== undefined) {
+    if (TIPOS_DE_PASO.includes(e.tipo as TipoDePaso)) campos.tipo = e.tipo as TipoDePaso;
+    else errores.push({ campo: "tipo", mensaje: `El tipo es uno de ${TIPOS_DE_PASO.join(", ")}` });
+  }
+  if (e.caracter !== undefined) {
+    if (CARACTERES_DE_PASO.includes(e.caracter as CaracterDePaso)) campos.caracter = e.caracter as CaracterDePaso;
+    else errores.push({ campo: "caracter", mensaje: `El carácter es uno de ${CARACTERES_DE_PASO.join(", ")}` });
+  }
+  const fundamento = typeof e.fundamento === "string" ? e.fundamento.trim() : "";
+  if (fundamento === "") {
+    errores.push({
+      campo: "fundamento",
+      mensaje: "Indicá el fundamento: el relevamiento o el acto que respalda el dato",
+    });
+  }
+  if (errores.length === 0 && Object.keys(campos).length === 0) {
+    errores.push({
+      campo: "tipo",
+      mensaje: "Indicá qué se completa: la denominación, la provincia, el tipo o el carácter",
+    });
+  }
+  if (errores.length > 0) throw pasoANivelInvalido(errores);
+  return { campos, fundamento };
+}
+
+/**
+ * REQ-RED-013 y contrato 24.3.3: solo se completa lo que quedó «sin dato»; un valor ya cargado no se pisa. Lanza
+ * `paso-a-nivel-invalido` (422) con cada campo que ya tiene valor.
+ */
+export function rechazarSiYaTieneValor(fijos: DatosFijosDelPaso, campos: ValoresDeDatosFijos): void {
+  const errores = CAMPOS_FIJOS_DE_PASO.filter((c) => campos[c] !== undefined && !esSinDato(fijos[c])).map((c) => ({
+    campo: c,
+    mensaje: `${NOMBRES[c][0]?.toUpperCase()}${NOMBRES[c].slice(1)} ya tiene valor («${fijos[c] as string}»): un dato cargado no se pisa`,
+  }));
+  if (errores.length > 0) throw pasoANivelInvalido(errores);
 }

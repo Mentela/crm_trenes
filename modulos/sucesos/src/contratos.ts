@@ -4,9 +4,19 @@
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
+import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
 import type { Registro } from "./dominio/clasificacion.ts";
+import type {
+  CanalDeComunicacion,
+  PapelDelDestino,
+  TipoDeComunicacionConConstancia,
+} from "./dominio/comunicaciones.ts";
+import type { AreaDeLaPlanilla } from "./dominio/danos.ts";
+import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
+import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
+import type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 export type {
@@ -19,7 +29,9 @@ export type {
   Victimas,
 } from "./dominio/catalogos.ts";
 export type { Registro } from "./dominio/clasificacion.ts";
+export type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
+export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_SUCESOS = {
@@ -45,9 +57,30 @@ export const EVENTOS_DE_SUCESOS = {
   documentoRegistrado: { tipo: "sucesos.documento-registrado", version: 1 },
   documentoCorregido: { tipo: "sucesos.documento-corregido", version: 1 },
   documentoFirmado: { tipo: "sucesos.documento-firmado", version: 1 },
+  evidenciaRegistrada: { tipo: "sucesos.evidencia-registrada", version: 1 },
+  personaRegistrada: { tipo: "sucesos.persona-registrada", version: 1 },
   pedidoDeInformeNotificado: { tipo: "sucesos.pedido-de-informe-notificado", version: 1 },
   descargoRecibido: { tipo: "sucesos.descargo-recibido", version: 1 },
   ordenDePasoANivelEmitida: { tipo: "sucesos.orden-de-paso-a-nivel-emitida", version: 1 },
+  avisoRegistrado: { tipo: "sucesos.aviso-registrado", version: 1 },
+  difusionValidada: { tipo: "sucesos.difusion-validada", version: 1 },
+  hechoRelevanteDescartado: { tipo: "sucesos.hecho-relevante-descartado", version: 1 },
+  alertaDeReloj: { tipo: "sucesos.alerta-de-reloj", version: 1 },
+  contactoDeEmergenciaRegistrado: { tipo: "sucesos.contacto-de-emergencia-registrado", version: 1 },
+  contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
+  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
+  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
+  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 1 },
+  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 1 },
+  medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
+  alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
+  sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
+  planillaDeCostosFirmada: { tipo: "sucesos.planilla-de-costos-firmada", version: 1 },
+  convenioDePasajerosVinculado: { tipo: "sucesos.convenio-de-pasajeros-vinculado", version: 1 },
+  demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
+  demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
+  alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
+  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
 } as const;
 
 /**
@@ -104,6 +137,11 @@ export type DatosSucesoNormalizado = Recurso & {
   normalizadoEn: string;
   /** Inicio y fin reales de la interrupción, si la hubo. */
   interrupcion: { inicio: string; fin: string } | null;
+  /**
+   * Número del boletín de precaución de velocidad emitido por los daños en la vía (anexo IV 5.2), o null si no hizo
+   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la auditoría.
+   */
+  boletinDePrecaucion: string | null;
 };
 
 export type DatosCruceIrregularCerrado = Recurso & {
@@ -251,6 +289,28 @@ export type DatosDocumento = Recurso & {
 export type DatosDocumentoFirmado = DatosDocumento & { firmaId: string; firmante: Firmante };
 
 /**
+ * Una evidencia del suceso preservada en el almacén (técnico 8.3.4; REQ-SUC-010): su id, la huella SHA-256 del archivo
+ * y sus horas. Nunca el archivo, su nombre ni su descripción.
+ */
+export type DatosEvidenciaRegistrada = Recurso & {
+  evidenciaId: string;
+  huella: string;
+  tipo: string;
+  /** ISO 8601: captura (dispositivo o declarada) y carga. */
+  capturadaEn: string;
+  cargadaEn: string;
+};
+
+/**
+ * Una persona del suceso registrada (testigo, víctima, conductor de un vehículo, quien socorrió o personal; REQ-SUC-024):
+ * solo su id y su rol. Nunca el nombre, el documento, el domicilio, el contacto ni las lesiones (Ley 25.326).
+ */
+export type DatosPersonaRegistrada = Recurso & {
+  personaId: string;
+  rol: "testigo" | "victima" | "conductor_vehiculo" | "socorrista" | "personal";
+};
+
+/**
  * Un pedido de informe notificado a un agente (SO-PE-001/06; REQ-SUC-007): abre su reloj de 48 h. Solo ids y horas:
  * nunca el agente, lo que se le pregunta ni la huella (Ley 25.326).
  */
@@ -323,6 +383,8 @@ export type EventoExpedientePresentado = Evento<"sucesos.expediente-presentado",
 export type EventoDocumentoRegistrado = Evento<"sucesos.documento-registrado", DatosDocumento>;
 export type EventoDocumentoCorregido = Evento<"sucesos.documento-corregido", DatosDocumento>;
 export type EventoDocumentoFirmado = Evento<"sucesos.documento-firmado", DatosDocumentoFirmado>;
+export type EventoEvidenciaRegistrada = Evento<"sucesos.evidencia-registrada", DatosEvidenciaRegistrada>;
+export type EventoPersonaRegistrada = Evento<"sucesos.persona-registrada", DatosPersonaRegistrada>;
 export type EventoPedidoDeInformeNotificado = Evento<
   "sucesos.pedido-de-informe-notificado",
   DatosPedidoDeInformeNotificado
@@ -332,3 +394,248 @@ export type EventoOrdenDePasoANivelEmitida = Evento<
   "sucesos.orden-de-paso-a-nivel-emitida",
   DatosOrdenDePasoANivelEmitida
 >;
+
+/**
+ * `sucesos.aviso-registrado`: un aviso del suceso enviado, con su hora y canal (REQ-SUC-003; SO-PE-001 V.1.3 y V.2). Lo
+ * usa el boletín de novedades (BOL). Sin el destinatario, el texto ni su huella (SO-001 IV.3.1.3, REQ-SUC-025).
+ */
+export type DatosAvisoRegistrado = Recurso & {
+  avisoId: string;
+  tipo: TipoDeAviso;
+  /** Destino de la derivación (`DESTINOS` de `src/dominio/derivacion.ts`). */
+  destino: Destino;
+  ambito: Ambito;
+  canal: Canal;
+  enviadoEn: string;
+  obligatorio: boolean;
+  /** Si citó la validación de Seguridad Operacional (destino externo que no es autoridad). */
+  validado: boolean;
+};
+
+/** `sucesos.difusion-validada`: Seguridad Operacional validó un texto para un destino externo (REQ-SUC-025). */
+export type DatosDifusionValidada = Recurso & {
+  validacionId: string;
+  destino: Destino;
+  validadaEn: string;
+};
+
+/** `sucesos.hecho-relevante-descartado`: se descartó con fundamento (el fundamento va solo a la auditoría). */
+export type DatosHechoRelevanteDescartado = Recurso & {
+  descartadoEn: string;
+  motivos: string[];
+};
+
+/** `sucesos.alerta-de-reloj`: un reloj de 24 h por vencer (la hora 18) o vencido, una sola vez por reloj y estado. */
+export type DatosAlertaDeReloj = Recurso & {
+  relojId: string;
+  tipo: "restitucion" | "restablecimiento" | "hecho_relevante";
+  estado: "por_vencer" | "vencido";
+  vence: string;
+};
+
+/** Contacto de emergencia del ramal (REQ-SUC-023): institucional; sin el teléfono. */
+export type DatosContactoDeEmergencia = {
+  contactoId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDeContacto;
+  provincia: string | null;
+  departamento: string | null;
+  municipio: string | null;
+  activo: boolean;
+  version: number;
+};
+
+/** Recurso de auxilio del ramal (REQ-SUC-023) con su base y estado. */
+export type DatosRecursoDeAuxilio = {
+  recursoId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string;
+  tipo: TipoDeRecurso;
+  base: string;
+  baseKm: number;
+  estado: EstadoDeRecurso;
+  version: number;
+};
+
+export type EventoAvisoRegistrado = Evento<"sucesos.aviso-registrado", DatosAvisoRegistrado>;
+export type EventoDifusionValidada = Evento<"sucesos.difusion-validada", DatosDifusionValidada>;
+export type EventoHechoRelevanteDescartado = Evento<
+  "sucesos.hecho-relevante-descartado",
+  DatosHechoRelevanteDescartado
+>;
+export type EventoAlertaDeReloj = Evento<"sucesos.alerta-de-reloj", DatosAlertaDeReloj>;
+
+/**
+ * `sucesos.informe-de-investigacion-firmado` (REQ-SUC-009): la investigación interna concluyó en su informe. Sin los
+ * textos (causas, conclusiones), que pueden nombrar personas: solo cantidades y la huella de lo firmado.
+ */
+export type DatosInformeDeInvestigacionFirmado = Recurso & {
+  informeId: string;
+  firmadoEn: string;
+  huella: string;
+  causas: number;
+  /** Ids de las medidas de su cronograma; vacío si se firmó con el fundamento de que no hacen falta. */
+  medidas: string[];
+};
+
+/** `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. */
+export type DatosMedidaRegistrada = Recurso & {
+  medidaId: string;
+  origen: OrigenDeMedida;
+  autoridad: string | null;
+  responsable: string;
+  /** `AAAA-MM-DD`. */
+  vence: string;
+  informeId: string | null;
+};
+
+/** `sucesos.medida-actualizada` (REQ-SUC-013): la medida se cumplió (con evidencia) o se verificó su eficacia. */
+export type DatosMedidaActualizada = Recurso & {
+  medidaId: string;
+  estado: EstadoDeMedida;
+  cumplidaEn: string | null;
+  verificadaEn: string | null;
+};
+
+/** `sucesos.alerta-de-medida` (REQ-SUC-013): una medida vencida sin cumplir, una sola vez por medida. */
+export type DatosAlertaDeMedida = Recurso & {
+  medidaId: string;
+  origen: OrigenDeMedida;
+  responsable: string;
+  /** `AAAA-MM-DD`. */
+  vence: string;
+  avisadaEn: string;
+};
+
+/** `sucesos.suceso-cerrado` (REQ-SUC-009; técnico 8.3): el suceso se cerró con su investigación concluida. */
+export type DatosSucesoCerrado = Recurso & {
+  cerradoEn: string;
+  informeId: string;
+};
+
+export type EventoInformeDeInvestigacionFirmado = Evento<
+  "sucesos.informe-de-investigacion-firmado",
+  DatosInformeDeInvestigacionFirmado
+>;
+export type EventoMedidaRegistrada = Evento<"sucesos.medida-registrada", DatosMedidaRegistrada>;
+export type EventoMedidaActualizada = Evento<"sucesos.medida-actualizada", DatosMedidaActualizada>;
+export type EventoAlertaDeMedida = Evento<"sucesos.alerta-de-medida", DatosAlertaDeMedida>;
+export type EventoSucesoCerrado = Evento<"sucesos.suceso-cerrado", DatosSucesoCerrado>;
+
+/** Un renglón de la planilla /04 en el evento de costos: importes en pesos, texto con dos decimales. */
+export type CostoFirmado = {
+  costoId: string;
+  area: AreaDeLaPlanilla;
+  rubro: string;
+  cantidad: number;
+  unidad: string;
+  precioUnitario: string;
+  total: string;
+};
+
+/**
+ * `sucesos.planilla-de-costos-firmada` (REQ-SUC-027; contrato 9.3.3 y SO-PE-001/04): los costos del daño por terceros,
+ * firmados, para el ERP y el reclamo al tercero o a la aseguradora. Sin datos personales.
+ */
+export type DatosPlanillaDeCostosFirmada = Recurso & {
+  danoId: string;
+  firmadoEn: string;
+  /** Inicio y fin de los trabajos (ISO 8601). */
+  inicio: string;
+  fin: string;
+  /** SHA-256 de lo firmado. */
+  huella: string;
+  moneda: "ARS";
+  total: string;
+  porArea: { area: AreaDeLaPlanilla; total: string }[];
+  costos: CostoFirmado[];
+};
+
+export type EventoPlanillaDeCostosFirmada = Evento<"sucesos.planilla-de-costos-firmada", DatosPlanillaDeCostosFirmada>;
+
+/**
+ * `sucesos.convenio-de-pasajeros-vinculado` (REQ-SUC-028; anexo 4 de los PBCP): el suceso con un tren de pasajeros
+ * quedó vinculado a su convenio. Lo usa el informe a la CNRT con copia al operador (T1-73).
+ */
+export type DatosConvenioDePasajerosVinculado = Recurso & {
+  vinculoId: string;
+  /** Id del convenio en el catálogo (`dominio/convenios.ts`). */
+  convenio: string;
+  operador: "SOFSE";
+  tren: string;
+  plazoDeAviso: "48_horas_corridas" | "2_dias_habiles";
+};
+
+/** `sucesos.demanda-registrada` (REQ-SUC-029): una demanda o reclamo abrió el reloj del aviso al operador. */
+export type DatosDemandaRegistrada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  tipo: "demanda" | "reclamo";
+  /** ISO 8601. */
+  recibidaEn: string;
+  plazo: "48_horas_corridas" | "2_dias_habiles";
+  vence: string;
+};
+
+/** `sucesos.demanda-avisada` (REQ-SUC-029): el aviso fehaciente al operador, con copia adjunta y constancia. */
+export type DatosDemandaAvisada = Recurso & {
+  demandaId: string;
+  convenio: string;
+  /** ISO 8601. */
+  enviadoEn: string;
+  medio: "carta_documento" | "nota_con_acuse" | "correo_electronico" | "gde";
+  /** SHA-256 de la copia de lo recibido y de la constancia del envío. */
+  copiaHuella: string;
+  constanciaHuella: string;
+  vence: string;
+  enPlazo: boolean;
+};
+
+export type EventoConvenioDePasajerosVinculado = Evento<
+  "sucesos.convenio-de-pasajeros-vinculado",
+  DatosConvenioDePasajerosVinculado
+>;
+export type EventoDemandaRegistrada = Evento<"sucesos.demanda-registrada", DatosDemandaRegistrada>;
+export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemandaAvisada>;
+
+/**
+ * `sucesos.alerta-de-remision` (REQ-SUC-018 y REQ-SUC-014): el parte de un día venció sin enviarse, o el registro de un
+ * semestre está por vencer o vencido sin remitir a la CNRT. Una sola vez por empresa, línea, documento, período y
+ * estado.
+ */
+export type DatosAlertaDeRemision = {
+  empresaId: string;
+  linea: string;
+  documento: "parte_diario" | "registro_semestral";
+  /** El día del parte (`AAAA-MM-DD`) o el número del semestre de la concesión, como texto. */
+  periodo: string;
+  estado: "sin_enviar" | "por_vencer" | "vencido";
+  /** ISO 8601: último instante para remitirlo. */
+  vence: string;
+  avisadaEn: string;
+};
+
+export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;
+
+/**
+ * `sucesos.comunicacion-enviada` (T1-73; REQ-SUC-006, REQ-SUC-026 y REQ-SUC-028): la comunicación con constancia salió
+ * a todos sus destinos (hecho relevante al Concedente y a la CNRT; arrollamiento al registro de la CNRT y a la ART;
+ * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios ni el texto: solo su huella.
+ */
+export type DatosComunicacionEnviada = Recurso & {
+  tipo: TipoDeComunicacionConConstancia;
+  comunicaciones: { comunicacionId: string; destino: Destino; papel: PapelDelDestino }[];
+  canal: CanalDeComunicacion;
+  /** ISO 8601. */
+  enviadaEn: string;
+  /** SHA-256 del texto enviado: la constancia. */
+  huella: string;
+  /** Vencimiento del reloj que cumple (hecho relevante) y si salió a tiempo; null sin reloj. */
+  vence: string | null;
+  enPlazo: boolean | null;
+};
+
+export type EventoComunicacionEnviada = Evento<"sucesos.comunicacion-enviada", DatosComunicacionEnviada>;

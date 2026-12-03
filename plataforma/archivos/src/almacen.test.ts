@@ -267,6 +267,76 @@ describe("leer", () => {
   });
 });
 
+describe("consultar", () => {
+  it("REQ-PLA-008: un archivo recién subido se encuentra por su clave con su versión, su huella, su tipo y su tamaño", async () => {
+    const contenido = pdf("foto que llegó");
+    const guardado = await almacen.subir({ clave: clave("consultar/llego.pdf"), tipo: "application/pdf", contenido });
+
+    const consultado = await almacen.consultar(guardado.clave);
+
+    expect(consultado).toEqual({
+      clave: guardado.clave,
+      version: guardado.version,
+      huella: guardado.huella,
+      tipo: "application/pdf",
+      tamano: contenido.length,
+    });
+  });
+
+  it("REQ-PLA-008: una clave que nunca se subió da null", async () => {
+    expect(await almacen.consultar(clave("consultar/nunca-subida.pdf"))).toBeNull();
+  });
+
+  it("REQ-PLA-008: un objeto sin la huella que guarda subir es un error, no un archivo válido", async () => {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/sin-huella.pdf"),
+        Body: pdf("x"),
+        ContentType: "application/pdf",
+      }),
+    );
+
+    const error = await errorDe(almacen.consultar(clave("consultar/sin-huella.pdf")));
+
+    expect((error as ErrorDeDominio).codigo).toBe("archivo-sin-huella");
+  });
+
+  it("REQ-PLA-008: un error de credenciales se propaga y no se confunde con un archivo que no llegó", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("consultar/sin-permiso.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("reservada"),
+    });
+    const ajeno = crearAlmacen({
+      ...config,
+      credenciales: { accessKeyId: config.credenciales?.accessKeyId ?? "crm", secretAccessKey: "otra-clave" },
+    });
+
+    const error = await errorDe(ajeno.consultar(guardado.clave));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
+  });
+
+  it("REQ-PLA-008: con un bucket que no existe, lanza un error que lo nombra y no devuelve null", async () => {
+    const inexistente = `crm-pruebas-no-existe-${corrida.slice(0, 8)}`;
+
+    const error = await errorDe(
+      crearAlmacen({ ...config, bucket: inexistente }).consultar(clave("consultar/cualquiera.pdf")),
+    );
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(inexistente);
+    expect((error as Error).message).toContain("no existe");
+  });
+
+  it("rechaza una clave inválida como subir", async () => {
+    const error = await errorDe(almacen.consultar("../fuera.pdf"));
+    expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
 describe("urlFirmada", () => {
   it("REQ-PLA-008: firma una URL de lectura de la versión exacta, que descarga el mismo contenido", async () => {
     const contenido = pdf("plano firmado");

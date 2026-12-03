@@ -93,6 +93,29 @@ async function otraAuditaMientras(base: BaseDePrueba, intento: (cliente: Cliente
   }
 }
 
+/**
+ * Como `otraAuditaMientras`, pero `intento` recibe la transacción de Kysely para llamar a `auditar(trx, …)` en ella, y
+ * esa transacción sigue abierta mientras la otra audita (T1-107). `auditar()` usa la transacción que recibe sin
+ * savepoint, así que si el rechazo de `intento` pasara después de tomar la cabeza, la cabeza seguiría tomada y la otra
+ * quedaría esperando hasta el timeout. Con `base.db` el rechazo revertía su propia transacción y soltaba la cabeza
+ * antes de que la otra arrancara: el test pasaba aunque `acotar()` corriera después de `tomar_cabeza()`.
+ */
+async function otraAuditaDuranteLaTransaccion(base: BaseDePrueba, intento: (trx: BaseDePrueba["db"]) => Promise<void>) {
+  let reloj: NodeJS.Timeout | undefined;
+  try {
+    await enTransaccion(base.db, async (trx) => {
+      await intento(trx);
+      const otra = auditar(base.db, { actor: "usuario:b", accion: "crear", recurso: "x/otra", despues: { ok: true } });
+      const espera = new Promise<never>((_, rechazar) => {
+        reloj = setTimeout(() => rechazar(new Error("la otra transacción quedó esperando la cabeza")), 2_000);
+      });
+      expect((await Promise.race([otra, espera])).recurso).toBe("x/otra");
+    });
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
 describe("límites de antes y despues, antes de tomar la cabeza", () => {
   it("REQ-PLA-003: los límites son holgados para los registros reales: 32 niveles y 128 KiB por campo", () => {
     expect(LIMITES_DE_AUDITORIA).toEqual({ profundidad: 32, bytes: 131_072 });
@@ -102,12 +125,15 @@ describe("límites de antes y despues, antes de tomar la cabeza", () => {
     const base = await baseMigrada();
     await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
 
-    await otraAuditaMientras(base, async () => {
+    await otraAuditaDuranteLaTransaccion(base, async (trx) => {
       for (const campo of ["antes", "despues"] as const) {
         const inicio = performance.now();
-        const error = await enTransaccion(base.db, (trx) =>
-          auditar(trx, { actor: "usuario:a", accion: "modificar", recurso: "x/1", [campo]: anidado(700) }),
-        ).catch((e: unknown) => e);
+        const error = await auditar(trx, {
+          actor: "usuario:a",
+          accion: "modificar",
+          recurso: "x/1",
+          [campo]: anidado(700),
+        }).catch((e: unknown) => e);
         expect(performance.now() - inicio, campo).toBeLessThan(1_000);
         expect(error, campo).toBeInstanceOf(ErrorDeDominio);
         expect(aProblema(error), campo).toMatchObject({
@@ -125,10 +151,10 @@ describe("límites de antes y despues, antes de tomar la cabeza", () => {
     const base = await baseMigrada();
     expect(Buffer.byteLength(JSON.stringify(deBytes(M + 1)))).toBe(M + 1);
 
-    await otraAuditaMientras(base, async () => {
+    await otraAuditaDuranteLaTransaccion(base, async (trx) => {
       for (const campo of ["antes", "despues"] as const) {
         const inicio = performance.now();
-        const error = await auditar(base.db, {
+        const error = await auditar(trx, {
           actor: "usuario:a",
           accion: "modificar",
           recurso: "x/1",
@@ -143,11 +169,11 @@ describe("límites de antes y despues, antes de tomar la cabeza", () => {
       }
       // Los bytes se cuentan en UTF-8: «ñ» ocupa dos.
       await expect(
-        auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1", despues: "ñ".repeat(M / 2) }),
+        auditar(trx, { actor: "usuario:a", accion: "crear", recurso: "x/1", despues: "ñ".repeat(M / 2) }),
       ).rejects.toThrow(/131072 bytes/);
       // Un millón de números, el caso de la revisión, también se corta antes de llegar a la base.
       await expect(
-        auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1", despues: Array(1_000_000).fill(7) }),
+        auditar(trx, { actor: "usuario:a", accion: "crear", recurso: "x/1", despues: Array(1_000_000).fill(7) }),
       ).rejects.toThrow(/131072 bytes/);
     });
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 1 });
@@ -255,13 +281,13 @@ describe("el texto de jsonb, que mide la base, antes de tomar la cabeza (revisi�
     const base = await baseMigrada();
     await auditar(base.db, { actor: "usuario:a", accion: "crear", recurso: "x/1" });
 
-    await otraAuditaMientras(base, async () => {
+    await otraAuditaDuranteLaTransaccion(base, async (trx) => {
       for (const numero of [1e300, 1e-300]) {
         const valor = Array(1_000).fill(numero);
         // Pasa el control del JSON de JS: el problema es solo el texto de jsonb.
         expect(Buffer.byteLength(JSON.stringify(valor))).toBeLessThan(M);
         for (const campo of ["antes", "despues"] as const) {
-          const error = await auditar(base.db, {
+          const error = await auditar(trx, {
             actor: "usuario:a",
             accion: "modificar",
             recurso: "x/1",
@@ -295,9 +321,9 @@ describe("el texto de jsonb, que mide la base, antes de tomar la cabeza (revisi�
       await expect(base.pool.query("select $1::jsonb", [JSON.stringify(valor)]), nombre).rejects.toThrow();
     }
 
-    await otraAuditaMientras(base, async () => {
+    await otraAuditaDuranteLaTransaccion(base, async (trx) => {
       for (const [nombre, valor] of invalidos) {
-        const error = await auditar(base.db, {
+        const error = await auditar(trx, {
           actor: "usuario:a",
           accion: "modificar",
           recurso: "x/1",

@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   cumplimientoDelEnvio,
   erroresDeEnvio,
+  estadoDelRelojConEnvio,
   exigirComunicable,
   exigirRespondible,
+  exigirVencimientoIntacto,
   eximicionEnRiesgo,
   huellaDeComunicacion,
   huellaDeRespuesta,
@@ -89,6 +91,32 @@ describe("envío a la AC con hora y constancia", () => {
     const vence = new Date("2027-04-15T23:59:59.999-03:00");
     expect(cumplimientoDelEnvio(new Date("2027-04-15T23:59:59.999-03:00"), vence)).toBe("cumplido");
     expect(cumplimientoDelEnvio(new Date("2027-04-16T00:00:00-03:00"), vence)).toBe("cumplido_tarde");
+  });
+
+  it("REQ-AMB-007: con el aviso enviado fuera de plazo el reloj muestra «cumplido tarde», no «cumplido»", () => {
+    expect(estadoDelRelojConEnvio("cumplido_tarde", "vencido")).toBe("cumplido_tarde");
+    expect(estadoDelRelojConEnvio("cumplido", "por_vencer")).toBe("cumplido");
+    // Sin aviso, el reloj sigue corriendo.
+    expect(estadoDelRelojConEnvio(null, "vencido")).toBe("vencido");
+  });
+
+  it("REQ-AMB-017: con la respuesta enviada fuera de plazo el reloj muestra «cumplido tarde», no «cumplido»", () => {
+    const vence = new Date("2027-05-10T23:59:59.999-03:00");
+    const tarde = cumplimientoDelEnvio(new Date("2027-05-11T09:00:00-03:00"), vence);
+    expect(estadoDelRelojConEnvio(tarde, "vencido")).toBe("cumplido_tarde");
+    const aTiempo = cumplimientoDelEnvio(new Date("2027-05-10T09:00:00-03:00"), vence);
+    expect(estadoDelRelojConEnvio(aTiempo, "por_vencer")).toBe("cumplido");
+  });
+
+  it("REQ-AMB-007: después del envío, una corrección que recalcula otro vencimiento responde 409 con motivo propio", () => {
+    const vigente = new Date("2027-05-31T23:59:59.999-03:00");
+    const otro = new Date("2027-06-01T23:59:59.999-03:00");
+    expect(codigoDe(() => exigirVencimientoIntacto({ enviado: true, vigente, recalculado: vigente }))).toBe(null);
+    expect(codigoDe(() => exigirVencimientoIntacto({ enviado: false, vigente, recalculado: otro }))).toBe(null);
+    expect(codigoDe(() => exigirVencimientoIntacto({ enviado: true, vigente, recalculado: otro }))).toEqual({
+      codigo: "vencimiento-recalculado",
+      estado: 409,
+    });
   });
 
   it("REQ-AMB-007: la eximición queda en riesgo si el aviso salió tarde o si el reloj venció sin aviso", () => {

@@ -5,7 +5,7 @@
 // propone las coincidencias con la línea de base aprobada por ramal y km, con una tolerancia configurable
 // («Interpretación: validar con el asesor» qué distancia vale como «el mismo pasivo»), y una persona confirma.
 import { ErrorDeDominio } from "@crm/nucleo";
-import { calendarioAdministrativo, crearReloj, type EstadoReloj, evaluarReloj, type Plazo } from "@crm/plazos";
+import { type Calendario, calendarioAdministrativo, crearReloj, type EstadoReloj, evaluarReloj } from "@crm/plazos";
 import type { ErrorDeCampo } from "./captura.ts";
 import { esTipoDePasivo, TIPOS_DE_PASIVO } from "./catalogos.ts";
 import type { Concesion } from "./lineaDeBase.ts";
@@ -219,21 +219,30 @@ export function exigirSinFaltas(errores: readonly ErrorDeCampo[]): void {
   });
 }
 
-/** Hábiles administrativos sin asuetos cargados: lunes a viernes salvo los feriados nacionales. */
-const PLAZO_DEL_AVISO: Plazo = {
-  unidad: "dias_habiles",
-  cantidad: PLAZO_DEL_AVISO_DIAS_HABILES,
-  calendario: calendarioAdministrativo(),
-};
+/**
+ * Hábiles administrativos: por omisión, lunes a viernes salvo los feriados nacionales, sin asuetos cargados. La
+ * aplicación pasa el calendario con lo que se haya cargado por año (feriados puente, asuetos).
+ */
+export const CALENDARIO_ADMINISTRATIVO_POR_DEFECTO: Calendario = calendarioAdministrativo();
 
-const relojDelAviso = (detectadoEn: Date) => crearReloj({ inicio: detectadoEn, plazo: PLAZO_DEL_AVISO });
+const relojDelAviso = (detectadoEn: Date, calendario: Calendario) =>
+  crearReloj({
+    inicio: detectadoEn,
+    plazo: { unidad: "dias_habiles", cantidad: PLAZO_DEL_AVISO_DIAS_HABILES, calendario },
+  });
 
 /**
  * Contrato 19.5.1 (REQ-AMB-007): el aviso a la AC del pasivo preexistente no conocido vence al final del vigésimo día
- * hábil posterior a la detección, sin contar los feriados nacionales.
+ * hábil posterior a la detección, sin contar los feriados nacionales ni los inhábiles del calendario que recibe.
  */
-export const vencimientoDelAviso = (detectadoEn: Date): Date => relojDelAviso(detectadoEn).vencimiento;
+export const vencimientoDelAviso = (
+  detectadoEn: Date,
+  calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
+): Date => relojDelAviso(detectadoEn, calendario).vencimiento;
 
 /** Estado del reloj del aviso a una hora: en curso, por vencer (último cuarto del plazo) o vencido. */
-export const estadoDelAviso = (detectadoEn: Date, ahora: Date): EstadoReloj =>
-  evaluarReloj(relojDelAviso(detectadoEn), ahora).estado;
+export const estadoDelAviso = (
+  detectadoEn: Date,
+  ahora: Date,
+  calendario: Calendario = CALENDARIO_ADMINISTRATIVO_POR_DEFECTO,
+): EstadoReloj => evaluarReloj(relojDelAviso(detectadoEn, calendario), ahora).estado;

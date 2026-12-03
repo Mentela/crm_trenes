@@ -8,7 +8,7 @@
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, type MigracionAplicada, migracionesPendientes, migrarMonorepo } from "@crm/db";
-import { crearVerificador, type Verificador } from "@crm/identidad";
+import { crearVerificador, type OpcionesVerificador, type Verificador } from "@crm/identidad";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
@@ -60,6 +60,15 @@ export type OpcionesDeArranque = {
   componer?: (pool: ReturnType<typeof crearPool>) => readonly FastifyPluginAsync[];
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
+  /**
+   * Empresa del concesionario (`CONCESION_EMPRESA`, configuracionDeLosModulos.ts) para el verificador del realm: los
+   * roles reservados (administración, datos reservados) solo valen en sus usuarios (contrato 7.2.10.2, Ley 25.326).
+   * Sin ella, todo token con un rol reservado recibe 403 `rol-reservado-no-habilitado`. No cambia un `verificar`
+   * pasado.
+   */
+  empresaConcesionaria?: string;
+  /** Claves del realm para el verificador que arma el arranque. Por omisión, su JWKS; los tests pasan las de prueba. */
+  clavesDelRealm?: OpcionesVerificador["claves"];
 };
 
 export type Api = {
@@ -76,6 +85,8 @@ export async function iniciarApi({
   modulos = [],
   componer,
   verificar,
+  empresaConcesionaria,
+  clavesDelRealm,
 }: OpcionesDeArranque): Promise<Api> {
   const pool = crearPool({ url: configuracion.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
@@ -84,7 +95,7 @@ export async function iniciarApi({
     db,
     log,
     modulos: [...modulos, ...(componer?.(pool) ?? [])],
-    verificar: verificar ?? crearVerificador(configuracion.oidc),
+    verificar: verificar ?? crearVerificador({ ...configuracion.oidc, claves: clavesDelRealm, empresaConcesionaria }),
   });
   // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.
   app.addHook("onClose", async () => {

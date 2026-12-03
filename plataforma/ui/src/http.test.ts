@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { conectarSesion, crearClienteHttp, ErrorDeApi, esRutaDeLaApi, pedir } from "./http.ts";
+import {
+  CODIGO_ROL_RESERVADO_NO_HABILITADO,
+  conectarSesion,
+  crearClienteHttp,
+  ErrorDeApi,
+  esRolReservadoNoHabilitado,
+  esRutaDeLaApi,
+  pedir,
+} from "./http.ts";
 
 type Llamada = { ruta: string; autorizacion: string | null; accept: string | null };
 
@@ -116,6 +124,96 @@ describe("cliente HTTP de la API", () => {
     expect((await crearClienteHttp({ ...s, fetch })("/api/salud")).status).toBe(401);
     expect(s.renovar).not.toHaveBeenCalled();
     expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("un 403 rol-reservado-no-habilitado avisa a la sesión sin renovar ni darla por vencida, y deja leer el cuerpo", async () => {
+    const problema = {
+      type: "about:blank",
+      title: "Rol reservado no habilitado",
+      status: 403,
+      codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO,
+    };
+    const llamadas: string[] = [];
+    const fetch = (async (ruta: string | URL | Request) => {
+      llamadas.push(String(ruta));
+      return new Response(JSON.stringify(problema), {
+        status: 403,
+        headers: { "content-type": "application/problem+json" },
+      });
+    }) as typeof globalThis.fetch;
+    const s = { ...sesion(["tok-1"]), alRolNoHabilitado: vi.fn() };
+    const respuesta = await crearClienteHttp({ ...s, fetch })("/api/ambiente/puntos");
+    expect(respuesta.status).toBe(403);
+    expect(await respuesta.json()).toEqual(problema);
+    expect(llamadas).toHaveLength(1);
+    expect(s.alRolNoHabilitado).toHaveBeenCalledTimes(1);
+    expect(s.renovar).not.toHaveBeenCalled();
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("si después de renovar por un 401 llega el 403 rol-reservado-no-habilitado, avisa y no da la sesión por vencida", async () => {
+    const fetch = (async (_ruta: string | URL | Request, init?: RequestInit) =>
+      new Headers(init?.headers).get("authorization") === "Bearer tok-2"
+        ? new Response(JSON.stringify({ codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO }), { status: 403 })
+        : new Response("{}", { status: 401 })) as typeof globalThis.fetch;
+    const s = { ...sesion(["tok-1", "tok-2"]), alRolNoHabilitado: vi.fn() };
+    const respuesta = await crearClienteHttp({ ...s, fetch })("/api/salud");
+    expect(respuesta.status).toBe(403);
+    expect(s.renovar).toHaveBeenCalledTimes(1);
+    expect(s.alRolNoHabilitado).toHaveBeenCalledTimes(1);
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("un 403 con otro código, sin cuerpo JSON o de fuera de la API sigue como hasta ahora: no avisa", async () => {
+    const casos: { ruta: string; cuerpo: string }[] = [
+      { ruta: "/api/ambiente/puntos", cuerpo: JSON.stringify({ status: 403, codigo: "sin-permiso" }) },
+      { ruta: "/api/ambiente/puntos", cuerpo: "<html>prohibido</html>" },
+      { ruta: "/api/ambiente/puntos", cuerpo: "" },
+      { ruta: "/api/ambiente/puntos", cuerpo: JSON.stringify(null) },
+      {
+        ruta: "https://otro.example/api/x",
+        cuerpo: JSON.stringify({ codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO }),
+      },
+    ];
+    for (const caso of casos) {
+      const fetch = (async () => new Response(caso.cuerpo, { status: 403 })) as typeof globalThis.fetch;
+      const s = { ...sesion(["tok-1"]), alRolNoHabilitado: vi.fn() };
+      const respuesta = await crearClienteHttp({ ...s, fetch, origen: "https://crm.example" })(caso.ruta);
+      expect(respuesta.status, caso.cuerpo).toBe(403);
+      expect(await respuesta.text(), caso.cuerpo).toBe(caso.cuerpo);
+      expect(s.alRolNoHabilitado, caso.cuerpo).not.toHaveBeenCalled();
+      expect(s.renovar, caso.cuerpo).not.toHaveBeenCalled();
+      expect(s.alVencer, caso.cuerpo).not.toHaveBeenCalled();
+    }
+  });
+
+  it("el código rol-reservado-no-habilitado en otro estado que 403 no avisa", async () => {
+    const fetch = (async () =>
+      new Response(JSON.stringify({ codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO }), {
+        status: 400,
+      })) as typeof globalThis.fetch;
+    const s = { ...sesion(["tok-1"]), alRolNoHabilitado: vi.fn() };
+    expect((await crearClienteHttp({ ...s, fetch })("/api/salud")).status).toBe(400);
+    expect(s.alRolNoHabilitado).not.toHaveBeenCalled();
+  });
+
+  it("sin el aviso conectado (alRolNoHabilitado es opcional), el 403 se devuelve igual", async () => {
+    const fetch = (async () =>
+      new Response(JSON.stringify({ codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO }), {
+        status: 403,
+      })) as typeof globalThis.fetch;
+    const s = sesion(["tok-1"]);
+    expect((await crearClienteHttp({ ...s, fetch })("/api/salud")).status).toBe(403);
+    expect(s.alVencer).not.toHaveBeenCalled();
+  });
+
+  it("esRolReservadoNoHabilitado lee el código sin consumir el cuerpo de la respuesta", async () => {
+    const cuerpo = JSON.stringify({ codigo: CODIGO_ROL_RESERVADO_NO_HABILITADO });
+    const respuesta = new Response(cuerpo, { status: 403 });
+    expect(await esRolReservadoNoHabilitado(respuesta)).toBe(true);
+    expect(await respuesta.text()).toBe(cuerpo);
+    expect(await esRolReservadoNoHabilitado(new Response(cuerpo, { status: 401 }))).toBe(false);
+    expect(await esRolReservadoNoHabilitado(new Response(JSON.stringify({ codigo: 1 }), { status: 403 }))).toBe(false);
   });
 
   it("una ruta que no se puede leer como URL no es de la API", () => {

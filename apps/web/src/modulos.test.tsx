@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { paginas as paginasDeAmbiente } from "@crm/ambiente/web";
 import { paginas as paginasDeBienes } from "@crm/bienes/web";
+import { paginas as paginasDeRed } from "@crm/red-ferroviaria/web";
+import { paginasDelModulo as paginasDeSucesos } from "@crm/sucesos/web";
 import {
   type ColaSinConexion,
   crearColaSinConexion,
@@ -21,7 +23,7 @@ import {
 import { cleanup, render, screen } from "@testing-library/react";
 import type { FunctionComponent } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { anchoDeRuta, type Coincidencia, migasDeRuta } from "./logica/migas.ts";
+import { anchoDeRuta, type Coincidencia, destinoDeVuelta, migasDeRuta } from "./logica/migas.ts";
 import {
   conLaCola,
   MODULOS_CON_PANTALLAS,
@@ -84,13 +86,21 @@ function MarcoDePrueba() {
         noEncontrada: c.status === "notFound",
       })),
   });
+  const tramos = migasDeRuta(coincidencias);
+  const vuelta = destinoDeVuelta(tramos);
   return (
     <>
-      <nav aria-label="Migas">
-        {migasDeRuta(coincidencias)
-          .map((m) => m.texto)
-          .join(" › ")}
+      <nav aria-label="Migas">{tramos.map((m) => m.texto).join(" › ")}</nav>
+      <nav aria-label="Enlaces de las migas">
+        {tramos.map((m) =>
+          m.href ? (
+            <a key={m.href} href={m.href}>
+              {m.texto}
+            </a>
+          ) : null,
+        )}
       </nav>
+      {vuelta && <a href={vuelta.href}>{`Volver a ${vuelta.texto}`}</a>}
       <main data-ancho={anchoDeRuta(coincidencias)}>
         <Outlet />
       </main>
@@ -152,6 +162,20 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
     ]);
   });
 
+  it("monta las páginas de red bajo /modulos/red: tira del ramal de portada, ficha, mapa e informe de carga (T1-63)", () => {
+    const red = MODULOS_CON_PANTALLAS.find((m) => m.slug === "red");
+    expect(red?.paginas).toBe(paginasDeRed);
+    expect(
+      red?.paginas.map((p) => [p.ruta, typeof p.miga === "string" ? p.miga : "(según la ruta)", p.permiso]),
+    ).toEqual([
+      ["/", "Tira del ramal", "leer"],
+      ["/ficha/$fecha/$ramal/$km", "(según la ruta)", "leer"],
+      ["/mapa", "Mapa de la red", "leer"],
+      ["/carga", "Informe de carga", "leer"],
+      ["/carga/$importacionId", "(según la ruta)", "leer"],
+    ]);
+  });
+
   it("monta la app de campo de ambiente bajo /modulos/ambiente: relevamiento y captura de punto y de pasivo (T1-69)", () => {
     const ambiente = MODULOS_CON_PANTALLAS.find((m) => m.slug === "ambiente");
     expect(ambiente?.paginas.map((p) => [p.ruta, p.miga, p.ancho, p.permiso])).toEqual(
@@ -161,6 +185,21 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
       ["/campo", "Relevamiento de campo", "escribir"],
       ["/campo/punto", "Capturar punto", "escribir"],
       ["/campo/pasivo", "Capturar pasivo", "escribir"],
+    ]);
+  });
+
+  it("monta las páginas de sucesos bajo /modulos/sucesos: el tablero de portada, el aviso, el detalle, el expediente y las consultas (T1-66)", () => {
+    const montado = MODULOS_CON_PANTALLAS.find((m) => m.slug === "sucesos");
+    // Todas las que declara el módulo (paginasDelModulo), no solo el aviso nuevo que montó T1-65.
+    expect(montado?.paginas).toBe(paginasDeSucesos);
+    expect(montado?.paginas.map((p) => [p.ruta, p.miga, p.ancho, p.permiso])).toEqual([
+      ["/", "Tablero", "completo", "leer"],
+      ["/nuevo", "Aviso nuevo", "completo", "escribir"],
+      ["/$id", "Detalle del suceso", "lectura", "leer"],
+      ["/$id/expediente", "Expediente", "lectura", "leer"],
+      ["/parte-diario", "Parte diario", "completo", "leer"],
+      ["/registro-semestral", "Registro semestral", "completo", "leer"],
+      ["/plan-de-respuesta", "Plan de respuesta", "lectura", "leer"],
     ]);
   });
 
@@ -214,6 +253,58 @@ describe("montaje de las páginas de los módulos (ADR 0010)", () => {
     await screen.findByRole("heading", { name: "Listado de sucesos" });
     expect(migas()).toBe("Todas las líneas › Sucesos");
     expect(ancho()).toBe("completo");
+  });
+
+  describe("una página que cuelga de otra del módulo (T1-160)", () => {
+    // Las rutas y migas reales de sucesos, con componentes de prueba: lo que se mira es el montaje, no las pantallas.
+    const sucesosReales: ModuloConPantallas = {
+      slug: "sucesos",
+      paginas: paginasDeSucesos.map((p) => ({
+        ...p,
+        componente: async () => ({
+          default: ({ params }: PropsDePagina) => <h1>{`${p.ruta} ${params.id ?? ""}`.trim()}</h1>,
+        }),
+      })),
+    };
+
+    it("el expediente de un suceso pasa por el detalle: Alcance › Sucesos › Detalle del suceso › Expediente", async () => {
+      montar("/modulos/sucesos/BEL-2026-0001/expediente", concesionario, [sucesosReales]);
+      await screen.findByRole("heading", { name: "/$id/expediente BEL-2026-0001" });
+      expect(migas()).toBe("Todas las líneas › Sucesos y emergencias › Detalle del suceso › Expediente");
+      const detalle = screen
+        .getByRole("navigation", { name: "Enlaces de las migas" })
+        .querySelector('a[href="/modulos/sucesos/BEL-2026-0001"]');
+      expect(detalle?.textContent).toBe("Detalle del suceso");
+    });
+
+    it("la vuelta del teléfono desde el expediente lleva al detalle del suceso, no a la portada del módulo", async () => {
+      montar("/modulos/sucesos/BEL-2026-0001/expediente", concesionario, [sucesosReales]);
+      await screen.findByRole("heading", { name: "/$id/expediente BEL-2026-0001" });
+      expect(screen.getByRole("link", { name: "Volver a Detalle del suceso" }).getAttribute("href")).toBe(
+        "/modulos/sucesos/BEL-2026-0001",
+      );
+    });
+
+    it("una página sin padre (el parte diario) sigue colgando del módulo", async () => {
+      montar("/modulos/sucesos/parte-diario", concesionario, [sucesosReales]);
+      await screen.findByRole("heading", { name: "/parte-diario" });
+      expect(migas()).toBe("Todas las líneas › Sucesos y emergencias › Parte diario");
+      expect(screen.getByRole("link", { name: "Volver a Sucesos y emergencias" }).getAttribute("href")).toBe(
+        "/modulos/sucesos",
+      );
+    });
+
+    it("el detalle no suma su propio tramo dos veces ni toma la portada como padre", async () => {
+      montar("/modulos/sucesos/BEL-2026-0001", concesionario, [sucesosReales]);
+      await screen.findByRole("heading", { name: "/$id BEL-2026-0001" });
+      expect(migas()).toBe("Todas las líneas › Sucesos y emergencias › Detalle del suceso");
+    });
+
+    it("la portada del módulo sigue reemplazando al tramo del módulo", async () => {
+      montar("/modulos/sucesos", concesionario, [sucesosReales]);
+      await screen.findByRole("heading", { name: "/" });
+      expect(migas()).toBe("Todas las líneas › Tablero");
+    });
   });
 
   it("REQ-PLA-006: una página de escritura muestra «solo lectura» a la CNRT, con la vuelta al módulo", async () => {

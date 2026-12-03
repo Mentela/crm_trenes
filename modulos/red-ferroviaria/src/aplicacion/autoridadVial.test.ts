@@ -1,6 +1,7 @@
 // Autoridad vial de cada PaN y señales P.1 y P.3 colocadas por el concesionario contra una base efímera real (ADR
 // 0006), migrada con todo el monorepo (REQ-RED-015; técnico 27.10.4). Los PaN salen del extracto del anexo 1 de
-// Urquiza (fixtures/pasos-a-nivel/).
+// Urquiza (fixtures/pasos-a-nivel/), que no dice si un paso es vehicular o peatonal: el tipo de los que se usan se
+// completa como lo relevado (T1-100).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "@crm/db";
@@ -15,6 +16,7 @@ import {
   registrarSenalColocada,
   versionesDeAutoridadVial,
 } from "./autoridadVial.ts";
+import { completarDatosFijosDePasoANivel } from "./datosFijosDePaso.ts";
 import { importarPasosANivel, pasosANivelALaFecha } from "./pasosANivel.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -74,6 +76,18 @@ beforeAll(async () => {
   ruta14 = await idEn("uc", 241.2);
   caminoVecinal = await idEn("uc", 262.1);
   peatonal = await idEn("u2", 5.3);
+  // REQ-RED-013: Urquiza imprime «paso a nivel»; el tipo sale del relevamiento. El camino vecinal queda sin relevar.
+  for (const [pasoANivelId, tipo] of [
+    [sanLorenzo, "vehicular"],
+    [ruta14, "vehicular"],
+    [peatonal, "peatonal"],
+  ] as const) {
+    await completarDatosFijosDePasoANivel(
+      base.db,
+      { pasoANivelId, tipo, fundamento: "Relevamiento de pasos a nivel" },
+      ACTOR,
+    );
+  }
 });
 
 afterAll(() => base?.cerrar());
@@ -98,7 +112,8 @@ describe("autoridad vial de los PaN", () => {
     });
 
     const pasos = await autoridadesVialesALaFecha(base.db, { fecha: "2026-02-01", linea: "urquiza" });
-    // El peatonal de U2 no entra; el «Eje de estación», de tipo sin dato, sí: puede ser vehicular y queda para relevar.
+    // El peatonal de U2 no entra; los de tipo sin dato (el camino vecinal y la calle Belgrano), sí: pueden ser
+    // vehiculares y quedan para relevar.
     expect(pasos.map((p) => [p.ramal, p.km, "nivel" in p.autoridadVial ? p.autoridadVial.nombre : "sin dato"])).toEqual(
       [
         ["uc", 236.45, "sin dato"],
@@ -107,7 +122,7 @@ describe("autoridad vial de los PaN", () => {
         ["uc", 270, "sin dato"],
       ],
     );
-    expect(pasos[3]?.tipo).toEqual({ sinDato: true, texto: "Eje de estación" });
+    expect(pasos[3]?.tipo).toEqual({ sinDato: true, texto: "Paso a nivel" });
     expect(pasos[0]?.autoridadVial).toEqual({ sinDato: true, texto: "" });
 
     const error = await errorDe(asignar(peatonal, "municipal", "Municipalidad de Concordia", "2026-02-01"));

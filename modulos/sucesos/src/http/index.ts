@@ -1,6 +1,6 @@
 // Rutas HTTP del módulo de sucesos. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en el punto
-// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed })`, con el puerto de red ferroviaria de ADR
-// 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
+// de composición (`crearPluginDeSucesos({ db, concesion, consultasDeRed, almacen })`, con el puerto de red ferroviaria
+// de ADR 0009 §2 y el almacén de evidencias de @crm/archivos), y las tareas siguientes solo suman rutas acá. Toda ruta declara `config.permiso`
 // (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance sobre el recurso (empresa, línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe.
 import { usuarioDe } from "@crm/identidad";
@@ -57,6 +57,11 @@ import {
   type DatosDePersonal,
   type DatosDeSimulacro,
 } from "../dominio/planDeRespuesta.ts";
+import { rutasDeAvisos, rutasDeEmergencias } from "./avisos.ts";
+import { rutasDeComunicaciones } from "./comunicaciones.ts";
+import { rutasDeConvenios, rutasDeDemandas } from "./convenios.ts";
+import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
+import { rutasDeDatosReservados } from "./datosReservados.ts";
 import {
   cambioSignificativo,
   cambiosDeCapacitacion,
@@ -93,7 +98,6 @@ import {
   situacion,
   versionDelPre,
 } from "./esquemas.ts";
-
 import {
   cambiosDeSuceso,
   erroresDeEscrituraDeSucesos,
@@ -105,8 +109,15 @@ import {
   suceso,
   sucesoConRelojes,
 } from "./esquemasDeSucesos.ts";
+import { rutasDeEvidencias, rutasDePersonas } from "./evidencias.ts";
 import { rutasDelExpediente } from "./expediente.ts";
+import { rutasDeExportacion } from "./exportacion.ts";
+import { rutasDeIndicadores } from "./indicadores.ts";
+import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
+import { rutasDeNormalizacion } from "./normalizacion.ts";
+import { rutasDelParteYElRegistro } from "./parteYRegistro.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
+import { rutasDelTablero } from "./tablero.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
 export type { DependenciasDeSucesos } from "../aplicacion/index.ts";
@@ -230,14 +241,67 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
     );
 
+    // --- Inicio de los trabajos y normalización con precaución de velocidad (REQ-SUC-004, 005 y 033) ---------------
+
+    rutasDeNormalizacion(app, dependencias);
+
+    // --- Tablero de seguimiento y estado de situación de una línea (REQ-SUC-034) ----------------------------------
+
+    rutasDelTablero(app, dependencias);
+
+    // --- Indicadores, recurrencia y escenarios de la exposición de referencia (REQ-SUC-035 y REQ-SUC-036) -------
+
+    rutasDeIndicadores(app, dependencias);
+
+    // --- Contenido del parte diario (REQ-SUC-018) y del registro semestral (REQ-SUC-014) -------------------------
+
+    rutasDelParteYElRegistro(app, dependencias);
+
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 
     rutasDelExpediente(app, dependencias);
+
+    // --- Evidencias y verificación del expediente (REQ-SUC-010); personas del suceso, reservadas (REQ-SUC-024) -----
+
+    rutasDeEvidencias(app, dependencias);
+    rutasDePersonas(app, dependencias);
+
+    // --- Lectura auditada de los datos reservados con el rol `datos_reservados` (REQ-SUC-007 y REQ-SUC-024) --------
+
+    rutasDeDatosReservados(app, dependencias);
+
+    // --- Informe de investigación, medidas correctivas y cierre del suceso (REQ-SUC-009 y REQ-SUC-013) -------------
+
+    rutasDeInvestigacion(app, dependencias);
+    rutasDeMedidas(app, dependencias);
+
+    // --- Daños de terceros con la planilla /04 y la reconstrucción (REQ-SUC-027); arrollamientos (REQ-SUC-026) ------
+
+    rutasDeDanos(app, dependencias);
+    rutasDeArrollamientos(app, dependencias);
+
+    // --- Convenios con el operador de pasajeros (REQ-SUC-028) y demandas con su aviso (REQ-SUC-029) ---------------
+
+    rutasDeConvenios(app, dependencias);
+    rutasDeDemandas(app, dependencias);
 
     // --- Pedidos de informe y descargos (REQ-SUC-007); paso a nivel y cruce irregular (REQ-SUC-032) ---------------
 
     rutasDePedidosDeInforme(app, dependencias);
     rutasDelPasoANivel(app, dependencias);
+
+    // --- Avisos, difusión validada y hecho relevante (REQ-SUC-003, 006 y 025); contactos y recursos (REQ-SUC-023) --
+
+    rutasDeAvisos(app, dependencias);
+    rutasDeEmergencias(app, dependencias);
+
+    // --- Comunicaciones con constancia: hecho relevante, arrollamiento e informe a pasajeros (REQ-SUC-006, 026 y 028)
+
+    rutasDeComunicaciones(app, dependencias);
+
+    // --- Exportación del expediente para una autoridad y del módulo completo con huellas (REQ-SUC-016 y 017) -----
+
+    rutasDeExportacion(app, dependencias);
 
     // --- Plan vigente y versiones (REQ-SUC-019 y REQ-SUC-020) ---------------------------------------------------
 

@@ -42,22 +42,34 @@ import {
   rutaDeLaFicha,
 } from "./modelo.ts";
 
-const DibujoDelMapa = lazy(() => import("./DibujoDelMapa.tsx"));
+/**
+ * El componente del dibujo, cargado aparte. Cada intento crea un `lazy` nuevo: React guarda la promesa de un `lazy`,
+ * también la fallida, y reintentar con el mismo no volvería a pedir el archivo (T1-101).
+ */
+const dibujoCargado = (_intento: number) => lazy(() => import("./DibujoDelMapa.tsx"));
 
 type EstadoDelLimite = { fallo: boolean };
 
-/** Si el dibujo no llega o falla al pintarse, lo dice y deja reintentar; la tabla de abajo no se entera. */
-class LimiteDelDibujo extends Component<{ children: ReactNode }, EstadoDelLimite> {
+/**
+ * Si el dibujo no llega o falla al pintarse, lo dice y deja reintentar; la tabla de abajo no se entera. Reintentar
+ * avisa a la página (que vuelve a pedir el archivo) y vuelve a pintar.
+ */
+class LimiteDelDibujo extends Component<{ children: ReactNode; alReintentar: () => void }, EstadoDelLimite> {
   override state: EstadoDelLimite = { fallo: false };
 
   static getDerivedStateFromError(): EstadoDelLimite {
     return { fallo: true };
   }
 
+  reintentar = () => {
+    this.props.alReintentar();
+    this.setState({ fallo: false });
+  };
+
   override render() {
     if (!this.state.fallo) return this.props.children;
     return (
-      <EstadoError titulo="No pudimos dibujar el mapa" alReintentar={() => this.setState({ fallo: false })}>
+      <EstadoError titulo="No pudimos dibujar el mapa" alReintentar={this.reintentar}>
         La tabla de tramos de abajo tiene los mismos datos: cada tramo con su estado y sus km.
       </EstadoError>
     );
@@ -134,6 +146,8 @@ export default function Mapa(_: PropsDePagina) {
   const ramal = actual?.ramal ?? null;
   const [textoDeFecha, setTextoDeFecha] = useState(() => hoyEnArgentina());
   const [fecha, setFecha] = useState(textoDeFecha);
+  const [intentoDelDibujo, setIntentoDelDibujo] = useState(0);
+  const DibujoDelMapa = useMemo(() => dibujoCargado(intentoDelDibujo), [intentoDelDibujo]);
 
   const capa = useQuery({
     queryKey: ["red", "capa", fecha, linea],
@@ -181,7 +195,7 @@ export default function Mapa(_: PropsDePagina) {
     cuerpoDelMapa = (
       <>
         <Leyenda />
-        <LimiteDelDibujo>
+        <LimiteDelDibujo alReintentar={() => setIntentoDelDibujo((n) => n + 1)}>
           <Suspense fallback={<Cargando etiqueta="Preparando el dibujo del mapa…" lineas={4} />}>
             <DibujoDelMapa dibujo={dibujo} fecha={fecha} descripcion={descripcion} />
           </Suspense>

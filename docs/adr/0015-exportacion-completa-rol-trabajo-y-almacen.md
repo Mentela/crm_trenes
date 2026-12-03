@@ -1,6 +1,6 @@
 # 0015. Exportación completa del final de la concesión: con qué rol lee, dónde corre y dónde se guarda
 
-Estado: Propuesta · Fecha: 2026-11-30 · Origen: T1-61 (bloqueada) · Decide: una persona (revisable con un ADR nuevo)
+Estado: Aceptada (opción A) · Fecha: 2026-11-30 · Origen: T1-61 (bloqueada) · Decide: una persona (revisable con un ADR nuevo)
 
 ## Contexto
 
@@ -23,12 +23,12 @@ Al preparar la tarea (base `crm_t1_61`, todas las migraciones del monorepo aplic
 
 ## Decisión
 
-Pendiente. La propuesta es **A**.
+**A.** La eligió Lorenzo el 2026-11-30 (lo comunicó por la sesión de revisión; queda firme al integrar esta PR, que integra una persona). Las tareas de las consecuencias son T1-124 (`plataforma/db`), T1-125 (`plataforma/archivos`) y T1-126 (`apps/worker`); T1-61 queda en `apps/api`. La parte de `infra/`, `docker-compose.yml` y CI (crear el rol y su credencial `DATABASE_URL_EXPORTACION`) es de archivos de control y la hace una persona.
 
 ## Consecuencias (si se elige A)
 
-- `infra/`, `docker-compose.yml` y CI (archivos de control, los hace una persona) crean `crm_exportacion`; `plataforma/db` lo asegura en las bases de prueba y una migración de plataforma le da `SELECT` en cada esquema (con `alter default privileges` donde se usa, y un grant explícito en `auditoria.registro` y `auditoria.cabeza`).
+- `infra/`, `docker-compose.yml` y CI (archivos de control, los hace una persona) crean `crm_exportacion`; `plataforma/db` lo asegura en las bases de prueba y el migrador de `plataforma/db`, después de aplicar las migraciones de todos los paquetes, le da `SELECT` en las tablas de cada esquema (no puede ser un archivo de migración de `@crm/db`: correría antes que los esquemas que otorga), con grants explícitos en `auditoria.registro` y `auditoria.cabeza` y sin privilegios por defecto (ni en `auditoria` ni globales sin `in schema`, que alcanzarían a las tablas que `crm_migrador` crea en `auditoria`; ADR 0011). Precisión de la revisión de la PR #143.
 - `plataforma/archivos`: subida en streaming (multipart) sin cargar el archivo en memoria, tipo `application/x-tar` (o `application/zip`) con su firma, cifrado del lado del servidor (`ServerSideEncryption`, con KMS si el despliegue lo tiene) y un almacén o prefijo sin bloqueo COMPLIANCE con vencimiento configurable.
-- `apps/worker`: la tarea `api.exportacion-completa` (o del módulo que se elija) con la credencial de exportación, que escribe el resultado (clave, versión, manifiesto) y lo audita.
+- `apps/worker`: la tarea `api.exportacion-completa` (o del módulo que se elija), que **lee** con la credencial de exportación y escribe el resultado (clave, versión, manifiesto) y la auditoría con la credencial de la aplicación (`crm_exportacion` no tiene DML). Dónde vive la tabla del pedido y su estado **no lo decide este ADR**: `apps/` no tiene migraciones (`monorepo.ts` solo migra `plataforma/*` y `modulos/*`), así que va en un paquete de `plataforma/*` o `modulos/*` que elige una persona: lo propone el [ADR 0016](0016-pedido-de-exportacion-completa-paquete-y-contrato.md). Hasta que se acepte, T1-126 y T1-61 quedan `bloqueada`.
 - `apps/api` (T1-61): la ruta de pedido con `config.permiso: { rol: "administracion", … }`, el estado del pedido, la descarga por `urlFirmada` solo para quien la pidió y con el rol vigente, y la auditoría de cada descarga. Depende además de T1-103.
 - Cuándo revisar: si la base gestionada no permite un rol de solo lectura sobre todos los esquemas, o si la entrega se hace por otro medio (copia física de la base) que la CNRT acepte.

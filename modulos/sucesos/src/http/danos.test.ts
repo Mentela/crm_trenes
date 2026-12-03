@@ -1,0 +1,487 @@
+// Daños de terceros con los costos de la planilla /04 y la reconstrucción, y arrollamientos (T1-31; REQ-SUC-026 y
+// REQ-SUC-027) contra PostgreSQL real (ADR 0006), con `fastify.inject`. Cada escenario usa su propia empresa.
+import { sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { relojFijo } from "@crm/nucleo";
+import type { LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+
+let entorno: Entorno;
+
+// Jueves 8 de julio de 2027, mediodía.
+const HOY = "2027-07-08T12:00:00-03:00";
+const HORA_DEL_SUCESO = "2027-07-06T10:00:00-03:00";
+
+beforeAll(async () => {
+  entorno = await prepararEntorno({ reloj: relojFijo(HOY) });
+});
+
+afterAll(() => entorno?.cerrar());
+
+const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
+const iso = (fecha: string) => new Date(fecha).toISOString();
+const camposDe = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
+  (respuesta.json().errores ?? []).map((e) => e.campo);
+
+/** Un suceso en Belgrano C3 con los once datos del aviso completos; por omisión, vandalismo (con terceros). */
+const suceso = (cambios: Record<string, unknown> = {}) => ({
+  linea: "belgrano",
+  ramal: "c3",
+  km: 210.5,
+  horaSuceso: HORA_DEL_SUCESO,
+  horaConocimiento: "2027-07-06T10:10:00-03:00",
+  clase: "accidente",
+  categoria: "otros",
+  subtipo: "vandalismo_hurto",
+  gravedad: "accidente_leve",
+  victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+  conTerceros: true,
+  interrumpe: false,
+  afectaViaPrincipal: true,
+  marcas: { incendio: false, derrame: false, danoAmbiental: false },
+  tren: "Tren 2045",
+  locomotora: "GT22 9015",
+  conductor: { legajo: "L-1234" },
+  jefeTren: { legajo: "L-5678" },
+  origen: "Tucumán",
+  destino: "Rosario",
+  magnitud: { vagones: [], detalle: "Robo de cable de señales" },
+  danosViaM: 0,
+  clima: "Despejado",
+  accesoVehicular: true,
+  otrosDatos: "Sin pérdida de carga",
+  ...cambios,
+});
+
+/** Una colisión con una persona (arrollamiento) con el conductor del legajo pedido. */
+const arrollamiento = (legajo: string | null, cambios: Record<string, unknown> = {}) =>
+  suceso({
+    categoria: "colision",
+    subtipo: "arrollamiento",
+    gravedad: "accidente_grave",
+    victimas: { fatales: 1, heridosGraves: 0, heridosLeves: 0 },
+    conductor: legajo ? { nombre: "Juan Pérez", legajo } : { nombre: "Juan Pérez" },
+    ...cambios,
+  });
+
+async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
+  const r = await respuesta;
+  expect(r.statusCode, r.body).toBe(estado);
+  return r.json();
+}
+
+const alta = async (usuario: Usuario, datos = suceso()) =>
+  (await ok(pedir(usuario, "POST", "/sucesos", datos), 201)) as { id: string; version: number; numero: string };
+
+const costo = (cambios: Record<string, unknown> = {}) => ({
+  area: "infraestructura",
+  rubro: "Cable de señales",
+  cantidad: 120,
+  unidad: "m",
+  precioUnitario: "1500.25",
+  ...cambios,
+});
+
+const firma = (version: number) => ({
+  inicio: "2027-07-06T11:00:00-03:00",
+  fin: "2027-07-07T18:00:00-03:00",
+  version,
+});
+
+describe("daños de terceros", () => {
+  it("REQ-SUC-027: un daño por terceros registra los bienes por ramal y km, los costos por área de la /04 y la reconstrucción hasta su cierre; al firmarse la planilla se publica el evento de costos para el ERP", async () => {
+    const usuario = concesionarioDe("emp-dan-ciclo");
+    const { id } = await alta(usuario);
+
+    const registrado = await ok(
+      pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de 120 m de cable de la señal 14" }),
+      201,
+    );
+    expect(registrado).toMatchObject({
+      sucesoId: id,
+      linea: "belgrano",
+      ramal: "c3",
+      bienes: [],
+      costos: [],
+      totales: { porArea: [], total: "0.00" },
+      planilla: { firmada: false, huella: null },
+      reconstruccion: { estado: "pendiente", iniciadaEn: null, cerradaEn: null },
+      version: 1,
+    });
+    const ruta = `/sucesos/danos/${registrado.id}`;
+
+    await ok(
+      pedir(usuario, "POST", `${ruta}/bienes`, {
+        tipo: "senalamiento",
+        descripcion: "Cable de la señal 14",
+        km: 210.5,
+      }),
+      201,
+    );
+    const conBienes = await ok(
+      pedir(usuario, "POST", `${ruta}/bienes`, {
+        tipo: "cerco",
+        descripcion: "Alambrado de la zona de vía",
+        ramal: "c14",
+        km: 12.25,
+      }),
+      201,
+    );
+    expect(conBienes.bienes).toEqual([
+      expect.objectContaining({ tipo: "senalamiento", ramal: "c3", km: 210.5 }),
+      expect.objectContaining({ tipo: "cerco", ramal: "c14", km: 12.25 }),
+    ]);
+
+    await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
+    await ok(
+      pedir(
+        usuario,
+        "POST",
+        `${ruta}/costos`,
+        costo({
+          area: "infraestructura",
+          rubro: "Cuadrilla, horas extra al 50 %",
+          cantidad: 16.5,
+          unidad: "HH",
+          precioUnitario: "4200",
+        }),
+      ),
+      201,
+    );
+    const conCostos = await ok(
+      pedir(
+        usuario,
+        "POST",
+        `${ruta}/costos`,
+        costo({ area: "personal", rubro: "Seguridad privada", cantidad: 0.333, unidad: "HH", precioUnitario: "0.05" }),
+      ),
+      201,
+    );
+    expect(conCostos.costos.map((c: { total: string }) => c.total)).toEqual(["180030.00", "69300.00", "0.02"]);
+    expect(conCostos.totales).toEqual({
+      porArea: [
+        { area: "infraestructura", total: "249330.00" },
+        { area: "personal", total: "0.02" },
+      ],
+      total: "249330.02",
+    });
+    expect(conCostos.version).toBe(6);
+
+    const firmada = await ok(pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(6)));
+    expect(firmada.planilla).toEqual({
+      firmada: true,
+      inicio: iso("2027-07-06T11:00:00-03:00"),
+      fin: iso("2027-07-07T18:00:00-03:00"),
+      firmadoPor: `usuario:${usuario.id}`,
+      firmadoEn: iso(HOY),
+      huella: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    const [evento] = await entorno.eventos("sucesos.planilla-de-costos-firmada", "sucesoId", id);
+    expect(evento).toEqual({
+      sucesoId: id,
+      numero: expect.stringMatching(/^BEL-2027-/),
+      empresaId: "emp-dan-ciclo",
+      linea: "belgrano",
+      ramal: "c3",
+      km: 210.5,
+      danoId: registrado.id,
+      firmadoEn: iso(HOY),
+      inicio: iso("2027-07-06T11:00:00-03:00"),
+      fin: iso("2027-07-07T18:00:00-03:00"),
+      huella: firmada.planilla.huella,
+      moneda: "ARS",
+      total: "249330.02",
+      porArea: conCostos.totales.porArea,
+      costos: conCostos.costos.map(({ id: costoId, registradoEn: _, ...c }: { id: string; registradoEn: string }) => ({
+        costoId,
+        ...c,
+      })),
+    });
+
+    // Firmada no suma costos ni se vuelve a firmar.
+    const tarde = await pedir(usuario, "POST", `${ruta}/costos`, costo());
+    expect(tarde.statusCode, tarde.body).toBe(409);
+    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(firmada.version))).statusCode).toBe(409);
+    await expect(
+      sql`update sucesos.danos_de_terceros set planilla_fin = now() where id = ${registrado.id}`.execute(entorno.db),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      sql`update sucesos.costos_del_dano set rubro = 'Otro' where dano_id = ${registrado.id}`.execute(entorno.db),
+    ).rejects.toMatchObject({ code: "42501" });
+
+    const enCurso = await ok(
+      pedir(usuario, "POST", `${ruta}/reconstruccion`, {
+        estado: "en_curso",
+        en: "2027-07-07T08:00:00-03:00",
+        version: firmada.version,
+      }),
+    );
+    expect(enCurso.reconstruccion).toEqual({
+      estado: "en_curso",
+      iniciadaEn: iso("2027-07-07T08:00:00-03:00"),
+      cerradaEn: null,
+    });
+    const cerrada = await ok(
+      pedir(usuario, "POST", `${ruta}/reconstruccion`, {
+        estado: "cerrada",
+        en: "2027-07-08T09:00:00-03:00",
+        version: enCurso.version,
+      }),
+    );
+    expect(cerrada.reconstruccion).toEqual({
+      estado: "cerrada",
+      iniciadaEn: iso("2027-07-07T08:00:00-03:00"),
+      cerradaEn: iso("2027-07-08T09:00:00-03:00"),
+    });
+    const despues = await pedir(usuario, "POST", `${ruta}/bienes`, { tipo: "via", descripcion: "Riel", km: 210 });
+    expect(despues.statusCode, despues.body).toBe(409);
+    await expect(
+      sql`update sucesos.danos_de_terceros set reconstruccion = 'en_curso', reconstruccion_cerrada_en = null
+        where id = ${registrado.id}`.execute(entorno.db),
+    ).rejects.toMatchObject({ code: "42501" });
+
+    expect((await entorno.auditados(`sucesos.dano-de-terceros/${registrado.id}`)).map((a) => a.accion)).toEqual([
+      "crear",
+      "agregar-bien",
+      "agregar-bien",
+      "agregar-costo",
+      "agregar-costo",
+      "agregar-costo",
+      "firmar",
+      "iniciar-reconstruccion",
+      "cerrar-reconstruccion",
+    ]);
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${id}/dano`))).toEqual(cerrada);
+    expect(
+      (await ok(pedir(usuario, "GET", "/sucesos/danos?reconstruccion=cerrada"))).danos.map((d: { id: string }) => d.id),
+    ).toEqual([registrado.id]);
+  });
+
+  it("REQ-SUC-027: solo un suceso con terceros registra un daño, uno por suceso, y la planilla se firma con costos y por el concesionario del suceso", async () => {
+    const usuario = concesionarioDe("emp-dan-reglas");
+    const sinTerceros = await alta(usuario, suceso({ categoria: "otros", subtipo: "corte_via", conTerceros: false }));
+    const r = await pedir(usuario, "POST", `/sucesos/${sinTerceros.id}/dano`, { descripcion: "Corte de vía" });
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().codigo).toBe("dano-sin-terceros");
+
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Apedreo" }), 201);
+    expect((await pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Otro" })).statusCode).toBe(409);
+    const ruta = `/sucesos/danos/${dano.id}`;
+
+    const vacia = await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1));
+    expect(vacia.statusCode, vacia.body).toBe(422);
+    expect(vacia.json().codigo).toBe("planilla-incompleta");
+    expect(camposDe(vacia)).toEqual(["costos"]);
+
+    const malo = await pedir(usuario, "POST", `${ruta}/costos`, costo({ precioUnitario: "12,50" }));
+    expect(malo.statusCode).toBe(400);
+    const enBlanco = await pedir(usuario, "POST", `${ruta}/costos`, costo({ rubro: "  ", cantidad: 1.0001 }));
+    expect(enBlanco.statusCode, enBlanco.body).toBe(422);
+    expect(camposDe(enBlanco)).toEqual(["rubro", "cantidad"]);
+
+    await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
+    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1))).statusCode).toBe(409);
+    const desordenada = await pedir(usuario, "POST", `${ruta}/planilla/firma`, {
+      inicio: "2027-07-07T18:00:00-03:00",
+      fin: "2027-07-06T11:00:00-03:00",
+      version: 2,
+    });
+    expect(camposDe(desordenada)).toEqual(["fin"]);
+    const sub = subcontratistaDe("emp-dan-reglas", ["c3"]);
+    expect((await pedir(sub, "POST", `${ruta}/planilla/firma`, firma(2))).statusCode).toBe(403);
+
+    // La reconstrucción no se cierra sin bienes ni planilla, y no vuelve atrás.
+    const sinNada = await pedir(usuario, "POST", `${ruta}/reconstruccion`, { estado: "cerrada", en: HOY, version: 2 });
+    expect(sinNada.statusCode, sinNada.body).toBe(422);
+    expect(camposDe(sinNada)).toEqual(["bienes", "planilla"]);
+    const antes = await pedir(usuario, "POST", `${ruta}/reconstruccion`, {
+      estado: "en_curso",
+      en: "2027-07-05T10:00:00-03:00",
+      version: 2,
+    });
+    expect(camposDe(antes)).toEqual(["en"]);
+    const enCurso = await ok(
+      pedir(usuario, "POST", `${ruta}/reconstruccion`, { estado: "en_curso", en: HOY, version: 2 }),
+    );
+    const otraVez = await pedir(usuario, "POST", `${ruta}/reconstruccion`, {
+      estado: "en_curso",
+      en: HOY,
+      version: enCurso.version,
+    });
+    expect(otraVez.statusCode, otraVez.body).toBe(409);
+    await expect(
+      sql`update sucesos.danos_de_terceros set reconstruccion = 'cerrada', reconstruccion_cerrada_en = now()
+        where id = ${dano.id}`.execute(entorno.db),
+    ).rejects.toMatchObject({ code: "23514" });
+    expect(await entorno.eventos("sucesos.planilla-de-costos-firmada", "sucesoId", id)).toEqual([]);
+  });
+});
+
+describe("arrollamientos", () => {
+  it("REQ-SUC-026: una colisión con persona con conductor identificado publica el evento que abre el seguimiento del conductor, con el legajo como dato reservado", async () => {
+    const usuario = concesionarioDe("emp-arr-evento");
+    const { id } = await alta(usuario, arrollamiento("L-9001"));
+
+    const eventos = await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", id);
+    expect(eventos).toEqual([
+      {
+        sucesoId: id,
+        numero: expect.stringMatching(/^BEL-2027-/),
+        empresaId: "emp-arr-evento",
+        linea: "belgrano",
+        ramal: "c3",
+        km: 210.5,
+        horaSuceso: iso(HORA_DEL_SUCESO),
+        conductor: { legajo: "L-9001" },
+      },
+    ]);
+    const { rows } = await sql<{ reservados: string[] }>`
+      select reservados from eventos.outbox where tipo = 'sucesos.arrollamiento-registrado' and datos->>'sucesoId' = ${id}
+    `.execute(entorno.db);
+    expect(rows).toEqual([{ reservados: ["conductor"] }]);
+
+    const leido = await pedir(usuario, "GET", `/sucesos/${id}/arrollamiento`);
+    expect(leido.statusCode, leido.body).toBe(200);
+    expect(leido.json()).toMatchObject({ sucesoId: id, horaSuceso: iso(HORA_DEL_SUCESO), historial: [] });
+    // El legajo y el nombre nunca salen, ni en la auditoría.
+    expect(leido.body).not.toContain("L-9001");
+    expect(leido.body).not.toContain("Juan Pérez");
+    const { rows: auditoria } = await sql<{ texto: string }>`
+      select r::text as texto from auditoria.registro r where recurso = ${`sucesos.arrollamiento/${leido.json().id}`}
+    `.execute(entorno.db);
+    expect(auditoria).toHaveLength(1);
+    expect(auditoria[0]?.texto).not.toContain("L-9001");
+
+    // Una edición del suceso no lo vuelve a publicar.
+    await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { otrosDatos: "Con fotos", version: 1 }));
+    expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", id)).toHaveLength(1);
+    expect((await pedir(usuario, "POST", `/sucesos/${id}/arrollamiento`)).statusCode).toBe(409);
+    // El seguimiento ya se abrió con ese legajo: no cambia.
+    const otroLegajo = await pedir(usuario, "PATCH", `/sucesos/${id}`, {
+      conductor: { nombre: "Juan Pérez", legajo: "L-9002" },
+      version: 2,
+    });
+    expect(otroLegajo.statusCode, otroLegajo.body).toBe(409);
+  });
+
+  it("REQ-SUC-026: sin el legajo del conductor no abre el seguimiento; al completarlo en la edición, sí, y no lo abre un suceso que no es un arrollamiento", async () => {
+    const usuario = concesionarioDe("emp-arr-legajo");
+    const { id } = await alta(usuario, arrollamiento(null));
+    expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", id)).toEqual([]);
+    expect((await pedir(usuario, "GET", `/sucesos/${id}/arrollamiento`)).statusCode).toBe(404);
+    const sinLegajo = await pedir(usuario, "POST", `/sucesos/${id}/arrollamiento`);
+    expect(sinLegajo.statusCode, sinLegajo.body).toBe(422);
+    expect(sinLegajo.json().codigo).toBe("no-es-arrollamiento");
+
+    await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { conductor: { legajo: "L-7001" }, version: 1 }));
+    expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", id)).toEqual([
+      expect.objectContaining({ conductor: { legajo: "L-7001" } }),
+    ]);
+
+    const vandalismo = await alta(usuario);
+    expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", vandalismo.id)).toEqual([]);
+    expect((await pedir(usuario, "POST", `/sucesos/${vandalismo.id}/arrollamiento`)).statusCode).toBe(422);
+  });
+
+  it("REQ-SUC-026: el historial de arrollamientos del trabajador se consulta desde sus sucesos, solo de su empresa", async () => {
+    const usuario = concesionarioDe("emp-arr-historial");
+    const primero = await alta(usuario, arrollamiento("L-3003", { horaSuceso: "2027-05-02T08:00:00-03:00" }));
+    const otroConductor = await alta(usuario, arrollamiento("L-4004"));
+    // Mismo legajo en otra empresa: es otro trabajador.
+    await alta(concesionarioDe("emp-arr-otra"), arrollamiento("L-3003"));
+    const segundo = await alta(usuario, arrollamiento("L-3003"));
+
+    const delSegundo = await ok(pedir(usuario, "GET", `/sucesos/${segundo.id}/arrollamiento`));
+    expect(delSegundo.historial).toEqual([
+      {
+        id: expect.stringMatching(/^arr_/),
+        sucesoId: primero.id,
+        numero: primero.numero,
+        linea: "belgrano",
+        ramal: "c3",
+        km: 210.5,
+        horaSuceso: iso("2027-05-02T08:00:00-03:00"),
+      },
+    ]);
+    const delPrimero = await ok(pedir(usuario, "GET", `/sucesos/arrollamientos/${delSegundo.historial[0].id}`));
+    expect(delPrimero.historial.map((a: { sucesoId: string }) => a.sucesoId)).toEqual([segundo.id]);
+    expect((await ok(pedir(usuario, "GET", `/sucesos/${otroConductor.id}/arrollamiento`))).historial).toEqual([]);
+
+    // Un subcontratista de otro ramal no ve los sucesos de C3 en el historial.
+    const enC14 = await alta(usuario, arrollamiento("L-3003", { ramal: "c14", km: 20 }));
+    const sub = subcontratistaDe("emp-arr-historial", ["c14"]);
+    expect((await ok(pedir(sub, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial).toEqual([]);
+    expect(
+      (await ok(pedir(usuario, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial.map(
+        (a: { sucesoId: string }) => a.sucesoId,
+      ),
+    ).toEqual([primero.id, segundo.id]);
+  });
+});
+
+describe("autorización por recurso", () => {
+  it("REQ-SUC-027: otra empresa y otro ramal reciben 404 al leer o registrar un daño o un arrollamiento del suceso, y no ven nada en los listados", async () => {
+    const duenio = concesionarioDe("emp-dan-alcance");
+    const { id } = await alta(duenio, arrollamiento("L-5005", { subtipo: "arrollamiento" }));
+    const dano = await ok(pedir(duenio, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    const delSuceso = await ok(pedir(duenio, "GET", `/sucesos/${id}/arrollamiento`));
+    const sinArrollamiento = await alta(duenio, arrollamiento(null));
+
+    const ajenos = [concesionarioDe("emp-dan-ajena"), subcontratistaDe("emp-dan-alcance", ["c14"])];
+    for (const ajeno of ajenos) {
+      const pedidos: [Parameters<Entorno["pedir"]>[1], string, unknown?][] = [
+        ["GET", `/sucesos/${id}/dano`],
+        ["POST", `/sucesos/${id}/dano`, { descripcion: "x" }],
+        ["GET", `/sucesos/danos/${dano.id}`],
+        ["POST", `/sucesos/danos/${dano.id}/bienes`, { tipo: "via", descripcion: "Riel", km: 1 }],
+        ["POST", `/sucesos/danos/${dano.id}/costos`, costo()],
+        ["POST", `/sucesos/danos/${dano.id}/planilla/firma`, firma(1)],
+        ["POST", `/sucesos/danos/${dano.id}/reconstruccion`, { estado: "en_curso", en: HOY, version: 1 }],
+        ["GET", `/sucesos/${id}/arrollamiento`],
+        ["GET", `/sucesos/arrollamientos/${delSuceso.id}`],
+        ["POST", `/sucesos/${id}/arrollamiento`],
+        ["POST", `/sucesos/${sinArrollamiento.id}/arrollamiento`],
+      ];
+      for (const [metodo, url, cuerpo] of pedidos) {
+        const r = await pedir(ajeno, metodo, url, cuerpo);
+        expect(r.statusCode, `${ajeno.id} ${metodo} ${url}: ${r.body}`).toBe(404);
+        expect(r.body).not.toContain("Robo de cable");
+      }
+      // Un 404 del daño o del arrollamiento no nombra el suceso.
+      expect((await pedir(ajeno, "GET", `/sucesos/danos/${dano.id}`)).body).not.toContain(id);
+      expect((await pedir(ajeno, "GET", `/sucesos/arrollamientos/${delSuceso.id}`)).body).not.toContain(id);
+      expect((await ok(pedir(ajeno, "GET", "/sucesos/danos"))).danos).toEqual([]);
+      expect((await ok(pedir(ajeno, "GET", "/sucesos/arrollamientos"))).arrollamientos).toEqual([]);
+    }
+
+    // Un bien en un ramal fuera del alcance de quien lo carga, tampoco.
+    const sub = subcontratistaDe("emp-dan-alcance", ["c3"]);
+    const otroRamal = await pedir(sub, "POST", `/sucesos/danos/${dano.id}/bienes`, {
+      tipo: "via",
+      descripcion: "Riel",
+      ramal: "c14",
+      km: 1,
+    });
+    expect(otroRamal.statusCode, otroRamal.body).toBe(404);
+
+    // Nada cambió.
+    expect(await ok(pedir(duenio, "GET", `/sucesos/danos/${dano.id}`))).toMatchObject({
+      bienes: [],
+      costos: [],
+      version: 1,
+      reconstruccion: { estado: "pendiente" },
+    });
+    expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", sinArrollamiento.id)).toEqual([]);
+    expect((await ok(pedir(duenio, "GET", "/sucesos/danos"))).danos.map((d: { id: string }) => d.id)).toEqual([
+      dano.id,
+    ]);
+    expect(
+      (await ok(pedir(duenio, "GET", "/sucesos/arrollamientos"))).arrollamientos.map((a: { id: string }) => a.id),
+    ).toEqual([delSuceso.id]);
+    // La CNRT lee todo.
+    await ok(pedir(CNRT, "GET", `/sucesos/danos/${dano.id}`));
+    await ok(pedir(CNRT, "GET", `/sucesos/arrollamientos/${delSuceso.id}`));
+  });
+});

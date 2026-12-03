@@ -40,7 +40,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Durante la transición; —
 - Criterio de aceptación: Cada inmueble queda como libre u ocupado; una ocupación no se guarda sin zona (polígono o tramo de ramal y km) y carácter (usurpación, intrusión, ocupación con título, uso por el operador de pasajeros, instalación municipal u otra); la identidad del ocupante es opcional y solo la ven los roles autorizados (dato personal, Ley 25.326), y cada consulta queda en la auditoría
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-BIE-005 · Observaciones y discrepancias, una sola oportunidad
 
@@ -49,16 +49,16 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: Hasta el cierre del informe inicial; pasada esa oportunidad no se puede pedir la desafectación por disconformidad con el estado (6.3.5)
 - Criterio de aceptación: Una observación se guarda por bien con texto, fotos (con huella SHA-256, autor y hora de captura) y dato del anexo que contradice; un bien con observación queda «en discrepancia» y sale así en el inventario firmado; después de cerrar el informe inicial, el sistema rechaza una observación nueva de estado sobre un bien transferido
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-006 · Inventario firmado en el Acta de TdP
 
 - Fuente: Contrato 5.4.2 y 1.1.1.158; PBCG 2.1.1.1 y 2.1.1.16
 - Obligación: El Acta de TdP, que firman el concesionario, el Concedente y BCyL, va acompañada del inventario de la cláusula 6.1 firmado por representantes de las partes
 - Plazo y multa: En la TdP; —
-- Criterio de aceptación: El inventario inicial se congela en una versión fechada con la huella de su contenido y las constancias de firma de las tres partes; después de congelado no se puede modificar (los cambios posteriores crean versiones nuevas del inventario vivo) y la verificación recalcula la huella y detecta una alteración
+- Criterio de aceptación: El inventario inicial se congela en una versión fechada con la huella de su contenido; el acta se firma fuera del sistema por las tres partes con esa huella impresa, y el sistema guarda el PDF del acta firmada con su huella, la constancia de quién firmó según el acta (nunca una firma fabricada por el servidor) y la comunicación fehaciente de la huella a la CNRT y a las partes, encadenada en la auditoría (ADR 0017, A + D; T1-167). Después de congelado no se puede modificar (los cambios posteriores crean versiones nuevas del inventario vivo) y la verificación recalcula la huella y la compara con el registro encadenado, y detecta una alteración
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-007 · Línea de base de los dos primeros años
 
@@ -67,7 +67,7 @@ Frontera con otros módulos: la red (ramales, tramos, progresivas, estaciones, p
 - Plazo y multa: 2 años desde la TdP; las sanciones del anexo IV solo por deterioro respecto del inventario inicial
 - Criterio de aceptación: Dado un bien y una fecha, el sistema devuelve su estado en el inventario inicial congelado y el estado actual, y marca como «deterioro respecto del inicio» solo un estado peor; un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro respecto del inicio queda señalado como no sancionable con la cita del 9.6.7
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BIE-008 · Alcance territorial limitado al anexo I
 

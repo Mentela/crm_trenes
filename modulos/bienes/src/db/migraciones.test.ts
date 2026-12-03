@@ -155,6 +155,7 @@ describe("esquema bienes", () => {
     expect(rows.map((r) => r.indexname)).toEqual([
       "bienes_por_alcance",
       "ocupaciones_por_alcance",
+      "reclamos_de_la_ac_por_alcance",
       "versiones_bien_por_alcance",
     ]);
     for (const r of rows) expect(r.indexdef).toContain("(empresa_id, linea, ramal)");
@@ -166,15 +167,34 @@ describe("esquema bienes", () => {
     expect(columnas).toEqual([
       // T1-44: los avisos del informe conjunto son de toda la línea; el relevamiento y el ocupante se autorizan a
       // través de su bien y su ocupación.
+      // T1-167: el acta del inventario inicial y la comunicación de su huella son de la línea, como el inventario.
+      { table_name: "actas_de_inventario_inicial", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "actas_de_inventario_inicial", column_name: "linea", is_nullable: "NO" },
       { table_name: "avisos_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "avisos_informe_conjunto", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "bienes", column_name: "linea", is_nullable: "NO" },
       { table_name: "bienes", column_name: "ramal", is_nullable: "YES" },
+      // T1-133: cada bien de un informe cerrado, con la línea que tenía al cierre.
+      { table_name: "bienes_de_informe_conjunto", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "bienes_de_informe_conjunto", column_name: "linea", is_nullable: "NO" },
+      // T1-76: las fotos y las observaciones se autorizan a través de su bien; el informe conjunto es de toda la línea.
+      { table_name: "comunicaciones_de_la_huella", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "comunicaciones_de_la_huella", column_name: "linea", is_nullable: "NO" },
+      { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
+      // T1-77: el inventario inicial es de toda la línea, como el informe conjunto del que sale.
+      { table_name: "inventarios_iniciales", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "inventarios_iniciales", column_name: "linea", is_nullable: "NO" },
+      { table_name: "observaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
       { table_name: "ocupantes", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "linea", is_nullable: "NO" },
+      { table_name: "reclamos_de_la_ac", column_name: "ramal", is_nullable: "YES" },
       { table_name: "relevamientos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "linea", is_nullable: "NO" },
@@ -267,6 +287,375 @@ describe("relevamiento y ocupación (T1-44)", () => {
       await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
     }
     const { rows } = await base.poolApp.query("select count(*)::int as n from bienes.ocupantes");
+    expect(rows).toEqual([{ n: 1 }]);
+  });
+});
+
+describe("informe conjunto y observaciones (T1-76)", () => {
+  const obs = (n: number) => `obs_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  const observacion = (n: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into bienes.observaciones (id, bien_id, empresa_id, texto, anexo_campo, anexo_valor, registrada_por,
+         registrada_en)
+       values ($1, $2, $3, 'Techo caído', 'estado', 'Bueno', 'usuario:u', now())`,
+      [obs(n), id(30), empresa],
+    );
+
+  const fob = (n: number) => `fob_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  // T1-135: toda foto nace pendiente, con la clave, el tipo y el tamaño de su archivo.
+  const foto = (
+    n: number,
+    huella: string,
+    empresa = "concesionaria",
+    archivo = `'bienes/f/${n}.jpg', 'image/jpeg', 10`,
+  ) =>
+    base.pool.query(
+      `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+         registrada_por, registrada_en, archivo_clave, tipo, tamano)
+       values ($1, $2, $3, $4, 'a.jpg', 'Ana', now(), 'usuario:u', now(), ${archivo})`,
+      [fob(n), obs(1), empresa, huella],
+    );
+
+  const informe = (n: number) =>
+    base.pool.query(
+      `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+         cerrado_en)
+       values ($1, 'concesionaria', 'belgrano', '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+      [inc(n)],
+    );
+
+  beforeAll(async () => {
+    await bien(30);
+    await version({ bien: 30 });
+  });
+
+  it("REQ-BIE-005: una observación es de la empresa de su bien, y cada foto lleva una huella SHA-256 que no se repite", async () => {
+    await expect(observacion(2, "otra")).rejects.toMatchObject({ code: "23503" });
+    await observacion(1);
+    await expect(foto(1, "no-es-una-huella")).rejects.toMatchObject({ code: "23514" });
+    await foto(2, "a".repeat(64));
+    await expect(foto(3, "a".repeat(64))).rejects.toMatchObject({ code: "23505" });
+    await expect(foto(4, "b".repeat(64), "otra")).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("REQ-BIE-003: un solo informe por empresa y línea", async () => {
+    await informe(1);
+    await expect(informe(2)).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("REQ-BIE-003 y REQ-BIE-005: el informe, las observaciones y sus fotos no cambian ni se borran, y la aplicación solo lee y agrega", async () => {
+    for (const tabla of ["informes_conjuntos", "observaciones", "fotos_de_observacion"]) {
+      await expect(base.pool.query(`update bienes.${tabla} set empresa_id = empresa_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(base.pool.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.pool.query(`truncate bienes.${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`update bienes.${tabla} set empresa_id = empresa_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      const { rows } = await base.poolApp.query(`select count(*)::int as n from bienes.${tabla}`);
+      expect(rows).toEqual([{ n: 1 }]);
+    }
+  });
+
+  it("REQ-BIE-005: una foto nace pendiente con su archivo y solo pasa a guardada con la versión del almacén (T1-135)", async () => {
+    // Sin archivo, o naciendo guardada o con versión, saltearía la intención de carga previa a la subida.
+    await expect(foto(10, "c".repeat(64), "concesionaria", "null, null, null")).rejects.toMatchObject({
+      code: "23514",
+    });
+    await expect(
+      base.pool.query(
+        `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+           registrada_por, registrada_en, archivo_clave, tipo, tamano, estado)
+         values ($1, $2, 'concesionaria', $3, 'a.jpg', 'Ana', now(), 'usuario:u', now(), 'bienes/f/11.jpg',
+           'image/jpeg', 10, 'guardada')`,
+        [fob(11), obs(1), "c".repeat(64)],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      foto(12, "c".repeat(64), "concesionaria", "'bienes/f/12.pdf', 'application/pdf', 10"),
+    ).rejects.toMatchObject({ code: "23514" });
+    // Una clave nombra un solo archivo.
+    await expect(foto(13, "c".repeat(64), "concesionaria", "'bienes/f/2.jpg', 'image/jpeg', 10")).rejects.toMatchObject(
+      {
+        code: "23505",
+      },
+    );
+
+    const guardar = (cambios: string) =>
+      base.poolApp.query(`update bienes.fotos_de_observacion set ${cambios} where id = $1`, [fob(2)]);
+    // La aplicación no la guarda sin versión, ni cambia otra cosa al guardarla.
+    await expect(guardar("estado = 'guardada'")).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      guardar(`estado = 'guardada', archivo_version = 'v1', huella = '${"d".repeat(64)}'`),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(guardar("archivo_version = 'v1'")).rejects.toMatchObject({ code: "42501" });
+    await guardar("estado = 'guardada', archivo_version = 'v1'");
+    // Guardada, ya no cambia: ni otra versión ni volver a pendiente.
+    await expect(guardar("archivo_version = 'v2'")).rejects.toMatchObject({ code: "42501" });
+    await expect(guardar("estado = 'pendiente', archivo_version = null")).rejects.toMatchObject({ code: "42501" });
+    const { rows } = await base.poolApp.query(
+      "select estado, archivo_version from bienes.fotos_de_observacion where id = $1",
+      [fob(2)],
+    );
+    expect(rows).toEqual([{ estado: "guardada", archivo_version: "v1" }]);
+  });
+
+  it("REQ-BIE-005: una pendiente cuyo archivo no llegó se marca fallida, sin versión, y la misma foto se puede volver a cargar (T1-135)", async () => {
+    const e = "e".repeat(64);
+    await foto(20, e);
+    // Mientras está pendiente, la misma foto no se repite en la observación.
+    await expect(foto(21, e)).rejects.toMatchObject({ code: "23505" });
+
+    const cambiar = (n: number, cambios: string) =>
+      base.poolApp.query(`update bienes.fotos_de_observacion set ${cambios} where id = $1`, [fob(n)]);
+    // Fallida no lleva versión ni cambia otra cosa; una guardada no pasa a fallida.
+    await expect(cambiar(20, "estado = 'fallida', archivo_version = 'v1'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(20, "estado = 'fallida', nombre = 'otra.jpg'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(2, "estado = 'fallida', archivo_version = null")).rejects.toMatchObject({ code: "42501" });
+    await cambiar(20, "estado = 'fallida'");
+    // Fallida es final: no vuelve a pendiente ni pasa a guardada.
+    await expect(cambiar(20, "estado = 'pendiente'")).rejects.toMatchObject({ code: "42501" });
+    await expect(cambiar(20, "estado = 'guardada', archivo_version = 'v1'")).rejects.toMatchObject({ code: "42501" });
+
+    // La fallida ya no ocupa la huella: la misma foto se vuelve a cargar, con otra clave, y no se repite otra vez.
+    await foto(22, e);
+    await expect(foto(23, e)).rejects.toMatchObject({ code: "23505" });
+    const { rows } = await base.poolApp.query(
+      "select id, estado from bienes.fotos_de_observacion where huella = $1 order by secuencia",
+      [e],
+    );
+    expect(rows).toEqual([
+      { id: fob(20), estado: "fallida" },
+      { id: fob(22), estado: "pendiente" },
+    ]);
+  });
+});
+
+describe("inventario inicial y reclamos de la AC (T1-77)", () => {
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const bii = (n: number) => `bii_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const rac = (n: number) => `rac_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const aii = (n: number) => `aii_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const chi = (n: number) => `chi_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const huella = (letra: string) => letra.repeat(64);
+  const constancias = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
+
+  const inventario = (n: number, informe = inc(70), linea = "urquiza") =>
+    base.pool.query(
+      `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+         referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+         auditoria_secuencia, auditoria_huella)
+       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
+         1, $5)`,
+      [bii(n), linea, informe, huella("a"), huella("c")],
+    );
+
+  const actaFirmada = (n: number, inventarioN = 1, constanciasDelActa = constancias, pool = base.pool) =>
+    pool.query(
+      `insert into bienes.actas_de_inventario_inicial (id, inventario_id, empresa_id, linea, huella_del_contenido,
+         archivo_clave, archivo_version, archivo_huella, archivo_tamano, constancias, cargada_por, cargada_en,
+         auditoria_secuencia, auditoria_huella)
+       values ($1, $2, 'concesionaria', 'urquiza', $3, 'bienes/acta.pdf', 'v1', $4, 10, $5, 'usuario:u', now(), 2, $6)`,
+      [aii(n), bii(inventarioN), huella("a"), huella("d"), constanciasDelActa, huella("e")],
+    );
+
+  const comunicacion = (n: number, destinatarios = ["cnrt", "concedente", "bcyl"], pool = base.pool) =>
+    pool.query(
+      `insert into bienes.comunicaciones_de_la_huella (id, inventario_id, acta_id, empresa_id, linea, medio,
+         destinatarios, fecha_de_envio, huella_del_contenido, huella_del_acta, constancia_clave, constancia_version,
+         constancia_huella, constancia_tamano, registrada_por, registrada_en, auditoria_secuencia, auditoria_huella)
+       values ($1, $2, $3, 'concesionaria', 'urquiza', 'carta_documento', $4, '2027-06-01', $5, $6,
+         'bienes/constancia.pdf', 'v1', $7, 10, 'usuario:u', now(), 3, $8)`,
+      [chi(n), bii(1), aii(1), destinatarios, huella("a"), huella("d"), huella("f"), huella("b")],
+    );
+
+  const reclamo = (n: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, $3, 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 1', 'Durmientes', 'usuario:u', now(),
+         'usuario:u', now())`,
+      [rac(n), id(70), empresa],
+    );
+
+  beforeAll(async () => {
+    await bien(70);
+    await version({ bien: 70 });
+    for (const [n, linea] of [
+      [70, "urquiza"],
+      [71, "san-martin"],
+    ] as const) {
+      await base.pool.query(
+        `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia,
+           cerrado_por, cerrado_en)
+         values ($1, 'concesionaria', $2, '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+        [inc(n), linea],
+      );
+    }
+  });
+
+  it("REQ-BIE-007: el estado de una versión es de la escala, o ninguno", async () => {
+    await bien(71);
+    const conEstado = (estado: string | null) =>
+      base.pool.query(
+        `insert into bienes.versiones_bien (bien_id, numero, empresa_id, clase, linea, tipo, descripcion, ramal, km,
+           autor, vigente_desde, estado)
+         values ($1, 1, 'concesionaria', 'transferido', 'belgrano', 'via', 'Un bien', 'c3', 10, 'usuario:u', now(), $2)`,
+        [id(71), estado],
+      );
+    await expect(conEstado("excelente")).rejects.toMatchObject({ code: "23514" });
+    await conEstado("fuera_de_servicio");
+  });
+
+  it("REQ-BIE-006: un inventario inicial por empresa y línea, con el registro completo de su congelamiento, y que no cambia ni se borra", async () => {
+    await expect(
+      base.pool.query(
+        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+           auditoria_secuencia)
+         values ($1, 'concesionaria', 'urquiza', $2, '2027-05-31', 'Acta 1', '{"bienes":[]}', $3, 1, 0, 'usuario:u',
+           now(), 1)`,
+        [bii(2), inc(70), huella("a")],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await inventario(1);
+    await expect(inventario(3, inc(71), "urquiza")).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      base.pool.query("update bienes.inventarios_iniciales set huella = $1", ["b".repeat(64)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({ code: "42501" });
+    // Con `cascade`, como las demás tablas: el acta y la comunicación (T1-167) la referencian.
+    await expect(base.pool.query("truncate bienes.inventarios_iniciales cascade")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.inventarios_iniciales")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("update bienes.inventarios_iniciales set linea = linea")).rejects.toMatchObject({
+      code: "42501",
+    });
+    // ADR 0017: el inventario ya no guarda «firmas» que arme el servidor.
+    const { rows } = await base.pool.query(
+      `select column_name from information_schema.columns
+        where table_schema = 'bienes' and table_name = 'inventarios_iniciales' and column_name ilike '%firma%'`,
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("REQ-BIE-006: un acta cargada por inventario, con la constancia de las tres partes, que no cambia ni se borra", async () => {
+    await expect(actaFirmada(2, 1, "[]")).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      actaFirmada(2, 1, JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }])),
+    ).rejects.toMatchObject({ code: "23514" });
+    await actaFirmada(1, 1, constancias, base.poolApp);
+    await expect(actaFirmada(3)).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      base.pool.query("update bienes.actas_de_inventario_inicial set constancias = '[]'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.actas_de_inventario_inicial")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.pool.query("truncate bienes.actas_de_inventario_inicial cascade")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.actas_de_inventario_inicial")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      base.poolApp.query("update bienes.actas_de_inventario_inicial set linea = linea"),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-006: la comunicación de la huella va por un medio del 34.3 a la CNRT, el Concedente o BCyL, y no cambia ni se borra", async () => {
+    await expect(comunicacion(2, [])).rejects.toMatchObject({ code: "23514" });
+    await expect(comunicacion(2, ["cnrt", "prensa"])).rejects.toMatchObject({ code: "23514" });
+    await comunicacion(1, ["cnrt", "concedente", "bcyl"], base.poolApp);
+    await comunicacion(3, ["cnrt"], base.poolApp);
+    await expect(
+      base.pool.query("update bienes.comunicaciones_de_la_huella set medio = 'nota_con_cargo'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.comunicaciones_de_la_huella")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.comunicaciones_de_la_huella")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      base.poolApp.query("update bienes.comunicaciones_de_la_huella set linea = linea"),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-007: un reclamo es de la empresa de su bien, la empresa no cambia y no se borra", async () => {
+    await expect(reclamo(2, "otra")).rejects.toMatchObject({ code: "23503" });
+    await reclamo(1);
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(1)]);
+    await expect(
+      base.pool.query("update bienes.reclamos_de_la_ac set empresa_id = 'otra' where id = $1", [rac(1)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query("delete from bienes.reclamos_de_la_ac")).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-007: la base no deja cambiar la fecha, la referencia ni el estado constatado de un reclamo, ni el bien de uno constatado", async () => {
+    await reclamo(3);
+    for (const cambio of ["fecha = '2025-01-01'", "referencia = 'Otra nota'", "estado_constatado = 'bueno'"]) {
+      await expect(
+        base.poolApp.query(`update bienes.reclamos_de_la_ac set ${cambio} where id = $1`, [rac(3)]),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+    // Sin constatación el bien se puede corregir; con constatación, la constatación es de ese bien.
+    await bien(72);
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(3), id(72)]);
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         estado_constatado, registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'concesionaria', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 2', 'Durmientes', 'malo',
+         'usuario:u', now(), 'usuario:u', now())`,
+      [rac(4), id(70)],
+    );
+    await expect(
+      base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(4), id(72)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
+  });
+});
+
+describe("bienes de un informe conjunto cerrado (T1-133)", () => {
+  const inc = (n: number) => `inc_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const tabla = "bienes.bienes_de_informe_conjunto";
+  const delInforme = (bienN: number, empresa = "concesionaria") =>
+    base.pool.query(
+      `insert into ${tabla} (informe_id, bien_id, empresa_id, linea, clase) values ($1, $2, $3, 'belgrano', 'transferido')`,
+      [inc(90), id(bienN), empresa],
+    );
+
+  beforeAll(async () => {
+    await bien(90);
+    await bien(91, "otra");
+    await base.pool.query(
+      `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+         cerrado_en)
+       values ($1, 'concesionaria', 'tren-del-valle', '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+      [inc(90)],
+    );
+  });
+
+  it("REQ-BIE-005: cada bien del informe es de la empresa del informe y de la del bien, y no cambia ni se borra", async () => {
+    await expect(delInforme(91, "otra")).rejects.toMatchObject({ code: "23503" });
+    await expect(delInforme(91)).rejects.toMatchObject({ code: "23503" });
+    await delInforme(90);
+    await expect(delInforme(90)).rejects.toMatchObject({ code: "23505" });
+    await expect(base.pool.query(`update ${tabla} set linea = 'urquiza'`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query(`truncate ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query(`update ${tabla} set linea = linea`)).rejects.toMatchObject({ code: "42501" });
+    const { rows } = await base.poolApp.query(`select count(*)::int as n from ${tabla}`);
     expect(rows).toEqual([{ n: 1 }]);
   });
 });
