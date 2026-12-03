@@ -1,5 +1,5 @@
 // Configuración que el worker inyecta a los módulos desde su punto de composición (composicion.ts), solo del entorno
-// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos y ambiente. Son las mismas variables
+// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes y ambiente. Son las mismas variables
 // que lee la API (`apps/api/src/configuracionDeLosModulos.ts`); el worker no usa el almacén de evidencias. Va aparte de
 // configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
 import { ErrorDeConfiguracion } from "./configuracion.ts";
@@ -14,6 +14,11 @@ export type ConcesionDelWorker = {
   finDeConcesion: string;
   /** Códigos de las líneas concesionadas: en cada una la concesionaria está obligada al PRE (contrato 7.6.2). */
   lineas: readonly string[];
+  /**
+   * `AAAA-MM-DD`: firma del contrato de concesión, desde la que corre la transición hasta la TdP (contrato 5.2.1) y el
+   * reloj del informe conjunto de los bienes (REQ-BIE-003; contrato 5.2.1 inc. 1 y PBCG 3.2.2.2: 120 días).
+   */
+  firmaDelContrato: string;
 };
 
 export type ConfiguracionDeLosModulos = { concesion: ConcesionDelWorker };
@@ -25,11 +30,23 @@ const CONCESION_DE_DESARROLLO = {
   CONCESION_FIN: "2077-02-28",
 };
 
+/**
+ * Fuera de producción, sin `CONCESION_FIRMA_DEL_CONTRATO`, la firma de desarrollo queda 120 días antes del día de la
+ * TdP (la transición entera del contrato 5.2.1 inc. 1): 2026-11-01 con la TdP de desarrollo, y coherente también si
+ * se cambia solo la TdP.
+ */
+const DIAS_DE_LA_TRANSICION_DE_DESARROLLO = 120;
+
 /** Las tres líneas del pliego (Belgrano, San Martín y Urquiza), con los códigos de la red y del alcance. */
 const LINEAS_DE_LA_CONCESION = ["belgrano", "san-martin", "urquiza"];
 
 /** Sin valor por defecto en producción: una fecha de ejemplo ahí correría los relojes del contrato desde un día falso. */
-const OBLIGATORIAS_EN_PRODUCCION = ["CONCESION_EMPRESA", "CONCESION_TOMA_DE_POSESION", "CONCESION_FIN"] as const;
+const OBLIGATORIAS_EN_PRODUCCION = [
+  "CONCESION_EMPRESA",
+  "CONCESION_TOMA_DE_POSESION",
+  "CONCESION_FIN",
+  "CONCESION_FIRMA_DEL_CONTRATO",
+] as const;
 
 const INSTANTE_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const FECHA = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -45,6 +62,12 @@ function fechaValida(texto: string): boolean {
 }
 
 const vacia = (valor: string | undefined) => valor === undefined || valor === "";
+
+/** La fecha civil `dias` días antes de `fecha` (las dos `AAAA-MM-DD`). */
+function diasAntes(fecha: string, dias: number): string {
+  const [anio, mes, dia] = fecha.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(anio, mes - 1, dia - dias)).toISOString().slice(0, 10);
+}
 
 export function leerConfiguracionDeLosModulos(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
   const produccion = entorno.NODE_ENV === "production";
@@ -77,6 +100,18 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     problemas.push("CONCESION_FIN: tiene que ser posterior a la toma de posesión");
   }
 
+  // Contrato 5.2.1: la transición corre desde la firma del contrato hasta la TdP; la firma no puede ser posterior.
+  const firmaDelContrato = vacia(entorno.CONCESION_FIRMA_DEL_CONTRATO)
+    ? produccion || !tdpValida
+      ? undefined
+      : diasAntes(textoTdp.slice(0, 10), DIAS_DE_LA_TRANSICION_DE_DESARROLLO)
+    : entorno.CONCESION_FIRMA_DEL_CONTRATO;
+  if (firmaDelContrato !== undefined && !fechaValida(firmaDelContrato)) {
+    problemas.push("CONCESION_FIRMA_DEL_CONTRATO: tiene que ser una fecha AAAA-MM-DD");
+  } else if (firmaDelContrato !== undefined && tdpValida && firmaDelContrato > textoTdp.slice(0, 10)) {
+    problemas.push("CONCESION_FIRMA_DEL_CONTRATO: no puede ser posterior a la toma de posesión");
+  }
+
   // Las líneas tienen valor por defecto también en producción: son las del pliego, no un dato de ejemplo.
   const lineas = vacia(entorno.CONCESION_LINEAS)
     ? LINEAS_DE_LA_CONCESION
@@ -88,6 +123,10 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     problemas.push("CONCESION_LINEAS: códigos de línea separados por coma (belgrano,san-martin,urquiza)");
   }
 
-  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion) throw new ErrorDeConfiguracion(problemas);
-  return { concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)] } };
+  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !firmaDelContrato) {
+    throw new ErrorDeConfiguracion(problemas);
+  }
+  return {
+    concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)], firmaDelContrato },
+  };
 }
