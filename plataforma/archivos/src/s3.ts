@@ -4,6 +4,8 @@ import {
   GetObjectCommand,
   GetObjectLockConfigurationCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
+  type HeadObjectCommandOutput,
   type ObjectLockConfiguration,
   type S3Client,
   S3ServiceException,
@@ -15,6 +17,40 @@ const EXPIRACION_MAXIMA_S = 60 * 60;
 
 export const estadoHttp = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
+
+/** Códigos con los que S3 dice que la clave o la versión no existen (HeadObject no trae cuerpo: a veces solo el 404). */
+const NO_EXISTE = new Set(["NotFound", "NoSuchKey", "NoSuchVersion"]);
+
+/**
+ * Cabecera de un objeto (de una versión exacta o, sin `version`, de la última), o `null` solo cuando S3 dice que la
+ * clave o la versión no existen. Cualquier otra falla (permiso, red) se propaga, para no confundir un problema del
+ * almacén con un archivo que no está. Un bucket inexistente (mal configurado o borrado) también da 404 al HeadObject:
+ * se confirma con HeadBucket y se lanza un error de configuración que lo nombra, no `null`.
+ */
+export async function cabeceraDelObjeto(
+  s3: S3Client,
+  Bucket: string,
+  { clave, version }: { clave: string; version?: string },
+): Promise<HeadObjectCommandOutput | null> {
+  return s3
+    .send(new HeadObjectCommand({ Bucket, Key: clave, ...(version ? { VersionId: version } : {}) }))
+    .catch((error: unknown) => {
+      if (!(estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name)))) throw error;
+      // Solo se pregunta al bucket en este camino, así la consulta de un objeto que está sigue siendo una.
+      return s3.send(new HeadBucketCommand({ Bucket })).then(
+        () => null,
+        (errorDelBucket: unknown) => {
+          if (estadoHttp(errorDelBucket) === 404) {
+            throw new Error(
+              `El bucket ${Bucket} no existe: revisá ARCHIVOS_S3_BUCKET o corré prepararBucket al desplegar`,
+              { cause: errorDelBucket },
+            );
+          }
+          throw errorDelBucket;
+        },
+      );
+    });
+}
 
 /**
  * Crea el bucket con bloqueo de objetos si no existe y se niega a seguir si existe sin bloqueo.
