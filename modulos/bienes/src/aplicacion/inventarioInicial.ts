@@ -1,13 +1,14 @@
 // Inventario inicial del Acta de TdP (REQ-BIE-006; contrato 5.4.2 y 1.1.1.158) y línea de base de los dos primeros años
 // (REQ-BIE-007; contrato 9.6.7, técnico 26.2.6).
 //
-// Congelar toma, en una transacción, cada bien transferido vigente de la empresa en la línea con su versión del maestro
-// y su estado, su relevamiento, sus observaciones («en discrepancia», contrato 6.1.5) y sus ocupaciones (sin la
-// identidad de los ocupantes), y lo guarda con la huella SHA-256 de su JSON canónico, sin nada que diga que alguien
-// firmó: ADR 0017 (A), la huella se imprime en el acta, las partes la firman fuera del sistema y el PDF se carga después
-// (`actaDelInventario.ts`). El congelamiento se encadena en la auditoría y el inventario guarda la secuencia y la huella
-// de ese registro (ADR 0017, D). Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay inventario
-// inicial. No cambia ni se borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo.
+// Congelar toma, en una transacción, cada bien del informe conjunto cerrado de la empresa en la línea tal como quedó en
+// él (su relevamiento, sus observaciones, «en discrepancia», contrato 6.1.5, y sus ocupaciones, sin la identidad de los
+// ocupantes) con la versión del maestro y el estado que regían al cierre del informe (T1-168, contrato 6.1), y lo
+// guarda con la huella SHA-256 de su JSON canónico, sin nada que diga que alguien firmó: ADR 0017 (A), la huella se
+// imprime en el acta, las partes la firman fuera del sistema y el PDF se carga después (`actaDelInventario.ts`). El
+// congelamiento se encadena en la auditoría y el inventario guarda la secuencia y la huella de ese registro (ADR 0017,
+// D). Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay inventario inicial. No cambia ni se
+// borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo.
 // La verificación recalcula la huella y la compara con la guardada y con los registros encadenados.
 //
 // Autorización por recurso (contrato 7.2.10.2): el inventario es de una empresa y una línea, sin ramal (quien está
@@ -47,7 +48,7 @@ import {
 } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
-import { armarContenido, type BienDelInformeCerrado } from "./informesConjuntos.ts";
+import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
 import { candadoDelInforme } from "./observaciones.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
@@ -191,17 +192,23 @@ async function inventarioAutorizado(db: Db | Trx, usuario: Usuario, id: string):
   return inventario;
 }
 
-/** Cada bien del informe conjunto con su versión vigente del maestro: el número, el km y el estado. */
-async function conSuVersion(
+/**
+ * Cada bien del informe conjunto cerrado con la versión del maestro que regía al cierre: el número, el km y el estado
+ * (T1-168; contrato 5.4.2 y 6.1: el inventario que acompaña el acta es el relevado, no el estado vivo al congelar). Rige
+ * la versión con `vigente_desde <= cerrado_en < vigente_hasta` (o sin `vigente_hasta`), como el inventario «a una fecha».
+ */
+async function conSuVersionAlCierre(
   trx: Trx,
   empresa: string,
+  cerradoEn: Date,
   bienes: BienDelInformeCerrado[],
 ): Promise<BienDelInventarioInicial[]> {
   if (bienes.length === 0) return [];
   const versiones = await trx
     .selectFrom("bienes.versiones_bien")
     .select(["bien_id", "numero", sql<string | null>`km::text`.as("km"), "estado"])
-    .where(sql<boolean>`vigente_hasta is null`)
+    .where("vigente_desde", "<=", cerradoEn)
+    .where((eb) => eb.or([eb("vigente_hasta", "is", null), eb("vigente_hasta", ">", cerradoEn)]))
     .where("empresa_id", "=", empresa)
     .where(
       "bien_id",
@@ -212,7 +219,7 @@ async function conSuVersion(
   const porBien = new Map(versiones.map((v) => [v.bien_id, v]));
   return bienes.map((b) => {
     const version = porBien.get(b.bienId);
-    if (!version) throw new Error(`El bien ${b.bienId} no tiene versión vigente`);
+    if (!version) throw new Error(`El bien ${b.bienId} no tiene versión vigente al cierre del informe conjunto`);
     return {
       ...b,
       version: version.numero,
@@ -252,21 +259,17 @@ export async function congelarInventarioInicial(
     if (existente) {
       throw conflicto(`El inventario inicial de la línea ${linea} ya está congelado: es uno solo (contrato 5.4.2)`);
     }
+    // T1-168: lo relevado es lo del informe cerrado (su contenido guardado, que no cambia) con el maestro de ese momento.
     const informe = await trx
       .selectFrom("bienes.informes_conjuntos")
-      .select("id")
+      .select(["id", "contenido", "cerrado_en"])
       .where("empresa_id", "=", empresa)
       .where("linea", "=", linea)
       .executeTakeFirstOrThrow();
-    // Lo que se congela no cambia durante la transacción: las raíces de los bienes de la línea, FOR SHARE.
-    await trx
-      .selectFrom("bienes.bienes")
-      .select("id")
-      .where("empresa_id", "=", empresa)
-      .where("linea", "=", linea)
-      .forShare()
-      .execute();
-    const bienes = await conSuVersion(trx, empresa, await armarContenido(trx, empresa, linea));
+    // Lo que se congela no cambia: el contenido del informe cerrado es inmutable y la versión que regía al cierre
+    // también (un cambio posterior del maestro es una versión nueva, desde después del cierre).
+    const relevados = (informe.contenido as { bienes: BienDelInformeCerrado[] }).bienes;
+    const bienes = await conSuVersionAlCierre(trx, empresa, new Date(informe.cerrado_en), relevados);
     if (bienes.length === 0) {
       throw new ErrorDeDominio({
         codigo: "inventario-sin-bienes",

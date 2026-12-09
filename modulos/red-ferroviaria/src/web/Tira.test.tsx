@@ -395,6 +395,73 @@ describe("la tira en lote, accesible y resistente a errores (T1-101)", () => {
     expect(screen.queryByRole("heading", { name: /^Ficha del km/ })).toBeNull();
   });
 
+  /** Cambia la fecha de la tira con la ficha abierta, como lo haría alguien con el teclado. */
+  const cambiarLaFecha = async (fecha: string) => {
+    const campo = screen.getByLabelText("Red al");
+    await userEvent.clear(campo);
+    await userEvent.type(campo, fecha);
+  };
+
+  it("REQ-RED-035: al cerrar la ficha tras cambiar la fecha, el foco vuelve al mismo tramo de la tira redibujada (WCAG 2.4.3)", async () => {
+    mostrar(redDePrueba({ tramos: tresTramos }));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    const antes = screen.getByRole("button", { name: /^Tramo km 10,000 a 20,000/ });
+    await userEvent.click(antes);
+    await screen.findByRole("heading", { name: "Ficha del km 15,000" });
+    await cambiarLaFecha("2027-02-01");
+    await screen.findByText("Ramal C3 · al 01/02/2027");
+    // La tira se vuelve a dibujar con los datos de la fecha nueva: el botón que abrió la ficha ya no es el mismo.
+    const tramo2 = await screen.findByRole("button", { name: /^Tramo km 10,000 a 20,000/ });
+    expect(antes.isConnected).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar la ficha" }));
+    expect(screen.queryByRole("heading", { name: "Ficha del km 15,000" })).toBeNull();
+    expect(document.activeElement).toBe(tramo2);
+  });
+
+  it("REQ-RED-035: al cerrar la ficha tras cambiar la fecha, el foco vuelve al km de la tabla que la abrió", async () => {
+    mostrar(redDePrueba({ tramos: tresTramos }));
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    screen.getByRole("button", { name: "km 12,500: ver la ficha de Cevil Pozo" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("heading", { name: "Ficha del km 12,500" });
+    await cambiarLaFecha("2027-02-01");
+    await screen.findByText("Ramal C3 · al 01/02/2027");
+    const km = await screen.findByRole("button", { name: "km 12,500: ver la ficha de Cevil Pozo" });
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar la ficha" }));
+    expect(document.activeElement).toBe(km);
+  });
+
+  it("REQ-RED-035: si el tramo que abrió la ficha ya no está a la fecha nueva, al cerrarla el foco va al título de la tira, no al body", async () => {
+    mostrar(
+      redDePrueba({
+        tramos: (_ramal, fecha) =>
+          fecha === "2027-02-01" ? [tramo({ tramoId: "9", kmDesde: 0, kmHasta: 40 })] : tresTramos(),
+      }),
+    );
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    await userEvent.click(screen.getByRole("button", { name: /^Tramo km 10,000 a 20,000/ }));
+    await screen.findByRole("heading", { name: "Ficha del km 15,000" });
+    await cambiarLaFecha("2027-02-01");
+    await screen.findByRole("button", { name: /^Tramo km 0,000 a 40,000/ });
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar la ficha" }));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Ramal C3" }));
+  });
+
+  it("REQ-RED-035: si la ficha se cierra mientras la tira de la fecha nueva todavía carga, el foco va al título de la tira", async () => {
+    const red = redDePrueba({ tramos: tresTramos });
+    mostrar((url) =>
+      url.pathname === "/api/red/tramos" && url.searchParams.get("fecha") === "2027-02-01" ? nunca() : red(url),
+    );
+    await screen.findByRole("img", { name: /^Ramal C3/ });
+    await userEvent.click(screen.getByRole("button", { name: /^Tramo km 10,000 a 20,000/ }));
+    await screen.findByRole("heading", { name: "Ficha del km 15,000" });
+    await cambiarLaFecha("2027-02-01");
+    await screen.findByText("Cargando la tira del ramal C3…");
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar la ficha" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Ramal C3" }));
+  });
+
   it("si el ramal es más largo que el radio de la ficha, avisa que lo que hay a lo largo puede estar incompleto", async () => {
     const { pedidos } = mostrar(redDePrueba({ tramos: () => [tramo({ kmDesde: 0, kmHasta: 2500 })] }));
     await screen.findByRole("img", { name: /^Ramal C3/ });

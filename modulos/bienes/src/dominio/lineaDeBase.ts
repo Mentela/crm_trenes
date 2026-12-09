@@ -10,7 +10,14 @@
 // años desde la TdP el concesionario conserva las condiciones iniciales de los bienes y solo se le sanciona lo que
 // modifique las condiciones relevadas en los inventarios de inicio. El inventario inicial es la línea de base legal.
 import { ErrorDeDominio } from "@crm/nucleo";
-import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, esEstadoDeBien, fechaValida } from "./bienes.ts";
+import {
+  aFechaArgentina,
+  type ErrorDeCampo,
+  ESTADOS_DE_BIEN,
+  type EstadoDeBien,
+  esEstadoDeBien,
+  fechaValida,
+} from "./bienes.ts";
 import type { Existencia } from "./relevamiento.ts";
 
 /** Contrato 5.4.2: las tres partes del Acta de TdP y del inventario que la acompaña (lo firman fuera del sistema). */
@@ -74,13 +81,22 @@ export const ANIOS_DE_LA_LINEA_DE_BASE = 2;
  * febrero y el aniversario no es bisiesto, el 1 de marzo (interpretación: validar con el asesor).
  */
 export function finDeLaLineaDeBase(fechaDelActa: string): string {
-  const [anio, mes, dia] = fechaDelActa.split("-").map(Number) as [number, number, number];
+  const acta = aFechaArgentina(fechaDelActa) ?? fechaDelActa;
+  const [anio, mes, dia] = acta.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(anio + ANIOS_DE_LA_LINEA_DE_BASE, mes - 1, dia)).toISOString().slice(0, 10);
 }
 
-/** Si una fecha cae en los 2 años desde la TdP: desde el día del acta, inclusive, hasta el aniversario, exclusive. */
-export const dentroDeLaLineaDeBase = (fechaDelActa: string, fecha: string): boolean =>
-  fecha >= fechaDelActa && fecha < finDeLaLineaDeBase(fechaDelActa);
+/**
+ * Si una fecha cae en los 2 años desde la TdP: desde el día del acta, inclusive, hasta el aniversario, exclusive
+ * (contrato 9.6.7). Las dos fechas se llevan antes a fecha argentina AAAA-MM-DD (T1-168): comparadas como texto, una
+ * fecha con hora caería del lado equivocado del borde. Una fecha inválida no cae adentro.
+ */
+export function dentroDeLaLineaDeBase(fechaDelActa: string, fecha: string): boolean {
+  const acta = aFechaArgentina(fechaDelActa);
+  const dia = aFechaArgentina(fecha);
+  if (acta === null || dia === null) return false;
+  return dia >= acta && dia < finDeLaLineaDeBase(acta);
+}
 
 /** Cómo estaba un bien en el inventario inicial congelado: su existencia relevada y su estado. */
 export type EstadoInicial = { existencia: Existencia; estado: EstadoDeBien | null };
@@ -101,11 +117,15 @@ export type ComparacionConElInicio = {
 
 /**
  * Compara el estado actual de un bien con el del inventario inicial (REQ-BIE-007): solo un estado peor es «deterioro
- * respecto del inicio». Un bien que ya faltaba al inicio no puede estar peor que como se recibió. Sin el estado de uno
- * de los dos lados no hay comparación: no se marca deterioro, pero tampoco hay escudo (ver `calificarReclamo`).
+ * respecto del inicio». Un bien que ya faltaba al inicio y sigue faltando (sin estado) no puede estar peor que como se
+ * recibió; si aparece con un estado, no hay con qué compararlo. Sin el estado de uno de los dos lados no hay
+ * comparación: no se marca deterioro, pero tampoco hay escudo (ver `calificarReclamo`).
  */
 export function compararConElInicio(inicial: EstadoInicial, actual: EstadoDeBien | null): ComparacionConElInicio {
-  if (inicial.existencia === "faltante") return { comparable: true, deterioro: false };
+  // Contrato 9.6.7: el escudo cubre «las condiciones relevadas en los inventarios de inicio». Un bien que faltaba y sigue
+  // sin estado conserva la condición relevada; si aparece con un estado (cargado o constatado por la AC), no hay estado
+  // inicial con qué compararlo (T1-168; como un bien sin estado inicial, decisión del 2026-12-01).
+  if (inicial.existencia === "faltante") return { comparable: actual === null, deterioro: false };
   if (inicial.estado === null || actual === null) return { comparable: false, deterioro: false };
   return { comparable: true, deterioro: gravedad(actual) > gravedad(inicial.estado) };
 }
@@ -155,7 +175,9 @@ export function calificarReclamo(datos: {
   actual: EstadoDeBien | null;
   constatado?: EstadoDeBien | null;
 }): EvaluacionDeReclamo {
-  const { fecha, lineaDeBase } = datos;
+  const { lineaDeBase } = datos;
+  // T1-168: la fecha del reclamo se compara como fecha argentina AAAA-MM-DD.
+  const fecha = aFechaArgentina(datos.fecha) ?? datos.fecha;
   const constatado = datos.constatado ?? null;
   const actual = peor(datos.actual, constatado);
   const origen =
@@ -183,6 +205,16 @@ export function calificarReclamo(datos: {
   const { comparable, deterioro } = compararConElInicio(lineaDeBase.inicial, actual);
   const inicial =
     lineaDeBase.inicial.existencia === "faltante" ? "faltante" : (lineaDeBase.inicial.estado ?? "sin estado");
+  if (!comparable && lineaDeBase.inicial.existencia === "faltante") {
+    return {
+      calificacion: "sin_linea_de_base",
+      noSancionable: false,
+      cita: null,
+      detalle:
+        `El bien estaba faltante en el inventario inicial y al ${fecha} tiene estado ${actual}${origen}: no hay estado ` +
+        "inicial con qué compararlo, el escudo del 9.6.7 cubre solo las condiciones relevadas",
+    };
+  }
   if (!comparable) {
     return {
       calificacion: "sin_linea_de_base",
@@ -245,9 +277,10 @@ export type EntradaDeReclamo = {
  */
 export function validarReclamo(entrada: EntradaDeReclamo, hoy: string): DatosDeReclamo {
   const errores: ErrorDeCampo[] = [];
-  const fecha = entrada.fecha ?? null;
-  if (fecha === null || !fechaValida(fecha) || fecha > hoy) {
-    errores.push({ campo: "fecha", mensaje: "Fecha AAAA-MM-DD del reclamo, no futura" });
+  // T1-168: se guarda la fecha argentina; una fecha con hora pasa al día argentino antes de medir si es futura.
+  const fecha = entrada.fecha === null || entrada.fecha === undefined ? null : aFechaArgentina(entrada.fecha.trim());
+  if (fecha === null || fecha > hoy) {
+    errores.push({ campo: "fecha", mensaje: "Fecha AAAA-MM-DD (o con hora) del reclamo, no futura" });
   }
   const referencia = texto(entrada.referencia);
   if (referencia === null || referencia.length > 300) {

@@ -336,6 +336,15 @@
   outline: none;
 }
 
+/* El panel de la tira, envuelto para encontrar su título al devolverle el foco (T1-169): no cambia el diseño. */
+.red-tira__region {
+  display: contents;
+}
+
+.red-tira__region .panel__titulo:focus {
+  outline: none;
+}
+
 /* ---------- Ficha de una ubicación ---------- */
 
 .red-ficha {
