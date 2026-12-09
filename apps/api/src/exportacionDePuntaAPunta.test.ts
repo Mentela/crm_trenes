@@ -85,17 +85,19 @@ beforeAll(async () => {
 
   const { verificar, emisor } = await identidadDePrueba({ empresaConcesionaria: EMPRESA });
   tokenDe = (usuario) => emisor.tokenDe(usuario);
-  // Con la credencial dueña de la base de prueba, como los demás tests de rutas: `crm_app` todavía no tiene grants en
-  // el esquema `eventos` (el outbox de la aprobación; ver las Notas de T1-61).
+  // La API atiende con la credencial de la aplicación (`crm_app`, ADR 0011), como en producción: si le faltara un
+  // permiso que el caso de uso necesita (p. ej. publicar la aprobación en `eventos.outbox`, T1-227), falla con 42501.
+  // `base.pool` (administrador) queda para preparar datos ajenos a la API e inspeccionar el resultado.
   app = crearApp({
-    db: base.db,
+    db: base.dbApp,
     verificar,
-    modulos: componerModulos({ pool: base.pool, configuracion }),
+    modulos: componerModulos({ pool: base.poolApp, configuracion }),
   });
   await app.ready();
 
   // El worker lee con `crm_exportacion` (ADR 0015). Su DATABASE_URL es la dueña de la base efímera, como en los tests
-  // del worker: pg-boss crea su esquema al arrancar.
+  // del worker: pg-boss crea su esquema al arrancar y el despachador del outbox todavía no tiene permisos como
+  // crm_app (Notas de T1-227). Lo que se prueba como crm_app es la API.
   worker = await levantarWorker({
     ...entornoDelAlmacen,
     NODE_ENV: "development",
@@ -169,6 +171,7 @@ async function esperarFinDelTrabajo(id: string): Promise<PedidoLeido> {
 /** Una suscripción a webhooks con su secreto HMAC (ADR 0003): nunca sale en la exportación. */
 async function suscripcionConSecreto(): Promise<string> {
   const secreto = `secreto-hmac-${randomUUID()}`;
+  // Preparación con el administrador: las suscripciones no se dan de alta por la API y crm_app no escribe en ellas.
   await base.pool.query(
     "insert into eventos.suscripciones (id, nombre, url, secreto, tipos) values ($1, 'CNRT', $2, $3, $4)",
     [randomUUID(), "https://cnrt.example/webhook", secreto, ["sucesos.*"]],

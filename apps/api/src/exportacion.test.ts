@@ -69,13 +69,14 @@ beforeAll(async () => {
   // El verificador como lo arma el arranque: los roles reservados valen solo en la empresa concesionaria (T1-103).
   const { verificar, emisor } = await identidadDePrueba({ empresaConcesionaria: EMPRESA });
   tokenDe = (usuario, opciones) => emisor.tokenDe(usuario, opciones);
-  // Con la credencial dueña de la base de prueba, como los demás tests de rutas: `crm_app` todavía no tiene grants en
-  // el esquema `eventos` (el outbox de la aprobación; ver las Notas de T1-61). La configuración de desarrollo: ninguna de estas
-  // pruebas llega al almacén (la descarga de un pedido que no está listo responde antes).
+  // Con la credencial de la aplicación (`crm_app`, ADR 0011), como en producción: si le faltara un permiso que el
+  // caso de uso necesita (p. ej. publicar la aprobación en `eventos.outbox`, T1-227), estas pruebas fallan con 42501.
+  // `base.pool` (administrador) queda solo para inspeccionar el resultado. La configuración de desarrollo: ninguna de
+  // estas pruebas llega al almacén (la descarga de un pedido que no está listo responde antes).
   app = crearApp({
-    db: base.db,
+    db: base.dbApp,
     verificar,
-    modulos: componerModulos({ pool: base.pool, configuracion: leerConfiguracionDeLosModulos({}) }),
+    modulos: componerModulos({ pool: base.poolApp, configuracion: leerConfiguracionDeLosModulos({}) }),
   });
   app.addHook("onRoute", (ruta) => void montadas.push(ruta));
   await app.ready();
@@ -218,7 +219,7 @@ describe("la API solo monta el módulo de exportación (ADR 0016)", () => {
     solo.addHook("onRoute", (ruta) => void delModulo.push(`${ruta.method} ${ruta.url}`));
     solo.register(
       crearPluginDeExportacion({
-        db: base.db as never,
+        db: base.dbApp as never,
         almacen: { existe: async () => false, urlFirmada: async () => "" },
       }),
     );
