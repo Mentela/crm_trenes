@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { type Kysely, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import { conCargos } from "@crm/identidad/pruebas";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -90,8 +91,10 @@ async function sucesoParaCerrar(usuario: Usuario, opciones: { presentar?: boolea
     pedir(usuario, "POST", `/sucesos/${id}/expediente/documentos`, { tipo: "informe_incidente", contenido: {} }),
     201,
   );
+  // El informe /05 lo firma quien ocupa el cargo de Referente de SO (ADR 0013, T1-91).
+  const referente = conCargos(usuario, { cargo: "referente_so" });
   await ok(
-    pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, { firmante: "referente_so", version: 1 }),
+    pedir(referente, "POST", `/sucesos/documentos/${informe.id}/firmas`, { firmante: "referente_so", version: 1 }),
     201,
   );
   if (opciones.presentar !== false) {
