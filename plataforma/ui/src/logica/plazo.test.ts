@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estadoDePlazo, formatearDuracion } from "./plazo.ts";
+import { estadoDePlazo, formatearDuracion, gruposDeCifra } from "./plazo.ts";
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -113,5 +113,22 @@ describe("estadoDePlazo", () => {
 
   it("rechaza un plazo que vence antes de empezar", () => {
     expect(() => estadoDePlazo({ inicio: vence, vence: inicio }, inicio)).toThrow(/vence antes de empezar/);
+  });
+});
+
+// T1-215: la cifra parte entre grupos en el reloj compacto, nunca entre el número y su unidad.
+describe("gruposDeCifra", () => {
+  it("junta cada número con su unidad", () => {
+    expect(gruposDeCifra("2 h 15 min")).toEqual(["2 h", "15 min"]);
+    expect(gruposDeCifra("2 d 4 h")).toEqual(["2 d", "4 h"]);
+    expect(gruposDeCifra("45 min")).toEqual(["45 min"]);
+  });
+  it("deja la fecha y la hora de un plazo cumplido como dos grupos", () => {
+    expect(gruposDeCifra("02/01 09:07")).toEqual(["02/01", "09:07"]);
+  });
+  it("unidos con un espacio común devuelven la cifra tal cual", () => {
+    for (const cifra of ["3 h", "2 h 15 min", "2 d 4 h", "02/01 09:07"]) {
+      expect(gruposDeCifra(cifra).join(" ")).toBe(cifra);
+    }
   });
 });

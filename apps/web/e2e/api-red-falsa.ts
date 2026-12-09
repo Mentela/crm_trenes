@@ -5,8 +5,9 @@ import type { Page, Route } from "@playwright/test";
 // contra la base en `modulos/red-ferroviaria/src/http/`. Lo que importa acá es el lado de la web: que el selector de
 // alcance y las páginas de la red pidan lo que corresponde, con el token, y muestren lo que responde.
 //
-// También atiende la capa de la concesión, las importaciones con su informe y los listados para relevar del mapa y del
-// informe de carga (T1-64), filtrados por las líneas del token y por la línea pedida.
+// También atiende la situación de los tramos de un ramal (`GET /red/situaciones`, T1-101 y T1-170), la capa de la
+// concesión, las importaciones con su informe y los listados para relevar del mapa y del informe de carga (T1-64),
+// filtrados por las líneas del token y por la línea pedida.
 //
 // Como la API real, `GET /red/ramales` filtra por los claims `lineas` y `ramales` del token, comparando el id tal cual
 // (`condicionDeAlcance` de @crm/db). Las respuestas tienen la forma de los esquemas de
@@ -36,6 +37,19 @@ const LARGO_KM: Record<string, number> = { c3: 40, f1: 25, u1: 30 };
 
 const VIGENCIA = "2020-01-01";
 
+/**
+ * El ramal C6 de Belgrano, de prueba (T1-170), solo con `conRamalDeTramosCortos()`: dos tramos de menos de 100 m entre
+ * dos largos y un hueco sin tramo concesionado del km 8,140 al 10,000, para probar que la tira no se pisa ni se sale.
+ * Cada tramo con la situación que le da GET /red/situaciones; el último no tiene situación registrada (`null`).
+ */
+const RAMAL_DE_TRAMOS_CORTOS: Ramal = { id: "c6", nombre: "C6" };
+const TRAMOS_DE_C6: readonly { sufijo: string; kmDesde: number; kmHasta: number; situacion: string | null }[] = [
+  { sufijo: "t1", kmDesde: 0, kmHasta: 8, situacion: "en-operacion" },
+  { sufijo: "t2", kmDesde: 8, kmHasta: 8.06, situacion: "a-la-demanda" },
+  { sufijo: "t3", kmDesde: 8.06, kmHasta: 8.14, situacion: "sin-operacion" },
+  { sufijo: "t4", kmDesde: 10, kmHasta: 20, situacion: null },
+];
+
 /** Los claims del token (sin verificar la firma: eso lo hace la API real). */
 function claimsDe(autorizacion: string | null): { lineas: string[] | string; ramales: string[] | string } | null {
   const token = autorizacion?.replace(/^Bearer /, "");
@@ -48,25 +62,63 @@ function claimsDe(autorizacion: string | null): { lineas: string[] | string; ram
 
 const permite = (ambito: string[] | string, valor: string) => ambito === SIN_RESTRICCION || ambito.includes(valor);
 
-const tramoDe = (linea: string, ramal: string) => ({
-  tramoId: `${ramal}-tramo`,
-  versionId: `${ramal}-v1`,
+/** El F1 sintético no opera (REQ-RED-005): el mapa lo pinta en rojo cortado y la tabla lo dice en palabras. */
+const NO_OPERA = new Set(["f1"]);
+
+type TramoSintetico = { tramoId: string; kmDesde: number; kmHasta: number; situacion: string | null };
+
+/** Los tramos de un ramal en el orden de sus km: un solo tramo desde el km 0, salvo el C6 de prueba. */
+function tramosSinteticosDe(ramal: string): TramoSintetico[] {
+  if (ramal === RAMAL_DE_TRAMOS_CORTOS.id) {
+    return TRAMOS_DE_C6.map(({ sufijo, ...t }) => ({ tramoId: `${ramal}-${sufijo}`, ...t }));
+  }
+  const situacion = NO_OPERA.has(ramal) ? "sin-operacion" : "en-operacion";
+  return [{ tramoId: `${ramal}-tramo`, kmDesde: 0, kmHasta: LARGO_KM[ramal] ?? 10, situacion }];
+}
+
+/** Un tramo con la forma de `GET /red/tramos`. */
+const tramoDe = (linea: string, ramal: string, t: TramoSintetico) => ({
+  tramoId: t.tramoId,
+  versionId: `${t.tramoId}-v1`,
   linea,
   ramal,
-  kmDesde: 0,
-  kmHasta: LARGO_KM[ramal] ?? 10,
+  kmDesde: t.kmDesde,
+  kmHasta: t.kmHasta,
   origen: { tipo: "anexo-i", linea, pagina: 22, fila: 3 },
   vigenteDesde: VIGENCIA,
   vigenteHasta: null,
   cambio: null,
 });
 
+/** La situación de un tramo con la forma de las de `GET /red/situaciones` (y de la ficha); nula si no tiene. */
+const situacionDe = (linea: string, ramal: string, t: TramoSintetico) =>
+  t.situacion === null
+    ? null
+    : {
+        situacionId: `${t.tramoId}-s1`,
+        tramoId: t.tramoId,
+        linea,
+        ramal,
+        situacion: t.situacion,
+        causa: "Anexo I del PBCP",
+        habilitacion: null,
+        vigenteDesde: VIGENCIA,
+        vigenteHasta: null,
+      };
+
+/** `GET /red/situaciones`: una por tramo con situación cargada, en el orden de los tramos por km (`situacionesDelRamal`). */
+const situacionesDe = (linea: string, ramal: string, fecha: string) => ({
+  fecha,
+  ramal,
+  situaciones: tramosSinteticosDe(ramal).flatMap((t) => situacionDe(linea, ramal, t) ?? []),
+});
+
 /** La ficha de una ubicación: el tramo, su situación y lo cercano (una estación, un PaN y una OdA del ramal). */
 function fichaDe(linea: string, ramal: string, km: number, fecha: string, distanciaKm: number) {
-  const tramo = tramoDe(linea, ramal);
-  const dentro = km >= tramo.kmDesde && km <= tramo.kmHasta;
+  const sintetico = tramosSinteticosDe(ramal).find((t) => km >= t.kmDesde && km <= t.kmHasta);
+  const tramo = sintetico ? tramoDe(linea, ramal, sintetico) : null;
   const cerca = (kmDelElemento: number) => Math.abs(kmDelElemento - km) <= distanciaKm;
-  const responsable = {
+  const responsable = tramo && {
     porDefecto: true,
     responsableId: null,
     empresa: "concesionaria",
@@ -84,22 +136,10 @@ function fichaDe(linea: string, ramal: string, km: number, fecha: string, distan
     fecha,
     distanciaKm,
     proyeccion: null,
-    dentro,
-    tramo: dentro ? tramo : null,
-    situacion: dentro
-      ? {
-          situacionId: `${ramal}-s1`,
-          tramoId: tramo.tramoId,
-          linea,
-          ramal,
-          situacion: "en-operacion",
-          causa: "Anexo I del PBCP",
-          habilitacion: null,
-          vigenteDesde: VIGENCIA,
-          vigenteHasta: null,
-        }
-      : null,
-    responsables: dentro ? { mantenimiento: responsable, circulacion: responsable } : null,
+    dentro: tramo !== null,
+    tramo,
+    situacion: sintetico ? situacionDe(linea, ramal, sintetico) : null,
+    responsables: responsable ? { mantenimiento: responsable, circulacion: responsable } : null,
     clase: "sin dato",
     velocidad: "sin dato",
     cargaPorEje: "sin dato",
@@ -156,19 +196,18 @@ const EJE: Record<string, [number, number][]> = {
   ],
 };
 
-/** El F1 sintético no opera (REQ-RED-005): el mapa lo pinta en rojo cortado y la tabla lo dice en palabras. */
-const NO_OPERA = new Set(["f1"]);
-
 function capaDe(lineas: readonly Linea[], fecha: string) {
   const tramos = lineas.flatMap((l) =>
-    l.ramales.map((r) => ({
-      tramoId: `${r.id}-tramo`,
-      linea: l.codigo,
-      ramal: r.id,
-      kmDesde: 0,
-      kmHasta: LARGO_KM[r.id] ?? 10,
-      operativo: !NO_OPERA.has(r.id),
-    })),
+    l.ramales.flatMap((r) =>
+      tramosSinteticosDe(r.id).map((t) => ({
+        tramoId: t.tramoId,
+        linea: l.codigo,
+        ramal: r.id,
+        kmDesde: t.kmDesde,
+        kmHasta: t.kmHasta,
+        operativo: t.situacion !== "sin-operacion",
+      })),
+    ),
   );
   return {
     type: "FeatureCollection",
@@ -291,12 +330,25 @@ export class ApiDeRedFalsa {
   falla: number | null = null;
   /** Mientras es un número, `GET /red/capa` responde ese estado de error (el mapa no tiene datos). */
   fallaLaCapa: number | null = null;
+  /** La red que sirve: la sintética, más el ramal C6 de prueba con `conRamalDeTramosCortos()`. */
+  private red: readonly Linea[] = RED;
 
   constructor(
     private readonly page: Page,
     /** El access token de la sesión: la API de prueba rechaza con 401 lo que llegue sin él, como la real. */
     private readonly token: string,
   ) {}
+
+  /**
+   * Suma a Belgrano el ramal C6 de prueba, con tramos de menos de 100 m y un hueco (T1-170). Va aparte para no cambiar
+   * lo que ven los demás journeys (las opciones del selector y la capa del mapa).
+   */
+  conRamalDeTramosCortos(): this {
+    this.red = RED.map((l) =>
+      l.codigo === "belgrano" ? { ...l, ramales: [...l.ramales, RAMAL_DE_TRAMOS_CORTOS] } : l,
+    );
+    return this;
+  }
 
   async instalar(): Promise<this> {
     await this.page.route("**/api/red/**", (route) => this.atender(route));
@@ -313,7 +365,8 @@ export class ApiDeRedFalsa {
     const claims = claimsDe(autorizacion);
     if (!claims) return problema(route, 401, "No autenticado");
     // Los ramales que el token deja ver, con su línea.
-    const lineas = RED.filter((l) => permite(claims.lineas, l.codigo))
+    const lineas = this.red
+      .filter((l) => permite(claims.lineas, l.codigo))
       .map((l) => ({ ...l, ramales: l.ramales.filter((r) => permite(claims.ramales, r.id)) }))
       .filter((l) => l.ramales.length > 0);
     const lineaDe = (ramal: string) => lineas.find((l) => l.ramales.some((r) => r.id === ramal))?.codigo;
@@ -358,8 +411,10 @@ export class ApiDeRedFalsa {
     if (!linea) return problema(route, 404, "No está en la red, o es de un ramal fuera de tu alcance.");
     const fecha = p.get("fecha") ?? "";
     if (ruta === "/red/tramos") {
-      return route.fulfill({ json: { fecha, tramos: [tramoDe(linea, ramal)], siguiente: null } });
+      const tramos = tramosSinteticosDe(ramal).map((t) => tramoDe(linea, ramal, t));
+      return route.fulfill({ json: { fecha, tramos, siguiente: null } });
     }
+    if (ruta === "/red/situaciones") return route.fulfill({ json: situacionesDe(linea, ramal, fecha) });
     if (ruta === "/red/ficha") {
       const ficha = fichaDe(linea, ramal, Number(p.get("km")), fecha, Number(p.get("distanciaKm") ?? 1));
       return route.fulfill({ json: ficha });
