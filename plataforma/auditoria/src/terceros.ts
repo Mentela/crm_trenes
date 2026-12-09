@@ -39,6 +39,14 @@ export const ROL_DE_VERIFICACION_PARA_TERCEROS = "cnrt";
  */
 export const TOPE_DE_VERIFICACION_PARA_TERCEROS = { llamadas: 10, ventanaSegundos: 3600 } as const;
 
+/**
+ * Verificaciones que corren a la vez en este proceso, cada una con una conexión del pool que recibe (el de la API,
+ * `crearPool`, `max: 10`). Las demás esperan en memoria, sin tomar conexión: un recorrido de toda la cadena tarda
+ * minutos y, si esperaran con la conexión tomada, ninguna otra ruta de la API la conseguiría. Tiene que ser menor que
+ * el `max` del pool.
+ */
+export const VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS = 2;
+
 /** Acciones con las que se audita cada llamada; la cuenta del tope suma `aceptada` y `rechazada`. */
 export const ACCIONES_DE_VERIFICACION_PARA_TERCEROS = {
   aceptada: "verificar-cadena",
@@ -139,43 +147,87 @@ export async function verificarParaTerceros<E>(
   const registrar = (trx: Transaction<E>, accion: string, despues: Record<string, unknown>) =>
     auditar(trx, { actor, accion, recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS, antes: null, despues });
 
+  // Primero en la cola del usuario y en un turno del proceso, sin conexión; recién después se abre la transacción. El
+  // candado de la base sigue haciendo falta para pedidos del mismo usuario que llegan a otro proceso de la API.
   // READ COMMITTED: la cuenta, tomada después del candado, ve las llamadas que el anterior ya confirmó.
-  const salida = await db
-    .transaction()
-    .setIsolationLevel("read committed")
-    .execute(async (trx) => {
-      await sql`select pg_advisory_xact_lock(hashtextextended(${`auditoria.verificacion-para-terceros/${usuario.id}`}, 0))`.execute(
-        trx,
-      );
-      const { llamadas, limitadas } = await contar(trx, actor);
-      if (llamadas >= TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas) {
-        if (limitadas === 0) {
-          await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.limitada, {
+  const salida = await enColaDelUsuario(usuario.id, () =>
+    conTurno(() =>
+      db
+        .transaction()
+        .setIsolationLevel("read committed")
+        .execute(async (trx) => {
+          await sql`select pg_advisory_xact_lock(hashtextextended(${`auditoria.verificacion-para-terceros/${usuario.id}`}, 0))`.execute(
+            trx,
+          );
+          const { llamadas, limitadas } = await contar(trx, actor);
+          if (llamadas >= TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas) {
+            if (limitadas === 0) {
+              await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.limitada, {
+                autoridad,
+                motivo: "tope de verificaciones superado",
+              });
+            }
+            return { tipo: "limitada" } as const;
+          }
+          if (!usuario.roles.includes(ROL_DE_VERIFICACION_PARA_TERCEROS)) {
+            await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada, {
+              autoridad,
+              motivo: `falta el rol ${ROL_DE_VERIFICACION_PARA_TERCEROS}`,
+            });
+            return { tipo: "rechazada" } as const;
+          }
+          const resultado = await recorrer(trx, hasta, lote, anclajes);
+          await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada, {
             autoridad,
-            motivo: "tope de verificaciones superado",
+            hasta: resultado.hasta,
+            resultado,
           });
-        }
-        return { tipo: "limitada" } as const;
-      }
-      if (!usuario.roles.includes(ROL_DE_VERIFICACION_PARA_TERCEROS)) {
-        await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada, {
-          autoridad,
-          motivo: `falta el rol ${ROL_DE_VERIFICACION_PARA_TERCEROS}`,
-        });
-        return { tipo: "rechazada" } as const;
-      }
-      const resultado = await recorrer(trx, hasta, lote, anclajes);
-      await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada, {
-        autoridad,
-        hasta: resultado.hasta,
-        resultado,
-      });
-      return { tipo: "aceptada", resultado } as const;
-    });
+          return { tipo: "aceptada", resultado } as const;
+        }),
+    ),
+  );
 
   if (salida.tipo === "limitada") throw demasiadas();
   if (salida.tipo === "rechazada") throw prohibido("La verificación de la cadena es solo para la CNRT");
   return salida.resultado;
+}
+
+/** Pedidos del mismo usuario en este proceso: cada uno espera al anterior en memoria, sin tomar una conexión. */
+const colasPorUsuario = new Map<string, Promise<unknown>>();
+
+async function enColaDelUsuario<T>(id: string, tarea: () => Promise<T>): Promise<T> {
+  const anterior = colasPorUsuario.get(id) ?? Promise.resolve();
+  const esta = anterior.then(tarea, tarea);
+  const fin = esta.then(
+    () => undefined,
+    () => undefined,
+  );
+  colasPorUsuario.set(id, fin);
+  try {
+    return await esta;
+  } finally {
+    if (colasPorUsuario.get(id) === fin) colasPorUsuario.delete(id);
+  }
+}
+
+/** Turnos del proceso: a lo sumo `VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS` verificaciones con conexión a la vez. */
+let enCurso = 0;
+const esperando: (() => void)[] = [];
+
+async function conTurno<T>(tarea: () => Promise<T>): Promise<T> {
+  if (enCurso >= VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS) {
+    await new Promise<void>((listo) => esperando.push(listo));
+  } else {
+    enCurso++;
+  }
+  try {
+    return await tarea();
+  } finally {
+    // El turno pasa directo al siguiente que espera; si no hay ninguno, se libera.
+    const siguiente = esperando.shift();
+    if (siguiente) siguiente();
+    else enCurso--;
+  }
 }
 
 /** Llamadas del actor en la ventana (aceptadas y rechazadas) y si ya se auditó un 429 en ella. Usa `registro_actor`. */

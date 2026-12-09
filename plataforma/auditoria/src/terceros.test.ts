@@ -394,3 +394,40 @@ describe("verificarParaTerceros: tope de llamadas", () => {
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
   });
 });
+
+describe("verificarParaTerceros: el pool compartido", () => {
+  it("REQ-PLA-003: pedidos en paralelo no toman todo el pool mientras dura un recorrido: una consulta ajena no espera", async () => {
+    // El pool de la API es chico (`crearPool`, max 10); acá, 3. Con lote 1 cada recorrido son cientos de lecturas.
+    const base = await crearBaseDePrueba();
+    abiertas.push(base);
+    await base.migrar([{ esquema: "auditoria", carpeta }]);
+    for (let i = 0; i < 150; i++) {
+      await auditar(base.dbApp, {
+        actor: "usuario:ana",
+        accion: "modificar",
+        recurso: "sucesos.suceso/S-1",
+        antes: null,
+        despues: { i },
+      });
+    }
+    const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
+    abiertas.push({ cerrar: () => db.destroy() });
+    const a = usuario();
+    const b = usuario();
+    let terminadas = 0;
+    const pedidos = [a, b].flatMap((quien) =>
+      Array.from({ length: 6 }, () =>
+        verificarParaTerceros(db, quien, {}, { lote: 1 }).finally(() => {
+          terminadas++;
+        }),
+      ),
+    );
+    await new Promise((listo) => setTimeout(listo, 50));
+    await sql`select 1`.execute(db);
+    const pendientesAlResponder = pedidos.length - terminadas;
+    const resultados = await Promise.all(pedidos);
+    for (const r of resultados) expect(r).toMatchObject({ estado: "integra" });
+    // La consulta ajena consiguió conexión sin esperar a que se vaciara la cola de verificaciones.
+    expect(pendientesAlResponder).toBeGreaterThanOrEqual(pedidos.length - 2);
+  });
+});
