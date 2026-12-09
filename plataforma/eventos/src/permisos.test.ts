@@ -1,6 +1,9 @@
-// Permisos de crm_app sobre el esquema eventos (ADR 0011; T1-227). La aplicación publica en el outbox dentro de la
-// transacción del caso de uso (ADR 0003) y no necesita nada más: el despachador del worker lee y marca el outbox y
-// maneja recepciones, suscripciones (con el secreto HMAC) y entregas con su propia credencial.
+// Permisos de crm_app sobre el esquema eventos (ADR 0011; ADR 0003; T1-227), con la base migrada como crm_migrador y
+// atendida como crm_app (`base.dbApp`, `base.poolApp`). Verifica que `publicar`, dentro de la transacción del caso de
+// uso, confirma (y revertida no deja nada) con solo USAGE en el esquema e INSERT sobre las columnas que inserta; que
+// crm_app no puede insertar un evento ya despachado (`despachado_en`) ni con otra fecha de publicación; y que todo lo
+// demás sobre el outbox, `recepciones`, `suscripciones` y `entregas` le da 42501. Esto último es lo que hoy deja al
+// despachador del worker sin permisos como crm_app: va en otra tarea (Notas de T1-227).
 import path from "node:path";
 import { enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -59,7 +62,53 @@ describe("permisos de crm_app sobre eventos", () => {
     expect(await filasComoDueno(id)).toEqual([]);
   });
 
+  it("REQ-PLA-004: como crm_app, publicar con fecha del hecho y rutas reservadas usa solo las columnas otorgadas", async () => {
+    // Todas las columnas que `publicar` inserta, en un caso de uso con varios eventos en la misma transacción.
+    const ocurrido = new Date("2026-12-01T10:00:00Z");
+    const [primero, segundo] = await enTransaccion(app, async (trx) => [
+      await publicar(trx, {
+        tipo: "sucesos.suceso-registrado",
+        version: 2,
+        ocurrido,
+        datos: { sucesoId: "suc_app_3", denunciante: { dni: "30111222" } },
+        reservados: ["denunciante.dni"],
+      }),
+      await publicar(trx, { tipo: "sucesos.suceso-cerrado", version: 1, datos: { sucesoId: "suc_app_3" } }),
+    ]);
+
+    const filas = await base.db
+      .selectFrom("eventos.outbox")
+      .select(["id", "version", "ocurrido", "reservados", "despachado_en"])
+      .where("id", "in", [primero.id, segundo.id])
+      .orderBy("seq")
+      .execute();
+    expect(filas).toEqual([
+      { id: primero.id, version: 2, ocurrido, reservados: ["denunciante.dni"], despachado_en: null },
+      { id: segundo.id, version: 1, ocurrido: segundo.ocurrido, reservados: [], despachado_en: null },
+    ]);
+  });
+
+  it("REQ-PLA-004: como crm_app, el insert normal en el outbox anda", async () => {
+    await base.poolApp.query(
+      `insert into eventos.outbox (id, tipo, version, ocurrido, datos, reservados)
+       values ('evt_app_directo', 'sucesos.suceso-registrado', 1, now(), '{}', '{}')`,
+    );
+    expect(await filasComoDueno("evt_app_directo")).toEqual([
+      { id: "evt_app_directo", tipo: "sucesos.suceso-registrado", datos: {} },
+    ]);
+  });
+
   it.each([
+    [
+      "insert de un evento ya despachado (despachado_en)",
+      `insert into eventos.outbox (id, tipo, version, ocurrido, datos, despachado_en)
+       values ('evt_despachado', 'sucesos.suceso-registrado', 1, now(), '{}', now())`,
+    ],
+    [
+      "insert con otra fecha de publicación (publicado_en)",
+      `insert into eventos.outbox (id, tipo, version, ocurrido, datos, publicado_en)
+       values ('evt_publicado', 'sucesos.suceso-registrado', 1, now(), '{}', now() - interval '1 day')`,
+    ],
     ["select en outbox", "select * from eventos.outbox"],
     ["update en outbox", "update eventos.outbox set despachado_en = now()"],
     ["delete en outbox", "delete from eventos.outbox"],
@@ -83,11 +132,21 @@ describe("permisos de crm_app sobre eventos", () => {
     expect(await codigoDe(base.poolApp.query(sentencia)), sentencia).toBe("42501");
   });
 
-  it("REQ-PLA-004: el catálogo muestra USAGE en el esquema e INSERT en el outbox, y nada más sobre el outbox", async () => {
+  it("REQ-PLA-004: el catálogo muestra USAGE en el esquema e INSERT por columna en el outbox, y nada más sobre el outbox", async () => {
     const { rows } = await sql<Record<string, boolean>>`
       select has_schema_privilege('crm_app', 'eventos', 'USAGE') as usage_esquema,
              has_schema_privilege('crm_app', 'eventos', 'CREATE') as create_esquema,
-             has_table_privilege('crm_app', 'eventos.outbox', 'INSERT') as insertar,
+             has_table_privilege('crm_app', 'eventos.outbox', 'INSERT') as insertar_tabla,
+             has_column_privilege('crm_app', 'eventos.outbox', 'id', 'INSERT') as insertar_id,
+             has_column_privilege('crm_app', 'eventos.outbox', 'tipo', 'INSERT') as insertar_tipo,
+             has_column_privilege('crm_app', 'eventos.outbox', 'version', 'INSERT') as insertar_version,
+             has_column_privilege('crm_app', 'eventos.outbox', 'ocurrido', 'INSERT') as insertar_ocurrido,
+             has_column_privilege('crm_app', 'eventos.outbox', 'datos', 'INSERT') as insertar_datos,
+             has_column_privilege('crm_app', 'eventos.outbox', 'reservados', 'INSERT') as insertar_reservados,
+             has_column_privilege('crm_app', 'eventos.outbox', 'despachado_en', 'INSERT') as insertar_despachado_en,
+             has_column_privilege('crm_app', 'eventos.outbox', 'publicado_en', 'INSERT') as insertar_publicado_en,
+             has_column_privilege('crm_app', 'eventos.outbox', 'seq', 'INSERT') as insertar_seq,
+             has_any_column_privilege('crm_app', 'eventos.outbox', 'UPDATE') as actualizar_alguna_columna,
              has_table_privilege('crm_app', 'eventos.outbox', 'SELECT') as leer,
              has_table_privilege('crm_app', 'eventos.outbox', 'UPDATE') as actualizar,
              has_table_privilege('crm_app', 'eventos.outbox', 'DELETE') as borrar,
@@ -99,7 +158,18 @@ describe("permisos de crm_app sobre eventos", () => {
     expect(rows[0]).toEqual({
       usage_esquema: true,
       create_esquema: false,
-      insertar: true,
+      // INSERT solo por columna: las que usa `publicar`, sin las del despacho ni las que pone la base.
+      insertar_tabla: false,
+      insertar_id: true,
+      insertar_tipo: true,
+      insertar_version: true,
+      insertar_ocurrido: true,
+      insertar_datos: true,
+      insertar_reservados: true,
+      insertar_despachado_en: false,
+      insertar_publicado_en: false,
+      insertar_seq: false,
+      actualizar_alguna_columna: false,
       leer: false,
       actualizar: false,
       borrar: false,
