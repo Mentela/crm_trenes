@@ -231,6 +231,22 @@ describe("leer", () => {
     expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
   });
 
+  // Una versión vacía es un dato roto del llamador, no un archivo que no está: sin la validación, GetObject recibiría
+  // un VersionId vacío.
+  it.each(["", "  "])("REQ-PLA-011: con la versión %j, lanza version-invalida y no lee", async (version) => {
+    const guardado = await almacen.subir({
+      clave: clave(`leer-version-vacia-${version.length}.pdf`),
+      tipo: "application/pdf",
+      contenido: pdf("con versión real"),
+    });
+
+    const error = await errorDe(almacen.leer({ clave: guardado.clave, version }));
+
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+    expect((error as ErrorDeDominio).estado).toBe(400);
+  });
+
   it("un id de versión con formato inválido también es 404", async () => {
     const error = await errorDe(almacen.leer({ clave: clave("no-existe.pdf"), version: "v" }));
     expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
@@ -358,6 +374,13 @@ describe("urlFirmada", () => {
     const respuesta = await fetch(url.replace("plano-2.pdf", "plano.pdf"));
 
     expect(respuesta.status).toBe(403);
+  });
+
+  it.each(["", "  "])("REQ-PLA-011: con la versión %j, lanza version-invalida y no firma", async (version) => {
+    const error = await errorDe(almacen.urlFirmada({ clave: clave("plano.pdf"), version }));
+
+    expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+    expect((error as ErrorDeDominio).estado).toBe(400);
   });
 
   it.each([0, 3601, 1.5])("rechaza una expiración de %s segundos", async (expiraEnSegundos) => {

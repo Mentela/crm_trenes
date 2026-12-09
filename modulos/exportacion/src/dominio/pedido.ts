@@ -70,6 +70,29 @@ export type Resolutor = { usuarioId: string; empresaId: string };
 export const mismoUsuario = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
+ * El `sub` de quien pide o resuelve, con la misma regla que los `check` pedido_por_formato_de_sub y
+ * resuelto_por_formato_de_sub (db/migraciones/0003-pedido-congelado-por-estado.sql; T1-166): sin espacios al borde, en
+ * minúsculas, solo `^[a-z0-9][a-z0-9._:@-]*$` y a lo sumo 255 caracteres. El patrón ya excluye espacios y mayúsculas, y
+ * como solo admite ASCII el largo en UTF-16 es el mismo que el de `length()` en la base.
+ */
+const FORMATO_DEL_SUB = /^[a-z0-9][a-z0-9._:@-]*$/;
+export const LARGO_MAXIMO_DEL_SUB = 255;
+
+/**
+ * Técnico 9.2.6 (T1-192): un `sub` fuera de formato no identifica a una persona de la concesión de forma inequívoca, así
+ * que no pide ni resuelve: 403 antes de escribir, en vez de llegar a la base y que el `check` responda 500.
+ */
+export function validarSubDelUsuario(sub: string): void {
+  if (sub.length <= LARGO_MAXIMO_DEL_SUB && FORMATO_DEL_SUB.test(sub)) return;
+  throw new ErrorDeDominio({
+    codigo: "usuario-fuera-de-formato",
+    titulo: "El usuario no tiene un identificador válido para la exportación",
+    estado: 403,
+    detalle: `El identificador del usuario va en minúsculas, sin espacios, solo con [a-z0-9._:@-] y a lo sumo ${LARGO_MAXIMO_DEL_SUB} caracteres`,
+  });
+}
+
+/**
  * Cuatro ojos (plan/decisiones.md, 2026-11-30; técnico 9.2.6): aprueba o rechaza otra persona de la misma empresa,
  * nunca quien pidió. Un pedido de otra empresa se responde como no encontrado (contrato 7.2.10.2). El rol
  * `administracion` lo controla la ruta (ADR 0004).
