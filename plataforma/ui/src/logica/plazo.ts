@@ -45,6 +45,23 @@ export function formatearDuracion(ms: number): string {
   return `${minutos} min`;
 }
 
+const UNIDADES = new Set(["d", "h", "min"]);
+
+/**
+ * Los grupos de una cifra para mostrarla: cada número con su unidad («2 h», «15 min») o, en una fecha y hora,
+ * cada parte («02/01», «09:07»). Unidos con un espacio común devuelven la cifra tal cual, así el texto que lee
+ * el lector de pantalla no cambia; el reloj compacto parte entre grupos y nunca adentro (WCAG 2.2, 1.4.10, T1-215).
+ */
+export function gruposDeCifra(cifra: string): string[] {
+  const grupos: string[] = [];
+  for (const parte of cifra.split(" ")) {
+    const anterior = grupos.length - 1;
+    if (UNIDADES.has(parte) && anterior >= 0) grupos[anterior] = `${grupos[anterior]} ${parte}`;
+    else grupos.push(parte);
+  }
+  return grupos;
+}
+
 const acotar = (n: number) => Math.min(1, Math.max(0, n));
 
 /** El instante en que el plazo pasa a «por vencer»: el aviso que da el módulo, acotado al plazo, o el último cuarto. */
