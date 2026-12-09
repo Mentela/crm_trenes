@@ -22,7 +22,7 @@ Sin pantallas por ahora (no hay `src/web`).
 ## Montaje
 
 - `crearPluginDeExportacion({ db, almacen })` (`@crm/exportacion/http`): `db` es el Kysely de la base única, con `crm_app`; `almacen` es el puerto `AlmacenDeExportaciones` de la descarga (`existe(clave, version)` y `urlFirmada(clave, version, segundos)`), que en `apps/api` implementa el almacén de T1-125 con lo que agrega T1-164 y conecta T1-61. Opcionales: `reloj` (tests) y `segundosDeLaUrl` (300 por omisión).
-- `@crm/exportacion/worker` (solo `apps/worker`, T1-126): `suscriptores` (vacía), `tareas` (`exportacion.vencer-pedidos`) y el avance del pedido: `cargarPedidoParaExportar`, `marcarEnCurso`, `marcarListo`, `marcarFallido`, `marcarVencido` y `vencerPedidos`. El worker no recibe ni implementa el almacén de la descarga.
+- `@crm/exportacion/worker` (solo `apps/worker`, T1-126): `suscriptores` (vacía), `tareas` (`exportacion.vencer-pedidos`) y el avance del pedido: `cargarPedidoParaExportar`, `marcarEnCurso`, `marcarListo`, `marcarFallido`, `marcarVencido`, `vencerPedidos`, `fallarPedidoSinTerminar` y `fallarPedidosSinTerminar`, con `MOTIVO_EN_CURSO_SIN_TERMINAR` y los tiempos máximo y mínimo en curso. El worker no recibe ni implementa el almacén de la descarga.
 - `fuenteDeMigracionesExportacion` (`@crm/exportacion/migraciones`).
 
 ## Rutas (T1-148)
@@ -62,8 +62,11 @@ Casos de uso de `src/aplicacion/avance.ts`, que `apps/worker` llama con su `Kyse
 | `marcarListo(db, id, { clave, version, manifiesto, venceEl })` | `en-curso` → `listo` con el archivo y `venceEl` (lo calcula el trabajo con el vencimiento del almacén de T1-125) | 422 `archivo-incompleto` (falta algo, o `venceEl` no es posterior a ahora); 409 |
 | `marcarFallido(db, id, motivo)` | `aprobado` o `en-curso` → `fallido` con su motivo | 422 `motivo-obligatorio`; 409 `transicion-invalida` desde `pedido`, `rechazado`, `listo` o `vencido` (no cambia nada) |
 | `marcarVencido(db, id)` | `listo` → `vencido` si `vence_el <= ahora`, por `update` condicional; audita solo si cambió la fila. Devuelve si lo venció | Nada: si ya está vencido o no venció, termina sin auditar |
+| `fallarPedidoSinTerminar(db, id, { intentos, enCursoEn }, { tiempoMaximoMs })` | `en-curso` → `fallido` con `MOTIVO_EN_CURSO_SIN_TERMINAR` («el trabajo no terminó en el tiempo máximo») si `en_curso_en < ahora - tiempoMaximoMs` (por omisión 24 h), por `update` condicional sobre `estado = 'en-curso'` y el intento leído (`intentos` y `en_curso_en`): si un reintento lo retomó o lo terminó entre medio, no cambia. Audita `fallar` solo si cambió la fila. Devuelve si lo pasó a `fallido` (T1-222) | 500 `tiempo-maximo-invalido` si el tiempo máximo es menor que 6 h 15 min o no es finito |
 
 Tarea programada `exportacion.vencer-pedidos` (`17 3 * * *`, zona horaria por omisión del worker): barre los `listo` con `vence_el <= ahora` (en instante, no por día) y los vence uno por transacción con `marcarVencido` (actor `sistema:exportacion.vencer-pedidos`). Correrla dos veces da lo mismo; la tarea y una descarga a la vez dejan una sola transición.
+
+Después, la misma tarea barre los `en-curso` cuyo último intento (`en_curso_en`, que `marcarEnCurso` actualiza en cada intento) es anterior a `ahora - tiempoMaximoEnCursoMs` y los pasa a `fallido` uno por transacción con `fallarPedidoSinTerminar` (`fallarPedidosSinTerminar`, actor `sistema:exportacion.vencer-pedidos`, motivo `MOTIVO_EN_CURSO_SIN_TERMINAR`), en lotes de 100 y con la señal de corte (T1-222): si el proceso del worker muere en el último intento, ningún manejador pasa el pedido a `fallido`. El tiempo máximo se configura con `crearTareaDeVencimiento({ tiempoMaximoEnCursoMs })` y vale 24 h por omisión (`TIEMPO_MAXIMO_EN_CURSO_MS`): un intento dura como mucho el vencimiento del trabajo (6 h, ADR 0016) más la espera al siguiente (5 y 10 min), así que uno menor que 6 h 15 min (`TIEMPO_MINIMO_EN_CURSO_MS`) se rechaza al armar la tarea. Si el trabajo termina después, `marcarListo` falla (el pedido ya está `fallido`) y el worker borra la copia subida (T1-126). Correrla dos veces da lo mismo.
 
 ## Pedido de exportación (REQ-PLA-011)
 

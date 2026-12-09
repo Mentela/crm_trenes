@@ -8,16 +8,21 @@
 //   aprobado o en curso; el trabajo no falla un pedido ya entregado.
 // - `marcarVencido` es idempotente: un `update` condicional por estado y por vencimiento, que audita solo si cambió una
 //   fila. Lo llaman la tarea programada `exportacion.vencer-pedidos` (worker.ts) y la descarga (descarga.ts).
+// - `fallarPedidoSinTerminar` también (T1-222): pasa a `fallido` un pedido `en-curso` cuyo último intento superó el
+//   tiempo máximo, por un `update` condicional sobre el intento que leyó el barrido.
 import { auditar } from "@crm/auditoria";
-import { enTransaccion, type Kysely, type Transaction } from "@crm/db";
+import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { TablasDeExportacion } from "../db/esquema.ts";
 import {
   type EntradaDeArchivoListo,
+  MOTIVO_EN_CURSO_SIN_TERMINAR,
   motivoParaNoExportar,
   PedidoNoExportable,
+  TIEMPO_MAXIMO_EN_CURSO_MS,
   validarArchivoListo,
   validarMotivoDeFalla,
+  validarTiempoMaximoEnCurso,
 } from "../dominio/avance.ts";
 import { type EstadoDelPedido, validarTransicion } from "../dominio/pedido.ts";
 
@@ -297,4 +302,105 @@ export async function vencerPedidos(
     despuesDe = lote.at(-1)?.id ?? null;
   }
   return vencidos;
+}
+
+/** El intento en curso que leyó el barrido: si un reintento lo retomó, `intentos` y `en_curso_en` ya no son estos. */
+export type IntentoLeido = { intentos: number; enCursoEn: Date };
+
+/** Opciones del barrido de pedidos en curso: el tiempo máximo desde el último intento (por omisión, 24 h). */
+export type OpcionesDelTiempoMaximo = { tiempoMaximoMs?: number };
+
+const limiteDelIntento = (ahora: Date, opciones: OpcionesDelTiempoMaximo) =>
+  new Date(ahora.getTime() - validarTiempoMaximoEnCurso(opciones.tiempoMaximoMs ?? TIEMPO_MAXIMO_EN_CURSO_MS));
+
+/**
+ * Técnico 9.2.6 y ADR 0016 (T1-222): si el proceso del worker muere en el último intento, ningún manejador pasa el
+ * pedido a `fallido` y queda `en-curso` para siempre. Esto lo pasa a `fallido` con `MOTIVO_EN_CURSO_SIN_TERMINAR` si su
+ * último intento (`en_curso_en`) es anterior a `ahora - tiempoMaximo`, en su transacción auditada.
+ *
+ * El `update` es condicional sobre `estado = 'en-curso'` y el intento leído (`intentos` y `en_curso_en`, que
+ * `marcarEnCurso` cambia en cada reintento): si un reintento lo retomó o lo terminó entre la lectura y el update, no se
+ * toca y no se audita. `en_curso_en` se compara truncado a milisegundos, la precisión de la `Date` leída. Devuelve si
+ * lo pasó a `fallido`. Si el trabajo termina después, `marcarListo` falla (ya está `fallido`) y el worker borra la
+ * copia subida (T1-126).
+ */
+export async function fallarPedidoSinTerminar(
+  db: BaseDelPedido,
+  pedidoId: string,
+  leido: IntentoLeido,
+  opciones: OpcionesDelAvance & OpcionesDelTiempoMaximo = {},
+): Promise<boolean> {
+  const ahora = ahoraDe(opciones);
+  const limite = limiteDelIntento(ahora, opciones);
+  if (!UUID.test(pedidoId)) return false;
+  return enTransaccion(db, async (trx) => {
+    const fallido = await trx
+      .updateTable("exportacion.pedidos")
+      .set({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR, fallido_en: ahora })
+      .where("id", "=", pedidoId)
+      .where("estado", "=", "en-curso")
+      .where("intentos", "=", leido.intentos)
+      .where(sql<Date>`date_trunc('milliseconds', en_curso_en)`, "=", leido.enCursoEn)
+      .where("en_curso_en", "<", limite)
+      .returning(["id", "empresa_id", "intentos", "en_curso_en"])
+      .executeTakeFirst();
+    if (!fallido) return false;
+    await auditar<TablasDeExportacion>(trx, {
+      actor: actorDe(opciones),
+      accion: "fallar",
+      recurso: recursoDeAuditoria(fallido.id),
+      antes: {
+        estado: "en-curso",
+        intentos: fallido.intentos,
+        enCursoEn: fallido.en_curso_en?.toISOString() ?? null,
+      },
+      despues: {
+        pedidoId: fallido.id,
+        empresaId: fallido.empresa_id,
+        estado: "fallido",
+        motivoDeFalla: MOTIVO_EN_CURSO_SIN_TERMINAR,
+      },
+    });
+    return true;
+  });
+}
+
+/**
+ * Barrido de `exportacion.vencer-pedidos` para los pedidos `en-curso` cuyo último intento es anterior a
+ * `ahora - tiempoMaximo` (T1-222): cada uno en su transacción auditada (`fallarPedidoSinTerminar`, actor
+ * `ACTOR_DEL_VENCIMIENTO`), en lotes y con la señal de corte, como `vencerPedidos`. Devuelve cuántos pasó a `fallido`.
+ * Correrlo dos veces da lo mismo. Un tiempo máximo menor que 6 h 15 min se rechaza antes de leer nada.
+ */
+export async function fallarPedidosSinTerminar(
+  db: Kysely<TablasDeExportacion>,
+  opciones: { reloj?: Reloj; senal?: AbortSignal } & OpcionesDelTiempoMaximo = {},
+): Promise<number> {
+  const tiempoMaximoMs = validarTiempoMaximoEnCurso(opciones.tiempoMaximoMs ?? TIEMPO_MAXIMO_EN_CURSO_MS);
+  const ahora = (opciones.reloj ?? relojDelSistema).ahora();
+  const limite = new Date(ahora.getTime() - tiempoMaximoMs);
+  const reloj: Reloj = { ahora: () => ahora };
+  let fallidos = 0;
+  let despuesDe: string | null = null;
+  for (;;) {
+    if (opciones.senal?.aborted) break;
+    let consulta = db
+      .selectFrom("exportacion.pedidos")
+      .select(["id", "intentos", "en_curso_en"])
+      .where("estado", "=", "en-curso")
+      .where("en_curso_en", "<", limite)
+      .orderBy("id")
+      .limit(LOTE_DEL_BARRIDO);
+    if (despuesDe !== null) consulta = consulta.where("id", ">", despuesDe);
+    const lote = await consulta.execute();
+    for (const { id, intentos, en_curso_en } of lote) {
+      if (opciones.senal?.aborted) break;
+      if (en_curso_en === null) continue;
+      const leido = { intentos, enCursoEn: en_curso_en };
+      const opcionesDelPedido = { reloj, actor: ACTOR_DEL_VENCIMIENTO, tiempoMaximoMs };
+      if (await fallarPedidoSinTerminar(db, id, leido, opcionesDelPedido)) fallidos++;
+    }
+    if (lote.length < LOTE_DEL_BARRIDO) break;
+    despuesDe = lote.at(-1)?.id ?? null;
+  }
+  return fallidos;
 }

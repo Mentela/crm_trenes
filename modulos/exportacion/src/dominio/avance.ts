@@ -10,6 +10,45 @@ import { type EstadoDelPedido, mismoUsuario } from "./pedido.ts";
 /** Motivo de la falla cuando el archivo falta antes de vencer: el único con el que `listo` pasa a `fallido`. */
 export const MOTIVO_ARCHIVO_NO_DISPONIBLE = "archivo-no-disponible";
 
+/**
+ * Motivo de la falla cuando el pedido quedó `en-curso` más del tiempo máximo (T1-222): el proceso del worker murió en
+ * el último intento y ningún manejador lo pasó a `fallido`. Distinto de «venció el trabajo» y de «reintentos agotados»,
+ * que sí escribe el worker.
+ */
+export const MOTIVO_EN_CURSO_SIN_TERMINAR = "el trabajo no terminó en el tiempo máximo";
+
+const MINUTO_MS = 60 * 1000;
+const HORA_MS = 60 * MINUTO_MS;
+
+/**
+ * Lo que dura como mucho un intento del trabajo `exportacion.completa` más la espera hasta el siguiente (ADR 0016; el
+ * módulo no importa `apps/worker`, así que los números van escritos con su cita): el vencimiento del trabajo, 6 h
+ * (`VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600` de `apps/worker/src/exportacion/exportacionCompleta.ts`), más la espera
+ * entre reintentos, 5 min y 10 min con espera exponencial (`ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300`, dos reintentos).
+ * Un tiempo máximo menor marcaría un pedido que todavía reintenta: se rechaza.
+ */
+export const TIEMPO_MINIMO_EN_CURSO_MS = 6 * HORA_MS + 15 * MINUTO_MS;
+
+/**
+ * Tiempo máximo por omisión desde el último intento (`en_curso_en`) hasta que el barrido diario pasa el pedido a
+ * `fallido`: 24 h, holgado sobre el mínimo de 6 h 15 min (`TIEMPO_MINIMO_EN_CURSO_MS`) para no marcar un pedido que
+ * todavía reintenta.
+ */
+export const TIEMPO_MAXIMO_EN_CURSO_MS = 24 * HORA_MS;
+
+/** El tiempo máximo configurado: un número finito de milisegundos, no menor que el mínimo (si no, error al armarlo). */
+export function validarTiempoMaximoEnCurso(valor: unknown): number {
+  if (typeof valor !== "number" || !Number.isFinite(valor) || valor < TIEMPO_MINIMO_EN_CURSO_MS) {
+    throw new ErrorDeDominio({
+      codigo: "tiempo-maximo-invalido",
+      titulo: "El tiempo máximo de un pedido en curso es inválido",
+      estado: 500,
+      detalle: `El tiempo máximo en curso es un número de milisegundos no menor que ${TIEMPO_MINIMO_EN_CURSO_MS} (6 h 15 min): un intento dura hasta 6 h más la espera al siguiente`,
+    });
+  }
+  return valor;
+}
+
 /** Como los `check` de la tabla (0002-pedidos.sql): clave y versión hasta 1024, motivo de falla hasta 4000. */
 export const LARGO_MAXIMO_DE_CLAVE = 1024;
 export const LARGO_MAXIMO_DEL_MOTIVO_DE_FALLA = 4000;
