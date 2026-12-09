@@ -95,9 +95,13 @@ beforeAll(async () => {
   });
   await app.ready();
 
-  // El worker lee con `crm_exportacion` (ADR 0015). Su DATABASE_URL es la dueña de la base efímera, como en los tests
-  // del worker: pg-boss crea su esquema al arrancar y el despachador del outbox todavía no tiene permisos como
-  // crm_app (Notas de T1-227). Lo que se prueba como crm_app es la API.
+  // El worker lee con `crm_exportacion` (ADR 0015). Su DATABASE_URL es la dueña de la base efímera, y eso NO es lo
+  // que corre en producción: allí DATABASE_URL es crm_app (T0-41), con la que `boss.start()` falla (pg-boss no puede
+  // crear su esquema) y el despachador no puede leer ni marcar el outbox (42501, `plataforma/eventos/src/permisos.test.ts`).
+  // En producción, hoy, un pedido aprobado queda `aprobado` para siempre. Falta el rol o los grants del worker (Notas
+  // de T1-227: ADR Propuesta que extienda el 0011 y tarea en `plataforma/eventos`, todavía sin abrir); por eso
+  // REQ-PLA-011 sigue en-curso. Lo que se prueba como crm_app es la API; esta prueba pasa a `base.urlApp` (o al rol que
+  // decida ese ADR) cuando exista.
   worker = await levantarWorker({
     ...entornoDelAlmacen,
     NODE_ENV: "development",
