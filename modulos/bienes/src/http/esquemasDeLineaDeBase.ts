@@ -401,7 +401,10 @@ export const consultaDeLineaDeBase = {
 // Reclamos de la AC (REQ-BIE-007)
 
 const camposDeReclamo = {
-  fecha: textoONulo(10, "AAAA-MM-DD del reclamo de la AC"),
+  fecha: textoONulo(
+    40,
+    "AAAA-MM-DD del reclamo de la AC, o fecha y hora ISO 8601 (sin zona, hora argentina): se guarda la fecha argentina",
+  ),
   referencia: textoONulo(300, "Nota, acta o expediente de la AC"),
   descripcion: textoONulo(4000, "Qué reclama la AC sobre el bien"),
   estadoConstatado: textoONulo(

@@ -119,6 +119,28 @@ export function fechaValida(texto: string): boolean {
 export const fechaArgentina = (instante: Date) =>
   new Date(instante.getTime() - DESFASE_ARGENTINA_MS).toISOString().slice(0, 10);
 
+/** Fecha y hora ISO 8601 (con «T» o un espacio), con o sin zona: AAAA-MM-DDThh:mm[:ss[.fff]][Z|±hh:mm]. */
+const FECHA_Y_HORA = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)(Z|[+-]\d{2}:?\d{2})?$/;
+
+/**
+ * Lleva un texto a la fecha argentina AAAA-MM-DD (T1-168): una fecha queda igual; una fecha con hora y zona pasa al día
+ * que era en la Argentina en ese instante (UTC−3, sin horario de verano); sin zona, la hora se toma como argentina.
+ * Cualquier otra cosa (o una fecha u hora imposible) da `null`: no se adivina. Así una fecha con hora no cae del lado
+ * equivocado de una ventana medida en días argentinos (contrato 9.6.7: los 2 años desde la TdP).
+ */
+export function aFechaArgentina(texto: string): string | null {
+  if (fechaValida(texto)) return texto;
+  const partes = FECHA_Y_HORA.exec(texto);
+  if (!partes) return null;
+  const [, dia, hora, zona] = partes as unknown as [string, string, string, string | undefined];
+  if (!fechaValida(dia)) return null;
+  const [hh, mm] = hora.split(":").map(Number) as [number, number];
+  if (hh > 23 || mm > 59 || Number(hora.split(":")[2]?.slice(0, 2) ?? 0) > 59) return null;
+  const desfase = zona === undefined ? "-03:00" : zona === "Z" ? "Z" : zona.replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2");
+  const instante = new Date(`${dia}T${hora}${desfase}`);
+  return Number.isNaN(instante.getTime()) ? null : fechaArgentina(instante);
+}
+
 /**
  * Corte para reconstruir el inventario «tal como estaba» una fecha (REQ-BIE-001): la medianoche siguiente en la
  * Argentina, exclusive. Lo que cambió ese día ya cuenta.

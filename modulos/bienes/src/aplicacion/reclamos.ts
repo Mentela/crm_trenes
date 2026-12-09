@@ -19,7 +19,7 @@ import { exigir, type Recurso, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosReclamo, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
-import { type EstadoDeBien, fechaArgentina } from "../dominio/bienes.ts";
+import { aFechaArgentina, type EstadoDeBien, fechaArgentina } from "../dominio/bienes.ts";
 import {
   calificarReclamo,
   type DatosDeReclamo,
@@ -88,6 +88,9 @@ export type FiltroDeReclamos = {
   despuesDe?: string;
   limite?: number;
 };
+
+/** La fecha de un pedido como fecha argentina, para compararla con la guardada; si no es una fecha, tal cual. */
+const fechaPedida = (fecha: string | null) => (fecha === null ? null : (aFechaArgentina(fecha.trim()) ?? fecha));
 
 const TIPO = "ReclamoDeLaAc";
 const recurso = (id: string) => `bienes.reclamo/${id}`;
@@ -273,7 +276,8 @@ export async function editarReclamo(
     exigirSobreElReclamo(usuario, "escribir", anterior);
     if (cambios.version !== anterior.version) throw registroCambiado("el reclamo");
     const inmutables = [
-      ...(cambios.fecha !== undefined && cambios.fecha !== anterior.fecha ? ["fecha"] : []),
+      // T1-168: la misma fecha argentina escrita con hora no es un cambio.
+      ...(cambios.fecha !== undefined && fechaPedida(cambios.fecha) !== anterior.fecha ? ["fecha"] : []),
       ...(cambios.referencia !== undefined && cambios.referencia?.trim() !== anterior.referencia ? ["referencia"] : []),
       ...(cambios.estadoConstatado !== undefined && (cambios.estadoConstatado ?? null) !== anterior.estadoConstatado
         ? ["estadoConstatado"]
