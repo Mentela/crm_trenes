@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { symlinkSync, writeFileSync } from "node:fs";
+import { lstat, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -337,5 +338,122 @@ describe("exportarEsquema: determinismo y lotes", () => {
     expect(lotes.filter(([t]) => t === "sucesos").map(([, n]) => n)).toEqual([2, 2, 1]);
     expect(lotes.every(([, n]) => n <= 2)).toBe(true);
     expect(tablaDe(manifiesto, "sucesos")?.filas).toBe(5);
+  });
+});
+
+describe("exportación: el paquete no se pisa ni sigue enlaces (T1-220)", () => {
+  beforeAll(async () => {
+    await sql`
+      create schema paquete;
+      create table paquete.manifiesto (id int primary key, texto text);
+      insert into paquete.manifiesto values (1, 'no soy el manifiesto');
+      create schema enlaces;
+      create table enlaces.a_primera (id int primary key);
+      create table enlaces.b_segunda (id int primary key);
+      insert into enlaces.a_primera values (1), (2);
+      insert into enlaces.b_segunda values (1);
+    `.execute(db);
+  });
+
+  const carpetaVacia = () => mkdtemp(path.join(temporal, "vacia-"));
+
+  it("REQ-PLA-011: una tabla «manifiesto» en JSON choca con manifiesto.json y no se escribe nada", async () => {
+    const carpeta = await carpetaVacia();
+    const intento = exportarEsquemaCompleto(db, { esquema: "paquete", destino: carpeta, formato: "json" });
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    await expect(intento).rejects.toThrow(/paquete\.manifiesto/);
+    expect(await readdir(carpeta)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: una tabla «manifiesto» en JSON también choca en la exportación filtrada", async () => {
+    const carpeta = await carpetaVacia();
+    const intento = exportarEsquema(db, {
+      esquema: "paquete",
+      destino: carpeta,
+      formato: "json",
+      filtros: { manifiesto: { condicion: condicionDeAlcance(null, {}) } },
+    });
+    await expect(intento).rejects.toThrow(/paquete\.manifiesto/);
+    expect(await readdir(carpeta)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: la misma tabla en CSV se exporta: manifiesto.csv no choca con manifiesto.json", async () => {
+    const carpeta = await carpetaVacia();
+    const manifiesto = await exportarEsquemaCompleto(db, { esquema: "paquete", destino: carpeta, formato: "csv" });
+    expect(tablaDe(manifiesto, "manifiesto")).toMatchObject({ archivo: "manifiesto.csv", filas: 1 });
+    expect((await readdir(carpeta)).sort()).toEqual(["manifiesto.csv", "manifiesto.json"]);
+    expect(await verificarExportacion(carpeta)).toEqual({ valida: true, alterados: [], faltantes: [] });
+  });
+
+  it("REQ-PLA-011: un destino con un archivo da error y el archivo queda con su contenido", async () => {
+    const carpeta = await carpetaVacia();
+    await writeFile(path.join(carpeta, "a_primera.csv"), "lo que ya estaba");
+    const intento = exportarEsquemaCompleto(db, { esquema: "enlaces", destino: carpeta });
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    expect(await readdir(carpeta)).toEqual(["a_primera.csv"]);
+    expect(await readFile(path.join(carpeta, "a_primera.csv"), "utf8")).toBe("lo que ya estaba");
+  });
+
+  it("REQ-PLA-011: un destino que es un enlace simbólico a otra carpeta da error y esa carpeta queda igual", async () => {
+    const afuera = await carpetaVacia();
+    const enlace = path.join(temporal, `enlace-${++carpetas}`);
+    await symlink(afuera, enlace, "dir");
+    const intento = exportarEsquemaCompleto(db, { esquema: "enlaces", destino: enlace });
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    // Con barra final, `lstat` seguiría el enlace si la ruta no se normaliza.
+    const conBarra = exportarEsquemaCompleto(db, { esquema: "enlaces", destino: `${enlace}${path.sep}` });
+    await expect(conBarra).rejects.toThrow(/enlace simbólico/);
+    expect(await readdir(afuera)).toEqual([]);
+    expect((await lstat(enlace)).isSymbolicLink()).toBe(true);
+  });
+
+  it("REQ-PLA-011: un destino que es un archivo da error y el archivo queda igual", async () => {
+    const archivo = path.join(temporal, `archivo-${++carpetas}`);
+    await writeFile(archivo, "no soy una carpeta");
+    await expect(exportarEsquemaCompleto(db, { esquema: "enlaces", destino: archivo })).rejects.toBeInstanceOf(
+      ErrorDeExportacion,
+    );
+    expect(await readFile(archivo, "utf8")).toBe("no soy una carpeta");
+  });
+
+  it("REQ-PLA-011: un destino nuevo se crea, también con carpetas intermedias", async () => {
+    const carpeta = path.join(carpetaNueva(), "datos", "enlaces");
+    const manifiesto = await exportarEsquemaCompleto(db, { esquema: "enlaces", destino: carpeta });
+    expect(manifiesto.tablas.map((t) => t.filas)).toEqual([2, 1]);
+    expect(await verificarExportacion(carpeta)).toEqual({ valida: true, alterados: [], faltantes: [] });
+  });
+
+  it("REQ-PLA-011: un enlace con el nombre de una tabla que aparece durante la exportación no se sigue y el archivo de afuera queda intacto", async () => {
+    const carpeta = await carpetaVacia();
+    const afuera = await carpetaVacia();
+    const victima = path.join(afuera, "victima.txt");
+    await writeFile(victima, "dato de afuera");
+    const intento = exportarEsquemaCompleto(db, {
+      esquema: "enlaces",
+      destino: carpeta,
+      // Entre el control del destino y la apertura de la segunda tabla, alguien deja un enlace con su nombre.
+      alLeerLote: (tabla) => {
+        if (tabla === "a_primera") symlinkSync(victima, path.join(carpeta, "b_segunda.csv"));
+      },
+    });
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    await expect(intento).rejects.toThrow(/b_segunda\.csv/);
+    expect(await readFile(victima, "utf8")).toBe("dato de afuera");
+    expect((await lstat(path.join(carpeta, "b_segunda.csv"))).isSymbolicLink()).toBe(true);
+    // Lo que no creó, no lo borra: el enlace sigue y el manifiesto no se escribió.
+    expect((await readdir(carpeta)).sort()).toEqual(["a_primera.csv", "b_segunda.csv"]);
+  });
+
+  it("REQ-PLA-011: un manifiesto.json que aparece durante la exportación no se pisa", async () => {
+    const carpeta = await carpetaVacia();
+    const intento = exportarEsquemaCompleto(db, {
+      esquema: "enlaces",
+      destino: carpeta,
+      alLeerLote: (tabla) => {
+        if (tabla === "b_segunda") writeFileSync(path.join(carpeta, "manifiesto.json"), "ajeno");
+      },
+    });
+    await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+    expect(await readFile(path.join(carpeta, "manifiesto.json"), "utf8")).toBe("ajeno");
   });
 });
