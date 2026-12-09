@@ -73,6 +73,18 @@ export const obraAdicionalEnCurso = (detalle: string) =>
     detalle,
   });
 
+/**
+ * Contrato 6.3.1 a 6.3.4: el pedido se hace sobre el tramo tal como rige; uno con un cambio de progresivas que empieza
+ * después del día del pedido no se pide (la aprobación no le podría poner la baja y el pedido quedaría trabado).
+ */
+export const tramoConProgresivasFuturas = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "tramo-con-progresivas-futuras",
+    titulo: "El tramo tiene progresivas nuevas que rigen después del pedido",
+    estado: 422,
+    detalle,
+  });
+
 export const pedidoEnCurso = (detalle: string) =>
   new ErrorDeDominio({
     codigo: "pedido-en-curso",
