@@ -33,6 +33,7 @@ import {
   validarCuatroOjos,
   validarMotivoDeRechazo,
   validarNuevoPedido,
+  validarSubDelUsuario,
   validarTransicion,
 } from "../dominio/pedido.ts";
 
@@ -155,6 +156,8 @@ export async function pedirExportacion(
   entrada: EntradaDePedido,
 ): Promise<Pedido> {
   exigirAdministracion(usuario, "escribir");
+  // Migración 0003 (pedido_por_formato_de_sub): un sub fuera de formato da 403 acá, no 500 en el `check`.
+  validarSubDelUsuario(usuario.id);
   const nuevo = validarNuevoPedido(entrada);
   const id = randomUUID();
   exigir(usuario, "escribir", { tipo: TIPO, id, empresa: usuario.empresa });
@@ -207,6 +210,9 @@ async function resolver(
       { id: fila.id, pedidoPor: fila.pedido_por, empresaId: fila.empresa_id },
       { usuarioId: usuario.id, empresaId: usuario.empresa },
     );
+    // Migración 0003 (resuelto_por_formato_de_sub): 403 antes de escribir. Va después de cuatro ojos para que una
+    // variante del id de quien pidió ("U-Ana", " u-ana") siga respondiendo `cuatro-ojos`, el motivo más preciso.
+    validarSubDelUsuario(usuario.id);
     validarTransicion(fila.estado, resolucion.estado);
     const motivo = resolucion.estado === "rechazado" ? resolucion.motivo : null;
     await trx
