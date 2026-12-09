@@ -193,6 +193,8 @@
   --cinta-alto: 6px;
   --cinta-ancho: 220px;
   --cifra-ancho: 150px;
+  /* Entre los grupos de una cifra que parte («2 h» / «15 min»): un carácter de la fuente mono, como un espacio. */
+  --cifra-separacion: 1ch;
   --esqueleto-alto: 12px;
 
   --ancho-pagina: 1240px;
