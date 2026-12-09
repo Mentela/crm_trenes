@@ -113,7 +113,7 @@ describe("cuatro ojos sin variantes del id (T1-166)", () => {
     ).toThrow(expect.objectContaining({ codigo: "cuatro-ojos" }));
   });
 
-  it("REQ-PLA-011: otra persona sigue pudiendo resolver aunque su id difiera solo en mayúsculas de otro", () => {
+  it("REQ-PLA-011: otra persona cuyo id empieza igual que el de quien pidió (`usuario:anabel` ante `usuario:ana`) sigue pudiendo resolver", () => {
     expect(() => validarCuatroOjos(pedido, { usuarioId: "usuario:anabel", empresaId: "concesionaria" })).not.toThrow();
   });
 });
