@@ -6,7 +6,7 @@ modulo: modulos/trafico
 estado: lista
 depende: [T1-227]
 requisitos: [REQ-PLA-004]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -31,4 +31,4 @@ En `modulos/trafico`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea 107
 
 ## Notas
 
-- Creada por T1-229 (2026-12-09). **Automática**: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228: cambiar asserts existentes es humano; pasar un test a la credencial de la aplicación sin tocarlos no cuenta como cambiarlos), y `modulos/trafico` no exige humana (ADR 0012). Depende de T1-227 (humanas, sin integrar) **solo en orden**: no usa nada que esas tareas definan más allá de sus migraciones integradas, cuyos privilegios ya están fijados en sus criterios; se toma cuando estén `hecha`. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada` y a humana.
+- Creada por T1-229 (2026-12-09). **Humana** porque depende de T1-227 (humana, sin integrar): T0-30 inst. 9 y ADR 0012 §1 («Ninguna tarea automática puede depender de una con `requiere_humano: true`»; si no se cumple, la tarea pasa a humana). Por su contenido sería automática: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228), y `modulos/trafico` no exige humana. Si Lorenzo acepta de forma expresa la excepción (dependencia solo en orden), puede volver a automática con una fila en `plan/decisiones.md`. No se toma hasta que T1-227 estén `hecha` en `desarrollo`: sus tests corren como `crm_app` y fallan sin esas migraciones. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada`.

@@ -43,4 +43,4 @@ Los tests no lo ven porque migran y atienden con la credencial dueña (`platafor
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** (opción conservadora, como T1-227): toca los permisos de la base de la aplicación (ADR 0011) en la plataforma de la que leen todos los módulos.
-- Las tareas de los módulos que pasan sus tests de rutas a la credencial de la aplicación y leen la red (T1-232 acceso, T1-233 ambiente, T1-234 bienes y T1-236 peaje) dependen de esta solo en orden: no usan nada que esta tarea defina más allá de la migración integrada (los privilegios ya están fijados acá), así que siguen siendo automáticas.
+- Las tareas de los módulos que pasan sus tests de rutas a la credencial de la aplicación y leen la red (T1-232 acceso, T1-233 ambiente, T1-234 bienes y T1-236 peaje) dependen de esta y por eso son humanas (T0-30 inst. 9 y ADR 0012 §1); no se toman hasta que esta esté `hecha` en `desarrollo`.

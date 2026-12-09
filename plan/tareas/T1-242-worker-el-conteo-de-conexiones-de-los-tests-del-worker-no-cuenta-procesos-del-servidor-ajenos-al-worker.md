@@ -18,7 +18,7 @@ Dos tests cuentan las conexiones que quedan en la base efímera del test para pr
 - «una señal en medio del arranque espera a que termine y cierra todo lo que abrió» (líneas 277 a 290): `select count(*)::int as conexiones from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()` y `expect(rows).toEqual([{ conexiones: 0 }])`;
 - «REQ-PLA-003: con migraciones pendientes no arranca, lo dice y no migra ni deja nada abierto» (líneas 299 a 314): la misma consulta y `expect(conexiones.rows).toEqual([{ n: 0 }])`.
 
-La consulta ya filtra por la base del test (`datname = current_database()`; cada test crea la suya con `crearBaseDePrueba`), pero cuenta **todo proceso** del servidor conectado a esa base, no solo las conexiones de clientes: `pg_stat_activity` también lista los procesos de fondo con `datname`, como el autovacuum worker que el servidor lanza sobre una base recién clonada de la plantilla, o los procesos paralelos de otra consulta. Con el servidor cargado, alguno coincide con el conteo y el test ve 1 en vez de 0, aunque el worker no haya dejado nada abierto.
+La consulta ya filtra por la base del test (`datname = current_database()`; cada test crea la suya con `crearBaseDePrueba`), pero cuenta **todo proceso** del servidor conectado a esa base, no solo las conexiones de clientes: `pg_stat_activity` también lista los procesos de fondo con `datname`, como el autovacuum worker que el servidor lanza sobre una base recién clonada de la plantilla, o los procesos paralelos de otra consulta. La causa probable (hipótesis, que el primer criterio confirma o descarta) es que, con el servidor cargado, alguno coincide con el conteo y el test ve 1 en vez de 0, aunque el worker no haya dejado nada abierto.
 
 ## Criterio de aceptación
 

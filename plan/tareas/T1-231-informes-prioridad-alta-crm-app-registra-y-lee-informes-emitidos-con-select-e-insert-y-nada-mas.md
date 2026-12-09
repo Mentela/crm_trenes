@@ -36,4 +36,4 @@ T1-143 ya pedía este grant, pero como un punto más de un cambio de transaccion
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** (opción conservadora, como T1-227 y T1-143): toca los permisos de la base de la aplicación (ADR 0011).
-- T1-238 (`modulos/sucesos`, tests de rutas con la credencial de la aplicación) depende de esta solo en orden, por la ruta del estado de situación: sigue siendo automática.
+- T1-238 (`modulos/sucesos`, tests de rutas con la credencial de la aplicación) depende de esta por la ruta del estado de situación y por eso es humana (T0-30 inst. 9 y ADR 0012 §1).
