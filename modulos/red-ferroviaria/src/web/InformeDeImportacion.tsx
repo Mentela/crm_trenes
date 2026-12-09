@@ -13,7 +13,8 @@ import {
   Tabla,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { obtenerImportacion } from "./api.ts";
 import {
   cifrasDe,
@@ -156,12 +157,42 @@ function Entradas({ entradas }: { entradas: EntradaDelInforme[] }) {
 function Huella({ huella }: { huella: string }) {
   const id = useId();
   const [aviso, setAviso] = useState("");
+  /** El cuadro pendiente que escribe el aviso: se cancela si llega otro clic o si la huella se desmonta. */
+  const cuadro = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (cuadro.current !== null) cancelAnimationFrame(cuadro.current);
+    },
+    [],
+  );
+  /** Lo último que se escribió en el aviso (o que está por escribirse). */
+  const escrito = useRef("");
+  /**
+   * Cada «Copiar» se anuncia (T1-169; WCAG 4.1.3). Un texto distinto del que hay se escribe enseguida; si es el mismo,
+   * el lector no vería el cambio: el aviso se vacía y el texto vuelve en el cuadro siguiente.
+   */
+  const anunciar = (texto: string) => {
+    if (cuadro.current !== null) cancelAnimationFrame(cuadro.current);
+    cuadro.current = null;
+    const repetido = escrito.current === texto;
+    escrito.current = texto;
+    if (!repetido) {
+      setAviso(texto);
+      return;
+    }
+    // Vacío ya pintado antes del cuadro siguiente, para que el texto vuelva a ser un cambio.
+    flushSync(() => setAviso(""));
+    cuadro.current = requestAnimationFrame(() => {
+      cuadro.current = null;
+      setAviso(texto);
+    });
+  };
   const copiar = async () => {
     try {
       await navigator.clipboard.writeText(huella);
-      setAviso("Huella copiada");
+      anunciar("Huella copiada");
     } catch {
-      setAviso("No pudimos copiarla: seleccioná el campo y copiala con Ctrl+C");
+      anunciar("No pudimos copiarla: seleccioná el campo y copiala con Ctrl+C");
     }
   };
   return (
