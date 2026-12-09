@@ -3,7 +3,7 @@ id: T1-227
 titulo: Eventos: crm_app publica en el outbox, con USAGE en el esquema e INSERT en eventos.outbox y nada más
 etapa: 1
 modulo: plataforma/eventos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -36,3 +36,10 @@ Toda escritura de un módulo publica su evento en la misma transacción (ADR 000
 
 - Creada por T1-226 (2026-12-09). **Humana** (opción conservadora): toca los permisos de la base de la aplicación (ADR 0011) y la cadena de eventos de todos los módulos (ADR 0003; ADR 0012 para los contratos de eventos que cruzan tareas humanas). Las tareas anteriores de `plataforma/eventos` (T0-04, T0-17) y T2-86 son automáticas, pero ninguna tocó permisos de base; las que sí (T0-42 en `plataforma/auditoria`) son humanas. Ninguna automática depende de esta.
 - No toca `infra/` (el rol `crm_app` y su `connect` ya existen: `infra/postgres/01-roles.sh`) ni el despachador del worker: cuando el worker deje la credencial dueña (T0-41), sus permisos sobre `recepciones`, `suscripciones`, `entregas` y el `update` del outbox van en otra tarea.
+- **Hecha (2026-12-09).** Plan: (1) test de integración en rojo como `crm_app`; (2) migración `0002`; (3) verde y `pnpm verificar`.
+  - `plataforma/eventos/db/migraciones/0002-app-publica-en-outbox.sql`: `select plataforma.otorgar_a_app('outbox', array['insert']);` (corre con `search_path` en `eventos`), con el comentario de qué tiene `crm_app` y por qué. Sin `otorgar_por_defecto_a_app` ni nada sobre `recepciones`, `suscripciones` ni `entregas`.
+  - `plataforma/eventos/src/permisos.test.ts` (REQ-PLA-004, migrado con `base.migrar()` como `crm_migrador`, atendido con `base.dbApp`/`base.poolApp`): `publicar` como `crm_app` confirma y el evento se lee con la credencial dueña; revertida, no queda; `select`, `update`, `delete` y `truncate` sobre el outbox y `select`/`insert`/`update`/`delete` sobre `recepciones`, `suscripciones` y `entregas` fallan con `42501`; el catálogo muestra USAGE en el esquema (sin CREATE), INSERT en el outbox y SELECT (ni por columna), UPDATE, DELETE y TRUNCATE falsos; ningún `pg_default_acl` en `eventos`.
+  - **Secuencia:** confirmado que la columna identity `seq` no pide USAGE sobre su secuencia para insertar: el test afirma que `crm_app` no la tiene y aun así publica. No se otorgó nada sobre la secuencia.
+  - Los tests existentes de `plataforma/eventos` (migran con la credencial dueña) siguen pasando sin cambios. REQ-PLA-004 ya estaba `hecho`. Verificación: `pnpm verificar` en verde (420 archivos, 4213 tests).
+  - Revisión: en esta sesión no había herramienta para lanzar subagentes, así que la revisión con los roles `revisor-codigo` y `revisor-seguridad` se hizo en el mismo contexto, sin hallazgos. Conviene que la persona que aprueba (tarea humana) la mire con ese ojo.
+  - Pendiente fuera de esta tarea (sin cambios): los permisos del despachador del worker cuando deje la credencial dueña (T0-41).
