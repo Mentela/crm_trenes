@@ -7,7 +7,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { conflicto, ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ConfiguracionArchivos } from "./configuracion.ts";
 import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl } from "./s3.ts";
-import { huellaSha256, type TipoArchivo, validarArchivo, validarClaveComun } from "./validacion.ts";
+import { huellaSha256, type TipoArchivo, validarArchivo, validarClaveComun, validarVersion } from "./validacion.ts";
 
 export type ArchivoGuardado = {
   clave: string;
@@ -44,9 +44,12 @@ export type Almacen = {
   /** Crea el bucket con bloqueo de objetos si no existe y se niega a seguir si existe sin bloqueo. */
   prepararBucket(): Promise<void>;
   subir(entrada: { clave: string; tipo: string; contenido: Uint8Array }): Promise<ArchivoGuardado>;
-  /** Lee una versión exacta y verifica que el contenido coincide con la huella registrada al subirlo. */
+  /**
+   * Lee una versión exacta y verifica que el contenido coincide con la huella registrada al subirlo. Una versión vacía
+   * o solo con espacios se rechaza con `version-invalida` (400).
+   */
   leer(referencia: { clave: string; version: string }): Promise<ArchivoLeido>;
-  /** URL de descarga temporal de una versión exacta (de 1 s a 1 h; 5 min por omisión). */
+  /** URL de descarga temporal de una versión exacta (de 1 s a 1 h; 5 min por omisión). Rechaza una versión vacía. */
   urlFirmada(referencia: { clave: string; version: string; expiraEnSegundos?: number }): Promise<string>;
   /**
    * Si el archivo de una clave llegó al almacén, con su versión y su huella; `null` solo si S3 dice que la clave no
@@ -145,6 +148,8 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
 
     async leer({ clave, version }) {
       validarClaveComun(clave);
+      // Sin esto, GetObject saldría con un VersionId vacío: una versión vacía es un error del llamador, no un 404.
+      validarVersion(version);
       const respuesta = await s3
         .send(new GetObjectCommand({ Bucket, Key: clave, VersionId: version }))
         .catch((error: unknown) => {

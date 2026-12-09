@@ -12,6 +12,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ErrorDeDominio } from "@crm/nucleo";
+import { validarVersion } from "./validacion.ts";
 
 const EXPIRACION_MAXIMA_S = 60 * 60;
 
@@ -23,17 +24,20 @@ const NO_EXISTE = new Set(["NotFound", "NoSuchKey", "NoSuchVersion"]);
 
 /**
  * Cabecera de un objeto (de una versión exacta o, sin `version`, de la última), o `null` solo cuando S3 dice que la
- * clave o la versión no existen. Cualquier otra falla (permiso, red) se propaga, para no confundir un problema del
- * almacén con un archivo que no está. Un bucket inexistente (mal configurado o borrado) también da 404 al HeadObject:
- * se confirma con HeadBucket y se lanza un error de configuración que lo nombra, no `null`.
+ * clave o la versión no existen. «Sin versión» es `version === undefined`: una versión vacía o solo con espacios se
+ * rechaza con `version-invalida` (400) antes de llamar a S3, en vez de consultar la última. Cualquier otra falla
+ * (permiso, red) se propaga, para no confundir un problema del almacén con un archivo que no está. Un bucket
+ * inexistente (mal configurado o borrado) también da 404 al HeadObject: se confirma con HeadBucket y se lanza un error
+ * de configuración que lo nombra, no `null`.
  */
 export async function cabeceraDelObjeto(
   s3: S3Client,
   Bucket: string,
   { clave, version }: { clave: string; version?: string },
 ): Promise<HeadObjectCommandOutput | null> {
+  if (version !== undefined) validarVersion(version);
   return s3
-    .send(new HeadObjectCommand({ Bucket, Key: clave, ...(version ? { VersionId: version } : {}) }))
+    .send(new HeadObjectCommand({ Bucket, Key: clave, ...(version !== undefined ? { VersionId: version } : {}) }))
     .catch((error: unknown) => {
       if (!(estadoHttp(error) === 404 || (error instanceof Error && NO_EXISTE.has(error.name)))) throw error;
       // Solo se pregunta al bucket en este camino, así la consulta de un objeto que está sigue siendo una.
@@ -76,12 +80,13 @@ export async function asegurarBucketConBloqueo(s3: S3Client, Bucket: string): Pr
   return bloqueo.ObjectLockConfiguration;
 }
 
-/** URL de descarga temporal de una versión exacta (de 1 s a 1 h). */
+/** URL de descarga temporal de una versión exacta (de 1 s a 1 h). Una versión vacía se rechaza (`version-invalida`). */
 export async function firmarUrl(
   s3: S3Client,
   Bucket: string,
   { clave, version, expiraEnSegundos }: { clave: string; version: string; expiraEnSegundos: number },
 ): Promise<string> {
+  validarVersion(version);
   if (!Number.isInteger(expiraEnSegundos) || expiraEnSegundos < 1 || expiraEnSegundos > EXPIRACION_MAXIMA_S) {
     throw new ErrorDeDominio({
       codigo: "expiracion-invalida",

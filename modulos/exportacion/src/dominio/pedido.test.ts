@@ -11,6 +11,7 @@ import {
   validarCuatroOjos,
   validarMotivoDeRechazo,
   validarNuevoPedido,
+  validarSubDelUsuario,
   validarTransicion,
 } from "./pedido.ts";
 
@@ -157,6 +158,48 @@ describe("datos del pedido y del rechazo (T1-148)", () => {
           errores: [{ campo: "motivo", mensaje: expect.any(String) }],
         }),
       );
+    }
+  });
+});
+
+describe("formato del sub de quien pide o resuelve (T1-192)", () => {
+  // Los mismos casos que los `check` pedido_por_formato_de_sub y resuelto_por_formato_de_sub de la migración 0003.
+  const validos = [
+    "u-ana",
+    "usuario:ana",
+    "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a01",
+    "f:google:ana@ejemplo.ar",
+    "a".repeat(255),
+  ];
+  const invalidos = [
+    "U-Ana",
+    " u-ana",
+    "u-ana ",
+    "u ana",
+    "u-ana\t",
+    "u-ana\n",
+    "",
+    "-u-ana",
+    ".u-ana",
+    "u/ana",
+    "u-añá",
+    "a".repeat(256),
+  ];
+
+  it("REQ-PLA-011: acepta el sub recortado, en minúsculas, con [a-z0-9._:@-] y a lo sumo 255 caracteres", () => {
+    for (const sub of validos) expect(() => validarSubDelUsuario(sub), sub).not.toThrow();
+  });
+
+  it("REQ-PLA-011: un sub con mayúsculas, espacios, caracteres fuera del patrón o más de 255 caracteres da 403", () => {
+    for (const sub of invalidos) {
+      let error: unknown;
+      try {
+        validarSubDelUsuario(sub);
+      } catch (e) {
+        error = e;
+      }
+      expect(error, JSON.stringify(sub)).toBeInstanceOf(ErrorDeDominio);
+      expect(error, JSON.stringify(sub)).toMatchObject({ codigo: "usuario-fuera-de-formato", estado: 403 });
     }
   });
 });
