@@ -354,7 +354,7 @@ const ubicacionDe = (e: ElementoDeLaRed): UbicacionDelElemento => ({
  * su estado: `conforme` si tiene registrada la conformidad de BCyL o de la CNRT (ADR 0017, A + D; T1-210), si no
  * `propuesta`.
  */
-async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
+export async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
   const { rows } = await sql<{
     id: string;
     elemento_tipo: TipoDeElemento;

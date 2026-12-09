@@ -92,8 +92,9 @@ let correccionDelPaso: string;
 let primeraDeLaObra: string;
 /** Una observación de estado. */
 let observacion: string;
-/** Una corrección de Urquiza. */
+/** Una corrección de Urquiza (la situación del tramo: sin dato → sin-operacion). */
 let correccionDeUrquiza: string;
+let urquizaTramoId: string;
 
 const pdf = (texto: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`));
 
@@ -199,6 +200,7 @@ beforeAll(async () => {
     );
   await tramo("c", "belgrano");
   const urquiza = await tramo("u1", "urquiza");
+  urquizaTramoId = urquiza.tramoId;
   await importarPasosANivel(
     base.db,
     { linea: "belgrano", archivo: "belgrano-pan.csv", contenido: PASOS, vigenteDesde: "2026-01-01" },
@@ -533,6 +535,126 @@ describe("registrarConformidadDeCorrecciones", () => {
     );
     expect(comparacion.correccionesNoAplicadas.filter((c) => c.atributo === "calificacion")).toEqual([]);
     expect(comparacion.empeorados.filter((e) => e.atributo === "calificacion")).toEqual([]);
+  });
+
+  it("REQ-RED-022: no registra una conformidad que quedaría sin efecto ni una que deje sin efecto otra (dos correcciones del mismo atributo cargadas como propuestas); no sube nada", async () => {
+    // A (sin dato → sin-operacion) y B (sin dato → clausurado-transitorio), las dos propuestas: B parte del valor del
+    // acta (el tramo se dio de alta sin situación) porque A todavía no tiene su conformidad.
+    const b = await registrarDiscrepancia(
+      base.db,
+      {
+        linea: "urquiza",
+        elemento: { tipo: "tramo", id: urquizaTramoId },
+        tipo: "correccion",
+        atributo: "situacion",
+        valorNuevo: "clausurado-transitorio",
+        relevadoEl: "2027-03-12",
+        fuente: { acta: "Acta de relevamiento conjunto BCyL-CNRT 4/2027" },
+      },
+      RELEVADOR,
+      relojDel("2027-03-12"),
+    );
+    expect(b).toMatchObject({ valorOriginal: null, estadoDeLaCorreccion: "propuesta" });
+    const antes = subidas.length;
+
+    // Juntas en una acta: A se aplica y B ya no encadena.
+    const juntas = await errorDe(
+      registrarConformidadDeCorrecciones(
+        deps(),
+        USUARIOS.carga,
+        await pedido([correccionDeUrquiza, b.discrepanciaId], {}, "urquiza"),
+      ),
+    );
+    expect(juntas).toMatchObject({ estado: 422, codigo: "conformidad-invalida" });
+    expect(juntas.errores?.map((e) => e.campo)).toEqual(["discrepancias/1"]);
+    expect(juntas.errores?.[0]?.mensaje).toContain(b.discrepanciaId);
+    expect(subidas.length).toBe(antes);
+
+    // B sola sí corrige la línea de base; después, la de A la dejaría sin efecto.
+    await registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([b.discrepanciaId], {}, "urquiza"));
+    const despuesDeB = subidas.length;
+    const a = await errorDe(
+      registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([correccionDeUrquiza], {}, "urquiza")),
+    );
+    expect(a).toMatchObject({ estado: 422, codigo: "conformidad-invalida" });
+    expect(a.errores?.map((e) => e.campo)).toEqual(["discrepancias"]);
+    expect(a.errores?.[0]?.mensaje).toContain(b.discrepanciaId);
+    expect(subidas.length).toBe(despuesDeB);
+
+    const comparacion = await compararConElInventarioDeInicio(base.db, { linea: "urquiza", fecha: "2027-05-01" });
+    expect(comparacion.correcciones).toContainEqual(
+      expect.objectContaining({ discrepanciaId: b.discrepanciaId, valorRelevado: "clausurado-transitorio" }),
+    );
+    expect(comparacion.correccionesNoAplicadas).toEqual([
+      expect.objectContaining({ discrepanciaId: correccionDeUrquiza, motivo: "sin-conformidad" }),
+    ]);
+  });
+
+  it("REQ-RED-023: dos cargas concurrentes de la misma corrección suben un solo juego de PDF; si falla después de subir, el intento queda auditado con lo subido", async () => {
+    // Encadena con B, ya conforme (test anterior): parte de clausurado-transitorio.
+    const c = await registrarDiscrepancia(
+      base.db,
+      {
+        linea: "urquiza",
+        elemento: { tipo: "tramo", id: urquizaTramoId },
+        tipo: "correccion",
+        atributo: "situacion",
+        valorNuevo: "clausurado-definitivo",
+        relevadoEl: "2027-03-14",
+        fuente: { acta: "Acta de relevamiento conjunto BCyL-CNRT 6/2027" },
+      },
+      RELEVADOR,
+      relojDel("2027-03-14"),
+    );
+    expect(c).toMatchObject({ valorOriginal: "clausurado-transitorio" });
+
+    // El almacén guarda otro archivo: 502, nada en la base y el intento auditado con la clave y la versión guardadas.
+    const otroArchivo: Almacen = {
+      ...almacen,
+      async subir(entrada) {
+        const guardado = await almacen.subir(entrada);
+        return { ...guardado, huella: "0".repeat(64) };
+      },
+    };
+    const antesDelIntento = subidas.length;
+    const fallido = await errorDe(
+      registrarConformidadDeCorrecciones(
+        { ...deps(), almacen: otroArchivo },
+        USUARIOS.carga,
+        await pedido([c.discrepanciaId], {}, "urquiza"),
+      ),
+    );
+    expect(fallido).toMatchObject({ estado: 502, codigo: "huella-del-almacen-no-coincide" });
+    expect(subidas.length).toBe(antesDelIntento + 1);
+    const { rows: intentos } = await sql<{ actor: string; despues: Record<string, unknown> }>`
+      select actor, despues from auditoria.registro
+       where accion = 'rechazar-conformidad-de-correcciones'`.execute(base.db);
+    expect(intentos).toEqual([
+      {
+        actor: "usuario:carga",
+        despues: expect.objectContaining({
+          linea: "urquiza",
+          discrepancias: [c.discrepanciaId],
+          archivos: [expect.objectContaining({ clave: subidas[antesDelIntento], huella: "0".repeat(64) })],
+          error: { codigo: "huella-del-almacen-no-coincide", estado: 502 },
+        }),
+      },
+    ]);
+    expect(
+      (await conformidadesDelInformeInicial(base.db, { linea: "urquiza" })).flatMap((x) => x.discrepancias),
+    ).not.toContain(c.discrepanciaId);
+
+    // Dos pedidos a la vez: uno se registra; el otro espera, ve la conformidad y responde 409 sin subir nada.
+    const antes = subidas.length;
+    const [uno, otro] = await Promise.allSettled([
+      registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([c.discrepanciaId], {}, "urquiza")),
+      registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([c.discrepanciaId], {}, "urquiza")),
+    ]);
+    const resultados = [uno, otro];
+    expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rechazado = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(rechazado.reason).toMatchObject({ estado: 409, codigo: "correccion-ya-conforme" });
+    expect(subidas.length).toBe(antes + 2);
   });
 
   it("REQ-RED-023: pasados 120 días de la TdP o con el cierre registrado, la conformidad está fuera de término; el cierre no puede ser anterior a la última conformidad", async () => {

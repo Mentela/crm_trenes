@@ -375,6 +375,36 @@ export function valorCorregidoVigente(
 }
 
 /**
+ * Qué conformidades quedarían sin efecto si se diera la conformidad a las correcciones `cubiertas` (T1-210; contrato
+ * 6.1.4 a 6.1.6; ADR 0017, A + D). El valor original de una corrección se fija al cargarla con las correcciones ya
+ * conformes en ese momento (`valorCorregidoVigente`), así que el orden en que se dan las conformidades importa: si A y
+ * B corrigen el mismo atributo y se cargaron las dos como propuestas, B parte del valor del acta; dar la conformidad a
+ * las dos (juntas o primero A) aplica A y deja B en `otro-valor-del-acta` para siempre, con una conformidad que no se
+ * reemplaza. Devuelve, con su motivo según `lineaDeBase`:
+ * - `cubiertas`: las correcciones cubiertas que con la conformidad igual no entrarían en la línea de base;
+ * - `desplazadas`: las correcciones ya conformes que hoy entran y con esta conformidad dejarían de entrar.
+ * Una conformidad así se rechaza: no se registra una conformidad que no corrige la línea de base ni una que anula otra.
+ */
+export function conformidadesSinEfecto(
+  inicial: readonly ElementoDeLaRed[],
+  correcciones: readonly CorreccionDelInforme[],
+  cubiertas: readonly string[],
+  opciones: { relevadasHasta?: FechaCivil } = {},
+): { cubiertas: CorreccionNoAplicada[]; desplazadas: CorreccionNoAplicada[] } {
+  const nuevas = new Set(cubiertas);
+  const conConformidad = correcciones.map((c) => (nuevas.has(c.discrepanciaId) ? { ...c, conforme: true } : c));
+  const conformes = new Set(conConformidad.filter((c) => c.conforme).map((c) => c.discrepanciaId));
+  const yaSinEfecto = new Set(lineaDeBase(inicial, correcciones, opciones).noAplicadas.map((c) => c.discrepanciaId));
+  const sinEfecto = lineaDeBase(inicial, conConformidad, opciones).noAplicadas.filter((c) =>
+    conformes.has(c.discrepanciaId),
+  );
+  return {
+    cubiertas: sinEfecto.filter((c) => nuevas.has(c.discrepanciaId)),
+    desplazadas: sinEfecto.filter((c) => !nuevas.has(c.discrepanciaId) && !yaSinEfecto.has(c.discrepanciaId)),
+  };
+}
+
+/**
  * Desde cuándo rige el empeoramiento: el primer día de la última racha de valores peores que llega hasta `fecha`. La
  * historia son los valores con el día desde el que rigen, en cualquier orden. `null` si en `fecha` no es peor.
  */

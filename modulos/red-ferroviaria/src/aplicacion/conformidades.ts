@@ -13,8 +13,11 @@
 // guarda la secuencia y la huella de ese registro.
 //
 // Lo que entra en COMPLIANCE no se borra: antes de subir nada se valida la entrada, se exige el permiso y se revisan
-// las correcciones, el plazo y la huella. Dentro de la transacción, con el candado del informe inicial de la línea, se
-// vuelve a revisar todo (otra conformidad o el cierre pudieron entrar mientras se subía el PDF).
+// las correcciones, el plazo, la huella y que la conformidad tenga efecto en la línea de base. Las cargas de
+// conformidades de una línea se ordenan con un candado de sesión desde antes de subir hasta el final, así que dos
+// pedidos concurrentes no suben los dos sus PDF. Dentro de la transacción, con el candado del informe inicial de la
+// línea, se vuelve a revisar todo (el cierre o una corrección nueva pudieron entrar mientras se subía el PDF); si el
+// pedido falla después de subir algo, se audita el intento rechazado con la clave y la huella de lo subido.
 import { type Almacen, huellaSha256, validarArchivo, validarClaveComun } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
@@ -35,6 +38,7 @@ import {
   type ContenidoDeLaConformidad,
   type CorreccionDeLaConformidad,
   claveDeElemento,
+  conformidadesSinEfecto,
   conformidadInvalida,
   contenidoDeLaConformidad,
   correccionYaConforme,
@@ -50,7 +54,15 @@ import {
 } from "../dominio/inventarioDeInicio.ts";
 import type { ErrorDeCampo, FechaCivil } from "../dominio/vigencia.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
-import { candadoDe, describirCierre, exigirLinea, leerCierre, leerInventario } from "./inventarioDeInicio.ts";
+import {
+  candadoDe,
+  correccionesDelInforme,
+  describirCierre,
+  exigirLinea,
+  type FilaDeInventario,
+  leerCierre,
+  leerInventario,
+} from "./inventarioDeInicio.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.lineas" | "red.ramales">;
 
@@ -180,8 +192,16 @@ function validarPdf(
   return { contenido, huella: huellaSha256(contenido) };
 }
 
-/** Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. */
-async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado): Promise<ArchivoDelAlmacen> {
+/**
+ * Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. Lo que el
+ * almacén guardó se anota en `subidos` apenas responde, aunque no coincida, para auditarlo si el pedido falla.
+ */
+async function subirPdf(
+  almacen: Almacen,
+  clave: string,
+  pdf: PdfValidado,
+  subidos: ArchivoDelAlmacen[],
+): Promise<ArchivoDelAlmacen> {
   validarClaveComun(clave);
   let guardado: Awaited<ReturnType<Almacen["subir"]>>;
   try {
@@ -196,6 +216,12 @@ async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado): Prom
     error.cause = causa;
     throw error;
   }
+  subidos.push({
+    clave: guardado.clave,
+    version: guardado.version,
+    huella: guardado.huella,
+    tamano: pdf.contenido.length,
+  });
   if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
     throw new ErrorDeDominio({
       codigo: "huella-del-almacen-no-coincide",
@@ -307,10 +333,54 @@ async function informeInicialAbierto(conexion: Conexion, linea: string, hoy: Fec
   return inventario;
 }
 
+const comoTexto = (v: unknown) => (v === undefined || v === null ? "sin dato" : JSON.stringify(v));
+
+/**
+ * La conformidad tiene que corregir la línea de base (contrato 6.1.4 a 6.1.6; contrato 9.6.7): el valor original de
+ * cada corrección se fijó al cargarla con las conformidades de ese momento, así que una corrección que ya no encadena
+ * con el valor vigente (otra del mismo atributo recibió antes su conformidad, o la recibe en la misma acta) quedaría
+ * conforme y sin efecto para siempre, porque la conformidad no se reemplaza. Tampoco se da una conformidad que deje
+ * sin efecto otra ya registrada. Las dos cosas son `conformidad-invalida` (422) y se revisan antes de subir los PDF;
+ * la salida es cargar otra corrección sobre el valor vigente (`conformidadesSinEfecto`).
+ */
+async function exigirQueTengaEfecto(conexion: Conexion, inventario: FilaDeInventario, datos: DatosDeLaConformidad) {
+  const { cubiertas, desplazadas } = conformidadesSinEfecto(
+    inventario.contenido.elementos,
+    await correccionesDelInforme(conexion, datos.linea),
+    datos.discrepancias,
+    { relevadasHasta: finDelInformeInicial(inventario.fecha_de_tdp) },
+  );
+  const errores: ErrorDeCampo[] = [];
+  for (const c of cubiertas) {
+    const i = datos.discrepancias.indexOf(c.discrepanciaId);
+    errores.push({
+      campo: `discrepancias/${i}`,
+      mensaje:
+        c.motivo === "otro-valor-del-acta"
+          ? `La corrección ${c.discrepanciaId} (${c.clave}, ${c.atributo}) se cargó sobre un valor que ya no es el ` +
+            "vigente: otra corrección del mismo atributo tiene (o tendría con esta acta) su conformidad. Con la " +
+            "conformidad no corregiría la línea de base: cargá otra corrección sobre el valor vigente"
+          : `La corrección ${c.discrepanciaId} (${c.clave}, ${c.atributo}) no entraría en la línea de base aun con ` +
+            `la conformidad (${c.motivo})`,
+    });
+  }
+  for (const c of desplazadas) {
+    errores.push({
+      campo: "discrepancias",
+      mensaje:
+        `Con esta conformidad la corrección ${c.discrepanciaId} (${c.clave}, ${c.atributo}: ` +
+        `${comoTexto(c.valorRelevado)}), que ya tiene la suya, dejaría de entrar en la línea de base (${c.motivo}): ` +
+        "cargá otra corrección sobre el valor vigente",
+    });
+  }
+  if (errores.length > 0) throw conformidadInvalida(errores);
+}
+
 /**
  * Todo lo que se revisa antes de subir los PDF y otra vez dentro de la transacción: la línea (404), el informe inicial
  * abierto (422), las correcciones (404/422/403), cuatro ojos (403: quien cargó una corrección no carga su
- * conformidad, como la confirmación del escudo en T1-175), una sola conformidad por corrección (409), la fecha de la
+ * conformidad, como la confirmación del escudo en T1-175), una sola conformidad por corrección (409), que la
+ * conformidad tenga efecto en la línea de base sin dejar sin efecto otra (422; `exigirQueTengaEfecto`), la fecha de la
  * conformidad no anterior al relevamiento (422) y la huella impresa igual a la de las correcciones (422).
  */
 async function revisar(
@@ -320,7 +390,7 @@ async function revisar(
   hoy: FechaCivil,
 ): Promise<ContenidoDeLaConformidad> {
   await exigirLinea(conexion, datos.linea);
-  await informeInicialAbierto(conexion, datos.linea, hoy);
+  const inventario = await informeInicialAbierto(conexion, datos.linea, hoy);
   const { contenido, filas } = await correccionesDeLaLinea(conexion, usuario, datos.linea, datos.discrepancias);
   const actor = actorDe(usuario);
   const propias = filas.filter((f) => f.autor === actor || f.autor === usuario.id).map((f) => f.id);
@@ -337,6 +407,7 @@ async function revisar(
         `${conformes.length === 1 ? "tiene" : "tienen"} su conformidad: no se carga otra ni se reemplaza`,
     );
   }
+  await exigirQueTengaEfecto(conexion, inventario, datos);
   // Fechas AAAA-MM-DD: el orden del texto es el del calendario.
   const ultimaRelevada = filas
     .map((f) => f.relevado_el)
@@ -391,10 +462,13 @@ export async function huellaDeLasCorrecciones(
  * alcance del usuario en la línea (404) y el rol `concesionario` (403), la línea (404), el inventario de inicio (422
  * `sin-inventario-de-inicio`), el informe inicial abierto (422 `fuera-de-termino`), las correcciones (404; 422 si es de
  * otra línea o una observación de estado), cuatro ojos (403), una conformidad por corrección (409
- * `correccion-ya-conforme`), la fecha y la huella impresa (422) y el almacén configurado (503 `almacen-no-configurado`).
- * En una transacción con el candado del informe inicial de la línea: la auditoría encadena la conformidad (huella del
+ * `correccion-ya-conforme`), que tenga efecto en la línea de base sin dejar sin efecto otra conformidad (422
+ * `conformidad-invalida`), la fecha y la huella impresa (422) y el almacén configurado (503 `almacen-no-configurado`).
+ * Desde la revisión previa hasta el final, con el candado de sesión de las cargas de conformidades de la línea. En una
+ * transacción con el candado del informe inicial de la línea: la auditoría encadena la conformidad (huella del
  * contenido, del acta y de la constancia de envío), se guarda con la secuencia y la huella de ese registro y se publica
- * `red-ferroviaria.conformidad-de-correcciones-registrada`.
+ * `red-ferroviaria.conformidad-de-correcciones-registrada`. Si falla después de subir algún PDF, se audita el intento
+ * rechazado (`rechazar-conformidad-de-correcciones`) con lo subido.
  */
 export async function registrarConformidadDeCorrecciones<E>(
   deps: DependenciasDeConformidad<E>,
@@ -418,16 +492,117 @@ export async function registrarConformidadDeCorrecciones<E>(
 
   exigirEscrituraEnLaRed(usuario, { linea: datos.linea });
   exigirConcesionario(usuario);
-  const db = deps.db as unknown as Kysely<Tablas>;
-  await revisar(db, usuario, datos, hoy);
-  const almacen = almacenDeLasConformidades(deps as DependenciasDeConformidad);
-
-  const id = nuevoId("cdc");
-  const carpeta = `red-ferroviaria/informe-inicial/${datos.linea}/conformidades/${id}`;
-  const archivoDelActa = await subirPdf(almacen, `${carpeta}/acta.pdf`, acta);
-  const archivoDeLaConstancia = await subirPdf(almacen, `${carpeta}/constancia-de-envio.pdf`, constancia);
   const confirmados = datos;
+  return conLaCargaDeLaLinea(deps.db as unknown as Kysely<Tablas>, datos.linea, async (db) => {
+    await revisar(db, usuario, confirmados, hoy);
+    const almacen = almacenDeLasConformidades(deps as DependenciasDeConformidad);
+    const id = nuevoId("cdc");
+    const carpeta = `red-ferroviaria/informe-inicial/${confirmados.linea}/conformidades/${id}`;
+    const subidos: ArchivoDelAlmacen[] = [];
+    try {
+      const archivoDelActa = await subirPdf(almacen, `${carpeta}/acta.pdf`, acta, subidos);
+      const archivoDeLaConstancia = await subirPdf(almacen, `${carpeta}/constancia-de-envio.pdf`, constancia, subidos);
+      return await guardar(db, { id, usuario, reloj, hoy, confirmados, archivoDelActa, archivoDeLaConstancia });
+    } catch (error) {
+      await auditarIntentoRechazado(db, { id, usuario, confirmados, subidos, error });
+      throw error;
+    }
+  });
+}
 
+/**
+ * Ordena las cargas de conformidades de una línea desde antes de subir los PDF hasta el final (revisión de seguridad
+ * de la PR #254): lo que entra en COMPLIANCE no se borra, así que dos pedidos concurrentes de las mismas correcciones
+ * no pueden pasar los dos la revisión previa y subir sus PDF para que el segundo falle con 409 dentro de la
+ * transacción. Con una conexión propia se toma un candado de sesión (`pg_advisory_lock`) con otra clave que la del
+ * informe inicial (la transacción toma esa con `candadoDe`, sobre la misma conexión) y se suelta al final, falle o no;
+ * el segundo pedido espera y su revisión ve la conformidad del primero antes de subir nada. Dentro de una transacción
+ * del llamador se toma el candado de transacción con la misma clave, que dura hasta que esa transacción termina.
+ */
+async function conLaCargaDeLaLinea<R>(
+  db: Kysely<Tablas>,
+  linea: string,
+  trabajo: (db: Kysely<Tablas>) => Promise<R>,
+): Promise<R> {
+  if (db.isTransaction) {
+    await candadoDe("carga-de-conformidades", linea).execute(db);
+    return trabajo(db);
+  }
+  const clave = `red_ferroviaria.carga-de-conformidades/${linea}`;
+  return db.connection().execute(async (conexion) => {
+    await sql`select pg_advisory_lock(hashtextextended(${clave}, 0))`.execute(conexion);
+    try {
+      return await trabajo(conexion);
+    } finally {
+      await sql`select pg_advisory_unlock(hashtextextended(${clave}, 0))`.execute(conexion);
+    }
+  });
+}
+
+/** La acción con que se audita un pedido de conformidad que falló después de subir algún PDF. */
+export const ACCION_DEL_INTENTO_RECHAZADO = "rechazar-conformidad-de-correcciones";
+
+/**
+ * Si el pedido falla después de subir algún PDF (el cierre del informe inicial entró mientras se subía, el almacén
+ * guardó otro archivo, falló la transacción…), el PDF queda en COMPLIANCE y no se puede borrar: se audita el intento
+ * rechazado con la clave, la versión y la huella de lo subido y el error, para que ningún objeto quede sin rastro. Si
+ * esa auditoría también falla, prevalece el error original.
+ */
+async function auditarIntentoRechazado(
+  db: Kysely<Tablas>,
+  intento: {
+    id: string;
+    usuario: Usuario;
+    confirmados: DatosDeLaConformidad;
+    subidos: readonly ArchivoDelAlmacen[];
+    error: unknown;
+  },
+) {
+  if (intento.subidos.length === 0) return;
+  const { error } = intento;
+  try {
+    await auditar<Tablas>(db, {
+      actor: actorDe(intento.usuario),
+      accion: ACCION_DEL_INTENTO_RECHAZADO,
+      recurso: recursoDeLaConformidad(intento.id),
+      despues: {
+        conformidadId: intento.id,
+        linea: intento.confirmados.linea,
+        discrepancias: intento.confirmados.discrepancias,
+        huellaDelContenido: intento.confirmados.huellaDelContenido,
+        archivos: intento.subidos,
+        error:
+          error instanceof ErrorDeDominio
+            ? { codigo: error.codigo, estado: error.estado }
+            : { codigo: "error-interno", estado: 500 },
+      },
+    });
+  } catch {
+    // Prevalece el error del pedido.
+  }
+}
+
+/** Dentro de una transacción con el candado del informe inicial: revisa otra vez, audita, guarda y publica. */
+async function guardar(
+  db: Kysely<Tablas>,
+  {
+    id,
+    usuario,
+    reloj,
+    hoy,
+    confirmados,
+    archivoDelActa,
+    archivoDeLaConstancia,
+  }: {
+    id: string;
+    usuario: Usuario;
+    reloj: Reloj;
+    hoy: FechaCivil;
+    confirmados: DatosDeLaConformidad;
+    archivoDelActa: ArchivoDelAlmacen;
+    archivoDeLaConstancia: ArchivoDelAlmacen;
+  },
+): Promise<ConformidadDeCorrecciones> {
   return enTransaccion(db, async (trx) => {
     await candadoDe("informe-inicial", confirmados.linea).execute(trx);
     await revisar(trx, usuario, confirmados, hoy);
