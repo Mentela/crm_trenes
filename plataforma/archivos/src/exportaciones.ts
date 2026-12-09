@@ -25,6 +25,7 @@ import {
   validarClaveDeExportacion,
   validarFirmaEmpaquetado,
   validarTipoEmpaquetado,
+  validarVersion,
 } from "./validacion.ts";
 
 export type ExportacionGuardada = {
@@ -47,15 +48,20 @@ export type AlmacenDeExportaciones = {
   prepararBucket(): Promise<void>;
   /** Sube en partes lo que produce `contenido` (un tar o un zip), sin juntarlo en memoria. */
   subir(entrada: { clave: string; tipo: string; contenido: AsyncIterable<Uint8Array> }): Promise<ExportacionGuardada>;
-  /** URL de descarga temporal de una versión exacta (de 1 s a 1 h; 5 min por omisión). */
+  /** URL de descarga temporal de una versión exacta (de 1 s a 1 h; 5 min por omisión). Rechaza una versión vacía. */
   urlFirmada(referencia: { clave: string; version: string; expiraEnSegundos?: number }): Promise<string>;
-  /** Elimina la versión (no agrega una marca de borrado): una vez entregada, la copia deja de existir. */
+  /**
+   * Elimina la versión (no agrega una marca de borrado): una vez entregada, la copia deja de existir. Una versión vacía
+   * se rechaza con `version-invalida` (400): sin VersionId, S3 dejaría una marca de borrado sobre la clave.
+   */
   borrar(referencia: { clave: string; version: string }): Promise<void>;
   /**
    * Si la versión exacta todavía está en el almacén. `false` solo cuando S3 dice que la clave o la versión no existen;
    * cualquier otra falla (permiso, red) se propaga, para no confundir un problema del almacén con un archivo borrado.
    * Un bucket inexistente (mal configurado o borrado) también da 404 al HeadObject: se confirma con HeadBucket y se
-   * lanza un error de configuración, no `false`.
+   * lanza un error de configuración, no `false`. Una versión vacía o solo con espacios es un dato roto del llamador:
+   * se rechaza con `version-invalida` (400) antes de consultar S3, no da `false` (pasaría por una exportación borrada
+   * o vencida) ni consulta la última versión de la clave.
    */
   existe(referencia: { clave: string; version: string }): Promise<boolean>;
 };
@@ -232,6 +238,8 @@ export function crearAlmacenDeExportaciones(
 
     async borrar({ clave, version }) {
       validarClaveDeExportacion(clave);
+      // ADR 0015: se borra la versión. Un DeleteObject sin VersionId solo dejaría una marca de borrado.
+      validarVersion(version);
       await s3.send(new DeleteObjectCommand({ Bucket, Key: clave, VersionId: version }));
     },
 

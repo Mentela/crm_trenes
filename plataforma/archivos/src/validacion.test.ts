@@ -9,6 +9,7 @@ import {
   validarClaveDeExportacion,
   validarFirmaEmpaquetado,
   validarTipoEmpaquetado,
+  validarVersion,
 } from "./validacion.ts";
 
 const PDF = new TextEncoder().encode("%PDF-1.7\n%evidencia\n");
@@ -102,6 +103,18 @@ describe("validarClave", () => {
   ])("rechaza una clave %s", (_caso, clave) => {
     const error = errorDe(() => validarClave(clave));
     expect(error.codigo).toBe("clave-invalida");
+    expect(error.estado).toBe(400);
+  });
+});
+
+describe("validarVersion", () => {
+  it("REQ-PLA-011: acepta un id de versión de S3", () => {
+    expect(() => validarVersion("3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo")).not.toThrow();
+  });
+
+  it.each(["", " ", "  ", "\t\n"])("REQ-PLA-011: rechaza la versión %j con version-invalida (400)", (version) => {
+    const error = errorDe(() => validarVersion(version));
+    expect(error.codigo).toBe("version-invalida");
     expect(error.estado).toBe(400);
   });
 });

@@ -3,7 +3,7 @@ id: T1-225
 titulo: Archivos: existe rechaza una versión vacía en vez de consultar la última versión del objeto
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-205]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -37,3 +37,9 @@ Hoy ningún llamador pasa una versión vacía: la descarga de la exportación co
 - Creada por T1-224 (2026-12-02). Humana: `plataforma/archivos` la integra siempre una persona (como T1-164, T1-195 y T1-205). Ninguna automática depende de ella.
 - Depende de T1-205 (hecha) porque cambia `cabeceraDelObjeto`, que entró con ella.
 - No cambia qué se sube, la retención ni `consultar`.
+- Plan (T1-225, 2026-12-09): (1) tests rojos contra MinIO de las cinco operaciones con `""` y `"  "`; (2) `validarVersion` en `src/validacion.ts`, junto a `validarClave`; (3) llamarla en `cabeceraDelObjeto` (solo si `version !== undefined`) y `firmarUrl` de `src/s3.ts`, en `leer` de `src/almacen.ts` y en `borrar` de `src/exportaciones.ts`; (4) JSDoc.
+- Hecho (2026-12-09): `validarVersion` lanza `ErrorDeDominio` 400 `version-invalida` con una versión vacía o solo con espacios en blanco (`trim()`, que incluye la regla `btrim(version) <> ''` de `0002-pedidos.sql` y además tabuladores y saltos de línea). `cabeceraDelObjeto` decide el `VersionId` por `version !== undefined` y valida antes de llamar a S3; `firmarUrl` valida, así lo cubren `urlFirmada` de los dos almacenes; `leer` (`Almacen`) y `borrar` (`AlmacenDeExportaciones`) validan antes de `GetObject`/`DeleteObject`; `existe` queda cubierta por `cabeceraDelObjeto`. `consultar` no pasa versión y no cambia. JSDoc de `existe`, `borrar`, `leer`, `urlFirmada`, `cabeceraDelObjeto` y `firmarUrl` actualizadas.
+- Tests (REQ-PLA-011 en el título): `src/exportaciones.test.ts` (`existe`, `borrar` —verifica además que la clave conserva solo su versión, sin marca de borrado— y `urlFirmada`), `src/almacen.test.ts` (`leer` y `urlFirmada`), cada uno con `""` y `"  "`, y `src/validacion.test.ts` (`validarVersion`). Antes del cambio los diez de integración fallaban: con `""` ninguna operación lanzaba nada (ni el SDK ni MinIO rechazan la versión vacía por otra vía; `existe` devolvía `true`). Los tests de T1-164, T1-195 y T1-205 no se tocaron y pasan.
+- REQ-PLA-011 sigue `en-curso`: esta tarea es defensa en profundidad del puerto, no completa la entrega de datos.
+- Revisión: la sesión autónoma no tenía herramienta para lanzar subagentes revisores, así que la revisión del diff se hizo en la misma sesión contra esta spec; sin hallazgos críticos ni altos.
+- Verificación: `pnpm verificar` en verde (419 archivos de test, 4208 tests).
