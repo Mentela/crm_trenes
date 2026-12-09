@@ -1,0 +1,554 @@
+// La constatación de la AC en el reclamo (REQ-BIE-007; contrato 9.6.7 y 34.3; anexo IV 5, regla general; ADR 0017,
+// opción A + D; T1-175) contra PostgreSQL real y el MinIO de `@crm/archivos/pruebas` (ADR 0006: sin mocks), con
+// `fastify.inject`. El escudo del 9.6.7 solo con el acta de constatación adjunta con su huella (única por reclamo), con
+// el estado constatado cargado en el mismo paso y confirmada por otra persona; lo que entra en COMPLIANCE no se borra,
+// así que un pedido rechazado no sube nada (el almacén del módulo es el real, con un registro de lo que se sube).
+import type { Almacen } from "@crm/archivos";
+import { sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+
+let entorno: Entorno;
+let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
+
+/** Las claves que recibió `subir`. */
+const subidas: string[] = [];
+
+const almacenReal = () => (real as NonNullable<typeof real>).almacen;
+const almacen: Almacen = {
+  prepararBucket: () => almacenReal().prepararBucket(),
+  async subir(entrada) {
+    subidas.push(entrada.clave);
+    return almacenReal().subir(entrada);
+  },
+  leer: (referencia) => almacenReal().leer(referencia),
+  urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
+};
+
+/** El tope de las cargas de bienes en este entorno: chico, para probar el 413 sin mandar 50 MB. */
+const TOPE = 4096;
+
+beforeAll(async () => {
+  real = await levantarAlmacenDePrueba();
+  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", { almacen, tamanoMaximoDeArchivo: TOPE });
+});
+
+afterAll(async () => {
+  await entorno?.cerrar();
+  await real?.detener();
+});
+
+const RECLAMOS = "/bienes/reclamos";
+
+async function pedir(usuario: Usuario, metodo: "GET" | "POST" | "PATCH" | "DELETE", url: string, cuerpo?: unknown) {
+  return entorno.app.inject({
+    method: metodo,
+    url,
+    headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+    ...(cuerpo === undefined ? {} : { payload: cuerpo as object }),
+  });
+}
+
+async function crear(url: string, cuerpo: Record<string, unknown>, usuario: Usuario = USUARIOS.concesionario) {
+  const respuesta = await pedir(usuario, "POST", url, cuerpo);
+  expect(respuesta.statusCode, respuesta.body).toBe(201);
+  return respuesta.json();
+}
+
+/** Un PDF (empieza con `%PDF-`) distinto para cada texto. */
+const pdf = (texto: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`));
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+const comoPdf = (texto: string) => ({ tipo: "application/pdf", contenido: base64(pdf(texto)) });
+
+const CONSTATO = { nombre: "Ana Pérez", cargo: "Inspectora de la Gerencia de Infraestructura de la CNRT" };
+
+let actas = 0;
+/** El pedido del acta de constatación: el PDF (uno distinto cada vez), el estado que figura en ella y quién constató. */
+const pedidoDeConstatacion = (cambios: Record<string, unknown> = {}) => ({
+  estadoConstatado: "regular",
+  constatadaPor: CONSTATO,
+  fechaDeConstatacion: "2027-03-12",
+  archivo: comoPdf(`Acta de constatación CNRT N.º ${++actas}`),
+  ...cambios,
+});
+
+const pedidoDeComunicacion = (cambios: Record<string, unknown> = {}) => ({
+  medio: "nota_con_cargo",
+  destinatarios: ["cnrt"],
+  fechaDeEnvio: "2027-03-12",
+  constanciaDeEnvio: comoPdf("Nota con cargo de recepción de la CNRT"),
+  ...cambios,
+});
+
+const adjuntar = (usuario: Usuario, id: string, cuerpo: Record<string, unknown> = pedidoDeConstatacion()) =>
+  pedir(usuario, "POST", `${RECLAMOS}/${id}/constatacion`, cuerpo);
+const confirmar = (usuario: Usuario, id: string) =>
+  pedir(usuario, "POST", `${RECLAMOS}/${id}/constatacion/confirmacion`);
+const comunicar = (usuario: Usuario, id: string, cuerpo: Record<string, unknown> = pedidoDeComunicacion()) =>
+  pedir(usuario, "POST", `${RECLAMOS}/${id}/constatacion/comunicaciones`, cuerpo);
+const leer = async (id: string, usuario: Usuario = USUARIOS.cnrt) => {
+  const respuesta = await pedir(usuario, "GET", `${RECLAMOS}/${id}`);
+  expect(respuesta.statusCode, respuesta.body).toBe(200);
+  return respuesta.json();
+};
+
+const campos = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
+  (respuesta.json().errores ?? []).map((e) => e.campo);
+
+async function filas(tabla: string) {
+  const { rows } = await sql<{ n: number }>`select count(*)::int as n from ${sql.table(tabla)}`.execute(
+    entorno.dbAdmin,
+  );
+  return rows[0]?.n;
+}
+
+/** Corre `sentencia` como dueño de la base con los triggers apagados: lo que haría quien quiera tapar algo. */
+async function saltandoTriggers(sentencia: string, parametros: unknown[]) {
+  const cliente = await entorno.base.pool.connect();
+  try {
+    await cliente.query("set session_replication_role = replica");
+    await cliente.query(sentencia, parametros);
+  } finally {
+    await cliente.query("reset session_replication_role");
+    cliente.release();
+  }
+}
+
+/** Todas las claves de un JSON, a cualquier profundidad. */
+function claves(valor: unknown): string[] {
+  if (Array.isArray(valor)) return valor.flatMap(claves);
+  if (valor && typeof valor === "object") {
+    return Object.entries(valor).flatMap(([clave, hijo]) => [clave, ...claves(hijo)]);
+  }
+  return [];
+}
+
+const ROLES_DEL_CONCESIONARIO = [
+  ["concesionario", USUARIOS.concesionario],
+  ["subcontratista del ramal", USUARIOS.subcontratistaC3],
+  ["operador", USUARIOS.operadorDeLaConcesionaria],
+] as const;
+
+describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A + D)", () => {
+  let estacion: string;
+  let galpon: string;
+  /** Un reclamo por rol, cargado con el estado constatado igual al del maestro y sin acta. */
+  const porRol = new Map<string, string>();
+
+  const reclamoNuevo = async (usuario: Usuario = USUARIOS.concesionario, cambios: Record<string, unknown> = {}) =>
+    (
+      await crear(
+        RECLAMOS,
+        {
+          bienId: estacion,
+          fecha: "2027-03-12",
+          referencia: "Nota CNRT GI 12/2027",
+          descripcion: "Durmientes en mal estado en el andén",
+          estadoConstatado: "regular",
+          ...cambios,
+        },
+        usuario,
+      )
+    ).id as string;
+
+  beforeAll(async () => {
+    const bien = (cambios: Record<string, unknown>) =>
+      crear("/bienes/inventario", {
+        clase: "transferido",
+        linea: "belgrano",
+        tipo: "estacion",
+        descripcion: "Estación del km 20",
+        ramal: "c3",
+        km: 20,
+        estado: "regular",
+        ...cambios,
+      });
+    estacion = (await bien({})).id;
+    galpon = (await bien({ tipo: "instalacion", descripcion: "Galpón", ramal: "c14", km: 120, estado: "bueno" })).id;
+    for (const bienId of [estacion, galpon]) {
+      await crear("/bienes/relevamientos", {
+        bienId,
+        existencia: "verificada",
+        estadoFisico: "Regular",
+        estadoJuridico: "Dominio del Estado nacional",
+        fecha: "2027-03-05",
+        responsable: "Ana Pérez (CNRT)",
+      });
+    }
+    await crear(
+      "/bienes/informes-conjuntos",
+      { linea: "belgrano", motivo: "Cierre del informe inicial de Belgrano (contrato 6.1)" },
+      USUARIOS.reservado,
+    );
+    await crear("/bienes/inventarios-iniciales", {
+      linea: "belgrano",
+      fechaDelActa: "2027-03-10",
+      referenciaDelActa: "Acta de TdP Belgrano N.º 1",
+    });
+  });
+
+  it("REQ-BIE-007: un concesionario, un subcontratista del ramal y un operador cargan un reclamo con el estado constatado igual al del maestro, sin deterioro y sin acta, y queda pendiente de constatación", async () => {
+    for (const [rol, usuario] of ROLES_DEL_CONCESIONARIO) {
+      const id = await reclamoNuevo(usuario);
+      porRol.set(rol, id);
+      const reclamo = await leer(id);
+      expect(reclamo, rol).toMatchObject({
+        estadoConstatado: "regular",
+        registradoPor: `usuario:${usuario.id}`,
+        constatacion: null,
+        evaluacion: {
+          calificacion: "pendiente_de_constatacion",
+          noSancionable: false,
+          cita: expect.stringContaining("Contrato 9.6.7"),
+          estadoAlReclamo: "regular",
+          detalle: expect.stringContaining("sin acta de constatación"),
+          constatacion: { apoyo: "sin_acta", huellaDelActa: null },
+        },
+      });
+      expect(reclamo.evaluacion.constatacion.detalle, rol).toContain("sin acta de constatación");
+    }
+  });
+
+  it("REQ-BIE-007: adjuntar el acta de constatación a un reclamo de otra empresa da 404 sin subir nada, `cnrt` da 403, un archivo que no es PDF da 415 y uno que supera el tope da 413", async () => {
+    const id = porRol.get("concesionario") as string;
+    for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.operador, USUARIOS.contratista]) {
+      const ajeno = await adjuntar(usuario, id);
+      expect(ajeno.statusCode, usuario.id).toBe(404);
+    }
+    // Fuera de su ramal: el galpón del C-14 no lo ve el subcontratista del C-3.
+    const delC14 = await reclamoNuevo(USUARIOS.concesionario, { bienId: galpon, estadoConstatado: null });
+    expect((await adjuntar(USUARIOS.subcontratistaC3, delC14)).statusCode).toBe(404);
+    expect((await adjuntar(USUARIOS.concesionario, "rac_00000000-0000-4000-8000-000000000000")).statusCode).toBe(404);
+    expect((await adjuntar(USUARIOS.cnrt, id)).statusCode).toBe(403);
+    const jpeg = { tipo: "image/jpeg", contenido: base64(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])) };
+    const noPdf = await adjuntar(USUARIOS.concesionario, id, pedidoDeConstatacion({ archivo: jpeg }));
+    expect(noPdf.statusCode, noPdf.body).toBe(415);
+    const disfrazado = await adjuntar(
+      USUARIOS.concesionario,
+      id,
+      pedidoDeConstatacion({ archivo: { ...jpeg, tipo: "application/pdf" } }),
+    );
+    expect(disfrazado.statusCode, disfrazado.body).toBe(415);
+    const grande = await adjuntar(
+      USUARIOS.concesionario,
+      id,
+      pedidoDeConstatacion({ archivo: comoPdf("x".repeat(TOPE)) }),
+    );
+    expect(grande.statusCode, grande.body).toBe(413);
+    expect(subidas).toEqual([]);
+    expect(await filas("bienes.constataciones_de_reclamo")).toBe(0);
+  });
+
+  it("REQ-BIE-007: el estado constatado va con el acta: sin el estado el acta no se adjunta (422) y no sube nada, ni se carga el estado después", async () => {
+    const id = porRol.get("concesionario") as string;
+    const sinEstado = await adjuntar(USUARIOS.concesionario, id, pedidoDeConstatacion({ estadoConstatado: null }));
+    expect(sinEstado.statusCode, sinEstado.body).toBe(422);
+    expect(sinEstado.json()).toMatchObject({ codigo: "constatacion-incompleta" });
+    expect(campos(sinEstado)).toEqual(["estadoConstatado"]);
+    const sinNada = await adjuntar(USUARIOS.concesionario, id, {});
+    expect(sinNada.statusCode).toBe(422);
+    expect(campos(sinNada)).toEqual([
+      "estadoConstatado",
+      "constatadaPor/nombre",
+      "constatadaPor/cargo",
+      "fechaDeConstatacion",
+      "archivo/contenido",
+    ]);
+    expect(subidas).toEqual([]);
+    // El estado constatado no se carga después en el reclamo: es dato de la AC (422 `reclamo-inmutable`).
+    const sinEstadoAlta = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: null });
+    const despues = await pedir(USUARIOS.concesionario, "PATCH", `${RECLAMOS}/${sinEstadoAlta}`, {
+      version: 1,
+      estadoConstatado: "regular",
+    });
+    expect(despues.statusCode, despues.body).toBe(422);
+    expect(despues.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    expect((await leer(sinEstadoAlta)).evaluacion.calificacion).toBe("pendiente_de_constatacion");
+  });
+
+  it("REQ-BIE-007: el acta se adjunta con su huella y la constancia de quién constató según el acta, encadenada en la auditoría, y sin la confirmación de otra persona el reclamo sigue pendiente", async () => {
+    entorno.reloj.avanzar(60 * 60 * 1000); // 16:00 UTC
+    for (const [rol, usuario] of ROLES_DEL_CONCESIONARIO) {
+      const id = porRol.get(rol) as string;
+      const texto = `Acta de constatación del reclamo del ${rol}`;
+      const respuesta = await adjuntar(usuario, id, pedidoDeConstatacion({ archivo: comoPdf(texto) }));
+      expect(respuesta.statusCode, respuesta.body).toBe(201);
+      const reclamo = respuesta.json();
+      const bytes = pdf(texto);
+      expect(reclamo, rol).toMatchObject({
+        registradoPor: `usuario:${usuario.id}`,
+        constatacion: {
+          estadoConstatado: "regular",
+          constatadaPor: CONSTATO,
+          fechaDeConstatacion: "2027-03-12",
+          archivo: { tamano: bytes.length },
+          cargadaPor: `usuario:${usuario.id}`,
+          cargadaEn: "2027-03-12T16:00:00.000Z",
+          confirmacion: null,
+          comunicaciones: [],
+        },
+        evaluacion: {
+          calificacion: "pendiente_de_constatacion",
+          noSancionable: false,
+          constatacion: { apoyo: "acta_sin_confirmar" },
+        },
+      });
+      const { archivo, registro } = reclamo.constatacion;
+      expect(reclamo.evaluacion.constatacion.huellaDelActa).toBe(archivo.huella);
+      expect(reclamo.evaluacion.detalle).toContain(archivo.huella);
+      expect(archivo.clave).toBe(`bienes/concesionaria/reclamos/${id}/constataciones/${reclamo.constatacion.id}.pdf`);
+      // Nada se llama «firma» (la «confirmación» es otra cosa: la separación de funciones).
+      expect(claves(reclamo).filter((c) => /^firma|Firma/.test(c))).toEqual([]);
+      // El PDF está en el almacén con su SHA-256 (que `leer` verifica).
+      const leido = await almacenReal().leer({ clave: archivo.clave, version: archivo.version });
+      expect(Buffer.from(leido.contenido).equals(Buffer.from(bytes))).toBe(true);
+      expect(leido.huella).toBe(archivo.huella);
+      // Encadenada: el registro de la auditoría tiene la huella y lo que figura en el acta.
+      const { rows } = await sql<{ secuencia: string; huella: string; despues: Record<string, unknown> }>`
+        select secuencia, huella, despues from auditoria.registro
+         where recurso = ${`bienes.reclamo/${id}`} and accion = 'adjuntar-constatacion'`.execute(entorno.dbAdmin);
+      expect(rows).toEqual([
+        {
+          secuencia: String(registro.secuencia),
+          huella: registro.huella,
+          despues: expect.objectContaining({ archivo, estadoConstatado: "regular", constatadaPor: CONSTATO }),
+        },
+      ]);
+    }
+    expect(subidas).toHaveLength(3);
+    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox where tipo = 'bienes.constatacion-del-reclamo-adjuntada'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(eventos).toHaveLength(3);
+    expect(eventos[0]?.datos).toMatchObject({ calificacion: "pendiente_de_constatacion", estadoConstatado: "regular" });
+  });
+
+  it("REQ-BIE-007: la huella del acta no se repite entre reclamos: adjuntar la misma acta a otro reclamo da 409 sin subir nada ni guardar nada", async () => {
+    const otro = await reclamoNuevo(USUARIOS.concesionario);
+    const antes = subidas.length;
+    const repetida = await adjuntar(
+      USUARIOS.colega,
+      otro,
+      pedidoDeConstatacion({ archivo: comoPdf("Acta de constatación del reclamo del concesionario") }),
+    );
+    expect(repetida.statusCode, repetida.body).toBe(409);
+    expect(subidas).toHaveLength(antes);
+    expect(await filas("bienes.constataciones_de_reclamo")).toBe(3);
+    expect((await leer(otro)).constatacion).toBeNull();
+  });
+
+  it("REQ-BIE-007: confirmar la constatación de un reclamo de otra empresa da 404 y `cnrt` da 403; quien cargó el acta no la confirma (403) y el reclamo sigue pendiente", async () => {
+    const id = porRol.get("concesionario") as string;
+    for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.operador, USUARIOS.contratista]) {
+      expect((await confirmar(usuario, id)).statusCode, usuario.id).toBe(404);
+    }
+    expect((await confirmar(USUARIOS.cnrt, id)).statusCode).toBe(403);
+    const propia = await confirmar(USUARIOS.concesionario, id);
+    expect(propia.statusCode, propia.body).toBe(403);
+    expect(propia.json()).toMatchObject({ codigo: "separacion-de-funciones" });
+    expect(await leer(id)).toMatchObject({
+      constatacion: { confirmacion: null },
+      evaluacion: { calificacion: "pendiente_de_constatacion", noSancionable: false },
+    });
+    expect(await filas("bienes.confirmaciones_de_constatacion")).toBe(0);
+    // Sin acta no hay nada que confirmar.
+    const sinActa = await reclamoNuevo(USUARIOS.concesionario);
+    const nada = await confirmar(USUARIOS.colega, sinActa);
+    expect(nada.statusCode, nada.body).toBe(422);
+    expect(nada.json()).toMatchObject({ codigo: "constatacion-sin-acta" });
+  });
+
+  it("REQ-BIE-007: con el acta adjunta y la confirmación de otra persona, el reclamo de cada rol queda no sancionable con la cita del 9.6.7 y guarda quién confirmó y cuándo", async () => {
+    entorno.reloj.avanzar(60 * 60 * 1000); // 17:00 UTC
+    for (const [rol, usuario] of ROLES_DEL_CONCESIONARIO) {
+      const id = porRol.get(rol) as string;
+      const otro = usuario === USUARIOS.concesionario ? USUARIOS.colega : USUARIOS.concesionario;
+      const respuesta = await confirmar(otro, id);
+      expect(respuesta.statusCode, respuesta.body).toBe(201);
+      const reclamo = respuesta.json();
+      expect(reclamo, rol).toMatchObject({
+        constatacion: {
+          cargadaPor: `usuario:${usuario.id}`,
+          confirmacion: { confirmadaPor: `usuario:${otro.id}`, confirmadaEn: "2027-03-12T17:00:00.000Z" },
+        },
+        evaluacion: {
+          calificacion: "no_sancionable",
+          noSancionable: true,
+          cita: expect.stringContaining("Contrato 9.6.7"),
+          constatacion: { apoyo: "acta_confirmada", huellaDelActa: reclamo.constatacion.archivo.huella },
+        },
+      });
+      expect(reclamo.evaluacion.detalle).toContain(
+        `acta de constatación adjunta (huella ${reclamo.constatacion.archivo.huella})`,
+      );
+      expect(await leer(id)).toEqual(reclamo);
+      const { rows } = await sql<{ accion: string }>`
+        select accion from auditoria.registro where recurso = ${`bienes.reclamo/${id}`} order by secuencia`.execute(
+        entorno.dbAdmin,
+      );
+      expect(rows.map((r) => r.accion)).toEqual(["crear", "adjuntar-constatacion", "confirmar-constatacion"]);
+    }
+    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox where tipo = 'bienes.constatacion-del-reclamo-confirmada'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(eventos).toHaveLength(3);
+    expect(eventos[0]?.datos).toMatchObject({ calificacion: "no_sancionable" });
+  });
+
+  it("REQ-BIE-007: el acta de constatación no se edita ni se borra: un reclamo sin acta la recibe una sola vez, y un segundo intento, cambiarla o borrarla da 422 `reclamo-inmutable`", async () => {
+    const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: null });
+    const primera = await adjuntar(USUARIOS.concesionario, id);
+    expect(primera.statusCode, primera.body).toBe(201);
+    const antes = subidas.length;
+    const segunda = await adjuntar(USUARIOS.colega, id, pedidoDeConstatacion({ estadoConstatado: "bueno" }));
+    expect(segunda.statusCode, segunda.body).toBe(422);
+    expect(segunda.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    for (const metodo of ["PATCH", "DELETE"] as const) {
+      const respuesta = await pedir(
+        USUARIOS.concesionario,
+        metodo,
+        `${RECLAMOS}/${id}/constatacion`,
+        metodo === "PATCH" ? { estadoConstatado: "bueno" } : undefined,
+      );
+      expect(respuesta.statusCode, `${metodo} ${respuesta.body}`).toBe(422);
+      expect(respuesta.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    }
+    // Con el acta, el reclamo tampoco cambia de bien: la constatación es de ese bien.
+    const mover = await pedir(USUARIOS.concesionario, "PATCH", `${RECLAMOS}/${id}`, { version: 1, bienId: galpon });
+    expect(mover.statusCode, mover.body).toBe(422);
+    expect(mover.json()).toMatchObject({ codigo: "reclamo-inmutable", errores: [{ campo: "bienId" }] });
+    // Confirmada una vez, no se confirma otra.
+    expect((await confirmar(USUARIOS.colega, id)).statusCode).toBe(201);
+    const otraVez = await confirmar(USUARIOS.subcontratistaC3, id);
+    expect(otraVez.statusCode, otraVez.body).toBe(422);
+    expect(otraVez.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    expect(subidas).toHaveLength(antes);
+    expect(await leer(id)).toMatchObject({
+      bienId: estacion,
+      constatacion: { estadoConstatado: "regular", confirmacion: { confirmadaPor: "usuario:u-colega" } },
+    });
+  });
+
+  it("REQ-BIE-007: registrar la comunicación de la huella de un reclamo de otra empresa da 404 sin subir nada, `cnrt` da 403, un archivo que no es PDF da 415 y uno que supera el tope da 413; sin acta, 422", async () => {
+    const id = porRol.get("concesionario") as string;
+    const antes = subidas.length;
+    for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.operador, USUARIOS.contratista]) {
+      expect((await comunicar(usuario, id)).statusCode, usuario.id).toBe(404);
+    }
+    expect((await comunicar(USUARIOS.cnrt, id)).statusCode).toBe(403);
+    const png = {
+      tipo: "image/png",
+      contenido: base64(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])),
+    };
+    const noPdf = await comunicar(USUARIOS.concesionario, id, pedidoDeComunicacion({ constanciaDeEnvio: png }));
+    expect(noPdf.statusCode, noPdf.body).toBe(415);
+    const grande = await comunicar(
+      USUARIOS.concesionario,
+      id,
+      pedidoDeComunicacion({ constanciaDeEnvio: comoPdf("y".repeat(TOPE)) }),
+    );
+    expect(grande.statusCode, grande.body).toBe(413);
+    const incompleta = await comunicar(USUARIOS.concesionario, id, { medio: "whatsapp", destinatarios: [] });
+    expect(incompleta.statusCode).toBe(422);
+    expect(campos(incompleta)).toEqual(["medio", "destinatarios", "fechaDeEnvio", "constanciaDeEnvio/contenido"]);
+    const sinActa = await reclamoNuevo(USUARIOS.concesionario);
+    const sinActaRespuesta = await comunicar(USUARIOS.concesionario, sinActa);
+    expect(sinActaRespuesta.statusCode, sinActaRespuesta.body).toBe(422);
+    expect(sinActaRespuesta.json()).toMatchObject({ codigo: "constatacion-sin-acta" });
+    expect(subidas).toHaveLength(antes);
+    expect(await filas("bienes.comunicaciones_de_constatacion")).toBe(0);
+  });
+
+  it("REQ-BIE-007: la comunicación fehaciente de la huella del acta queda con su constancia de envío en el almacén y encadenada en la auditoría", async () => {
+    const id = porRol.get("concesionario") as string;
+    const respuesta = await comunicar(USUARIOS.concesionario, id);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    const comunicacion = respuesta.json();
+    const reclamo = await leer(id);
+    expect(comunicacion).toMatchObject({
+      medio: "nota_con_cargo",
+      destinatarios: ["cnrt"],
+      fechaDeEnvio: "2027-03-12",
+      huellaDelActa: reclamo.constatacion.archivo.huella,
+      registradaPor: "usuario:u-concesionario",
+    });
+    expect(reclamo.constatacion.comunicaciones).toEqual([comunicacion]);
+    const leido = await almacenReal().leer({
+      clave: comunicacion.constanciaDeEnvio.clave,
+      version: comunicacion.constanciaDeEnvio.version,
+    });
+    expect(leido.huella).toBe(comunicacion.constanciaDeEnvio.huella);
+    const { rows } = await sql<{ secuencia: string; huella: string; despues: Record<string, unknown> }>`
+      select secuencia, huella, despues from auditoria.registro
+       where recurso = ${`bienes.reclamo/${id}`} and accion = 'comunicar-huella-de-la-constatacion'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(rows).toEqual([
+      {
+        secuencia: String(comunicacion.registro.secuencia),
+        huella: comunicacion.registro.huella,
+        despues: expect.objectContaining({
+          huellaDelActa: reclamo.constatacion.archivo.huella,
+          constanciaDeEnvio: comunicacion.constanciaDeEnvio,
+        }),
+      },
+    ]);
+    const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox where tipo = 'bienes.huella-de-la-constatacion-comunicada'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(eventos).toEqual([{ datos: expect.objectContaining({ comunicacionId: comunicacion.id, reclamoId: id }) }]);
+  });
+
+  it("REQ-BIE-007: la verificación lee el PDF del almacén y compara el acta, la confirmación y la comunicación con los registros encadenados, y dice qué comprobó sin afirmar quién constató", async () => {
+    const id = porRol.get("concesionario") as string;
+    const verificar = async () => {
+      const respuesta = await pedir(USUARIOS.cnrt, "POST", `${RECLAMOS}/${id}/verificacion`);
+      expect(respuesta.statusCode, respuesta.body).toBe(200);
+      return respuesta.json();
+    };
+    const verificacion = await verificar();
+    expect(verificacion).toMatchObject({
+      reclamoId: id,
+      integro: true,
+      quienConstato: expect.stringContaining("lo verifica una persona mirando el PDF"),
+    });
+    expect(
+      verificacion.comprobaciones.map((c: { comprobado: string; contra: string; coincide: boolean }) => [
+        c.comprobado,
+        c.contra,
+        c.coincide,
+      ]),
+    ).toEqual([
+      ["acta-de-constatacion", "almacen", true],
+      ["acta-de-constatacion", "registro-de-la-constatacion", true],
+      ["confirmacion", "registro-de-la-confirmacion", true],
+      ["constancia-de-envio", "almacen", true],
+      ["constancia-de-envio", "registro-de-la-comunicacion", true],
+    ]);
+    // Reescribir el estado constatado de la fila saltando los triggers no coincide con lo encadenado.
+    await saltandoTriggers(
+      "update bienes.constataciones_de_reclamo set estado_constatado = 'bueno' where reclamo_id = $1",
+      [id],
+    );
+    const tapada = await verificar();
+    expect(tapada.integro).toBe(false);
+    expect(tapada.comprobaciones).toContainEqual(
+      expect.objectContaining({
+        contra: "registro-de-la-constatacion",
+        coincide: false,
+        detalle: expect.stringContaining("estadoConstatado"),
+      }),
+    );
+    // Un reclamo sin acta no tiene nada que comprobar: lo dice.
+    const sinActa = await reclamoNuevo(USUARIOS.concesionario);
+    const vacia = await pedir(USUARIOS.cnrt, "POST", `${RECLAMOS}/${sinActa}/verificacion`);
+    expect(vacia.statusCode, vacia.body).toBe(200);
+    expect(vacia.json()).toMatchObject({ integro: false, comprobaciones: [] });
+    // Fuera del alcance, 404.
+    expect((await pedir(USUARIOS.otraEmpresa, "POST", `${RECLAMOS}/${id}/verificacion`)).statusCode).toBe(404);
+  });
+});

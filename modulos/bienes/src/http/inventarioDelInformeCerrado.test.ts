@@ -1,19 +1,25 @@
 // T1-168 contra PostgreSQL real (ADR 0006), con `fastify.inject`: el inventario inicial sale del informe conjunto
 // cerrado con la versión del maestro que regía al cierre (REQ-BIE-006; contrato 5.4.2 y 6.1), un bien que faltaba al
 // inicio tiene escudo solo mientras siga faltando y la fecha del reclamo se guarda y compara como fecha argentina
-// (REQ-BIE-007; contrato 9.6.7).
+// (REQ-BIE-007; contrato 9.6.7). T1-175 (ADR 0017, A + D): el escudo pide el acta de constatación de la AC adjunta y
+// confirmada por otra persona, así que el entorno lleva el almacén real de `@crm/archivos/pruebas`.
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { huellaDeContenido } from "../dominio/huella.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
+let almacen: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 
 beforeAll(async () => {
-  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00");
+  almacen = await levantarAlmacenDePrueba();
+  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00", { almacen: almacen.almacen });
 });
 
-afterAll(() => entorno?.cerrar());
+afterAll(async () => {
+  await entorno?.cerrar();
+  await almacen?.detener();
+});
 
 const DIA = 24 * 60 * 60 * 1000;
 const INVENTARIO = "/bienes/inventario";
@@ -199,7 +205,22 @@ describe("inventario inicial de Belgrano tomado del informe conjunto cerrado", (
       evaluacion: { calificacion: "fuera_de_la_linea_de_base", noSancionable: false },
     });
     // 2027-03-11T02:00Z es el 10 a las 23 en la Argentina: el día del acta, adentro, con la versión de ese día.
-    const delActa = await reclamo(estacion, { fecha: "2027-03-11T02:00:00Z", estadoConstatado: "regular" });
+    // T1-175: el escudo, con el acta de constatación de la AC adjunta y confirmada por otra persona.
+    const alta = await reclamo(estacion, { fecha: "2027-03-11T02:00:00Z", estadoConstatado: "regular" });
+    expect(alta.evaluacion).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
+    const adjunta = await pedir(USUARIOS.concesionario, "POST", `${RECLAMOS}/${alta.id}/constatacion`, {
+      estadoConstatado: "regular",
+      constatadaPor: { nombre: "Ana Pérez", cargo: "Inspectora de la CNRT" },
+      fechaDeConstatacion: "2027-03-10",
+      archivo: {
+        tipo: "application/pdf",
+        contenido: Buffer.from("%PDF-1.7\nActa de constatación CNRT 1/2027\n%%EOF\n").toString("base64"),
+      },
+    });
+    expect(adjunta.statusCode, adjunta.body).toBe(201);
+    const confirmada = await pedir(USUARIOS.colega, "POST", `${RECLAMOS}/${alta.id}/constatacion/confirmacion`);
+    expect(confirmada.statusCode, confirmada.body).toBe(201);
+    const delActa = confirmada.json();
     expect(delActa).toMatchObject({
       fecha: "2027-03-10",
       evaluacion: { calificacion: "no_sancionable", noSancionable: true, estadoAlReclamo: "regular" },
