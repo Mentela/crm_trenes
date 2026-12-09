@@ -80,6 +80,46 @@ export type EvidenciaFalsa = {
   capturadaEn: string;
 };
 
+/**
+ * Lo que devuelve la lectura auditada de los datos reservados (`POST /sucesos/:id/datos-reservados/lecturas`, T1-87;
+ * esquema `datosReservados` de `modulos/sucesos/src/http/esquemasDeDatosReservados.ts`): testigos, víctimas y lesiones,
+ * la denuncia y el informe /03 con sus versiones, y los pedidos de informe con su descargo. Lo carga el test
+ * (`reservar`) con datos sintéticos: nunca nombres ni documentos de personas reales (Ley 25.326).
+ */
+export type DatosReservadosFalsos = {
+  personas: {
+    id: string;
+    rol: "testigo" | "victima" | "conductor_vehiculo" | "socorrista" | "personal" | "conductor" | "jefe_tren";
+    nombre: string | null;
+    documento: string | null;
+    legajo: string | null;
+    domicilio: string | null;
+    contacto: string | null;
+    lesiones: string | null;
+    registradaEn: string;
+  }[];
+  documentos: {
+    id: string;
+    tipo: "informe_tercero" | "denuncia";
+    nombre: string;
+    formulario: string;
+    versiones: { numero: number; contenido: Record<string, unknown>; motivo: string | null; registradaEn: string }[];
+  }[];
+  pedidosDeInforme: {
+    id: string;
+    notificadoEn: string;
+    agente: { nombre: string | null; legajo: string | null };
+    contenido: Record<string, unknown>;
+    descargo: { id: string; firmadoEn: string; recibidoEn: string; contenido: Record<string, unknown> } | null;
+  }[];
+};
+
+/** Una lectura de los datos reservados que la API de prueba aceptó: lo que la real deja en la auditoría. */
+export type LecturaReservadaFalsa = { sucesoId: string; motivo: string };
+
+/** El mismo tope del motivo que la API real (`MOTIVO_MAXIMO` de `dominio/datosReservados.ts`). */
+const MOTIVO_MAXIMO = 500;
+
 type Normalizacion = { en: string; boletinDePrecaucion: string | null; fundamentoSinPrecaucion: string | null };
 
 type Estado = SucesoFalso & {
@@ -91,6 +131,7 @@ type Estado = SucesoFalso & {
   normalizacion: Normalizacion | null;
   documentos: DocumentoFalso[];
   evidencias: EvidenciaFalsa[];
+  reservados: DatosReservadosFalsos;
 };
 
 const HORA_MS = 60 * 60 * 1000;
@@ -222,9 +263,20 @@ export class ApiDeSucesosFalsa {
     return this;
   }
 
-  /** Los pedidos que cambian datos (las altas y los pasos a informado); verificar las huellas no cambia nada. */
+  /** Las lecturas de los datos reservados que se aceptaron, con su motivo (lo que la real audita). */
+  readonly lecturas: LecturaReservadaFalsa[] = [];
+
+  /**
+   * Los pedidos que cambian datos (las altas y los pasos a informado); verificar las huellas y leer los datos
+   * reservados no cambian nada.
+   */
   get escrituras() {
-    return this.pedidos.filter((p) => p.metodo === "POST" && !p.ruta.endsWith("/expediente/verificacion"));
+    return this.pedidos.filter(
+      (p) =>
+        p.metodo === "POST" &&
+        !p.ruta.endsWith("/expediente/verificacion") &&
+        !p.ruta.endsWith("/datos-reservados/lecturas"),
+    );
   }
 
   // --- Lo que carga el test (otras pantallas o la app de campo, que la web todavía no monta) ---------------------
@@ -272,6 +324,27 @@ export class ApiDeSucesosFalsa {
     return s.alta.danosViaM !== null && s.alta.danosViaM > 0;
   }
 
+  /**
+   * Un suceso dado de alta por otra vía (la app de campo, otra sesión): pasa por el mismo esquema y la misma regla de
+   * los once que `POST /sucesos`, y falla si la real lo rechazaría.
+   */
+  async cargarSuceso(cuerpo: AltaDeSuceso): Promise<SucesoFalso> {
+    const validado = await validarAlta(cuerpo);
+    if ("errores" in validado) throw new Error(`La API real rechazaría el alta: ${JSON.stringify(validado.errores)}`);
+    const alta = validado.cuerpo as AltaDeSuceso;
+    const revision = revisarAlta(alta);
+    if (revision.estado !== 201) throw new Error(`La API real rechazaría el alta: ${revision.titulo}`);
+    return this.registrado(this.crear(alta, revision.datosFaltantes));
+  }
+
+  /**
+   * Los datos reservados del suceso (REQ-SUC-024; Ley 25.326), como los cargan el aviso, el formulario /03 y los
+   * pedidos de informe (T1-25 y T1-29): el detalle los cuenta y la lectura auditada los devuelve.
+   */
+  reservar(id: string, datos: DatosReservadosFalsos) {
+    this.suceso(id).reservados = datos;
+  }
+
   /** Abre el expediente con un documento y una evidencia (T1-24 y T1-30; SO-PE-001 V.1.6 a V.1.11). */
   documentar(id: string, documento: DocumentoFalso, evidencia: EvidenciaFalsa) {
     const s = this.suceso(id);
@@ -290,6 +363,11 @@ export class ApiDeSucesosFalsa {
     const cuerpo = metodo === "POST" ? (pedido.postDataJSON() ?? null) : null;
     this.pedidos.push({ metodo, ruta, autorizacion, cuerpo });
     if (autorizacion !== `Bearer ${this.token}`) return problema(route, 401, "No autenticado");
+    // REQ-SUC-024: leer los datos reservados es POST (deja la auditoría con el motivo), pero no escribe.
+    const lectura = ruta.match(/^\/sucesos\/([^/]+)\/datos-reservados\/lecturas$/);
+    if (metodo === "POST" && lectura) {
+      return this.leerReservados(route, decodeURIComponent(lectura[1] ?? ""), autorizacion, cuerpo);
+    }
     // REQ-SUC-010: verificar las huellas no cambia nada, así que la CNRT también puede pedirlo.
     const verificacion = ruta.match(/^\/sucesos\/([^/]+)\/expediente\/verificacion$/);
     if (metodo === "POST" && verificacion) return this.verificar(route, decodeURIComponent(verificacion[1] ?? ""));
@@ -326,9 +404,9 @@ export class ApiDeSucesosFalsa {
       case "/convenio-de-pasajeros":
         return problema(route, 404, "El suceso no tiene convenio de pasajeros");
       case "/personas/cantidad":
-        return route.fulfill({ json: { testigos: 0, victimas: 0, lesiones: 0 } });
+        return route.fulfill({ json: this.cantidadDePersonas(s) });
       case "/pedidos-de-informe/cantidad":
-        return route.fulfill({ json: { pedidos: 0, descargos: 0 } });
+        return route.fulfill({ json: this.cantidadDePedidos(s) });
       case "/pedidos-de-informe":
         return route.fulfill({ json: { sucesoId: s.id, pedidos: [] } });
       case "/expediente":
@@ -364,6 +442,12 @@ export class ApiDeSucesosFalsa {
     const revision = revisarAlta(alta);
     if (revision.estado !== 201)
       return problema(route, revision.estado, revision.titulo, { errores: revision.errores });
+    const suceso = this.crear(alta, revision.datosFaltantes);
+    return route.fulfill({ status: 201, json: this.registrado(suceso) });
+  }
+
+  /** El suceso nuevo, «registrado», con el número correlativo de su línea y el año del suceso. */
+  private crear(alta: AltaDeSuceso, datosFaltantes: string[]): Estado {
     const correlativo = this.sucesos.size + 1;
     const anio = (alta.horaSuceso ?? "").slice(0, 4);
     const horaSuceso = new Date(alta.horaSuceso ?? "").toISOString();
@@ -376,7 +460,7 @@ export class ApiDeSucesosFalsa {
       estado: "registrado",
       version: 1,
       fueraDeLaConcesion: false,
-      datosFaltantes: revision.datosFaltantes,
+      datosFaltantes,
       alta,
       horaSuceso,
       horaConocimiento: new Date(alta.horaConocimiento ?? "").toISOString(),
@@ -384,9 +468,75 @@ export class ApiDeSucesosFalsa {
       normalizacion: null,
       documentos: [],
       evidencias: [],
+      reservados: { personas: [], documentos: [], pedidosDeInforme: [] },
     };
     this.sucesos.set(suceso.id, suceso);
-    return route.fulfill({ status: 201, json: this.registrado(suceso) });
+    return suceso;
+  }
+
+  /** `GET /sucesos/:id/personas/cantidad` (T1-25): cuántos hay, nunca quiénes (`contarPersonas` del módulo). */
+  private cantidadDePersonas(s: Estado) {
+    const personas = s.reservados.personas;
+    return {
+      sucesoId: s.id,
+      testigos: personas.filter((p) => p.rol === "testigo").length,
+      victimas: personas.filter((p) => p.rol === "victima").length,
+      lesiones: personas.filter((p) => (p.lesiones ?? "").trim() !== "").length,
+    };
+  }
+
+  /** `GET /sucesos/:id/pedidos-de-informe/cantidad` (T1-25): cuántos pedidos y cuántos con descargo. */
+  private cantidadDePedidos(s: Estado) {
+    const pedidos = s.reservados.pedidosDeInforme;
+    return { pedidos: pedidos.length, descargos: pedidos.filter((p) => p.descargo !== null).length };
+  }
+
+  /**
+   * `POST /sucesos/:id/datos-reservados/lecturas` (T1-87; REQ-SUC-007 y REQ-SUC-024; Ley 25.326), en el orden de la
+   * real: sin el rol `datos_reservados` en el token, 403 (el plugin de identidad, ADR 0004); el cuerpo pasa por
+   * `pedidoDeLectura` (400); el suceso tiene que existir (404); sin motivo, o con uno de más de 500 caracteres, 422
+   * (`validarMotivoDeLectura`). Lo leído va con `cache-control: no-store`, y las huellas, recalculadas del contenido.
+   */
+  private leerReservados(route: Route, id: string, autorizacion: string | null, cuerpo: unknown) {
+    if (!rolesDe(autorizacion).includes("datos_reservados")) {
+      return problema(route, 403, "Acción no permitida", {
+        codigo: "prohibido",
+        detail: "No tenés permiso para esta acción",
+      });
+    }
+    const pedido = cuerpo as { motivo?: unknown } | null;
+    if (typeof pedido !== "object" || pedido === null || typeof pedido.motivo !== "string") {
+      return problema(route, 400, TITULO_DEL_400, {
+        errores: [{ campo: "motivo", mensaje: "must have required property 'motivo'" }],
+      });
+    }
+    const s = this.sucesos.get(id);
+    if (!s) return problema(route, 404, "No existe el suceso");
+    const motivo = pedido.motivo.trim();
+    if (!motivo || motivo.length > MOTIVO_MAXIMO) {
+      return problema(route, 422, "Falta el motivo de la lectura", {
+        codigo: "motivo-obligatorio",
+        errores: [{ campo: "motivo", mensaje: `Motivo de la lectura, hasta ${MOTIVO_MAXIMO} caracteres` }],
+      });
+    }
+    this.lecturas.push({ sucesoId: s.id, motivo });
+    const r = s.reservados;
+    const conHuella = <T extends { contenido: Record<string, unknown> }>(x: T) => ({
+      ...x,
+      huella: huellaDe(JSON.stringify(x.contenido)),
+    });
+    return route.fulfill({
+      headers: { "cache-control": "no-store" },
+      json: {
+        sucesoId: s.id,
+        personas: r.personas,
+        documentos: r.documentos.map((d) => ({ ...d, versiones: d.versiones.map(conHuella) })),
+        pedidosDeInforme: r.pedidosDeInforme.map((p) => ({
+          ...conHuella(p),
+          descargo: p.descargo && conHuella(p.descargo),
+        })),
+      },
+    });
   }
 
   private informar(route: Route, id: string) {
