@@ -3,7 +3,7 @@ id: T1-212
 titulo: Auditoría: verificación de la cadena para terceros, solo con el estado, auditada y con tope de llamadas
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-182, T1-187]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -45,3 +45,10 @@ Además, `historialDelModulo` (T1-187) no devuelve ninguna huella (ni `huella` n
 - Ajustada por T1-224 (2026-12-02; `plan/decisiones.md`, «Aceptadas por delegación», fila «Rechazos de la verificación para terceros»), por la revisión de la PR #233 (T1-219): el rechazo 403 se audita en su propia transacción, con su test, y los rechazos cuentan para el tope de 429. Estado, `depende` y `requiere_humano` sin cambios.
 - Ajustada por T1-226 (2026-12-09; `plan/decisiones.md`, «Aceptadas por delegación», filas «Tope de la verificación para terceros por usuario autenticado» y «Cuenta del tope y auditoría serializadas por actor»), por la revisión de la PR #235 (T1-224): el tope se cuenta por `usuario.id` y la cuenta y la auditoría van en una transacción serializada con `pg_advisory_xact_lock` por actor, con sus tests. Estado, `depende` y `requiere_humano` sin cambios.
 - No se cruza con T1-200 (misma carpeta: `comprobarRegistro` sin contenido si no coincide y lote entero); si se toman a la vez, la segunda se rebasa sobre la primera.
+- Hecha (2026-12-09). Plan: (1) tests de cada criterio en `plataforma/auditoria/src/terceros.test.ts` con REQ-PLA-003 en el título, contra PostgreSQL como `crm_app`; (2) `src/terceros.ts` con `verificarParaTerceros`; (3) `SPEC.md` y `docs/arquitectura.md`. Decisiones dentro del alcance de la tarea, sin ADR:
+  - Firma `verificarParaTerceros(db, usuario, { hasta? }, { anclajes?, lote? })`. `db` tiene que ser la conexión raíz (`Kysely`): con una `Transaction` lanza un error de uso, porque el rollback del pedido se llevaría el registro del rechazo. `usuario` es estructural (`UsuarioQueVerifica`: `id`, `empresa`, `roles`), sin sumar `@crm/identidad` a las dependencias. Los anclajes los pone la composición (los publicados por `anclarCabeza()`), nunca el pedido.
+  - El pedido solo admite `hasta` (entero ≥ 1): otra propiedad (`huella`, `autoridad`, `anclajes`…) da `verificacion-invalida` (422) sin leer ni auditar. Resultado: `integra`, `rota` (con `primerError`: secuencia y un motivo genérico de un vocabulario fijo) o `no-existe` (la cadena no llega a `hasta`).
+  - Una sola transacción READ COMMITTED: `pg_advisory_xact_lock(hashtextextended('auditoria.verificacion-para-terceros/' || id, 0))`, cuenta de la ventana (aceptadas y rechazadas, por `actor = 'usuario:<id>'`, índice `registro_actor`), y después el 429 (auditado una vez por ventana), el 403 (auditado) o la lectura con su registro. Se confirma antes de lanzar. Tope: `TOPE_DE_VERIFICACION_PARA_TERCEROS` = 10 llamadas cada 3600 s (ventana deslizante).
+  - La lectura recorre hasta `hasta` o hasta `max(secuencia)` leído al empezar: en READ COMMITTED lo confirmado hasta ahí no cambia y no hace falta una foto REPEATABLE READ (que tomaría la foto antes del candado y fallaría con error de serialización al auditar). No lee `auditoria.cabeza` (`crm_app` no la ve): un final recortado lo delata un anclaje posterior.
+  - Quien la llame no tiene que tener una escritura auditada sin confirmar: la función audita en otra conexión y esperaría la cabeza. Queda en `SPEC.md` para la tarea que monte la ruta.
+- Revisión: no hubo herramienta de subagentes en esta sesión; se hizo la revisión con los criterios de `revisor-codigo` y `revisor-seguridad` en el mismo contexto. Se comprobó además que el test de pedidos en paralelo falla si se quita el candado.
