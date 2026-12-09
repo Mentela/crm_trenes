@@ -6,7 +6,7 @@ Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; t
 
 - `auditar(db, entrada)` y `auditarConsulta(db, consulta)`: agregan un registro al final de la cadena, en la transacción del llamador.
 - `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican la cabeza fuera de la base.
-- `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y devuelve su contenido (ver abajo).
+- `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y, si coincide, devuelve su contenido (ver abajo).
 - `historialDelModulo(modulo)`: la lectura del historial de un conjunto de recursos del módulo, atada a él (ver abajo).
 - `asegurarParticiones(db)`: particiones mensuales por adelantado, las del mes actual de la base (UTC) y los 12 siguientes; la aplicación no elige desde cuándo ni cuántas.
 
@@ -22,11 +22,11 @@ Lee en una foto consistente (REPEATABLE READ, o la transacción del llamador si 
 | `estado` | Cuándo | Trae |
 | --- | --- | --- |
 | `coincide` | El contenido da la huella, que es la guardada; los enlaces y los anclajes del tramo coinciden | `registro` (actor, acción, recurso, `antes`, `despues`, `registradoEn`, huellas) |
-| `huella-distinta` | El contenido ya no da su huella, o su huella no es la que guardó el módulo | `registro` como está ahora y `motivo` |
+| `huella-distinta` | El contenido ya no da su huella, o su huella no es la que guardó el módulo | `secuencia`, `huella` (la que la base tiene hoy) y `motivo`, sin el contenido |
 | `no-existe` | No hay registro con esa secuencia | `secuencia` |
-| `cadena-rota` | Un registro anterior alterado, borrado o repetido, el enlace del registro roto, un anclaje que no coincide o un anclaje posterior al final de la cadena | `registro` y `primerError` (`secuencia`, `motivo`) |
+| `cadena-rota` | Un registro anterior alterado, borrado o repetido, el enlace del registro roto, un anclaje que no coincide o un anclaje posterior al final de la cadena | `secuencia`, `huella` (la que la base tiene hoy) y `primerError` (`secuencia`, `motivo`), sin el contenido |
 
-Una secuencia, huella o anclaje mal formado es un error de uso y lanza. Mismo límite que `verificarCadena()`: si el dueño de las tablas reescribe la cadena desde el registro y también lo que guardó el módulo, contra la base sola coincide; lo delata un anclaje publicado posterior al registro.
+El contenido (`antes`, `despues`, actor, recurso) sale solo con `coincide` (técnico 9.1.4 y 9.2.5, T1-200): lo que la cadena ya no respalda no se presenta como registro de la auditoría, y el tipo no deja leer un `registro` sin mirar el estado. Una secuencia, huella o anclaje mal formado, o un `lote` que no es un entero seguro ≥ 1 (también en `verificarCadena()` y `anclarCabeza()`), es un error de uso y lanza. Mismo límite que `verificarCadena()`: si el dueño de las tablas reescribe la cadena desde el registro y también lo que guardó el módulo, contra la base sola coincide; lo delata un anclaje publicado posterior al registro.
 
 ## Historial de recursos desde un módulo
 
