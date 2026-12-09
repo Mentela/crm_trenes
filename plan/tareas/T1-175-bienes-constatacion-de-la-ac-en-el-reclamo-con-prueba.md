@@ -3,7 +3,7 @@ id: T1-175
 titulo: Bienes: el escudo del 9.6.7 en el reclamo solo con el acta de constatación de la AC adjunta con huella
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-77, T1-135, T1-182, T1-167]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
@@ -42,3 +42,14 @@ Que el escudo del contrato 9.6.7 (REQ-BIE-007) no quede en manos de quien se ben
 - Depende de T1-167 porque las dos tocan las migraciones de bienes y la mecánica del acta (subir el PDF, encadenar, verificar) la deja T1-167; esta la reusa.
 - Huella única, estado constatado con el acta y separación de funciones: revisión de la PR #200 (2026-12-01, por delegación; `plan/decisiones.md`, «Aceptadas por delegación»).
 - `cnrt` sigue de solo lectura: la opción C (cuenta de la AC) quedó descartada por ahora.
+- Hecha (2026-12-09, modo autónomo). Plan seguido: dominio (`calificarReclamo` con el `respaldo` del acta, `dominio/constatacion.ts`), migración `0010-constatacion-del-reclamo.sql`, casos de uso (`aplicacion/constatacionDelReclamo.ts`, con lo común del acta de T1-167 movido a `aplicacion/evidencias.ts`), rutas y esquemas, eventos y SPEC; TDD con los tests de cada criterio primero.
+  - **A:** `POST /bienes/reclamos/:id/constatacion` adjunta el PDF (almacén, SHA-256) con el estado que figura en el acta y la constancia de quién constató según el acta (nombre, cargo, fecha), con quién la cargó y cuándo (aparte de `registradoPor`). Sin el estado, 422 `constatacion-incompleta`. Nada se llama «firma».
+  - **Escudo:** `no_sancionable` solo con el acta adjunta y confirmada por otra persona (`POST …/constatacion/confirmacion`; si confirma quien la cargó, 403 `separacion-de-funciones`, también con un trigger en la base). Un `estadoConstatado` del alta sin acta deja el reclamo `pendiente_de_constatacion` para los tres roles que escriben (concesionario, subcontratista, operador). La `evaluacion.constatacion` dice en qué se apoya (`sin_acta`, `acta_sin_confirmar`, `acta_confirmada`, con la huella).
+  - **Huella única:** comparada con la calculada sobre lo recibido antes de subir (409, el almacén no recibe nada) e índice único en la base.
+  - **Autorización y archivo** en los pasos nuevos: reclamo buscado con la empresa del usuario y `exigir` escribir (404 otra empresa sin subir nada; `cnrt` 403), solo PDF (415) hasta `tamanoMaximoDeArchivo` (413). La confirmación no lleva archivo: tiene 404 y 403, pero no 415 ni 413.
+  - **D:** carga, confirmación y comunicación fehaciente (`POST …/constatacion/comunicaciones`, contrato 34.3, con su constancia en PDF) encadenadas en la auditoría; `POST /bienes/reclamos/:id/verificacion` lee los PDF con `almacen.leer` y compara con los registros encadenados (`comprobarRegistro`, T1-182).
+  - **Inmutable:** un segundo intento, `PATCH` o `DELETE …/constatacion` dan 422 `reclamo-inmutable`; con el acta el reclamo tampoco cambia de bien (aplicación y trigger).
+- Interpretación (a validar por la persona que revisa, `requiere_humano`): «un `estadoConstatado` que llegue sin acta no cuenta para la calificación» se aplicó al escudo. Ese estado declarado sigue sumándose al peor estado para marcar un deterioro, porque va contra quien lo declara; así se mantienen sin aflojar los tests de deterioro existentes. Con el acta adjunta, cuenta solo el estado que figura en ella.
+- Tests cambiados por el ADR 0017 (más exigentes, no más débiles): el «un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro queda no sancionable con la cita del 9.6.7» (`http/reclamos.test.ts` y `dominio/lineaDeBase.test.ts`) y los otros casos que esperaban `no_sancionable` (`reclamos.test.ts` antes del deterioro y último día de los 2 años; `lineaDeBase.test.ts`; `lineaDeBaseEnElBorde.test.ts`; `inventarioDelInformeCerrado.test.ts`) ahora adjuntan el acta y la confirman con otro usuario. El evento `bienes.reclamo-registrado` del alta pasa a `pendiente_de_constatacion`. `plugin.test.ts` suma las rutas nuevas. `entorno.test-utils.ts` suma un operador de la concesionaria para el test por rol (el `operador` existente es de otra empresa).
+- Revisión: sin herramienta de subagentes en esta sesión; la revisión de código y seguridad se hizo en la misma sesión con los criterios de `agents/revisor-codigo.md` y `agents/revisor-seguridad.md` (ver la PR).
+- Fuera de alcance, para otra tarea si hace falta: no hay pantalla de reclamos en `modulos/bienes/src/web`, así que esta tarea no suma UI ni e2e.
