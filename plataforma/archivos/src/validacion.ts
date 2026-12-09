@@ -70,6 +70,24 @@ export function validarClave(clave: string): void {
 }
 
 /**
+ * Id de versión de S3 que recibe una operación sobre una versión exacta: no vacío ni solo con espacios (la misma regla
+ * que el `check (btrim(version) <> '')` de los pedidos de exportación). Una versión vacía es un dato roto del llamador:
+ * sin esta validación el pedido saldría sin VersionId y S3 tomaría la última versión de la clave (en DeleteObject,
+ * dejaría una marca de borrado en vez de borrar la versión). Se rechaza con 400, nunca se trata como inexistente.
+ */
+export function validarVersion(version: string): void {
+  if (typeof version !== "string" || version.trim() === "") {
+    throw new ErrorDeDominio({
+      codigo: "version-invalida",
+      titulo: "Versión de archivo inválida",
+      estado: 400,
+      detalle: "La versión del archivo no puede estar vacía",
+      errores: [{ campo: "version", mensaje: "Obligatoria, no vacía" }],
+    });
+  }
+}
+
+/**
  * Archivos empaquetados que acepta solo el almacén de exportaciones (ADR 0015). Igual que con TIPOS, el tipo
  * declarado no alcanza: el contenido trae la firma del formato en su desplazamiento.
  */
