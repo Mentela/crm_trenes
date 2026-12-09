@@ -664,8 +664,8 @@ test("REQ-SUC-024: con el rol de datos reservados, «Ver datos reservados» pide
   // lo que se lee ahí es solo lo del nuevo (revisión de la PR #219). El historial queda: segundo, tablero, primero;
   // volver dos pasos lleva del primero al segundo de una vez. Cubre lo que ve la persona en ese recorrido, pero NO
   // protege la `key={ruta}` de `<LecturaReservada>` en `DetalleDelSuceso.tsx`: en la revisión de la PR #243 se probó
-  // sacando la key y este paso pasa igual. La key la cubre una tarea del módulo sucesos con un test de componentes que
-  // hace `rerender` del detalle con otra ruta en `DetalleDelSuceso.test.tsx`.
+  // sacando la key y este paso pasa igual. La key la cubre T1-244 (módulo sucesos) con un test de componentes que hace
+  // `rerender` del detalle con otra ruta en `DetalleDelSuceso.test.tsx`.
   await page.goto("/modulos/sucesos");
   await sucesos.getByRole("link", { name: "Suceso BEL-2026-0002" }).click();
   await expect(titulo(page)).toHaveText("Suceso BEL-2026-0002");
