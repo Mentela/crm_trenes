@@ -16,6 +16,7 @@ import {
   type Fila,
   indexarAnclajes,
   leerLote,
+  loteDe,
   problemaDe,
 } from "./cadena.ts";
 import { GENESIS } from "./huella.ts";
@@ -32,7 +33,7 @@ export type ResultadoDeVerificacion = {
 };
 
 export type OpcionesDeVerificacion = {
-  /** Registros por lote al recorrer la cadena. */
+  /** Registros por lote al recorrer la cadena: un entero seguro ≥ 1 (1000 si no se pasa); otro valor lanza. */
   lote?: number;
   /**
    * Cabezas publicadas fuera de la base (almacenamiento con bloqueo de objetos, partes a la CNRT). Cada una
@@ -103,7 +104,7 @@ export async function verificarCadena<E>(
   db: Kysely<E>,
   opciones: OpcionesDeVerificacion = {},
 ): Promise<ResultadoDeVerificacion> {
-  const lote = opciones.lote ?? 1000;
+  const lote = loteDe(opciones.lote);
   const anclajes = indexarAnclajes(opciones.anclajes ?? []);
   if (db.isTransaction) return recorrer(db as Transaction<E>, lote, anclajes);
   return db

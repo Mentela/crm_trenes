@@ -23,6 +23,17 @@ export function indexarAnclajes(anclajes: readonly Anclaje[]): Map<number, strin
   return porSecuencia;
 }
 
+/**
+ * Registros por lote al recorrer la cadena (1000 si no se pasa). Un lote que no es un entero seguro ≥ 1 es un
+ * error de uso y se lanza: con 0 el recorrido no leería nada y la cadena saldría rota sin estarlo; con un negativo
+ * o un decimal la consulta fallaría o haría algo imprevisto (técnico 9.2.5: la verificación tiene que ser confiable).
+ */
+export function loteDe(lote: number | undefined): number {
+  if (lote === undefined) return 1000;
+  if (!Number.isSafeInteger(lote) || lote < 1) throw new Error(`lote inválido: ${String(lote)}`);
+  return lote;
+}
+
 /** Motivo del error si la huella del registro `secuencia` no es la de todos sus anclajes, o `null`. */
 export function contraAnclajes(anclajes: Map<number, string[]>, secuencia: number, huella: string): string | null {
   const publicadas = anclajes.get(secuencia) ?? [];
