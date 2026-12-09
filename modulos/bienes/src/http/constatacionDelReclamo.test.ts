@@ -551,4 +551,72 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     // Fuera del alcance, 404.
     expect((await pedir(USUARIOS.otraEmpresa, "POST", `${RECLAMOS}/${id}/verificacion`)).statusCode).toBe(404);
   });
+
+  it("REQ-BIE-007: un acta adjuntada por el concesionario y confirmada por un colega no borra el deterioro declarado en el alta: califica el peor de los dos estados", async () => {
+    // El bien estaba «regular» en el inventario inicial; el alta del reclamo declaró «malo» y el acta dice «regular».
+    const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: "malo" });
+    expect(await leer(id)).toMatchObject({
+      evaluacion: { calificacion: "deterioro_respecto_del_inicio", noSancionable: false },
+    });
+    const adjunta = await adjuntar(USUARIOS.concesionario, id, pedidoDeConstatacion({ estadoConstatado: "regular" }));
+    expect(adjunta.statusCode, adjunta.body).toBe(201);
+    const confirmada = await confirmar(USUARIOS.colega, id);
+    expect(confirmada.statusCode, confirmada.body).toBe(201);
+    const reclamo = confirmada.json();
+    expect(reclamo).toMatchObject({
+      estadoConstatado: "malo",
+      constatacion: { estadoConstatado: "regular", confirmacion: { confirmadaPor: `usuario:${USUARIOS.colega.id}` } },
+      evaluacion: {
+        calificacion: "deterioro_respecto_del_inicio",
+        noSancionable: false,
+        constatacion: { apoyo: "acta_confirmada" },
+      },
+    });
+    expect(reclamo.evaluacion.detalle).toContain("declarado en el alta del reclamo: malo");
+    expect(await leer(id)).toEqual(reclamo);
+  });
+
+  it("REQ-BIE-007: la huella del acta es única por empresa: la misma acta en un reclamo de otra empresa se acepta, y en otro reclamo de la misma empresa da el 409 de siempre", async () => {
+    const mismoPdf = () => comoPdf("Acta de constatación compartida entre empresas");
+    const nuestro = await reclamoNuevo(USUARIOS.concesionario);
+    const primera = await adjuntar(USUARIOS.concesionario, nuestro, pedidoDeConstatacion({ archivo: mismoPdf() }));
+    expect(primera.statusCode, primera.body).toBe(201);
+    const huella = primera.json().constatacion.archivo.huella;
+
+    const propio = await crear(
+      "/bienes/inventario",
+      {
+        clase: "incorporado",
+        linea: "belgrano",
+        tipo: "instalacion",
+        descripcion: "Garita propia",
+        ramal: "c3",
+        km: 21,
+        estado: "regular",
+      },
+      USUARIOS.otraEmpresa,
+    );
+    const deLaOtra = (
+      await crear(
+        RECLAMOS,
+        {
+          bienId: propio.id,
+          fecha: "2027-03-12",
+          referencia: "Nota CNRT GI 13/2027",
+          descripcion: "Garita sin puerta",
+        },
+        USUARIOS.otraEmpresa,
+      )
+    ).id as string;
+    const enLaOtra = await adjuntar(USUARIOS.otraEmpresa, deLaOtra, pedidoDeConstatacion({ archivo: mismoPdf() }));
+    expect(enLaOtra.statusCode, enLaOtra.body).toBe(201);
+    expect(enLaOtra.json().constatacion.archivo.huella).toBe(huella);
+
+    const otroNuestro = await reclamoNuevo(USUARIOS.concesionario);
+    const antes = subidas.length;
+    const repetida = await adjuntar(USUARIOS.colega, otroNuestro, pedidoDeConstatacion({ archivo: mismoPdf() }));
+    expect(repetida.statusCode, repetida.body).toBe(409);
+    expect(subidas).toHaveLength(antes);
+    expect((await leer(otroNuestro)).constatacion).toBeNull();
+  });
 });

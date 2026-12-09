@@ -180,6 +180,10 @@ export type EvaluacionDeReclamo = {
  * AC adjunta con la huella de su PDF y confirmada por una persona distinta de quien la cargó. Un estado constatado sin
  * acta (lo que declara quien carga el reclamo) o con el acta sin confirmar deja el reclamo «pendiente de constatación»;
  * igual cuenta para marcar un deterioro, porque va contra quien lo declara.
+ *
+ * Revisión de la PR #248 (T1-175; decisión por delegación del 2026-12-09): con el acta adjunta, el estado `declarado` en
+ * el alta del reclamo sigue contando para el deterioro. El estado que califica es el peor entre el del acta y el
+ * declarado: un acta que carga el concesionario y confirma un colega no borra un deterioro que ya se declaró.
  */
 export function calificarReclamo(datos: {
   fecha: string;
@@ -187,13 +191,18 @@ export function calificarReclamo(datos: {
   actual: EstadoDeBien | null;
   constatado?: EstadoDeBien | null;
   respaldo?: RespaldoDeLaConstatacion | null;
+  /** El estado constatado declarado en el alta del reclamo, cuando `constatado` es el del acta adjunta. */
+  declarado?: EstadoDeBien | null;
 }): EvaluacionDeReclamo {
   const { lineaDeBase } = datos;
   // T1-168: la fecha del reclamo se compara como fecha argentina AAAA-MM-DD.
   const fecha = aFechaArgentina(datos.fecha) ?? datos.fecha;
   const constatado = datos.constatado ?? null;
   const respaldo = datos.respaldo ?? null;
-  const actual = peor(datos.actual, constatado);
+  // Contrato 9.6.7 (revisión de la PR #248): el declarado en el alta solo cuenta junto al acta (sin acta, `constatado`
+  // ya es el declarado) y el peor de los dos es el que califica.
+  const declarado = respaldo === null ? null : (datos.declarado ?? null);
+  const actual = peor(peor(datos.actual, constatado), declarado);
   // ADR 0017 (A): el detalle dice en qué se apoya el estado constatado y no afirma una constatación que el sistema no
   // comprobó (quién constató lo verifica una persona mirando el PDF).
   const enElMaestro = `en el maestro: ${datos.actual ?? "sin estado"}`;
@@ -203,7 +212,8 @@ export function calificarReclamo(datos: {
       : respaldo === null
         ? ` (estado constatado declarado sin acta de constatación: ${constatado}; ${enElMaestro})`
         : ` (estado que figura en el acta de constatación adjunta (huella ${respaldo.huellaDelActa})` +
-          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}: ${constatado}; ${enElMaestro})`;
+          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}: ${constatado}; ` +
+          `${declarado === null ? "" : `declarado en el alta del reclamo: ${declarado}; `}${enElMaestro})`;
   if (lineaDeBase === null) {
     return {
       calificacion: "sin_linea_de_base",

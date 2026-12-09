@@ -7,8 +7,9 @@
 // constatación de la AC: su PDF en el almacén (bloqueo COMPLIANCE, SHA-256), el estado que figura en ella, cargado en el
 // mismo paso, y la constancia de quién constató según el acta (nombre y cargo en la AC y la fecha), aparte de quién
 // cargó el reclamo. Tres controles más (revisión de la PR #200, `plan/decisiones.md`): la huella del acta es única
-// entre reclamos (409); el estado constatado se carga con el acta (sin él, 422; después no se carga); y el escudo lo
-// confirma, en un paso propio, una persona distinta de quien cargó el acta (403 si es la misma).
+// entre los reclamos de la empresa (409; por empresa desde la revisión de la PR #248); el estado constatado se carga
+// con el acta (sin él, 422; después no se carga); y el escudo lo confirma, en un paso propio, una persona distinta de
+// quien cargó el acta (403 si es la misma).
 // D: la carga, la confirmación y cada comunicación fehaciente de la huella (contrato 34.3) se encadenan en la auditoría
 // y el módulo guarda la secuencia y la huella del registro; la verificación lee el PDF con `almacen.leer` y compara con
 // el registro encadenado (`comprobarRegistro`, T1-182). Quién constató lo verifica una persona mirando el PDF.
@@ -100,12 +101,18 @@ const sinActa = (id: string) =>
     detalle: `Adjuntá primero el acta de constatación del reclamo ${id} con el estado que figura en ella`,
   });
 
-/** Revisión de la PR #200: la misma acta no respalda dos reclamos. Se comprueba con la huella de lo recibido. */
-async function exigirHuellaUnica(db: Db | Trx, huella: string): Promise<void> {
+/**
+ * Revisión de la PR #200: la misma acta no respalda dos reclamos. Se comprueba con la huella de lo recibido. Revisión de
+ * la PR #248: solo entre los reclamos de la misma empresa; global, otra empresa podría bloquear el escudo adjuntando el
+ * mismo PDF y el 409 le confirmaría que ese PDF existe.
+ */
+async function exigirHuellaUnica(db: Db | Trx, empresaId: string, huella: string): Promise<void> {
   const repetida = await db
-    .selectFrom("bienes.constataciones_de_reclamo")
-    .select("reclamo_id")
-    .where("archivo_huella", "=", huella)
+    .selectFrom("bienes.constataciones_de_reclamo as c")
+    .innerJoin("bienes.reclamos_de_la_ac as r", "r.id", "c.reclamo_id")
+    .select("c.reclamo_id")
+    .where("r.empresa_id", "=", empresaId)
+    .where("c.archivo_huella", "=", huella)
     .executeTakeFirst();
   if (repetida) {
     throw conflicto(
@@ -166,7 +173,7 @@ export async function adjuntarActaDeConstatacion(
     );
   }
   if (reclamo.constatacion) throw yaAdjunta(reclamoId);
-  await exigirHuellaUnica(deps.db, pdf.huella);
+  await exigirHuellaUnica(deps.db, reclamo.empresaId, pdf.huella);
   const almacen = almacenDeLasActas(deps);
 
   const id = nuevoId("cra");
@@ -177,7 +184,7 @@ export async function adjuntarActaDeConstatacion(
   return enTransaccion(deps.db, async (trx) => {
     const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
     if (actual.constatacion) throw yaAdjunta(reclamoId);
-    await exigirHuellaUnica(trx, pdf.huella);
+    await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
     const cargadaPor = actorDe(usuario);
     const cargadaEn = instante(ahoraDe(deps));
     const registro = await auditar<TablasDeBienes>(trx, {
@@ -217,7 +224,7 @@ export async function adjuntarActaDeConstatacion(
         })
         .execute();
     } catch (error) {
-      // Otro pedido adjuntó la misma acta entre la comprobación y la inserción: el índice único de la base lo frena.
+      // Otro pedido adjuntó la misma acta entre la comprobación y la inserción: la base lo frena (huella única por empresa).
       if (esClaveRepetida(error)) throw conflicto("Esa acta de constatación ya está adjunta a otro reclamo");
       throw error;
     }

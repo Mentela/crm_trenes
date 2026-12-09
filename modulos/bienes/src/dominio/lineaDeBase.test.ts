@@ -180,6 +180,41 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
     );
   });
 
+  it("REQ-BIE-007: con el acta adjunta y confirmada, el estado que califica es el peor entre el del acta y el declarado en el alta: el acta no borra un deterioro ya declarado", () => {
+    const lineaDeBase = {
+      fechaDelActa: "2027-05-31",
+      inicial: { existencia: "verificada" as const, estado: "regular" as const },
+    };
+    const conActa = (constatado: "bueno" | "regular" | "malo", declarado: "bueno" | "regular" | "malo" | null) =>
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase,
+        actual: "regular",
+        constatado,
+        respaldo: ACTA_CONFIRMADA,
+        declarado,
+      });
+    // Declarado «malo» en el alta y el acta dice «regular»: el deterioro declarado se mantiene, sin escudo.
+    const tapado = conActa("regular", "malo");
+    expect(tapado).toMatchObject({ calificacion: "deterioro_respecto_del_inicio", noSancionable: false });
+    expect(tapado.detalle).toContain("declarado en el alta del reclamo: malo");
+    // Al revés también: el acta dice «malo» y el alta había declarado «bueno».
+    expect(conActa("malo", "bueno")).toMatchObject({ calificacion: "deterioro_respecto_del_inicio" });
+    // Si ninguno de los dos es peor que el inicial, el acta confirmada da el escudo.
+    expect(conActa("regular", "bueno")).toMatchObject({ calificacion: "no_sancionable", noSancionable: true });
+    expect(conActa("regular", null)).toMatchObject({ calificacion: "no_sancionable", noSancionable: true });
+    // Sin acta, el declarado ya es el `constatado`: `declarado` no cambia nada.
+    expect(
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase,
+        actual: "regular",
+        constatado: "regular",
+        declarado: "malo",
+      }),
+    ).toMatchObject({ calificacion: "pendiente_de_constatacion" });
+  });
+
   it("REQ-BIE-007: sin estado constatado por la AC, un reclamo dentro de los 2 años sin deterioro queda pendiente de constatación, no no sancionable", () => {
     const lineaDeBase = {
       fechaDelActa: "2027-05-31",

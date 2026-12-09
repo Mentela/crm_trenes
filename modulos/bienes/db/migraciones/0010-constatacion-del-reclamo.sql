@@ -14,7 +14,8 @@
 create table constataciones_de_reclamo (
   id text primary key check (id ~ '^cra_[0-9a-f-]{36}$'),
   reclamo_id text not null references reclamos_de_la_ac (id),
-  -- El estado que figura en el acta: el único estado constatado que cuenta para la calificación (contrato 9.6.7).
+  -- El estado que figura en el acta (contrato 9.6.7): califica el peor entre este y el declarado en el alta del reclamo
+  -- (revisión de la PR #248).
   estado_constatado text not null check (estado_constatado in ('bueno', 'regular', 'malo', 'fuera_de_servicio')),
   -- Constancia de quién constató según el acta: nombre y cargo en la AC y la fecha que figura en ella.
   constato_nombre text not null check (btrim(constato_nombre) <> '' and length(constato_nombre) <= 300),
@@ -29,10 +30,38 @@ create table constataciones_de_reclamo (
   cargada_en timestamptz not null,
   auditoria_secuencia bigint not null check (auditoria_secuencia > 0),
   auditoria_huella text not null check (auditoria_huella ~ '^[0-9a-f]{64}$'),
-  constraint una_constatacion_por_reclamo unique (reclamo_id),
-  -- Revisión de la PR #200: la misma acta no respalda dos reclamos.
-  constraint huella_del_acta_de_constatacion_unica unique (archivo_huella)
+  constraint una_constatacion_por_reclamo unique (reclamo_id)
 );
+
+create index constataciones_de_reclamo_por_huella on constataciones_de_reclamo (archivo_huella);
+
+-- Revisión de la PR #200: la misma acta no respalda dos reclamos. Revisión de la PR #248: entre los reclamos de la
+-- misma empresa (la de su reclamo, que no cambia); global, otra empresa podría bloquear el escudo adjuntando el mismo
+-- PDF y el 409 le confirmaría que ese PDF existe. El candado por empresa y huella ordena dos cargas a la vez: la segunda
+-- espera a que la primera termine y, en READ COMMITTED, la ve.
+create function bienes.huella_del_acta_unica_por_empresa() returns trigger
+language plpgsql as $$
+declare
+  empresa text;
+begin
+  select r.empresa_id into empresa from bienes.reclamos_de_la_ac r where r.id = new.reclamo_id;
+  perform pg_advisory_xact_lock(
+    hashtextextended('bienes.huella-del-acta-de-constatacion/' || coalesce(empresa, '') || '/' || new.archivo_huella, 0)
+  );
+  if exists (
+    select 1 from bienes.constataciones_de_reclamo c
+      join bienes.reclamos_de_la_ac r on r.id = c.reclamo_id
+     where r.empresa_id = empresa and c.archivo_huella = new.archivo_huella and c.id <> new.id
+  ) then
+    raise exception 'bienes.%: esa acta de constatación ya está adjunta a otro reclamo de la empresa', tg_table_name
+      using errcode = 'unique_violation', constraint = 'huella_del_acta_de_constatacion_unica';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger huella_del_acta_unica_por_empresa before insert on constataciones_de_reclamo
+  for each row execute function bienes.huella_del_acta_unica_por_empresa();
 
 -- La confirmación del escudo, en un paso propio y por otra persona (separación de funciones; revisión de la PR #200).
 create table confirmaciones_de_constatacion (

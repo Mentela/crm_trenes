@@ -653,6 +653,16 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     // Una por reclamo, y la misma huella no respalda otro reclamo.
     await expect(constatacion(2, 5, huella("2"))).rejects.toMatchObject({ code: "23505" });
     await expect(constatacion(3, 6, huella("1"))).rejects.toMatchObject({ code: "23505" });
+    // Revisión de la PR #248: la huella es única por empresa; en un reclamo de otra empresa, la misma acta se acepta.
+    await bien(73, "otra");
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'otra', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 7', 'Durmientes', 'usuario:u', now(),
+         'usuario:u', now())`,
+      [rac(7), id(73)],
+    );
+    await constatacion(4, 7, huella("1"), base.poolApp);
     // Confirma otra persona, y la confirmación es de la constatación de ese reclamo.
     await expect(confirmacion(1, 1, 5, "usuario:carga", base.poolApp)).rejects.toMatchObject({ code: "42501" });
     await expect(confirmacion(1, 1, 6, "usuario:otra")).rejects.toMatchObject({ code: "23514" });

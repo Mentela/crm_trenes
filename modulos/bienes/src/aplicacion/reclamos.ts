@@ -263,8 +263,8 @@ function reclamoDe(f: Fila): Reclamo {
   const estadoAlReclamo = f.al_reclamo?.estado ?? null;
   const estadoConstatado = (f.estado_constatado as EstadoDeBien | null) ?? null;
   const constatacion = constatacionDe(f.constatacion);
-  // ADR 0017 (A; T1-175): con el acta adjunta cuenta el estado que figura en ella; sin acta, el declarado en el alta,
-  // que no da el escudo del 9.6.7.
+  // ADR 0017 (A; T1-175): con el acta adjunta cuenta el estado que figura en ella, salvo que el declarado en el alta sea
+  // peor (califica el peor de los dos, revisión de la PR #248); sin acta, el declarado, que no da el escudo del 9.6.7.
   const respaldo = constatacion
     ? { huellaDelActa: constatacion.archivo.huella, confirmada: constatacion.confirmacion !== null }
     : null;
@@ -274,6 +274,8 @@ function reclamoDe(f: Fila): Reclamo {
     actual: estadoAlReclamo,
     constatado: constatacion?.estadoConstatado ?? estadoConstatado,
     respaldo,
+    // Contrato 9.6.7 (revisión de la PR #248): el acta no borra un deterioro ya declarado en el alta; califica el peor.
+    declarado: estadoConstatado,
   });
   return {
     id: f.id,
