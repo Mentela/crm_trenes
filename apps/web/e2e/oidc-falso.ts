@@ -26,10 +26,29 @@ const realm = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, "../../../plataforma/identidad/keycloak/realm-crm.json"), "utf8"),
 ) as { users: UsuarioDelRealm[] };
 
-export type NombreDeUsuario = "concesionario" | "subcontratista" | "operador" | "cnrt";
+/**
+ * Usuarios que el realm de desarrollo no trae y los e2e necesitan. El realm no le asigna a nadie el rol reservado
+ * `datos_reservados` (lo asigna solo el administrador, a pedido escrito, a un usuario del concesionario y junto al rol
+ * `concesionario`; Ley 25.326): este es ese usuario, el concesionario con el rol, con su propio id. Así el usuario
+ * `concesionario` queda como el que no lo tiene (T1-214; REQ-SUC-024).
+ */
+const USUARIOS_SOLO_DE_PRUEBA: UsuarioDelRealm[] = realm.users
+  .filter((u) => u.username === "concesionario")
+  .map((u) => ({
+    ...u,
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7e01",
+    username: "proteccion-de-datos",
+    firstName: "Protección de",
+    lastName: "Datos",
+    realmRoles: [...u.realmRoles, "datos_reservados"],
+  }));
+
+const usuarios = [...realm.users, ...USUARIOS_SOLO_DE_PRUEBA];
+
+export type NombreDeUsuario = "concesionario" | "subcontratista" | "operador" | "cnrt" | "proteccion-de-datos";
 
 export function usuarioDelRealm(nombre: NombreDeUsuario): UsuarioDelRealm {
-  const usuario = realm.users.find((u) => u.username === nombre);
+  const usuario = usuarios.find((u) => u.username === nombre);
   if (!usuario) throw new Error(`El realm no tiene el usuario ${nombre}`);
   return usuario;
 }
@@ -180,7 +199,7 @@ export class KeycloakFalso {
     const solicitud = this.solicitudes.get(id);
     if (!solicitud) return route.fulfill({ status: 400, body: "solicitud vencida" });
     const nombre = url.searchParams.get("usuario") as NombreDeUsuario;
-    const usuario = realm.users.find((u) => u.username === nombre);
+    const usuario = usuarios.find((u) => u.username === nombre);
     if (!usuario || usuario.credentials[0]?.value !== url.searchParams.get("clave")) {
       return route.fulfill({
         contentType: "text/html; charset=utf-8",
@@ -224,7 +243,7 @@ export class KeycloakFalso {
       nonce = codigo.nonce;
     } else if (cuerpo.get("grant_type") === "refresh_token") {
       if (!this.refrescoHabilitado) return error("Session not active");
-      const [, nombre] = /^refresco\.([a-z]+)\./.exec(cuerpo.get("refresh_token") ?? "") ?? [];
+      const [, nombre] = /^refresco\.([a-z-]+)\./.exec(cuerpo.get("refresh_token") ?? "") ?? [];
       if (!nombre) return error("Invalid refresh token");
       usuario = nombre as NombreDeUsuario;
     } else {

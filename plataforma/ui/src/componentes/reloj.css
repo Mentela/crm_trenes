@@ -151,10 +151,29 @@
 
 /* La columna de la cifra compacta es angosta (0,7 × --cifra-ancho): la leyenda parte en renglones en vez de
    desbordarla o pisar la cinta con la fuente de respaldo o el texto al 200 % (WCAG 2.2, 1.4.4 y 1.4.10, T1-193).
-   La cifra sigue en un renglón. */
+   La cifra también parte, pero solo entre grupos («2 h» / «15 min», T1-215): el texto va directo en <time> y un
+   corte vacío lo separa en dos tramos, que la caja flexible vuelve ítems anónimos. Cada tramo hereda el `nowrap`
+   de la cifra (el número no se separa de su unidad) y los ítems bajan de renglón solo si no entran. El corte va
+   fuera del flujo para no sumar una separación, y la del renglón compartido la da `column-gap`, del ancho de un
+   carácter de la fuente mono, como el espacio que reemplaza (el espacio al principio del tramo no se ve). */
+.reloj--compacto .reloj__cifra time {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: var(--cifra-separacion);
+}
+
+.reloj--compacto .reloj__corte {
+  position: absolute;
+}
+
+/* La leyenda partida es texto corrido: su interlineado, no el de una cifra de un renglón (1.4.12), y corta entre
+   palabras; si una sola no entra, con guion (la página declara lang="es-AR"), nunca en cualquier letra (T1-215). */
 .reloj--compacto .reloj__cifra small {
   white-space: normal;
-  overflow-wrap: anywhere;
+  line-height: var(--interlinea);
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 
 /* En el teléfono la cinta baja a su propio renglón, debajo del nombre. */
