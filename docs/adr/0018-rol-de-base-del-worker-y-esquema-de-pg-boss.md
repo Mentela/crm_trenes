@@ -1,6 +1,6 @@
 # 0018. Rol de base del worker para el despachador y pg-boss, y quién instala el esquema de pg-boss
 
-Estado: Propuesta · Fecha: 2026-12-09 · Origen: revisión de la PR #249 (T1-227), T1-248 y T1-249 (bloqueadas) · Decide: la sesión de revisión, por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación»; revisable con un ADR nuevo)
+Estado: Aceptada (B + ii), por delegación de Lorenzo, revisar al cierre · Fecha: 2026-12-09 · Origen: revisión de la PR #249 (T1-227), T1-248 y T1-249 · Decide: la sesión de revisión, por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación»; revisable con un ADR nuevo)
 
 ## Contexto
 
@@ -33,13 +33,17 @@ Darle todo eso a `crm_app` también se lo da a la API, que atiende pedidos de In
 
 ## Decisión
 
-Pendiente. Recomendación de la sesión del orquestador: **B + ii**, la más conservadora: el worker atiende con un rol propio que no comparte con la API, y el esquema de pg-boss lo instala y actualiza el migrador. Hasta que se decida, T1-248 (`plataforma/eventos`) y T1-249 (`apps/worker`) quedan `bloqueada`; las dos están escritas para cualquiera de las opciones de rol.
+**Aceptada: B + ii**, por delegación de Lorenzo, revisar al cierre del proyecto (sesión de revisión del 2026-12-09; regla de Lorenzo del 2026-12-01 en `plan/decisiones.md`, «Aceptadas por delegación»). Es la recomendación de la sesión del orquestador, la más conservadora.
 
-## Consecuencias (si se elige B + ii)
+- **Rol (B):** el worker atiende con un rol propio, `crm_worker` (`LOGIN`, `nosuperuser nocreatedb nocreaterole noreplication nobypassrls`), miembro de `crm_app` con `inherit true, set false` (PostgreSQL 16 o más; `docker-compose.yml` y CI usan `postgis/postgis:17-3.5`): hereda el DML que cada migración da a `crm_app`, para que los handlers de los módulos escriban en la transacción de la recepción, pero no puede hacer `set role crm_app`. Sin CREATE ni TEMPORARY en la base. Los grants del despachador (outbox, recepciones, entregas y la lectura de suscripciones) y los de pg-boss van **solo** a `crm_worker`, explícitos y mínimos; `crm_app` sigue solo con USAGE en `eventos` e INSERT en `eventos.outbox` (T1-227) y nada en `pgboss`. La API sigue con `crm_app`.
+- **Credencial:** el worker lee la de `crm_worker` de `DATABASE_URL_WORKER`, obligatoria en producción, como `DATABASE_URL_EXPORTACION` de `crm_exportacion` (ADR 0015, `apps/worker/src/configuracionDeExportacion.ts`). Un nombre propio y no `DATABASE_URL`: `.env.example`, `docker-compose.yml` y CI comparten `DATABASE_URL` entre la API y el worker, y con una variable propia el worker de producción no arranca si falta, en lugar de seguir en silencio con la de `crm_app`. En producción el worker deja de usar `DATABASE_URL`; fuera de producción, si falta `DATABASE_URL_WORKER`, sigue con `DATABASE_URL` como hoy (T0-41).
+- **Esquema de pg-boss (ii):** lo instala y actualiza `crm_migrador` con una migración de `plataforma/eventos` que lleva el SQL generado por la CLI de pg-boss para la versión fijada, con los grants a `crm_worker` en la misma migración; el worker arranca con `migrate: false`.
+- **Tareas:** T1-250 (`plataforma/db`: `crm_worker` en las bases de prueba), T1-248 (`plataforma/eventos`: grants y migración de pg-boss) y T1-249 (`apps/worker`: `migrate: false` y `DATABASE_URL_WORKER`), las tres humanas; T1-248 y T1-249 dependen de T1-250. Crear el rol y su credencial en `infra/postgres/01-roles.sh`, `docker-compose.yml`, CI, `.env.example` y la base gestionada son archivos de control: los hace Lorenzo (lista en las Notas de T1-243).
 
-- `infra/`, `docker-compose.yml`, CI y la base gestionada (archivos de control, los hace una persona) crean `crm_worker` (`LOGIN`, `nosuperuser nocreatedb nocreaterole`), le dan `connect` en la base y lo hacen miembro de `crm_app` con `inherit true, set false`. El despliegue le pasa al worker su credencial en `DATABASE_URL`.
-- `plataforma/db`: el rol en las bases de prueba (`rolesDePrueba.ts`) y un pool como `crm_worker` en `@crm/db/pruebas`, como T1-124 hizo con `crm_exportacion`. Lo abre una tarea nueva al aceptar, de la que dependen T1-248 y T1-249.
+## Consecuencias
+
+- `infra/`, `docker-compose.yml`, CI y la base gestionada (archivos de control, los hace una persona) crean `crm_worker` (`LOGIN`, `nosuperuser nocreatedb nocreaterole`), le dan `connect` en la base y lo hacen miembro de `crm_app` con `inherit true, set false`. El despliegue le pasa al worker su credencial en `DATABASE_URL_WORKER`, y en producción el worker deja de usar la `DATABASE_URL` de `crm_app`.
+- `plataforma/db`: el rol en las bases de prueba (`rolesDePrueba.ts`) y un pool como `crm_worker` en `@crm/db/pruebas`, como T1-124 hizo con `crm_exportacion`. Lo hace T1-250 (humana), de la que dependen T1-248 y T1-249.
 - `plataforma/eventos` (T1-248): migración con los grants del despachador a `crm_worker` y la instalación de pg-boss (ii) con sus grants; nada nuevo para `crm_app` (sigue solo con INSERT en el outbox, T1-227).
-- `apps/worker` (T1-249): pg-boss con `migrate: false` en producción y un test de arranque con la credencial del worker en lugar de la de administración (Notas de T0-41).
-- Si se elige A, lo mismo sin rol nuevo: los grants van a `crm_app` y no hay tarea de `plataforma/db`.
+- `apps/worker` (T1-249): pg-boss con `migrate: false` en producción y `DATABASE_URL_WORKER` obligatoria en producción y un test de arranque con la credencial del worker en lugar de la de administración (Notas de T0-41).
 - Cuándo revisar: si la base gestionada no permite membresías con `set false`, o si una opción de pg-boss que crea tablas en tiempo de ejecución (`partition`, `persistQueueStats`) pasa a hacer falta.
