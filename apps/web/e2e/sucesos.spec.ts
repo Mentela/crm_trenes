@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { ApiDeRedFalsa } from "./api-red-falsa.ts";
-import { ApiDeSucesosFalsa } from "./api-sucesos-falsa.ts";
+import { type AltaDeSuceso, ApiDeSucesosFalsa, type DatosReservadosFalsos } from "./api-sucesos-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // Páginas de sucesos montadas en la web (ADR 0010): todas las que declara el módulo (`paginasDelModulo`, T1-66). El
@@ -9,7 +9,8 @@ import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 // (T1-37), el expediente (T1-39) y el parte diario (T1-40) son de lectura. Los journeys: cargar un aviso con los datos
 // mínimos y registrarlo sin informar (REQ-SUC-001: los relojes corren desde el alta, aunque falten datos); seguir un
 // suceso del aviso a la normalización, el expediente, el tablero y el parte del día; y la CNRT, de solo lectura, que
-// ve el tablero pero no la acción del aviso (técnico 10.2; REQ-PLA-006). Cada test corre a 375 y 1280 px
+// ve el tablero pero no la acción del aviso (técnico 10.2; REQ-PLA-006); y «Ver datos reservados» del detalle (T1-87 y
+// T1-214; REQ-SUC-024), que solo tiene quien tiene el rol `datos_reservados`. Cada test corre a 375 y 1280 px
 // (playwright.config.ts).
 
 const NORMAS_AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -413,4 +414,315 @@ test("REQ-PLA-006: la CNRT ve el tablero sin la acción del aviso nuevo y la rut
   await expect(page.getByRole("link", { name: "Volver al módulo" })).toHaveAttribute("href", "/modulos/sucesos");
   await accesibleYSinDesborde(page);
   expect(api.escrituras).toEqual([]);
+});
+
+// --- «Ver datos reservados» en el detalle del suceso (T1-87 y T1-214; REQ-SUC-024; Ley 25.326) -------------------
+
+/** Un alta como la que manda el aviso nuevo, con lo mínimo y sin interrumpir la circulación. */
+const altaEnElKm = (km: number, hora: string): AltaDeSuceso => ({
+  linea: "belgrano",
+  ramal: "c3",
+  km,
+  horaSuceso: hora,
+  horaConocimiento: hora,
+  clase: "accidente",
+  categoria: "colision",
+  gravedad: "accidente_leve",
+  interrumpe: false,
+  afectaViaPrincipal: null,
+  tren: null,
+  locomotora: null,
+  conductor: null,
+  jefeTren: null,
+  origen: null,
+  destino: null,
+  magnitud: null,
+  danosViaM: null,
+  clima: null,
+  accesoVehicular: null,
+  otrosDatos: null,
+  noAplica: [],
+});
+
+/** Datos reservados sintéticos: nombres, documentos y domicilios inventados, nunca de personas reales (Ley 25.326). */
+const RESERVADOS_DEL_PRIMERO: DatosReservadosFalsos = {
+  personas: [
+    {
+      id: "per_e2e_1",
+      rol: "testigo",
+      nombre: "Persona Sintética A",
+      documento: "DNI 00.000.001",
+      legajo: null,
+      domicilio: "Calle Inventada 100, Rosario",
+      contacto: "0341 000-0001",
+      lesiones: null,
+      registradaEn: "2026-11-30T09:00:00-03:00",
+    },
+    {
+      id: "per_e2e_2",
+      rol: "victima",
+      nombre: "Persona Sintética B",
+      documento: "DNI 00.000.002",
+      legajo: null,
+      domicilio: null,
+      contacto: null,
+      lesiones: "Contusión en el brazo izquierdo",
+      registradaEn: "2026-11-30T09:05:00-03:00",
+    },
+  ],
+  documentos: [
+    {
+      id: "res_e2e_1",
+      tipo: "denuncia",
+      nombre: "Denuncia policial o exposición civil",
+      formulario: "Denuncia o exposición civil",
+      versiones: [
+        {
+          numero: 1,
+          contenido: { comisaria: "Comisaría Inventada 1ª", fecha: "2026-11-30", numero: "0001/2026" },
+          motivo: null,
+          registradaEn: "2026-11-30T10:00:00-03:00",
+        },
+        {
+          numero: 2,
+          contenido: { comisaria: "Comisaría Inventada 1ª", fecha: "2026-11-30", numero: "0002/2026" },
+          motivo: "Se corrigió el número de la denuncia",
+          registradaEn: "2026-11-30T10:30:00-03:00",
+        },
+      ],
+    },
+  ],
+  pedidosDeInforme: [
+    {
+      id: "ped_e2e_1",
+      notificadoEn: "2026-11-30T10:00:00-03:00",
+      agente: { nombre: null, legajo: "9001" },
+      contenido: { preguntas: "Qué vio desde la cabina" },
+      descargo: {
+        id: "des_e2e_1",
+        firmadoEn: "2026-11-30T10:55:00-03:00",
+        recibidoEn: "2026-11-30T11:00:00-03:00",
+        contenido: { relato: "Relato sintético del agente" },
+      },
+    },
+  ],
+};
+
+const RESERVADOS_DEL_SEGUNDO: DatosReservadosFalsos = {
+  personas: [
+    {
+      id: "per_e2e_3",
+      rol: "testigo",
+      nombre: "Persona Sintética C",
+      documento: "DNI 00.000.003",
+      legajo: null,
+      domicilio: null,
+      contacto: null,
+      lesiones: null,
+      registradaEn: "2026-11-30T10:10:00-03:00",
+    },
+  ],
+  documentos: [],
+  pedidosDeInforme: [],
+};
+
+/**
+ * axe sin violaciones y sin scroll horizontal en el tema oscuro y en el claro, sin recargar (lo leído vive solo en el
+ * estado de la pantalla): la preferencia es «Sistema» y se cambia el esquema de color que informa el navegador.
+ */
+async function accesibleEnLosDosTemas(page: Page) {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
+  await accesibleYSinDesborde(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).not.toHaveAttribute("data-tema", "oscuro");
+  await accesibleYSinDesborde(page);
+}
+
+/** Con la preferencia de tema en «Sistema», el sistema en claro y dos sucesos con sus datos reservados cargados. */
+async function detalleConReservados(page: Page, usuario: NombreDeUsuario) {
+  await page.clock.setFixedTime(new Date(AHORA));
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => localStorage.setItem("crm.tema", "sistema"));
+  const sesion = await ingresarComo(page, usuario);
+  sesion.api.ahora = () => Date.parse(AHORA);
+  const primero = await sesion.api.cargarSuceso(altaEnElKm(12.4, "2026-11-30T08:15:00-03:00"));
+  const segundo = await sesion.api.cargarSuceso(altaEnElKm(48.1, "2026-11-30T09:40:00-03:00"));
+  sesion.api.reservar(primero.id, RESERVADOS_DEL_PRIMERO);
+  sesion.api.reservar(segundo.id, RESERVADOS_DEL_SEGUNDO);
+  return { ...sesion, primero, segundo };
+}
+
+/** Lo que responde la API de sucesos a un POST hecho desde la página, con el token de la sesión. */
+async function postDesdeLaPagina(page: Page, ruta: string, token: string, cuerpo: unknown) {
+  return page.evaluate(
+    async ([ruta, token, cuerpo]) => {
+      const r = await fetch(ruta, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(cuerpo),
+      });
+      return { estado: r.status, cuerpo: (await r.json()) as { codigo?: string } };
+    },
+    [ruta, token, cuerpo] as const,
+  );
+}
+
+test("REQ-SUC-024: con el rol de datos reservados, «Ver datos reservados» pide el motivo, muestra lo leído y no lo deja al ocultarlo ni en otro suceso", async ({
+  page,
+}) => {
+  // Cuatro estados con axe en los dos temas, más el paso a otro suceso: más largo que los demás.
+  test.slow();
+  const { api, token, primero, segundo } = await detalleConReservados(page, "proteccion-de-datos");
+
+  // 1. Desde el tablero (la navegación queda dentro de la aplicación): el primer suceso.
+  await page.goto("/modulos/sucesos");
+  const sucesos = panel(page, "Sucesos abiertos");
+  await sucesos.getByRole("link", { name: "Suceso BEL-2026-0001" }).click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${primero.id}$`));
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+
+  // 2. El panel cuenta cuántos hay, dice que con el rol se pueden ver y ofrece el botón.
+  const reservados = panel(page, "Datos reservados");
+  await expect(reservados.getByRole("term")).toHaveText([
+    "Testigos",
+    "Víctimas",
+    "Personas con lesiones",
+    "Pedidos de informe",
+    "Descargos",
+  ]);
+  await expect(reservados.getByRole("definition")).toHaveText(["1", "1", "1", "1", "1"]);
+  await expect(reservados).toContainText("Con tu rol podés verlos diciendo para qué");
+  const ver = reservados.getByRole("button", { name: "Ver datos reservados" });
+  await expect(ver).toBeVisible();
+  await expect(reservados).not.toContainText("Persona Sintética");
+  await accesibleEnLosDosTemas(page);
+
+  // 3. Pide el motivo; sin motivo no le pregunta a la API y el error se anuncia en el campo, que recibe el foco.
+  await ver.click();
+  const motivo = reservados.getByRole("textbox", { name: "Motivo de la consulta" });
+  await expect(motivo).toBeFocused();
+  await expect(motivo).toHaveAccessibleDescription(/Queda en la auditoría con tu usuario \(Ley 25\.326\)/);
+  const verLosDatos = reservados.getByRole("button", { name: "Ver los datos" });
+  await verLosDatos.click();
+  await expect(motivo).toHaveAttribute("aria-invalid", "true");
+  await expect(motivo).toHaveAccessibleDescription(/Escribí para qué necesitás verlos/);
+  await expect(motivo).toBeFocused();
+  expect(api.lecturas).toEqual([]);
+  await accesibleEnLosDosTemas(page);
+
+  // 4. Con el motivo: la lectura lo lleva y vuelve sin caché; el foco pasa al título de lo leído.
+  await motivo.fill("Respuesta al pedido de la fiscalía 12/2026");
+  const respuesta = page.waitForResponse((r) => r.url().endsWith(`/sucesos/${primero.id}/datos-reservados/lecturas`));
+  await verLosDatos.click();
+  expect((await respuesta).headers()["cache-control"]).toBe("no-store");
+  const leidos = reservados.getByRole("region", { name: "Datos reservados leídos" });
+  await expect(leidos.getByRole("heading", { name: "Datos reservados leídos" })).toBeFocused();
+  await expect(leidos).toContainText("Esta consulta quedó en la auditoría. No copies estos datos fuera del sistema.");
+  const personas = leidos.getByRole("list", { name: "Personas del suceso" }).getByRole("listitem");
+  await expect(personas.getByRole("heading", { level: 5 })).toHaveText([
+    "Testigo: Persona Sintética A",
+    "Víctima: Persona Sintética B",
+  ]);
+  await expect(personas.nth(0).getByRole("definition")).toHaveText([
+    "Persona Sintética A",
+    "DNI 00.000.001",
+    "Calle Inventada 100, Rosario",
+    "0341 000-0001",
+  ]);
+  await expect(personas.nth(1).getByRole("term")).toHaveText(["Nombre", "Documento", "Lesiones"]);
+  await expect(personas.nth(1)).toContainText("Contusión en el brazo izquierdo");
+  const documento = leidos.getByRole("list", { name: "Documentos reservados" }).getByRole("listitem");
+  await expect(documento).toHaveCount(1);
+  await expect(documento).toContainText("Versión 2 de 2: Se corrigió el número de la denuncia");
+  await expect(documento.getByRole("definition")).toHaveText(["Comisaría Inventada 1ª", "2026-11-30", "0002/2026"]);
+  const pedido = leidos.getByRole("list", { name: "Pedidos de informe" }).getByRole("listitem");
+  await expect(pedido.getByRole("heading", { level: 5 })).toHaveText("legajo 9001");
+  await expect(pedido.getByRole("term")).toHaveText([
+    "Notificado",
+    "Pedido: preguntas",
+    "Descargo recibido",
+    "Descargo: relato",
+  ]);
+  await expect(pedido.getByRole("definition")).toHaveText([
+    "30/11/2026 10:00",
+    "Qué vio desde la cabina",
+    "30/11/2026 11:00",
+    "Relato sintético del agente",
+  ]);
+  expect(api.lecturas).toEqual([{ sucesoId: primero.id, motivo: "Respuesta al pedido de la fiscalía 12/2026" }]);
+  await accesibleEnLosDosTemas(page);
+
+  // 5. Al ocultarlos se van de la pantalla y el foco vuelve al botón.
+  await leidos.getByRole("button", { name: "Ocultar datos reservados" }).click();
+  await expect(leidos).toHaveCount(0);
+  await expect(principal(page)).not.toContainText("Persona Sintética");
+  await expect(ver).toBeFocused();
+  await accesibleEnLosDosTemas(page);
+
+  // 6. Al pasar a otro suceso sin salir del detalle (el router no vuelve a montar la página al cambiar el id), lo leído
+  // del anterior no queda bajo el encabezado del nuevo (revisión de la PR #219). El historial queda: segundo,
+  // tablero, primero; volver dos pasos lleva del primero al segundo de una vez, dentro de la aplicación.
+  await page.goto("/modulos/sucesos");
+  await sucesos.getByRole("link", { name: "Suceso BEL-2026-0002" }).click();
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0002");
+  const cabecera = page.getByRole("banner");
+  const haciaElTablero = esTelefono(page)
+    ? cabecera.getByRole("link", { name: "Volver a Sucesos y emergencias" })
+    : cabecera
+        .getByRole("navigation", { name: "Ruta de navegación" })
+        .getByRole("link", { name: "Sucesos y emergencias" });
+  await haciaElTablero.click();
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await sucesos.getByRole("link", { name: "Suceso BEL-2026-0001" }).click();
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+  await ver.click();
+  await motivo.fill("Cruce con el otro suceso del ramal");
+  await verLosDatos.click();
+  await expect(personas).toHaveCount(2);
+  await page.evaluate(() => history.go(-2));
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${segundo.id}$`));
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0002");
+  await expect(reservados.getByRole("definition")).toHaveText(["1", "0", "0", "0", "0"]);
+  await expect(leidos).toHaveCount(0);
+  await expect(principal(page)).not.toContainText("Persona Sintética");
+  await expect(ver).toBeVisible();
+
+  // Y lo que se lee ahí es solo lo del segundo.
+  await ver.click();
+  await motivo.fill("Cruce con el otro suceso del ramal");
+  await verLosDatos.click();
+  await expect(personas.getByRole("heading", { level: 5 })).toHaveText(["Testigo: Persona Sintética C"]);
+  await expect(principal(page)).not.toContainText("Persona Sintética A");
+  expect(api.lecturas.map((l) => l.sucesoId)).toEqual([primero.id, primero.id, segundo.id]);
+
+  // La API de prueba, como la real, exige el motivo (422) aunque la pantalla no deje mandarlo vacío.
+  const sinMotivo = await postDesdeLaPagina(page, `/api/sucesos/${segundo.id}/datos-reservados/lecturas`, token, {
+    motivo: "   ",
+  });
+  expect(sinMotivo).toEqual({ estado: 422, cuerpo: expect.objectContaining({ codigo: "motivo-obligatorio" }) });
+  expect(api.escrituras).toEqual([]);
+});
+
+test("REQ-SUC-024: sin el rol de datos reservados, el detalle cuenta cuántos hay pero no ofrece verlos", async ({
+  page,
+}) => {
+  const { api, token, primero } = await detalleConReservados(page, "concesionario");
+
+  await page.goto(`/modulos/sucesos/${primero.id}`);
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+  const reservados = panel(page, "Datos reservados");
+  await expect(reservados.getByRole("definition")).toHaveText(["1", "1", "1", "1", "1"]);
+  await expect(reservados).toContainText("esta pantalla solo dice cuántos hay, nunca quiénes son ni qué declararon");
+  await expect(page.getByRole("button", { name: "Ver datos reservados" })).toHaveCount(0);
+  await expect(reservados.getByRole("textbox")).toHaveCount(0);
+  await expect(principal(page)).not.toContainText("Persona Sintética");
+  await accesibleEnLosDosTemas(page);
+
+  // Esconder el botón es comodidad: la API de prueba, como la real, rechaza la lectura sin el rol (ADR 0004).
+  const sinRol = await postDesdeLaPagina(page, `/api/sucesos/${primero.id}/datos-reservados/lecturas`, token, {
+    motivo: "Control de rutina",
+  });
+  expect(sinRol).toEqual({ estado: 403, cuerpo: expect.objectContaining({ codigo: "prohibido" }) });
+  expect(api.lecturas).toEqual([]);
 });
