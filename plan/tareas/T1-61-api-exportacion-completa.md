@@ -3,8 +3,8 @@ id: T1-61
 titulo: API: exportación completa en formato abierto con la cadena de auditoría verificable
 etapa: 1
 modulo: apps/api
-estado: hecha
-depende: [T1-56, T1-60, T1-86, T1-103, T1-126, T1-149, T1-164]
+estado: bloqueada
+depende: [T1-56, T1-60, T1-86, T1-103, T1-126, T1-149, T1-164, T1-227]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
 ---
@@ -29,6 +29,8 @@ Exponer la entrega de datos del final de la concesión: todos los esquemas expor
 - `plataforma/auditoria/src/verificar.ts`
 
 ## Notas
+
+- Bloqueada por delegación de Lorenzo (revisión de la PR #236, 2026-12-09): se confirmó como crítico que `crm_app` no tiene USAGE ni privilegios en el esquema `eventos` (`0001-eventos.sql` no otorga nada), así que en producción falla toda escritura que publica al outbox. Depende de T1-227. Cuando T1-227 esté integrada, `exportacion.test.ts` y `exportacionDePuntaAPunta.test.ts` pasan a usar la credencial de la aplicación (`dbApp`, `poolApp`, `urlApp`) y la tarea vuelve a `hecha`.
 
 - Hecha (2026-12-03, agente autónomo). Plan: 1) tests de los criterios; 2) configuración del almacén de exportaciones; 3) adaptador del puerto y montaje; 4) prueba de punta a punta; 5) verificación y revisión. Qué se hizo:
   - `apps/api/src/configuracionDeLosModulos.ts`: suma `exportaciones` (`configuracionDeExportacionesDesdeEntorno` de `@crm/archivos`: `ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS`, `ARCHIVOS_S3_KMS_KEY_ID`) sobre el mismo bucket; en producción sin `ARCHIVOS_S3_BUCKET` o con un vencimiento inválido la API no arranca.
