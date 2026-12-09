@@ -17,6 +17,9 @@ import {
 
 const HOY = "2027-06-01";
 
+/** T1-175 (ADR 0017, A): el acta de constatación de la AC adjunta con su huella y confirmada por otra persona. */
+const ACTA_CONFIRMADA = { huellaDelActa: "a".repeat(64), confirmada: true } as const;
+
 const acta: EntradaDelActa = { fechaDelActa: "2027-05-31", referenciaDelActa: "Acta de TdP Belgrano N.º 1" };
 
 function errorDe(accion: () => unknown): ErrorDeDominio {
@@ -103,12 +106,14 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
       fechaDelActa: "2027-05-31",
       inicial: { existencia: "verificada" as const, estado: "regular" as const },
     };
-    // Con el estado constatado por la AC: sin él queda pendiente de constatación (opción A de la revisión de la PR #173).
+    // T1-175 (ADR 0017, A + D): con el estado constatado del acta de constatación adjunta con su huella y confirmada
+    // por otra persona; sin el acta, o sin la confirmación, queda pendiente de constatación.
     const sinDeterioro = calificarReclamo({
       fecha: "2028-01-10",
       lineaDeBase,
       actual: "regular",
       constatado: "regular",
+      respaldo: ACTA_CONFIRMADA,
     });
     expect(sinDeterioro).toEqual({
       calificacion: "no_sancionable",
@@ -156,8 +161,16 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
       calificacion: "deterioro_respecto_del_inicio",
       noSancionable: false,
     });
-    // Sin estado en el maestro, el constatado alcanza para comparar.
-    expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: null, constatado: "regular" })).toMatchObject({
+    // Sin estado en el maestro, el constatado del acta confirmada alcanza para comparar (T1-175).
+    expect(
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase,
+        actual: null,
+        constatado: "regular",
+        respaldo: ACTA_CONFIRMADA,
+      }),
+    ).toMatchObject({
       calificacion: "no_sancionable",
       noSancionable: true,
     });
@@ -190,9 +203,15 @@ describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
         actual: null,
       }),
     ).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
-    // Con la constatación de la AC y sin deterioro, sí queda no sancionable.
+    // Con la constatación de la AC (el acta adjunta y confirmada, T1-175) y sin deterioro, sí queda no sancionable.
     expect(
-      calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "regular", constatado: "regular" }),
+      calificarReclamo({
+        fecha: "2028-01-10",
+        lineaDeBase,
+        actual: "regular",
+        constatado: "regular",
+        respaldo: ACTA_CONFIRMADA,
+      }),
     ).toMatchObject({ calificacion: "no_sancionable", noSancionable: true, cita: CITA_DEL_9_6_7 });
     // El deterioro que el propio concesionario cargó en el maestro no espera la constatación.
     expect(calificarReclamo({ fecha: "2028-01-10", lineaDeBase, actual: "malo" })).toMatchObject({

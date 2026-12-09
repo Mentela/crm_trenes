@@ -130,6 +130,13 @@ export function compararConElInicio(inicial: EstadoInicial, actual: EstadoDeBien
   return { comparable: true, deterioro: gravedad(actual) > gravedad(inicial.estado) };
 }
 
+/**
+ * En qué se apoya el estado constatado de un reclamo (ADR 0017, A; T1-175): el acta de constatación de la AC adjunta,
+ * con la huella SHA-256 de su PDF, y si ya la confirmó una persona distinta de quien la cargó. Sin respaldo, el estado
+ * constatado (si vino) es solo lo que declaró quien cargó el reclamo.
+ */
+export type RespaldoDeLaConstatacion = { huellaDelActa: string; confirmada: boolean };
+
 /** La cita que acompaña la calificación de un reclamo en la línea de base. */
 export const CITA_DEL_9_6_7 =
   "Contrato 9.6.7 (y técnico 26.2.6): durante los primeros 2 años desde la Toma de Posesión solo se sanciona lo que " +
@@ -149,7 +156,7 @@ export type EvaluacionDeReclamo = {
   calificacion: CalificacionDeReclamo;
   /**
    * Solo `true` cuando el contrato 9.6.7 lo deja fuera de sanción: dentro de los 2 años, sin deterioro y con el estado
-   * constatado por la AC.
+   * constatado por la AC en el acta de constatación adjunta y confirmada por otra persona (ADR 0017; T1-175).
    */
   noSancionable: boolean;
   /** La cita del 9.6.7 cuando el reclamo cae en la línea de base; `null` si no. */
@@ -168,22 +175,35 @@ export type EvaluacionDeReclamo = {
  * (interpretación conservadora, validar con el asesor). Sin constatación de la AC, el maestro alcanza para marcar el
  * deterioro que el concesionario mismo cargó, pero no para dar el escudo: el reclamo queda «pendiente de constatación»
  * (decisión de Lorenzo del 2026-12-01, opción A de la revisión de la PR #173).
+ *
+ * ADR 0017 (A + D; T1-175): el escudo pide, además, el `respaldo` del estado constatado: el acta de constatación de la
+ * AC adjunta con la huella de su PDF y confirmada por una persona distinta de quien la cargó. Un estado constatado sin
+ * acta (lo que declara quien carga el reclamo) o con el acta sin confirmar deja el reclamo «pendiente de constatación»;
+ * igual cuenta para marcar un deterioro, porque va contra quien lo declara.
  */
 export function calificarReclamo(datos: {
   fecha: string;
   lineaDeBase: { fechaDelActa: string; inicial: EstadoInicial } | null;
   actual: EstadoDeBien | null;
   constatado?: EstadoDeBien | null;
+  respaldo?: RespaldoDeLaConstatacion | null;
 }): EvaluacionDeReclamo {
   const { lineaDeBase } = datos;
   // T1-168: la fecha del reclamo se compara como fecha argentina AAAA-MM-DD.
   const fecha = aFechaArgentina(datos.fecha) ?? datos.fecha;
   const constatado = datos.constatado ?? null;
+  const respaldo = datos.respaldo ?? null;
   const actual = peor(datos.actual, constatado);
+  // ADR 0017 (A): el detalle dice en qué se apoya el estado constatado y no afirma una constatación que el sistema no
+  // comprobó (quién constató lo verifica una persona mirando el PDF).
+  const enElMaestro = `en el maestro: ${datos.actual ?? "sin estado"}`;
   const origen =
     constatado === null
-      ? " (sin estado constatado por la AC: es el estado cargado en el maestro por el concesionario)"
-      : ` (constatado por la AC: ${constatado}; en el maestro: ${datos.actual ?? "sin estado"})`;
+      ? " (sin estado constatado por la AC ni acta de constatación: es el estado cargado en el maestro por el concesionario)"
+      : respaldo === null
+        ? ` (estado constatado declarado sin acta de constatación: ${constatado}; ${enElMaestro})`
+        : ` (estado que figura en el acta de constatación adjunta (huella ${respaldo.huellaDelActa})` +
+          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}: ${constatado}; ${enElMaestro})`;
   if (lineaDeBase === null) {
     return {
       calificacion: "sin_linea_de_base",
@@ -233,15 +253,24 @@ export function calificarReclamo(datos: {
   }
   // Contrato 9.6.7 y anexo IV 5 (regla general): el escudo protege «las condiciones relevadas en los inventarios de
   // inicio»; que no se modificaron lo dice la AC, no el estado que carga el concesionario. Sin su constatación, el reclamo
-  // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01).
-  if (constatado === null) {
+  // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01). ADR 0017 (A + D; T1-175): la
+  // constatación es el acta de la AC adjunta con su huella, confirmada por una persona distinta de quien la cargó; un
+  // estado constatado sin acta, o el acta sin confirmar, no dan el escudo.
+  if (constatado === null || respaldo === null || !respaldo.confirmada) {
+    const falta =
+      constatado === null
+        ? "el escudo del 9.6.7 pide el estado constatado por la AC, con su acta de constatación adjunta"
+        : respaldo === null
+          ? "el escudo del 9.6.7 pide el acta de constatación de la AC adjunta con su huella (sin acta de constatación)"
+          : `el acta de constatación está adjunta (huella ${respaldo.huellaDelActa}) y falta que la confirme una ` +
+            "persona distinta de quien la cargó";
     return {
       calificacion: "pendiente_de_constatacion",
       noSancionable: false,
       cita: CITA_DEL_9_6_7,
       detalle:
         `Pendiente de constatación: sin deterioro según el maestro (${inicial} en el inventario inicial, ` +
-        `${actual ?? "sin estado"} al ${fecha})${origen}; el escudo del 9.6.7 pide el estado constatado por la AC`,
+        `${actual ?? "sin estado"} al ${fecha})${origen}; ${falta}`,
     };
   }
   return {
