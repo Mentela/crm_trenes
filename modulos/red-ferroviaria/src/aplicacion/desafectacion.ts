@@ -111,7 +111,13 @@ export async function pedirDesafectacion<E>(
       if (!vigente) throw tramoSinVigencia(`El tramo ${tramoId} no rige el ${pedido.pedidoEl}, día del pedido`);
       // Contrato 6.3.1 a 6.3.4: el pedido es sobre el tramo tal como rige. Con progresivas nuevas que empiezan después
       // del día del pedido, la aprobación ya no le podría poner la baja a esa versión y el pedido quedaría trabado.
-      const futura = versiones.find((v) => v.vigenteDesde > pedido.pedidoEl);
+      // Con varios cambios futuros encadenados se informa el último: es la fecha desde la que el pedido se acepta.
+      const futura = versiones
+        .filter((v) => v.vigenteDesde > pedido.pedidoEl)
+        .reduce<VersionDeTramo | undefined>(
+          (ultima, v) => (!ultima || v.vigenteDesde > ultima.vigenteDesde ? v : ultima),
+          undefined,
+        );
       if (futura) {
         throw tramoConProgresivasFuturas(
           `El tramo ${tramoId} tiene progresivas nuevas (km ${futura.kmDesde} a ${futura.kmHasta}) que rigen desde el ` +

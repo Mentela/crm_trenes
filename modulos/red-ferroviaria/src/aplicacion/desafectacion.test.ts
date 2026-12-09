@@ -396,6 +396,32 @@ describe("progresivas futuras y cambios de progresivas en paralelo (contrato 6.3
     expect(aceptado.tramoIds).toEqual([tramo.tramoId]);
   });
 
+  it("REQ-RED-032: con dos cambios de progresivas futuros encadenados, el rechazo indica la fecha del último y pedir desde esa fecha se acepta", async () => {
+    const tramo = await tramoNuevo();
+    // v2 desde el 23 de marzo (km desde a hasta-1) y v3 desde el 10 de abril (km desde a hasta-2); el pedido es del 2.
+    await cambiarProgresivas(base.db, cambioDe(tramo, { vigenteDesde: "2026-03-23" }), ACTOR, relojDel("2026-03-01"));
+    await cambiarProgresivas(
+      base.db,
+      cambioDe(tramo, { kmHasta: tramo.kmHasta - 2, actoFecha: "2026-03-02", vigenteDesde: "2026-04-10" }),
+      ACTOR,
+      relojDel("2026-03-02"),
+    );
+    const error = await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")));
+    expect(error).toMatchObject({ codigo: "tramo-con-progresivas-futuras", estado: 422 });
+    expect(error.message).toContain("rigen desde el 2026-04-10");
+    expect(error.message).toContain(`km ${tramo.kmDesde} a ${tramo.kmHasta - 2}`);
+    expect(await nadaDelPedido(tramo.tramoId)).toEqual({ tramos: 0, auditorias: 0, eventos: 0 });
+
+    // Pedido desde la fecha que indica el mensaje, se acepta.
+    const aceptado = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId], { pedidoEl: "2026-04-10" }),
+      ACTOR,
+      relojDel("2026-04-10"),
+    );
+    expect(aceptado.tramoIds).toEqual([tramo.tramoId]);
+  });
+
   it("REQ-RED-032: con cambiarProgresivas en paralelo, el pedido relee las versiones tras el lock y nunca da un tramo-sin-vigencia falso", async () => {
     // 1. El cambio llega primero, retroactivo al día del pedido: el pedido espera y se hace sobre la versión nueva.
     const retro = await tramoNuevo();
