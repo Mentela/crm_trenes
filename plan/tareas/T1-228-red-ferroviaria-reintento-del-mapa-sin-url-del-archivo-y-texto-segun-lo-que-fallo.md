@@ -6,7 +6,7 @@ modulo: modulos/red-ferroviaria
 estado: lista
 depende: [T1-169]
 requisitos: [REQ-RED-024]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -41,4 +41,4 @@ Dos hallazgos bajos de la revisión de la PR #239 (T1-169), sesión del 2026-12-
 ## Notas
 
 - Creada por T1-226 (2026-12-09). Automática: es de `modulos/red-ferroviaria/src/web` (toca UI), sin datos, permisos ni textos con efecto legal. Depende de T1-169 (PR #239 abierta) porque corrige lo que esa PR agrega; se toma cuando T1-169 se integre.
-- Precedente a tener en cuenta: T1-215 quedó humana porque cambiaba asserts de un test existente. Acá el cambio de los dos tests de T1-169 está pedido y acotado en el criterio (describen el defecto, los asserts nuevos no son más débiles), así que se deja automática por pedido de la revisión; si la revisión de su PR no lo acepta, pasa a `requiere_humano: true`.
+- Humana por delegación de Lorenzo (decisión de la sesión de revisión, 2026-12-09), como T1-204 y T1-215: autoriza reemplazar dos tests existentes de T1-169 (`MapaReintento.test.tsx:84` y `:139`), y eso lo aprueba una persona.
