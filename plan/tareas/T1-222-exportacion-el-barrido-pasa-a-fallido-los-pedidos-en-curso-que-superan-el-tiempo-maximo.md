@@ -3,7 +3,7 @@ id: T1-222
 titulo: Exportación: el barrido diario pasa a fallido los pedidos en curso que superan el tiempo máximo, con motivo propio
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: [T1-149]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -34,3 +34,10 @@ Si el proceso del worker muere durante el último intento del trabajo `exportaci
 
 - Creada por T1-219 (2026-12-02). Humana: `modulos/exportacion` maneja el pedido de la exportación completa con los datos reservados (todas sus tareas lo son) y cambia el estado de pedidos con efecto en la entrega final del técnico 9.2.6.
 - Independiente de T1-221 (`apps/worker`): esa cubre el apagado ordenado y el último intento con manejador; esta, la muerte del proceso. T1-184 (misma carpeta, `lista`) ordena las fechas entre estados en la base (`fallido_en >= en_curso_en`): el barrido la cumple; si se toman a la vez, la segunda se rebasa sobre la primera.
+- Plan y hecho (2026-12-09, agente autónomo):
+  1. Dominio (`src/dominio/avance.ts`): `MOTIVO_EN_CURSO_SIN_TERMINAR` («el trabajo no terminó en el tiempo máximo»), `TIEMPO_MAXIMO_EN_CURSO_MS` (24 h), `TIEMPO_MINIMO_EN_CURSO_MS` (6 h 15 min, con la cita de `VENCIMIENTO_DEL_TRABAJO_SEGUNDOS` y `ESPERA_ENTRE_REINTENTOS_SEGUNDOS` de `apps/worker`, sin importarlo) y `validarTiempoMaximoEnCurso` (500 `tiempo-maximo-invalido` si es menor, no finito o no numérico).
+  2. Aplicación (`src/aplicacion/avance.ts`): `fallarPedidoSinTerminar(db, id, { intentos, enCursoEn }, opciones)`, un `update` condicional sobre `estado = 'en-curso'`, el intento leído (`intentos` y `en_curso_en`, este truncado a milisegundos, la precisión de la `Date` que leyó el barrido) y `en_curso_en < ahora - tiempoMaximo`, que audita `fallar` solo si cambió la fila; y `fallarPedidosSinTerminar`, el barrido en lotes de `LOTE_DEL_BARRIDO` con la señal de corte y actor `ACTOR_DEL_VENCIMIENTO`. `vencerPedidos` no cambia.
+  3. `src/worker.ts`: `crearTareaDeVencimiento({ reloj, tiempoMaximoEnCursoMs })` valida el tiempo máximo al armar la tarea y corre los dos barridos (primero `vencerPedidos`, después `fallarPedidosSinTerminar`). La lista de tareas sigue siendo `["exportacion.vencer-pedidos"]`. Sin cambios en `apps/worker`.
+  4. Tests REQ-PLA-011 contra PostgreSQL real en `src/aplicacion/barridoEnCurso.test.ts` (viejo → fallido con motivo y auditoría; justo en el límite y más nuevo no cambian; dos corridas; tiempo configurado; listo y reintento entre lectura y update no se tocan; mínimo rechazado en la tarea, el barrido y el caso de uso; señal de corte y más de un lote). Los tests existentes no se tocaron. `SPEC.md` actualizado.
+  5. REQ-PLA-011 queda `en-curso` (lo cierra T1-61). `pnpm verificar` en verde (422 archivos, 4268 tests).
+  - La revisión de `delta4c-dev:revision` se hizo leyendo los roles de revisor en esta misma sesión: no había herramienta para lanzar subagentes.
