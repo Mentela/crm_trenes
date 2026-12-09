@@ -83,7 +83,7 @@ describe("RelojDePlazo compacto: la cifra parte entre grupos", () => {
     const { tiempo, grupo } = reloj(true);
     expect(tiempo.textContent).toBe("2 h 15 min");
     expect(within(grupo).getByText("2 h 15 min").tagName).toBe("TIME");
-    expect(grupo.textContent).not.toContain(" ");
+    expect(grupo.textContent).toBe("Hecho relevante a la CNRTContrato 24.3.12 h 15 minrestan · por vencer");
   });
 
   it("la fecha de un plazo cumplido parte entre el día y la hora, nunca dentro de ellos", () => {
@@ -95,8 +95,8 @@ describe("RelojDePlazo compacto: la cifra parte entre grupos", () => {
   it("el reloj normal no cambia: la cifra sigue en línea y en un renglón", () => {
     const { cifra, tiempo, cortes } = reloj(false);
     expect(getComputedStyle(cifra).whiteSpace).toBe("nowrap");
-    expect(getComputedStyle(tiempo).display).not.toBe("flex");
-    for (const corte of cortes) expect(getComputedStyle(corte).position).not.toBe("absolute");
+    expect(getComputedStyle(tiempo).display).toBe("inline");
+    for (const corte of cortes) expect(getComputedStyle(corte).position).toBe("static");
     expect(tiempo.textContent).toBe("2 h 15 min");
   });
 
