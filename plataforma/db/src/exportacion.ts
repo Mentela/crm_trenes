@@ -23,8 +23,14 @@
 //   tablas que el rol actual no puede leer (sin USAGE en el esquema o sin SELECT en la tabla; p. ej. las de un dueño
 //   que el migrador no pudo asumir, lecturaDeExportacion.ts). Nunca en silencio: el manifiesto las lista siempre en
 //   `excluidos.tablasSinPermiso`, con su dueño, aunque sea vacía.
+// - El paquete no pisa nada (técnico 9.2.6, T1-220): quien recibe tiene que poder confiar en que cada archivo es lo que
+//   dice el manifiesto. (1) Una tabla cuyo archivo se llamaría como `manifiesto.json` (una tabla `manifiesto` en JSON)
+//   hace fallar la exportación antes de crear, abrir o borrar ningún archivo: si no, el manifiesto la reescribiría y su
+//   huella no verificaría. (2) `destino` tiene que no existir o ser una carpeta vacía, y no un enlace simbólico; cada
+//   archivo se crea con `wx` (falla si ya existe, también si es un enlace, que así no se sigue) y nunca se trunca ni
+//   se borra lo que la exportación no creó.
 import { createHash } from "node:crypto";
-import { mkdir, open, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 
@@ -93,7 +99,10 @@ export type FormatoDeExportacion = "csv" | "json";
 
 type OpcionesComunes = {
   esquema: string;
-  /** Carpeta donde se escriben los archivos y `manifiesto.json`; se crea si no existe. */
+  /**
+   * Carpeta donde se escriben los archivos y `manifiesto.json`: tiene que no existir (se crea) o ser una carpeta vacía,
+   * y no un enlace simbólico.
+   */
   destino: string;
   formato?: FormatoDeExportacion;
   /** Tablas y columnas reservadas además de las que el esquema marca con el comentario `reservado`. */
@@ -143,6 +152,8 @@ export type Manifiesto = {
 export type TablaSinPermiso = { tabla: string; dueno: string };
 
 export const ARCHIVO_DE_MANIFIESTO = "manifiesto.json";
+/** Modo de los archivos del paquete: pueden llevar datos reservados, solo los lee el dueño. */
+const MODO_DE_ARCHIVO = 0o600;
 
 const IDENTIFICADOR = /^[a-z_][a-z0-9_]{0,62}$/;
 const MARCA_DE_RESERVADO = /^\s*reservado\b/i;
@@ -259,10 +270,16 @@ async function exportarEnFoto(
     if (!IDENTIFICADOR.test(tabla.nombre)) {
       throw new ErrorDeExportacion(`La tabla "${esquema}.${tabla.nombre}" no tiene un nombre exportable`);
     }
+    // Técnico 9.2.6 (T1-220): el archivo de una tabla no puede ser el manifiesto, que lo reescribiría.
+    if (archivoDeTabla(tabla, formato) === ARCHIVO_DE_MANIFIESTO) {
+      throw new ErrorDeExportacion(
+        `La tabla "${esquema}.${tabla.nombre}" se exportaría a ${ARCHIVO_DE_MANIFIESTO}, que es el manifiesto: exportala en otro formato`,
+      );
+    }
   }
   if (filtros) validarFiltros(tablas, aExportar, filtros);
 
-  await mkdir(destino, { recursive: true });
+  await prepararDestino(destino);
   const exportadas: TablaExportada[] = [];
   for (const tabla of aExportar) {
     // Técnico 9.2.6 y ADR 0003: una credencial no sale nunca, ni con los datos reservados.
@@ -307,13 +324,57 @@ async function exportarEnFoto(
       ...(filtros ? {} : { tablasSinPermiso: sinPermiso.map((t) => ({ tabla: t.nombre, dueno: t.dueno })) }),
     },
   };
-  const handle = await open(path.join(destino, ARCHIVO_DE_MANIFIESTO), "w");
+  const handle = await crearArchivo(destino, ARCHIVO_DE_MANIFIESTO);
   try {
     await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
   } finally {
     await handle.close();
   }
   return manifiesto;
+}
+
+const archivoDeTabla = (tabla: Tabla, formato: FormatoDeExportacion) => `${tabla.nombre}.${formato}`;
+
+/**
+ * Técnico 9.2.6 (T1-220): `destino` no existe (se crea, con las carpetas intermedias) o es una carpeta vacía que no es
+ * un enlace simbólico (`lstat` no lo sigue). Si no, falla sin escribir nada.
+ */
+async function prepararDestino(destino: string): Promise<void> {
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    // Sin la barra final: `lstat("enlace/")` seguiría el enlace.
+    info = await lstat(path.resolve(destino));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await mkdir(destino, { recursive: true });
+    return;
+  }
+  if (info.isSymbolicLink()) {
+    throw new ErrorDeExportacion(
+      `El destino "${destino}" es un enlace simbólico: tiene que ser una carpeta nueva o vacía`,
+    );
+  }
+  if (!info.isDirectory()) {
+    throw new ErrorDeExportacion(`El destino "${destino}" no es una carpeta: tiene que ser una carpeta nueva o vacía`);
+  }
+  if ((await readdir(destino)).length > 0) {
+    throw new ErrorDeExportacion(`El destino "${destino}" no está vacío: tiene que ser una carpeta nueva o vacía`);
+  }
+}
+
+/**
+ * Crea un archivo del paquete con `wx` (técnico 9.2.6, T1-220): falla si ya existe, también si es un enlace simbólico,
+ * que así no se sigue; nunca trunca lo que estaba.
+ */
+async function crearArchivo(destino: string, archivo: string) {
+  try {
+    return await open(path.join(destino, archivo), "wx", MODO_DE_ARCHIVO);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new ErrorDeExportacion(`${archivo} ya existe en el destino: la exportación no pisa lo que no creó`);
+    }
+    throw error;
+  }
 }
 
 async function leerCatalogo(trx: Transaction<unknown>, esquema: string): Promise<Tabla[]> {
@@ -458,14 +519,15 @@ async function exportarTabla(
     alLeerLote: OpcionesComunes["alLeerLote"];
   },
 ): Promise<TablaExportada> {
-  const archivo = `${tabla.nombre}.${formato}`;
+  const archivo = archivoDeTabla(tabla, formato);
   const seleccion = sql.join(columnas.map((c) => sql`${sql.ref(`t.${c}`)}::text as ${sql.id(c)}`));
   // Orden total y estable: la clave primaria, o la fila entera como texto si la tabla no tiene.
   const orden = tabla.clave.length > 0 ? sql.join(tabla.clave.map((c) => sql.ref(`t.${c}`))) : sql`t::text collate "C"`;
   const donde = filtro ? condicionDeFiltro(esquema, filtro) : sql`true`;
 
   const hash = createHash("sha256");
-  const handle = await open(path.join(destino, archivo), "w");
+  // Si la apertura falla no hay nada que borrar: con `wx`, el `rm` de abajo solo borra lo que este llamado creó.
+  const handle = await crearArchivo(destino, archivo);
   let filas = 0;
   try {
     const escribir = async (texto: string) => {
