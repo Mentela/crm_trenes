@@ -4,7 +4,7 @@ titulo: Bienes: la fecha del acta de constatación no es anterior a la del recla
 etapa: 1
 modulo: modulos/bienes
 estado: lista
-depende: [T1-175]
+depende: [T1-175, T1-252]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
 ---
@@ -32,3 +32,4 @@ Seguimiento de la revisión de la PR #248 (T1-175), sesión del 2026-12-09. `val
 - Creada por T1-251 (2026-12-09).
 - El pliego no dice en ningún artículo que la fecha del acta de constatación no pueda ser anterior al reclamo o a la TdP: `docs/fuentes/` solo fija que el acta lleva su fecha (anexo IV 7; anexo 6 §5.2 del PBCG, `02_PBCG_p076-138_y_p280-292.md`, H-22) y que el escudo y la línea de base corren desde la TdP (9.6.7). La regla se infiere de esos artículos. «Interpretación: validar con el asesor».
 - `requiere_humano: true` (opción conservadora): decide qué actas respaldan el escudo del 9.6.7 (efecto legal) y depende de T1-175, humana.
+- Depende de T1-252 (revisión de la PR #256): las dos tocan `modulos/bienes/src/aplicacion/constatacionDelReclamo.ts` y así no se toman en paralelo.
