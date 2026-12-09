@@ -4,7 +4,10 @@
 -- sobre el esquema, que `otorgar_a_app` agrega. La columna `seq` es identity: PostgreSQL no pide USAGE sobre su
 -- secuencia para insertar, así que no se otorga.
 -- Nada sobre `recepciones`, `suscripciones` (con `secreto`, la clave HMAC) ni `entregas`, ni SELECT/UPDATE/DELETE
--- sobre el outbox: los usa el despachador del worker, que hoy corre con la credencial dueña (T0-41).
+-- sobre el outbox: los usa el despachador del worker. Ojo: desde T0-41 el worker de producción atiende con
+-- DATABASE_URL = crm_app (no hay rol propio de worker en ADR 0011), así que con solo esta migración el despachador
+-- no puede leer ni marcar el outbox ni tocar esas tablas (42501): sus permisos, o un rol propio, quedan pendientes
+-- en otra tarea.
 -- Sin privilegios por defecto en el esquema: una tabla nueva de eventos no queda abierta a la aplicación sin que su
 -- migración lo diga.
 select plataforma.otorgar_a_app('outbox', array['insert']);
