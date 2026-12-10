@@ -14,6 +14,8 @@ Si ninguno da un fundamento claro, se elige la opción más conservadora y rever
 
 Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-humano` (incluidas las de plan y ADR), los archivos de control (los que define `docs/automatizacion.md`, paso «Evaluar», y `CLAUDE.md`, «Trampas conocidas», y todo lo que esa definición considere archivo de control) y la aceptación de los ADR (salvo lo que Lorenzo delegó el 2026-12-01: ver «Aceptadas por delegación»).
 
+**Corte de alcance (2026-12-10, aprobado por Lorenzo; rige desde ahora en todas las etapas).** Los hallazgos medios y bajos que no son de seguridad, de datos personales (Ley 25.326) ni de plazos o efectos legales ya no abren tareas en la etapa en curso: van a «Deuda técnica (después del cierre de etapa)» de [`handoff-cierre.md`](handoff-cierre.md), cada uno con su PR de origen, archivo y línea, y una línea de qué hacer. Siguen abriendo tarea lo crítico y lo alto de cualquier tipo, y lo medio o bajo de seguridad, de datos personales o de plazos o efectos legales. La sesión de revisión clasifica cada hallazgo con este corte, y cada PR de plan mantiene al día `handoff-cierre.md`, que se revisa con Lorenzo al final del proyecto.
+
 ## Decisiones tomadas
 
 | Fecha | Tema | Decisión | Fundamento | Dónde |
