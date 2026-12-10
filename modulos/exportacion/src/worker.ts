@@ -55,8 +55,8 @@ export type TareaDeExportacion = {
  * `listo` con `vence_el <= ahora`, uno por transacción auditada, para que un pedido vencido no quede `listo` aunque
  * nadie intente descargarlo (ADR 0016). Después pasa a `fallido` los `en-curso` cuyo último intento es anterior a
  * `ahora - tiempoMaximoEnCursoMs` (T1-222: el proceso murió en el último intento), con `MOTIVO_EN_CURSO_SIN_TERMINAR`.
- * El tiempo máximo es por omisión 24 h (`TIEMPO_MAXIMO_EN_CURSO_MS`); uno menor que 8 h (`TIEMPO_MINIMO_EN_CURSO_MS`: un
- * intento, la espera al siguiente con jitter y la cola) o mayor que 30 días (`TIEMPO_TOPE_EN_CURSO_MS`) se rechaza al
+ * El tiempo máximo es por omisión 24 h (`TIEMPO_MAXIMO_EN_CURSO_MS`); uno menor que 13 h (`TIEMPO_MINIMO_EN_CURSO_MS`: un
+ * intento, la espera al siguiente con jitter y un trabajo de otro pedido en la cola) o mayor que 30 días (`TIEMPO_TOPE_EN_CURSO_MS`) se rechaza al
  * armar la tarea, no en cada corrida. El reloj se inyecta en los tests.
  */
 export function crearTareaDeVencimiento(

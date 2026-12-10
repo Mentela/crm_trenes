@@ -68,18 +68,21 @@ const contextoDeTarea = () => ({
 });
 
 describe("el tiempo máximo de un pedido en curso", () => {
-  it("REQ-PLA-011: por omisión es 24 h, el mínimo es 8 h, el tope es 30 días y el motivo es propio", () => {
+  it("REQ-PLA-011: por omisión es 24 h, el mínimo es 13 h, el tope es 30 días y el motivo es propio", () => {
     expect(TIEMPO_MAXIMO_EN_CURSO_MS).toBe(DIA);
-    // 6 h de vencimiento del trabajo, hasta 20 min de espera con jitter antes del tercer intento y la cola (batchSize 1).
-    expect(TIEMPO_MINIMO_EN_CURSO_MS).toBe(8 * HORA);
+    // 6 h de vencimiento, 1 min de detección, hasta 20 min de espera con jitter antes del tercer intento y un trabajo de
+    // otro pedido adelante en la cola (batchSize 1): 12 h 22 min.
+    expect(TIEMPO_MINIMO_EN_CURSO_MS).toBe(13 * HORA);
     expect(TIEMPO_TOPE_EN_CURSO_MS).toBe(30 * DIA);
     expect(MOTIVO_EN_CURSO_SIN_TERMINAR).toBe("el trabajo no terminó en el tiempo máximo");
     expect(MOTIVO_EN_CURSO_SIN_TERMINAR).not.toMatch(/venci|reintentos/i);
   });
 
-  it("REQ-PLA-011: un valor menor que 8 h (o que no es un número finito) se rechaza al armar la tarea", () => {
+  it("REQ-PLA-011: un valor menor que 13 h (o que no es un número finito) se rechaza al armar la tarea", () => {
     for (const malo of [
       TIEMPO_MINIMO_EN_CURSO_MS - 1,
+      12 * HORA + 22 * MINUTO,
+      8 * HORA,
       6 * HORA + 20 * MINUTO,
       HORA,
       0,
@@ -182,15 +185,15 @@ describe("tarea programada exportacion.vencer-pedidos: los pedidos en curso sin 
   it("REQ-PLA-011: el tiempo máximo configurado se respeta, en la tarea y en el barrido", async () => {
     const base = mas(AHORA, 300 * DIA);
     const id = await enCursoDesde(base);
-    const corte = relojFijo(mas(base, 12 * HORA));
-    // Por omisión (24 h), a las 12 h todavía reintenta.
+    const corte = relojFijo(mas(base, 20 * HORA));
+    // Por omisión (24 h), a las 20 h todavía reintenta.
     await crearTareaDeVencimiento({ reloj: corte }).manejar(contextoDeTarea());
     expect((await fila(id)).estado).toBe("en-curso");
-    // Con 13 h, tampoco.
-    await fallarPedidosSinTerminar(entorno.db, { reloj: corte, tiempoMaximoMs: 13 * HORA });
+    // Con 21 h, tampoco.
+    await fallarPedidosSinTerminar(entorno.db, { reloj: corte, tiempoMaximoMs: 21 * HORA });
     expect((await fila(id)).estado).toBe("en-curso");
-    // Con 9 h, sí.
-    await crearTareaDeVencimiento({ reloj: corte, tiempoMaximoEnCursoMs: 9 * HORA }).manejar(contextoDeTarea());
+    // Con 14 h, sí.
+    await crearTareaDeVencimiento({ reloj: corte, tiempoMaximoEnCursoMs: 14 * HORA }).manejar(contextoDeTarea());
     expect(await fila(id)).toMatchObject({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR });
   });
 
