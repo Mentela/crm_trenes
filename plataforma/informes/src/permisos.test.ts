@@ -140,6 +140,57 @@ describe("permisos de crm_app sobre informes", () => {
     });
   });
 
+  it("REQ-PLA-009: el catálogo completo del esquema informes (aclexplode) da a crm_app solo USAGE en el esquema y SELECT e INSERT en emitidos, y nada a PUBLIC", async () => {
+    // Lista cerrada (ADR 0011; T1-265): recorre todo lo que vive en el esquema (el esquema, tablas, vistas,
+    // secuencias, columnas y funciones), con todos los tipos de privilegio que da el catálogo (MAINTAIN de
+    // PostgreSQL 17 incluido). Sin ACL explícita rige `acldefault`, que en una función incluye EXECUTE a PUBLIC.
+    const { rows } = await sql<{ grantee: string; objeto: string; privilegio: string }>`
+      with privilegios as (
+        select 'esquema informes' as objeto, a.grantee, a.privilege_type
+          from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
+         where n.oid = 'informes'::regnamespace
+        union all
+        select c.relkind::text || ' ' || c.oid::regclass::text, a.grantee, a.privilege_type
+          from pg_class c,
+               aclexplode(coalesce(c.relacl, acldefault(case when c.relkind = 'S' then 's' else 'r' end::"char", c.relowner))) a
+         where c.relnamespace = 'informes'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+        union all
+        select 'columna ' || c.oid::regclass::text || '.' || t.attname, a.grantee, a.privilege_type
+          from pg_attribute t
+          join pg_class c on c.oid = t.attrelid, aclexplode(t.attacl) a
+         where c.relnamespace = 'informes'::regnamespace and t.attnum > 0 and not t.attisdropped
+        union all
+        select 'funcion ' || p.oid::regprocedure::text, a.grantee, a.privilege_type
+          from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+         where p.pronamespace = 'informes'::regnamespace
+      )
+      select case when grantee = 0 then 'PUBLIC' else grantee::regrole::text end as grantee,
+             objeto, privilege_type as privilegio
+        from privilegios
+       where grantee = 0 or grantee = 'crm_app'::regrole
+       order by 1, 2, 3
+    `.execute(base.db);
+
+    expect(rows).toEqual([
+      { grantee: "crm_app", objeto: "esquema informes", privilegio: "USAGE" },
+      { grantee: "crm_app", objeto: "r informes.emitidos", privilegio: "INSERT" },
+      { grantee: "crm_app", objeto: "r informes.emitidos", privilegio: "SELECT" },
+    ]);
+  });
+
+  it.each([
+    ["update", "update informes.emitidos set linea = 'mitre'"],
+    ["delete", "delete from informes.emitidos"],
+    ["truncate", "truncate informes.emitidos"],
+  ])(
+    "REQ-PLA-009: sin EXECUTE a PUBLIC en la función del trigger, como dueña %s sobre informes.emitidos sigue fallando con restrict_violation",
+    async (_caso, sentencia) => {
+      await emitirParteDiario("emp_permisos_dueno");
+      // 23001: el trigger corre aunque nadie tenga EXECUTE sobre su función (PostgreSQL no lo pide para disparar).
+      expect(await codigoDe(sql.raw(sentencia).execute(base.db)), sentencia).toBe("23001");
+    },
+  );
+
   it("REQ-PLA-009: el esquema informes no abre tablas nuevas a crm_app por defecto", async () => {
     const { rows } = await sql<{ cantidad: number }>`
       select count(*)::int as cantidad from pg_default_acl d
