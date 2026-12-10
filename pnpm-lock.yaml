@@ -68,9 +68,15 @@ importers:
       '@crm/red-ferroviaria':
         specifier: workspace:*
         version: link:../../modulos/red-ferroviaria
+      '@crm/stc':
+        specifier: workspace:*
+        version: link:../../modulos/stc
       '@crm/sucesos':
         specifier: workspace:*
         version: link:../../modulos/sucesos
+      '@crm/trafico':
+        specifier: workspace:*
+        version: link:../../modulos/trafico
       '@fastify/swagger':
         specifier: 9.9.5
         version: 9.9.5
