@@ -133,7 +133,7 @@ async function incidenteDe(usuario: Usuario) {
 async function eventos(tipo: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>'incidenteId' = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
@@ -141,7 +141,7 @@ async function eventos(tipo: string, id: string) {
 async function auditados(id: string) {
   const { rows } = await sql<{ accion: string; actor: string }>`
     select accion, actor from auditoria.registro where recurso = ${`ambiente.incidente/${id}`} order by secuencia`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows;
 }

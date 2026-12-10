@@ -85,14 +85,16 @@ const nuevoReclamo = (cambios: Record<string, unknown> = {}) => ({
 async function eventos(tipo: string, campo: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>${campo} = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
 
 async function auditados(recurso: string) {
   const { rows } = await sql<{ accion: string; actor: string }>`
-    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(entorno.db);
+    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
+    entorno.dbDuena,
+  );
   return rows;
 }
 
@@ -354,7 +356,9 @@ describe("reclamos de la comunidad", () => {
     expect(await alertas(enPlazo.id)).toEqual([]);
     const { rows } = await sql<{ actor: string }>`
       select r.actor from auditoria.registro r
-       where r.recurso like 'ambiente.aviso-reclamo/%' and r.despues->>'reclamoId' = ${corto.id}`.execute(entorno.db);
+       where r.recurso like 'ambiente.aviso-reclamo/%' and r.despues->>'reclamoId' = ${corto.id}`.execute(
+      entorno.dbDuena,
+    );
     expect(rows).toEqual([{ actor: "sistema:ambiente.reclamo-sin-respuesta" }]);
   });
 
