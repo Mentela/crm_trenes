@@ -1,5 +1,5 @@
 ---
-id: T1-268
+id: T1-269
 titulo: Auditoría: verificarParaTerceros audita el corte por tiempo con el candado del actor y lo cuenta para el tope
 etapa: 1
 modulo: plataforma/auditoria
