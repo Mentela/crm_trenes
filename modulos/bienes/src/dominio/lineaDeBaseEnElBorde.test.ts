@@ -74,7 +74,14 @@ describe("fecha del reclamo normalizada a fecha argentina", () => {
       inicial: { existencia: "verificada" as const, estado: "regular" as const },
     };
     const calificar = (fecha: string) =>
-      calificarReclamo({ fecha, lineaDeBase, actual: "regular", constatado: "regular" });
+      calificarReclamo({
+        fecha,
+        lineaDeBase,
+        actual: "regular",
+        constatado: "regular",
+        // T1-175: el escudo pide el acta de constatación adjunta y confirmada por otra persona.
+        respaldo: { huellaDelActa: "a".repeat(64), confirmada: true },
+      });
     expect(calificar("2027-05-31T02:00:00Z")).toMatchObject({
       calificacion: "fuera_de_la_linea_de_base",
       detalle: expect.stringContaining("2027-05-30"),

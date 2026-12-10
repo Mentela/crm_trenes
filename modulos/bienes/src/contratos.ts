@@ -51,6 +51,9 @@ export const EVENTOS_DE_BIENES = {
   huellaDelInventarioComunicada: { tipo: "bienes.huella-del-inventario-comunicada", version: 1 },
   reclamoRegistrado: { tipo: "bienes.reclamo-registrado", version: 1 },
   reclamoModificado: { tipo: "bienes.reclamo-modificado", version: 1 },
+  constatacionDelReclamoAdjuntada: { tipo: "bienes.constatacion-del-reclamo-adjuntada", version: 1 },
+  constatacionDelReclamoConfirmada: { tipo: "bienes.constatacion-del-reclamo-confirmada", version: 1 },
+  huellaDeLaConstatacionComunicada: { tipo: "bienes.huella-de-la-constatacion-comunicada", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -294,6 +297,48 @@ export type DatosReclamo = {
 
 export type DatosReclamoModificado = DatosReclamo & { cambios: string[] };
 
+/**
+ * El acta de constatación de la AC adjunta a un reclamo, o su confirmación por otra persona (REQ-BIE-007; contrato
+ * 9.6.7; ADR 0017, A; T1-175), con la calificación que queda. `estadoConstatado` es el que figura en el acta.
+ */
+export type DatosConstatacionDelReclamo = {
+  reclamoId: string;
+  constatacionId: string;
+  bienId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string | null;
+  estadoConstatado: EstadoDeBien;
+  /** AAAA-MM-DD de la constatación que figura en el acta. */
+  fechaDeConstatacion: string;
+  /** SHA-256 del PDF del acta de constatación. */
+  huellaDelActa: string;
+  /** Si ya la confirmó una persona distinta de quien la cargó. */
+  confirmada: boolean;
+  calificacion: CalificacionDeReclamo;
+  /** ISO 8601 de la carga o de la confirmación. */
+  en: string;
+  autor: string;
+};
+
+/** La comunicación fehaciente de la huella del acta de constatación de un reclamo (contrato 34.3; ADR 0017, D). */
+export type DatosHuellaDeLaConstatacionComunicada = {
+  comunicacionId: string;
+  reclamoId: string;
+  constatacionId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string | null;
+  medio: MedioFehaciente;
+  destinatarios: DestinatarioDeLaHuella[];
+  /** AAAA-MM-DD del envío. */
+  fechaDeEnvio: string;
+  huellaDelActa: string;
+  /** ISO 8601 del registro. */
+  registradaEn: string;
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -320,6 +365,18 @@ export type EventoHuellaDelInventarioComunicada = Evento<
 >;
 export type EventoReclamoRegistrado = Evento<"bienes.reclamo-registrado", DatosReclamo>;
 export type EventoReclamoModificado = Evento<"bienes.reclamo-modificado", DatosReclamoModificado>;
+export type EventoConstatacionDelReclamoAdjuntada = Evento<
+  "bienes.constatacion-del-reclamo-adjuntada",
+  DatosConstatacionDelReclamo
+>;
+export type EventoConstatacionDelReclamoConfirmada = Evento<
+  "bienes.constatacion-del-reclamo-confirmada",
+  DatosConstatacionDelReclamo
+>;
+export type EventoHuellaDeLaConstatacionComunicada = Evento<
+  "bienes.huella-de-la-constatacion-comunicada",
+  DatosHuellaDeLaConstatacionComunicada
+>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
