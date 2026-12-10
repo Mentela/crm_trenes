@@ -6,7 +6,8 @@
 // La exportación completa recibe el almacén de exportaciones de T1-125 (con `existe` de T1-164) como su puerto
 // `AlmacenDeExportaciones` (T1-149): solo firma claves `exportaciones/*`, que el almacén común nunca firma (ADR 0015).
 // La identidad recibe de la red las asignaciones de ramales (ADR 0009 §4, T1-84): `componerAsignacionesDeRed`. El
-// arranque en producción controla la configuración del STC de la concesionaria: `controlarArranqueDelStc` (T1-84).
+// arranque en producción evalúa la configuración del STC de la concesionaria para el modo degradado (ADR 0019):
+// `componerEvaluacionDelStc` (T1-84).
 import { crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";
 import { crearDb } from "@crm/db";
 import type { AlmacenDeExportaciones } from "@crm/exportacion/http";
@@ -15,8 +16,8 @@ import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import { evaluarConfiguracionDeArranque } from "@crm/stc/arranque";
 import type { FastifyPluginAsync } from "fastify";
-import { ConfiguracionDelStcNoPermiteArrancar } from "./arranque.ts";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { type EvaluarLineas, lineasQueSeDegradan } from "./modoDegradado.ts";
 import { type ConcesionDeLaRed, type ModuloDeLaApi, modulos, type Puertos } from "./registro.ts";
 
 /** La zona de los plazos del contrato: la toma de posesión es un día de la Argentina, no de UTC. */
@@ -124,19 +125,22 @@ export function componerAsignacionesDeRed({
 }
 
 /**
- * Contrato 7.7.2 y anexo IV 5.5 (REQ-STC-002): en producción, cada línea de la concesión opera con un sistema real
- * (el STC de BCyL o uno alternativo) y su licencia o contrato vigente a la fecha civil argentina; con el simulador, sin
- * sistema o con el instrumento fuera de vigencia, la API no arranca. Lee con el pool de la API (crm_app) la
- * configuración de la empresa concesionaria y lanza `ConfiguracionDelStcNoPermiteArrancar` con cada línea que falla.
+ * Contrato 7.7.2 y anexo IV 5.5 (REQ-STC-002; ADR 0019): en producción, cada línea de la concesión opera con un sistema
+ * real (el STC de BCyL o uno alternativo) y su licencia o contrato vigente a la fecha civil argentina. Devuelve la
+ * evaluación que usa el modo degradado (modoDegradado.ts): las líneas con el simulador, con el instrumento fuera de
+ * vigencia o, desde la TdP, sin sistema. No impide arrancar. Lee con el pool de la API (crm_app) la configuración de la
+ * empresa concesionaria.
  */
-export async function controlarArranqueDelStc({
+export function componerEvaluacionDelStc({
   pool,
   configuracion,
   reloj = relojDelSistema,
-}: RecursosDeLaComposicion & { reloj?: Reloj }): Promise<void> {
-  const evaluacion = await evaluarConfiguracionDeArranque(crearDb(pool), {
-    empresa: configuracion.concesion.empresa,
-    ahora: reloj.ahora(),
-  });
-  if (!evaluacion.permite) throw new ConfiguracionDelStcNoPermiteArrancar(evaluacion.problemas);
+}: RecursosDeLaComposicion & { reloj?: Reloj }): EvaluarLineas {
+  const db = crearDb(pool);
+  const tomaDePosesion = fechaCivilDeLaTomaDePosesion(configuracion.concesion.tomaDePosesion);
+  return async () => {
+    const ahora = reloj.ahora();
+    const { problemas } = await evaluarConfiguracionDeArranque(db, { empresa: configuracion.concesion.empresa, ahora });
+    return lineasQueSeDegradan(problemas, { hoy: fechaCivilEnLaArgentina(ahora), tomaDePosesion });
+  };
 }

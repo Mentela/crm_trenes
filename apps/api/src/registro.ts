@@ -89,8 +89,10 @@ export const modulos: readonly ModuloDeLaApi[] = [
   },
   {
     // Sistema conectado de cada línea con su licencia o contrato (REQ-STC-002; contrato 5.2.1 inc. 7 y 7.7.2). El fin
-    // de la concesión da la conservación (contrato 24.3.3). El control del arranque en producción no es una ruta:
-    // lo arma composicion.ts (`componerControlDeArranque`) y lo corre arranque.ts (T1-84).
+    // de la concesión da la conservación (contrato 24.3.3). La evaluación del STC en producción no es una ruta: la arma
+    // composicion.ts (`componerEvaluacionDelStc`) y la corre arranque.ts al arrancar; con ella, el modo degradado
+    // (modoDegradado.ts, ADR 0019) responde 503 en las rutas de operación de una línea que no puede operar, y estas
+    // rutas de configuración quedan siempre disponibles para corregirlo.
     nombre: "stc",
     prefijo: "/stc",
     plugin: ({ db, concesion }) => crearPluginDeStc({ db: db(), concesion }),

@@ -12,14 +12,8 @@ import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { crearApp } from "./app.ts";
-import {
-  type Api,
-  BaseDesactualizada,
-  ConfiguracionDelStcNoPermiteArrancar,
-  iniciarApi,
-  RAIZ_DEL_MONOREPO,
-} from "./arranque.ts";
-import { componerModulos, controlarArranqueDelStc } from "./composicion.ts";
+import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
+import { componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
@@ -428,12 +422,17 @@ describe("iniciarApi y las migraciones (ADR 0011)", () => {
   }, 60_000);
 });
 
-// Control del arranque en producción (REQ-STC-002; contrato 7.7.2; anexo IV 5.5): la API no arranca si una línea
-// opera con el simulador, sin sistema o con su licencia o contrato fuera de vigencia, y dice cuál. Lo arma
-// composicion.ts (`controlarArranqueDelStc`, con `evaluarConfiguracionDeArranque` de @crm/stc) y lo corre arranque.ts
-// después de comprobar que la base está al día (T1-84).
-describe("control del STC en el arranque (REQ-STC-002)", () => {
-  const MODULOS = leerConfiguracionDeLosModulos({});
+// Control del STC en el arranque de producción (REQ-STC-002; contrato 7.7.2; anexo IV 5.5; ADR 0019): la API arranca
+// siempre. Si una línea opera con el simulador, sin sistema (desde la TdP) o con su licencia o contrato fuera de
+// vigencia, queda en modo degradado: sus rutas de operación de STC y tráfico responden 503 `stc-no-habilitado`, y el
+// arranque audita y loguea qué líneas quedaron así y por qué. Lo arma composicion.ts (`componerEvaluacionDelStc`, con
+// `evaluarConfiguracionDeArranque` de @crm/stc) y lo corre arranque.ts después de comprobar que la base está al día.
+//
+// Revisión de la PR #269 (ADR 0019): antes estos tests pedían que la API no arrancara; el comportamiento cambió por
+// decisión, no para que pasen (Notas de T1-84).
+describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
+  // Después de la TdP: «sin-sistema» también degrada.
+  const MODULOS = leerConfiguracionDeLosModulos({ CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00" });
   const vigente = { tipo: "licencia", referencia: "LIC-VIGENTE", vigenteDesde: "2024-01-01", venceEl: "2099-12-31" };
   const vencida = { tipo: "licencia", referencia: "LIC-2024-7", vigenteDesde: "2024-01-01", venceEl: "2025-12-31" };
   const real = (linea: string, instrumento: object) => ({
@@ -461,8 +460,8 @@ describe("control del STC en el arranque (REQ-STC-002)", () => {
       verificar,
       modulos: componerModulos({ pool: base.poolApp, configuracion: MODULOS }),
     });
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
     try {
-      const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
       for (const sistema of sistemas) {
         const alta = await app.inject({
           method: "POST",
@@ -475,61 +474,92 @@ describe("control del STC en el arranque (REQ-STC-002)", () => {
     } finally {
       await app.close();
     }
-    return { verificar };
+    return { verificar, token };
   }
 
   const enProduccion = (url: string) => configuracionDePrueba(url, { NODE_ENV: "production", ...OIDC_DE_PRODUCCION });
 
-  it("REQ-STC-002: en producción, con el simulador en una línea y una licencia vencida en otra, no arranca y dice cuáles", async () => {
-    const { verificar } = await baseConSistemas([
+  /** Los registros de auditoría del modo degradado (el arranque los escribe como sistema). */
+  async function auditados() {
+    const { rows } = await (base as BaseDePrueba).pool.query<{ accion: string; despues: Record<string, unknown> }>(
+      "select accion, despues from auditoria.registro where actor = 'sistema:api.modo-degradado' order by secuencia",
+    );
+    return rows;
+  }
+
+  it("REQ-STC-002: en producción, con el simulador en una línea y una licencia vencida en otra, arranca en modo degradado, lo audita y lo loguea", async () => {
+    const { verificar, token } = await baseConSistemas([
       simulador("belgrano"),
       real("san-martin", vigente),
       real("urquiza", vencida),
     ]);
     const { log, lineas } = logCapturado();
 
-    const arranque = iniciarApi({
+    api = await iniciarApi({
       configuracion: enProduccion(base?.urlApp ?? ""),
       log,
       verificar,
-      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
     });
 
-    await expect(arranque).rejects.toBeInstanceOf(ConfiguracionDelStcNoPermiteArrancar);
-    await expect(arranque).rejects.toThrow(/La línea belgrano tiene configurado el simulador del STC/);
-    await expect(arranque).rejects.toThrow(/La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31/);
-    await expect(arranque).rejects.not.toThrow(/san-martin/);
-    expect(lineas.some((l) => l.msg === "api escuchando")).toBe(false);
+    // El log del arranque nombra cada línea degradada con su motivo, y remite al ADR.
+    const aviso = lineas.find((l) => /modo degradado/.test(l.msg)) as
+      | { level: number; msg: string; lineasDegradadas: { linea: string; motivo: string; detalle: string }[] }
+      | undefined;
+    expect(aviso?.level).toBe(40);
+    expect(aviso?.msg).toMatch(/ADR 0019/);
+    expect(aviso?.lineasDegradadas.map((l) => [l.linea, l.motivo])).toEqual([
+      ["belgrano", "simulador"],
+      ["urquiza", "instrumento-vencido"],
+    ]);
+    expect(lineas.some((l) => l.msg === "api escuchando")).toBe(true);
+
+    // Y queda en la auditoría, con el detalle de cada línea.
+    const registros = await auditados();
+    expect(registros).toHaveLength(1);
+    expect(registros[0]?.accion).toBe("evaluar");
+    expect(registros[0]?.despues).toMatchObject({
+      momento: "arranque",
+      lineasDegradadas: [
+        { linea: "belgrano", motivo: "simulador", detalle: "La línea belgrano tiene configurado el simulador del STC" },
+        {
+          linea: "urquiza",
+          motivo: "instrumento-vencido",
+          detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+        },
+      ],
+    });
+
+    const conToken = (ruta: string) => fetch(`${api?.url}${ruta}`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect((await conToken("/stc/sistemas-conectados")).status).toBe(200);
+    expect((await conToken("/trafico/decisiones-de-sistema?linea=san-martin")).status).toBe(200);
+    const degradada = await conToken("/trafico/decisiones-de-sistema?linea=urquiza");
+    expect(degradada.status).toBe(503);
+    expect(await degradada.json()).toMatchObject({ codigo: "stc-no-habilitado" });
   }, 60_000);
 
-  // Revisión de la PR #269: con el control fallando la API no escucha, así que /stc tampoco está. El mensaje no puede
-  // mandar al operador a cargar o renovar por esa ruta: dice que no está disponible y que hace falta una persona.
-  it("REQ-STC-002: el error no manda a corregir por /stc, que tampoco está disponible con la API sin arrancar", () => {
-    const error = new ConfiguracionDelStcNoPermiteArrancar([
-      { linea: "urquiza", motivo: "instrumento-vencido", detalle: "La licencia LIC-2024-7 de la línea urquiza venció" },
-    ]);
-
-    expect(error.message).toMatch(/La licencia LIC-2024-7 de la línea urquiza venció/);
-    expect(error.message).not.toMatch(/Cargá en \/stc/);
-    expect(error.message).toMatch(/la API no escucha: ni \/stc ni ningún otro módulo/);
-    expect(error.message).toMatch(/requiere intervención de una persona/);
-  });
-
-  it("REQ-STC-002: en producción, con un sistema real y su licencia vigente en cada línea, arranca", async () => {
+  it("REQ-STC-002: en producción, con un sistema real y su licencia vigente en cada línea, arranca sin líneas degradadas", async () => {
     const { verificar } = await baseConSistemas([
       real("belgrano", vigente),
       real("san-martin", vigente),
       real("urquiza", vigente),
     ]);
+    const { log, lineas } = logCapturado();
 
     api = await iniciarApi({
       configuracion: enProduccion(base?.urlApp ?? ""),
-      log: crearLog("silent"),
+      log,
       verificar,
-      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
     });
 
     expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(lineas.some((l) => /modo degradado/.test(l.msg))).toBe(false);
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+    ]);
   }, 60_000);
 
   it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
@@ -539,16 +569,17 @@ describe("control del STC en el arranque (REQ-STC-002)", () => {
       configuracion: configuracionDePrueba(base?.urlApp ?? "", { DATABASE_URL_MIGRACION: base?.urlMigrador }),
       log: crearLog("silent"),
       verificar,
-      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
     });
 
     expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(await auditados()).toEqual([]);
   }, 60_000);
 
-  it("REQ-STC-002: el proceso en producción, sin sistema conectado en las líneas, sale con 1 y nombra cada una", async () => {
+  it("REQ-STC-002: el proceso en producción, antes de la TdP y sin sistema conectado en las líneas, arranca sin degradarlas", async () => {
     base = await crearBaseDePrueba();
     await base.migrar(RAIZ_DEL_MONOREPO);
-    const { proceso, salida } = lanzar({
+    const { salida } = lanzar({
       NODE_ENV: "production",
       DATABASE_URL: base.urlApp,
       PUERTO_API: "0",
@@ -556,16 +587,49 @@ describe("control del STC en el arranque (REQ-STC-002)", () => {
       LOG_LEVEL: "info",
       ...OIDC_DE_PRODUCCION,
       ...CONCESION_DE_PRODUCCION,
+      // La TdP lejos en el futuro: «sin-sistema» todavía no degrada.
+      CONCESION_TOMA_DE_POSESION: "2099-03-01T00:00:00-03:00",
+      CONCESION_FIN: "2149-02-28",
     });
 
-    const [codigo] = await once(proceso, "exit");
-    expect(codigo).toBe(1);
-    expect(salida.stdout).toContain("la api no pudo arrancar");
-    expect(salida.stdout).toContain("La configuración del STC no permite arrancar en producción");
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+    expect(salida.stdout).not.toContain("modo degradado");
+    expect(salida.stdout).not.toContain("no tiene un sistema conectado vigente");
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+    ]);
+  }, 60_000);
+
+  it("REQ-STC-002: el proceso en producción, desde la TdP y sin sistema conectado en las líneas, arranca degradado y nombra cada una", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { salida } = lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: base.urlApp,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      ...OIDC_DE_PRODUCCION,
+      ...CONCESION_DE_PRODUCCION,
+      CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00",
+    });
+
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+    expect(salida.stdout).toContain("modo degradado");
     for (const linea of ["belgrano", "san-martin", "urquiza"]) {
       expect(salida.stdout).toContain(`La línea ${linea} no tiene un sistema conectado vigente`);
     }
-    expect(salida.stdout).not.toContain("api escuchando");
+    const [registro] = await auditados();
+    expect(registro?.despues).toMatchObject({
+      momento: "arranque",
+      lineasDegradadas: ["belgrano", "san-martin", "urquiza"].map((linea) => ({ linea, motivo: "sin-sistema" })),
+    });
   }, 60_000);
 });
 

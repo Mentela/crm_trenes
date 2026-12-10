@@ -6,8 +6,9 @@
 // (`pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION). En desarrollo `pnpm dev` levanta API y web sin el
 // worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
 //
-// En producción, con la base al día, corre además el control de la configuración de los módulos (`controlDeProduccion`,
-// hoy el del STC: contrato 7.7.2, REQ-STC-002): si falla, no escucha.
+// En producción, con la base al día y antes de escuchar, evalúa la configuración del STC (contrato 7.7.2, REQ-STC-002)
+// y audita y loguea qué líneas quedan en modo degradado y por qué (ADR 0019). Nunca impide arrancar: las rutas de
+// operación de STC y tráfico de esas líneas responden 503 y la configuración del STC se corrige desde la propia API.
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, type MigracionAplicada, migracionesPendientes, migrarMonorepo } from "@crm/db";
@@ -17,12 +18,13 @@ import {
   type OpcionesVerificador,
   type Verificador,
 } from "@crm/identidad";
-import type { ProblemaDeArranque } from "@crm/stc/arranque";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
+import { crearModoDegradado, type EvaluarLineas } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -41,24 +43,6 @@ export class BaseDesactualizada extends Error {
         "DATABASE_URL_MIGRACION y volvé a arrancarla.",
     );
     this.name = "BaseDesactualizada";
-  }
-}
-
-/**
- * La configuración del STC no sirve para operar en producción (contrato 7.7.2; anexo IV 5.5): una línea sin sistema
- * conectado, con el simulador o con su licencia o contrato fuera de vigencia. El mensaje dice cuál y por qué.
- */
-export class ConfiguracionDelStcNoPermiteArrancar extends Error {
-  constructor(public readonly problemas: readonly ProblemaDeArranque[]) {
-    super(
-      `La configuración del STC no permite arrancar en producción (contrato 7.7.2): ${problemas
-        .map((p) => p.detalle)
-        .join("; ")}. Mientras tanto la API no escucha: ni /stc ni ningún otro módulo, así que la carga o renovación ` +
-        "del sistema conectado no se puede hacer por la API. Corregir la configuración del STC en producción " +
-        "requiere intervención de una persona (la vía de recuperación está pendiente de decisión en la revisión " +
-        "de T1-84).",
-    );
-    this.name = "ConfiguracionDelStcNoPermiteArrancar";
   }
 }
 
@@ -91,10 +75,13 @@ export type OpcionesDeArranque = {
    */
   asignacionesDeRed?: (pool: ReturnType<typeof crearPool>) => OpcionesAsignacionesDeRed;
   /**
-   * Solo en producción, con la base al día y antes de escuchar: lanza si la configuración de los módulos no permite
-   * operar (`controlarArranqueDelStc` de composicion.ts; REQ-STC-002). En desarrollo no se corre.
+   * Solo en producción: la evaluación del STC para el modo degradado (`componerEvaluacionDelStc` de composicion.ts;
+   * REQ-STC-002, ADR 0019). Se corre con la base al día y antes de escuchar, se audita y se loguea; no impide arrancar.
+   * En desarrollo no se usa.
    */
-  controlDeProduccion?: (pool: ReturnType<typeof crearPool>) => Promise<void>;
+  evaluacionDelStc?: (pool: ReturnType<typeof crearPool>) => EvaluarLineas;
+  /** El reloj del modo degradado (reevalúa al cambiar el día). Por omisión, el del sistema. */
+  reloj?: Reloj;
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
   /**
@@ -122,7 +109,8 @@ export async function iniciarApi({
   modulos = [],
   componer,
   asignacionesDeRed,
-  controlDeProduccion,
+  evaluacionDelStc,
+  reloj = relojDelSistema,
   verificar,
   empresaConcesionaria,
   clavesDelRealm,
@@ -130,11 +118,16 @@ export async function iniciarApi({
   const pool = crearPool({ url: configuracion.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
   const db = crearDb<object>(pool);
+  const modoDegradado =
+    configuracion.produccion && evaluacionDelStc
+      ? crearModoDegradado({ evaluar: evaluacionDelStc(pool), db, log, reloj })
+      : undefined;
   const app = crearApp({
     db,
     log,
     modulos: [...modulos, ...(componer?.(pool) ?? [])],
     ...(asignacionesDeRed ? { asignacionesDeRed: asignacionesDeRed(pool) } : {}),
+    ...(modoDegradado ? { modoDegradado } : {}),
     verificar: verificar ?? crearVerificador({ ...configuracion.oidc, claves: clavesDelRealm, empresaConcesionaria }),
   });
   // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.
@@ -143,11 +136,11 @@ export async function iniciarApi({
   });
 
   try {
-    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema y, en producción, el
-    // control de la configuración de los módulos; al final el puerto.
+    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema y, en producción, la
+    // evaluación del STC (modo degradado, ADR 0019: audita y loguea, no impide arrancar); al final el puerto.
     await app.ready();
     await prepararEsquema(pool, configuracion, log);
-    if (configuracion.produccion) await controlDeProduccion?.(pool);
+    await modoDegradado?.iniciar();
     await app.listen({ port: configuracion.puerto, host: configuracion.host });
   } catch (error) {
     await app.close().catch(() => {});

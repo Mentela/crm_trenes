@@ -11,6 +11,7 @@ import Fastify, {
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { crearLog } from "./log.ts";
+import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
 
@@ -24,6 +25,11 @@ export type OpcionesApp<Esquema = object> = {
    * `componerAsignacionesDeRed` de composicion.ts. Sin esto, el alcance es el del token.
    */
   asignacionesDeRed?: OpcionesAsignacionesDeRed;
+  /**
+   * Modo degradado del STC (ADR 0019): las rutas de operación de STC y tráfico de una línea que no puede operar
+   * responden 503 `stc-no-habilitado`. Lo crea arranque.ts solo en producción.
+   */
+  modoDegradado?: ModoDegradado;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
   modulos?: readonly FastifyPluginAsync[];
   /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
@@ -112,6 +118,8 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
     ...(opciones.saludTimeoutMs ? { timeoutMs: opciones.saludTimeoutMs } : {}),
   });
   app.register(rutasDeOpenApi);
+  // Antes de los módulos: los hooks de la raíz alcanzan a sus rutas (después de la identidad, que corre en onRequest).
+  if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
   for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
 }
