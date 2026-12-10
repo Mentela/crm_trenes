@@ -40,7 +40,11 @@ Cargar al plan lo que Lorenzo aprobó el 2026-12-10 (transmitido por la sesión 
   - «Inventario inicial integrado con firmas fabricadas por el servidor» y «Fallos de `crm_app` en eventos, red e informes»: T1-167, T1-175, T1-227, T1-230 y T1-231 ya están `hechas`.
   - «Marca `set_config` mientras haya un solo rol» (ADR 0011): los roles ya existen (T0-40 a T0-42 `hechas`).
   - «DNS64 en el despachador» (T0-17): `plataforma/eventos/src/destinos.ts` ya excluye `64:ff9b::/96`.
-  - «Imagen de MinIO que ya no existía» (T0-08): `docker-compose.yml:38` fija una versión; no se verificó que funcione.
 - Se dejaron fuera de la deuda técnica lo que ya tiene tarea (T1-91 para la firma por cargo; T1-213 para los huecos del test de usos y el ancla; T1-248 a T1-250 para el worker con `crm_worker`): figuran en a, c o d.
 - Los ADR 0002, 0006 y 0008 en Propuesta no son decisiones por delegación: van en la sección d.
+- Ajustes de la revisión crítica (2026-12-10), cada uno verificado contra `7c22fb7`:
+  - Sección a: el criterio de inclusión se escribe como se aplicó (qué filas de «Decisiones tomadas» y de «Pendientes de revisar» entran y adónde fue el resto); se suman «Credenciales en la exportación completa» y «Bien afectado fuera de la concesión»; la columna ADR distingue «Sí» (la decisión está en el ADR: 0009, 0010, 0011, 0017 y 0018) de «Cita» (el ADR es fundamento); la fila del conteo de conexiones cita la PR de plan #251 (la #262 es la implementación); la de roles combinados aclara que `cnrt` lo sumó T1-197 y no `decisiones.md`; la de tablas salteadas suma la alternativa de T1-152 (fallar) y la PR #190.
+  - Sección b: la lectura de la denuncia a la aseguradora (T1-19) y la de la clase IV (T1-07, contrato 9.2.3).
+  - Sección c: `.env.example` también trae `S3_*`, que nadie lee; faltan `CONCESION_LINEAS` y las de T1-177; la fila de CI decía «el paso que migra» y CI no tiene ninguno (los roles los crea `@crm/db/pruebas`); el perfil `archivos` de compose está roto (`minio/minio` ya no se publica; T0-08, Notas). La nota anterior de esta tarea, que dejaba afuera la imagen de MinIO porque «fija una versión», estaba mal.
+  - Sección d: REQ-PLA-004 figura `hecho` sin funcionar en producción hasta T1-248 a T1-250; `registroSemestral` en la API sin tarea (REQ-SUC-014; la crítica citaba también REQ-SUC-018, que no tiene multa: no se cita); `toleranciaDeCoincidenciaKm` sin leer en `apps/api` (T1-49); el límite de frecuencia de las fotos de bienes pasa de la e a la d porque es de seguridad.
 - No toca código, archivos de control ni `docs/fuentes/`.
