@@ -3,7 +3,7 @@
 // no cumple, la API igual arranca: solo las rutas de operación de STC y tráfico de esa línea responden 503
 // `stc-no-habilitado` con el motivo. La configuración del sistema conectado (/stc/sistemas-conectados, solo el
 // concesionario escribe) queda disponible, para corregirla desde la propia API; al cargarla, la línea vuelve a operar
-// sin reiniciar. Antes de la TdP, una línea sin sistema conectado no se degrada (contrato 5.2.1 inc. 7: la decisión del
+// sin reiniciar, en esta instancia al instante y en las demás réplicas en hasta un minuto. Antes de la TdP, una línea sin sistema conectado no se degrada (contrato 5.2.1 inc. 7: la decisión del
 // sistema es de la transición y rige desde la TdP).
 //
 // Quién arma qué: composicion.ts da la evaluación (`componerEvaluacionDelStc`, con `@crm/stc/arranque`); arranque.ts
@@ -12,6 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
+import { dentroDeAlcance } from "@crm/identidad";
 import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
@@ -25,6 +26,9 @@ export type LineaDegradada = Omit<ProblemaDeArranque, "motivo"> & {
 /** Las líneas que hoy no pueden operar (ya aplicada la regla de la TdP). */
 export type EvaluarLineas = () => Promise<readonly LineaDegradada[]>;
 
+/** La evaluación y la empresa concesionaria, dueña de las líneas que evalúa (composicion.ts). */
+export type EvaluacionDelStc = { empresa: string; evaluar: EvaluarLineas };
+
 /** Rutas de operación de STC y tráfico: las que se cortan por línea en modo degradado. */
 export const PREFIJOS_DE_OPERACION = ["/stc", "/trafico"] as const;
 /** Configuración del sistema conectado: siempre disponible, es la vía de recuperación (ADR 0019 §1). */
@@ -32,8 +36,12 @@ export const PREFIJOS_DE_CONFIGURACION = ["/stc/sistemas-conectados"] as const;
 
 const ACTOR = "sistema:api.modo-degradado";
 const RECURSO = "stc.modo-degradado";
-/** Si la evaluación falló, cada cuánto se reintenta (al llegar un pedido de operación). */
-const REINTENTO_MS = 60_000;
+/**
+ * Cada cuánto se reevalúa como mucho (al llegar un pedido de operación), haya fallado o no la anterior. La invalidación
+ * al cargar la configuración solo alcanza a la instancia que atendió la escritura: con varias réplicas de la API, las
+ * demás se enteran por este plazo (ADR 0019 §1).
+ */
+const REEVALUAR_MS = 60_000;
 
 const bajo = (prefijo: string, url: string) => url === prefijo || url.startsWith(`${prefijo}/`);
 
@@ -49,16 +57,45 @@ export function lineasQueSeDegradan(
   return problemas.filter((p) => p.motivo !== "sin-sistema" || hoy >= tomaDePosesion);
 }
 
-/** 503 problem+json de una ruta de operación de una línea degradada: dice cuál, por qué y cómo se corrige. */
-export function stcNoHabilitado(lineas: readonly LineaDegradada[]): ErrorDeDominio {
+/**
+ * El motivo de una línea degradada, para la respuesta: genérico, sin la referencia de la licencia o del contrato ni sus
+ * fechas, que son datos contractuales del concesionario (contrato 7.2.10.2). El detalle completo va al log y a la
+ * auditoría.
+ */
+function motivoPublico({ linea, motivo }: LineaDegradada): string {
+  switch (motivo) {
+    case "sin-sistema":
+      return `La línea ${linea} no tiene un sistema conectado vigente`;
+    case "simulador":
+      return `La línea ${linea} tiene configurado el simulador del STC`;
+    case "instrumento-vencido":
+      return `La línea ${linea} tiene vencida la licencia o el contrato del STC`;
+    case "instrumento-no-vigente":
+      return `La línea ${linea} tiene una licencia o un contrato del STC que todavía no rige`;
+    case "renovacion-en-otra-configuracion":
+      return `La línea ${linea} tiene la renovación del instrumento del STC cargada en otra configuración`;
+    case "control-no-disponible":
+      return `No se pudo comprobar la configuración del STC de la línea ${linea}`;
+  }
+}
+
+/**
+ * 503 problem+json de una ruta de operación de una línea degradada: dice cuál, el motivo genérico y cómo se corrige.
+ * `pedirPorLinea`: el pedido es un listado sin `linea` y, con líneas degradadas, se pide por línea (ADR 0019 §1).
+ */
+export function stcNoHabilitado(
+  lineas: readonly LineaDegradada[],
+  { pedirPorLinea = false }: { pedirPorLinea?: boolean } = {},
+): ErrorDeDominio {
   return new ErrorDeDominio({
     codigo: "stc-no-habilitado",
     titulo: "La línea no está habilitada para operar con el STC",
     estado: 503,
     detalle:
-      `${lineas.map((l) => l.detalle).join("; ")}. Contrato 7.7.2: la API funciona en modo degradado para ` +
+      `${lineas.map(motivoPublico).join("; ")}. Contrato 7.7.2: la API funciona en modo degradado para ` +
       `${lineas.length === 1 ? "esa línea" : "esas líneas"} (ADR 0019). El concesionario carga o renueva el sistema ` +
-      "conectado en /stc/sistemas-conectados y la línea vuelve a operar sin reiniciar la API.",
+      "conectado en /stc/sistemas-conectados y la línea vuelve a operar sin reiniciar la API." +
+      (pedirPorLinea ? " Mientras tanto, este listado se pide por línea (?linea=): las otras responden normal." : ""),
   });
 }
 
@@ -69,10 +106,11 @@ export type ModoDegradado = {
   vigentes(): Promise<readonly LineaDegradada[]>;
   /** La configuración del STC cambió: el próximo pedido de operación reevalúa. */
   invalidar(): void;
+  /** La empresa concesionaria, dueña de las líneas evaluadas: el corte es solo para quien la tiene en su alcance. */
+  readonly empresa: string;
 };
 
-export type OpcionesDelModoDegradado<Esquema> = {
-  evaluar: EvaluarLineas;
+export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   /** La base de la auditoría (técnico 9.1.4: registro inviolable). */
   db: Kysely<Esquema>;
   log: FastifyBaseLogger;
@@ -90,6 +128,7 @@ const DIA = new Intl.DateTimeFormat("en-CA", {
 const clave = (lineas: readonly LineaDegradada[]) => JSON.stringify(lineas.map((l) => [l.linea, l.motivo, l.detalle]));
 
 export function crearModoDegradado<Esquema>({
+  empresa,
   evaluar,
   db,
   log,
@@ -98,7 +137,7 @@ export function crearModoDegradado<Esquema>({
   let lineas: readonly LineaDegradada[] = [];
   let diaEvaluado: string | undefined;
   let invalidado = false;
-  let fallidaEn: number | undefined;
+  let evaluadaEn: number | undefined;
   let enCurso: Promise<readonly LineaDegradada[]> | undefined;
 
   /** Evalúa; si falla, degrada todas las líneas (lo conservador) y reintenta más tarde, sin impedir el arranque. */
@@ -140,14 +179,15 @@ export function crearModoDegradado<Esquema>({
   }
 
   async function reevaluar(momento: "arranque" | "cambio") {
-    const dia = DIA.format(reloj.ahora());
+    const ahora = reloj.ahora();
+    const dia = DIA.format(ahora);
     // Antes de evaluar: una configuración cargada mientras tanto vuelve a invalidar y no se pierde.
     invalidado = false;
     const resultado = await evaluarSinFallar();
     const cambio = momento === "arranque" || clave(resultado.lineas) !== clave(lineas);
     lineas = resultado.lineas;
     diaEvaluado = dia;
-    fallidaEn = resultado.fallo ? Date.now() : undefined;
+    evaluadaEn = ahora.getTime();
     if (cambio) {
       try {
         await registrar(momento, lineas);
@@ -160,12 +200,18 @@ export function crearModoDegradado<Esquema>({
     return lineas;
   }
 
-  const vencida = () =>
-    invalidado ||
-    diaEvaluado !== DIA.format(reloj.ahora()) ||
-    (fallidaEn !== undefined && Date.now() - fallidaEn >= REINTENTO_MS);
+  const vencida = () => {
+    const ahora = reloj.ahora();
+    return (
+      invalidado ||
+      diaEvaluado !== DIA.format(ahora) ||
+      evaluadaEn === undefined ||
+      ahora.getTime() - evaluadaEn >= REEVALUAR_MS
+    );
+  };
 
   return {
+    empresa,
     iniciar: () => reevaluar("arranque"),
     async vigentes() {
       if (!vencida()) return lineas;
@@ -181,28 +227,18 @@ export function crearModoDegradado<Esquema>({
   };
 }
 
-/** Las líneas que toca un pedido por su cuerpo o su query (`linea`). */
-function lineasDelPedido(request: FastifyRequest): string[] {
-  const deObjeto = (valor: unknown) =>
-    valor && typeof valor === "object" && typeof (valor as { linea?: unknown }).linea === "string"
-      ? [(valor as { linea: string }).linea]
-      : [];
-  return [...deObjeto(request.body), ...deObjeto(request.query)];
+/** La `linea` de un objeto (el cuerpo o la query del pedido), si la trae. */
+function lineaDe(valor: unknown): string[] {
+  return valor && typeof valor === "object" && typeof (valor as { linea?: unknown }).linea === "string"
+    ? [(valor as { linea: string }).linea]
+    : [];
 }
 
 /** Las líneas de los recursos de una respuesta JSON: el recurso mismo o los ítems de un listado. */
 function lineasDeLaRespuesta(cuerpo: unknown): string[] {
   if (!cuerpo || typeof cuerpo !== "object") return [];
-  const propias =
-    typeof (cuerpo as { linea?: unknown }).linea === "string" ? [(cuerpo as { linea: string }).linea] : [];
-  const deListados = Object.values(cuerpo).flatMap((valor) =>
-    Array.isArray(valor)
-      ? valor.flatMap((item) =>
-          item && typeof item === "object" && typeof item.linea === "string" ? [item.linea as string] : [],
-        )
-      : [],
-  );
-  return [...propias, ...deListados];
+  const deListados = Object.values(cuerpo).flatMap((valor) => (Array.isArray(valor) ? valor.flatMap(lineaDe) : []));
+  return [...lineaDe(cuerpo), ...deListados];
 }
 
 /**
@@ -220,13 +256,25 @@ function recursoDe(ruta: string, url: string): string | undefined {
     .join("/");
 }
 
+/** La ruta acepta filtrar por `linea` en la query (su esquema la declara): es un listado que se puede pedir por línea. */
+function filtraPorLinea(request: FastifyRequest): boolean {
+  const query = request.routeOptions.schema?.querystring as { properties?: Record<string, unknown> } | undefined;
+  return query?.properties?.linea !== undefined;
+}
+
 /**
  * Hooks del modo degradado (ADR 0019 §1), para la raíz de la app antes de registrar los módulos. Solo miran rutas de
- * operación de STC y tráfico; la identidad (onRequest) ya rechazó a quien no se autenticó o no tiene el rol, así que el
- * 503 no le dice nada a quien no podía entrar. Tres vías, por cómo se conoce la línea de un pedido:
- * - el cuerpo o la query traen `linea`: se corta antes del handler;
- * - una escritura sobre un recurso por id: se lee el recurso por su GET, con la misma credencial, antes de escribir;
- * - una lectura: se mira la línea de lo que se respondería y, si es de una línea degradada, sale el 503 en su lugar.
+ * operación de STC y tráfico; la identidad (onRequest) ya rechazó a quien no se autenticó o no tiene el rol. Además, el
+ * corte es solo para quien tiene en su alcance la empresa concesionaria y la línea degradada (contrato 7.2.10.2): a los
+ * demás les responde el handler (lista vacía, 404 o 403), sin enterarse de la configuración del STC del concesionario.
+ * Cómo se conoce la línea de un pedido:
+ * - una escritura sobre un recurso por id: primero se lee el recurso por su GET, con la misma credencial; si no existe
+ *   o no es del usuario, responde el handler; si existe, se corta por la línea del recurso o por la del cuerpo;
+ * - otra escritura (un alta): por la `linea` del cuerpo (la preValidation de la ruta ya exigió el alcance);
+ * - una lectura con `linea` en la query: se corta antes del handler;
+ * - un listado que acepta `linea` y no la trae: 503 siempre que haya una línea degradada en el alcance, aunque la página
+ *   no tenga ítems de ella (determinista; se pide por línea y las otras responden normal);
+ * - cualquier otra lectura: por la línea de lo que se respondería (el recurso o los ítems), en lugar de responderlo.
  */
 export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado): void {
   const deOperacion = (url: string | undefined) =>
@@ -240,24 +288,51 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
   const marcaInterna = randomUUID();
   const MARCA = "x-crm-lectura-del-modo-degradado";
 
-  const cortar = (request: FastifyRequest, lineas: readonly LineaDegradada[]) => {
-    request.log.warn({ lineas: lineas.map((l) => l.linea) }, "pedido de operación en una línea degradada");
-    throw stcNoHabilitado(lineas);
+  /** Las líneas degradadas que el usuario del pedido tiene en su alcance (empresa concesionaria y línea). */
+  async function degradadasPara(request: FastifyRequest): Promise<readonly LineaDegradada[]> {
+    const usuario = request.usuario;
+    if (!usuario) return [];
+    const degradadas = await modo.vigentes();
+    return degradadas.filter((d) => dentroDeAlcance(usuario, { tipo: RECURSO, empresa: modo.empresa, linea: d.linea }));
+  }
+
+  const afectadas = (degradadas: readonly LineaDegradada[], lineas: readonly string[]) =>
+    degradadas.filter((d) => lineas.includes(d.linea));
+
+  const cortar = (
+    request: FastifyRequest,
+    lineas: readonly LineaDegradada[],
+    opciones?: { pedirPorLinea: boolean },
+  ) => {
+    request.log.warn(
+      { lineas: lineas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })) },
+      "pedido de operación en una línea degradada",
+    );
+    throw stcNoHabilitado(lineas, opciones);
   };
 
   app.addHook("preHandler", async (request) => {
     const ruta = request.routeOptions.url;
     if (!deOperacion(ruta)) return;
-    const degradadas = await modo.vigentes();
+    if (request.headers[MARCA] === marcaInterna) return;
+    const degradadas = await degradadasPara(request);
     if (!degradadas.length) return;
-    const afectadas = (lineas: readonly string[]) => degradadas.filter((d) => lineas.includes(d.linea));
 
-    const porPedido = afectadas(lineasDelPedido(request));
-    if (porPedido.length) return cortar(request, porPedido);
+    if (esLectura(request.method)) {
+      const porQuery = afectadas(degradadas, lineaDe(request.query));
+      if (porQuery.length) return cortar(request, porQuery);
+      if (filtraPorLinea(request) && !lineaDe(request.query).length) {
+        return cortar(request, degradadas, { pedirPorLinea: true });
+      }
+      return;
+    }
 
-    if (esLectura(request.method)) return;
     const recurso = recursoDe(ruta as string, request.url);
-    if (!recurso) return;
+    if (!recurso) {
+      const porCuerpo = afectadas(degradadas, lineaDe(request.body));
+      if (porCuerpo.length) return cortar(request, porCuerpo);
+      return;
+    }
     const lectura = await app.inject({
       method: "GET",
       url: recurso,
@@ -266,9 +341,9 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
         ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}),
       },
     });
-    // Si el GET no lo encuentra (404, otra empresa), el handler responde lo suyo.
+    // Si el GET no lo encuentra (404, otra empresa, fuera del alcance), el handler responde lo suyo.
     if (lectura.statusCode !== 200) return;
-    const porRecurso = afectadas(lineasDeLaRespuesta(lectura.json()));
+    const porRecurso = afectadas(degradadas, [...lineasDeLaRespuesta(lectura.json()), ...lineaDe(request.body)]);
     if (porRecurso.length) return cortar(request, porRecurso);
   });
 
@@ -277,7 +352,7 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
     if (!deOperacion(ruta) || !esLectura(request.method)) return payload;
     if (request.headers[MARCA] === marcaInterna) return payload;
     if (reply.statusCode < 200 || reply.statusCode > 299 || typeof payload !== "string") return payload;
-    const degradadas = await modo.vigentes();
+    const degradadas = await degradadasPara(request);
     if (!degradadas.length) return payload;
     let cuerpo: unknown;
     try {
@@ -285,17 +360,20 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
     } catch {
       return payload;
     }
-    const lineas = lineasDeLaRespuesta(cuerpo);
-    const afectadas = degradadas.filter((d) => lineas.includes(d.linea));
-    if (!afectadas.length) return payload;
-    request.log.warn({ lineas: afectadas.map((l) => l.linea) }, "lectura de operación en una línea degradada");
+    const lineas = afectadas(degradadas, lineasDeLaRespuesta(cuerpo));
+    if (!lineas.length) return payload;
+    request.log.warn(
+      { lineas: lineas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })) },
+      "lectura de operación en una línea degradada",
+    );
     const instance = request.url.split("?")[0] ?? request.url;
-    const problema = aProblema(stcNoHabilitado(afectadas), { instance, traceId: request.id });
+    const problema = aProblema(stcNoHabilitado(lineas), { instance, traceId: request.id });
     reply.code(503).type("application/problem+json");
     return JSON.stringify(problema);
   });
 
-  // Al cargar o corregir el sistema conectado, la próxima operación reevalúa: la línea vuelve sin reiniciar.
+  // Al cargar o corregir el sistema conectado, la próxima operación de esta instancia reevalúa: la línea vuelve sin
+  // reiniciar. Las otras réplicas reevalúan por plazo (REEVALUAR_MS).
   app.addHook("onResponse", async (request, reply) => {
     const ruta = request.routeOptions.url;
     if (ruta === undefined || esLectura(request.method)) return;

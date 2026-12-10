@@ -17,7 +17,7 @@ import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviari
 import { evaluarConfiguracionDeArranque } from "@crm/stc/arranque";
 import type { FastifyPluginAsync } from "fastify";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { type EvaluarLineas, lineasQueSeDegradan } from "./modoDegradado.ts";
+import { type EvaluacionDelStc, lineasQueSeDegradan } from "./modoDegradado.ts";
 import { type ConcesionDeLaRed, type ModuloDeLaApi, modulos, type Puertos } from "./registro.ts";
 
 /** La zona de los plazos del contrato: la toma de posesión es un día de la Argentina, no de UTC. */
@@ -129,18 +129,26 @@ export function componerAsignacionesDeRed({
  * real (el STC de BCyL o uno alternativo) y su licencia o contrato vigente a la fecha civil argentina. Devuelve la
  * evaluación que usa el modo degradado (modoDegradado.ts): las líneas con el simulador, con el instrumento fuera de
  * vigencia o, desde la TdP, sin sistema. No impide arrancar. Lee con el pool de la API (crm_app) la configuración de la
- * empresa concesionaria.
+ * empresa concesionaria, que también devuelve: el modo degradado solo corta a quien tiene esa empresa y la línea en su
+ * alcance (contrato 7.2.10.2).
+ *
+ * La TdP es la única de la concesión (`CONCESION_TOMA_DE_POSESION`), no la `tomaDePosesion` que `modulos/trafico`
+ * guarda por línea: usar la de cada línea exige exponerla en `@crm/trafico/contratos` (otra tarea; ADR 0019).
  */
 export function componerEvaluacionDelStc({
   pool,
   configuracion,
   reloj = relojDelSistema,
-}: RecursosDeLaComposicion & { reloj?: Reloj }): EvaluarLineas {
+}: RecursosDeLaComposicion & { reloj?: Reloj }): EvaluacionDelStc {
   const db = crearDb(pool);
+  const empresa = configuracion.concesion.empresa;
   const tomaDePosesion = fechaCivilDeLaTomaDePosesion(configuracion.concesion.tomaDePosesion);
-  return async () => {
-    const ahora = reloj.ahora();
-    const { problemas } = await evaluarConfiguracionDeArranque(db, { empresa: configuracion.concesion.empresa, ahora });
-    return lineasQueSeDegradan(problemas, { hoy: fechaCivilEnLaArgentina(ahora), tomaDePosesion });
+  return {
+    empresa,
+    evaluar: async () => {
+      const ahora = reloj.ahora();
+      const { problemas } = await evaluarConfiguracionDeArranque(db, { empresa, ahora });
+      return lineasQueSeDegradan(problemas, { hoy: fechaCivilEnLaArgentina(ahora), tomaDePosesion });
+    },
   };
 }

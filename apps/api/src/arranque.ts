@@ -24,7 +24,7 @@ import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
-import { crearModoDegradado, type EvaluarLineas } from "./modoDegradado.ts";
+import { crearModoDegradado, type EvaluacionDelStc } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -79,7 +79,7 @@ export type OpcionesDeArranque = {
    * REQ-STC-002, ADR 0019). Se corre con la base al día y antes de escuchar, se audita y se loguea; no impide arrancar.
    * En desarrollo no se usa.
    */
-  evaluacionDelStc?: (pool: ReturnType<typeof crearPool>) => EvaluarLineas;
+  evaluacionDelStc?: (pool: ReturnType<typeof crearPool>) => EvaluacionDelStc;
   /** El reloj del modo degradado (reevalúa al cambiar el día). Por omisión, el del sistema. */
   reloj?: Reloj;
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
@@ -120,7 +120,7 @@ export async function iniciarApi({
   const db = crearDb<object>(pool);
   const modoDegradado =
     configuracion.produccion && evaluacionDelStc
-      ? crearModoDegradado({ evaluar: evaluacionDelStc(pool), db, log, reloj })
+      ? crearModoDegradado({ ...evaluacionDelStc(pool), db, log, reloj })
       : undefined;
   const app = crearApp({
     db,

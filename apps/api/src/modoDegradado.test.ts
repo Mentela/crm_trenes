@@ -2,6 +2,8 @@
 // simulador o con su instrumento fuera de vigencia, la API arranca igual. Las rutas de operación de STC y tráfico de esa
 // línea responden 503 `stc-no-habilitado` con el motivo; el resto de la API, las otras líneas y la configuración del
 // sistema conectado (/stc/sistemas-conectados) siguen normales. Antes de la TdP, «sin-sistema» no degrada.
+
+import { randomUUID } from "node:crypto";
 import type { BaseDePrueba } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
@@ -57,6 +59,25 @@ describe("qué líneas se degradan (ADR 0019)", () => {
     expect(error.message).toMatch(/\/stc\/sistemas-conectados/);
     expect(error.message).not.toMatch(/revisión de T1-84/);
   });
+
+  it("REQ-STC-002: el 503 no expone la referencia ni las fechas de la licencia o del contrato (contrato 7.2.10.2)", () => {
+    const error = stcNoHabilitado([
+      {
+        linea: "urquiza",
+        motivo: "instrumento-vencido",
+        detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+      },
+      {
+        linea: "belgrano",
+        motivo: "instrumento-no-vigente",
+        detalle: "La contrato CT-9 de la línea belgrano rige desde el 2027-01-01",
+      },
+    ]);
+
+    expect(error.message).toMatch(/La línea urquiza tiene vencida la licencia o el contrato del STC/);
+    expect(error.message).toMatch(/La línea belgrano tiene una licencia o un contrato del STC que todavía no rige/);
+    for (const dato of ["LIC-2024-7", "2025-12-31", "CT-9", "2027-01-01"]) expect(error.message).not.toContain(dato);
+  });
 });
 
 describe("rutas en modo degradado (ADR 0019)", () => {
@@ -70,12 +91,15 @@ describe("rutas en modo degradado (ADR 0019)", () => {
   let app: FastifyInstance;
   let autorizacion: { authorization: string };
   let tokenDe: (usuario: Usuario) => Promise<string>;
+  let verificarToken: Awaited<ReturnType<typeof identidadDePrueba>>["verificar"];
+  const modulosDeLaApp = () => componerModulos({ pool: base.pool, configuracion: CONFIGURACION });
   let decisionDeBelgrano: { id: string; version: number };
   let decisionDeUrquiza: { id: string };
 
   beforeAll(async () => {
     base = await baseMigrada();
     const { verificar, emisor } = await identidadDePrueba();
+    verificarToken = verificar;
     tokenDe = (usuario) => emisor.tokenDe(usuario);
     autorizacion = { authorization: `Bearer ${await tokenDe(USUARIOS_DE_EJEMPLO.concesionario)}` };
     const modulos = () => componerModulos({ pool: base.pool, configuracion: CONFIGURACION });
@@ -110,7 +134,7 @@ describe("rutas en modo degradado (ADR 0019)", () => {
     }
 
     const modoDegradado = crearModoDegradado({
-      evaluar: componerEvaluacionDelStc({ pool: base.pool, configuracion: CONFIGURACION, reloj }),
+      ...componerEvaluacionDelStc({ pool: base.pool, configuracion: CONFIGURACION, reloj }),
       db: base.db,
       log: crearLog("silent"),
       reloj,
@@ -195,5 +219,140 @@ describe("rutas en modo degradado (ADR 0019)", () => {
 
     expect((await pedir("GET", `${DECISIONES}?linea=belgrano`)).statusCode).toBe(200);
     expect((await pedir("GET", `${DECISIONES}/${decisionDeBelgrano.id}`)).statusCode).toBe(200);
+  });
+
+  // Un modo degradado con la evaluación fija: urquiza con la licencia vencida (con su referencia y su fecha en el detalle).
+  const licenciaVencida: LineaDegradada = {
+    linea: "urquiza",
+    motivo: "instrumento-vencido",
+    detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+  };
+
+  async function appConUrquizaVencida() {
+    const modo = crearModoDegradado({
+      empresa: CONFIGURACION.concesion.empresa,
+      evaluar: async () => [licenciaVencida],
+      db: base.db,
+      log: crearLog("silent"),
+      reloj,
+    });
+    const otra = crearApp({ db: base.db, verificar: verificarToken, modulos: modulosDeLaApp(), modoDegradado: modo });
+    await otra.ready();
+    await modo.iniciar();
+    return otra;
+  }
+
+  const sinDatosDelInstrumento = (cuerpo: string) => {
+    expect(cuerpo).not.toContain("LIC-2024-7");
+    expect(cuerpo).not.toContain("2025-12-31");
+  };
+
+  it("REQ-STC-002: quien no tiene la línea degradada de la concesionaria en su alcance no recibe el 503 ni la configuración del STC", async () => {
+    const otra = await appConUrquizaVencida();
+    try {
+      // El operador es de otra empresa: responde el handler (su lista o su 403), no el modo degradado.
+      const operador = { authorization: `Bearer ${await tokenDe(USUARIOS_DE_EJEMPLO.operador)}` };
+      for (const url of [`${DECISIONES}?linea=urquiza`, DECISIONES, `${DECISIONES}/${decisionDeUrquiza.id}`]) {
+        const respuesta = await otra.inject({ method: "GET", url, headers: operador });
+        expect(respuesta.statusCode, respuesta.body).not.toBe(503);
+        sinDatosDelInstrumento(respuesta.body);
+      }
+      const edicion = await otra.inject({
+        method: "PATCH",
+        url: `${DECISIONES}/${decisionDeUrquiza.id}`,
+        headers: operador,
+        payload: { version: 1, linea: "urquiza" },
+      });
+      expect(edicion.statusCode, edicion.body).not.toBe(503);
+      sinDatosDelInstrumento(edicion.body);
+    } finally {
+      await otra.close();
+    }
+  });
+
+  it("REQ-STC-002: una escritura sobre un id que no existe responde 404 aunque el cuerpo nombre la línea degradada", async () => {
+    const otra = await appConUrquizaVencida();
+    try {
+      const respuesta = await otra.inject({
+        method: "PATCH",
+        url: `${DECISIONES}/${randomUUID()}`,
+        headers: autorizacion,
+        payload: { version: 1, linea: "urquiza" },
+      });
+      expect(respuesta.statusCode, respuesta.body).toBe(404);
+      sinDatosDelInstrumento(respuesta.body);
+    } finally {
+      await otra.close();
+    }
+  });
+
+  it("REQ-STC-002: el concesionario recibe el 503 con el motivo genérico, sin la referencia ni las fechas del instrumento", async () => {
+    const otra = await appConUrquizaVencida();
+    try {
+      const respuesta = await otra.inject({ method: "GET", url: `${DECISIONES}?linea=urquiza`, headers: autorizacion });
+      expect(respuesta.statusCode, respuesta.body).toBe(503);
+      expect(respuesta.json()).toMatchObject({ codigo: "stc-no-habilitado" });
+      expect(respuesta.json().detail).toContain("La línea urquiza tiene vencida la licencia o el contrato del STC");
+      sinDatosDelInstrumento(respuesta.body);
+    } finally {
+      await otra.close();
+    }
+  });
+
+  it("REQ-STC-002: con una línea degradada, el listado sin línea da 503 siempre (aunque la página no tenga ítems de ella) y pide filtrar; por línea, las otras responden normal", async () => {
+    // Belgrano y urquiza tienen decisiones; san-martin, ninguna: la página sin filtro no tiene ítems de san-martin.
+    const modo = crearModoDegradado({
+      empresa: CONFIGURACION.concesion.empresa,
+      evaluar: async () => [{ linea: "san-martin", motivo: "simulador", detalle: "simulador en san-martin" }],
+      db: base.db,
+      log: crearLog("silent"),
+      reloj,
+    });
+    const otra = crearApp({ db: base.db, verificar: verificarToken, modulos: modulosDeLaApp(), modoDegradado: modo });
+    try {
+      await otra.ready();
+      await modo.iniciar();
+      const sinFiltro = await otra.inject({ method: "GET", url: DECISIONES, headers: autorizacion });
+      expect(sinFiltro.statusCode, sinFiltro.body).toBe(503);
+      expect(sinFiltro.json().detail).toContain("La línea san-martin tiene configurado el simulador del STC");
+      expect(sinFiltro.json().detail).toContain("?linea=");
+      for (const linea of ["belgrano", "urquiza"]) {
+        const porLinea = await otra.inject({
+          method: "GET",
+          url: `${DECISIONES}?linea=${linea}`,
+          headers: autorizacion,
+        });
+        expect(porLinea.statusCode, porLinea.body).toBe(200);
+        expect(porLinea.json().decisiones.length).toBeGreaterThan(0);
+      }
+    } finally {
+      await otra.close();
+    }
+  });
+
+  it("REQ-STC-002: el modo reevalúa a más tardar al minuto aunque no se invalide (otra réplica cargó la configuración)", async () => {
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const relojMovil: Reloj = { ahora: () => new Date(ahora) };
+    let evaluaciones = 0;
+    let resultado: LineaDegradada[] = [licenciaVencida];
+    const modo = crearModoDegradado({
+      empresa: CONFIGURACION.concesion.empresa,
+      evaluar: async () => {
+        evaluaciones += 1;
+        return resultado;
+      },
+      db: base.db,
+      log: crearLog("silent"),
+      reloj: relojMovil,
+    });
+    expect(await modo.iniciar()).toEqual([licenciaVencida]);
+    // Otra instancia carga la licencia: esta no recibe la invalidación.
+    resultado = [];
+    ahora += 59_000;
+    expect(await modo.vigentes()).toEqual([licenciaVencida]);
+    expect(evaluaciones).toBe(1);
+    ahora += 1_000;
+    expect(await modo.vigentes()).toEqual([]);
+    expect(evaluaciones).toBe(2);
   });
 });
