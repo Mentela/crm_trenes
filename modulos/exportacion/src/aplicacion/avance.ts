@@ -369,7 +369,7 @@ export async function fallarPedidoSinTerminar(
  * Barrido de `exportacion.vencer-pedidos` para los pedidos `en-curso` cuyo último intento es anterior a
  * `ahora - tiempoMaximo` (T1-222): cada uno en su transacción auditada (`fallarPedidoSinTerminar`, actor
  * `ACTOR_DEL_VENCIMIENTO`), en lotes y con la señal de corte, como `vencerPedidos`. Devuelve cuántos pasó a `fallido`.
- * Correrlo dos veces da lo mismo. Un tiempo máximo menor que 6 h 15 min se rechaza antes de leer nada.
+ * Correrlo dos veces da lo mismo. Un tiempo máximo menor que 8 h o mayor que 30 días se rechaza antes de leer nada.
  */
 export async function fallarPedidosSinTerminar(
   db: Kysely<TablasDeExportacion>,

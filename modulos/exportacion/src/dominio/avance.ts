@@ -20,30 +20,53 @@ export const MOTIVO_EN_CURSO_SIN_TERMINAR = "el trabajo no terminó en el tiempo
 const MINUTO_MS = 60 * 1000;
 const HORA_MS = 60 * MINUTO_MS;
 
+const DIA_MS = 24 * HORA_MS;
+
 /**
- * Lo que dura como mucho un intento del trabajo `exportacion.completa` más la espera hasta el siguiente (ADR 0016; el
- * módulo no importa `apps/worker`, así que los números van escritos con su cita): el vencimiento del trabajo, 6 h
- * (`VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600` de `apps/worker/src/exportacion/exportacionCompleta.ts`), más la espera
- * entre reintentos, 5 min y 10 min con espera exponencial (`ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300`, dos reintentos).
- * Un tiempo máximo menor marcaría un pedido que todavía reintenta: se rechaza.
+ * Lo que puede pasar como mucho entre un intento del trabajo `exportacion.completa` y el siguiente (ADR 0016; el módulo
+ * no importa `apps/worker`, así que los números van escritos con su cita):
+ * - el vencimiento del trabajo, 6 h (`VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600` de
+ *   `apps/worker/src/exportacion/exportacionCompleta.ts`);
+ * - la espera hasta el reintento, con jitter: pg-boss 12.38.1 (`failJobs` en `dist/plans.js` y `dist/manager.js`)
+ *   espera `retryDelay * (2^n / 2 + 2^n / 2 * random())` segundos, con `n = retry_count + 1`. Con
+ *   `ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300` y dos reintentos, de 5 a 10 min antes del segundo intento y de 10 a 20 min
+ *   antes del tercero;
+ * - la cola: el worker toma de a un trabajo (`batchSize: 1` en `apps/worker/src/trabajos.ts`), así que un reintento ya
+ *   vencido su espera puede seguir en cola detrás de otro trabajo.
+ * 6 h 20 min es el piso sin cola; 8 h deja margen para ella (plan/decisiones.md, aceptada por delegación, T1-222). Un
+ * tiempo máximo menor marcaría un pedido al que todavía le queda un reintento: se rechaza.
  */
-export const TIEMPO_MINIMO_EN_CURSO_MS = 6 * HORA_MS + 15 * MINUTO_MS;
+export const TIEMPO_MINIMO_EN_CURSO_MS = 8 * HORA_MS;
+
+/**
+ * Tope del tiempo máximo: 30 días. Uno mayor dejaría un pedido trabado en `en-curso` más de un mes sin que nadie lo vea
+ * (casi seguro un error de unidades al configurarlo): se rechaza al armar la tarea.
+ */
+export const TIEMPO_TOPE_EN_CURSO_MS = 30 * DIA_MS;
 
 /**
  * Tiempo máximo por omisión desde el último intento (`en_curso_en`) hasta que el barrido diario pasa el pedido a
- * `fallido`: 24 h, holgado sobre el mínimo de 6 h 15 min (`TIEMPO_MINIMO_EN_CURSO_MS`) para no marcar un pedido que
- * todavía reintenta.
+ * `fallido`: 24 h, holgado sobre el mínimo de 8 h (`TIEMPO_MINIMO_EN_CURSO_MS`) para no marcar un pedido que todavía
+ * reintenta.
  */
 export const TIEMPO_MAXIMO_EN_CURSO_MS = 24 * HORA_MS;
 
-/** El tiempo máximo configurado: un número finito de milisegundos, no menor que el mínimo (si no, error al armarlo). */
+/**
+ * El tiempo máximo configurado: un número finito de milisegundos entre el mínimo (8 h) y el tope (30 días), ambos
+ * incluidos (si no, error al armarlo).
+ */
 export function validarTiempoMaximoEnCurso(valor: unknown): number {
-  if (typeof valor !== "number" || !Number.isFinite(valor) || valor < TIEMPO_MINIMO_EN_CURSO_MS) {
+  if (
+    typeof valor !== "number" ||
+    !Number.isFinite(valor) ||
+    valor < TIEMPO_MINIMO_EN_CURSO_MS ||
+    valor > TIEMPO_TOPE_EN_CURSO_MS
+  ) {
     throw new ErrorDeDominio({
       codigo: "tiempo-maximo-invalido",
       titulo: "El tiempo máximo de un pedido en curso es inválido",
       estado: 500,
-      detalle: `El tiempo máximo en curso es un número de milisegundos no menor que ${TIEMPO_MINIMO_EN_CURSO_MS} (6 h 15 min): un intento dura hasta 6 h más la espera al siguiente`,
+      detalle: `El tiempo máximo en curso es un número de milisegundos entre ${TIEMPO_MINIMO_EN_CURSO_MS} (8 h: un intento dura hasta 6 h más la espera al siguiente, con jitter, y la cola) y ${TIEMPO_TOPE_EN_CURSO_MS} (30 días)`,
     });
   }
   return valor;
