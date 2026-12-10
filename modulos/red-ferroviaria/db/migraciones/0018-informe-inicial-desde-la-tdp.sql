@@ -15,7 +15,9 @@
 -- relevamiento y un cierre concurrentes de la misma línea se ordenan y el segundo ve al primero.
 
 create function red_ferroviaria.rechazar_discrepancia_antes_de_la_tdp() returns trigger
-language plpgsql as $$
+language plpgsql
+set search_path = pg_catalog, red_ferroviaria, pg_temp
+as $$
 declare
   tdp date;
 begin
@@ -43,7 +45,9 @@ create trigger desde_la_tdp before insert on discrepancias_del_informe_inicial
   for each row execute function red_ferroviaria.rechazar_discrepancia_antes_de_la_tdp();
 
 create function red_ferroviaria.rechazar_cierre_retroactivo() returns trigger
-language plpgsql as $$
+language plpgsql
+set search_path = pg_catalog, red_ferroviaria, pg_temp
+as $$
 declare
   tdp date;
   ultima date;
