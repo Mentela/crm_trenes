@@ -1,8 +1,8 @@
-import { symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AlcanceDeExportacion,
   condicionDeAlcance,
@@ -15,6 +15,49 @@ import {
 } from "./exportacion.ts";
 import { crearDb, type Kysely, sql } from "./index.ts";
 import { type BaseDePrueba, crearBaseDePrueba } from "./pruebas.ts";
+
+// T1-246: `node:fs/promises` pasa todo al real; los tests de la carrera entre `lstat` y `mkdir` registran las rutas y
+// hacen aparecer el destino justo después del `lstat` que dio ENOENT.
+const espiaFs = vi.hoisted(() => ({
+  llamadas: [] as { operacion: string; ruta: string }[],
+  trasLstatAusente: null as null | { ruta: string; crear: () => void },
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const registrar = (operacion: string, ruta: unknown) => espiaFs.llamadas.push({ operacion, ruta: String(ruta) });
+  return {
+    ...real,
+    lstat: async (...args: Parameters<typeof real.lstat>) => {
+      registrar("lstat", args[0]);
+      try {
+        return await real.lstat(...args);
+      } catch (error) {
+        const pendiente = espiaFs.trasLstatAusente;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && pendiente && pendiente.ruta === String(args[0])) {
+          espiaFs.trasLstatAusente = null;
+          pendiente.crear();
+        }
+        throw error;
+      }
+    },
+    mkdir: (...args: Parameters<typeof real.mkdir>) => {
+      registrar("mkdir", args[0]);
+      return real.mkdir(...args);
+    },
+    readdir: (...args: Parameters<typeof real.readdir>) => {
+      registrar("readdir", args[0]);
+      return real.readdir(...args);
+    },
+    open: (...args: Parameters<typeof real.open>) => {
+      registrar("open", args[0]);
+      return real.open(...args);
+    },
+    rm: (...args: Parameters<typeof real.rm>) => {
+      registrar("rm", args[0]);
+      return real.rm(...args);
+    },
+  };
+});
 
 let base: BaseDePrueba;
 let db: Kysely<Record<string, never>>;
@@ -455,5 +498,104 @@ describe("exportación: el paquete no se pisa ni sigue enlaces (T1-220)", () => 
     });
     await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
     expect(await readFile(path.join(carpeta, "manifiesto.json"), "utf8")).toBe("ajeno");
+  });
+});
+
+describe("exportación: el destino se crea sin carrera y con la ruta ya resuelta (T1-246)", () => {
+  beforeAll(async () => {
+    await sql`
+      create schema carrera;
+      create table carrera.a_primera (id int primary key);
+      create table carrera.b_segunda (id int primary key);
+      insert into carrera.a_primera values (1), (2);
+      insert into carrera.b_segunda values (1);
+    `.execute(db);
+  });
+
+  const carpetaVacia = () => mkdtemp(path.join(temporal, "carrera-"));
+  /** Exporta registrando las llamadas a `node:fs/promises` que hace la exportación, y solo esas. */
+  const exportarRegistrando = async (destino: string, alLeerLote?: (tabla: string) => void) => {
+    espiaFs.llamadas = [];
+    try {
+      return { manifiesto: await exportarEsquemaCompleto(db, { esquema: "carrera", destino, alLeerLote }) };
+    } catch (error) {
+      return { error };
+    } finally {
+      espiaFs.trasLstatAusente = null;
+    }
+  };
+  const llamadas = () => espiaFs.llamadas.map((l) => ({ ...l }));
+
+  it("REQ-PLA-011: un enlace a una carpeta que aparece en el destino después del lstat da error, no escribe afuera ni borra el enlace", async () => {
+    const afuera = await carpetaVacia();
+    const destino = carpetaNueva();
+    espiaFs.trasLstatAusente = { ruta: destino, crear: () => symlinkSync(afuera, destino, "dir") };
+    const { error } = await exportarRegistrando(destino);
+    expect(error).toBeInstanceOf(ErrorDeExportacion);
+    expect(String(error)).toMatch(/apareció/);
+    expect(await readdir(afuera)).toEqual([]);
+    expect((await lstat(destino)).isSymbolicLink()).toBe(true);
+  });
+
+  it("REQ-PLA-011: una carpeta con un archivo que aparece en el destino después del lstat da error y queda igual", async () => {
+    const destino = carpetaNueva();
+    espiaFs.trasLstatAusente = {
+      ruta: destino,
+      crear: () => {
+        mkdirSync(destino);
+        writeFileSync(path.join(destino, "ajeno.txt"), "dato ajeno");
+      },
+    };
+    const { error } = await exportarRegistrando(destino);
+    expect(error).toBeInstanceOf(ErrorDeExportacion);
+    expect(await readdir(destino)).toEqual(["ajeno.txt"]);
+    expect(await readFile(path.join(destino, "ajeno.txt"), "utf8")).toBe("dato ajeno");
+  });
+
+  it("REQ-PLA-011: un destino nuevo con carpetas intermedias se crea (las intermedias aparte, el destino sin recursive) y verifica", async () => {
+    const destino = path.join(carpetaNueva(), "datos", "carrera");
+    const { manifiesto, error } = await exportarRegistrando(destino);
+    expect(error).toBeUndefined();
+    expect(manifiesto?.tablas.map((t) => t.filas)).toEqual([2, 1]);
+    expect(llamadas().filter((l) => l.operacion === "mkdir")).toEqual([
+      { operacion: "mkdir", ruta: path.dirname(destino) },
+      { operacion: "mkdir", ruta: destino },
+    ]);
+    expect(await verificarExportacion(destino)).toEqual({ valida: true, alterados: [], faltantes: [] });
+  });
+
+  it("REQ-PLA-011: con un destino relativo, lstat, readdir y cada open reciben la ruta absoluta ya resuelta", async () => {
+    const carpeta = await carpetaVacia();
+    const relativo = `${path.relative(process.cwd(), carpeta)}${path.sep}`;
+    expect(path.isAbsolute(relativo)).toBe(false);
+    const { manifiesto, error } = await exportarRegistrando(relativo);
+    expect(error).toBeUndefined();
+    expect(manifiesto?.tablas).toHaveLength(2);
+    expect(llamadas()).toEqual([
+      { operacion: "lstat", ruta: carpeta },
+      { operacion: "readdir", ruta: carpeta },
+      { operacion: "open", ruta: path.join(carpeta, "a_primera.csv") },
+      { operacion: "open", ruta: path.join(carpeta, "b_segunda.csv") },
+      { operacion: "open", ruta: path.join(carpeta, "manifiesto.json") },
+    ]);
+  });
+
+  it("REQ-PLA-011: con un destino relativo nuevo, mkdir y el rm del camino de error reciben la ruta absoluta ya resuelta", async () => {
+    const carpeta = carpetaNueva();
+    const relativo = path.relative(process.cwd(), carpeta);
+    expect(path.isAbsolute(relativo)).toBe(false);
+    const { error } = await exportarRegistrando(relativo, (tabla) => {
+      if (tabla === "b_segunda") throw new Error("falla a mitad de la tabla");
+    });
+    expect(error).toEqual(new Error("falla a mitad de la tabla"));
+    expect(llamadas()).toEqual([
+      { operacion: "lstat", ruta: carpeta },
+      { operacion: "mkdir", ruta: path.dirname(carpeta) },
+      { operacion: "mkdir", ruta: carpeta },
+      { operacion: "open", ruta: path.join(carpeta, "a_primera.csv") },
+      { operacion: "open", ruta: path.join(carpeta, "b_segunda.csv") },
+      { operacion: "rm", ruta: path.join(carpeta, "b_segunda.csv") },
+    ]);
+    expect(await readdir(carpeta)).toEqual(["a_primera.csv"]);
   });
 });
