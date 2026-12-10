@@ -623,6 +623,75 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     ).rejects.toMatchObject({ code: "42501" });
     await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
   });
+
+  it("REQ-BIE-007: un acta de constatación por reclamo con huella única entre reclamos, que confirma otra persona y que no cambia ni se borra; con ella el reclamo no cambia de bien", async () => {
+    const cra = (n: number) => `cra_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const ccr = (n: number) => `ccr_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const constatacion = (n: number, reclamoN: number, huellaDelActa: string, pool = base.pool) =>
+      pool.query(
+        `insert into bienes.constataciones_de_reclamo (id, reclamo_id, estado_constatado, constato_nombre,
+           constato_cargo, fecha_de_constatacion, archivo_clave, archivo_version, archivo_huella, archivo_tamano,
+           cargada_por, cargada_en, auditoria_secuencia, auditoria_huella)
+         values ($1, $2, 'regular', 'Ana Pérez', 'Inspectora', '2027-08-01', 'bienes/constatacion.pdf', 'v1', $3, 10,
+           'usuario:carga', now(), 4, $4)`,
+        [cra(n), rac(reclamoN), huellaDelActa, huella("e")],
+      );
+    const confirmacion = (n: number, constatacionN: number, reclamoN: number, por: string, pool = base.pool) =>
+      pool.query(
+        `insert into bienes.confirmaciones_de_constatacion (id, constatacion_id, reclamo_id, confirmada_por,
+           confirmada_en, auditoria_secuencia, auditoria_huella)
+         values ($1, $2, $3, $4, now(), 5, $5)`,
+        [ccr(n), cra(constatacionN), rac(reclamoN), por, huella("f")],
+      );
+    await reclamo(5);
+    await reclamo(6);
+    // Los reclamos cargados sin acta siguen sin ella: la migración no inventa actas.
+    const { rows: sinActa } = await base.pool.query("select count(*)::int as n from bienes.constataciones_de_reclamo");
+    expect(sinActa).toEqual([{ n: 0 }]);
+    await expect(constatacion(9, 5, "no es una huella")).rejects.toMatchObject({ code: "23514" });
+    await constatacion(1, 5, huella("1"), base.poolApp);
+    // Una por reclamo, y la misma huella no respalda otro reclamo.
+    await expect(constatacion(2, 5, huella("2"))).rejects.toMatchObject({ code: "23505" });
+    await expect(constatacion(3, 6, huella("1"))).rejects.toMatchObject({ code: "23505" });
+    // Revisión de la PR #248: la huella es única por empresa; en un reclamo de otra empresa, la misma acta se acepta.
+    await bien(73, "otra");
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'otra', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 7', 'Durmientes', 'usuario:u', now(),
+         'usuario:u', now())`,
+      [rac(7), id(73)],
+    );
+    await constatacion(4, 7, huella("1"), base.poolApp);
+    // Confirma otra persona, y la confirmación es de la constatación de ese reclamo.
+    await expect(confirmacion(1, 1, 5, "usuario:carga", base.poolApp)).rejects.toMatchObject({ code: "42501" });
+    await expect(confirmacion(1, 1, 6, "usuario:otra")).rejects.toMatchObject({ code: "23514" });
+    await confirmacion(1, 1, 5, "usuario:otra", base.poolApp);
+    await expect(confirmacion(2, 1, 5, "usuario:tercera")).rejects.toMatchObject({ code: "23505" });
+    // Con filas, ni el dueño las cambia ni las borra; en las tres, ni `TRUNCATE` ni la aplicación borrando.
+    for (const tabla of ["constataciones_de_reclamo", "confirmaciones_de_constatacion"]) {
+      await expect(base.pool.query(`update bienes.${tabla} set reclamo_id = reclamo_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(base.pool.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`update bienes.${tabla} set reclamo_id = reclamo_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+    for (const tabla of [
+      "constataciones_de_reclamo",
+      "confirmaciones_de_constatacion",
+      "comunicaciones_de_constatacion",
+    ]) {
+      await expect(base.pool.query(`truncate bienes.${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    }
+    // Con el acta, el reclamo no cambia de bien.
+    await expect(
+      base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(5), id(72)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(6), id(72)]);
+  });
 });
 
 describe("bienes de un informe conjunto cerrado (T1-133)", () => {

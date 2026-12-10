@@ -12,6 +12,11 @@
 // sobre el bien; leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404 si es de otro alcance);
 // en una edición la empresa no cambia nunca y, si cambian la línea o el ramal, se exige escribir también en la nueva.
 // El listado filtra el alcance en SQL.
+//
+// T1-175 (ADR 0017, A + D): el escudo del 9.6.7 pide el acta de constatación de la AC adjunta con su huella, con el
+// estado que figura en ella, confirmada por una persona distinta de quien la cargó (`constatacionDelReclamo.ts`). El
+// `estadoConstatado` del alta queda como lo que declaró quien cargó el reclamo: sin acta no da el escudo (solo puede
+// marcar un deterioro, contra quien lo declara). Cada reclamo se lee con su acta, su confirmación y sus comunicaciones.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -19,7 +24,13 @@ import { exigir, type Recurso, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosReclamo, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
+import type { DestinatarioDeLaHuella, MedioFehaciente } from "../dominio/actaDelInventario.ts";
 import { aFechaArgentina, type EstadoDeBien, fechaArgentina } from "../dominio/bienes.ts";
+import {
+  type ApoyoDeLaConstatacion,
+  apoyoDeLaConstatacion,
+  type ConstanciaDeQuienConstato,
+} from "../dominio/constatacion.ts";
 import {
   calificarReclamo,
   type DatosDeReclamo,
@@ -57,12 +68,61 @@ export type EvaluacionDelReclamo = EvaluacionDeReclamo & {
   inicial: EstadoInicial | null;
   /** Su estado al terminar el día del reclamo (hora argentina); `null` sin estado o si todavía no existía. */
   estadoAlReclamo: EstadoDeBien | null;
+  /** En qué se apoya la constatación: el acta adjunta con su huella (confirmada o no) o «sin acta de constatación». */
+  constatacion: { apoyo: ApoyoDeLaConstatacion; huellaDelActa: string | null; detalle: string };
+};
+
+/** Un archivo en el almacén: clave, versión, SHA-256 y tamaño en bytes. */
+type ArchivoDelReclamo = { clave: string; version: string; huella: string; tamano: number };
+
+/** El registro de la auditoría que encadena un paso. */
+type RegistroDelReclamo = { secuencia: number; huella: string };
+
+/** La confirmación del escudo por una persona distinta de quien cargó el acta (separación de funciones). */
+export type ConfirmacionDeLaConstatacion = {
+  id: string;
+  confirmadaPor: string;
+  confirmadaEn: string;
+  registro: RegistroDelReclamo;
+};
+
+/** Una comunicación fehaciente de la huella del acta de constatación (contrato 34.3), con su constancia de envío. */
+export type ComunicacionDeLaConstatacion = {
+  id: string;
+  medio: MedioFehaciente;
+  destinatarios: DestinatarioDeLaHuella[];
+  fechaDeEnvio: string;
+  huellaDelActa: string;
+  constanciaDeEnvio: ArchivoDelReclamo;
+  registradaPor: string;
+  registradaEn: string;
+  registro: RegistroDelReclamo;
+};
+
+/**
+ * El acta de constatación de la AC adjunta al reclamo (ADR 0017, A): su PDF con su huella, el estado que figura en ella
+ * y la constancia de quién constató según el acta, con quién la cargó y cuándo; la confirmación y las comunicaciones.
+ */
+export type ConstatacionDelReclamo = {
+  id: string;
+  estadoConstatado: EstadoDeBien;
+  /** Constancia de quién constató según el acta: lo que figura en el PDF; lo verifica una persona. */
+  constatadaPor: ConstanciaDeQuienConstato;
+  fechaDeConstatacion: string;
+  archivo: ArchivoDelReclamo;
+  cargadaPor: string;
+  cargadaEn: string;
+  registro: RegistroDelReclamo;
+  confirmacion: ConfirmacionDeLaConstatacion | null;
+  comunicaciones: ComunicacionDeLaConstatacion[];
 };
 
 /** Un reclamo de la AC tal como lo devuelven las rutas. */
 export type Reclamo = Omit<DatosDeReclamo, "estadoConstatado"> & {
-  /** El estado en que la AC constató el bien, si lo dijo. */
+  /** El estado constatado que declaró quien cargó el reclamo, si lo dijo: sin acta no da el escudo del 9.6.7. */
   estadoConstatado: EstadoDeBien | null;
+  /** El acta de constatación de la AC adjunta, si la tiene (T1-175). */
+  constatacion: ConstatacionDelReclamo | null;
   id: string;
   bienId: string;
   empresaId: string;
@@ -92,8 +152,10 @@ export type FiltroDeReclamos = {
 /** La fecha de un pedido como fecha argentina, para compararla con la guardada; si no es una fecha, tal cual. */
 const fechaPedida = (fecha: string | null) => (fecha === null ? null : (aFechaArgentina(fecha.trim()) ?? fecha));
 
-const TIPO = "ReclamoDeLaAc";
-const recurso = (id: string) => `bienes.reclamo/${id}`;
+export const TIPO_DEL_RECLAMO = "ReclamoDeLaAc";
+const TIPO = TIPO_DEL_RECLAMO;
+export const recursoDeReclamo = (id: string) => `bienes.reclamo/${id}`;
+const recurso = recursoDeReclamo;
 const recursoDelReclamo = (r: { id: string; empresaId: string; linea: string; ramal: string | null }): Recurso => ({
   tipo: TIPO,
   id: r.id,
@@ -101,6 +163,72 @@ const recursoDelReclamo = (r: { id: string; empresaId: string; linea: string; ra
   linea: r.linea,
   ...(r.ramal === null ? {} : { ramal: r.ramal }),
 });
+
+/** Subconsulta (jsonb) con el acta de constatación del reclamo, su confirmación y sus comunicaciones; `null` sin acta. */
+const constatacionEnSql = sql<ConstatacionLeida | null>`(
+  select jsonb_build_object(
+    'id', c.id,
+    'estadoConstatado', c.estado_constatado,
+    'constatadaPor', jsonb_build_object('nombre', c.constato_nombre, 'cargo', c.constato_cargo),
+    'fechaDeConstatacion', c.fecha_de_constatacion::text,
+    'archivo', jsonb_build_object(
+      'clave', c.archivo_clave, 'version', c.archivo_version, 'huella', c.archivo_huella, 'tamano', c.archivo_tamano),
+    'cargadaPor', c.cargada_por,
+    'cargadaEn', c.cargada_en,
+    'registro', jsonb_build_object('secuencia', c.auditoria_secuencia, 'huella', c.auditoria_huella),
+    'confirmacion', (
+      select jsonb_build_object(
+        'id', f.id,
+        'confirmadaPor', f.confirmada_por,
+        'confirmadaEn', f.confirmada_en,
+        'registro', jsonb_build_object('secuencia', f.auditoria_secuencia, 'huella', f.auditoria_huella))
+      from bienes.confirmaciones_de_constatacion f where f.constatacion_id = c.id),
+    'comunicaciones', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', m.id,
+        'medio', m.medio,
+        'destinatarios', to_jsonb(m.destinatarios),
+        'fechaDeEnvio', m.fecha_de_envio::text,
+        'huellaDelActa', m.huella_del_acta,
+        'constanciaDeEnvio', jsonb_build_object(
+          'clave', m.constancia_clave, 'version', m.constancia_version, 'huella', m.constancia_huella,
+          'tamano', m.constancia_tamano),
+        'registradaPor', m.registrada_por,
+        'registradaEn', m.registrada_en,
+        'registro', jsonb_build_object('secuencia', m.auditoria_secuencia, 'huella', m.auditoria_huella))
+        order by m.registrada_en, m.id)
+      from bienes.comunicaciones_de_constatacion m where m.constatacion_id = c.id), '[]'::jsonb))
+  from bienes.constataciones_de_reclamo c where c.reclamo_id = r.id)`;
+
+/** Lo que devuelve `constatacionEnSql`: los instantes como los serializa PostgreSQL. */
+type ConstatacionLeida = ConstatacionDelReclamo;
+
+/** Normaliza los instantes y los números de la constatación leída, como el resto del reclamo. */
+function constatacionDe(leida: ConstatacionLeida | null): ConstatacionDelReclamo | null {
+  if (!leida) return null;
+  return {
+    ...leida,
+    archivo: { ...leida.archivo, tamano: Number(leida.archivo.tamano) },
+    cargadaEn: instante(leida.cargadaEn),
+    registro: { secuencia: Number(leida.registro.secuencia), huella: leida.registro.huella },
+    confirmacion: leida.confirmacion
+      ? {
+          ...leida.confirmacion,
+          confirmadaEn: instante(leida.confirmacion.confirmadaEn),
+          registro: {
+            secuencia: Number(leida.confirmacion.registro.secuencia),
+            huella: leida.confirmacion.registro.huella,
+          },
+        }
+      : null,
+    comunicaciones: leida.comunicaciones.map((c) => ({
+      ...c,
+      constanciaDeEnvio: { ...c.constanciaDeEnvio, tamano: Number(c.constanciaDeEnvio.tamano) },
+      registradaEn: instante(c.registradaEn),
+      registro: { secuencia: Number(c.registro.secuencia), huella: c.registro.huella },
+    })),
+  };
+}
 
 function consultaDeReclamos(db: Db | Trx) {
   return db
@@ -122,6 +250,7 @@ function consultaDeReclamos(db: Db | Trx) {
       "r.actualizado_en",
       sql<LineaDeBaseLeida>`${lineaDeBaseEnSql(sql.ref("r.bien_id"), sql.ref("r.empresa_id"))}`.as("linea_de_base"),
       sql<EstadoLeido>`${estadoAlEnSql(sql.ref("r.bien_id"), sql.ref("r.fecha"))}`.as("al_reclamo"),
+      constatacionEnSql.as("constatacion"),
     ]);
 }
 
@@ -133,11 +262,20 @@ function reclamoDe(f: Fila): Reclamo {
   const inicial = base?.entrada ? estadoInicialDe(base.entrada) : null;
   const estadoAlReclamo = f.al_reclamo?.estado ?? null;
   const estadoConstatado = (f.estado_constatado as EstadoDeBien | null) ?? null;
+  const constatacion = constatacionDe(f.constatacion);
+  // ADR 0017 (A; T1-175): con el acta adjunta cuenta el estado que figura en ella, salvo que el declarado en el alta sea
+  // peor (califica el peor de los dos, revisión de la PR #248); sin acta, el declarado, que no da el escudo del 9.6.7.
+  const respaldo = constatacion
+    ? { huellaDelActa: constatacion.archivo.huella, confirmada: constatacion.confirmacion !== null }
+    : null;
   const evaluacion = calificarReclamo({
     fecha,
     lineaDeBase: base && inicial ? { fechaDelActa: base.fechaDelActa, inicial } : null,
     actual: estadoAlReclamo,
-    constatado: estadoConstatado,
+    constatado: constatacion?.estadoConstatado ?? estadoConstatado,
+    respaldo,
+    // Contrato 9.6.7 (revisión de la PR #248): el acta no borra un deterioro ya declarado en el alta; califica el peor.
+    declarado: estadoConstatado,
   });
   return {
     id: f.id,
@@ -149,6 +287,7 @@ function reclamoDe(f: Fila): Reclamo {
     referencia: f.referencia,
     descripcion: f.descripcion,
     estadoConstatado,
+    constatacion,
     version: f.version,
     registradoPor: f.registrado_por,
     registradoEn: instante(f.registrado_en),
@@ -160,6 +299,7 @@ function reclamoDe(f: Fila): Reclamo {
       fechaDelActa: base?.fechaDelActa ?? null,
       inicial,
       estadoAlReclamo,
+      constatacion: apoyoDeLaConstatacion(respaldo),
     },
   };
 }
@@ -167,8 +307,24 @@ function reclamoDe(f: Fila): Reclamo {
 const leerPorId = async (db: Db | Trx, id: string) =>
   (await consultaDeReclamos(db).where("r.id", "=", id).executeTakeFirst()) ?? null;
 
+/**
+ * El reclamo por id con su calificación, o `null`. Con `empresa`, solo si es de esa empresa (la del usuario, nunca la del
+ * cuerpo); con `bloquear`, toma la fila `FOR UPDATE` hasta el fin de la transacción.
+ */
+export async function reclamoPorId(
+  db: Db | Trx,
+  id: string,
+  opciones: { empresa?: string; bloquear?: boolean } = {},
+): Promise<Reclamo | null> {
+  let consulta = consultaDeReclamos(db).where("r.id", "=", id);
+  if (opciones.empresa !== undefined) consulta = consulta.where("r.empresa_id", "=", opciones.empresa);
+  if (opciones.bloquear) consulta = consulta.forUpdate("r");
+  const fila = await consulta.executeTakeFirst();
+  return fila ? reclamoDe(fila) : null;
+}
+
 /** Exige la acción sobre la ubicación del reclamo; fuera del alcance, 404 que nombra el reclamo. */
-function exigirSobreElReclamo(usuario: Usuario, accion: "leer" | "escribir", reclamo: Reclamo): void {
+export function exigirSobreElReclamo(usuario: Usuario, accion: "leer" | "escribir", reclamo: Reclamo): void {
   try {
     exigir(usuario, accion, recursoDelReclamo(reclamo));
   } catch (error) {
@@ -176,6 +332,9 @@ function exigirSobreElReclamo(usuario: Usuario, accion: "leer" | "escribir", rec
     throw error;
   }
 }
+
+/** Los datos de un reclamo como se publican en los eventos. */
+export const reclamoPublicado = (reclamo: Reclamo, autor: string): DatosReclamo => publicado(reclamo, autor);
 
 const publicado = (reclamo: Reclamo, autor: string): DatosReclamo => ({
   reclamoId: reclamo.id,
@@ -284,7 +443,10 @@ export async function editarReclamo(
         : []),
       // Contrato 9.6.7: el estado constatado es el de ese bien, y el bien decide contra qué inventario inicial se compara.
       // Interpretación conservadora (validar con el asesor): con constatación, el bien tampoco cambia.
-      ...(anterior.estadoConstatado !== null && cambios.bienId !== undefined && cambios.bienId !== anterior.bienId
+      // T1-175: con el acta de constatación adjunta, tampoco.
+      ...((anterior.estadoConstatado !== null || anterior.constatacion !== null) &&
+      cambios.bienId !== undefined &&
+      cambios.bienId !== anterior.bienId
         ? ["bienId"]
         : []),
     ];

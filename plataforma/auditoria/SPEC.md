@@ -6,7 +6,8 @@ Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; t
 
 - `auditar(db, entrada)` y `auditarConsulta(db, consulta)`: agregan un registro al final de la cadena, en la transacción del llamador.
 - `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican la cabeza fuera de la base.
-- `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y, si coincide, devuelve su contenido (ver abajo).
+- `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y, si coincide, devuelve su contenido (ver abajo). **De uso interno** (las actas del ADR 0017, D): no se expone a una autoridad ni a un tercero.
+- `verificarParaTerceros(db, usuario, { hasta? }, { anclajes? })`: la verificación de la cadena para terceros, solo con el estado, con el rol `cnrt`, auditada y con tope de llamadas (ver «Verificación para terceros»).
 - `historialDelModulo(modulo)`: la lectura del historial de un conjunto de recursos del módulo, atada a él (ver abajo).
 - `asegurarParticiones(db)`: particiones mensuales por adelantado, las del mes actual de la base (UTC) y los 12 siguientes; la aplicación no elige desde cuándo ni cuántas.
 
@@ -27,6 +28,27 @@ Lee en una foto consistente (REPEATABLE READ, o la transacción del llamador si 
 | `cadena-rota` | Un registro anterior alterado, borrado o repetido, el enlace del registro roto, un anclaje que no coincide o un anclaje posterior al final de la cadena | `secuencia`, `huella` (la que la base tiene hoy) y `primerError` (`secuencia`, `motivo`), sin el contenido |
 
 El contenido (`antes`, `despues`, actor, recurso) sale solo con `coincide` (técnico 9.1.4 y 9.2.5, T1-200): lo que la cadena ya no respalda no se presenta como registro de la auditoría, y el tipo no deja leer un `registro` sin mirar el estado. Una secuencia, huella o anclaje mal formado, o un `lote` que no es un entero seguro ≥ 1 (también en `verificarCadena()` y `anclarCabeza()`), es un error de uso y lanza. Mismo límite que `verificarCadena()`: si el dueño de las tablas reescribe la cadena desde el registro y también lo que guardó el módulo, contra la base sola coincide; lo delata un anclaje publicado posterior al registro.
+
+## Verificación para terceros
+
+Es la única vía para que la CNRT acredite la integridad de la cadena (T1-212; técnico 9.1.4, 9.2.5 y 10.2): `historialDelModulo` no entrega huellas y `comprobarRegistro` es interno (devuelve el contenido, no audita y dice si una huella candidata coincide, así que serviría de oráculo).
+
+```ts
+const resultado = await verificarParaTerceros(db, request.usuario, { hasta: 1200 }, { anclajes: publicados });
+// { estado: "integra", hasta: 1200 }
+// { estado: "rota", hasta: 1200, primerError: { secuencia: 815, motivo: "contenido-alterado" } }
+// { estado: "no-existe", hasta: 1200 }  (la cadena todavía no llega)
+```
+
+- **Solo el estado** (Ley 25.326, art. 4 y 5): nunca `antes`, `despues`, actor, recurso, `huella` ni `huellaAnterior` de un registro. `motivo` es uno de `contenido-alterado`, `enlace-roto`, `secuencia-irregular`, `anclaje-distinto` y `cadena-recortada`. Sin `hasta`, verifica hasta la última secuencia confirmada al empezar.
+- **No es un oráculo**: el pedido solo admite `hasta` (entero ≥ 1). Cualquier otra propiedad (una huella candidata, una `autoridad`, anclajes) se rechaza con `verificacion-invalida` (422) sin leer ni auditar. Los `anclajes` son los publicados por `anclarCabeza()` y los pone la composición, nunca el pedido.
+- **Rol y autoridad**: exige el rol `cnrt` de `request.usuario` (`UsuarioQueVerifica`: `id`, `empresa`, `roles`; estructural, sin depender de `@crm/identidad`). Sin el rol, `prohibido` (403) sin leer la cadena. La autoridad que se audita son los roles y la empresa de ese usuario; el actor es `usuario:<id>`.
+- **Auditada**: la llamada aceptada se registra (`verificar-cadena`, recurso `auditoria.cadena`, con la autoridad, `hasta` y el resultado) en la misma transacción que la lectura. El rechazo (`verificar-cadena-rechazada`, con el motivo) y el 429 (`verificar-cadena-limitada`) se registran en la transacción propia de la función, que se confirma antes de lanzar.
+- **Tope**: `TOPE_DE_VERIFICACION_PARA_TERCEROS` (10 llamadas por usuario cada 3600 s, ventana deslizante), contado en la base sobre `auditoria.registro` (índice `registro_actor`) por `usuario.id`, nunca por IP, empresa ni un dato del pedido. Cuentan las aceptadas y las rechazadas por falta de rol, y se controla antes que el rol: pasado el tope, `demasiadas-verificaciones` (429) sin leer la cadena, aunque el actor no tenga el rol. El 429 se audita a lo sumo una vez por ventana: un actor deja como mucho 11 registros por ventana.
+- **Serializada por actor**: la cuenta y el registro van en una sola transacción (READ COMMITTED) que antes de contar toma `pg_advisory_xact_lock(hashtextextended('auditoria.verificacion-para-terceros/' || id, 0))`; así pedidos en paralelo del mismo actor no pasan el tope. Antes de abrir la transacción, cada pedido espera en memoria, sin tomar conexión: detrás del anterior del mismo usuario en este proceso y por un turno de `VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS` (2 por proceso, menor que el `max` del pool). Así pedidos en paralelo, del mismo usuario o de varios, no ocupan todo el pool de la API mientras dura un recorrido. El candado de la base queda para pedidos del mismo usuario que llegan a otro proceso.
+- **Firma: la conexión raíz.** `db` es un `Kysely`, nunca una `Transaction` (lanza un error de uso): la función abre su propia transacción para que el rollback del pedido no se lleve el registro del rechazo. Quien la llama no tiene que tener una escritura auditada sin confirmar (la cabeza tomada): la función audita en otra conexión y esperaría esa cabeza.
+- **Lectura**: en READ COMMITTED, desde el génesis hasta `hasta`; lo confirmado hasta esa secuencia no cambia y lo que otros agregan mientras tanto queda después. Usa solo el SELECT de `crm_app` sobre `auditoria.registro` (no lee `auditoria.cabeza`, que `crm_app` no ve): un final recortado lo delata un anclaje publicado posterior (`cadena-recortada`).
+- Montar la ruta en la API es otra tarea: quien la monte pasa `request.usuario`, nunca el cuerpo.
 
 ## Historial de recursos desde un módulo
 
