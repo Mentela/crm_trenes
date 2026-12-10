@@ -294,6 +294,8 @@ Trazas y métricas (T0-14): [plataforma/observabilidad/src/observabilidad.ts](..
 | E2E          | Playwright                        | Journeys de cada módulo, a 375 y 1280 px                             | Compuerta (si se tocan pantallas) y CI |
 | Trazabilidad | `herramientas/trazabilidad.mjs`   | Todo requisito "hecho" tiene un test que lo nombra                   | CI                                     |
 
+Medición de un componente en Firefox y WebKit, fuera de los e2e (T1-247, la primera): los proyectos de Playwright de `apps/web` y CI son solo Chromium y son archivos de control, así que la medición en los otros motores es un script que se corre a mano, sin `.test.` en el nombre para que no lo tomen Vitest ni `pnpm verificar`: [plataforma/ui/medicion/reloj-compacto.mjs](../plataforma/ui/medicion/reloj-compacto.mjs) lanza cada navegador con la API de Playwright (`firefox.launch()`, `webkit.launch()`), carga una página armada con el componente real y los CSS del sistema ([pagina.tsx](../plataforma/ui/medicion/pagina.tsx), con su test en jsdom [pagina.test.tsx](../plataforma/ui/medicion/pagina.test.tsx)), mide con `Range.getClientRects` (desbordes de columna, cajas que se pisan, renglones de cada tramo de texto) y corre axe, e imprime la tabla en Markdown para las Notas de la tarea. Cómo correrlo va en su cabecera.
+
 ## Preguntas abiertas
 
 - País de alojamiento (Argentina o país adecuado para la Ley 25.326).
