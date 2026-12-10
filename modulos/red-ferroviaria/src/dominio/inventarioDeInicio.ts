@@ -443,6 +443,21 @@ const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : ""
 /** Hasta cuántos niveles de anidamiento se revisa una entrada; más hondo se rechaza (revisión de la PR #215). */
 export const PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA = 32;
 
+/**
+ * Hasta cuántos niveles de anidamiento admite el `valorNuevo` de una corrección (un escalar tiene 0; `{ a: 1 }` y `[1]`,
+ * 1). Contrato 6.1.5: lo que se corrige es un dato del pliego, un escalar o un objeto chico; en un atributo no
+ * comparable podría llegar cualquier JSON anidado hasta `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA`, y eso no es un dato del
+ * inventario (revisión de la PR #215; T1-211). El resto de la entrada sigue con el tope general.
+ */
+export const PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO = 4;
+
+/** Si `valor` se anida a más de `tope` niveles; no baja más allá de `tope + 1`. */
+function anidadoAMasDe(valor: unknown, tope: number): boolean {
+  if (typeof valor !== "object" || valor === null) return false;
+  if (tope === 0) return true;
+  return Object.values(valor).some((v) => anidadoAMasDe(v, tope - 1));
+}
+
 /** Por qué PostgreSQL no admitiría un texto en `text` ni en `jsonb`, o `null` si lo admite. */
 function textoQueLaBaseNoAdmite(t: string): string | null {
   if (t.includes("\u0000")) return "el carácter nulo (U+0000)";
@@ -683,6 +698,16 @@ export function validarDiscrepancia(entrada: unknown, hoy: FechaCivil): DatosDeL
     const json = valorNuevo === null ? null : JSON.stringify(valorNuevo);
     if (json === null || json === undefined || json.length > LARGO_DEL_TEXTO) {
       errores.push({ campo: "valorNuevo", mensaje: "El valor relevado que corrige al del pliego" });
+    } else if (
+      // Un error por campo: si la revisión general ya marcó algo dentro del valor (un texto que la base no admite o el
+      // tope general), ese error, más preciso, es el que se informa.
+      !errores.some((e) => e.campo === "valorNuevo" || e.campo.startsWith("valorNuevo/")) &&
+      anidadoAMasDe(valorNuevo, PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO)
+    ) {
+      errores.push({
+        campo: "valorNuevo",
+        mensaje: `Un dato del pliego es un escalar o un objeto chico: hasta ${PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO} niveles de anidamiento (contrato 6.1.5)`,
+      });
     }
   } else if (tipo === "observacion-de-estado") {
     observacion = texto(e.observacion) || null;
