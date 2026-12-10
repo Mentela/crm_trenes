@@ -1,7 +1,7 @@
 // Proceso de la API: `pnpm --filter @crm/api dev` (contra la base de `pnpm infra`) o `start` en producción.
 import { instalarApagado } from "./apagado.ts";
 import { iniciarApi } from "./arranque.ts";
-import { componerModulos } from "./composicion.ts";
+import { componerAsignacionesDeRed, componerModulos, controlarArranqueDelStc } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
@@ -35,6 +35,10 @@ try {
     // Los roles reservados solo valen en usuarios de la concesionaria (T1-86): la misma empresa que usan los módulos.
     empresaConcesionaria: modulos.concesion.empresa,
     componer: (pool) => componerModulos({ pool, configuracion: modulos }),
+    // ADR 0009 §4 (REQ-RED-006): un subcontratista de ramal ve solo los ramales que le asigna la red ferroviaria.
+    asignacionesDeRed: (pool) => componerAsignacionesDeRed({ pool, configuracion: modulos }),
+    // Contrato 7.7.2 (REQ-STC-002): en producción no arranca con el simulador o una licencia vencida en una línea.
+    controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: modulos }),
   });
   instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
 } catch (error) {

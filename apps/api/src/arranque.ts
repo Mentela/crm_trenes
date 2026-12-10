@@ -5,10 +5,19 @@
 // producción no migra: comprueba que la base esté al día y, si no, no arranca. Migrar es un paso del despliegue
 // (`pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION). En desarrollo `pnpm dev` levanta API y web sin el
 // worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
+//
+// En producción, con la base al día, corre además el control de la configuración de los módulos (`controlDeProduccion`,
+// hoy el del STC: contrato 7.7.2, REQ-STC-002): si falla, no escucha.
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, type MigracionAplicada, migracionesPendientes, migrarMonorepo } from "@crm/db";
-import { crearVerificador, type OpcionesVerificador, type Verificador } from "@crm/identidad";
+import {
+  crearVerificador,
+  type OpcionesAsignacionesDeRed,
+  type OpcionesVerificador,
+  type Verificador,
+} from "@crm/identidad";
+import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
@@ -35,6 +44,22 @@ export class BaseDesactualizada extends Error {
   }
 }
 
+/**
+ * La configuración del STC no sirve para operar en producción (contrato 7.7.2; anexo IV 5.5): una línea sin sistema
+ * conectado, con el simulador o con su licencia o contrato fuera de vigencia. El mensaje dice cuál y por qué.
+ */
+export class ConfiguracionDelStcNoPermiteArrancar extends Error {
+  constructor(public readonly problemas: readonly ProblemaDeArranque[]) {
+    super(
+      `La configuración del STC no permite arrancar en producción (contrato 7.7.2): ${problemas
+        .map((p) => p.detalle)
+        .join("; ")}. Cargá en /stc/sistemas-conectados el sistema real de cada línea con su licencia o contrato ` +
+        "vigente y volvé a arrancarla.",
+    );
+    this.name = "ConfiguracionDelStcNoPermiteArrancar";
+  }
+}
+
 /** Producción: solo pregunta, con la credencial de la aplicación. Desarrollo: migra (ver el encabezado). */
 async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion: Configuracion, log: Logger) {
   if (configuracion.produccion) {
@@ -58,6 +83,16 @@ export type OpcionesDeArranque = {
    * `modulos`. El proceso real lo usa; los tests pueden pasar solo `modulos`.
    */
   componer?: (pool: ReturnType<typeof crearPool>) => readonly FastifyPluginAsync[];
+  /**
+   * Las asignaciones de ramales de la red para el plugin de identidad (`componerAsignacionesDeRed` de composicion.ts;
+   * ADR 0009 §4, REQ-RED-006). Sin esto, el alcance de un subcontratista es el de su token.
+   */
+  asignacionesDeRed?: (pool: ReturnType<typeof crearPool>) => OpcionesAsignacionesDeRed;
+  /**
+   * Solo en producción, con la base al día y antes de escuchar: lanza si la configuración de los módulos no permite
+   * operar (`controlarArranqueDelStc` de composicion.ts; REQ-STC-002). En desarrollo no se corre.
+   */
+  controlDeProduccion?: (pool: ReturnType<typeof crearPool>) => Promise<void>;
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
   /**
@@ -84,6 +119,8 @@ export async function iniciarApi({
   log,
   modulos = [],
   componer,
+  asignacionesDeRed,
+  controlDeProduccion,
   verificar,
   empresaConcesionaria,
   clavesDelRealm,
@@ -95,6 +132,7 @@ export async function iniciarApi({
     db,
     log,
     modulos: [...modulos, ...(componer?.(pool) ?? [])],
+    ...(asignacionesDeRed ? { asignacionesDeRed: asignacionesDeRed(pool) } : {}),
     verificar: verificar ?? crearVerificador({ ...configuracion.oidc, claves: clavesDelRealm, empresaConcesionaria }),
   });
   // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.
@@ -103,9 +141,11 @@ export async function iniciarApi({
   });
 
   try {
-    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema, al final el puerto.
+    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema y, en producción, el
+    // control de la configuración de los módulos; al final el puerto.
     await app.ready();
     await prepararEsquema(pool, configuracion, log);
+    if (configuracion.produccion) await controlDeProduccion?.(pool);
     await app.listen({ port: configuracion.puerto, host: configuracion.host });
   } catch (error) {
     await app.close().catch(() => {});

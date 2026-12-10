@@ -8,10 +8,20 @@ import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import { claimsDe, crearEmisorDePrueba, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
+import { crearApp } from "./app.ts";
+import {
+  type Api,
+  BaseDesactualizada,
+  ConfiguracionDelStcNoPermiteArrancar,
+  iniciarApi,
+  RAIZ_DEL_MONOREPO,
+} from "./arranque.ts";
+import { componerModulos, controlarArranqueDelStc } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
+import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
 import { identidadDePrueba } from "./pruebas.test-utils.ts";
 
@@ -415,5 +425,192 @@ describe("iniciarApi y las migraciones (ADR 0011)", () => {
 
     expect(lineas.some((l) => l.msg === "migraciones aplicadas")).toBe(false);
     expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+});
+
+// Control del arranque en producción (REQ-STC-002; contrato 7.7.2; anexo IV 5.5): la API no arranca si una línea
+// opera con el simulador, sin sistema o con su licencia o contrato fuera de vigencia, y dice cuál. Lo arma
+// composicion.ts (`controlarArranqueDelStc`, con `evaluarConfiguracionDeArranque` de @crm/stc) y lo corre arranque.ts
+// después de comprobar que la base está al día (T1-84).
+describe("control del STC en el arranque (REQ-STC-002)", () => {
+  const MODULOS = leerConfiguracionDeLosModulos({});
+  const vigente = { tipo: "licencia", referencia: "LIC-VIGENTE", vigenteDesde: "2024-01-01", venceEl: "2099-12-31" };
+  const vencida = { tipo: "licencia", referencia: "LIC-2024-7", vigenteDesde: "2024-01-01", venceEl: "2025-12-31" };
+  const real = (linea: string, instrumento: object) => ({
+    linea,
+    tipo: "stc_bcyl",
+    nombre: `STC de BCyL en ${linea}`,
+    instrumento,
+    rigeDesde: "2024-01-01",
+  });
+  const simulador = (linea: string) => ({
+    linea,
+    tipo: "simulador",
+    nombre: "Simulador del STC",
+    instrumento: null,
+    rigeDesde: "2024-01-01",
+  });
+
+  /** Base al día (como en producción) con los sistemas conectados cargados por la API, con el concesionario. */
+  async function baseConSistemas(sistemas: object[]) {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { verificar, emisor } = await identidadDePrueba();
+    const app = crearApp({
+      db: base.dbApp,
+      verificar,
+      modulos: componerModulos({ pool: base.poolApp, configuracion: MODULOS }),
+    });
+    try {
+      const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
+      for (const sistema of sistemas) {
+        const alta = await app.inject({
+          method: "POST",
+          url: "/stc/sistemas-conectados",
+          headers: { authorization: `Bearer ${token}` },
+          payload: sistema,
+        });
+        expect(alta.statusCode, alta.body).toBe(201);
+      }
+    } finally {
+      await app.close();
+    }
+    return { verificar };
+  }
+
+  const enProduccion = (url: string) => configuracionDePrueba(url, { NODE_ENV: "production", ...OIDC_DE_PRODUCCION });
+
+  it("REQ-STC-002: en producción, con el simulador en una línea y una licencia vencida en otra, no arranca y dice cuáles", async () => {
+    const { verificar } = await baseConSistemas([
+      simulador("belgrano"),
+      real("san-martin", vigente),
+      real("urquiza", vencida),
+    ]);
+    const { log, lineas } = logCapturado();
+
+    const arranque = iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    await expect(arranque).rejects.toBeInstanceOf(ConfiguracionDelStcNoPermiteArrancar);
+    await expect(arranque).rejects.toThrow(/La línea belgrano tiene configurado el simulador del STC/);
+    await expect(arranque).rejects.toThrow(/La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31/);
+    await expect(arranque).rejects.not.toThrow(/san-martin/);
+    expect(lineas.some((l) => l.msg === "api escuchando")).toBe(false);
+  }, 60_000);
+
+  it("REQ-STC-002: en producción, con un sistema real y su licencia vigente en cada línea, arranca", async () => {
+    const { verificar } = await baseConSistemas([
+      real("belgrano", vigente),
+      real("san-martin", vigente),
+      real("urquiza", vigente),
+    ]);
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log: crearLog("silent"),
+      verificar,
+      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+
+  it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
+    const { verificar } = await baseConSistemas([simulador("belgrano")]);
+
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base?.urlApp ?? "", { DATABASE_URL_MIGRACION: base?.urlMigrador }),
+      log: crearLog("silent"),
+      verificar,
+      controlDeProduccion: (pool) => controlarArranqueDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+
+  it("REQ-STC-002: el proceso en producción, sin sistema conectado en las líneas, sale con 1 y nombra cada una", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { proceso, salida } = lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: base.urlApp,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      ...OIDC_DE_PRODUCCION,
+      ...CONCESION_DE_PRODUCCION,
+    });
+
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stdout).toContain("la api no pudo arrancar");
+    expect(salida.stdout).toContain("La configuración del STC no permite arrancar en producción");
+    for (const linea of ["belgrano", "san-martin", "urquiza"]) {
+      expect(salida.stdout).toContain(`La línea ${linea} no tiene un sistema conectado vigente`);
+    }
+    expect(salida.stdout).not.toContain("api escuchando");
+  }, 60_000);
+});
+
+// Alcance por ramal de los subcontratistas (ADR 0009 §4, REQ-RED-006): el proceso real inyecta la implementación de la
+// red ferroviaria en el plugin de identidad (T1-84). Un subcontratista al que la red no le asigna el ramal no puede
+// dar de alta un bien ahí aunque su token lo traiga.
+describe("proceso de la API y las asignaciones de red", () => {
+  it("REQ-RED-006: el proceso inyecta las asignaciones de red: sin el ramal asignado, el subcontratista no lo alcanza", async () => {
+    base = await crearBaseDePrueba();
+    const realm = await realmPorHttp();
+    try {
+      const { salida } = lanzar({
+        DATABASE_URL: base.url,
+        PUERTO_API: "0",
+        HOST_API: "127.0.0.1",
+        LOG_LEVEL: "info",
+        OIDC_EMISOR: realm.emisor,
+        OIDC_AUDIENCIA: "crm-api",
+      });
+      await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+        timeout: 45_000,
+        interval: 200,
+      });
+      const linea = salida.stdout.split("\n").find((l) => l.includes("api escuchando"));
+      const { url } = JSON.parse(linea ?? "{}") as { url: string };
+      // La red del ramal, ya migrada por el proceso: un tramo del anexo I y ningún responsable asignado a via-norte.
+      await base.db.transaction().execute(async (trx) => {
+        await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+        await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C-3" });
+      });
+      await base.pool.query(`
+        insert into red_ferroviaria.tramos
+          (linea, ramal, km_desde, km_hasta, origen_tipo, origen_linea, origen_pagina, origen_fila, vigente_desde)
+        values ('belgrano', 'c3', 0, 100, 'anexo-i', 'belgrano', 30, 1, '2024-01-01')`);
+      const alta = (usuario: Usuario) =>
+        fetch(`${url}/bienes/inventario`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${realm.tokenDe(usuario)}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            clase: "transferido",
+            linea: "belgrano",
+            tipo: "otro",
+            descripcion: "Galpón",
+            ramal: "c3",
+            km: 5,
+          }),
+        });
+      const subcontratista: Usuario = {
+        ...USUARIOS_DE_EJEMPLO.subcontratista,
+        alcance: { empresas: ["via-norte"], lineas: ["belgrano"], ramales: ["c3"] },
+      };
+
+      const sinAsignar = await alta(subcontratista);
+      expect(sinAsignar.status).toBe(404);
+      const delConcesionario = await alta(USUARIOS_DE_EJEMPLO.concesionario);
+      expect(delConcesionario.status).toBe(201);
+    } finally {
+      await realm.cerrar();
+    }
   }, 60_000);
 });
