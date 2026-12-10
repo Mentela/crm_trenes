@@ -4,6 +4,7 @@
 // aplica el dominio, con todas las faltas juntas en un 422.
 import { DESTINATARIOS_DE_LA_HUELLA, MEDIOS_FEHACIENTES } from "../dominio/actaDelInventario.ts";
 import { ESTADOS_DE_BIEN } from "../dominio/bienes.ts";
+import { APOYOS_DE_LA_CONSTATACION } from "../dominio/constatacion.ts";
 import { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "../dominio/lineaDeBase.ts";
 import { EXISTENCIAS } from "../dominio/relevamiento.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
@@ -409,8 +410,9 @@ const camposDeReclamo = {
   descripcion: textoONulo(4000, "Qué reclama la AC sobre el bien"),
   estadoConstatado: textoONulo(
     30,
-    `El estado en que la AC constató el bien (${ESTADOS_DE_BIEN.join(", ")}): se compara el peor entre este y el ` +
-      "del maestro (contrato 9.6.7)",
+    `El estado constatado que declara quien carga el reclamo (${ESTADOS_DE_BIEN.join(", ")}). Sin el acta de ` +
+      "constatación de la AC no da el escudo del 9.6.7: solo puede marcar un deterioro (se compara el peor entre este " +
+      "y el del maestro). El que cuenta es el que figura en el acta, cargado con ella (`POST …/:id/constatacion`)",
   ),
 } as const;
 
@@ -437,6 +439,82 @@ export const cambiosDeReclamo = {
   },
 } as const;
 
+export const comunicacionDeLaConstatacion = {
+  type: "object",
+  required: [
+    "id",
+    "medio",
+    "destinatarios",
+    "fechaDeEnvio",
+    "huellaDelActa",
+    "constanciaDeEnvio",
+    "registradaPor",
+    "registradaEn",
+    "registro",
+  ],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    medio: { type: "string", enum: MEDIOS_FEHACIENTES },
+    destinatarios: { type: "array", items: { type: "string", enum: DESTINATARIOS_DE_LA_HUELLA } },
+    fechaDeEnvio: { type: "string" },
+    huellaDelActa: { type: "string", description: "SHA-256 del PDF del acta de constatación" },
+    constanciaDeEnvio: archivoGuardado,
+    registradaPor: { type: "string" },
+    registradaEn: { type: "string", format: "date-time" },
+    registro: registroEncadenado,
+  },
+} as const;
+
+const constatacionDelReclamo = {
+  type: ["object", "null"],
+  required: [
+    "id",
+    "estadoConstatado",
+    "constatadaPor",
+    "fechaDeConstatacion",
+    "archivo",
+    "cargadaPor",
+    "cargadaEn",
+    "registro",
+    "confirmacion",
+    "comunicaciones",
+  ],
+  additionalProperties: false,
+  description:
+    "El acta de constatación de la AC adjunta (ADR 0017, A; T1-175), o `null` sin acta. Nada de esto dice que la AC " +
+    "constató: quién constató lo verifica una persona mirando el PDF.",
+  properties: {
+    id: { type: "string" },
+    estadoConstatado: { type: "string", enum: ESTADOS_DE_BIEN, description: "El que figura en el acta" },
+    constatadaPor: {
+      type: "object",
+      required: ["nombre", "cargo"],
+      additionalProperties: false,
+      description: "Constancia de quién constató según el acta: lo que figura en el PDF",
+      properties: { nombre: { type: "string" }, cargo: { type: "string" } },
+    },
+    fechaDeConstatacion: { type: "string" },
+    archivo: archivoGuardado,
+    cargadaPor: { type: "string", description: "Quién cargó el acta (aparte de quién cargó el reclamo)" },
+    cargadaEn: { type: "string", format: "date-time" },
+    registro: registroEncadenado,
+    confirmacion: {
+      type: ["object", "null"],
+      required: ["id", "confirmadaPor", "confirmadaEn", "registro"],
+      additionalProperties: false,
+      description: "La confirmación de una persona distinta de quien cargó el acta; `null` hasta entonces",
+      properties: {
+        id: { type: "string" },
+        confirmadaPor: { type: "string" },
+        confirmadaEn: { type: "string", format: "date-time" },
+        registro: registroEncadenado,
+      },
+    },
+    comunicaciones: { type: "array", items: comunicacionDeLaConstatacion },
+  },
+} as const;
+
 export const reclamo = {
   type: "object",
   required: [
@@ -449,6 +527,7 @@ export const reclamo = {
     "referencia",
     "descripcion",
     "estadoConstatado",
+    "constatacion",
     "version",
     "registradoPor",
     "registradoEn",
@@ -466,7 +545,8 @@ export const reclamo = {
     fecha: { type: "string" },
     referencia: { type: "string" },
     descripcion: { type: "string" },
-    estadoConstatado: estadoONulo,
+    estadoConstatado: { ...estadoONulo, description: "El declarado al cargar el reclamo: sin acta no da el escudo" },
+    constatacion: constatacionDelReclamo,
     version: { type: "integer" },
     registradoPor: { type: "string" },
     registradoEn: { type: "string", format: "date-time" },
@@ -483,6 +563,7 @@ export const reclamo = {
         "fechaDelActa",
         "inicial",
         "estadoAlReclamo",
+        "constatacion",
       ],
       additionalProperties: false,
       description: "La calificación en la línea de base de los 2 años (contrato 9.6.7), calculada al leer",
@@ -490,7 +571,9 @@ export const reclamo = {
         calificacion: { type: "string", enum: CALIFICACIONES_DE_RECLAMO },
         noSancionable: {
           type: "boolean",
-          description: "Dentro de los 2 años, sin deterioro respecto del inicio y con el estado constatado por la AC",
+          description:
+            "Dentro de los 2 años, sin deterioro respecto del inicio y con el acta de constatación de la AC adjunta " +
+            "con su huella y confirmada por otra persona",
         },
         cita: { type: ["string", "null"], description: "La cita del contrato 9.6.7 cuando aplica" },
         detalle: { type: "string" },
@@ -503,6 +586,17 @@ export const reclamo = {
           properties: { existencia: { type: "string", enum: EXISTENCIAS }, estado: estadoONulo },
         },
         estadoAlReclamo: estadoONulo,
+        constatacion: {
+          type: "object",
+          required: ["apoyo", "huellaDelActa", "detalle"],
+          additionalProperties: false,
+          description: "En qué se apoya la constatación: el acta adjunta con su huella o «sin acta de constatación»",
+          properties: {
+            apoyo: { type: "string", enum: APOYOS_DE_LA_CONSTATACION },
+            huellaDelActa: { type: ["string", "null"] },
+            detalle: { type: "string" },
+          },
+        },
       },
     },
   },
@@ -536,6 +630,102 @@ export const erroresDeLecturaDeReclamos = {
   404: problema("No existe o es de otra empresa, línea o ramal"),
 } as const;
 
+export const pedidoDeConstatacion = {
+  type: "object",
+  additionalProperties: false,
+  description:
+    "El acta (o el acuse) de constatación de la AC (ADR 0017, A): su PDF, el estado del bien que figura en ella y la " +
+    "constancia de quién constató según el acta, en un solo paso. Nada de esto dice que la AC constató en el sistema.",
+  properties: {
+    estadoConstatado: textoONulo(30, `El estado que figura en el acta: ${ESTADOS_DE_BIEN.join(", ")}`),
+    constatadaPor: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      properties: {
+        nombre: textoONulo(300, "Nombre de quien constató según el acta"),
+        cargo: textoONulo(300, "Cargo en la AC que figura en el acta"),
+      },
+    },
+    fechaDeConstatacion: textoONulo(10, "AAAA-MM-DD de la constatación que figura en el acta"),
+    archivo: pdfEnCuerpo("El PDF del acta de constatación"),
+  },
+} as const;
+
+export const verificacionDeLaConstatacion = {
+  type: "object",
+  required: ["reclamoId", "integro", "comprobaciones", "quienConstato"],
+  additionalProperties: false,
+  properties: {
+    reclamoId: { type: "string" },
+    integro: { type: "boolean", description: "Hay acta y todas las comprobaciones coinciden" },
+    comprobaciones: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["comprobado", "contra", "coincide", "detalle"],
+        additionalProperties: false,
+        properties: {
+          comprobado: { type: "string", enum: ["acta-de-constatacion", "confirmacion", "constancia-de-envio"] },
+          contra: {
+            type: "string",
+            enum: [
+              "almacen",
+              "registro-de-la-constatacion",
+              "registro-de-la-confirmacion",
+              "registro-de-la-comunicacion",
+            ],
+          },
+          coincide: { type: "boolean" },
+          detalle: { type: "string" },
+        },
+      },
+    },
+    quienConstato: { type: "string", description: "Quién constató lo verifica una persona mirando el PDF" },
+  },
+} as const;
+
+const erroresDeLosPasosDeLaConstatacion = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Ningún rol permite escribir (la CNRT es de solo lectura)"),
+  404: problema("El reclamo no existe, es de otra empresa o está fuera del alcance: no se sube nada"),
+} as const;
+
+export const erroresDeLaConstatacion = {
+  ...erroresDeCargaDePdf,
+  ...erroresDeLosPasosDeLaConstatacion,
+  409: problema("Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo: no se sube nada"),
+  422: problema(
+    "Falta el estado que figura en el acta, quién constató, la fecha o el PDF (`constatacion-incompleta`, todas en " +
+      "`errores`), o el reclamo ya tiene su acta (`reclamo-inmutable`)",
+  ),
+} as const;
+
+export const erroresDeLaConfirmacion = {
+  ...erroresDeLosPasosDeLaConstatacion,
+  403: problema(
+    "Ningún rol permite escribir (la CNRT es de solo lectura), o confirma quien cargó el acta " +
+      "(`separacion-de-funciones`): no cambia nada",
+  ),
+  422: problema("El reclamo no tiene acta (`constatacion-sin-acta`) o ya está confirmada (`reclamo-inmutable`)"),
+} as const;
+
+export const erroresDelCambioDeLaConstatacion = {
+  ...erroresDeLosPasosDeLaConstatacion,
+  422: problema(
+    "El acta de constatación no se cambia ni se borra (`reclamo-inmutable`); sin acta, `constatacion-sin-acta`",
+  ),
+} as const;
+
+export const erroresDeLaComunicacionDeLaConstatacion = {
+  ...erroresDeCargaDePdf,
+  ...erroresDeLosPasosDeLaConstatacion,
+  422: problema(
+    "Falta el medio, los destinatarios, la fecha o la constancia de envío (`comunicacion-incompleta`), o el reclamo no " +
+      "tiene el acta de constatación (`constatacion-sin-acta`)",
+  ),
+} as const;
+
 export const erroresDeEscrituraDeReclamos = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
@@ -544,7 +734,7 @@ export const erroresDeEscrituraDeReclamos = {
   409: problema("Otra persona cambió el reclamo: volvé a cargarlo"),
   422: problema(
     "Falta la fecha (no futura), la referencia de la AC o qué reclama, o el estado constatado no es de la escala " +
-      "(`reclamo-invalido`, todas en `errores`); en un cambio, la fecha, la referencia o el estado constatado " +
-      "(`reclamo-inmutable`)",
+      "(`reclamo-invalido`, todas en `errores`); en un cambio, la fecha, la referencia o el estado constatado, o el " +
+      "bien de un reclamo con estado constatado o con acta de constatación (`reclamo-inmutable`)",
   ),
 } as const;

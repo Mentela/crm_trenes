@@ -53,6 +53,9 @@ importers:
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
+      '@crm/exportacion':
+        specifier: workspace:*
+        version: link:../../modulos/exportacion
       '@crm/identidad':
         specifier: workspace:*
         version: link:../../plataforma/identidad

@@ -249,4 +249,52 @@ export type TablasDeBienes = {
     actualizado_por: string;
     actualizado_en: Instante;
   };
+  /**
+   * REQ-BIE-007 (T1-175; ADR 0017, A + D): el acta de constatación de la AC de un reclamo, con su PDF, el estado que
+   * figura en ella y la constancia de quién constató según el acta. Una por reclamo; su huella no se repite.
+   */
+  "bienes.constataciones_de_reclamo": {
+    id: Fija<string>;
+    reclamo_id: Fija<string>;
+    estado_constatado: Fija<string>;
+    constato_nombre: Fija<string>;
+    constato_cargo: Fija<string>;
+    fecha_de_constatacion: Fija<string>;
+    archivo_clave: Fija<string>;
+    archivo_version: Fija<string>;
+    archivo_huella: Fija<string>;
+    archivo_tamano: ColumnType<string, number, never>;
+    cargada_por: Fija<string>;
+    cargada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-007 (T1-175): la confirmación del escudo por una persona distinta de quien cargó el acta. */
+  "bienes.confirmaciones_de_constatacion": {
+    id: Fija<string>;
+    constatacion_id: Fija<string>;
+    reclamo_id: Fija<string>;
+    confirmada_por: Fija<string>;
+    confirmada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-007 (T1-175; contrato 34.3): cada comunicación fehaciente de la huella del acta de constatación. */
+  "bienes.comunicaciones_de_constatacion": {
+    id: Fija<string>;
+    constatacion_id: Fija<string>;
+    reclamo_id: Fija<string>;
+    medio: Fija<string>;
+    destinatarios: Fija<string[]>;
+    fecha_de_envio: Fija<string>;
+    huella_del_acta: Fija<string>;
+    constancia_clave: Fija<string>;
+    constancia_version: Fija<string>;
+    constancia_huella: Fija<string>;
+    constancia_tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
 };
