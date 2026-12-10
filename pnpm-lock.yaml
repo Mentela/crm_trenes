@@ -454,6 +454,9 @@ importers:
 
   modulos/red-ferroviaria:
     dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
