@@ -4,7 +4,7 @@ titulo: Worker: el plazo y el aviso de la remisión del registro semestral salen
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-142]
+depende: [T1-142, T1-274]
 requisitos: [REQ-SUC-014]
 requiere_humano: false
 ---
@@ -15,8 +15,8 @@ El reloj de remisión del registro semestral (`crearTareaDeRemisionDelRegistro`,
 
 ## Criterio de aceptación
 
-- `configuracionDeLosModulos.ts` lee dos variables opcionales (por ejemplo `CONCESION_REGISTRO_DIAS_PARA_REMITIR` y `CONCESION_REGISTRO_AVISO_DIAS_ANTES`; el nombre exacto lo fija la tarea y lo documenta en el comentario del archivo) y las pasa como `concesion.registroSemestral`, con la forma que tenga después de T1-142 (que pasa el plazo por omisión a 15 días hábiles y lo deja configurable). Ausentes, no se pasa nada y rige el valor por omisión del módulo.
-- Valores inválidos (no enteros, cero o negativos, o un aviso mayor o igual que el plazo) se suman a los problemas de configuración y el worker no arranca, como las otras `CONCESION_*`.
+- `configuracionDeLosModulos.ts` lee `CONCESION_REGISTRO_DIAS_PARA_REMITIR` y `CONCESION_REGISTRO_AVISO_DIAS_ANTES` con la función de T1-274 (importada de `@crm/sucesos/worker`; sin parseo ni validación propios en `apps/worker`, porque la API usa la misma por T1-271) y pasa el resultado como `concesion.registroSemestral`, con la forma que tenga después de T1-142 (que pasa el plazo por omisión a 15 días hábiles y lo deja configurable). Ausentes, no se pasa nada y rige el valor por omisión del módulo. El comentario del archivo nombra las dos variables.
+- Valores inválidos (no enteros, cero o negativos, o un aviso mayor o igual que el plazo; los detecta la función de T1-274) se suman a los problemas de configuración y el worker no arranca, como las otras `CONCESION_*`.
 - Tests en `configuracionDeLosModulos.test.ts`: sin variables, `registroSemestral` queda ausente; con valores válidos, llegan a la concesión; con cada valor inválido, el problema se nombra. Test de composición: la tarea `sucesos.remision-del-registro-semestral` recibe la concesión con `registroSemestral`. Ningún test existente se afloja.
 - Las variables no se documentan en `.env.example` ni en `infra/` (archivos de control): queda en `plan/decisiones.md`, pendientes, junto con las otras `CONCESION_*`.
 
@@ -29,3 +29,4 @@ El reloj de remisión del registro semestral (`crearTareaDeRemisionDelRegistro`,
 
 - Creada por T1-174 (2026-12-01). Depende de T1-142 (automática) porque cambia el plazo por omisión y la unidad: la configuración se lee con la forma que deje esa tarea.
 - La API tampoco expone `registroSemestral` (`apps/api/src/configuracionDeLosModulos.ts`) y muestra el mismo reloj en el registro semestral (`modulos/sucesos/src/aplicacion/parteYRegistro.ts`): si se configura solo en el worker, el aviso y la pantalla pueden diferir. Exponerlo en la API es otra tarea (`apps/api`), con las mismas variables.
+- **Ajuste de T1-264 (2026-12-10, sesión de revisión por delegación de Lorenzo):** la API lee las mismas variables en T1-271 (`apps/api`, humana), que reemplaza la frase «Exponerlo en la API es otra tarea» de la nota anterior. Para que la API y el worker no calculen plazos distintos, la lectura y la validación de las dos variables pasan a `modulos/sucesos` (T1-274, automática) y esta tarea la usa en lugar de escribir la suya: suma T1-274 a `depende` y cambian las dos primeras viñetas del criterio (los nombres de las variables quedan fijos). Ninguna automática depende de una humana: T1-271 depende de esta, no al revés.
