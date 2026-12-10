@@ -3,7 +3,7 @@ id: T1-246
 titulo: DB: la exportación crea el destino sin carrera entre lstat y mkdir y usa siempre la ruta ya resuelta
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: [T1-220]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -37,3 +37,9 @@ Dos hallazgos bajos de la revisión de la PR #244 (T1-220), sesión del 2026-12-
 
 - Creada por T1-243 (2026-12-09). Ninguna tarea de `plan/tareas/` ni fila de `plan/decisiones.md` cubría la carrera ni la ruta resuelta (la fila «Archivos de la exportación sin seguir enlaces ni pisar lo que existe», 2026-12-02, es la de T1-220).
 - Humana, como T1-220: cambia el camino que escribe la exportación completa con datos reservados (técnico 9.2.6), y depende de T1-220 (humana, PR #244 sin integrar; una automática no puede depender de una humana: ADR 0012, «Contexto», punto 1; T0-30, criterio 9).
+- Plan (T1-246, 2026-12-10): (1) tests de integración en un `describe` nuevo de `plataforma/db/src/exportacion.test.ts`, junto al de T1-220, con un `vi.mock` de `node:fs/promises` que pasa todo al real, registra las rutas de `lstat`, `mkdir`, `readdir`, `open` y `rm`, y puede crear el destino justo después del `lstat` que dio `ENOENT`; (2) `prepararDestino` resuelve y devuelve la ruta; (3) `exportarTabla`, `crearArchivo` y el `rm` del camino de error usan esa ruta.
+- Hecho: `prepararDestino` resuelve `destino` una sola vez (`path.resolve`, sin barra final) y devuelve esa ruta absoluta (`carpeta`), la única que usan `lstat`, `readdir`, cada `open` de `crearArchivo` (tablas y manifiesto) y el `rm` del camino de error de `exportarTabla`. Si no existe: `mkdir(path.dirname(carpeta), { recursive: true })` y después `mkdir(carpeta)` sin `recursive`; su `EEXIST` da `ErrorDeExportacion` («apareció mientras se preparaba»). Los mensajes de error siguen nombrando `destino` como lo pasó el llamador. Los llamadores no cambian.
+- Tests (REQ-PLA-011, `describe` «el destino se crea sin carrera y con la ruta ya resuelta (T1-246)»): enlace a una carpeta y carpeta con un archivo que aparecen después del `lstat` (falla, no escribe afuera, el enlace sigue); destino nuevo con carpetas intermedias (los dos `mkdir` y `verificarExportacion`); destino relativo existente (`lstat`, `readdir` y los tres `open` con la ruta absoluta) y relativo nuevo con un error a mitad de la segunda tabla (`mkdir` y `rm` con la ruta absoluta). Los 32 tests anteriores del archivo (T1-201, T1-220) pasan sin cambios. Primero en rojo (fallaban los 5), después en verde.
+- Verificación: `pnpm verificar` en verde (421 archivos, 4264 tests) con la base `crm_t1_246`.
+- REQ-PLA-011 queda `en-curso`: esta tarea endurece la escritura del paquete y no completa el criterio del requisito (exportación completa con la cadena de auditoría verificable), que depende de otras tareas.
+- Revisión: la sesión no tenía herramienta de subagentes; la revisión de `revision/SKILL.md` se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` en esta misma sesión, sin hallazgos críticos ni altos. Riesgo residual fuera de este criterio (media, sin escenario dentro del CRM): después de controlar o crear `carpeta`, quien pueda escribir en su carpeta padre podría reemplazarla por un enlace antes de un `open`; `wx` no sigue un enlace en el último componente, pero sí en uno intermedio. Cerrarlo pediría crear los archivos relativos a un descriptor de la carpeta (`openat` con `O_NOFOLLOW`), que Node no expone; si se quiere, es otra tarea. Tampoco se controlan las carpetas intermedias que crea `mkdir(..., { recursive: true })`, como pide el criterio.

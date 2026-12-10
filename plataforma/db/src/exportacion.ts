@@ -28,7 +28,9 @@
 //   hace fallar la exportación antes de crear, abrir o borrar ningún archivo: si no, el manifiesto la reescribiría y su
 //   huella no verificaría. (2) `destino` tiene que no existir o ser una carpeta vacía, y no un enlace simbólico; cada
 //   archivo se crea con `wx` (falla si ya existe, también si es un enlace, que así no se sigue) y nunca se trunca ni
-//   se borra lo que la exportación no creó.
+//   se borra lo que la exportación no creó. (3) T1-246: `destino` se resuelve una sola vez y todo (control, creación,
+//   apertura y borrado) usa esa ruta absoluta; si no existía se crea sin `recursive`, así algo que aparece entre el
+//   control y la creación (carpeta, archivo o enlace) hace fallar la exportación en lugar de recibir el paquete.
 import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -279,7 +281,7 @@ async function exportarEnFoto(
   }
   if (filtros) validarFiltros(tablas, aExportar, filtros);
 
-  await prepararDestino(destino);
+  const carpeta = await prepararDestino(destino);
   const exportadas: TablaExportada[] = [];
   for (const tabla of aExportar) {
     // Técnico 9.2.6 y ADR 0003: una credencial no sale nunca, ni con los datos reservados.
@@ -293,7 +295,7 @@ async function exportarEnFoto(
         columnas,
         filtro: filtros?.[tabla.nombre] ?? null,
         formato,
-        destino,
+        carpeta,
         tamanoDeLote,
         alLeerLote: opciones.alLeerLote,
       }),
@@ -324,7 +326,7 @@ async function exportarEnFoto(
       ...(filtros ? {} : { tablasSinPermiso: sinPermiso.map((t) => ({ tabla: t.nombre, dueno: t.dueno })) }),
     },
   };
-  const handle = await crearArchivo(destino, ARCHIVO_DE_MANIFIESTO);
+  const handle = await crearArchivo(carpeta, ARCHIVO_DE_MANIFIESTO);
   try {
     await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
   } finally {
@@ -338,16 +340,31 @@ const archivoDeTabla = (tabla: Tabla, formato: FormatoDeExportacion) => `${tabla
 /**
  * Técnico 9.2.6 (T1-220): `destino` no existe (se crea, con las carpetas intermedias) o es una carpeta vacía que no es
  * un enlace simbólico (`lstat` no lo sigue). Si no, falla sin escribir nada.
+ *
+ * T1-246: devuelve la ruta absoluta que controló, la única que se usa después: con `destino` relativo, un cambio del
+ * directorio de trabajo haría que lo controlado y lo escrito fueran carpetas distintas. La carpeta final se crea sin
+ * `recursive`, que no fallaría si entre el `lstat` y el `mkdir` apareciera ahí una carpeta con archivos o un enlace.
  */
-async function prepararDestino(destino: string): Promise<void> {
+async function prepararDestino(destino: string): Promise<string> {
+  // Sin la barra final: `lstat("enlace/")` seguiría el enlace.
+  const carpeta = path.resolve(destino);
   let info: Awaited<ReturnType<typeof lstat>>;
   try {
-    // Sin la barra final: `lstat("enlace/")` seguiría el enlace.
-    info = await lstat(path.resolve(destino));
+    info = await lstat(carpeta);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    await mkdir(destino, { recursive: true });
-    return;
+    await mkdir(path.dirname(carpeta), { recursive: true });
+    try {
+      await mkdir(carpeta);
+    } catch (errorAlCrear) {
+      if ((errorAlCrear as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new ErrorDeExportacion(
+          `El destino "${destino}" apareció mientras se preparaba: tiene que ser una carpeta nueva o vacía`,
+        );
+      }
+      throw errorAlCrear;
+    }
+    return carpeta;
   }
   if (info.isSymbolicLink()) {
     throw new ErrorDeExportacion(
@@ -357,18 +374,19 @@ async function prepararDestino(destino: string): Promise<void> {
   if (!info.isDirectory()) {
     throw new ErrorDeExportacion(`El destino "${destino}" no es una carpeta: tiene que ser una carpeta nueva o vacía`);
   }
-  if ((await readdir(destino)).length > 0) {
+  if ((await readdir(carpeta)).length > 0) {
     throw new ErrorDeExportacion(`El destino "${destino}" no está vacío: tiene que ser una carpeta nueva o vacía`);
   }
+  return carpeta;
 }
 
 /**
  * Crea un archivo del paquete con `wx` (técnico 9.2.6, T1-220): falla si ya existe, también si es un enlace simbólico,
  * que así no se sigue; nunca trunca lo que estaba.
  */
-async function crearArchivo(destino: string, archivo: string) {
+async function crearArchivo(carpeta: string, archivo: string) {
   try {
-    return await open(path.join(destino, archivo), "wx", MODO_DE_ARCHIVO);
+    return await open(path.join(carpeta, archivo), "wx", MODO_DE_ARCHIVO);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") {
       throw new ErrorDeExportacion(`${archivo} ya existe en el destino: la exportación no pisa lo que no creó`);
@@ -505,7 +523,7 @@ async function exportarTabla(
     columnas,
     filtro,
     formato,
-    destino,
+    carpeta,
     tamanoDeLote,
     alLeerLote,
   }: {
@@ -514,7 +532,8 @@ async function exportarTabla(
     columnas: string[];
     filtro: FiltroDeTabla | null;
     formato: FormatoDeExportacion;
-    destino: string;
+    /** La ruta absoluta que devolvió `prepararDestino` (T1-246). */
+    carpeta: string;
     tamanoDeLote: number;
     alLeerLote: OpcionesComunes["alLeerLote"];
   },
@@ -527,7 +546,7 @@ async function exportarTabla(
 
   const hash = createHash("sha256");
   // Si la apertura falla no hay nada que borrar: con `wx`, el `rm` de abajo solo borra lo que este llamado creó.
-  const handle = await crearArchivo(destino, archivo);
+  const handle = await crearArchivo(carpeta, archivo);
   let filas = 0;
   try {
     const escribir = async (texto: string) => {
@@ -563,7 +582,7 @@ async function exportarTabla(
     if (formato === "json") await escribir(filas === 0 ? "]\n" : "\n]\n");
   } catch (error) {
     await handle.close();
-    await rm(path.join(destino, archivo), { force: true });
+    await rm(path.join(carpeta, archivo), { force: true });
     throw error;
   }
   await handle.close();
