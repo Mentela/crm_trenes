@@ -690,12 +690,15 @@ test("REQ-SUC-024: con el rol de datos reservados, «Ver datos reservados» pide
   await expect(leidos).toHaveCount(0);
   await expect(principal(page)).not.toContainText("Persona Sintética");
   await expect(ver).toBeVisible();
+  // axe también en el suceso al que se pasó, sin nada leído (revisión de la PR #243, T1-245).
+  await accesibleEnLosDosTemas(page);
 
   // Y lo que se lee ahí es solo lo del segundo.
   await ver.click();
   await motivo.fill("Cruce con el otro suceso del ramal");
   await verLosDatos.click();
   await expect(personas.getByRole("heading", { level: 5 })).toHaveText(["Testigo: Persona Sintética C"]);
+  await accesibleEnLosDosTemas(page);
   await expect(principal(page)).not.toContainText("Persona Sintética A");
   expect(api.lecturas.map((l) => l.sucesoId)).toEqual([primero.id, primero.id, segundo.id]);
 
