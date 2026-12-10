@@ -81,6 +81,28 @@ describe("configuración de los módulos que monta la API", () => {
     ).toEqual(["CONCESION_FIN: tiene que ser posterior a la toma de posesión"]);
   });
 
+  it("REQ-PLA-011: el almacén de exportaciones usa el bucket del almacén, con 30 días de vencimiento y SSE-S3 por omisión", () => {
+    expect(leerConfiguracionDeLosModulos({}).exportaciones).toEqual({ vencimientoDias: 30, kmsKeyId: undefined });
+    expect(
+      leerConfiguracionDeLosModulos({
+        ...PRODUCCION,
+        ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS: "7",
+        ARCHIVOS_S3_KMS_KEY_ID: "clave-kms",
+      }).exportaciones,
+    ).toEqual({ vencimientoDias: 7, kmsKeyId: "clave-kms" });
+  });
+
+  it("REQ-PLA-011: en producción la API no arranca sin el almacén de exportaciones ni con su vencimiento inválido", () => {
+    const { ARCHIVOS_S3_BUCKET: _, ...sinBucket } = PRODUCCION;
+    expect(errorDe(sinBucket).problemas).toEqual(["ARCHIVOS_S3_BUCKET: obligatoria en producción"]);
+    expect(errorDe({ ...PRODUCCION, ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS: "cero" }).problemas).toEqual([
+      "ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS debe ser un entero positivo",
+    ]);
+    expect(errorDe({ ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS: "-1" }).problemas).toEqual([
+      "ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS debe ser un entero positivo",
+    ]);
+  });
+
   it("un error del almacén se nombra sin mostrar las credenciales", () => {
     const error = errorDe({ ARCHIVOS_S3_ACCESS_KEY_ID: "clave-secreta" });
     expect(error.problemas).toEqual(["ARCHIVOS_S3_ACCESS_KEY_ID y ARCHIVOS_S3_SECRET_ACCESS_KEY van juntas"]);

@@ -8,6 +8,8 @@ import { crearPluginDeAmbiente } from "@crm/ambiente/http";
 import type { Almacen } from "@crm/archivos";
 import { crearPluginDeBienes } from "@crm/bienes/http";
 import type { Kysely } from "@crm/db";
+import { type AlmacenDeExportaciones, crearPluginDeExportacion } from "@crm/exportacion/http";
+import type { Reloj } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
@@ -28,7 +30,14 @@ export type Puertos = {
   db<Tablas>(): Kysely<Tablas>;
   /** Almacén con bloqueo de objetos para las evidencias (`@crm/archivos`). */
   almacen: Almacen;
+  /**
+   * Almacén de exportaciones (ADR 0015): el de `@crm/archivos` con la forma del puerto del módulo de exportación. Solo
+   * para la descarga de la exportación completa: el almacén común nunca firma una clave `exportaciones/*`.
+   */
+  almacenDeExportaciones: AlmacenDeExportaciones;
   concesion: ConcesionDeLaApi;
+  /** El reloj del sistema: los vencimientos de la exportación (la URL firmada, el archivo) se cuentan con él. */
+  reloj: Reloj;
   concesionDeLaRed: ConcesionDeLaRed;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
@@ -67,5 +76,13 @@ export const modulos: readonly ModuloDeLaApi[] = [
     nombre: "acceso",
     prefijo: "/acceso",
     plugin: ({ db, concesion }) => crearPluginDeAcceso({ db: db(), concesion }),
+  },
+  {
+    // Pedido de exportación completa (REQ-PLA-011, técnico 9.2.6; ADR 0016, opción A): las reglas y las rutas son del
+    // módulo; la API solo lo monta con la base y el almacén de exportaciones. El trabajo lo corre el worker (T1-126).
+    nombre: "exportacion",
+    prefijo: "/exportacion",
+    plugin: ({ db, reloj, almacenDeExportaciones }) =>
+      crearPluginDeExportacion({ db: db(), reloj, almacen: almacenDeExportaciones }),
   },
 ];

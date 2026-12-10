@@ -1,0 +1,166 @@
+// Lo que comparten las actas que se cargan como evidencia con su PDF y se encadenan en la auditoría (ADR 0017, opción
+// A + D): el acta del inventario inicial y su comunicación (T1-167; contrato 5.4.2 y 34.3) y el acta de constatación de
+// la AC en el reclamo y su comunicación (T1-175; contrato 9.6.7 y 34.3).
+//
+// A: el PDF se valida antes de tocar el almacén (solo PDF, hasta el tamaño máximo de las cargas de bienes), porque lo
+// que entra en COMPLIANCE no se borra; se sube con su SHA-256 y se comprueba que el almacén guardó el mismo archivo.
+// D: la verificación lee el PDF con `almacen.leer` (que verifica su SHA-256) y compara lo guardado con el registro
+// encadenado en la auditoría, que comprueba `comprobarRegistro` de `@crm/auditoria` (T1-182).
+import { type Almacen, huellaSha256, validarArchivo } from "@crm/archivos";
+import { comprobarRegistro, type RegistroDeAuditoria } from "@crm/auditoria";
+import { ErrorDeDominio } from "@crm/nucleo";
+import type { TablasDeBienes } from "../db/esquema.ts";
+import type { ErrorDeCampo } from "../dominio/bienes.ts";
+import { jsonCanonico } from "../dominio/huella.ts";
+import type { DependenciasDeBienes } from "./bienes.ts";
+import type { Trx } from "./comun.ts";
+import { tamanoMaximoDe } from "./fotos.ts";
+
+/** Las actas y las constancias de envío: solo PDF (el almacén acepta también JPEG y PNG). */
+export const PDF = "application/pdf";
+
+/** Un archivo en el almacén: clave, versión, SHA-256 y tamaño en bytes. */
+export type ArchivoGuardadoDelActa = { clave: string; version: string; huella: string; tamano: number };
+
+/** El registro de la auditoría que encadena un paso: lo que devolvió `auditar`. */
+export type RegistroEncadenado = { secuencia: number; huella: string };
+
+/** Un PDF tal como llega: tipo y bytes (nulo si no vino o no se pudo leer). */
+export type PdfNuevo = { tipo?: string | null; contenido?: Uint8Array | null };
+
+export type PdfValidado = { contenido: Uint8Array; huella: string };
+
+/**
+ * Valida el PDF sin tocar el almacén: solo `application/pdf` (415), hasta el tamaño máximo de las cargas de bienes
+ * (413) y con la firma del formato (415). Si no vino, la falta va al 422 junto con las demás. Devuelve su SHA-256,
+ * calculado sobre lo recibido, para comprobar duplicados antes de subirlo.
+ */
+export function validarPdf(
+  deps: DependenciasDeBienes,
+  archivo: PdfNuevo | null | undefined,
+  campo: string,
+): { pdf: PdfValidado | null; errores: ErrorDeCampo[] } {
+  const contenido = archivo?.contenido;
+  if (!contenido || contenido.length === 0) {
+    return { pdf: null, errores: [{ campo: `${campo}/contenido`, mensaje: "El PDF, en base64" }] };
+  }
+  const tipo = archivo?.tipo ?? "";
+  if (tipo !== PDF) {
+    throw new ErrorDeDominio({
+      codigo: "tipo-no-permitido",
+      titulo: "Tipo de archivo no permitido",
+      estado: 415,
+      detalle: `Solo PDF (${PDF}); llegó ${tipo || "sin tipo"}`,
+      errores: [{ campo: `${campo}/tipo`, mensaje: `Solo ${PDF}` }],
+    });
+  }
+  const tamanoMaximo = tamanoMaximoDe(deps);
+  if (contenido.length > tamanoMaximo) {
+    throw new ErrorDeDominio({
+      codigo: "archivo-demasiado-grande",
+      titulo: "El archivo supera el tamaño máximo",
+      estado: 413,
+      detalle: `Pesa ${contenido.length} bytes; el máximo es ${tamanoMaximo}`,
+    });
+  }
+  validarArchivo({ tipo, contenido }, { tamanoMaximo, tiposPermitidos: [PDF] });
+  return { pdf: { contenido, huella: huellaSha256(contenido) }, errores: [] };
+}
+
+export function almacenDeLasActas(deps: DependenciasDeBienes): Almacen {
+  if (!deps.almacen) {
+    throw new ErrorDeDominio({
+      codigo: "almacen-no-configurado",
+      titulo: "El almacén de las actas no está disponible",
+      estado: 503,
+      detalle: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
+    });
+  }
+  return deps.almacen;
+}
+
+/** 422 con todas las faltas en `errores`. */
+export const incompleto = (codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
+  new ErrorDeDominio({
+    codigo,
+    titulo,
+    estado: 422,
+    detalle: errores.map((e) => `${e.campo}: ${e.mensaje}`).join("; "),
+    errores,
+  });
+
+/** Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. */
+export async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado): Promise<ArchivoGuardadoDelActa> {
+  let guardado: Awaited<ReturnType<Almacen["subir"]>>;
+  try {
+    guardado = await almacen.subir({ clave, tipo: PDF, contenido: pdf.contenido });
+  } catch (causa) {
+    const error = new ErrorDeDominio({
+      codigo: "archivo-no-subido",
+      titulo: "El almacén no guardó el PDF",
+      estado: 502,
+      detalle: "No se registró nada: volvé a intentarlo",
+    });
+    error.cause = causa;
+    throw error;
+  }
+  if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
+    throw new ErrorDeDominio({
+      codigo: "huella-del-almacen-no-coincide",
+      titulo: "El almacén guardó otro archivo",
+      estado: 502,
+      detalle: "La huella que devolvió el almacén no es la calculada: no se registró nada",
+    });
+  }
+  return { clave, version: guardado.version, huella: pdf.huella, tamano: pdf.contenido.length };
+}
+
+const leidoDe = (registro: RegistroDeAuditoria) => (registro.despues ?? {}) as Record<string, unknown>;
+
+/**
+ * Comprueba un registro encadenado: que siga en la cadena con su huella y la cadena íntegra hasta él
+ * (`comprobarRegistro`), que sea de `recurso` y de esta acción, y que diga lo que se esperaba. Devuelve qué no
+ * coincidió, o `null`. `deQue` nombra el recurso en el mensaje («este inventario», «este reclamo»).
+ */
+export async function contraElRegistro(
+  trx: Trx,
+  registro: RegistroEncadenado | null,
+  recurso: string,
+  deQue: string,
+  accion: string,
+  esperado: Record<string, unknown>,
+): Promise<string | null> {
+  if (!registro) return "no tiene registro encadenado en la auditoría";
+  const resultado = await comprobarRegistro<TablasDeBienes>(trx, registro);
+  if (resultado.estado === "no-existe") return `el registro ${registro.secuencia} no existe en la auditoría`;
+  if (resultado.estado === "huella-distinta") return `registro ${registro.secuencia}: ${resultado.motivo}`;
+  if (resultado.estado === "cadena-rota") {
+    return `la cadena de la auditoría está rota en el registro ${resultado.primerError.secuencia}`;
+  }
+  const leido = resultado.registro;
+  if (leido.recurso !== recurso || leido.accion !== accion) {
+    return `el registro ${registro.secuencia} no es «${accion}» de ${deQue}`;
+  }
+  const despues = leidoDe(leido);
+  const distintos = Object.entries(esperado)
+    .filter(([clave, valor]) => jsonCanonico(despues[clave] ?? null) !== jsonCanonico(valor ?? null))
+    .map(([clave]) => clave);
+  if (distintos.length > 0) {
+    return `no coincide con el registro ${registro.secuencia} de la auditoría: ${distintos.join(", ")}`;
+  }
+  return null;
+}
+
+/** Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada. */
+export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
+  try {
+    const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
+    if (leido.huella !== archivo.huella) return `el almacén tiene otro archivo en ${archivo.clave}`;
+    return null;
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && (error.estado === 404 || error.codigo === "huella-no-coincide")) {
+      return `${archivo.clave}: ${error.message}`;
+    }
+    throw error;
+  }
+}

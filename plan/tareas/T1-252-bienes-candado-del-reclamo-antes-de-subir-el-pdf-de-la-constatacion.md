@@ -1,0 +1,35 @@
+---
+id: T1-252
+titulo: Bienes: el candado del reclamo va antes de subir el PDF de la constatación, sin PDF huérfano en COMPLIANCE
+etapa: 1
+modulo: modulos/bienes
+estado: lista
+depende: [T1-175]
+requisitos: [REQ-BIE-007]
+requiere_humano: true
+---
+
+## Objetivo
+
+Seguimiento de la revisión de la PR #248 (T1-175), sesión del 2026-12-09. En `adjuntarActaDeConstatacion` (`modulos/bienes/src/aplicacion/constatacionDelReclamo.ts`, rama `origin/tarea/T1-175`, `9ec81b5`) las comprobaciones de «una sola acta por reclamo» y de huella única se hacen sin candado, después se sube el PDF con `subirPdf` y recién entonces la transacción toma la fila del reclamo (`reclamoParaEscribir(trx, …, true)`) y vuelve a comprobar. Dos pedidos concurrentes para el mismo reclamo (o con la misma acta para dos reclamos) pasan los dos la primera comprobación y suben los dos su PDF; el segundo recibe 422 `reclamo-inmutable` (o 409), pero su PDF ya quedó en el almacén. Lo que entra en COMPLIANCE no se puede borrar ([ADR 0017](../../docs/adr/0017-firma-y-huella-de-las-actas.md); ADR 0015): queda un PDF huérfano para siempre. `comunicarHuellaDeLaConstatacion` (mismo archivo) sube la constancia de envío con el mismo orden.
+
+## Criterio de aceptación
+
+- Antes de subir el PDF del acta de constatación, el pedido toma un candado por reclamo que dura hasta el final de la transacción que guarda el acta: la fila del reclamo con `SELECT … FOR UPDATE` en una transacción abierta desde la comprobación, o un candado de sesión por reclamo (`pg_advisory_lock` con una conexión propia, liberado en un `finally`), como resolvió T1-210 por línea en `modulos/red-ferroviaria/src/aplicacion/conformidades.ts` (ese archivo está en la PR #254 y entra a `desarrollo` cuando se integre; mientras tanto, leerlo en `origin/tarea/T1-210`). Además del candado del reclamo, y siempre **después** de él (orden fijo, para no trabarse), un `pg_advisory_xact_lock` por empresa y huella del acta, con la huella calculada de lo recibido: es lo que serializa dos reclamos distintos con la misma acta, que el candado del reclamo solo no frena. La comprobación de huella única va dentro de los dos candados. Los candados se toman recién después de exigir la empresa del usuario y el permiso de escritura sobre el reclamo (un pedido sin permiso no espera ni bloquea a nadie). Lo mismo para la constancia de envío de `comunicarHuellaDeLaConstatacion`.
+- El orden de los pasos no cambia lo que ya se rechaza antes de subir (404, 403, 415, 413, 422 de faltas, 409 de huella repetida, 422 `reclamo-inmutable`): ninguno sube nada.
+- Test de concurrencia con REQ-BIE-007 en el título: dos pedidos en paralelo adjuntan un acta al mismo reclamo; uno da 200 con el acta guardada y el otro recibe el error de siempre (422 `reclamo-inmutable`), y el almacén recibe **un solo** PDF (el doble del almacén cuenta las subidas). Otro con dos reclamos distintos de la misma empresa y la misma acta: uno se guarda, el otro da 409, el almacén recibe un solo PDF y no queda ningún intento sin auditar (si el segundo llegó a subir, su intento queda auditado; con el candado por huella no debería llegar a subir).
+- Si el pedido falla **después** de subir (falla la transacción, el índice único frena la inserción por otra vía), lo subido queda en COMPLIANCE y se audita el intento rechazado en su propia transacción (por ejemplo acción `rechazar-constatacion-del-reclamo`, con clave, versión y huella del archivo y el código del error), como el `rechazar-conformidad-de-correcciones` de T1-210. Test con REQ-BIE-007 en el título que fuerza el fallo después de subir y encuentra el registro del intento.
+- Los tests de T1-175 siguen pasando sin aflojarse. `pnpm verificar` pasa.
+
+## Fuentes
+
+- Revisión de la PR #248 (T1-175), 2026-12-09.
+- Contrato 9.6.7 y anexo IV 7 (acta de constatación de la AC); REQ-BIE-007; ADR 0017 (A + D) y ADR 0015 (COMPLIANCE, sin borrado).
+- Modelo resuelto: T1-210 (PR #254, todavía no integrada: `origin/tarea/T1-210`), candado de sesión por línea y auditoría del intento rechazado.
+- Verificado contra `origin/tarea/T1-175` (`9ec81b5`): `modulos/bienes/src/aplicacion/constatacionDelReclamo.ts` (`reclamoParaEscribir` con `bloquear`, líneas 74 a 79; `adjuntarActaDeConstatacion`, líneas 151 a 235, `subirPdf` en la 175 antes de `enTransaccion`; `comunicarHuellaDeLaConstatacion`, `subirPdf` en la 340).
+
+## Notas
+
+- Creada por T1-251 (2026-12-09).
+- `requiere_humano: true`: toca qué entra en el almacén COMPLIANCE (no se borra) y depende de T1-175, humana.
+- Depende de T1-175 porque cambia el código que entra con ella.

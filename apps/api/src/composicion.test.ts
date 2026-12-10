@@ -15,7 +15,7 @@ import { RUTA_OPENAPI } from "./openapi.ts";
 import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
 import { modulos } from "./registro.ts";
 
-/** Los módulos de la etapa 1 que no requieren a una persona (T1-60), cada uno con el prefijo de sus rutas. */
+/** Los módulos de la etapa 1 (T1-60 y T1-61), cada uno con el prefijo de sus rutas. */
 const ESPERADOS = [
   { nombre: "red-ferroviaria", prefijo: "/red" },
   { nombre: "sucesos", prefijo: "/sucesos" },
@@ -23,6 +23,8 @@ const ESPERADOS = [
   { nombre: "ambiente", prefijo: "/ambiente" },
   { nombre: "peaje", prefijo: "/peaje" },
   { nombre: "acceso", prefijo: "/acceso" },
+  // El pedido de exportación completa (ADR 0016; T1-61): la API solo monta el plugin del módulo.
+  { nombre: "exportacion", prefijo: "/exportacion" },
 ];
 
 /** Las rutas propias de la API, que no son de ningún módulo. */
@@ -60,7 +62,7 @@ const deModulo = () => rutas.filter((r) => !DE_LA_API.includes(r.url) && r.metho
 const bajo = (prefijo: string, url: string) => url === prefijo || url.startsWith(`${prefijo}/`);
 
 describe("composición de la API (ADR 0009 §2)", () => {
-  it("registro.ts monta los seis módulos de la etapa 1, cada uno con su prefijo", () => {
+  it("registro.ts monta los siete módulos de la etapa 1, cada uno con su prefijo", () => {
     expect(modulos.map(({ nombre, prefijo }) => ({ nombre, prefijo }))).toEqual(ESPERADOS);
   });
 

@@ -3,7 +3,7 @@ id: T1-230
 titulo: Red, prioridad alta: crm_app lee la red con USAGE en el esquema red y SELECT en sus tablas, y nada más
 etapa: 1
 modulo: plataforma/red
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-007]
 requiere_humano: true
@@ -44,3 +44,9 @@ Los tests no lo ven porque migran y atienden con la credencial dueña (`platafor
 
 - Creada por T1-229 (2026-12-09). **Humana** (opción conservadora, como T1-227): toca los permisos de la base de la aplicación (ADR 0011) en la plataforma de la que leen todos los módulos.
 - Las tareas de los módulos que pasan sus tests de rutas a la credencial de la aplicación y leen la red (T1-232 acceso, T1-233 ambiente, T1-234 bienes y T1-236 peaje) dependen de esta y por eso son humanas (T0-30 inst. 9 y ADR 0012 §1); no se toman hasta que esta esté `hecha` en `desarrollo`.
+- **Plan (2026-12-09).** 1) Test de integración `plataforma/red/src/permisos.test.ts` (REQ-PLA-007) que migra como `crm_migrador`, siembra con la dueña y lee como `crm_app`; en rojo contra las dos migraciones actuales (12 casos fallaban con «permission denied»). 2) Migración `0003-app-lee-la-red.sql` con `plataforma.otorgar_a_app(<tabla>, array['select'])` en las siete tablas. 3) Verde, `pnpm verificar`, revisión.
+- **Hecho.** `plataforma/red/db/migraciones/0003-app-lee-la-red.sql`: `select` a `crm_app` sobre `lineas`, `ramales`, `ejes`, `puntos_fijos`, `calibracion`, `estaciones` y `km_de_estaciones` (USAGE en el esquema lo da `otorgar_a_app`); sin insert, update ni delete, sin secuencias y sin `otorgar_por_defecto_a_app`. El comentario de la migración deja escrito qué otorgar cuando una ruta escriba la red (insert en las tablas, insert en `calibracion` por los triggers `calibrar_eje` y `calibrar_punto_fijo`, update en las versionadas por `cerrarUltimaVersion` y las bajas).
+- **Tests** (`plataforma/red/src/permisos.test.ts`, 43 casos con REQ-PLA-007): `exigirRamal`, `kmACoordenada`, `coordenadaAKm` y `tramoEntre` como `crm_app` dan lo mismo que con la dueña; insert, update, delete y truncate sobre las siete tablas, y `darDeAltaRamal` en `enTransaccion`, fallan con 42501 y no dejan nada; el catálogo muestra USAGE sin CREATE en `red`, SELECT y nada más en cada tabla (tampoco por columna), ningún privilegio sobre las cuatro secuencias identity y ninguna fila de `pg_default_acl` para `red`.
+- **Funciones.** `red.faja_posgar07` y PostGIS corren como `crm_app` con el EXECUTE de PUBLIC: no hizo falta `otorgar_ejecucion_a_app` (lo prueban `kmACoordenada` y `coordenadaAKm` como `crm_app`).
+- **Desvío del criterio «los tests existentes siguen sin cambios».** `plataforma/red/src/migraciones.test.ts` (REQ-RED-033) afirmaba que `migrar` sobre la 0001 aplica exactamente `["0002-…"]`: con cualquier migración nueva de `red` falla, aunque lo que prueba (la conversión de datos de la 0002) no cambia. Se le puso el tope `{ hasta: { red: "0002" } }` (la opción de `migrar` para pruebas, T1-183) con un comentario; la aserción queda igual de estricta.
+- **Revisión.** El agente no tenía herramienta de subagentes: la revisión de `delta4c-dev:revision` (roles `revisor-codigo` y `revisor-seguridad`) se hizo en el mismo contexto, leyendo los roles; sin hallazgos críticos ni altos.

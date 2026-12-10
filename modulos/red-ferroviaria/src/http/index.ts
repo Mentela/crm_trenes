@@ -2,6 +2,7 @@
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
 // `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe. Todas leen a una fecha explícita: la red no tiene «ahora».
+import type { Almacen } from "@crm/archivos";
 import { usuarioDe } from "@crm/identidad";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
@@ -41,6 +42,13 @@ export type DependenciasDeRedFerroviaria = {
   tomaDePosesion?: string;
   /** La empresa del concesionario, responsable por defecto de cada km. */
   empresaConcesionaria?: string;
+  /**
+   * Almacén con bloqueo de objetos donde quedan las actas de conformidad de las correcciones del informe inicial y sus
+   * constancias de envío (`crearAlmacen` de @crm/archivos; ADR 0017, A + D; T1-210). Sin él, cargar una conformidad
+   * responde 503 `almacen-no-configurado` (`registrarConformidadDeCorrecciones`). Pasárselo desde `apps/api` es otra
+   * tarea; las rutas del informe inicial todavía no existen.
+   */
+  almacen?: Almacen;
 };
 
 const TAGS_DE_LA_RED = ["Red ferroviaria · red a una fecha"];
