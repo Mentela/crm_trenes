@@ -12,10 +12,14 @@ import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
+  ConstanciaDeConformidad,
+  DestinatarioDeLaHuella,
   ElementoDeLaRed,
   EstadoDeLaCorreccion,
   FuenteDelRelevamiento,
+  MedioFehaciente,
   MotivoDeCorreccionNoAplicada,
+  ParteDeLaConformidad,
   TipoDeDiscrepancia,
   TipoDeElemento,
 } from "./dominio/inventarioDeInicio.ts";
@@ -86,20 +90,31 @@ export { CONDICIONES_LEGALES, MULTA_PASO_NO_AUTORIZADO_UP } from "./dominio/cond
 export type { EstadoDelPedido, ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 export { DIAS_PARA_LA_RESPUESTA_DEL_CONCEDENTE, RESULTADOS_DE_LA_RESPUESTA } from "./dominio/desafectacion.ts";
 export type {
+  ComunicacionDeLaHuella,
+  ConstanciaDeConformidad,
+  ContenidoDeLaConformidad,
+  CorreccionDeLaConformidad,
+  DestinatarioDeLaHuella,
   ElementoDeLaRed,
   EstadoDeLaCorreccion,
   FotoDelRelevamiento,
   FuenteDelRelevamiento,
+  MedioFehaciente,
   MotivoDeCorreccionNoAplicada,
+  ParteDeLaConformidad,
   TipoDeDiscrepancia,
   TipoDeElemento,
 } from "./dominio/inventarioDeInicio.ts";
 export {
   ATRIBUTOS_COMPARABLES,
   CAPAS_DEL_INVENTARIO,
+  DESTINATARIOS_DE_LA_HUELLA,
+  DESTINATARIOS_OBLIGATORIOS,
   DIAS_DEL_INFORME_INICIAL,
   ESTADOS_DE_LA_CORRECCION,
+  MEDIOS_FEHACIENTES,
   MOTIVOS_DE_CORRECCION_NO_APLICADA,
+  PARTES_DE_LA_CONFORMIDAD,
   TIPOS_DE_DISCREPANCIA,
   TIPOS_DE_ELEMENTO,
 } from "./dominio/inventarioDeInicio.ts";
@@ -214,6 +229,10 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
   discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
   informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
+  conformidadDeCorreccionesRegistrada: {
+    tipo: "red-ferroviaria.conformidad-de-correcciones-registrada",
+    version: 1,
+  },
 } as const;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
@@ -1177,6 +1196,63 @@ export type DiscrepanciasDelInformeInicial = {
   cierre: CierreDelInformeInicial | null;
   discrepancias: DiscrepanciaDelInformeInicial[];
 };
+
+/** Un archivo en el almacén (`plataforma/archivos`): clave, versión, SHA-256 y tamaño en bytes. */
+export type ArchivoDelAlmacen = { clave: string; version: string; huella: string; tamano: number };
+
+/** El registro de la auditoría que encadena un paso (ADR 0017, D): su secuencia y su huella. */
+export type RegistroEncadenado = { secuencia: number; huella: string };
+
+/**
+ * La conformidad de BCyL o de la CNRT a una o más correcciones del informe inicial (T1-210; contrato 6.1.1 y 6.1.4 a
+ * 6.1.6; ADR 0017, A + D): el acta o nota firmada fuera del sistema con la huella de las correcciones impresa (su PDF
+ * en el almacén), la constancia de quién dio la conformidad según el acta, la comunicación fehaciente de la huella
+ * (contrato 34.3) con su constancia, quién la cargó y cuándo, y el registro que la encadena en la auditoría.
+ */
+export type ConformidadDeCorrecciones = {
+  conformidadId: string;
+  linea: string;
+  /** Los ids de las correcciones que cubre, de menor a mayor. */
+  discrepancias: string[];
+  /** La huella SHA-256 del contenido de esas correcciones: la impresa en el acta. */
+  huellaDelContenido: string;
+  /** Constancia de quién dio la conformidad según el acta (nunca una firma). */
+  constancia: ConstanciaDeConformidad;
+  /** El PDF del acta o nota de conformidad. */
+  acta: ArchivoDelAlmacen;
+  comunicacion: {
+    medio: MedioFehaciente;
+    destinatarios: DestinatarioDeLaHuella[];
+    fechaDeEnvio: FechaCivil;
+    /** La constancia de envío o recepción. */
+    constancia: ArchivoDelAlmacen;
+  };
+  cargadaPor: string;
+  cargadaEn: string;
+  registro: RegistroEncadenado;
+};
+
+export type DatosConformidadDeCorreccionesRegistrada = {
+  conformidadId: string;
+  linea: string;
+  discrepancias: string[];
+  parte: ParteDeLaConformidad;
+  fechaDeLaConformidad: FechaCivil;
+  huellaDelContenido: string;
+  huellaDelActa: string;
+  medio: MedioFehaciente;
+  destinatarios: DestinatarioDeLaHuella[];
+  fechaDeEnvio: FechaCivil;
+  huellaDeLaConstanciaDeEnvio: string;
+  registro: RegistroEncadenado;
+  cargadaEn: string;
+  autor: string;
+};
+
+export type EventoConformidadDeCorreccionesRegistrada = Evento<
+  "red-ferroviaria.conformidad-de-correcciones-registrada",
+  DatosConformidadDeCorreccionesRegistrada
+>;
 
 export const RESERVADOS_DE_RED_FERROVIARIA = {} as const;
 

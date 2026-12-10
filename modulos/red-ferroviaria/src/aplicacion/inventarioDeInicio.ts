@@ -192,10 +192,11 @@ export async function elementosDeLaRedALaFecha(
   return ordenar(elementos);
 }
 
-const candadoDe = (recurso: string, linea: string) =>
+/** Candado por línea y recurso: ordena las escrituras del inventario de inicio y del informe inicial de una línea. */
+export const candadoDe = (recurso: string, linea: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso}/${linea}`}, 0))`;
 
-async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
+export async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
   const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
   if (!existe) throw noEncontrado("Línea", linea);
 }
@@ -206,7 +207,7 @@ function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario 
   return cantidades;
 }
 
-type FilaDeInventario = {
+export type FilaDeInventario = {
   id: string;
   linea: string;
   fecha_de_tdp: string;
@@ -217,7 +218,7 @@ type FilaDeInventario = {
   registrado_en: Date;
 };
 
-async function leerInventario(conexion: Conexion, linea: string): Promise<FilaDeInventario | undefined> {
+export async function leerInventario(conexion: Conexion, linea: string): Promise<FilaDeInventario | undefined> {
   const { rows } = await sql<FilaDeInventario>`
     select id::text as id, linea, fecha_de_tdp::text as fecha_de_tdp, acta, contenido, huella, autor, registrado_en
       from red_ferroviaria.inventarios_de_inicio
@@ -349,10 +350,11 @@ const ubicacionDe = (e: ElementoDeLaRed): UbicacionDelElemento => ({
 });
 
 /**
- * Las correcciones asentadas en el informe inicial de la línea, para la línea de base de la comparación. Todas
- * `propuesta`: todavía no se registra la conformidad (ADR 0017, A + D).
+ * Las correcciones asentadas en el informe inicial de la línea, para la línea de base de la comparación, cada una con
+ * su estado: `conforme` si tiene registrada la conformidad de BCyL o de la CNRT (ADR 0017, A + D; T1-210), si no
+ * `propuesta`.
  */
-async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
+export async function correccionesDelInforme(conexion: Conexion, linea: string): Promise<CorreccionDelInforme[]> {
   const { rows } = await sql<{
     id: string;
     elemento_tipo: TipoDeElemento;
@@ -361,12 +363,14 @@ async function correccionesDelInforme(conexion: Conexion, linea: string): Promis
     valor_original: unknown;
     valor_nuevo: unknown;
     relevado_el: string;
+    conforme: boolean;
   }>`
-    select id::text as id, elemento_tipo, elemento_id::text as elemento_id, atributo, valor_original, valor_nuevo,
-           relevado_el::text as relevado_el
-      from red_ferroviaria.discrepancias_del_informe_inicial
-     where linea = ${linea} and tipo = 'correccion'
-     order by relevado_el, id`.execute(conexion);
+    select d.id::text as id, d.elemento_tipo, d.elemento_id::text as elemento_id, d.atributo, d.valor_original,
+           d.valor_nuevo, d.relevado_el::text as relevado_el, (c.discrepancia_id is not null) as conforme
+      from red_ferroviaria.discrepancias_del_informe_inicial d
+      left join red_ferroviaria.correcciones_conformes c on c.discrepancia_id = d.id
+     where d.linea = ${linea} and d.tipo = 'correccion'
+     order by d.relevado_el, d.id`.execute(conexion);
   return rows.map((f) => ({
     discrepanciaId: f.id,
     clave: claveDeElemento(f.elemento_tipo, f.elemento_id),
@@ -375,10 +379,10 @@ async function correccionesDelInforme(conexion: Conexion, linea: string): Promis
     relevadoEl: f.relevado_el,
     valorOriginal: f.valor_original,
     // ADR 0017 (A + D), por decisión de la revisión de la PR #215: la corrección que carga el concesionario queda
-    // «propuesta» hasta que se registre la conformidad de BCyL o de la CNRT (acta o nota de conformidad con su huella
-    // y la comunicación fehaciente, contrato 34.3). Esa carga necesita el almacén y va en otra tarea: hasta entonces
-    // ninguna corrección mueve la línea de base y todas salen en `correccionesNoAplicadas` («sin-conformidad»).
-    conforme: false,
+    // «propuesta» hasta que se registra la conformidad de BCyL o de la CNRT (acta o nota de conformidad con su huella
+    // y la comunicación fehaciente, contrato 34.3; `registrarConformidadDeCorrecciones`). Sin ella no mueve la línea
+    // de base y sale en `correccionesNoAplicadas` («sin-conformidad»).
+    conforme: f.conforme,
   }));
 }
 
@@ -465,7 +469,7 @@ export async function compararConElInventarioDeInicio(
 
 type FilaDeCierre = { id: string; linea: string; cerrado_el: string; acta: string; autor: string; registrado_en: Date };
 
-async function leerCierre(conexion: Conexion, linea: string): Promise<CierreDelInformeInicial | null> {
+export async function leerCierre(conexion: Conexion, linea: string): Promise<CierreDelInformeInicial | null> {
   const { rows } = await sql<FilaDeCierre>`
     select id::text as id, linea, cerrado_el::text as cerrado_el, acta, autor, registrado_en
       from red_ferroviaria.cierres_del_informe_inicial
@@ -501,12 +505,15 @@ type FilaDeDiscrepancia = {
   fotos: FuenteDelRelevamiento["fotos"];
   autor: string;
   registrado_en: Date;
+  conforme: boolean;
 };
 
 const columnasDeDiscrepancia = sql`
   id::text as id, linea, elemento_tipo, elemento_id::text as elemento_id, ramal, km_desde::text as km_desde,
   km_hasta::text as km_hasta, tipo, atributo, valor_original, valor_nuevo, observacion,
-  relevado_el::text as relevado_el, acta, fotos, autor, registrado_en`;
+  relevado_el::text as relevado_el, acta, fotos, autor, registrado_en,
+  exists (select 1 from red_ferroviaria.correcciones_conformes c
+           where c.discrepancia_id = discrepancias_del_informe_inicial.id) as conforme`;
 
 const aDiscrepancia = (f: FilaDeDiscrepancia): DiscrepanciaDelInformeInicial => ({
   discrepanciaId: f.id,
@@ -522,7 +529,7 @@ const aDiscrepancia = (f: FilaDeDiscrepancia): DiscrepanciaDelInformeInicial => 
   valorOriginal: f.tipo === "correccion" ? f.valor_original : null,
   valorNuevo: f.tipo === "correccion" ? f.valor_nuevo : null,
   // ADR 0017 (A + D): sin la conformidad de BCyL o de la CNRT, la corrección es una propuesta (ver `correccionesDelInforme`).
-  estadoDeLaCorreccion: f.tipo === "correccion" ? "propuesta" : null,
+  estadoDeLaCorreccion: f.tipo === "correccion" ? (f.conforme ? "conforme" : "propuesta") : null,
   observacion: f.observacion,
   relevadoEl: f.relevado_el,
   fuente: { acta: f.acta, fotos: f.fotos },
@@ -530,7 +537,7 @@ const aDiscrepancia = (f: FilaDeDiscrepancia): DiscrepanciaDelInformeInicial => 
   registradoEn: new Date(f.registrado_en).toISOString(),
 });
 
-const describirCierre = (c: CierreDelInformeInicial) =>
+export const describirCierre = (c: CierreDelInformeInicial) =>
   `El informe inicial de ${c.linea} se cerró el ${c.cerradoEl} (${c.acta}): pasada esa oportunidad no se observa el ` +
   "estado de los bienes ni se asientan discrepancias (contrato 6.1.3 y 6.3.5)";
 
@@ -608,8 +615,8 @@ export async function registrarDiscrepancia<E>(
       // Contrato 6.1.4 a 6.1.6: el valor original es el vigente en la línea de base ese día (revisión de la PR #215).
       // Si una corrección conforme relevada hasta ese día ya cambió el atributo, rige la corregida: medida contra el
       // valor del acta, una segunda corrección no entraría nunca en la línea de base (`otro-valor-del-acta`). Si no,
-      // el de la red ese día. Mientras la conformidad no se carga (ADR 0017, A + D: otra tarea) todas las correcciones
-      // son propuestas y el vigente es el de la red, que en el plazo del informe inicial es el del acta salvo que la
+      // el de la red ese día. Solo cuenta una corrección con su conformidad registrada (ADR 0017, A + D; T1-210): con
+      // todas propuestas, el vigente es el de la red, que en el plazo del informe inicial es el del acta salvo que la
       // red haya cambiado después de la TdP.
       const corregido = valorCorregidoVigente(
         inventario.contenido.elementos,
@@ -707,6 +714,20 @@ export async function cerrarInformeInicial<E>(
         {
           campo: "cerradoEl",
           mensaje: `Hay discrepancias relevadas hasta el ${ultimaRelevada}: el cierre no puede ser anterior`,
+        },
+      ]);
+    }
+    // Contrato 6.1.1 y 6.3.5: la conformidad de BCyL o de la CNRT es parte del informe inicial; un cierre anterior a la
+    // última la dejaría fuera de la oportunidad en que se dio (T1-210).
+    const { rows: conformidades } = await sql<{ fecha: string | null }>`
+      select max(fecha_de_la_conformidad)::text as fecha from red_ferroviaria.conformidades_de_correcciones
+       where linea = ${datos.linea}`.execute(trx);
+    const ultimaConformidad = conformidades[0]?.fecha ?? null;
+    if (ultimaConformidad !== null && datos.cerradoEl < ultimaConformidad) {
+      throw informeInicialInvalido([
+        {
+          campo: "cerradoEl",
+          mensaje: `Hay conformidades de correcciones del ${ultimaConformidad}: el cierre no puede ser anterior`,
         },
       ]);
     }
