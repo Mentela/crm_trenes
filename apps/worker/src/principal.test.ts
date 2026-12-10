@@ -26,6 +26,7 @@ const CONCESION_DE_PRODUCCION = {
   CONCESION_EMPRESA: "concesionaria",
   CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
   CONCESION_FIN: "2077-02-28",
+  CONCESION_FIRMA_DEL_CONTRATO: "2026-11-01",
 };
 
 /** Lo que la exportación completa necesita en producción (configuracionDeExportacion.ts, ADR 0015; T1-126). */
@@ -91,6 +92,19 @@ describe("proceso del worker", () => {
     for (const variable of ["DATABASE_URL", "LOG_LEVEL", ...Object.keys(CONCESION_DE_PRODUCCION)]) {
       expect(salida.stderr).toContain(variable);
     }
+  }, 30_000);
+
+  it("REQ-BIE-003: en producción, sin CONCESION_FIRMA_DEL_CONTRATO, el worker no arranca y la nombra", async () => {
+    const { CONCESION_FIRMA_DEL_CONTRATO: _, ...sinFirma } = CONCESION_DE_PRODUCCION;
+    const { proceso, salida } = lanzar({
+      ...sinFirma,
+      ...EXPORTACION_DE_PRODUCCION,
+      DATABASE_URL: "postgres://crm_app:clave@localhost:5432/crm",
+      NODE_ENV: "production",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción");
   }, 30_000);
 
   it("REQ-PLA-011: en producción, sin DATABASE_URL_EXPORTACION, el worker no arranca y la nombra", async () => {
