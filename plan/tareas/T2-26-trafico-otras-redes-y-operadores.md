@@ -6,7 +6,7 @@ modulo: modulos/trafico
 estado: lista
 depende: [T2-13, T2-19, T2-20, T2-21, T2-86]
 requisitos: [REQ-TRA-030, REQ-TRA-031]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -38,3 +38,4 @@ Registrar las entregas y recepciones de trenes en los empalmes con otras redes y
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Revisión de la PR #53: las suscripciones de `@crm/eventos` filtraban solo por tipo y el sobre del evento no llevaba empresa, así que un operador suscripto habría recibido los datos de todos. Ahora depende de T2-86 (filtro por empresa en la plataforma), de T2-19 (atrasos) y de T2-21 (formación), que usa.
+- **Humana desde el 2026-12-09** (revisión de la PR #252, por delegación de Lorenzo): T2-86, de la que depende, pasó a humana porque depende de T1-248 (grants por columna de `crm_app` y `crm_worker`); una automática no puede depender de una humana (ADR 0012, «Contexto», punto 1; T0-30, criterio 9). El alcance no cambia.
