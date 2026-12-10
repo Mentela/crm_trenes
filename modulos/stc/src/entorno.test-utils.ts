@@ -1,6 +1,6 @@
 // Entorno de los tests de integración del módulo (ADR 0006: PostgreSQL real, sin mocks): base efímera con los
-// esquemas de auditoría, eventos y stc migrados, y la app de Fastify con identidad, OpenAPI y el plugin del módulo,
-// como la arma `apps/api`.
+// esquemas de auditoría, eventos y stc migrados como crm_migrador, y la app de Fastify con identidad, OpenAPI y el
+// plugin del módulo, como la arma `apps/api`: con la credencial de la aplicación (crm_app, ADR 0011; T1-237).
 import path from "node:path";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -60,7 +60,14 @@ export const USUARIOS = {
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api/src/arranque.ts`. */
   db: Kysely<TablasDeStc>;
+  /**
+   * Conexión de la dueña de la base (el administrador de DATABASE_URL), aparte de la de la aplicación: para sembrar lo
+   * que la aplicación no escribe e inspeccionar lo que no puede leer (`eventos.outbox`; ADR 0003 y 0011). Nunca se le
+   * pasa al plugin ni a los casos de uso: un privilegio que le falte a crm_app quedaría oculto.
+   */
+  dbDuena: Kysely<TablasDeStc>;
   dependencias: DependenciasDeStc;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
@@ -88,7 +95,8 @@ export async function prepararEntorno(): Promise<Entorno> {
   const raiz = path.resolve(import.meta.dirname, "../../..");
   const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "stc"].includes(f.esquema));
   await base.migrar(fuentes);
-  const db = crearDb<TablasDeStc>(base.pool);
+  const db = crearDb<TablasDeStc>(base.poolApp);
+  const dbDuena = crearDb<TablasDeStc>(base.pool);
 
   const emisor = await crearEmisorDePrueba();
   const dependencias: DependenciasDeStc = { db, concesion: { finDeConcesion: FIN_DE_CONCESION } };
@@ -108,6 +116,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     app,
     token: (u) => emisor.tokenDe(u),
