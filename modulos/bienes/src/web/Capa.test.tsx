@@ -158,8 +158,9 @@ describe("pantalla de la capa geográfica de bienes", () => {
     expect(filas.map((f) => f.textContent?.includes("Fuera de la concesión"))).toEqual([true, false, true]);
   });
 
-  // T1-190: la tira mide lo que queda del ancho de la pantalla; a 375 px, unos 280 px; a 1280 px, unos 1100 px.
-  const ANCHOS_DE_LA_TIRA = { "375 px": 280, "1280 px": 1100 } as const;
+  // T1-190: lo que mide la tira en Chromium con el marco de la aplicación (medido con Playwright): 305 px a 375 y 890 px
+  // a 1280.
+  const ANCHOS_DE_LA_TIRA = { "375 px": 305, "1280 px": 890 } as const;
 
   it("REQ-BIE-008: un tramo corto se dibuja con el ancho en que se lee su marca, a 375 y a 1280 px, sin salir de la tira", async () => {
     aplicarHojaDeBienes();
