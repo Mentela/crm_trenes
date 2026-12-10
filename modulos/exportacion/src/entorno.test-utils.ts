@@ -1,6 +1,7 @@
 // Entorno de los tests de integración del pedido de exportación (ADR 0006: PostgreSQL real, sin mocks de la base): base
 // efímera con los esquemas auditoría, eventos y exportación migrados como `crm_migrador`, y la app de Fastify con OpenAPI,
-// el plugin de identidad y el del módulo, como la arma `apps/api`. Los usuarios con el rol `administracion` (T1-86) se
+// el plugin de identidad y el del módulo, como la arma `apps/api`: con la credencial de la aplicación (crm_app, ADR 0011;
+// T1-235). Los usuarios con el rol `administracion` (T1-86) se
 // arman con los ayudantes de prueba de `@crm/identidad` (emisor de tokens y verificador), sin pasar por el verificador
 // de `apps/api` (T1-103).
 import path from "node:path";
@@ -115,7 +116,14 @@ export function crearRelojDePrueba(inicio: Date | string = new Date()): RelojDeP
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api/src/arranque.ts`. */
   db: Kysely<TablasDeExportacion>;
+  /**
+   * Conexión de la dueña de la base (el administrador de DATABASE_URL), aparte de la de la aplicación: para sembrar lo
+   * que la aplicación no escribe e inspeccionar lo que no puede leer (`eventos.outbox`; ADR 0003 y 0011) o
+   * preparar lo que no puede hacer (el trigger de la falla inyectada en la auditoría). Nunca se le pasa al plugin ni a los casos de uso: un privilegio que le falte a crm_app quedaría oculto.
+   */
+  dbDuena: Kysely<TablasDeExportacion>;
   dependencias: DependenciasDeDescarga;
   almacen: AlmacenFalso;
   reloj: RelojDePrueba;
@@ -168,10 +176,10 @@ export async function prepararEntorno(): Promise<Entorno> {
     ["auditoria", "eventos", "exportacion"].includes(f.esquema),
   );
   await base.migrar(fuentes);
-  // Como los demás módulos: el esquema `eventos` todavía no otorga nada a crm_app, así que la app de los tests usa la
-  // conexión con privilegios. Lo que crm_app puede en `exportacion` lo prueba `db/migraciones.test.ts`, y los
-  // triggers del pedido valen igual para el dueño.
-  const db = crearDb<TablasDeExportacion>(base.pool);
+  // La API atiende como crm_app (ADR 0011): el plugin y los casos de uso usan esa conexión, así un privilegio que le
+  // falte (en `exportacion`, `auditoria` o `eventos`) hace fallar los tests de rutas (T1-235).
+  const db = crearDb<TablasDeExportacion>(base.poolApp);
+  const dbDuena = crearDb<TablasDeExportacion>(base.pool);
   const almacen = crearAlmacenFalso();
   const reloj = crearRelojDePrueba();
   const dependencias: DependenciasDeDescarga = { db, almacen, reloj };
@@ -197,6 +205,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     almacen,
     reloj,
