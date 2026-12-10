@@ -3,7 +3,7 @@ id: T1-242
 titulo: Worker: el conteo de conexiones de los tests del worker no cuenta procesos del servidor ajenos al worker
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: false
@@ -38,3 +38,8 @@ La consulta ya filtra por la base del test (`datname = current_database()`; cada
 
 - Creada por T1-229 (2026-12-09). **Automática** (decisión de esta tarea, con la de T1-228 como regla: cambiar asserts existentes es humano): solo cambia el filtro de la consulta auxiliar con la que los tests cuentan, sin tocar ningún `expect`, y suma un test que prueba que el filtro no oculta una conexión del worker, así que no se afloja lo que se mide (que el worker no deja conexiones de más). Si para estabilizarlo hiciera falta cambiar un `expect` existente (por ejemplo, tolerar 1), la tarea pasa a `bloqueada` y a humana.
 - Sin dependencias: no toca permisos de base ni el despachador del worker.
+- **Hecho (2026-12-09).** Plan: (1) diagnóstico en el mensaje del fallo, (2) correr con carga, (3) filtro `backend_type = 'client backend'`, (4) test que prueba que el filtro no esconde una fuga.
+  - `apps/worker/src/worker.test.ts`: los dos tests cuentan con un auxiliar común, `conexionesAbiertas(base)`, que conserva `datname = current_database()` y `pid <> pg_backend_pid()` y suma `backend_type = 'client backend'`. Si cuenta algo, registra con `onTestFailed` que el mensaje del fallo lleve las filas contadas (`pid`, `backend_type`, `application_name`, `usename`, `state`, `query`); verificado abriendo a propósito una conexión antes del conteo (el fallo mostró la fila `client backend`, `usename: crm`, `state: idle`). Las líneas con `expect(...)` de los dos tests no cambiaron (siguen esperando 0).
+  - Test nuevo «REQ-PLA-003: el conteo de conexiones abiertas no esconde una conexión que abriría el worker»: con una conexión abierta por un pool de `@crm/db` (`crearPool`, como el worker) sobre `base.url`, el conteo da 1; cerrada, 0 (con `expect.poll`, porque el servidor saca el proceso de `pg_stat_activity` cuando termina de cerrarlo). Se usó `crearPool` y no un `pg.Client` suelto porque `pg` no es dependencia de `@crm/worker` y sumarla tocaba el lockfile de la raíz.
+  - **Qué se encontró con carga:** con `pnpm test` completo (421 archivos) corriendo en paralelo, más otros agentes sobre el mismo servidor (load average entre 18 y 39 con 4 CPU), `worker.test.ts` corrió 6 veces con timeouts amplios y 3 con los de siempre, con el diagnóstico y sin el filtro: ningún conteo distinto de 0. La hipótesis (autovacuum o proceso paralelo con el `datname` de la base del test) no se pudo confirmar ni descartar con datos; un muestreo de `pg_stat_activity` durante la carga no vio procesos que no fueran `client backend` sobre bases `crm_prueba_%`. Las únicas fallas vistas fueron `TestTimeoutError` de 5 s con dos copias del archivo más la suite completa a la vez (no tienen que ver con el conteo) y una falla aislada de «REQ-PLA-003: con el esquema ya migrado por el despliegue, arranca sin migrar» (no cuenta conexiones; no se reprodujo en las 13 corridas siguientes). No hizo falta `application_name`: no apareció ninguna conexión de cliente ajena al worker. Si vuelve a fallar, el mensaje ya dice qué proceso contó.
+  - Con el filtro, `worker.test.ts` pasó 17 de 17 en todas las corridas con carga, y `pnpm test` completo pasó (4259 tests). REQ-PLA-003 ya estaba `hecho`: no cambia.
