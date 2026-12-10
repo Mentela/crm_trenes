@@ -3,7 +3,7 @@ id: T1-236
 titulo: Peaje: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/peaje
-estado: lista
+estado: hecha
 depende: [T1-227, T1-230]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -32,3 +32,23 @@ En `modulos/peaje`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea 88 (`
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** porque depende de T1-227 y T1-230 (humanas, sin integrar): T0-30 inst. 9 y ADR 0012 §1 («Ninguna tarea automática puede depender de una con `requiere_humano: true`»; si no se cumple, la tarea pasa a humana). Por su contenido sería automática: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228), y `modulos/peaje` no exige humana. Si Lorenzo acepta de forma expresa la excepción (dependencia solo en orden), puede volver a automática con una fila en `plan/decisiones.md`. No se toma hasta que T1-227 y T1-230 estén `hecha` en `desarrollo`: sus tests corren como `crm_app` y fallan sin esas migraciones. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada`.
+- **Hecha (2026-12-10).** Dependencias verificadas en `origin/desarrollo` (`7c22fb7`): T1-227 y T1-230 en `hecha`.
+  - `src/entorno.test-utils.ts`: migra con `base.migrar()` (como `crm_migrador`); el plugin y los casos de uso usan
+    `db = crearDb(base.poolApp)` (`crm_app`); la siembra de la red (líneas y ramales, que `crm_app` solo lee) y la
+    inspección del outbox y la auditoría van por `dbDuena = crearDb(base.pool)`, con comentario del porqué. Patrón
+    igual al de T1-239 (`modulos/trafico/src/entorno.test-utils.ts`).
+  - Rutas que escriben y su test con `crm_app` (`src/http/peajeMaximo.test.ts`):
+    - `POST /peaje/peaje-maximo`: «REQ-PLA-004: registrar un valor de tramo escribe la fila, la audita y publica el
+      evento en la misma transacción» (nuevo; un valor `ramal_c14`, que además lee `red.ramales`), más
+      «REQ-PLA-004: el plugin y los casos de uso atienden como crm_app, no como la dueña de la base». Los tests
+      REQ-PEA-001 que ya escribían (adjudicación, recomposición, incremento de tramo, concurrencia) corren ahora
+      también como `crm_app`.
+  - Tests existentes: ningún assert cambió; solo `eventos()` y `auditados()` inspeccionan con `entorno.dbDuena`
+    (`crm_app` no lee `eventos.outbox`). Las lecturas de `peaje.valores_peaje_maximo` siguen con `entorno.db`
+    (`crm_app` tiene `select`).
+  - Sin migraciones nuevas: no faltó ningún privilegio en `peaje`, `red`, `auditoria` ni `eventos`.
+  - REQ-PLA-004 ya estaba `Estado: hecho`; no se tocó `plan/requisitos/`.
+  - Verificación: `pnpm verificar` en verde (433 archivos, 4411 tests). Sin pantallas, sin e2e.
+  - Revisión: hecha en línea con el rol de `revisor-codigo` (esta sesión no tiene herramienta de subagentes), sin
+    hallazgos; no se registró con `marcar-revision.mjs`.
+  - La tarea sigue con `requiere_humano: true` en el frontmatter (no se cambió esa clave).
