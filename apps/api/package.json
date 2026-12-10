@@ -16,6 +16,7 @@
     "@crm/auditoria": "workspace:*",
     "@crm/bienes": "workspace:*",
     "@crm/db": "workspace:*",
+    "@crm/exportacion": "workspace:*",
     "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "@crm/peaje": "workspace:*",
