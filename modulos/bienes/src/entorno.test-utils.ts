@@ -115,6 +115,15 @@ export const USUARIOS = {
     lineas: SIN_RESTRICCION,
     ramales: SIN_RESTRICCION,
   }),
+  /**
+   * T1-175: un usuario de la concesionaria con el rol operador (acceso abierto), que escribe sobre sus bienes como el
+   * concesionario y el subcontratista: también carga reclamos de la AC.
+   */
+  operadorDeLaConcesionaria: usuario("u-operador-propio", "concesionaria", ["operador"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
 } as const;
 
 /**

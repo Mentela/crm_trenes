@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { huellaDeContenido, jsonCanonico } from "./huella.ts";
 import {
   claveDeElemento,
+  conformidadesSinEfecto,
   type ElementoDeLaRed,
   empeoramientos,
   erroresDelValorCorregido,
@@ -494,6 +495,59 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
     // Otro atributo u otro elemento no se ven afectados.
     expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/3", "senalP3", "2027-03-20")).toBeNull();
     expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/4", "proteccion", "2027-03-20")).toBeNull();
+  });
+
+  it("REQ-RED-022: una conformidad que dejaría la corrección sin efecto, o que dejaría sin efecto otra ya conforme, se detecta antes de registrarla", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    // A y B cargadas como propuestas: las dos parten del valor del acta.
+    const a = {
+      discrepanciaId: "1",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorOriginal: "barrera-automatica",
+      valorNuevo: "fonoluminosa",
+      relevadoEl: "2027-03-10",
+      conforme: false,
+    };
+    const b = { ...a, discrepanciaId: "2", valorNuevo: "barrera-manual", relevadoEl: "2027-03-12" };
+    const motivos = (r: ReturnType<typeof conformidadesSinEfecto>) => ({
+      cubiertas: r.cubiertas.map((c) => [c.discrepanciaId, c.motivo]),
+      desplazadas: r.desplazadas.map((c) => [c.discrepanciaId, c.motivo]),
+    });
+    // Juntas: A se aplica y B no encadena.
+    expect(motivos(conformidadesSinEfecto(inicial, [a, b], ["1", "2"]))).toEqual({
+      cubiertas: [["2", "otro-valor-del-acta"]],
+      desplazadas: [],
+    });
+    // Primero A: B, cargada antes de esa conformidad, ya no encadena.
+    expect(motivos(conformidadesSinEfecto(inicial, [{ ...a, conforme: true }, b], ["2"]))).toEqual({
+      cubiertas: [["2", "otro-valor-del-acta"]],
+      desplazadas: [],
+    });
+    // Primero B (sola tiene efecto); después A la dejaría sin efecto.
+    expect(motivos(conformidadesSinEfecto(inicial, [a, b], ["2"]))).toEqual({ cubiertas: [], desplazadas: [] });
+    expect(motivos(conformidadesSinEfecto(inicial, [a, { ...b, conforme: true }], ["1"]))).toEqual({
+      cubiertas: [],
+      desplazadas: [["2", "otro-valor-del-acta"]],
+    });
+    // Encadenadas (B cargada sobre el valor de A conforme): las dos tienen efecto.
+    expect(
+      motivos(
+        conformidadesSinEfecto(
+          inicial,
+          [
+            { ...a, conforme: true },
+            { ...b, valorOriginal: "fonoluminosa" },
+          ],
+          ["2"],
+        ),
+      ),
+    ).toEqual({ cubiertas: [], desplazadas: [] });
+    // Una conforme que ya estaba sin efecto no frena una conformidad nueva: no la desplaza esta.
+    const c = { ...a, discrepanciaId: "3", valorNuevo: "senalizacion-pasiva", relevadoEl: "2027-03-14" };
+    expect(
+      motivos(conformidadesSinEfecto(inicial, [{ ...a, conforme: true }, { ...b, conforme: true }, c], ["3"])),
+    ).toEqual({ cubiertas: [["3", "otro-valor-del-acta"]], desplazadas: [] });
   });
 });
 

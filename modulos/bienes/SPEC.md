@@ -104,8 +104,14 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 - Contrato 9.6.7; técnico 26.2.6; anexo IV 5 (regla general); circular 5, consultas 121 a 125: durante los primeros 2 años desde la TdP solo se sanciona lo que modifique las condiciones relevadas en los inventarios de inicio. La línea de base rige desde el día del acta, inclusive, hasta el aniversario, exclusive (una TdP del 29 de febrero vence el 1 de marzo; interpretación, validar con el asesor).
 - **Línea de base de un bien** (`lineaDeBaseDelBien`, `GET /bienes/inventario/:id/linea-de-base?fecha=`): el estado del bien en el inventario inicial congelado (con su existencia) y el de la versión del maestro que regía al terminar la fecha (por omisión, hoy en la Argentina). `deterioro` solo si el actual es peor; un bien que ya faltaba al inicio no puede estar peor; sin el estado de uno de los dos lados, `comparable: false` y sin deterioro. Se autoriza por el bien (404 si es de otro alcance) y devuelve solo su entrada del inventario.
-- **Reclamos de la AC** (`registrarReclamo`, `POST /bienes/reclamos` con `{ bienId, fecha, referencia, descripcion, estadoConstatado? }`): fecha no futura, la nota o el acta de la AC, qué reclama y, si la AC lo dice, el estado en que constató el bien, de la escala (422 `reclamo-invalido`). Cada reclamo vuelve con `evaluacion`, calculada al leer con el peor entre el estado constatado por la AC y el del maestro al terminar el día del reclamo (el maestro lo carga el concesionario, que es quien se beneficia del escudo; sin constatación, el `detalle` lo dice): `no_sancionable` (dentro de los 2 años, sin deterioro y con el estado constatado por la AC: `noSancionable: true` y la cita del 9.6.7), `pendiente_de_constatacion` (dentro de los 2 años y sin deterioro según el maestro, pero sin estado constatado por la AC: el escudo no se da con lo que carga el concesionario; `noSancionable: false`, con la cita; opción A de la revisión de la PR #173), `deterioro_respecto_del_inicio` (con la cita; el que cargó el concesionario en el maestro no espera la constatación), `fuera_de_la_linea_de_base` (antes de la TdP o pasados los 2 años: régimen general) o `sin_linea_de_base` (el bien no está en un inventario inicial congelado o falta el estado para comparar: lo mira una persona).
+- **Reclamos de la AC** (`registrarReclamo`, `POST /bienes/reclamos` con `{ bienId, fecha, referencia, descripcion, estadoConstatado? }`): fecha no futura, la nota o el acta de la AC, qué reclama y, si la AC lo dice, el estado en que constató el bien, de la escala (422 `reclamo-invalido`). Cada reclamo vuelve con `evaluacion`, calculada al leer con el peor entre el estado constatado por la AC y el del maestro al terminar el día del reclamo (el maestro lo carga el concesionario, que es quien se beneficia del escudo; sin constatación, el `detalle` lo dice): `no_sancionable` (dentro de los 2 años, sin deterioro y con el estado constatado por la AC en el acta de constatación adjunta y confirmada por otra persona, T1-175: `noSancionable: true` y la cita del 9.6.7), `pendiente_de_constatacion` (dentro de los 2 años y sin deterioro según el maestro, pero sin estado constatado por la AC: el escudo no se da con lo que carga el concesionario; `noSancionable: false`, con la cita; opción A de la revisión de la PR #173), `deterioro_respecto_del_inicio` (con la cita; el que cargó el concesionario en el maestro no espera la constatación), `fuera_de_la_linea_de_base` (antes de la TdP o pasados los 2 años: régimen general) o `sin_linea_de_base` (el bien no está en un inventario inicial congelado o falta el estado para comparar: lo mira una persona).
 - **Autorización del reclamo**: lleva la empresa, la línea y el ramal de su bien. El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir sobre el bien (404). Leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404). La edición (`PATCH /bienes/reclamos/:id` con `version`; 409 si cambió) nunca cambia la empresa ni la fecha, la referencia o el estado constatado, que son datos de la AC y deciden la calificación (422 `reclamo-inmutable`; se carga otro reclamo), ni el bien de un reclamo con estado constatado (la constatación es de ese bien y el bien elige la línea de base; también 422 `reclamo-inmutable`). La base lo rechaza también con un trigger (`reclamo_datos_de_la_ac_inmutables`). En un reclamo sin constatación, otro `bienId` exige escribir sobre el bien nuevo, de la misma empresa, y mueve el reclamo a su línea y su ramal, que también pasan por `exigir`. El listado filtra el alcance en SQL sobre el reclamo y por `bienId`, `linea` y `ramal`.
+- **Constatación de la AC con el acta adjunta** (T1-175; ADR 0017, A + D; `constatacionDelReclamo.ts`): el escudo del 9.6.7 (`no_sancionable`) no queda en manos de quien se beneficia de él (concesionario, subcontratista u operador: los únicos que escriben; `cnrt` es de solo lectura). El `estadoConstatado` del alta es lo que declara quien carga el reclamo: sin acta no da el escudo (el reclamo queda `pendiente_de_constatacion`) y solo cuenta para marcar un deterioro, contra quien lo declara. Con el acta adjunta sigue contando para el deterioro: califica el peor entre el estado del acta y el declarado en el alta, porque un acta que carga el concesionario y confirma un colega no borra un deterioro ya declarado (revisión de la PR #248). El escudo pide:
+  - **El acta adjunta con su huella** (`POST /bienes/reclamos/:id/constatacion` con `{ estadoConstatado, constatadaPor: { nombre, cargo }, fechaDeConstatacion, archivo: { tipo, contenido } }`): el PDF del acta (o el acuse) de constatación va al almacén (`subir`, SHA-256, COMPLIANCE) en el mismo paso que el estado que figura en ella (sin él, 422 `constatacion-incompleta`; después no se carga) y la constancia de quién constató según el acta (nombre y cargo en la AC, fecha de la constatación), con quién la cargó y cuándo, aparte de quién cargó el reclamo. Nada se llama «firma». La huella del PDF no se repite entre los reclamos de la misma empresa: se compara la calculada sobre lo recibido antes de subirlo (409; en la base, el trigger `huella_del_acta_unica_por_empresa`, con un candado por empresa y huella). En otra empresa la misma huella se acepta: global, otra empresa podría bloquear el escudo y el 409 le confirmaría que el PDF existe (revisión de la PR #248). Una sola por reclamo: un segundo intento, cambiarla (`PATCH …/constatacion`) o borrarla (`DELETE …/constatacion`) es 422 `reclamo-inmutable`; con el acta, el reclamo tampoco cambia de bien.
+  - **La confirmación de otra persona** (`POST /bienes/reclamos/:id/constatacion/confirmacion`): en un paso propio, una persona distinta de quien cargó el acta (si es la misma, 403 `separacion-de-funciones` y no cambia nada; la base también lo rechaza con el trigger `confirmacion_de_otra_persona`). Guarda quién confirmó y cuándo. Hasta entonces, `pendiente_de_constatacion` aunque tenga el acta.
+  - **Antes de subir nada**, en los tres pasos con archivo o sin él: el reclamo se busca con la empresa del usuario (nunca la del cuerpo) y se llama `exigir(usuario, "escribir", …)` con su empresa, línea y ramal (404 si es de otra empresa o de otro alcance; `cnrt`, 403); solo PDF (415) hasta `tamanoMaximoDeArchivo` (413).
+  - **D**: la carga, la confirmación y cada comunicación fehaciente de la huella del acta (`POST /bienes/reclamos/:id/constatacion/comunicaciones`, contrato 34.3, con la constancia de envío en PDF) se encadenan en la auditoría (`adjuntar-constatacion`, `confirmar-constatacion`, `comunicar-huella-de-la-constatacion`) y guardan la secuencia y la huella del registro. `POST /bienes/reclamos/:id/verificacion` lee los PDF con `almacen.leer` y compara el acta, la confirmación y las comunicaciones con los registros encadenados (`comprobarRegistro`, T1-182); dice qué comprobó y contra qué, y deja el resultado en la auditoría (`verificar-constatacion`).
+  - La `evaluacion` dice en qué se apoya la constatación (`constatacion.apoyo`: `sin_acta`, `acta_sin_confirmar` o `acta_confirmada`, con la huella) y no afirma una constatación que el sistema no comprobó: quién constató lo verifica una persona mirando el PDF. Los reclamos cargados antes de T1-175 no tienen acta: quedan pendientes (la migración `0010-constatacion-del-reclamo.sql` no inventa actas).
 - **Pendientes**: la clase de vía recibida (anexo III del PET) es la línea de base de las vías y todavía no está en el maestro; el escudo del 9.6.7 lo aprueba una persona (`requiere_humano`).
 
 ## Autorización
@@ -155,6 +161,11 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `POST /bienes/reclamos` | escribir `bienes.reclamo` | Alta de un reclamo de la AC sobre un bien (201 con `location`); 404 o 422 |
 | `GET /bienes/reclamos/:id` | leer `bienes.reclamo` | Un reclamo con su calificación; 404 si es de otro alcance |
 | `PATCH /bienes/reclamos/:id` | escribir `bienes.reclamo` | Cambio con `version`; otro bien tiene que estar en el alcance; 404, 409 o 422 |
+| `POST /bienes/reclamos/:id/constatacion` | escribir `bienes.reclamo` | Adjunta el acta de constatación de la AC con el estado que figura en ella y quién constató según el acta (201 con el reclamo); 403, 404, 409, 413, 415, 422, 502 o 503 |
+| `PATCH` y `DELETE /bienes/reclamos/:id/constatacion` | escribir `bienes.reclamo` | El acta no se cambia ni se borra: 422 `reclamo-inmutable` (403 o 404 antes) |
+| `POST /bienes/reclamos/:id/constatacion/confirmacion` | escribir `bienes.reclamo` | Confirma el escudo una persona distinta de quien cargó el acta (201 con el reclamo); 403, 404 o 422 |
+| `POST /bienes/reclamos/:id/constatacion/comunicaciones` | escribir `bienes.reclamo` | Registra la comunicación fehaciente de la huella del acta con su constancia de envío en PDF (201); 403, 404, 413, 415, 422, 502 o 503 |
+| `POST /bienes/reclamos/:id/verificacion` | leer `bienes.reclamo` | Lee los PDF del almacén y compara el acta, la confirmación y las comunicaciones con los registros encadenados en la auditoría; 404 si es de otro alcance |
 | `GET /bienes/inventario/:id/ocupacion` | leer `bienes.ocupacion` | Estado de ocupación del inmueble (`libre`, `ocupado` o `sin_relevar`) y sus ocupaciones visibles; 422 si no es un inmueble |
 
 ## Datos
@@ -177,6 +188,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - `bienes.actas_de_inventario_inicial` (T1-167): una por inventario (`un_acta_por_inventario`), con `empresa_id` y `linea` e índice por las dos, la huella del contenido, el PDF (`archivo_clave`, `archivo_version`, `archivo_huella`, `archivo_tamano`), las tres constancias de las partes (JSON), quién y cuándo, y la secuencia y la huella del registro de la auditoría. `bienes.comunicaciones_de_la_huella` (T1-167): medio (del 34.3), destinatarios (`cnrt`, `concedente`, `bcyl`, al menos uno), fecha de envío, las huellas del contenido y del acta, la constancia de envío (`constancia_clave`, `constancia_version`, `constancia_huella`, `constancia_tamano`), quién y cuándo, y el registro de la auditoría. En las dos, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
 - `bienes.bienes_de_informe_conjunto` (migración `0007-bienes-de-informe-conjunto.sql`, T1-133): cada bien de un informe cerrado con su `empresa_id` (claves foráneas compuestas al informe y al bien), la `linea` y la `clase` que tenía al cierre. No cambia ni se borra; la migración la completa con los informes ya cerrados. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
 - `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción, `estado_constatado` (opcional, de la escala) y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
+- `bienes.constataciones_de_reclamo` (migración `0010-constatacion-del-reclamo.sql`, T1-175): una por reclamo (`una_constatacion_por_reclamo`), con el estado que figura en el acta, nombre y cargo de quien constató según el acta, la fecha de la constatación, el PDF (`archivo_clave`, `archivo_version`, `archivo_huella` única entre los reclamos de la empresa (trigger `huella_del_acta_unica_por_empresa`), `archivo_tamano`), quién y cuándo, y el registro de la auditoría. `bienes.confirmaciones_de_constatacion`: una por constatación y por reclamo, quién y cuándo y el registro de la auditoría; la base exige que confirme otra persona. `bienes.comunicaciones_de_constatacion`: como las del inventario, con la huella del acta de constatación. Se autorizan a través del reclamo (no llevan empresa, línea ni ramal propios). En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`. El trigger `reclamo_datos_de_la_ac_inmutables` rechaza también cambiar el bien de un reclamo con acta.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
 - REQ-BIE-001 no pide fecha de conservación propia: ningún registro se borra y el inventario revierte al Estado con la concesión. Si un requisito de bienes la pide, su tabla lleva `conservar_hasta` como en `ambiente`.
 
@@ -427,5 +439,54 @@ Reservados: ninguno.
 ### `bienes.reclamo-modificado` · versión 1
 
 Lo publica cada cambio de un reclamo (REQ-BIE-007). Datos: los mismos de `bienes.reclamo-registrado` con los valores nuevos, más `cambios` (string[]: `bienId` o `descripcion`; la fecha, la referencia y el estado constatado no se cambian, y el bien solo en un reclamo sin constatación).
+
+Reservados: ninguno.
+
+### `bienes.constatacion-del-reclamo-adjuntada` · versión 1
+
+Lo publica la carga del acta de constatación de la AC en un reclamo (REQ-BIE-007; ADR 0017, A; T1-175). Lo lee REG (informes a la AC). Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `reclamoId` | string | Id del reclamo (`rac_…`) |
+| `constatacionId` | string | Id del acta de constatación (`cra_…`) |
+| `bienId` | string | El bien reclamado |
+| `empresaId` | string | Empresa del reclamo |
+| `linea` | string | Línea del bien |
+| `ramal` | string \| null | Ramal del bien |
+| `estadoConstatado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` | El estado que figura en el acta (lo cargó una persona mirando el PDF) |
+| `fechaDeConstatacion` | string | AAAA-MM-DD de la constatación que figura en el acta |
+| `huellaDelActa` | string | SHA-256 del PDF del acta de constatación |
+| `confirmada` | boolean | `false`: falta la confirmación de otra persona |
+| `calificacion` | string | La calificación que queda (contrato 9.6.7): sin confirmar, nunca `no_sancionable` |
+| `en` | string | Instante de la carga |
+| `autor` | string | `usuario:<id>` de quien la cargó |
+
+Reservados: ninguno.
+
+### `bienes.constatacion-del-reclamo-confirmada` · versión 1
+
+Lo publica la confirmación del escudo por una persona distinta de quien cargó el acta de constatación (REQ-BIE-007; T1-175). Lo lee REG. Datos: los mismos de `bienes.constatacion-del-reclamo-adjuntada`, con `confirmada: true`, la `calificacion` que queda (`no_sancionable` dentro de los 2 años sin deterioro), `en` (instante de la confirmación) y `autor` (quien confirmó).
+
+Reservados: ninguno.
+
+### `bienes.huella-de-la-constatacion-comunicada` · versión 1
+
+Lo publica el registro de la comunicación fehaciente de la huella del acta de constatación (REQ-BIE-007; contrato 34.3; ADR 0017, D; T1-175). Lo lee REG. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `comunicacionId` | string | Id de la comunicación (`ccc_…`) |
+| `reclamoId` | string | Id del reclamo |
+| `constatacionId` | string | Id del acta de constatación |
+| `empresaId` | string | Empresa del reclamo |
+| `linea` | string | Línea |
+| `ramal` | string \| null | Ramal |
+| `medio` | `carta_documento` \| `nota_con_cargo` \| `correo_electronico` | Medio fehaciente (contrato 34.3) |
+| `destinatarios` | string[] | `cnrt`, `concedente` o `bcyl` |
+| `fechaDeEnvio` | string | AAAA-MM-DD del envío |
+| `huellaDelActa` | string | SHA-256 del PDF del acta de constatación comunicada |
+| `registradaEn` | string | Instante del registro |
+| `autor` | string | `usuario:<id>` de quien la registró |
 
 Reservados: ninguno.

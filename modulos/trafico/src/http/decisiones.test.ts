@@ -61,14 +61,16 @@ const campos = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
 async function eventos(tipo: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>'decisionId' = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
 
 async function auditados(recurso: string) {
   const { rows } = await sql<{ accion: string; actor: string }>`
-    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(entorno.db);
+    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
+    entorno.dbDuena,
+  );
   return rows;
 }
 
@@ -604,5 +606,87 @@ describe("separación de funciones: la decisión y su comunicación a la AC son 
     // Fuera del alcance sigue siendo 404 aunque el cuerpo esté mal (contrato 7.2.10.2); el concesionario ve el 422.
     expect((await pedir(USUARIOS.subcontratista, "POST", DECISIONES, malformado)).statusCode).toBe(404);
     expect((await pedir(concesionarioDe(empresa), "POST", DECISIONES, invalidos)).statusCode).toBe(422);
+  });
+});
+
+// ADR 0011: la API atiende como crm_app, no como la dueña de la base. Cada ruta que escribe corre de punta a punta con
+// esa credencial (la del entorno) y se inspecciona con la dueña: la fila del módulo, la auditoría y el outbox, que
+// crm_app no puede leer.
+describe("las rutas que escriben corren con la credencial de la aplicación (crm_app)", () => {
+  async function filaDe(tabla: "decisiones_de_sistema" | "comunicaciones_de_sistema", id: string) {
+    const { rows } = await sql<Record<string, unknown>>`
+      select * from ${sql.table(`trafico.${tabla}`)} where id = ${id}`.execute(entorno.dbDuena);
+    return rows;
+  }
+
+  async function publicados(id: string) {
+    const { rows } = await sql<{ tipo: string }>`
+      select tipo from eventos.outbox where datos->>'decisionId' = ${id} order by seq`.execute(entorno.dbDuena);
+    return rows.map((r) => r.tipo);
+  }
+
+  it("REQ-PLA-004: el plugin y los casos de uso atienden como crm_app, no como la dueña de la base", async () => {
+    const { rows } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.db);
+    expect(rows).toEqual([{ rol: "crm_app" }]);
+    const { rows: duena } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.dbDuena);
+    // La dueña es el rol administrador de DATABASE_URL (`crearBaseDePrueba`).
+    expect(duena).toEqual([{ rol: new URL(entorno.base.url).username }]);
+  });
+
+  it("REQ-PLA-004: el alta escribe la decisión, la audita y publica el evento en la misma transacción", async () => {
+    const usuario = concesionarioDe("app-alta");
+    const decision = await crear(usuario);
+    expect(await filaDe("decisiones_de_sistema", decision.id)).toEqual([
+      expect.objectContaining({ empresa_id: "app-alta", linea: "belgrano", version: 1 }),
+    ]);
+    expect(await auditados(`trafico.decision-de-sistema/${decision.id}`)).toEqual([
+      { accion: "crear", actor: "usuario:u-app-alta" },
+    ]);
+    expect(await publicados(decision.id)).toEqual(["trafico.decision-del-sistema-registrada"]);
+  });
+
+  it("REQ-PLA-004: la edición cambia la decisión, la audita y publica el evento en la misma transacción", async () => {
+    const usuario = concesionarioDe("app-edicion");
+    const creada = await crear(usuario);
+    const respuesta = await pedir(usuario, "PATCH", `${DECISIONES}/${creada.id}`, {
+      version: 1,
+      decision: "mantener_bcyl",
+      decididaEl: "2026-12-10",
+    });
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    expect(await filaDe("decisiones_de_sistema", creada.id)).toEqual([
+      expect.objectContaining({ decision: "mantener_bcyl", version: 2 }),
+    ]);
+    expect(await auditados(`trafico.decision-de-sistema/${creada.id}`)).toEqual([
+      { accion: "crear", actor: "usuario:u-app-edicion" },
+      { accion: "modificar", actor: "usuario:u-app-edicion" },
+    ]);
+    expect(await publicados(creada.id)).toEqual([
+      "trafico.decision-del-sistema-registrada",
+      "trafico.decision-del-sistema-actualizada",
+    ]);
+  });
+
+  it("REQ-PLA-004: la comunicación a la AC guarda la comunicación, la audita y publica el evento en la misma transacción", async () => {
+    const usuario = concesionarioDe("app-comunicacion");
+    const decidida = await crear(usuario, { decision: "mantener_bcyl", decididaEl: "2026-12-10" });
+    const { respuesta, bytes } = await comunicar(usuario, decidida);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    const [comunicacion] = respuesta.json().comunicaciones;
+    expect(await filaDe("comunicaciones_de_sistema", comunicacion.id)).toEqual([
+      expect.objectContaining({
+        decision_id: decidida.id,
+        huella: huellaSha256(bytes),
+        referencia: "NO-2027-00001234-APN-CNRT",
+      }),
+    ]);
+    expect(await auditados(`trafico.decision-de-sistema/${decidida.id}`)).toEqual([
+      { accion: "crear", actor: "usuario:u-app-comunicacion" },
+      { accion: "comunicar", actor: "usuario:u-app-comunicacion" },
+    ]);
+    expect(await publicados(decidida.id)).toEqual([
+      "trafico.decision-del-sistema-registrada",
+      "trafico.sistema-comunicado-a-la-ac",
+    ]);
   });
 });

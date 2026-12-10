@@ -42,6 +42,13 @@ export {
   pasosNoAutorizadosExpuestos,
   registrarAccionLegalDePaso,
 } from "./condicionLegal.ts";
+export {
+  conformidadesDelInformeInicial,
+  type DependenciasDeConformidad,
+  huellaDeLasCorrecciones,
+  type PedidoDeConformidad,
+  registrarConformidadDeCorrecciones,
+} from "./conformidades.ts";
 export { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 export {
   afectarTramo,
