@@ -365,11 +365,27 @@ test("el operador elige Urquiza: el informe de carga pide y muestra solo lo de e
 // ---------------------------------------------------------------------------------------------------------------
 // La tira con situación (T1-170): GET /red/situaciones de la API de prueba y un ramal con tramos cortos (de menos de
 // 100 m) y un hueco. La tira no ensancha la página (WCAG 1.4.10: se desplaza dentro de su caja), los tramos no se pisan
-// y en el teléfono llegan al área táctil (WCAG 2.5.8), y el foco vuelve al tramo al cerrar la ficha (WCAG 2.4.3), también
-// si la fecha cambió con la ficha abierta (T1-169). Y los dos reintentos: el de la situación y el del dibujo del mapa.
+// y llegan al mínimo de los tokens (WCAG 2.5.8): el área táctil en el teléfono y 24 px en el escritorio (T1-254). El
+// foco vuelve al tramo al cerrar la ficha (WCAG 2.4.3), también si la fecha cambió con la ficha abierta (T1-169). Y los
+// dos reintentos: el de la situación y el del dibujo del mapa.
 
-/** El área táctil del design system (`--area-tactil`), que la tira exige en el teléfono. */
-const AREA_TACTIL_PX = 44;
+/** El piso de WCAG 2.2 (2.5.8, tamaño del objetivo AA): 24 × 24 px. Ningún token de la tira puede quedar por debajo. */
+const MINIMO_WCAG_PX = 24;
+/** El área táctil del estándar de UI (44 px), que la tira exige en el teléfono: el token no puede quedar por debajo. */
+const MINIMO_TACTIL_PX = 44;
+
+/**
+ * Lee en la página el valor calculado de un token de longitud (una propiedad personalizada de `:root`) en px. Así el e2e
+ * sigue al token si cambia y no a un número copiado; si el token no existe o no está en px, falla.
+ */
+async function tokenEnPx(page: Page, token: string): Promise<number> {
+  const valor = await page.evaluate(
+    (nombre) => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim(),
+    token,
+  );
+  expect(valor, `el token ${token} en px`).toMatch(/^\d+(\.\d+)?px$/);
+  return Number.parseFloat(valor);
+}
 
 /** Los tramos del ramal C6 de prueba, en el orden de la tira, con la situación que les da la API de prueba. */
 const TRAMOS_DE_C6 = [
@@ -394,7 +410,11 @@ async function abrirLaTiraDeC6(page: Page) {
   await expect(page.getByRole("heading", { name: "Ramal C6", level: 2 })).toBeVisible();
 }
 
-/** Los botones de los tramos no se pisan entre sí y, en el teléfono, cada uno llega al área táctil. */
+/**
+ * Los botones de los tramos no se pisan entre sí y cada uno llega, en ancho y en alto, al mínimo que dan los tokens: en
+ * el teléfono el área táctil (`--area-tactil`, no menos de 44 px) y en el escritorio el mínimo de la tira
+ * (`--red-tramo-minimo`, no menos de 24 px, WCAG 2.2 2.5.8).
+ */
 async function tramosTocables(page: Page) {
   const cajas: { x: number; width: number; height: number }[] = [];
   for (const boton of await botonesDeTramos(page).all()) {
@@ -409,11 +429,15 @@ async function tramosTocables(page: Page) {
     // Medio píxel de tolerancia por el redondeo de las fracciones de la grilla.
     if (anterior && actual) expect(anterior.x + anterior.width).toBeLessThanOrEqual(actual.x + 0.5);
   }
-  if (esTelefono(page)) {
-    for (const caja of cajas) {
-      expect(caja.width).toBeGreaterThanOrEqual(AREA_TACTIL_PX);
-      expect(caja.height).toBeGreaterThanOrEqual(AREA_TACTIL_PX);
-    }
+  const { token, piso } = esTelefono(page)
+    ? { token: "--area-tactil", piso: MINIMO_TACTIL_PX }
+    : { token: "--red-tramo-minimo", piso: MINIMO_WCAG_PX };
+  const minimo = await tokenEnPx(page, token);
+  // Un token achicado no tiene que pasar: el mínimo leído no baja del piso de cada ancho.
+  expect(minimo, `${token} no baja de ${piso} px`).toBeGreaterThanOrEqual(piso);
+  for (const caja of cajas) {
+    expect(caja.width).toBeGreaterThanOrEqual(minimo);
+    expect(caja.height).toBeGreaterThanOrEqual(minimo);
   }
 }
 
