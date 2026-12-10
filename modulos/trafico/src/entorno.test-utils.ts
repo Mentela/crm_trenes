@@ -4,7 +4,7 @@
 import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
-import { crearDb, descubrirFuentes, type Kysely, migrar } from "@crm/db";
+import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
@@ -64,7 +64,13 @@ export const AHORA = new Date("2027-01-15T10:00:00-03:00");
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api`. */
   db: Kysely<TablasDeTrafico>;
+  /**
+   * Conexión de la dueña de la base, solo para inspeccionar: el outbox (crm_app solo inserta en `eventos.outbox`) y,
+   * para no depender de lo que la aplicación lee, la auditoría. La aplicación nunca la usa.
+   */
+  dbDuena: Kysely<TablasDeTrafico>;
   dependencias: DependenciasDeTrafico;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
@@ -103,8 +109,13 @@ export async function prepararEntorno(): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
   const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "trafico"].includes(f.esquema));
-  await migrar(base.pool, fuentes);
-  const db = crearDb<TablasDeTrafico>(base.pool);
+  // Migra como crm_migrador, igual que en producción: crm_app tiene solo lo que le otorgan las migraciones.
+  await base.migrar(fuentes);
+  // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
+  // credencial, así un privilegio que falte en `trafico`, `auditoria` o `eventos` falla acá y no en producción.
+  const db = crearDb<TablasDeTrafico>(base.poolApp);
+  // La dueña de la base solo inspecciona (el outbox, que crm_app no lee, y la auditoría): nunca la usa la aplicación.
+  const dbDuena = crearDb<TablasDeTrafico>(base.pool);
 
   const emisor = await crearEmisorDePrueba();
   const dependencias: DependenciasDeTrafico = { db, almacen, reloj: relojFijo(AHORA) };
@@ -124,6 +135,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     app,
     token: (u) => emisor.tokenDe(u),

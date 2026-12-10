@@ -10,6 +10,73 @@ import { type EstadoDelPedido, mismoUsuario } from "./pedido.ts";
 /** Motivo de la falla cuando el archivo falta antes de vencer: el único con el que `listo` pasa a `fallido`. */
 export const MOTIVO_ARCHIVO_NO_DISPONIBLE = "archivo-no-disponible";
 
+/**
+ * Motivo de la falla cuando el pedido quedó `en-curso` más del tiempo máximo (T1-222): el proceso del worker murió en
+ * el último intento y ningún manejador lo pasó a `fallido`. Distinto de «venció el trabajo» y de «reintentos agotados»,
+ * que sí escribe el worker.
+ */
+export const MOTIVO_EN_CURSO_SIN_TERMINAR = "el trabajo no terminó en el tiempo máximo";
+
+const MINUTO_MS = 60 * 1000;
+const HORA_MS = 60 * MINUTO_MS;
+
+const DIA_MS = 24 * HORA_MS;
+
+/**
+ * Lo que puede pasar como mucho entre un intento del trabajo `exportacion.completa` y el siguiente (ADR 0016; el módulo
+ * no importa `apps/worker`, así que los números van escritos con su cita):
+ * - el vencimiento del trabajo, 6 h (`VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600` de
+ *   `apps/worker/src/exportacion/exportacionCompleta.ts`);
+ * - la espera hasta el reintento, con jitter: pg-boss 12.38.1 (`failJobs` en `dist/plans.js` y `dist/manager.js`)
+ *   espera `retryDelay * (2^n / 2 + 2^n / 2 * random())` segundos, con `n = retry_count + 1`. Con
+ *   `ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300` y dos reintentos, de 5 a 10 min antes del segundo intento y de 10 a 20 min
+ *   antes del tercero;
+ * - la detección del vencimiento: pg-boss revisa los trabajos activos vencidos cada `superviseIntervalSeconds`, 60 s por
+ *   omisión (`applyOpsConfig` en `dist/attorney.js`);
+ * - la cola: el worker toma de a un trabajo (`batchSize: 1` en `apps/worker/src/trabajos.ts`) y la política `exclusive`
+ *   es única por `singletonKey` (el pedido), así que un reintento ya cumplida su espera puede seguir en cola detrás de
+ *   los trabajos de otros pedidos, cada uno de hasta 6 h más su detección.
+ * 6 h 21 min es el piso sin cola. 13 h cubre un trabajo de otro pedido adelante en la cola (6 h + 1 min + 20 min + 6 h +
+ * 1 min = 12 h 22 min; plan/decisiones.md, aceptada por delegación, T1-222). La espera en cola no tiene cota: con dos o
+ * más trabajos adelante, ni este mínimo ni las 24 h por omisión alcanzan, y el barrido puede pasar a `fallido` un pedido
+ * al que le quedaba un reintento (queda escrito como límite conocido). Un tiempo máximo menor que 13 h se rechaza.
+ */
+export const TIEMPO_MINIMO_EN_CURSO_MS = 13 * HORA_MS;
+
+/**
+ * Tope del tiempo máximo: 30 días. Uno mayor dejaría un pedido trabado en `en-curso` más de un mes sin que nadie lo vea
+ * (casi seguro un error de unidades al configurarlo): se rechaza al armar la tarea.
+ */
+export const TIEMPO_TOPE_EN_CURSO_MS = 30 * DIA_MS;
+
+/**
+ * Tiempo máximo por omisión desde el último intento (`en_curso_en`) hasta que el barrido diario pasa el pedido a
+ * `fallido`: 24 h, sobre el mínimo de 13 h (`TIEMPO_MINIMO_EN_CURSO_MS`) para no marcar un pedido que todavía
+ * reintenta con hasta tres trabajos de otros pedidos adelante en la cola (6 h 21 min por trabajo).
+ */
+export const TIEMPO_MAXIMO_EN_CURSO_MS = 24 * HORA_MS;
+
+/**
+ * El tiempo máximo configurado: un número finito de milisegundos entre el mínimo (13 h) y el tope (30 días), ambos
+ * incluidos (si no, error al armarlo).
+ */
+export function validarTiempoMaximoEnCurso(valor: unknown): number {
+  if (
+    typeof valor !== "number" ||
+    !Number.isFinite(valor) ||
+    valor < TIEMPO_MINIMO_EN_CURSO_MS ||
+    valor > TIEMPO_TOPE_EN_CURSO_MS
+  ) {
+    throw new ErrorDeDominio({
+      codigo: "tiempo-maximo-invalido",
+      titulo: "El tiempo máximo de un pedido en curso es inválido",
+      estado: 500,
+      detalle: `El tiempo máximo en curso es un número de milisegundos entre ${TIEMPO_MINIMO_EN_CURSO_MS} (13 h: un intento dura hasta 6 h más la espera al siguiente, con jitter, y un trabajo de otro pedido en la cola) y ${TIEMPO_TOPE_EN_CURSO_MS} (30 días)`,
+    });
+  }
+  return valor;
+}
+
 /** Como los `check` de la tabla (0002-pedidos.sql): clave y versión hasta 1024, motivo de falla hasta 4000. */
 export const LARGO_MAXIMO_DE_CLAVE = 1024;
 export const LARGO_MAXIMO_DEL_MOTIVO_DE_FALLA = 4000;

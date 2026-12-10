@@ -3,7 +3,7 @@ id: T1-239
 titulo: Tráfico: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/trafico
-estado: lista
+estado: hecha
 depende: [T1-227]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -32,3 +32,15 @@ En `modulos/trafico`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea 107
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** porque depende de T1-227 (humana, sin integrar): T0-30 inst. 9 y ADR 0012 §1 («Ninguna tarea automática puede depender de una con `requiere_humano: true`»; si no se cumple, la tarea pasa a humana). Por su contenido sería automática: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228), y `modulos/trafico` no exige humana. Si Lorenzo acepta de forma expresa la excepción (dependencia solo en orden), puede volver a automática con una fila en `plan/decisiones.md`. No se toma hasta que T1-227 estén `hecha` en `desarrollo`: sus tests corren como `crm_app` y fallan sin esas migraciones. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada`.
+- Hecha (2026-12-10). Plan: (1) tests nuevos de REQ-PLA-004 que fallan con la credencial dueña; (2) `prepararEntorno` migra como `crm_migrador` y atiende como `crm_app`; (3) las inspecciones del outbox y la auditoría pasan a la dueña; (4) `pnpm verificar`.
+- `src/entorno.test-utils.ts`: `base.migrar(fuentes)` en vez de `migrar(base.pool, …)`; `db` (el del plugin y de `dependencias`) es `crearDb(base.poolApp)`; `dbDuena` (`base.pool`) queda expuesto aparte, con comentario, solo para inspeccionar (el outbox, que `crm_app` no lee, y la auditoría). No hay siembra de datos de red ni catálogos en este módulo.
+- Tests existentes sin cambiar asserts: en `src/http/decisiones.test.ts` los ayudantes `eventos` y `auditados`, y en `src/aplicacion/avisos.test.ts` `avisosDe`, inspeccionan con `entorno.dbDuena` (con `crm_app` fallaban con `permission denied for table outbox`). Ningún test se aflojó, salteó ni borró.
+- No faltó ningún privilegio: con las migraciones de `trafico` (0002, `otorgar_a_app`), `auditoria` (0003) y `eventos` (0002, de T1-227) las tres rutas escriben, auditan y publican como `crm_app`. Sin migración nueva ni `42501` nuevo.
+- Rutas que escriben y su test de punta a punta como `crm_app` (describe «las rutas que escriben corren con la credencial de la aplicación (crm_app)» en `src/http/decisiones.test.ts`, que comprueba con la dueña la fila del módulo, la auditoría y el evento en `eventos.outbox`):
+  - `POST /trafico/decisiones-de-sistema` → «REQ-PLA-004: el alta escribe la decisión, la audita y publica el evento en la misma transacción».
+  - `PATCH /trafico/decisiones-de-sistema/:id` → «REQ-PLA-004: la edición cambia la decisión, la audita y publica el evento en la misma transacción».
+  - `POST /trafico/decisiones-de-sistema/:id/comunicaciones` → «REQ-PLA-004: la comunicación a la AC guarda la comunicación, la audita y publica el evento en la misma transacción».
+  - Más «REQ-PLA-004: el plugin y los casos de uso atienden como crm_app, no como la dueña de la base» (`current_user`), para que volver a la credencial dueña rompa un test.
+- Los tests de `avisos.test.ts` (caso de uso del worker) también corren como `crm_app` y pasan; el worker de producción todavía no atiende como `crm_app` (T0-41), así que eso no lo prueba de punta a punta.
+- REQ-PLA-004 ya estaba `hecho`: no cambia. Patrón nuevo anotado en `docs/arquitectura.md` («Estrategia de tests»).
+- Verificación: `pnpm verificar` en verde (421 archivos, 4262 tests). Revisión: no hubo herramienta de subagentes en la sesión; se hizo la revisión del rol `revisor-codigo` sobre el diff a mano (se corrigieron comentarios que decían que `crm_app` no lee la auditoría: tiene SELECT en `auditoria.registro`).

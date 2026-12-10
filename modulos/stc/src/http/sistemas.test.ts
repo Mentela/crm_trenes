@@ -372,7 +372,7 @@ describe("avisos de vencimiento de la licencia", () => {
         senal: new AbortController().signal,
       });
     const enOutbox = async () =>
-      (await sql<{ n: number }>`select count(*)::int as n from eventos.outbox`.execute(entorno.db)).rows[0]?.n;
+      (await sql<{ n: number }>`select count(*)::int as n from eventos.outbox`.execute(entorno.dbDuena)).rows[0]?.n;
 
     await correr();
     expect(await eventos("stc.licencia-por-vencer", porVencer.id)).toEqual([

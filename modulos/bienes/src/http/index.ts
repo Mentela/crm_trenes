@@ -7,6 +7,7 @@ import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
+  adjuntarActaDeConstatacion,
   agregarFotos,
   type CambiosDeBien,
   type CambiosDeOcupacion,
@@ -16,6 +17,8 @@ import {
   capaDeBienes,
   cargarActaDelInventarioInicial,
   cerrarInformeConjunto,
+  comunicarHuellaDeLaConstatacion,
+  confirmarConstatacion,
   congelarInventarioInicial,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
@@ -57,7 +60,10 @@ import {
   type PedidoDeActa,
   type PedidoDeCierre,
   type PedidoDeComunicacion,
+  type PedidoDeComunicacionDeLaConstatacion,
   type PedidoDeCongelamiento,
+  type PedidoDeConstatacion,
+  rechazarCambioDeLaConstatacion,
   registrarBien,
   registrarComunicacionDeLaHuella,
   registrarObservacion,
@@ -65,6 +71,7 @@ import {
   registrarReclamo,
   registrarRelevamiento,
   tamanoMaximoDe,
+  verificarConstatacion,
   verificarInventarioInicial,
   versionesDeBien,
 } from "../aplicacion/index.ts";
@@ -91,11 +98,16 @@ import {
   erroresDeEscrituraDeReclamos,
   erroresDeLaCargaDelActa,
   erroresDeLaComunicacion,
+  erroresDeLaComunicacionDeLaConstatacion,
+  erroresDeLaConfirmacion,
+  erroresDeLaConstatacion,
   erroresDeLecturaDelInventario,
   erroresDeLecturaDeReclamos,
+  erroresDelCambioDeLaConstatacion,
   erroresDelCongelamiento,
   actaDelInventario as esquemaDeActa,
   comunicacionDeLaHuella as esquemaDeComunicacion,
+  comunicacionDeLaConstatacion as esquemaDeComunicacionDeLaConstatacion,
   lineaDeBaseDelBien as esquemaDeLineaDeBase,
   filtroDeInventarios,
   filtroDeReclamos,
@@ -106,7 +118,9 @@ import {
   pedidoDeActa,
   pedidoDeComunicacion,
   pedidoDeCongelamiento,
+  pedidoDeConstatacion,
   reclamo,
+  verificacionDeLaConstatacion,
   verificacionDelInventario,
 } from "./esquemasDeLineaDeBase.ts";
 import {
@@ -855,8 +869,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           summary: "Alta de un reclamo de la AC sobre un bien (REQ-BIE-007)",
           description:
             "Dentro de los 2 años desde la TdP, sobre un bien sin deterioro respecto del inventario inicial, queda " +
-            "«no sancionable» con la cita del contrato 9.6.7 si la AC constató el estado del bien " +
-            "(`estadoConstatado`); sin constatación queda «pendiente de constatación» (`pendiente_de_constatacion`).",
+            "«no sancionable» con la cita del contrato 9.6.7 solo con el acta de constatación de la AC adjunta con su " +
+            "huella y confirmada por otra persona (`…/constatacion` y `…/constatacion/confirmacion`); hasta entonces " +
+            "queda «pendiente de constatación» (`pendiente_de_constatacion`), aunque traiga `estadoConstatado`.",
           tags: TAGS_DE_LINEA_DE_BASE,
           body: nuevoReclamo,
           response: { 201: reclamo, ...erroresDeEscrituraDeReclamos },
@@ -898,6 +913,131 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         },
       },
       (request) => editarReclamo(dependencias, usuarioDe(request), request.params.id, request.body),
+    );
+
+    // T1-175 (ADR 0017, A + D): el acta de constatación de la AC en el reclamo, la confirmación de otra persona, la
+    // comunicación fehaciente de su huella y la verificación. Los PDF viajan en base64 dentro del JSON, como el acta del
+    // inventario: el cuerpo admite un archivo del tamaño máximo.
+    const CONSTATACION = `${RECLAMOS}/:id/constatacion`;
+
+    app.post<{ Params: { id: string }; Body: PdfsEnCuerpo<PedidoDeConstatacion, "archivo"> }>(
+      CONSTATACION,
+      {
+        config: { permiso: escribirReclamos },
+        bodyLimit: limiteDelPdf,
+        schema: {
+          summary:
+            "Adjunta el acta de constatación de la AC al reclamo, con el estado que figura en ella (REQ-BIE-007)",
+          description:
+            "ADR 0017 (A): el PDF del acta (o el acuse) de constatación va al almacén con su SHA-256, en el mismo paso " +
+            "que el estado constatado que figura en ella y la constancia de quién constató según el acta (nombre, " +
+            "cargo y fecha), con quién la cargó y cuándo. La huella no se repite entre reclamos (409). Se encadena en " +
+            "la auditoría (D). Una sola por reclamo; no se edita ni se borra. El reclamo sigue «pendiente de " +
+            "constatación» hasta que lo confirme otra persona.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          body: pedidoDeConstatacion,
+          response: { 201: reclamo, ...erroresDeLaConstatacion },
+        },
+      },
+      async (request, reply) => {
+        const { archivo, ...resto } = request.body;
+        const adjunta = await adjuntarActaDeConstatacion(dependencias, usuarioDe(request), request.params.id, {
+          ...resto,
+          archivo: pdfDesdeElCuerpo(archivo),
+        });
+        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(adjunta);
+      },
+    );
+
+    for (const metodo of ["PATCH", "DELETE"] as const) {
+      app.route<{ Params: { id: string } }>({
+        method: metodo,
+        url: CONSTATACION,
+        config: { permiso: escribirReclamos },
+        schema: {
+          summary: "El acta de constatación no se cambia ni se borra (REQ-BIE-007)",
+          description: "Contrato 9.6.7: siempre 422 `reclamo-inmutable`; para corregirla se carga otro reclamo.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { ...erroresDelCambioDeLaConstatacion },
+        },
+        handler: (request) => rechazarCambioDeLaConstatacion(dependencias, usuarioDe(request), request.params.id),
+      });
+    }
+
+    app.post<{ Params: { id: string } }>(
+      `${CONSTATACION}/confirmacion`,
+      {
+        config: { permiso: escribirReclamos },
+        schema: {
+          summary: "Confirma el escudo del 9.6.7 una persona distinta de quien cargó el acta (REQ-BIE-007)",
+          description:
+            "Separación de funciones: si confirma quien cargó el acta de constatación, 403 y no cambia nada. Con la " +
+            "confirmación, el reclamo dentro de los 2 años sin deterioro queda «no sancionable» con la cita del 9.6.7. " +
+            "Se encadena en la auditoría.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { 201: reclamo, ...erroresDeLaConfirmacion },
+        },
+      },
+      async (request, reply) => {
+        const confirmado = await confirmarConstatacion(dependencias, usuarioDe(request), request.params.id);
+        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(confirmado);
+      },
+    );
+
+    app.post<{
+      Params: { id: string };
+      Body: PdfsEnCuerpo<PedidoDeComunicacionDeLaConstatacion, "constanciaDeEnvio">;
+    }>(
+      `${CONSTATACION}/comunicaciones`,
+      {
+        config: { permiso: escribirReclamos },
+        bodyLimit: limiteDelPdf,
+        schema: {
+          summary: "Registra la comunicación fehaciente de la huella del acta de constatación (REQ-BIE-007)",
+          description:
+            "Contrato 34.3 y ADR 0017 (D): medio, destinatarios (CNRT, Concedente, BCyL), fecha de envío y la " +
+            "constancia de envío o recepción en PDF, que va al almacén con su huella. Se encadena en la auditoría con " +
+            "la huella del acta.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          body: pedidoDeComunicacion,
+          response: { 201: esquemaDeComunicacionDeLaConstatacion, ...erroresDeLaComunicacionDeLaConstatacion },
+        },
+      },
+      async (request, reply) => {
+        const { constanciaDeEnvio, ...resto } = request.body;
+        const comunicacion = await comunicarHuellaDeLaConstatacion(
+          dependencias,
+          usuarioDe(request),
+          request.params.id,
+          {
+            ...resto,
+            constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio),
+          },
+        );
+        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(comunicacion);
+      },
+    );
+
+    app.post<{ Params: { id: string } }>(
+      `${RECLAMOS}/:id/verificacion`,
+      {
+        config: { permiso: leerReclamos },
+        schema: {
+          summary: "Verifica el acta de constatación del reclamo contra el almacén y la auditoría (REQ-BIE-007)",
+          description:
+            "Lee el PDF del acta y las constancias de envío del almacén (que verifica su SHA-256) y compara el acta, la " +
+            "confirmación y cada comunicación con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
+            "comprobó y contra qué; quién constató lo verifica una persona mirando el PDF.",
+          tags: TAGS_DE_LINEA_DE_BASE,
+          params: parametroId,
+          response: { 200: verificacionDeLaConstatacion, ...erroresDeLecturaDeReclamos },
+        },
+      },
+      (request) => verificarConstatacion(dependencias, usuarioDe(request), request.params.id),
     );
   };
 }
