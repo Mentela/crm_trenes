@@ -1,10 +1,10 @@
 // Integración contra PostgreSQL real (base efímera de `pnpm infra`) y pg-boss real: cada test arma su base,
 // la migra con el arranque del worker y la borra al final.
-import { enTransaccion, type Kysely, sql } from "@crm/db";
+import { crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { publicar, type Suscriptor, type TablasDeEventos } from "@crm/eventos";
 import pino from "pino";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import type { Configuracion } from "./configuracion.ts";
 import { EsquemaDesactualizado } from "./esquema.ts";
 import type { TareaProgramada } from "./tareas.ts";
@@ -59,6 +59,40 @@ function senal() {
   let resolver!: () => void;
   const promesa = new Promise<void>((listo) => (resolver = listo));
   return { promesa, resolver };
+}
+
+type ConexionContada = {
+  pid: number;
+  backend_type: string;
+  application_name: string;
+  usename: string | null;
+  state: string | null;
+  query: string;
+};
+
+/**
+ * Conexiones de cliente que quedan en la base efímera del test, sin contar la de esta consulta (T1-242). Solo
+ * `client backend`: `pg_stat_activity` también lista con `datname` procesos de fondo del servidor (autovacuum,
+ * procesos paralelos de otra consulta), que no son conexiones del worker. Si el test falla, el mensaje del fallo
+ * lista qué filas contó, para distinguir una fuga del worker de un proceso ajeno.
+ */
+const detallesDelConteo = new Map<string, string>();
+
+async function conexionesAbiertas(base: BaseDePrueba): Promise<number> {
+  const { rows } = await base.pool.query<ConexionContada>(
+    `select pid, backend_type, application_name, usename, state, query from pg_stat_activity
+     where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'`,
+  );
+  // Un solo aviso por base, con el último conteo distinto de 0 (un `expect.poll` cuenta varias veces).
+  if (rows.length > 0 && !detallesDelConteo.has(base.nombre)) {
+    onTestFailed(({ task }) => {
+      for (const error of task.result?.errors ?? []) error.message += detallesDelConteo.get(base.nombre) ?? "";
+    });
+  }
+  if (rows.length > 0) {
+    detallesDelConteo.set(base.nombre, `\nConexiones contadas en ${base.nombre}:\n${JSON.stringify(rows, null, 2)}`);
+  }
+  return rows.length;
 }
 
 async function trabajosDe(base: BaseDePrueba, cola: string) {
@@ -274,6 +308,21 @@ describe("worker", () => {
     await worker.detener();
   });
 
+  it("REQ-PLA-003: el conteo de conexiones abiertas no esconde una conexión que abriría el worker", async () => {
+    const base = await nuevaBase();
+    // Como la abre el worker: un pool de @crm/db sobre la misma cadena de conexión.
+    const pool = crearPool({ url: base.url, max: 1 });
+    const conexion = await pool.connect();
+    try {
+      expect(await conexionesAbiertas(base)).toBe(1);
+    } finally {
+      conexion.release();
+      await pool.end();
+    }
+    // El servidor saca el proceso de pg_stat_activity cuando termina de cerrarlo, no cuando el cliente se va.
+    await expect.poll(() => conexionesAbiertas(base)).toBe(0);
+  });
+
   it("una señal en medio del arranque espera a que termine y cierra todo lo que abrió", async () => {
     const base = await nuevaBase();
     const worker = nuevoWorker(base);
@@ -282,9 +331,7 @@ describe("worker", () => {
     await arranque;
 
     // Sin conexiones del worker: borrar la base (afterEach) fallaría con 55006 si pg-boss o el pool siguieran.
-    const { rows } = await sql<{ conexiones: number }>`
-      select count(*)::int as conexiones from pg_stat_activity
-      where datname = current_database() and pid <> pg_backend_pid()`.execute(base.db);
+    const rows = [{ conexiones: await conexionesAbiertas(base) }];
     expect(rows).toEqual([{ conexiones: 0 }]);
     await expect(worker.iniciar()).rejects.toThrow(/deteniendo/);
   });
@@ -307,9 +354,7 @@ describe("arranque en producción", () => {
       "select schema_name as esquema from information_schema.schemata where schema_name in ('plataforma', 'eventos', 'pgboss')",
     );
     expect(rows).toEqual([]);
-    const conexiones = await base.pool.query<{ n: number }>(
-      "select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()",
-    );
+    const conexiones = { rows: [{ n: await conexionesAbiertas(base) }] };
     expect(conexiones.rows).toEqual([{ n: 0 }]);
   });
 
