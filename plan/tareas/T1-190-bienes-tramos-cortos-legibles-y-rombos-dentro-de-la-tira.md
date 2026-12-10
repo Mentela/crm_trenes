@@ -3,7 +3,7 @@ id: T1-190
 titulo: Bienes: tramos cortos con marca legible a 375 px, rombos dentro de la tira y ubicación por km sin reusar otro km
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-102]
 requisitos: []
 requiere_humano: false
@@ -34,3 +34,10 @@ Seguimientos de la revisión de la PR #202 (T1-102, integrada en `907d135`), uno
 
 - Creada por T1-186 (2026-12-01). Automática: depende solo de T1-102 (hecha). Las tareas humanas de bienes pendientes (T1-167, T1-175) no tocan la capa.
 - El e2e del rombo con un bien fuera de la concesión en la API de prueba es de `apps/web` (T1-191).
+- Hecha (2026-12-10, agente autónomo). Plan seguido: (1) test del ubicador con el puerto de RED y refactor de `capa.ts`; (2) tests de componente que miden la tira en px y cambio de `bienes.css`; (3) `pnpm verificar` y e2e.
+  - `src/aplicacion/capa.ts`: `ubicar` pasa a ser `crearUbicador(consultar)`, que guarda y devuelve solo `UbicacionDelTramo` (`{ dentro, tramo, situacion }`, con el tramo reducido a id y km). La consulta a RED sigue siendo una por tramo. Test: `src/aplicacion/capa.test.ts` (dos km del mismo tramo no comparten la progresiva ni la zona; extremos y fuera de la concesión se siguen preguntando).
+  - `src/web/bienes.css`: un tramo no baja de `--esp-4` (dos pasos de la punteada, el patrón más largo) y su `left` se acota con `clamp(0%, --desde, 100% - ancho)` para no salir de la tira. El rombo se acota con `clamp(--medio-rombo, --desde, 100% - --medio-rombo)`, con `--medio-rombo: --esp-2` (media diagonal del rombo girado: ≈7 px). El nombre accesible de la tira no cambia (lo arma `descripcionDelRamal` con los km).
+  - Tests de componente en `src/web/Capa.test.tsx` con `src/web/geometria.test-utils.ts`: jsdom no hace layout, así que el ayudante aplica `bienes.css` y los tokens de `@crm/ui` al elemento montado y evalúa `left` y `width` en px para una tira de 305 px (375) y de 890 px (1280), lo que mide en Chromium. En el navegador (Playwright, medición descartable) un tramo de 0,09 km en un ramal de 1000 km mide 16 px a los dos anchos y los rombos del km 0 y del último quedan a 1 px de los bordes, por dentro.
+  - Queda: dos tramos cortos contiguos pueden superponerse al ensancharse (la tabla sigue siendo la alternativa exacta). El tic de un bien en el km 0 o en el último sobresale medio borde de la tira (`.capa__bien`); no lo pedía la tarea.
+  - La revisión de `delta4c-dev:revision` se hizo en la misma sesión leyendo los roles de `agents/` (la sesión no tenía herramienta de subagentes).
+  - Verificación: `pnpm verificar` en verde (430 archivos, 4379 tests; límites y trazabilidad ok). e2e de bienes: 8/8 a 375 y 1280 (axe y sin scroll horizontal) con `--timeout=120000`, porque la máquina compartida estaba con carga 30–80 en 4 núcleos y el journey pasaba los 30 s también sin este cambio (probado con el `bienes.css` de `desarrollo`). e2e completo: 159 de 162; las 3 que fallaron son de `acceso.spec.ts` y `cuenta.spec.ts` (avisos flotantes, con tiempos), no tocan bienes, y al reintentarlas pasaron 3 de 4 corridas.
