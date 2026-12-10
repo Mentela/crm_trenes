@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
-import { TITULO_DEL_400, validarAlta } from "./esquema-del-aviso-de-prueba.ts";
+import { TITULO_DEL_400, validarAlta, validarLectura } from "./esquema-del-aviso-de-prueba.ts";
 import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 
 // API de sucesos de prueba para los e2e: atiende `/api/sucesos*` dentro del navegador de Playwright (page.route), como
@@ -494,31 +494,32 @@ export class ApiDeSucesosFalsa {
   /**
    * `POST /sucesos/:id/datos-reservados/lecturas` (T1-87; REQ-SUC-007 y REQ-SUC-024; Ley 25.326), en el orden de la
    * real: sin el rol `datos_reservados` en el token, 403 (el plugin de identidad, ADR 0004); el cuerpo pasa por
-   * `pedidoDeLectura` (400); el suceso tiene que existir (404); sin motivo, o con uno de más de 500 caracteres, 422
-   * (`validarMotivoDeLectura`). Lo leído va con `cache-control: no-store`, y las huellas, recalculadas del contenido.
+   * `pedidoDeLectura` (400), con la réplica del esquema y las opciones de Ajv de Fastify (`validarLectura`, T1-245); sin
+   * motivo, o con uno de más de 500 caracteres, 422 (`validarMotivoDeLectura`, que el caso de uso aplica antes de cargar
+   * el suceso); el suceso tiene que existir (404). Lo leído va con `cache-control: no-store`, y las huellas,
+   * recalculadas del contenido.
    */
-  private leerReservados(route: Route, id: string, autorizacion: string | null, cuerpo: unknown) {
+  private async leerReservados(route: Route, id: string, autorizacion: string | null, cuerpo: unknown) {
     if (!rolesDe(autorizacion).includes("datos_reservados")) {
       return problema(route, 403, "Acción no permitida", {
         codigo: "prohibido",
         detail: "No tenés permiso para esta acción",
       });
     }
-    const pedido = cuerpo as { motivo?: unknown } | null;
-    if (typeof pedido !== "object" || pedido === null || typeof pedido.motivo !== "string") {
-      return problema(route, 400, TITULO_DEL_400, {
-        errores: [{ campo: "motivo", mensaje: "must have required property 'motivo'" }],
-      });
+    const validado = await validarLectura(cuerpo);
+    if ("errores" in validado) {
+      return problema(route, 400, TITULO_DEL_400, { codigo: "validacion", errores: validado.errores });
     }
-    const s = this.sucesos.get(id);
-    if (!s) return problema(route, 404, "No existe el suceso");
-    const motivo = pedido.motivo.trim();
+    const motivo = validado.cuerpo.motivo.trim();
     if (!motivo || motivo.length > MOTIVO_MAXIMO) {
       return problema(route, 422, "Falta el motivo de la lectura", {
         codigo: "motivo-obligatorio",
         errores: [{ campo: "motivo", mensaje: `Motivo de la lectura, hasta ${MOTIVO_MAXIMO} caracteres` }],
       });
     }
+    const s = this.sucesos.get(id);
+    // El 404 de `sucesoAutorizado` en la real, con su título y su código.
+    if (!s) return problema(route, 404, "Suceso no encontrado", { codigo: "no-encontrado" });
     this.lecturas.push({ sucesoId: s.id, motivo });
     const r = s.reservados;
     const conHuella = <T extends { contenido: Record<string, unknown> }>(x: T) => ({

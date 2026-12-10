@@ -571,8 +571,9 @@ async function postDesdeLaPagina(page: Page, ruta: string, token: string, cuerpo
 test("REQ-SUC-024: con el rol de datos reservados, «Ver datos reservados» pide el motivo, muestra lo leído y no lo deja al ocultarlo ni en otro suceso", async ({
   page,
 }) => {
-  // Cuatro estados con axe en los dos temas, más el paso a otro suceso: más largo que los demás.
-  test.slow();
+  // Seis estados con axe en los dos temas (dos en el paso a otro suceso, T1-245): el triple del tiempo de `test.slow()`
+  // no alcanza con la máquina cargada (cada pasada de axe en los dos temas tarda unos 9 s), así que se le da 150 s.
+  test.setTimeout(150_000);
   const { api, token, primero, segundo } = await detalleConReservados(page, "proteccion-de-datos");
 
   // 1. Desde el tablero (la navegación queda dentro de la aplicación): el primer suceso.
@@ -690,12 +691,15 @@ test("REQ-SUC-024: con el rol de datos reservados, «Ver datos reservados» pide
   await expect(leidos).toHaveCount(0);
   await expect(principal(page)).not.toContainText("Persona Sintética");
   await expect(ver).toBeVisible();
+  // axe también en el suceso al que se pasó, sin nada leído (revisión de la PR #243, T1-245).
+  await accesibleEnLosDosTemas(page);
 
   // Y lo que se lee ahí es solo lo del segundo.
   await ver.click();
   await motivo.fill("Cruce con el otro suceso del ramal");
   await verLosDatos.click();
   await expect(personas.getByRole("heading", { level: 5 })).toHaveText(["Testigo: Persona Sintética C"]);
+  await accesibleEnLosDosTemas(page);
   await expect(principal(page)).not.toContainText("Persona Sintética A");
   expect(api.lecturas.map((l) => l.sucesoId)).toEqual([primero.id, primero.id, segundo.id]);
 
