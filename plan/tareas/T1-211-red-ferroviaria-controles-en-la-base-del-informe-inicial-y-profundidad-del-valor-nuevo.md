@@ -3,7 +3,7 @@ id: T1-211
 titulo: Red ferroviaria: la base rechaza relevamientos y cierres anteriores a la TdP y el valor nuevo tiene profundidad acotada
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: bloqueada
 depende: [T1-71, T1-210]
 requisitos: [REQ-RED-023]
 requiere_humano: true
@@ -34,3 +34,8 @@ Seguimientos de la revisión de la PR #215 (T1-71, integrada en `91b15b7`), sesi
 - Creada por T1-209 (2026-12-02). Humana: toca las discrepancias del informe inicial, que fijan la línea de base del escudo del contrato 9.6.7 (dato con efecto legal), y la regla del cierre anterior a la TdP está pendiente del asesor.
 - Si el asesor decide que el cierre o el relevamiento pueden ser anteriores a la TdP, la regla cambia en la aplicación y en el trigger a la vez.
 - Va después de T1-210 (`depende`): las dos tocan las migraciones y los casos de uso del informe inicial, y así no se pisan dos tareas humanas. Además da tiempo a que el asesor responda sobre la TdP antes de llevar ese límite a la base; si al tomarla la fila de «Pendientes de revisar» sigue abierta, el trigger replica igual el criterio conservador vigente en la aplicación.
+- **Bloqueada (2026-12-10, corrida autónoma sobre `origin/desarrollo` `7c22fb7`).** Se cumple la condición de corte del criterio de aceptación: tests existentes de la migración insertan filas que el control nuevo rechaza, y los tests no se aflojan (CLAUDE.md). Prueba de impacto: con una migración `0018` provisoria que agrega los dos triggers (relevamiento no anterior a la TdP ni sin inventario de la línea; cierre no anterior a la TdP ni a la última `relevado_el`), `vitest run modulos/red-ferroviaria/src/db/inventarioDeInicio.test.ts modulos/red-ferroviaria/src/db/conformidades.test.ts` da `5 failed | 3 passed (8)`:
+  - `src/db/inventarioDeInicio.test.ts`: `insertarDiscrepancia` usa `relevado_el = '2027-02-10'`, anterior a la `fecha_de_tdp` `2027-03-01` del inventario de `belgrano`, e inserta y cierra en `san-martin`, que no tiene inventario (su único INSERT falla a propósito por la huella). Caen «una corrección lleva el valor original y uno nuevo distinto…», «cerrado el informe inicial de la línea, la base rechaza…» y «una discrepancia asentada no se edita ni se borra».
+  - `src/db/conformidades.test.ts` (T1-210): `insertarDiscrepancia` inserta en `belgrano` y otras líneas sin ningún inventario de inicio. Caen «REQ-RED-022: la conformidad y lo que cubre no se editan ni se borran…» y «REQ-RED-023: una corrección tiene a lo sumo una conformidad…».
+  - Se descartó la migración provisoria: esta PR no lleva código del módulo. Tampoco se hizo la parte de la profundidad del `valorNuevo`, porque la tarea se bloquea entera.
+- **Para destrabarla** (decide una persona): o se autoriza ajustar los datos de prueba de esos dos archivos (insertar el inventario de inicio de cada línea con una TdP anterior al `relevado_el` y al `cerrado_el` que usan, sin cambiar lo que afirman), o se divide la tarea: la profundidad del `valorNuevo` (solo dominio, sin conflicto con tests existentes) por un lado, y los triggers por otro después del ajuste de los datos de prueba. La fila «Cierre o relevamiento del informe inicial de la red anterior a la TdP» de `plan/decisiones.md` («Pendientes de revisar») sigue abierta a esta fecha.
