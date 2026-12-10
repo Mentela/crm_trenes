@@ -3,7 +3,7 @@ id: T1-237
 titulo: STC: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/stc
-estado: lista
+estado: hecha
 depende: [T1-227]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -32,3 +32,17 @@ En `modulos/stc`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea 91 (`cr
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** porque STC es siempre humana (`CLAUDE.md`, «Nunca»; ADR 0012: «STC y boletines son todas humanas»). Depende de T1-227 (humana).
+- Plan (2026-12-10): (1) test nuevo `src/http/credencialDeLaAplicacion.test.ts` que falla mientras el entorno atiende como la dueña; (2) `prepararEntorno` con `crearDb(base.poolApp)` para el plugin y los casos de uso, y `dbDuena` aparte; (3) pasar a la dueña solo las inspecciones de los tests existentes que crm_app no puede leer; (4) `pnpm verificar`.
+- Hecho (2026-12-10):
+  - `src/entorno.test-utils.ts`: la base se sigue migrando como `crm_migrador` (`base.migrar`); `db` y `dependencias.db` (plugin y casos de uso) son ahora `crearDb<TablasDeStc>(base.poolApp)` (crm_app, como `apps/api/src/arranque.ts`). Se expone `dbDuena` (`crearDb(base.pool)`) con un comentario que dice por qué existe y que nunca se le pasa al plugin. STC no siembra datos de la red ni catálogos: no hizo falta sembrar nada con la dueña.
+  - Tests existentes: ningún assert cambió. Solo `sistemas.test.ts` («la tarea programada del worker…») contaba `eventos.outbox` con `entorno.db`; esa inspección pasa a `entorno.dbDuena` (crm_app no lee el outbox, 42501). Las demás inspecciones ya usaban `entorno.base.pool` (dueña).
+  - Ningún privilegio faltó: con T1-227 (`eventos/0002`, INSERT por columna en `eventos.outbox`) y los grants de `stc` (0002, 0003) y `auditoria` (0003), las 4 rutas escriben, auditan y publican como crm_app. No hubo migración nueva.
+  - Rutas que escriben y su test de punta a punta como crm_app (`src/http/credencialDeLaAplicacion.test.ts`; cada uno comprueba con la dueña la fila del módulo, el registro de auditoría y el evento en `eventos.outbox`, y que las tres filas tienen el mismo `xmin`, es decir, la misma transacción, REQ-PLA-004). Además siguen corriendo como crm_app los tests previos de cada ruta:
+    - `POST /stc/sistemas-conectados` → «REQ-PLA-004: POST /stc/sistemas-conectados como crm_app …»; antes, `sistemas.test.ts` «REQ-STC-002: guarda el sistema, la licencia…».
+    - `PATCH /stc/sistemas-conectados/:id` → «REQ-PLA-004: PATCH /stc/sistemas-conectados/:id como crm_app …»; antes, `sistemas.test.ts` «REQ-STC-002: cambiar la licencia queda auditado…».
+    - `POST /stc/sistemas-conectados/:id/renovaciones` → «REQ-PLA-004: POST …/renovaciones como crm_app …»; antes, `historial.test.ts` «REQ-STC-002: la renovación cargada un mes antes…».
+    - `PATCH /stc/sistemas-conectados/:id/renovaciones/:renovacionId` → «REQ-PLA-004: PATCH …/renovaciones/:renovacionId como crm_app …»; antes, `historial.test.ts` «REQ-STC-002: corregir la renovación queda auditado…».
+  - Un test más comprueba que `dependencias.db` atiende como `crm_app` y que no lee `eventos.outbox` (42501), para que el entorno no vuelva a la dueña sin que se note.
+  - Efecto lateral: los tests del worker de STC (`avisarVencimientosDeLicencias`, `tareas[0].manejar`) también reciben `entorno.db` y pasan como crm_app. La credencial del worker sigue sin decidir (Notas de T1-227: ADR pendiente); esto no la decide, solo muestra que la tarea de avisos de STC no necesita más que lo que ya tiene crm_app.
+  - Patrón nuevo anotado en `docs/arquitectura.md` (ejemplo: `entorno.test-utils.ts` y `credencialDeLaAplicacion.test.ts`). REQ-PLA-004 ya estaba `hecho`: no cambia.
+  - Verificación: `pnpm verificar` en verde (lint, tipos, límites, trazabilidad ok; 422 archivos, 4263 tests). Revisión: no había herramienta de subagentes en la sesión; se hizo la revisión con el rol de `revisor-codigo` en el mismo contexto, sin hallazgos críticos ni altos.
