@@ -1,6 +1,6 @@
 ---
 id: T1-276
-titulo: "Plan: deuda técnica de las PR #274 a #277"
+titulo: Plan: deuda técnica de las PR #274 a #277
 etapa: 1
 modulo: plan/tareas
 estado: hecha
