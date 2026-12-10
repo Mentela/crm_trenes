@@ -25,6 +25,7 @@ import {
 } from "../dominio/avance.ts";
 import type { EstadoDelPedido } from "../dominio/pedido.ts";
 import { marcarVencido, recursoDeAuditoria } from "./avance.ts";
+import { fallidoEnOrden } from "./fechas.ts";
 import { type DependenciasDeExportacion, exigirAdministracion } from "./pedidos.ts";
 
 /**
@@ -178,7 +179,9 @@ async function fallarPorArchivo(
   return enTransaccion(deps.db, async (trx) => {
     const fallido = await trx
       .updateTable("exportacion.pedidos")
-      .set({ estado: "fallido", motivo_de_falla: MOTIVO_ARCHIVO_NO_DISPONIBLE, fallido_en: ahora })
+      // 0005 (T1-184), `orden_fallido_tras_lo_anterior`: no antes de listo_en aunque el reloj de la API vaya atrás del
+      // del worker que lo entregó (T1-270).
+      .set({ estado: "fallido", motivo_de_falla: MOTIVO_ARCHIVO_NO_DISPONIBLE, fallido_en: fallidoEnOrden(ahora) })
       .where("id", "=", id)
       .where("estado", "=", "listo")
       .where("vence_el", ">", ahora)
