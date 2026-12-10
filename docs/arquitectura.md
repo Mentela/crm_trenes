@@ -292,6 +292,8 @@ Trazas y métricas (T0-14): [plataforma/observabilidad/src/observabilidad.ts](..
 | E2E          | Playwright                        | Journeys de cada módulo, a 375 y 1280 px                             | Compuerta (si se tocan pantallas) y CI |
 | Trazabilidad | `herramientas/trazabilidad.mjs`   | Todo requisito "hecho" tiene un test que lo nombra                   | CI                                     |
 
+Tests de rutas con la credencial de la aplicación (T1-239, [ADR 0011](adr/0011-roles-de-base-separados.md)): primer uso en [modulos/trafico/src/entorno.test-utils.ts](../modulos/trafico/src/entorno.test-utils.ts). `prepararEntorno` migra con `base.migrar(...)` (como `crm_migrador`), arma el plugin y los casos de uso con `crearDb(base.poolApp)` (como `crm_app`, igual que `apps/api`) y expone aparte `dbDuena` (`base.pool`) solo para sembrar e inspeccionar lo que la aplicación no lee (`eventos.outbox`). Cada ruta que escribe tiene un test de punta a punta que comprueba con la dueña la fila del módulo, la auditoría y el evento ([decisiones.test.ts](../modulos/trafico/src/http/decisiones.test.ts), «las rutas que escriben corren con la credencial de la aplicación»).
+
 ## Preguntas abiertas
 
 - País de alojamiento (Argentina o país adecuado para la Ley 25.326).
