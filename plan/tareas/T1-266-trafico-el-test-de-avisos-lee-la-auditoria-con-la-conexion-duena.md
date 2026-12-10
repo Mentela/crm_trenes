@@ -6,7 +6,7 @@ modulo: modulos/trafico
 estado: lista
 depende: [T1-239]
 requisitos: [REQ-TRA-002]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -31,5 +31,5 @@ En `origin/tarea/T1-239` (`7f92697`), `modulos/trafico/src/aplicacion/avisos.tes
 ## Notas
 
 - Creada por T1-264 (2026-12-10).
-- **Automática:** no toca ninguna línea de `expect` ni permisos; solo con qué conexión se inspecciona. Verificado en `origin/tarea/T1-239`: la línea 65 es el argumento de `.execute(` y el `expect` está en la línea 67.
-- Depende de T1-239, que es humana (T0-30, instrucción 9: las humanas son hojas). Se toma recién cuando T1-239 esté integrada y `hecha`, como T1-108, T1-122 y T1-198, automáticas que dependen de una humana ya hecha; hasta entonces no se puede tomar, porque `avisos.test.ts` en `origin/desarrollo` todavía no usa `dbDuena`. Si la revisión aplica la instrucción 9 al pie de la letra, pasa a humana sin cambiar el criterio.
+- **Humana** por dependencia: depende de T1-239, que es humana, y T0-30 (instrucción 9) dice que las humanas son hojas: ninguna automática depende de ellas. El cambio en sí no toca ninguna línea de `expect` ni permisos, solo con qué conexión se inspecciona (verificado en `origin/tarea/T1-239`: la línea 65 es el argumento de `.execute(` y el `expect` está en la 67); el criterio es el mismo que tendría como automática.
+- Se toma recién cuando T1-239 esté integrada y `hecha`: hasta entonces `avisos.test.ts` en `origin/desarrollo` no usa `dbDuena`. Si se prefiere, el mismo cambio se puede plegar en T1-239 antes de integrarla y esta tarea se cierra sin PR propia.
