@@ -1,0 +1,41 @@
+---
+id: T1-264
+titulo: Plan: seguimientos de las PR #236, #261, #262, #260 y #264
+etapa: 1
+modulo: plan/tareas
+estado: hecha
+depende: []
+requisitos: []
+requiere_humano: false
+---
+
+## Objetivo
+
+Cargar al plan los seguimientos que pidió la sesión de revisión del 2026-12-10, por delegación de Lorenzo, sobre las PR #236 (T1-61, `apps/api`, exportación completa), #261 (T1-222, `modulos/exportacion`, barrido de pedidos en curso), #262 (T1-242, `apps/worker`, conteo de conexiones), #260 (T1-231, `plataforma/informes`, permisos de `crm_app`) y #264 (T1-239, `modulos/trafico`, tests con la credencial de la aplicación). No toca código.
+
+## Criterio de aceptación
+
+- T1-261 (`apps/api`, humana, depende de T1-61 y T1-249): cierre de REQ-PLA-011. `apps/api/src/exportacionDePuntaAPunta.test.ts` levanta el worker con `DATABASE_URL_WORKER` de `crm_worker` (T1-250) y sin la URL dueña, con la API como `crm_app`, y REQ-PLA-011 pasa a `hecho`. Es la tarea a la que remite la viñeta de cierre de T1-61.
+- T1-262 (`apps/worker`, humana, depende de T1-242): los tests de la señal en medio del arranque y de las migraciones pendientes esperan con `expect.poll` a que el servidor cierre las conexiones antes de exigir 0, como el de la línea 323 de `worker.test.ts`.
+- T1-263 (`modulos/exportacion`, humana, depende de T1-222, T1-248 y T1-249): el barrido de vencimiento no pasa a `fallido` un pedido cuyo trabajo `exportacion.completa` sigue `created`, `retry` o `active` en pg-boss, por un puerto del módulo que inyecta `apps/worker`; el SELECT en `pgboss` queda como prerequisito de T1-248.
+- T1-265 (`plataforma/informes`, humana, depende de T1-231): catálogo de permisos del esquema `informes` en lista cerrada con `aclexplode` para `crm_app` y `PUBLIC` (MAINTAIN incluido) y migración que revoca EXECUTE a `PUBLIC` en `informes.rechazar_cambio_de_emitido()`.
+- T1-266 (`modulos/trafico`, automática, depende de T1-239): la inspección de `auditoria.registro` de `avisos.test.ts` pasa a `entorno.dbDuena`, sin tocar ningún `expect`.
+- En Notas, la guía para cuando una ruta escriba en la red (la nota de red de T1-230), sin tarea nueva: hoy no hay ninguna que escriba en la red.
+- `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
+
+## Fuentes
+
+- Revisiones del 2026-12-10 de las PR #236 (T1-61), #261 (T1-222), #262 (T1-242), #260 (T1-231) y #264 (T1-239); regla de delegación de Lorenzo (`plan/decisiones.md`).
+- Verificado contra `origin/desarrollo` (`fee385c`): `apps/worker/src/worker.test.ts`, `apps/worker/src/registro.ts`, `apps/worker/src/tareas.ts`, `apps/worker/src/exportacion/exportacionCompleta.ts`, `plataforma/eventos/src/permisos.test.ts`, `plataforma/auditoria/src/auditoria.test.ts`, `plataforma/db/src/lecturaDeExportacion.test.ts`, `plan/requisitos/PLA.md`, `docs/adr/0018-rol-de-base-del-worker-y-esquema-de-pg-boss.md` y las tareas T1-230, T1-248, T1-249 y T1-250; contra `origin/tarea/T1-61` (`ff8e171`), `origin/tarea/T1-222` (`5b302bc`), `origin/tarea/T1-231` (`601635f`) y `origin/tarea/T1-239` (`7f92697`): los archivos que cita cada tarea nueva; pg-boss 12.38.1 en `node_modules` (`dist/plans.js`, `dist/manager.js`, `dist/index.js`).
+
+## Notas
+
+- Creada el 2026-12-10; `hecha` al integrarse. Ids T1-251 a T1-260 reservados por otras PR (T1-251 a T1-254 en `origin/tarea/T1-251`, T1-255 a T1-259 en `origin/tarea/T1-255`, T1-260 en `origin/tarea/T1-260`): no se usan. T1-264 es esta tarea; las nuevas son T1-261 a T1-263, T1-265 y T1-266.
+- **Nota de red, guía para tareas futuras** (de las Notas y el criterio de T1-230, línea 28): `crm_app` solo lee la red (`plataforma/red`, `select` y `usage`, T1-230). Cuando una ruta de la API monte una escritura de la red (`darDeAltaRamal`, `registrarEje`, `registrarPuntoFijo`, `registrarEstacion` o las bajas de `plataforma/red/src/escritura.ts`), su tarea abre la de `plataforma/red` que otorga a `crm_app` INSERT y UPDATE en esas tablas (UPDATE por `cerrarUltimaVersion` en las versionadas) e INSERT en `red.calibracion` (por los triggers `calibrar_eje` y `calibrar_punto_fijo`, que corren con los derechos de quien inserta), con su test. Hoy no hay ninguna: en las tareas de `plan/tareas/` que no están `hechas`, la búsqueda de `darDeAltaRamal`, `registrarEje`, `registrarPuntoFijo`, `registrarEstacion` y `escritura.ts` solo encuentra T1-230, que dice que nada las monta; las otras que nombran tablas de `red` (T1-232, T1-233 y T1-236) solo leen.
+- Decisiones que se reflejan en las tareas:
+  - **T1-261 en `apps/api`:** el archivo a tocar vive en `apps/api` (un módulo por tarea), no en `modulos/exportacion`.
+  - **T1-263 con la inyección en `apps/worker`:** los precedentes (T1-135 y T1-136, T1-217 y T1-218, T1-27) separan la implementación del puerto en la app; la sesión de revisión la dejó dentro de T1-263, acotada al adaptador y a la entrada `exportacion` de `registro.ts`, porque el puerto es obligatorio y separarlo dejaría el worker sin `exportacion.vencer-pedidos` entre PR. El motivo y el corte posible quedan en sus Notas. El grant en `pgboss` no va en T1-263 (es de `plataforma/eventos`, T1-248): queda como prerequisito comprobado por un test.
+  - **T1-265 y el patrón de lista cerrada:** en `desarrollo` no hay un test de `plataforma/eventos` con `aclexplode` (el de T1-227 usa `has_*_privilege`; el conjunto exacto con `aclexplode` es un criterio de T1-248 sin hacer). T1-265 cita las consultas con `aclexplode` que sí existen (`auditoria.test.ts` y `lecturaDeExportacion.test.ts`).
+  - **T1-266 automática con dependencia humana:** no toca `expect` ni permisos (verificado: la línea 65 es el argumento de `.execute(`, el `expect` está en la 67). Depende de T1-239 (humana) y se toma recién con T1-239 `hecha`; lo explica en sus Notas.
+- Humanas: T1-261, T1-262, T1-263 y T1-265 (dependen de humanas, cambian `expect` existentes o permisos de la base). Ninguna automática depende de ellas.
+- No toca código, archivos de control, `plan/decisiones.md` ni `docs/fuentes/`.
