@@ -6,7 +6,7 @@ modulo: modulos/sucesos
 estado: lista
 depende: [T1-153, T1-154]
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -34,3 +34,4 @@ Web (`src/web/PlanDeRespuesta.tsx`):
 
 - Ajustada por T1-150 (2026-12-01, revisión de la PR #171): las versiones se ordenan por `vigente_desde` (la tabla no tiene `fecha`) y depende también de T1-153 (mismo criterio de «Ver más» y foco, mismo módulo).
 - Creada por T1-150 (2026-12-01), segunda mitad del seguimiento de las pantallas de expediente y plan (la primera es T1-154, de la que depende para no pisarse en `src/web/sucesos.css` y en el mismo módulo).
+- **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** pasa a `requiere_humano: true` porque depende de T1-153, que pasó a humana al depender de T1-142 (humana por el plazo del registro semestral). Instrucción 9 de T0-30 y ADR 0012 (consecuencias). No depende de esta ninguna otra tarea.

@@ -6,7 +6,7 @@ modulo: apps/worker
 estado: lista
 depende: [T1-142, T1-274]
 requisitos: [REQ-SUC-014]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -29,4 +29,5 @@ El reloj de remisión del registro semestral (`crearTareaDeRemisionDelRegistro`,
 
 - Creada por T1-174 (2026-12-01). Depende de T1-142 (automática) porque cambia el plazo por omisión y la unidad: la configuración se lee con la forma que deje esa tarea.
 - La API tampoco expone `registroSemestral` (`apps/api/src/configuracionDeLosModulos.ts`) y muestra el mismo reloj en el registro semestral (`modulos/sucesos/src/aplicacion/parteYRegistro.ts`): si se configura solo en el worker, el aviso y la pantalla pueden diferir. Exponerlo en la API es otra tarea (`apps/api`), con las mismas variables.
-- **Ajuste de T1-264 (2026-12-10, sesión de revisión por delegación de Lorenzo):** la API lee las mismas variables en T1-271 (`apps/api`, humana), que reemplaza la frase «Exponerlo en la API es otra tarea» de la nota anterior. Para que la API y el worker no calculen plazos distintos, la lectura y la validación de las dos variables pasan a `modulos/sucesos` (T1-274, automática) y esta tarea la usa en lugar de escribir la suya: suma T1-274 a `depende` y cambian las dos primeras viñetas del criterio (los nombres de las variables quedan fijos). Ninguna automática depende de una humana: T1-271 depende de esta, no al revés.
+- **Ajuste de T1-264 (2026-12-10, sesión de revisión por delegación de Lorenzo):** la API lee las mismas variables en T1-271 (`apps/api`, humana), que reemplaza la frase «Exponerlo en la API es otra tarea» de la nota anterior. Para que la API y el worker no calculen plazos distintos, la lectura y la validación de las dos variables pasan a `modulos/sucesos` (T1-274, automática) y esta tarea la usa en lugar de escribir la suya: suma T1-274 a `depende` y cambian las dos primeras viñetas del criterio (los nombres de las variables quedan fijos). Ninguna automática depende de una humana: T1-271 depende de esta, no al revés. (Lo de «automática» lo reemplaza la nota siguiente.)
+- **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** pasa a `requiere_humano: true`, como T1-271. Depende de T1-142 y T1-274, que pasaron a humanas (T1-142 cambia `expect` existentes de `modulos/sucesos/src/http/parteYRegistro.test.ts` al contar el plazo en días hábiles), y por el ADR 0012 (consecuencias) y la instrucción 9 de T0-30 la que depende de una humana es humana. De esta depende solo T1-271 (humana). La unidad del plazo queda «a validar con el asesor» (`plan/handoff-cierre.md`, sección b, en la PR #268).

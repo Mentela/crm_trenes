@@ -6,7 +6,7 @@ modulo: modulos/sucesos
 estado: lista
 depende: [T1-142]
 requisitos: [REQ-SUC-014]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -36,5 +36,6 @@ Parte de `modulos/sucesos` del seguimiento «plazo del registro semestral en la 
 - Creada por T1-264 (2026-12-10), al separar de T1-271 lo que toca `modulos/sucesos`.
 - **Por qué en el módulo y no en un paquete de `plataforma`:** la regla (qué es un plazo válido, que el aviso sea menor que el plazo, la unidad que deje T1-142) es del dominio de sucesos; las apps solo pasan el entorno. Es el patrón de `@crm/archivos` (`configuracionDesdeEntorno`, que la API importa en `apps/api/src/configuracionDeLosModulos.ts`, líneas 5 a 10), aplicado a un módulo. Si la revisión lo ve como decisión de arquitectura (la interfaz de los módulos, ADR 0010), se escribe el ADR `Propuesta` y la tarea pasa a `bloqueada`.
 - Ajustada por la revisión de la PR de T1-264 (2026-12-10): el valor de retorno es la forma de `Concesion.registroSemestral` (`{ diasParaRemitir, avisoDiasAntes }`), no un `plazo`; se fijan las unidades, cómo se valida el aviso contra el plazo y un test que fija la unidad.
-- **Automática:** solo agrega una función y sus tests; no cambia `expect` existentes ni depende de humanas (T1-142 es automática). Dependen de ella T1-177 (automática) y T1-271 (humana).
+- ~~**Automática:** solo agrega una función y sus tests; no cambia `expect` existentes ni depende de humanas (T1-142 es automática). Dependen de ella T1-177 (automática) y T1-271 (humana).~~ Reemplazada por la nota siguiente.
 - Las variables no se documentan en `.env.example` (archivo de control): quedan en la sección c del handoff (en la PR #268), con las otras `CONCESION_*`.
+- **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** pasa a `requiere_humano: true`. T1-142 pasó a humana (contar el plazo en días hábiles cambia `expect` de `src/http/parteYRegistro.test.ts`, líneas 470 y 491), y por el ADR 0012 (consecuencias) y la instrucción 9 de T0-30 una tarea que depende de una humana es humana. Dependen de esta T1-177 y T1-271, las dos humanas. La unidad de `CONCESION_REGISTRO_DIAS_PARA_REMITIR` sigue a la de T1-142 y queda «a validar con el asesor» (`plan/handoff-cierre.md`, sección b, en la PR #268).

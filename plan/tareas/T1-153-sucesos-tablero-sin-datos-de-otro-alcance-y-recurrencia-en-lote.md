@@ -6,7 +6,7 @@ modulo: modulos/sucesos
 estado: lista
 depende: [T1-38, T1-142, T1-156]
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -38,3 +38,4 @@ API (`src/aplicacion/tablero.ts`, `src/http/tablero.ts`, `src/http/esquemasDelTa
 
 - Ajustada por T1-150 (2026-12-01, revisión de la PR #171): la recurrencia en lote filtra por el alcance del usuario, con test; el refresco de la primera página va en una consulta aparte (sin `refetchPage` ni `maxPages`).
 - Creada por T1-150 (2026-12-01). Depende de T1-142 (cambia el criterio y el límite de la recurrencia, en el mismo módulo) y de T1-156 (`avisoDesde` en `RelojDePlazo`).
+- **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** pasa a `requiere_humano: true`. Depende de T1-142 por el criterio y el límite de la recurrencia, y T1-142 pasó a humana (su plazo del registro semestral en días hábiles cambia `expect` existentes). Por la instrucción 9 de T0-30 y el ADR 0012 (consecuencias), ninguna automática depende de una humana. Alternativa que no se tomó, para quien revise: separar de T1-142 el plazo del registro en una tarea humana aparte y dejar T1-142 (recurrencia, fila al corte y parte) y esta automáticas; la revisión pidió que T1-142 entera pase a humana.
