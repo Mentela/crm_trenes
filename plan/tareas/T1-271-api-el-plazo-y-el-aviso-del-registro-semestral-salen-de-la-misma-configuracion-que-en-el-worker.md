@@ -4,7 +4,7 @@ titulo: API: el plazo y el aviso de la remisión del registro semestral salen de
 etapa: 1
 modulo: apps/api
 estado: lista
-depende: [T1-177, T1-274]
+depende: [T1-177, T1-274, T1-275]
 requisitos: [REQ-SUC-014]
 requiere_humano: true
 ---
@@ -34,3 +34,4 @@ Seguimiento de la sesión de revisión del 2026-12-10, por delegación de Lorenz
 - **Un módulo por tarea:** hoy el parseo no existe en ningún lado (T1-177 está `lista`). Para no duplicarlo entre `apps/api` y `apps/worker`, la lectura y la validación van a `modulos/sucesos` (T1-274, otro módulo, por eso se dividió) y T1-177 se ajustó para usarla (Ajuste de T1-264 en sus Notas). Mover un parseo ya escrito en `apps/worker` habría tocado dos apps en una tarea.
 - **Humana:** cambia la configuración de arranque de la API (dos variables nuevas que, inválidas, impiden arrancar, también en producción) y fija un plazo con multa. Por la instrucción 9 de T0-30, ninguna tarea automática depende de ella; sus dependencias (T1-177 y T1-274) son automáticas, lo que la regla permite. (Reemplazado por la nota siguiente: ahora son humanas.)
 - **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** T1-142, T1-274 y T1-177 pasaron a humanas (T1-142 cambia `expect` existentes al contar el plazo en días hábiles), coherente con esta. La regla sigue cumplida: de esta no depende ninguna automática. La unidad del plazo (días hábiles o corridos) queda «a validar con el asesor» (`plan/handoff-cierre.md`, sección b, en la PR #268).
+- **Ajuste de la revisión de la PR #265 sobre 0810d8b (2026-12-10), por delegación de Lorenzo:** suma T1-275 a `depende` (el plazo del registro semestral en días hábiles, separado de T1-142 en una tarea humana propia; T1-274 y T1-177 dependen de ella). Sigue humana y la regla sigue cumplida: de esta no depende ninguna tarea.
