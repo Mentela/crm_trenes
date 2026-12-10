@@ -18,6 +18,15 @@ const insertarInventario = (linea: string, huella = HUELLA) =>
     [linea, huella],
   );
 
+// El inventario de inicio de una línea, si todavía no lo tiene: la base exige el de la línea antes de asentar una
+// discrepancia o cerrar su informe inicial (REQ-RED-023; contrato 6.1.1 y 6.3.5).
+const asegurarInventario = (linea: string, fechaDeTdP = "2027-03-01") =>
+  base.poolApp.query(
+    `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
+     values ($1, $2, 'Acta TdP 1/2027', '{"elementos": []}', $3, 'usuario:x') on conflict (linea) do nothing`,
+    [linea, fechaDeTdP, HUELLA],
+  );
+
 const insertarDiscrepancia = (linea: string, valores: Record<string, unknown> = {}) => {
   const v = {
     tipo: "correccion",
@@ -25,14 +34,15 @@ const insertarDiscrepancia = (linea: string, valores: Record<string, unknown> = 
     valorOriginal: '"barrera-manual"',
     valorNuevo: '"senalizacion-pasiva"',
     observacion: null,
+    relevadoEl: "2027-03-10",
     ...valores,
   };
   return base.poolApp.query(
     `insert into red_ferroviaria.discrepancias_del_informe_inicial
             (linea, elemento_tipo, elemento_id, ramal, km_desde, km_hasta, tipo, atributo, valor_original, valor_nuevo,
              observacion, relevado_el, acta, fotos, autor)
-     values ($1, 'paso-a-nivel', 1, 'c', 1.5, 1.5, $2, $3, $4, $5, $6, '2027-02-10', 'Acta 3', '[]', 'usuario:x')`,
-    [linea, v.tipo, v.atributo, v.valorOriginal, v.valorNuevo, v.observacion],
+     values ($1, 'paso-a-nivel', 1, 'c', 1.5, 1.5, $2, $3, $4, $5, $6, $7, 'Acta 3', '[]', 'usuario:x')`,
+    [linea, v.tipo, v.atributo, v.valorOriginal, v.valorNuevo, v.observacion, v.relevadoEl],
   );
 };
 
@@ -80,6 +90,10 @@ describe("inventarios de inicio", () => {
 });
 
 describe("discrepancias del informe inicial", () => {
+  beforeAll(async () => {
+    for (const linea of ["belgrano", "san-martin", "urquiza"]) await asegurarInventario(linea);
+  });
+
   it("REQ-RED-023: una corrección lleva el valor original y uno nuevo distinto; una observación, su texto", async () => {
     await expect(insertarDiscrepancia("belgrano")).resolves.toBeTruthy();
     await expect(insertarDiscrepancia("belgrano", { valorNuevo: '"barrera-manual"' })).rejects.toMatchObject({
@@ -104,7 +118,7 @@ describe("discrepancias del informe inicial", () => {
     await expect(insertarDiscrepancia("san-martin")).resolves.toBeTruthy();
     await base.poolApp.query(
       `insert into red_ferroviaria.cierres_del_informe_inicial (linea, cerrado_el, acta, autor)
-       values ('san-martin', '2027-02-28', 'Acta de cierre 1', 'usuario:x')`,
+       values ('san-martin', '2027-03-20', 'Acta de cierre 1', 'usuario:x')`,
     );
     await expect(insertarDiscrepancia("san-martin")).rejects.toMatchObject({
       code: "23001",
@@ -133,5 +147,48 @@ describe("discrepancias del informe inicial", () => {
     await expect(
       base.poolApp.query("delete from red_ferroviaria.discrepancias_del_informe_inicial"),
     ).rejects.toBeTruthy();
+  });
+});
+
+describe("relevamiento y cierre del informe inicial desde la TdP", () => {
+  const cerrar = (linea: string, cerradoEl: string) =>
+    base.poolApp.query(
+      `insert into red_ferroviaria.cierres_del_informe_inicial (linea, cerrado_el, acta, autor)
+       values ($1, $2, 'Acta de cierre 2', 'usuario:x')`,
+      [linea, cerradoEl],
+    );
+
+  it("REQ-RED-023: la base rechaza una discrepancia relevada antes de la TdP de la línea; desde la TdP la admite", async () => {
+    await asegurarInventario("tdp-relevamiento", "2027-04-01");
+    await expect(insertarDiscrepancia("tdp-relevamiento", { relevadoEl: "2027-03-31" })).rejects.toMatchObject({
+      code: "23001",
+      message: expect.stringContaining("anterior a la TdP"),
+    });
+    await expect(insertarDiscrepancia("tdp-relevamiento", { relevadoEl: "2027-04-01" })).resolves.toBeTruthy();
+  });
+
+  it("REQ-RED-023: la base rechaza una discrepancia de una línea sin inventario de inicio", async () => {
+    await expect(insertarDiscrepancia("tdp-sin-inventario")).rejects.toMatchObject({
+      code: "23001",
+      message: expect.stringContaining("sin inventario de inicio"),
+    });
+    await expect(cerrar("tdp-sin-inventario", "2027-05-01")).rejects.toMatchObject({
+      code: "23001",
+      message: expect.stringContaining("sin inventario de inicio"),
+    });
+  });
+
+  it("REQ-RED-023: la base rechaza un cierre anterior a la TdP o a la última discrepancia relevada de la línea", async () => {
+    await asegurarInventario("tdp-cierre", "2027-04-01");
+    await expect(cerrar("tdp-cierre", "2027-03-31")).rejects.toMatchObject({
+      code: "23001",
+      message: expect.stringContaining("anterior a la TdP"),
+    });
+    await insertarDiscrepancia("tdp-cierre", { relevadoEl: "2027-04-15" });
+    await expect(cerrar("tdp-cierre", "2027-04-14")).rejects.toMatchObject({
+      code: "23001",
+      message: expect.stringContaining("anterior a la última discrepancia relevada"),
+    });
+    await expect(cerrar("tdp-cierre", "2027-04-15")).resolves.toBeTruthy();
   });
 });
