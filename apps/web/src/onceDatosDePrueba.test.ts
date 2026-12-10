@@ -16,7 +16,7 @@ import type { Page, Route } from "@playwright/test";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApiDeSucesosFalsa } from "../e2e/api-sucesos-falsa.ts";
-import { ESQUEMA_DEL_ALTA } from "../e2e/esquema-del-aviso-de-prueba.ts";
+import { ESQUEMA_DE_LA_LECTURA, ESQUEMA_DEL_ALTA } from "../e2e/esquema-del-aviso-de-prueba.ts";
 
 const TOKEN_DE_PRUEBA = "token-del-e2e";
 
@@ -75,6 +75,8 @@ let app: FastifyInstance;
 let emisor: EmisorDePrueba;
 /** El esquema del cuerpo de `POST /sucesos` tal como lo registra el plugin real (el módulo no lo publica por un export). */
 let esquemaReal: Record<string, unknown> | undefined;
+/** El de `POST /sucesos/:id/datos-reservados/lecturas` (`pedidoDeLectura` del módulo), tomado de la misma forma. */
+let esquemaRealDeLaLectura: Record<string, unknown> | undefined;
 
 beforeAll(async () => {
   base = await crearBaseDePrueba();
@@ -92,12 +94,20 @@ beforeAll(async () => {
   });
   app.addHook("onRoute", (opciones) => {
     const metodos = [opciones.method].flat();
-    if (opciones.url === "/sucesos" && metodos.includes("POST")) {
-      esquemaReal = (opciones.schema as { body?: Record<string, unknown> } | undefined)?.body;
+    const cuerpo = (opciones.schema as { body?: Record<string, unknown> } | undefined)?.body;
+    if (opciones.url === "/sucesos" && metodos.includes("POST")) esquemaReal = cuerpo;
+    if (opciones.url === "/sucesos/:id/datos-reservados/lecturas" && metodos.includes("POST")) {
+      esquemaRealDeLaLectura = cuerpo;
     }
   });
   await app.register(identidad, {
-    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    // La empresa concesionaria habilita el rol `datos_reservados` de la lectura (ADR 0004; REQ-SUC-024).
+    verificar: crearVerificador({
+      emisor: emisor.emisor,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: CONCESIONARIO.empresa,
+    }),
     auditarConsulta: async () => {},
   });
   await app.register(
@@ -137,21 +147,21 @@ async function enLaDePrueba(aviso: unknown): Promise<Respuesta> {
 
 type Pedir = (metodo: "GET" | "POST", ruta: string, cuerpo?: unknown) => Promise<Respuesta>;
 
-/** Instala una API de prueba (con su estado) y devuelve cómo pedirle, como lo haría la página. */
-async function instalarLaDePrueba(): Promise<Pedir> {
+/** Instala una API de prueba (con su estado) y devuelve cómo pedirle, como lo haría la página con ese token. */
+async function instalarLaDePrueba(token = TOKEN_DE_PRUEBA): Promise<Pedir> {
   let atender: ((route: Route) => unknown) | undefined;
   const pagina = {
     route: async (_url: unknown, h: (route: Route) => unknown) => {
       atender = h;
     },
   };
-  await new ApiDeSucesosFalsa(pagina as unknown as Page, TOKEN_DE_PRUEBA).instalar();
+  await new ApiDeSucesosFalsa(pagina as unknown as Page, token).instalar();
   return async (metodo, ruta, cuerpo) => {
     let respuesta: Respuesta | undefined;
     const pedido = {
       request: () => ({
         url: () => `http://localhost/api${ruta}`,
-        headers: () => ({ authorization: `Bearer ${TOKEN_DE_PRUEBA}` }),
+        headers: () => ({ authorization: `Bearer ${token}` }),
         method: () => metodo,
         postDataJSON: () => (cuerpo === undefined ? null : JSON.parse(JSON.stringify(cuerpo))),
       }),
@@ -495,5 +505,126 @@ describe("API de sucesos de prueba: el cuerpo del alta pasa por el mismo esquema
 
   it("REQ-SUC-001: una propiedad que el esquema no declara la tratan igual las dos", async () => {
     await comparar(aviso({ empresaId: "otra-empresa" }));
+  });
+});
+
+// --- La lectura de los datos reservados (T1-245; REQ-SUC-024; Ley 25.326) ------------------------------------------
+
+/** Quien puede leer los datos reservados: el rol `datos_reservados` además del de carga, en la misma empresa. */
+const PROTECCION_DE_DATOS: Usuario = {
+  ...CONCESIONARIO,
+  id: "u-e2e-datos",
+  roles: ["concesionario", "datos_reservados"],
+};
+
+/**
+ * Un token como los del e2e para la API de prueba, que solo mira los roles de la carga (`realm_access.roles`): sin
+ * firma válida, la real no lo aceptaría, por eso la real usa el emisor de prueba.
+ */
+const tokenDeLaDePrueba = (roles: readonly string[]) =>
+  `cabecera.${Buffer.from(JSON.stringify({ realm_access: { roles } })).toString("base64url")}.firma`;
+
+/** Lo que importa de la lectura: el estado y, si la rechazan, el título, el código y los errores. */
+const loQueImportaDeLaLectura = ({ estado, cuerpo }: Respuesta) =>
+  estado === 200 ? { estado } : { estado, titulo: cuerpo.title, codigo: cuerpo.codigo, errores: cuerpo.errores };
+
+/** La lectura en la real, sobre un suceso recién registrado (o sobre uno que no existe) y con el usuario dado. */
+async function leerEnLaReal(pedido: unknown, opciones: { usuario?: Usuario; existe?: boolean } = {}) {
+  const { usuario = PROTECCION_DE_DATOS, existe = true } = opciones;
+  let id = "00000000-0000-4000-8000-000000000000";
+  if (existe) {
+    const alta = await enLaReal(aviso());
+    expect(alta.estado).toBe(201);
+    id = alta.cuerpo.id as string;
+  }
+  const r = await app.inject({
+    method: "POST",
+    url: `/sucesos/${id}/datos-reservados/lecturas`,
+    headers: { authorization: `Bearer ${await emisor.tokenDe(usuario)}` },
+    payload: pedido as object,
+  });
+  return { estado: r.statusCode, cuerpo: r.json() } as Respuesta;
+}
+
+/** Lo mismo en la de prueba, por la ruta que instala en la página. */
+async function leerEnLaDePrueba(pedido: unknown, opciones: { usuario?: Usuario; existe?: boolean } = {}) {
+  const { usuario = PROTECCION_DE_DATOS, existe = true } = opciones;
+  const pedir = await instalarLaDePrueba(tokenDeLaDePrueba(usuario.roles));
+  let id = "00000000-0000-4000-8000-000000000000";
+  if (existe) {
+    const alta = await pedir("POST", "/sucesos", aviso());
+    expect(alta.estado).toBe(201);
+    id = alta.cuerpo.id as string;
+  }
+  return pedir("POST", `/sucesos/${id}/datos-reservados/lecturas`, pedido);
+}
+
+async function compararLectura(pedido: unknown, opciones: { usuario?: Usuario; existe?: boolean } = {}) {
+  const real = loQueImportaDeLaLectura(await leerEnLaReal(pedido, opciones));
+  expect(loQueImportaDeLaLectura(await leerEnLaDePrueba(pedido, opciones))).toEqual(real);
+  return real;
+}
+
+describe("API de sucesos de prueba: la lectura de los datos reservados pasa por el mismo esquema que en la real", () => {
+  it("REQ-SUC-024: el esquema del pedido de lectura de la de prueba es el que registra la ruta real", () => {
+    expect(esquemaRealDeLaLectura).toBeDefined();
+    expect(ESQUEMA_DE_LA_LECTURA).toEqual(esquemaRealDeLaLectura);
+  });
+
+  it("REQ-SUC-024: con un motivo las dos leen", async () => {
+    expect(await compararLectura({ motivo: "Respuesta al pedido de la fiscalía 12/2026" })).toEqual({ estado: 200 });
+  });
+
+  it("REQ-SUC-024: sin motivo las dos responden 400 «Solicitud inválida» con el campo motivo", async () => {
+    expect(await compararLectura({})).toEqual({
+      estado: 400,
+      titulo: "Solicitud inválida",
+      codigo: "validacion",
+      errores: [{ campo: "motivo", mensaje: "must have required property 'motivo'" }],
+    });
+  });
+
+  it("REQ-SUC-024: un motivo numérico las dos lo convierten en texto y leen, como Ajv con coerceTypes", async () => {
+    expect(await compararLectura({ motivo: 12 })).toEqual({ estado: 200 });
+  });
+
+  it("REQ-SUC-024: un motivo objeto lo rechazan las dos con 400 en /motivo", async () => {
+    expect(await compararLectura({ motivo: { texto: "Fiscalía" } })).toEqual({
+      estado: 400,
+      titulo: "Solicitud inválida",
+      codigo: "validacion",
+      errores: [{ campo: "/motivo", mensaje: "must be string" }],
+    });
+  });
+
+  it("REQ-SUC-024: un motivo de 2001 caracteres lo rechazan las dos con 400 del esquema, no con 422", async () => {
+    expect(await compararLectura({ motivo: "m".repeat(2001) })).toEqual({
+      estado: 400,
+      titulo: "Solicitud inválida",
+      codigo: "validacion",
+      errores: [{ campo: "/motivo", mensaje: "must NOT have more than 2000 characters" }],
+    });
+  });
+
+  it("REQ-SUC-024: un motivo de 501 caracteres pasa el esquema y lo rechazan las dos con 422 motivo-obligatorio", async () => {
+    expect(await compararLectura({ motivo: "m".repeat(501) })).toMatchObject({
+      estado: 422,
+      codigo: "motivo-obligatorio",
+    });
+    expect(await compararLectura({ motivo: "   " })).toMatchObject({ estado: 422, codigo: "motivo-obligatorio" });
+  });
+
+  it("REQ-SUC-024: una propiedad extra las dos la descartan (removeAdditional) y leen con el motivo", async () => {
+    expect(await compararLectura({ motivo: "Fiscalía", sucesoId: "otro" })).toEqual({ estado: 200 });
+    expect(await compararLectura({ sucesoId: "otro" })).toMatchObject({ estado: 400 });
+  });
+
+  it("REQ-SUC-024: el orden es el de la real: 403 sin el rol, 400 del esquema, 422 del motivo y 404 sin el suceso", async () => {
+    // El caso de uso valida el motivo (`validarMotivoDeLectura`) antes de cargar el suceso: el 422 gana al 404.
+    expect(await compararLectura({ motivo: 7 }, { usuario: CONCESIONARIO })).toMatchObject({ estado: 403 });
+    expect(await compararLectura({}, { usuario: CONCESIONARIO })).toMatchObject({ estado: 403 });
+    expect(await compararLectura({}, { existe: false })).toMatchObject({ estado: 400 });
+    expect(await compararLectura({ motivo: "   " }, { existe: false })).toMatchObject({ estado: 422 });
+    expect(await compararLectura({ motivo: "Fiscalía" }, { existe: false })).toMatchObject({ estado: 404 });
   });
 });
