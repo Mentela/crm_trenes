@@ -3,7 +3,7 @@ id: T1-235
 titulo: Exportación: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: [T1-227]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -32,3 +32,17 @@ En `modulos/exportacion`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** porque todas las tareas de `modulos/exportacion` son humanas (ADR 0015 y ADR 0016: entrega los datos reservados de toda la concesión). Depende de T1-227 (humana).
+- Plan (2026-12-10): (1) test nuevo `src/http/credencialDeLaAplicacion.test.ts` que falla mientras el entorno atiende como la dueña; (2) `prepararEntorno` con `crearDb(base.poolApp)` para el plugin y los casos de uso, y `dbDuena` aparte; (3) pasar a la dueña solo lo que crm_app no puede leer o hacer en los tests existentes; (4) `pnpm verificar`. Mismo patrón que T1-237 (STC), ya anotado en `docs/arquitectura.md`: no se agrega línea nueva.
+- Hecho (2026-12-10):
+  - `src/entorno.test-utils.ts`: la base se sigue migrando como `crm_migrador` (`base.migrar`); `db` y `dependencias.db` (plugin y casos de uso) son ahora `crearDb<TablasDeExportacion>(base.poolApp)` (crm_app, como `apps/api/src/arranque.ts`). Se expone `dbDuena` (`crearDb(base.pool)`) con un comentario que dice por qué existe y que nunca se le pasa al plugin. Exportación no siembra red ni catálogos: no hizo falta sembrar nada con la dueña.
+  - Tests existentes: ningún assert cambió. Pasan a `entorno.dbDuena` solo las lecturas de `eventos.outbox` (crm_app no lo lee, 42501: `outboxDe` y `registrosDePedidos` de `aplicacion/pedidos.test.ts`, `outboxDe` de `http/pedidos.test.ts`) y el `create/drop function public.falla_inyectada` + trigger en `auditoria.registro` del test de reversión (crm_app no tiene CREATE en `public` ni es dueña de la auditoría). Las lecturas de `exportacion.pedidos` y `auditoria.registro` siguen con `entorno.db`: crm_app tiene SELECT en las dos (`exportacion` 0002, `auditoria` 0003).
+  - Ningún privilegio faltó: con T1-227 (`eventos/0002`), los grants de `exportacion` (0002: select, insert, update en `pedidos`) y los de `auditoria` (0003), las rutas escriben, auditan y publican como crm_app. No hubo migración nueva.
+  - Rutas que escriben y su test de punta a punta como crm_app (`src/http/credencialDeLaAplicacion.test.ts`; cada uno comprueba con la dueña la fila del pedido, el registro de auditoría y el outbox, y que fila y auditoría (y el evento, si hay) tienen el mismo `xmin`, es decir, la misma transacción, REQ-PLA-004). Además siguen corriendo como crm_app los tests previos de cada ruta:
+    - `POST /exportacion/pedidos` → «REQ-PLA-011: POST /exportacion/pedidos como crm_app escribe el pedido y lo audita…» (no publica, ADR 0016: outbox vacío); antes, `http/pedidos.test.ts` «REQ-PLA-011: registra el pedido en `pedido`…».
+    - `POST /exportacion/pedidos/:id/aprobar` → «REQ-PLA-004: POST /exportacion/pedidos/:id/aprobar como crm_app … publica exportacion.pedido-aprobado…»; antes, `http/pedidos.test.ts` «REQ-PLA-011: otra persona aprueba…».
+    - `POST /exportacion/pedidos/:id/rechazar` → «REQ-PLA-011: POST /exportacion/pedidos/:id/rechazar como crm_app…» (no publica); antes, `http/pedidos.test.ts` «REQ-PLA-011: rechazar exige motivo…».
+    - `GET /exportacion/pedidos/:id/descarga` (la tarea no la listaba, pero escribe: audita cada descarga y puede pasar el pedido a `fallido` o `vencido`) → tres tests «REQ-PLA-011: como crm_app, quien pidió descarga…», «…el pedido pasa a `fallido`…» y «…un archivo vencido pasa el pedido a `vencido`…»; antes, `http/descarga.test.ts`.
+  - Un test más comprueba que `dependencias.db` atiende como `crm_app` y que no lee `eventos.outbox` (42501), para que el entorno no vuelva a la dueña sin que se note.
+  - Efecto lateral: los tests de los pasos del worker (`aplicacion/avance.test.ts`, `barridoEnCurso.test.ts`, `ordenDeFechas.test.ts`: `marcarEnCurso`, `marcarListo`, `vencerPedidos`, `fallarPedidosSinTerminar`…) también reciben `entorno.db` y pasan como crm_app. No decide la credencial del worker; solo muestra que esos pasos no necesitan más que lo que ya tiene crm_app.
+  - REQ-PLA-004 ya estaba `hecho`: no cambia.
+  - Revisión: no había herramienta de subagentes en la sesión; se hizo con el rol de `revisor-codigo` en el mismo contexto, sin hallazgos críticos ni altos.
