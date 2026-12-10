@@ -502,6 +502,19 @@ describe("control del STC en el arranque (REQ-STC-002)", () => {
     expect(lineas.some((l) => l.msg === "api escuchando")).toBe(false);
   }, 60_000);
 
+  // Revisión de la PR #269: con el control fallando la API no escucha, así que /stc tampoco está. El mensaje no puede
+  // mandar al operador a cargar o renovar por esa ruta: dice que no está disponible y que hace falta una persona.
+  it("REQ-STC-002: el error no manda a corregir por /stc, que tampoco está disponible con la API sin arrancar", () => {
+    const error = new ConfiguracionDelStcNoPermiteArrancar([
+      { linea: "urquiza", motivo: "instrumento-vencido", detalle: "La licencia LIC-2024-7 de la línea urquiza venció" },
+    ]);
+
+    expect(error.message).toMatch(/La licencia LIC-2024-7 de la línea urquiza venció/);
+    expect(error.message).not.toMatch(/Cargá en \/stc/);
+    expect(error.message).toMatch(/la API no escucha: ni \/stc ni ningún otro módulo/);
+    expect(error.message).toMatch(/requiere intervención de una persona/);
+  });
+
   it("REQ-STC-002: en producción, con un sistema real y su licencia vigente en cada línea, arranca", async () => {
     const { verificar } = await baseConSistemas([
       real("belgrano", vigente),

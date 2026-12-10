@@ -53,8 +53,10 @@ export class ConfiguracionDelStcNoPermiteArrancar extends Error {
     super(
       `La configuración del STC no permite arrancar en producción (contrato 7.7.2): ${problemas
         .map((p) => p.detalle)
-        .join("; ")}. Cargá en /stc/sistemas-conectados el sistema real de cada línea con su licencia o contrato ` +
-        "vigente y volvé a arrancarla.",
+        .join("; ")}. Mientras tanto la API no escucha: ni /stc ni ningún otro módulo, así que la carga o renovación ` +
+        "del sistema conectado no se puede hacer por la API. Corregir la configuración del STC en producción " +
+        "requiere intervención de una persona (la vía de recuperación está pendiente de decisión en la revisión " +
+        "de T1-84).",
     );
     this.name = "ConfiguracionDelStcNoPermiteArrancar";
   }
