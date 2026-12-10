@@ -11,6 +11,7 @@ import {
   finDelInformeInicial,
   inicioDelEmpeoramiento,
   lineaDeBase,
+  PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO,
   validarActaDeTdP,
   validarCierreDelInformeInicial,
   validarDiscrepancia,
@@ -757,6 +758,36 @@ describe("validaciones", () => {
     expect(campos(() => validarDiscrepancia({ ...correccion, valorNuevo: justo }, HOY))).toEqual([
       `valorNuevo${"/a".repeat(31)}`,
     ]);
+  });
+
+  it("REQ-RED-023: el valor nuevo de una corrección tiene a lo sumo 4 niveles de anidamiento; más hondo da 422 en valorNuevo", () => {
+    expect(PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO).toBe(4);
+    const anidar = (
+      niveles: number,
+      hoja: unknown = "senalizacion-pasiva",
+      envolver: (v: unknown) => unknown = (v) => ({ a: v }),
+    ) => {
+      let v = hoja;
+      for (let i = 0; i < niveles; i++) v = envolver(v);
+      return v;
+    };
+    // En el tope pasa, en un objeto o en una lista.
+    expect(validarDiscrepancia({ ...correccion, valorNuevo: anidar(4) }, HOY)).toMatchObject({
+      valorNuevo: anidar(4),
+    });
+    expect(validarDiscrepancia({ ...correccion, valorNuevo: anidar(4, 1, (v) => [v]) }, HOY)).toMatchObject({
+      valorNuevo: [[[[1]]]],
+    });
+    // Un nivel más, no: en un objeto, en una lista o con la rama honda al lado de una chata.
+    for (const valorNuevo of [anidar(5), anidar(5, 1, (v) => [v]), { b: 1, c: anidar(4, [], (v) => [v]) }]) {
+      const error = errorDe(() => validarDiscrepancia({ ...correccion, valorNuevo }, HOY));
+      expect(error).toMatchObject({ codigo: "discrepancia-invalida", estado: 422 });
+      expect(error.errores).toEqual([{ campo: "valorNuevo", mensaje: expect.stringContaining("4 niveles") }]);
+    }
+    // El resto de la entrada sigue con el tope general.
+    expect(validarDiscrepancia({ ...correccion, extra: anidar(10) }, HOY)).toMatchObject({
+      valorNuevo: "senalizacion-pasiva",
+    });
   });
 
   it("REQ-RED-023: una foto tomada después de hoy no es fuente del relevamiento", () => {

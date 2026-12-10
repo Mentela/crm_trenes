@@ -3,7 +3,7 @@ id: T1-247
 titulo: UI: el reloj compacto medido en Firefox y WebKit, con el texto y el zoom al 200 %, sin desbordes ni grupos partidos
 etapa: 1
 modulo: plataforma/ui
-estado: lista
+estado: hecha
 depende: [T1-215]
 requisitos: []
 requiere_humano: true
@@ -30,3 +30,28 @@ Pedido de la sesión de revisión del 2026-12-09 sobre la PR #245 (T1-215), deci
 
 - Creada por T1-243 (2026-12-09). Ninguna tarea cubría Firefox ni WebKit: el reloj compacto en `/sistema-de-diseno` con e2e y axe es de T1-191 (`apps/web`, hecha), en Chromium.
 - Humana: depende de T1-215 (humana, PR #245 sin integrar), y una automática no puede depender de una humana (ADR 0012, «Contexto», punto 1; T0-30, criterio 9). Si solo agrega la medición, por lo demás sería automática.
+- Plan (T1-247, medición sin cambio de estilo): 1) test en jsdom de la página de medición (los cuatro relojes de T1-215 con sus cifras y estados, lista de 560 px, `tokens.css` + `base.css` + `reloj.css`, tema oscuro con `data-tema`, texto al 200 % con cada `--texto-*` en px duplicado); 2) la página con el componente real (`plataforma/ui/medicion/pagina.tsx`); 3) el script que la mide en los tres navegadores (`plataforma/ui/medicion/reloj-compacto.mjs`); 4) comprobar que el script detecta un desborde y un grupo partido rompiendo el CSS a propósito; 5) medir; 6) `pnpm verificar` y e2e; 7) revisión.
+- Hecho: `medicion/pagina.tsx` arma el HTML con `renderToStaticMarkup` del `RelojDePlazo` real (no una copia del marcado) y los CSS del sistema en línea; `medicion/pagina.test.tsx` lo cubre (jsdom, 4 tests; rojo antes del archivo, verde después). `medicion/reloj-compacto.mjs` registra `tsx` con el tsconfig del paquete (JSX automático) y un cargador que deja vacío el `import "./reloj.css"`, lanza cada navegador con la API de Playwright, recorre 375 y 1280 px × claro y oscuro × texto normal, texto al 200 % y zoom al 200 % (viewport a la mitad a doble densidad; 375 px al 200 % quedan en 187 px, Playwright pide enteros) y mide con `Range.getClientRects`: scroll horizontal, contenido de la cifra más ancho que su celda, cada tramo de cifra y leyenda dentro de su columna y sin pisar la cinta, cada tramo de `<time>` («2 h», «15 min») en un solo renglón, y axe (wcag2a, wcag2aa, wcag22aa). Imprime la tabla en Markdown; sale con 1 si un caso falla y con 2 si un navegador no se pudo lanzar. Cómo correrlo va en su cabecera. `@playwright/test` `1.63.0` (la de `apps/web`) y `tsx` `4.23.15` (la de la raíz) pasan a dependencias de desarrollo de `@crm/ui`, con `pnpm-lock.yaml`; `tsconfig.json` del paquete incluye `medicion` para que `pnpm typecheck` revise la página y su test. La medición no agrega proyectos a `apps/web/playwright.config.ts` ni toca CI. No hizo falta corregir `reloj.css` ni `RelojDePlazo.tsx`: no se tocó ningún test existente.
+- El script detecta lo que tiene que detectar (probado con CSS roto a propósito, sin commitear): con el `<time>` compacto en línea, a 1280 px con el texto al 200 % informa las cuatro cifras desbordadas (p. ej. «el contenido de la cifra desborda (160 > 105)»); con la cifra en `white-space: normal` y una columna de 50 px, informa «15 min», «23 h» y «59 min» partidos en dos renglones.
+- Medición en Chromium (Playwright 1.63.0, Chromium 158.0.8127.36), 12 casos, la misma página que T1-215:
+
+| Navegador | Ancho (px) | Tema | Modo | Renglones de cada cifra | Problemas | Violaciones de axe |
+| --- | --- | --- | --- | --- | --- | --- |
+| chromium 158.0.8127.36 | 375 | claro | texto normal | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 375 | claro | texto al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 375 | claro | zoom al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 375 | oscuro | texto normal | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 375 | oscuro | texto al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 375 | oscuro | zoom al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | claro | texto normal | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | claro | texto al 200 % | 2 · 2 · 2 · 2 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | claro | zoom al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | oscuro | texto normal | 1 · 1 · 1 · 1 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | oscuro | texto al 200 % | 2 · 2 · 2 · 2 | ninguno | 0 |
+| chromium 158.0.8127.36 | 1280 | oscuro | zoom al 200 % | 1 · 1 · 1 · 1 | ninguno | 0 |
+
+  Coincide con T1-215: con el texto al 200 % a 1280 px cada cifra pasa a dos renglones («2 h» / «15 min»), sin desbordes ni grupos partidos.
+- **Bloqueada: falta la medición en Firefox y WebKit.** En la sesión que la implementó (nube, 2026-12-10) no se pudieron instalar los navegadores: `pnpm --filter @crm/web exec playwright install firefox webkit` falla porque la red de la sesión no permite `cdn.playwright.dev` ni `playwright.download.prss.microsoft.com` (403 del proxy), y en `/opt/pw-browsers` solo está Chromium. El script lo informa y sale con 2: «firefox: no se pudo lanzar (browserType.launch: Executable doesn't exist at /opt/pw-browsers/firefox-1543/firefox/firefox)» y lo mismo para `webkit-2359`. Para cerrarla: en una máquina con esos navegadores, `pnpm --filter @crm/web exec playwright install firefox webkit` y `node plataforma/ui/medicion/reloj-compacto.mjs firefox webkit`; si sale 0, pegar la tabla acá y pasar a `hecha`; si algún caso falla, la corrección va en `reloj.css` / `RelojDePlazo.tsx` según el criterio 3. Otra salida es permitir esos dos hosts en el entorno de los agentes. El script y su página quedan en la PR, como pide el criterio 2 para cuando la medición no se puede completar.
+- Verificación (máquina compartida con otros agentes, carga de 30 a 130): `pnpm verificar`: lint, tipos, límites (23 paquetes) y trazabilidad (277 requisitos, 90 hechos, 102 con test) en verde; Vitest 4406 de 4408, con dos fallas de tiempo ajenas a este cambio (`plataforma/db/src/plantilla.test.ts`, REQ-PLA-002, «1055 ms, menos de 1 s», y `modulos/red-ferroviaria/src/web/MapaSinDibujo.test.tsx`, REQ-RED-024) que pasan al correrlas solas (21 archivos, 216 tests, junto con todo `plataforma/ui`). `pnpm --filter @crm/web e2e`: 146 de 162 en la primera corrida; las fallas cambian de una corrida a otra (timeouts de 30 s) y la de `cuenta.spec.ts:162` («avisos flotantes») falla igual sin los cambios de esta tarea. La PR no toca nada que la web sirva: solo `plataforma/ui/medicion/`, dependencias de desarrollo, el `tsconfig` del paquete, documentación y la tarea. Conviene volver a correr los e2e con la máquina descargada antes de integrar.
+- Revisión: no hay herramienta de subagentes en esta sesión; se hizo con los criterios de `revisor-codigo` y `revisor-ui` en el mismo contexto (alcance, tests existentes intactos, dependencias exactas que ya usa el monorepo, sin archivos de control). Sin problemas críticos ni altos.
+- Cierre por delegación (sesión de revisión, 2026-12-10, regla del corte de alcance): la medición en Firefox y WebKit no es de seguridad, datos personales ni plazos legales, así que T1-247 pasa a hecha con la medición de Chromium de arriba (12 casos, sin problemas ni violaciones de axe). Medir en Firefox y WebKit (`node plataforma/ui/medicion/reloj-compacto.mjs firefox webkit` en una máquina con esos navegadores) y el bajo de las fuentes Geist que no se cargan en la página de medición quedan en `plan/handoff-cierre.md`, sección e.

@@ -25,6 +25,7 @@ import {
   validarTiempoMaximoEnCurso,
 } from "../dominio/avance.ts";
 import { type EstadoDelPedido, validarTransicion } from "../dominio/pedido.ts";
+import { enCursoEnOrden, fallidoEnOrden, listoEnOrden, vencidoEnOrden } from "./fechas.ts";
 
 /** La base que pasa el llamador (`apps/worker`, con `crm_app`): una `Kysely` o una transacción ya abierta. */
 export type BaseDelPedido = Kysely<TablasDeExportacion> | Transaction<TablasDeExportacion>;
@@ -60,17 +61,7 @@ async function bloquear(trx: Transaction<TablasDeExportacion>, id: string) {
   if (!UUID.test(id)) throw noEncontrado(TIPO, id);
   const fila = await trx
     .selectFrom("exportacion.pedidos")
-    .select([
-      "id",
-      "empresa_id",
-      "alcance",
-      "incluye_reservados",
-      "estado",
-      "pedido_por",
-      "resuelto_por",
-      "intentos",
-      "en_curso_en",
-    ])
+    .select(["id", "empresa_id", "alcance", "incluye_reservados", "estado", "pedido_por", "resuelto_por", "intentos"])
     .where("id", "=", id)
     .forUpdate()
     .executeTakeFirst();
@@ -124,7 +115,9 @@ export async function cargarPedidoParaExportar(
 
 /**
  * El trabajo empieza (o reintenta): `aprobado` → `en-curso`, o `en-curso` → `en-curso`, sumando un intento. La fecha del
- * último intento no retrocede aunque el reloj del llamador esté atrasado (el trigger lo exige).
+ * último intento no retrocede aunque el reloj del llamador esté atrasado (el trigger lo exige) ni queda antes de la
+ * resolución (0005, T1-184: `orden_en_curso_tras_resolucion`): la aprobación la escribe con el `now()` de la base y el
+ * reloj del worker puede ir atrás (T1-270). Ver `fechas.ts`.
  */
 export async function marcarEnCurso(
   db: BaseDelPedido,
@@ -136,10 +129,10 @@ export async function marcarEnCurso(
     const fila = await bloquear(trx, pedidoId);
     validarTransicion(fila.estado, "en-curso");
     const intentos = fila.intentos + 1;
-    const enCursoEn = fila.en_curso_en && fila.en_curso_en > ahora ? fila.en_curso_en : ahora;
     await trx
       .updateTable("exportacion.pedidos")
-      .set({ estado: "en-curso", intentos, en_curso_en: enCursoEn })
+      // 0005 (T1-184) y trigger de la 0003: max(ahora, en_curso_en anterior, resuelto_en) (T1-270).
+      .set({ estado: "en-curso", intentos, en_curso_en: enCursoEnOrden(ahora) })
       .where("id", "=", fila.id)
       .execute();
     await auditar<TablasDeExportacion>(trx, {
@@ -176,7 +169,8 @@ export async function marcarListo(
         version: archivo.version,
         vence_el: archivo.venceEl,
         manifiesto: JSON.stringify(archivo.manifiesto),
-        listo_en: ahora,
+        // 0005 (T1-184), `orden_listo_tras_en_curso`: no antes del último intento aunque el reloj vaya atrás (T1-270).
+        listo_en: listoEnOrden(ahora),
       })
       .where("id", "=", fila.id)
       .execute();
@@ -214,7 +208,8 @@ export async function marcarFallido(
     validarTransicion(fila.estado, "fallido");
     await trx
       .updateTable("exportacion.pedidos")
-      .set({ estado: "fallido", motivo_de_falla: motivoDeFalla, fallido_en: ahora })
+      // 0005 (T1-184), `orden_fallido_tras_lo_anterior`: no antes del estado del que viene (T1-270).
+      .set({ estado: "fallido", motivo_de_falla: motivoDeFalla, fallido_en: fallidoEnOrden(ahora) })
       .where("id", "=", fila.id)
       .execute();
     await auditar<TablasDeExportacion>(trx, {
@@ -242,7 +237,8 @@ export async function marcarVencido(
   return enTransaccion(db, async (trx) => {
     const vencido = await trx
       .updateTable("exportacion.pedidos")
-      .set({ estado: "vencido", vencido_en: ahora })
+      // 0005 (T1-184), `orden_vencido_tras_listo`: no antes de listo_en aunque el reloj vaya atrás (T1-270).
+      .set({ estado: "vencido", vencido_en: vencidoEnOrden(ahora) })
       .where("id", "=", pedidoId)
       .where("estado", "=", "listo")
       .where("vence_el", "<=", ahora)
@@ -336,7 +332,8 @@ export async function fallarPedidoSinTerminar(
   return enTransaccion(db, async (trx) => {
     const fallido = await trx
       .updateTable("exportacion.pedidos")
-      .set({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR, fallido_en: ahora })
+      // en_curso_en < limite <= ahora, pero se escribe igual que en `marcarFallido` (0005, T1-184; T1-270).
+      .set({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR, fallido_en: fallidoEnOrden(ahora) })
       .where("id", "=", pedidoId)
       .where("estado", "=", "en-curso")
       .where("intentos", "=", leido.intentos)
