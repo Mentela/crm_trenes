@@ -629,7 +629,8 @@ describe("las rutas que escriben corren con la credencial de la aplicación (crm
     const { rows } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.db);
     expect(rows).toEqual([{ rol: "crm_app" }]);
     const { rows: duena } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.dbDuena);
-    expect(duena[0]?.rol).not.toBe("crm_app");
+    // La dueña es el rol administrador de DATABASE_URL (`crearBaseDePrueba`).
+    expect(duena).toEqual([{ rol: new URL(entorno.base.url).username }]);
   });
 
   it("REQ-PLA-004: el alta escribe la decisión, la audita y publica el evento en la misma transacción", async () => {
