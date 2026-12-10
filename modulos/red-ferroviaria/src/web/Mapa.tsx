@@ -18,7 +18,7 @@ import {
   useAlcance,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Component, lazy, type ReactNode, Suspense, useMemo, useState } from "react";
+import { Component, type LazyExoticComponent, lazy, type ReactNode, Suspense, useMemo, useState } from "react";
 import { obtenerCapa } from "./api.ts";
 import { nombreDeLinea } from "./carga.ts";
 import { Encabezado, mensajeDe } from "./comun.tsx";
@@ -45,20 +45,32 @@ import {
 } from "./modelo.ts";
 import { urlParaReintentar } from "./reintentoDelDibujo.ts";
 
-/** Un intento de cargar el dibujo: su número y, si el navegador dijo qué archivo falló, la URL nueva con que pedirlo. */
+/** Un intento de cargar el dibujo: su número y la URL nueva con que pedirlo (`null` en el primero, por su import). */
 type IntentoDelDibujo = { numero: number; url: string | null };
 
+/** El componente del dibujo de un intento y si su archivo ya llegó (la promesa del `lazy` resolvió). */
+type DibujoCargado = {
+  Componente: LazyExoticComponent<typeof import("./DibujoDelMapa.tsx").default>;
+  llego: () => boolean;
+};
+
 /**
- * El componente del dibujo, cargado aparte. Cada intento crea un `lazy` nuevo: React guarda la promesa de un `lazy`,
- * también la fallida (T1-101). Y el navegador guarda el `import()` fallido de una URL: el reintento pide el archivo
- * con una URL nueva cuando la conoce (T1-169, ver reintentoDelDibujo.ts).
+ * El componente del dibujo, cargado aparte. Cada intento de carga crea un `lazy` nuevo: React guarda la promesa de un
+ * `lazy`, también la fallida (T1-101). Y el navegador guarda el `import()` fallido de una URL: el reintento pide el
+ * archivo con una URL nueva cuando la conoce (T1-169, ver reintentoDelDibujo.ts); si no la conoce, no hay reintento
+ * con el mismo especificador (T1-228). Se marca que el archivo llegó al resolver la promesa, no por el texto del error.
  */
-const dibujoCargado = ({ url }: IntentoDelDibujo) =>
-  lazy(() =>
-    url === null
+function dibujoCargado({ url }: IntentoDelDibujo): DibujoCargado {
+  let llego = false;
+  const Componente = lazy(async () => {
+    const modulo = await (url === null
       ? import("./DibujoDelMapa.tsx")
-      : (importarModulo(url) as Promise<typeof import("./DibujoDelMapa.tsx")>),
-  );
+      : (importarModulo(url) as Promise<typeof import("./DibujoDelMapa.tsx")>));
+    llego = true;
+    return modulo;
+  });
+  return { Componente, llego: () => llego };
+}
 
 /** Los orígenes de donde se puede volver a pedir el dibujo: el de la página y el de los chunks. */
 const origenesDelDibujo = () =>
@@ -66,38 +78,59 @@ const origenesDelDibujo = () =>
     (origen): origen is string => typeof origen === "string" && origen !== "null",
   );
 
-type EstadoDelLimite = { error: unknown; fallo: boolean };
+/** El error atrapado y cuántas veces se volvió a pintar con el archivo ya cargado (un reintento de carga crea otro `lazy`). */
+type EstadoDelLimite = { error: unknown; fallo: boolean; repintados: number };
 
 type PropsDelLimite = {
   children: ReactNode;
-  /** El intento que se está pintando (0, el primero). */
+  /** El intento de carga que se está pintando (0, el primero). */
   intento: number;
-  /** Pide un intento nuevo, con la URL nueva del archivo si se conoce. */
-  alReintentar: (url: string | null) => void;
+  /** Si el archivo del dibujo de este intento llegó: con eso se sabe si lo que falló fue la carga o el pintado. */
+  llego: () => boolean;
+  /** Pide un intento de carga nuevo, con la URL nueva del archivo. */
+  alReintentar: (url: string) => void;
 };
 
+const LA_TABLA_SIGUE = "La tabla de tramos de abajo tiene los mismos datos: cada tramo con su estado y sus km.";
+
 /**
- * Si el dibujo no llega o falla al pintarse, lo dice y deja reintentar; la tabla de abajo no se entera. Reintentar
- * avisa a la página (que vuelve a pedir el archivo, con una URL nueva si el error la dice) y vuelve a pintar. Si el
- * error no dice qué archivo falló y ya se reintentó, el navegador devolvería el mismo fallo: ofrece recargar la página.
+ * Si el dibujo no llega o falla al pintarse, lo dice y la tabla de abajo no se entera (técnico 25.2.14.2; REQ-RED-024:
+ * la ubicación se lee igual sin el dibujo). Distingue qué falló (T1-228):
+ * - la carga, y el error dice qué archivo: «Reintentar» lo pide con una URL nueva (T1-169);
+ * - la carga, y el error no lo dice (Safari): pedirlo otra vez por el mismo `import()` devolvería el fallo guardado,
+ *   así que ofrece recargar la página desde el primer fallo;
+ * - el pintado, con el archivo ya cargado: «Reintentar» vuelve a pintar con el mismo módulo, sin pedirlo de nuevo.
  */
 class LimiteDelDibujo extends Component<PropsDelLimite, EstadoDelLimite> {
-  override state: EstadoDelLimite = { error: null, fallo: false };
+  override state: EstadoDelLimite = { error: null, fallo: false, repintados: 0 };
 
-  static getDerivedStateFromError(error: unknown): EstadoDelLimite {
+  static getDerivedStateFromError(error: unknown): Partial<EstadoDelLimite> {
     return { error, fallo: true };
   }
 
   urlNueva = () => urlParaReintentar(this.state.error, this.props.intento + 1, origenesDelDibujo());
 
-  reintentar = () => {
-    this.props.alReintentar(this.urlNueva());
+  volverAPedir = (url: string) => {
+    this.props.alReintentar(url);
     this.setState({ error: null, fallo: false });
   };
 
+  volverAPintar = () => this.setState(({ repintados }) => ({ error: null, fallo: false, repintados: repintados + 1 }));
+
   override render() {
     if (!this.state.fallo) return this.props.children;
-    if (this.urlNueva() === null && this.props.intento > 0) {
+    if (this.props.llego()) {
+      return (
+        <EstadoError titulo="No pudimos dibujar el mapa" alReintentar={this.volverAPintar}>
+          {this.state.repintados > 0
+            ? "Lo intentamos de nuevo y el mapa tampoco se pudo dibujar. Podés reintentar otra vez."
+            : "El mapa no se pudo dibujar. Reintentá para volver a dibujarlo."}{" "}
+          {LA_TABLA_SIGUE}
+        </EstadoError>
+      );
+    }
+    const url = this.urlNueva();
+    if (url === null) {
       return (
         <EstadoError
           titulo="No pudimos dibujar el mapa"
@@ -107,14 +140,13 @@ class LimiteDelDibujo extends Component<PropsDelLimite, EstadoDelLimite> {
             </Boton>
           }
         >
-          Volvimos a intentarlo y el navegador no trajo el archivo del dibujo. Recargá la página para volver a pedirlo.
-          La tabla de tramos de abajo tiene los mismos datos: cada tramo con su estado y sus km.
+          El navegador no trajo el archivo del dibujo. Recargá la página para volver a pedirlo. {LA_TABLA_SIGUE}
         </EstadoError>
       );
     }
     return (
-      <EstadoError titulo="No pudimos dibujar el mapa" alReintentar={this.reintentar}>
-        La tabla de tramos de abajo tiene los mismos datos: cada tramo con su estado y sus km.
+      <EstadoError titulo="No pudimos dibujar el mapa" alReintentar={() => this.volverAPedir(url)}>
+        El navegador no trajo el archivo del dibujo. Reintentá para volver a pedirlo. {LA_TABLA_SIGUE}
       </EstadoError>
     );
   }
@@ -191,7 +223,10 @@ export default function Mapa(_: PropsDePagina) {
   const [textoDeFecha, setTextoDeFecha] = useState(() => hoyEnArgentina());
   const [fecha, setFecha] = useState(textoDeFecha);
   const [intentoDelDibujo, setIntentoDelDibujo] = useState<IntentoDelDibujo>({ numero: 0, url: null });
-  const DibujoDelMapa = useMemo(() => dibujoCargado(intentoDelDibujo), [intentoDelDibujo]);
+  const { Componente: DibujoDelMapa, llego: dibujoLlego } = useMemo(
+    () => dibujoCargado(intentoDelDibujo),
+    [intentoDelDibujo],
+  );
 
   const capa = useQuery({
     queryKey: ["red", "capa", fecha, linea],
@@ -241,6 +276,7 @@ export default function Mapa(_: PropsDePagina) {
         <Leyenda />
         <LimiteDelDibujo
           intento={intentoDelDibujo.numero}
+          llego={dibujoLlego}
           alReintentar={(url) => setIntentoDelDibujo((anterior) => ({ numero: anterior.numero + 1, url }))}
         >
           <Suspense fallback={<Cargando etiqueta="Preparando el dibujo del mapa…" lineas={4} />}>
