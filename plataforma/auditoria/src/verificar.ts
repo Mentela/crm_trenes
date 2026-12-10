@@ -8,6 +8,11 @@
 // el registro que cambió y mover la cabeza: contra la base sola, eso verifica. Lo que lo delata es la cabeza
 // anclada fuera de la base (`anclarCabeza()`, publicada donde nadie de la base la pueda reescribir) y pasada a
 // `verificarCadena()` en `anclajes`: un registro anclado tiene que seguir teniendo la huella que se publicó.
+//
+// Qué se ancla (T1-213; Ley 25.326, art. 4 y 5; técnico 9.1.4): el último registro que `historialDelModulo` no depura
+// para ninguna autoridad, no siempre la cabeza. Con la huella de un registro depurado (SHA-256 sin sal sobre un
+// contenido que el historial entrega casi entero) un motivo previsible se confirmaría probando valores. Ver «Qué se
+// ancla» en SPEC.md, con el caso de dos anclas y un depurado entre medio.
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import {
   type Anclaje,
@@ -19,6 +24,7 @@ import {
   loteDe,
   problemaDe,
 } from "./cadena.ts";
+import { seDepuraParaAlgunaAutoridad } from "./historial.ts";
 import { GENESIS } from "./huella.ts";
 
 export type { Anclaje } from "./cadena.ts";
@@ -42,20 +48,18 @@ export type OpcionesDeVerificacion = {
   anclajes?: readonly Anclaje[];
 };
 
-async function recorrer<E>(
-  trx: Transaction<E>,
-  lote: number,
-  anclajes: Map<number, string[]>,
-): Promise<ResultadoDeVerificacion> {
+/** El resultado y, si la cadena verifica, el último registro que se puede anclar (el génesis si no hay ninguno). */
+type Recorrido = { resultado: ResultadoDeVerificacion; anclable: Anclaje };
+
+async function recorrer<E>(trx: Transaction<E>, lote: number, anclajes: Map<number, string[]>): Promise<Recorrido> {
+  let anclable: Anclaje = { secuencia: 0, huella: GENESIS };
   let anterior = GENESIS;
   let anteriorEn: Date | null = null;
   let esperada = 1;
   let cursor: Cursor | null = null;
-  const fallo = (secuencia: number, motivo: string): ResultadoDeVerificacion => ({
-    integra: false,
-    registros: esperada - 1,
-    cabeza: anterior,
-    primerError: { secuencia, motivo },
+  const fallo = (secuencia: number, motivo: string): Recorrido => ({
+    resultado: { integra: false, registros: esperada - 1, cabeza: anterior, primerError: { secuencia, motivo } },
+    anclable,
   });
 
   const genesis = contraAnclajes(anclajes, 0, GENESIS);
@@ -68,6 +72,8 @@ async function recorrer<E>(
         problemaDe(fila, esperada, { huella: anterior, registradoEn: anteriorEn }) ??
         contraAnclajes(anclajes, esperada, fila.huella);
       if (motivo) return fallo(Math.min(Number(fila.secuencia), esperada), motivo);
+      if (!seDepuraParaAlgunaAutoridad(fila.antes, fila.despues))
+        anclable = { secuencia: esperada, huella: fila.huella };
       anterior = fila.huella;
       anteriorEn = fila.registrado_en;
       esperada++;
@@ -92,7 +98,18 @@ async function recorrer<E>(
   if (Number(cabeza?.secuencia) !== esperada - 1 || cabeza?.huella !== anterior) {
     return fallo(esperada, `la cadena termina en el registro ${esperada - 1} pero la cabeza dice ${cabeza?.secuencia}`);
   }
-  return { integra: true, registros: esperada - 1, cabeza: anterior, primerError: null };
+  return { resultado: { integra: true, registros: esperada - 1, cabeza: anterior, primerError: null }, anclable };
+}
+
+/** Recorre la cadena en una foto consistente: la transacción de `db` si ya lo es, o una REPEATABLE READ propia. */
+function recorrerEnFoto<E>(db: Kysely<E>, opciones: OpcionesDeVerificacion): Promise<Recorrido> {
+  const lote = loteDe(opciones.lote);
+  const anclajes = indexarAnclajes(opciones.anclajes ?? []);
+  if (db.isTransaction) return recorrer(db as Transaction<E>, lote, anclajes);
+  return db
+    .transaction()
+    .setIsolationLevel("repeatable read")
+    .execute((trx) => recorrer(trx, lote, anclajes));
 }
 
 /**
@@ -104,31 +121,28 @@ export async function verificarCadena<E>(
   db: Kysely<E>,
   opciones: OpcionesDeVerificacion = {},
 ): Promise<ResultadoDeVerificacion> {
-  const lote = loteDe(opciones.lote);
-  const anclajes = indexarAnclajes(opciones.anclajes ?? []);
-  if (db.isTransaction) return recorrer(db as Transaction<E>, lote, anclajes);
-  return db
-    .transaction()
-    .setIsolationLevel("repeatable read")
-    .execute((trx) => recorrer(trx, lote, anclajes));
+  return (await recorrerEnFoto(db, opciones)).resultado;
 }
 
 /**
- * Verifica la cadena (contra los anclajes anteriores, si se pasan) y publica su cabeza con `publicar`, que
- * la tiene que dejar fuera del alcance de la base: un objeto con bloqueo en modo compliance, un parte a la
- * CNRT. Si la cadena no verifica no publica nada y lanza: anclar una cadena rota la legitimaría.
+ * Verifica la cadena (contra los anclajes anteriores, si se pasan) y publica con `publicar` la huella del último
+ * registro que `historialDelModulo` no depura para ninguna autoridad: la cabeza, salvo que la cabeza sea un pedido de
+ * una autoridad con motivo o solicitante (Ley 25.326, art. 4 y 5; T1-213); el génesis si no hay ninguno. `publicar`
+ * la tiene que dejar fuera del alcance de la base: un objeto con bloqueo en modo compliance, un parte a la CNRT. Si la
+ * cadena no verifica no publica nada y lanza: anclar una cadena rota la legitimaría. Lo que va después del registro
+ * anclado queda verificado pero sin anclar hasta el próximo ancla.
  */
 export async function anclarCabeza<E>(
   db: Kysely<E>,
   publicar: (anclaje: Anclaje) => Promise<void>,
   opciones: OpcionesDeVerificacion = {},
 ): Promise<Anclaje> {
-  const resultado = await verificarCadena(db, opciones);
+  const { resultado, anclable } = await recorrerEnFoto(db, opciones);
   if (!resultado.integra) {
     const { secuencia, motivo } = resultado.primerError ?? { secuencia: 0, motivo: "sin detalle" };
     throw new Error(`la cadena de auditoría no verifica y no se ancla: registro ${secuencia}, ${motivo}`);
   }
-  const anclaje: Anclaje = { secuencia: resultado.registros, huella: resultado.cabeza };
+  const anclaje: Anclaje = { ...anclable };
   await publicar(anclaje);
   return anclaje;
 }

@@ -124,6 +124,14 @@ function recursosVisibles(modulo: string, pedido: PedidoDeHistorial): string[] {
   return [...visibles];
 }
 
+/**
+ * Si el historial le quitaría algo a este registro para alguna autoridad (Ley 25.326, art. 4 y 5): un `antes` o un
+ * `despues` de un pedido de una autoridad con `motivo` o `solicitante`. `anclarCabeza()` no publica su huella (T1-213).
+ */
+export function seDepuraParaAlgunaAutoridad(antes: unknown, despues: unknown): boolean {
+  return depurar(antes, null) !== null || depurar(despues, null) !== null;
+}
+
 /** Quita de un `antes` o `despues` de un pedido de otra autoridad su motivo y los datos de quien lo pidió. */
 function depurar(valor: unknown, autoridad: string | null): Record<string, unknown> | null {
   if (!esObjeto(valor) || typeof valor.autoridad !== "string") return null;
