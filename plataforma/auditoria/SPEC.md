@@ -5,11 +5,31 @@ Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; t
 ## Entradas
 
 - `auditar(db, entrada)` y `auditarConsulta(db, consulta)`: agregan un registro al final de la cadena, en la transacción del llamador.
-- `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican la cabeza fuera de la base.
+- `verificarCadena(db)` y `anclarCabeza(db)`: recorren la cadena y publican fuera de la base la huella del último registro que el historial no depura (ver «Qué se ancla»).
 - `comprobarRegistro(db, { secuencia, huella }, { anclajes? })`: comprueba un registro de la cadena y, si coincide, devuelve su contenido (ver abajo). **De uso interno** (las actas del ADR 0017, D): no se expone a una autoridad ni a un tercero.
 - `verificarParaTerceros(db, usuario, { hasta? }, { anclajes? })`: la verificación de la cadena para terceros, solo con el estado, con el rol `cnrt`, auditada y con tope de llamadas (ver «Verificación para terceros»).
 - `historialDelModulo(modulo)`: la lectura del historial de un conjunto de recursos del módulo, atada a él (ver abajo).
 - `asegurarParticiones(db)`: particiones mensuales por adelantado, las del mes actual de la base (UTC) y los 12 siguientes; la aplicación no elige desde cuándo ni cuántas.
+
+## Qué se ancla
+
+`anclarCabeza(db, publicar, { anclajes? })` verifica toda la cadena y publica `{ secuencia, huella }` del **último registro que `historialDelModulo` no depura para ninguna autoridad** (T1-213; Ley 25.326, art. 4 y 5; técnico 9.1.4 y 9.2.5):
+
+- Si la cabeza no se depura, es la cabeza, igual que antes.
+- Si la cabeza es un pedido de una autoridad con `motivo` o `solicitante` en `antes` o `despues` (lo que el historial le quita a cualquier otra autoridad: `seDepuraParaAlgunaAutoridad()`), se saltea, y también los depurados que la preceden, hasta el primer registro que no se depura. Si no hay ninguno, se ancla el génesis (`{ secuencia: 0, huella: GENESIS }`), que no dice nada.
+- **Por qué**: el historial no entrega ninguna huella (ver «Historial de recursos desde un módulo»), así que las únicas que salen del sistema son las anclas. La huella de un registro depurado es SHA-256 sin sal sobre un contenido que el historial entrega casi entero: con ella y la huella anterior, un `motivo` previsible se confirma probando valores. Anclar ese registro devolvería, por la CNRT o por quien reciba el ancla, lo que el historial ya no entrega.
+- **Qué no cambia**: el ancla sigue siendo `{ secuencia, huella }` de un registro de la cadena, con la misma huella. `verificarCadena()`, `comprobarRegistro()` y `verificarParaTerceros()` la usan igual que antes. Lo que va después del registro anclado queda verificado pero sin anclar hasta el ancla siguiente: un final recortado después de él lo delata el próximo ancla, no este.
+
+### Dos anclas con un registro depurado entre medio
+
+Saltear la cabeza depurada no cierra todo. Sean dos anclas, `A` (o el génesis, que es público) y `B`, con un registro depurado `N` entre medio (`A < N ≤ B`; `B` no es `N`, pero puede ser `N+1`). Quien tenga las dos anclas y, por el historial, el contenido de **todos** los registros de `A+1` a `B` (salvo `motivo` y `solicitante` de `N`) puede probar motivos para `N`: calcula huella(`A+1`) … huella(`B`) con cada candidato y compara con el ancla `B`. Con un motivo previsible (una lista corta de causas), lo confirma.
+
+Evaluación (T1-213):
+
+- **Hace falta ver todos los registros intermedios.** Una sola huella o un registro que falta entre `A` y `B` corta el cálculo: SHA-256 no se invierte. El historial entrega solo registros de recursos de **un** módulo y **una** empresa, de los ramales pedidos; la cadena es una sola para todos los módulos, empresas y ramales, y lleva también los registros de consultas (`auditarConsulta`), los de la verificación para terceros (`auditoria.cadena`) y los de exportaciones. Entre dos anclas diarias hay, en la operación normal, registros que ningún historial le entrega a quien recibe las anclas.
+- **Queda expuesto** un tramo sin otra actividad: por ejemplo, la cadena recién empezada (de génesis al primer ancla) o un período en que los únicos registros fueron de los recursos que se exportan a esa autoridad. Ahí, quien reciba las anclas (la CNRT) y además el historial de esos recursos podría confirmar el motivo de un pedido de **otra** autoridad.
+- **Mitigación sin cambiar qué se publica**: la composición publica las anclas solo a quien las verifica (el almacenamiento con bloqueo de objetos y la CNRT) y no las agrega a exportaciones ni a historiales; un historial para una autoridad no incluye anclas.
+- **Cerrarlo del todo** exige que la huella de cada registro dependa de algo que el historial nunca entrega (sal o HMAC por registro, o un registro con un secreto aleatorio antes de cada ancla). Eso cambia la huella o lo que verifica la CNRT: es una decisión de arquitectura y no se toma acá (CLAUDE.md). Queda como seguimiento: ADR a proponer.
 
 ## Comprobar un registro desde un módulo
 
@@ -54,7 +74,7 @@ const resultado = await verificarParaTerceros(db, request.usuario, { hasta: 1200
 
 Para incluir el historial de auditoría de sus recursos en algo que entrega (por ejemplo, el expediente de un suceso para la JST: REQ-SUC-017, técnico 8.4.2, contrato 7.6.4.2), un módulo no lee `auditoria.registro`: usa la lectura atada a él.
 
-1. En la composición del módulo, una sola vez: `const historialDeRecursos = historialDelModulo("sucesos")`, con el nombre con el que audita (el de su esquema). El módulo nunca arma una lectura con el nombre de otro; un nombre mal formado lanza. Lo controla `src/historial-usos.test.ts` (corre en `pnpm verificar`): en `modulos/<m>/src`, todo uso de `historialDelModulo` es una llamada con el literal `"<m>"`; otro nombre, una variable, un alias, pasarlo como valor, desestructurarlo (`{ historialDelModulo }`) o leerlo por acceso computado (`auditoria["historialDelModulo"]`) hace fallar el test. Analiza el AST de TypeScript (la API de `typescript` 7 sobre un sistema de archivos virtual), no el texto: un `//` o un `/*` dentro de un string no lo saltean. Revisa `.ts`, `.tsx`, `.mts` y `.cts`.
+1. En la composición del módulo, una sola vez: `const historialDeRecursos = historialDelModulo("sucesos")`, con el nombre con el que audita (el de su esquema). El módulo nunca arma una lectura con el nombre de otro; un nombre mal formado lanza. Lo controla `src/historial-usos.test.ts` (corre en `pnpm verificar`): en `modulos/<m>/src`, todo uso de `historialDelModulo` es una llamada con el literal `"<m>"`; otro nombre, una variable, un alias, pasarlo como valor, desestructurarlo (`{ historialDelModulo }`) o leerlo por acceso computado (`auditoria["historialDelModulo"]`) hace fallar el test. Analiza el AST de TypeScript (la API de `typescript` 7 sobre un sistema de archivos virtual), no el texto: un `//` o un `/*` dentro de un string no lo saltean. Revisa `.ts`, `.tsx`, `.mts` y `.cts`. Desde T1-213 también falla ante un nombre que no es un literal (variable, plantilla con sustituciones, concatenación, `String.raw`), un `export *` (o `export * as`) de `@crm/auditoria`, y cualquier uso del espacio de nombres de `@crm/auditoria` (`import * as a`, `await import(...)`, `require(...)`) que no sea `a.<nombre>`: `Object.values(a)`, `Object.entries(a)`, `a[k]`, `{ ...a }`, pasarlo como valor o desestructurarlo con clave computada o con resto. También recorre `apps/` (sin `node_modules` ni salidas de build): ahí no se admite ningún uso de `historialDelModulo`, ni el import, porque `apps/` no tiene módulo propio.
 2. En el caso de uso, después de cargar sus recursos y pasar su `exigir`:
 
 ```ts
