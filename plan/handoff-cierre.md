@@ -337,6 +337,7 @@ Hallazgos medios y bajos que no son de seguridad, de datos personales ni de plaz
 
 | Fecha | PR de origen | Archivo:línea | Qué hacer |
 | --- | --- | --- | --- |
+| 2026-12-10 | #272 (T1-270) | `modulos/exportacion/src/aplicacion/fechas.ts` | `greatest(ahora, fechas anteriores)` deja las fechas en orden pero oculta un reloj del worker atrasado respecto de la base: calcular el límite del barrido con `now()` de la base, o avisar (log o métrica) cuando se corrige el `ahora` del llamador |
 | 2026-12-10 | #264 ([T1-239](tareas/T1-239-trafico-los-tests-de-las-rutas-que-escriben-corren-con-la-credencial-de-la-aplicacion.md)) | `modulos/trafico/src/aplicacion/avisos.test.ts:65` | La consulta a `auditoria.registro` pasa a `entorno.dbDuena`. Era T1-266 |
 | 2026-12-10 | #261 ([T1-222](tareas/T1-222-exportacion-el-barrido-pasa-a-fallido-los-pedidos-en-curso-que-superan-el-tiempo-maximo.md)) | `modulos/exportacion/src/dominio/avance.ts:40-42` | La espera en cola del barrido no tiene cota: con dos o más trabajos adelante, un pedido al que le quedaba un reintento puede pasar a `fallido`. Lo mitigan T1-263 y T1-267 (barrido que consulta a pg-boss) |
 | 2026-11-28 | Ninguna (carga compartida) | `plataforma/db/src/plantilla.test.ts:126` | «Crear y borrar una base en menos de 1 s» da 2 a 6,7 s con la máquina compartida: decidir si el límite es requisito (REQ-PLA-002) o se mide en otro lado |
