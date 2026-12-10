@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "@crm/db";
-import { identidad, type Verificador } from "@crm/identidad";
+import { identidad, type OpcionesAsignacionesDeRed, type Verificador } from "@crm/identidad";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
 import Fastify, {
   type FastifyBaseLogger,
@@ -19,6 +19,11 @@ export type OpcionesApp<Esquema = object> = {
   db: Kysely<Esquema>;
   /** Verificador de tokens del realm `crm` (`crearVerificador` de @crm/identidad). */
   verificar: Verificador;
+  /**
+   * Alcance por ramal de los subcontratistas derivado de la red ferroviaria (ADR 0009 §4, REQ-RED-006): lo arma
+   * `componerAsignacionesDeRed` de composicion.ts. Sin esto, el alcance es el del token.
+   */
+  asignacionesDeRed?: OpcionesAsignacionesDeRed;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
   modulos?: readonly FastifyPluginAsync[];
   /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
@@ -100,6 +105,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   app.register(identidad, {
     verificar: opciones.verificar,
     auditarConsulta: auditarConsultasEn(opciones.db, acciones),
+    ...(opciones.asignacionesDeRed ? { asignacionesDeRed: opciones.asignacionesDeRed } : {}),
   });
   app.register(rutasDeSalud, {
     db: opciones.db,
