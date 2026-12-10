@@ -1,7 +1,13 @@
 // Configuración que la API inyecta a los módulos desde su punto de composición (composicion.ts), solo del entorno
-// (ADR 0008): los datos de la concesión que usan sus reglas y el almacén de evidencias (`@crm/archivos`). Va aparte
+// (ADR 0008): los datos de la concesión que usan sus reglas, el almacén de evidencias (`@crm/archivos`) y el de
+// exportaciones (T1-125; la descarga de la exportación completa, T1-61), en el mismo bucket. Va aparte
 // de configuracion.ts porque es de los módulos, no del proceso HTTP; el arranque junta los problemas de las dos.
-import { type ConfiguracionArchivos, configuracionDesdeEntorno } from "@crm/archivos";
+import {
+  type ConfiguracionArchivos,
+  type ConfiguracionExportaciones,
+  configuracionDeExportacionesDesdeEntorno,
+  configuracionDesdeEntorno,
+} from "@crm/archivos";
 import { ErrorDeConfiguracion } from "./configuracion.ts";
 
 /** Datos de la concesión que usan las reglas de los módulos (sucesos, ambiente y acceso). */
@@ -17,6 +23,12 @@ export type ConcesionDeLaApi = {
 export type ConfiguracionDeLosModulos = {
   concesion: ConcesionDeLaApi;
   archivos: ConfiguracionArchivos;
+  /**
+   * El almacén de exportaciones (ADR 0015, técnico 9.2.6): el bucket de `archivos`, el vencimiento
+   * (ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS) y la clave de KMS (ARCHIVOS_S3_KMS_KEY_ID). Obligatorio en producción,
+   * como el bucket: sin él la API no arranca, porque la descarga de la exportación completa lo necesita.
+   */
+  exportaciones: ConfiguracionExportaciones;
 };
 
 /**
@@ -88,6 +100,7 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
   }
 
   let archivos: ConfiguracionArchivos | undefined;
+  let exportaciones: ConfiguracionExportaciones | undefined;
   if (!produccion || !vacia(entorno.ARCHIVOS_S3_BUCKET)) {
     const sinCredenciales = vacia(entorno.ARCHIVOS_S3_ACCESS_KEY_ID) && vacia(entorno.ARCHIVOS_S3_SECRET_ACCESS_KEY);
     const conDefectos = (defectos: Record<string, string>) =>
@@ -102,10 +115,15 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     } catch (error) {
       problemas.push(error instanceof Error ? error.message : String(error));
     }
+    try {
+      exportaciones = configuracionDeExportacionesDesdeEntorno(entorno);
+    } catch (error) {
+      problemas.push(error instanceof Error ? error.message : String(error));
+    }
   }
 
-  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !archivos) {
+  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !archivos || !exportaciones) {
     throw new ErrorDeConfiguracion(problemas);
   }
-  return { concesion: { empresa, tomaDePosesion, finDeConcesion }, archivos };
+  return { concesion: { empresa, tomaDePosesion, finDeConcesion }, archivos, exportaciones };
 }

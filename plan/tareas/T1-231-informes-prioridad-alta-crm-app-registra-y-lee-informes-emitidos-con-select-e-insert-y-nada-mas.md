@@ -3,7 +3,7 @@ id: T1-231
 titulo: Informes, prioridad alta: crm_app registra y lee los informes emitidos con SELECT e INSERT y nada más
 etapa: 1
 modulo: plataforma/informes
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-009]
 requiere_humano: true
@@ -37,3 +37,9 @@ T1-143 ya pedía este grant, pero como un punto más de un cambio de transaccion
 
 - Creada por T1-229 (2026-12-09). **Humana** (opción conservadora, como T1-227 y T1-143): toca los permisos de la base de la aplicación (ADR 0011).
 - T1-238 (`modulos/sucesos`, tests de rutas con la credencial de la aplicación) depende de esta por la ruta del estado de situación y por eso es humana (T0-30 inst. 9 y ADR 0012 §1).
+- Hecha (2026-12-09). Plan: test de permisos primero (rojo: sin grants, crm_app no ve el esquema), después la migración mínima.
+  - `plataforma/informes/db/migraciones/0002-app-registra-y-lee-emitidos.sql`: `plataforma.otorgar_a_app('emitidos', array['select', 'insert'])` (da también USAGE sobre `informes`). Sin `update`, `delete` ni privilegios por defecto.
+  - `plataforma/informes/src/permisos.test.ts` (REQ-PLA-009), base migrada con `base.migrar()` y `crearInformes` sobre `base.dbApp`: emitir, reemitir y obtener como crm_app; dos emisiones idénticas en paralelo dejan un solo informe; el `insert … on conflict do nothing returning *` directo como crm_app ante un duplicado devuelve cero filas sin error; `update`, `delete` y `truncate` dan 42501; catálogo (USAGE sí, CREATE no; SELECT e INSERT sí; UPDATE, DELETE, TRUNCATE, REFERENCES y TRIGGER no) y ninguna fila de `pg_default_acl` en `informes`.
+  - `informes.test.ts` sin cambios. REQ-PLA-009 ya estaba `hecho`.
+  - Verificación: `pnpm verificar` en verde (422 archivos, 4266 tests). Revisión: esta sesión no tiene herramienta de subagentes, así que la hizo el mismo agente siguiendo los roles revisor-codigo y revisor-seguridad; sin hallazgos (el grant es el mínimo que usa `crearInformes`).
+  - Fuera de alcance: los tests de `modulos/sucesos` que atienden con la credencial dueña siguen en T1-238.

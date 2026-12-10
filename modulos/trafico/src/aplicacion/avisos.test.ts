@@ -23,7 +23,7 @@ async function avisosDe(decisionId: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox
      where tipo = 'trafico.comunicacion-del-sistema-pendiente' and datos->>'decisionId' = ${decisionId}
-     order by seq`.execute(entorno.db);
+     order by seq`.execute(entorno.dbDuena);
   return rows.map((r) => r.datos);
 }
 
