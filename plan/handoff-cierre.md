@@ -330,7 +330,6 @@ Hallazgos medios y bajos que no son de seguridad, de datos personales ni de plaz
 
 | Fecha | PR de origen | Archivo:línea | Qué hacer |
 | --- | --- | --- | --- |
-| 2026-12-10 | #262 (T1-242) | `apps/worker/src/worker.test.ts:334-335` y `:357-358` | Los conteos de conexiones después de `detener()` pasan a `expect.poll(() => conexionesAbiertas(base)).toBe(0)` con timeout acotado (el servidor lista un rato el proceso que se cierra; causa CI rojos intermitentes). Requiere persona porque cambia líneas de `expect`. Era T1-262; si el intermitente vuelve a frenar integraciones, vuelve a la etapa por costo operativo |
 | 2026-12-10 | #264 (T1-239) | `modulos/trafico/src/aplicacion/avisos.test.ts:65` | La consulta a `auditoria.registro` pasa a `entorno.dbDuena`. Era T1-266 |
 | 2026-12-10 | #261 (T1-222) | `modulos/exportacion/src/dominio/avance.ts:40-42` | La espera en cola del barrido no tiene cota: con dos o más trabajos adelante, un pedido al que le quedaba un reintento puede pasar a `fallido`. Lo mitigan T1-263 y T1-267 (barrido que consulta a pg-boss) |
 | 2026-11-28 | Ninguna (carga compartida) | `plataforma/db/src/plantilla.test.ts:126` | «Crear y borrar una base en menos de 1 s» da 2 a 6,7 s con la máquina compartida: decidir si el límite es requisito (REQ-PLA-002) o se mide en otro lado |

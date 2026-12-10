@@ -21,7 +21,7 @@ Cargar al plan lo que Lorenzo aprobó el 2026-12-10 (transmitido por la sesión 
   - b) pendientes de validar con el asesor, cada uno con su artículo;
   - c) archivos de control para Lorenzo, agrupados en CI y Playwright, roles de base, variables, almacén S3 y MinIO, y `herramientas/`;
   - d) antes de producción: alojamiento, usuarios reales de Keycloak, migración de sucesos reales, manual del STC, Res. MEC 1984/2026, ERP y lo demás que surgió del relevamiento;
-  - e) deuda técnica, con PR de origen, archivo y línea y qué hacer. Entradas iniciales: T1-262 (PR #262, `apps/worker/src/worker.test.ts:334-335` y `:357-358`) y T1-266 (PR #264, `modulos/trafico/src/aplicacion/avisos.test.ts:65`), que salen de las tareas propuestas en la PR #265 por el corte de alcance.
+  - e) deuda técnica, con PR de origen, archivo y línea y qué hacer. Entrada inicial: T1-266 (PR #264, `modulos/trafico/src/aplicacion/avisos.test.ts:65`), que sale de las tareas propuestas en la PR #265 por el corte de alcance. T1-262 (conteos de conexiones de `apps/worker/src/worker.test.ts`) también pasó a deuda, pero la revisión la devolvió a la etapa el 2026-12-10 por la salvedad de costo operativo y vuelve como tarea en la PR #265.
 - Enlaces relativos a los ADR y a las tareas que existen en `desarrollo`.
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
