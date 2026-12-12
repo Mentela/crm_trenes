@@ -7,7 +7,12 @@ import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { avisarInformeConjunto, cerrarInformeConjunto, documentoDelInformeConjunto } from "../aplicacion/index.ts";
+import {
+  avisarInformeConjunto,
+  cerrarInformeConjunto,
+  documentoDelInformeConjunto,
+  identidadesDeOcupantes,
+} from "../aplicacion/index.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
@@ -450,5 +455,108 @@ describe("ocupantes que no son del informe (Ley 25.326, art. 4; contrato 6.1.2 i
     ]);
     expect(await lecturas(ocupacionAjena, propio)).toEqual([]);
     expect(await lecturas(ocupacionFueraDelInforme, propio)).toEqual([]);
+  });
+});
+
+describe("ocupantes de un bien que cambió de línea antes del cierre (T1-199; contrato 6.1.2 iii)", () => {
+  // Una base propia: el informe de Urquiza lo cierra un usuario con alcance solo en Urquiza.
+  let propio: Entorno;
+  let mudado: { bienId: string; ocupacionId: string };
+  let quedoEnBelgrano: { bienId: string; ocupacionId: string };
+  let informe: { id: string; contenido: { bienes: BienDelInforme[] } };
+  const usuario = USUARIOS.reservadoUrquiza;
+  const MOTIVO_URQUIZA = "Cierre del informe inicial de Urquiza (contrato 6.1)";
+
+  async function editar(id: string, cambios: Record<string, unknown>) {
+    const vigente = await pedir(USUARIOS.concesionario, "GET", `${INVENTARIO}/${id}`, undefined, propio);
+    expect(vigente.statusCode, vigente.body).toBe(200);
+    const respuesta = await propio.app.inject({
+      method: "PATCH",
+      url: `${INVENTARIO}/${id}`,
+      headers: { authorization: `Bearer ${await propio.token(USUARIOS.concesionario)}` },
+      payload: { version: vigente.json().version, ...cambios },
+    });
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+  }
+
+  beforeAll(async () => {
+    propio = await prepararEntorno("2027-03-10T12:00:00-03:00");
+    // La ocupación se carga con el bien en Belgrano (ramal C-3): queda con esa línea y ese ramal.
+    mudado = await inmuebleOcupado({}, USUARIOS.concesionario, propio);
+    // Antes del cierre, el bien pasa a Urquiza: entra al informe de Urquiza y su ocupación sigue en Belgrano.
+    await editar(mudado.bienId, { linea: "urquiza", ramal: "u1", km: 12 });
+    await relevar(mudado.bienId, "verificada", USUARIOS.concesionario, propio);
+    // Un inmueble ocupado que sigue en Belgrano: no es del informe de Urquiza.
+    quedoEnBelgrano = await inmuebleOcupado({}, USUARIOS.concesionario, propio);
+    await relevar(quedoEnBelgrano.bienId, "verificada", USUARIOS.concesionario, propio);
+  });
+
+  afterAll(() => propio?.cerrar());
+
+  it("REQ-BIE-004: el cierre lee y audita la identidad del ocupante del bien que llegó a la línea, con alcance solo en la línea nueva", async () => {
+    // La ocupación quedó con la línea y el ramal viejos, fuera del alcance del usuario que cierra.
+    const { rows } = await sql<{ linea: string; ramal: string | null }>`
+      select linea, ramal from bienes.ocupaciones where id = ${mudado.ocupacionId}`.execute(propio.dbAdmin);
+    expect(rows).toEqual([{ linea: "belgrano", ramal: "c3" }]);
+
+    const respuesta = await pedir(usuario, "POST", INFORMES, { linea: "urquiza", motivo: MOTIVO_URQUIZA }, propio);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    informe = respuesta.json();
+    expect(informe.contenido.bienes.map((b) => b.bienId)).toEqual([mudado.bienId]);
+    expect(informe.contenido.bienes[0]?.ocupaciones).toEqual([
+      expect.objectContaining({ id: mudado.ocupacionId, identidad: `${IDENTIDAD} (u-concesionario)` }),
+    ]);
+    expect(await lecturas(mudado.ocupacionId, propio)).toEqual([
+      {
+        accion: "leer",
+        actor: "usuario:u-reservado-urquiza",
+        despues: { ocupacionId: mudado.ocupacionId, motivo: MOTIVO_URQUIZA },
+      },
+    ]);
+    expect(respuesta.body).not.toContain(quedoEnBelgrano.ocupacionId);
+    expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
+  });
+
+  it("REQ-BIE-004: el documento del informe cerrado vuelve a leer esa identidad y la audita, con alcance solo en la línea nueva", async () => {
+    const documento = await pedir(
+      usuario,
+      "POST",
+      `${INFORMES}/${informe.id}/documento`,
+      { motivo: "Envío al Concedente" },
+      propio,
+    );
+    expect(documento.statusCode, documento.body).toBe(200);
+    expect(documento.json()).toEqual(informe);
+    expect(
+      (await lecturas(mudado.ocupacionId, propio)).map((r) => [r.actor, (r.despues as { motivo: string }).motivo]),
+    ).toEqual([
+      ["usuario:u-reservado-urquiza", MOTIVO_URQUIZA],
+      ["usuario:u-reservado-urquiza", "Envío al Concedente"],
+    ]);
+    expect(documento.body).not.toContain(quedoEnBelgrano.ocupacionId);
+    expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
+  });
+
+  it("REQ-BIE-004: un bien de otra línea que no está en el informe no se lee ni se audita, aunque se lo pida", async () => {
+    // Al cierre: entran los bienes que hoy están en la línea del informe.
+    const alCierre = await identidadesDeOcupantes(propio.dependencias, USUARIOS.reservado, {
+      empresa: "concesionaria",
+      linea: "urquiza",
+      bienIds: [mudado.bienId, quedoEnBelgrano.bienId],
+      motivo: "Consulta",
+    });
+    expect(alCierre.map((i) => i.ocupacionId)).toEqual([mudado.ocupacionId]);
+    expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
+
+    // De un informe cerrado: solo los bienes que ese informe llevó (T1-133), aunque se pidan otros.
+    const delCerrado = await identidadesDeOcupantes(propio.dependencias, USUARIOS.reservado, {
+      empresa: "concesionaria",
+      linea: "urquiza",
+      informeId: informe.id,
+      bienIds: [mudado.bienId, quedoEnBelgrano.bienId],
+      motivo: "Consulta",
+    });
+    expect(delCerrado.map((i) => i.ocupacionId)).toEqual([mudado.ocupacionId]);
+    expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
   });
 });

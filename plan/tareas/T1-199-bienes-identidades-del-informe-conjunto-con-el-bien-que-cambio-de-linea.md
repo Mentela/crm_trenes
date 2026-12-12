@@ -3,7 +3,7 @@ id: T1-199
 titulo: Bienes: el informe conjunto lee la identidad de los ocupantes de un bien que cambió de línea antes del cierre
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-133]
 requisitos: [REQ-BIE-004]
 requiere_humano: true
@@ -37,3 +37,9 @@ La nota «Queda abierto» de T1-133 (integrada en `16e13b0`) lo explica al revé
 - Creada por T1-196 (2026-12-01). Humana porque dependía de T1-133 (humana), ya integrada en `16e13b0`; sigue humana porque cambia quién lee datos personales (Ley 25.326) y la decisión de alcance de T1-88.
 - Toca la decisión de alcance de T1-88 (hecha): su Nota fija que `identidadesDeOcupantes` lee las ocupaciones de una línea para T1-76. El cambio queda anotado en `plan/decisiones.md`.
 - Ajustada por T1-202 (2026-12-02): se autoriza por el bien del informe (empresa y bienes del informe) y no por la línea ni el alcance de la ocupación; suma el test con un usuario con alcance solo en la línea nueva del bien.
+- Plan (T1-199, 2026-12-10): (1) tests de REQ-BIE-004 en `modulos/bienes/src/http/informesConjuntos.test.ts` con una base propia: un inmueble ocupado en Belgrano (ramal C-3) que pasa a Urquiza antes del cierre, cerrado y leído en el documento por `reservadoUrquiza` (alcance solo en Urquiza), y otro inmueble ocupado que sigue en Belgrano; (2) `identidadesDeOcupantes` autoriza por el informe y lee los bienes del informe; (3) SPEC del módulo y Notas de T1-133 y T1-88.
+- Hecho: `identidadesDeOcupantes` (`modulos/bienes/src/aplicacion/ocupaciones.ts`) ya no filtra por `o.linea` ni por el alcance sobre la ocupación o su bien. Controla el alcance de lectura sobre el informe (`puede(usuario, "leer", { tipo: "InformeConjunto", empresa, linea })`; sin él devuelve `[]` sin leer ni auditar) y acota en SQL por la empresa del informe y sus bienes: sin `informeId` (el cierre), los bienes pedidos que hoy están en la línea del informe (`b.linea`); con `informeId` (campo opcional nuevo de `PedidoDeIdentidades`, que pasa `documentoDelInformeConjunto` por `delInforme`), solo los de `bienes_de_informe_conjunto` de ese informe, aunque después cambien de línea. Se mantienen el rol (403), el motivo (422) y la auditoría por ocupación leída.
+- Tests nuevos (REQ-BIE-004): el cierre y el documento salen con la identidad del bien que cambió de línea, leídos por un usuario con alcance solo en la línea nueva, con su registro de auditoría; un bien de otra línea que no está en el informe no se lee ni se audita (tampoco pidiéndolo explícitamente, al cierre o con `informeId`). Los tests de T1-88 (`ocupantes.test.ts`) y de T1-133 (`informesConjuntos.test.ts`) pasan sin cambios.
+- Plan: corregida la nota «Queda abierto» de T1-133 y actualizada la Nota de T1-88, como piden los criterios de aceptación. Son archivos de `plan/tareas/` fuera del alcance automático del orquestador (`modulos/bienes`); la PR igual va a una persona porque la tarea es `requiere_humano`.
+- No se tocó `plan/decisiones.md` (fuera del alcance de la tarea). REQ-BIE-004 ya estaba en `Estado: hecho`.
+- Revisión: esta sesión no tuvo herramienta para lanzar subagentes; la revisión con los roles `revisor-codigo` y `revisor-seguridad` se hizo sobre el diff en el mismo contexto. Sin hallazgos críticos ni altos.

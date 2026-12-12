@@ -4,14 +4,15 @@
 // La identidad del ocupante (contrato 6.1.2 iii) es un dato personal (Ley 25.326): se guarda en `bienes.ocupantes`
 // (tabla `reservado`), ningún caso de uso de este archivo la devuelve ni la lee, y la auditoría guarda solo el id del
 // registro, nunca el valor ni una huella suya. Solo la leen `leerOcupante` e `identidadesDeOcupantes` (T1-88), al final
-// del archivo: con el rol `datos_reservados` (T1-86), dentro del alcance y con cada lectura auditada con su motivo.
+// del archivo: con el rol `datos_reservados` (T1-86), dentro del alcance y con cada lectura auditada con su motivo
+// (la del informe conjunto, dentro del alcance sobre el informe y no sobre la ocupación; T1-199).
 //
 // Autorización por recurso (contrato 7.2.10.2): una ocupación se autoriza a través de su bien y, además, por su propia
 // línea y ramal (el de su zona); el alta toma la empresa del usuario; si cambia el ramal, se exige también el nuevo.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
+import { exigir, puede, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { type DatosOcupacion, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
@@ -472,10 +473,12 @@ export type IdentidadDeOcupante = { ocupacionId: string; bienId: string; identid
 /**
  * Las identidades que pide el informe conjunto de una empresa y una línea: solo las de las ocupaciones de sus bienes
  * (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133). Con `ocupacionIds`, además, solo esas ocupaciones.
+ * Con `informeId` (el documento de un informe cerrado), los bienes son los que ese informe llevó al cierre (T1-199).
  */
 export type PedidoDeIdentidades = {
   empresa: string;
   linea: string;
+  informeId?: string;
   bienIds: readonly string[];
   ocupacionIds?: readonly string[];
   motivo: string;
@@ -530,11 +533,19 @@ export async function leerOcupante(
 
 /**
  * La identidad de los ocupantes de los bienes de un informe inicial (contrato 6.1.2 iii; T1-76), con la misma
- * exigencia que `leerOcupante`: rol `datos_reservados` (403), motivo obligatorio (422), solo las ocupaciones que el
- * usuario puede leer (alcance filtrado en SQL sobre la ocupación y sobre su bien) y una entrada de auditoría por
- * ocupación leída. Ley 25.326, art. 4 (T1-133): la consulta se limita en SQL a la empresa y la línea del informe y a
- * sus bienes (y, si se piden, a sus ocupaciones), así que no lee ni audita ocupantes que el informe no lleva aunque el
- * usuario los alcance. Devuelve esas ocupaciones en orden de id, con `identidad: null` si no se cargó.
+ * exigencia que `leerOcupante`: rol `datos_reservados` (403), motivo obligatorio (422) y una entrada de auditoría por
+ * ocupación leída.
+ *
+ * Se autoriza por el informe y por sus bienes, no por la ocupación (T1-199): la línea y el ramal de una ocupación se
+ * fijan al crearla y no siguen al bien, así que el ocupante de un bien que cambió de línea antes del cierre queda con
+ * la línea vieja; el informe de la línea nueva lo lleva igual (contrato 6.1.2 iii). Sin alcance de lectura sobre la
+ * empresa y la línea del informe (como `exigir` sobre el informe en `informesConjuntos.ts`), no lee ni audita nada.
+ *
+ * Ley 25.326, art. 4 (T1-133): la consulta se limita en SQL a la empresa del informe y a sus bienes (y, si se piden,
+ * a sus ocupaciones): sin `informeId`, los bienes pedidos que hoy están en la línea del informe (al cierre); con
+ * `informeId`, solo los que ese informe cerrado llevó (`bienes_de_informe_conjunto`), aunque después hayan cambiado de
+ * línea. No lee ni audita ocupantes que el informe no lleva aunque el usuario los alcance. Devuelve esas ocupaciones en
+ * orden de id, con `identidad: null` si no se cargó.
  */
 export async function identidadesDeOcupantes(
   deps: DependenciasDeBienes,
@@ -543,8 +554,8 @@ export async function identidadesDeOcupantes(
 ): Promise<IdentidadDeOcupante[]> {
   exigirRolDeDatosReservados(usuario);
   const motivo = validarMotivoDeLectura(pedido.motivo);
-  const alcance = alcanceDeLectura(usuario);
-  const { empresa, linea, bienIds, ocupacionIds } = pedido;
+  const { empresa, linea, informeId, bienIds, ocupacionIds } = pedido;
+  if (!puede(usuario, "leer", { tipo: "InformeConjunto", empresa, linea })) return [];
   if (bienIds.length === 0 || ocupacionIds?.length === 0) return [];
   return enTransaccion(deps.db, async (trx) => {
     let consulta = trx
@@ -556,12 +567,21 @@ export async function identidadesDeOcupantes(
         j.onRef("p.ocupacion_id", "=", "o.id").onRef("p.empresa_id", "=", "o.empresa_id"),
       )
       .select(["o.id", "o.bien_id", "p.identidad"])
-      .where(alcance.enAlias("o"))
-      .where(alcance.enAlias("b"))
       .where("o.empresa_id", "=", empresa)
-      .where("o.linea", "=", linea)
       .where("o.bien_id", "in", [...bienIds])
       .orderBy("o.id");
+    consulta = informeId
+      ? consulta.where(({ exists, selectFrom }) =>
+          exists(
+            selectFrom("bienes.bienes_de_informe_conjunto as d")
+              .select("d.bien_id")
+              .where("d.informe_id", "=", informeId)
+              .where("d.empresa_id", "=", empresa)
+              .where("d.linea", "=", linea)
+              .whereRef("d.bien_id", "=", "o.bien_id"),
+          ),
+        )
+      : consulta.where("b.linea", "=", linea);
     if (ocupacionIds) consulta = consulta.where("o.id", "in", [...ocupacionIds]);
     const filas = await consulta.execute();
     for (const fila of filas) await auditarLectura(trx, usuario, fila.id, motivo);
