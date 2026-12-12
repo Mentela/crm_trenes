@@ -37,11 +37,32 @@ const DIA_MS = 24 * HORA_MS;
  *   es única por `singletonKey` (el pedido), así que un reintento ya cumplida su espera puede seguir en cola detrás de
  *   los trabajos de otros pedidos, cada uno de hasta 6 h más su detección.
  * 6 h 21 min es el piso sin cola. 13 h cubre un trabajo de otro pedido adelante en la cola (6 h + 1 min + 20 min + 6 h +
- * 1 min = 12 h 22 min; plan/decisiones.md, aceptada por delegación, T1-222). La espera en cola no tiene cota: con dos o
- * más trabajos adelante, ni este mínimo ni las 24 h por omisión alcanzan, y el barrido puede pasar a `fallido` un pedido
- * al que le quedaba un reintento (queda escrito como límite conocido). Un tiempo máximo menor que 13 h se rechaza.
+ * 1 min = 12 h 22 min; plan/decisiones.md, aceptada por delegación, T1-222). La espera en cola no tiene cota, y ningún
+ * tiempo la acota: la solución es el puerto `TrabajosDeExportacion` (T1-263), con el que el barrido no falla un pedido
+ * cuyo trabajo sigue vivo en la cola (`algunTrabajoVivo`). El tiempo máximo queda como respaldo para el proceso muerto
+ * sin trabajo vivo. Con el puerto transitorio `SIN_TRABAJOS_EN_LA_COLA` (el que usa la composición hasta T1-267) el
+ * barrido sigue sin esa protección. Un tiempo máximo menor que 13 h se rechaza.
  */
 export const TIEMPO_MINIMO_EN_CURSO_MS = 13 * HORA_MS;
+
+/**
+ * Estados de un trabajo de pg-boss 12.38.1 (`JOB_STATES` en `dist/plans.js`, líneas 35 a 41). Los del trabajo
+ * `exportacion.completa` de un pedido los da el puerto `TrabajosDeExportacion` (T1-263; ADR 0009 §2).
+ */
+export const ESTADOS_DEL_TRABAJO = ["created", "retry", "active", "completed", "failed", "cancelled"] as const;
+export type EstadoDelTrabajo = (typeof ESTADOS_DEL_TRABAJO)[number];
+
+const TRABAJO_TERMINADO: ReadonlySet<string> = new Set<EstadoDelTrabajo>(["completed", "failed", "cancelled"]);
+
+/**
+ * Técnico 9.2.6 (T1-263): si alguno de los trabajos del pedido sigue en la cola o corriendo (`created`, `retry` o
+ * `active`), el barrido no lo pasa a `fallido`: le queda un intento. Mira la lista entera (la política `exclusive`
+ * deja convivir un trabajo terminado con uno nuevo del mismo pedido). Sin trabajos, o con todos terminados, no hay
+ * ninguno vivo. Un estado que no conoce (otra versión de pg-boss) cuenta como vivo: ante la duda, no se falla.
+ */
+export function algunTrabajoVivo(estados: readonly EstadoDelTrabajo[]): boolean {
+  return estados.some((estado) => !TRABAJO_TERMINADO.has(estado));
+}
 
 /**
  * Tope del tiempo máximo: 30 días. Uno mayor dejaría un pedido trabado en `en-curso` más de un mes sin que nadie lo vea
