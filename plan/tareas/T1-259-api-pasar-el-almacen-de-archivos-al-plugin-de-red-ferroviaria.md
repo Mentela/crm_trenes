@@ -3,7 +3,7 @@ id: T1-259
 titulo: API: pasar el almacén de archivos al plugin de red ferroviaria para las conformidades del informe inicial
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-210]
 requisitos: [REQ-RED-023]
 requiere_humano: true
@@ -33,3 +33,10 @@ No hay otra que lo cubra: T1-136 pasa el almacén a bienes y a sucesos, no a red
 
 - Creada por T1-255 (2026-12-09). Humana: depende de T1-210 (humana; ninguna automática depende de una humana, ADR 0012 §1) y, como T1-136, cambia qué módulos escriben en el almacén COMPLIANCE, que no se puede vaciar. No toca credenciales del almacén.
 - Toca las mismas líneas de `registro.ts` que T1-136: si se toman a la vez, la segunda se rebasa sobre la primera.
+- Hecha (2026-12-12), sobre `origin/desarrollo` (`c30c449`, con T1-210 integrada):
+  - `apps/api/src/registro.ts`: la entrada de red ferroviaria pasa a `({ db, almacen, concesionDeLaRed }) => crearPluginDeRedFerroviaria({ db: db(), almacen, ...concesionDeLaRed })`, con el único `crearAlmacen(configuracion.archivos)` de `componerModulos`. No cambian `composicion.ts`, `configuracionDeLosModulos.ts` ni la configuración de `@crm/archivos`. El comentario del puerto `almacen` de `Puertos` nombra las evidencias, las constancias de tráfico y las actas de conformidad de red ferroviaria.
+  - Tamaño máximo: T1-136 sigue `lista`, así que `Puertos` no tiene `tamanoMaximoDeArchivo`, y `DependenciasDeRedFerroviaria` tampoco lo recibe (lo toma `registrarConformidadDeCorrecciones` en `aplicacion/conformidades.ts`, con 50 MiB por omisión). Queda en el predeterminado del módulo; cuando T1-136 lo sume a `Puertos`, hace falta una tarea de red ferroviaria que agregue `tamanoMaximoDeArchivo` a `DependenciasDeRedFerroviaria` y lo pase a la aplicación, y otra de `apps/api` que se lo pase.
+  - Las rutas HTTP del informe inicial (conformidad) todavía no existen en `modulos/red-ferroviaria/src/http/`: se prueba solo la composición, no el pedido por la API que no responde 503.
+  - Test nuevo `apps/api/src/registro.test.ts` (REQ-RED-023, sin MinIO): con un almacén de prueba en `Puertos`, la fábrica de red ferroviaria lo recibe (y la concesión de la red sigue llegando); con `componerModulos`, red ferroviaria y ambiente reciben el mismo objeto. Las fábricas se envuelven con `vi.fn` sobre la real (`vi.mock` con `importOriginal`); la base es la efímera migrada.
+  - Fuera de alcance (otro módulo): el comentario de `almacen` en `DependenciasDeRedFerroviaria` (`modulos/red-ferroviaria/src/http/index.ts`) todavía dice «Pasárselo desde `apps/api` es otra tarea»; queda para la próxima tarea de red ferroviaria que toque ese archivo.
+  - Verificación: `pnpm verificar` en verde (444 archivos, 4564 tests) contra la base propia `crm_t1_259`. Revisión de `/delta4c-dev:revision`: en esta sesión no había herramienta para lanzar subagentes, así que la hizo el mismo agente con el rol de `revisor-codigo` (diff chico, sin endpoints ni SQL): sin problemas.
