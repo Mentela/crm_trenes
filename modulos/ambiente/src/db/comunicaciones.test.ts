@@ -111,6 +111,12 @@ describe("esquema de los envíos a la AC", () => {
           where pedido_id = '${PEDIDO}'`,
       ),
     ).rejects.toMatchObject({ code: "42501" });
+    // La aplicación (crm_app) ni siquiera tiene DELETE en los documentos del pedido: falla por privilegio, antes que el
+    // disparador de inalterabilidad (que `http/pedidos.test.ts` prueba con la dueña de la base).
+    await expect(base.poolApp.query("delete from ambiente.documentos_pedido_informacion")).rejects.toMatchObject({
+      code: "42501",
+      message: expect.not.stringContaining("no admite DELETE"),
+    });
     await expect(
       base.pool.query(`update ambiente.pedidos_informacion set plazo_cantidad = 30 where id = '${PEDIDO}'`),
     ).rejects.toMatchObject({ code: "42501", message: expect.stringContaining("ya se respondió") });

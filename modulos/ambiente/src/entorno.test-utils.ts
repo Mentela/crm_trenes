@@ -5,7 +5,7 @@
 import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
-import { crearDb, descubrirFuentes, type Kysely, migrar } from "@crm/db";
+import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
@@ -56,7 +56,14 @@ export const USUARIOS = {
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api` (ADR 0011). */
   db: Kysely<TablasDeAmbiente>;
+  /**
+   * Conexión de la dueña de la base. La aplicación nunca la usa: siembra lo que la aplicación no escribe (la red) e
+   * inspecciona lo que no puede leer (el outbox, donde crm_app solo inserta) o, para no depender de lo que la
+   * aplicación lee, la auditoría.
+   */
+  dbDuena: Kysely<TablasDeAmbiente>;
   dependencias: DependenciasDeLineaDeBase;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
@@ -119,18 +126,23 @@ export async function prepararEntorno(opciones: { reloj?: Reloj } = {}): Promise
   const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
     ["red", "auditoria", "eventos", "ambiente"].includes(f.esquema),
   );
-  await migrar(base.pool, fuentes);
-  const db = crearDb<TablasDeAmbiente>(base.pool);
+  // Migra como crm_migrador, igual que en producción: crm_app tiene solo lo que le otorgan las migraciones.
+  await base.migrar(fuentes);
+  // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
+  // credencial, así un privilegio que falte en `ambiente`, `red`, `auditoria` o `eventos` falla acá y no en producción.
+  const db = crearDb<TablasDeAmbiente>(base.poolApp);
+  // La red la escribe su módulo, no la aplicación (crm_app solo la lee): se siembra con la dueña de la base.
+  const dbDuena = crearDb<TablasDeAmbiente>(base.pool);
 
-  await db.transaction().execute(async (trx) => {
+  await dbDuena.transaction().execute(async (trx) => {
     await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
     await darDeAltaLinea(trx, { codigo: "urquiza", nombre: "Urquiza" });
   });
-  await sembrarRamal(db, { id: "c3", linea: "belgrano", lon: -65.2 });
-  await sembrarRamal(db, { id: "c14", linea: "belgrano", lon: -64.9 });
-  await sembrarRamal(db, { id: "u1", linea: "urquiza", lon: -58.5 });
+  await sembrarRamal(dbDuena, { id: "c3", linea: "belgrano", lon: -65.2 });
+  await sembrarRamal(dbDuena, { id: "c14", linea: "belgrano", lon: -64.9 });
+  await sembrarRamal(dbDuena, { id: "u1", linea: "urquiza", lon: -58.5 });
   // Un ramal sin eje: se ubica por km, pero no tiene coordenadas POSGAR 07.
-  await db
+  await dbDuena
     .transaction()
     .execute((trx) => darDeAltaRamal(trx, { id: "c99", linea: "belgrano", nombre: "Ramal sin eje" }));
 
@@ -157,6 +169,7 @@ export async function prepararEntorno(opciones: { reloj?: Reloj } = {}): Promise
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     app,
     token: (u) => emisor.tokenDe(u),

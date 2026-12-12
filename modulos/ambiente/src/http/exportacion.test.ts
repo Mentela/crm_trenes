@@ -282,7 +282,9 @@ describe("exportación de los antecedentes ambientales", () => {
 
     const { rows } = await sql<{ actor: string; despues: { formato: string; tablas: { huella: string }[] } }>`
       select actor, despues from auditoria.registro
-      where recurso = 'ambiente.exportacion' and actor = 'usuario:u-exp-a-c3' order by secuencia`.execute(entorno.db);
+      where recurso = 'ambiente.exportacion' and actor = 'usuario:u-exp-a-c3' order by secuencia`.execute(
+      entorno.dbDuena,
+    );
     expect(rows.length).toBeGreaterThanOrEqual(1);
     expect(rows.at(-1)?.despues).toMatchObject({
       formato: "json",
