@@ -23,6 +23,7 @@
     "kysely": "0.29.9"
   },
   "devDependencies": {
-    "@fastify/swagger": "9.9.5"
+    "@fastify/swagger": "9.9.5",
+    "pg-boss": "12.38.1"
   }
 }
