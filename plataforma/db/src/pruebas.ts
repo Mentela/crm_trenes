@@ -8,7 +8,7 @@
 //   afterAll(() => base?.cerrar());
 //
 // Roles separados (ADR 0011, T0-40): la base asegura en el servidor crm_migrador, crm_app, crm_auditoria y
-// crm_exportacion (ADR 0015; rolesDePrueba.ts). `base.migrar()` migra como crm_migrador y `base.poolApp` atiende como crm_app; `base.pool`
+// crm_exportacion (ADR 0015) y crm_worker (ADR 0018; rolesDePrueba.ts). `base.migrar()` migra como crm_migrador y `base.poolApp` atiende como crm_app; `base.pool`
 // sigue siendo el rol administrador de DATABASE_URL, para preparar datos o inspeccionar el catálogo.
 import { randomBytes } from "node:crypto";
 import type { Kysely } from "kysely";
@@ -46,6 +46,8 @@ export type BaseDePrueba<Esquema = Record<string, never>> = {
   urlApp: string;
   /** Cadena de conexión como crm_exportacion (solo lectura, ADR 0015). */
   urlExportacion: string;
+  /** Cadena de conexión como crm_worker (miembro de crm_app con herencia y sin SET, ADR 0018). */
+  urlWorker: string;
   /** Pool conectado como crm_app: solo el DML que las migraciones le otorgaron. */
   poolApp: pg.Pool;
   dbApp: Kysely<Esquema>;
@@ -118,6 +120,7 @@ export async function crearBaseDePrueba<Esquema = Record<string, never>>(
   const urlMigrador = urlComo(urlBase, ROLES.migrador, claves.migrador, nombre);
   const urlApp = urlComo(urlBase, ROLES.app, claves.app, nombre);
   const urlExportacion = urlComo(urlBase, ROLES.exportacion, claves.exportacion, nombre);
+  const urlWorker = urlComo(urlBase, ROLES.worker, claves.worker, nombre);
   const pool = new pg.Pool({ connectionString: url.toString(), max: 5 });
   const poolApp = new pg.Pool({ connectionString: urlApp, max: 5 });
   return {
@@ -128,6 +131,7 @@ export async function crearBaseDePrueba<Esquema = Record<string, never>>(
     urlMigrador,
     urlApp,
     urlExportacion,
+    urlWorker,
     poolApp,
     dbApp: crearDb<Esquema>(poolApp),
     async migrar(fuentesORaiz) {

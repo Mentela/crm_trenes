@@ -3,7 +3,7 @@ id: T1-250
 titulo: DB: rol crm_worker en las bases de prueba, miembro de crm_app con herencia y sin SET, sin CREATE en la base
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -44,3 +44,8 @@ Como T1-124 hizo con `crm_exportacion` (ADR 0015), el rol lo crea `plataforma/db
 - Creada por T1-243 (2026-12-09), al aceptarse el ADR 0018 por delegación de Lorenzo. **Humana**: cambia los roles de la base (ADR 0011), como T1-124 y T0-40.
 - No es una migración: los roles son de todo el servidor y las migraciones los suponen (`rolesDePrueba.ts`, encabezado).
 - Pendiente de Lorenzo (archivos de control, no se tocan aquí): crear `crm_worker` en `infra/postgres/01-roles.sh` (con `CRM_CLAVE_WORKER`, `connect` en la base y la membresía en `crm_app` con `inherit true, set false`), en `docker-compose.yml`, en CI y en la base gestionada, y la variable `DATABASE_URL_WORKER` en `.env.example`, `docker-compose.yml` y CI (lista en las Notas de T1-243).
+- Plan (2026-12-10, agente): 1) tests en `roles.test.ts` (REQ-PLA-003) para cada criterio, en rojo; 2) `ROLES.worker`, `clavesDePrueba.worker`, `asegurarRol` + membresía y `sqlDePermisosDeBase` en `rolesDePrueba.ts`; 3) `base.urlWorker` en `pruebas.ts`; 4) `pnpm verificar`.
+- Hecho (2026-12-10): `rolesDePrueba.ts` suma `worker` a `RolesDeBase` (opcional), `ROLES.worker = "crm_worker"` y `CRM_CLAVE_WORKER` (por omisión `crm_worker`); `asegurarRolesDePrueba` asegura el rol con `asegurarRol` y, en `asegurarMembresiaDelWorker`, crea o alinea la membresía con `grant … with inherit true, set false, admin false` (en PostgreSQL 16+ un GRANT sobre una membresía existente cambia sus opciones; verificado en 17.5). Si después del GRANT queda una membresía desalineada (por ejemplo, otorgada por otro grantor) o si `crm_worker` es miembro de otro rol, falla citando el ADR 0018. `sqlDePermisosDeBase` le da solo `connect`. `pruebas.ts` expone `base.urlWorker`; no se agregó pool propio (ningún test lo pidió).
+- Tests nuevos (describe «rol crm_worker en las bases de prueba (ADR 0018)»): atributos y login, membresía única con opciones (`pg_auth_members`) y `crm_app` sin membresías, herencia del DML de `crm_app` sobre una tabla con grants solo a `crm_app`, `set role crm_app` 42501, sin CREATE/TEMPORARY en la base ni CREATE en `public` (`create schema`, tabla temporal y tabla en `public` fallan con 42501), concurrencia (6 procesos), rol preexistente con `createdb noinherit`, otra clave y membresía `inherit false, set true, admin true` que queda alineado, y rechazo si es miembro de otro rol. La expectativa de `clavesDePrueba` se amplió con `worker` sin quitar nada.
+- Revisión: el plugin no está registrado en la sesión y no hubo herramienta de subagentes; se hizo la revisión con el criterio de `revisor-codigo` sobre el diff. Hallazgo corregido: el conteo de grants propios de `crm_worker` miraba la base de `DATABASE_URL` en lugar de la de prueba (ahora usa `base.pool` y comprueba además los 2 grants de `crm_app`).
+- Sigue pendiente de Lorenzo (archivos de control, sin cambios aquí): `crm_worker` en `infra/postgres/01-roles.sh`, `docker-compose.yml`, CI y la base gestionada, y `CRM_CLAVE_WORKER`/`DATABASE_URL_WORKER` donde corresponda. Mientras CI no lo cree, `asegurarRolesDePrueba` lo crea en las bases de prueba (el rol administrador de CI tiene `CREATEROLE`).
