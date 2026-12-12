@@ -174,6 +174,11 @@ export type TablasDeBienes = {
     tamano: ColumnType<string | null, number, never>;
     /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
     estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
+    /**
+     * T1-204: el último intento de carga. Nace igual a `registrada_en` y el reintento de una pendiente lo adelanta; la
+     * conciliación cuenta la antigüedad desde acá.
+     */
+    intentada_en: ColumnType<Date | string, Date | string | undefined, Date | string>;
   };
   /** REQ-BIE-006: el inventario inicial del Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
   "bienes.inventarios_iniciales": {
