@@ -49,17 +49,18 @@ const campos = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
 
 const vigente = (usuario: Usuario, consulta: string) => pedir(usuario, "GET", `${VIGENTE}?${consulta}`);
 
+// El outbox y la auditoría se inspeccionan con la dueña: crm_app solo inserta en `eventos.outbox`.
 async function eventos(id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown>; version: number }>`
     select datos, version from eventos.outbox
-     where tipo = 'peaje.peaje-maximo-registrado' and datos->>'valorId' = ${id} order by seq`.execute(entorno.db);
+     where tipo = 'peaje.peaje-maximo-registrado' and datos->>'valorId' = ${id} order by seq`.execute(entorno.dbDuena);
   return rows;
 }
 
 async function auditados(recurso: string) {
   const { rows } = await sql<{ accion: string; actor: string; despues: Record<string, unknown> }>`
     select accion, actor, despues from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows;
 }
@@ -383,5 +384,46 @@ describe("historial paginado y contrato", () => {
     expect(Object.keys(openapi.paths[VALORES]?.post?.responses ?? {})).toEqual(
       expect.arrayContaining(["201", "403", "404", "409", "422"]),
     );
+  });
+});
+
+// ADR 0011: la API atiende como crm_app, no como la dueña de la base. La única ruta que escribe (POST del peaje máximo)
+// corre de punta a punta con esa credencial (la del entorno) y se inspecciona con la dueña: la fila del módulo, la
+// auditoría y el outbox, que crm_app no puede leer.
+describe("las rutas que escriben corren con la credencial de la aplicación (crm_app)", () => {
+  it("REQ-PLA-004: el plugin y los casos de uso atienden como crm_app, no como la dueña de la base", async () => {
+    const { rows } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.db);
+    expect(rows).toEqual([{ rol: "crm_app" }]);
+    const { rows: duena } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.dbDuena);
+    // La dueña es el rol administrador de DATABASE_URL (`crearBaseDePrueba`).
+    expect(duena).toEqual([{ rol: new URL(entorno.base.url).username }]);
+  });
+
+  it("REQ-PLA-004: registrar un valor de tramo escribe la fila, la audita y publica el evento en la misma transacción", async () => {
+    // Un valor de tramo además lee `red.ramales` (la comprobación del ramal) con la credencial de la aplicación.
+    const valor = await registrar({
+      ...adjudicacion({ causa: "ramal_c14", valor: "0.02000", vigenteDesde: "2033-01-01" }),
+      acto: acto("Resolución CNRT 1/2033 (ramal C-14)", "2032-12-20"),
+      tramo: { ramal: "c14", kmDesde: 0, kmHasta: 30 },
+      vigenteHasta: "2034-01-01",
+    });
+    const { rows: filas } = await sql<Record<string, unknown>>`
+      select linea, causa, valor::text as valor, ramal, registrado_por from peaje.valores_peaje_maximo
+       where id = ${valor.id}`.execute(entorno.dbDuena);
+    expect(filas).toEqual([
+      {
+        linea: "belgrano",
+        causa: "ramal_c14",
+        valor: "0.02000",
+        ramal: "c14",
+        registrado_por: "usuario:u-concesionario",
+      },
+    ]);
+    expect(await auditados(`peaje.peaje-maximo/${valor.id}`)).toMatchObject([
+      { accion: "crear", actor: "usuario:u-concesionario" },
+    ]);
+    const publicados = await eventos(valor.id);
+    expect(publicados).toHaveLength(1);
+    expect(publicados[0]?.datos).toMatchObject({ valorId: valor.id, causa: "ramal_c14", tramo: { ramal: "c14" } });
   });
 });

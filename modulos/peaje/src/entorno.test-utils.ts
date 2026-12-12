@@ -2,7 +2,7 @@
 // red, auditoría, eventos y peaje migrados; líneas y ramales sembrados con `@crm/red`; y la app de Fastify con
 // identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`.
 import path from "node:path";
-import { crearDb, descubrirFuentes, type Kysely, migrar } from "@crm/db";
+import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
@@ -55,7 +55,14 @@ export const USUARIOS = {
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api`. */
   db: Kysely<TablasDePeaje>;
+  /**
+   * Conexión de la dueña de la base, solo para sembrar lo que la aplicación no escribe (líneas y ramales de la red) e
+   * inspeccionar lo que no lee (`eventos.outbox`; la auditoría, para no depender de lo que la aplicación lee). La
+   * aplicación nunca la usa.
+   */
+  dbDuena: Kysely<TablasDePeaje>;
   dependencias: DependenciasDePeaje;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
@@ -84,10 +91,15 @@ export async function prepararEntorno(): Promise<Entorno> {
   const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
     ["red", "auditoria", "eventos", "peaje"].includes(f.esquema),
   );
-  await migrar(base.pool, fuentes);
-  const db = crearDb<TablasDePeaje>(base.pool);
+  // Migra como crm_migrador, igual que en producción: crm_app tiene solo lo que le otorgan las migraciones.
+  await base.migrar(fuentes);
+  // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
+  // credencial, así un privilegio que falte en `peaje`, `red`, `auditoria` o `eventos` falla acá y no en producción.
+  const db = crearDb<TablasDePeaje>(base.poolApp);
+  // La dueña de la base siembra la red (crm_app solo la lee) e inspecciona el outbox y la auditoría.
+  const dbDuena = crearDb<TablasDePeaje>(base.pool);
 
-  await db.transaction().execute(async (trx) => {
+  await dbDuena.transaction().execute(async (trx) => {
     await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
     await darDeAltaLinea(trx, { codigo: "san-martin", nombre: "San Martín" });
     await darDeAltaLinea(trx, { codigo: "urquiza", nombre: "Urquiza" });
@@ -114,6 +126,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     app,
     token: (u) => emisor.tokenDe(u),
