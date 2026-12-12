@@ -26,7 +26,7 @@ const pedir = (usuario: Usuario = USUARIOS.ana) =>
 async function outboxDe(pedidoId: string) {
   const { rows } = await sql<{ tipo: string; version: number; datos: unknown }>`
     select tipo, version, datos from eventos.outbox where datos->>'pedidoId' = ${pedidoId} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows;
 }
@@ -43,7 +43,7 @@ async function registrosDePedidos() {
   const { rows } = await sql<{ pedidos: number; auditoria: number; outbox: number }>`
     select (select count(*)::int from exportacion.pedidos) as pedidos,
            (select count(*)::int from auditoria.registro where recurso like 'exportacion.pedido/%') as auditoria,
-           (select count(*)::int from eventos.outbox where tipo = ${TIPO}) as outbox`.execute(entorno.db);
+           (select count(*)::int from eventos.outbox where tipo = ${TIPO}) as outbox`.execute(entorno.dbDuena);
   return rows[0];
 }
 
@@ -252,7 +252,7 @@ describe("aprobar", () => {
          create trigger falla_inyectada before insert on auditoria.registro
            for each row execute function public.falla_inyectada();`,
       )
-      .execute(entorno.db);
+      .execute(entorno.dbDuena);
     try {
       await expect(aprobarPedido(entorno.dependencias, USUARIOS.beto, pedido.id)).rejects.toThrow(
         "falla inyectada en la auditoría",
@@ -260,7 +260,7 @@ describe("aprobar", () => {
     } finally {
       await sql
         .raw("drop trigger falla_inyectada on auditoria.registro; drop function public.falla_inyectada();")
-        .execute(entorno.db);
+        .execute(entorno.dbDuena);
     }
     expect(await estadoEnLaBase(pedido.id)).toBe("pedido");
     expect(await outboxDe(pedido.id)).toEqual([]);
