@@ -146,11 +146,19 @@ export function cargasDe(empresa: string, observacionId: string, archivos: reado
 export class CargaDeFotosIncompleta extends ErrorDeDominio {
   readonly observacionId: string;
 
-  constructor(observacionId: string, error: ErrorDeDominio) {
+  /**
+   * `como`: el código, el título y el estado con que responde, si no son los de `error` (T1-204: `fotos-sin-completar`
+   * cuando la subida llegó pero la carga no se pudo completar).
+   */
+  constructor(
+    observacionId: string,
+    error: ErrorDeDominio,
+    como: { codigo: string; titulo: string; estado: number } = error,
+  ) {
     super({
-      codigo: error.codigo,
-      titulo: error.titulo,
-      estado: error.estado,
+      codigo: como.codigo,
+      titulo: como.titulo,
+      estado: como.estado,
       detalle: `La observación ${observacionId} quedó registrada sin estas fotos. ${error.message}`,
       ...(error.errores ? { errores: error.errores } : {}),
     });
@@ -158,6 +166,40 @@ export class CargaDeFotosIncompleta extends ErrorDeDominio {
     this.cause = error;
   }
 }
+
+/**
+ * T1-204: en el alta, la subida llegó al almacén pero la carga no se pudo completar (la foto ya no estaba pendiente, o
+ * el informe inicial se cerró mientras subía, contrato 6.3.5). La observación quedó registrada; las fotos, sin
+ * completar.
+ */
+export const FOTOS_SIN_COMPLETAR = {
+  codigo: "fotos-sin-completar",
+  titulo: "La observación quedó registrada y sus fotos sin completar",
+  estado: 409,
+} as const;
+
+/**
+ * T1-204: el almacén ya tiene un archivo en la clave de la intención (lo subió un intento anterior; `subir` escribe con
+ * `IfNoneMatch: "*"` y responde `conflicto`). No se sube a otra clave: la intención sigue `pendiente` y la completa la
+ * conciliación (T1-206).
+ */
+const pendienteDeConciliar = (cargas: readonly CargaDeFoto[], carga: CargaDeFoto, causa: ErrorDeDominio) => {
+  const error = new ErrorDeDominio({
+    codigo: "foto-pendiente-de-conciliar",
+    titulo: "La foto ya llegó al almacén en un intento anterior",
+    estado: 502,
+    detalle:
+      "El archivo ya está en el almacén: la carga queda pendiente y se va a conciliar; volvé a consultar la " +
+      "observación más tarde",
+    // Las demás fotos del pedido también quedan pendientes.
+    errores: cargas.map((c) => ({
+      campo: `fotos/${c.id}`,
+      mensaje: c.id === carga.id ? "Pendiente de conciliar" : "Pendiente",
+    })),
+  });
+  error.cause = causa;
+  return error;
+};
 
 const noSubida = (cargas: readonly CargaDeFoto[], causa: unknown) => {
   const error = new ErrorDeDominio({
@@ -173,7 +215,8 @@ const noSubida = (cargas: readonly CargaDeFoto[], causa: unknown) => {
 
 /**
  * Sube cada foto a la clave de su intención y devuelve la versión de cada una. Si el almacén falla o devuelve otra
- * huella, 502 y las intenciones quedan `pendiente` (la conciliación encuentra por la clave lo que haya llegado).
+ * huella, 502 y las intenciones quedan `pendiente` (la conciliación encuentra por la clave lo que haya llegado). Si la
+ * clave ya existe (un reintento cuyo archivo llegó antes, T1-204), 502 `foto-pendiente-de-conciliar`.
  */
 export async function subirFotos(
   almacen: Almacen,
@@ -185,6 +228,9 @@ export async function subirFotos(
     try {
       guardado = await almacen.subir({ clave: carga.clave, tipo: carga.tipo, contenido: carga.contenido });
     } catch (error) {
+      // `conflicto` es el de `@crm/nucleo` que lanza el almacén cuando la clave ya existe (412 del S3).
+      if (error instanceof ErrorDeDominio && error.codigo === "conflicto")
+        throw pendienteDeConciliar(cargas, carga, error);
       throw noSubida(cargas, error);
     }
     if (guardado.clave !== carga.clave || guardado.huella !== carga.huella) {

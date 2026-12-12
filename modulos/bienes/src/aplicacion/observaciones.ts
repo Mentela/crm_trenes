@@ -10,6 +10,10 @@
 // después el almacén COMPLIANCE: una transacción autoriza y registra la intención de carga (`pendiente`, auditada),
 // después se sube a esa clave y otra transacción la completa (`guardada`), audita y publica. Una foto pendiente no sale
 // en las lecturas de la observación, pero cuenta para el tope y para no repetir una foto.
+//
+// Reintento (T1-204; contrato 6.3.5, la oportunidad de observar no se pierde por un corte de la subida): reenviar una
+// foto `pendiente` de la misma observación reusa su intención (misma fila y misma clave), adelanta la marca del último
+// intento (`intentada_en`, desde donde la conciliación de T1-206 cuenta la antigüedad) y vuelve a subir a esa clave.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -17,12 +21,16 @@ import type { Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosObservacion, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
+import type { ErrorDeCampo } from "../dominio/bienes.ts";
 import {
   type DatoDelAnexo,
   type EntradaDeObservacion,
+  exigirDebajoDelTopeDeObservaciones,
   exigirInformeAbierto,
+  exigirMismaFotoPendiente,
   type FotoDeObservacion,
   MAXIMO_DE_FOTOS_POR_PEDIDO,
+  MAXIMO_DE_OBSERVACIONES_POR_BIEN,
   validarFotos,
   validarObservacion,
 } from "../dominio/observacion.ts";
@@ -45,6 +53,7 @@ import {
   CargaDeFotosIncompleta,
   cargasDe,
   exigirHuellasDelCliente,
+  FOTOS_SIN_COMPLETAR,
   type FotoNueva,
   prepararFotos,
   subirFotos,
@@ -183,7 +192,8 @@ const publicada = (o: Observacion, autor: string): DatosObservacion => ({
 
 /**
  * Las huellas de las fotos de la observación, también las pendientes: cuentan para el tope y para no repetir. Una
- * `fallida` (el archivo no llegó al almacén) no cuenta: la misma foto se vuelve a cargar (contrato 6.3.5).
+ * `fallida` (el archivo no llegó al almacén) no cuenta: la misma foto se vuelve a cargar (contrato 6.3.5). La que se
+ * reintenta (T1-204) la cuenta el pedido, no acá.
  */
 async function huellasDeLaObservacion(trx: Trx, observacionId: string): Promise<string[]> {
   const filas = await trx
@@ -231,6 +241,8 @@ async function registrarIntenciones(
           capturada_en: foto.capturadaEn,
           registrada_por: actorDe(usuario),
           registrada_en: ahora,
+          // T1-204: el primer intento es el del registro.
+          intentada_en: ahora,
           archivo_clave: carga.clave,
           tipo: carga.tipo,
           tamano: carga.contenido.length,
@@ -239,6 +251,57 @@ async function registrarIntenciones(
     )
     .execute();
   return cargas;
+}
+
+/** Una intención de carga `pendiente` de la observación (T1-204). */
+type IntencionPendiente = FotoDeObservacion & { id: string; clave: string; tipo: string | null };
+
+/**
+ * Las intenciones `pendiente` de la observación con alguna de `huellas`, con la fila bloqueada (`for update`) hasta el
+ * fin de la transacción: ni otro reintento ni la conciliación (T1-206) la toman a la vez.
+ */
+async function pendientesConHuella(
+  trx: Trx,
+  observacionId: string,
+  huellas: readonly string[],
+): Promise<IntencionPendiente[]> {
+  if (huellas.length === 0) return [];
+  const filas = await trx
+    .selectFrom("bienes.fotos_de_observacion")
+    .select(["id", "huella", "nombre", "autor", "capturada_en", "archivo_clave", "tipo"])
+    .where("observacion_id", "=", observacionId)
+    .where("estado", "=", "pendiente")
+    .where("huella", "in", [...huellas])
+    .forUpdate()
+    .execute();
+  return filas.map((f) => ({
+    id: f.id,
+    huella: f.huella,
+    nombre: f.nombre,
+    autor: f.autor,
+    capturadaEn: instante(f.capturada_en),
+    // Una pendiente siempre tiene clave (`pendiente_sin_version`, migración 0008).
+    clave: String(f.archivo_clave),
+    tipo: f.tipo,
+  }));
+}
+
+/**
+ * Las fotos del pedido que reenvían una intención pendiente (T1-204), por su posición, y las faltas del tipo: el que se
+ * calcula ahora tiene que ser el de la intención (422 en `fotos/<i>/tipo`).
+ */
+function reintentosDelPedido(archivos: readonly (ArchivoDeFoto | null)[], pendientes: readonly IntencionPendiente[]) {
+  const reintentos = new Map<number, IntencionPendiente>();
+  const errores: ErrorDeCampo[] = [];
+  archivos.forEach((archivo, i) => {
+    const pendiente = archivo ? pendientes.find((p) => p.huella === archivo.huella) : undefined;
+    if (!archivo || !pendiente) return;
+    reintentos.set(i, pendiente);
+    if (pendiente.tipo !== archivo.tipo) {
+      errores.push({ campo: `fotos/${i}/tipo`, mensaje: "No es el tipo de la foto pendiente con esta huella" });
+    }
+  });
+  return { reintentos, errores };
 }
 
 /** Lo que la auditoría guarda de una intención de carga: nunca el contenido. */
@@ -295,6 +358,11 @@ export async function registrarObservacion(
     const bien = await bienAutorizado(trx, usuario, "escribir", bienId, { bloquear: true });
     const empresa = exigirEmpresaDelUsuario(usuario, bien);
     await exigirObservable(trx, bien);
+    // T1-204: se cuenta con el candado de la línea tomado (`exigirObservable`): dos altas del bien no se cruzan.
+    exigirDebajoDelTopeDeObservaciones(
+      await observacionesDelBien(trx, empresa, bien.id),
+      deps.maximoDeObservacionesPorBien ?? MAXIMO_DE_OBSERVACIONES_POR_BIEN,
+    );
     const datos = validarObservacion({ ...pedido, fotos: preparadas.entradas }, ahora, preparadas.errores);
     exigirHuellasDelCliente(preparadas.noCoinciden);
     const id = nuevoId("obs");
@@ -328,13 +396,36 @@ export async function registrarObservacion(
     return { observacion, cargas };
   });
   if (!almacen || cargas.length === 0) return observacion;
+  let subidas: Awaited<ReturnType<typeof subirFotos>>;
   try {
-    return await completarCarga(deps, usuario, observacion.id, cargas, await subirFotos(almacen, cargas));
+    subidas = await subirFotos(almacen, cargas);
   } catch (error) {
     // La observación ya está registrada: el error la nombra para no repetir el alta.
     if (error instanceof ErrorDeDominio) throw new CargaDeFotosIncompleta(observacion.id, error);
     throw error;
   }
+  try {
+    return await completarCarga(deps, usuario, observacion.id, cargas, subidas);
+  } catch (error) {
+    if (!(error instanceof ErrorDeDominio)) throw error;
+    // T1-204, contrato 7.2.10.2: el usuario perdió el alcance sobre el bien mientras subía; no se le nombra la
+    // observación, que ya no puede ver.
+    if (error.estado === 404) throw noEncontrado("Bien", bienId);
+    // La foto ya no estaba pendiente, o el informe se cerró mientras subía (contrato 6.3.5): la observación quedó
+    // registrada y sus fotos sin completar; la causa va en el detalle.
+    throw new CargaDeFotosIncompleta(observacion.id, error, FOTOS_SIN_COMPLETAR);
+  }
+}
+
+/** Cuántas observaciones tiene un bien de una empresa (T1-204, para el tope). */
+async function observacionesDelBien(trx: Trx, empresa: string, bienId: string): Promise<number> {
+  const fila = await trx
+    .selectFrom("bienes.observaciones")
+    .select((eb) => eb.fn.countAll<string>().as("n"))
+    .where("empresa_id", "=", empresa)
+    .where("bien_id", "=", bienId)
+    .executeTakeFirst();
+  return Number(fila?.n ?? 0);
 }
 
 /**
@@ -417,6 +508,11 @@ async function completarCarga(
  * Suma fotos a una observación (REQ-BIE-005) mientras el informe inicial de la línea siga abierto (contrato 6.3.5). La
  * observación no cambia: solo se agregan fotos, sin repetir una foto (por la huella del servidor) y hasta el tope,
  * contando las pendientes. Registra la intención y la audita, sube al almacén y completa la carga.
+ *
+ * T1-204: una foto cuya huella es la de una intención `pendiente` de esta observación la reusa (misma fila y clave, sin
+ * contar dos veces para el tope), con la fila bloqueada: adelanta su último intento, lo audita como
+ * `reintentar-carga-de-fotos` y vuelve a subir a esa clave. Tiene que ser la misma foto declarada (409
+ * `foto-pendiente-distinta`) y del mismo tipo (422).
  */
 export async function agregarFotos(
   deps: DependenciasDeBienes,
@@ -429,18 +525,84 @@ export async function agregarFotos(
   const preparadas = prepararFotos(deps, entrada.fotos, MAXIMO_DE_FOTOS_POR_PEDIDO);
   const cargas = await enTransaccion(deps.db, async (trx) => {
     const anterior = await observacionParaFotos(trx, usuario, id);
-    const fotos = validarFotos(preparadas.entradas, ahora, await huellasDeLaObservacion(trx, id), preparadas.errores);
+    const pendientes = await pendientesConHuella(
+      trx,
+      id,
+      preparadas.archivos.flatMap((a) => (a ? [a.huella] : [])),
+    );
+    const { reintentos, errores: delTipo } = reintentosDelPedido(preparadas.archivos, pendientes);
+    const reintentadas = new Set([...reintentos.values()].map((p) => p.huella));
+    const yaCargadas = (await huellasDeLaObservacion(trx, id)).filter((h) => !reintentadas.has(h));
+    const fotos = validarFotos(preparadas.entradas, ahora, yaCargadas, [...preparadas.errores, ...delTipo]);
     exigirHuellasDelCliente(preparadas.noCoinciden);
-    const cargas = await registrarIntenciones(trx, usuario, id, anterior.empresaId, fotos, preparadas.archivos, ahora);
-    await auditar<TablasDeBienes>(trx, {
-      actor: actorDe(usuario),
-      accion: "registrar-carga-de-fotos",
-      recurso: recurso(id),
-      despues: { fotosPendientes: cargas.map(intencion) },
-    });
-    return cargas;
+    for (const [i, pendiente] of reintentos) {
+      const reenviada = fotos[i];
+      if (reenviada) exigirMismaFotoPendiente(reenviada, pendiente, `fotos/${i}`);
+    }
+
+    const esNueva = (_: unknown, i: number) => !reintentos.has(i);
+    const nuevas = await registrarIntenciones(
+      trx,
+      usuario,
+      id,
+      anterior.empresaId,
+      fotos.filter(esNueva),
+      preparadas.archivos.filter(esNueva),
+      ahora,
+    );
+    if (nuevas.length > 0) {
+      await auditar<TablasDeBienes>(trx, {
+        actor: actorDe(usuario),
+        accion: "registrar-carga-de-fotos",
+        recurso: recurso(id),
+        despues: { fotosPendientes: nuevas.map(intencion) },
+      });
+    }
+    const reusadas = await reintentarIntenciones(trx, usuario, id, preparadas.archivos, reintentos, ahora);
+    // En el orden del pedido.
+    return preparadas.archivos.flatMap((archivo) =>
+      [...nuevas, ...reusadas].filter((c) => archivo !== null && c.huella === archivo.huella),
+    );
   });
   return completarCarga(deps, usuario, id, cargas, await subirFotos(almacen, cargas));
+}
+
+/**
+ * T1-204: reusa las intenciones pendientes que el pedido reenvía (ya bloqueadas): adelanta su último intento a `ahora`
+ * antes de soltar el candado y subir, así la conciliación (T1-206) no las toma, y audita el reintento.
+ */
+async function reintentarIntenciones(
+  trx: Trx,
+  usuario: Usuario,
+  id: string,
+  archivos: readonly (ArchivoDeFoto | null)[],
+  reintentos: ReadonlyMap<number, IntencionPendiente>,
+  ahora: Date,
+): Promise<CargaDeFoto[]> {
+  const cargas = [...reintentos].flatMap(([i, pendiente]) => {
+    const archivo = archivos[i];
+    return archivo ? [{ ...archivo, id: pendiente.id, clave: pendiente.clave }] : [];
+  });
+  if (cargas.length === 0) return [];
+  await trx
+    .updateTable("bienes.fotos_de_observacion")
+    .set({ intentada_en: ahora })
+    .where(
+      "id",
+      "in",
+      cargas.map((c) => c.id),
+    )
+    .where("estado", "=", "pendiente")
+    // Solo hacia adelante (lo exige la base): si la marca ya es de ahora o posterior, queda como está.
+    .where("intentada_en", "<", ahora)
+    .execute();
+  await auditar<TablasDeBienes>(trx, {
+    actor: actorDe(usuario),
+    accion: "reintentar-carga-de-fotos",
+    recurso: recurso(id),
+    despues: { fotosReintentadas: cargas.map(intencion) },
+  });
+  return cargas;
 }
 
 /** Una observación; 404 si no existe o su bien es de otro alcance. */

@@ -539,7 +539,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
             "Texto, el dato del anexo que contradice, si pide la desafectación y fotos con su archivo (JPEG o PNG en " +
             "base64), autor y hora de captura (contrato 6.1.3 y 6.1.5). Cada foto se guarda en el almacén con bloqueo " +
             "de objetos y su huella SHA-256 la calcula el servidor (T1-135). El bien queda «en discrepancia». Cerrado " +
-            "el informe inicial de la línea, 422 (contrato 6.3.5).",
+            "el informe inicial de la línea, 422 (contrato 6.3.5). Hay un tope de observaciones por bien (T1-204).",
           tags: TAGS_DE_OBSERVACION,
           body: nuevaObservacion,
           response: { 201: observacion, ...erroresDeEscrituraDeObservaciones, ...erroresDeCargaDeFotos },
@@ -587,7 +587,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           description:
             "La observación no se edita: solo se le suman fotos, sin repetir una foto, hasta el cierre del informe " +
             "inicial de la línea (contrato 6.3.5). Cada foto se guarda en el almacén con bloqueo de objetos y su " +
-            "huella SHA-256 la calcula el servidor (T1-135).",
+            "huella SHA-256 la calcula el servidor (T1-135). Reenviar una foto cuya carga quedó pendiente reusa su " +
+            "intención y vuelve a subirla a la misma clave (T1-204).",
           tags: TAGS_DE_OBSERVACION,
           params: parametroId,
           body: fotosNuevas,
