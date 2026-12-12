@@ -58,7 +58,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Cada km de la red concesionada tiene exactamente un responsable de mantenimiento y uno de circulación vigentes (por defecto, el concesionario de la línea), con el instrumento que lo respalda y su vigencia; la consulta por ramal y km los devuelve; un tramo asignado a un subcontratista exige la autorización del Concedente registrada (REQ-RED-031); la autorización por recurso de la plataforma usa este dato para que un subcontratista vea solo sus ramales
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-RED-007 · Límites de la concesión y puntos de frontera
 

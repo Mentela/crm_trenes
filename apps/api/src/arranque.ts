@@ -5,15 +5,26 @@
 // producción no migra: comprueba que la base esté al día y, si no, no arranca. Migrar es un paso del despliegue
 // (`pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION). En desarrollo `pnpm dev` levanta API y web sin el
 // worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
+//
+// En producción, con la base al día y antes de escuchar, evalúa la configuración del STC (contrato 7.7.2, REQ-STC-002)
+// y audita y loguea qué líneas quedan en modo degradado y por qué (ADR 0019). Nunca impide arrancar: las rutas de
+// operación de STC y tráfico de esas líneas responden 503 y la configuración del STC se corrige desde la propia API.
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, type MigracionAplicada, migracionesPendientes, migrarMonorepo } from "@crm/db";
-import { crearVerificador, type OpcionesVerificador, type Verificador } from "@crm/identidad";
+import {
+  crearVerificador,
+  type OpcionesAsignacionesDeRed,
+  type OpcionesVerificador,
+  type Verificador,
+} from "@crm/identidad";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
+import { crearModoDegradado, type EvaluacionDelStc } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -58,6 +69,19 @@ export type OpcionesDeArranque = {
    * `modulos`. El proceso real lo usa; los tests pueden pasar solo `modulos`.
    */
   componer?: (pool: ReturnType<typeof crearPool>) => readonly FastifyPluginAsync[];
+  /**
+   * Las asignaciones de ramales de la red para el plugin de identidad (`componerAsignacionesDeRed` de composicion.ts;
+   * ADR 0009 §4, REQ-RED-006). Sin esto, el alcance de un subcontratista es el de su token.
+   */
+  asignacionesDeRed?: (pool: ReturnType<typeof crearPool>) => OpcionesAsignacionesDeRed;
+  /**
+   * Solo en producción: la evaluación del STC para el modo degradado (`componerEvaluacionDelStc` de composicion.ts;
+   * REQ-STC-002, ADR 0019). Se corre con la base al día y antes de escuchar, se audita y se loguea; no impide arrancar.
+   * En desarrollo no se usa.
+   */
+  evaluacionDelStc?: (pool: ReturnType<typeof crearPool>) => EvaluacionDelStc;
+  /** El reloj del modo degradado (reevalúa al cambiar el día). Por omisión, el del sistema. */
+  reloj?: Reloj;
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
   /**
@@ -84,6 +108,9 @@ export async function iniciarApi({
   log,
   modulos = [],
   componer,
+  asignacionesDeRed,
+  evaluacionDelStc,
+  reloj = relojDelSistema,
   verificar,
   empresaConcesionaria,
   clavesDelRealm,
@@ -91,10 +118,16 @@ export async function iniciarApi({
   const pool = crearPool({ url: configuracion.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
   const db = crearDb<object>(pool);
+  const modoDegradado =
+    configuracion.produccion && evaluacionDelStc
+      ? crearModoDegradado({ ...evaluacionDelStc(pool), db, log, reloj })
+      : undefined;
   const app = crearApp({
     db,
     log,
     modulos: [...modulos, ...(componer?.(pool) ?? [])],
+    ...(asignacionesDeRed ? { asignacionesDeRed: asignacionesDeRed(pool) } : {}),
+    ...(modoDegradado ? { modoDegradado } : {}),
     verificar: verificar ?? crearVerificador({ ...configuracion.oidc, claves: clavesDelRealm, empresaConcesionaria }),
   });
   // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.
@@ -103,9 +136,11 @@ export async function iniciarApi({
   });
 
   try {
-    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema, al final el puerto.
+    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema y, en producción, la
+    // evaluación del STC (modo degradado, ADR 0019: audita y loguea, no impide arrancar); al final el puerto.
     await app.ready();
     await prepararEsquema(pool, configuracion, log);
+    await modoDegradado?.iniciar();
     await app.listen({ port: configuracion.puerto, host: configuracion.host });
   } catch (error) {
     await app.close().catch(() => {});
