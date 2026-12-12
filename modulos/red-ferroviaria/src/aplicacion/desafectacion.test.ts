@@ -7,9 +7,12 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { calendarioAdministrativo } from "@crm/plazos";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import { Kysely, PostgresDialect } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   afectarTramo,
+  bloquearTramosEnOrden,
   desafectarTramo,
   kmConcesionadosALaFecha,
   pedidosDeDesafectacion,
@@ -823,5 +826,62 @@ describe("afectarTramo", () => {
         ),
       ),
     ).toMatchObject({ codigo: "tramo-superpuesto", estado: 409 });
+  });
+});
+
+describe("orden de bloqueo de los tramos (PostgreSQL, «Deadlocks», 13.3.4)", () => {
+  it("REQ-RED-032: bloquearTramosEnOrden pide los locks de los tramos en orden ascendente de id numérico, no en el de entrada ni como texto", async () => {
+    // Las sentencias que llegan a la base, en el orden en que se emiten, con sus parámetros.
+    const sentencias: { sql: string; parametros: readonly unknown[] }[] = [];
+    // Sin destroy(): el pool es el de la base de prueba y lo cierra `base.cerrar()`.
+    const conRegistro = new Kysely<TablasDeRedFerroviaria>({
+      dialect: new PostgresDialect({ pool: base.pool }),
+      log: (evento) => {
+        if (evento.level === "query") {
+          sentencias.push({ sql: evento.query.sql, parametros: evento.query.parameters });
+        }
+      },
+    });
+    const bloqueadas = await conRegistro.transaction().execute((trx) => bloquearTramosEnOrden(trx, ["10", "9", "2"]));
+
+    // El id de tramo de cada `for update`, incluidas las relecturas de las versiones bloqueadas.
+    const ids = sentencias
+      .filter((s) => /\bfor update\b/i.test(s.sql))
+      .map((s) => {
+        const posicion = /t\.tramo_id = \$(\d+)/.exec(s.sql)?.[1];
+        expect(posicion, `sentencia sin tramo: ${s.sql}`).toBeDefined();
+        return String(s.parametros[Number(posicion) - 1]);
+      });
+    // Cada tramo se bloquea al menos dos veces (el lock y la relectura).
+    expect(ids.length).toBeGreaterThanOrEqual(6);
+    for (let i = 1; i < ids.length; i++) {
+      expect(BigInt(ids[i] as string) >= BigInt(ids[i - 1] as string), `${ids.join(", ")} decrece`).toBe(true);
+    }
+    expect(ids.filter((id, i) => i === 0 || id !== ids[i - 1])).toEqual(["2", "9", "10"]);
+    expect([...bloqueadas.keys()]).toEqual(["2", "9", "10"]);
+  });
+
+  it("REQ-RED-032: dos pedidos con los mismos tramos en distinto orden no se interbloquean: el segundo espera y termina con pedido-en-curso, nunca con 40P01", async () => {
+    // Ids de distinta cantidad de dígitos (por ejemplo 99 y 100): el siguiente id de la tabla queda justo antes de una
+    // potencia de 10, así un orden de texto pondría al mayor primero.
+    const { rows } = await sql<{ maximo: string }>`
+      select coalesce(max(id), 0)::text as maximo from red_ferroviaria.tramos`.execute(base.db);
+    const maximo = Number((rows[0] as { maximo: string }).maximo);
+    const potencia = 10 ** String(maximo + 1).length;
+    await sql`select setval(pg_get_serial_sequence('red_ferroviaria.tramos', 'id'), ${potencia - 2})`.execute(base.db);
+    const a = await tramoNuevo();
+    const b = await tramoNuevo();
+    expect([a.tramoId, b.tramoId]).toEqual([String(potencia - 1), String(potencia)]);
+
+    const segundo = await enOrden(
+      (trx) => pedirDesafectacion(trx, pedido([a.tramoId, b.tramoId]), ACTOR, relojDel("2026-03-03")),
+      () => pedirDesafectacion(base.db, pedido([b.tramoId, a.tramoId]), ACTOR, relojDel("2026-03-03")),
+    );
+    expect(segundo).not.toEqual({ error: expect.objectContaining({ code: "40P01" }) });
+    expect(segundo).toEqual({ error: expect.objectContaining({ codigo: "pedido-en-curso", estado: 409 }) });
+    const { rows: pedidos } = await sql<{ n: number }>`
+      select count(distinct pedido_id)::int as n from red_ferroviaria.tramos_de_pedidos_de_desafectacion
+       where tramo_id in (${a.tramoId}::bigint, ${b.tramoId}::bigint)`.execute(base.db);
+    expect(pedidos[0]).toEqual({ n: 1 });
   });
 });
