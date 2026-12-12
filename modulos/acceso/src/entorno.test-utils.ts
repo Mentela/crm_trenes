@@ -1,8 +1,9 @@
 // Entorno de los tests de integración del módulo (ADR 0006: PostgreSQL real, sin mocks): base efímera con los esquemas
-// red, auditoría, eventos y acceso migrados, líneas de la red sembradas, un reloj que el test fija y la app de Fastify
-// con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`.
+// red, auditoría, eventos y acceso migrados como crm_migrador, líneas de la red sembradas, un reloj que el test fija y
+// la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`: atiende como crm_app (ADR
+// 0011, T1-232).
 import path from "node:path";
-import { crearDb, descubrirFuentes, type Kysely, migrar, sql } from "@crm/db";
+import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
@@ -69,7 +70,14 @@ function relojDePrueba(inicio: string): RelojDePrueba {
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api/src/arranque.ts`. */
   db: Kysely<TablasDeAcceso>;
+  /**
+   * Conexión de la dueña de la base (el administrador de DATABASE_URL), aparte de la de la aplicación: para sembrar lo
+   * que la aplicación no escribe (las líneas de la red) e inspeccionar lo que no puede leer (`eventos.outbox`; ADR 0003
+   * y 0011). Nunca se le pasa al plugin ni a los casos de uso: un privilegio que le falte a crm_app quedaría oculto.
+   */
+  dbDuena: Kysely<TablasDeAcceso>;
   dependencias: DependenciasDeAcceso;
   reloj: RelojDePrueba;
   app: FastifyInstance;
@@ -99,10 +107,13 @@ export async function prepararEntorno(): Promise<Entorno> {
   const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
     ["red", "auditoria", "eventos", "acceso"].includes(f.esquema),
   );
-  await migrar(base.pool, fuentes);
-  const db = crearDb<TablasDeAcceso>(base.pool);
+  // Migra como crm_migrador; el plugin y los casos de uso atienden como crm_app, como `apps/api/src/arranque.ts`.
+  await base.migrar(fuentes);
+  const db = crearDb<TablasDeAcceso>(base.poolApp);
+  const dbDuena = crearDb<TablasDeAcceso>(base.pool);
+  // Las líneas de la red no las escribe la aplicación (crm_app solo las lee, `red/0003`): se siembran como la dueña.
   await sql`insert into red.lineas (codigo, nombre) values ('belgrano', 'Belgrano'), ('urquiza', 'Urquiza')`.execute(
-    db,
+    dbDuena,
   );
 
   const emisor = await crearEmisorDePrueba();
@@ -125,6 +136,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   return {
     base,
     db,
+    dbDuena,
     dependencias,
     reloj,
     app,

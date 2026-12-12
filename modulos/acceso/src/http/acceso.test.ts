@@ -75,7 +75,7 @@ const campos = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
 async function eventos(tipo: string, clave: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>${clave} = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
@@ -83,7 +83,7 @@ async function eventos(tipo: string, clave: string, id: string) {
 async function auditados(recurso: string) {
   const { rows } = await sql<{ accion: string; actor: string; antes: unknown; despues: unknown }>`
     select accion, actor, antes, despues from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows;
 }
