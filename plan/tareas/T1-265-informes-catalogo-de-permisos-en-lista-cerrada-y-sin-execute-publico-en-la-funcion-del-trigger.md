@@ -3,7 +3,7 @@ id: T1-265
 titulo: Informes: el catálogo de permisos del esquema en lista cerrada con aclexplode y sin EXECUTE a PUBLIC en la función del trigger de inalterabilidad
 etapa: 1
 modulo: plataforma/informes
-estado: lista
+estado: hecha
 depende: [T1-231]
 requisitos: [REQ-PLA-009]
 requiere_humano: true
@@ -37,3 +37,7 @@ En `origin/tarea/T1-231` (`601635f`), el test de catálogo de `plataforma/inform
 - Creada por T1-264 (2026-12-10).
 - **Humana:** toca permisos de la base (ADR 0011) y depende de T1-231, que es humana.
 - Si la migración 0003 ya está tomada cuando se haga (otra tarea de `plataforma/informes`), se usa el siguiente número libre.
+- **Plan (T1-265, 2026-12-10):** (1) test de lista cerrada con `aclexplode` en `permisos.test.ts`, que falla mostrando EXECUTE a `PUBLIC` en `rechazar_cambio_de_emitido()`; (2) migración `0003-trigger-sin-execute-publico.sql` con el `revoke`; (3) tests de que los triggers siguen andando como dueña (23001); (4) `pnpm verificar`.
+- **Hecho:** test «el catálogo completo del esquema informes (aclexplode)…» recorre `nspacl` (con `acldefault('n', …)`), `relacl` de tablas, particionadas, vistas, vistas materializadas, foráneas y secuencias (con `acldefault('r'|'s', relowner)`), `attacl` de columnas y `proacl` (con `acldefault('f', proowner)`), filtrando `crm_app` y `PUBLIC`, con todos los tipos de privilegio; espera exactamente USAGE en el esquema y SELECT e INSERT en `informes.emitidos`. Sin la migración 0003 falló con `PUBLIC` EXECUTE en `funcion informes.rechazar_cambio_de_emitido()`; con ella pasa. `it.each` nuevo: como dueña, `update`, `delete` y `truncate` siguen fallando con 23001. Los tests existentes (catálogo con `has_*_privilege`, privilegios por defecto y el 42501 de `crm_app`) no se tocaron.
+- **Fuera de alcance:** el catálogo no mira `pg_type.typacl` (el tipo fila de `emitidos` tiene USAGE a `PUBLIC` por omisión, como todo tipo); el criterio no lo pide y quitárselo sería otra decisión.
+- **Revisión:** no hubo herramienta de subagentes en esta sesión; la revisión de código y seguridad se hizo en la misma sesión con los criterios de `revisor-codigo` y `revisor-seguridad`.
