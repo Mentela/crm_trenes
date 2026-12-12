@@ -3,7 +3,7 @@ id: T1-213
 titulo: Auditoría: el ancla no publica la huella de una cabeza depurada y el test de usos del historial cubre lo que falta
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-187]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -34,3 +34,7 @@ Seguimientos bajos de la revisión de la PR #214 (T1-187), sesión del 2026-12-0
 - Creada por T1-209 (2026-12-02). Humana: `plataforma/auditoria` siempre lo es, y depende de T1-187 (humana, PR #214 abierta), que trae el historial y el test de usos.
 - Ajustada por T1-219 (2026-12-02): la PR #214 se integró con la decisión de no devolver ninguna huella en el historial (`9e6421a`, integrada en `202c5ab`); el objetivo y el criterio ya no suponen que el historial entregue huellas, y suman el caso de dos anclas con un depurado entre medio. `anclarCabeza` sigue siendo de esta tarea.
 - Va aparte de T1-212 porque esa no necesita el historial depurado; las dos tocan `SPEC.md`: la segunda se rebasa sobre la primera.
+- Plan e implementación (2026-12-10, agente autónomo):
+  1. `anclarCabeza` publica el último registro que `historialDelModulo` no depura para ninguna autoridad (`seDepuraParaAlgunaAutoridad()` en `historial.ts`, la misma regla que `depurar()`): la cabeza si no se depura, si no el anterior que no se depura, o el génesis. Se elige en el mismo recorrido y la misma foto (REPEATABLE READ) que verifica la cadena (`recorrerEnFoto` en `verificar.ts`). El ancla sigue siendo `{ secuencia, huella }` de un registro de la cadena: no cambia qué se publica ni cómo verifica la CNRT, así que no hace falta ADR. Tests en `src/ancla.test.ts` (REQ-PLA-003): cabeza no depurada igual que hoy, cabeza depurada (en `antes` o `despues`, una o varias, todas: génesis), `autoridad` sin motivo o no texto, y verificación y detección de reescritura con el ancla nueva (`verificarCadena`, `comprobarRegistro`).
+  2. Caso de dos anclas con un depurado entre medio: evaluado y documentado en `SPEC.md` («Qué se ancla»). Queda expuesto solo si quien recibe las anclas ve por el historial todos los registros intermedios (tramo sin otra actividad, p. ej. de génesis al primer ancla). Cerrarlo del todo requiere sal/HMAC o un secreto en la cadena: decisión de arquitectura no tomada; **seguimiento: proponer un ADR** en otra tarea.
+  3. `historial-usos.test.ts` ahora también falla ante nombres no literales (concatenación, `String.raw`, spread, paréntesis), `export *` / `export * as` de `@crm/auditoria`, usos del espacio de nombres (`import * as`, `await import`, `require`) que no sean `a.<nombre>` (`Object.values`, `Object.entries`, índice, spread, pasarlo como valor, desestructuración computada o con resto) y cualquier uso en `apps/` (sin módulo propio; se ignoran `node_modules` y salidas de build). Ningún test existente se tocó salvo agregar casos.
