@@ -3,7 +3,7 @@ id: T1-241
 titulo: Red ferroviaria: la desafectación bloquea los tramos en orden de id y un test prueba que no hay deadlock
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-198]
 requisitos: [REQ-RED-032]
 requiere_humano: false
@@ -35,3 +35,9 @@ Verificado contra el código, **hoy el orden ya es total, pero no lo garantiza e
 - El hallazgo, tal como lo anotó T1-198, no se reproduce hoy (la validación ya ordena); por eso el test nuevo puede pasar desde el primer intento. Lo que fija es que el orden no se pierda: la prueba de que el test detecta el problema es correrlo con el recorrido sin ordenar (anotarlo en la PR).
 - **Ajuste de T1-260 (2026-12-09, revisión de la PR #251, por delegación de Lorenzo).** El test de dos conexiones no detecta por sí solo que se perdió el orden de bloqueo: puede pasar igual por timing. El criterio pasa a exigir como test principal uno determinista sobre la función que bloquea (sentencias capturadas u orden de los ids pedidos), y el de dos conexiones queda como complementario.
 - **Ajuste de T1-264 (2026-12-10, revisión por delegación de Lorenzo).** Cada tramo se bloquea al menos dos veces, así que la secuencia capturada de `for update` no puede ser exactamente `["2", "9", "10"]`: el test exige que no decrezca y que, quitando los repetidos consecutivos, sea exactamente `["2", "9", "10"]`.
+- **Hecha (T1-241, 2026-12-12).** Plan: (1) tests primero, (2) una función que ordena y bloquea, (3) usarla en los dos casos de uso, (4) verificar y revisar.
+  - `bloquearTramosEnOrden(trx, tramoIds)` en `src/aplicacion/desafectacion.ts`: deduplica, ordena por id numérico (`BigInt`) y bloquea cada tramo con `versionesBloqueadas` (lock y relectura) en ese orden; devuelve un `Map` en ese orden. El comentario cita PostgreSQL, «Deadlocks», 13.3.4. `pedirDesafectacion` recorre el `Map` (los errores salen en el mismo orden que antes, porque la validación ya ordenaba) y `responderPedidoDeDesafectacion` bloquea todos los tramos del pedido antes de desafectar ninguno y los desafecta en ese orden (`desafectarEn` vuelve a tomar el lock de la última versión, que ya es suya). La validación del dominio sigue ordenando, sin cambios.
+  - Test principal (determinista): un `Kysely` con `log` sobre `base.pool` captura las sentencias que llegan a la base; con `["10", "9", "2"]`, los ids de tramo de los `for update` no decrecen y, sin repetidos consecutivos, son `["2", "9", "10"]`. Se corrió con el recorrido sin ordenar (falló: `10, 10, 9, 9, 2, 2 decrece`) y con orden de texto `.sort()` (falló: `10, 10, 2, 2, 9, 9 decrece`).
+  - Test complementario de dos conexiones con `enOrden` (técnica de T1-198): ids de distinta cantidad de dígitos (se adelanta la secuencia de `red_ferroviaria.tramos` hasta justo antes de una potencia de 10), `[A, B]` sin confirmar y `[B, A]` esperando según `pg_blocking_pids`; el segundo termina en 409 `pedido-en-curso`, no en `40P01`, y queda un solo pedido.
+  - Los tests de T1-70 y T1-198 pasan sin cambios. Nuevo ejemplo en `docs/arquitectura.md` (orden total de bloqueo con test de las sentencias emitidas). REQ-RED-032 ya estaba en `Estado: hecho`.
+  - Revisión: la sesión no tiene herramienta para lanzar subagentes, así que la revisión de `revision/SKILL.md` se hizo en esta misma sesión siguiendo el rol `revisor-codigo` (sin hallazgos críticos ni altos). Conviene que la mire una persona o un revisor en contexto limpio.

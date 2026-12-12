@@ -94,9 +94,9 @@ export async function pedirDesafectacion<E>(
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const pedido = validarPedidoDeDesafectacion(entrada, { hoy, calendario: opciones.calendario });
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    const bloqueadas = await bloquearTramosEnOrden(trx, pedido.tramoIds);
     const tramos: VersionDeTramo[] = [];
-    for (const tramoId of pedido.tramoIds) {
-      const versiones = await versionesBloqueadas(trx, tramoId);
+    for (const [tramoId, versiones] of bloqueadas) {
       if (versiones.length === 0) throw noEncontrado("Tramo", tramoId);
       // Contrato 6.3.1 a 6.3.4: se pide la desafectación de un tramo del alcance. Uno que ya tiene su baja (el
       // Concedente lo desafectó por su cuenta, 6.3.6 y 6.3.7) no se pide, rija la baja antes o después del pedido.
@@ -181,6 +181,31 @@ export async function pedirDesafectacion<E>(
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desafectacionPedida, datos });
     return registrado;
   });
+}
+
+/** Orden ascendente por id numérico (bigint): `"9"` va antes que `"10"`, que como texto irían al revés. */
+const porIdNumerico = (a: string, b: string) => {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * Bloquea las versiones de varios tramos y las devuelve por tramo, en el orden en que se bloquearon: ascendente por id
+ * numérico, sin repetidos (un tramo sin versiones vuelve con la lista vacía). El orden se fija acá, donde se toman los
+ * locks, y no depende de quien llama: dos transacciones que bloquean los mismos tramos los piden en el mismo orden y no
+ * se interbloquean (PostgreSQL, «Explicit Locking», «Deadlocks», 13.3.4). Si se recorrieran tal como llegan, un pedido
+ * con `[A, B]` y otro con `[B, A]` podrían quedar esperándose y terminar en `40P01` (deadlock_detected).
+ */
+export async function bloquearTramosEnOrden(
+  trx: Transaction<Tablas>,
+  tramoIds: readonly string[],
+): Promise<Map<string, VersionDeTramo[]>> {
+  const bloqueadas = new Map<string, VersionDeTramo[]>();
+  for (const tramoId of [...new Set(tramoIds)].sort(porIdNumerico)) {
+    bloqueadas.set(tramoId, await versionesBloqueadas(trx, tramoId));
+  }
+  return bloqueadas;
 }
 
 /**
@@ -295,7 +320,10 @@ export async function responderPedidoDeDesafectacion<E>(
     // pero la omisión queda explícita en la respuesta, en el evento y en la auditoría.
     const omitidos: TramoOmitidoEnLaAprobacion[] = [];
     if (validada.cambio) {
-      for (const tramoId of antes.tramoIds) {
+      // Los tramos se bloquean todos antes de tocar ninguno, en el orden de `bloquearTramosEnOrden` (contra el
+      // interbloqueo con otro pedido, una desafectación o un cambio de progresivas), y se desafectan en ese orden.
+      const bloqueados = await bloquearTramosEnOrden(trx, antes.tramoIds);
+      for (const tramoId of bloqueados.keys()) {
         const resultado = await desafectarEn(trx, tramoId, validada.cambio, pedidoId, contexto, {
           omitirSiYaNoRige: true,
         });
