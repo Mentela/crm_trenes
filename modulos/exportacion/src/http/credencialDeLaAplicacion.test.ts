@@ -9,7 +9,7 @@ import { ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { marcarEnCurso, marcarListo } from "../aplicacion/index.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -117,7 +117,11 @@ describe("rutas que escriben, con la credencial de la aplicación", () => {
   describe("GET /exportacion/pedidos/:id/descarga, que audita cada descarga y puede vencer o fallar el pedido", () => {
     const CLAVE = "exportaciones/credencial.tar";
     const VERSION = "v-1";
-    const AHORA = new Date("2027-06-01T12:00:00.000Z");
+    /** Relativo a la fecha real de la base (T1-272): se fija en `beforeAll`. */
+    let AHORA: Date;
+    beforeAll(async () => {
+      AHORA = await instanteBaseDePrueba(entorno.db);
+    });
 
     /** Un pedido de Ana aprobado por Beto y entregado por el worker, que vence en una hora. */
     async function pedidoListo(): Promise<string> {

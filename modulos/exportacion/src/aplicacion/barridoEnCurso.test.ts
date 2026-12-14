@@ -12,7 +12,7 @@ import {
   TIEMPO_MINIMO_EN_CURSO_MS,
   TIEMPO_TOPE_EN_CURSO_MS,
 } from "../dominio/avance.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearTareaDeVencimiento } from "../worker.ts";
 import {
   ACTOR_DEL_VENCIMIENTO,
@@ -29,11 +29,13 @@ let entorno: Entorno;
 
 beforeAll(async () => {
   entorno = await prepararEntorno();
+  AHORA = await instanteBaseDePrueba(entorno.db);
 });
 
 afterAll(() => entorno?.cerrar());
 
-const AHORA = new Date("2027-03-01T12:00:00.000Z");
+/** Relativo a la fecha real de la base (T1-272): se fija en `beforeAll`. */
+let AHORA: Date;
 const MINUTO = 60 * 1000;
 const HORA = 60 * MINUTO;
 const DIA = 24 * HORA;
