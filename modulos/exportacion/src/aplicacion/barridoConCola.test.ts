@@ -9,7 +9,7 @@ import { PgBoss } from "pg-boss";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type EstadoDelTrabajo, MOTIVO_EN_CURSO_SIN_TERMINAR, TIEMPO_MAXIMO_EN_CURSO_MS } from "../dominio/avance.ts";
 import { TRABAJO_DE_EXPORTACION_COMPLETA } from "../dominio/eventos.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearTareaDeVencimiento, tareas } from "../worker.ts";
 import {
   ACTOR_DEL_VENCIMIENTO,
@@ -30,6 +30,7 @@ const MAS_TARDE_SEGUNDOS = 3600;
 
 beforeAll(async () => {
   entorno = await prepararEntorno();
+  AHORA = await instanteBaseDePrueba(entorno.db);
   boss = new PgBoss({ connectionString: entorno.base.url, max: 2, schedule: false, supervise: false });
   boss.on("error", () => {});
   await boss.start();
@@ -50,7 +51,8 @@ const conPgBoss: TrabajosDeExportacion = {
   },
 };
 
-const AHORA = new Date("2028-01-01T12:00:00.000Z");
+/** Relativo a la fecha real de la base (T1-272): se fija en `beforeAll`. */
+let AHORA: Date;
 const HORA = 60 * 60 * 1000;
 const DIA = 24 * HORA;
 const mas = (fecha: Date, ms: number) => new Date(fecha.getTime() + ms);

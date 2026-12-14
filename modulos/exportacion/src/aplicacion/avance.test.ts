@@ -6,7 +6,7 @@
 import { type Kysely, sql } from "@crm/db";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearTareaDeVencimiento, tareas } from "../worker.ts";
 import {
   aprobarPedido,
@@ -25,11 +25,13 @@ let entorno: Entorno;
 
 beforeAll(async () => {
   entorno = await prepararEntorno();
+  AHORA = await instanteBaseDePrueba(entorno.db);
 });
 
 afterAll(() => entorno?.cerrar());
 
-const AHORA = new Date("2027-03-01T12:00:00.000Z");
+/** Relativo a la fecha real de la base (T1-272): se fija en `beforeAll`. */
+let AHORA: Date;
 const reloj = () => relojFijo(AHORA);
 const HORA = 60 * 60 * 1000;
 const ACTOR = "sistema:exportacion.completa";
