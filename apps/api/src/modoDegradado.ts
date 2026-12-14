@@ -106,6 +106,13 @@ export type ModoDegradado = {
   vigentes(): Promise<readonly LineaDegradada[]>;
   /** La configuración del STC cambió: el próximo pedido de operación reevalúa. */
   invalidar(): void;
+  /**
+   * Al cerrar la API, antes de cerrar la base: espera el reintento en curso y hace un último intento de auditar los
+   * cambios pendientes; los que no se pudieron auditar quedan completos en el log (ADR 0019 §3). No lanza.
+   */
+  cerrar(): Promise<void>;
+  /** Espera el reintento de la auditoría que corre en segundo plano, si hay uno (para el cierre y los tests). */
+  esperarAuditoria(): Promise<void>;
   /** La empresa concesionaria, dueña de las líneas evaluadas: el corte es solo para quien la tiene en su alcance. */
   readonly empresa: string;
 };
@@ -116,7 +123,26 @@ export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   log: FastifyBaseLogger;
   /** Para reevaluar al cambiar el día civil: una licencia vence o llega la TdP sin reiniciar la API. */
   reloj: Reloj;
+  /** Cuántos cambios sin auditar guarda como mucho la cola en memoria (por omisión, `TOPE_DE_PENDIENTES`). */
+  topeDePendientes?: number;
 };
+
+/**
+ * Tope de la cola de cambios sin auditar. Con una evaluación por minuto como mucho, 100 cambios son más de hora y media
+ * de base sin responder con la configuración del STC cambiando a cada minuto: no debería alcanzarse nunca.
+ */
+export const TOPE_DE_PENDIENTES = 100;
+
+/**
+ * Un error de la auditoría que no se arregla reintentando: el registro mismo no se puede guardar. Son los rechazos
+ * de `acotar()` (fuera de límite, `ErrorDeDominio`) y los SQLSTATE de clase 22 (dato inválido, p. ej. 22P05) y 23
+ * (restricción violada). Los demás (conexión, solo lectura, serialización, timeouts) son transitorios.
+ */
+export function esErrorPermanente(error: unknown): boolean {
+  if (error instanceof ErrorDeDominio) return true;
+  const codigo = (error as { code?: unknown } | null)?.code;
+  return typeof codigo === "string" && /^2[23][0-9A-Z]{3}$/.test(codigo);
+}
 
 const DIA = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Argentina/Buenos_Aires",
@@ -133,6 +159,7 @@ export function crearModoDegradado<Esquema>({
   db,
   log,
   reloj,
+  topeDePendientes = TOPE_DE_PENDIENTES,
 }: OpcionesDelModoDegradado<Esquema>): ModoDegradado {
   let lineas: readonly LineaDegradada[] = [];
   let diaEvaluado: string | undefined;
@@ -163,8 +190,20 @@ export function crearModoDegradado<Esquema>({
   /**
    * Cambios evaluados cuya auditoría todavía no salió bien, en el orden en que se evaluaron (técnico 9.1.4: registro
    * inviolable; ADR 0019 §3). Se auditan todos, no solo el último: cada uno es un período en que la línea operó o no.
+   * Vive en memoria a propósito: la auditoría falla justamente cuando la base no responde, así que una cola en la misma
+   * base no serviría. Por eso ningún cambio sale de la cola sin dejar su contenido completo en el log: el log es el
+   * registro de respaldo (contrato 7.7.2; técnico 9.1.4; ADR 0019 §3).
    */
   const pendientes: Evaluacion[] = [];
+  /** El reintento en segundo plano: uno solo en vuelo; resuelve `true` si dejó la cola vacía. */
+  let auditando: Promise<boolean> | undefined;
+
+  /** Lo que se audita de una evaluación, y lo que va completo al log si no se puede auditar. Sin datos personales. */
+  const contenido = ({ momento, lineas: nuevas, evaluadoEn }: Evaluacion) => ({
+    momento,
+    lineasDegradadas: nuevas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })),
+    evaluadoEn: evaluadoEn.toISOString(),
+  });
 
   function loguear({ momento, lineas: nuevas }: Evaluacion) {
     const datos = nuevas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle }));
@@ -180,26 +219,80 @@ export function crearModoDegradado<Esquema>({
     }
   }
 
-  async function registrar({ momento, lineas: nuevas, evaluadoEn }: Evaluacion) {
+  async function registrar(evaluacion: Evaluacion) {
     await auditar(db, {
       actor: ACTOR,
       accion: "evaluar",
       recurso: RECURSO,
       antes: null,
-      despues: {
-        momento,
-        lineasDegradadas: nuevas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })),
-        evaluadoEn: evaluadoEn.toISOString(),
-      },
+      despues: contenido(evaluacion),
     });
   }
 
-  /** Audita los cambios pendientes en orden; el primero que falla, y los que siguen, quedan para la evaluación siguiente. */
-  async function auditarPendientes() {
-    while (pendientes[0]) {
-      await registrar(pendientes[0]);
-      pendientes.shift();
+  /**
+   * Encola un cambio. Contrato 7.7.2 y técnico 9.1.4 (ADR 0019 §3): con la cola llena (`topeDePendientes`), el cambio
+   * más viejo sale de la cola para dejar lugar al nuevo, después de quedar completo en el log con `log.error`. No se
+   * fusionan cambios: cada uno es un período distinto en que una línea operó o no, y el que sale queda en el log tal
+   * cual se habría auditado (momento, líneas con motivo y detalle, evaluadoEn).
+   */
+  function encolar(evaluacion: Evaluacion) {
+    while (pendientes.length >= topeDePendientes) {
+      const descartado = pendientes.shift() as Evaluacion;
+      log.error(
+        { cambioNoAuditado: contenido(descartado), tope: topeDePendientes },
+        "cola de auditoría del modo degradado llena: el cambio más viejo sale de la cola sin auditar (queda en este log)",
+      );
     }
+    pendientes.push(evaluacion);
+  }
+
+  /**
+   * Audita los cambios pendientes en orden. Un error permanente saca de la cola ese cambio (completo al log) y sigue con
+   * el próximo; uno transitorio detiene la auditoría: ese cambio y los que siguen quedan para el próximo intento, y el
+   * log lleva la cola completa.
+   */
+  async function auditarPendientes(): Promise<boolean> {
+    while (pendientes[0]) {
+      const evaluacion = pendientes[0];
+      try {
+        await registrar(evaluacion);
+        pendientes.shift();
+      } catch (error) {
+        if (esErrorPermanente(error)) {
+          pendientes.shift();
+          log.error(
+            { err: error, cambioNoAuditado: contenido(evaluacion) },
+            "no se puede auditar el cambio del modo degradado (error permanente): sale de la cola y queda en este log",
+          );
+          continue;
+        }
+        log.error(
+          { err: error, cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+          "no se pudo auditar el cambio del modo degradado",
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Lanza el reintento en segundo plano, o devuelve el que ya está en vuelo (nunca hay dos a la vez). */
+  function auditarEnSegundoPlano(): Promise<boolean> {
+    if (!auditando) {
+      const enVuelo: Promise<boolean> = auditarPendientes()
+        .catch((error) => {
+          log.error(
+            { err: error, pendientes: pendientes.map(contenido) },
+            "error inesperado al auditar el modo degradado",
+          );
+          return false;
+        })
+        .finally(() => {
+          if (auditando === enVuelo) auditando = undefined;
+        });
+      auditando = enVuelo;
+    }
+    return auditando;
   }
 
   async function reevaluar(momento: "arranque" | "cambio") {
@@ -222,20 +315,17 @@ export function crearModoDegradado<Esquema>({
     // ADR 0019 §3: el estado nuevo rige ya (la línea se corta o vuelve a operar sin esperar a la auditoría) y el cambio
     // queda pendiente hasta auditarse; esta evaluación y las siguientes lo reintentan (al llegar un pedido de operación
     // o al minuto, REEVALUAR_MS), en orden con los anteriores que sigan pendientes.
+    // Los pedidos solo esperan la auditoría de un cambio nuevo (un intento, junto con los anteriores que sigan
+    // pendientes); sin cambio, el reintento de la cola corre en segundo plano y el pedido no lo espera.
     if (cambio) {
       const evaluacion = { momento, lineas, evaluadoEn: ahora };
       loguear(evaluacion);
-      pendientes.push(evaluacion);
-    }
-    if (pendientes.length) {
-      try {
-        await auditarPendientes();
-      } catch (error) {
-        log.error(
-          { err: error, cambiosPendientes: pendientes.length },
-          "no se pudo auditar el cambio del modo degradado",
-        );
-      }
+      encolar(evaluacion);
+      // Si el reintento en vuelo ya había vaciado la cola antes de este cambio, se lanza otro para este.
+      let colaVacia = await auditarEnSegundoPlano();
+      while (colaVacia && pendientes.includes(evaluacion)) colaVacia = await auditarEnSegundoPlano();
+    } else if (pendientes.length) {
+      void auditarEnSegundoPlano();
     }
     return lineas;
   }
@@ -263,6 +353,20 @@ export function crearModoDegradado<Esquema>({
     },
     invalidar() {
       invalidado = true;
+    },
+    async esperarAuditoria() {
+      await auditando;
+    },
+    async cerrar() {
+      await enCurso?.catch(() => undefined);
+      await auditando;
+      if (!pendientes.length) return;
+      if (await auditarEnSegundoPlano()) return;
+      // Último intento fallido: la cola completa queda en el log, que es el registro de respaldo (ADR 0019 §3).
+      log.error(
+        { cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+        "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+      );
     },
   };
 }

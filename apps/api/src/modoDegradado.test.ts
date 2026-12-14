@@ -15,7 +15,13 @@ import { crearApp } from "./app.ts";
 import { componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
-import { crearModoDegradado, type LineaDegradada, lineasQueSeDegradan, stcNoHabilitado } from "./modoDegradado.ts";
+import {
+  crearModoDegradado,
+  esErrorPermanente,
+  type LineaDegradada,
+  lineasQueSeDegradan,
+  stcNoHabilitado,
+} from "./modoDegradado.ts";
 import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
 
 const SISTEMAS = "/stc/sistemas-conectados";
@@ -386,16 +392,24 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
    * Un modo sobre una base propia de una sola conexión como crm_app: con `fallarAuditoria(true)` la sesión pasa a solo
    * lectura y la auditoría falla de verdad en la base (no es un doble), hasta `fallarAuditoria(false)`.
    */
-  async function modoDePrueba(inicial: readonly LineaDegradada[]) {
+  async function modoDePrueba(
+    inicial: readonly LineaDegradada[],
+    { topeDePendientes }: { topeDePendientes?: number } = {},
+  ) {
     const pool = crearPool({ url: base.urlApp, max: 1, idleTimeoutMillis: 0 });
     const db = crearDb<object>(pool);
     let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
     let resultado = inicial;
     const errores: string[] = [];
+    /** Las líneas de error completas del log (el registro de respaldo de lo que no se pudo auditar). */
+    const lineasDeError: Record<string, unknown>[] = [];
     const log = crearLog("info", {
       write: (linea: string) => {
-        const { level, msg } = JSON.parse(linea) as { level: number; msg: string };
-        if (level >= 50) errores.push(msg);
+        const registro = JSON.parse(linea) as { level: number; msg: string };
+        if (registro.level >= 50) {
+          errores.push(registro.msg);
+          lineasDeError.push(registro);
+        }
       },
     });
     const modo = crearModoDegradado({
@@ -404,10 +418,12 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       db,
       log,
       reloj: { ahora: () => new Date(ahora) },
+      ...(topeDePendientes ? { topeDePendientes } : {}),
     });
     return {
       modo,
       errores,
+      lineasDeError,
       evaluarDe: (lineas: readonly LineaDegradada[]) => {
         resultado = lineas;
       },
@@ -447,12 +463,15 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       await prueba.fallarAuditoria(false);
       prueba.pasarUnMinuto();
       expect(await prueba.modo.vigentes()).toEqual([]);
+      // Sin cambio nuevo, el reintento corre en segundo plano (el pedido no lo espera): se espera para mirar la base.
+      await prueba.modo.esperarAuditoria();
       const cambios = (await cambiosAuditados()).slice(antes);
       expect(cambios).toEqual([{ momento: "cambio", lineasDegradadas: [], evaluadoEn }]);
 
       // Ya auditado: las evaluaciones siguientes sin cambio no lo repiten.
       prueba.pasarUnMinuto();
       await prueba.modo.vigentes();
+      await prueba.modo.esperarAuditoria();
       expect((await cambiosAuditados()).slice(antes)).toHaveLength(1);
     } finally {
       await prueba.cerrar();
@@ -472,6 +491,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       // Sigue fallando: el cambio sigue pendiente, sin registro.
       prueba.pasarUnMinuto();
       expect(await prueba.modo.vigentes()).toEqual([]);
+      await prueba.modo.esperarAuditoria();
       expect((await cambiosAuditados()).length).toBe(antes);
       // Otro cambio mientras tanto (el simulador en belgrano), que tampoco se puede auditar.
       prueba.evaluarDe([simulador]);
@@ -483,6 +503,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       await prueba.fallarAuditoria(false);
       prueba.pasarUnMinuto();
       expect(await prueba.modo.vigentes()).toEqual([simulador]);
+      await prueba.modo.esperarAuditoria();
       expect((await cambiosAuditados()).slice(antes)).toEqual([
         { momento: "cambio", lineasDegradadas: [], evaluadoEn: primero },
         { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: segundo },
@@ -490,6 +511,172 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
     } finally {
       await prueba.cerrar();
     }
+  });
+
+  it("REQ-STC-002: cada fallo de la auditoría deja en el log de error el contenido completo de cada cambio pendiente (el log es el registro de respaldo)", async () => {
+    const prueba = await modoDePrueba([vencida]);
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([]);
+      const primero = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      prueba.evaluarDe([simulador]);
+      const segundo = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+
+      const fallos = prueba.lineasDeError.filter((l) => l.msg === "no se pudo auditar el cambio del modo degradado");
+      expect(fallos.at(-1)).toMatchObject({
+        cambiosPendientes: 2,
+        pendientes: [
+          { momento: "cambio", lineasDegradadas: [], evaluadoEn: primero },
+          { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: segundo },
+        ],
+      });
+    } finally {
+      await prueba.modo.cerrar();
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: al cerrar, un último intento audita los cambios pendientes", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida]);
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      expect((await cambiosAuditados()).length).toBe(antes);
+
+      await prueba.fallarAuditoria(false);
+      await prueba.modo.cerrar();
+      expect((await cambiosAuditados()).slice(antes)).toEqual([
+        { momento: "cambio", lineasDegradadas: [], evaluadoEn },
+      ]);
+    } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: si al cerrar la auditoría sigue fallando, la cola completa queda en el log de error", async () => {
+    const prueba = await modoDePrueba([vencida]);
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([simulador]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+
+      await prueba.modo.cerrar();
+      expect(
+        prueba.lineasDeError.find(
+          (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+        ),
+      ).toMatchObject({
+        cambiosPendientes: 1,
+        pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
+      });
+    } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: con la cola llena, el cambio más viejo sale de ella solo después de quedar completo en el log de error", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida], { topeDePendientes: 2 });
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([]);
+      const primero = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      prueba.evaluarDe([simulador]);
+      const segundo = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      prueba.evaluarDe([vencida]);
+      const tercero = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+
+      const descartes = prueba.lineasDeError.filter((l) => "cambioNoAuditado" in l);
+      expect(descartes).toHaveLength(1);
+      expect(descartes[0]).toMatchObject({
+        tope: 2,
+        cambioNoAuditado: { momento: "cambio", lineasDegradadas: [], evaluadoEn: primero },
+      });
+
+      await prueba.fallarAuditoria(false);
+      prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      await prueba.modo.esperarAuditoria();
+      expect((await cambiosAuditados()).slice(antes)).toEqual([
+        { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: segundo },
+        { momento: "cambio", lineasDegradadas: [vencida], evaluadoEn: tercero },
+      ]);
+    } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: un error permanente de la auditoría (el registro no se puede guardar) saca el cambio de la cola, completo al log, y los siguientes se auditan", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida]);
+    // jsonb no admite U+0000: la auditoría lo rechaza (auditoria-fuera-de-limite) en cada intento, por más que se reintente.
+    const invalida: LineaDegradada = { ...simulador, detalle: "detalle con \u0000 que jsonb rechaza" };
+    try {
+      await prueba.modo.iniciar();
+      prueba.evaluarDe([invalida]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      expect(await prueba.modo.vigentes()).toEqual([invalida]);
+      expect(prueba.lineasDeError.find((l) => "cambioNoAuditado" in l)).toMatchObject({
+        err: { codigo: "auditoria-fuera-de-limite" },
+        cambioNoAuditado: { momento: "cambio", lineasDegradadas: [invalida], evaluadoEn },
+      });
+
+      prueba.evaluarDe([]);
+      const siguiente = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      expect((await cambiosAuditados()).slice(antes)).toEqual([
+        { momento: "cambio", lineasDegradadas: [], evaluadoEn: siguiente },
+      ]);
+    } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: sin cambio nuevo, el pedido no espera el reintento de la auditoría, que corre en segundo plano y uno a la vez", async () => {
+    const prueba = await modoDePrueba([vencida]);
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([]);
+      prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      const fallosAntes = prueba.errores.length;
+
+      prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      // El reintento todavía no terminó cuando el pedido ya respondió.
+      expect(prueba.errores.length).toBe(fallosAntes);
+      // Otro pedido mientras tanto no lanza un segundo reintento.
+      prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      await prueba.modo.esperarAuditoria();
+      expect(prueba.errores.length).toBe(fallosAntes + 1);
+    } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: son permanentes los rechazos de la auditoría y los SQLSTATE de clase 22 y 23; la conexión, la solo lectura y la serialización son transitorios", () => {
+    expect(esErrorPermanente(Object.assign(new Error("dato inválido"), { code: "22P05" }))).toBe(true);
+    expect(esErrorPermanente(Object.assign(new Error("restricción"), { code: "23505" }))).toBe(true);
+    expect(esErrorPermanente(Object.assign(new Error("conexión"), { code: "08006" }))).toBe(false);
+    expect(esErrorPermanente(Object.assign(new Error("solo lectura"), { code: "25006" }))).toBe(false);
+    expect(esErrorPermanente(Object.assign(new Error("serialización"), { code: "40001" }))).toBe(false);
+    expect(esErrorPermanente(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
+    expect(esErrorPermanente(new Error("sin código"))).toBe(false);
   });
 
   it("REQ-STC-002: si falla la auditoría del arranque, el arranque falla", async () => {

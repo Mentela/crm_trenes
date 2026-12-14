@@ -130,8 +130,11 @@ export async function iniciarApi({
     ...(modoDegradado ? { modoDegradado } : {}),
     verificar: verificar ?? crearVerificador({ ...configuracion.oidc, claves: clavesDelRealm, empresaConcesionaria }),
   });
-  // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última.
+  // Fastify corre onClose recién cuando terminaron los requests en curso: la base se cierra última. Antes, el modo
+  // degradado intenta por última vez auditar los cambios pendientes y, si no puede, los deja completos en el log
+  // (ADR 0019 §3; contrato 7.7.2; técnico 9.1.4).
   app.addHook("onClose", async () => {
+    await modoDegradado?.cerrar();
     if (!pool.ended) await pool.end();
   });
 
