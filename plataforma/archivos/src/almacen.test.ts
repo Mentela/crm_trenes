@@ -491,7 +491,19 @@ describe("consultar", () => {
 
 describe("retencionMinimaDesde", () => {
   it("REQ-PLA-008: da la misma fecha de retención que subir pone en esa hora, redondeada al segundo hacia arriba", async () => {
+    // Aritmética pura, sin subir nada: una fecha fija acá no vence nunca.
     const ahora = new Date("2026-12-14T10:00:00.250Z");
+    const conReloj = crearAlmacen(config, relojFijo(ahora));
+
+    expect(conReloj.retencionMinimaDesde(ahora)).toEqual(new Date("2026-12-15T10:00:01.000Z"));
+    expect(conReloj.retencionMinimaDesde(new Date("2026-12-14T10:00:00.000Z"))).toEqual(
+      new Date("2026-12-15T10:00:00.000Z"),
+    );
+  });
+
+  it("REQ-PLA-008: subir con el reloj en una hora con milisegundos bloquea hasta retencionMinimaDesde de esa hora, sin depender de la fecha en que corre el test", async () => {
+    // S3 rechaza un retain-until en el pasado: el reloj fijo sale de la hora actual, con 250 ms para probar el redondeo.
+    const ahora = new Date(Math.floor(Date.now() / 1000) * 1000 + 250);
     const conReloj = crearAlmacen(config, relojFijo(ahora));
 
     const guardado = await conReloj.subir({
@@ -500,11 +512,8 @@ describe("retencionMinimaDesde", () => {
       contenido: pdf("retención mínima"),
     });
 
-    expect(conReloj.retencionMinimaDesde(ahora)).toEqual(new Date("2026-12-15T10:00:01.000Z"));
-    expect(conReloj.retencionMinimaDesde(ahora)).toEqual(guardado.bloqueadoHasta);
-    expect(conReloj.retencionMinimaDesde(new Date("2026-12-14T10:00:00.000Z"))).toEqual(
-      new Date("2026-12-15T10:00:00.000Z"),
-    );
+    expect(guardado.bloqueadoHasta).toEqual(conReloj.retencionMinimaDesde(ahora));
+    expect(guardado.bloqueadoHasta?.getTime()).toBe(Math.ceil(ahora.getTime() / 1000) * 1000 + 24 * 60 * 60 * 1000);
   });
 });
 
