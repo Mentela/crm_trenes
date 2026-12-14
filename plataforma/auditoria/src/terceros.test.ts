@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio } from "@crm/nucleo";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodigoDeProblema } from "./cadena.ts";
 import {
   ACCIONES_DE_VERIFICACION_PARA_TERCEROS,
@@ -719,6 +719,15 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
 
 describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () => {
   afterEach(sinGanchos);
+  // Cada test de este bloque crea su base: se cierra al terminar el test y no al final del archivo, para no agotar
+  // las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren otros archivos.
+  let abiertasAntes = 0;
+  beforeEach(() => {
+    abiertasAntes = abiertas.length;
+  });
+  afterEach(async () => {
+    for (const abierta of abiertas.splice(abiertasAntes).reverse()) await abierta.cerrar();
+  });
   const { iniciada, aceptada, cortada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
   const { llamadas } = TOPE_DE_VERIFICACION_PARA_TERCEROS;
   const autoridadCnrt = { roles: ["cnrt"], empresa: "cnrt" };
