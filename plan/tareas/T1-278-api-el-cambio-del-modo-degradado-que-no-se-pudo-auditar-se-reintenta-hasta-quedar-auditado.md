@@ -3,7 +3,7 @@ id: T1-278
 titulo: API: el cambio del modo degradado del STC que no se pudo auditar se reintenta hasta quedar auditado
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-84]
 requisitos: [REQ-STC-002]
 requiere_humano: true
@@ -35,3 +35,9 @@ En `origin/tarea/T1-84` (`e33c316`), `apps/api/src/modoDegradado.ts`, `reevaluar
 - **Humana:** depende de T1-84, que es humana y no está integrada (PR #269). Por la instrucción 9 de T0-30 («las tareas `requiere_humano` son hojas: ninguna tarea automática depende de ellas»), una tarea automática no puede depender de ella. Además toca auditoría con efecto legal (contrato 7.7.2).
 - Si la PR #269 se integra con otro arreglo para esto, la tarea revisa el código integrado y cita las líneas nuevas.
 - Va aparte de la fila de deuda de `enCurso ??=` (sección e del handoff, misma PR): esa se corrige sola en el pedido siguiente o al minuto y no pierde registros.
+- **Plan (2026-12-14):** T1-84 ya está integrada (PR #269, `2c3920e`) con el mismo código que cita el objetivo; se arregla sobre `apps/api/src/modoDegradado.ts` de `desarrollo`. 1) Tests REQ-STC-002 en `apps/api/src/modoDegradado.test.ts` con la auditoría fallando de verdad en la base (sesión de una sola conexión como crm_app puesta en `default_transaction_read_only`, sin dobles). 2) Cola de cambios pendientes en `crearModoDegradado`. 3) `pnpm verificar`.
+- **Hecho (2026-12-14):** se eligió la primera alternativa del criterio: el estado nuevo rige ya (la línea se corta o vuelve a operar sin esperar a la auditoría, como hasta ahora) y el cambio queda en una cola en memoria (`pendientes`), en el orden en que se evaluó. Cada evaluación siguiente (pedido de operación con la evaluación vencida: al minuto, al cambiar el día o al invalidar) audita la cola en orden y se detiene en el primero que falla; el log de error se mantiene (ahora con `cambiosPendientes`). Se auditan todos los cambios intermedios, no solo el último: cada uno marca un período en que una línea operó o no, que es lo que el registro inviolable tiene que mostrar (técnico 9.1.4). `evaluadoEn` es el momento de la evaluación, no el del intento de auditoría (antes se tomaba al auditar). El arranque no cambia: no pasa por la cola y, si su auditoría falla, `iniciar` lanza y la API no arranca.
+- **Espera de los pedidos:** con cambios pendientes, la evaluación del minuto hace un intento de auditoría que el pedido espera (como hoy espera la del cambio y la propia evaluación, que también va a la base); con la base caída, el intento falla al primer registro y no se repite hasta la evaluación siguiente. Los pedidos concurrentes comparten la misma evaluación (`enCurso`).
+- **Límites conocidos (no los pide el criterio):** la cola vive en memoria de la instancia: si el proceso se reinicia con cambios pendientes, esos se pierden, pero el arranque audita el estado vigente (o no arranca). Sin pedidos de operación no hay reevaluación y por lo tanto tampoco reintento. Si `auditar` confirmara el registro y fallara después del commit (se corta la conexión al responder), el reintento podría duplicarlo; un duplicado no pierde información. La cola crece a lo sumo un elemento por evaluación con cambio (una por minuto).
+- **Revisión:** en esta sesión no había herramienta de subagentes; la revisión de `revision/SKILL.md` (rol `revisor-codigo`; el diff no toca auth, endpoints ni SQL nuevo, así que no corresponde `revisor-seguridad` ni `revisor-ui`) la hizo el propio agente sobre el diff. Sin problemas críticos ni altos; se simplificó la condición de `cambio`, que ya no necesita el caso del arranque.
+- REQ-STC-002 sigue `en-curso`: esta tarea cubre solo la auditoría de los cambios del modo degradado, no el resto de su criterio.

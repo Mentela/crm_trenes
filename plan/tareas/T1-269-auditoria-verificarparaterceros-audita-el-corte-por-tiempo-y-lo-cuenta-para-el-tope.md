@@ -3,7 +3,7 @@ id: T1-269
 titulo: Auditoría: verificarParaTerceros registra el intento antes del recorrido con el candado del actor, recibe un plazo y corta entre lotes
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-212]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -67,3 +67,10 @@ Las dos cosas son de `@crm/auditoria`. En `plataforma/auditoria/src/terceros.ts`
   - Se aclara que las tres transacciones corren en la misma `enColaDelUsuario` y el mismo `conTurno`, y se saca la viñeta repetida de «`recorrer` revisa el plazo entre lotes».
   - Despliegue: mientras convivan procesos con la versión anterior, su `contar` (`terceros.ts`, línea 237) suma solo `verificar-cadena` y `verificar-cadena-rechazada`, y no cuenta los intentos nuevos que terminan cortados o con error. Si el despliegue no es atómico, T1-257 (que monta la ruta) se despliega sin réplicas viejas o se acepta ese hueco durante el despliegue; lo decide quien apruebe.
   - La lectura del `57014` esperando el candado (nota anterior: no cuenta) queda para que la revisión humana la confirme explícitamente; está anotada en la misma fila del handoff.
+- **Plan e implementación (2026-12-14, agente autónomo):**
+  1. Tests primero en `src/terceros.test.ts` (REQ-PLA-003 en el título): envoltorios de `leerLote` y `auditar` con `vi.mock` que llaman a las reales (cuentan lotes, abortan el plazo tras el lote N, fuerzan un 57014 o el fallo del registro de una acción); los tests nuevos van en el `describe` «el intento, el plazo y el corte (T1-269)».
+  2. `terceros.ts`: plazo como `AbortSignal` en `OpcionesDeVerificacionParaTerceros` (extiende `OpcionesDeVerificacion` sin cambiarla); `PlazoVencido` interno, revisado antes de cada `leerLote`; tres transacciones en la misma cola y el mismo turno (intento con el candado del tope; recorrido con el candado `auditoria.recorrido-para-terceros/<id>` y `verificar-cadena` con `intento`; corte sin candado con `verificar-cadena-cortada`), 503 `verificacion-cortada`. Acciones nuevas `iniciada` y `cortada`; `contar` suma intentos, rechazos y `verificar-cadena` sin `intento`.
+  3. `SPEC.md` y una línea de ejemplo en `docs/arquitectura.md`.
+- **Decisión de implementación:** la referencia al intento es su `secuencia` (`intento` en el detalle del resultado y del corte); el intento queda con detalle exacto `{ autoridad }`. La última secuencia a verificar (sin `hasta`) se toma en la transacción del intento, **antes** de registrarlo: así se verifica la cadena tal como estaba al llegar el pedido y no se cuenta el propio intento. Por eso el `select max(secuencia)` ya no está al principio de `recorrer` sino en la primera transacción (el test del plazo vencido igual cuenta lotes, no lecturas). Con eso, los tests de `hasta` y `cadena-recortada` existentes no cambian.
+- **Tests existentes que cambian porque cambia el requisito** (los revisa una persona, como pide la nota de la revisión de la PR #265): los que fijaban los registros exactos de una llamada aceptada (ahora intento + `verificar-cadena` con `intento`), la lista de acciones del tope (intento y resultado por llamada, más el 429), el de pedidos en paralelo (antes `registros ≤ llamadas + 1`; ahora exige exactamente `llamadas` registros que cuentan, `llamadas` resultados con el rol y un solo 429, y `≤ 2 × llamadas + 1` en total) y el de dos procesos en el tope (cuenta previas sin `intento` + un intento). Ninguno se aflojó: los asserts nuevos son exactos.
+- **Sin cambiar:** la regla de T1-256 (422 antes de la base). REQ-PLA-003 ya estaba `hecho`. La revisión con subagentes no se pudo lanzar (la sesión no tiene herramienta de subagentes): se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` sobre el diff, sin hallazgos críticos ni altos. Queda para la revisión humana lo que la tarea ya marca: la lectura del 57014 esperando el candado (no cuenta) y el despliegue no atómico.

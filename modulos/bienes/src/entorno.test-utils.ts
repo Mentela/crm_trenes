@@ -3,7 +3,7 @@
 // `@crm/red`; la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`. `ConsultasDeRed` es una implementación en memoria de la interfaz (ADR 0009 §2): el dueño
 // prueba la suya contra la base.
 import path from "node:path";
-import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -24,6 +24,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { DependenciasDeBienes } from "./aplicacion/index.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { crearPluginDeBienes } from "./http/index.ts";
+import type { S3Directo } from "./s3Directo.test-utils.ts";
 
 const usuario = (id: string, empresa: string, roles: Usuario["roles"], alcance: Usuario["alcance"]): Usuario => ({
   id,
@@ -240,21 +241,32 @@ function normalizar(error: unknown): unknown {
 
 /**
  * T1-135: un almacén con bloqueo de objetos sobre el MinIO real de `@crm/archivos/pruebas` (ADR 0006: nunca mocks),
- * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos.
+ * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos. `directo`: el endpoint, las
+ * credenciales y el bucket, para escribir en el S3 salteando `subir` (T1-206, `s3Directo.test-utils.ts`).
  */
-export async function levantarAlmacenDePrueba(): Promise<{ almacen: Almacen; detener(): Promise<void> }> {
+export async function levantarAlmacenDePrueba(): Promise<{
+  almacen: AlmacenS3;
+  directo: S3Directo;
+  detener(): Promise<void>;
+}> {
   const s3 = await levantarS3DePrueba();
+  const directo: S3Directo = {
+    endpoint: s3.endpoint,
+    accessKeyId: s3.accessKeyId,
+    secretAccessKey: s3.secretAccessKey,
+    bucket: "crm-pruebas-bienes",
+  };
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
       ARCHIVOS_S3_ENDPOINT: s3.endpoint,
       ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
       ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
-      ARCHIVOS_S3_BUCKET: "crm-pruebas-bienes",
+      ARCHIVOS_S3_BUCKET: directo.bucket,
       ARCHIVOS_RETENCION_DIAS: "1",
     }),
   );
   await almacen.prepararBucket();
-  return { almacen, detener: () => s3.detener() };
+  return { almacen, directo, detener: () => s3.detener() };
 }
 
 /**

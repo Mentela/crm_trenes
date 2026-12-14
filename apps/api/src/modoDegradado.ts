@@ -157,7 +157,16 @@ export function crearModoDegradado<Esquema>({
     }
   }
 
-  async function registrar(momento: "arranque" | "cambio", nuevas: readonly LineaDegradada[]) {
+  /** Un cambio del conjunto evaluado, con el momento en que se evaluó, a la espera de su registro de auditoría. */
+  type Evaluacion = { momento: "arranque" | "cambio"; lineas: readonly LineaDegradada[]; evaluadoEn: Date };
+
+  /**
+   * Cambios evaluados cuya auditoría todavía no salió bien, en el orden en que se evaluaron (técnico 9.1.4: registro
+   * inviolable; ADR 0019 §3). Se auditan todos, no solo el último: cada uno es un período en que la línea operó o no.
+   */
+  const pendientes: Evaluacion[] = [];
+
+  function loguear({ momento, lineas: nuevas }: Evaluacion) {
     const datos = nuevas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle }));
     if (nuevas.length) {
       log.warn(
@@ -169,13 +178,28 @@ export function crearModoDegradado<Esquema>({
     } else {
       log.info({ lineasDegradadas: [], momento }, "STC habilitado en todas las líneas (ADR 0019)");
     }
+  }
+
+  async function registrar({ momento, lineas: nuevas, evaluadoEn }: Evaluacion) {
     await auditar(db, {
       actor: ACTOR,
       accion: "evaluar",
       recurso: RECURSO,
       antes: null,
-      despues: { momento, lineasDegradadas: datos, evaluadoEn: reloj.ahora().toISOString() },
+      despues: {
+        momento,
+        lineasDegradadas: nuevas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })),
+        evaluadoEn: evaluadoEn.toISOString(),
+      },
     });
+  }
+
+  /** Audita los cambios pendientes en orden; el primero que falla, y los que siguen, quedan para la evaluación siguiente. */
+  async function auditarPendientes() {
+    while (pendientes[0]) {
+      await registrar(pendientes[0]);
+      pendientes.shift();
+    }
   }
 
   async function reevaluar(momento: "arranque" | "cambio") {
@@ -184,17 +208,33 @@ export function crearModoDegradado<Esquema>({
     // Antes de evaluar: una configuración cargada mientras tanto vuelve a invalidar y no se pierde.
     invalidado = false;
     const resultado = await evaluarSinFallar();
-    const cambio = momento === "arranque" || clave(resultado.lineas) !== clave(lineas);
+    const cambio = clave(resultado.lineas) !== clave(lineas);
     lineas = resultado.lineas;
     diaEvaluado = dia;
     evaluadaEn = ahora.getTime();
+    if (momento === "arranque") {
+      const evaluacion = { momento, lineas, evaluadoEn: ahora };
+      loguear(evaluacion);
+      // En el arranque, sin auditoría no se arranca (como toda escritura): no queda pendiente, lanza.
+      await registrar(evaluacion);
+      return lineas;
+    }
+    // ADR 0019 §3: el estado nuevo rige ya (la línea se corta o vuelve a operar sin esperar a la auditoría) y el cambio
+    // queda pendiente hasta auditarse; esta evaluación y las siguientes lo reintentan (al llegar un pedido de operación
+    // o al minuto, REEVALUAR_MS), en orden con los anteriores que sigan pendientes.
     if (cambio) {
+      const evaluacion = { momento, lineas, evaluadoEn: ahora };
+      loguear(evaluacion);
+      pendientes.push(evaluacion);
+    }
+    if (pendientes.length) {
       try {
-        await registrar(momento, lineas);
+        await auditarPendientes();
       } catch (error) {
-        // En el arranque, sin auditoría no se arranca (como toda escritura); un cambio posterior solo se loguea.
-        if (momento === "arranque") throw error;
-        log.error({ err: error }, "no se pudo auditar el cambio del modo degradado");
+        log.error(
+          { err: error, cambiosPendientes: pendientes.length },
+          "no se pudo auditar el cambio del modo degradado",
+        );
       }
     }
     return lineas;
