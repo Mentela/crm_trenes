@@ -33,9 +33,13 @@ export const ROL_DE_VERIFICACION_PARA_TERCEROS = "cnrt";
 
 /**
  * Tope de llamadas por usuario autenticado y por ventana deslizante. Cada llamada recorre la cadena entera (toda la
- * concesión + 10 años, contrato 24.3.3) y deja un registro en ella (técnico 10.2): sin tope, un actor la haría crecer
- * y cargaría la base sin límite. Cuentan las aceptadas y las rechazadas por falta de rol; el 429 se audita a lo sumo
- * una vez por ventana, así un actor deja como mucho `llamadas + 1` registros por ventana.
+ * concesión + 10 años, contrato 24.3.3) y deja registros en ella (técnico 10.2): sin tope, un actor la haría crecer
+ * y cargaría la base sin límite. Cada pedido cuenta una sola vez: por su intento (`iniciada`, registrado antes de
+ * leer la cadena, así cuenta aunque el recorrido se corte, falle o el proceso caiga; T1-269) o por su rechazo por
+ * falta de rol. También cuentan los `verificar-cadena` sin referencia a un intento (los anteriores a T1-269, para que
+ * la ventana en curso al desplegar no se reinicie); los resultados (`aceptada` con intento y `cortada`) no suman. El
+ * 429 se audita a lo sumo una vez por ventana, así un actor deja como mucho `2 × llamadas + 1` registros por ventana
+ * (intento y resultado por pedido).
  */
 export const TOPE_DE_VERIFICACION_PARA_TERCEROS = { llamadas: 10, ventanaSegundos: 3600 } as const;
 
@@ -47,9 +51,15 @@ export const TOPE_DE_VERIFICACION_PARA_TERCEROS = { llamadas: 10, ventanaSegundo
  */
 export const VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS = 2;
 
-/** Acciones con las que se audita cada llamada; la cuenta del tope suma `aceptada` y `rechazada`. */
+/**
+ * Acciones con las que se audita cada llamada. La cuenta del tope suma `iniciada` (el intento, antes de leer la
+ * cadena), `rechazada` y los `aceptada` sin referencia a un intento (anteriores a T1-269). No suman los resultados de
+ * un intento, `aceptada` con `intento` y `cortada`, ni `limitada`: cada pedido cuenta una sola vez.
+ */
 export const ACCIONES_DE_VERIFICACION_PARA_TERCEROS = {
+  iniciada: "verificar-cadena-iniciada",
   aceptada: "verificar-cadena",
+  cortada: "verificar-cadena-cortada",
   rechazada: "verificar-cadena-rechazada",
   limitada: "verificar-cadena-limitada",
 } as const;
@@ -63,6 +73,14 @@ export const RECURSO_DE_VERIFICACION_PARA_TERCEROS = "auditoria.cadena";
  * del cuerpo o de la consulta del pedido.
  */
 export type UsuarioQueVerifica = { id: string; empresa: string; roles: readonly string[] };
+
+/**
+ * Las opciones que pone la composición, nunca el pedido: las de `verificarCadena` (anclajes publicados y lote) más el
+ * plazo del recorrido (T1-269). `plazo` es un `AbortSignal`: abortado, el recorrido deja de leer antes del próximo
+ * lote y la llamada da 503 (`verificacion-cortada`). No corta una sentencia en curso: un lote lo acota el
+ * `statement_timeout` de la composición. Sin plazo, el recorrido sigue hasta el final.
+ */
+export type OpcionesDeVerificacionParaTerceros = OpcionesDeVerificacion & { plazo?: AbortSignal };
 
 /** Lo único que el tercero elige: hasta qué secuencia verificar (por defecto, hasta el final de la cadena). */
 export type PedidoDeVerificacionParaTerceros = { hasta?: number };
@@ -88,6 +106,25 @@ const invalido = (mensaje: string, campo = "pedido") =>
     detalle: mensaje,
     errores: [{ campo, mensaje }],
   });
+
+const cortadaPorTiempo = () =>
+  new ErrorDeDominio({
+    codigo: "verificacion-cortada",
+    titulo: "Verificación cortada",
+    estado: 503,
+    detalle: "La verificación de la cadena superó su plazo; se puede volver a pedir",
+  });
+
+/**
+ * El plazo venció entre dos lotes. Interno del paquete, no se exporta: `verificarParaTerceros` lo reconoce por su
+ * clase, nunca por un mensaje ni por un SQLSTATE (T1-269).
+ */
+class PlazoVencido extends Error {
+  constructor() {
+    super("plazo de la verificación vencido");
+    this.name = "PlazoVencido";
+  }
+}
 
 const demasiadas = () =>
   new ErrorDeDominio({
@@ -120,22 +157,34 @@ function validarUsuario(usuario: UsuarioQueVerifica) {
 /**
  * Verifica la cadena para un tercero con el rol `cnrt` y devuelve solo el estado. Con el rol, primero valida el
  * cuerpo, sin ir a la base: inválido, 422 sin auditar ni contar para el tope. Sin el rol, el cuerpo no se valida (ni
- * da 422): sigue como uno válido. Después, en una sola transacción propia, serializada por usuario con
- * `pg_advisory_xact_lock`: cuenta sus llamadas de la ventana y, pasado el tope, audita el 429 (una vez por ventana) y
- * lo lanza sin leer la cadena; sin el rol, audita el rechazo y lanza 403 sin leerla; si no, lee la cadena y audita la
- * llamada con su resultado. La transacción se confirma antes de lanzar: el rechazo
- * queda en la cadena aunque el pedido que la llamó se deshaga.
+ * da 422): sigue como uno válido.
  *
- * Por eso `db` es la conexión raíz (`Kysely`), nunca una transacción: con una, el rollback del pedido se llevaría el
- * registro del rechazo; se lanza un error de uso. Quien la llama no tiene que tener tomada la cabeza de la cadena
- * (una escritura auditada sin confirmar): esta función audita en otra conexión y esperaría para siempre.
- * Los anclajes de `opciones` son los publicados por `anclarCabeza()`, que pone la composición; nunca los del pedido.
+ * Después, en la cola del usuario y en un turno del proceso, corren de a una hasta tres transacciones (T1-269):
+ *
+ * 1. **El intento**, corta, serializada por usuario con `pg_advisory_xact_lock` (el candado del tope): cuenta sus
+ *    llamadas de la ventana y, pasado el tope, audita el 429 (una vez por ventana) y lo lanza sin leer la cadena; sin
+ *    el rol, audita el rechazo y lanza 403 sin leerla; si no, registra el intento (`iniciada`, `{ autoridad }`) y
+ *    confirma antes de leer la cadena: desde ahí el pedido cuenta para el tope pase lo que pase.
+ * 2. **El recorrido**, que no toma el candado del tope sino otro por usuario (el del recorrido: un recorrido por
+ *    usuario a la vez entre procesos), lee la cadena y registra el resultado (`aceptada`, con la referencia al
+ *    intento) en la misma transacción.
+ * 3. **El corte**: si el `plazo` de `opciones` (un `AbortSignal` que pone la composición) venció antes de un lote, el
+ *    recorrido se revierte y se registra `cortada` (`{ autoridad, motivo, intento }`, sin datos de la cadena) en una
+ *    transacción corta, sin candado y sin volver a contar; después se lanza 503 (`verificacion-cortada`). Si
+ *    registrar el corte o el resultado falla, se lanza ese fallo; otros errores de la base durante el recorrido
+ *    (también un `statement_timeout`, 57014) se propagan sin registrar el corte. En todos los casos el intento cuenta.
+ *
+ * Las transacciones son propias y se confirman antes de lanzar: el rechazo queda en la cadena aunque el pedido que la
+ * llamó se deshaga. Por eso `db` es la conexión raíz (`Kysely`), nunca una transacción: con una, el rollback del
+ * pedido se llevaría el registro del rechazo; se lanza un error de uso. Quien la llama no tiene que tener tomada la
+ * cabeza de la cadena (una escritura auditada sin confirmar): esta función audita en otra conexión y esperaría para
+ * siempre. Los anclajes y el plazo de `opciones` los pone la composición (`anclarCabeza()`); nunca el pedido.
  */
 export async function verificarParaTerceros<E>(
   db: Kysely<E>,
   usuario: UsuarioQueVerifica,
   pedido: PedidoDeVerificacionParaTerceros,
-  opciones: OpcionesDeVerificacion = {},
+  opciones: OpcionesDeVerificacionParaTerceros = {},
 ): Promise<ResultadoParaTerceros> {
   validarUsuario(usuario);
   // El cuerpo se valida solo con el rol, y antes de tocar la base (T1-256): con el rol, un cuerpo inválido da 422 sin
@@ -148,54 +197,93 @@ export async function verificarParaTerceros<E>(
   }
   const lote = loteDe(opciones.lote);
   const anclajes = indexarAnclajes(opciones.anclajes ?? []);
+  const plazo = opciones.plazo;
   const actor = `usuario:${usuario.id}`;
   const autoridad = { roles: [...usuario.roles], empresa: usuario.empresa };
   const registrar = (trx: Transaction<E>, accion: string, despues: Record<string, unknown>) =>
     auditar(trx, { actor, accion, recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS, antes: null, despues });
+  // READ COMMITTED en todas: la cuenta, tomada después del candado, ve las llamadas que el anterior ya confirmó.
+  const transaccion = () => db.transaction().setIsolationLevel("read committed");
 
-  // Primero en la cola del usuario y en un turno del proceso, sin conexión; recién después se abre la transacción. El
-  // candado de la base sigue haciendo falta para pedidos del mismo usuario que llegan a otro proceso de la API.
-  // READ COMMITTED: la cuenta, tomada después del candado, ve las llamadas que el anterior ya confirmó.
+  // Primero en la cola del usuario y en un turno del proceso, sin conexión; recién después se abren las
+  // transacciones, todas en este mismo turno y de a una, así `VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS` sigue
+  // acotando las conexiones. Los candados de la base hacen falta para pedidos del mismo usuario en otro proceso.
   const salida = await enColaDelUsuario(usuario.id, () =>
-    conTurno(() =>
-      db
-        .transaction()
-        .setIsolationLevel("read committed")
-        .execute(async (trx) => {
-          await sql`select pg_advisory_xact_lock(hashtextextended(${`auditoria.verificacion-para-terceros/${usuario.id}`}, 0))`.execute(
-            trx,
-          );
-          const { llamadas, limitadas } = await contar(trx, actor);
-          if (llamadas >= TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas) {
-            if (limitadas === 0) {
-              await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.limitada, {
-                autoridad,
-                motivo: "tope de verificaciones superado",
-              });
-            }
-            return { tipo: "limitada" } as const;
-          }
-          if (!conRol) {
-            await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada, {
+    conTurno(async () => {
+      // 1. El intento, con el candado del tope. Se confirma antes de leer la cadena, y eso suelta el candado.
+      const inicio = await transaccion().execute(async (trx) => {
+        await candado(trx, `auditoria.verificacion-para-terceros/${usuario.id}`);
+        const { llamadas, limitadas } = await contar(trx, actor);
+        if (llamadas >= TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas) {
+          if (limitadas === 0) {
+            await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.limitada, {
               autoridad,
-              motivo: `falta el rol ${ROL_DE_VERIFICACION_PARA_TERCEROS}`,
+              motivo: "tope de verificaciones superado",
             });
-            return { tipo: "rechazada" } as const;
           }
-          const resultado = await recorrer(trx, hasta, lote, anclajes);
+          return { tipo: "limitada" } as const;
+        }
+        if (!conRol) {
+          await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada, {
+            autoridad,
+            motivo: `falta el rol ${ROL_DE_VERIFICACION_PARA_TERCEROS}`,
+          });
+          return { tipo: "rechazada" } as const;
+        }
+        // La última secuencia confirmada al empezar, antes del intento: se verifica la cadena tal como estaba al
+        // llegar el pedido, sin el registro que deja él mismo.
+        const ultima = await ultimaSecuencia(trx);
+        // Sin datos de la cadena ni el `hasta` pedido: el intento solo dice quién pidió.
+        const { secuencia } = await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.iniciada, { autoridad });
+        return { tipo: "iniciada", intento: secuencia, ultima } as const;
+      });
+      if (inicio.tipo !== "iniciada") return inicio;
+
+      // 2. El recorrido y su resultado, con el candado del recorrido (no el del tope: el pedido ya contó).
+      try {
+        return await transaccion().execute(async (trx) => {
+          await candado(trx, `auditoria.recorrido-para-terceros/${usuario.id}`);
+          const resultado = await recorrer(trx, hasta, inicio.ultima, lote, anclajes, plazo);
           await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada, {
             autoridad,
             hasta: resultado.hasta,
             resultado,
+            intento: inicio.intento,
           });
           return { tipo: "aceptada", resultado } as const;
+        });
+      } catch (error) {
+        if (!(error instanceof PlazoVencido)) throw error;
+      }
+
+      // 3. El corte: la transacción del recorrido ya se revirtió. Sin candado y sin contar: el intento ya contó.
+      await transaccion().execute((trx) =>
+        registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.cortada, {
+          autoridad,
+          motivo: "tiempo agotado",
+          intento: inicio.intento,
         }),
-    ),
+      );
+      return { tipo: "cortada" } as const;
+    }),
   );
 
   if (salida.tipo === "limitada") throw demasiadas();
   if (salida.tipo === "rechazada") throw prohibido("La verificación de la cadena es solo para la CNRT");
+  if (salida.tipo === "cortada") throw cortadaPorTiempo();
   return salida.resultado;
+}
+
+/** La última secuencia confirmada de la cadena (0 si está vacía). */
+async function ultimaSecuencia<E>(trx: Transaction<E>) {
+  const { rows } = await sql<{ ultima: string | null }>`
+    select max(secuencia) as ultima from auditoria.registro`.execute(trx);
+  return Number(rows[0]?.ultima ?? 0);
+}
+
+/** `pg_advisory_xact_lock` sobre una clave interna del módulo: dura hasta el fin de la transacción. */
+async function candado<E>(trx: Transaction<E>, clave: string) {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${clave}, 0))`.execute(trx);
 }
 
 /** Pedidos del mismo usuario en este proceso: cada uno espera al anterior en memoria, sin tomar una conexión. */
@@ -236,11 +324,17 @@ async function conTurno<T>(tarea: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Llamadas del actor en la ventana (aceptadas y rechazadas) y si ya se auditó un 429 en ella. Usa `registro_actor`. */
+/**
+ * Llamadas del actor en la ventana y si ya se auditó un 429 en ella. Usa `registro_actor`. Cuentan los intentos, los
+ * rechazos y los `aceptada` sin referencia a un intento (anteriores a T1-269); los resultados de un intento no.
+ */
 async function contar<E>(trx: Transaction<E>, actor: string) {
-  const { aceptada, rechazada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+  const { iniciada, aceptada, rechazada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
   const { rows } = await sql<{ llamadas: string; limitadas: string }>`
-    select count(*) filter (where accion in (${aceptada}, ${rechazada})) as llamadas,
+    select count(*) filter (
+             where accion in (${iniciada}, ${rechazada})
+                or (accion = ${aceptada} and despues -> 'intento' is null)
+           ) as llamadas,
            count(*) filter (where accion = ${limitada}) as limitadas
       from auditoria.registro
      where actor = ${actor}
@@ -273,20 +367,19 @@ export function motivoParaTercerosDe(codigo: CodigoDeProblema): MotivoParaTercer
 }
 
 /**
- * Recorre la cadena desde el génesis hasta `hasta` o, sin `hasta`, hasta la última secuencia confirmada al empezar.
- * En READ COMMITTED: lo confirmado hasta esa secuencia ya no cambia (la base solo admite INSERT al final), y lo que
+ * Recorre la cadena desde el génesis hasta `hasta` o, sin `hasta`, hasta `ultima`: la última secuencia confirmada al
+ * empezar, que toma la transacción del intento antes de registrarlo (T1-269). En READ COMMITTED: lo confirmado hasta esa secuencia ya no cambia (la base solo admite INSERT al final), y lo que
  * otros agregan mientras tanto queda después y no se mira. No lee `auditoria.cabeza` (`crm_app` no tiene SELECT
  * sobre ella): un final recortado lo delata un anclaje publicado posterior.
  */
 async function recorrer<E>(
   trx: Transaction<E>,
   pedido: number | null,
+  ultima: number,
   lote: number,
   anclajes: Map<number, string[]>,
+  plazo?: AbortSignal,
 ): Promise<ResultadoParaTerceros> {
-  const { rows } = await sql<{ ultima: string | null }>`
-    select max(secuencia) as ultima from auditoria.registro`.execute(trx);
-  const ultima = Number(rows[0]?.ultima ?? 0);
   const hasta = pedido ?? ultima;
   // Se recorre hasta lo que hay; si el pedido va más allá, el resultado lo dice al final.
   const limite = Math.min(hasta, ultima);
@@ -301,6 +394,9 @@ async function recorrer<E>(
   let esperada = 1;
   let cursor: Cursor | null = null;
   recorrido: for (;;) {
+    // Entre lotes (también antes del primero) se mira el plazo (T1-269). El lote en curso no se corta: lo acota el
+    // `statement_timeout` de la composición. Un recorrido que termina antes de esta revisión devuelve su resultado.
+    if (plazo?.aborted) throw new PlazoVencido();
     const filas: Fila[] = await leerLote(trx, cursor, lote);
     for (const fila of filas) {
       const secuencia = Number(fila.secuencia);
