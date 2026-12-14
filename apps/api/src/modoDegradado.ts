@@ -209,7 +209,8 @@ export function crearModoDegradado<Esquema>({
 
   /**
    * Un cambio del conjunto evaluado, con el momento en que se evaluó, a la espera de su registro de auditoría. Si es la
-   * fusión de varios cambios consecutivos (cola llena), `fusion` dice cuántos y el rango de sus `evaluadoEn`.
+   * fusión de varios cambios consecutivos (cola llena), `fusion` dice cuántos y el rango de sus `evaluadoEn`, y
+   * `evaluadoEn` es el del último (`fusion.hasta`), desde el que rigen `lineas`.
    */
   type Evaluacion = {
     momento: "arranque" | "cambio";
@@ -270,9 +271,11 @@ export function crearModoDegradado<Esquema>({
    * ningún cambio sale de ella sin quedar completo en el log con `log.error`. Al superar el tope:
    * - se conservan el primer cambio pendiente (el estado desde el que se partió) y el último (el que rige);
    * - los dos intermedios más viejos se fusionan en uno: cada cambio es el conjunto completo de las líneas de la
-   *   concesión, así que dos cambios consecutivos son siempre sobre las mismas líneas, y el fusionado conserva el primer
-   *   momento (`evaluadoEn` del primero) y el estado final (las líneas del segundo), con `fusion`: cuántos cambios lleva
-   *   y el rango de sus `evaluadoEn`. Antes, los dos van completos al log;
+   *   concesión, así que dos cambios consecutivos son siempre sobre las mismas líneas. El fusionado lleva el estado
+   *   final (las líneas del segundo) con el momento desde el que rige (`evaluadoEn` del segundo, que es `fusion.hasta`):
+   *   el registro no puede afirmar que ese estado regía en un momento en que regía otro. `fusion` dice cuántos cambios
+   *   lleva y el rango de sus `evaluadoEn` (`desde`..`hasta`), cuyos estados intermedios quedan solo en el log. Antes,
+   *   los dos van completos al log;
    * - si no hay dos intermedios (tope menor que 3), no hay nada que fusionar: el más viejo sale de la cola, completo al
    *   log.
    */
@@ -284,7 +287,8 @@ export function crearModoDegradado<Esquema>({
         const fusionado: Evaluacion = {
           momento: a.momento,
           lineas: b.lineas,
-          evaluadoEn: a.evaluadoEn,
+          // Contrato 7.7.2; técnico 9.1.4: `b.lineas` rige desde el `evaluadoEn` de `b` (= `fusion.hasta`), no desde `a`.
+          evaluadoEn: b.evaluadoEn,
           fusion: {
             cambios: (a.fusion?.cambios ?? 1) + (b.fusion?.cambios ?? 1),
             desde: a.fusion?.desde ?? a.evaluadoEn,

@@ -691,14 +691,15 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
           { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: c2 },
           { momento: "cambio", lineasDegradadas: [vencida], evaluadoEn: c3 },
         ],
-        fusionado: { lineasDegradadas: [vencida], evaluadoEn: c2, fusion: { cambios: 2, desde: c2, hasta: c3 } },
+        // El fusionado dice lo que rige desde `hasta` (el último de los fusionados): en c2 regía [simulador], no [vencida].
+        fusionado: { lineasDegradadas: [vencida], evaluadoEn: c3, fusion: { cambios: 2, desde: c2, hasta: c3 } },
       });
       expect(fusiones[1]).toMatchObject({
         cambiosFusionados: [
-          { lineasDegradadas: [vencida], evaluadoEn: c2, fusion: { cambios: 2, desde: c2, hasta: c3 } },
+          { lineasDegradadas: [vencida], evaluadoEn: c3, fusion: { cambios: 2, desde: c2, hasta: c3 } },
           { momento: "cambio", lineasDegradadas: [], evaluadoEn: c4 },
         ],
-        fusionado: { lineasDegradadas: [], evaluadoEn: c2, fusion: { cambios: 3, desde: c2, hasta: c4 } },
+        fusionado: { lineasDegradadas: [], evaluadoEn: c4, fusion: { cambios: 3, desde: c2, hasta: c4 } },
       });
       // La cola quedó en el tope: el último fallo la loguea completa.
       const fallos = prueba.lineasDeError.filter((l) => l.msg === "no se pudo auditar el cambio del modo degradado");
@@ -713,7 +714,8 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
         {
           momento: "cambio",
           lineasDegradadas: [],
-          evaluadoEn: c2,
+          // Desde c4 rige [] (no desde c2, en que regía [simulador]); entre c2 y c4 hubo 3 cambios, completos solo en el log.
+          evaluadoEn: c4,
           fusion: { cambios: 3, desde: c2, hasta: c4 },
         },
         { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: c5 },
