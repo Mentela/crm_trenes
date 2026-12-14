@@ -120,7 +120,8 @@ const leidoDe = (registro: RegistroDeAuditoria) => (registro.despues ?? {}) as R
 /**
  * Comprueba un registro encadenado: que siga en la cadena con su huella y la cadena íntegra hasta él
  * (`comprobarRegistro`), que sea de `recurso` y de esta acción, y que diga lo que se esperaba. Devuelve qué no
- * coincidió, o `null`. `deQue` nombra el recurso en el mensaje («este inventario», «este reclamo»).
+ * coincidió, o `null`. `deQue` nombra el recurso en el mensaje («este inventario», «este reclamo»); `nombres`, si
+ * viene, nombra cada clave distinta como la columna de la fila que se comparó (`fechaDelActa` → `fecha_del_acta`).
  */
 export async function contraElRegistro(
   trx: Trx,
@@ -129,6 +130,7 @@ export async function contraElRegistro(
   deQue: string,
   accion: string,
   esperado: Record<string, unknown>,
+  nombres: Readonly<Record<string, string>> = {},
 ): Promise<string | null> {
   if (!registro) return "no tiene registro encadenado en la auditoría";
   const resultado = await comprobarRegistro<TablasDeBienes>(trx, registro);
@@ -144,12 +146,19 @@ export async function contraElRegistro(
   const despues = leidoDe(leido);
   const distintos = Object.entries(esperado)
     .filter(([clave, valor]) => jsonCanonico(despues[clave] ?? null) !== jsonCanonico(valor ?? null))
-    .map(([clave]) => clave);
+    .map(([clave]) => nombres[clave] ?? clave);
   if (distintos.length > 0) {
     return `no coincide con el registro ${registro.secuencia} de la auditoría: ${distintos.join(", ")}`;
   }
   return null;
 }
+
+/**
+ * Lo que el almacén dice del archivo pedido: que no tiene su SHA-256, o que la clave no es válida o es de otro almacén
+ * (`validarClaveComun`). La clave se valida al cargar, así que una inválida solo puede venir de una fila reescrita: es
+ * una alteración que la verificación informa (`integro: false`), no un error del servidor.
+ */
+const ERRORES_DEL_ARCHIVO = new Set(["huella-no-coincide", "clave-invalida", "clave-de-otro-almacen"]);
 
 /** Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada. */
 export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
@@ -158,7 +167,7 @@ export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardado
     if (leido.huella !== archivo.huella) return `el almacén tiene otro archivo en ${archivo.clave}`;
     return null;
   } catch (error) {
-    if (error instanceof ErrorDeDominio && (error.estado === 404 || error.codigo === "huella-no-coincide")) {
+    if (error instanceof ErrorDeDominio && (error.estado === 404 || ERRORES_DEL_ARCHIVO.has(error.codigo))) {
       return `${archivo.clave}: ${error.message}`;
     }
     throw error;
