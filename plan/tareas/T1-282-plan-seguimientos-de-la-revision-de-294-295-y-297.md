@@ -39,7 +39,7 @@ No toca código ni archivos de control.
 
 ## Notas
 
-- Creada el 2026-12-14; `hecha` al integrarse. Los ids T1-282 a T1-286 estaban libres en `origin/desarrollo` y en las ramas `origin/tarea/*` (la más alta, T1-280).
+- Creada el 2026-12-14; `hecha` al integrarse. Los ids T1-282 a T1-286 estaban libres en `origin/desarrollo` y en las ramas `origin/tarea/*` (T1-280 y T1-281 ya existían).
 - **Orden de integración (actualizado el 2026-12-14):** mientras esta PR estaba abierta se integraron en `desarrollo` la #294 (T1-206, `139e0eb`), la #295 (T1-269, `89b4cc1`), la #297 (T1-278, `27985e0`, head `c3b077c`) y la #287 (T1-248, `56a085b`); la rama de esta PR ya tiene `desarrollo` mezclado. Las citas de las tareas nuevas y de las filas son de `origin/desarrollo` (el código integrado de bienes, archivos, auditoría y API es el mismo que se revisó en las ramas). T1-206 y T1-278 están hechas: T1-284 y T1-286 quedan tomables; T1-285 espera a T1-283, que depende de T1-205 (hecha) y también es tomable.
 - **Humanas (instrucción 9 de T0-30):** T1-283 toca `plataforma/archivos` (evidencias inalterables, ADR 0002; zona marcada en `docs/automatizacion.md`, «Decisiones humanas»); T1-284 prueba un control con efecto legal (contrato 6.3.5); T1-285 depende de T1-283 y toca un medio de seguridad de las evidencias; T1-286 toca la auditoría del STC. Ninguna tarea automática depende de ellas.
 - **Un módulo por tarea:** el arreglo del hallazgo de la #294 necesita los dos módulos; `plataforma/archivos` expone los datos (T1-283) y `modulos/bienes` los consume (T1-285). T1-284 y T1-285 son del mismo módulo y tocan el mismo archivo de test; no dependen entre sí, pero conviene tomarlas en serie.
