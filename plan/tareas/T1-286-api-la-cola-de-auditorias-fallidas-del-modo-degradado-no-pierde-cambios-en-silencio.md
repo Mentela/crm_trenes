@@ -3,7 +3,7 @@ id: T1-286
 titulo: API: la cola de auditorías fallidas del modo degradado no pierde cambios en silencio (contenido en el log, último intento al cerrar, tope y errores permanentes)
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-278]
 requisitos: [REQ-STC-002]
 requiere_humano: true
