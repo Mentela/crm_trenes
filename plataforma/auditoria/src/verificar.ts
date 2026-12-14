@@ -49,57 +49,98 @@ export type OpcionesDeVerificacion = {
   anclajes?: readonly Anclaje[];
 };
 
+/** Hasta dónde se verificó la cadena: el registro esperado siguiente, el último íntegro y el cursor para seguir. */
+type Avance = {
+  esperada: number;
+  anterior: string;
+  anteriorEn: Date | null;
+  cursor: Cursor | null;
+};
+
+const avanceInicial = (): Avance => ({ esperada: 1, anterior: GENESIS, anteriorEn: null, cursor: null });
+
+const falloDe = (avance: Avance, secuencia: number, motivo: string): ResultadoDeVerificacion => ({
+  integra: false,
+  registros: avance.esperada - 1,
+  cabeza: avance.anterior,
+  primerError: { secuencia, motivo },
+});
+
+/**
+ * Sigue la cadena desde `avance` (desde el génesis o desde donde quedó un recorrido anterior, por el cursor de la
+ * clave primaria) hasta el último registro que ve `trx`, y deja `avance` en el último íntegro. Devuelve el fallo o
+ * `null`. No lee `auditoria.cabeza`: así lo puede usar `crm_app`, que no tiene permisos sobre ella (ADR 0011).
+ */
+async function avanzar<E>(
+  trx: Transaction<E>,
+  lote: number,
+  anclajes: Map<number, string[]>,
+  avance: Avance,
+): Promise<ResultadoDeVerificacion | null> {
+  if (avance.esperada === 1) {
+    const genesis = contraAnclajes(anclajes, 0, GENESIS);
+    if (genesis) return falloDe(avance, 0, genesis);
+  }
+  for (;;) {
+    const rows: Fila[] = await leerLote(trx, avance.cursor, lote);
+    for (const fila of rows) {
+      const motivo =
+        problemaDe(fila, avance.esperada, { huella: avance.anterior, registradoEn: avance.anteriorEn }) ??
+        contraAnclajes(anclajes, avance.esperada, fila.huella);
+      if (motivo) return falloDe(avance, Math.min(Number(fila.secuencia), avance.esperada), motivo);
+      avance.anterior = fila.huella;
+      avance.anteriorEn = fila.registrado_en;
+      avance.esperada++;
+      avance.cursor = { secuencia: fila.secuencia, marca: fila.marca };
+    }
+    if (rows.length < lote) return null;
+  }
+}
+
+/** El fallo si la cadena verificada termina antes que un anclaje publicado, o si no termina en `cabeza`. */
+function contraElFinal(
+  avance: Avance,
+  anclajes: Map<number, string[]>,
+  cabeza: { secuencia: string; huella: string } | undefined,
+): ResultadoDeVerificacion | null {
+  const registros = avance.esperada - 1;
+  // Sin spread: años de anclajes diarios no tienen que pasar como argumentos de una llamada.
+  const ultimaAnclada = [...anclajes.keys()].reduce((maxima, s) => Math.max(maxima, s), 0);
+  if (ultimaAnclada > registros) {
+    return falloDe(
+      avance,
+      avance.esperada,
+      `la cadena termina en el registro ${registros} pero hay un anclaje publicado del registro ${ultimaAnclada}`,
+    );
+  }
+  if (Number(cabeza?.secuencia) !== registros || cabeza?.huella !== avance.anterior) {
+    return falloDe(
+      avance,
+      avance.esperada,
+      `la cadena termina en el registro ${registros} pero la cabeza dice ${cabeza?.secuencia}`,
+    );
+  }
+  return null;
+}
+
 async function recorrer<E>(
   trx: Transaction<E>,
   lote: number,
   anclajes: Map<number, string[]>,
 ): Promise<ResultadoDeVerificacion> {
-  let anterior = GENESIS;
-  let anteriorEn: Date | null = null;
-  let esperada = 1;
-  let cursor: Cursor | null = null;
-  const fallo = (secuencia: number, motivo: string): ResultadoDeVerificacion => ({
-    integra: false,
-    registros: esperada - 1,
-    cabeza: anterior,
-    primerError: { secuencia, motivo },
-  });
-
-  const genesis = contraAnclajes(anclajes, 0, GENESIS);
-  if (genesis) return fallo(0, genesis);
-
-  for (;;) {
-    const rows: Fila[] = await leerLote(trx, cursor, lote);
-    for (const fila of rows) {
-      const motivo =
-        problemaDe(fila, esperada, { huella: anterior, registradoEn: anteriorEn }) ??
-        contraAnclajes(anclajes, esperada, fila.huella);
-      if (motivo) return fallo(Math.min(Number(fila.secuencia), esperada), motivo);
-      anterior = fila.huella;
-      anteriorEn = fila.registrado_en;
-      esperada++;
-    }
-    const ultima: Fila | undefined = rows.at(-1);
-    if (!ultima || rows.length < lote) break;
-    cursor = { secuencia: ultima.secuencia, marca: ultima.marca };
-  }
-
-  // Sin spread: años de anclajes diarios no tienen que pasar como argumentos de una llamada.
-  const ultimaAnclada = [...anclajes.keys()].reduce((maxima, s) => Math.max(maxima, s), 0);
-  if (ultimaAnclada > esperada - 1) {
-    return fallo(
-      esperada,
-      `la cadena termina en el registro ${esperada - 1} pero hay un anclaje publicado del registro ${ultimaAnclada}`,
-    );
-  }
-
+  const avance = avanceInicial();
+  const fallo = await avanzar(trx, lote, anclajes, avance);
+  if (fallo) return fallo;
   const { rows: cabezas } = await sql<{ secuencia: string; huella: string }>`
     select secuencia, huella from auditoria.cabeza`.execute(trx);
-  const cabeza = cabezas[0];
-  if (Number(cabeza?.secuencia) !== esperada - 1 || cabeza?.huella !== anterior) {
-    return fallo(esperada, `la cadena termina en el registro ${esperada - 1} pero la cabeza dice ${cabeza?.secuencia}`);
-  }
-  return { integra: true, registros: esperada - 1, cabeza: anterior, primerError: null };
+  return (
+    contraElFinal(avance, anclajes, cabezas[0]) ?? {
+      integra: true,
+      registros: avance.esperada - 1,
+      cabeza: avance.anterior,
+      primerError: null,
+    }
+  );
 }
 
 /** Recorre la cadena en una foto consistente: la transacción de `db` si ya lo es, o una REPEATABLE READ propia. */
@@ -129,47 +170,81 @@ export async function verificarCadena<E>(
 /** El actor del registro de ancla (ADR 0020, punto 1): ningún módulo audita con él. */
 export const ACTOR_DEL_ANCLA = "sistema:auditoria.ancla";
 
-/** Intentos de todo el ancla (verificar y agregar) ante un error de serialización o un interbloqueo. */
+/** Intentos de la transacción corta del ancla (tomar la cabeza y agregar) ante un error de serialización o un interbloqueo. */
 const INTENTOS_DEL_ANCLA = 3;
 
-/** 40001: serialization_failure (la cabeza se movió después de la foto); 40P01: deadlock_detected. */
+/** 40001: serialization_failure; 40P01: deadlock_detected. */
 const esReintentable = (error: unknown) =>
   typeof error === "object" &&
   error !== null &&
   ["40001", "40P01"].includes(String((error as { code?: unknown }).code));
 
-/** Verifica la cadena y, si verifica, le agrega el registro de ancla; todo en una transacción REPEATABLE READ. */
-async function agregarRegistroDeAncla<E>(db: Kysely<E>, opciones: OpcionesDeVerificacion): Promise<Anclaje> {
-  const lote = loteDe(opciones.lote);
-  const anclajes = indexarAnclajes(opciones.anclajes ?? []);
+/** Espera antes de reintentar, con jitter: dos anclas que chocaron no vuelven a chocar en el mismo instante. */
+const esperarAntesDeReintentar = (intento: number) =>
+  new Promise<void>((listo) => setTimeout(listo, 20 * 2 ** intento + Math.floor(Math.random() * 50)));
+
+function rechazar(resultado: ResultadoDeVerificacion): never {
+  const { secuencia, motivo } = resultado.primerError ?? { secuencia: 0, motivo: "sin detalle" };
+  throw new Error(`la cadena de auditoría no verifica y no se ancla: registro ${secuencia}, ${motivo}`);
+}
+
+/**
+ * Paso 1, largo y sin bloquear a nadie: verifica la cadena hasta donde la ve una foto REPEATABLE READ de solo
+ * lectura. No toma la cabeza ni la lee (crm_app no puede, ADR 0011): las escrituras auditadas siguen mientras dura.
+ */
+async function verificarHastaLaFoto<E>(db: Kysely<E>, lote: number, anclajes: Map<number, string[]>): Promise<Avance> {
   return await db
     .transaction()
     .setIsolationLevel("repeatable read")
+    .setAccessMode("read only")
     .execute(async (trx) => {
-      const resultado = await recorrer(trx, lote, anclajes);
-      if (!resultado.integra) {
-        const { secuencia, motivo } = resultado.primerError ?? { secuencia: 0, motivo: "sin detalle" };
-        throw new Error(`la cadena de auditoría no verifica y no se ancla: registro ${secuencia}, ${motivo}`);
-      }
-      // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento.
-      const { secuencia, huella } = await auditar(trx, {
-        actor: ACTOR_DEL_ANCLA,
-        accion: "anclar",
-        recurso: `auditoria.ancla/${resultado.registros}`,
-        antes: null,
-        despues: { sal: randomBytes(32).toString("hex") },
-      });
-      return { secuencia, huella };
+      const avance = avanceInicial();
+      const fallo = await avanzar(trx, lote, anclajes, avance);
+      if (fallo) rechazar(fallo);
+      return avance;
     });
+}
+
+/**
+ * Paso 2, corto: en READ COMMITTED toma la cabeza con `tomar_cabeza()` (SECURITY DEFINER, lo que ya usa `auditar()`),
+ * que frena a las demás escrituras auditadas; verifica solo la cola que se confirmó después de la foto, enlazada por
+ * `huella_anterior` con el último registro verificado, y que la cadena termine en esa cabeza; y agrega el registro de
+ * ancla. Con la cabeza tomada nadie la mueve: no hay error de serialización por las escrituras de los demás.
+ */
+async function agregarRegistroDeAncla<E>(
+  db: Kysely<E>,
+  lote: number,
+  anclajes: Map<number, string[]>,
+  verificado: Avance,
+): Promise<Anclaje> {
+  return await db.transaction().execute(async (trx) => {
+    const { rows: cabezas } = await sql<{ secuencia: string; huella: string }>`
+      select secuencia, huella from auditoria.tomar_cabeza()`.execute(trx);
+    const avance = { ...verificado };
+    const fallo = (await avanzar(trx, lote, anclajes, avance)) ?? contraElFinal(avance, anclajes, cabezas[0]);
+    if (fallo) rechazar(fallo);
+    // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento.
+    const { secuencia, huella } = await auditar(trx, {
+      actor: ACTOR_DEL_ANCLA,
+      accion: "anclar",
+      recurso: `auditoria.ancla/${avance.esperada - 1}`,
+      antes: null,
+      despues: { sal: randomBytes(32).toString("hex") },
+    });
+    return { secuencia, huella };
+  });
 }
 
 /**
  * Ancla la cadena fuera de la base (ADR 0020, opción C; Ley 25.326, art. 4 y 5; técnico 9.1.4 y 9.2.5):
  *
- * 1. en una transacción REPEATABLE READ propia, verifica la cadena (contra los anclajes anteriores, si se pasan) y le
- *    agrega el **registro de ancla** (`ACTOR_DEL_ANCLA`, `anclar`, `auditoria.ancla/<secuencia verificada>`, `despues`
- *    `{ sal }` con 32 bytes aleatorios). Si la cadena no verifica, no escribe ni publica y lanza: anclar una cadena
- *    rota la legitimaría. Un error de serialización (otra escritura movió la cabeza) reintenta todo el ancla;
+ * 1. verifica la cadena (contra los anclajes anteriores, si se pasan) en dos pasos: el recorrido largo en una foto
+ *    REPEATABLE READ de solo lectura, sin frenar a las escrituras auditadas; después, en una transacción corta que
+ *    toma la cabeza con `tomar_cabeza()`, la cola confirmada mientras tanto y el final contra la cabeza. En esa misma
+ *    transacción agrega el **registro de ancla** (`ACTOR_DEL_ANCLA`, `anclar`, `auditoria.ancla/<secuencia
+ *    verificada>`, `despues` `{ sal }` con 32 bytes aleatorios). Si la cadena no verifica, no escribe ni publica y
+ *    lanza: anclar una cadena rota la legitimaría. Corre con `crm_app` (no lee `auditoria.cabeza`, ADR 0011). Un
+ *    error de serialización o un interbloqueo reintenta la transacción corta, con espera y jitter;
  * 2. **después de confirmar**, publica con `publicar` exactamente `{ secuencia, huella }` de ese registro, que es la
  *    cabeza: el ancla no dice cuántos registros depurados hay al final, y su huella no se recalcula sin la sal.
  *    Publicar antes dejaría, si la transacción fallara, el ancla de un registro que no existe. Si `publicar` falla,
@@ -187,12 +262,18 @@ export async function anclarCabeza<E>(
   if (db.isTransaction) {
     throw new Error("anclarCabeza() confirma en una transacción propia antes de publicar: no recibe una transacción");
   }
+  const lote = loteDe(opciones.lote);
+  const anclajes = indexarAnclajes(opciones.anclajes ?? []);
+  const verificado = await verificarHastaLaFoto(db, lote, anclajes);
   for (let intento = 1; ; intento++) {
     let anclaje: Anclaje;
     try {
-      anclaje = await agregarRegistroDeAncla(db, opciones);
+      anclaje = await agregarRegistroDeAncla(db, lote, anclajes, verificado);
     } catch (error) {
-      if (intento < INTENTOS_DEL_ANCLA && esReintentable(error)) continue;
+      if (intento < INTENTOS_DEL_ANCLA && esReintentable(error)) {
+        await esperarAntesDeReintentar(intento);
+        continue;
+      }
       throw error;
     }
     await publicar({ secuencia: anclaje.secuencia, huella: anclaje.huella });

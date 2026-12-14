@@ -74,6 +74,11 @@ const anclar = (db: Db, opciones: { anclajes?: Anclaje[] } = {}) => {
   return anclarCabeza(db, async (a) => void publicados.push(a), opciones).then((anclaje) => ({ anclaje, publicados }));
 };
 
+const anclarConLote = (db: Db, lote: number) => {
+  const publicados: Anclaje[] = [];
+  return anclarCabeza(db, async (a) => void publicados.push(a), { lote }).then((anclaje) => ({ anclaje, publicados }));
+};
+
 type FilaDeAncla = {
   secuencia: string;
   registrado_en: Date;
@@ -356,6 +361,95 @@ describe("anclarCabeza: transacción, publicación y reintentos (ADR 0020, punto
     );
     expect(publicadas).toBe(0);
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 1 });
+  });
+});
+
+describe("anclarCabeza: con tráfico real y con el rol de la aplicación (ADR 0020, punto 1; ADR 0011)", () => {
+  /** Carga `n` registros en una sola transacción, para tener una cadena que tarde en recorrerse. */
+  const cargar = (db: Db, n: number) =>
+    enTransaccion(db, async (trx) => {
+      for (let i = 0; i < n; i++) await comun(trx, `estado-${i}`);
+    });
+
+  it("REQ-PLA-003: con escrituras auditadas confirmadas desde otra conexión mientras recorre la cadena, ancla igual", async () => {
+    const base = await baseMigrada();
+    await cargar(base.db, 600);
+
+    // Un escritor que audita sin parar, por su propia conexión, mientras se ancla (lo que hace la API en producción).
+    let seguir = true;
+    let escrituras = 0;
+    const escritor = (async () => {
+      while (seguir) {
+        await comun(base.dbApp, "en-analisis");
+        escrituras++;
+      }
+    })();
+    let resultados: PromiseSettledResult<{ anclaje: Anclaje; publicados: Anclaje[] }>[];
+    try {
+      // Lote chico: el recorrido hace muchas consultas y el escritor confirma varias veces en el medio.
+      resultados = await Promise.allSettled([1, 2, 3].map(() => anclarConLote(base.db, 25)));
+    } finally {
+      seguir = false;
+      await escritor;
+    }
+    expect(escrituras).toBeGreaterThan(0);
+    expect(resultados.map((r) => (r.status === "rejected" ? String(r.reason) : r.status))).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    const anclajes = resultados.flatMap((r) => (r.status === "fulfilled" ? r.value.publicados : []));
+    expect(anclajes).toHaveLength(3);
+    expect(new Set(anclajes.map((a) => a.secuencia)).size).toBe(3);
+    expect(await verificarCadena(base.db, { anclajes })).toMatchObject({ integra: true, primerError: null });
+  });
+
+  it("REQ-PLA-003: dos anclarCabeza simultáneos publican dos anclas distintas que verifican", async () => {
+    const base = await baseMigrada();
+    await cargar(base.db, 50);
+    const [a, b] = await Promise.all([anclarConLote(base.dbApp, 5), anclarConLote(base.dbApp, 5)]);
+    expect([a.anclaje.secuencia, b.anclaje.secuencia].sort()).toEqual([51, 52]);
+    expect(await verificarCadena(base.db, { anclajes: [a.anclaje, b.anclaje] })).toMatchObject({
+      integra: true,
+      registros: 52,
+    });
+  });
+
+  it("REQ-PLA-003: ancla con la conexión de crm_app, sin leer auditoria.cabeza (no tiene permisos sobre ella)", async () => {
+    const base = await baseMigrada();
+    await comun(base.db, "abierto");
+    await comun(base.db, "en-analisis");
+    // crm_app no puede leer la cabeza (0003-dueno-propio.sql): lo que tiene es tomar_cabeza().
+    await expect(base.poolApp.query("select secuencia from auditoria.cabeza")).rejects.toMatchObject({ code: "42501" });
+
+    const primera = await anclar(base.dbApp);
+    expect(primera.anclaje.secuencia).toBe(3);
+    expect(primera.publicados).toEqual([primera.anclaje]);
+    await comun(base.dbApp, "cerrado");
+    const segunda = await anclar(base.dbApp, { anclajes: [primera.anclaje] });
+    expect(segunda.anclaje.secuencia).toBe(5);
+    expect(await verificarCadena(base.db, { anclajes: [primera.anclaje, segunda.anclaje] })).toMatchObject({
+      integra: true,
+      registros: 5,
+    });
+  });
+
+  it("REQ-PLA-003: con crm_app, si la cola agregada después de la foto está rota o la cabeza no la sigue, no ancla", async () => {
+    const base = await baseMigrada();
+    await comun(base.db, "abierto");
+    await comun(base.db, "en-analisis");
+    // La cabeza dice 2 pero el registro 2 ya no está: la cadena se recortó sin mover la cabeza.
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      await cliente.query("delete from auditoria.registro where secuencia = 2");
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    let publicadas = 0;
+    await expect(anclarCabeza(base.dbApp, async () => void publicadas++)).rejects.toThrow(/no se ancla.*cabeza/);
+    expect(publicadas).toBe(0);
   });
 });
 

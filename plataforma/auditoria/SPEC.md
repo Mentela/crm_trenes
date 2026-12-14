@@ -16,11 +16,13 @@ Registro de auditoría encadenado e inalterable de la plataforma (REQ-PLA-003; t
 
 `anclarCabeza(db, publicar, { anclajes?, lote? })` implementa el [ADR 0020](../../docs/adr/0020-anclas-con-registro-con-sal-sin-revelar-la-cola-de-depurados.md), opción C (T1-277; Ley 25.326, art. 4 y 5; técnico 9.1.4 y 9.2.5; REQ-PLA-003):
 
-1. En una transacción REPEATABLE READ **propia** (si `db` es una transacción del llamador, lanza sin escribir: tiene que confirmar antes de publicar):
-   1. verifica la cadena completa, contra los `anclajes` anteriores si se pasan; si no verifica, no escribe ni publica y lanza (anclar una cadena rota la legitimaría);
-   2. agrega con `auditar()` el **registro de ancla**: `actor` `sistema:auditoria.ancla` (`ACTOR_DEL_ANCLA`), `accion` `anclar`, `recurso` `auditoria.ancla/<secuencia verificada>`, `antes` `null` y `despues` `{ sal }`, con 32 bytes de `crypto.randomBytes` en hex. Nada más.
+1. Verifica y agrega en transacciones **propias** (si `db` es una transacción del llamador, lanza sin escribir: tiene que confirmar antes de publicar):
+   1. recorre la cadena completa, contra los `anclajes` anteriores si se pasan, en una foto REPEATABLE READ **de solo lectura** que no toma la cabeza ni la lee: las escrituras auditadas siguen mientras dura el recorrido;
+   2. en una transacción **corta** (READ COMMITTED) toma la cabeza con `tomar_cabeza()`, verifica solo la cola confirmada después de la foto (enlazada por `huella_anterior` con el último registro verificado, y contra los `anclajes`) y que la cadena termine en esa cabeza; si algo no verifica, no escribe ni publica y lanza (anclar una cadena rota la legitimaría);
+   3. en esa misma transacción agrega con `auditar()` el **registro de ancla**: `actor` `sistema:auditoria.ancla` (`ACTOR_DEL_ANCLA`), `accion` `anclar`, `recurso` `auditoria.ancla/<secuencia verificada>`, `antes` `null` y `despues` `{ sal }`, con 32 bytes de `crypto.randomBytes` en hex. Nada más.
 2. **Después de confirmar**, publica con `publicar` exactamente `{ secuencia, huella }` de ese registro (ADR 0021, punto 1) y lo devuelve. Publicar antes dejaría, si la transacción fallara, el ancla de un registro que no existe. Si `publicar` falla, lanza: el registro de ancla queda en la cadena sin anclar y lo cubre el ancla siguiente.
-3. Un error de serialización (`40001`: otra escritura movió la cabeza después de la foto) o un interbloqueo (`40P01`) reintenta **todo** el ancla, verificar y agregar, hasta 3 intentos; otro error no se reintenta.
+3. Con la cabeza tomada nadie la mueve, así que las escrituras de los demás no hacen fallar el ancla (antes, con todo el recorrido en una sola transacción REPEATABLE READ, cualquier escritura auditada confirmada durante el recorrido la hacía fallar con `40001`, y con tráfico constante no se anclaba nunca). Un error de serialización (`40001`) o un interbloqueo (`40P01`) en la transacción corta la reintenta, con espera exponencial y jitter, hasta 3 intentos, sin volver a recorrer la cadena; otro error no se reintenta.
+4. No lee `auditoria.cabeza` (que `crm_app` no puede leer, ADR 0011): corre con el rol de la aplicación, como el resto de los trabajos del worker.
 
 **Por qué así**:
 
