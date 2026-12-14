@@ -3,7 +3,7 @@ id: T1-293
 titulo: Auditoría: el historial del módulo filtra por acciones, para que quien llama no lea los registros que no necesita
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -44,3 +44,18 @@ Seguimiento de la revisión de la PR #300 (T1-216, bienes), hallazgo **medio** t
 - **Humana:** toda tarea de `plataforma/auditoria` es `requiere_humano` (instrucción 8 de T0-30; `docs/automatizacion.md`, «Decisiones humanas»). No depende de nada humano pendiente (`historialDelModulo` es de T1-187, hecha) y se puede tomar ya. La única tarea que depende de esta es T1-294, también humana (instrucción 9).
 - **Un módulo por tarea:** esta tarea no toca `modulos/bienes`; usar el filtro en `registrosEncadenados` es de T1-294.
 - Si el índice nuevo hace falta, la migración es de `crm_auditoria` (dueño del esquema, ADR 0011) y la PR lo dice.
+
+### Hecho (2026-12-14)
+
+**Plan** (tarea mediana, un paquete): tests de cada criterio en `historial.test.ts` (fallan) → validación y filtro en `historial.ts` → medición con `EXPLAIN (ANALYZE, BUFFERS)` → índice si hace falta → `SPEC.md` y JSDoc → `pnpm verificar`.
+
+- `PedidoDeHistorial` suma `acciones?: readonly string[]` (JSDoc: para qué es y que no reemplaza el alcance). Validación en `accionesPedidas()`, llamada desde `recursosVisibles`, sin leer la base: lista de 1 a `LIMITES_DEL_HISTORIAL.acciones` (50; las acciones son las pocas que un módulo encadena, no un catálogo) con el formato de las que se auditan (`[a-z][a-z0-9-]*`, hasta `LIMITES_DEL_HISTORIAL.accion` = 100 caracteres). Vacía, con una acción vacía, de otro formato o más larga que el tope: `historial-invalido` (422). Repetidas se deduplican.
+- El filtro va en el SQL (`and accion = any(${acciones}::text[])`): la página, el `limite` y el `siguiente` cuentan solo los que pasan. Sin `acciones`, la consulta es la de antes.
+- **Medición** (recurso `bienes.inventario/I-1` con 10 000 `verificar` y 2 pedidos, `cargar-acta` y `comunicar-huella`, más 1 000 registros de otros recursos; leído como `crm_app` después de `analyze`; el script fue temporal y no queda en la PR):
+  - Antes (solo `registro_recurso (recurso, secuencia)`): `Seq Scan on registro_2026_12 … Rows Removed by Filter: 11000`, `Buffers: shared hit=298`, 2 filas devueltas. Las filas leídas crecen con las de otra acción.
+  - Después (`0006-registro-por-accion.sql`, índice `registro_recurso_accion (recurso, accion, secuencia)`): `Index Scan using registro_2026_12_recurso_accion_secuencia_idx … Index Cond: ((recurso = ANY (…)) AND (accion = ANY (…)) AND (secuencia > 0))`, `Buffers: shared hit=4`, 2 filas.
+- **Migración nueva de `crm_auditoria`** (dueño del esquema, ADR 0011): `plataforma/auditoria/db/migraciones/0006-registro-por-accion.sql`, un `create index` sobre la tabla particionada (como `registro_recurso` en 0001): Postgres lo crea en cada partición, en la default y en las que cree `crear_particiones()`. `registro_recurso` queda para el historial sin filtro. Sin `concurrently` (las migraciones corren en transacción; la tabla todavía no tiene datos reales migrados).
+- Tests nuevos (`REQ-PLA-003`, en `historial.test.ts`, bloque «historialDelModulo con acciones», con recursos `A-*` propios para no cambiar lo que ven los existentes): solo lo pedido en orden de la cadena; paginación con `limite: 2` sobre registros intercalados; empresa, ramal, tipo y módulo; validación sin leer la base (conexión cerrada) y el tope justo; depurado que no pasa el filtro y el siguiente sin huellas. Ningún test existente cambió. `REQ-PLA-003` ya estaba `hecho`.
+- `SPEC.md`: viñeta «Filtro por acciones» y el ejemplo.
+- Usar el filtro en `registrosEncadenados` de `modulos/bienes` queda en T1-294.
+- Revisión: la herramienta de subagentes no estaba disponible en esta sesión; revisé el diff con los criterios de `revisor-codigo` y `revisor-seguridad` (inyección: las acciones viajan como parámetro y además se validan con la regex; autorización: el filtro se aplica después del alcance, nunca lo amplía; disponibilidad: tope de cantidad y largo). Sin hallazgos críticos ni altos.

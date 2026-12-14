@@ -1,0 +1,11 @@
+-- Índice del historial filtrado por acciones (T1-293; REQ-PLA-003; técnico 9.1.4 y 9.2.5; contrato 7.2.9.1).
+-- historialDelModulo() con `acciones` filtra por `recurso = any(...) and accion = any(...)`. Con solo
+-- registro_recurso (recurso, secuencia), Postgres lee todas las filas del recurso y descarta las de otras acciones:
+-- medido con 10 000 registros `verificar` y 2 pedidos de un mismo recurso, 11 000 filas descartadas y 298 buffers
+-- para devolver 2 (ver la tarea T1-293). Con (recurso, accion, secuencia) lee solo las que pasan.
+--
+-- registro_recurso queda: el historial sin filtro sigue ordenando por secuencia dentro del recurso.
+-- Sobre la tabla particionada (ADR 0002): Postgres lo crea en cada partición, también en la default y en las que
+-- cree después crear_particiones(). El índice es de la tabla, así que su dueño es crm_auditoria (ADR 0011); corre
+-- como crm_migrador, miembro de crm_auditoria, como 0001 a 0005.
+create index registro_recurso_accion on auditoria.registro (recurso, accion, secuencia);
