@@ -3,7 +3,7 @@ id: T1-263
 titulo: Exportación: el barrido de vencimiento no pasa a fallido un pedido en curso cuyo trabajo sigue en la cola de pg-boss
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: [T1-222]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -46,3 +46,13 @@ Esta tarea cierra ese caso del lado del módulo: antes de fallar un pedido, el b
 - **Un módulo por tarea:** el puerto, la regla y sus tests son de `modulos/exportacion`. El adaptador con pg-boss, el cambio de `apps/worker/src/registro.ts`, el test como `crm_worker` y el SELECT en `pgboss` como prerequisito de T1-248 van en T1-267 (`apps/worker`), que depende de esta. Sigue los precedentes que separan la implementación del puerto en la app: T1-135 (`modulos/bienes`) y T1-136 (`apps/api`), T1-217 (`modulos/bienes`) y T1-218 (`apps/worker`), y T1-27, que dejó «sumarla a `apps/worker/src/registro.ts`» como tarea de `apps/worker` aparte.
 - **Entre esta PR y T1-267** el worker sigue registrando `exportacion.vencer-pedidos` con el puerto «sin trabajo», que reproduce el comportamiento de hoy: el caso sigue abierto hasta T1-267, pero no empeora. Que la composición no se quede con ese puerto lo comprueba T1-267 con un test de `apps/worker`.
 - **Ajuste de T1-264 (2026-12-10, revisión de la PR #265 por delegación de Lorenzo):** el puerto devuelve los estados de todos los trabajos del pedido, no uno (`findJobs` puede devolver varias filas con el mismo `singletonKey`), y alcanza uno vivo para no pasarlo a `fallido`, con un test de varias filas. `SPEC.md` y el comentario de `fallarPedidosSinTerminar` dicen explícitamente que con el puerto transitorio el barrido sigue sin protección hasta T1-267.
+- **Hecho (2026-12-12):**
+  - Plan: (1) regla pura `algunTrabajoVivo` y `ESTADOS_DEL_TRABAJO` en `src/dominio/avance.ts`, con tests unitarios; (2) puerto `TrabajosDeExportacion` (`estadosDelPedido(pedidoId)` → lista de estados) y puerto transitorio `SIN_TRABAJOS_EN_LA_COLA` en `src/aplicacion/avance.ts`; (3) `fallarPedidosSinTerminar` y `crearTareaDeVencimiento` exigen `trabajos` (`puerto-de-trabajos-faltante` si falta) y no fallan un pedido con algún trabajo `created`, `retry` o `active`; (4) `tareas` arma la tarea con el puerto transitorio, explícito; (5) `SPEC.md` y comentarios.
+  - Tests nuevos en `src/aplicacion/barridoConCola.test.ts`, contra PostgreSQL y pg-boss 12.38.1 reales (cola `exclusive`, trabajos llevados a cada estado con la API de pg-boss y leídos con `findJobs`, sin SQL sobre `pgboss`): cada estado vivo protege, cada terminado y «sin trabajo» fallan auditado, varias filas reales (`completed` + `retry`) y listas en ambos órdenes, filtro por `singletonKey` y por cola, puerto transitorio, carrera con `marcarEnCurso` entre la lectura y el `update`, puerto que falla y tarea sin puerto. Se comprobó que con una regla que mira solo el primer elemento los tests de varias filas fallan.
+  - Los tests de T1-222 (`barridoEnCurso.test.ts`) y los de `ordenDeFechas.test.ts` y `avance.test.ts` solo cambian cómo se arma el barrido o la tarea: reciben `trabajos: SIN_TRABAJOS_EN_LA_COLA`. Ningún assert cambió.
+  - `pg-boss` 12.38.1 (la misma versión del lockfile) pasa a `devDependencies` del módulo para esos tests; el código del módulo no lo importa.
+  - Decisión: si el puerto lanza, el barrido falla sin tocar ese pedido (no se falla a ciegas) y la próxima corrida reintenta; un estado desconocido cuenta como vivo.
+  - Para T1-267: `findJobs` tiene un límite por omisión de filas; el adaptador debería pedir las suficientes (o paginar) para no perder un trabajo vivo detrás de muchos terminados.
+  - REQ-PLA-011 sigue `en-curso` (lo cierran otras tareas).
+  - Revisión: el entorno de esta corrida no tenía la herramienta para lanzar subagentes; la revisión con el rol `revisor-codigo` se hizo en el mismo contexto (ver la PR).
+  - Verificación: `pnpm verificar` en verde (444 archivos, 4582 tests; límites y trazabilidad ok).

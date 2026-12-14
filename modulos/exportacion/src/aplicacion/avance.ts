@@ -9,13 +9,16 @@
 // - `marcarVencido` es idempotente: un `update` condicional por estado y por vencimiento, que audita solo si cambió una
 //   fila. Lo llaman la tarea programada `exportacion.vencer-pedidos` (worker.ts) y la descarga (descarga.ts).
 // - `fallarPedidoSinTerminar` también (T1-222): pasa a `fallido` un pedido `en-curso` cuyo último intento superó el
-//   tiempo máximo, por un `update` condicional sobre el intento que leyó el barrido.
+//   tiempo máximo, por un `update` condicional sobre el intento que leyó el barrido. El barrido antes pregunta por el
+//   puerto `TrabajosDeExportacion` si el trabajo del pedido sigue en la cola (T1-263).
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
-import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { TablasDeExportacion } from "../db/esquema.ts";
 import {
+  algunTrabajoVivo,
   type EntradaDeArchivoListo,
+  type EstadoDelTrabajo,
   MOTIVO_EN_CURSO_SIN_TERMINAR,
   motivoParaNoExportar,
   PedidoNoExportable,
@@ -363,16 +366,74 @@ export async function fallarPedidoSinTerminar(
 }
 
 /**
+ * Puerto (ADR 0009 §2: el módulo lo define y la composición lo implementa; T1-263): los estados de **todos** los
+ * trabajos `exportacion.completa` (`TRABAJO_DE_EXPORTACION_COMPLETA`) con `singletonKey` igual al pedido, en una lista
+ * (vacía si no hay ninguno). Puede haber más de uno: la política `exclusive` solo impide dos vivos a la vez, y un
+ * trabajo terminado convive con uno nuevo del mismo pedido. El módulo no lee el esquema `pgboss`: el adaptador con
+ * pg-boss (`findJobs`) es de `apps/worker` (T1-267).
+ */
+export type TrabajosDeExportacion = {
+  estadosDelPedido(pedidoId: string): Promise<readonly EstadoDelTrabajo[]>;
+};
+
+/**
+ * Puerto **transitorio** que responde siempre «sin trabajo» (la lista vacía): el comportamiento de antes de T1-263. Lo
+ * usa `tareas` (worker.ts) para que `apps/worker` siga armando la tarea sin cambios hasta T1-267, que lo reemplaza en la
+ * composición por el adaptador de pg-boss. Mientras la composición lo use, el barrido sigue sin protección frente a la
+ * espera en cola: puede pasar a `fallido` un pedido al que le quedaba un reintento detrás de otros trabajos.
+ */
+export const SIN_TRABAJOS_EN_LA_COLA: TrabajosDeExportacion = Object.freeze({
+  estadosDelPedido: async () => [],
+});
+
+/**
+ * La tarea y el barrido no se arman sin el puerto (T1-263): sin él, fallarían pedidos con su trabajo todavía en la
+ * cola. `SIN_TRABAJOS_EN_LA_COLA` se pasa explícito.
+ */
+export function validarTrabajosDeExportacion(trabajos: unknown): TrabajosDeExportacion {
+  const puerto = trabajos as Partial<TrabajosDeExportacion> | null | undefined;
+  if (typeof puerto?.estadosDelPedido !== "function") {
+    throw new ErrorDeDominio({
+      codigo: "puerto-de-trabajos-faltante",
+      titulo: "Falta el puerto de los trabajos de exportación",
+      estado: 500,
+      detalle:
+        "El barrido de pedidos en curso necesita saber si el trabajo del pedido sigue en la cola: pasá `trabajos` " +
+        "(el adaptador de pg-boss, o `SIN_TRABAJOS_EN_LA_COLA` explícito)",
+    });
+  }
+  return puerto as TrabajosDeExportacion;
+}
+
+/**
  * Barrido de `exportacion.vencer-pedidos` para los pedidos `en-curso` cuyo último intento es anterior a
  * `ahora - tiempoMaximo` (T1-222): cada uno en su transacción auditada (`fallarPedidoSinTerminar`, actor
  * `ACTOR_DEL_VENCIMIENTO`), en lotes y con la señal de corte, como `vencerPedidos`. Devuelve cuántos pasó a `fallido`.
  * Correrlo dos veces da lo mismo. Un tiempo máximo menor que 13 h o mayor que 30 días se rechaza antes de leer nada.
+ *
+ * Técnico 9.2.6 (T1-263): antes de fallar un pedido pregunta por el puerto `trabajos` los estados de sus trabajos y no
+ * lo falla si **alguno** sigue en la cola o corriendo (`created`, `retry` o `active`; `algunTrabajoVivo` mira la lista
+ * entera): la espera en cola no tiene cota y ningún tiempo máximo la cubre. Si todos terminaron, o no hay ninguno, lo
+ * falla como antes; el tiempo máximo queda como respaldo para el proceso muerto sin trabajo vivo. Si el puerto falla,
+ * el barrido falla sin tocar ese pedido (no se falla a ciegas) y la próxima corrida vuelve a intentar.
+ *
+ * Con el puerto transitorio `SIN_TRABAJOS_EN_LA_COLA`, el que usa la composición hasta que T1-267 inyecte el adaptador
+ * de pg-boss, el barrido sigue sin protección frente a la espera en cola.
+ *
+ * Carrera: la lectura del puerto no está en la misma transacción que el `update` del pedido (son dos bases: pg-boss y
+ * `exportacion`). Si entre las dos un trabajo pasa a `active` y `marcarEnCurso` suma un intento, el `update` condicional
+ * de `fallarPedidoSinTerminar` sobre `intentos` y `en_curso_en` no lo falla. Queda sin cubrir un trabajo que pg-boss
+ * crea o empieza después de leer «sin trabajo vivo» y que todavía no llamó a `marcarEnCurso` cuando corre el `update`:
+ * el pedido pasa a `fallido`, y ese trabajo, al cargarlo, no lo exporta (`motivoParaNoExportar`: solo `aprobado` o
+ * `en-curso`) o, si ya subió el archivo, `marcarListo` falla y borra la copia (T1-126). La consecuencia es la de antes
+ * de T1-263 para ese pedido: hay que pedir la exportación de nuevo.
  */
 export async function fallarPedidosSinTerminar(
   db: Kysely<TablasDeExportacion>,
-  opciones: { reloj?: Reloj; senal?: AbortSignal } & OpcionesDelTiempoMaximo = {},
+  opciones: { trabajos: TrabajosDeExportacion; reloj?: Reloj; senal?: AbortSignal } & OpcionesDelTiempoMaximo,
 ): Promise<number> {
-  const tiempoMaximoMs = validarTiempoMaximoEnCurso(opciones.tiempoMaximoMs ?? TIEMPO_MAXIMO_EN_CURSO_MS);
+  const tiempoMaximoMs = validarTiempoMaximoEnCurso(opciones?.tiempoMaximoMs ?? TIEMPO_MAXIMO_EN_CURSO_MS);
+  const trabajos = validarTrabajosDeExportacion(opciones?.trabajos);
   const ahora = (opciones.reloj ?? relojDelSistema).ahora();
   const limite = new Date(ahora.getTime() - tiempoMaximoMs);
   const reloj: Reloj = { ahora: () => ahora };
@@ -392,6 +453,8 @@ export async function fallarPedidosSinTerminar(
     for (const { id, intentos, en_curso_en } of lote) {
       if (opciones.senal?.aborted) break;
       if (en_curso_en === null) continue;
+      // Técnico 9.2.6 (T1-263): un pedido con su trabajo todavía en la cola o corriendo tiene un intento por delante.
+      if (algunTrabajoVivo(await trabajos.estadosDelPedido(id))) continue;
       const leido = { intentos, enCursoEn: en_curso_en };
       const opcionesDelPedido = { reloj, actor: ACTOR_DEL_VENCIMIENTO, tiempoMaximoMs };
       if (await fallarPedidoSinTerminar(db, id, leido, opcionesDelPedido)) fallidos++;

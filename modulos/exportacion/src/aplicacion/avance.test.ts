@@ -17,6 +17,7 @@ import {
   marcarVencido,
   pedirExportacion,
   rechazarPedido,
+  SIN_TRABAJOS_EN_LA_COLA,
   vencerPedidos,
 } from "./index.ts";
 
@@ -342,7 +343,7 @@ describe("tarea programada exportacion.vencer-pedidos", () => {
     const igual = await listo(corte);
     const antes = await listo(new Date(corte.getTime() - 1));
     const despues = await listo(new Date(corte.getTime() + 1));
-    const tarea = crearTareaDeVencimiento({ reloj: relojFijo(corte) });
+    const tarea = crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: relojFijo(corte) });
     const db = entorno.db as unknown as Kysely<object>;
     const contexto = { trabajoId: "prueba", db, senal: new AbortController().signal };
     await tarea.manejar(contexto);
