@@ -1,0 +1,35 @@
+---
+id: T1-290
+titulo: Worker: anclar la cabeza con período fijo, leyendo antes los anclajes publicados, y publicar cada anclaje en el almacén de anclas
+etapa: 1
+modulo: apps/worker
+estado: lista
+depende: [T1-277, T1-287, T1-288, T1-289]
+requisitos: [REQ-PLA-003]
+requiere_humano: true
+---
+
+## Objetivo
+
+Parte de `apps/worker` del [ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md), aceptado por delegación de Lorenzo el 2026-12-14 («A con enmiendas», revisión de la PR #301, T1-257). Hoy `anclarCabeza()` (`plataforma/auditoria/src/verificar.ts`, línea 135) solo la llaman los tests: no hay anclas publicadas en producción. Esta tarea la compone en el worker con un período fijo y publica cada anclaje en el almacén de anclas de [T1-287](T1-287-archivos-almacen-de-anclas-con-versiones-escritura-condicional-y-retencion-fija.md), del que lo lee la API (T1-257).
+
+## Criterio de aceptación
+
+- **Tarea programada con período fijo** (`src/tareas.ts`, cron de pg-boss), con el período de [T1-288](T1-288-auditoria-leeranclajes-compartido-y-proveedor-perezoso-de-anclajes-en-verificarparaterceros.md) (`PERIODO_DE_ANCLAJE_MS` o como se llame) y un comentario que lo cite: `// ADR 0020, punto 4: periodicidad fija que no depende del contenido; nunca a raíz de un pedido de una autoridad.` Una sola instancia ancla por pasada (el cron de pg-boss ya lo garantiza; `src/tareas.ts`, línea 3).
+- **Leer antes de anclar** (ADR 0021, punto 4): cada pasada lee los anclajes con `leerAnclajes()` de `@crm/auditoria` sobre el almacén de anclas, y se los pasa a `anclarCabeza()` en `opciones.anclajes` (ADR 0020, opción C, punto 1.1: verificar contra los anclajes anteriores). Si no puede leerlos (almacén caído, plazo vencido) o `leerAnclajes()` detecta una manipulación, **no ancla**, deja un `error` en el log y alerta. Con la lista vacía, ancla solo si la cadena no tiene ningún registro de ancla (`cadenaConRegistroDeAncla`, T1-288); si ya lo tiene, no ancla y alerta (ADR 0021, «Riesgos», «Primer anclaje»).
+- **Publicar** (punto 2): el `publicar` que recibe `anclarCabeza()` sube `{ secuencia, huella }` del registro de ancla (ADR 0020, opción C: el registro con sal de 32 bytes que `anclarCabeza()` agrega y confirma antes de publicar) a `auditoria/anclas/<secuencia>.json` con el `PutObject` condicional del almacén de anclas. El cuerpo es exactamente `{ secuencia, huella }`: nunca la sal ni otro campo del registro (ADR 0020, punto 3).
+- **Si publicar falla** (punto 3): la pasada deja un `error` en el log con la secuencia (sin la huella ni la sal) y alerta por el canal de avisos que tenga el worker; no reintenta con otra clave. El registro de ancla queda sin publicar y lo cubre el ancla siguiente (ADR 0020, punto 1.3).
+- **Credenciales y plazo**: la credencial S3 del worker para el almacén de anclas es la de T1-289, aparte de la de evidencias y exportaciones; las operaciones de S3 llevan un plazo propio (constante con su motivo).
+- Tests con `REQ-PLA-003` en el título, contra PostgreSQL y MinIO reales: una pasada con la cadena íntegra publica un objeto con el `{ secuencia, huella }` del registro de ancla, con COMPLIANCE; con el almacén que falla al leer, no se agrega registro de ancla a la cadena ni se publica nada; con una marca de borrado en el prefijo, no ancla; con la lista vacía y un registro de ancla ya en la cadena, no ancla; si `publicar` falla, queda el `error` en el log y la alerta; la tarea está registrada con el período fijo (en `src/composicion.test.ts`, sumando la expectativa de la tarea nueva sin quitar ninguna).
+- Ningún test existente se afloja. Nada cambia fuera de `apps/worker`. `pnpm verificar` pasa.
+
+## Fuentes
+
+- [ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md), Decisión, puntos 2, 3, 4 y 9, y «Riesgos»; ADR 0020 (PR #299, rama `tarea/T1-277`), aceptado por delegación con la opción C (puntos 1, 3 y 4); ADR 0018 (rol del worker); técnico 9.1.4 y 9.2.5; contrato 24.3.3; REQ-PLA-003.
+- Verificado contra `origin/desarrollo` (`56a085b`): `plataforma/auditoria/src/verificar.ts` (`anclarCabeza`, línea 135), `apps/worker/src/tareas.ts` (cron de pg-boss, líneas 1 a 3 y `registrarTareas`, línea 74) y `apps/worker/src/composicion.ts`.
+
+## Notas
+
+- Creada el 2026-12-14 por T1-257, por la decisión del ADR 0021.
+- **Humana:** depende de T1-277, T1-287, T1-288 y T1-289, todas humanas (instrucción 9 de T0-30: una automática no puede depender de ellas), y compone lo que acredita la integridad de la cadena ante la CNRT.
+- Qué hacer ante la alerta (revisar la cadena, el almacén y quién tuvo acceso) es operación; si hace falta un procedimiento escrito, va al runbook del despliegue.

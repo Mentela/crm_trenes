@@ -1,0 +1,34 @@
+---
+id: T1-289
+titulo: Infra: bucket dedicado de anclas con COMPLIANCE, política IAM propia (solo el worker escribe, sin borrado; la API solo lee versiones) y administración separada de la base
+etapa: 1
+modulo: infra
+estado: lista
+depende: [T1-287]
+requisitos: [REQ-PLA-003]
+requiere_humano: true
+---
+
+## Objetivo
+
+Parte de `infra/` del [ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md), aceptado por delegación de Lorenzo el 2026-12-14 («A con enmiendas», revisión de la PR #301, T1-257). Los anclajes de la cadena de auditoría van en un bucket propio con bloqueo COMPLIANCE, que solo el worker escribe y la API solo lee. El bucket y sus permisos son configuración del despliegue y archivos de control (`infra/`, `docker-compose.yml`, `.env.example`): **la hace una persona**, no un agente.
+
+## Criterio de aceptación
+
+- **Bucket dedicado** (ADR 0021, punto 2), en el MinIO de desarrollo (`pnpm infra --profile archivos`) y en producción: distinto del de evidencias y del de exportaciones, con versionado y bloqueo de objetos habilitados desde la creación y COMPLIANCE. Su nombre llega a la API y al worker por la variable que fije [T1-287](T1-287-archivos-almacen-de-anclas-con-versiones-escritura-condicional-y-retencion-fija.md) (documentada en `.env.example` sin valores secretos).
+- **Política del worker** (la identidad S3 del worker, la que va con `crm_worker`): `s3:PutObject` (con la condición `If-None-Match` si el proveedor la soporta en la política), `s3:PutObjectRetention`, `s3:ListBucketVersions` y `s3:GetObjectVersion` sobre ese bucket y el prefijo `auditoria/anclas/`; **sin** `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:BypassGovernanceRetention`, `s3:PutBucketPolicy` ni `s3:PutObjectLockConfiguration`.
+- **Política de la API**: solo `s3:ListBucketVersions` y `s3:GetObjectVersion` sobre ese bucket; una credencial distinta de la del almacén de evidencias.
+- **Nadie más escribe**: ninguna otra credencial de la aplicación (la de evidencias, la de exportaciones, la del migrador) tiene permisos sobre el bucket de anclas.
+- **Administración separada** (punto 8): la cuenta o el rol que administra el bucket de anclas (IAM, política, ciclo de vida) es de una persona o un equipo distinto de quien opera la base de datos (`crm_migrador`, superusuario de la base gestionada). Queda escrito quién es cada uno en el runbook del despliegue y en la fila de la sección d de `plan/handoff-cierre.md`.
+- Comprobación manual, con su evidencia en la PR: con la credencial del worker, un segundo `PutObject` a la misma clave falla y un `DeleteObject` es rechazado; con la de la API, un `PutObject` es rechazado y listar versiones funciona.
+
+## Fuentes
+
+- [ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md), Decisión, puntos 2 y 8, y «Límites»; ADR 0002 (almacén con bloqueo COMPLIANCE); ADR 0011 (roles separados); técnico 9.1.4; contrato 24.3.3.
+- `plan/handoff-cierre.md`, sección c («Almacén S3 y MinIO») y sección d («Almacén S3 de producción» y la fila de la administración del bucket de anclas).
+
+## Notas
+
+- Creada el 2026-12-14 por T1-257, por la decisión del ADR 0021.
+- **Humana:** toca archivos de control (`infra/`, `docker-compose.yml`, `.env.example`) y permisos de producción. Ninguna tarea automática depende de ella (instrucción 9 de T0-30): de ella dependen [T1-290](T1-290-worker-anclar-la-cabeza-con-periodo-fijo-y-publicar-los-anclajes-en-el-almacen-de-anclas.md) y T1-257, las dos humanas.
+- Depende de T1-287 porque los nombres de las variables y la forma de las claves los fija esa tarea.
