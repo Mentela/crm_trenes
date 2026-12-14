@@ -7,17 +7,19 @@ import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { aprobarPedido, marcarEnCurso, marcarListo, pedirExportacion, vencerPedidos } from "../aplicacion/index.ts";
-import { EMPRESA, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { EMPRESA, type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
 beforeAll(async () => {
   entorno = await prepararEntorno();
+  BASE = await instanteBaseDePrueba(entorno.db);
 });
 
 afterAll(() => entorno?.cerrar());
 
-const BASE = new Date("2027-06-01T12:00:00.000Z");
+/** Relativo a la fecha real de la base (T1-272): se fija en `beforeAll`. */
+let BASE: Date;
 const HORA = 60 * 60 * 1000;
 const CLAVE = "exportaciones/concesion.tar";
 const VERSION = "v-7";
