@@ -28,7 +28,7 @@ Tests con `REQ-STC-002` en el título, contra PostgreSQL real (el fallo de la au
 5. **Reintento en segundo plano:** una sola promesa de reintento en vuelo; un pedido de operación solo espera la auditoría de un cambio nuevo, no los reintentos de la cola (como en `cb1bd29`).
 6. **ADR 0019 §3:** una nota dice que los cambios posteriores al arranque que no se pudieron auditar esperan en una cola en memoria con las condiciones 1 a 4, y que el registro de respaldo es el log (decisión del 2026-12-14).
 7. **Notas de T1-278:** «Límites conocidos» se corrige (la cola tiene tope y fusión; lo que no se audita queda en el log). La tarea está `hecha`: se agrega una nota que cita T1-286, sin reescribir su criterio.
-8. Ningún test existente cambia ni se afloja. `pnpm verificar` pasa.
+8. Ningún assert existente cambia ni se afloja; los tests de la cola que ya existían solo suman `await modo.esperarAuditoria()` antes de mirar la base, por el punto 5 (el pedido ya no espera el reintento, como en `8ca700a`), y la PR lo explica. `pnpm verificar` pasa.
 
 ## Fuentes
 
