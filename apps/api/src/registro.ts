@@ -30,7 +30,11 @@ export type ConcesionDeLaRed = { tomaDePosesion: string; empresaConcesionaria: s
 export type Puertos = {
   /** La base única, tipada con las tablas del módulo que la pide (todas comparten el pool de la API). */
   db<Tablas>(): Kysely<Tablas>;
-  /** Almacén con bloqueo de objetos para las evidencias (`@crm/archivos`). */
+  /**
+   * Almacén con bloqueo de objetos (`@crm/archivos`), uno solo para toda la API: las evidencias de ambiente, las
+   * constancias de tráfico y las actas de conformidad de las correcciones del informe inicial de red ferroviaria, con
+   * sus constancias de envío (contrato 6.1.4 a 6.1.6; ADR 0017, A + D).
+   */
   almacen: Almacen;
   /**
    * Almacén de exportaciones (ADR 0015): el de `@crm/archivos` con la forma del puerto del módulo de exportación. Solo
@@ -56,7 +60,12 @@ export const modulos: readonly ModuloDeLaApi[] = [
   {
     nombre: "red-ferroviaria",
     prefijo: "/red",
-    plugin: ({ db, concesionDeLaRed }) => crearPluginDeRedFerroviaria({ db: db(), ...concesionDeLaRed }),
+    // Las actas de conformidad de las correcciones del informe inicial y sus constancias de envío van al almacén
+    // común (REQ-RED-023; contrato 6.1.4 a 6.1.6): sin él, cargar una conformidad responde 503
+    // `almacen-no-configurado`. El tamaño máximo queda en el predeterminado del módulo hasta que `Puertos` lo tenga
+    // (T1-136) y `DependenciasDeRedFerroviaria` lo reciba.
+    plugin: ({ db, almacen, concesionDeLaRed }) =>
+      crearPluginDeRedFerroviaria({ db: db(), almacen, ...concesionDeLaRed }),
   },
   {
     nombre: "sucesos",
