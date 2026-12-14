@@ -95,6 +95,13 @@ let observacion: string;
 /** Una corrección de Urquiza (la situación del tramo: sin dato → sin-operacion). */
 let correccionDeUrquiza: string;
 let urquizaTramoId: string;
+/** Una corrección de Urquiza que los tests de fallos no dejan conforme. */
+let correccionPendiente: string;
+
+async function registrosDeAuditoria() {
+  const { rows } = await sql<{ n: string }>`select count(*)::text as n from auditoria.registro`.execute(base.db);
+  return Number(rows[0]?.n);
+}
 
 const pdf = (texto: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`));
 
@@ -644,17 +651,185 @@ describe("registrarConformidadDeCorrecciones", () => {
       (await conformidadesDelInformeInicial(base.db, { linea: "urquiza" })).flatMap((x) => x.discrepancias),
     ).not.toContain(c.discrepanciaId);
 
-    // Dos pedidos a la vez: uno se registra; el otro espera, ve la conformidad y responde 409 sin subir nada.
+    // Dos pedidos a la vez: el primero queda retenido en `subir` con el candado de la carga de la línea; el segundo no
+    // espera el candado (no retiene una conexión del pool): responde 409 `carga-en-curso` sin subir ni auditar nada.
+    // Al liberar el primero, se registra.
+    let liberar: () => void = () => {};
+    const retenido = new Promise<void>((resolver) => {
+      liberar = resolver;
+    });
+    let avisarQueLlego: () => void = () => {};
+    const llego = new Promise<void>((resolver) => {
+      avisarQueLlego = resolver;
+    });
+    const lento: Almacen = {
+      ...almacen,
+      async subir(entrada) {
+        avisarQueLlego();
+        await retenido;
+        return almacen.subir(entrada);
+      },
+    };
     const antes = subidas.length;
-    const [uno, otro] = await Promise.allSettled([
+    const primero = registrarConformidadDeCorrecciones(
+      { ...deps(), almacen: lento },
+      USUARIOS.carga,
+      await pedido([c.discrepanciaId], {}, "urquiza"),
+    );
+    const primeroTermina = primero.then(
+      (valor) => ({ valor }),
+      (error: unknown) => ({ error }),
+    );
+    await llego;
+    const auditadosAntes = await registrosDeAuditoria();
+    const segundo = await errorDe(
       registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([c.discrepanciaId], {}, "urquiza")),
-      registrarConformidadDeCorrecciones(deps(), USUARIOS.carga, await pedido([c.discrepanciaId], {}, "urquiza")),
-    ]);
-    const resultados = [uno, otro];
-    expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const rechazado = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult;
-    expect(rechazado.reason).toMatchObject({ estado: 409, codigo: "correccion-ya-conforme" });
+    );
+    expect(segundo).toMatchObject({ estado: 409, codigo: "carga-en-curso" });
+    expect(subidas.length).toBe(antes);
+    expect(await registrosDeAuditoria()).toBe(auditadosAntes);
+    liberar();
+    const resultado = await primeroTermina;
+    expect(resultado).toEqual({ valor: expect.objectContaining({ discrepancias: [c.discrepanciaId] }) });
     expect(subidas.length).toBe(antes + 2);
+    expect(
+      (await conformidadesDelInformeInicial(base.db, { linea: "urquiza" })).flatMap((x) => x.discrepancias),
+    ).toContain(c.discrepanciaId);
+  });
+
+  it("REQ-RED-023: con una transacción del llamador se rechaza con un error de uso antes de subir o auditar nada", async () => {
+    correccionPendiente = await registrarDiscrepancia(
+      base.db,
+      {
+        linea: "urquiza",
+        elemento: { tipo: "tramo", id: urquizaTramoId },
+        tipo: "correccion",
+        atributo: "situacion",
+        valorNuevo: "sin-operacion",
+        relevadoEl: "2027-03-15",
+        fuente: { acta: "Acta de relevamiento conjunto BCyL-CNRT 7/2027" },
+      },
+      RELEVADOR,
+      relojDel("2027-03-15"),
+    ).then((d) => d.discrepanciaId);
+    const antes = subidas.length;
+    const auditadosAntes = await registrosDeAuditoria();
+    const datos = await pedido([correccionPendiente], {}, "urquiza");
+    await expect(
+      base.db
+        .transaction()
+        .execute((trx) => registrarConformidadDeCorrecciones({ ...deps(), db: trx }, USUARIOS.carga, datos)),
+    ).rejects.toThrow(
+      "registrarConformidadDeCorrecciones necesita la conexión raíz, no una transacción: el intento rechazado se " +
+        "desharía o esperaría la cabeza de la cadena",
+    );
+    expect(subidas.length).toBe(antes);
+    expect(await registrosDeAuditoria()).toBe(auditadosAntes);
+  });
+
+  it("REQ-RED-023: si falla después de que `guardar` auditó, la llamada termina con ese error, no guarda la conformidad y el intento rechazado queda auditado", async () => {
+    // El fallo se inyecta en la publicación del evento: un trigger de esta base de prueba rechaza el evento.
+    await sql`
+      create function prueba_rechazar_evento() returns trigger language plpgsql as $$
+      begin
+        if new.tipo = 'red-ferroviaria.conformidad-de-correcciones-registrada' then
+          raise exception 'publicación rechazada en la prueba';
+        end if;
+        return new;
+      end $$`.execute(base.db);
+    await sql`
+      create trigger rechazar_evento_de_prueba before insert on eventos.outbox
+      for each row execute function prueba_rechazar_evento()`.execute(base.db);
+    const antes = subidas.length;
+    try {
+      const llamada = registrarConformidadDeCorrecciones(
+        deps(),
+        USUARIOS.carga,
+        await pedido([correccionPendiente], {}, "urquiza"),
+      );
+      let plazo: ReturnType<typeof setTimeout> | undefined;
+      const colgada = new Promise<"colgada">((resolver) => {
+        plazo = setTimeout(() => resolver("colgada"), 10_000);
+      });
+      const final = await Promise.race([
+        llamada.then(
+          () => "resuelta",
+          (error: unknown) => error,
+        ),
+        colgada,
+      ]);
+      clearTimeout(plazo);
+      expect(final).toBeInstanceOf(Error);
+      expect((final as Error).message).toContain("publicación rechazada en la prueba");
+    } finally {
+      await sql`drop trigger rechazar_evento_de_prueba on eventos.outbox`.execute(base.db);
+      await sql`drop function prueba_rechazar_evento()`.execute(base.db);
+    }
+    expect(subidas.length).toBe(antes + 2);
+    expect(
+      (await conformidadesDelInformeInicial(base.db, { linea: "urquiza" })).flatMap((x) => x.discrepancias),
+    ).not.toContain(correccionPendiente);
+    // Leído con otra conexión, fuera de la del pedido.
+    const otra = await base.pool.connect();
+    try {
+      const { rows } = await otra.query<{ despues: Record<string, unknown> }>(
+        `select despues from auditoria.registro
+          where accion = 'rechazar-conformidad-de-correcciones' and despues->'discrepancias' ? $1`,
+        [correccionPendiente],
+      );
+      expect(rows).toEqual([
+        {
+          despues: expect.objectContaining({
+            linea: "urquiza",
+            archivos: [
+              expect.objectContaining({ clave: subidas[antes] }),
+              expect.objectContaining({ clave: subidas[antes + 1] }),
+            ],
+            error: { codigo: "error-interno", estado: 500 },
+          }),
+        },
+      ]);
+    } finally {
+      otra.release();
+    }
+  });
+
+  it("REQ-RED-023: si la auditoría del intento rechazado falla, el llamador recibe el error del pedido y el fallo de la auditoría queda encadenado en él", async () => {
+    await sql`
+      create function prueba_rechazar_intento() returns trigger language plpgsql as $$
+      begin
+        if new.accion = 'rechazar-conformidad-de-correcciones' then
+          raise exception 'auditoría rechazada en la prueba';
+        end if;
+        return new;
+      end $$`.execute(base.db);
+    await sql`
+      create trigger rechazar_intento_de_prueba before insert on auditoria.registro
+      for each row execute function prueba_rechazar_intento()`.execute(base.db);
+    const otroArchivo: Almacen = {
+      ...almacen,
+      async subir(entrada) {
+        const guardado = await almacen.subir(entrada);
+        return { ...guardado, huella: "0".repeat(64) };
+      },
+    };
+    let error: ErrorDeDominio;
+    try {
+      error = await errorDe(
+        registrarConformidadDeCorrecciones(
+          { ...deps(), almacen: otroArchivo },
+          USUARIOS.carga,
+          await pedido([correccionPendiente], {}, "urquiza"),
+        ),
+      );
+    } finally {
+      await sql`drop trigger rechazar_intento_de_prueba on auditoria.registro`.execute(base.db);
+      await sql`drop function prueba_rechazar_intento()`.execute(base.db);
+    }
+    expect(error).toMatchObject({ estado: 502, codigo: "huella-del-almacen-no-coincide" });
+    const { falloDeLaAuditoria } = error as ErrorDeDominio & { falloDeLaAuditoria?: unknown };
+    expect(falloDeLaAuditoria).toBeInstanceOf(Error);
+    expect((falloDeLaAuditoria as Error).message).toContain("auditoría rechazada en la prueba");
   });
 
   it("REQ-RED-023: pasados 120 días de la TdP o con el cierre registrado, la conformidad está fuera de término; el cierre no puede ser anterior a la última conformidad", async () => {
@@ -697,5 +872,35 @@ describe("registrarConformidadDeCorrecciones", () => {
       ),
     );
     expect(cerrada).toMatchObject({ estado: 422, codigo: "fuera-de-termino" });
+  });
+});
+
+describe("huellaDeLasCorrecciones", () => {
+  it("REQ-RED-023: los errores `discrepancias/<i>` nombran la posición en el pedido, también detrás de un id con ceros a la izquierda", async () => {
+    const deOtraLinea = await errorDe(
+      huellaDeLasCorrecciones(base.db, {
+        linea: "belgrano",
+        discrepancias: [`00${correccionDelPaso}`, correccionDeUrquiza],
+      }),
+    );
+    expect(deOtraLinea).toMatchObject({ estado: 422, codigo: "conformidad-invalida" });
+    expect(deOtraLinea.errores?.map((e) => e.campo)).toEqual(["discrepancias/1"]);
+
+    // Un repetido (el mismo id con ceros a la izquierda) se rechaza en su posición, como `validarConformidad`.
+    const repetido = await errorDe(
+      huellaDeLasCorrecciones(base.db, {
+        linea: "belgrano",
+        discrepancias: [correccionDelPaso, `0${correccionDelPaso}`, correccionDeUrquiza],
+      }),
+    );
+    expect(repetido.errores).toEqual([{ campo: "discrepancias/1", mensaje: "Sin repetir" }]);
+
+    // Con ceros a la izquierda es la misma corrección y la misma huella.
+    const conCeros = await huellaDeLasCorrecciones(base.db, {
+      linea: "belgrano",
+      discrepancias: [`00${correccionDelPaso}`],
+    });
+    const sinCeros = await huellaDeLasCorrecciones(base.db, { linea: "belgrano", discrepancias: [correccionDelPaso] });
+    expect(conCeros.huella).toBe(sinCeros.huella);
   });
 });

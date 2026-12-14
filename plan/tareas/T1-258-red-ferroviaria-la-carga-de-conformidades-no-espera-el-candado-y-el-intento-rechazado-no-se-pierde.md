@@ -3,7 +3,7 @@ id: T1-258
 titulo: Red ferroviaria: la carga de conformidades no espera el candado y el intento rechazado no se pierde
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-210]
 requisitos: [REQ-RED-022, REQ-RED-023]
 requiere_humano: true
@@ -38,3 +38,12 @@ En `modulos/red-ferroviaria/src/aplicacion/conformidades.ts`, `conLaCargaDeLaLin
 - Creada por T1-255 (2026-12-09). Humana, como T1-210: la conformidad decide qué correcciones entran en la línea de base del contrato 9.6.7 (efecto legal) y cambia un test de T1-210. Depende de T1-210 (PR #254, sin integrar).
 - T1-211 (`depende: [T1-71, T1-210]`) toca el mismo módulo y casos de uso del informe inicial: si se toman a la vez, la segunda se rebasa sobre la primera.
 - **Ajuste de T1-264 (2026-12-10, revisión por delegación de Lorenzo).** El criterio de los índices `discrepancias/<i>` se limita a `huellaDeLasCorrecciones` (sin el test «detrás de un repetido» ni el de `registrarConformidadDeCorrecciones`), y se sacó la mención a una «ruta del plugin» como llamador de `registrarConformidadDeCorrecciones`.
+- **Hecha (2026-12-12).** Plan y decisiones (todo en `modulos/red-ferroviaria`):
+  - `conLaCargaDeLaLinea` usa `pg_try_advisory_lock` con la misma clave: si otra carga de la línea lo tiene, suelta la conexión y responde 409 `carga-en-curso` («reintentá») antes de revisar o subir nada. Se quitó la rama de la transacción del llamador.
+  - `registrarConformidadDeCorrecciones` exige la conexión raíz: con `deps.db.isTransaction` lanza un `Error` de uso antes de validar nada (comentario de la función y `SPEC.md`).
+  - `auditarIntentoRechazado`: si su auditoría falla, el error del pedido sigue igual (código y estado) y lleva el fallo en la propiedad documentada `falloDeLaAuditoria` (se eligió encadenarlo en vez de sumar una dependencia de log; `cause` ya lo usa `archivo-no-subido`).
+  - `huellaDeLasCorrecciones`: los ids se normalizan sin ceros a la izquierda y un repetido se rechaza en su posición («Sin repetir»), como `validarConformidad`; un id inválido ahora sale en `discrepancias/<i>`. Así todo `discrepancias/<i>` es la posición en el pedido.
+  - Tests (REQ-RED-023) en `src/aplicacion/conformidades.test.ts`: el tramo «dos pedidos a la vez» pasó a un caso determinista (primero retenido en `subir`; el segundo, 409 `carga-en-curso` sin subir ni auditar; al liberar, se registra); transacción del llamador rechazada; fallo inyectado en la publicación del evento (trigger de prueba sobre `eventos.outbox`) que termina, no guarda y deja el intento auditado (leído con otra conexión); auditoría del intento que falla (trigger de prueba sobre `auditoria.registro`) con el error original y `falloDeLaAuditoria`; posiciones de `huellaDeLasCorrecciones`. Con el código anterior el test de concurrencia se cuelga (el segundo espera el candado que el primero no suelta).
+  - Verificación: `pnpm verificar` en verde (443 archivos, 4568 tests).
+  - Revisión: la sesión no tenía herramienta para lanzar subagentes; se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` en la misma sesión, sin hallazgos críticos ni altos.
+- **Pendiente fuera del alcance:** la corrección de la nota de `plan/tareas/T1-210-…md` (línea 49: la fila del plazo de la conformidad ya está en `plan/decisiones.md`, sección «Aceptadas por delegación», no pendiente; lo que sigue pendiente es pasarle el almacén al plugin desde `apps/api` (T1-259) y las rutas HTTP del informe inicial). El alcance de esta corrida admite solo el módulo y el archivo de esta tarea, así que no se tocó el archivo de T1-210.
