@@ -3,7 +3,7 @@ id: T1-287
 titulo: Archivos: almacén de anclas en un bucket dedicado, con lectura por versiones, escritura condicional y retención fija de concesión más 10 años
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -38,3 +38,10 @@ Parte de `plataforma/archivos` del [ADR 0021](../../docs/adr/0021-anclajes-publi
 - **Humana:** `plataforma/archivos` es zona marcada (`docs/automatizacion.md`, «Decisiones humanas») y el almacén de anclas es lo que acredita la integridad de la cadena ante la CNRT (técnico 9.1.4 y 10.2). Ninguna tarea automática depende de ella (instrucción 9 de T0-30).
 - **Ajuste por la segunda revisión de la PR #301 (2026-12-14, sobre `4945196`), por delegación de Lorenzo:** la clave canónica la arma el almacén al publicar y el listado no oculta las que no lo son (ADR 0021, punto 1); las reglas de lectura (clave canónica, una clave por secuencia, antigüedad con el `LastModified` del anclaje de mayor secuencia) son de T1-288.
 - El bucket de producción y sus políticas IAM (solo el worker escribe, sin borrado; la API solo `s3:ListBucketVersions` y `s3:GetObjectVersion`) son de [T1-289](T1-289-infra-bucket-de-anclas-con-compliance-y-politica-iam-propia.md) (`infra/`). Esta tarea no toca `infra/` ni `docker-compose.yml`: si los tests necesitan el bucket en el MinIO de `pnpm infra`, lo crean ellos con la credencial de administración de los tests (como los demás tests del paquete), nunca a través del almacén de anclas.
+- **Plan e implementación (2026-12-14, agente autónomo):**
+  1. Tests primero en `src/anclas.test.ts` (MinIO real levantado por `pruebas.ts`; el test crea un bucket nuevo por corrida con bloqueo y otro versionado sin bloqueo, con la credencial de administración, nunca por el almacén) y un caso nuevo en `src/validacion.test.ts`.
+  2. `src/anclas.ts`: `crearAlmacenDeAnclas(config, { cliente?, reloj?, versionesPorPagina? })` con `listar`, `leer` y `publicar`, todas con `{ signal }`; `configuracionDeAnclasDesdeEntorno` (`ARCHIVOS_ANCLAS_S3_BUCKET` obligatoria y distinta de `ARCHIVOS_S3_BUCKET`; `ARCHIVOS_ANCLAS_S3_ACCESS_KEY_ID`/`_SECRET_ACCESS_KEY` juntas, sin caer en la credencial de evidencias; `ARCHIVOS_ANCLAS_S3_ENDPOINT`/`_REGION` con las comunes como respaldo); `RETENCION_DE_ANCLAS_DIAS = RETENCION_PREDETERMINADA_DIAS` con la cita del contrato 24.3.3; `TAMANO_MAXIMO_DE_ANCLA = 1024`; `claveDeAncla(secuencia)`. Errores: `ancla-invalida` (400), `ancla-ya-publicada` (409), `clave-de-ancla-invalida` (400), `ancla-demasiado-grande` (500). Documentado en `plataforma/archivos/SPEC.md`.
+  3. `src/validacion.ts`: `PREFIJO_ANCLAS` y `validarClaveComun` que rechaza `auditoria/anclas/` con `clave-de-otro-almacen`. `crearClienteS3` acepta solo endpoint, región y credencial (compatible con los llamadores).
+- **Confirmado contra MinIO (RELEASE.2026-11-23):** el `If-None-Match: *` se respeta en un bucket versionado con bloqueo (la segunda publicación da 412 y no deja versión; si se quita la condición del código, el test falla). Un PutObject directo sin la condición apila una segunda versión y `listar` devuelve las dos. En un bucket versionado sin bloqueo, `publicar` falla con 400 `InvalidRequest` y no deja objeto.
+- **Para T1-290:** si el SDK reintenta un PutObject que ya había llegado, el reintento da `ancla-ya-publicada`; el worker lo tiene que tratar como «ya publicada», no como éxito ni como manipulación sin mirar.
+- La revisión de `delta4c-dev:revision` se hizo en esta sesión sin subagentes (la sesión autónoma no tiene la herramienta para lanzarlos): se leyeron los roles de `revisor-codigo` y `revisor-seguridad` y se aplicaron sobre el diff; se corrigieron el plazo durante la lectura del cuerpo y el 409 `ConditionalRequestConflict` de AWS.

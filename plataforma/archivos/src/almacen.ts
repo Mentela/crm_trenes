@@ -67,7 +67,8 @@ const DIA_MS = 24 * 60 * 60 * 1000;
 const META_HUELLA = "sha256";
 const HUELLA_SHA256 = /^[0-9a-f]{64}$/;
 
-export function crearClienteS3(config: ConfiguracionArchivos): S3Client {
+/** Solo usa endpoint, región y credencial: el almacén de anclas arma el suyo con su propia configuración. */
+export function crearClienteS3(config: Pick<ConfiguracionArchivos, "endpoint" | "region" | "credenciales">): S3Client {
   return new S3Client({
     region: config.region,
     ...(config.endpoint ? { endpoint: config.endpoint, forcePathStyle: true } : {}),

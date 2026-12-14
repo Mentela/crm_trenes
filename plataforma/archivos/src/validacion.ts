@@ -130,6 +130,13 @@ export function validarFirmaEmpaquetado(tipo: TipoEmpaquetado, inicio: Uint8Arra
  */
 export const PREFIJO_EXPORTACIONES = "exportaciones/";
 
+/**
+ * Prefijo de los anclajes de la cadena de auditoría (ADR 0021, punto 2). Viven en un bucket dedicado, pero el almacén
+ * común igual reserva el prefijo: ningún módulo puede crear por el almacén de evidencias una clave que se confunda con
+ * un anclaje.
+ */
+export const PREFIJO_ANCLAS = "auditoria/anclas/";
+
 const claveDeOtroAlmacen = (clave: string, almacen: string) =>
   new ErrorDeDominio({
     codigo: "clave-de-otro-almacen",
@@ -139,10 +146,12 @@ const claveDeOtroAlmacen = (clave: string, almacen: string) =>
     errores: [{ campo: "clave", mensaje: `El almacén ${almacen} no acepta esta clave` }],
   });
 
-/** Clave del almacén común: válida y fuera de exportaciones/. */
+/** Clave del almacén común: válida y fuera de exportaciones/ y de auditoria/anclas/. */
 export function validarClaveComun(clave: string): void {
   validarClave(clave);
-  if (clave.startsWith(PREFIJO_EXPORTACIONES)) throw claveDeOtroAlmacen(clave, "de evidencias");
+  if (clave.startsWith(PREFIJO_EXPORTACIONES) || clave.startsWith(PREFIJO_ANCLAS)) {
+    throw claveDeOtroAlmacen(clave, "de evidencias");
+  }
 }
 
 /** Clave del almacén de exportaciones: válida y dentro de exportaciones/. */
