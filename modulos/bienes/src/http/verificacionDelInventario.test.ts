@@ -206,7 +206,7 @@ describe("la verificación cruza los registros de la auditoría con las filas de
       const verificacion = await apuntando(primera, { secuencia: segunda.registro.secuencia, huella });
       expect(verificacion.integro, huella).toBe(false);
       const sinFila = noCoinciden(verificacion).filter((c) => c.detalle.includes(String(primera.registro.secuencia)));
-      expect(sinFila, JSON.stringify(verificacion.comprobaciones)).not.toEqual([]);
+      expect(sinFila.length, JSON.stringify(verificacion.comprobaciones)).toBeGreaterThan(0);
       expect(sinFila[0]).toMatchObject({ comprobado: "constancia-de-envio", contra: "registro-de-la-comunicacion" });
     }
     // También al registro del acta, que es de otra acción: no es un registro «comunicar-huella» de este inventario.
