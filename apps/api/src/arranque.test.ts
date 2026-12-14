@@ -562,6 +562,55 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
     ]);
   }, 60_000);
 
+  it("REQ-STC-002: al detener la API, el modo degradado audita los cambios pendientes con la base todavía abierta", async () => {
+    const { verificar, token } = await baseConSistemas([]);
+    const { log, lineas } = logCapturado();
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const vencidaEnUrquiza = {
+      linea: "urquiza",
+      motivo: "instrumento-vencido" as const,
+      detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+    };
+    let resultado: (typeof vencidaEnUrquiza)[] = [];
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      reloj: { ahora: () => new Date(ahora) },
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: () => ({ empresa: MODULOS.concesion.empresa, evaluar: async () => resultado }),
+    });
+
+    // La auditoría falla (crm_app pierde el INSERT, un error transitorio): el cambio queda pendiente.
+    await (base as BaseDePrueba).pool.query(`revoke insert on auditoria.registro from ${ROLES.app}`);
+    resultado = [vencidaEnUrquiza];
+    ahora += 60_000;
+    const evaluadoEn = new Date(ahora).toISOString();
+    const degradada = await fetch(`${api.url}/trafico/decisiones-de-sistema?linea=urquiza`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(degradada.status).toBe(503);
+    expect(lineas.some((l) => l.msg === "no se pudo auditar el cambio del modo degradado")).toBe(true);
+    expect((await auditados()).map((r) => r.despues.momento)).toEqual(["arranque"]);
+
+    // Se arregla y se detiene: el onClose audita antes de cerrar la base.
+    await (base as BaseDePrueba).pool.query(`grant insert on auditoria.registro to ${ROLES.app}`);
+    const detenida = api;
+    api = undefined;
+    await detenida.detener();
+
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+      { momento: "cambio", lineasDegradadas: [vencidaEnUrquiza], evaluadoEn },
+    ]);
+    expect(
+      lineas.some(
+        (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+      ),
+    ).toBe(false);
+  }, 60_000);
+
   it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
     const { verificar } = await baseConSistemas([simulador("belgrano")]);
 
