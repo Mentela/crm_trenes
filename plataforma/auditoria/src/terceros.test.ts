@@ -2,7 +2,8 @@ import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio } from "@crm/nucleo";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { CodigoDeProblema } from "./cadena.ts";
 import {
   ACCIONES_DE_VERIFICACION_PARA_TERCEROS,
   auditar,
@@ -11,9 +12,11 @@ import {
   RECURSO_DE_VERIFICACION_PARA_TERCEROS,
   TOPE_DE_VERIFICACION_PARA_TERCEROS,
   type UsuarioQueVerifica,
+  VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS,
   verificarCadena,
   verificarParaTerceros,
 } from "./index.ts";
+import { motivoParaTercerosDe } from "./terceros.ts";
 
 const carpeta = fileURLToPath(new URL("../db/migraciones", import.meta.url));
 const abiertas: { cerrar(): Promise<void> }[] = [];
@@ -422,12 +425,224 @@ describe("verificarParaTerceros: el pool compartido", () => {
         }),
       ),
     );
-    await new Promise((listo) => setTimeout(listo, 50));
+    // Sin reloj: se espera a ver, desde otra conexión, los turnos del proceso tomados (cada verificación en curso
+    // tiene su candado `advisory` en esta base) y recién ahí corre la consulta ajena.
+    let vioLosTurnosTomados = false;
+    while (terminadas < pedidos.length) {
+      const { rows } = await base.pool.query<{ candados: string }>(
+        `select count(*) as candados from pg_locks
+          where locktype = 'advisory' and granted
+            and database = (select oid from pg_database where datname = current_database())`,
+      );
+      if (Number(rows[0]?.candados) >= VERIFICACIONES_SIMULTANEAS_PARA_TERCEROS) {
+        vioLosTurnosTomados = true;
+        break;
+      }
+      await new Promise((listo) => setImmediate(listo));
+    }
+    expect(vioLosTurnosTomados).toBe(true);
     await sql`select 1`.execute(db);
     const pendientesAlResponder = pedidos.length - terminadas;
     const resultados = await Promise.all(pedidos);
     for (const r of resultados) expect(r).toMatchObject({ estado: "integra" });
     // La consulta ajena consiguió conexión sin esperar a que se vaciara la cola de verificaciones.
     expect(pendientesAlResponder).toBeGreaterThanOrEqual(pedidos.length - 2);
+  });
+});
+
+/** Registra llamadas de verificación ya hechas por un actor (en la ventana), sin recorrer la cadena. */
+async function llamadasPrevias(base: BaseDePrueba, quien: UsuarioQueVerifica, cuantas: number) {
+  for (let i = 0; i < cuantas; i++) {
+    await auditar(base.dbApp, {
+      actor: actorDe(quien),
+      accion: ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada,
+      recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS,
+      antes: null,
+      despues: { autoridad: { roles: [...quien.roles], empresa: quien.empresa }, previa: i },
+    });
+  }
+}
+
+describe("verificarParaTerceros: el candado del tope, sin la cola del proceso", () => {
+  it("REQ-PLA-003: dos procesos de la API con el mismo usuario en el tope menos uno: uno da 200 y el otro 429, y no se pasa el tope", async () => {
+    // Cadena larga y lote 1: el recorrido dura lo bastante para que los dos pedidos cuenten antes de que alguno
+    // audite. Sin el `pg_advisory_xact_lock`, los dos verían tope - 1 y los dos darían 200.
+    const { base } = await baseConCadena(300);
+    const quien = usuario();
+    const { llamadas } = TOPE_DE_VERIFICACION_PARA_TERCEROS;
+    await llamadasPrevias(base, quien, llamadas - 1);
+
+    // Dos copias independientes del módulo: cada una con su cola por usuario y sus turnos, como dos procesos.
+    const copias: typeof import("./terceros.ts")[] = [];
+    for (let i = 0; i < 2; i++) {
+      vi.resetModules();
+      copias.push(await import("./terceros.ts"));
+    }
+    expect(copias[0]?.verificarParaTerceros).not.toBe(copias[1]?.verificarParaTerceros);
+    const pedidos = copias.map((copia) => {
+      const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
+      abiertas.push({ cerrar: () => db.destroy() });
+      return copia.verificarParaTerceros(db, quien, {}, { lote: 1 });
+    });
+    const resultados = await Promise.allSettled(pedidos);
+    const estados = resultados
+      .map((r) => (r.status === "fulfilled" ? 200 : (r.reason as { estado?: number }).estado))
+      .sort();
+    expect(estados).toEqual([200, 429]);
+
+    const { aceptada, rechazada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+    const registros = await registrosDe(base, actorDe(quien));
+    expect(registros.filter((r) => r.accion === aceptada || r.accion === rechazada)).toHaveLength(llamadas);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
+  });
+});
+
+describe("verificarParaTerceros: el cuerpo se valida solo con el rol, y antes de la base", () => {
+  it("REQ-PLA-003: sin el rol cnrt, un cuerpo inválido da 403 (no 422) y el rechazo queda auditado", async () => {
+    const { base, db } = await baseConCadena(2);
+    const quien = usuario(["concesionario"], "via-norte");
+    const pedido = { huella: "a".repeat(64) } as unknown as PedidoDeVerificacionParaTerceros;
+    const error = await rechazo(verificarParaTerceros(db, quien, pedido));
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ estado: 403, codigo: "prohibido" });
+    // Otra conexión ve el registro del rechazo.
+    const registros = await registrosDe(base, actorDe(quien));
+    expect(registros).toEqual([
+      expect.objectContaining({
+        accion: ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada,
+        despues: { autoridad: { roles: ["concesionario"], empresa: "via-norte" }, motivo: "falta el rol cnrt" },
+      }),
+    ]);
+    expect(JSON.stringify(registros)).not.toContain("a".repeat(64));
+  });
+
+  it("REQ-PLA-003: sin el rol cnrt y en el tope, un cuerpo inválido da 429", async () => {
+    const { base, db } = await baseConCadena(2);
+    const quien = usuario(["consulta"]);
+    await llamadasPrevias(base, quien, TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas);
+    const pedido = { hasta: "x" } as unknown as PedidoDeVerificacionParaTerceros;
+    await expect(verificarParaTerceros(db, quien, pedido)).rejects.toMatchObject({ estado: 429 });
+  });
+
+  it("REQ-PLA-003: con el rol cnrt y ya en el tope, un cuerpo inválido da 422 sin ninguna sentencia y sin registro nuevo", async () => {
+    const { base, db, sentencias } = await baseConCadena(2);
+    const quien = usuario();
+    await llamadasPrevias(base, quien, TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas);
+    const antes = await registrosDe(base, actorDe(quien));
+    sentencias.length = 0;
+    const error = await rechazo(
+      verificarParaTerceros(db, quien, {
+        hasta: 0,
+        huella: "a".repeat(64),
+      } as unknown as PedidoDeVerificacionParaTerceros),
+    );
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ estado: 422, codigo: "verificacion-invalida" });
+    expect(sentencias).toEqual([]);
+    expect(await registrosDe(base, actorDe(quien))).toEqual(antes);
+  });
+});
+
+describe("verificarParaTerceros: el motivo genérico sale de un código", () => {
+  it("REQ-PLA-003: cada código de problemaDe tiene su motivo genérico", () => {
+    const esperados: Record<CodigoDeProblema, string> = {
+      repetido: "secuencia-irregular",
+      faltante: "secuencia-irregular",
+      enlace: "enlace-roto",
+      "tiempo-retrocede": "secuencia-irregular",
+      "contenido-alterado": "contenido-alterado",
+    };
+    for (const [codigo, motivo] of Object.entries(esperados)) {
+      expect(motivoParaTercerosDe(codigo as CodigoDeProblema)).toBe(motivo);
+    }
+  });
+
+  it("REQ-PLA-003: un registrado_en que retrocede se informa como secuencia irregular", async () => {
+    const { base, db } = await baseConCadena(4);
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      await cliente.query(
+        `update auditoria.registro
+            set registrado_en = (select registrado_en from auditoria.registro where secuencia = 2) - interval '1 minute'
+          where secuencia = 3`,
+      );
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 })).toEqual({
+      estado: "rota",
+      hasta: 4,
+      primerError: { secuencia: 3, motivo: "secuencia-irregular" },
+    });
+  });
+
+  it("REQ-PLA-003: un enlace roto se informa como enlace-roto", async () => {
+    const { base, db } = await baseConCadena(4);
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      await cliente.query(`update auditoria.registro set huella_anterior = repeat('e', 64) where secuencia = 3`);
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 })).toEqual({
+      estado: "rota",
+      hasta: 4,
+      primerError: { secuencia: 3, motivo: "enlace-roto" },
+    });
+  });
+});
+
+describe("verificarParaTerceros: el borde de cadena-recortada", () => {
+  /** La última secuencia y su huella, leídas con otra conexión. */
+  async function final(base: BaseDePrueba) {
+    const { rows } = await base.pool.query<{ secuencia: string; huella: string }>(
+      "select secuencia, huella from auditoria.registro order by secuencia desc limit 1",
+    );
+    return { secuencia: Number(rows[0]?.secuencia ?? 0), huella: rows[0]?.huella ?? GENESIS };
+  }
+
+  it("REQ-PLA-003: un anclaje publicado en la última secuencia da la cadena íntegra", async () => {
+    const { base, db } = await baseConCadena(4);
+    const ultimo = await final(base);
+    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes: [ultimo] })).toEqual({
+      estado: "integra",
+      hasta: ultimo.secuencia,
+    });
+  });
+
+  it("REQ-PLA-003: un anclaje publicado en la siguiente a la última da rota en esa secuencia, cadena-recortada", async () => {
+    const { base, db } = await baseConCadena(4);
+    const ultimo = await final(base);
+    const anclaje = { secuencia: ultimo.secuencia + 1, huella: "c".repeat(64) };
+    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes: [anclaje] })).toEqual({
+      estado: "rota",
+      hasta: ultimo.secuencia,
+      primerError: { secuencia: ultimo.secuencia + 1, motivo: "cadena-recortada" },
+    });
+  });
+
+  it("REQ-PLA-003: con la cadena vacía y un anclaje en 1, rota en 1 por cadena-recortada", async () => {
+    const base = await crearBaseDePrueba();
+    abiertas.push(base);
+    await base.migrar([{ esquema: "auditoria", carpeta }]);
+    const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
+    abiertas.push({ cerrar: () => db.destroy() });
+    expect(
+      await verificarParaTerceros(db, usuario(), {}, { anclajes: [{ secuencia: 1, huella: "c".repeat(64) }] }),
+    ).toEqual({ estado: "rota", hasta: 0, primerError: { secuencia: 1, motivo: "cadena-recortada" } });
+  });
+
+  it("REQ-PLA-003: con hasta anterior al final y un anclaje posterior, responde solo por el tramo pedido: íntegra", async () => {
+    const { base, db } = await baseConCadena(4);
+    const ultimo = await final(base);
+    const anclaje = { secuencia: ultimo.secuencia + 50, huella: "c".repeat(64) };
+    expect(await verificarParaTerceros(db, usuario(), { hasta: 2 }, { anclajes: [anclaje] })).toEqual({
+      estado: "integra",
+      hasta: 2,
+    });
   });
 });

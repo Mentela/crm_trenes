@@ -13,14 +13,14 @@ import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { auditar } from "./auditar.ts";
 import {
   type Anterior,
-  CONTENIDO_ALTERADO,
+  type CodigoDeProblema,
   type Cursor,
   contraAnclajes,
   type Fila,
   indexarAnclajes,
   leerLote,
   loteDe,
-  problemaDe,
+  problemaConCodigoDe,
 } from "./cadena.ts";
 import { GENESIS } from "./huella.ts";
 import type { OpcionesDeVerificacion } from "./verificar.ts";
@@ -118,10 +118,12 @@ function validarUsuario(usuario: UsuarioQueVerifica) {
 }
 
 /**
- * Verifica la cadena para un tercero con el rol `cnrt` y devuelve solo el estado. En una sola transacción propia,
- * serializada por usuario con `pg_advisory_xact_lock`: cuenta sus llamadas de la ventana y, pasado el tope, audita el
- * 429 (una vez por ventana) y lo lanza sin leer la cadena; sin el rol, audita el rechazo y lanza 403 sin leerla; si
- * no, lee la cadena y audita la llamada con su resultado. La transacción se confirma antes de lanzar: el rechazo
+ * Verifica la cadena para un tercero con el rol `cnrt` y devuelve solo el estado. Con el rol, primero valida el
+ * cuerpo, sin ir a la base: inválido, 422 sin auditar ni contar para el tope. Sin el rol, el cuerpo no se valida (ni
+ * da 422): sigue como uno válido. Después, en una sola transacción propia, serializada por usuario con
+ * `pg_advisory_xact_lock`: cuenta sus llamadas de la ventana y, pasado el tope, audita el 429 (una vez por ventana) y
+ * lo lanza sin leer la cadena; sin el rol, audita el rechazo y lanza 403 sin leerla; si no, lee la cadena y audita la
+ * llamada con su resultado. La transacción se confirma antes de lanzar: el rechazo
  * queda en la cadena aunque el pedido que la llamó se deshaga.
  *
  * Por eso `db` es la conexión raíz (`Kysely`), nunca una transacción: con una, el rollback del pedido se llevaría el
@@ -135,8 +137,12 @@ export async function verificarParaTerceros<E>(
   pedido: PedidoDeVerificacionParaTerceros,
   opciones: OpcionesDeVerificacion = {},
 ): Promise<ResultadoParaTerceros> {
-  const hasta = validar(pedido);
   validarUsuario(usuario);
+  // El cuerpo se valida solo con el rol, y antes de tocar la base (T1-256): con el rol, un cuerpo inválido da 422 sin
+  // ninguna sentencia, sin auditar y sin contar para el tope. Sin el rol no se mira el cuerpo: el pedido sigue a la
+  // cola, al turno y a la transacción con el candado, y da 429 o el 403 auditado que cuenta para el tope.
+  const conRol = usuario.roles.includes(ROL_DE_VERIFICACION_PARA_TERCEROS);
+  const hasta = conRol ? validar(pedido) : null;
   if (db.isTransaction) {
     throw new Error("verificarParaTerceros necesita la conexión raíz, no una transacción: el rechazo se desharía");
   }
@@ -169,7 +175,7 @@ export async function verificarParaTerceros<E>(
             }
             return { tipo: "limitada" } as const;
           }
-          if (!usuario.roles.includes(ROL_DE_VERIFICACION_PARA_TERCEROS)) {
+          if (!conRol) {
             await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.rechazada, {
               autoridad,
               motivo: `falta el rol ${ROL_DE_VERIFICACION_PARA_TERCEROS}`,
@@ -243,11 +249,27 @@ async function contar<E>(trx: Transaction<E>, actor: string) {
   return { llamadas: Number(rows[0]?.llamadas ?? 0), limitadas: Number(rows[0]?.limitadas ?? 0) };
 }
 
-/** Clasifica el motivo detallado de `problemaDe()` en uno genérico. */
-function motivoGenerico(motivo: string): MotivoParaTerceros {
-  if (motivo === CONTENIDO_ALTERADO) return "contenido-alterado";
-  if (/repetido|falta el registro/.test(motivo)) return "secuencia-irregular";
-  return "enlace-roto";
+/**
+ * El motivo genérico de cada código de `problemaConCodigoDe()`. Función pura, sin acceso a la base: se exporta para
+ * probarla código por código. El `switch` es exhaustivo: un código nuevo no compila sin su motivo. Un `registrado_en` que retrocede es un registro fuera del orden de la cadena (contrato 7.2.9.1 y técnico
+ * 9.2.5: el orden de la cadena es el del tiempo), así que va como `secuencia-irregular`, igual que un repetido o uno
+ * que falta.
+ */
+export function motivoParaTercerosDe(codigo: CodigoDeProblema): MotivoParaTerceros {
+  switch (codigo) {
+    case "contenido-alterado":
+      return "contenido-alterado";
+    case "enlace":
+      return "enlace-roto";
+    case "repetido":
+    case "faltante":
+    case "tiempo-retrocede":
+      return "secuencia-irregular";
+    default: {
+      const sinMapear: never = codigo;
+      throw new Error(`código de problema sin motivo genérico: ${String(sinMapear)}`);
+    }
+  }
 }
 
 /**
@@ -282,10 +304,10 @@ async function recorrer<E>(
     const filas: Fila[] = await leerLote(trx, cursor, lote);
     for (const fila of filas) {
       const secuencia = Number(fila.secuencia);
-      // Tramo completo y la fila ya está fuera. Un repetido del último del tramo sí se mira (problemaDe).
+      // Tramo completo y la fila ya está fuera. Un repetido del último del tramo sí se mira (problemaConCodigoDe).
       if (secuencia > limite && esperada > limite) break recorrido;
-      const motivo = problemaDe(fila, esperada, anterior);
-      if (motivo) return rota(Math.min(secuencia, esperada), motivoGenerico(motivo));
+      const problema = problemaConCodigoDe(fila, esperada, anterior);
+      if (problema) return rota(Math.min(secuencia, esperada), motivoParaTercerosDe(problema.codigo));
       if (contraAnclajes(anclajes, esperada, fila.huella)) return rota(esperada, "anclaje-distinto");
       anterior = { huella: fila.huella, registradoEn: fila.registrado_en };
       esperada++;

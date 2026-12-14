@@ -50,6 +50,11 @@ export type DependenciasDeBienes = {
    * acota el cuerpo de las rutas que las cargan. Sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
    */
   tamanoMaximoDeArchivo?: number;
+  /**
+   * Tope de observaciones por bien (T1-204; contrato 6.3.5 y ADR 0002). Sin él, `MAXIMO_DE_OBSERVACIONES_POR_BIEN` del
+   * dominio.
+   */
+  maximoDeObservacionesPorBien?: number;
 };
 
 /** Un bien en una de sus versiones: la vigente o la que regía a una fecha. */

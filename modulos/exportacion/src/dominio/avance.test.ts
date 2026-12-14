@@ -3,6 +3,8 @@
 // `fallido` (archivo no disponible), modelada aparte de la tabla de transiciones.
 import { describe, expect, it } from "vitest";
 import {
+  algunTrabajoVivo,
+  ESTADOS_DEL_TRABAJO,
   MOTIVO_ARCHIVO_NO_DISPONIBLE,
   motivoParaNoExportar,
   puedeFallarPorArchivo,
@@ -102,5 +104,31 @@ describe("vencimiento", () => {
     expect(vencio(AHORA, AHORA)).toBe(true);
     expect(vencio(new Date(AHORA.getTime() - 1), AHORA)).toBe(true);
     expect(vencio(new Date(AHORA.getTime() + 1), AHORA)).toBe(false);
+  });
+});
+
+describe("si el trabajo del pedido sigue vivo en la cola (T1-263)", () => {
+  it("REQ-PLA-011: los estados son los de pg-boss 12.38.1 (`JOB_STATES`)", () => {
+    expect(ESTADOS_DEL_TRABAJO).toEqual(["created", "retry", "active", "completed", "failed", "cancelled"]);
+  });
+
+  it("REQ-PLA-011: `created`, `retry` y `active` están vivos; `completed`, `failed` y `cancelled` no; sin trabajos, no", () => {
+    for (const vivo of ["created", "retry", "active"] as const) expect(algunTrabajoVivo([vivo])).toBe(true);
+    for (const terminado of ["completed", "failed", "cancelled"] as const) {
+      expect(algunTrabajoVivo([terminado])).toBe(false);
+    }
+    expect(algunTrabajoVivo([])).toBe(false);
+  });
+
+  it("REQ-PLA-011: mira la lista entera: alcanza uno vivo, esté donde esté", () => {
+    expect(algunTrabajoVivo(["completed", "retry"])).toBe(true);
+    expect(algunTrabajoVivo(["retry", "completed"])).toBe(true);
+    expect(algunTrabajoVivo(["failed", "cancelled", "completed", "active"])).toBe(true);
+    expect(algunTrabajoVivo(["completed", "failed"])).toBe(false);
+    expect(algunTrabajoVivo(["completed", "failed", "cancelled"])).toBe(false);
+  });
+
+  it("REQ-PLA-011: un estado que no conoce (otra versión de pg-boss) cuenta como vivo: ante la duda no se falla", () => {
+    expect(algunTrabajoVivo(["completed", "desconocido" as never])).toBe(true);
   });
 });

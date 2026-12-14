@@ -31,7 +31,9 @@ export const erroresDeEscrituraDeObservaciones = {
   422: problema(
     "No cumple con las reglas de la observación (todas las faltas en `errores`, también las del archivo de cada " +
       "foto o pasar el tope de fotos), la huella que mandó el cliente no es la del archivo (`huella-no-coincide`), " +
-      "el bien no es transferido, o el informe inicial de su línea ya se cerró (contrato 6.3.5)",
+      "el bien no es transferido, el informe inicial de su línea ya se cerró (contrato 6.3.5), el bien ya tiene " +
+      "todas las observaciones que admite (`tope-de-observaciones`), o la foto reenviada no es del tipo de su " +
+      "intención pendiente",
   ),
 } as const;
 

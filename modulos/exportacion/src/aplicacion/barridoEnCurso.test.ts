@@ -22,6 +22,7 @@ import {
   marcarEnCurso,
   marcarListo,
   pedirExportacion,
+  SIN_TRABAJOS_EN_LA_COLA,
 } from "./index.ts";
 
 let entorno: Entorno;
@@ -90,30 +91,36 @@ describe("el tiempo máximo de un pedido en curso", () => {
       Number.NaN,
       Number.POSITIVE_INFINITY,
     ]) {
-      expect(() => crearTareaDeVencimiento({ tiempoMaximoEnCursoMs: malo })).toThrow(
+      expect(() => crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, tiempoMaximoEnCursoMs: malo })).toThrow(
         expect.objectContaining({ codigo: "tiempo-maximo-invalido" }),
       );
     }
-    expect(crearTareaDeVencimiento({ tiempoMaximoEnCursoMs: TIEMPO_MINIMO_EN_CURSO_MS }).nombre).toBe(
-      "exportacion.vencer-pedidos",
-    );
+    expect(
+      crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, tiempoMaximoEnCursoMs: TIEMPO_MINIMO_EN_CURSO_MS })
+        .nombre,
+    ).toBe("exportacion.vencer-pedidos");
   });
 
   it("REQ-PLA-011: un valor mayor que 30 días se rechaza al armar la tarea, no al correrla; 30 días justos se aceptan", async () => {
     for (const malo of [TIEMPO_TOPE_EN_CURSO_MS + 1, 365 * DIA, Number.MAX_SAFE_INTEGER]) {
-      expect(() => crearTareaDeVencimiento({ tiempoMaximoEnCursoMs: malo })).toThrow(
+      expect(() => crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, tiempoMaximoEnCursoMs: malo })).toThrow(
         expect.objectContaining({ codigo: "tiempo-maximo-invalido" }),
       );
     }
     // La tarea armada con el tope corre sin volver a fallar por el valor.
     const tope = crearTareaDeVencimiento({
+      trabajos: SIN_TRABAJOS_EN_LA_COLA,
       reloj: relojFijo(AHORA),
       tiempoMaximoEnCursoMs: TIEMPO_TOPE_EN_CURSO_MS,
     });
     expect(tope.nombre).toBe("exportacion.vencer-pedidos");
     await expect(tope.manejar(contextoDeTarea())).resolves.toBeUndefined();
     await expect(
-      fallarPedidosSinTerminar(entorno.db, { reloj: relojFijo(AHORA), tiempoMaximoMs: TIEMPO_TOPE_EN_CURSO_MS + 1 }),
+      fallarPedidosSinTerminar(entorno.db, {
+        trabajos: SIN_TRABAJOS_EN_LA_COLA,
+        reloj: relojFijo(AHORA),
+        tiempoMaximoMs: TIEMPO_TOPE_EN_CURSO_MS + 1,
+      }),
     ).rejects.toMatchObject({ codigo: "tiempo-maximo-invalido" });
   });
 
@@ -121,7 +128,11 @@ describe("el tiempo máximo de un pedido en curso", () => {
     const id = await enCursoDesde(AHORA);
     const despues = relojFijo(mas(AHORA, 30 * DIA));
     await expect(
-      fallarPedidosSinTerminar(entorno.db, { reloj: despues, tiempoMaximoMs: TIEMPO_MINIMO_EN_CURSO_MS - 1 }),
+      fallarPedidosSinTerminar(entorno.db, {
+        trabajos: SIN_TRABAJOS_EN_LA_COLA,
+        reloj: despues,
+        tiempoMaximoMs: TIEMPO_MINIMO_EN_CURSO_MS - 1,
+      }),
     ).rejects.toMatchObject({ codigo: "tiempo-maximo-invalido" });
     await expect(
       fallarPedidoSinTerminar(
@@ -143,7 +154,9 @@ describe("tarea programada exportacion.vencer-pedidos: los pedidos en curso sin 
     const justo = await enCursoDesde(mas(base, 1));
     const nuevo = await enCursoDesde(mas(base, HORA));
     const corte = mas(base, TIEMPO_MAXIMO_EN_CURSO_MS + 1);
-    await crearTareaDeVencimiento({ reloj: relojFijo(corte) }).manejar(contextoDeTarea());
+    await crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: relojFijo(corte) }).manejar(
+      contextoDeTarea(),
+    );
 
     expect(await fila(viejo)).toMatchObject({
       estado: "fallido",
@@ -175,9 +188,11 @@ describe("tarea programada exportacion.vencer-pedidos: los pedidos en curso sin 
     const base = mas(AHORA, 200 * DIA);
     const id = await enCursoDesde(base);
     const corte = relojFijo(mas(base, 2 * DIA));
-    expect(await fallarPedidosSinTerminar(entorno.db, { reloj: corte })).toBeGreaterThanOrEqual(1);
-    expect(await fallarPedidosSinTerminar(entorno.db, { reloj: corte })).toBe(0);
-    await crearTareaDeVencimiento({ reloj: corte }).manejar(contextoDeTarea());
+    expect(
+      await fallarPedidosSinTerminar(entorno.db, { trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte }),
+    ).toBeGreaterThanOrEqual(1);
+    expect(await fallarPedidosSinTerminar(entorno.db, { trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte })).toBe(0);
+    await crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte }).manejar(contextoDeTarea());
     expect((await fila(id)).estado).toBe("fallido");
     expect(await fallas(id)).toHaveLength(1);
   });
@@ -187,13 +202,21 @@ describe("tarea programada exportacion.vencer-pedidos: los pedidos en curso sin 
     const id = await enCursoDesde(base);
     const corte = relojFijo(mas(base, 20 * HORA));
     // Por omisión (24 h), a las 20 h todavía reintenta.
-    await crearTareaDeVencimiento({ reloj: corte }).manejar(contextoDeTarea());
+    await crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte }).manejar(contextoDeTarea());
     expect((await fila(id)).estado).toBe("en-curso");
     // Con 21 h, tampoco.
-    await fallarPedidosSinTerminar(entorno.db, { reloj: corte, tiempoMaximoMs: 21 * HORA });
+    await fallarPedidosSinTerminar(entorno.db, {
+      trabajos: SIN_TRABAJOS_EN_LA_COLA,
+      reloj: corte,
+      tiempoMaximoMs: 21 * HORA,
+    });
     expect((await fila(id)).estado).toBe("en-curso");
     // Con 14 h, sí.
-    await crearTareaDeVencimiento({ reloj: corte, tiempoMaximoEnCursoMs: 14 * HORA }).manejar(contextoDeTarea());
+    await crearTareaDeVencimiento({
+      trabajos: SIN_TRABAJOS_EN_LA_COLA,
+      reloj: corte,
+      tiempoMaximoEnCursoMs: 14 * HORA,
+    }).manejar(contextoDeTarea());
     expect(await fila(id)).toMatchObject({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR });
   });
 
@@ -307,11 +330,22 @@ describe("tarea programada exportacion.vencer-pedidos: los pedidos en curso sin 
     const corte = relojFijo(mas(base, 2 * DIA));
     const cortada = new AbortController();
     cortada.abort();
-    expect(await fallarPedidosSinTerminar(entorno.db, { reloj: corte, senal: cortada.signal })).toBe(0);
-    await crearTareaDeVencimiento({ reloj: corte }).manejar({ ...contextoDeTarea(), senal: cortada.signal });
+    expect(
+      await fallarPedidosSinTerminar(entorno.db, {
+        trabajos: SIN_TRABAJOS_EN_LA_COLA,
+        reloj: corte,
+        senal: cortada.signal,
+      }),
+    ).toBe(0);
+    await crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte }).manejar({
+      ...contextoDeTarea(),
+      senal: cortada.signal,
+    });
     expect((await fila(ids[0] as string)).estado).toBe("en-curso");
     // Los 105 de esta prueba, más los en curso que dejaron las anteriores (ya superan el tiempo máximo).
-    expect(await fallarPedidosSinTerminar(entorno.db, { reloj: corte })).toBeGreaterThanOrEqual(105);
+    expect(
+      await fallarPedidosSinTerminar(entorno.db, { trabajos: SIN_TRABAJOS_EN_LA_COLA, reloj: corte }),
+    ).toBeGreaterThanOrEqual(105);
     const estados = await entorno.db
       .selectFrom("exportacion.pedidos")
       .select("estado")

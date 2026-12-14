@@ -44,12 +44,19 @@ export const pdfDesdeElCuerpo = (pdf: PdfEnCuerpo | null | undefined) =>
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
-/** Las respuestas propias de la carga de fotos (T1-135). */
+/** Las respuestas propias de la carga de fotos (T1-135 y T1-204). */
 export const erroresDeCargaDeFotos = {
+  409: problema(
+    "Al sumar fotos: la misma foto (por la huella) quedó pendiente de carga con otro nombre, autor u hora de captura " +
+      "(`foto-pendiente-distinta`). En el alta: la observación quedó registrada y sus fotos sin completar porque ya " +
+      "no estaban pendientes o el informe inicial se cerró mientras subían (`fotos-sin-completar`, con `Location` y " +
+      "la causa en el detalle).",
+  ),
   413: problema("El cuerpo supera el tamaño máximo de un archivo (en base64) más el resto del pedido"),
   502: problema(
-    "El almacén no guardó la foto: la carga queda pendiente para conciliar (`foto-no-subida`). En el alta, la " +
-      "observación ya quedó registrada: el header `Location` y el detalle la nombran, para sumarle las fotos ahí.",
+    "El almacén no guardó la foto: la carga queda pendiente para conciliar (`foto-no-subida`), o ya la tenía de un " +
+      "intento anterior (`foto-pendiente-de-conciliar`). En el alta, la observación ya quedó registrada: el header " +
+      "`Location` y el detalle la nombran, para sumarle las fotos ahí.",
   ),
   503: problema("La API no tiene configurado el almacén de las fotos (`almacen-no-configurado`)"),
 } as const;

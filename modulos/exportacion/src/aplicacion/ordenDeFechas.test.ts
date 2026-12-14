@@ -18,6 +18,7 @@ import {
   marcarListo,
   marcarVencido,
   pedirExportacion,
+  SIN_TRABAJOS_EN_LA_COLA,
 } from "./index.ts";
 
 let entorno: Entorno;
@@ -132,9 +133,15 @@ describe("orden de las fechas del pedido con el reloj del llamador atrasado (000
     await marcarEnCurso(entorno.db, id, atrasado());
     const enCursoEn = ms((await fila(id)).en_curso_en);
     // Antes del tiempo máximo desde el en_curso_en escrito (aunque sea mucho después del reloj atrasado): no lo toca.
-    await fallarPedidosSinTerminar(entorno.db, { reloj: relojFijo(new Date(enCursoEn + 23 * HORA)) });
+    await fallarPedidosSinTerminar(entorno.db, {
+      trabajos: SIN_TRABAJOS_EN_LA_COLA,
+      reloj: relojFijo(new Date(enCursoEn + 23 * HORA)),
+    });
     expect((await fila(id)).estado).toBe("en-curso");
-    await fallarPedidosSinTerminar(entorno.db, { reloj: relojFijo(new Date(enCursoEn + 25 * HORA)) });
+    await fallarPedidosSinTerminar(entorno.db, {
+      trabajos: SIN_TRABAJOS_EN_LA_COLA,
+      reloj: relojFijo(new Date(enCursoEn + 25 * HORA)),
+    });
     const f = await fila(id);
     expect(f).toMatchObject({ estado: "fallido", motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR });
     expect(ms(f.fallido_en)).toBeGreaterThanOrEqual(ms(f.en_curso_en));

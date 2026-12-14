@@ -445,10 +445,26 @@ export async function huellaDeLasCorrecciones(
   consulta: { linea: string; discrepancias: readonly string[] },
 ): Promise<{ huella: string; contenido: ContenidoDeLaConformidad }> {
   const linea = String(consulta?.linea ?? "");
-  const ids = [...new Set((consulta?.discrepancias ?? []).map(String))];
-  if (ids.length === 0 || !ids.every((id) => /^\d{1,18}$/.test(id))) {
+  const pedidas: readonly unknown[] = Array.isArray(consulta?.discrepancias) ? consulta.discrepancias : [];
+  if (pedidas.length === 0) {
     throw conformidadInvalida([{ campo: "discrepancias", mensaje: "Los ids de las correcciones (al menos una)" }]);
   }
+  // Cada error nombra la posición en la lista del pedido (T1-258): el id se normaliza sin ceros a la izquierda y un
+  // repetido se rechaza en su posición, como `validarConformidad`, en vez de quitarlo y correr las posiciones.
+  const ids: string[] = [];
+  const errores: ErrorDeCampo[] = [];
+  pedidas.forEach((pedida, i) => {
+    const id = String(pedida);
+    if (!/^\d{1,18}$/.test(id)) {
+      errores.push({ campo: `discrepancias/${i}`, mensaje: "El id de una corrección del informe inicial" });
+    } else if (ids.includes(String(BigInt(id)))) {
+      errores.push({ campo: `discrepancias/${i}`, mensaje: "Sin repetir" });
+    } else {
+      ids.push(String(BigInt(id)));
+    }
+  });
+  if (errores.length > 0) throw conformidadInvalida(errores);
+  // Sin errores, `ids` tiene las posiciones del pedido.
   const { contenido } = await correccionesDeLaLinea(conexion, null, linea, ids);
   return { huella: huellaDeContenido(contenido), contenido };
 }
@@ -464,17 +480,31 @@ export async function huellaDeLasCorrecciones(
  * otra línea o una observación de estado), cuatro ojos (403), una conformidad por corrección (409
  * `correccion-ya-conforme`), que tenga efecto en la línea de base sin dejar sin efecto otra conformidad (422
  * `conformidad-invalida`), la fecha y la huella impresa (422) y el almacén configurado (503 `almacen-no-configurado`).
- * Desde la revisión previa hasta el final, con el candado de sesión de las cargas de conformidades de la línea. En una
- * transacción con el candado del informe inicial de la línea: la auditoría encadena la conformidad (huella del
- * contenido, del acta y de la constancia de envío), se guarda con la secuencia y la huella de ese registro y se publica
+ * Desde la revisión previa hasta el final, con el candado de sesión de las cargas de conformidades de la línea: si otra
+ * carga de la línea lo tiene, 409 `carga-en-curso` sin esperar (`conLaCargaDeLaLinea`). En una transacción con el
+ * candado del informe inicial de la línea: la auditoría encadena la conformidad (huella del contenido, del acta y de la
+ * constancia de envío), se guarda con la secuencia y la huella de ese registro y se publica
  * `red-ferroviaria.conformidad-de-correcciones-registrada`. Si falla después de subir algún PDF, se audita el intento
- * rechazado (`rechazar-conformidad-de-correcciones`) con lo subido.
+ * rechazado (`rechazar-conformidad-de-correcciones`) con lo subido; si esa auditoría también falla, se lanza el error
+ * del pedido con el de la auditoría en `falloDeLaAuditoria`.
+ *
+ * `deps.db` es la conexión raíz, nunca una transacción (T1-258): el intento rechazado se audita después de que la
+ * transacción de `guardar` se revirtió y soltó la cabeza de la cadena de auditoría. Dentro de una transacción del
+ * llamador ese registro se desharía con ella o, si `guardar` ya auditó, esperaría para siempre la cabeza que tiene esa
+ * misma transacción (como `verificarParaTerceros` de `@crm/auditoria`). Con una transacción lanza un `Error` de uso
+ * antes de validar nada.
  */
 export async function registrarConformidadDeCorrecciones<E>(
   deps: DependenciasDeConformidad<E>,
   usuario: Usuario,
   pedido: PedidoDeConformidad,
 ): Promise<ConformidadDeCorrecciones> {
+  if (deps.db.isTransaction) {
+    throw new Error(
+      "registrarConformidadDeCorrecciones necesita la conexión raíz, no una transacción: el intento rechazado se " +
+        "desharía o esperaría la cabeza de la cadena",
+    );
+  }
   const reloj = deps.reloj ?? relojDelSistema;
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const { acta: pdfDelActa, constanciaDeEnvio: pdfDeLaConstancia, ...loQueFiguraEnElActa } = pedido ?? {};
@@ -510,27 +540,34 @@ export async function registrarConformidadDeCorrecciones<E>(
   });
 }
 
+/** Otra carga de conformidades de la línea tiene el candado: se reintenta después (T1-258). */
+export const cargaEnCurso = (linea: string) =>
+  new ErrorDeDominio({
+    codigo: "carga-en-curso",
+    titulo: "Hay otra carga de conformidades de esta línea en curso",
+    estado: 409,
+    detalle: `Hay otra carga de conformidades de ${linea} en curso; reintentá`,
+  });
+
 /**
  * Ordena las cargas de conformidades de una línea desde antes de subir los PDF hasta el final (revisión de seguridad
  * de la PR #254): lo que entra en COMPLIANCE no se borra, así que dos pedidos concurrentes de las mismas correcciones
  * no pueden pasar los dos la revisión previa y subir sus PDF para que el segundo falle con 409 dentro de la
- * transacción. Con una conexión propia se toma un candado de sesión (`pg_advisory_lock`) con otra clave que la del
- * informe inicial (la transacción toma esa con `candadoDe`, sobre la misma conexión) y se suelta al final, falle o no;
- * el segundo pedido espera y su revisión ve la conformidad del primero antes de subir nada. Dentro de una transacción
- * del llamador se toma el candado de transacción con la misma clave, que dura hasta que esa transacción termina.
+ * transacción. Con una conexión propia se intenta tomar un candado de sesión (`pg_try_advisory_lock`) con otra clave
+ * que la del informe inicial (la transacción toma esa con `candadoDe`, sobre la misma conexión) y se suelta al final,
+ * falle o no. Si otra carga de la línea lo tiene, no se espera (T1-258: cada pedido en espera retendría una conexión
+ * del pool mientras la otra sube sus PDF): se suelta la conexión y responde 409 `carga-en-curso` antes de subir nada.
  */
 async function conLaCargaDeLaLinea<R>(
   db: Kysely<Tablas>,
   linea: string,
   trabajo: (db: Kysely<Tablas>) => Promise<R>,
 ): Promise<R> {
-  if (db.isTransaction) {
-    await candadoDe("carga-de-conformidades", linea).execute(db);
-    return trabajo(db);
-  }
   const clave = `red_ferroviaria.carga-de-conformidades/${linea}`;
   return db.connection().execute(async (conexion) => {
-    await sql`select pg_advisory_lock(hashtextextended(${clave}, 0))`.execute(conexion);
+    const { rows } = await sql<{ tomado: boolean }>`
+      select pg_try_advisory_lock(hashtextextended(${clave}, 0)) as tomado`.execute(conexion);
+    if (!rows[0]?.tomado) throw cargaEnCurso(linea);
     try {
       return await trabajo(conexion);
     } finally {
@@ -545,8 +582,10 @@ export const ACCION_DEL_INTENTO_RECHAZADO = "rechazar-conformidad-de-correccione
 /**
  * Si el pedido falla después de subir algún PDF (el cierre del informe inicial entró mientras se subía, el almacén
  * guardó otro archivo, falló la transacción…), el PDF queda en COMPLIANCE y no se puede borrar: se audita el intento
- * rechazado con la clave, la versión y la huella de lo subido y el error, para que ningún objeto quede sin rastro. Si
- * esa auditoría también falla, prevalece el error original.
+ * rechazado con la clave, la versión y la huella de lo subido y el error, para que ningún objeto quede sin rastro. Se
+ * audita en la conexión raíz del pedido, fuera de la transacción de `guardar`, que ya se revirtió. Si esa auditoría
+ * también falla, prevalece el error del pedido (mismo código y estado), con el fallo de la auditoría encadenado en
+ * `falloDeLaAuditoria` para que el log lo muestre (T1-258).
  */
 async function auditarIntentoRechazado(
   db: Kysely<Tablas>,
@@ -577,8 +616,9 @@ async function auditarIntentoRechazado(
             : { codigo: "error-interno", estado: 500 },
       },
     });
-  } catch {
-    // Prevalece el error del pedido.
+  } catch (falloDeLaAuditoria) {
+    // Prevalece el error del pedido; el fallo de la auditoría viaja en él, a la vista del log.
+    if (error instanceof Error) Object.assign(error, { falloDeLaAuditoria });
   }
 }
 
