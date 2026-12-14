@@ -1,0 +1,559 @@
+// Conciliación de las fotos `pendiente` de las observaciones con el almacén (T1-206; REQ-BIE-005; contrato 6.1.5 y
+// 6.3.5; ADR 0002) contra PostgreSQL y MinIO reales (ADR 0006). Una foto queda `pendiente` si la subida se cortó entre
+// la intención y la versión (T1-135): la conciliación la cierra según lo que encuentra en su clave, recalculando la
+// huella del contenido antes de darla por guardada. También la marca del último intento de T1-204, que la conciliación
+// respeta y que el reintento adelanta siempre, aun con relojes desfasados.
+import { createHash } from "node:crypto";
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
+import { crearDb, sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { relojFijo } from "@crm/nucleo";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
+import { CONCILIAR_FOTOS, ConfiguracionInvalida, crearTareaDeConciliarFotos } from "../worker.ts";
+import {
+  ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
+  ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS,
+  conciliarFotosPendientes,
+} from "./conciliacionDeFotos.ts";
+
+const INICIO = "2027-03-10T12:00:00-03:00";
+const MINUTO = 60 * 1000;
+const HORA = 60 * MINUTO;
+const INVENTARIO = "/bienes/inventario";
+const OBSERVACIONES = "/bienes/observaciones";
+
+let entorno: Entorno;
+let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
+const delReal = (): AlmacenS3 => (real as NonNullable<typeof real>).almacen;
+
+/**
+ * Cómo responde la subida de la API: `real`; `caida`, sin llegar al almacén; `cortada`, llega al almacén pero la
+ * respuesta no vuelve. `alSubir` corre después de subir y antes de responder (para cruzar la conciliación con un
+ * reintento).
+ */
+let subida: "real" | "caida" | "cortada" = "real";
+let alSubir: (() => Promise<void>) | undefined;
+
+const almacenDeLaApi: Almacen = {
+  prepararBucket: () => delReal().prepararBucket(),
+  async subir(entrada) {
+    if (subida === "caida") throw new Error("El S3 no responde");
+    const guardado = await delReal().subir(entrada);
+    await alSubir?.();
+    if (subida === "cortada") throw new Error("Se cortó la conexión");
+    return guardado;
+  },
+  leer: (referencia) => delReal().leer(referencia),
+  urlFirmada: (referencia) => delReal().urlFirmada(referencia),
+};
+
+/** Las claves que consultó la conciliación y las que tienen que fallar (como un S3 con credenciales vencidas). */
+const consultadas: string[] = [];
+const fallanAlConsultar = new Set<string>();
+
+const almacenDeLaConciliacion = (): AlmacenS3 => ({
+  ...delReal(),
+  async consultar(clave) {
+    consultadas.push(clave);
+    if (fallanAlConsultar.has(clave)) throw new Error("Las credenciales del S3 vencieron");
+    return delReal().consultar(clave);
+  },
+});
+
+beforeAll(async () => {
+  real = await levantarAlmacenDePrueba();
+  entorno = await prepararEntorno(INICIO, { almacen: almacenDeLaApi });
+});
+
+afterAll(async () => {
+  await entorno?.cerrar();
+  await real?.detener();
+});
+
+/** Una corrida de la conciliación con su reloj `ms` después de `INICIO` (por omisión, pasada la antigüedad mínima). */
+const conciliar = (ms = ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO, log?: { warn: (...a: unknown[]) => void }) =>
+  conciliarFotosPendientes({
+    db: entorno.db,
+    almacen: almacenDeLaConciliacion(),
+    reloj: relojFijo(new Date(new Date(INICIO).getTime() + ms)),
+    ...(log ? { log } : {}),
+  });
+
+/** Una foto JPEG (empieza con la firma del formato) distinta para cada letra. */
+const jpeg = (letra: string) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(`foto ${letra}`)]);
+const huella = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+const foto = (letra: string) => ({
+  tipo: "image/jpeg",
+  contenido: Buffer.from(jpeg(letra)).toString("base64"),
+  nombre: `foto-${letra}.jpg`,
+  autor: "Ana Pérez (concesionario)",
+  capturadaEn: "2027-03-09T10:30:00-03:00",
+});
+
+async function pedir(usuario: Usuario, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
+  return entorno.app.inject({
+    method: metodo,
+    url,
+    headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+    ...(cuerpo === undefined ? {} : { payload: cuerpo as object }),
+  });
+}
+
+async function bien(cambios: Record<string, unknown> = {}, usuario: Usuario = USUARIOS.concesionario) {
+  const respuesta = await pedir(usuario, "POST", INVENTARIO, {
+    clase: "transferido",
+    linea: "belgrano",
+    tipo: "estacion",
+    descripcion: "Estación del km 20",
+    ramal: "c3",
+    km: 20,
+    ...cambios,
+  });
+  expect(respuesta.statusCode, respuesta.body).toBe(201);
+  return (respuesta.json() as { id: string }).id;
+}
+
+async function observacion(bienId: string, usuario: Usuario = USUARIOS.concesionario) {
+  const respuesta = await pedir(usuario, "POST", OBSERVACIONES, {
+    bienId,
+    texto: "El andén tiene el borde desprendido en 40 m",
+    datoDelAnexo: { campo: "estado", valor: "Bueno" },
+    fotos: [],
+  });
+  expect(respuesta.statusCode, respuesta.body).toBe(201);
+  return (respuesta.json() as { id: string }).id;
+}
+
+const sumar = (id: string, letra: string, usuario: Usuario = USUARIOS.concesionario) =>
+  pedir(usuario, "POST", `${OBSERVACIONES}/${id}/fotos`, { fotos: [foto(letra)] });
+
+async function filaDeFoto(id: string) {
+  const fila = await entorno.dbAdmin
+    .selectFrom("bienes.fotos_de_observacion")
+    .select(["id", "observacion_id", "estado", "archivo_clave", "archivo_version", "huella", "intentada_en"])
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return { ...fila, clave: String(fila.archivo_clave) };
+}
+
+/**
+ * Deja pendiente la foto `letra` en una observación nueva: la subida se corta (`cortada`, el archivo llegó) o el almacén
+ * no responde (`caida`, no llegó).
+ */
+async function pendiente(
+  letra: string,
+  modo: "caida" | "cortada",
+  opciones: { bien?: Record<string, unknown>; usuario?: Usuario } = {},
+) {
+  const usuario = opciones.usuario ?? USUARIOS.concesionario;
+  const bienId = await bien(opciones.bien, usuario);
+  const observacionId = await observacion(bienId, usuario);
+  subida = modo;
+  try {
+    const cortada = await sumar(observacionId, letra, usuario);
+    expect(cortada.statusCode, cortada.body).toBe(502);
+  } finally {
+    subida = "real";
+  }
+  const { id } = await entorno.dbAdmin
+    .selectFrom("bienes.fotos_de_observacion")
+    .select("id")
+    .where("observacion_id", "=", observacionId)
+    .where("estado", "=", "pendiente")
+    .executeTakeFirstOrThrow();
+  return { bienId, observacionId, contenido: jpeg(letra), foto: await filaDeFoto(id) };
+}
+
+async function auditados(observacionId: string) {
+  const { rows } = await sql<{ accion: string; actor: string; antes: unknown; despues: Record<string, unknown> }>`
+    select accion, actor, antes, despues from auditoria.registro where recurso = ${`bienes.observacion/${observacionId}`}
+     order by secuencia`.execute(entorno.dbAdmin);
+  return rows;
+}
+
+const deLaConciliacion = async (observacionId: string) =>
+  (await auditados(observacionId)).filter((r) => r.actor === ACTOR_DE_LA_CONCILIACION_DE_FOTOS);
+
+async function ampliaciones(observacionId: string) {
+  const { rows } = await sql<{ datos: { autor: string; fotos: { huella: string }[] } }>`
+    select datos from eventos.outbox
+     where tipo = 'bienes.observacion-ampliada' and datos->>'observacionId' = ${observacionId} order by seq`.execute(
+    entorno.dbAdmin,
+  );
+  return rows.map((r) => r.datos);
+}
+
+describe("conciliar las fotos pendientes (T1-206)", () => {
+  it("REQ-BIE-005: la antigüedad mínima pasa lo que puede durar una carga y el actor es el del sistema", () => {
+    expect(ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS).toBeGreaterThanOrEqual(HORA);
+    expect(ACTOR_DE_LA_CONCILIACION_DE_FOTOS).toBe("sistema:bienes.conciliar-fotos");
+  });
+
+  it("REQ-BIE-005: el archivo está con la huella recalculada de la intención: pasa a guardada con la versión, se audita y se publica observacion-ampliada", async () => {
+    const { observacionId, foto: antes } = await pendiente("guardada", "cortada");
+    const resultado = await conciliar();
+    expect(resultado.guardadas).toContain(antes.id);
+
+    const consultado = await delReal().consultar(antes.clave);
+    const despues = await filaDeFoto(antes.id);
+    expect(despues).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
+    const leida = await pedir(USUARIOS.concesionario, "GET", `${OBSERVACIONES}/${observacionId}`);
+    expect(leida.json().fotos.map((f: { id: string; huella: string }) => [f.id, f.huella])).toEqual([
+      [antes.id, antes.huella],
+    ]);
+    const [registro, ...otros] = await deLaConciliacion(observacionId);
+    expect(otros).toEqual([]);
+    expect(registro).toMatchObject({
+      accion: "guardar-fotos",
+      antes: { id: observacionId, fotos: [] },
+      despues: {
+        id: observacionId,
+        fotos: [{ id: antes.id, huella: antes.huella }],
+        versiones: [{ id: antes.id, version: consultado?.version }],
+      },
+    });
+    expect(await ampliaciones(observacionId)).toEqual([
+      expect.objectContaining({
+        autor: ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
+        fotos: [expect.objectContaining({ huella: antes.huella })],
+      }),
+    ]);
+  });
+
+  it("REQ-BIE-005: el archivo no está (null): pasa a fallida, la huella queda libre y la misma foto se vuelve a cargar", async () => {
+    const { observacionId, foto: antes } = await pendiente("ausente", "caida");
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([
+      expect.objectContaining({
+        accion: "marcar-foto-fallida",
+        despues: {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "archivo-ausente",
+        },
+      }),
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+    const otraVez = await sumar(observacionId, "ausente");
+    expect(otraVez.statusCode, otraVez.body).toBe(200);
+    expect(otraVez.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([antes.huella]);
+  });
+
+  it("REQ-BIE-005: una marca de borrado sobre la clave de una pendiente la deja fallida, no pendiente ni guardada", async () => {
+    const { observacionId, foto: antes } = await pendiente("borrada", "cortada");
+    await marcarBorrado((real as NonNullable<typeof real>).directo, antes.clave);
+    expect(await delReal().consultar(antes.clave)).toBeNull();
+    await conciliar();
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.despues.motivo)).toEqual(["archivo-ausente"]);
+  });
+
+  it("REQ-BIE-005: un objeto escrito directo en S3 con el metadato sha256 de la intención y otro contenido queda fallida, no guardada (el recálculo lo detecta)", async () => {
+    const { observacionId, foto: antes } = await pendiente("falsa", "caida");
+    const otro = jpeg("otro contenido");
+    const version = await escribirDirecto((real as NonNullable<typeof real>).directo, antes.clave, otro, {
+      sha256: antes.huella,
+    });
+    // `consultar` solo mira el metadato: diría que es la foto.
+    expect((await delReal().consultar(antes.clave))?.huella).toBe(antes.huella);
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([
+      expect.objectContaining({
+        accion: "marcar-foto-fallida",
+        despues: {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "otra-huella",
+          version,
+          huellas: { intencion: antes.huella, metadato: antes.huella, recalculada: null },
+        },
+      }),
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: el archivo está con otra huella en el metadato: pasa a fallida y la auditoría guarda las huellas", async () => {
+    const { observacionId, foto: antes } = await pendiente("cambiada", "caida");
+    const otro = jpeg("otra foto");
+    const version = await escribirDirecto((real as NonNullable<typeof real>).directo, antes.clave, otro, {
+      sha256: huella(otro),
+    });
+    await conciliar();
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    const [registro] = await deLaConciliacion(observacionId);
+    expect(registro?.despues).toEqual({
+      foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+      motivo: "otra-huella",
+      version,
+      huellas: { intencion: antes.huella, metadato: huella(otro), recalculada: null },
+    });
+  });
+
+  it("REQ-BIE-005: un objeto escrito directo sin el metadato sha256, o con uno que no es una huella, deja la foto fallida, no pendiente, y una segunda corrida no la vuelve a consultar", async () => {
+    const directo = (real as NonNullable<typeof real>).directo;
+    const sinMetadato = await pendiente("sin-metadato", "caida");
+    const noEsHuella = await pendiente("no-es-huella", "caida");
+    await escribirDirecto(directo, sinMetadato.foto.clave, sinMetadato.contenido);
+    await escribirDirecto(directo, noEsHuella.foto.clave, noEsHuella.contenido, { sha256: "no-es-una-huella" });
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toEqual(expect.arrayContaining([sinMetadato.foto.id, noEsHuella.foto.id]));
+    for (const { observacionId, foto: antes } of [sinMetadato, noEsHuella]) {
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+      expect((await deLaConciliacion(observacionId)).map((r) => r.despues)).toEqual([
+        {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "archivo-sin-huella",
+        },
+      ]);
+    }
+    consultadas.length = 0;
+    await conciliar();
+    expect(consultadas).not.toContain(sinMetadato.foto.clave);
+    expect(consultadas).not.toContain(noEsHuella.foto.clave);
+  });
+
+  it("REQ-BIE-005: una pendiente más nueva que la antigüedad mínima (contada desde su último intento) no se toca", async () => {
+    const { foto: antes } = await pendiente("nueva", "cortada");
+    consultadas.length = 0;
+    await conciliar(ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS - MINUTO);
+    expect(consultadas).not.toContain(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
+    await conciliar();
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+  });
+
+  it("REQ-BIE-005: un error del almacén deja la foto pendiente para la próxima corrida, sigue con las demás y se registra en el log sin el contenido", async () => {
+    const conError = await pendiente("error-del-almacen", "cortada");
+    const sana = await pendiente("sana", "cortada");
+    fallanAlConsultar.add(conError.foto.clave);
+    const avisos: unknown[][] = [];
+    try {
+      const resultado = await conciliar(undefined, { warn: (...a) => avisos.push(a) });
+      expect(resultado.pendientes).toContain(conError.foto.id);
+      expect(await filaDeFoto(conError.foto.id)).toMatchObject({ estado: "pendiente" });
+      expect(await filaDeFoto(sana.foto.id)).toMatchObject({ estado: "guardada" });
+      expect(await deLaConciliacion(conError.observacionId)).toEqual([]);
+      const aviso = avisos.find((a) => JSON.stringify(a).includes(conError.foto.id));
+      expect(JSON.stringify(aviso)).toContain("Las credenciales del S3 vencieron");
+      expect(JSON.stringify(avisos)).not.toContain(Buffer.from(conError.contenido).toString("base64"));
+    } finally {
+      fallanAlConsultar.delete(conError.foto.clave);
+    }
+    await conciliar();
+    expect(await filaDeFoto(conError.foto.id)).toMatchObject({ estado: "guardada" });
+  });
+
+  it("REQ-BIE-005: dos corridas en paralelo no concilian dos veces la misma foto", async () => {
+    const pendientes = [
+      await pendiente("paralela-1", "cortada"),
+      await pendiente("paralela-2", "cortada"),
+      await pendiente("paralela-3", "caida"),
+    ];
+    const [una, otra] = await Promise.all([conciliar(), conciliar()]);
+    for (const { observacionId, foto: antes } of pendientes) {
+      const veces = [...(una?.guardadas ?? []), ...(una?.fallidas ?? []), ...(otra?.guardadas ?? [])]
+        .concat(otra?.fallidas ?? [])
+        .filter((id) => id === antes.id);
+      expect(veces).toHaveLength(1);
+      expect(await deLaConciliacion(observacionId)).toHaveLength(1);
+    }
+    expect(await ampliaciones(String(pendientes[0]?.observacionId))).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005: una pendiente vieja cuya fila tiene bloqueada un reintento en curso no se toca", async () => {
+    const { foto: antes } = await pendiente("bloqueada", "caida");
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await trx.selectFrom("bienes.fotos_de_observacion").select("id").where("id", "=", antes.id).forUpdate().execute();
+      consultadas.length = 0;
+      const resultado = await conciliar();
+      expect(consultadas).not.toContain(antes.clave);
+      expect([...resultado.guardadas, ...resultado.fallidas, ...resultado.pendientes]).not.toContain(antes.id);
+    });
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
+  });
+
+  it("REQ-BIE-005: la carrera con el reintento de T1-204: con el registro viejo y el reintento recién empezado, la conciliación no la marca fallida mientras sube", async () => {
+    const { observacionId, foto: antes } = await pendiente("carrera", "caida");
+    // El reintento llega dos horas después del registro: la intención es vieja, su último intento es de ahora.
+    entorno.reloj.avanzar(2 * HORA);
+    let durante: Awaited<ReturnType<typeof conciliar>> | undefined;
+    alSubir = async () => {
+      // Mientras sube (el archivo ya llegó y la carga no se completó), corre la conciliación.
+      durante = await conciliar(2 * HORA + 30 * MINUTO);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
+    };
+    try {
+      const reenviada = await sumar(observacionId, "carrera");
+      expect(reenviada.statusCode, reenviada.body).toBe(200);
+    } finally {
+      alSubir = undefined;
+      entorno.reloj.avanzar(-2 * HORA);
+    }
+    expect([...(durante?.guardadas ?? []), ...(durante?.fallidas ?? [])]).not.toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: la marca del reintento avanza aun con el reloj desfasado (su último intento es posterior al ahora del pedido) y la conciliación no la toma mientras sube", async () => {
+    const { observacionId, foto: antes } = await pendiente("desfasada", "caida");
+    // Otro proceso, con el reloj tres horas adelantado, dejó la marca más adelante que el ahora de este pedido.
+    const marcaAjena = new Date(new Date(INICIO).getTime() + 3 * HORA);
+    await entorno.dbAdmin
+      .updateTable("bienes.fotos_de_observacion")
+      .set({ intentada_en: marcaAjena })
+      .where("id", "=", antes.id)
+      .execute();
+    entorno.reloj.avanzar(10 * MINUTO);
+    let marcaDurante: Date | undefined;
+    alSubir = async () => {
+      marcaDurante = new Date((await filaDeFoto(antes.id)).intentada_en);
+      // Con el reloj del otro proceso, pasada la antigüedad mínima desde el registro pero no desde el último intento.
+      await conciliar(3 * HORA + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS - MINUTO);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
+    };
+    try {
+      const reenviada = await sumar(observacionId, "desfasada");
+      expect(reenviada.statusCode, reenviada.body).toBe(200);
+    } finally {
+      alSubir = undefined;
+      entorno.reloj.avanzar(-10 * MINUTO);
+    }
+    expect(marcaDurante?.getTime()).toBeGreaterThan(marcaAjena.getTime());
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+    expect((await auditados(observacionId)).map((r) => r.accion)).toEqual([
+      "crear",
+      "registrar-carga-de-fotos",
+      "reintentar-carga-de-fotos",
+      "guardar-fotos",
+    ]);
+  });
+});
+
+describe("controles de la observación antes de asentar la foto (T1-206)", () => {
+  it("REQ-BIE-005: con el archivo en el almacén, una observación cuyo informe se cerró, cuyo bien entró a un informe cerrado, dejó de ser transferido o es de otra empresa no se asienta: la foto queda fallida con la versión encontrada", async () => {
+    const otra = USUARIOS.otraEmpresa;
+    // Informe de Urquiza de otra empresa, para no tocar a los demás tests.
+    const informeCerrado = await pendiente("informe-cerrado", "cortada", {
+      usuario: otra,
+      bien: { linea: "urquiza", ramal: "u1", km: 10 },
+    });
+    const enInformeCerrado = await pendiente("en-informe-cerrado", "cortada", { usuario: otra });
+    const noTransferido = await pendiente("no-transferido", "cortada");
+    const deOtraEmpresa = await pendiente("de-otra-empresa", "cortada");
+
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      const informe = "inc_00000000-0000-4000-8000-000000000206";
+      await trx
+        .insertInto("bienes.informes_conjuntos")
+        .values({
+          id: informe,
+          empresa_id: "otra-concesionaria",
+          linea: "urquiza",
+          contenido: JSON.stringify({ bienes: [] }),
+          bienes: 2,
+          en_discrepancia: 0,
+          cerrado_por: "usuario:u-otra",
+          cerrado_en: "2027-03-10T15:00:00Z",
+        })
+        .execute();
+      // El bien de Belgrano entró al informe de Urquiza (cuando era de esa línea) y ya tuvo su oportunidad.
+      await trx
+        .insertInto("bienes.bienes_de_informe_conjunto")
+        .values([
+          {
+            informe_id: informe,
+            bien_id: informeCerrado.bienId,
+            empresa_id: "otra-concesionaria",
+            linea: "urquiza",
+            clase: "transferido",
+          },
+          {
+            informe_id: informe,
+            bien_id: enInformeCerrado.bienId,
+            empresa_id: "otra-concesionaria",
+            linea: "urquiza",
+            clase: "transferido",
+          },
+        ])
+        .execute();
+    });
+    const vigente = await pedir(USUARIOS.concesionario, "GET", `${INVENTARIO}/${noTransferido.bienId}`);
+    const editado = await pedir(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${noTransferido.bienId}`, {
+      version: vigente.json().version,
+      clase: "incorporado",
+    });
+    expect(editado.statusCode, editado.body).toBe(200);
+    // Un bien no cambia de empresa (la base lo impide): se fuerza saltando los controles, como un dato corrupto.
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update bienes.bienes set empresa_id = 'otra-concesionaria' where id = ${deOtraEmpresa.bienId}`.execute(
+        trx,
+      );
+    });
+
+    const resultado = await conciliar();
+    const casos = [
+      [informeCerrado, "informe-inicial-cerrado"],
+      [enInformeCerrado, "informe-inicial-cerrado"],
+      [noTransferido, "bien-no-transferido"],
+      [deOtraEmpresa, "bien-de-otra-empresa"],
+    ] as const;
+    for (const [{ observacionId, foto: antes }, motivo] of casos) {
+      expect(resultado.fallidas).toContain(antes.id);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+      const consultado = await delReal().consultar(antes.clave);
+      expect((await deLaConciliacion(observacionId)).map((r) => [r.accion, r.despues])).toEqual([
+        [
+          "marcar-foto-fallida",
+          {
+            foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+            motivo,
+            version: consultado?.version,
+          },
+        ],
+      ]);
+      expect(await ampliaciones(observacionId)).toEqual([]);
+    }
+  });
+});
+
+describe("la tarea programada bienes.conciliar-fotos (T1-206)", () => {
+  it("REQ-BIE-005: un almacén sin consultar hace fallar la fábrica con un error de configuración, al armar la tarea", () => {
+    const { consultar: _, ...sinConsultar } = delReal();
+    expect(() => crearTareaDeConciliarFotos({ almacen: sinConsultar })).toThrow(ConfiguracionInvalida);
+  });
+
+  it("REQ-BIE-005: la tarea corre en el minuto 23 en la hora de Buenos Aires y llama al caso de uso con el almacén que recibe", async () => {
+    const { observacionId, foto: antes } = await pendiente("tarea", "cortada");
+    const recibidas: string[] = [];
+    const tarea = crearTareaDeConciliarFotos({
+      almacen: {
+        ...delReal(),
+        consultar: (clave) => {
+          recibidas.push(clave);
+          return delReal().consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + 2 * HORA)),
+    });
+    expect(tarea).toMatchObject({
+      nombre: CONCILIAR_FOTOS,
+      cron: "23 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+    });
+    expect(CONCILIAR_FOTOS).toBe("bienes.conciliar-fotos");
+    await tarea.manejar({
+      trabajoId: "trabajo-1",
+      db: crearDb<object>(entorno.base.pool),
+      senal: new AbortController().signal,
+    });
+    expect(recibidas).toContain(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+    expect(await deLaConciliacion(observacionId)).toHaveLength(1);
+  });
+});

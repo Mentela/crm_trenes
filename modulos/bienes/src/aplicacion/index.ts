@@ -6,6 +6,7 @@ export * from "./actaDelInventario.ts";
 export * from "./anexos.ts";
 export * from "./bienes.ts";
 export * from "./capa.ts";
+export * from "./conciliacionDeFotos.ts";
 export * from "./constatacionDelReclamo.ts";
 export * from "./fotos.ts";
 export * from "./informeConjunto.ts";
