@@ -68,8 +68,18 @@ function sinGanchos() {
 const carpeta = fileURLToPath(new URL("../db/migraciones", import.meta.url));
 const abiertas: { cerrar(): Promise<void> }[] = [];
 
+// Cada test cierra las bases que creó al terminar, en serie, y las de beforeAll se cierran al final: acumularlas
+// hasta el afterAll agotaba las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren
+// otros archivos (T1-292).
+let abiertasAntesDelTest = 0;
+beforeEach(() => {
+  abiertasAntesDelTest = abiertas.length;
+});
+afterEach(async () => {
+  for (const abierta of abiertas.splice(abiertasAntesDelTest).reverse()) await abierta.cerrar();
+});
 afterAll(async () => {
-  for (const abierta of abiertas.reverse()) await abierta.cerrar();
+  for (const abierta of abiertas.splice(0).reverse()) await abierta.cerrar();
 });
 
 type Db = Kysely<Record<string, never>>;
@@ -719,15 +729,6 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
 
 describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () => {
   afterEach(sinGanchos);
-  // Cada test de este bloque crea su base: se cierra al terminar el test y no al final del archivo, para no agotar
-  // las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren otros archivos.
-  let abiertasAntes = 0;
-  beforeEach(() => {
-    abiertasAntes = abiertas.length;
-  });
-  afterEach(async () => {
-    for (const abierta of abiertas.splice(abiertasAntes).reverse()) await abierta.cerrar();
-  });
   const { iniciada, aceptada, cortada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
   const { llamadas } = TOPE_DE_VERIFICACION_PARA_TERCEROS;
   const autoridadCnrt = { roles: ["cnrt"], empresa: "cnrt" };

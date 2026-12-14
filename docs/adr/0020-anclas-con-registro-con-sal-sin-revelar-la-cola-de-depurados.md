@@ -1,6 +1,10 @@
 # 0020. Anclas de la auditoría: compromiso con sal, sin revelar cuántos registros depurados hay al final de la cadena
 
+<<<<<<< HEAD
 Estado: Propuesta · Fecha: 2026-12-14 · Origen: revisión de la PR #274 (T1-213), seguimiento en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md) · Decide: una persona (`requiere-humano`: auditoría inviolable con efecto legal y datos personales)
+=======
+Estado: Aceptada por delegación: opción C (revisar al cierre) · Fecha: 2026-12-14 · Aceptada: 2026-12-14, por la sesión de revisión de la PR #299, por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación»; revisable con un ADR nuevo) · Origen: revisión de la PR #274 (T1-213), seguimiento en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md) · Decide: una persona (`requiere-humano`: auditoría inviolable con efecto legal y datos personales)
+>>>>>>> origin/desarrollo
 
 ## Contexto
 
@@ -52,7 +56,13 @@ Estado al escribir esto (`origin/desarrollo`, `89b4cc1`): T1-213 está integrada
 
 D queda como segunda opción si no se acepta que anclar escriba en la cadena. E y F no se recomiendan (custodia de la clave por 10+ años; cambio de la fórmula de la cadena).
 
+<<<<<<< HEAD
 ## Decisión propuesta (opción C)
+=======
+## Decisión (opción C)
+
+*Aceptada por delegación (2026-12-14, [T1-295](../../plan/tareas/T1-295-plan-aceptacion-del-adr-0020-y-seguimientos-de-las-pr-299-y-301.md)), con dos condiciones para la implementación en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md): un test de que el registro de ancla no sale por el historial, los logs ni los eventos (punto 3), y que la periodicidad fija (punto 4) se decide y se programa en `apps/worker` ([T1-290](../../plan/tareas/T1-290-worker-anclar-la-cabeza-con-periodo-fijo-y-publicar-los-anclajes-en-el-almacen-de-anclas.md)), no en `plataforma/auditoria`. El punto 5 queda como criterio de [T2-69](../../plan/tareas/T2-69-stc-aviso-de-cambio-prueba-y-acceso.md) (la exportación de STC «con la huella de la cadena»). Dónde se publican los anclajes lo decide el [ADR 0021](0021-anclajes-publicados-al-alcance-de-la-api.md).*
+>>>>>>> origin/desarrollo
 
 1. **Qué se ancla.** `anclarCabeza(db, publicar, opciones)`, en una sola transacción:
    1. verifica la cadena completa (contra los anclajes anteriores, como hoy); si no verifica, no escribe ni publica y lanza;

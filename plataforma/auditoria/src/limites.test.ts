@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { enTransaccion } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { auditar, huellaDeRegistro, LIMITES_DE_AUDITORIA, type RegistroDeAuditoria, verificarCadena } from "./index.ts";
 import { bytesDeJsonb } from "./limites.ts";
 
@@ -19,8 +19,18 @@ async function baseMigrada() {
   return base;
 }
 
+// Cada test cierra las bases que creó al terminar, en serie, y las de beforeAll se cierran al final: acumularlas
+// hasta el afterAll agotaba las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren
+// otros archivos (T1-292).
+let abiertasAntes = 0;
+beforeEach(() => {
+  abiertasAntes = abiertas.length;
+});
+afterEach(async () => {
+  for (const abierta of abiertas.splice(abiertasAntes).reverse()) await abierta.cerrar();
+});
 afterAll(async () => {
-  await Promise.all(abiertas.map((b) => b.cerrar()));
+  for (const abierta of abiertas.splice(0).reverse()) await abierta.cerrar();
 });
 
 const { profundidad: N, bytes: M } = LIMITES_DE_AUDITORIA;
