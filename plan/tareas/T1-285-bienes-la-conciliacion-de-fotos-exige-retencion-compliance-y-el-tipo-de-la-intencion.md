@@ -13,7 +13,7 @@ requiere_humano: true
 
 Seguimiento de la revisión de la PR #294 (T1-206), hallazgo **medio de seguridad**, parte de `modulos/bienes`. La parte de `plataforma/archivos` es [T1-283](T1-283-archivos-la-consulta-expone-la-retencion-y-el-tipo-del-objeto.md).
 
-En `origin/tarea/T1-206` (`ce7e262`), `buscarEnElAlmacen` (`modulos/bienes/src/aplicacion/conciliacionDeFotos.ts`, líneas 88 a 115) da el hallazgo `esta` cuando la huella del metadato y la recalculada por `leer` son las de la intención, y la foto pasa a `guardada` (líneas 267 a 277). No mira si la versión tiene retención COMPLIANCE ni compara el tipo: un objeto escrito directo en S3 sobre la clave de la intención, con el contenido correcto pero sin retención (o en GOVERNANCE, o con una fecha corta), queda asentado como evidencia inalterable (ADR 0002) y se puede borrar después; y uno con otro `ContentType` se sirve con un tipo que la carga nunca validó (la intención guarda el tipo validado, columna `tipo` de `0008-archivo-de-las-fotos.sql`, línea 23).
+En `origin/desarrollo` (`139e0eb`, la #294 integrada; el código de bienes es el de `ce7e262`), `buscarEnElAlmacen` (`modulos/bienes/src/aplicacion/conciliacionDeFotos.ts`, líneas 88 a 115) da el hallazgo `esta` cuando la huella del metadato y la recalculada por `leer` son las de la intención, y la foto pasa a `guardada` (líneas 267 a 277). No mira si la versión tiene retención COMPLIANCE ni compara el tipo: un objeto escrito directo en S3 sobre la clave de la intención, con el contenido correcto pero sin retención (o en GOVERNANCE, o con una fecha corta), queda asentado como evidencia inalterable (ADR 0002) y se puede borrar después; y uno con otro `ContentType` se sirve con un tipo que la carga nunca validó (la intención guarda el tipo validado, columna `tipo` de `0008-archivo-de-las-fotos.sql`, línea 23).
 
 ## Criterio de aceptación
 
@@ -29,11 +29,11 @@ En `origin/tarea/T1-206` (`ce7e262`), `buscarEnElAlmacen` (`modulos/bienes/src/a
 
 - Revisión de la PR #294 (T1-206), sesión del 2026-12-14, hallazgo medio de seguridad.
 - REQ-BIE-005; contrato 6.3.5; ADR 0002; técnico 17.2.2.
-- `origin/tarea/T1-206` (`ce7e262`): `modulos/bienes/src/aplicacion/conciliacionDeFotos.ts` (líneas 88 a 115, 240 a 252 y 267 a 277), `conciliacionDeFotos.test.ts` (línea 195) y `db/migraciones/0008-archivo-de-las-fotos.sql` (línea 23).
+- `origin/desarrollo` (`139e0eb`, la #294 integrada; el código de bienes es el de `ce7e262`): `modulos/bienes/src/aplicacion/conciliacionDeFotos.ts` (líneas 88 a 115, 240 a 252 y 267 a 277), `conciliacionDeFotos.test.ts` (línea 195) y `db/migraciones/0008-archivo-de-las-fotos.sql` (línea 23).
 
 ## Notas
 
 - Creada el 2026-12-14 por [T1-282](T1-282-plan-seguimientos-de-la-revision-de-294-295-y-297.md).
-- **Humana:** depende de T1-206 (PR #294) y de T1-283, las dos humanas y sin integrar (instrucción 9 de T0-30: una tarea automática no puede depender de ellas). Ninguna tarea automática depende de esta.
-- Si la #294 se integra con otro arreglo para esto, la tarea revisa el código integrado y cita las líneas nuevas.
+- **Humana:** depende de T1-283, humana (instrucción 9 de T0-30: una tarea automática no puede depender de ella), y toca un medio de seguridad de evidencias inalterables (ADR 0002). Ninguna tarea automática depende de esta. T1-206 ya está hecha en `desarrollo` (#294, `139e0eb`); la tarea se puede tomar cuando T1-283 esté hecha.
+- La #294 se integró sin arreglo para esto: las líneas citadas son las de `desarrollo`.
 - Toca el mismo archivo de test que [T1-284](T1-284-bienes-test-del-informe-inicial-cerrado-en-la-conciliacion-de-fotos.md): no dependen entre sí, pero conviene tomarlas en serie.
