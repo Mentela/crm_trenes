@@ -611,6 +611,84 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
     ).toBe(false);
   }, 60_000);
 
+  it("REQ-STC-002: al detener la API con la base colgada, detener() vuelve con tope aunque el último intento siga en vuelo, y si después termina el log lo dice", async () => {
+    const { verificar, token } = await baseConSistemas([]);
+    const { log, lineas } = logCapturado();
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const vencidaEnUrquiza = {
+      linea: "urquiza",
+      motivo: "instrumento-vencido" as const,
+      detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+    };
+    let resultado: (typeof vencidaEnUrquiza)[] = [];
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      reloj: { ahora: () => new Date(ahora) },
+      topeDeCierreMs: 300,
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: () => ({ empresa: MODULOS.concesion.empresa, evaluar: async () => resultado }),
+    });
+
+    // Un cambio queda pendiente (la auditoría falla) y, al detener, otra sesión tiene tomada la cabeza de la auditoría:
+    // el último intento queda esperando el bloqueo con un cliente del pool de la API tomado.
+    await (base as BaseDePrueba).pool.query(`revoke insert on auditoria.registro from ${ROLES.app}`);
+    resultado = [vencidaEnUrquiza];
+    ahora += 60_000;
+    const evaluadoEn = new Date(ahora).toISOString();
+    const degradada = await fetch(`${api.url}/trafico/decisiones-de-sistema?linea=urquiza`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(degradada.status).toBe(503);
+    await (base as BaseDePrueba).pool.query(`grant insert on auditoria.registro to ${ROLES.app}`);
+    const bloqueo = await (base as BaseDePrueba).pool.connect();
+    try {
+      await bloqueo.query("begin");
+      await bloqueo.query("select * from auditoria.cabeza for update");
+
+      const detenida = api;
+      api = undefined;
+      const detener = detenida.detener().then(() => "detenida");
+      const tope = new Promise((listo) => setTimeout(() => listo("colgada"), 4000));
+      expect(await Promise.race([detener, tope])).toBe("detenida");
+      expect(
+        lineas.find(
+          (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+        ),
+      ).toMatchObject({ topeDeCierreMs: 300, pendientes: [{ momento: "cambio", evaluadoEn }] });
+      expect(
+        lineas.find(
+          (l) =>
+            l.msg ===
+            "el pool de la base no se cerró a tiempo: quedan consultas en vuelo y la API se cierra sin esperarlas",
+        ),
+      ).toMatchObject({ level: 50, topeDeCierreMs: 300, clientesTomados: 1 });
+    } finally {
+      await bloqueo.query("rollback").catch(() => undefined);
+      bloqueo.release();
+    }
+
+    // Liberado el bloqueo, el intento colgado termina: el cambio queda auditado y el log lo aclara.
+    await vi.waitFor(
+      () => {
+        expect(
+          lineas.some(
+            (l) =>
+              l.msg ===
+              "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados",
+          ),
+        ).toBe(true);
+      },
+      { timeout: 5000 },
+    );
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+      { momento: "cambio", lineasDegradadas: [vencidaEnUrquiza], evaluadoEn },
+    ]);
+  }, 60_000);
+
   it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
     const { verificar } = await baseConSistemas([simulador("belgrano")]);
 

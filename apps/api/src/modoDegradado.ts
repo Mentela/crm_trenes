@@ -448,6 +448,19 @@ export function crearModoDegradado<Esquema>({
         clearTimeout(temporizador);
       }
       if (resultado === true) return;
+      if (resultado === "vencido") {
+        // El intento colgado sigue en vuelo y puede terminar bien después del tope (p. ej., al liberarse el bloqueo de
+        // la cabeza): si llega a dejar la cola vacía, el log lo dice, para que no quede como «solo en este log» un
+        // cambio que sí quedó auditado.
+        void ultimoIntento.then((auditados) => {
+          if (auditados) {
+            log.warn(
+              { topeDeCierreMs },
+              "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados",
+            );
+          }
+        });
+      }
       // Último intento fallido o vencido: la cola completa (con los cambios que se sumaron mientras tanto) queda en el
       // log, que es el registro de respaldo (ADR 0019 §3).
       log.error(

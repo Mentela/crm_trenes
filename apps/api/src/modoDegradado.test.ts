@@ -729,6 +729,103 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
     expect(esErrorPermanente(Object.assign(new Error("clave foránea"), { code: "23503" }))).toBe(true);
   });
 
+  it("REQ-STC-002: un 23514 de la base (registrado_en de la cabeza adelantado, como tras un failover con el reloj atrasado) deja el cambio en la cola, logueado completo como transitorio, y el intento siguiente lo audita", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida]);
+    // La cabeza de la auditoría queda una hora adelante de la base: el trigger rechaza todo INSERT con 23514
+    // (registrado_en retrocede) hasta que la base la alcance. Con session_replication_role = replica se toca la cabeza
+    // sin pasar por encadenar(), como en los tests de la cadena.
+    const cabeza = await base.pool.connect();
+    const moverCabeza = async (registradoEn: string) => {
+      await cabeza.query("set session_replication_role = replica");
+      try {
+        await cabeza.query("update auditoria.cabeza set registrado_en = $1::timestamptz", [registradoEn]);
+      } finally {
+        await cabeza.query("reset session_replication_role");
+      }
+    };
+    let original: string | undefined;
+    try {
+      await prueba.modo.iniciar();
+      const { rows } = await cabeza.query<{ registrado_en: string; adelantado: string }>(
+        "select registrado_en::text, (clock_timestamp() + interval '1 hour')::text as adelantado from auditoria.cabeza",
+      );
+      original = rows[0]?.registrado_en;
+      await moverCabeza(rows[0]?.adelantado ?? "");
+
+      prueba.evaluarDe([simulador]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      expect(await prueba.modo.vigentes()).toEqual([simulador]);
+      expect(
+        prueba.lineasDeError.find((l) => l.msg === "no se pudo auditar el cambio del modo degradado"),
+      ).toMatchObject({
+        err: { code: "23514" },
+        cambiosPendientes: 1,
+        pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
+      });
+      // No se trató como permanente: no salió de la cola.
+      expect(prueba.lineasDeError.some((l) => "cambioNoAuditado" in l)).toBe(false);
+      expect((await cambiosAuditados()).length).toBe(antes);
+
+      // La base alcanza a la cabeza: el intento siguiente (en segundo plano, sin cambio nuevo) lo audita.
+      await moverCabeza(original ?? "");
+      original = undefined;
+      prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      await prueba.modo.esperarAuditoria();
+      expect((await cambiosAuditados()).slice(antes)).toEqual([
+        { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn },
+      ]);
+    } finally {
+      if (original) await moverCabeza(original).catch(() => undefined);
+      cabeza.release();
+      await prueba.modo.esperarAuditoria();
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: un SQLSTATE de clase 23 de la base que no es 23514 es permanente: el cambio sale de la cola, completo al log de error, y el siguiente se audita", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida]);
+    const marca = `rechazo-${randomUUID()}`;
+    const rechazada: LineaDegradada = { ...simulador, detalle: `La base rechaza este registro (${marca})` };
+    // Un trigger de prueba hace que la base rechace con 23505 (unique_violation) solo el registro que trae la marca.
+    await base.pool.query(`
+      create function auditoria.rechazar_de_prueba() returns trigger language plpgsql as $$
+      begin
+        if new.despues::text like '%${marca}%' then
+          raise exception 'rechazo de prueba' using errcode = 'unique_violation';
+        end if;
+        return new;
+      end;
+      $$;
+      create trigger rechazar_de_prueba before insert on auditoria.registro
+        for each row execute function auditoria.rechazar_de_prueba();`);
+    try {
+      await prueba.modo.iniciar();
+      prueba.evaluarDe([rechazada]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      expect(await prueba.modo.vigentes()).toEqual([rechazada]);
+      expect(prueba.lineasDeError.find((l) => "cambioNoAuditado" in l)).toMatchObject({
+        err: { code: "23505" },
+        cambioNoAuditado: { momento: "cambio", lineasDegradadas: [rechazada], evaluadoEn },
+      });
+
+      prueba.evaluarDe([]);
+      const siguiente = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      expect((await cambiosAuditados()).slice(antes)).toEqual([
+        { momento: "cambio", lineasDegradadas: [], evaluadoEn: siguiente },
+      ]);
+    } finally {
+      await base.pool.query(
+        "drop trigger if exists rechazar_de_prueba on auditoria.registro; drop function if exists auditoria.rechazar_de_prueba()",
+      );
+      await prueba.modo.esperarAuditoria();
+      await prueba.cerrar();
+    }
+  });
+
   it("REQ-STC-002: un error permanente de la auditoría (el registro no se puede guardar) saca el cambio de la cola, completo al log, y los siguientes se auditan", async () => {
     const antes = (await cambiosAuditados()).length;
     const prueba = await modoDePrueba([vencida]);
