@@ -152,6 +152,15 @@ describe("empaquetados de exportación", () => {
   });
 });
 
+describe("prefijo de anclas", () => {
+  it("REQ-PLA-003: el almacén común rechaza las claves auditoria/anclas/* con clave-de-otro-almacen", () => {
+    const error = errorDe(() => validarClaveComun("auditoria/anclas/1.json"));
+    expect(error.codigo).toBe("clave-de-otro-almacen");
+    expect(error.estado).toBe(400);
+    expect(() => validarClaveComun("auditoria/otros/1.json")).not.toThrow();
+  });
+});
+
 describe("huellaSha256", () => {
   it("REQ-PLA-008: calcula la huella SHA-256 en hexadecimal", () => {
     expect(huellaSha256(new TextEncoder().encode("abc"))).toBe(
