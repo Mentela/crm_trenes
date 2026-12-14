@@ -1,9 +1,12 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import {
+  exigirDebajoDelTopeDeObservaciones,
   exigirInformeAbierto,
+  exigirMismaFotoPendiente,
   MAXIMO_DE_FOTOS,
   MAXIMO_DE_FOTOS_POR_PEDIDO,
+  MAXIMO_DE_OBSERVACIONES_POR_BIEN,
   validarCierreDelInforme,
   validarFotos,
   validarObservacion,
@@ -124,6 +127,39 @@ describe("fotos con su archivo (T1-135)", () => {
         ]),
       ),
     ).toEqual(["texto", "datoDelAnexo", "fotos/0/tipo", "fotos/0/autor"]);
+  });
+});
+
+describe("reintento de una foto pendiente y tope de observaciones (T1-204)", () => {
+  const pendiente = { huella: HUELLA, nombre: "a.jpg", autor: "Ana", capturadaEn: "2027-03-09T13:30:00.000Z" };
+
+  it("REQ-BIE-005: el reenvío de una pendiente es la misma foto declarada; con otro nombre, autor u hora de captura, 409", () => {
+    expect(() => exigirMismaFotoPendiente({ ...pendiente }, pendiente, "fotos/0")).not.toThrow();
+    expect(() =>
+      exigirMismaFotoPendiente({ ...pendiente, capturadaEn: "2027-03-09T10:30:00-03:00" }, pendiente, "fotos/0"),
+    ).not.toThrow();
+    const distinta = error(() =>
+      exigirMismaFotoPendiente(
+        { ...pendiente, nombre: "b.jpg", autor: "Juan", capturadaEn: "2027-03-09T13:31:00Z" },
+        pendiente,
+        "fotos/2",
+      ),
+    );
+    expect(distinta).toMatchObject({ codigo: "foto-pendiente-distinta", estado: 409 });
+    expect(distinta.errores?.map((e) => e.campo)).toEqual(["fotos/2/nombre", "fotos/2/autor", "fotos/2/capturadaEn"]);
+  });
+
+  it("REQ-BIE-005: un bien admite observaciones hasta el tope; la siguiente da 422 tope-de-observaciones", () => {
+    expect(MAXIMO_DE_OBSERVACIONES_POR_BIEN).toBeGreaterThan(0);
+    expect(() => exigirDebajoDelTopeDeObservaciones(0, 1)).not.toThrow();
+    expect(() =>
+      exigirDebajoDelTopeDeObservaciones(MAXIMO_DE_OBSERVACIONES_POR_BIEN - 1, MAXIMO_DE_OBSERVACIONES_POR_BIEN),
+    ).not.toThrow();
+    expect(
+      error(() =>
+        exigirDebajoDelTopeDeObservaciones(MAXIMO_DE_OBSERVACIONES_POR_BIEN, MAXIMO_DE_OBSERVACIONES_POR_BIEN),
+      ),
+    ).toMatchObject({ codigo: "tope-de-observaciones", estado: 422 });
   });
 });
 

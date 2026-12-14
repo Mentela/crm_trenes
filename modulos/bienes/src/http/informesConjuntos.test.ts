@@ -4,6 +4,7 @@
 // el rol el informe no se genera; las discrepancias (REQ-BIE-005) salen asentadas; el cierre cumple el reloj de los 120
 // días. Autorización por empresa y línea, auditoría, outbox y OpenAPI.
 import { createHash } from "node:crypto";
+import type { Almacen } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +14,7 @@ import {
   documentoDelInformeConjunto,
   identidadesDeOcupantes,
 } from "../aplicacion/index.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -558,5 +559,83 @@ describe("ocupantes de un bien que cambió de línea antes del cierre (T1-199; c
     });
     expect(delCerrado.map((i) => i.ocupacionId)).toEqual([mudado.ocupacionId]);
     expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
+  });
+});
+
+describe("fotos pendientes al cierre (T1-204; contrato 6.1.5 y 6.3.5)", () => {
+  // Una base propia con almacén: el MinIO real, con un doble que falla en la segunda carga (hereda lo demás del real).
+  let propio: Entorno;
+  let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
+  let cargas = 0;
+
+  const jpeg = (letra: string) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(`foto ${letra}`)]);
+  const huella = (letra: string) => createHash("sha256").update(jpeg(letra)).digest("hex");
+  const foto = (letra: string) => ({
+    tipo: "image/jpeg",
+    contenido: Buffer.from(jpeg(letra)).toString("base64"),
+    nombre: `foto-${letra}.jpg`,
+    autor: "Ana Pérez (concesionario)",
+    capturadaEn: "2027-03-09T10:30:00-03:00",
+  });
+
+  beforeAll(async () => {
+    real = await levantarAlmacenDePrueba();
+    const delReal = real.almacen;
+    const almacen: Almacen = {
+      ...delReal,
+      async subir(entrada) {
+        cargas += 1;
+        if (cargas === 2) throw new Error("El S3 no responde");
+        return delReal.subir(entrada);
+      },
+    };
+    propio = await prepararEntorno("2027-03-10T12:00:00-03:00", { almacen });
+  });
+
+  afterAll(async () => {
+    await propio?.cerrar();
+    await real?.detener();
+  });
+
+  it("REQ-BIE-005: el informe cerrado asienta la observación solo con sus fotos guardadas, no con las pendientes", async () => {
+    const { id: bienId } = await bien({}, USUARIOS.concesionario, propio);
+    const observacion = await crear(
+      OBSERVACIONES,
+      {
+        bienId,
+        texto: "El andén tiene el borde desprendido en 40 m",
+        datoDelAnexo: { campo: "estado", valor: "Bueno" },
+        fotos: [foto("guardada")],
+      },
+      USUARIOS.concesionario,
+      propio,
+    );
+    const pendiente = await pedir(
+      USUARIOS.concesionario,
+      "POST",
+      `${OBSERVACIONES}/${observacion.id}/fotos`,
+      { fotos: [foto("pendiente")] },
+      propio,
+    );
+    expect(pendiente.statusCode, pendiente.body).toBe(502);
+    const { rows } = await sql<{ huella: string; estado: string }>`
+      select huella, estado from bienes.fotos_de_observacion where observacion_id = ${observacion.id}
+       order by secuencia`.execute(propio.dbAdmin);
+    expect(rows).toEqual([
+      { huella: huella("guardada"), estado: "guardada" },
+      { huella: huella("pendiente"), estado: "pendiente" },
+    ]);
+    await relevar(bienId, "faltante", USUARIOS.concesionario, propio);
+
+    const cierre = await pedir(USUARIOS.reservado, "POST", INFORMES, { linea: "belgrano", motivo: MOTIVO }, propio);
+    expect(cierre.statusCode, cierre.body).toBe(201);
+    type ConFotos = Omit<BienDelInforme, "observaciones"> & {
+      observaciones: { id: string; fotos: { huella: string }[] }[];
+    };
+    const delInforme = (cierre.json().contenido.bienes as ConFotos[]).find((b) => b.bienId === bienId);
+    expect(delInforme?.enDiscrepancia).toBe(true);
+    expect((delInforme?.observaciones ?? []).map((o) => [o.id, o.fotos.map((f) => f.huella)])).toEqual([
+      [observacion.id, [huella("guardada")]],
+    ]);
   });
 });

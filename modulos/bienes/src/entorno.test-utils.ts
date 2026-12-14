@@ -260,11 +260,16 @@ export async function levantarAlmacenDePrueba(): Promise<{ almacen: Almacen; det
 /**
  * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
  * red de mentira, si el test necesita otra (por omisión, `TRAMOS`). `almacen` y `tamanoMaximoDeArchivo`: los del
- * módulo (T1-135); sin almacén, cargar fotos da 503.
+ * módulo (T1-135); sin almacén, cargar fotos da 503. `maximoDeObservacionesPorBien`: el tope del módulo (T1-204).
  */
 export async function prepararEntorno(
   inicio = "2027-03-01T12:00:00-03:00",
-  opciones: { tramos?: readonly TramoDePrueba[]; almacen?: Almacen; tamanoMaximoDeArchivo?: number } = {},
+  opciones: {
+    tramos?: readonly TramoDePrueba[];
+    almacen?: Almacen;
+    tamanoMaximoDeArchivo?: number;
+    maximoDeObservacionesPorBien?: number;
+  } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
@@ -293,6 +298,9 @@ export async function prepararEntorno(
     reloj,
     ...(opciones.almacen ? { almacen: opciones.almacen } : {}),
     ...(opciones.tamanoMaximoDeArchivo ? { tamanoMaximoDeArchivo: opciones.tamanoMaximoDeArchivo } : {}),
+    ...(opciones.maximoDeObservacionesPorBien
+      ? { maximoDeObservacionesPorBien: opciones.maximoDeObservacionesPorBien }
+      : {}),
   };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();

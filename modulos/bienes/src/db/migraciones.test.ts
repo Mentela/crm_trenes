@@ -434,6 +434,65 @@ describe("informe conjunto y observaciones (T1-76)", () => {
       { id: fob(22), estado: "pendiente" },
     ]);
   });
+
+  it("REQ-BIE-005: una foto nace con su último intento en el registro y, pendiente, solo lo adelanta sin cambiar nada más (T1-204)", async () => {
+    const f = "f".repeat(64);
+    await foto(30, f);
+    const marcas = async (n: number) =>
+      (
+        await base.poolApp.query(
+          "select registrada_en, intentada_en, estado from bienes.fotos_de_observacion where id = $1",
+          [fob(n)],
+        )
+      ).rows[0];
+    const alNacer = await marcas(30);
+    expect(alNacer.intentada_en).toEqual(alNacer.registrada_en);
+    // No nace con otro intento que el de su registro.
+    await expect(
+      base.pool.query(
+        `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+           registrada_por, registrada_en, intentada_en, archivo_clave, tipo, tamano)
+         values ($1, $2, 'concesionaria', $3, 'a.jpg', 'Ana', now(), 'usuario:u', now(), now() + interval '1 hour',
+           'bienes/f/31.jpg', 'image/jpeg', 10)`,
+        [fob(31), obs(1), "9".repeat(64)],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    const cambiar = (n: number, cambios: string) =>
+      base.poolApp.query(`update bienes.fotos_de_observacion set ${cambios} where id = $1`, [fob(n)]);
+    // El reintento adelanta el intento; nunca lo atrasa ni cambia otra cosa a la vez.
+    await expect(cambiar(30, "intentada_en = intentada_en - interval '1 minute'")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      cambiar(30, "intentada_en = intentada_en + interval '1 minute', nombre = 'otra.jpg'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      cambiar(
+        30,
+        "intentada_en = intentada_en + interval '1 minute', registrada_en = registrada_en + interval '1 minute'",
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await cambiar(30, "intentada_en = intentada_en + interval '10 minutes'");
+    const reintentada = await marcas(30);
+    expect(reintentada.registrada_en).toEqual(alNacer.registrada_en);
+    expect(reintentada.intentada_en.getTime() - alNacer.registrada_en.getTime()).toBe(10 * 60 * 1000);
+    // Al guardarse o fallar, el intento queda como estaba; una guardada ya no lo cambia.
+    await expect(
+      cambiar(30, "estado = 'guardada', archivo_version = 'v1', intentada_en = intentada_en + interval '1 minute'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await cambiar(30, "estado = 'guardada', archivo_version = 'v1'");
+    await expect(cambiar(30, "intentada_en = intentada_en + interval '1 minute'")).rejects.toMatchObject({
+      code: "42501",
+    });
+
+    // La conciliación busca las pendientes por la antigüedad de su último intento.
+    const { rows } = await base.pool.query(
+      "select indexdef from pg_indexes where schemaname = 'bienes' and indexname = 'fotos_de_observacion_pendientes'",
+    );
+    expect(rows[0]?.indexdef).toContain("(empresa_id, intentada_en)");
+    expect(rows[0]?.indexdef).toContain("WHERE (estado = 'pendiente'::text)");
+  });
 });
 
 describe("inventario inicial y reclamos de la AC (T1-77)", () => {

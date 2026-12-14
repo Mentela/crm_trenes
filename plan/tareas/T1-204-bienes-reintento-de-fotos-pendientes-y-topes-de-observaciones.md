@@ -3,7 +3,7 @@ id: T1-204
 titulo: Bienes: reenviar una foto pendiente reusa su carga, el alta distingue sus errores y hay tope de observaciones por bien
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-BIE-005]
 requiere_humano: true
@@ -43,3 +43,24 @@ Seguimientos de la revisión de la PR #213 (T1-135, integrada en `231e04c`), dec
 - **Límite de frecuencia de cargas por usuario:** queda fuera. `modulos/bienes` no tiene infraestructura de límite de frecuencia y la de sucesos todavía no existe (la planea T1-129, `lista`, con 429 por usuario y por suceso). Queda en `plan/decisiones.md`, «Pendientes de revisar», fila «Límite de frecuencia de las cargas de fotos de bienes»: cuando T1-129 lo resuelva, se abre la tarea de bienes con el mismo criterio.
 - **Orden con T1-205:** independientes, en cualquier orden. T1-205 suma `consultar` como miembro opcional de `Almacen` (`consultar?`), así que ningún doble literal deja de compilar y ninguna de las dos toca el doble de `src/http/observaciones.test.ts` por eso.
 - La conciliación de las pendientes la hacen T1-206 (caso de uso en `@crm/bienes/worker`) y T1-207 (registro en `apps/worker`). T1-206 cuenta la antigüedad desde la marca del último intento de esta tarea y toma las pendientes con `for update skip locked`; el test de la carrera entre las dos va en T1-206.
+
+### Plan y lo hecho (2026-12-12, agente autónomo)
+
+Plan (TDD, todo en `modulos/bienes`):
+
+1. Migración `db/migraciones/0011-ultimo-intento-de-las-fotos.sql`: columna `intentada_en` (las filas existentes toman `registrada_en`, con `foto_se_guarda` apagado solo para ese `update`), `not null` y `>= registrada_en`; índice parcial `fotos_de_observacion_pendientes` rehecho sobre (`empresa_id`, `intentada_en`). `foto_nace_pendiente` exige (o pone) `intentada_en = registrada_en`; `foto_se_guarda` suma una única transición nueva: una pendiente que sigue pendiente solo adelanta `intentada_en` (estrictamente: un `update` que no la mueve se sigue rechazando, como pedía el test existente de inalterabilidad), y al pasar a `guardada` o `fallida` la marca no cambia. Nada se borra.
+2. Dominio (`src/dominio/observacion.ts`): `MAXIMO_DE_OBSERVACIONES_POR_BIEN = 20` (contrato 6.3.5 y ADR 0002), `exigirDebajoDelTopeDeObservaciones` (422 `tope-de-observaciones`) y `exigirMismaFotoPendiente` (409 `foto-pendiente-distinta`; la hora de captura se compara como instante, así la misma hora en otra zona es la misma foto).
+3. `agregarFotos` (`src/aplicacion/observaciones.ts`): con el candado de la línea tomado, busca las intenciones `pendiente` de la observación con las huellas del pedido `for update`; las reenviadas no cuentan en `yaCargadas` (no suman dos veces al tope ni dan 422 en la huella), su tipo tiene que ser el de la intención (422 en `fotos/<i>/tipo`, junto con las demás faltas) y sus datos declarados los de la intención (409). Las nuevas se registran como antes (`registrar-carga-de-fotos`); las reusadas adelantan `intentada_en` a `ahora` y se auditan con `reintentar-carga-de-fotos` (`fotosReintentadas`: id, clave, huella, tipo y tamaño). Después se sube todo a la clave de cada intención.
+4. `subirFotos` (`src/aplicacion/fotos.ts`): un `ErrorDeDominio` con `codigo === "conflicto"` (la clave ya existe) da 502 `foto-pendiente-de-conciliar` y la intención sigue pendiente; cualquier otro error, `foto-no-subida` como antes.
+5. `registrarObservacion`: cuenta las observaciones del bien con el candado de la línea (después de `exigirObservable`) contra `deps.maximoDeObservacionesPorBien ?? MAXIMO_DE_OBSERVACIONES_POR_BIEN` antes de registrar o subir nada. El paso 3 distingue: la subida que falla sigue como `CargaDeFotosIncompleta` con el código de la causa (502, `Location`); un 404 de `completarCarga` sale como 404 del bien, sin `Location` ni el id de la observación; cualquier otro error de dominio de `completarCarga` (409 «ya no está pendiente», 422 `informe-inicial-cerrado`) sale como 409 `fotos-sin-completar` con `Location` y la causa en el detalle.
+6. `DependenciasDeBienes.maximoDeObservacionesPorBien?` (lo recibe `crearPluginDeBienes`, cuyo tipo es el mismo) y la opción en `prepararEntorno`. OpenAPI: 409 y el 502 nuevo en `erroresDeCargaDeFotos`, el tope en el 422.
+
+Tests (todos con `REQ-BIE-005` en el título): en `src/http/observaciones.test.ts` el bloque autorizado de las líneas 603 a 608 pasa a esperar 200 con la foto guardada en la misma fila y la misma clave (el resto del test no cambia), y un `describe` nuevo con base propia (tope inyectado en 2) y un doble `{ ...real.almacen, subir }`: reenvío que guarda en la misma fila, adelanta `intentada_en` sin tocar `registrada_en` y audita el reintento; reenvío con la observación en el tope de 50 fotos; reenvío cuya clave ya existe en el MinIO real (409 real del almacén → 502 `foto-pendiente-de-conciliar`, sin subir a otra clave); reenvío de una guardada (422); tipo distinto (422 en `fotos/0/tipo`); otro nombre, autor u hora de captura (409); alta con 409 y con 422 en el paso 3 (409 `fotos-sin-completar` con `Location`); alta con 404 en el paso 3 (sin `Location` ni el id); tope de observaciones (422 sin llamar a `subir`). En `src/http/informesConjuntos.test.ts`, un `describe` nuevo con su base y un almacén (MinIO real, doble que falla en la segunda carga): el informe cerrado lleva solo la foto guardada. En `src/db/migraciones.test.ts`, las reglas nuevas de la base sobre `intentada_en`, y en `src/dominio/observacion.test.ts` las dos reglas puras.
+
+Notas para quien revise:
+
+- REQ-BIE-005 ya estaba `Estado: hecho`; no se tocó.
+- Una limitación que queda: si en un pedido de varias fotos la primera llegó al almacén y la segunda no, reenviar el pedido entero da 502 `foto-pendiente-de-conciliar` en la primera y no intenta la segunda (la subida corta en el primer error, como antes); la segunda se completa reenviándola sola. El 502 lista todas las fotos del pedido como pendientes.
+- La revisión en capas de `delta4c-dev:revision` se hizo sin subagentes (esta sesión no tiene la herramienta para lanzarlos): la hizo el mismo agente leyendo el rol de `revisor-codigo` y `revisor-seguridad` sobre el diff.
+- Verificación: `pnpm verificar` en verde (lint, tipos, límites, trazabilidad y 443 archivos de test, 4576 tests, con cobertura) contra la base propia `crm_t1_204`. Una primera corrida falló en archivos de otros módulos y en `informesConjuntos.test.ts` con `57P01 terminating connection due to administrator command`: el contenedor compartido de PostgreSQL se reinició a mitad de la corrida; la segunda corrida, sin cambios de código relevantes, pasó entera.
+- No hay pantallas: sin e2e.
