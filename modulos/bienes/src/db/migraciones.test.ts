@@ -184,6 +184,9 @@ describe("esquema bienes", () => {
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
+      // T1-217: la intención de cada PDF del acta es de la línea, como el acta.
+      { table_name: "intenciones_de_pdf_del_acta", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "intenciones_de_pdf_del_acta", column_name: "linea", is_nullable: "NO" },
       // T1-77: el inventario inicial es de toda la línea, como el informe conjunto del que sale.
       { table_name: "inventarios_iniciales", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "inventarios_iniciales", column_name: "linea", is_nullable: "NO" },
@@ -647,6 +650,63 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     await expect(
       base.poolApp.query("update bienes.comunicaciones_de_la_huella set linea = linea"),
     ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-BIE-006: la intención de un PDF del acta nace pendiente, solo pasa a asentada, huerfana o fallida, una por clave, y no se borra", async () => {
+    const ipa = (n: number) => `ipa_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const intencion = (n: number, opciones: { tipo?: string; documento?: string; estado?: string } = {}) =>
+      base.poolApp.query(
+        `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+           archivo_clave, huella, tamano, registrada_por, registrada_en${opciones.estado ? ", estado" : ""})
+         values ($1, $2, 'concesionaria', 'urquiza', $3, $4, $5, $6, 10, 'usuario:u', now()
+           ${opciones.estado ? ", $7" : ""})`,
+        [
+          ipa(n),
+          bii(1),
+          opciones.tipo ?? "acta",
+          opciones.documento ?? aii(10 + n),
+          `bienes/intencion-${n}.pdf`,
+          huella("a"),
+          ...(opciones.estado ? [opciones.estado] : []),
+        ],
+      );
+    await expect(intencion(1, { estado: "asentada" })).rejects.toMatchObject({ code: "23514" });
+    await expect(intencion(1, { tipo: "constancia-de-envio" })).rejects.toMatchObject({ code: "23514" });
+    await expect(intencion(1, { tipo: "otro" })).rejects.toMatchObject({ code: "23514" });
+    for (const n of [1, 2, 3]) await intencion(n);
+    await intencion(4, { tipo: "constancia-de-envio", documento: chi(14) });
+    await expect(
+      base.poolApp.query(
+        `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+           archivo_clave, huella, tamano, registrada_por, registrada_en)
+         values ($1, $2, 'concesionaria', 'urquiza', 'acta', $3, 'bienes/intencion-1.pdf', $4, 10, 'usuario:u', now())`,
+        [ipa(5), bii(1), aii(15), huella("a")],
+      ),
+    ).rejects.toMatchObject({ code: "23505" });
+    const marcar = (n: number, estado: string) =>
+      base.poolApp.query("update bienes.intenciones_de_pdf_del_acta set estado = $2 where id = $1", [ipa(n), estado]);
+    await marcar(1, "asentada");
+    await marcar(2, "huerfana");
+    await marcar(3, "fallida");
+    // Las tres son finales, y nada más cambia.
+    await expect(marcar(1, "huerfana")).rejects.toMatchObject({ code: "42501" });
+    await expect(marcar(2, "pendiente")).rejects.toMatchObject({ code: "42501" });
+    await expect(marcar(4, "pendiente")).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      base.poolApp.query(
+        "update bienes.intenciones_de_pdf_del_acta set estado = 'asentada', huella = $2 where id = $1",
+        [ipa(4), huella("b")],
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.pool.query("truncate bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
   });
 
   it("REQ-BIE-007: un reclamo es de la empresa de su bien, la empresa no cambia y no se borra", async () => {
