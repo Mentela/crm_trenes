@@ -3,7 +3,7 @@ id: T1-272
 titulo: Exportación: los tests del avance, del barrido y de la descarga no dependen de la fecha real
 etapa: 1
 modulo: modulos/exportacion
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-011]
 requiere_humano: false
@@ -44,3 +44,16 @@ Seguimiento de la sesión de revisión del 2026-12-10, por delegación de Lorenz
   - Tests de dominio con `AHORA` literal (`modulos/ambiente/src/dominio/*.test.ts`, `modulos/bienes/src/dominio/observacion.test.ts`, `modulos/sucesos/src/dominio/avisos.test.ts`, `evidencias.test.ts` y `pedidoDeInforme.test.ts`, `modulos/sucesos/src/web/modelo.test.ts`, `plataforma/identidad/src/plugin.test.ts`, líneas 286 y 433): en principio puros o con reloj inyectado; revisar que ninguno compare contra la fecha real.
   - Reglas de orden con `now()` escrito por el test: `modulos/sucesos/src/http/investigacion.test.ts`, líneas 366 y 393 (`cumplida_en = now()` y `verificada_en = now()` frente a `verificada_despues_de_cumplida`, `db/migraciones/0012-investigacion-y-medidas.sql`, línea 48) y `src/http/danos.test.ts`, línea 315 (`reconstruccion_cerrada_en = now()` frente a `reconstruccion_en_orden`, `0013-danos-y-arrollamientos.sql`, línea 42): fallarían si la otra fecha sale de un reloj fijo futuro y la fecha real lo pasa.
   - Tests de integración con `relojFijo` sobre una fecha literal: `modulos/red-ferroviaria/src/aplicacion/*.test.ts` (activosLineales, anexoIII, capas, desvios, eje, limites, obrasDeArte, pasosANivel, progresivas, responsables, situacion, zonas), `src/http/rutas.test.ts` y `modulos/sucesos/src/http/` (capacitaciones, emergencias, parteYRegistro, personasDelAviso, planDeRespuesta): revisar si mezclan el reloj fijo con un `now()` de la base.
+- **Hecha (2026-12-14).** Plan: leer la base una vez en `beforeAll` con un ayudante de prueba compartido y dejar todo lo demás igual. `src/entorno.test-utils.ts` suma `instanteBaseDePrueba(db)`: `select date_trunc('milliseconds', now() + interval '1 day')` por `entorno.db`. `AHORA` (en `avance.test.ts` y `barridoEnCurso.test.ts`) y `BASE` (en `descarga.test.ts`) pasan de `const` con literal a `let` que se fija en el `beforeAll`, después de `prepararEntorno()`. Ninguna línea con `expect` cambia (`git diff | grep -E '^[-+]' | grep -c expect` da 0) y no cambia código de producción. Ningún test necesitó que la base quede en o antes de la fecha real.
+- **Búsqueda de otras fechas literales** (`grep -rnE '"20[0-9]{2}-[0-9]{2}-[0-9]{2}' modulos/exportacion/src`), con este resultado:
+  - `src/aplicacion/barridoConCola.test.ts`, `AHORA = 2028-01-01` (llegó después de que se escribiera la tarea): es el mismo problema, con `marcarEnCurso` y un reloj fijo sobre pedidos aprobados con `now()`. Se corrige igual.
+  - `src/http/credencialDeLaAplicacion.test.ts`, `AHORA = 2027-06-01`, dentro del `describe` de la descarga: aprueba por HTTP (`now()`) y después usa `marcarEnCurso` y `marcarListo` con el reloj fijo. Se corrige igual, con un `beforeAll` propio del `describe`. Sus `expect` no miran fechas, así que hoy no falla (ver la comprobación), pero el patrón es el mismo.
+  - `src/aplicacion/ordenDeFechas.test.ts`, `ATRASADO = 2020-01-01`: es un reloj atrasado **a propósito**, que prueba que las fechas no queden antes de la resolución. No tiene el problema y no se toca.
+  - `src/dominio/avance.test.ts` (2026-12-02 y 2026-12-03): son funciones puras, sin base. No se toca.
+- **Comprobación con el reloj simulado.** La imagen `postgis/postgis` (bullseye) no trae libfaketime, y la red no deja bajar el paquete de Debian. Por eso la base descartable es un PostgreSQL 16 local (`apt-get install postgresql-16 faketime`) iniciado con `initdb` en `/tmp` y `LD_PRELOAD=libfaketimeMT.so.1 FAKETIME='@<fecha>' pg_ctl … -p 5499 start`, sin tocar `docker-compose.yml`. Vitest corre con `TZ=UTC faketime -f '@<fecha>' npx vitest run` y `DATABASE_URL=postgres://crm:crm@127.0.0.1:<puerto>/crm_t1_272`, dentro de `modulos/exportacion`.
+  - 2027-03-02 12:00 UTC, con el cambio: `Test Files 16 passed (16)`, `Tests 232 passed (232)`.
+  - 2030-01-01 12:00 UTC, con el cambio: `Test Files 16 passed (16)`, `Tests 232 passed (232)`.
+  - 2027-03-02 sobre `origin/desarrollo` sin el cambio: `Tests 5 failed | 227 passed`, los 5 en `avance.test.ts`. La simulación reproduce el problema. **Diferencia con lo previsto:** no falla con 23514. Desde T1-270, `marcarEnCurso` escribe `greatest(ahora, en_curso_en, resuelto_en)` (`src/aplicacion/fechas.ts`), así que la base no rechaza nada. Lo que falla son los `expect` de fechas (`en_curso_en: AHORA`, `listo_en: AHORA`, …), porque la fecha guardada queda en `resuelto_en` y no en el reloj fijo.
+  - 2030-01-01 sobre `origin/desarrollo` sin el cambio: `Tests 24 failed | 208 passed`. Fallan 5 en `avance.test.ts`, 7 en `barridoEnCurso.test.ts`, 10 en `barridoConCola.test.ts` y 2 en `descarga.test.ts`.
+- `pnpm verificar` en verde con `DATABASE_URL=postgres://crm:crm@localhost:5432/crm_t1_272` (ver la PR).
+- REQ-PLA-011 sigue en curso (lo cierra T1-61): esta tarea no agrega cobertura nueva, así que no cambia su `Estado`.

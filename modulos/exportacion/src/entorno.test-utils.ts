@@ -5,7 +5,7 @@
 // arman con los ayudantes de prueba de `@crm/identidad` (emisor de tokens y verificador), sin pasar por el verificador
 // de `apps/api` (T1-103).
 import path from "node:path";
-import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
+import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario, type Verificador } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
@@ -112,6 +112,21 @@ export function crearRelojDePrueba(inicio: Date | string = new Date()): RelojDeP
       actual = relojFijo(instante);
     },
   };
+}
+
+/**
+ * El instante base de los tests que mezclan un reloj fijo con el `now()` de la base (T1-272): la fecha real de
+ * PostgreSQL más un día, leída una sola vez en `beforeAll`. Con un literal, los tests fallan solos cuando la fecha real
+ * lo pasa: `aprobarPedido` escribe `resuelto_en = now()` y `marcarEnCurso` con el reloj fijo quedaría antes
+ * (23514, `orden_en_curso_tras_resolucion`, 0005; T1-184). El día de margen cubre los microsegundos que un `Date`
+ * trunca y la diferencia entre el reloj del proceso y el de la base.
+ */
+export async function instanteBaseDePrueba(db: Kysely<TablasDeExportacion>): Promise<Date> {
+  const { rows } = await sql<{ base: Date }>`
+    select date_trunc('milliseconds', now() + interval '1 day') as base`.execute(db);
+  const base = rows[0]?.base;
+  if (!(base instanceof Date)) throw new Error("La base no devolvió el instante de los tests");
+  return base;
 }
 
 export type Entorno = {
