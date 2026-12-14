@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio } from "@crm/nucleo";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodigoDeProblema } from "./cadena.ts";
 import {
   ACCIONES_DE_VERIFICACION_PARA_TERCEROS,
@@ -17,6 +17,53 @@ import {
   verificarParaTerceros,
 } from "./index.ts";
 import { motivoParaTercerosDe } from "./terceros.ts";
+
+/**
+ * Envoltorios de `leerLote` y de `auditar` (T1-269): llaman a las funciones reales y dejan que un test cuente los
+ * lotes, haga algo antes o después de uno (abortar el plazo, forzar un `statement_timeout`, mirar la base con otra
+ * conexión) o haga fallar el registro de una acción. Sin `ganchos` puestos, se comportan como las reales.
+ */
+const ganchos = vi.hoisted(() => ({
+  lotes: 0,
+  antesDelLote: null as null | ((trx: unknown, cursor: unknown) => Promise<void>),
+  despuesDelLote: null as null | ((n: number) => Promise<void> | void),
+  fallarAlAuditar: null as null | string,
+}));
+
+vi.mock("./cadena.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./cadena.ts")>();
+  return {
+    ...real,
+    leerLote: async (...args: Parameters<typeof real.leerLote>) => {
+      await ganchos.antesDelLote?.(args[0], args[1]);
+      const filas = await real.leerLote(...args);
+      const n = ++ganchos.lotes;
+      await ganchos.despuesDelLote?.(n);
+      return filas;
+    },
+  };
+});
+
+vi.mock("./auditar.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./auditar.ts")>();
+  return {
+    ...real,
+    auditar: (...args: Parameters<typeof real.auditar>) => {
+      if (ganchos.fallarAlAuditar !== null && args[1].accion === ganchos.fallarAlAuditar) {
+        return Promise.reject(new Error(`falla forzada al auditar ${args[1].accion}`));
+      }
+      return real.auditar(...args);
+    },
+  };
+});
+
+/** Pone los ganchos en cero antes de un test que los usa. */
+function sinGanchos() {
+  ganchos.lotes = 0;
+  ganchos.antesDelLote = null;
+  ganchos.despuesDelLote = null;
+  ganchos.fallarAlAuditar = null;
+}
 
 const carpeta = fileURLToPath(new URL("../db/migraciones", import.meta.url));
 const abiertas: { cerrar(): Promise<void> }[] = [];
@@ -136,7 +183,8 @@ describe("verificarParaTerceros: solo el estado", () => {
 
   it("REQ-PLA-003: con la cadena íntegra devuelve solo el estado, hasta la última secuencia, sin ningún campo de registro", async () => {
     const respuesta = await verificarParaTerceros(db, usuario(), {});
-    // Cuatro registros de la carga: el de esta llamada se agrega después de leer.
+    // Cuatro registros de la carga: el intento de esta llamada (T1-269) se registra después de tomar la última
+    // secuencia, y el resultado, después de leer.
     expect(respuesta).toEqual({ estado: "integra", hasta: 4 });
     sinNadaDeLaCadena(respuesta, await huellasDe(base));
   });
@@ -206,8 +254,11 @@ describe("verificarParaTerceros: solo el estado", () => {
 
     await verificarParaTerceros(db, quien, { hasta: 2 });
     const registros = await registrosDe(base, actorDe(quien));
-    expect(registros).toHaveLength(1);
-    expect(registros[0]?.despues).toMatchObject({ autoridad: { roles: ["cnrt"], empresa: "cnrt" } });
+    // El intento y el resultado (T1-269), los dos con la autoridad del usuario.
+    expect(registros).toHaveLength(2);
+    for (const registro of registros) {
+      expect(registro.despues).toMatchObject({ autoridad: { roles: ["cnrt"], empresa: "cnrt" } });
+    }
     expect(JSON.stringify(registros)).not.toContain("JST");
     expect(JSON.stringify(registros)).not.toContain("otra");
   });
@@ -217,9 +268,17 @@ describe("verificarParaTerceros: solo el estado", () => {
     const antes = await verificarCadena(base.db);
     const respuesta = await verificarParaTerceros(db, quien, { hasta: 3 });
     const registros = await registrosDe(base, actorDe(quien));
+    // Primero el intento (T1-269), sin datos de la cadena; después el resultado, que lo referencia.
     expect(registros).toEqual([
       {
         secuencia: String(antes.registros + 1),
+        actor: actorDe(quien),
+        accion: ACCIONES_DE_VERIFICACION_PARA_TERCEROS.iniciada,
+        recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS,
+        despues: { autoridad: { roles: ["cnrt", "consulta"], empresa: "cnrt" } },
+      },
+      {
+        secuencia: String(antes.registros + 2),
         actor: actorDe(quien),
         accion: ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada,
         recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS,
@@ -227,6 +286,7 @@ describe("verificarParaTerceros: solo el estado", () => {
           autoridad: { roles: ["cnrt", "consulta"], empresa: "cnrt" },
           hasta: 3,
           resultado: respuesta,
+          intento: antes.registros + 1,
         },
       },
     ]);
@@ -350,8 +410,9 @@ describe("verificarParaTerceros: tope de llamadas", () => {
       expect(error).toMatchObject({ estado: 429, codigo: "demasiadas-verificaciones" });
       expect(leyoLaCadena(sentencias)).toBe(false);
     }
-    const { aceptada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
-    expect(await accionesDe(quien)).toEqual([...Array(llamadas).fill(aceptada), limitada]);
+    const { iniciada, aceptada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+    // Cada llamada deja su intento y su resultado (T1-269); el 429, una vez.
+    expect(await accionesDe(quien)).toEqual([...Array(llamadas).fill([iniciada, aceptada]).flat(), limitada]);
   });
 
   it("REQ-PLA-003: los rechazos por falta de rol cuentan para el tope: el siguiente da 429", async () => {
@@ -391,8 +452,13 @@ describe("verificarParaTerceros: tope de llamadas", () => {
       expect(estados.filter((e) => e !== 429)).toHaveLength(llamadas);
       expect(estados.filter((e) => e === 429)).toHaveLength(n - llamadas);
       for (const e of estados) expect([200, 403, 429]).toContain(e);
-      const registros = await registrosDe(base, actorDe(quien));
-      expect(registros.length).toBeLessThanOrEqual(llamadas + 1);
+      // Los que cuentan para el tope (intentos y rechazos) son exactamente el tope, y el 429 se audita una vez.
+      const { iniciada, aceptada, rechazada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+      const acciones = (await registrosDe(base, actorDe(quien))).map((r) => r.accion);
+      expect(acciones.filter((a) => a === iniciada || a === rechazada)).toHaveLength(llamadas);
+      expect(acciones.filter((a) => a === aceptada)).toHaveLength(roles.includes("cnrt") ? llamadas : 0);
+      expect(acciones.filter((a) => a === limitada)).toHaveLength(1);
+      expect(acciones.length).toBeLessThanOrEqual(2 * llamadas + 1);
     }
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
   });
@@ -490,9 +556,13 @@ describe("verificarParaTerceros: el candado del tope, sin la cola del proceso", 
       .sort();
     expect(estados).toEqual([200, 429]);
 
-    const { aceptada, rechazada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+    // Cuentan las previas (sin referencia a un intento) y el único intento nuevo: exactamente el tope.
+    const { iniciada, aceptada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
     const registros = await registrosDe(base, actorDe(quien));
-    expect(registros.filter((r) => r.accion === aceptada || r.accion === rechazada)).toHaveLength(llamadas);
+    expect(registros.filter((r) => r.accion === iniciada)).toHaveLength(1);
+    expect(
+      registros.filter((r) => r.accion === aceptada && (r.despues as { intento?: number }).intento === undefined),
+    ).toHaveLength(llamadas - 1);
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
   });
 });
@@ -644,5 +714,275 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
       estado: "integra",
       hasta: 2,
     });
+  });
+});
+
+describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () => {
+  afterEach(sinGanchos);
+  // Cada test de este bloque crea su base: se cierra al terminar el test y no al final del archivo, para no agotar
+  // las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren otros archivos.
+  let abiertasAntes = 0;
+  beforeEach(() => {
+    abiertasAntes = abiertas.length;
+  });
+  afterEach(async () => {
+    for (const abierta of abiertas.splice(abiertasAntes).reverse()) await abierta.cerrar();
+  });
+  const { iniciada, aceptada, cortada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
+  const { llamadas } = TOPE_DE_VERIFICACION_PARA_TERCEROS;
+  const autoridadCnrt = { roles: ["cnrt"], empresa: "cnrt" };
+
+  const vencido = () => {
+    const controlador = new AbortController();
+    controlador.abort();
+    return controlador.signal;
+  };
+
+  /** El registro del intento y el del corte que se esperan, con la acción y el detalle exactos. */
+  function intentoYCorte(registros: FilaDeRegistro[]) {
+    const intento = Number(registros[0]?.secuencia);
+    expect(registros.map((r) => ({ accion: r.accion, recurso: r.recurso, despues: r.despues }))).toEqual([
+      { accion: iniciada, recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS, despues: { autoridad: autoridadCnrt } },
+      {
+        accion: cortada,
+        recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS,
+        despues: { autoridad: autoridadCnrt, motivo: "tiempo agotado", intento },
+      },
+    ]);
+  }
+
+  it("REQ-PLA-003: el intento se ve con otra conexión antes del primer lote, con la acción y el detalle exactos", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(3);
+    const quien = usuario();
+    let vistoAntesDelLote: FilaDeRegistro[] | null = null;
+    ganchos.antesDelLote = async () => {
+      vistoAntesDelLote ??= await registrosDe(base, actorDe(quien));
+    };
+    await verificarParaTerceros(db, quien, { hasta: 3 });
+    expect(vistoAntesDelLote).toEqual([
+      expect.objectContaining({
+        accion: iniciada,
+        recurso: RECURSO_DE_VERIFICACION_PARA_TERCEROS,
+        despues: { autoridad: autoridadCnrt },
+      }),
+    ]);
+  });
+
+  it("REQ-PLA-003: con el plazo ya vencido da 503 sin leer ningún lote, con el intento y el corte auditados y sin verificar-cadena", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(3);
+    const quien = usuario();
+    const error = await rechazo(verificarParaTerceros(db, quien, { hasta: 2 }, { plazo: vencido() }));
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ estado: 503, codigo: "verificacion-cortada" });
+    expect(ganchos.lotes).toBe(0);
+    const registros = await registrosDe(base, actorDe(quien));
+    intentoYCorte(registros);
+    expect(registros.some((r) => r.accion === aceptada)).toBe(false);
+    // Nada de la cadena en el corte: ni secuencias verificadas, ni huellas, ni el hasta pedido.
+    expect(JSON.stringify(registros[1]?.despues)).not.toMatch(/hasta|huella|resultado/);
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
+  });
+
+  it("REQ-PLA-003: el plazo que vence después del lote N corta tras exactamente N lotes; sin vencer, el mismo pedido termina", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(8);
+    const n = 3;
+    const quien = usuario();
+    const controlador = new AbortController();
+    ganchos.despuesDelLote = (lote) => {
+      if (lote === n) controlador.abort();
+    };
+    const error = await rechazo(verificarParaTerceros(db, quien, {}, { lote: 1, plazo: controlador.signal }));
+    expect(error).toMatchObject({ estado: 503, codigo: "verificacion-cortada" });
+    expect(ganchos.lotes).toBe(n);
+    intentoYCorte(await registrosDe(base, actorDe(quien)));
+
+    sinGanchos();
+    const otro = usuario();
+    const nunca = new AbortController().signal;
+    const resultado = await verificarParaTerceros(db, otro, { hasta: 8 }, { lote: 1, plazo: nunca });
+    expect(resultado).toEqual({ estado: "integra", hasta: 8 });
+    expect(ganchos.lotes).toBeGreaterThan(n);
+    const registros = await registrosDe(base, actorDe(otro));
+    expect(registros.map((r) => r.accion)).toEqual([iniciada, aceptada]);
+    expect(registros[1]?.despues).toEqual({
+      autoridad: autoridadCnrt,
+      hasta: 8,
+      resultado,
+      intento: Number(registros[0]?.secuencia),
+    });
+  });
+
+  it("REQ-PLA-003: si falla el registro del corte o el del resultado, se lanza ese fallo y el intento cuenta igual para el tope", async () => {
+    for (const accion of [cortada, aceptada]) {
+      sinGanchos();
+      const { base, db } = await baseConCadena(2);
+      const quien = usuario();
+      await llamadasPrevias(base, quien, llamadas - 1);
+      ganchos.fallarAlAuditar = accion;
+      const plazo = accion === cortada ? vencido() : undefined;
+      const error = await rechazo(verificarParaTerceros(db, quien, {}, { plazo }));
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect(String((error as Error).message)).toContain(`falla forzada al auditar ${accion}`);
+      ganchos.fallarAlAuditar = null;
+      // Las previas no llevan intento: de este pedido queda solo el intento, sin resultado.
+      const nuevos = (await registrosDe(base, actorDe(quien))).filter(
+        (r) => r.accion !== aceptada || (r.despues as { intento?: number }).intento !== undefined,
+      );
+      expect(nuevos.map((r) => ({ accion: r.accion, despues: r.despues }))).toEqual([
+        { accion: iniciada, despues: { autoridad: autoridadCnrt } },
+      ]);
+      await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    }
+  });
+
+  it("REQ-PLA-003: un statement_timeout (57014) en un lote se propaga sin registrar el corte ni el resultado, y el intento cuenta", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(4);
+    const quien = usuario();
+    await llamadasPrevias(base, quien, llamadas - 1);
+    ganchos.antesDelLote = async (trx) => {
+      if (ganchos.lotes === 1) {
+        // Antes del lote 2: un lote que tarda más que el statement_timeout de la transacción.
+        await sql`set local statement_timeout = '50ms'`.execute(trx as Db);
+        await sql`select pg_sleep(2)`.execute(trx as Db);
+      }
+    };
+    const error = await rechazo(verificarParaTerceros(db, quien, {}, { lote: 1 }));
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ code: "57014" });
+    sinGanchos();
+    const registros = await registrosDe(base, actorDe(quien));
+    const nuevos = registros.filter(
+      (r) => r.accion !== aceptada || (r.despues as { intento?: number }).intento !== undefined,
+    );
+    expect(nuevos.map((r) => ({ accion: r.accion, despues: r.despues }))).toEqual([
+      { accion: iniciada, despues: { autoridad: autoridadCnrt } },
+    ]);
+    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+  });
+
+  it("REQ-PLA-003: un 57014 esperando el candado del tope se propaga sin intento y sin leer ningún lote", async () => {
+    sinGanchos();
+    const { base } = await baseConCadena(2);
+    const quien = usuario();
+    const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3, statement_timeout: 200 }));
+    abiertas.push({ cerrar: () => db.destroy() });
+    // Otro pedido del mismo actor (acá, otra conexión) retiene el candado del tope más que el statement_timeout.
+    const otro = await base.pool.connect();
+    try {
+      await otro.query("select pg_advisory_lock(hashtextextended($1, 0))", [
+        `auditoria.verificacion-para-terceros/${quien.id}`,
+      ]);
+      const error = await rechazo(verificarParaTerceros(db, quien, {}));
+      expect(error).toMatchObject({ code: "57014" });
+    } finally {
+      await otro.query("select pg_advisory_unlock_all()");
+      otro.release();
+    }
+    expect(ganchos.lotes).toBe(0);
+    expect(await registrosDe(base, actorDe(quien))).toEqual([]);
+  });
+
+  it("REQ-PLA-003: los intentos cortados, terminados o con error cuentan para el tope: el siguiente da 429", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(3);
+    const quien = usuario();
+    for (let i = 0; i < llamadas; i++) {
+      const caso = i % 3;
+      if (caso === 0) {
+        await expect(verificarParaTerceros(db, quien, {}, { plazo: vencido() })).rejects.toMatchObject({
+          estado: 503,
+        });
+      } else if (caso === 1) {
+        expect(await verificarParaTerceros(db, quien, {})).toMatchObject({ estado: "integra" });
+      } else {
+        ganchos.fallarAlAuditar = aceptada;
+        await expect(verificarParaTerceros(db, quien, {})).rejects.toThrow(/falla forzada/);
+        ganchos.fallarAlAuditar = null;
+      }
+    }
+    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    const acciones = (await registrosDe(base, actorDe(quien))).map((r) => r.accion);
+    expect(acciones.filter((a) => a === iniciada)).toHaveLength(llamadas);
+    expect(acciones.filter((a) => a === limitada)).toHaveLength(1);
+  });
+
+  it("REQ-PLA-003: dos procesos a una llamada del tope, en paralelo: uno registra su intento y el otro da 429", async () => {
+    sinGanchos();
+    const { base } = await baseConCadena(50);
+    const quien = usuario();
+    await llamadasPrevias(base, quien, llamadas - 1);
+    const copias: typeof import("./terceros.ts")[] = [];
+    for (let i = 0; i < 2; i++) {
+      vi.resetModules();
+      copias.push(await import("./terceros.ts"));
+    }
+    const resultados = await Promise.allSettled(
+      copias.map((copia, i) => {
+        const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
+        abiertas.push({ cerrar: () => db.destroy() });
+        // Una con el plazo vencido (corta) y otra que termina: gane la que gane, el intento cuenta.
+        return copia.verificarParaTerceros(db, quien, {}, { lote: 1, plazo: i === 0 ? vencido() : undefined });
+      }),
+    );
+    const estados = resultados.map((r) => (r.status === "fulfilled" ? 200 : (r.reason as { estado?: number }).estado));
+    expect(estados.filter((e) => e === 429)).toHaveLength(1);
+    expect(estados.filter((e) => e === 200 || e === 503)).toHaveLength(1);
+    const acciones = (await registrosDe(base, actorDe(quien))).map((r) => r.accion);
+    expect(acciones.filter((a) => a === iniciada)).toHaveLength(1);
+  });
+
+  it("REQ-PLA-003: los verificar-cadena sin referencia a un intento (anteriores a T1-269) siguen contando para el tope", async () => {
+    sinGanchos();
+    const { base, db } = await baseConCadena(2);
+    const quien = usuario();
+    await llamadasPrevias(base, quien, llamadas);
+    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    expect(ganchos.lotes).toBe(0);
+    const intentos = (await registrosDe(base, actorDe(quien))).filter((r) => r.accion === iniciada);
+    expect(intentos).toEqual([]);
+  });
+
+  it("REQ-PLA-003: dos procesos del mismo usuario por debajo del tope registran los dos su intento, pero recorren de a uno", async () => {
+    sinGanchos();
+    const { base } = await baseConCadena(5);
+    const quien = usuario();
+    const intentosDe = async () =>
+      (await registrosDe(base, actorDe(quien))).filter((r) => r.accion === iniciada).length;
+    const terminadosDe = async () =>
+      (await registrosDe(base, actorDe(quien))).filter((r) => r.accion === aceptada).length;
+    let recorridos = 0;
+    let terminadosAlEmpezarElSegundo: number | null = null;
+    ganchos.antesDelLote = async (_trx, cursor) => {
+      if (cursor !== null) return;
+      recorridos++;
+      if (recorridos === 1) {
+        // El primer recorrido no sigue hasta que el otro proceso confirmó su intento: el candado del tope ya se
+        // soltó, pero el del recorrido lo retiene este.
+        while ((await intentosDe()) < 2) await new Promise((listo) => setTimeout(listo, 10));
+      } else {
+        terminadosAlEmpezarElSegundo = await terminadosDe();
+      }
+    };
+    const copias: typeof import("./terceros.ts")[] = [];
+    for (let i = 0; i < 2; i++) {
+      vi.resetModules();
+      copias.push(await import("./terceros.ts"));
+    }
+    const resultados = await Promise.all(
+      copias.map((copia) => {
+        const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
+        abiertas.push({ cerrar: () => db.destroy() });
+        return copia.verificarParaTerceros(db, quien, {});
+      }),
+    );
+    for (const r of resultados) expect(r).toMatchObject({ estado: "integra" });
+    expect(recorridos).toBe(2);
+    // El segundo recorrido empezó cuando la transacción del primero ya había confirmado su resultado.
+    expect(terminadosAlEmpezarElSegundo).toBe(1);
+    expect(await intentosDe()).toBe(2);
   });
 });
