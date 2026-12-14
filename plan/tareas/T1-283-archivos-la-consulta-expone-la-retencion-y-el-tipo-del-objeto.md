@@ -24,12 +24,12 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 - **Retención mínima del almacén.** Quien consulta tiene que poder comparar `bloqueadoHasta` con la retención que `subir` habría puesto sin leer la configuración de `@crm/archivos` por su cuenta: `AlmacenS3` expone la retención configurada (por ejemplo `retencionDias`, de `ConfiguracionArchivos.retencionDias`) o una función pura del contrato (por ejemplo `retencionMinimaDesde(fecha)`) que devuelve la fecha mínima con el mismo redondeo al segundo que `subir` (línea 112). La tarea elige y lo documenta en el JSDoc.
 - **Tipo tal como lo guarda S3.** `tipo` sigue siendo el `ContentType` de la versión, sin normalizar; el JSDoc de `ArchivoConsultado` dice que es el que trae S3 (no el que `subir` validó) y que quien concilia lo compara con el de su intención.
 - Tests contra MinIO (con `REQ-PLA-008` en el título), en el bloque `consultar` de `src/almacen.test.ts` (línea 286):
-  - un archivo subido con `subir` da `modoBloqueo: "COMPLIANCE"` y el mismo `bloqueadoHasta` que devolvió `subir`, y un `modificadoEn` entre la hora de antes de la llamada truncada al segundo y la de después (MinIO corre en la misma máquina que el test; el test lo dice);
+  - un archivo subido con `subir` da `modoBloqueo: "COMPLIANCE"` y el mismo `bloqueadoHasta` que devolvió `subir`, y un `modificadoEn` entre la hora de antes de la llamada truncada al segundo menos un margen con nombre y la de después más ese margen (por ejemplo `MARGEN_DEL_RELOJ_DE_S3_MS`, unos segundos, con su porqué en el comentario: el `LastModified` lo pone el reloj del servidor S3, no el del proceso del test; con el MinIO que levanta `levantarS3DePrueba` en Docker son la misma máquina, pero con Docker Desktop o WSL2 el reloj de la VM puede correrse unos segundos respecto del anfitrión). Con un S3 externo (`ARCHIVOS_S3_ENDPOINT` en el entorno, `plataforma/archivos/src/pruebas.ts`, líneas 3 y 79 a 87) el desfase no tiene cota: el test lo dice en el comentario, y si el desfase supera el margen el test falla diciendo que el reloj del S3 externo está corrido (no se agranda el margen para que pase);
   - un objeto escrito directo con `PutObjectCommand` sobre una clave, con el metadato `sha256` correcto y **sin** retención, da `modoBloqueo: null` y `bloqueadoHasta: null`;
   - uno escrito directo con `ObjectLockMode: "GOVERNANCE"` da `"GOVERNANCE"` y su fecha;
   - uno escrito directo con otro `ContentType` (por ejemplo `application/octet-stream` sobre una clave `.jpg`) devuelve ese tipo tal cual;
   - una falla al leer la retención que no sea «sin retención» se propaga (por ejemplo, con un cliente sin permiso o un doble del `S3Client` que da 403), no da `null`.
-- El `toEqual` de `consultar` (`src/almacen.test.ts`, líneas 293 a 299) suma los tres campos nuevos (`modoBloqueo`, `bloqueadoHasta` y `modificadoEn`, este con el rango del punto anterior): queda más estricto, no más débil; la PR lo explica. Ningún otro test se afloja.
+- El `toEqual` de `consultar` (`src/almacen.test.ts`, líneas 293 a 299) suma los tres campos nuevos (`modoBloqueo`, `bloqueadoHasta` y `modificadoEn`, este con el rango y el margen del punto anterior): queda más estricto, no más débil; la PR lo explica. Ningún otro test se afloja.
 - `pnpm verificar` pasa.
 
 ## Fuentes
@@ -38,6 +38,7 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 - ADR 0002 (almacén con bloqueo COMPLIANCE); técnico 17.2.2 y anexo IV 7; Notas de T1-205 («Límites conocidos»).
 - `origin/desarrollo` (`56a085b`; `plataforma/archivos` sin cambios desde `6bbbe04`): `plataforma/archivos/src/almacen.ts` (líneas 33 a 41, 112 a 130 y 172 a 188), `src/s3.ts` (`cabeceraDelObjeto`, 33 a 57; `asegurarBucketConBloqueo`, 63 a 81) y `src/almacen.test.ts` (líneas 286 a 299; `GetObjectRetentionCommand` ya se usa en las líneas 101 y 158).
 - `origin/desarrollo` (`139e0eb`, la #294 integrada; el código de bienes es el de `ce7e262`): `modulos/bienes/src/aplicacion/conciliacionDeFotos.ts` (`buscarEnElAlmacen`, líneas 88 a 115).
+- Revisión de la PR #300 (T1-216), sesión del 2026-12-14, detalle: el margen del reloj en el test de `modificadoEn`. `origin/desarrollo` (`56a085b`): `plataforma/archivos/src/pruebas.ts` (`ARCHIVOS_S3_ENDPOINT`, líneas 3 y 79 a 87).
 
 ## Notas
 
@@ -46,4 +47,5 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 - **Lo consume bienes después:** comparar el modo, la fecha de retención contra `modificadoEn` y el tipo con la intención y decidir el estado de la foto es de `modulos/bienes`, en T1-285. Esta tarea no toca `modulos/bienes`.
 - Si se lee la retención con `GetObjectRetention`, la credencial de quien concilia (el worker) necesita `s3:GetObjectRetention`. Es configuración del despliegue (IAM), no de esta tarea: ya está en la fila «Política IAM» de la sección c de `plan/handoff-cierre.md`; si la tarea lee la retención de otra forma, la PR corrige esa fila.
 - `modificadoEn` se sumó el 2026-12-14 por la revisión de la PR de plan #298 (hallazgo medio): la primera versión de T1-285 medía la retención desde `registrada_en` de bienes, que usa otro reloj que el almacén.
+- El margen del reloj en el test de `modificadoEn` se sumó el 2026-12-14 por la revisión de la PR #300 (detalle de la sesión): el rango estricto antes y después de la subida fallaba con un S3 externo o con el reloj de la VM de Docker Desktop o WSL2.
 - Un `DeleteObject` sin `VersionId` sigue dejando la marca de borrado y `consultar` sigue dando `null` (sin cambios).
