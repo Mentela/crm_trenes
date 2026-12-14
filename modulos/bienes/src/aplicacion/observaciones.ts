@@ -89,16 +89,13 @@ export type FiltroDeObservaciones = {
 };
 
 const TIPO = "Observacion";
-const recurso = (id: string) => `bienes.observacion/${id}`;
+/** El recurso de una observación en la auditoría. */
+export const recursoDeObservacion = (id: string) => `bienes.observacion/${id}`;
+const recurso = recursoDeObservacion;
 
-/**
- * Toma el candado del informe inicial de la empresa y la línea y dice si ya se cerró. El cierre toma el mismo candado:
- * una observación y el cierre de su línea no se cruzan (contrato 6.3.5).
- */
-export async function candadoDelInforme(trx: Trx, empresa: string, linea: string): Promise<boolean> {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${`bienes.informe-conjunto/${empresa}/${linea}`}, 0))`.execute(
-    trx,
-  );
+const claveDelCandado = (empresa: string, linea: string) => `bienes.informe-conjunto/${empresa}/${linea}`;
+
+async function informeCerrado(trx: Trx, empresa: string, linea: string): Promise<boolean> {
   const cerrado = await trx
     .selectFrom("bienes.informes_conjuntos")
     .select("id")
@@ -106,6 +103,27 @@ export async function candadoDelInforme(trx: Trx, empresa: string, linea: string
     .where("linea", "=", linea)
     .executeTakeFirst();
   return cerrado !== undefined;
+}
+
+/**
+ * Toma el candado del informe inicial de la empresa y la línea y dice si ya se cerró. El cierre toma el mismo candado:
+ * una observación y el cierre de su línea no se cruzan (contrato 6.3.5).
+ */
+export async function candadoDelInforme(trx: Trx, empresa: string, linea: string): Promise<boolean> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${claveDelCandado(empresa, linea)}, 0))`.execute(trx);
+  return informeCerrado(trx, empresa, linea);
+}
+
+/**
+ * Como `candadoDelInforme`, sin esperar (T1-206): `null` si otra transacción tiene el candado (un cierre o una carga de
+ * fotos de la línea en curso). La conciliación ya tiene la fila de la foto bloqueada; esperar el candado con ella
+ * tomada podría trabarse con un reintento que tiene el candado y espera esa fila.
+ */
+export async function candadoDelInformeSinEsperar(trx: Trx, empresa: string, linea: string): Promise<boolean | null> {
+  const { rows } = await sql<{ tomado: boolean }>`
+    select pg_try_advisory_xact_lock(hashtextextended(${claveDelCandado(empresa, linea)}, 0)) as tomado`.execute(trx);
+  if (!rows[0]?.tomado) return null;
+  return informeCerrado(trx, empresa, linea);
 }
 
 /** Las observaciones con sus fotos (en el orden en que se cargaron), en orden de id. */
@@ -177,9 +195,11 @@ export async function observacionesDeBienes(
   );
 }
 
-const sinRegistro = ({ id: _, registradaPor: __, registradaEn: ___, ...foto }: FotoGuardada) => foto;
+/** Una foto como sale en los eventos: sin el id ni el registro. */
+export const sinRegistro = ({ id: _, registradaPor: __, registradaEn: ___, ...foto }: FotoGuardada) => foto;
 
-const publicada = (o: Observacion, autor: string): DatosObservacion => ({
+/** Una observación como sale en los eventos `observacion-*`, con quien la escribe. */
+export const publicada = (o: Observacion, autor: string): DatosObservacion => ({
   observacionId: o.id,
   bienId: o.bienId,
   empresaId: o.empresaId,
@@ -327,13 +347,17 @@ async function lineaDelInformeCerrado(trx: Trx, bien: BienDeReferencia): Promise
 /**
  * Contrato 6.3.5: un bien que entró a un informe cerrado ya tuvo su única oportunidad, cualquiera sea su línea o su
  * clase de hoy (T1-133); si no entró, tiene que ser transferido y el informe inicial de su línea actual seguir abierto.
+ * `cerrado`: si el informe de la línea actual del bien está cerrado, leído con su candado tomado.
  */
-async function exigirObservable(trx: Trx, bien: BienDeReferencia): Promise<void> {
-  const cerrado = await candadoDelInforme(trx, bien.empresaId, bien.linea);
+export async function exigirObservableConCandado(trx: Trx, bien: BienDeReferencia, cerrado: boolean): Promise<void> {
   const lineaDelInforme = await lineaDelInformeCerrado(trx, bien);
   if (lineaDelInforme !== null) exigirInformeAbierto(true, lineaDelInforme);
   exigirBienTransferido(bien.clase, bien.id);
   exigirInformeAbierto(cerrado, bien.linea);
+}
+
+async function exigirObservable(trx: Trx, bien: BienDeReferencia): Promise<void> {
+  await exigirObservableConCandado(trx, bien, await candadoDelInforme(trx, bien.empresaId, bien.linea));
 }
 
 /**
@@ -568,8 +592,14 @@ export async function agregarFotos(
 }
 
 /**
- * T1-204: reusa las intenciones pendientes que el pedido reenvía (ya bloqueadas): adelanta su último intento a `ahora`
- * antes de soltar el candado y subir, así la conciliación (T1-206) no las toma, y audita el reintento.
+ * T1-204: reusa las intenciones pendientes que el pedido reenvía (ya bloqueadas): adelanta su último intento antes de
+ * soltar el candado y subir, así la conciliación (T1-206) no las toma, y audita el reintento.
+ *
+ * T1-206 (revisión de la PR #286): la marca pasa a `greatest(intentada_en + 1 ms, ahora)`, que avanza siempre, aun si
+ * el reloj de este proceso va atrasado respecto del que dejó la marca (la base exige que avance estrictamente, migración
+ * 0011). Así el reintento nunca sigue con una marca vieja que la conciliación tomaría como abandonada. Si alguna fila ya
+ * no está pendiente (no debería: están bloqueadas), 409 sin auditar ni subir: la auditoría del reintento se escribe solo
+ * cuando la marca avanzó.
  */
 async function reintentarIntenciones(
   trx: Trx,
@@ -584,18 +614,19 @@ async function reintentarIntenciones(
     return archivo ? [{ ...archivo, id: pendiente.id, clave: pendiente.clave }] : [];
   });
   if (cargas.length === 0) return [];
-  await trx
+  const adelantadas = await trx
     .updateTable("bienes.fotos_de_observacion")
-    .set({ intentada_en: ahora })
+    .set({ intentada_en: sql<Date>`greatest(intentada_en + interval '1 millisecond', ${ahora}::timestamptz)` })
     .where(
       "id",
       "in",
       cargas.map((c) => c.id),
     )
     .where("estado", "=", "pendiente")
-    // Solo hacia adelante (lo exige la base): si la marca ya es de ahora o posterior, queda como está.
-    .where("intentada_en", "<", ahora)
-    .execute();
+    .executeTakeFirst();
+  if (adelantadas.numUpdatedRows !== BigInt(cargas.length)) {
+    throw conflicto("Una foto que se reintenta ya no está pendiente");
+  }
   await auditar<TablasDeBienes>(trx, {
     actor: actorDe(usuario),
     accion: "reintentar-carga-de-fotos",
