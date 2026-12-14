@@ -3,7 +3,7 @@ id: T1-217
 titulo: Bienes: marca y conciliación de los PDF huérfanos del acta del inventario inicial y de sus comunicaciones
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-167, T1-205, T1-206]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -38,3 +38,16 @@ Seguimiento bajo de la revisión de la PR #223 (T1-167, `88ef35c`), sesión del 
 - Creada por T1-209 (2026-12-02). Humana: depende de T1-167, T1-205 y T1-206 (humanas; T1-206 porque trae `conciliarFotosPendientes` y la tarea programada de `src/worker.ts` que esta imita; ninguna automática depende de una humana, T0-30 inst. 9 y ADR 0012) y marca evidencia del acta del inventario inicial, que tiene efecto legal.
 - Toca `src/worker.ts`, que trae T1-206: suma su fábrica junto a la de las fotos.
 - El registro de la tarea en el worker es T1-218 (`apps/worker`).
+
+### Plan y lo hecho (2026-12-14)
+
+1. Migración `modulos/bienes/db/migraciones/0012-intenciones-de-los-pdf-del-acta.sql` (la siguiente a la 0011 de T1-204, ya integrada): tabla `bienes.intenciones_de_pdf_del_acta` (inventario, empresa, línea, tipo `acta` o `constancia-de-envio`, el acta o la comunicación que la va a nombrar, clave única, huella, tamaño, quién y cuándo, `estado`). Nace `pendiente` (trigger `intencion_de_pdf_nace_pendiente`); su único cambio es pasar a `asentada`, `huerfana` o `fallida` (trigger `intencion_de_pdf_se_concilia`); `rechazar_borrado` y `rechazar_truncate`; `crm_app` con `select`, `insert` y `update`.
+2. `src/aplicacion/intencionesDePdfDelActa.ts`: `registrarIntencionDePdf` (transacción corta antes de subir, auditada como `registrar-intencion-de-pdf` sobre `bienes.pdf-del-acta/<id>`, no sobre el inventario: el cruce de la verificación no la ve) y `asentarIntencionDePdf` (en la transacción del acta o la comunicación, con la fila bloqueada; si la conciliación ya la marcó, 409 y no se registra nada). `cargarActaDelInventarioInicial` y `registrarComunicacionDeLaHuella` las usan.
+3. `src/aplicacion/conciliacionDePdfsDelActa.ts`: `conciliarPdfsDelActa(deps)` con el patrón de `conciliarFotosPendientes`: una intención por transacción (`for update skip locked`), las `pendiente` registradas hace más de `ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS` (1 h, con su motivo), lote de 500, `almacen.consultar`: huérfana (archivo y ninguna fila; la auditoría guarda versión y huella encontradas), asentada (una fila la nombra), fallida (no está), pendiente ante un error del almacén (log sin contenido). Un objeto sin el metadato de la huella (`archivo-sin-huella`) cuenta como presente, sin versión ni huella. Actor `sistema:bienes.conciliar-pdfs-del-acta`.
+4. `src/worker.ts`: `crearTareaDeConciliarPdfsDelActa({ almacen, reloj? })` (`bienes.conciliar-pdfs-del-acta`, minuto 37, `America/Argentina/Buenos_Aires`; `ConfiguracionInvalida` sin `consultar`). El registro en `apps/worker` sigue siendo T1-218.
+5. `SPEC.md`: los estados de la intención, la conciliación y la tabla.
+6. Tests (`REQ-BIE-006`, PostgreSQL y MinIO reales): `src/aplicacion/conciliacionDePdfsDelActa.test.ts` (dos cargas del acta a la vez con una barrera en `subir`: una asentada y otra que la conciliación marca huérfana; una más nueva que la antigüedad no se toca; fallida; asentada por la conciliación; error del almacén; dos corridas en paralelo; la verificación sigue `integro`; la fábrica sin `consultar`), y en `src/db/migraciones.test.ts` las transiciones, la clave única y el borrado; la lista exhaustiva de columnas `empresa_id`/`linea` suma la tabla nueva.
+
+Verificación: `pnpm verificar` en verde (lint, tipos, límites, trazabilidad y 452 archivos / 4711 tests). Sin pantallas: sin e2e.
+
+Revisión: en esta sesión no había herramienta para lanzar subagentes; la revisión de código y seguridad se hizo en la misma sesión con los roles de `revisor-codigo` y `revisor-seguridad`, sin hallazgos críticos ni altos. Límite conocido: las búsquedas por clave en `actas_de_inventario_inicial` y `comunicaciones_de_la_huella` no tienen índice (son tablas chicas: un acta por inventario y hasta 30 comunicaciones). REQ-BIE-006 ya estaba `hecho`.

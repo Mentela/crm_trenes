@@ -9,6 +9,10 @@ type Fija<T> = ColumnType<T, T, never>;
  * encuentra que el archivo no llegó (no ocupa la huella ni el tope).
  */
 export type EstadoDeFoto = "pendiente" | "guardada" | "fallida";
+/** T1-217: el PDF del acta del inventario inicial o la constancia de envío de una comunicación de su huella. */
+export type TipoDePdfDelActa = "acta" | "constancia-de-envio";
+/** T1-217: `pendiente` hasta que la transacción del acta la asienta o la conciliación la marca. */
+export type EstadoDeIntencionDePdf = "pendiente" | "asentada" | "huerfana" | "fallida";
 type Instante = ColumnType<Date, Date | string, Date | string>;
 /** Se escribe solo en el alta (puede faltar) y nunca en un UPDATE: el origen en los anexos (REQ-BIE-002). */
 type DelAlta<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -235,6 +239,24 @@ export type TablasDeBienes = {
     registrada_en: Fija<Date | string>;
     auditoria_secuencia: ColumnType<string, number, never>;
     auditoria_huella: Fija<string>;
+  };
+  /**
+   * T1-217 (REQ-BIE-006; ADR 0002): la intención de cada PDF del acta y de sus comunicaciones, registrada antes de
+   * subirlo. Nace `pendiente`; su único cambio es pasar a `asentada`, `huerfana` o `fallida` (trigger).
+   */
+  "bienes.intenciones_de_pdf_del_acta": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    tipo: Fija<TipoDePdfDelActa>;
+    documento_id: Fija<string>;
+    archivo_clave: Fija<string>;
+    huella: Fija<string>;
+    tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDeIntencionDePdf, EstadoDeIntencionDePdf | undefined, EstadoDeIntencionDePdf>;
   };
   /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
   "bienes.reclamos_de_la_ac": {

@@ -48,6 +48,7 @@ import {
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
+import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
 
 export type { ArchivoGuardadoDelActa, PdfNuevo, RegistroEncadenado } from "./evidencias.ts";
 
@@ -275,11 +276,23 @@ export async function cargarActaDelInventarioInicial(
   const id = nuevoId("aii");
   const clave = `bienes/${inventario.empresaId}/inventarios-iniciales/${inventarioId}/actas/${id}.pdf`;
   validarClaveComun(clave);
+  // T1-217: antes de subir, la intención del PDF queda en la base; si la transacción de abajo falla (por ejemplo, otra
+  // carga a la par ganó el candado), la conciliación marca el archivo huérfano (ADR 0002: no se borra).
+  const intencionId = await registrarIntencionDePdf(deps.db, {
+    inventario,
+    tipo: "acta",
+    documentoId: id,
+    clave,
+    pdf,
+    registradaPor: actorDe(usuario),
+    registradaEn: ahoraDe(deps),
+  });
   const archivo = await subirPdf(almacen, clave, pdf);
 
   return enTransaccion(deps.db, async (trx) => {
     await candadoDelActa(trx, inventarioId);
     if ((await pruebasDelInventario(trx, inventarioId)).acta) throw yaCargada(inventarioId);
+    await asentarIntencionDePdf(trx, intencionId);
     const cargadaPor = actorDe(usuario);
     const cargadaEn = instante(ahoraDe(deps));
     const registro = await auditar<TablasDeBienes>(trx, {
@@ -367,6 +380,16 @@ export async function registrarComunicacionDeLaHuella(
   const id = nuevoId("chi");
   const clave = `bienes/${inventario.empresaId}/inventarios-iniciales/${inventarioId}/comunicaciones/${id}.pdf`;
   validarClaveComun(clave);
+  // T1-217: la intención antes de subir, como en la carga del acta.
+  const intencionId = await registrarIntencionDePdf(deps.db, {
+    inventario,
+    tipo: "constancia-de-envio",
+    documentoId: id,
+    clave,
+    pdf,
+    registradaPor: actorDe(usuario),
+    registradaEn: ahoraDe(deps),
+  });
   const constanciaDeEnvio = await subirPdf(almacen, clave, pdf);
 
   return enTransaccion(deps.db, async (trx) => {
@@ -378,6 +401,7 @@ export async function registrarComunicacionDeLaHuella(
       .where("inventario_id", "=", inventarioId)
       .executeTakeFirstOrThrow();
     exigirLugarParaComunicar(inventarioId, Number(n));
+    await asentarIntencionDePdf(trx, intencionId);
     const registradaPor = actorDe(usuario);
     const registradaEn = instante(ahoraDe(deps));
     const comunicada = {
