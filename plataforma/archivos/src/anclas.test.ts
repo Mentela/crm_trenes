@@ -299,6 +299,53 @@ describe("leer", () => {
     expect((error as ErrorDeDominio).codigo).toBe("ancla-demasiado-grande");
   });
 
+  it("REQ-PLA-003: sin Content-Length, corta el cuerpo al pasar el tope y no lo junta entero", async () => {
+    const Key = claveDeAncla(32);
+    const grande = await admin.send(new PutObjectCommand({ Bucket, Key, Body: Buffer.alloc(1024 * 1024, 0x20) }));
+    // Un servidor o un proxy que responde sin Content-Length: el único corte que queda es el de los trozos.
+    const cliente = crearClienteS3(config);
+    let entregados = 0;
+    cliente.middlewareStack.add(
+      (siguiente) => async (argumentos) => {
+        const resultado = await siguiente(argumentos);
+        const salida = resultado.output as { ContentLength?: number; Body?: AsyncIterable<Uint8Array> };
+        if (salida.Body) {
+          const original = salida.Body;
+          salida.ContentLength = undefined;
+          salida.Body = (async function* () {
+            for await (const trozo of original) {
+              // De a 64 bytes, para que el tope se pase a mitad del flujo.
+              for (let i = 0; i < trozo.length; i += 64) {
+                entregados += Math.min(64, trozo.length - i);
+                yield trozo.subarray(i, i + 64);
+              }
+            }
+          })();
+        }
+        return resultado;
+      },
+      { step: "initialize", name: "sinContentLength" },
+    );
+
+    const error = await errorDe(
+      crearAlmacenDeAnclas(config, { cliente }).leer({ clave: Key, version: grande.VersionId ?? "" }),
+    );
+
+    expect((error as ErrorDeDominio).codigo).toBe("ancla-demasiado-grande");
+    expect(entregados).toBeLessThanOrEqual(TAMANO_MAXIMO_DE_ANCLA + 64);
+  });
+
+  it("REQ-PLA-003: leer el VersionId de una marca de borrado da no-encontrado, no el 405 crudo de S3", async () => {
+    const Key = claveDeAncla(33);
+    await admin.send(new PutObjectCommand({ Bucket, Key, Body: '{"v":1}' }));
+    const marca = await admin.send(new DeleteObjectCommand({ Bucket, Key }));
+
+    const error = await errorDe(anclas.leer({ clave: Key, version: marca.VersionId ?? "" }));
+
+    expect(marca.DeleteMarker).toBe(true);
+    expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
+  });
+
   it.each([
     "auditoria/anclas/007.json",
     "auditoria/anclas/-1.json",
@@ -325,6 +372,19 @@ describe("leer", () => {
 });
 
 describe("operaciones de S3", () => {
+  it("REQ-PLA-003: listar se corta si el servidor repite el marcador sin avanzar", async () => {
+    let pedidos = 0;
+    const cliente = {
+      send: async () => {
+        pedidos += 1;
+        return { IsTruncated: true, NextKeyMarker: claveDeAncla(1), NextVersionIdMarker: "v1", Versions: [] };
+      },
+    } as unknown as S3Client;
+
+    await expect(crearAlmacenDeAnclas(config, { cliente }).listar()).rejects.toThrow(/sin avanzar/);
+    expect(pedidos).toBe(2);
+  });
+
   it("REQ-PLA-003: el almacén solo manda ListObjectVersions, GetObject y PutObject: nunca prepara el bucket", async () => {
     const { cliente, comandos } = clienteQueRegistra();
     const almacen = crearAlmacenDeAnclas(config, { cliente });

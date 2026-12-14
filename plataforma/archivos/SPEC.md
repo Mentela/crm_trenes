@@ -40,7 +40,8 @@ El almacén **no crea ni prepara el bucket**: no manda HeadBucket, CreateBucket 
 | `publicar` de una clave que ya existe (412 de S3, o 409 `ConditionalRequestConflict` con otra escritura de la misma clave en curso; no deja segunda versión). Si el SDK reintenta un PutObject que ya había llegado, el reintento también da esto: quien publica (T1-290) lo trata como «ya publicada», no como éxito. | 409 | `ancla-ya-publicada` |
 | `leer` de una clave fuera del prefijo o no canónica (sin llamar a S3) | 400 | `clave-de-ancla-invalida` |
 | `leer` con versión vacía | 400 | `version-invalida` |
-| `leer` de una versión que no existe | 404 | `no-encontrado` |
+| `leer` de una versión que no existe, o del `VersionId` de una marca de borrado (S3 da 405; `@crm/auditoria` no debería leer las marcas: son manipulación) | 404 | `no-encontrado` |
+| `listar` cuando el servidor repite el marcador de la página sin avanzar | se propaga (`Error` sin código) | — |
 | `leer` de un objeto mayor que el tope | 500 | `ancla-demasiado-grande` |
 | `publicar` en un bucket sin bloqueo de objetos (S3 rechaza los encabezados de bloqueo; no deja objeto) | se propaga (400 `InvalidRequest` de S3) | — |
 

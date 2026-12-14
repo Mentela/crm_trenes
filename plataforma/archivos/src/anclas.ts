@@ -240,10 +240,16 @@ export function crearAlmacenDeAnclas(
         if (!pagina.NextKeyMarker && !pagina.NextVersionIdMarker) {
           throw new Error(`El bucket ${Bucket} cortó el listado sin decir dónde seguir`);
         }
-        marcador = {
+        const siguiente = {
           ...(pagina.NextKeyMarker ? { KeyMarker: pagina.NextKeyMarker } : {}),
           ...(pagina.NextVersionIdMarker ? { VersionIdMarker: pagina.NextVersionIdMarker } : {}),
         };
+        // Un servidor que repite el mismo marcador dejaría el listado en un bucle sin fin (y sin plazo, si
+        // quien llama no pasó `signal`): se corta en lugar de seguir pidiendo la misma página.
+        if (siguiente.KeyMarker === marcador.KeyMarker && siguiente.VersionIdMarker === marcador.VersionIdMarker) {
+          throw new Error(`El bucket ${Bucket} repitió el marcador del listado sin avanzar`);
+        }
+        marcador = siguiente;
       }
     },
 
@@ -255,7 +261,9 @@ export function crearAlmacenDeAnclas(
       const respuesta = await s3
         .send(new GetObjectCommand({ Bucket, Key: clave, VersionId: version }), { abortSignal: signal })
         .catch((error: unknown) => {
-          if (estadoHttp(error) === 404) throw noEncontrado("Anclaje", `${clave}@${version}`);
+          // 405: el VersionId es de una marca de borrado (no tiene contenido); para quien lee, no hay anclaje ahí.
+          const estado = estadoHttp(error);
+          if (estado === 404 || estado === 405) throw noEncontrado("Anclaje", `${clave}@${version}`);
           throw error;
         });
       const cuerpo = respuesta.Body as AsyncIterable<Uint8Array> & { destroy?: () => void };
