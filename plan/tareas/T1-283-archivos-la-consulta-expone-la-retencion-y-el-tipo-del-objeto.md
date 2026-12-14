@@ -1,6 +1,6 @@
 ---
 id: T1-283
-titulo: Archivos: la consulta de una clave expone el modo y la fecha de retención del objeto y su tipo, para que quien concilia no acepte un objeto sin COMPLIANCE
+titulo: Archivos: la consulta de una clave expone el modo y la fecha de retención del objeto, su fecha de escritura en S3 y su tipo, para que quien concilia no acepte un objeto sin COMPLIANCE
 etapa: 1
 modulo: plataforma/archivos
 estado: lista
@@ -20,15 +20,16 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 ## Criterio de aceptación
 
 - **Retención en la consulta.** `ArchivoConsultado` suma `modoBloqueo: "COMPLIANCE" | "GOVERNANCE" | null` y `bloqueadoHasta: Date | null` de la versión devuelta (`null` en los dos cuando el objeto no tiene retención). Se leen de forma que **«sin retención» no se confunda con «sin permiso para leerla»**: `HeadObject` omite `ObjectLockMode` y `ObjectLockRetainUntilDate` cuando la credencial no tiene `s3:GetObjectRetention`, igual que para un objeto sin retención. Por eso se piden con `GetObjectRetention` sobre la versión (`VersionId` de la cabecera): el código con que S3 y MinIO dicen que la versión no tiene retención (`NoSuchObjectLockConfiguration`; confirmarlo contra MinIO en el test) da `null`, y cualquier otra falla (403, red) se propaga como hoy, para que quien concilia la trate como un error del almacén y no como un objeto sin retención. Si la tarea elige leerlos de `HeadObject`, tiene que documentar y probar cómo distingue los dos casos.
+- **Fecha de escritura según S3.** `ArchivoConsultado` suma `modificadoEn: Date`, el `LastModified` que devuelve `HeadObject` para esa versión (la hora del servidor S3 al guardarla, con precisión de segundo, truncada). Es la referencia con la que quien concilia mide la retención (T1-285): la pone S3 y no la puede elegir quien escribe directo en la clave, y es el mismo reloj con el que S3 hace cumplir `ObjectLockRetainUntilDate`. No se usa la hora de registro de quien llama (por ejemplo `registrada_en` de bienes): la pone otro reloj, y un desfase entre los dos dejaría una foto legítima `fallida` para siempre. El JSDoc lo dice. Si la cabecera viene sin `LastModified` (no debería con S3 ni con MinIO), `consultar` lanza un error del almacén, no devuelve una fecha inventada.
 - **Retención mínima del almacén.** Quien consulta tiene que poder comparar `bloqueadoHasta` con la retención que `subir` habría puesto sin leer la configuración de `@crm/archivos` por su cuenta: `AlmacenS3` expone la retención configurada (por ejemplo `retencionDias`, de `ConfiguracionArchivos.retencionDias`) o una función pura del contrato (por ejemplo `retencionMinimaDesde(fecha)`) que devuelve la fecha mínima con el mismo redondeo al segundo que `subir` (línea 112). La tarea elige y lo documenta en el JSDoc.
 - **Tipo tal como lo guarda S3.** `tipo` sigue siendo el `ContentType` de la versión, sin normalizar; el JSDoc de `ArchivoConsultado` dice que es el que trae S3 (no el que `subir` validó) y que quien concilia lo compara con el de su intención.
 - Tests contra MinIO (con `REQ-PLA-008` en el título), en el bloque `consultar` de `src/almacen.test.ts` (línea 286):
-  - un archivo subido con `subir` da `modoBloqueo: "COMPLIANCE"` y el mismo `bloqueadoHasta` que devolvió `subir`;
+  - un archivo subido con `subir` da `modoBloqueo: "COMPLIANCE"` y el mismo `bloqueadoHasta` que devolvió `subir`, y un `modificadoEn` entre la hora de antes de la llamada truncada al segundo y la de después (MinIO corre en la misma máquina que el test; el test lo dice);
   - un objeto escrito directo con `PutObjectCommand` sobre una clave, con el metadato `sha256` correcto y **sin** retención, da `modoBloqueo: null` y `bloqueadoHasta: null`;
   - uno escrito directo con `ObjectLockMode: "GOVERNANCE"` da `"GOVERNANCE"` y su fecha;
   - uno escrito directo con otro `ContentType` (por ejemplo `application/octet-stream` sobre una clave `.jpg`) devuelve ese tipo tal cual;
   - una falla al leer la retención que no sea «sin retención» se propaga (por ejemplo, con un cliente sin permiso o un doble del `S3Client` que da 403), no da `null`.
-- El `toEqual` de `consultar` (`src/almacen.test.ts`, líneas 293 a 299) suma los dos campos nuevos: queda más estricto, no más débil; la PR lo explica. Ningún otro test se afloja.
+- El `toEqual` de `consultar` (`src/almacen.test.ts`, líneas 293 a 299) suma los tres campos nuevos (`modoBloqueo`, `bloqueadoHasta` y `modificadoEn`, este con el rango del punto anterior): queda más estricto, no más débil; la PR lo explica. Ningún otro test se afloja.
 - `pnpm verificar` pasa.
 
 ## Fuentes
@@ -42,6 +43,7 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 
 - Creada el 2026-12-14 por [T1-282](T1-282-plan-seguimientos-de-la-revision-de-294-295-y-297.md). T1-205 ya está hecha, por eso es tarea nueva y no un ajuste de su criterio.
 - **Humana:** `plataforma/archivos` guarda evidencias inalterables (ADR 0002) y está entre las zonas marcadas de `docs/automatizacion.md` («Decisiones humanas»). Ninguna tarea automática depende de ella (instrucción 9 de T0-30).
-- **Lo consume bienes después:** comparar el modo, la fecha y el tipo con la intención y decidir el estado de la foto es de `modulos/bienes`, en T1-285. Esta tarea no toca `modulos/bienes`.
+- **Lo consume bienes después:** comparar el modo, la fecha de retención contra `modificadoEn` y el tipo con la intención y decidir el estado de la foto es de `modulos/bienes`, en T1-285. Esta tarea no toca `modulos/bienes`.
 - Si se lee la retención con `GetObjectRetention`, la credencial de quien concilia (el worker) necesita `s3:GetObjectRetention`. Es configuración del despliegue (IAM), no de esta tarea: ya está en la fila «Política IAM» de la sección c de `plan/handoff-cierre.md`; si la tarea lee la retención de otra forma, la PR corrige esa fila.
+- `modificadoEn` se sumó el 2026-12-14 por la revisión de la PR de plan #298 (hallazgo medio): la primera versión de T1-285 medía la retención desde `registrada_en` de bienes, que usa otro reloj que el almacén.
 - Un `DeleteObject` sin `VersionId` sigue dejando la marca de borrado y `consultar` sigue dando `null` (sin cambios).
