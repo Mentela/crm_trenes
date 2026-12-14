@@ -1,0 +1,37 @@
+// `contraElAlmacen` (T1-216): lo que el almacén dice del archivo es un problema que la verificación informa; lo que no
+// dice nada del archivo (sin conexión) sigue siendo un error. El almacén es uno de prueba que solo falla al leer: el
+// real valida la clave con `validarClaveComun`, que es lo que se usa acá para reproducir sus errores.
+import { type Almacen, validarClaveComun } from "@crm/archivos";
+import { describe, expect, it } from "vitest";
+import { contraElAlmacen } from "./evidencias.ts";
+
+const almacenQue = (leer: Almacen["leer"]): Almacen => ({
+  prepararBucket: async () => {},
+  subir: async () => {
+    throw new Error("no se sube nada");
+  },
+  leer,
+  urlFirmada: async () => "",
+});
+
+const archivo = (clave: string) => ({ clave, version: "v1", huella: "a".repeat(64), tamano: 10 });
+
+describe("contraElAlmacen", () => {
+  it("REQ-BIE-006: una clave inválida o de otro almacén en la fila es un problema del archivo, no un error del servidor", async () => {
+    const almacen = almacenQue(async ({ clave }) => {
+      validarClaveComun(clave);
+      throw new Error("no debería llegar acá");
+    });
+    for (const clave of ["Bienes/../Acta Firmada.pdf", "exportaciones/bienes/acta.pdf"]) {
+      expect(await contraElAlmacen(almacen, archivo(clave))).toEqual(expect.stringContaining(clave));
+    }
+  });
+
+  it("REQ-BIE-006: un error del almacén que no dice nada del archivo (sin conexión) se relanza", async () => {
+    const sinConexion = new Error("connect ECONNREFUSED 127.0.0.1:9000");
+    const almacen = almacenQue(async () => {
+      throw sinConexion;
+    });
+    await expect(contraElAlmacen(almacen, archivo("bienes/acta.pdf"))).rejects.toBe(sinConexion);
+  });
+});

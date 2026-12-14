@@ -38,6 +38,8 @@ import {
   type ActaDelInventario,
   type Comprobacion,
   type ComunicacionDeLaHuella,
+  candadoDelActa,
+  type FilaContraElCongelamiento,
   leerArchivos,
   pruebaDelInventario,
   pruebasDelInventario,
@@ -361,11 +363,53 @@ export async function leerInventarioInicial(
 }
 
 /**
+ * Cómo se nombra, en el detalle de la verificación, cada dato del registro del congelamiento que repite una columna de
+ * la fila. `finDeLaLineaDeBase` no es columna: se recalcula desde `fecha_del_acta` con `finDeLaLineaDeBase`.
+ */
+const COLUMNAS_DEL_CONGELAMIENTO = {
+  empresaId: "empresa_id",
+  linea: "linea",
+  informeConjuntoId: "informe_conjunto_id",
+  fechaDelActa: "fecha_del_acta",
+  referenciaDelActa: "referencia_del_acta",
+  finDeLaLineaDeBase: "finDeLaLineaDeBase (de fecha_del_acta)",
+  bienes: "bienes",
+  enDiscrepancia: "en_discrepancia",
+  congeladoPor: "congelado_por",
+  congeladoEn: "congelado_en",
+} as const;
+
+/**
+ * Lo que el registro del congelamiento tiene que decir de las columnas de la fila, además de la huella del contenido.
+ * Contrato 5.4.2: el inventario que acompaña el Acta de TdP es uno y no cambia. Contrato 9.6.7: la fecha del acta abre
+ * la ventana de dos años de la línea de base; reescribir `fecha_del_acta` (saltando el trigger de la fila) la corre sin
+ * tocar el contenido ni su huella, así que la columna se compara contra el registro, y el fin de la línea de base se
+ * recalcula desde la fecha de la fila con la misma función con que se guardó.
+ */
+function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): FilaContraElCongelamiento {
+  const esperado: Record<keyof typeof COLUMNAS_DEL_CONGELAMIENTO, unknown> = {
+    empresaId: inventario.empresaId,
+    linea: inventario.linea,
+    informeConjuntoId: inventario.informeConjuntoId,
+    fechaDelActa: inventario.fechaDelActa,
+    referenciaDelActa: inventario.referenciaDelActa,
+    finDeLaLineaDeBase: finDeLaLineaDeBase(inventario.fechaDelActa),
+    bienes: inventario.bienes,
+    enDiscrepancia: inventario.enDiscrepancia,
+    congeladoPor: inventario.congeladoPor,
+    congeladoEn: inventario.congeladoEn,
+  };
+  return { esperado, nombres: COLUMNAS_DEL_CONGELAMIENTO };
+}
+
+/**
  * Verifica el inventario inicial (REQ-BIE-006; ADR 0017, D): recalcula la huella del contenido tal como está en la base
- * y la compara con la guardada y con el registro encadenado del congelamiento; lee el PDF del acta y cada constancia de
- * envío del almacén (que verifica su SHA-256) y compara el contenido, el PDF y las constancias contra los registros de
- * la carga del acta y de cada comunicación, comprobados en la cadena de la auditoría (`comprobarRegistro`). Reescribir
- * la fila (aun saltando los triggers) da `integro: false`. Dice qué comprobó y contra qué, sin afirmar quién firmó.
+ * y la compara con la guardada y, junto con las columnas de la línea de base de la fila, con el registro encadenado del
+ * congelamiento (contrato 5.4.2 y 9.6.7); lee el PDF del acta y cada constancia de envío del almacén (que verifica su
+ * SHA-256) y compara el contenido, el PDF y las constancias contra los registros de la carga del acta y de cada
+ * comunicación, comprobados en la cadena de la auditoría (`comprobarRegistro`); y cruza esos registros (del historial
+ * de la auditoría, T1-187) con las filas, en las dos direcciones (T1-216). Reescribir, borrar o desenganchar una fila
+ * (aun saltando los triggers) da `integro: false`. Dice qué comprobó y contra qué, sin afirmar quién firmó.
  * Deja el resultado en la auditoría.
  */
 export async function verificarInventarioInicial(
@@ -376,11 +420,19 @@ export async function verificarInventarioInicial(
   // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
   const archivos = await leerArchivos(deps, await inventarioAutorizado(deps.db, usuario, id));
   return enTransaccion(deps.db, async (trx) => {
+    // Con el candado del acta, ninguna carga ni comunicación queda a medias entre leer las filas y los registros.
+    await candadoDelActa(trx, id);
     const inventario = await inventarioAutorizado(trx, usuario, id);
     const huellaRecalculada = huellaDeContenido(inventario.contenido);
     const prueba = await pruebaDelInventario(
       trx,
-      { id, registro: inventario.registro, huellaRecalculada },
+      {
+        id,
+        empresaId: inventario.empresaId,
+        registro: inventario.registro,
+        huellaRecalculada,
+        fila: filaContraElCongelamiento(inventario),
+      },
       inventario,
       archivos,
     );

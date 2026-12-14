@@ -190,6 +190,50 @@ describe("instalación de pg-boss por el migrador", () => {
     expect(await aplicadas(base)).not.toContain("0004-pg-boss.sql");
   }, 30_000);
 
+  it("REQ-PLA-004: si pgboss lo instaló el administrador, el error dice de quién es, quién migra y cómo recuperarlo, y con esa recuperación la base queda como una limpia", async () => {
+    const limpia = await nuevaBase();
+    await limpia.migrar(fuentes);
+
+    const base = await nuevaBase();
+    // Una base de desarrollo donde el worker arrancó con `migrate: true` y la credencial del administrador.
+    const { boss } = await arrancarPgBoss(base.url, { migrate: true });
+    await boss.stop({ graceful: false, close: true });
+    const { rows } = await base.pool.query<{ duenio: string }>(
+      "select pg_get_userbyid(nspowner) as duenio from pg_namespace where nspname = 'pgboss'",
+    );
+    const administrador = rows[0]?.duenio;
+    expect(administrador).toBeTruthy();
+    expect(administrador).not.toBe("crm_migrador");
+
+    // ADR 0018 y T1-281: no se reasigna; falla con el dueño, quien migra y la recuperación.
+    const error = await base.migrar(fuentes).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    const mensaje = (error as Error).message;
+    expect(mensaje).toContain(`El esquema pgboss es de ${administrador} y esta migración corre como crm_migrador`);
+    expect(mensaje).toContain("drop schema pgboss cascade");
+    expect(mensaje).toContain("volvé a migrar");
+    expect(await aplicadas(base)).toEqual([
+      "0001-eventos.sql",
+      "0002-app-publica-en-outbox.sql",
+      "0003-worker-despacha.sql",
+    ]);
+    const { rows: siguen } = await base.pool.query<{ duenio: string }>(
+      "select pg_get_userbyid(nspowner) as duenio from pg_namespace where nspname = 'pgboss'",
+    );
+    expect(siguen).toEqual([{ duenio: administrador }]);
+
+    // La recuperación de SPEC.md («Esquema de pg-boss»): como administrador, borrar el esquema y volver a migrar.
+    await base.pool.query("drop schema pgboss cascade");
+    await base.migrar(fuentes);
+
+    expect(await aplicadas(base)).toContain("0004-pg-boss.sql");
+    const { objetos, columnas, funciones, esquema, version } = await fotoDePgBoss(base);
+    expect({ objetos, columnas, funciones, esquema, version }).toEqual(await fotoDePgBoss(limpia));
+  }, 30_000);
+
   it("REQ-PLA-004: con una falla forzada a mitad de la instalación no queda nada de pgboss ni la migración marcada como aplicada", async () => {
     const base = await nuevaBase();
     // Un disparador de eventos de la base que rechaza la creación de una tabla de pg-boss del medio del script.

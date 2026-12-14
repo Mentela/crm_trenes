@@ -3,7 +3,7 @@ id: T1-281
 titulo: Eventos: la instalación de pg-boss es idempotente cuando el dueño es el migrador, y la recuperación de una base de desarrollo queda escrita y probada
 etapa: 1
 modulo: plataforma/eventos
-estado: lista
+estado: hecha
 depende: [T1-248]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -34,3 +34,8 @@ En `origin/tarea/T1-248` (`63a6101`), `plataforma/eventos/db/migraciones/0004-pg
 - **Humana:** depende de T1-248, que es humana y no está integrada (PR #287). Por la instrucción 9 de T0-30 («las tareas `requiere_humano` son hojas: ninguna tarea automática depende de ellas»), una tarea automática no puede depender de ella. Además toca la instalación del esquema de pg-boss y los permisos de la base (ADR 0011 y 0018).
 - El criterio «Instalación idempotente» de T1-248 no se reescribe en su archivo desde la PR de plan, para no chocar con la PR #287, que lo cambia: queda ajustado por la fila de `plan/decisiones.md` y por esta tarea. Si la PR #287 se integra con otro arreglo, esta tarea revisa el código integrado y cita las líneas nuevas.
 - Los hallazgos bajos de la misma revisión (membresía de `crm_worker` en `crm_app`, `partition` y `table_name` de `pgboss.queue`, el `revoke` a PUBLIC en cada actualización, el candado antes de los chequeos y los grants previos en el camino idempotente) no son de esta tarea: van a la sección e de `plan/handoff-cierre.md`.
+- **Hecho (2026-12-14, autónomo).** T1-248 ya está integrada en `desarrollo` (PR #287, `56a085b`); se revisó el código integrado y las líneas citadas coinciden: el chequeo del dueño de `0004-pg-boss.sql` (líneas 39 a 44) ya falla con `El esquema pgboss es de <dueño> y esta migración corre como <migrador>` y nombra `drop schema pgboss cascade` y «volvé a migrar». No hizo falta otra migración: la 0004 no se tocó.
+  - `src/pgBoss.test.ts`: test nuevo «REQ-PLA-004: si pgboss lo instaló el administrador, el error dice de quién es, quién migra y cómo recuperarlo, y con esa recuperación la base queda como una limpia», contra PostgreSQL real. Exige el texto del test anterior (que queda igual), `drop schema pgboss cascade` y «volvé a migrar»; que la 0004 no queda aplicada y el esquema sigue siendo del administrador; y que, tras `drop schema pgboss cascade` como administrador y `base.migrar()`, la foto de `pgboss` (objetos, columnas, funciones con ACL, esquema y versión) es la de una base limpia, la misma comparación que el test de idempotencia. Los demás tests no cambian. Pasa sin cambio de código: caracteriza el comportamiento integrado por T1-248.
+  - `SPEC.md`, sección «Esquema de pg-boss»: el criterio ajustado (idempotente cuando el dueño es `crm_migrador` o un rol del que es miembro; si no, falla y no reasigna) y la recuperación de una base de desarrollo, con la aclaración de que en producción no aplica.
+  - REQ-PLA-004 ya estaba en `Estado: hecho`; no se tocó.
+  - Verificación: `pnpm lint`, `typecheck` (con `--workspace-concurrency=1`: el `--parallel` de la raíz lo mataba el OOM de la máquina compartida), `limites`, `trazabilidad` y `pnpm test:cobertura` contra `crm_t1_281`.
