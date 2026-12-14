@@ -107,8 +107,9 @@ export type ModoDegradado = {
   /** La configuración del STC cambió: el próximo pedido de operación reevalúa. */
   invalidar(): void;
   /**
-   * Al cerrar la API, antes de cerrar la base: espera el reintento en curso y hace un último intento de auditar los
-   * cambios pendientes; los que no se pudieron auditar quedan completos en el log (ADR 0019 §3). No lanza.
+   * Al cerrar la API, antes de cerrar la base: deja la cola completa en el log antes de esperar nada, espera el
+   * reintento en curso y hace un último intento de auditar los cambios pendientes, todo con tope de tiempo
+   * (`topeDeCierreMs`); lo que no se pudo auditar o no terminó a tiempo queda completo en el log (ADR 0019 §3). No lanza.
    */
   cerrar(): Promise<void>;
   /** Espera el reintento de la auditoría que corre en segundo plano, si hay uno (para el cierre y los tests). */
@@ -125,7 +126,15 @@ export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   reloj: Reloj;
   /** Cuántos cambios sin auditar guarda como mucho la cola en memoria (por omisión, `TOPE_DE_PENDIENTES`). */
   topeDePendientes?: number;
+  /** Cuánto espera `cerrar()` como mucho el último intento de auditar (por omisión, `TOPE_DE_CIERRE_MS`). */
+  topeDeCierreMs?: number;
 };
+
+/**
+ * Tope del último intento de auditar al cerrar: una base colgada a mitad de una consulta no debe dejar el cierre sin
+ * volver (el orquestador mandaría SIGKILL). Igual que el `connectionTimeoutMillis` del pool de la API.
+ */
+export const TOPE_DE_CIERRE_MS = 5000;
 
 /**
  * Tope de la cola de cambios sin auditar. Con una evaluación por minuto como mucho, 100 cambios son más de hora y media
@@ -160,6 +169,7 @@ export function crearModoDegradado<Esquema>({
   log,
   reloj,
   topeDePendientes = TOPE_DE_PENDIENTES,
+  topeDeCierreMs = TOPE_DE_CIERRE_MS,
 }: OpcionesDelModoDegradado<Esquema>): ModoDegradado {
   let lineas: readonly LineaDegradada[] = [];
   let diaEvaluado: string | undefined;
@@ -358,13 +368,38 @@ export function crearModoDegradado<Esquema>({
       await auditando;
     },
     async cerrar() {
-      await enCurso?.catch(() => undefined);
-      await auditando;
-      if (!pendientes.length) return;
-      if (await auditarEnSegundoPlano()) return;
-      // Último intento fallido: la cola completa queda en el log, que es el registro de respaldo (ADR 0019 §3).
+      // Primero el respaldo: si el proceso no llega a terminar el cierre (base colgada, SIGKILL, segunda señal), la cola
+      // ya quedó completa en el log, con el momento en que se evaluó cada cambio (ADR 0019 §3; técnico 9.1.4).
+      if (pendientes.length) {
+        log.error(
+          { cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+          "la API se cierra con cambios del modo degradado sin auditar: quedan en este log y se intenta auditarlos por última vez",
+        );
+      }
+      const ultimoIntento = (async () => {
+        await enCurso?.catch(() => undefined);
+        await auditando;
+        return !pendientes.length || (await auditarEnSegundoPlano());
+      })();
+      let temporizador: ReturnType<typeof setTimeout> | undefined;
+      const tope = new Promise<"vencido">((listo) => {
+        temporizador = setTimeout(() => listo("vencido"), topeDeCierreMs);
+      });
+      let resultado: boolean | "vencido";
+      try {
+        resultado = await Promise.race([ultimoIntento, tope]);
+      } finally {
+        clearTimeout(temporizador);
+      }
+      if (resultado === true) return;
+      // Último intento fallido o vencido: la cola completa (con los cambios que se sumaron mientras tanto) queda en el
+      // log, que es el registro de respaldo (ADR 0019 §3).
       log.error(
-        { cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+        {
+          cambiosPendientes: pendientes.length,
+          pendientes: pendientes.map(contenido),
+          ...(resultado === "vencido" ? { topeDeCierreMs } : {}),
+        },
         "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
       );
     },

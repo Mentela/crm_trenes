@@ -394,7 +394,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
    */
   async function modoDePrueba(
     inicial: readonly LineaDegradada[],
-    { topeDePendientes }: { topeDePendientes?: number } = {},
+    { topeDePendientes, topeDeCierreMs }: { topeDePendientes?: number; topeDeCierreMs?: number } = {},
   ) {
     const pool = crearPool({ url: base.urlApp, max: 1, idleTimeoutMillis: 0 });
     const db = crearDb<object>(pool);
@@ -419,6 +419,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       log,
       reloj: { ahora: () => new Date(ahora) },
       ...(topeDePendientes ? { topeDePendientes } : {}),
+      ...(topeDeCierreMs ? { topeDeCierreMs } : {}),
     });
     return {
       modo,
@@ -579,6 +580,53 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
         pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
       });
     } finally {
+      await prueba.cerrar();
+    }
+  });
+
+  it("REQ-STC-002: con la base colgada al cerrar, la cola completa queda en el log de error antes de esperar y cerrar() vuelve al vencer su tope", async () => {
+    const antes = (await cambiosAuditados()).length;
+    const prueba = await modoDePrueba([vencida], { topeDeCierreMs: 300 });
+    // Otra sesión toma la cabeza de la auditoría: el registro del último intento queda esperando el bloqueo (colgado).
+    const bloqueo = await base.pool.connect();
+    try {
+      await prueba.modo.iniciar();
+      await prueba.fallarAuditoria(true);
+      prueba.evaluarDe([simulador]);
+      const evaluadoEn = prueba.pasarUnMinuto();
+      await prueba.modo.vigentes();
+      await prueba.fallarAuditoria(false);
+      await bloqueo.query("begin");
+      await bloqueo.query("select * from auditoria.cabeza for update");
+
+      const cerrado = prueba.modo.cerrar().then(() => "cerrado");
+      // Antes de esperar nada, el respaldo ya está en el log.
+      expect(
+        prueba.lineasDeError.find(
+          (l) =>
+            l.msg ===
+            "la API se cierra con cambios del modo degradado sin auditar: quedan en este log y se intenta auditarlos por última vez",
+        ),
+      ).toMatchObject({
+        cambiosPendientes: 1,
+        pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
+      });
+      const tope = new Promise((listo) => setTimeout(() => listo("colgado"), 5000));
+      expect(await Promise.race([cerrado, tope])).toBe("cerrado");
+      expect(
+        prueba.lineasDeError.find(
+          (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+        ),
+      ).toMatchObject({
+        topeDeCierreMs: 300,
+        cambiosPendientes: 1,
+        pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
+      });
+      expect((await cambiosAuditados()).length).toBe(antes);
+    } finally {
+      await bloqueo.query("rollback").catch(() => undefined);
+      bloqueo.release();
+      await prueba.modo.esperarAuditoria();
       await prueba.cerrar();
     }
   });
