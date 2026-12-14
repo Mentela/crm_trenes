@@ -3,7 +3,7 @@ id: T1-234
 titulo: Bienes: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-227, T1-230]
 requisitos: [REQ-PLA-004]
 requiere_humano: true
@@ -32,3 +32,21 @@ En `modulos/bienes`, `prepararEntorno` (`src/entorno.test-utils.ts`, líneas 266
 ## Notas
 
 - Creada por T1-229 (2026-12-09). **Humana** porque depende de T1-227 y T1-230 (humanas, sin integrar): T0-30 inst. 9 y ADR 0012 §1 («Ninguna tarea automática puede depender de una con `requiere_humano: true`»; si no se cumple, la tarea pasa a humana). Por su contenido sería automática: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228), y `modulos/bienes` no exige humana. Si Lorenzo acepta de forma expresa la excepción (dependencia solo en orden), puede volver a automática con una fila en `plan/decisiones.md`. No se toma hasta que T1-227 y T1-230 estén `hecha` en `desarrollo`: sus tests corren como `crm_app` y fallan sin esas migraciones. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada`.
+- Plan (2026-12-14, con T1-227 y T1-230 ya `hecha` en `desarrollo`): (1) `prepararEntorno` atiende como `crm_app` (la base ya se migraba como `crm_migrador` con `base.migrar`), con la dueña aparte; (2) correr los tests del módulo y pasar a la dueña solo lo que `crm_app` no puede; (3) un test nuevo de punta a punta por cada una de las 18 rutas que escriben y publican; (4) `pnpm verificar`.
+- Hecha (2026-12-14):
+  - `src/entorno.test-utils.ts`: `db` y `dependencias.db` (plugin y casos de uso) son `crearDb(base.poolApp)` (crm_app, como `apps/api/src/arranque.ts`). La conexión dueña ya existía como `dbAdmin` (`base.pool`): se mantiene el nombre (la usan unas cien inspecciones de los tests) y su comentario dice ahora por qué existe: siembra la red (líneas y ramales, que escribe su módulo y `crm_app` solo lee) e inspecciona el outbox y la auditoría. Nunca se le pasa al plugin.
+  - Al pasar a `crm_app` no falló ningún test: las inspecciones de `eventos.outbox` y `auditoria.registro` ya iban con `dbAdmin`. Ningún assert cambió; ninguno se aflojó, salteó ni borró. Los tests de las tareas del worker que reciben `entorno.db` (`avisarInformeConjunto`, `conciliarFotosPendientes`, `conciliarPdfsDelActa`) también corren ahora como `crm_app` y pasan (en producción el worker corre como `crm_worker`, miembro de `crm_app`: ADR 0018).
+  - No faltó ningún privilegio: con las migraciones de `bienes` (`otorgar_a_app`), `red` (0003, T1-230), `auditoria` y `eventos` (0002, T1-227) las 18 rutas escriben, auditan y publican como `crm_app`. Sin migración nueva ni `42501` nuevo.
+  - Test nuevo `src/http/credencialDeLaAplicacion.test.ts`: uno que comprueba que `dependencias.db` atiende como `crm_app` y no lee `eventos.outbox` (42501), para que volver a la dueña rompa un test (se probó: con la dueña falla), y uno por ruta que escribe, en orden como un recorrido. Cada uno pide por HTTP y, con la dueña, comprueba que el evento de la ruta está en `eventos.outbox`, que en su misma transacción (`xmin`) está el registro de auditoría del recurso con el actor y una fila de la tabla del módulo, y que ningún evento nuevo salió sin auditoría en su transacción (REQ-PLA-004). Las rutas que cargan archivos registran antes la intención de carga en otra transacción (sin evento, ADR 0017); por eso se compara la transacción del evento y no todas. Rutas y su test (título «REQ-PLA-004, REQ-BIE-…: <método> <ruta> … en una sola transacción»):
+    - `POST /bienes/inventario` y `PATCH /bienes/inventario/:id` (`bienes`, `versiones_bien`).
+    - `POST /bienes/importaciones` (`bienes`; en Urquiza, para no trabar el cierre del informe de Belgrano).
+    - `POST` y `PATCH /bienes/relevamientos[/:id]` (`relevamientos`).
+    - `POST` y `PATCH /bienes/ocupaciones[/:id]` (`ocupaciones`; lee `red`).
+    - `POST /bienes/observaciones` con una foto y `POST /bienes/observaciones/:id/fotos` (`observaciones`, `fotos_de_observacion`; MinIO real).
+    - `POST /bienes/informes-conjuntos` (`informes_conjuntos`, con el rol reservado).
+    - `POST /bienes/inventarios-iniciales`, `…/:id/acta` y `…/:id/comunicaciones` (`inventarios_iniciales`, `actas_de_inventario_inicial`, `comunicaciones_de_la_huella`).
+    - `POST` y `PATCH /bienes/reclamos[/:id]` (`reclamos_de_la_ac`).
+    - `POST /bienes/reclamos/:id/constatacion`, `…/constatacion/confirmacion` (otra persona) y `…/constatacion/comunicaciones` (`constataciones_de_reclamo`, `confirmaciones_de_constatacion`, `comunicaciones_de_constatacion`).
+    - Fuera de la lista porque no publican: las lecturas auditadas (`POST …/ocupaciones/:id/ocupante/lecturas`, `POST …/informes-conjuntos/:id/documento`, `POST …/inventarios-iniciales/:id/verificacion`, `POST …/reclamos/:id/verificacion`) y `PATCH`/`DELETE …/constatacion` (siempre 422). Igual corren como `crm_app` en sus tests de siempre.
+  - REQ-PLA-004 ya estaba `hecho`: no cambia. El patrón ya está en `docs/arquitectura.md` (T1-237): no se agrega nada.
+  - Verificación: `pnpm verificar` en verde (límites ok; trazabilidad ok, 277 requisitos; 454 archivos, 4784 tests). Revisión: no hubo herramienta de subagentes en la sesión; se hizo con el rol de `revisor-codigo` sobre el diff en el mismo contexto, sin hallazgos críticos ni altos.
