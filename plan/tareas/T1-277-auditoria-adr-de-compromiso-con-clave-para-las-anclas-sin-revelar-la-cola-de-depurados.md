@@ -3,7 +3,7 @@ id: T1-277
 titulo: Auditoría: ADR de compromiso con clave (sal o HMAC) para las anclas, sin revelar cuántos registros depurados hay al final de la cadena
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: bloqueada
 depende: [T1-213]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -40,3 +40,6 @@ La salida de fondo es un compromiso con clave (HMAC o huella con sal) en lugar d
 - Creada por T1-276 (2026-12-10). Estaba como fila de la sección e del handoff; la sesión de revisión pidió sacarla de la deuda.
 - **Humana:** `plataforma/auditoria` siempre lo es, pide un ADR y depende de T1-213 (humana, PR #274 sin integrar).
 - Si T1-213 se integra con otro arreglo para el ancla, la tarea revisa si el metadato sigue a la vista antes de escribir el ADR.
+- **Bloqueada (2026-12-14), ADR en Propuesta:** [ADR 0020](../../docs/adr/0020-anclas-con-registro-con-sal-sin-revelar-la-cola-de-depurados.md). Revisado antes de escribirlo (lo pedía la nota anterior): T1-213 está integrada (`53088cc`, PR #274) y en `origin/desarrollo` (`89b4cc1`) `plataforma/auditoria/src/verificar.ts`, líneas 75 y 76, sigue anclando el último registro no depurado: el metadato de la cola de depurados sigue a la vista. `anclarCabeza()` todavía no está compuesta en `apps/`, así que no hay anclas publicadas en producción.
+- **Qué propone el ADR:** recomienda la opción C, un registro con una sal aleatoria de 32 bytes que `anclarCabeza()` agrega a la cadena antes de cada ancla, y anclar ese registro (que es la cabeza): no cambia la huella, el formato del ancla ni la verificación; anclas viejas y nuevas verifican igual; la sal queda en la cadena (no hay clave que custodiar 10+ años). Segunda opción: compromiso con sal por ancla fuera de la cadena (D). Descarta HMAC con clave fuera de la base (E) y sal por registro en la huella (F). Exige que toda huella de la cadena que salga del sistema (por ejemplo, la exportación de STC «con la huella de la cadena») salga por `anclarCabeza()`.
+- **Sin código:** no se tocó `plataforma/auditoria`; la implementación (tests REQ-PLA-003 listados en «Consecuencias» del ADR) espera a que una persona acepte el ADR. La PR lleva `requiere-humano`. `plan/decisiones.md` y `plan/handoff-cierre.md` no se tocan en esta tarea (fuera de su alcance): al aceptar el ADR conviene actualizar la fila «El historial no devuelve ninguna huella».
