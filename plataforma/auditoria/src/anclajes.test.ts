@@ -574,10 +574,15 @@ describe("verificarParaTerceros: la antigüedad y la lista vacía, después del 
   });
 
   it("REQ-PLA-003: una lectura en caché que envejece entre dos llamadas da íntegra y después 503, sin volver a llamar al puerto", async () => {
-    const { base, db } = await baseConCadena(4);
+    const { base, db, tomadas } = await baseConCadena(4);
     const { fuente, estado } = fuenteDe([objeto(2, await huellaDe(base, 2), AHORA)]);
-    // La caché del proveedor usa su propio reloj; lo que avanza es la hora con la que se mira la antigüedad.
-    const anclajes = proveedorDeAnclajes(() => leerAnclajes(fuente));
+    // La caché del proveedor usa su propio reloj; lo que avanza es la hora con la que se mira la antigüedad. El
+    // proveedor no toma ninguna conexión de la base.
+    const vistas: number[] = [];
+    const anclajes = proveedorDeAnclajes(() => {
+      vistas.push(tomadas());
+      return leerAnclajes(fuente);
+    });
     let ahora = AHORA;
     const opciones = { anclajes, ahora: () => ahora };
     expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, opciones)).toEqual({ estado: "integra", hasta: 4 });
@@ -586,6 +591,7 @@ describe("verificarParaTerceros: la antigüedad y la lista vacía, después del 
       ANCLAJES_NO_DISPONIBLES,
     );
     expect(estado.listados).toBe(1);
+    expect(vistas).toEqual([0]);
   });
 });
 
