@@ -17,9 +17,8 @@ Registrar en el worker los suscriptores y tareas programadas de boletines y STC 
 
 - `registro.ts` suma las fábricas de boletines y STC desde `composicion.ts`, con `ConsultasDeRed` y el adaptador del STC de la línea.
 - Test de integración con pg-boss real: un suceso dado de alta crea su boletín de incidente, un renglón emitido llega al simulador y vuelve su acuse, y sin latidos el enlace pasa a «caído».
-
 - **Sin puerto de huella en el worker:** la exportación de REQ-STC-022 de [T2-69](T2-69-stc-aviso-de-cambio-prueba-y-acceso.md) es una ruta de la API (criterio «Rutas con `config.permiso` y OpenAPI»), así que el puerto de huella lo cablea [T2-83](T2-83-api-montar-boletines-y-stc.md) y el worker no lo recibe. Test de composición: ninguna fábrica de STC que registra el worker pide ese puerto (si la firma final de T2-69 lo pidiera, la tarea lo cablea como T2-83, con `leerAnclajes()` sobre el almacén de anclas con la credencial de solo lectura, con su test, y lo anota en Notas).
-- Las tareas programadas de STC que suma T2-69 (por ejemplo, el control del aviso de 3 meses antes de un cambio de sistema, si lo deja como tarea) quedan registradas con su nombre y su cron; el test de arranque lo comprueba.
+- Cada tarea programada que T2-69 exporte para STC (la lista queda en la nota de cierre de [T2-69](T2-69-stc-aviso-de-cambio-prueba-y-acceso.md); si no la deja, la tarea la saca de lo que exporta `modulos/stc` y la anota en Notas) queda registrada con su nombre y su cron, y el test de arranque lo comprueba una por una. Si T2-69 no exporta ninguna, el test de arranque afirma que el worker no registra tareas programadas de STC fuera de las de los relojes y los latidos del enlace.
 
 ## Fuentes
 
