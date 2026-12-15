@@ -8,6 +8,7 @@ import {
   FUERA_DE_LA_CONCESION,
   type JurisdiccionDeLaUbicacion,
   type PasoANivelCercano,
+  type PasoANivelPorId,
   type TramoDeLaUbicacion,
   type UbicacionEnLaRed,
 } from "@crm/red-ferroviaria/contratos";
@@ -18,7 +19,10 @@ export type ConsultaAnotada = ConsultaDeUbicacion & {
   distanciaKm?: number;
 };
 
-export type RedEnMemoria = ConsultasDeRed & { consultas: ConsultaAnotada[] };
+/** Una consulta de paso a nivel por id (T1-118), con su fecha y si se hizo dentro de una transacción. */
+export type ConsultaDePasoAnotada = { id: string; fecha: string; enTransaccion: boolean };
+
+export type RedEnMemoria = ConsultasDeRed & { consultas: ConsultaAnotada[]; consultasDePaso: ConsultaDePasoAnotada[] };
 
 const enTransaccion = (conexion: Conexion) => (conexion as { isTransaction?: boolean }).isTransaction === true;
 
@@ -57,8 +61,20 @@ export type JurisdiccionEnMemoria = {
   municipio?: string | null;
 };
 
-/** Un paso a nivel de la red (REQ-RED-013), para la recurrencia (T1-35). */
-export type PasoEnMemoria = { pasoANivelId: string; ramal: string; km: number; denominacion: string };
+/**
+ * Un paso a nivel de la red (REQ-RED-013), para la recurrencia (T1-35) y la validación del cierre del cruce (T1-118).
+ * Por omisión, de la línea Belgrano y vigente; con `vigenteHasta` (AAAA-MM-DD), dado de baja desde ese día.
+ */
+export type PasoEnMemoria = {
+  pasoANivelId: string;
+  linea?: string;
+  ramal: string;
+  km: number;
+  denominacion: string;
+  vigenteHasta?: string;
+};
+
+const vigenteEl = (p: PasoEnMemoria, fecha: string) => p.vigenteHasta === undefined || fecha < p.vigenteHasta;
 
 export function crearRedEnMemoria(
   tramos: readonly TramoDeLaUbicacion[],
@@ -66,8 +82,22 @@ export function crearRedEnMemoria(
   pasos: readonly PasoEnMemoria[] = [],
 ): RedEnMemoria {
   const consultas: ConsultaAnotada[] = [];
+  const consultasDePaso: ConsultaDePasoAnotada[] = [];
   return {
     consultas,
+    consultasDePaso,
+    async pasoANivel(conexion, consulta): Promise<PasoANivelPorId | null> {
+      consultasDePaso.push({ ...consulta, enTransaccion: enTransaccion(conexion) });
+      const p = pasos.find((x) => x.pasoANivelId === consulta.id);
+      if (!p) return null;
+      return {
+        id: p.pasoANivelId,
+        linea: p.linea ?? "belgrano",
+        ramal: p.ramal,
+        km: p.km,
+        vigente: vigenteEl(p, consulta.fecha),
+      };
+    },
     async tramo(conexion, consulta): Promise<UbicacionEnLaRed> {
       consultas.push({ ...consulta, metodo: "tramo", enTransaccion: enTransaccion(conexion) });
       const km = Math.round(consulta.km * 1000) / 1000;
@@ -82,11 +112,14 @@ export function crearRedEnMemoria(
       const milesimas = (km: number) => Math.round(km * 1000);
       return pasos
         .map((p) => ({ p, distancia: Math.abs(milesimas(p.km) - milesimas(consulta.km)) }))
-        .filter(({ p, distancia }) => p.ramal === consulta.ramal && distancia <= milesimas(consulta.distanciaKm))
+        .filter(
+          ({ p, distancia }) =>
+            p.ramal === consulta.ramal && vigenteEl(p, consulta.fecha) && distancia <= milesimas(consulta.distanciaKm),
+        )
         .sort((a, b) => a.distancia - b.distancia)
         .map(({ p, distancia }) => ({
           pasoANivelId: p.pasoANivelId,
-          linea: "belgrano",
+          linea: p.linea ?? "belgrano",
           ramal: p.ramal,
           km: p.km,
           distanciaKm: distancia / 1000,

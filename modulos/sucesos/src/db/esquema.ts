@@ -137,6 +137,9 @@ export type TablasDeSucesos = {
     fundamento_del_descarte: Opcional<string>;
     registrado_en: Automatico;
     actualizado_en: Automatico;
+    /** Hora de carga del cumplimiento y del descarte: las pone la base (0018, T1-141; REQ-SUC-034). */
+    cumplimiento_registrado_en: Generated<Date | null>;
+    descarte_registrado_en: Generated<Date | null>;
   };
   "sucesos.avisos_del_suceso": DelSuceso & {
     tipo: TipoDeAviso;
@@ -586,5 +589,23 @@ export type TablasDeSucesos = {
     estado: EstadoDeRemision;
     vence: Instante;
     avisado_en: Instante;
+  };
+  /**
+   * Lo que la estadística por convenio suma del suceso, al vincularlo y después de cada edición que lo cambia (0018,
+   * T1-141; REQ-SUC-028). La estadística a un corte usa la última foto registrada hasta el corte. Inalterable.
+   */
+  "sucesos.datos_del_vinculo": DelSuceso & {
+    secuencia: Generated<string>;
+    vinculo_id: string;
+    empresa_id: string;
+    linea: string;
+    ramal: string;
+    clase: Clase;
+    gravedad: Gravedad;
+    hora_suceso: Instante;
+    victimas_fatales: number;
+    heridos_graves: number;
+    heridos_leves: number;
+    registrado_en: Instante;
   };
 };

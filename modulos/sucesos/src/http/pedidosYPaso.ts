@@ -190,7 +190,10 @@ export function rutasDelPasoANivel(app: FastifyInstance, dependencias: Dependenc
         summary: "Registra el cierre del cruce irregular por Vía y Obras (REQ-SUC-032; SO-PE-001 V.3.3.4)",
         description:
           "Solo después de un accidente en un cruce irregular y con la constancia de escribano completa en el " +
-          "expediente (422 si falta). Una vez por suceso. Publica `sucesos.cruce-irregular-cerrado`.",
+          "expediente (422 si falta). Si trae `cruceId`, tiene que ser un paso a nivel de la red vigente el día del " +
+          "cierre, en la línea, el ramal y el mismo km del suceso (T1-118; 422 `cruce-inexistente`, " +
+          "`cruce-dado-de-baja`, `cruce-de-otro-ramal` o `cruce-en-otro-km`). Una vez por suceso. Publica " +
+          "`sucesos.cruce-irregular-cerrado`.",
         tags: TAGS_DEL_PASO,
         params: parametroId,
         body: nuevoCierreDelCruce,

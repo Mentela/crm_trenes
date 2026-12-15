@@ -3,7 +3,7 @@ id: T1-171
 titulo: Sucesos: el aviso de relojes del suceso no relee los ya alertados como vencidos, pagina y no hace N+1
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-SUC-004, REQ-SUC-005, REQ-SUC-006]
 requiere_humano: false
@@ -29,3 +29,8 @@ requiere_humano: false
 ## Notas
 
 - Creada por T1-165 (2026-12-01). No cambia la tarea de `apps/worker` (el nombre, el cron y el registro siguen iguales).
+- Plan (T1-171, 2026-12-15): 1) tests nuevos en `modulos/sucesos/src/aplicacion/alertasDeRelojes.test.ts` con base propia y reloj inyectado; 2) `relojesPorAvisar` con el `not exists` y el cursor; 3) `avisarRelojesDelSuceso` por lotes con un insert de varias filas; 4) índice parcial (vence, id) en la migración 0019; 5) SPEC (solo la sección del evento `sucesos.alerta-de-reloj`) y `pnpm verificar`.
+- Hecho: `relojesPorAvisar(db, ahora, { despuesDe, limite })` deja afuera en SQL los relojes que ya tienen la alerta del estado que les toca (`case when vence < ahora then 'vencido' else 'por_vencer' end`, igual que `alertaDeRelojDe24Horas`: vencido estrictamente pasado el vencimiento) y pagina con cursor por (vence, id). `avisarRelojesDelSuceso(deps, { lote })` lee lotes de `LOTE_DE_RELOJES` (500) hasta agotar y escribe cada lote en una transacción con un solo `insert ... on conflict (una_alerta_por_estado) do nothing returning id`; la auditoría y el outbox salen solo de las filas insertadas (siguen siendo una sentencia por alerta nueva: la auditoría encadena huellas). Un reloj ya avisado no cuesta ninguna sentencia: con todo alertado, una corrida es una sola lectura vacía (lo mide el test con un plugin de Kysely que cuenta sentencias). Migración `0019-relojes-de-24-horas-por-cursor.sql`: índice parcial (vence, id) con el predicado del de 0009, que reemplaza (0017 y 0018 son de otras PR en curso; el migrador aplica las que falten por nombre).
+- La tarea de `apps/worker` no cambia (nombre, cron y registro). Los tests existentes de `http/avisos.test.ts` pasan sin cambios.
+- Revisión: sin la herramienta de subagentes en esta sesión, la revisión de `revision/SKILL.md` la hizo el mismo agente con el rol de `revisor-codigo` (requisitos, concurrencia, cursor, orden de bloqueos): sin problemas críticos ni altos.
+- Corrección de la revisión (2026-12-15): una transacción por lote de 500 retenía `auditoria.tomar_cabeza()` durante todas las auditorías del lote y frenaba a todas las escrituras auditadas del CRM. Ahora cada lote se escribe en sublotes de `SUBLOTE_DE_ALERTAS` (20), cada uno en su transacción corta con insert, auditoría y outbox juntos (no se separan: una caída entre medio dejaría una alerta sin auditar ni publicar que la consulta ya no relee). Test REQ-SUC-004 «un lote grande se escribe en sublotes chicos»: cuenta auditorías por insert y comprueba desde otra conexión que cada sublote confirmó antes del siguiente.

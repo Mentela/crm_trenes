@@ -150,3 +150,92 @@ describe("vínculos con convenio y demandas", () => {
     expect(fila).toEqual({ aviso_destinatario: "SOFSE", referencia: "Expte. 1/2027" });
   });
 });
+
+describe("datos del vínculo y hora de carga de los relojes (0018, T1-141)", () => {
+  const RELOJ = "rel_00000000-0000-4000-8000-000000000141";
+
+  it("REQ-SUC-028: lo que la estadística suma del suceso vinculado se agrega en fotos que no cambian ni se borran", async () => {
+    const db = base.dbApp;
+    const foto = {
+      vinculo_id: VINCULO,
+      suceso_id: SUCESO,
+      empresa_id: "concesionaria",
+      linea: "belgrano",
+      ramal: "c13",
+      clase: "accidente" as const,
+      gravedad: "accidente_leve" as const,
+      hora_suceso: "2027-07-06T10:00:00-03:00",
+      victimas_fatales: 0,
+      heridos_graves: 0,
+      heridos_leves: 0,
+      conservar_hasta: CONSERVAR,
+      registrado_en: "2027-07-06T11:00:00-03:00",
+    };
+    const ID = "dvc_00000000-0000-4000-8000-000000000001";
+    await db
+      .insertInto("sucesos.datos_del_vinculo")
+      .values({ id: ID, ...foto })
+      .execute();
+    // De otro suceso que el del vínculo, no entra.
+    await expect(
+      db
+        .insertInto("sucesos.datos_del_vinculo")
+        .values({ id: "dvc_00000000-0000-4000-8000-000000000002", ...foto, suceso_id: "suc_otro" })
+        .execute(),
+    ).rejects.toMatchObject({ code: "23503" });
+    await expect(
+      db.updateTable("sucesos.datos_del_vinculo").set({ gravedad: "accidente_grave" }).where("id", "=", ID).execute(),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(db.deleteFrom("sucesos.datos_del_vinculo").where("id", "=", ID).execute()).rejects.toMatchObject({
+      code: "42501",
+    });
+  });
+
+  it("REQ-SUC-034: la base pone la hora de carga del cumplimiento y del descarte de un reloj, y no deja cambiarla", async () => {
+    const db = base.dbApp;
+    await db
+      .insertInto("sucesos.relojes_del_suceso")
+      .values({
+        id: RELOJ,
+        suceso_id: SUCESO,
+        clave: "expediente",
+        tipo: "expediente",
+        inicio: "2027-07-06T10:10:00-03:00",
+        vence: "2027-07-13T23:59:59-03:00",
+        conservar_hasta: CONSERVAR,
+      })
+      .execute();
+    const leer = () =>
+      db
+        .selectFrom("sucesos.relojes_del_suceso")
+        .select(["cumplido_en", "cumplimiento_registrado_en", "descarte_registrado_en"])
+        .where("id", "=", RELOJ)
+        .executeTakeFirstOrThrow();
+    expect(await leer()).toMatchObject({ cumplimiento_registrado_en: null, descarte_registrado_en: null });
+
+    // El cumplimiento de una hora anterior: la carga es la de ahora, no la del hecho.
+    await db
+      .updateTable("sucesos.relojes_del_suceso")
+      .set({
+        cumplido_en: "2027-07-08T10:00:00-03:00",
+        cumplimiento_registrado_en: new Date("2027-07-08T10:00:00-03:00"),
+      })
+      .where("id", "=", RELOJ)
+      .execute();
+    const { rows } = await sql<{ ahora: Date }>`select now() as ahora`.execute(db);
+    const cumplido = await leer();
+    expect(new Date(cumplido.cumplido_en as Date).toISOString()).toBe(
+      new Date("2027-07-08T10:00:00-03:00").toISOString(),
+    );
+    const cargadoEn = new Date(cumplido.cumplimiento_registrado_en as Date);
+    expect(Math.abs(cargadoEn.getTime() - new Date(rows[0]?.ahora as Date).getTime())).toBeLessThan(60_000);
+
+    // Una vez puesta, no cambia.
+    await db
+      .updateTable("sucesos.relojes_del_suceso")
+      .set({ cumplimiento_registrado_en: new Date("2027-07-08T10:00:00-03:00") })
+      .where("id", "=", RELOJ)
+      .execute();
+    expect((await leer()).cumplimiento_registrado_en).toEqual(cumplido.cumplimiento_registrado_en);
+  });
+});
