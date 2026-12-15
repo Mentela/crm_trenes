@@ -3,7 +3,7 @@ id: T1-223
 titulo: Sucesos: editar el suceso autoriza antes de bloquear la fila y quien no lo ve recibe 404 sin esperar bloqueos ajenos
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-89]
 requisitos: [REQ-SUC-010]
 requiere_humano: false
@@ -30,3 +30,5 @@ Seguimiento bajo de la revisión de la PR #229 (T1-89), 2026-12-02. T1-89 hizo q
 ## Notas
 
 - Creada por T1-219 (2026-12-02). Automática: no toca datos con efecto legal ni otra tarea humana; depende de T1-89 (automática, en integración).
+- Plan (T1-223, 2026-12-15): un test nuevo REQ-SUC-010 en `src/http/expedienteConcurrencia.test.ts` («alcance antes que los bloqueos»), rojo primero; después `editarSuceso` lee sin bloqueo y autoriza, toma el suceso con FOR UPDATE y vuelve a autorizar; SPEC.md y una línea en docs/arquitectura.md.
+- Hecho: `editarSuceso` (`src/aplicacion/sucesos.ts`) autoriza con la fila sin bloquear (404 si no existe o no está en el alcance) y recién después la toma con `FOR UPDATE` y vuelve a autorizar antes de comparar la versión; el resto no cambia. El cambio queda arriba de la validación de la línea, así no choca con `exigirConvenioEnLaLinea` de T1-141 (PR #332). Test: un usuario de otra empresa hace `PATCH /sucesos/:id` con la fila bloqueada desde otra conexión y recibe 404 antes de 2 s; uno con alcance queda en la cola (`pg_blocking_pids`) y edita al soltarse. SPEC.md ya no exceptúa a `editarSuceso`; docs/arquitectura.md nombra el bloqueo `documentos`. REQ-SUC-010 ya estaba `hecho`.
