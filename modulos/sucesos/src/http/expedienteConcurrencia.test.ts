@@ -303,6 +303,25 @@ describe("alcance antes que los bloqueos", () => {
       expect(respuesta === "esperando" ? "esperando" : respuesta.statusCode, operacion).toBe(404);
     }
   });
+
+  it("REQ-SUC-010: editar el suceso sin tenerlo en el alcance responde 404 sin esperar el bloqueo ajeno; con alcance, espera y edita", async () => {
+    const usuario = concesionarioDe("emp-conc-alcance-edicion");
+    const id = await suceso(usuario, incidente());
+    const version = await versionDelSuceso(usuario, id);
+
+    // Otra empresa (ley 25.326 art. 9): ni la demora le dice que el suceso existe y que alguien lo está editando.
+    const ajeno = concesionarioDe("emp-conc-alcance-edicion-otro");
+    const respuesta = await conElSucesoBloqueado(id, () =>
+      pedir(ajeno, "PATCH", `/sucesos/${id}`, { version, km: 211 }),
+    );
+    expect(respuesta === "esperando" ? "esperando" : respuesta.statusCode).toBe(404);
+
+    // Quien lo tiene en su alcance sí espera al bloqueo y, cuando se suelta, edita.
+    const [edicion] = await enCola(id, [() => pedir(usuario, "PATCH", `/sucesos/${id}`, { version, km: 211 })]);
+    expect(edicion?.statusCode, edicion?.body).toBe(200);
+    expect(edicion?.json().km).toBe(211);
+    expect(edicion?.json().version).toBe(version + 1);
+  });
 });
 
 describe("cierre del cruce irregular", () => {

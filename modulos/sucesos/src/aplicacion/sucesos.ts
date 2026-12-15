@@ -809,9 +809,18 @@ export async function editarSuceso(
   cambios: CambiosDeSuceso,
 ): Promise<Suceso> {
   return enTransaccion(deps.db, async (trx) => {
-    const fila = await consultaDeSucesos(trx).where("s.id", "=", id).forUpdate().executeTakeFirst();
-    if (!fila) throw noEncontrado(TIPO, id);
-    exigir(usuario, "escribir", alcanceDe(fila));
+    // T1-223 (contrato 7.2.10.2; ley 25.326 art. 9): primero autoriza sin bloquear, así quien no ve el suceso recibe
+    // 404 sin esperar el bloqueo de otra transacción; después lo bloquea y vuelve a autorizar, porque el alcance pudo
+    // cambiar entre medio (el orden de `BloqueoDelSuceso` en delSuceso.ts).
+    const autorizada = async (bloquear: boolean) => {
+      const consulta = consultaDeSucesos(trx).where("s.id", "=", id);
+      const leida = await (bloquear ? consulta.forUpdate() : consulta).executeTakeFirst();
+      if (!leida) throw noEncontrado(TIPO, id);
+      exigir(usuario, "escribir", alcanceDe(leida));
+      return leida;
+    };
+    await autorizada(false);
+    const fila = await autorizada(true);
     if (cambios.version !== fila.version) throw versionCambiada();
     // Técnico 8.3: un suceso cerrado (T1-30) no cambia más; la base también lo rechaza.
     if (fila.estado === "cerrado") {
