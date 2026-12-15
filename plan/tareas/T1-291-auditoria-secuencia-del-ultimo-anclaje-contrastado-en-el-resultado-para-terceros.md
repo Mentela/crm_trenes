@@ -3,7 +3,7 @@ id: T1-291
 titulo: Auditoría: el resultado de verificarParaTerceros trae la secuencia del último anclaje contrastado, para que la CNRT la coteje con su copia
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-288]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -31,3 +31,23 @@ Opcional, por la revisión de la PR #301 (2026-12-14) sobre el [ADR 0021](../../
 - Creada el 2026-12-14 por T1-257, a pedido de la revisión de la PR #301. Es **opcional**: T1-257 no depende de ella.
 - **Humana:** `plataforma/auditoria` es zona marcada (`docs/automatizacion.md`), cambia lo que la CNRT recibe de la verificación (técnico 10.2) y depende de T1-288, humana (instrucción 9 de T0-30).
 - Si la ruta de T1-257 ya está montada cuando se tome, el esquema del OpenAPI de la ruta (`apps/api/src/openapi.ts`) se actualiza en otra tarea de `apps/api`.
+
+### Plan y resultado (2026-12-15, agente autónomo)
+
+Decisiones que la tarea dejaba fijar (documentadas en `plataforma/auditoria/SPEC.md`, «Verificación para terceros»):
+
+- **Nombre y lugar:** `ultimoAnclajeContrastado: number | null` (tipo `UltimoAnclajeContrastado`), siempre presente en `integra` y `rota` de `ResultadoParaTerceros`; `no-existe` no lo trae.
+- **Qué cuenta:** solo un anclaje recibido en `anclajes` (lista fija o lectura del proveedor perezoso) y efectivamente comparado con `contraAnclajes` en `recorrer()`, también el de la secuencia 0 (génesis). Uno posterior a `hasta` o al primer error no se compara y no cuenta.
+- **Con `rota`:** con `anclaje-distinto`, la secuencia del anclaje que no coincidió (la misma de `primerError`, porque sí se contrastó); con otro error, el último anclaje anterior al registro fallido; con `cadena-recortada`, el último contrastado dentro de la cadena (el anclaje posterior al final no se contrasta con ningún registro).
+- **Sin anclajes dentro de `hasta`:** `null`.
+- **Solo la secuencia**, nunca una huella (técnico 10.2).
+- **Lo que se audita no cambia:** el `resultado` de `verificar-cadena` se arma campo por campo (`comoSeAudita`) sin la secuencia nueva, así el registro es el mismo que antes. Si una persona prefiere auditar también esta secuencia, es un cambio de una línea en `comoSeAudita` y su test. El orden 403/422/429/503 no cambia.
+
+Hecho:
+
+- `plataforma/auditoria/src/terceros.ts`: tipo, seguimiento en `recorrer()` con `contrastar()`, y `comoSeAudita()` para el registro.
+- Tests nuevos en `terceros.test.ts` (REQ-PLA-003, PostgreSQL real): anclajes en 2 y 4 con `hasta` 4 → 4; `hasta` 3 → 2; `hasta` 1 o sin anclajes → `null`; anclaje distinto en 4 → `rota` con 4; distinto en 2 → 2 (el 4 ya no se contrasta); génesis (0) distinto e igual; `no-existe` sin el campo; registro alterado en 3 con anclajes 2 y 4 → 2; `cadena-recortada` → 2; y el registro auditado sin el campo.
+- Tests existentes de `terceros.test.ts` y `anclajes.test.ts` ampliados con el valor exacto esperado de `ultimoAnclajeContrastado` (ninguna expectativa aflojada; los que comparaban el registro con `resultado: respuesta` ahora lo comparan con el resultado explícito sin el campo, y además fijan la respuesta completa).
+- La ruta de la API (T1-257) todavía no está montada en `apps/api`: si al montarla hay un esquema OpenAPI, sumar el campo es otra tarea de `apps/api`.
+- Verificación: `pnpm verificar` en verde (455 archivos, 4863 tests; lint, tipos, límites y trazabilidad ok). Una primera corrida tuvo 4 archivos de otros módulos con `ECONNREFUSED` por un reinicio del Postgres compartido; pasaron al repetirlos y en la corrida completa siguiente.
+- Revisión: no hubo herramienta de subagentes en la sesión; se aplicó el rol `revisor-codigo`/`revisor-seguridad` sobre el diff sin hallazgos de correctitud ni de exposición (la respuesta sigue sin huellas: `sinNadaDeLaCadena` lo cubre en los tests nuevos).
