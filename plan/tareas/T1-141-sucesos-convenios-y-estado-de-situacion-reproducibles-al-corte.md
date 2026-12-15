@@ -3,7 +3,7 @@ id: T1-141
 titulo: Sucesos: estadística de convenios y estado de situación reproducibles al corte
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-32, T1-34]
 requisitos: []
 requiere_humano: false
@@ -29,3 +29,11 @@ Cerrar lo que encontraron las revisiones de las PR #157 (T1-32, convenios con el
 ## Notas
 
 - Creada por T1-139 (2026-11-30). La parte de recurrencia y parte/registro de las mismas revisiones va en T1-142.
+- Hecho (T1-141, 2026-12-15). Plan: (1) migración 0018 con las fotos de lo que suma la estadística y la hora de carga de los relojes; (2) estadística al corte sobre la foto vigente, con demandas agregadas en SQL; (3) línea sin convenio en `editarSuceso`; (4) estado de situación filtrado por hora de carga. TDD con tests de integración contra la base real.
+- Estadística al corte: en lugar de congelar en `vinculos_con_convenio` al vincular (la opción propuesta), se guardan fotos inalterables en `datos_del_vinculo`: una al vincular y otra en cada edición del suceso vinculado que cambia lo que se suma (empresa, línea, ramal, clase, gravedad, hora del suceso y víctimas), con la hora de la aplicación. La estadística a un corte toma la última foto registrada hasta el corte (subconsulta lateral) y aplica el alcance, el período y los filtros sobre ella. Así una edición posterior al corte no cambia el resultado y una anterior sí cuenta (congelar al vincular habría ignorado toda reclasificación posterior al vínculo, también las anteriores al corte). Además `vinculos_con_convenio` es inalterable por trigger. Relleno: una foto por vínculo existente con los datos del suceso al migrar y la hora del vínculo.
+- Agregación en SQL: las demandas, avisadas y avisadas en plazo se cuentan en otra subconsulta lateral por vínculo; en plazo compara `aviso_enviado_en` con el `vence` guardado del reloj `demanda:<id>` (el que contó `relojDeDemanda` con el plazo y el calendario del convenio), sin la lista `in (...)`.
+- Línea sin convenio: `exigirConvenioEnLaLinea` (convenios.ts) desde `editarSuceso`: 422 `convenio-no-rige-en-la-linea` con el error en `linea`.
+- Estado de situación: el suceso entra si `registrado_en <= corte`; cada reloj si su `registrado_en <= corte`, y su cumplimiento o descarte solo si su hora de carga (`cumplimiento_registrado_en`, `descarte_registrado_en`, columnas nuevas que pone un trigger de la base al pasar de nulo a valor y que no se pueden cambiar) también es hasta el corte. Esas horas son del reloj de la base, como los `registrado_en` existentes; por eso el test (`http/estadoDeSituacionAlCorte.test.ts`) corre con la hora real. Límite que queda en la SPEC: una corrección posterior de ramal, km o clasificación del suceso, o de las horas de un reloj abierto, sí cambia el estado al corte (sale como otro informe).
+- `db/esquema.ts`: además de la tabla nueva al final, dos columnas en el tipo de `relojes_del_suceso` (línea ~140, lejos de lo que toca la PR #237, que está en ~218).
+- Revisión: hecha por la sesión con los criterios de revisor-codigo y revisor-seguridad (no había herramienta de subagentes). Corregido: bloqueo del suceso al tomar la foto (vínculo y edición concurrentes) y subconsulta de demandas por `suceso_id` para usar su índice. Queda como decisión: el alcance de la estadística se aplica sobre la foto al corte (un suceso que pasó a otro ramal después del corte sigue contando, como agregado, en el ramal del corte).
+

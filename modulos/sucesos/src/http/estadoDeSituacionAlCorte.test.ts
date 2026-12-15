@@ -87,8 +87,9 @@ describe("estado de situación al corte por hora de carga", () => {
 
     const alCorte = await datosAl(usuario, corte);
     expect(alCorte.resumen.sucesos).toBe(1);
-    expect(restitucion(alCorte, accidente.numero)).toMatchObject({ cumplidoEn: null });
-    expect(restitucion(alCorte, accidente.numero)?.estado).not.toMatch(/^cumplido/);
+    // La restitución (técnico 8.3.1) venció sin el inicio de los trabajos, que todavía no se cargó.
+    expect(restitucion(alCorte, accidente.numero)?.cumplidoEn).toBeNull();
+    expect(restitucion(alCorte, accidente.numero)?.estado).toBe("vencido");
     const emitido = await pedir(usuario, "POST", SITUACION, { linea: "belgrano", corte });
     expect(emitido.statusCode, emitido.body).toBe(201);
 

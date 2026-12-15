@@ -278,6 +278,9 @@ async function registrarDatosDelVinculo(
       "heridos_leves",
     ])
     .where("id", "=", vinculo.sucesoId)
+    // El bloqueo del suceso ordena el vínculo y una edición concurrentes: la foto ve la edición ya confirmada, o la
+    // edición ve el vínculo y agrega la suya.
+    .forUpdate()
     .executeTakeFirstOrThrow();
   const datos = {
     empresa_id: s.empresa_id,
@@ -812,7 +815,8 @@ export async function estadisticaDeConvenios(
           "en_plazo",
         ),
       ])
-      .whereRef("d.vinculo_id", "=", "v.id")
+      // Un vínculo por suceso: por el suceso, con su índice.
+      .whereRef("d.suceso_id", "=", "v.suceso_id")
       .where("d.registrado_en", "<=", corte)
       .as("dm");
   let consulta = deps.db
