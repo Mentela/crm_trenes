@@ -16,6 +16,7 @@ import {
   anclarCabeza,
   auditar,
   type FuenteDeAnclajes,
+  GENESIS,
   type LecturaDeAnclajes,
   leerAnclajes,
   PERIODO_DE_ANCLAJE_MS,
@@ -185,6 +186,31 @@ describe("leerAnclajes: la lectura por versiones (ADR 0021, punto 1)", () => {
     }
   });
 
+  // T1-308: `JSON.parse` normaliza estas formas al mismo valor que el cuerpo canónico; el esquema estricto mira los
+  // bytes, no solo el valor.
+  const NO_CANONICOS: [string, string][] = [
+    ["secuencia -0", `{"secuencia":-0,"huella":"${HUELLA_A}"}`],
+    ["secuencia 7.0", `{"secuencia":7.0,"huella":"${HUELLA_A}"}`],
+    ["secuencia 7e0", `{"secuencia":7e0,"huella":"${HUELLA_A}"}`],
+    ["clave repetida", `{"secuencia":7,"secuencia":7,"huella":"${HUELLA_A}"}`],
+  ];
+  for (const [caso, contenido] of NO_CANONICOS) {
+    it(`REQ-PLA-003: esquema estricto de verdad: ${caso} lanza anclajes no disponibles por esquema`, async () => {
+      const clave = caso === "secuencia -0" ? "auditoria/anclas/0.json" : "auditoria/anclas/7.json";
+      expect(await causaDe([{ clave, contenido }])).toBe("esquema");
+    });
+  }
+
+  it("REQ-PLA-003: esquema estricto de verdad: el cuerpo exacto que escribe publicar de @crm/archivos pasa", async () => {
+    // `publicar` arma `{ secuencia, huella }` y lo escribe con `JSON.stringify(ancla)` (plataforma/archivos, anclas.ts).
+    const contenido = `{"secuencia":7,"huella":"${HUELLA_A}"}`;
+    expect(contenido).toBe(JSON.stringify({ secuencia: 7, huella: HUELLA_A }));
+    const { fuente } = fuenteDe([{ clave: "auditoria/anclas/7.json", contenido }]);
+    expect((await leerAnclajes(fuente)).anclajes).toEqual([{ secuencia: 7, huella: HUELLA_A }]);
+    const cero = fuenteDe([{ clave: "auditoria/anclas/0.json", contenido: `{"secuencia":0,"huella":"${HUELLA_A}"}` }]);
+    expect((await leerAnclajes(cero.fuente)).anclajes).toEqual([{ secuencia: 0, huella: HUELLA_A }]);
+  });
+
   it("REQ-PLA-003: una secuencia del contenido distinta de la de la clave es manipulación", async () => {
     const causa = await causaDe([
       { clave: "auditoria/anclas/3.json", contenido: JSON.stringify({ secuencia: 4, huella: HUELLA_A }) },
@@ -316,6 +342,27 @@ describe("proveedorDeAnclajes: las cachés (ADR 0021, punto 6)", () => {
     expect(() => proveedorDeAnclajes(leer, { cacheNegativaMs: -1 })).toThrow(/cacheNegativaMs/);
     expect(() => proveedorDeAnclajes(leer, { cacheNegativaMs: Number.NaN })).toThrow(/cacheNegativaMs/);
   });
+
+  // T1-308: con la #315, un `leer` que lanzaba síncrono dejaba `enCurso` con la promesa rechazada para siempre (el
+  // `finally` corría antes de guardarla): vencida la caché negativa, cada llamada devolvía esa rechazada sin leer.
+  it("REQ-PLA-003: un leer que lanza síncrono no envenena el proveedor: dentro de la caché negativa relanza la misma falla y vencida vuelve a leer", async () => {
+    let reloj = 0;
+    const falla = new Error("el cliente de S3 no se pudo armar");
+    const llamadas = { n: 0 };
+    const leer = (): Promise<LecturaDeAnclajes> => {
+      llamadas.n++;
+      if (llamadas.n === 1) throw falla;
+      return Promise.resolve(lecturaBuena);
+    };
+    const proveedor = proveedorDeAnclajes(leer, { cacheNegativaMs: 5_000, reloj: () => reloj });
+    await expect(proveedor()).rejects.toBe(falla);
+    reloj = 4_999;
+    await expect(proveedor()).rejects.toBe(falla);
+    expect(llamadas.n).toBe(1);
+    reloj = 5_001;
+    expect(await proveedor()).toBe(lecturaBuena);
+    expect(llamadas.n).toBe(2);
+  });
 });
 
 // --- verificarParaTerceros con el proveedor perezoso -----------------------------------------------------------
@@ -402,6 +449,15 @@ function proveedorQueFalla() {
 }
 
 const reloj = () => AHORA;
+
+/**
+ * Un proveedor al día que no contrasta ningún registro: solo el anclaje del génesis, publicado ahora (T1-308: el
+ * proveedor es obligatorio; donde antes no se pasaban anclajes, la cadena íntegra sigue dando `integra`).
+ */
+const alDiaSinCompararNingunRegistro = async (): Promise<LecturaDeAnclajes> => ({
+  anclajes: [{ secuencia: 0, huella: GENESIS }],
+  ultimaModificacion: new Date(),
+});
 const ANCLAJES_NO_DISPONIBLES = { estado: 503, codigo: "anclajes-no-disponibles" };
 
 describe("verificarParaTerceros: anclajes no disponibles antes del recorrido (ADR 0021, puntos 3 y 5)", () => {
@@ -494,7 +550,7 @@ describe("verificarParaTerceros: anclajes no disponibles antes del recorrido (AD
   it("REQ-PLA-003: el proveedor se llama sin ninguna conexión tomada", async () => {
     const { db: dbPropia, tomadas } = await baseConCadena(2);
     // Una verificación antes, así el pool ya tiene conexiones ociosas: tomadas tiene que dar 0, no solo «ninguna creada».
-    await verificarParaTerceros(dbPropia, usuario(), {});
+    await verificarParaTerceros(dbPropia, usuario(), {}, { anclajes: alDiaSinCompararNingunRegistro });
     const vistas: number[] = [];
     const anclajes = async (): Promise<LecturaDeAnclajes> => {
       vistas.push(tomadas());
@@ -615,9 +671,11 @@ describe("verificarParaTerceros: el proveedor perezoso, el rol, el cuerpo y el t
   /** Lleva al usuario hasta el tope con verificaciones (con el rol) o rechazos (sin él) que cuentan. */
   async function llegarAlTope(quien: UsuarioQueVerifica) {
     for (let i = 0; i < tope; i++) {
-      await verificarParaTerceros(db, quien, {}).catch((error: unknown) => {
-        if (!(error instanceof ErrorDeDominio) || error.estado !== 403) throw error;
-      });
+      await verificarParaTerceros(db, quien, {}, { anclajes: alDiaSinCompararNingunRegistro }).catch(
+        (error: unknown) => {
+          if (!(error instanceof ErrorDeDominio) || error.estado !== 403) throw error;
+        },
+      );
     }
   }
 

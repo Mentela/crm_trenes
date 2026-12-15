@@ -106,11 +106,19 @@ function secuenciaDeClave(clave: string): number | null {
   return Number.isSafeInteger(secuencia) ? secuencia : null;
 }
 
-/** Esquema estricto (ADR 0021, punto 3): JSON con exactamente `{ secuencia, huella }`, la secuencia de la clave. */
+/**
+ * Esquema estricto (ADR 0021, punto 3): JSON con exactamente `{ secuencia, huella }`, la secuencia de la clave, y
+ * **byte a byte** la forma canónica que escribe `publicar` de `@crm/archivos`: `JSON.stringify({ secuencia, huella })`
+ * del valor ya validado (T1-308). `JSON.parse` sola no alcanza: da el mismo valor para `-0`, `7.0` o `7e0` que para
+ * `0` o `7`, y con una clave repetida se queda con la última. Cualquier otra escritura (esas, espacios, otro orden de
+ * las claves, escapes, un BOM) es un objeto que el almacén nunca escribe: fuera de esquema.
+ */
 function validarContenido(clave: string, secuenciaDeLaClave: number, contenido: Uint8Array): Anclaje {
   let valor: unknown;
+  let texto: string;
   try {
-    valor = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(contenido));
+    texto = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contenido);
+    valor = JSON.parse(texto);
   } catch {
     throw fueraDeEsquema(clave, "no es JSON válido en UTF-8");
   }
@@ -127,6 +135,9 @@ function validarContenido(clave: string, secuenciaDeLaClave: number, contenido: 
   }
   if (typeof huella !== "string" || !HUELLA.test(huella)) {
     throw fueraDeEsquema(clave, "la huella no es SHA-256 en 64 caracteres hex en minúsculas");
+  }
+  if (texto !== JSON.stringify({ secuencia, huella })) {
+    throw fueraDeEsquema(clave, 'no es exactamente la forma canónica {"secuencia":…,"huella":…}');
   }
   // ADR 0021, punto 1: una clave cuya secuencia no coincide con la del contenido es manipulación.
   if (secuencia !== secuenciaDeLaClave) {
@@ -267,20 +278,27 @@ export function proveedorDeAnclajes(
     if (falla && ahora < falla.hasta) return Promise.reject(falla.error);
     if (guardada && ahora < guardada.hasta) return Promise.resolve(guardada.lectura);
     if (enCurso) return enCurso;
-    const esta = (async () => {
-      try {
-        const lectura = await leer();
-        guardada = { lectura, hasta: reloj() + positiva };
-        falla = null;
-        return lectura;
-      } catch (error) {
-        guardada = null;
-        falla = { error, hasta: reloj() + negativa };
-        throw error;
-      } finally {
-        enCurso = null;
-      }
-    })();
+    // T1-308: `leer` corre en un `then`, nunca en esta misma pila. Un `leer` que lanza síncrono se trata como uno que
+    // rechaza, y el `finally` corre siempre después de guardar `enCurso`: si corriera antes (con una función `async`
+    // invocada en el acto), `enCurso` quedaría con la promesa rechazada para siempre y, vencida la caché negativa, la
+    // ruta para terceros seguiría en 503 sin volver a leer hasta reiniciar el proceso.
+    const esta = Promise.resolve()
+      .then(() => leer())
+      .then(
+        (lectura) => {
+          guardada = { lectura, hasta: reloj() + positiva };
+          falla = null;
+          return lectura;
+        },
+        (error: unknown) => {
+          guardada = null;
+          falla = { error, hasta: reloj() + negativa };
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (enCurso === esta) enCurso = null;
+      });
     enCurso = esta;
     return esta;
   };
