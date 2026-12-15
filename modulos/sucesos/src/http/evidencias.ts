@@ -12,8 +12,10 @@ import {
   leerEvidencia,
   listarEvidencias,
   type NuevaPersona,
+  type PaginaDeEvidenciasDelSuceso,
   registrarEvidencia,
   registrarPersona,
+  tamanoMaximoDeArchivoDe,
   verificarExpediente,
 } from "../aplicacion/index.ts";
 import type { OrigenDeCaptura } from "../dominio/evidencias.ts";
@@ -27,6 +29,7 @@ import {
   evidenciasDelSuceso as esquemaDeEvidenciasDelSuceso,
   evidencia,
   filtroDeEvidencias,
+  filtroDeEvidenciasDelSuceso,
   nuevaEvidencia,
   nuevaPersona,
   paginaDeEvidencias,
@@ -40,8 +43,16 @@ const EVIDENCIAS = "/sucesos/evidencias";
 const TAGS_DE_EVIDENCIAS = ["Sucesos · evidencias"];
 const TAGS_DE_PERSONAS = ["Sucesos · personas"];
 
-/** Un archivo en base64 ocupa un tercio más que sus bytes; el almacén aplica su propio tope. */
-const LIMITE_DEL_CUERPO = 64 * 1024 * 1024;
+/** Lo que el cuerpo lleva además del archivo: tipo, horas, autor, nombre y descripción (con escapes JSON, holgado). */
+const MARGEN_DEL_CUERPO = 64 * 1024;
+
+/**
+ * `bodyLimit` de las rutas que cargan una evidencia (T1-129): el archivo en base64 ocupa 4/3 de sus bytes, más el
+ * margen para el resto del cuerpo. El tamaño máximo es la opción `tamanoMaximoDeArchivo` del módulo (50 MiB por
+ * omisión), no un tope fijo: así un cuerpo enorme se corta antes de decodificarlo.
+ */
+export const limiteDelCuerpoConEvidencia = (dependencias: DependenciasDeSucesos) =>
+  Math.ceil(tamanoMaximoDeArchivoDe(dependencias) / 3) * 4 + MARGEN_DEL_CUERPO;
 
 type ConId = { Params: { id: string } };
 type EvidenciaEnCuerpo = {
@@ -71,31 +82,37 @@ export function rutasDeEvidencias(app: FastifyInstance, dependencias: Dependenci
     (request) => listarEvidencias(dependencias, usuarioDe(request), request.query),
   );
 
-  app.get<ConId>(
+  app.get<ConId & { Querystring: PaginaDeEvidenciasDelSuceso }>(
     `${SUCESOS}/:id/evidencias`,
     {
       config: { permiso: leer },
       schema: {
-        summary: "Las evidencias del suceso, por hora de captura",
+        summary: "Las evidencias del suceso, por hora de captura, de a una página",
+        description:
+          "Pagina con `limite` (50 por omisión, hasta 200) y `despuesDe` (el id de la última de la página anterior; " +
+          "400 `cursor-invalido` si no es una evidencia de este suceso). " +
+          "`siguiente` viene solo si hay otra página.",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
+        querystring: filtroDeEvidenciasDelSuceso,
         response: { 200: esquemaDeEvidenciasDelSuceso, ...erroresDeLectura },
       },
     },
-    (request) => evidenciasDelSuceso(dependencias, usuarioDe(request), request.params.id),
+    (request) => evidenciasDelSuceso(dependencias, usuarioDe(request), request.params.id, request.query),
   );
 
   app.post<ConId & { Body: EvidenciaEnCuerpo }>(
     `${SUCESOS}/:id/evidencias`,
     {
-      bodyLimit: LIMITE_DEL_CUERPO,
+      bodyLimit: limiteDelCuerpoConEvidencia(dependencias),
       config: { permiso: escribir },
       schema: {
         summary: "Preserva una evidencia del suceso en el almacén con bloqueo de objetos (REQ-SUC-010)",
         description:
           "Fotos, video, documentos firmados, la descarga del registrador o de la terminal a bordo, inspecciones " +
           "(técnico 8.3.4). Guarda la huella SHA-256, el autor, la hora de captura y la de carga; no se reemplaza ni " +
-          "se borra. Publica `sucesos.evidencia-registrada`.",
+          "se borra. La intención de carga queda registrada antes de subir el archivo. Cada usuario tiene un límite " +
+          "de cargas por suceso en una ventana y en total (429). Publica `sucesos.evidencia-registrada`.",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
         body: nuevaEvidencia,
@@ -135,7 +152,10 @@ export function rutasDeEvidencias(app: FastifyInstance, dependencias: Dependenci
         description:
           "Lee cada evidencia del almacén y recalcula su SHA-256, y recalcula la huella de cada versión de los " +
           "documentos (y la compara con la de sus firmas). Marca cada una íntegra, alterada o faltante y queda en la " +
-          "auditoría. Los documentos van sin huella.",
+          "auditoría. Los documentos van sin huella. Lee de a un archivo, con un tope de archivos y de bytes (422 " +
+          "`verificacion-excede-tope`, controlado antes de leer), una sola verificación por suceso a la vez (409 " +
+          "`verificacion-en-curso`; `verificacion-vencida` si perdió el candado antes de terminar) y un tope de " +
+          "verificaciones simultáneas por servidor y por usuario (429 `demasiadas-verificaciones`).",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
         response: { 200: verificacionDelExpediente, ...erroresDeVerificacion },
