@@ -375,6 +375,135 @@ describe("verificación del expediente acotada", () => {
   });
 });
 
+describe("verificación del expediente sin retener conexiones", () => {
+  /** Una compuerta: una promesa que se abre a mano. */
+  function compuerta() {
+    let abrir: () => void = () => {};
+    const abierta = new Promise<void>((resolver) => {
+      abrir = resolver;
+    });
+    return { abierta, abrir };
+  }
+
+  /** Rechaza si la promesa no termina en `ms`: un pool agotado deja la consulta esperando para siempre. */
+  const aTiempo = <T>(promesa: Promise<T>, ms: number, que: string) =>
+    Promise.race([
+      promesa,
+      new Promise<never>((_, rechazar) =>
+        setTimeout(() => rechazar(new Error(`${que}: no respondió en ${ms} ms`)), ms),
+      ),
+    ]);
+
+  it("REQ-SUC-010: con verificaciones de más sucesos que conexiones del pool leyendo el almacén, la base sigue respondiendo; el mismo suceso sigue con 409", async () => {
+    const POOL = 2;
+    const SUCESOS = POOL + 1;
+    const usuario = concesionarioDe("emp-aco-pool");
+    const ids: string[] = [];
+    for (let i = 0; i < SUCESOS; i++) {
+      const id = await suceso(usuario);
+      await ok(cargar(usuario, id), 201);
+      ids.push(id);
+    }
+
+    const pool = crearPool({ url: entorno.base.url, max: POOL });
+    const db = crearDb<TablasDeSucesos>(pool);
+    try {
+      const { abierta, abrir } = compuerta();
+      let dentro = 0;
+      const todasLeyendo = compuerta();
+      const bloqueado = almacenQueCuenta({
+        compuerta: abierta,
+        alEntrar: () => {
+          if (++dentro === SUCESOS) todasLeyendo.abrir();
+        },
+      });
+      const deps: DependenciasDeSucesos = {
+        ...entorno.dependencias,
+        db,
+        almacen: bloqueado.almacen,
+        limitesDeEvidencias: { ...LIMITES, verificacionesSimultaneas: SUCESOS + 1 },
+      };
+      const verificaciones = ids.map((id) => verificarExpediente(deps, usuario, id));
+      for (const v of verificaciones) v.catch(() => {});
+      try {
+        // Todas llegan a leer el almacén aunque haya menos conexiones que verificaciones.
+        await aTiempo(todasLeyendo.abierta, 3000, "las verificaciones");
+        // Y otra consulta a la base, por el mismo pool, responde mientras las verificaciones leen.
+        const { rows } = await aTiempo(sql<{ uno: number }>`select 1 as uno`.execute(db), 2000, "la consulta");
+        expect(rows).toEqual([{ uno: 1 }]);
+        // El candado por suceso sigue: una segunda verificación del mismo suceso, 409 sin esperar.
+        await expect(
+          aTiempo(verificarExpediente({ ...deps, almacen: almacenReal() }, CNRT, ids[0] as string), 2000, "la segunda"),
+        ).rejects.toMatchObject({ estado: 409, codigo: "verificacion-en-curso" });
+      } finally {
+        abrir();
+      }
+      for (const v of verificaciones) expect((await v).integro).toBe(true);
+      // Terminadas, el candado se suelta y la auditoría quedó.
+      expect((await verificarExpediente({ ...deps, almacen: almacenReal() }, usuario, ids[0] as string)).integro).toBe(
+        true,
+      );
+      expect(await entorno.auditados(`sucesos.suceso/${ids[1]}`)).toContainEqual(
+        expect.objectContaining({ accion: "verificar-integridad" }),
+      );
+    } finally {
+      await pool.end();
+    }
+  }, 15_000);
+
+  it("REQ-SUC-010: pasado el tope de verificaciones simultáneas del proceso, 429 con su código sin leer el almacén", async () => {
+    const usuario = concesionarioDe("emp-aco-simultaneas");
+    const uno = await suceso(usuario);
+    const dos = await suceso(usuario);
+    await ok(cargar(usuario, uno), 201);
+    await ok(cargar(usuario, dos), 201);
+
+    const { abierta, abrir } = compuerta();
+    const leyendo = compuerta();
+    const bloqueado = almacenQueCuenta({ compuerta: abierta, alEntrar: () => leyendo.abrir() });
+    const deps: DependenciasDeSucesos = {
+      ...entorno.dependencias,
+      almacen: bloqueado.almacen,
+      limitesDeEvidencias: { ...LIMITES, verificacionesSimultaneas: 1 },
+    };
+    const primera = verificarExpediente(deps, usuario, uno);
+    primera.catch(() => {});
+    try {
+      await aTiempo(leyendo.abierta, 3000, "la primera");
+      await expect(aTiempo(verificarExpediente(deps, usuario, dos), 3000, "la segunda")).rejects.toMatchObject({
+        estado: 429,
+        codigo: "demasiadas-verificaciones",
+      });
+      expect(bloqueado.lecturas.total).toBe(1);
+    } finally {
+      abrir();
+    }
+    expect((await primera).integro).toBe(true);
+    // Terminada la primera, hay lugar otra vez.
+    expect((await verificarExpediente(deps, usuario, dos)).integro).toBe(true);
+  }, 15_000);
+
+  it("REQ-SUC-010: el candado de una verificación que no terminó (el proceso se cayó) vence solo", async () => {
+    const usuario = concesionarioDe("emp-aco-vencido");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    // Una verificación que tomó el candado y nunca lo soltó.
+    await sql`
+      insert into sucesos.verificaciones_del_expediente (suceso_id, verificacion, tomada_en, vence_en, conservar_hasta)
+      values (${id}, 'ver_00000000-0000-0000-0000-000000000000', now() - interval '2 hours', now() + interval '1 hour', '2099-12-31')`.execute(
+      entorno.db,
+    );
+    await expect(verificarExpediente(entorno.dependencias, usuario, id)).rejects.toMatchObject({
+      estado: 409,
+      codigo: "verificacion-en-curso",
+    });
+    await sql`
+      update sucesos.verificaciones_del_expediente set vence_en = now() - interval '1 second'
+      where suceso_id = ${id}`.execute(entorno.db);
+    expect((await verificarExpediente(entorno.dependencias, usuario, id)).integro).toBe(true);
+  });
+});
+
 describe("medidas sin carreras ni datos de más", () => {
   const medida = async (usuario: Usuario, sucesoId: string, cambios: Record<string, unknown> = {}) =>
     ok(

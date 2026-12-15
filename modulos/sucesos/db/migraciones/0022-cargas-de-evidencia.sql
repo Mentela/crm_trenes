@@ -46,3 +46,26 @@ create trigger rechazar_cambio before update on cargas_de_evidencia
 
 -- La aplicación (crm_app, ADR 0011) lee y agrega; el único UPDATE que pasa es extender la conservación.
 select plataforma.otorgar_a_app('cargas_de_evidencia', array['select', 'insert', 'update']);
+
+-- Verificación del expediente en curso, una fila por suceso (T1-129; REQ-SUC-010). Es el candado que serializa las
+-- verificaciones del mismo suceso SIN retener una conexión mientras se lee el almacén: la verificación toma la fila en
+-- una transacción corta (la inserta, o la retoma si la anterior ya venció), lee el almacén fuera de toda transacción y
+-- la suelta en otra transacción corta (pone `vence_en` en la hora de la base). Si el proceso muere a mitad, el candado
+-- vence solo. La fila no se borra (como todo el esquema): se reusa.
+create table verificaciones_del_expediente (
+  suceso_id text primary key references sucesos (id),
+  -- Quién tiene el candado: el id que generó la verificación que lo tomó; solo esa lo suelta.
+  verificacion text not null check (verificacion ~ '^ver_[0-9a-f-]{36}$'),
+  tomada_en timestamptz not null,
+  vence_en timestamptz not null,
+  conservar_hasta date not null
+);
+
+create trigger rechazar_borrado before delete on verificaciones_del_expediente
+  for each row execute function sucesos.rechazar_borrado();
+create trigger rechazar_truncate before truncate on verificaciones_del_expediente
+  for each statement execute function sucesos.rechazar_borrado();
+create trigger conservacion_no_se_acorta before update of conservar_hasta on verificaciones_del_expediente
+  for each row execute function sucesos.conservacion_no_se_acorta();
+
+select plataforma.otorgar_a_app('verificaciones_del_expediente', array['select', 'insert', 'update']);

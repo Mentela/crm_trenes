@@ -152,8 +152,9 @@ export function rutasDeEvidencias(app: FastifyInstance, dependencias: Dependenci
           "Lee cada evidencia del almacén y recalcula su SHA-256, y recalcula la huella de cada versión de los " +
           "documentos (y la compara con la de sus firmas). Marca cada una íntegra, alterada o faltante y queda en la " +
           "auditoría. Los documentos van sin huella. Lee de a un archivo, con un tope de archivos y de bytes (422 " +
-          "`verificacion-excede-tope`, controlado antes de leer), y una sola verificación por suceso a la vez (409 " +
-          "`verificacion-en-curso`).",
+          "`verificacion-excede-tope`, controlado antes de leer), una sola verificación por suceso a la vez (409 " +
+          "`verificacion-en-curso`) y un tope de verificaciones simultáneas por servidor (429 " +
+          "`demasiadas-verificaciones`).",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
         response: { 200: verificacionDelExpediente, ...erroresDeVerificacion },

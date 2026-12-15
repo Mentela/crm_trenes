@@ -18,6 +18,7 @@ export const erroresDeVerificacion = {
   ...erroresDeLectura,
   409: problema("Ya hay una verificación de este suceso en curso (`verificacion-en-curso`)"),
   422: problema("El expediente pasa el tope de archivos o de bytes de una verificación (`verificacion-excede-tope`)"),
+  429: problema("El servidor ya tiene el tope de verificaciones en curso a la vez (`demasiadas-verificaciones`)"),
   503: problema("El almacén de evidencias no está configurado"),
 } as const;
 

@@ -12,7 +12,9 @@
 // Acotado (T1-129): la carga valida el archivo contra `tamanoMaximoDeArchivo` del módulo, tiene un límite de frecuencia
 // y de cantidad por usuario y por suceso (429), y registra la intención (`cargas_de_evidencia`, 0022) antes de subir;
 // la verificación tiene un tope de archivos y de bytes (422, con el tamaño guardado, antes de leer nada), lee de a un
-// archivo y se serializa por suceso con un candado de transacción (409 si ya hay una en curso).
+// archivo y se serializa por suceso con un candado que es una fila con vencimiento (`verificaciones_del_expediente`,
+// 0022; 409 si ya hay una en curso), sin retener una conexión del pool mientras lee el almacén, y con un tope de
+// verificaciones simultáneas por proceso (429).
 import { type Almacen, huellaSha256, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Insertable, sql } from "@crm/db";
@@ -87,6 +89,16 @@ export type LimitesDeEvidencias = {
   archivosPorVerificacion: number;
   /** Bytes de evidencias que lee una verificación, sumados con el tamaño guardado de cada una. */
   bytesPorVerificacion: number;
+  /**
+   * Verificaciones en curso a la vez en este proceso (de cualquier suceso y empresa). Cada una lee el almacén fuera de
+   * toda transacción, así que no ocupa una conexión mientras lee, pero sí memoria, red y E/S del almacén.
+   */
+  verificacionesSimultaneas: number;
+  /**
+   * Cuánto dura el candado de una verificación si nunca se suelta (el proceso se cayó a mitad): pasado ese tiempo otra
+   * verificación del mismo suceso lo retoma. Tiene que ser más que lo que tarda leer el tope de bytes.
+   */
+  vencimientoDeVerificacionMs: number;
 };
 
 export const LIMITES_DE_EVIDENCIAS: LimitesDeEvidencias = {
@@ -95,6 +107,8 @@ export const LIMITES_DE_EVIDENCIAS: LimitesDeEvidencias = {
   cargasPorSuceso: 1000,
   archivosPorVerificacion: 2000,
   bytesPorVerificacion: 10 * 1024 * 1024 * 1024,
+  verificacionesSimultaneas: 4,
+  vencimientoDeVerificacionMs: 30 * 60 * 1000,
 };
 
 /**
@@ -446,6 +460,48 @@ const verificacionEnCurso = () =>
     detalle: "Esperá a que termine y volvé a pedirla",
   });
 
+const demasiadasVerificaciones = (tope: number) =>
+  new ErrorDeDominio({
+    codigo: "demasiadas-verificaciones",
+    titulo: "Hay demasiadas verificaciones de expedientes en curso",
+    estado: 429,
+    detalle: `Este servidor verifica hasta ${tope} expedientes a la vez: volvé a pedirla en unos minutos`,
+  });
+
+/** Verificaciones en curso en este proceso (T1-129): el tope es `verificacionesSimultaneas`. */
+let verificacionesEnCurso = 0;
+
+const CANDADO_DE_VERIFICACION = "sucesos.verificaciones_del_expediente";
+
+/**
+ * Toma el candado de la verificación del suceso: inserta la fila, o la retoma si la anterior ya venció (una
+ * verificación que no la soltó). Si hay otra en curso, 409 sin esperar. Corre en la transacción corta que también lee
+ * lo que hay que verificar: si esa transacción falla (por ejemplo, por el tope), el candado no queda tomado.
+ */
+async function tomarCandado(
+  trx: Trx,
+  deps: DependenciasDeSucesos,
+  sucesoId: string,
+  idDeVerificacion: string,
+  vencimientoMs: number,
+) {
+  const { rows } = await sql<{ verificacion: string }>`
+    insert into ${sql.table(CANDADO_DE_VERIFICACION)} (suceso_id, verificacion, tomada_en, vence_en, conservar_hasta)
+    values (${sucesoId}, ${idDeVerificacion}, now(), now() + ${vencimientoMs} * interval '1 millisecond', ${conservarDe(deps)})
+    on conflict (suceso_id) do update
+      set verificacion = excluded.verificacion, tomada_en = excluded.tomada_en, vence_en = excluded.vence_en
+      where verificaciones_del_expediente.vence_en <= now()
+    returning verificacion`.execute(trx);
+  if (rows[0]?.verificacion !== idDeVerificacion) throw verificacionEnCurso();
+}
+
+/** Suelta el candado, solo si sigue siendo de esta verificación (si venció y otra lo retomó, no lo toca). */
+async function soltarCandado(db: Db | Trx, sucesoId: string, idDeVerificacion: string) {
+  await sql`
+    update ${sql.table(CANDADO_DE_VERIFICACION)} set vence_en = now()
+    where suceso_id = ${sucesoId} and verificacion = ${idDeVerificacion}`.execute(db);
+}
+
 const excedeTope = (detalle: string) =>
   new ErrorDeDominio({
     codigo: "verificacion-excede-tope",
@@ -481,9 +537,15 @@ async function exigirTopeDeVerificacion(trx: Trx, limites: LimitesDeEvidencias, 
  * de cada versión de los documentos con su contenido (y la compara también con la que guardó cada firma), y deja en la
  * auditoría el resultado con ids y estados. La pueden pedir todos los que leen el suceso, también la CNRT.
  *
- * Acotada (T1-129): corre en una transacción que toma un candado por suceso (`pg_try_advisory_xact_lock`): si otra
- * verificación del mismo suceso está en curso, 409 sin esperar. Antes de leer controla el tope de archivos y de bytes
- * (422) y después lee de a un archivo: de cada uno queda solo la huella, el contenido se suelta antes del siguiente.
+ * Acotada (T1-129), sin retener una conexión del pool mientras lee el almacén (hasta `archivosPorVerificacion`
+ * archivos y `bytesPorVerificacion` bytes):
+ *   1. Tope por proceso: si ya hay `verificacionesSimultaneas` en curso, 429 `demasiadas-verificaciones` sin tocar nada.
+ *   2. Transacción corta: toma el candado del suceso (fila de `verificaciones_del_expediente` con vencimiento; 409
+ *      `verificacion-en-curso` si hay otra), controla el tope de archivos y de bytes (422) y lee las evidencias, las
+ *      versiones y las firmas. Confirma y suelta la conexión.
+ *   3. Fuera de toda transacción: lee el almacén de a un archivo; de cada uno queda solo la huella.
+ *   4. Transacción corta: audita el resultado y suelta el candado. Si algo falla antes, el candado se suelta igual (y si
+ *      el proceso se cae, vence solo).
  */
 export async function verificarExpediente(
   deps: DependenciasDeSucesos,
@@ -492,42 +554,51 @@ export async function verificarExpediente(
 ): Promise<VerificacionDelExpediente> {
   const almacen = almacenDeEvidencias(deps);
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
-  return enTransaccion(deps.db, async (trx) => {
-    const { rows } = await sql<{ tomado: boolean }>`
-      select pg_try_advisory_xact_lock(hashtextextended(${`sucesos.verificacion-del-expediente:${sucesoId}`}, 0))
-        as tomado`.execute(trx);
-    if (!rows[0]?.tomado) throw verificacionEnCurso();
-    await exigirTopeDeVerificacion(trx, limitesDe(deps), sucesoId);
+  const limites = limitesDe(deps);
+  if (verificacionesEnCurso >= limites.verificacionesSimultaneas) {
+    throw demasiadasVerificaciones(limites.verificacionesSimultaneas);
+  }
+  verificacionesEnCurso++;
+  const idDeVerificacion: string = nuevoId("ver");
+  let tomado = false;
+  try {
+    const { evidenciasALeer, versiones, firmas } = await enTransaccion(deps.db, async (trx) => {
+      await tomarCandado(trx, deps, sucesoId, idDeVerificacion, limites.vencimientoDeVerificacionMs);
+      await exigirTopeDeVerificacion(trx, limites, sucesoId);
+      const evidenciasALeer = await evidenciasDe(trx, sucesoId);
+      const versiones = await trx
+        .selectFrom("sucesos.versiones_de_documento as v")
+        .innerJoin("sucesos.documentos_del_suceso as d", "d.id", "v.documento_id")
+        .select([
+          "v.id",
+          "v.documento_id",
+          "d.tipo",
+          "v.numero",
+          "v.contenido",
+          "v.huella",
+          "v.archivo_clave",
+          "v.archivo_version",
+        ])
+        .where("v.suceso_id", "=", sucesoId)
+        .orderBy("d.registrado_en")
+        .orderBy("d.id")
+        .orderBy("v.numero")
+        .execute();
+      const firmas = await trx
+        .selectFrom("sucesos.firmas_de_documento")
+        .select(["version_id", "huella"])
+        .where("suceso_id", "=", sucesoId)
+        .execute();
+      return { evidenciasALeer, versiones, firmas };
+    });
+    tomado = true;
 
+    // Fuera de toda transacción: ninguna conexión espera al almacén.
     const evidencias: VerificacionDelExpediente["evidencias"] = [];
-    for (const e of await evidenciasDe(trx, sucesoId)) {
+    for (const e of evidenciasALeer) {
       const recalculada = await huellaEnElAlmacen(almacen, { clave: e.clave, version: e.version_archivo });
       evidencias.push({ id: e.id, huella: e.huella, estado: estadoDeIntegridad(e.huella, recalculada) });
     }
-
-    const versiones = await trx
-      .selectFrom("sucesos.versiones_de_documento as v")
-      .innerJoin("sucesos.documentos_del_suceso as d", "d.id", "v.documento_id")
-      .select([
-        "v.id",
-        "v.documento_id",
-        "d.tipo",
-        "v.numero",
-        "v.contenido",
-        "v.huella",
-        "v.archivo_clave",
-        "v.archivo_version",
-      ])
-      .where("v.suceso_id", "=", sucesoId)
-      .orderBy("d.registrado_en")
-      .orderBy("d.id")
-      .orderBy("v.numero")
-      .execute();
-    const firmas = await trx
-      .selectFrom("sucesos.firmas_de_documento")
-      .select(["version_id", "huella"])
-      .where("suceso_id", "=", sucesoId)
-      .execute();
     const documentos: VerificacionDelExpediente["documentos"] = [];
     for (const v of versiones) {
       // La huella de la versión es la del archivo, si lo tiene, o la del contenido.
@@ -547,24 +618,32 @@ export async function verificarExpediente(
 
     const ahora = ahoraDe(deps);
     const integro = [...evidencias, ...documentos].every((r) => r.estado === "integra");
-    await auditar<TablasDeSucesos>(trx, {
-      actor: actorDe(usuario),
-      accion: "verificar-integridad",
-      recurso: `sucesos.suceso/${sucesoId}`,
-      // Solo cantidades y los ids de lo que no está íntegro: nunca el contenido de un documento ni su huella. Lo íntegro
-      // no se enumera, así el registro no crece con el expediente (LIMITES_DE_AUDITORIA de @crm/auditoria).
-      despues: {
-        integro,
-        evidencias: evidencias.length,
-        versiones: documentos.length,
-        noIntegras: [
-          ...evidencias.filter((e) => e.estado !== "integra").map(({ id, estado }) => ({ id, estado })),
-          ...documentos
-            .filter((d) => d.estado !== "integra")
-            .map(({ documentoId, version, estado }) => ({ id: documentoId, version, estado })),
-        ],
-      },
+    await enTransaccion(deps.db, async (trx) => {
+      await auditar<TablasDeSucesos>(trx, {
+        actor: actorDe(usuario),
+        accion: "verificar-integridad",
+        recurso: `sucesos.suceso/${sucesoId}`,
+        // Solo cantidades y los ids de lo que no está íntegro: nunca el contenido de un documento ni su huella. Lo
+        // íntegro no se enumera, así el registro no crece con el expediente (LIMITES_DE_AUDITORIA de @crm/auditoria).
+        despues: {
+          integro,
+          evidencias: evidencias.length,
+          versiones: documentos.length,
+          noIntegras: [
+            ...evidencias.filter((e) => e.estado !== "integra").map(({ id, estado }) => ({ id, estado })),
+            ...documentos
+              .filter((d) => d.estado !== "integra")
+              .map(({ documentoId, version, estado }) => ({ id: documentoId, version, estado })),
+          ],
+        },
+      });
+      await soltarCandado(trx, sucesoId, idDeVerificacion);
     });
+    tomado = false;
     return { sucesoId, verificadaEn: iso(ahora), integro, evidencias, documentos };
-  });
+  } finally {
+    verificacionesEnCurso--;
+    // Falló después de tomar el candado (el almacén, la auditoría): se suelta para no esperar el vencimiento.
+    if (tomado) await soltarCandado(deps.db, sucesoId, idDeVerificacion).catch(() => {});
+  }
 }

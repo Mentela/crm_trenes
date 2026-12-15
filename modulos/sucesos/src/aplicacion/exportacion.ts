@@ -82,6 +82,8 @@ const HIJAS_DEL_SUCESO = [
   "personas_del_suceso",
   "relojes_del_suceso",
   "validaciones_de_difusion",
+  // El candado de la verificación del expediente (0022, T1-129): solo el suceso, un token y horas.
+  "verificaciones_del_expediente",
   "vinculos_con_convenio",
   // Las versiones y las firmas de un documento reservado tienen además su propio filtro (abajo).
   "versiones_de_documento",

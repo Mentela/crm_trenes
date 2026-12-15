@@ -499,6 +499,16 @@ export type TablasDeSucesos = {
     cargada_por: string;
     iniciada_en: Instante;
   };
+  /**
+   * El candado de la verificación del expediente, una fila por suceso (0022, T1-129; REQ-SUC-010): la tiene `verificacion`
+   * hasta `vence_en`. Se suelta poniendo `vence_en` en la hora de la base; no se borra.
+   */
+  "sucesos.verificaciones_del_expediente": Conservacion & {
+    suceso_id: string;
+    verificacion: string;
+    tomada_en: Instante;
+    vence_en: Instante;
+  };
   /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
   "sucesos.alertas_de_medida": DelSuceso & {
     medida_id: string;
