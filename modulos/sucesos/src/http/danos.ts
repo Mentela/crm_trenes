@@ -3,7 +3,7 @@
 // suceso del que cuelga (por su id, o por el del daño o el arrollamiento) y aplica el alcance (contrato 7.2.10.2); los
 // listados filtran el alcance en la consulta.
 import { usuarioDe } from "@crm/identidad";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   type AvanceDeReconstruccion,
   arrollamientoDelSuceso,
@@ -127,8 +127,10 @@ export function rutasDeDanos(app: FastifyInstance, dependencias: DependenciasDeS
       schema: {
         summary: "Suma un bien afectado, ubicado por ramal y km (REQ-SUC-027)",
         description:
-          "Sin ramal, el del suceso; otro ramal tiene que estar en el alcance del usuario. 409 con la reconstrucción " +
-          "cerrada. Inalterable.",
+          "Sin ramal, el del suceso; otro ramal tiene que estar en el alcance del usuario. Se ubica en la concesión a " +
+          "la fecha del suceso: fuera de ella (ramal o km no concesionado) se registra igual con " +
+          "`fueraDeLaConcesion: true`; un ramal concesionado de otra línea, 422 `ramal-de-otra-linea`. 409 con la " +
+          "reconstrucción cerrada. Inalterable.",
         tags: TAGS_DE_DANOS,
         params: parametroDeDano,
         body: nuevoBienAfectado,
@@ -203,6 +205,12 @@ export function rutasDeDanos(app: FastifyInstance, dependencias: DependenciasDeS
 export function rutasDeArrollamientos(app: FastifyInstance, dependencias: DependenciasDeSucesos) {
   const leer = { accion: "leer", recurso: "sucesos.arrollamiento" } as const;
   const escribir = { accion: "escribir", recurso: "sucesos.arrollamiento" } as const;
+  // Ley 25.326: el arrollamiento lleva el legajo del conductor y, con el rol reservado, su historial; como las otras
+  // rutas con datos reservados (`datosReservados.ts`, `exportacion.ts`), que ningún intermediario ni el navegador lo
+  // guarde. En `onRequest`, para que valga siempre: con o sin el rol, en el alta (201) y también en los errores.
+  const sinCache = async (_request: FastifyRequest, reply: FastifyReply) => {
+    reply.header("cache-control", "no-store");
+  };
 
   app.get<{ Querystring: FiltroDeArrollamientos }>(
     ARROLLAMIENTOS,
@@ -222,6 +230,7 @@ export function rutasDeArrollamientos(app: FastifyInstance, dependencias: Depend
     `${SUCESOS}/:id/arrollamiento`,
     {
       config: { permiso: escribir },
+      onRequest: sinCache,
       schema: {
         summary: "Registra el arrollamiento del suceso y abre el seguimiento del conductor (REQ-SUC-026)",
         description:
@@ -243,8 +252,10 @@ export function rutasDeArrollamientos(app: FastifyInstance, dependencias: Depend
     `${SUCESOS}/:id/arrollamiento`,
     {
       config: { permiso: leer },
+      onRequest: sinCache,
       schema: {
-        summary: "El arrollamiento del suceso, con el historial de arrollamientos del conductor (CCT LF art. 34)",
+        summary:
+          "El arrollamiento del suceso, con el historial del conductor solo con el rol `datos_reservados` (CCT LF art. 34)",
         tags: TAGS_DE_ARROLLAMIENTOS,
         params: parametroId,
         response: { 200: arrollamiento, ...erroresDeLecturaDeDanos },
@@ -257,8 +268,9 @@ export function rutasDeArrollamientos(app: FastifyInstance, dependencias: Depend
     `${ARROLLAMIENTOS}/:id`,
     {
       config: { permiso: leer },
+      onRequest: sinCache,
       schema: {
-        summary: "Un arrollamiento por su id, con el historial del conductor",
+        summary: "Un arrollamiento por su id, con el historial del conductor solo con el rol `datos_reservados`",
         tags: TAGS_DE_ARROLLAMIENTOS,
         params: parametroDeArrollamiento,
         response: { 200: arrollamiento, ...erroresDeLecturaDeDanos },
