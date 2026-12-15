@@ -43,6 +43,14 @@ export const CACHE_NEGATIVA_DE_ANCLAJES_MS = 5_000;
  */
 export const CACHE_POSITIVA_DE_ANCLAJES_MS = 60_000;
 
+/**
+ * Plazo propio del proveedor para una lectura completa (T1-308): una defensa más allá de la `signal` que pone la
+ * composición (ADR 0021, punto 5). Si `leer` no se resuelve en este plazo (un cliente que no respeta la signal), la
+ * lectura cuenta como falla del almacén y no queda en curso para siempre. Holgado frente a años de anclajes diarios
+ * leídos de a `LECTURAS_SIMULTANEAS`.
+ */
+export const PLAZO_DE_LECTURA_DE_ANCLAJES_MS = 30_000;
+
 /** Lecturas de versiones en curso a la vez: años de anclajes diarios no van todos juntos contra S3. */
 const LECTURAS_SIMULTANEAS = 8;
 
@@ -235,13 +243,18 @@ export type OpcionesDelProveedorDeAnclajes = {
   cacheNegativaMs?: number;
   /** Cuánto se reusa una lectura buena (por omisión `CACHE_POSITIVA_DE_ANCLAJES_MS`; no más que el período). */
   cachePositivaMs?: number;
+  /**
+   * Cuánto se espera a `leer` antes de darla por fallada (por omisión `PLAZO_DE_LECTURA_DE_ANCLAJES_MS`; mayor que 0
+   * y no más que el período). Se mide con temporizadores reales, no con `reloj`.
+   */
+  plazoMs?: number;
   /** El reloj de la caché, en milisegundos (por omisión `Date.now`). */
   reloj?: () => number;
 };
 
-function plazoDeCache(nombre: string, valor: number, maximo: number) {
-  if (!Number.isFinite(valor) || valor < 0 || valor > maximo) {
-    throw new Error(`${nombre} es un número de milisegundos entre 0 y ${maximo}: ${String(valor)}`);
+function plazoDeCache(nombre: string, valor: number, maximo: number, minimo = 0) {
+  if (!Number.isFinite(valor) || valor < minimo || valor > maximo) {
+    throw new Error(`${nombre} es un número de milisegundos entre ${minimo} y ${maximo}: ${String(valor)}`);
   }
   return valor;
 }
@@ -252,7 +265,8 @@ function plazoDeCache(nombre: string, valor: number, maximo: number) {
  * `cachePositivaMs` y la descarta ante cualquier error; una falla se recuerda `cacheNegativaMs` y en ese plazo el
  * proveedor relanza la misma falla sin volver a leer. Guarda la lectura con su `LastModified`, nunca la conclusión
  * «al día»: la frescura la evalúa `verificarParaTerceros` en cada llamada. No lee la base. Lecturas pedidas a la vez
- * comparten la que está en curso.
+ * comparten la que está en curso, que nunca dura más que `plazoMs`: vencido, todas fallan con anclajes no
+ * disponibles (almacén) y la falla entra a la caché negativa, aunque `leer` siga colgada.
  */
 export function proveedorDeAnclajes(
   leer: () => Promise<LecturaDeAnclajes>,
@@ -268,6 +282,7 @@ export function proveedorDeAnclajes(
     opciones.cachePositivaMs ?? CACHE_POSITIVA_DE_ANCLAJES_MS,
     PERIODO_DE_ANCLAJE_MS,
   );
+  const plazo = plazoDeCache("plazoMs", opciones.plazoMs ?? PLAZO_DE_LECTURA_DE_ANCLAJES_MS, PERIODO_DE_ANCLAJE_MS, 1);
   const reloj = opciones.reloj ?? Date.now;
   let guardada: { lectura: LecturaDeAnclajes; hasta: number } | null = null;
   let falla: { error: unknown; hasta: number } | null = null;
@@ -282,8 +297,17 @@ export function proveedorDeAnclajes(
     // rechaza, y el `finally` corre siempre después de guardar `enCurso`: si corriera antes (con una función `async`
     // invocada en el acto), `enCurso` quedaría con la promesa rechazada para siempre y, vencida la caché negativa, la
     // ruta para terceros seguiría en 503 sin volver a leer hasta reiniciar el proceso.
-    const esta = Promise.resolve()
-      .then(() => leer())
+    // T1-308: `leer` compite con un plazo propio. Si `leer` nunca se resolviera (sin signal, o un cliente que no la
+    // respeta), `enCurso` quedaría colgada para siempre y ningún pedido llegaría al 503. Lo que `leer` entregue
+    // después del plazo se ignora.
+    let temporizador: ReturnType<typeof setTimeout> | undefined;
+    const vencida = new Promise<never>((_, rechazar) => {
+      temporizador = setTimeout(
+        () => rechazar(new AnclajesNoDisponibles("almacen", `la lectura no respondió en ${plazo} ms`)),
+        plazo,
+      );
+    });
+    const esta = Promise.race([Promise.resolve().then(() => leer()), vencida])
       .then(
         (lectura) => {
           guardada = { lectura, hasta: reloj() + positiva };
@@ -297,6 +321,7 @@ export function proveedorDeAnclajes(
         },
       )
       .finally(() => {
+        clearTimeout(temporizador);
         if (enCurso === esta) enCurso = null;
       });
     enCurso = esta;

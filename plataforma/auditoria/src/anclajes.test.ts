@@ -363,6 +363,41 @@ describe("proveedorDeAnclajes: las cachés (ADR 0021, punto 6)", () => {
     expect(await proveedor()).toBe(lecturaBuena);
     expect(llamadas.n).toBe(2);
   });
+
+  // T1-308 (revisión de la #341): un `leer` que nunca se resolvía (sin signal o con un cliente que no la respeta)
+  // dejaba `enCurso` colgada para siempre y todos los pedidos esperaban sin 503 y sin volver a leer.
+  it("REQ-PLA-003: un leer que nunca se resuelve no cuelga el proveedor: vencido su plazo propio da anclajes no disponibles (almacén), se recuerda en la caché negativa y vencida vuelve a leer", async () => {
+    let reloj = 0;
+    const llamadas = { n: 0 };
+    const leer = (): Promise<LecturaDeAnclajes> => {
+      llamadas.n++;
+      return llamadas.n === 1 ? new Promise<LecturaDeAnclajes>(() => {}) : Promise.resolve(lecturaBuena);
+    };
+    const proveedor = proveedorDeAnclajes(leer, { plazoMs: 20, cacheNegativaMs: 5_000, reloj: () => reloj });
+    /** Falla rápido si el proveedor sigue colgado, en lugar de esperar el timeout del test. */
+    const antesDeUnSegundo = <T>(promesa: Promise<T>) =>
+      Promise.race([
+        promesa,
+        new Promise<never>((_, rechazar) => setTimeout(() => rechazar(new Error("el proveedor quedó colgado")), 1_000)),
+      ]);
+    const primera = await rechazo(antesDeUnSegundo(proveedor()));
+    expect(primera).toBeInstanceOf(AnclajesNoDisponibles);
+    expect((primera as AnclajesNoDisponibles).causa).toBe("almacen");
+    // Un pedido simultáneo a la lectura colgada tampoco espera para siempre.
+    reloj = 4_999;
+    await expect(antesDeUnSegundo(proveedor())).rejects.toBe(primera);
+    expect(llamadas.n).toBe(1);
+    reloj = 5_001;
+    expect(await antesDeUnSegundo(proveedor())).toBe(lecturaBuena);
+    expect(llamadas.n).toBe(2);
+  });
+
+  it("REQ-PLA-003: el plazo propio del proveedor es un número de milisegundos positivo y no mayor que el período", () => {
+    const { leer } = leerCon([lecturaBuena]);
+    expect(() => proveedorDeAnclajes(leer, { plazoMs: 0 })).toThrow(/plazoMs/);
+    expect(() => proveedorDeAnclajes(leer, { plazoMs: Number.POSITIVE_INFINITY })).toThrow(/plazoMs/);
+    expect(() => proveedorDeAnclajes(leer, { plazoMs: PERIODO_DE_ANCLAJE_MS + 1 })).toThrow(/plazoMs/);
+  });
 });
 
 // --- verificarParaTerceros con el proveedor perezoso -----------------------------------------------------------
