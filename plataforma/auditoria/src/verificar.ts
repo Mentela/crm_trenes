@@ -170,6 +170,49 @@ export async function verificarCadena<E>(
 /** El actor del registro de ancla (ADR 0020, punto 1): ningún módulo audita con él. */
 export const ACTOR_DEL_ANCLA = "sistema:auditoria.ancla";
 
+/**
+ * El hueco entre el último anclaje publicado y el que se agrega, cuando pasó más de un período (ADR 0021, punto 4 y
+ * «Límites»): lo calcula y lo pasa el worker (T1-290), que además alerta. `ultimoAnclajeEn` es el `LastModified` del
+ * último anclaje publicado; `periodos`, cuántos períodos de anclaje pasaron desde él.
+ */
+export type HuecoEntreAnclajes = { ultimoAnclajeEn: Date; periodos: number };
+
+export type OpcionesDeAnclaje = OpcionesDeVerificacion & {
+  /** Se guarda en el contenido del registro de ancla junto con la sal; nunca en lo publicado ni en el historial. */
+  hueco?: HuecoEntreAnclajes;
+};
+
+/** Un hueco mal formado es un error de uso: se lanza antes de recorrer ni escribir. */
+function validarHueco(hueco: HuecoEntreAnclajes | undefined): HuecoEntreAnclajes | undefined {
+  if (hueco === undefined) return undefined;
+  if (
+    !(hueco.ultimoAnclajeEn instanceof Date) ||
+    Number.isNaN(hueco.ultimoAnclajeEn.getTime()) ||
+    typeof hueco.periodos !== "number" ||
+    !Number.isFinite(hueco.periodos) ||
+    hueco.periodos <= 0
+  ) {
+    throw new Error(`hueco entre anclajes inválido: ${JSON.stringify(hueco)}`);
+  }
+  return { ultimoAnclajeEn: hueco.ultimoAnclajeEn, periodos: hueco.periodos };
+}
+
+/**
+ * El `{ secuencia, huella }` del registro de ancla más antiguo de la cadena (ADR 0020, opción C), o `null` si no hay
+ * ninguno. Lo usa el worker con la lista de anclajes vacía (ADR 0021, punto 4, «Con la lista vacía»): sin registro de
+ * ancla, ancla; con uno, verifica la cadena y vuelve a publicar este. Acepta la transacción en la que el worker
+ * verificó la cadena, para leerlo en la misma foto: lo publicado es lo verificado.
+ */
+export async function primerRegistroDeAncla<E>(db: Kysely<E>): Promise<Anclaje | null> {
+  const { rows } = await sql<{ secuencia: string; huella: string }>`
+    select secuencia, huella from auditoria.registro
+     where actor = ${ACTOR_DEL_ANCLA} and accion = 'anclar'
+     order by secuencia
+     limit 1`.execute(db);
+  const fila = rows[0];
+  return fila ? { secuencia: Number(fila.secuencia), huella: fila.huella } : null;
+}
+
 /** Intentos de la transacción corta del ancla (tomar la cabeza y agregar) ante un error de serialización o un interbloqueo. */
 const INTENTOS_DEL_ANCLA = 3;
 
@@ -216,6 +259,7 @@ async function agregarRegistroDeAncla<E>(
   lote: number,
   anclajes: Map<number, string[]>,
   verificado: Avance,
+  hueco: HuecoEntreAnclajes | undefined,
 ): Promise<Anclaje> {
   return await db.transaction().execute(async (trx) => {
     const { rows: cabezas } = await sql<{ secuencia: string; huella: string }>`
@@ -223,13 +267,17 @@ async function agregarRegistroDeAncla<E>(
     const avance = { ...verificado };
     const fallo = (await avanzar(trx, lote, anclajes, avance)) ?? contraElFinal(avance, anclajes, cabezas[0]);
     if (fallo) rechazar(fallo);
-    // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento.
+    // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento. ADR 0021,
+    // punto 4: si el worker pasa el hueco entre anclajes, va junto a la sal, nunca en lo publicado.
+    const sal = randomBytes(32).toString("hex");
     const { secuencia, huella } = await auditar(trx, {
       actor: ACTOR_DEL_ANCLA,
       accion: "anclar",
       recurso: `auditoria.ancla/${avance.esperada - 1}`,
       antes: null,
-      despues: { sal: randomBytes(32).toString("hex") },
+      despues: hueco
+        ? { sal, hueco: { ultimoAnclajeEn: hueco.ultimoAnclajeEn.toISOString(), periodos: hueco.periodos } }
+        : { sal },
     });
     return { secuencia, huella };
   });
@@ -257,18 +305,19 @@ async function agregarRegistroDeAncla<E>(
 export async function anclarCabeza<E>(
   db: Kysely<E>,
   publicar: (anclaje: Anclaje) => Promise<void>,
-  opciones: OpcionesDeVerificacion = {},
+  opciones: OpcionesDeAnclaje = {},
 ): Promise<Anclaje> {
   if (db.isTransaction) {
     throw new Error("anclarCabeza() confirma en una transacción propia antes de publicar: no recibe una transacción");
   }
+  const hueco = validarHueco(opciones.hueco);
   const lote = loteDe(opciones.lote);
   const anclajes = indexarAnclajes(opciones.anclajes ?? []);
   const verificado = await verificarHastaLaFoto(db, lote, anclajes);
   for (let intento = 1; ; intento++) {
     let anclaje: Anclaje;
     try {
-      anclaje = await agregarRegistroDeAncla(db, lote, anclajes, verificado);
+      anclaje = await agregarRegistroDeAncla(db, lote, anclajes, verificado, hueco);
     } catch (error) {
       if (intento < INTENTOS_DEL_ANCLA && esReintentable(error)) {
         await esperarAntesDeReintentar(intento);

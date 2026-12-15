@@ -10,8 +10,10 @@
 // pasa la composición (`anclarCabeza()`) y recorre la cadena.
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
+import { anclajesAlDia, type LecturaDeAnclajes, type MotivoSinContraste } from "./anclajes.ts";
 import { auditar } from "./auditar.ts";
 import {
+  type Anclaje,
   type Anterior,
   type CodigoDeProblema,
   type Cursor,
@@ -60,6 +62,11 @@ export const ACCIONES_DE_VERIFICACION_PARA_TERCEROS = {
   iniciada: "verificar-cadena-iniciada",
   aceptada: "verificar-cadena",
   cortada: "verificar-cadena-cortada",
+  /**
+   * Resultado de un intento cuya cadena verificó pero sin anclajes al día con que afirmar «íntegra» (ADR 0021, puntos
+   * 3 y 5): `{ autoridad, motivo, intento }`, sin el resultado del recorrido. Es un resultado: no suma para el tope.
+   */
+  sinContraste: "verificar-cadena-sin-contraste",
   rechazada: "verificar-cadena-rechazada",
   limitada: "verificar-cadena-limitada",
 } as const;
@@ -80,7 +87,19 @@ export type UsuarioQueVerifica = { id: string; empresa: string; roles: readonly 
  * lote y la llamada da 503 (`verificacion-cortada`). No corta una sentencia en curso: un lote lo acota el
  * `statement_timeout` de la composición. Sin plazo, el recorrido sigue hasta el final.
  */
-export type OpcionesDeVerificacionParaTerceros = OpcionesDeVerificacion & { plazo?: AbortSignal };
+export type OpcionesDeVerificacionParaTerceros = Omit<OpcionesDeVerificacion, "anclajes"> & {
+  plazo?: AbortSignal;
+  /**
+   * Los anclajes publicados. La composición de la ruta para terceros pasa el **proveedor perezoso** (ADR 0021, punto
+   * 6; `proveedorDeAnclajes` sobre `leerAnclajes`): se llama solo con el rol y el cuerpo válido, antes de la cola, del
+   * turno y de la transacción del tope, y con su lectura la cadena solo sale «íntegra» si los anclajes están al día
+   * (`anclajesAlDia`, después del recorrido). Una lista fija (o nada) contrasta contra ella sin mirar la antigüedad:
+   * es la forma de `verificarCadena` y de los tests, no la de la ruta para terceros (T1-257).
+   */
+  anclajes?: readonly Anclaje[] | (() => Promise<LecturaDeAnclajes>);
+  /** La hora con la que se mira la antigüedad de los anclajes, después del recorrido (por omisión, la del sistema). */
+  ahora?: () => Date;
+};
 
 /** Lo único que el tercero elige: hasta qué secuencia verificar (por defecto, hasta el final de la cadena). */
 export type PedidoDeVerificacionParaTerceros = { hasta?: number };
@@ -125,6 +144,22 @@ class PlazoVencido extends Error {
     this.name = "PlazoVencido";
   }
 }
+
+/**
+ * 503 de anclajes no disponibles (ADR 0021, puntos 3 y 5): mismo código y cuerpo antes del recorrido (el almacén
+ * falla o hay una manipulación) y después (lista vacía o vieja con la cadena que verifica). La causa va al log, no
+ * al cliente: queda en `cause`.
+ */
+const anclajesNoDisponibles = (causa: unknown) => {
+  const error = new ErrorDeDominio({
+    codigo: "anclajes-no-disponibles",
+    titulo: "Anclajes no disponibles",
+    estado: 503,
+    detalle: "No se pueden contrastar los anclajes publicados de la cadena; se puede volver a pedir más tarde",
+  });
+  Object.defineProperty(error, "cause", { value: causa, enumerable: false });
+  return error;
+};
 
 const demasiadas = () =>
   new ErrorDeDominio({
@@ -179,6 +214,11 @@ function validarUsuario(usuario: UsuarioQueVerifica) {
  * pedido se llevaría el registro del rechazo; se lanza un error de uso. Quien la llama no tiene que tener tomada la
  * cabeza de la cadena (una escritura auditada sin confirmar): esta función audita en otra conexión y esperaría para
  * siempre. Los anclajes y el plazo de `opciones` los pone la composición (`anclarCabeza()`); nunca el pedido.
+ *
+ * Anclajes (ADR 0021, puntos 3, 5 y 6): con el proveedor perezoso en `opciones.anclajes`, se llama con el rol y el
+ * cuerpo válido, antes de la cola y del turno; si falla, 503 `anclajes-no-disponibles` sin registro ni cuenta. Después
+ * del recorrido, si no dio `rota` y los anclajes no están al día (`anclajesAlDia`), se registra
+ * `verificar-cadena-sin-contraste` en la transacción del recorrido y se lanza el mismo 503.
  */
 export async function verificarParaTerceros<E>(
   db: Kysely<E>,
@@ -196,8 +236,26 @@ export async function verificarParaTerceros<E>(
     throw new Error("verificarParaTerceros necesita la conexión raíz, no una transacción: el rechazo se desharía");
   }
   const lote = loteDe(opciones.lote);
-  const anclajes = indexarAnclajes(opciones.anclajes ?? []);
   const plazo = opciones.plazo;
+  const ahora = opciones.ahora ?? (() => new Date());
+  // ADR 0021, punto 6: el proveedor se llama solo con el rol y el cuerpo válido, antes de la cola, del turno y de la
+  // transacción del tope (nunca con una conexión ni el candado tomados). Si falla, 503 sin registro y sin contar.
+  let lectura: LecturaDeAnclajes | null = null;
+  let anclajes: Map<number, string[]>;
+  if (typeof opciones.anclajes === "function") {
+    if (conRol) {
+      try {
+        lectura = await opciones.anclajes();
+        anclajes = indexarAnclajes(lectura.anclajes);
+      } catch (error) {
+        throw anclajesNoDisponibles(error);
+      }
+    } else {
+      anclajes = new Map();
+    }
+  } else {
+    anclajes = indexarAnclajes(opciones.anclajes ?? []);
+  }
   const actor = `usuario:${usuario.id}`;
   const autoridad = { roles: [...usuario.roles], empresa: usuario.empresa };
   const registrar = (trx: Transaction<E>, accion: string, despues: Record<string, unknown>) =>
@@ -244,6 +302,18 @@ export async function verificarParaTerceros<E>(
         return await transaccion().execute(async (trx) => {
           await candado(trx, `auditoria.recorrido-para-terceros/${usuario.id}`);
           const resultado = await recorrer(trx, hasta, inicio.ultima, lote, anclajes, plazo);
+          // ADR 0021, punto 3: después del recorrido, y solo si no dio `rota` (una cadena rota nunca se esconde detrás
+          // de un 503 de anclajes), sin anclajes al día no se afirma `integra` ni `no-existe`: 503, con el resultado
+          // sin contraste registrado en esta misma transacción (punto 5).
+          const motivo = lectura && resultado.estado !== "rota" ? anclajesAlDia(lectura, ahora()) : null;
+          if (motivo) {
+            await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.sinContraste, {
+              autoridad,
+              motivo,
+              intento: inicio.intento,
+            });
+            return { tipo: "sin-contraste", motivo } as const;
+          }
           await registrar(trx, ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada, {
             autoridad,
             hasta: resultado.hasta,
@@ -271,8 +341,12 @@ export async function verificarParaTerceros<E>(
   if (salida.tipo === "limitada") throw demasiadas();
   if (salida.tipo === "rechazada") throw prohibido("La verificación de la cadena es solo para la CNRT");
   if (salida.tipo === "cortada") throw cortadaPorTiempo();
+  if (salida.tipo === "sin-contraste") throw anclajesNoDisponibles(motivoSinContraste(salida.motivo));
   return salida.resultado;
 }
+
+const motivoSinContraste = (motivo: MotivoSinContraste) =>
+  new Error(`la cadena verifica pero sin anclajes al día con que afirmar íntegra: ${motivo}`);
 
 /** La última secuencia confirmada de la cadena (0 si está vacía). */
 async function ultimaSecuencia<E>(trx: Transaction<E>) {

@@ -1,3 +1,4 @@
+export * from "./anclajes.ts";
 export * from "./auditar.ts";
 export * from "./comprobar.ts";
 export * from "./historial.ts";
