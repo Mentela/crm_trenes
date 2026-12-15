@@ -16,7 +16,7 @@ Seguimiento de la PR #340 (T1-105). Cuando [T1-331](T1-331-ui-exportar-el-pie-de
 ## Criterio de aceptación
 
 - `comun.tsx` usa el pie de error que exporta `@crm/ui` en lugar de `IconoDeError` y `PieDeCampo`, que se borran; los radios de `CampoSiNo` siguen con su `aria-describedby` y `aria-invalid`.
-- `BotonReintentar` (`AvisoNuevo.tsx:789`) usa el giro que exporta `@crm/ui` en lugar de `IconoDeCarga`, que se borra; de paso, el JSDoc de `BotonReintentar` que quedó encima del de `IconoDeCarga` (`:772-777`) vuelve a quedar sobre su función.
+- `BotonReintentar` (`AvisoNuevo.tsx:789`) usa el giro que exporta `@crm/ui` en lugar de `IconoDeCarga`, que se borra; de paso, el JSDoc de `BotonReintentar` que quedó encima del de `IconoDeCarga` (`:772-776`) vuelve a quedar sobre su función.
 - **Sin cambiar asserts de tests existentes:** los de `AvisoNuevo.test.tsx` sobre el pie de error («el pie de error de los controles propios repite el de `Campo`, con su ícono decorativo», `:425`) y sobre el giro («mientras verifica, «Reintentar» muestra el giro de carga de @crm/ui y lo quita al terminar», `:583`) pasan tal cual. Si alguno tuviera que cambiar, la tarea pasa a humana.
 - Sin sumar `lucide-react` a `modulos/sucesos/package.json`.
 - `pnpm verificar` y el e2e de sucesos en verde.

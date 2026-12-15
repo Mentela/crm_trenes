@@ -19,10 +19,10 @@ Seguimiento de la PR #339 (T1-137, integrada en `desarrollo`, `06e2ea6`), que lo
 
 - **Una de dos, elegida por la tarea y anotada en Notas:**
   - **(a) Rechazo conservador.** Si el suceso tiene bienes afectados (`bienes_afectados_del_dano` de su `danos_de_terceros`) y la edición cambia la línea o la fecha civil (`fechaCivilAR`) de `horaSuceso`, `editarSuceso` responde 409 con un código propio (por ejemplo `suceso-con-bienes-afectados`), sin escribir nada, después de autorizar y bloquear el suceso, como `exigirArrollamientoVigente` (`:864`). El `detalle` dice qué hacer (corregir el suceso antes de cargar los bienes). Cambiar el ramal o el km del suceso no se rechaza por esto: el bien tiene su propio ramal y km.
-  - **(b) Reubicar en la misma transacción.** En esos mismos casos, `editarSuceso` vuelve a ubicar cada bien con el criterio de `ubicarBien` a la fecha nueva y contra la línea nueva; un bien en un ramal concesionado de otra línea hace fallar la edición con el 422 `ramal-de-otra-linea` (sin escribir nada) y el cambio de ubicación de cada bien queda auditado. Ojo: los bienes son inalterables en la base (`valor_inalterable`, `db/migraciones/0013-danos-y-arrollamientos.sql:180-184`, salvo `conservar_hasta`); (b) pide una migración nueva que deje cambiar solo `fuera_de_la_concesion` y `tramo_id` (con el número libre al tomar la tarea) y explicar en ella por qué deja de ser inalterable esa parte. Si eso choca con la conservación de la prueba (técnico 8.3), se elige (a).
-- **Tests `REQ-SUC-027`** en `src/http/danos.test.ts` (o junto a los de la edición): con un bien cargado, cambiar la línea del suceso; con un bien cargado, cambiar la fecha civil; los dos con lo que diga la opción elegida (409 sin cambios en el suceso ni en el bien, o el bien reubicado y el 422 con un bien de la línea anterior). Y que cambiar la hora dentro del mismo día civil, o el ramal o el km, con bienes cargados, sigue editando.
+  - **(b) Reubicar en la misma transacción.** Pide levantar en parte la inalterabilidad de `bienes_afectados_del_dano` (`valor_inalterable`, `db/migraciones/0013-danos-y-arrollamientos.sql:180-184`), que se conserva como prueba (técnico 8.3). Eso es una decisión de arquitectura con efecto legal y no se toma en esta tarea: si se prefiere (b), se escribe un ADR `Propuesta` en `docs/adr/` y la tarea pasa a `bloqueada`. Sin ese ADR aprobado, la tarea hace (a).
+- **Tests `REQ-SUC-027`** en `src/http/danos.test.ts` (o junto a los de la edición): con un bien cargado, cambiar la línea del suceso; con un bien cargado, cambiar la fecha civil; los dos con 409 sin cambios en el suceso ni en el bien. Y que cambiar la hora dentro del mismo día civil, o el ramal o el km, con bienes cargados, sigue editando.
 - **Sin cambiar los tests existentes** de `danos.test.ts` y de la edición del suceso. Si alguno tuviera que cambiar, la tarea pasa a humana y se dice por qué.
-- `SPEC.md` del módulo (la edición del suceso y el OpenAPI del 409 o del 422 en `PATCH /sucesos/:id`) dice qué pasa con los bienes cargados.
+- `SPEC.md` del módulo (la edición del suceso y el OpenAPI del 409 o del 422 en `PATCH /sucesos/:id`) dice qué pasa con los bienes cargados (el 409).
 - `pnpm verificar` en verde.
 
 ## Fuentes
@@ -34,6 +34,6 @@ Seguimiento de la PR #339 (T1-137, integrada en `desarrollo`, `06e2ea6`), que lo
 ## Notas
 
 - Creada el 2026-12-15 por [T1-329](T1-329-plan-seguimientos-de-las-pr-336-a-344.md), con el id que ya citan las Notas de T1-137.
-- **Automática:** un caso de uso y tests del propio módulo, sin cambiar tests existentes. La opción (a) es reversible y no toca la base; la (b) suma una migración.
-- El OpenAPI de `PATCH /sucesos/:id` está en `src/http/index.ts:212-230` (la descripción ya nombra el 409 `arrollamiento-registrado`).
+- **Automática:** un caso de uso y tests del propio módulo, sin cambiar tests existentes. La opción (a) es reversible y no toca la base; la (b) solo con un ADR aprobado (ajuste de la revisión de la PR #345: aflojar la inalterabilidad de una prueba conservada no se decide sola).
+- El OpenAPI de `PATCH /sucesos/:id` está en `src/http/index.ts:212-230` (la descripción ya nombra el 409 `arrollamiento-registrado`); el 409 nuevo se suma ahí.
 - [T1-324](T1-324-sucesos-el-indice-de-los-relojes-de-24-horas-deja-afuera-los-vencidos-ya-alertados.md) también mira lo que hace la edición del suceso (los relojes que recalcula): si se toman en la misma época, revisar el conflicto en `aplicacion/sucesos.ts`.
