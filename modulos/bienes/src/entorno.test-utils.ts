@@ -212,8 +212,14 @@ function situacionDePrueba(tramo: TramoDePrueba, situacion: SituacionDeTramo): S
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api` (ADR 0011). */
   db: Kysely<TablasDeBienes>;
-  /** El mismo Kysely, para inspeccionar auditoría y outbox. */
+  /**
+   * Conexión de la dueña de la base (el rol administrador de `DATABASE_URL`). La aplicación nunca la usa: siembra lo
+   * que la aplicación no escribe (las líneas y los ramales de la red, que escribe su módulo y crm_app solo lee) e
+   * inspecciona lo que no puede leer (el outbox, donde crm_app solo inserta) o, para no depender de lo que la
+   * aplicación lee, la auditoría.
+   */
   dbAdmin: Kysely<TablasDeBienes>;
   dependencias: DependenciasDeBienes;
   reloj: ReturnType<typeof relojFijo>;
@@ -297,10 +303,10 @@ export async function prepararEntorno(
     await darDeAltaRamal(trx, { id: "c14", linea: "belgrano", nombre: "Ramal C-14" });
     await darDeAltaRamal(trx, { id: "u1", linea: "urquiza", nombre: "Ramal U-1" });
   });
-  // Como los demás módulos: los esquemas de la plataforma (red, auditoría, eventos) todavía no otorgan nada a crm_app,
-  // así que la app de los tests usa la conexión con privilegios. Lo que crm_app puede en `bienes` lo prueba
-  // `db/migraciones.test.ts`.
-  const db = dbAdmin;
+  // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
+  // credencial, así un privilegio que falte en `bienes`, `red`, `auditoria` o `eventos` falla acá y no en producción.
+  // La red y la inspección del outbox y la auditoría siguen con `dbAdmin` (la dueña).
+  const db = crearDb<TablasDeBienes>(base.poolApp);
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
