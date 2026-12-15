@@ -329,7 +329,7 @@ Lo publica el descarte con fundamento del hecho relevante (T1-27, REQ-SUC-006; c
 
 ### `sucesos.alerta-de-reloj` · versión 1
 
-Lo publica la tarea `sucesos.relojes-del-suceso` (`crearTareaDeRelojesDelSuceso` de `src/worker.ts`), una sola vez por reloj y estado: un reloj de 24 h abierto (restitución, restablecimiento o hecho relevante; técnico 8.3.1 y contrato 7.6.4.1 y 24.3.1) por vencer desde la hora 18 o vencido. Datos: los campos comunes más `relojId`, `tipo` (`restitucion` \| `restablecimiento` \| `hecho_relevante`), `estado` (`por_vencer` \| `vencido`) y `vence`. Reservados: ninguno.
+Lo publica la tarea `sucesos.relojes-del-suceso` (`crearTareaDeRelojesDelSuceso` de `src/worker.ts`), una sola vez por reloj y estado: un reloj de 24 h abierto (restitución, restablecimiento o hecho relevante; técnico 8.3.1 y contrato 7.6.4.1 y 24.3.1) por vencer desde la hora 18 o vencido. La tarea lee en SQL solo los relojes que todavía no tienen la alerta del estado que les toca (un vencido ya alertado no se vuelve a leer), en lotes de 500 con cursor por (vence, id) (índice de `db/migraciones/0019-relojes-de-24-horas-por-cursor.sql`), y escribe cada lote en sublotes de 20, cada uno en una transacción corta con un solo insert; la auditoría y el evento salen solo de las alertas que el insert dejó, en la misma transacción, así dos corridas a la vez no duplican y la cabeza de la auditoría no queda tomada durante todo el lote (T1-171). Datos: los campos comunes más `relojId`, `tipo` (`restitucion` \| `restablecimiento` \| `hecho_relevante`), `estado` (`por_vencer` \| `vencido`) y `vence`. Reservados: ninguno.
 
 ### `sucesos.contacto-de-emergencia-registrado` · versión 1
 
