@@ -64,6 +64,7 @@ const HIJAS_DEL_SUCESO = [
   "comunicaciones_del_suceso",
   "costos_del_dano",
   "danos_de_terceros",
+  "datos_del_vinculo",
   "demandas_del_suceso",
   "descargos_de_pedido",
   "descargos_reservados",
