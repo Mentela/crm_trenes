@@ -6,15 +6,35 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  prepararEntorno,
+  RED_DEL_ESCENARIO,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
+import { crearRedEnMemoria } from "../redEnMemoria.test-utils.ts";
 
 let entorno: Entorno;
 
 const HOY = "2027-07-08T12:00:00-03:00";
 const HORA_DEL_SUCESO = "2027-07-06T10:00:00-03:00";
 
+/**
+ * Los pasos a nivel de la red del escenario (T1-118): el del suceso (C3 km 312,75), otro del ramal en otro km, uno del
+ * mismo km en otro ramal y en otra línea, y uno dado de baja antes del cierre.
+ */
+const PASOS = [
+  { pasoANivelId: "pan-c3-312", ramal: "c3", km: 312.75, denominacion: "Calle 12" },
+  { pasoANivelId: "pan-c3-400", ramal: "c3", km: 400, denominacion: "Ruta 9" },
+  { pasoANivelId: "pan-c14-312", ramal: "c14", km: 312.75, denominacion: "Calle 3" },
+  { pasoANivelId: "pan-sm-312", linea: "san_martin", ramal: "c3", km: 312.75, denominacion: "Calle 7" },
+  { pasoANivelId: "pan-c3-baja", ramal: "c3", km: 312.75, denominacion: "Calle 13", vigenteHasta: "2027-07-07" },
+];
+
 beforeAll(async () => {
-  entorno = await prepararEntorno({ reloj: relojFijo(HOY) });
+  entorno = await prepararEntorno({ reloj: relojFijo(HOY), red: crearRedEnMemoria(RED_DEL_ESCENARIO, [], PASOS) });
 });
 
 afterAll(() => entorno?.cerrar());
@@ -277,6 +297,72 @@ describe("cierre del cruce irregular", () => {
     expect((await cerrar(CNRT, suceso.id)).statusCode).toBe(403);
     expect(await entorno.eventos("sucesos.cruce-irregular-cerrado", "sucesoId", suceso.id)).toEqual([]);
   });
+});
+
+describe("cruce del cierre validado contra la red (T1-118)", () => {
+  /** Un cruce irregular con su constancia completa, listo para cerrar. */
+  async function listoParaCerrar(empresa: string) {
+    const usuario = concesionarioDe(empresa);
+    const suceso = await enCruceIrregular(usuario);
+    await documento(usuario, suceso.id, "constancia_escribano", { escribano: "Reg. 77" });
+    return { usuario, suceso };
+  }
+
+  async function sinCierre(sucesoId: string) {
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from sucesos.cierres_de_cruce_del_suceso where suceso_id = ${sucesoId}`.execute(
+      entorno.db,
+    );
+    expect(rows).toEqual([{ n: 0 }]);
+    expect(await entorno.eventos("sucesos.cruce-irregular-cerrado", "sucesoId", sucesoId)).toEqual([]);
+  }
+
+  it("REQ-SUC-032: el PaN vigente de la línea, el ramal y el km del suceso se acepta, consultado a la fecha del cierre", async () => {
+    const { usuario, suceso } = await listoParaCerrar("emp-cruce-mismo");
+    const antes = entorno.red.consultasDePaso.length;
+    const r = await cerrar(usuario, suceso.id, { cruceId: " pan-c3-312 ", cerradoEn: "2027-07-07T22:30:00-03:00" });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().cruceId).toBe("pan-c3-312");
+    // La fecha del cierre en Argentina (en UTC ya es el 8), dentro de la transacción del cierre.
+    expect(entorno.red.consultasDePaso.slice(antes)).toEqual([
+      { id: "pan-c3-312", fecha: "2027-07-07", enTransaccion: true },
+    ]);
+    expect(await entorno.eventos("sucesos.cruce-irregular-cerrado", "sucesoId", suceso.id)).toEqual([
+      expect.objectContaining({ cruceId: "pan-c3-312", ramal: "c3", km: 312.75 }),
+    ]);
+  });
+
+  it("REQ-SUC-032: sin la consulta de PaN por id en el puerto, el cierre con cruce responde 503 y no publica", async () => {
+    const { usuario, suceso } = await listoParaCerrar("emp-cruce-sin-consulta");
+    const consulta = entorno.red.pasoANivel;
+    delete entorno.red.pasoANivel;
+    try {
+      const r = await cerrar(usuario, suceso.id, { cruceId: "pan-c3-312" });
+      expect(r.statusCode, r.body).toBe(503);
+      expect(r.json().codigo).toBe("red-no-disponible");
+    } finally {
+      entorno.red.pasoANivel = consulta;
+    }
+    await sinCierre(suceso.id);
+  });
+
+  for (const [caso, cruceId, codigo] of [
+    ["otro PaN del ramal en otro km", "pan-c3-400", "cruce-en-otro-km"],
+    ["un PaN vigente de otro ramal con el mismo km", "pan-c14-312", "cruce-de-otro-ramal"],
+    ["un PaN vigente de otra línea con el mismo km", "pan-sm-312", "cruce-de-otro-ramal"],
+    ["un PaN inexistente", "pan-que-no-existe", "cruce-inexistente"],
+    ["un PaN dado de baja", "pan-c3-baja", "cruce-dado-de-baja"],
+  ] as const) {
+    it(`REQ-SUC-032: con ${caso}, el cierre responde 422 ${codigo} y no se registra ni se publica`, async () => {
+      const { usuario, suceso } = await listoParaCerrar(`emp-${cruceId}`);
+      const r = await cerrar(usuario, suceso.id, { cruceId });
+      expect(r.statusCode, r.body).toBe(422);
+      expect(r.json()).toMatchObject({ codigo, errores: [{ campo: "cruceId", mensaje: expect.any(String) }] });
+      await sinCierre(suceso.id);
+      // Corregido el cruce, el cierre se acepta.
+      expect((await cerrar(usuario, suceso.id, { cruceId: "pan-c3-312" })).statusCode).toBe(201);
+    });
+  }
 });
 
 describe("contrato publicado", () => {

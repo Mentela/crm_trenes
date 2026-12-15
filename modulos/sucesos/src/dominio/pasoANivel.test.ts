@@ -1,7 +1,7 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import type { SucesoParaExpediente } from "./expediente.ts";
-import { ordenesDePaso, validarCierreDelCruce } from "./pasoANivel.ts";
+import { ordenesDePaso, validarCierreDelCruce, validarCruceDelCierre } from "./pasoANivel.ts";
 
 const suceso = (cambios: Partial<SucesoParaExpediente> = {}): SucesoParaExpediente => ({
   clase: "accidente",
@@ -77,5 +77,38 @@ describe("cierre del cruce irregular", () => {
         validarCierreDelCruce(enCruce, { cerradoEn: new Date("2027-07-09T09:00:00-03:00"), horaSuceso, ahora }),
       ).errores?.map((e) => e.campo),
     ).toEqual(["cerradoEn"]);
+  });
+});
+
+describe("cruce del cierre contra la red", () => {
+  const delSuceso = { linea: "belgrano", ramal: "c3", km: 312.75 };
+  const paso = (cambios: Partial<{ linea: string; ramal: string; km: number; vigente: boolean }> = {}) => ({
+    linea: "belgrano",
+    ramal: "c3",
+    km: 312.75,
+    vigente: true,
+    ...cambios,
+  });
+
+  it("REQ-SUC-032: el PaN vigente de la línea, el ramal y el km del suceso se acepta", () => {
+    expect(() => validarCruceDelCierre(delSuceso, "pan-1", paso())).not.toThrow();
+    // El km de la base llega como texto numérico: 312.750 es el mismo km.
+    expect(() => validarCruceDelCierre({ ...delSuceso, km: Number("312.750") }, "pan-1", paso())).not.toThrow();
+  });
+
+  it("REQ-SUC-032: cada falla del cruce responde 422 con su motivo, sobre el campo cruceId", () => {
+    for (const [encontrado, codigo] of [
+      [null, "cruce-inexistente"],
+      [paso({ vigente: false }), "cruce-dado-de-baja"],
+      [paso({ ramal: "c14" }), "cruce-de-otro-ramal"],
+      [paso({ linea: "san_martin" }), "cruce-de-otro-ramal"],
+      [paso({ km: 312.751 }), "cruce-en-otro-km"],
+      [paso({ km: 400 }), "cruce-en-otro-km"],
+    ] as const) {
+      const error = errorDe(() => validarCruceDelCierre(delSuceso, "pan-1", encontrado));
+      expect(error.estado).toBe(422);
+      expect(error.codigo).toBe(codigo);
+      expect(error.errores?.map((e) => e.campo)).toEqual(["cruceId"]);
+    }
   });
 });
