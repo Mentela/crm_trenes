@@ -91,9 +91,9 @@ describe("cruce del cierre contra la red", () => {
   });
 
   it("REQ-SUC-032: el PaN vigente de la línea, el ramal y el km del suceso se acepta", () => {
-    expect(() => validarCruceDelCierre(delSuceso, "pan-1", paso())).not.toThrow();
+    expect(validarCruceDelCierre(delSuceso, "pan-1", paso())).toBeUndefined();
     // El km de la base llega como texto numérico: 312.750 es el mismo km.
-    expect(() => validarCruceDelCierre({ ...delSuceso, km: Number("312.750") }, "pan-1", paso())).not.toThrow();
+    expect(validarCruceDelCierre({ ...delSuceso, km: Number("312.750") }, "pan-1", paso())).toBeUndefined();
   });
 
   it("REQ-SUC-032: cada falla del cruce responde 422 con su motivo, sobre el campo cruceId", () => {
