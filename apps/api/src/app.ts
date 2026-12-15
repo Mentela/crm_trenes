@@ -19,6 +19,7 @@ import { crearLog } from "./log.ts";
 import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
+import { type OpcionesDelTopeDeCuerposGrandes, reglaDeCuerposGrandes } from "./topeDeCuerposGrandes.ts";
 import { instalarTopesAntesDeParsear } from "./topesAntesDeParsear.ts";
 
 export type OpcionesApp<Esquema = object> = {
@@ -42,6 +43,12 @@ export type OpcionesApp<Esquema = object> = {
    * `MAXIMO_DE_SUBIDAS_EN_CURSO_POR_USUARIO`; los tests lo inyectan con su reloj y su contador.
    */
   limiteDeSubidasDeLaConstatacion?: OpcionesDelLimite;
+  /**
+   * Tope común de cuerpos grandes en curso por usuario, para toda ruta cuyo `bodyLimit` pasa `UMBRAL_DE_CUERPO_GRANDE`
+   * (T1-319; REQ-PLA-010). Sin esto, uno con `MAXIMO_DE_CUERPOS_GRANDES_EN_CURSO_POR_USUARIO`; los tests inyectan el
+   * contador.
+   */
+  topeDeCuerposGrandes?: OpcionesDelTopeDeCuerposGrandes;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
   modulos?: readonly FastifyPluginAsync[];
   /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
@@ -132,9 +139,11 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   app.register(rutasDeOpenApi);
   // Antes de los módulos: los hooks de la raíz alcanzan a sus rutas (después de la identidad, que corre en onRequest).
   if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
-  // Un solo gancho `preParsing` con todas las reglas de topes antes de leer el cuerpo (T1-317).
+  // Un solo gancho `preParsing` con todas las reglas de topes antes de leer el cuerpo (T1-317). El orden importa: en las
+  // rutas de la constatación, sus topes (T1-317) se comprueban antes que el común de cuerpos grandes (T1-319).
   instalarTopesAntesDeParsear(app, [
     reglaDeSubidasDeLaConstatacion(opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION),
+    reglaDeCuerposGrandes(opciones.topeDeCuerposGrandes),
   ]);
   for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
