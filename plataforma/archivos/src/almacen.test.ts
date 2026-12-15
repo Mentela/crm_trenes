@@ -20,7 +20,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearAlmacen, crearClienteS3 } from "./almacen.ts";
+import { crearAlmacen, crearClienteS3, MAXIMO_DE_VERSIONES_POR_CLAVE } from "./almacen.ts";
 import { configuracionDesdeEntorno } from "./configuracion.ts";
 import { levantarS3DePrueba } from "./pruebas.ts";
 import { huellaSha256 } from "./validacion.ts";
@@ -846,6 +846,108 @@ describe("versionesDe", () => {
     }
     expect(((await errorDe(conRegistro.versionesDe("../fuera.pdf"))) as ErrorDeDominio).codigo).toBe("clave-invalida");
     expect(comandos).toEqual([]);
+  });
+});
+
+describe("tope de versiones por clave (T1-315)", () => {
+  const fecha = new Date("2026-12-15T12:00:00Z");
+  type Entrada = { Key: string; VersionId: string; LastModified: Date; IsLatest: boolean };
+
+  /**
+   * S3 falso: lista las entradas que le da el test, en páginas de `porPagina` (versiones antes que marcas, como S3), y
+   * cuenta cada pedido. Responde la retención como COMPLIANCE. Sin S3 real: crear 101 versiones retenidas en MinIO por
+   * test no prueba nada más que esto y deja basura bloqueada.
+   */
+  function s3QueLista(Key: string, versiones: number, marcas: number, porPagina = 1000) {
+    const entradas: (Entrada & { marca: boolean })[] = [
+      ...Array.from({ length: versiones }, (_, i) => ({
+        Key,
+        VersionId: `v${i}`,
+        LastModified: fecha,
+        IsLatest: marcas === 0 && i === 0,
+        marca: false,
+      })),
+      ...Array.from({ length: marcas }, (_, i) => ({
+        Key,
+        VersionId: `m${i}`,
+        LastModified: fecha,
+        IsLatest: i === 0,
+        marca: true,
+      })),
+    ];
+    const pedidos = { listados: 0, retenciones: 0 };
+    const cliente = {
+      send: async (comando: { constructor: { name: string } }) => {
+        if (comando instanceof GetObjectRetentionCommand) {
+          pedidos.retenciones += 1;
+          return { Retention: { Mode: "COMPLIANCE", RetainUntilDate: fecha } };
+        }
+        if (!(comando instanceof ListObjectVersionsCommand))
+          throw new Error(`comando inesperado ${comando.constructor.name}`);
+        const pagina = entradas.slice(pedidos.listados * porPagina, (pedidos.listados + 1) * porPagina);
+        pedidos.listados += 1;
+        const truncada = pedidos.listados * porPagina < entradas.length;
+        const ultima = pagina.at(-1);
+        return {
+          IsTruncated: truncada,
+          ...(truncada && ultima ? { NextKeyMarker: Key, NextVersionIdMarker: ultima.VersionId } : {}),
+          Versions: pagina.filter((e) => !e.marca).map(({ marca: _, ...e }) => e),
+          DeleteMarkers: pagina.filter((e) => e.marca).map(({ marca: _, ...e }) => e),
+        };
+      },
+    } as unknown as S3Client;
+    return { cliente, pedidos };
+  }
+
+  it("REQ-BIE-006: el tope es de 100 entradas por clave", () => {
+    expect(MAXIMO_DE_VERSIONES_POR_CLAVE).toBe(100);
+  });
+
+  it("REQ-BIE-006: con más versiones que el tope rechaza con un error que nombra la clave y el tope, sin leer ninguna retención", async () => {
+    const Key = clave("tope/101-versiones.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 101, 0);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(Key);
+    expect((error as Error).message).toContain("100");
+    expect(pedidos.retenciones).toBe(0);
+  });
+
+  it("REQ-BIE-006: las marcas de borrado cuentan: 100 versiones y 1 marca (101 entradas) rechaza sin leer ninguna retención", async () => {
+    const Key = clave("tope/100-versiones-1-marca.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 100, 1);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect((error as Error).message).toContain(Key);
+    expect((error as Error).message).toContain("100");
+    expect(pedidos.retenciones).toBe(0);
+  });
+
+  it("REQ-BIE-006: 99 versiones y 1 marca (100 entradas, justo el tope) no lanza y devuelve todas", async () => {
+    const Key = clave("tope/99-versiones-1-marca.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 99, 1);
+
+    const versiones = await crearAlmacen(config, undefined, cliente).versionesDe(Key);
+
+    expect(versiones).toHaveLength(100);
+    expect(versiones.filter((v) => v.marcaDeBorrado)).toHaveLength(1);
+    expect(pedidos.retenciones).toBe(99);
+  });
+
+  it("REQ-BIE-006: al pasar el tope deja de paginar: no pide la página siguiente ni devuelve una lista truncada", async () => {
+    const Key = clave("tope/paginado.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 300, 0, 60);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente, { versionesPorPagina: 60 }).versionesDe(Key));
+
+    expect((error as Error).message).toContain(Key);
+    // 60 + 60 entradas: la segunda página pasa el tope y la tercera no se pide.
+    expect(pedidos.listados).toBe(2);
+    expect(pedidos.retenciones).toBe(0);
   });
 });
 
