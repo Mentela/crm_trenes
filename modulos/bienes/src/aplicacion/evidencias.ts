@@ -89,8 +89,18 @@ export const incompleto = (codigo: string, titulo: string, errores: ErrorDeCampo
     errores,
   });
 
-/** Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. */
-export async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado): Promise<ArchivoGuardadoDelActa> {
+/**
+ * Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. Con
+ * `subidos`, anota lo que el almacén guardó (su clave y versión, con la huella y el tamaño de lo que se mandó) apenas lo
+ * guarda, antes de comprobarlo: si el pedido falla después, lo subido queda en COMPLIANCE y se audita el intento
+ * (T1-252).
+ */
+export async function subirPdf(
+  almacen: Almacen,
+  clave: string,
+  pdf: PdfValidado,
+  subidos?: ArchivoGuardadoDelActa[],
+): Promise<ArchivoGuardadoDelActa> {
   let guardado: Awaited<ReturnType<Almacen["subir"]>>;
   try {
     guardado = await almacen.subir({ clave, tipo: PDF, contenido: pdf.contenido });
@@ -104,6 +114,7 @@ export async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado
     error.cause = causa;
     throw error;
   }
+  subidos?.push({ clave: guardado.clave, version: guardado.version, huella: pdf.huella, tamano: pdf.contenido.length });
   if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
     throw new ErrorDeDominio({
       codigo: "huella-del-almacen-no-coincide",

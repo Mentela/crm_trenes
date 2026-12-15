@@ -3,6 +3,7 @@
 // `fastify.inject`. El escudo del 9.6.7 solo con el acta de constatación adjunta con su huella (única por reclamo), con
 // el estado constatado cargado en el mismo paso y confirmada por otra persona; lo que entra en COMPLIANCE no se borra,
 // así que un pedido rechazado no sube nada (el almacén del módulo es el real, con un registro de lo que se sube).
+import { createHash } from "node:crypto";
 import type { Almacen } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
@@ -15,12 +16,18 @@ let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 /** Las claves que recibió `subir`. */
 const subidas: string[] = [];
 
+/** Para forzar carreras y fallos después de subir (T1-252): cuánto tarda cada subida y si devuelve otra huella. */
+const doble = { demoraMs: 0, otraHuella: false };
+
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
 const almacen: Almacen = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
-    return almacenReal().subir(entrada);
+    if (doble.demoraMs > 0) await new Promise((listo) => setTimeout(listo, doble.demoraMs));
+    const guardado = await almacenReal().subir(entrada);
+    // El objeto ya quedó en COMPLIANCE; el almacén responde con otra huella y el pedido falla después de subir.
+    return doble.otraHuella ? { ...guardado, huella: "0".repeat(64) } : guardado;
   },
   leer: (referencia) => almacenReal().leer(referencia),
   urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
@@ -618,5 +625,135 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect(repetida.statusCode, repetida.body).toBe(409);
     expect(subidas).toHaveLength(antes);
     expect((await leer(otroNuestro)).constatacion).toBeNull();
+  });
+  /** Los registros de la auditoría que nombran la clave en el almacén: ninguna subida queda sin rastro (T1-252). */
+  const registrosQueNombran = async (clave: string) => {
+    const { rows } = await sql<{ accion: string; despues: Record<string, unknown> }>`
+      select accion, despues from auditoria.registro where despues::text like ${`%${clave}%`}
+       order by secuencia`.execute(entorno.dbAdmin);
+    return rows;
+  };
+
+  it("REQ-BIE-007: dos pedidos en paralelo adjuntan un acta al mismo reclamo: uno la guarda, el otro recibe el 422 `reclamo-inmutable` de siempre y el almacén recibe un solo PDF", async () => {
+    const id = await reclamoNuevo(USUARIOS.concesionario);
+    const antes = subidas.length;
+    doble.demoraMs = 300;
+    try {
+      const respuestas = await Promise.all([
+        adjuntar(USUARIOS.concesionario, id),
+        adjuntar(USUARIOS.colega, id, pedidoDeConstatacion({ estadoConstatado: "bueno" })),
+      ]);
+      const estados = respuestas.map((r) => r.statusCode).sort();
+      expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 422]);
+      const rechazada = respuestas.find((r) => r.statusCode === 422);
+      expect(rechazada?.json()).toMatchObject({ codigo: "reclamo-inmutable" });
+    } finally {
+      doble.demoraMs = 0;
+    }
+    expect(subidas.slice(antes)).toHaveLength(1);
+    const reclamo = await leer(id);
+    expect(reclamo.constatacion.archivo.clave).toBe(subidas[antes]);
+  });
+
+  it("REQ-BIE-007: dos pedidos en paralelo adjuntan la misma acta a dos reclamos de la misma empresa: uno la guarda, el otro da 409, el almacén recibe un solo PDF y ninguna subida queda sin auditar", async () => {
+    const uno = await reclamoNuevo(USUARIOS.concesionario);
+    const otro = await reclamoNuevo(USUARIOS.concesionario);
+    const misma = () => pedidoDeConstatacion({ archivo: comoPdf("Acta de constatación disputada entre dos reclamos") });
+    const antes = subidas.length;
+    doble.demoraMs = 300;
+    try {
+      const respuestas = await Promise.all([
+        adjuntar(USUARIOS.concesionario, uno, misma()),
+        adjuntar(USUARIOS.colega, otro, misma()),
+      ]);
+      const estados = respuestas.map((r) => r.statusCode).sort();
+      expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 409]);
+    } finally {
+      doble.demoraMs = 0;
+    }
+    const nuevas = subidas.slice(antes);
+    expect(nuevas).toHaveLength(1);
+    const conActa = [(await leer(uno)).constatacion, (await leer(otro)).constatacion].filter((c) => c !== null);
+    expect(conActa).toHaveLength(1);
+    for (const clave of nuevas) {
+      expect(
+        (await registrosQueNombran(clave)).map((r) => r.accion),
+        clave,
+      ).toEqual(["adjuntar-constatacion"]);
+    }
+  });
+
+  it("REQ-BIE-007: si el pedido falla después de subir el acta, el PDF queda en COMPLIANCE y el intento rechazado se audita con su clave, versión, huella y el código del error, sin guardar el acta", async () => {
+    const id = await reclamoNuevo(USUARIOS.concesionario);
+    const texto = "Acta de constatación que el almacén devuelve con otra huella";
+    const antes = subidas.length;
+    const filasAntes = await filas("bienes.constataciones_de_reclamo");
+    doble.otraHuella = true;
+    let respuesta: Awaited<ReturnType<typeof adjuntar>>;
+    try {
+      respuesta = await adjuntar(USUARIOS.concesionario, id, pedidoDeConstatacion({ archivo: comoPdf(texto) }));
+    } finally {
+      doble.otraHuella = false;
+    }
+    expect(respuesta.statusCode, respuesta.body).toBe(502);
+    expect(respuesta.json()).toMatchObject({ codigo: "huella-del-almacen-no-coincide" });
+    const [clave] = subidas.slice(antes);
+    expect(subidas.slice(antes)).toHaveLength(1);
+    expect(await filas("bienes.constataciones_de_reclamo")).toBe(filasAntes);
+    expect((await leer(id)).constatacion).toBeNull();
+    const registros = await registrosQueNombran(clave as string);
+    expect(registros).toEqual([
+      {
+        accion: "rechazar-constatacion-del-reclamo",
+        despues: expect.objectContaining({
+          reclamoId: id,
+          archivos: [
+            {
+              clave,
+              version: expect.any(String),
+              // La huella de lo que se mandó, no la que devolvió el almacén.
+              huella: createHash("sha256").update(pdf(texto)).digest("hex"),
+              tamano: pdf(texto).length,
+            },
+          ],
+          error: { codigo: "huella-del-almacen-no-coincide", estado: 502 },
+        }),
+      },
+    ]);
+    // El PDF sigue en el almacén: lo que entra en COMPLIANCE no se borra.
+    const [{ version }] = (registros[0] as unknown as { despues: { archivos: [{ version: string }] } }).despues
+      .archivos;
+    const leido = await almacenReal().leer({ clave: clave as string, version });
+    expect(leido.contenido.length).toBeGreaterThan(0);
+    // Un reintento sin la falla del almacén adjunta el acta.
+    expect((await adjuntar(USUARIOS.concesionario, id)).statusCode).toBe(201);
+  });
+
+  it("REQ-BIE-007: si registrar la comunicación de la huella falla después de subir la constancia de envío, el intento rechazado se audita con lo subido y no se guarda la comunicación", async () => {
+    const id = await reclamoNuevo(USUARIOS.concesionario);
+    expect((await adjuntar(USUARIOS.concesionario, id)).statusCode).toBe(201);
+    const antes = subidas.length;
+    const filasAntes = await filas("bienes.comunicaciones_de_constatacion");
+    doble.otraHuella = true;
+    let respuesta: Awaited<ReturnType<typeof comunicar>>;
+    try {
+      respuesta = await comunicar(USUARIOS.concesionario, id);
+    } finally {
+      doble.otraHuella = false;
+    }
+    expect(respuesta.statusCode, respuesta.body).toBe(502);
+    const nuevas = subidas.slice(antes);
+    expect(nuevas).toHaveLength(1);
+    expect(await filas("bienes.comunicaciones_de_constatacion")).toBe(filasAntes);
+    expect(await registrosQueNombran(nuevas[0] as string)).toEqual([
+      {
+        accion: "rechazar-comunicacion-de-la-constatacion",
+        despues: expect.objectContaining({
+          reclamoId: id,
+          archivos: [expect.objectContaining({ clave: nuevas[0] })],
+          error: { codigo: "huella-del-almacen-no-coincide", estado: 502 },
+        }),
+      },
+    ]);
   });
 });

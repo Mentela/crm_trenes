@@ -17,9 +17,16 @@
 // Lo que entra en COMPLIANCE no se borra: antes de subir nada, el reclamo se busca con la empresa del usuario (nunca la
 // del cuerpo), se exige escribir sobre su empresa, línea y ramal, el archivo se valida (solo PDF, hasta el tamaño máximo
 // de las cargas) y la huella calculada sobre lo recibido no tiene que estar en otro reclamo.
+//
+// T1-252 (revisión de la PR #248): esas comprobaciones y la subida van dentro de los candados, en una transacción que
+// dura hasta guardar. Primero la fila del reclamo (`FOR UPDATE`) y después, siempre en ese orden, un candado por empresa
+// y huella del acta: dos pedidos del mismo reclamo, o dos reclamos con la misma acta, no suben los dos su PDF para que
+// el segundo falle después. Si el pedido falla igual después de subir, lo subido queda en COMPLIANCE y el intento
+// rechazado se audita en su propia transacción, con la clave, la versión y la huella de cada archivo y el código del
+// error (como `rechazar-conformidad-de-correcciones` de T1-210).
 import { validarClaveComun } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
-import { enTransaccion } from "@crm/db";
+import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
@@ -58,6 +65,12 @@ export const ACCIONES_DE_LA_CONSTATACION = {
   adjuntar: "adjuntar-constatacion",
   confirmar: "confirmar-constatacion",
   comunicar: "comunicar-huella-de-la-constatacion",
+} as const;
+
+/** Acciones con que se audita un pedido que falló después de subir su PDF a COMPLIANCE (T1-252). */
+export const ACCIONES_DEL_INTENTO_RECHAZADO = {
+  adjuntar: "rechazar-constatacion-del-reclamo",
+  comunicar: "rechazar-comunicacion-de-la-constatacion",
 } as const;
 
 export type PedidoDeConstatacion = EntradaDeConstatacion & { archivo?: PdfNuevo | null };
@@ -124,6 +137,68 @@ async function exigirHuellaUnica(db: Db | Trx, empresaId: string, huella: string
 const esClaveRepetida = (error: unknown) =>
   typeof error === "object" && error !== null && (error as { code?: string }).code === "23505";
 
+/**
+ * T1-252: el candado por empresa y huella del acta, hasta el final de la transacción. Se toma siempre después del de la
+ * fila del reclamo (orden fijo, para no trabarse): serializa dos reclamos distintos con la misma acta, que el candado
+ * del reclamo solo no frena, así que la comprobación de huella única que sigue ve lo que guardó el otro.
+ */
+async function candadoDeLaHuella(trx: Trx, empresaId: string, huella: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`bienes.huella-de-constatacion/${empresaId}/${huella}`}, 0))`.execute(
+    trx,
+  );
+}
+
+/**
+ * El intento rechazado se audita en la conexión raíz, después de que la transacción del pedido se revirtió: dentro de
+ * una transacción del llamador ese registro se desharía con ella. Por eso estas escrituras exigen la conexión raíz.
+ */
+function exigirConexionRaiz(deps: DependenciasDeBienes, operacion: string): void {
+  if (deps.db.isTransaction) {
+    throw new Error(
+      `${operacion} necesita la conexión raíz, no una transacción: el intento rechazado después de subir se desharía`,
+    );
+  }
+}
+
+/**
+ * Corre `trabajo` (la transacción que sube y guarda) y, si falla después de subir algún PDF, audita el intento
+ * rechazado con lo subido y el código del error (ADR 0015 y 0017: lo que entra en COMPLIANCE no se borra, así que ningún
+ * objeto queda sin rastro) y relanza el error del pedido. Si esa auditoría también falla, prevalece el error del pedido,
+ * con el fallo de la auditoría en `falloDeLaAuditoria` para que el log lo muestre.
+ */
+async function conElIntentoAuditado<R>(
+  deps: DependenciasDeBienes,
+  intento: { usuario: Usuario; accion: string; reclamoId: string; despues: Record<string, unknown> },
+  subidos: ArchivoGuardadoDelActa[],
+  trabajo: () => Promise<R>,
+): Promise<R> {
+  try {
+    return await trabajo();
+  } catch (error) {
+    if (subidos.length > 0) {
+      try {
+        await auditar<TablasDeBienes>(deps.db, {
+          actor: actorDe(intento.usuario),
+          accion: intento.accion,
+          recurso: recursoDeReclamo(intento.reclamoId),
+          despues: {
+            ...intento.despues,
+            reclamoId: intento.reclamoId,
+            archivos: subidos,
+            error:
+              error instanceof ErrorDeDominio
+                ? { codigo: error.codigo, estado: error.estado }
+                : { codigo: "error-interno", estado: 500 },
+          },
+        });
+      } catch (falloDeLaAuditoria) {
+        if (error instanceof Error) Object.assign(error, { falloDeLaAuditoria });
+      }
+    }
+    throw error;
+  }
+}
+
 const datosDelEvento = (reclamo: Reclamo, autor: string, en: string): DatosConstatacionDelReclamo => {
   const c = reclamo.constatacion as NonNullable<Reclamo["constatacion"]>;
   return {
@@ -150,10 +225,12 @@ const datosDelEvento = (reclamo: Reclamo, autor: string, en: string): DatosConst
  * Adjunta el acta de constatación de la AC al reclamo (REQ-BIE-007; ADR 0017, A): el PDF (al almacén, con su SHA-256),
  * el estado que figura en ella y la constancia de quién constató según el acta, en un solo paso. Antes de subir nada:
  * el reclamo de la empresa del usuario y `exigir` escribir (404/403), solo PDF (415), hasta el tamaño máximo (413), el
- * estado, quién constató, la fecha y el PDF (422 con todas las faltas), una sola acta por reclamo (422
- * `reclamo-inmutable`), la huella en ningún otro reclamo (409) y el almacén configurado (503). En una transacción: la
- * auditoría encadena el acta y el reclamo guarda la secuencia y la huella de ese registro. El reclamo queda pendiente
- * de constatación hasta que lo confirme otra persona.
+ * estado, quién constató, la fecha y el PDF (422 con todas las faltas); después, en una transacción con la fila del
+ * reclamo tomada y luego el candado de la empresa y la huella (T1-252), una sola acta por reclamo (422
+ * `reclamo-inmutable`), la huella en ningún otro reclamo (409) y el almacén configurado (503). En la misma transacción,
+ * con los candados: sube el PDF, la auditoría encadena el acta y el reclamo guarda la secuencia y la huella de ese
+ * registro. Si falla después de subir, se audita `rechazar-constatacion-del-reclamo` con lo subido. El reclamo queda
+ * pendiente de constatación hasta que lo confirme otra persona. `deps.db` es la conexión raíz.
  */
 export async function adjuntarActaDeConstatacion(
   deps: DependenciasDeBienes,
@@ -161,7 +238,9 @@ export async function adjuntarActaDeConstatacion(
   reclamoId: string,
   pedido: PedidoDeConstatacion,
 ): Promise<Reclamo> {
-  const reclamo = await reclamoParaEscribir(deps.db, usuario, reclamoId);
+  exigirConexionRaiz(deps, "adjuntarActaDeConstatacion");
+  // Los candados se toman recién después de la empresa y el permiso: un pedido sin permiso no espera ni bloquea a nadie.
+  await reclamoParaEscribir(deps.db, usuario, reclamoId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.archivo, "archivo");
   const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)));
   const faltas = [...errores, ...erroresDelPdf];
@@ -172,69 +251,99 @@ export async function adjuntarActaDeConstatacion(
       faltas,
     );
   }
-  if (reclamo.constatacion) throw yaAdjunta(reclamoId);
-  await exigirHuellaUnica(deps.db, reclamo.empresaId, pdf.huella);
-  const almacen = almacenDeLasActas(deps);
-
   const id = nuevoId("cra");
-  const clave = `bienes/${reclamo.empresaId}/reclamos/${reclamoId}/constataciones/${id}.pdf`;
-  validarClaveComun(clave);
-  const archivo = await subirPdf(almacen, clave, pdf);
+  const subidos: ArchivoGuardadoDelActa[] = [];
+  const intento = {
+    usuario,
+    accion: ACCIONES_DEL_INTENTO_RECHAZADO.adjuntar,
+    reclamoId,
+    despues: { constatacionId: id },
+  };
 
-  return enTransaccion(deps.db, async (trx) => {
-    const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
-    if (actual.constatacion) throw yaAdjunta(reclamoId);
-    await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
-    const cargadaPor = actorDe(usuario);
-    const cargadaEn = instante(ahoraDe(deps));
-    const registro = await auditar<TablasDeBienes>(trx, {
-      actor: cargadaPor,
-      accion: ACCIONES_DE_LA_CONSTATACION.adjuntar,
-      recurso: recursoDeReclamo(reclamoId),
-      despues: {
-        constatacionId: id,
-        reclamoId,
-        bienId: actual.bienId,
-        estadoConstatado: datos.estadoConstatado,
-        constatadaPor: datos.constatadaPor,
-        fechaDeConstatacion: datos.fechaDeConstatacion,
-        archivo,
-        cargadaPor,
-        cargadaEn,
-      },
-    });
-    try {
-      await trx
-        .insertInto("bienes.constataciones_de_reclamo")
-        .values({
-          id,
-          reclamo_id: reclamoId,
-          estado_constatado: datos.estadoConstatado,
-          constato_nombre: datos.constatadaPor.nombre,
-          constato_cargo: datos.constatadaPor.cargo,
-          fecha_de_constatacion: datos.fechaDeConstatacion,
-          archivo_clave: archivo.clave,
-          archivo_version: archivo.version,
-          archivo_huella: archivo.huella,
-          archivo_tamano: archivo.tamano,
-          cargada_por: cargadaPor,
-          cargada_en: cargadaEn,
-          auditoria_secuencia: registro.secuencia,
-          auditoria_huella: registro.huella,
-        })
-        .execute();
-    } catch (error) {
-      // Otro pedido adjuntó la misma acta entre la comprobación y la inserción: la base lo frena (huella única por empresa).
-      if (esClaveRepetida(error)) throw conflicto("Esa acta de constatación ya está adjunta a otro reclamo");
-      throw error;
-    }
-    const adjunta = (await reclamoPorId(trx, reclamoId)) as Reclamo;
-    await publicar(trx, {
-      ...EVENTOS_DE_BIENES.constatacionDelReclamoAdjuntada,
-      datos: datosDelEvento(adjunta, cargadaPor, cargadaEn),
-    });
-    return adjunta;
+  return conElIntentoAuditado(deps, intento, subidos, () =>
+    enTransaccion(deps.db, async (trx) => {
+      // Contrato 9.6.7: una sola acta por reclamo, comprobada con la fila tomada hasta guardar (T1-252).
+      const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
+      if (actual.constatacion) throw yaAdjunta(reclamoId);
+      await candadoDeLaHuella(trx, actual.empresaId, pdf.huella);
+      await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
+      const almacen = almacenDeLasActas(deps);
+      const clave = `bienes/${actual.empresaId}/reclamos/${reclamoId}/constataciones/${id}.pdf`;
+      validarClaveComun(clave);
+      const archivo = await subirPdf(almacen, clave, pdf, subidos);
+      return guardarActa(trx, deps, usuario, { id, reclamoId, actual, datos, archivo });
+    }),
+  );
+}
+
+/** Dentro de la transacción con los candados, con el PDF ya subido: audita, guarda y publica. */
+async function guardarActa(
+  trx: Trx,
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  {
+    id,
+    reclamoId,
+    actual,
+    datos,
+    archivo,
+  }: {
+    id: string;
+    reclamoId: string;
+    actual: Reclamo;
+    datos: NonNullable<ReturnType<typeof validarConstatacion>["datos"]>;
+    archivo: ArchivoGuardadoDelActa;
+  },
+): Promise<Reclamo> {
+  const cargadaPor = actorDe(usuario);
+  const cargadaEn = instante(ahoraDe(deps));
+  const registro = await auditar<TablasDeBienes>(trx, {
+    actor: cargadaPor,
+    accion: ACCIONES_DE_LA_CONSTATACION.adjuntar,
+    recurso: recursoDeReclamo(reclamoId),
+    despues: {
+      constatacionId: id,
+      reclamoId,
+      bienId: actual.bienId,
+      estadoConstatado: datos.estadoConstatado,
+      constatadaPor: datos.constatadaPor,
+      fechaDeConstatacion: datos.fechaDeConstatacion,
+      archivo,
+      cargadaPor,
+      cargadaEn,
+    },
   });
+  try {
+    await trx
+      .insertInto("bienes.constataciones_de_reclamo")
+      .values({
+        id,
+        reclamo_id: reclamoId,
+        estado_constatado: datos.estadoConstatado,
+        constato_nombre: datos.constatadaPor.nombre,
+        constato_cargo: datos.constatadaPor.cargo,
+        fecha_de_constatacion: datos.fechaDeConstatacion,
+        archivo_clave: archivo.clave,
+        archivo_version: archivo.version,
+        archivo_huella: archivo.huella,
+        archivo_tamano: archivo.tamano,
+        cargada_por: cargadaPor,
+        cargada_en: cargadaEn,
+        auditoria_secuencia: registro.secuencia,
+        auditoria_huella: registro.huella,
+      })
+      .execute();
+  } catch (error) {
+    // Otro pedido adjuntó la misma acta entre la comprobación y la inserción: la base lo frena (huella única por empresa).
+    if (esClaveRepetida(error)) throw conflicto("Esa acta de constatación ya está adjunta a otro reclamo");
+    throw error;
+  }
+  const adjunta = (await reclamoPorId(trx, reclamoId)) as Reclamo;
+  await publicar(trx, {
+    ...EVENTOS_DE_BIENES.constatacionDelReclamoAdjuntada,
+    datos: datosDelEvento(adjunta, cargadaPor, cargadaEn),
+  });
+  return adjunta;
 }
 
 /**
@@ -321,7 +430,9 @@ export async function rechazarCambioDeLaConstatacion(
  * Registra la comunicación fehaciente de la huella del acta de constatación (contrato 34.3; ADR 0017, D): medio,
  * destinatarios, fecha de envío (no antes de la constatación) y la constancia de envío o recepción en PDF, al almacén
  * con su huella. Mismas comprobaciones que el acta antes de subir nada; sin el acta, 422 `constatacion-sin-acta`. En una
- * transacción: la auditoría encadena la huella del acta y la de la constancia.
+ * transacción con la fila del reclamo tomada desde antes de subir (T1-252): sube la constancia, la auditoría encadena
+ * la huella del acta y la de la constancia. Si falla después de subir, se audita
+ * `rechazar-comunicacion-de-la-constatacion` con lo subido. `deps.db` es la conexión raíz.
  */
 export async function comunicarHuellaDeLaConstatacion(
   deps: DependenciasDeBienes,
@@ -329,6 +440,8 @@ export async function comunicarHuellaDeLaConstatacion(
   reclamoId: string,
   pedido: PedidoDeComunicacionDeLaConstatacion,
 ): Promise<ComunicacionDeLaConstatacion> {
+  exigirConexionRaiz(deps, "comunicarHuellaDeLaConstatacion");
+  // Los candados se toman recién después de la empresa y el permiso: un pedido sin permiso no espera ni bloquea a nadie.
   const reclamo = await reclamoParaEscribir(deps.db, usuario, reclamoId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.constanciaDeEnvio, "constanciaDeEnvio");
   const desde = reclamo.constatacion?.fechaDeConstatacion ?? reclamo.fecha;
@@ -337,80 +450,115 @@ export async function comunicarHuellaDeLaConstatacion(
   if (faltas.length > 0 || !pdf || !datos) {
     throw incompleto("comunicacion-incompleta", "La comunicación de la huella está incompleta (contrato 34.3)", faltas);
   }
-  const constatacion = reclamo.constatacion;
-  if (!constatacion) throw sinActa(reclamoId);
-  const almacen = almacenDeLasActas(deps);
+  // El acta, una vez adjunta, no se cambia ni se borra (contrato 9.6.7): si no estaba, no se sube nada.
+  if (!reclamo.constatacion) throw sinActa(reclamoId);
 
   const id = nuevoId("ccc");
-  const clave = `bienes/${reclamo.empresaId}/reclamos/${reclamoId}/comunicaciones/${id}.pdf`;
-  validarClaveComun(clave);
-  const constanciaDeEnvio = await subirPdf(almacen, clave, pdf);
+  const subidos: ArchivoGuardadoDelActa[] = [];
+  const intento = {
+    usuario,
+    accion: ACCIONES_DEL_INTENTO_RECHAZADO.comunicar,
+    reclamoId,
+    despues: { comunicacionId: id },
+  };
 
-  return enTransaccion(deps.db, async (trx) => {
-    const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
-    const registradaPor = actorDe(usuario);
-    const registradaEn = instante(ahoraDe(deps));
-    const huellaDelActa = constatacion.archivo.huella;
-    const registro = await auditar<TablasDeBienes>(trx, {
-      actor: registradaPor,
-      accion: ACCIONES_DE_LA_CONSTATACION.comunicar,
-      recurso: recursoDeReclamo(reclamoId),
-      despues: {
-        comunicacionId: id,
-        constatacionId: constatacion.id,
-        reclamoId,
-        ...datos,
-        huellaDelActa,
-        constanciaDeEnvio,
-        registradaPor,
-        registradaEn,
-      },
-    });
-    await trx
-      .insertInto("bienes.comunicaciones_de_constatacion")
-      .values({
-        id,
-        constatacion_id: constatacion.id,
-        reclamo_id: reclamoId,
-        medio: datos.medio,
-        destinatarios: datos.destinatarios,
-        fecha_de_envio: datos.fechaDeEnvio,
-        huella_del_acta: huellaDelActa,
-        constancia_clave: constanciaDeEnvio.clave,
-        constancia_version: constanciaDeEnvio.version,
-        constancia_huella: constanciaDeEnvio.huella,
-        constancia_tamano: constanciaDeEnvio.tamano,
-        registrada_por: registradaPor,
-        registrada_en: registradaEn,
-        auditoria_secuencia: registro.secuencia,
-        auditoria_huella: registro.huella,
-      })
-      .execute();
-    const evento: DatosHuellaDeLaConstatacionComunicada = {
+  return conElIntentoAuditado(deps, intento, subidos, () =>
+    enTransaccion(deps.db, async (trx) => {
+      const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
+      const constatacion = actual.constatacion;
+      if (!constatacion) throw sinActa(reclamoId);
+      const almacen = almacenDeLasActas(deps);
+      const clave = `bienes/${actual.empresaId}/reclamos/${reclamoId}/comunicaciones/${id}.pdf`;
+      validarClaveComun(clave);
+      const constanciaDeEnvio = await subirPdf(almacen, clave, pdf, subidos);
+      return guardarComunicacion(trx, deps, usuario, { id, reclamoId, actual, constatacion, datos, constanciaDeEnvio });
+    }),
+  );
+}
+
+/** Dentro de la transacción con la fila del reclamo, con la constancia ya subida: audita, guarda y publica. */
+async function guardarComunicacion(
+  trx: Trx,
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  {
+    id,
+    reclamoId,
+    actual,
+    constatacion,
+    datos,
+    constanciaDeEnvio,
+  }: {
+    id: string;
+    reclamoId: string;
+    actual: Reclamo;
+    constatacion: NonNullable<Reclamo["constatacion"]>;
+    datos: NonNullable<ReturnType<typeof validarComunicacion>["datos"]>;
+    constanciaDeEnvio: ArchivoGuardadoDelActa;
+  },
+): Promise<ComunicacionDeLaConstatacion> {
+  const registradaPor = actorDe(usuario);
+  const registradaEn = instante(ahoraDe(deps));
+  const huellaDelActa = constatacion.archivo.huella;
+  const registro = await auditar<TablasDeBienes>(trx, {
+    actor: registradaPor,
+    accion: ACCIONES_DE_LA_CONSTATACION.comunicar,
+    recurso: recursoDeReclamo(reclamoId),
+    despues: {
       comunicacionId: id,
-      reclamoId,
       constatacionId: constatacion.id,
-      empresaId: actual.empresaId,
-      linea: actual.linea,
-      ramal: actual.ramal,
-      medio: datos.medio,
-      destinatarios: datos.destinatarios,
-      fechaDeEnvio: datos.fechaDeEnvio,
-      huellaDelActa,
-      registradaEn,
-      autor: registradaPor,
-    };
-    await publicar(trx, { ...EVENTOS_DE_BIENES.huellaDeLaConstatacionComunicada, datos: evento });
-    return {
-      id,
+      reclamoId,
       ...datos,
       huellaDelActa,
       constanciaDeEnvio,
       registradaPor,
       registradaEn,
-      registro: { secuencia: registro.secuencia, huella: registro.huella },
-    };
+    },
   });
+  await trx
+    .insertInto("bienes.comunicaciones_de_constatacion")
+    .values({
+      id,
+      constatacion_id: constatacion.id,
+      reclamo_id: reclamoId,
+      medio: datos.medio,
+      destinatarios: datos.destinatarios,
+      fecha_de_envio: datos.fechaDeEnvio,
+      huella_del_acta: huellaDelActa,
+      constancia_clave: constanciaDeEnvio.clave,
+      constancia_version: constanciaDeEnvio.version,
+      constancia_huella: constanciaDeEnvio.huella,
+      constancia_tamano: constanciaDeEnvio.tamano,
+      registrada_por: registradaPor,
+      registrada_en: registradaEn,
+      auditoria_secuencia: registro.secuencia,
+      auditoria_huella: registro.huella,
+    })
+    .execute();
+  const evento: DatosHuellaDeLaConstatacionComunicada = {
+    comunicacionId: id,
+    reclamoId,
+    constatacionId: constatacion.id,
+    empresaId: actual.empresaId,
+    linea: actual.linea,
+    ramal: actual.ramal,
+    medio: datos.medio,
+    destinatarios: datos.destinatarios,
+    fechaDeEnvio: datos.fechaDeEnvio,
+    huellaDelActa,
+    registradaEn,
+    autor: registradaPor,
+  };
+  await publicar(trx, { ...EVENTOS_DE_BIENES.huellaDeLaConstatacionComunicada, datos: evento });
+  return {
+    id,
+    ...datos,
+    huellaDelActa,
+    constanciaDeEnvio,
+    registradaPor,
+    registradaEn,
+    registro: { secuencia: registro.secuencia, huella: registro.huella },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

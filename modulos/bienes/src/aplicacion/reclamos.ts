@@ -318,7 +318,16 @@ export async function reclamoPorId(
 ): Promise<Reclamo | null> {
   let consulta = consultaDeReclamos(db).where("r.id", "=", id);
   if (opciones.empresa !== undefined) consulta = consulta.where("r.empresa_id", "=", opciones.empresa);
-  if (opciones.bloquear) consulta = consulta.forUpdate("r");
+  if (!opciones.bloquear) {
+    const fila = await consulta.executeTakeFirst();
+    return fila ? reclamoDe(fila) : null;
+  }
+  let candado = db.selectFrom("bienes.reclamos_de_la_ac as r").select("r.id").where("r.id", "=", id);
+  if (opciones.empresa !== undefined) candado = candado.where("r.empresa_id", "=", opciones.empresa);
+  // Con `bloquear`, la fila se toma primero y el reclamo se lee después, en otra sentencia (T1-252): en READ COMMITTED,
+  // si `FOR UPDATE` esperó a otra transacción, la misma sentencia vuelve a leer la fila del reclamo pero ve el acta, la
+  // confirmación y las comunicaciones (otras tablas) como estaban antes de esa espera, y dejaría pasar una segunda acta.
+  if (!(await candado.forUpdate("r").executeTakeFirst())) return null;
   const fila = await consulta.executeTakeFirst();
   return fila ? reclamoDe(fila) : null;
 }
