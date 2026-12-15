@@ -1,0 +1,19 @@
+/* El día del parte (T1-154): «Día anterior», el campo Día y «Día siguiente» se ven en el mismo orden en que se leen y se
+   recorren con Tab, en cualquier ancho (WCAG 1.3.2 y 2.4.3). Sin `order` ni posiciones que lo inviertan: en el
+   teléfono, uno debajo del otro a todo el ancho; desde 640 px, en una fila. */
+.sucesos-parte__dia {
+  display: grid;
+  gap: var(--esp-2);
+}
+
+@media (min-width: 640px) {
+  .sucesos-parte__dia {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+  }
+
+  .sucesos-parte__campo-dia {
+    min-width: var(--ancho-ficha);
+  }
+}

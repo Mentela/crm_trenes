@@ -38,7 +38,10 @@ import {
 import { Fila, mensajeDe, sePuedeReintentar } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
-  /** La hora del corte y del reloj (los tests la fijan); sin ella, el corte es el momento en que se abre la página. */
+  /**
+   * La hora del corte y del reloj (los tests la fijan); sin ella, el corte es el momento en que se abre la página según
+   * el reloj del servidor.
+   */
   ahora?: Date;
   /** El cliente HTTP (los tests lo reemplazan). */
   cliente?: Pedir;
@@ -54,9 +57,29 @@ const nombreDeLinea = (linea: string) => LINEAS.find((l) => l.id === linea)?.nom
 const periodo = (s: Pick<SemestreElegible, "desde" | "hasta">) =>
   `del ${diaLegible(s.desde)} al ${diaLegible(s.hasta)}`;
 
+/** Los semestres, con cuánto adelanta (o atrasa) el reloj del servidor al del navegador, en milisegundos. */
+type SemestresConHora = SemestresDelRegistro & { desfaseDelServidor: number };
+
+/**
+ * Un cliente que anota la diferencia entre la cabecera `Date` de la respuesta (la hora del servidor, al segundo) y el
+ * reloj del navegador al recibirla. La cabecera trunca al segundo y llega después de emitida, así que la diferencia
+ * nunca adelanta al servidor: un corte calculado con ella no es futuro para la API. Sin cabecera, 0 (el navegador).
+ */
+function conRelojDelServidor(cliente: Pedir, anotar: (desfase: number) => void): Pedir {
+  return async (ruta, init) => {
+    const respuesta = await cliente(ruta, init);
+    const fecha = Date.parse(respuesta.headers.get("date") ?? "");
+    anotar(Number.isNaN(fecha) ? 0 : fecha - Date.now());
+    return respuesta;
+  };
+}
+
 export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
-  // El corte es el momento en que se abre la página: el mismo corte da siempre el mismo contenido y la misma huella.
-  const [corte] = useState(() => (ahora ?? new Date()).toISOString());
+  // El corte es el momento en que se abre la página, en el reloj del servidor (T1-154): un navegador con la hora
+  // adelantada no pide un corte futuro (la API lo rechaza) ni cuenta lo que todavía no pasó. Se fija una vez, con el
+  // desfase que trae la respuesta de los semestres: el mismo corte da siempre el mismo contenido y la misma huella.
+  const [abiertaEn] = useState(() => Date.now());
+  const [corte, setCorte] = useState<string | null>(() => ahora?.toISOString() ?? null);
   // El reloj de remisión, en cambio, corre con la hora.
   const vivo = useAhora(30_000, ahora === undefined);
   const instante = ahora ?? vivo;
@@ -64,23 +87,34 @@ export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
   const [elegido, setElegido] = useState<number | null>(null);
 
   const semestres = useQuery({
-    queryKey: ["sucesos", "registro-semestral", "semestres"],
-    queryFn: ({ signal }) =>
-      leer<SemestresDelRegistro>(RUTA_DE_SEMESTRES, { senal: signal, cliente, prohibido: PROHIBIDO }),
+    queryKey: ["sucesos", "registro-semestral", "semestres", "con-hora-del-servidor"],
+    queryFn: async ({ signal }): Promise<SemestresConHora> => {
+      let desfaseDelServidor = 0;
+      const datos = await leer<SemestresDelRegistro>(RUTA_DE_SEMESTRES, {
+        senal: signal,
+        cliente: conRelojDelServidor(cliente, (d) => {
+          desfaseDelServidor = d;
+        }),
+        prohibido: PROHIBIDO,
+      });
+      return { ...datos, desfaseDelServidor };
+    },
     staleTime: 60 * 60_000,
   });
   const lista = semestres.data?.semestres ?? [];
   const semestre = elegido ?? semestrePorDefecto(lista);
+  const desfase = semestres.data?.desfaseDelServidor;
+  if (corte === null && desfase !== undefined) setCorte(new Date(abiertaEn + desfase).toISOString());
 
   const registro = useQuery({
     queryKey: ["sucesos", "registro-semestral", semestre, corte, linea],
     queryFn: ({ signal }) =>
-      leer<RegistroDelSemestre>(rutaDelRegistro({ semestre: semestre ?? 1, corte, linea }), {
+      leer<RegistroDelSemestre>(rutaDelRegistro({ semestre: semestre ?? 1, corte: corte ?? "", linea }), {
         senal: signal,
         cliente,
         prohibido: PROHIBIDO,
       }),
-    enabled: semestre !== null,
+    enabled: semestre !== null && corte !== null,
   });
 
   const selector =

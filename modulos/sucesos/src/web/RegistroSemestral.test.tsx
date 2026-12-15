@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FilaDelRegistro, RegistroDelSemestre, SemestresDelRegistro } from "./informes.ts";
 import { consultaDe, json, montar, nunca, type Pedido, porRuta, type Responder } from "./pruebas.test-utils.tsx";
 import RegistroSemestral from "./RegistroSemestral.tsx";
@@ -223,5 +223,68 @@ describe("registro semestral: teclado y ARIA", () => {
     for (const nombre of ["Accidentes e incidencias", "Remisión a la CNRT", "Contenido al corte"]) {
       expect(screen.getByRole("region", { name: nombre })).toBeTruthy();
     }
+  });
+});
+
+describe("registro semestral: el corte lo fija el reloj del servidor (T1-154)", () => {
+  /** La hora del servidor: 12:00 del 10/9/2027 en la hora oficial. */
+  const SERVIDOR = new Date("2027-09-10T15:00:00Z");
+  /** El navegador, tres horas adelantado. */
+  const NAVEGADOR = new Date("2027-09-10T18:00:00Z");
+
+  /** Como la API: responde con la cabecera Date de su reloj. */
+  const conHora = (respuesta: Response) => {
+    const headers = new Headers(respuesta.headers);
+    headers.set("date", SERVIDOR.toUTCString());
+    return new Response(respuesta.body, { status: respuesta.status, headers });
+  };
+
+  /** Lo registrado en el semestre 1 y un suceso posterior a la hora del servidor. */
+  const ANTES = fila();
+  const DESPUES = fila({ sucesoId: "suc_9", numero: "BEL-2027-0009", fecha: "2027-09-10T16:30:00.000Z" });
+
+  /** El servidor rechaza un corte futuro (422) y solo cuenta lo que pasó hasta el corte. */
+  const servidor = porRuta({
+    [SEMESTRES]: () => conHora(json(LOS_DOS)),
+    [REGISTRO]: (p) => {
+      const corte = consultaDe(p).corte ?? "";
+      if (Date.parse(corte) > SERVIDOR.getTime()) {
+        return conHora(
+          json({ title: "La fecha de corte es posterior a ahora", detail: "El corte tiene que haber pasado" }, 422),
+        );
+      }
+      const filas = [ANTES, DESPUES].filter((f) => Date.parse(f.fecha) <= Date.parse(corte));
+      return conHora(json({ ...registro(1, filas), corte }));
+    },
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("REQ-SUC-014: con el reloj del navegador adelantado, el registro no incluye sucesos posteriores a la hora del servidor", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NAVEGADOR });
+    const r = montar((cliente) => <RegistroSemestral params={{}} cliente={cliente} />, servidor);
+    const filas = within(await tabla()).getAllByRole("row");
+    const corte = consultaDe(registros(r.pedidos)[0] as Pedido).corte ?? "";
+    expect(Date.parse(corte)).toBeLessThanOrEqual(SERVIDOR.getTime());
+    expect(filas.map((f) => f.textContent).join(" ")).toContain("BEL-2027-0003");
+    expect(filas.map((f) => f.textContent).join(" ")).not.toContain("BEL-2027-0009");
+    expect(screen.queryByRole("alert")).toBeNull();
+    // La pantalla muestra el corte que usó el servidor, no la hora del navegador.
+    const datos = screen.getByRole("region", { name: "Contenido al corte" });
+    expect(datos.textContent).toContain("10/09/2027 12:00");
+    expect(datos.textContent).not.toContain("10/09/2027 15:00");
+  });
+
+  it("REQ-SUC-014: el corte queda fijo al cambiar de semestre: el mismo corte da el mismo contenido", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NAVEGADOR });
+    const usuario = userEvent.setup();
+    const r = montar((cliente) => <RegistroSemestral params={{}} cliente={cliente} />, servidor);
+    await tabla();
+    await usuario.selectOptions(screen.getByRole("combobox", { name: "Semestre" }), "2");
+    await waitFor(() => expect(registros(r.pedidos)).toHaveLength(2));
+    const [primero, segundo] = registros(r.pedidos).map((p) => consultaDe(p).corte);
+    expect(segundo).toBe(primero);
   });
 });

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { clasesDe, reglasDe } from "./estilos.test-utils.ts";
 import type { NovedadDelParte, ParteDelDia } from "./informes.ts";
 import ParteDiario from "./ParteDiario.tsx";
 import { consultaDe, json, montar, nunca, type Pedido, porRuta, type Responder } from "./pruebas.test-utils.tsx";
@@ -235,5 +236,51 @@ describe("parte diario: teclado y ARIA", () => {
       expect(screen.getByRole("table", { name: nombre })).toBeTruthy();
     }
     expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toContain("Víctimas");
+  });
+});
+
+describe("parte diario: el foco y el orden del día (T1-154)", () => {
+  it("REQ-SUC-018: al llegar a hoy con «Día siguiente», que se deshabilita, el foco pasa al campo Día", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      porRuta({ [PARTE]: (p) => json(parte({ dia: consultaDe(p).dia ?? "2027-09-11" })) }),
+      new Date("2027-09-11T12:00:00Z"),
+    );
+    await screen.findByRole("table", { name: "Novedades del día" });
+    await usuario.click(screen.getByRole("button", { name: "Día anterior" }));
+    await waitFor(() => expect(encabezado()).toContain("Parte del 10/09/2027"));
+    const siguiente = screen.getByRole("button", { name: "Día siguiente" });
+    siguiente.focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(encabezado()).toContain("Parte del 11/09/2027"));
+    expect(siguiente.hasAttribute("disabled")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText("Día"));
+    // Antes de hoy, «Día siguiente» no mueve el foco: se puede seguir avanzando con Enter.
+    await usuario.click(screen.getByRole("button", { name: "Día anterior" }));
+    await usuario.click(screen.getByRole("button", { name: "Día anterior" }));
+    await waitFor(() => expect(encabezado()).toContain("Parte del 09/09/2027"));
+    siguiente.focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(encabezado()).toContain("Parte del 10/09/2027"));
+    expect(document.activeElement).toBe(siguiente);
+  });
+
+  it("REQ-SUC-018: el orden del DOM del día es el visual en cualquier ancho (375 px incluido): ninguna regla lo reordena", async () => {
+    abrir(porRuta({ [PARTE]: () => json(parte()) }));
+    await screen.findByRole("table", { name: "Novedades del día" });
+    const campo = screen.getByLabelText("Día");
+    const controles = campo.closest(".campo")?.parentElement as HTMLElement;
+    const enfocables = [...controles.querySelectorAll("button, input")].map(
+      (e) => e.getAttribute("aria-label") ?? (e.tagName === "INPUT" ? "Día" : e.textContent),
+    );
+    expect(enfocables).toEqual(["Día anterior", "Día", "Día siguiente"]);
+    // jsdom no aplica el CSS: se mira en las hojas que ninguna regla de esas clases (tampoco las del teléfono) invierta
+    // ni reubique el orden de lectura y de tabulación (WCAG 1.3.2 y 2.4.3).
+    const reordenan = reglasDe(clasesDe(controles)).filter((r) =>
+      /(^|[;\s])order\s*:|row-reverse|column-reverse|wrap-reverse|grid-(row|column|area)\s*:|grid-template-areas|position\s*:\s*absolute/.test(
+        r.cuerpo,
+      ),
+    );
+    expect(reordenan).toEqual([]);
   });
 });
