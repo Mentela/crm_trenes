@@ -3,7 +3,7 @@ id: T1-284
 titulo: Bienes: test del control «informe inicial de la línea cerrado» de la conciliación de fotos, que hoy ningún caso alcanza
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-206]
 requisitos: [REQ-BIE-005]
 requiere_humano: true
@@ -37,3 +37,9 @@ Los dos casos con ese motivo del test «controles de la observación antes de as
 - **Humana:** prueba un control con efecto legal (contrato 6.3.5) de T1-206, que era humana. Ninguna tarea automática depende de esta. T1-206 ya está hecha en `desarrollo` (#294, `139e0eb`), así que la dependencia está cumplida.
 - La #294 se integró sin estos tests: las líneas citadas son las de `desarrollo`.
 - Toca el mismo archivo de test que [T1-285](T1-285-bienes-la-conciliacion-de-fotos-exige-retencion-compliance-y-el-tipo-de-la-intencion.md): conviene tomarlas en serie.
+- **Plan (2026-12-15):** dos tests nuevos en `src/aplicacion/conciliacionDeFotos.test.ts`, dentro de «controles de la observación antes de asentar la foto», sin tocar `src/` ni los tests existentes.
+- **Hecho (2026-12-15):**
+  - `REQ-BIE-005: … cuyo informe inicial de la línea actual se cerró no se asienta…`: bien transferido de la concesionaria en Urquiza (empresa y línea que ningún otro test del archivo usa), informe cerrado de esa empresa y línea sin el bien (se comprueba que no está en `bienes_de_informe_conjunto`); la foto queda `fallida` con `motivo: "informe-inicial-cerrado"` y la versión encontrada, sin `observacion-ampliada`. `bienes: 1` porque la base exige un informe con al menos un bien (`informes_conjuntos_bienes_check`).
+  - `REQ-BIE-005: con el candado del informe de la línea tomado por otra transacción…`: Belgrano de la otra empresa (informe abierto); con `pg_advisory_xact_lock(hashtextextended('bienes.informe-conjunto/otra-concesionaria/belgrano', 0))` tomado en otra transacción, la corrida deja la foto `pendiente` (en `resultado.pendientes`) sin auditoría ni evento; suelto el candado, la corrida siguiente la guarda con una auditoría `guardar-fotos` y un evento.
+  - Mutaciones probadas (cada una deja en rojo el test indicado y nada más; se revirtieron): sacar `exigirInformeAbierto(cerrado, bien.linea)` de `exigirObservableConCandado` → falla el primero; `candadoDelInformeSinEsperar` devolviendo `false` sin leer el informe → falla el primero; `candadoDelInformeSinEsperar` leyendo el informe aunque no tome el candado (nunca `null`) → falla el del camino `ocupado`.
+  - No apareció ningún defecto: no cambia código de `src/`. REQ-BIE-005 ya estaba `hecho`.
