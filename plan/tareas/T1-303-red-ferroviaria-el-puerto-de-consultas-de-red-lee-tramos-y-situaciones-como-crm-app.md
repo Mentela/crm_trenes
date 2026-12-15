@@ -3,7 +3,7 @@ id: T1-303
 titulo: Red ferroviaria: el puerto ConsultasDeRed lee tramos, situaciones y responsables con la credencial de la aplicación (crm_app)
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-02, T1-06, T1-07, T1-08]
 requisitos: [REQ-RED-005, REQ-RED-006]
 requiere_humano: false
@@ -35,3 +35,7 @@ Seguimiento de la revisión de la PR #310 (T1-234, bienes), hallazgo preexistent
 - **Automática:** `modulos/red-ferroviaria` no es una zona marcada, la tarea suma tests sin cambiar títulos ni asserts existentes, y depende solo de T1-02, T1-06, T1-07 y T1-08 (automáticas, `hecha`: las migraciones que otorgan lo que el puerto lee). No depende de T1-230 (humana): el camino de lectura de `tramo` no lee el esquema `red`. Ninguna tarea depende de esta.
 - `jurisdiccion` y `ficha` leen además el esquema `red` (grants de T1-230, ya integrados); quedan fuera de esta tarea para no depender de una humana.
 - Pasar los tests de `modulos/bienes` del doble en memoria al puerto real es de otro módulo y no se pide: con este test, el puerto real queda probado como `crm_app` en su dueño.
+- **Hecha (2026-12-15):** plan, ejecutado con TDD: (1) test nuevo que siembra con la conexión dueña y consulta el puerto real como `crm_app`; (2) correrlo y, si falla por un permiso de `red_ferroviaria`, otorgarlo en una migración nueva. Archivo nuevo `modulos/red-ferroviaria/src/consultasComoApp.test.ts` (los de `consultas.test.ts` no cambian): siembra tramo, dos cambios de situación, un subcontratista de mantenimiento, segmentos de clase, velocidad y carga por eje y una zona en el km consultado, y llama a `crearConsultasDeRed().tramo(trx, …)` dentro de una transacción abierta sobre `base.dbApp`, comprobando `current_user = crm_app`. Tres tests: el resultado como `crm_app` es igual entero al de la conexión dueña y trae todo lo sembrado (REQ-RED-005 y REQ-RED-006); la situación es la que regía en cada fecha; una ubicación fuera de la concesión llega con `dentro: false`.
+- **Sin migración nueva:** los grants de `0002`, `0006`, `0007` y `0008` alcanzan; el test pasó en verde de entrada. Para comprobar que el test detecta un grant faltante se corrió una vez, sin commitear, con `revoke select on red_ferroviaria.situaciones from crm_app` en el `beforeAll`: falló con `permission denied for table situaciones`. REQ-RED-005 y REQ-RED-006 ya estaban en `Estado: hecho` (T1-06); no se tocan.
+- Primer uso del patrón «puerto probado como `crm_app` en su dueño»: línea nueva en `docs/arquitectura.md`.
+- Revisión: hecha con el rol `revisor-codigo` en esta misma sesión (no había herramienta de subagentes disponible); sin problemas.
