@@ -96,6 +96,9 @@ export type VersionDeClave = {
 /** El plazo del pedido lo pone quien llama: con el plazo vencido, la operación se corta y lanza. */
 export type OpcionesDeLectura = { signal?: AbortSignal };
 
+/** El plazo de la subida lo pone quien llama (T1-309): ver `Almacen.subir`. */
+export type OpcionesDeSubida = { signal?: AbortSignal };
+
 export type OpcionesDelAlmacen = {
   /** Tope de entradas por página de ListObjectVersions (S3 admite hasta 1000). Para los tests de paginación. */
   versionesPorPagina?: number;
@@ -104,7 +107,17 @@ export type OpcionesDelAlmacen = {
 export type Almacen = {
   /** Crea el bucket con bloqueo de objetos si no existe y se niega a seguir si existe sin bloqueo. */
   prepararBucket(): Promise<void>;
-  subir(entrada: { clave: string; tipo: string; contenido: Uint8Array }): Promise<ArchivoGuardado>;
+  /**
+   * Guarda una clave nueva en COMPLIANCE. `signal` (opcional) es el plazo de quien llama: va como `abortSignal` al
+   * `PutObject`, así que abortarla corta el pedido en curso **y** los reintentos que el cliente S3 tenga pendientes
+   * (`maxAttempts`); con la señal ya abortada no manda nada y lanza su motivo. Abortar no deshace nada: si el
+   * `PutObject` ya llegó al servidor, el objeto puede haber quedado escrito y retenido igual, así que quien llama trata
+   * el aborto como una subida sin confirmar (la concilia con `consultar` o `versionesDe`), nunca como «no se subió».
+   */
+  subir(
+    entrada: { clave: string; tipo: string; contenido: Uint8Array },
+    opciones?: OpcionesDeSubida,
+  ): Promise<ArchivoGuardado>;
   /**
    * Lee una versión exacta y verifica que el contenido coincide con la huella registrada al subirlo. Una versión vacía
    * o solo con espacios se rechaza con `version-invalida` (400).
@@ -217,9 +230,11 @@ export function crearAlmacen(
       await asegurarBucketConBloqueo(s3, Bucket);
     },
 
-    async subir({ clave, tipo, contenido }) {
+    async subir({ clave, tipo, contenido }, { signal } = {}) {
       validarClaveComun(clave);
       validarArchivo({ tipo, contenido }, config);
+      // Con el plazo vencido no se manda nada (el SDK también corta el pedido en marcha y sus reintentos).
+      signal?.throwIfAborted();
       const tipoValido = tipo as TipoArchivo;
       const digesto = createHash("sha256").update(contenido).digest();
       const huella = digesto.toString("hex");
@@ -240,6 +255,7 @@ export function crearAlmacen(
             ObjectLockMode: "COMPLIANCE",
             ObjectLockRetainUntilDate: bloqueadoHasta,
           }),
+          { abortSignal: signal },
         );
         if (!respuesta.VersionId)
           throw new Error(`El bucket ${Bucket} no devolvió versión: ¿tiene bloqueo de objetos?`);

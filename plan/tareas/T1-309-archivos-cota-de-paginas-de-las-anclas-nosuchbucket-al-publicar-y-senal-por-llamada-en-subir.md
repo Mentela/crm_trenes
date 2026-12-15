@@ -3,7 +3,7 @@ id: T1-309
 titulo: Archivos: el listado de anclas tiene cota de páginas, publicar en un bucket inexistente se prueba con un cliente falso y subir acepta una señal por llamada que corta el pedido y sus reintentos
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-297]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -37,3 +37,15 @@ Seguimientos de la revisión de la PR #316 (T1-297, `origin/tarea/T1-297`, `2642
 - Creada el 2026-12-15 por [T1-306](T1-306-plan-seguimientos-de-las-pr-314-a-316.md).
 - **Humana:** `plataforma/archivos` es zona marcada y depende de T1-297, humana. Depende de T1-297 porque corrige `anclas.ts` y `anclas.test.ts` tal como quedan con la #316.
 - El cambio del puerto `subir` no depende de la #316, pero va en la misma tarea por la regla de un módulo por tarea; si se prefiere destrabar antes [T1-311](T1-311-bienes-la-subida-del-pdf-de-la-constatacion-se-corta-con-su-plazo-sin-reintentos-del-cliente-s3.md), se puede tomar esta parte sola en una tarea aparte de `plataforma/archivos`.
+- **Hecha el 2026-12-15 (agente autónomo).** Plan y resultado:
+  1. **Tope de páginas:** `paginasDeVersiones` (`src/s3.ts`) acepta `maximoDePaginas`: una página truncada que llega al tope lanza `Error` sin código, sin pedir otra. `listar` de anclas pasa `maximoDePaginasDeAnclas(versionesPorPagina)`; `MAXIMO_DE_PAGINAS_DE_ANCLAS` = 88 con las 1000 versiones por página de S3 (un anclaje por día, `PERIODO_DE_ANCLAJE_MS` citado, durante `RETENCION_DE_ANCLAS_DIAS`, por 4 de margen). `versionesDe` del almacén común no lleva tope (sigue sin cambios: queda fuera del alcance de esta tarea).
+  2. **`NoSuchBucket` y `AccessDenied` al publicar:** tests con cliente falso (`S3ServiceException` 404 y 403). El código ya los trataba bien; el test contra MinIO no se tocó.
+  3. **Señal en `subir`:** `Almacen.subir(entrada, { signal }?)` (tipo `OpcionesDeSubida`), `throwIfAborted` antes de mandar y `abortSignal` al `PutObject`. Los intentos se cuentan con un servidor HTTP local que responde 503, con el manejador y la estrategia de reintentos reales de `crearClienteS3`: abortando tras el primero hay un solo intento; sin señal, 3.
+  - `SPEC.md` actualizado. Tests en `src/anclas.test.ts` y `src/almacen.test.ts` (`REQ-PLA-003`, ya en `hecho`).
+  - Verificación: `pnpm verificar` con lint, tipos, límites y trazabilidad en verde; tests 4901 de 4902. El único rojo fue `plataforma/db/src/plantilla.test.ts` («REQ-PLA-002: … tarda menos de 1 s», 7,3 s), que mide tiempo contra el Postgres compartido mientras corren otros agentes: es ajeno a este cambio y corrido solo pasa (6 de 6). Todo `plataforma/archivos` pasa (173 tests).
+  - Revisión: hecha en la misma sesión con la lista de `revisor-codigo` (esta sesión no tenía herramienta de subagentes). Sin problemas críticos ni altos.
+- **Ajuste tras la revisión independiente (2026-12-15).** Dos tests nuevos en `src/anclas.test.ts` (`REQ-PLA-003`), sin tocar código ni tests existentes:
+  - Borde «exactamente el tope con la última página sin truncar»: con cliente falso, páginas truncadas hasta la anterior al tope y la del tope sin truncar; `listar` termina sin error y con `pedidos === tope` (con las páginas de S3 y con `versionesPorPagina` 500). Mata la mutación que pone el chequeo del tope antes de `if (!pagina.IsTruncated) return` en `paginasDeVersiones` (`src/s3.ts`): fallan los dos casos.
+  - Margen 4x: `MAXIMO_DE_PAGINAS_DE_ANCLAS * 1000 >= 4 * RETENCION_DE_ANCLAS_DIAS` y `maximoDePaginasDeAnclas(1) >= 4 * RETENCION_DE_ANCLAS_DIAS`. Mata la mutación `VERSIONES_ESPERABLES_DE_ANCLAS = RETENCION_DE_ANCLAS_DIAS * 1`.
+  - Verificación: `vitest run plataforma/archivos`, `pnpm lint` y `pnpm limites` en verde; las dos mutaciones revertidas.
+- **Seguimiento (otra tarea):** al pasar el tope, `listar` lanza un `Error` genérico, y `plataforma/auditoria/src/anclajes.ts` (`leerAnclajes`, ~línea 160) lo clasifica como `almacen` y no como `manipulacion`. Conviene que `plataforma/archivos` lance un error distinguible (con código) al pasar el tope y que auditoría lo clasifique como manipulación; son dos módulos, así que va en tareas aparte.

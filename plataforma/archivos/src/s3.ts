@@ -108,17 +108,24 @@ export async function firmarUrl(
  * (T1-287) y las versiones de una clave del almacén común (T1-298), con la misma regla de terminación (T1-297): se
  * guardan todos los pares `KeyMarker` + `VersionIdMarker` ya pedidos, no solo el anterior, porque un servidor o un
  * proxy que alterna entre dos (A, B, A…) dejaría el listado en un bucle sin fin, y sin plazo si quien llama no pasó
- * `signal`. Un marcador repetido o una página cortada sin marcador lanzan. Con el plazo vencido, no manda el pedido
- * siguiente y lanza. Los errores de S3 salen tal cual: cada almacén los traduce.
+ * `signal`. Un marcador repetido o una página cortada sin marcador lanzan. Con `maximoDePaginas`, además, una página
+ * truncada que llega al tope lanza sin pedir la siguiente (T1-309): un servidor que inventa un marcador distinto en cada
+ * página no se detecta con los marcadores vistos. Con el plazo vencido, no manda el pedido siguiente y lanza. Los
+ * errores de S3 salen tal cual: cada almacén los traduce.
  */
 export async function* paginasDeVersiones(
   s3: S3Client,
   Bucket: string,
-  { Prefix, porPagina, signal }: { Prefix: string; porPagina?: number; signal?: AbortSignal },
+  {
+    Prefix,
+    porPagina,
+    maximoDePaginas,
+    signal,
+  }: { Prefix: string; porPagina?: number; maximoDePaginas?: number; signal?: AbortSignal },
 ): AsyncGenerator<ListObjectVersionsCommandOutput> {
   let marcador: { KeyMarker?: string; VersionIdMarker?: string } = {};
   const vistos = new Set<string>();
-  for (;;) {
+  for (let paginas = 1; ; paginas++) {
     signal?.throwIfAborted();
     const pagina: ListObjectVersionsCommandOutput = await s3.send(
       new ListObjectVersionsCommand({ Bucket, Prefix, ...marcador, ...(porPagina ? { MaxKeys: porPagina } : {}) }),
@@ -126,6 +133,9 @@ export async function* paginasDeVersiones(
     );
     yield pagina;
     if (!pagina.IsTruncated) return;
+    if (maximoDePaginas !== undefined && paginas >= maximoDePaginas) {
+      throw new Error(`El bucket ${Bucket} pasó el tope de ${maximoDePaginas} páginas del listado sin terminar`);
+    }
     if (!pagina.NextKeyMarker && !pagina.NextVersionIdMarker) {
       throw new Error(`El bucket ${Bucket} cortó el listado sin decir dónde seguir`);
     }

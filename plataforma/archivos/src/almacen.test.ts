@@ -2,6 +2,8 @@
 // Los objetos quedan en modo compliance y no se pueden borrar: los tests usan un bucket propio, claves nuevas en cada
 // corrida y una retención de 1 día.
 import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -219,6 +221,107 @@ describe("subir", () => {
   it("rechaza una clave inválida", async () => {
     const error = await errorDe(almacen.subir({ clave: "../fuera.pdf", tipo: "application/pdf", contenido: pdf("x") }));
     expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("subir con señal (T1-309)", () => {
+  /**
+   * Un S3 que responde 503 a todo y cuenta cada pedido HTTP que le llega. El cliente es el de `crearClienteS3`, con su
+   * manejador HTTP y su estrategia de reintentos reales: lo que se cuenta son los intentos que de verdad salen.
+   */
+  async function s3QueFallaYCuenta(alResponder?: (intento: number) => void) {
+    let intentos = 0;
+    const servidor = createServer((pedido, respuesta) => {
+      intentos += 1;
+      const intento = intentos;
+      pedido.resume();
+      pedido.on("end", () => {
+        // 503 es transitorio para el SDK: lo reintenta hasta maxAttempts.
+        respuesta.writeHead(503, { "content-type": "application/xml" });
+        respuesta.end("<Error><Code>ServiceUnavailable</Code><Message>no disponible</Message></Error>", () =>
+          alResponder?.(intento),
+        );
+      });
+    });
+    await new Promise<void>((listo) => servidor.listen(0, "127.0.0.1", listo));
+    const { port } = servidor.address() as AddressInfo;
+    const almacenFalso = crearAlmacen({
+      ...config,
+      endpoint: `http://127.0.0.1:${port}`,
+      credenciales: { accessKeyId: "prueba", secretAccessKey: "prueba" },
+    });
+    return {
+      almacen: almacenFalso,
+      intentos: () => intentos,
+      cerrar: () => new Promise<void>((listo) => servidor.close(() => listo())),
+    };
+  }
+
+  it("REQ-PLA-003: con la señal ya abortada, subir lanza sin mandar ningún pedido y no deja objeto", async () => {
+    const cliente = crearClienteS3(config);
+    const comandos: string[] = [];
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        comandos.push(String(contexto.commandName));
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "registrarComandos" },
+    );
+    const conCliente = crearAlmacen(config, undefined, cliente);
+    const vencida = AbortSignal.abort(new Error("plazo vencido"));
+
+    const error = await errorDe(
+      conCliente.subir(
+        { clave: clave("abortada.pdf"), tipo: "application/pdf", contenido: pdf("abortada") },
+        {
+          signal: vencida,
+        },
+      ),
+    );
+
+    expect((error as Error).message).toBe("plazo vencido");
+    expect(comandos).toEqual([]);
+    expect(await versionesDe(clave("abortada.pdf"))).toEqual([]);
+  });
+
+  it("REQ-PLA-003: abortar después del primer intento corta los reintentos del cliente: un solo intento y subir rechaza con el aborto", async () => {
+    const plazo = new AbortController();
+    const s3Falso = await s3QueFallaYCuenta((intento) => {
+      if (intento === 1) plazo.abort(new Error("plazo vencido"));
+    });
+    try {
+      const error = await errorDe(
+        s3Falso.almacen.subir(
+          { clave: clave("cortada.pdf"), tipo: "application/pdf", contenido: pdf("cortada") },
+          {
+            signal: plazo.signal,
+          },
+        ),
+      );
+
+      expect(plazo.signal.aborted).toBe(true);
+      expect((error as Error).name).toMatch(/Abort/);
+      // Margen para que un reintento tardío llegue al servidor si el corte no funcionara.
+      await new Promise((listo) => setTimeout(listo, 1_000));
+      expect(s3Falso.intentos()).toBe(1);
+    } finally {
+      await s3Falso.cerrar();
+    }
+  });
+
+  it("REQ-PLA-003: sin señal, el mismo cliente hace los maxAttempts intentos de siempre", async () => {
+    const s3Falso = await s3QueFallaYCuenta();
+    try {
+      const error = await errorDe(
+        s3Falso.almacen.subir({ clave: clave("reintentada.pdf"), tipo: "application/pdf", contenido: pdf("r") }),
+      );
+
+      expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(503);
+      expect(s3Falso.intentos()).toBe(await crearClienteS3(config).config.maxAttempts());
+      expect(s3Falso.intentos()).toBe(3);
+    } finally {
+      await s3Falso.cerrar();
+    }
   });
 });
 
