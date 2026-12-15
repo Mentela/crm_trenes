@@ -3,7 +3,7 @@ id: T1-253
 titulo: Bienes: la fecha del acta de constatación no es anterior a la del reclamo ni a la del Acta de TdP
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-175, T1-252]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
@@ -33,3 +33,8 @@ Seguimiento de la revisión de la PR #248 (T1-175), sesión del 2026-12-09. `val
 - El pliego no dice en ningún artículo que la fecha del acta de constatación no pueda ser anterior al reclamo o a la TdP: `docs/fuentes/` solo fija que el acta lleva su fecha (anexo IV 7; anexo 6 §5.2 del PBCG, `02_PBCG_p076-138_y_p280-292.md`, H-22) y que el escudo y la línea de base corren desde la TdP (9.6.7). La regla se infiere de esos artículos. «Interpretación: validar con el asesor».
 - `requiere_humano: true` (opción conservadora): decide qué actas respaldan el escudo del 9.6.7 (efecto legal) y depende de T1-175, humana.
 - Depende de T1-252 (revisión de la PR #256): las dos tocan `modulos/bienes/src/aplicacion/constatacionDelReclamo.ts` y así no se toman en paralelo.
+- Plan (2026-12-15, variante autónoma): 1) tests de dominio en `dominio/constatacion.test.ts` (anterior al reclamo, anterior a la TdP, igual a cada una, sin TdP, fechas argentinas); 2) regla pura `faltaPorFechaAnterior` en `dominio/constatacion.ts` y `validarConstatacion` con un tercer parámetro opcional `limites` (las llamadas de T1-175 siguen iguales); 3) test por la API en `http/constatacionDelReclamo.test.ts`; 4) `adjuntarActaDeConstatacion` pasa la fecha del reclamo y la `fechaDelActa` de su línea de base.
+- Hecho: `faltaPorFechaAnterior(fecha, { fechaDelReclamo, fechaDeLaTdp })` compara como fechas argentinas (`aFechaArgentina`), con límite inclusivo, e informa el límite más tardío; sin inventario inicial congelado (`fechaDeLaTdp: null`) solo compara con el reclamo y el mensaje no nombra una TdP. Cita contrato 9.6.7, 5.4.2 y anexo IV 7 y marca la interpretación. `adjuntarActaDeConstatacion` la valida antes de subir nada (422 `constatacion-incompleta` junto con las demás faltas) y la repite con la fila del reclamo tomada, antes de subir, por si entre medio cambió el bien (y con él la TdP) o se congeló el inventario inicial.
+- La TdP que se usa es la `fechaDelActa` de la línea de base del bien del reclamo (`evaluacion.fechaDelActa`, la misma con la que se califica el reclamo).
+- REQ-BIE-007 ya estaba en `Estado: hecho`; no se cambió.
+- Revisión: no había herramienta de subagentes en esta sesión; la revisión con el rol `revisor-codigo` se hizo en el mismo contexto sobre el diff. Sin problemas críticos ni altos; la segunda comprobación dentro de la transacción (carrera con la edición del bien) no tiene test propio.

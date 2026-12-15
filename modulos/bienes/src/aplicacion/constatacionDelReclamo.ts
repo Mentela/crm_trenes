@@ -41,7 +41,12 @@ import {
 import type { TablasDeBienes } from "../db/esquema.ts";
 import { type EntradaDeComunicacion, validarComunicacion } from "../dominio/actaDelInventario.ts";
 import { fechaArgentina } from "../dominio/bienes.ts";
-import { type EntradaDeConstatacion, validarConstatacion } from "../dominio/constatacion.ts";
+import {
+  type EntradaDeConstatacion,
+  faltaPorFechaAnterior,
+  type LimitesDeLaConstatacion,
+  validarConstatacion,
+} from "../dominio/constatacion.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
 import { type Db, instante, type Trx } from "./comun.ts";
 import {
@@ -96,6 +101,14 @@ async function reclamoParaEscribir(db: Db | Trx, usuario: Usuario, id: string, b
   exigirSobreElReclamo(usuario, "escribir", reclamo);
   return reclamo;
 }
+
+const FALTA_EN_EL_ACTA = "Falta lo que figura en el acta de constatación o su PDF (contrato 9.6.7)";
+
+/** Contra qué fechas se mide la del acta (T1-253): la del reclamo y la del Acta de TdP de su línea de base, si la hay. */
+const limitesDe = (reclamo: Reclamo): LimitesDeLaConstatacion => ({
+  fechaDelReclamo: reclamo.fecha,
+  fechaDeLaTdp: reclamo.evaluacion.fechaDelActa,
+});
 
 /** Contrato 9.6.7: la constatación y su acta no se editan ni se borran, como el estado constatado del alta. */
 const reclamoInmutable = (detalle: string) =>
@@ -279,16 +292,13 @@ export async function adjuntarActaDeConstatacion(
 ): Promise<Reclamo> {
   exigirConexionRaiz(deps, "adjuntarActaDeConstatacion");
   // Los candados se toman recién después de la empresa y el permiso: un pedido sin permiso no espera ni bloquea a nadie.
-  await reclamoParaEscribir(deps.db, usuario, reclamoId);
+  const reclamo = await reclamoParaEscribir(deps.db, usuario, reclamoId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.archivo, "archivo");
-  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)));
+  // Contrato 9.6.7 y 5.4.2 (T1-253): el acta no es anterior al reclamo ni al Acta de TdP de su línea de base, si la hay.
+  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)), limitesDe(reclamo));
   const faltas = [...errores, ...erroresDelPdf];
   if (faltas.length > 0 || !pdf || !datos) {
-    throw incompleto(
-      "constatacion-incompleta",
-      "Falta lo que figura en el acta de constatación o su PDF (contrato 9.6.7)",
-      faltas,
-    );
+    throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, faltas);
   }
   const id = nuevoId("cra");
   const subidos: ArchivoAnotado[] = [];
@@ -304,6 +314,9 @@ export async function adjuntarActaDeConstatacion(
       // Contrato 9.6.7: una sola acta por reclamo, comprobada con la fila tomada hasta guardar (T1-252).
       const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
       if (actual.constatacion) throw yaAdjunta(reclamoId);
+      // T1-253: de nuevo con la fila tomada, por si cambió el bien (y con él la TdP) o se congeló el inventario inicial.
+      const falta = faltaPorFechaAnterior(datos.fechaDeConstatacion, limitesDe(actual));
+      if (falta) throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, [falta]);
       await candadoDeLaHuella(trx, actual.empresaId, pdf.huella);
       await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
       const almacen = almacenDeLasActas(deps);
