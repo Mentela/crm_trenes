@@ -3,8 +3,10 @@ import {
   campoDeLaApi,
   categoriasDe,
   cuerpoDelAviso,
+  despuesDeReleer,
   estadoDeLosOnce,
   type Formulario,
+  fallaAlInformar,
   faltantesDelAviso,
   faltasDeProblema,
   formularioInicial,
@@ -199,5 +201,28 @@ describe("catálogos de la clasificación", () => {
     expect(subtiposDe("incidente", "").map((s) => s.valor)).toContain("transposicion_senal");
     expect(subtiposDe("accidente", "danos_humanos")).toEqual([]);
     expect(gravedadesDe("incidente").map((g) => g.valor)).toEqual(["incidente_grave", "incidente"]);
+  });
+});
+
+describe("reintento seguro del paso a informado (T1-105)", () => {
+  it("REQ-SUC-001: clasifica la falla: 409 es conflicto, 422 es validación, 5xx o sin red no se puede confirmar", () => {
+    expect(fallaAlInformar(409, "Otra persona lo cambió", {})).toEqual({
+      tipo: "conflicto",
+      mensaje: "Otra persona lo cambió",
+    });
+    expect(
+      fallaAlInformar(422, "x", { title: "Faltan datos", errores: [{ campo: "tren", mensaje: "Falta el tren" }] }),
+    ).toEqual({ tipo: "validacion", mensaje: "Faltan datos. Falta el tren" });
+    expect(fallaAlInformar(0, "Sin red", {}).tipo).toBe("sin-confirmar");
+    expect(fallaAlInformar(502, "Sin respuesta", {}).tipo).toBe("sin-confirmar");
+    expect(fallaAlInformar(401, "Tu sesión venció.", {}).tipo).toBe("rechazo");
+    expect(fallaAlInformar(403, "Tu rol no permite registrar sucesos.", {}).tipo).toBe("rechazo");
+  });
+
+  it("REQ-SUC-001: después de releer, informa solo si el suceso sigue como se vio; si ya está informado, no reenvía", () => {
+    const visto = { version: 1, estado: "registrado" };
+    expect(despuesDeReleer(visto, { version: 2, estado: "informado" })).toBe("informado");
+    expect(despuesDeReleer(visto, { version: 2, estado: "registrado" })).toBe("cambio");
+    expect(despuesDeReleer(visto, { version: 1, estado: "registrado" })).toBe("informar");
   });
 });

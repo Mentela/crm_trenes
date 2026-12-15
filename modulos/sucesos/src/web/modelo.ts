@@ -433,6 +433,39 @@ export function faltasDeProblema(
   return { faltas, mensaje: [titulo.endsWith(".") ? titulo : `${titulo}.`, ...sueltas].join(" ") };
 }
 
+/**
+ * Por qué no pasó a informado un suceso ya registrado, y qué se le ofrece a la persona (T1-105): un 409 es un conflicto
+ * de versión y un 422 un error de validación, que reenviar la misma versión no arregla; con 5xx o sin red no se sabe si
+ * pasó, así que se verifica antes de reenviar; un 401 o 403 es un rechazo de la sesión o del rol.
+ */
+export type FallaAlInformar = { tipo: "conflicto" | "validacion" | "sin-confirmar" | "rechazo"; mensaje: string };
+
+export function fallaAlInformar(estado: number, mensaje: string, problema: Problema): FallaAlInformar {
+  if (estado === 0 || estado >= 500) return { tipo: "sin-confirmar", mensaje };
+  if (estado === 401 || estado === 403) return { tipo: "rechazo", mensaje };
+  if (estado === 409) return { tipo: "conflicto", mensaje };
+  const titulo = problema.title ?? problema.detail ?? mensaje;
+  const partes = [titulo, ...(problema.errores ?? []).map((e) => e.mensaje)];
+  return {
+    tipo: "validacion",
+    mensaje: partes.map((p, i) => (i < partes.length - 1 && !p.endsWith(".") ? `${p}.` : p)).join(" "),
+  };
+}
+
+/**
+ * Qué hacer con el suceso releído antes de reintentar el paso a informado: si ya está informado, nada que reenviar; si
+ * cambió desde lo que se vio (otra versión u otro estado), se muestra el conflicto; si sigue igual, se informa con su
+ * versión. Así «Reintentar» nunca reenvía a ciegas la versión de un intento que falló.
+ */
+export function despuesDeReleer(
+  visto: { version: number; estado: string },
+  releido: { version: number; estado: string },
+): "informado" | "cambio" | "informar" {
+  if (releido.estado === "informado") return "informado";
+  if (releido.version !== visto.version || releido.estado !== visto.estado) return "cambio";
+  return "informar";
+}
+
 // --- Catálogos para los selectores --------------------------------------------------------------------------------
 
 export const CLASES: readonly { valor: Clase; texto: string }[] = [
