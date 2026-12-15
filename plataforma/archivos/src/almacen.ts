@@ -52,13 +52,18 @@ export type ArchivoConsultado = {
    * borrar. Una falla al leerla (403 sin `s3:GetObjectRetention`, red) se propaga: no se confunde con «sin retención».
    */
   modoBloqueo: "COMPLIANCE" | "GOVERNANCE" | null;
-  /** Hasta cuándo está retenida la versión; `null` junto con `modoBloqueo`. Compararla con `retencionMinimaDesde`. */
+  /**
+   * Hasta cuándo está retenida la versión; `null` junto con `modoBloqueo`. Compararla con
+   * `retencionMinimaDesde(modificadoEn)` menos una tolerancia con nombre de quien concilia: `subir` la calcula con su
+   * reloj antes del `PutObject`, así que puede quedar apenas por debajo (ver `AlmacenS3.retencionMinimaDesde`).
+   */
   bloqueadoHasta: Date | null;
   /**
    * `LastModified` de la versión: la hora del servidor S3 al guardarla, truncada al segundo. Es la referencia para
    * medir la retención (`retencionMinimaDesde(modificadoEn)`): la pone S3, quien escribe directo en la clave no la puede
    * elegir, y es el mismo reloj con que S3 hace cumplir la retención. No usar la hora de registro de quien llama: es
-   * otro reloj, y un desfase dejaría fuera una evidencia legítima.
+   * otro reloj, y un desfase dejaría fuera una evidencia legítima. S3 la fija al terminar de guardar, después de que
+   * `subir` calculó `bloqueadoHasta`: por eso la comparación lleva una tolerancia (ver `AlmacenS3.retencionMinimaDesde`).
    */
   modificadoEn: Date;
 };
@@ -121,8 +126,16 @@ export type AlmacenS3 = Almacen & {
   consultar(clave: string): Promise<ArchivoConsultado | null>;
   /**
    * La fecha de retención que `subir` pone a un archivo escrito en `desde`: `desde` más `retencionDias` de la
-   * configuración, redondeado hacia arriba al segundo (la precisión con que S3 la guarda). Pura, sin llamar a S3. Quien
-   * concilia compara `bloqueadoHasta` con `retencionMinimaDesde(modificadoEn)` sin leer la configuración por su cuenta.
+   * configuración, redondeado hacia arriba al segundo (la precisión con que S3 la guarda). Pura, sin llamar a S3.
+   *
+   * `retencionMinimaDesde(modificadoEn)` es la retención que `subir` habría puesto si la subida hubiera terminado en
+   * `modificadoEn`. Pero `subir` calcula `bloqueadoHasta` con su reloj antes del `PutObject` y S3 fija `LastModified`
+   * al terminar, así que quien concilia exige `bloqueadoHasta >= retencionMinimaDesde(modificadoEn) - tolerancia`, sin
+   * leer la configuración por su cuenta, con una tolerancia con nombre, suya (por ejemplo
+   * `TOLERANCIA_DE_LA_RETENCION_MS` de `modulos/bienes`, T1-285), que cubra la duración de la subida con sus reintentos
+   * y el desfase de relojes, despreciable frente a la retención. Sin tolerancia, una subida legítima que termina
+   * en un segundo posterior al que `subir` redondeó daría un falso rechazo. Este paquete no fija ni exporta la
+   * tolerancia: es una decisión de quien concilia.
    */
   retencionMinimaDesde(desde: Date): Date;
   /**
