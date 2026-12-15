@@ -3,6 +3,7 @@
 // documentación de cada evento está en SPEC.md. Un módulo maestro (red ferroviaria) no importa esto: se suscribe por
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import type { Cargo } from "@crm/identidad";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
 import type { Categoria, Clase, Gravedad, Marcas, NoConformidad, Victimas } from "./dominio/catalogos.ts";
@@ -286,7 +287,20 @@ export type DatosDocumento = Recurso & {
   version: number;
 };
 
-export type DatosDocumentoFirmado = DatosDocumento & { firmaId: string; firmante: Firmante };
+/**
+ * Una firma de la versión vigente de un documento: el firmante del formulario, el cargo funcional que lo firma y quién
+ * lo ocupaba al firmar (ADR 0013). Los tres últimos se sumaron en T1-91 sin cambiar la versión: solo agregan campos.
+ */
+export type DatosDocumentoFirmado = DatosDocumento & {
+  firmaId: string;
+  firmante: Firmante;
+  /** Cargo de `@crm/identidad` (`responsable_concesionario` y `responsable_operador` para el acta conjunta). */
+  cargo: Cargo;
+  /** El cargo como lo ocupaba quien firmó: `cargo`, `cargo@linea` o `cargo@linea/ramal`. */
+  cargoOcupado: string;
+  /** Quién lo ocupaba: el actor que firmó (`usuario:<id>`). */
+  firmadoPor: string;
+};
 
 /**
  * Una evidencia del suceso preservada en el almacén (técnico 8.3.4; REQ-SUC-010): su id, la huella SHA-256 del archivo
