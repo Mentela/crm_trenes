@@ -3,7 +3,7 @@ id: T1-297
 titulo: Archivos: el listado de anclas no se cuelga con marcadores que alternan, un bucket inexistente da error del almacén y el test del corte en marcha corta de verdad
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-287]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -29,3 +29,10 @@ Seguimientos de la revisión de la PR #306 (T1-287, sesión de revisión del 202
 
 - Creada el 2026-12-14 por [T1-296](T1-296-plan-seguimientos-de-las-pr-305-a-308-y-el-intermitente-de-la-conciliacion-de-fotos.md).
 - **Humana:** `plataforma/archivos` es zona marcada y depende de T1-287, humana. Si la #306 se integra con otras líneas, las citas se actualizan al tomarla.
+- **Hecho el 2026-12-15** (plan: un cambio por criterio en `src/anclas.ts`, cada uno con su test primero en `src/anclas.test.ts`, contra MinIO salvo el cliente falso del listado):
+  - `listar` guarda todos los pares `KeyMarker` + `VersionIdMarker` ya pedidos (como JSON, para que dos pares distintos nunca coincidan) y falla al repetir cualquiera, no solo el anterior. Se eligió el conjunto y no un tope de páginas: no hace falta inventar una cota de anclajes. Test: un cliente falso que alterna A, B, A corta con error al tercer pedido (antes llegaba al tope de 10 del test).
+  - `leer` da `no-encontrado` solo con `NoSuchKey`, `NoSuchVersion` o el 405 de una marca de borrado. `NoSuchBucket`, en `leer`, `listar` y `publicar`, sale como un `Error` sin código que nombra el bucket y `ARCHIVOS_ANCLAS_S3_BUCKET` (el error de S3 en `cause`); cualquier otra falla sale tal cual. `listar` y `publicar` no traducían el 404, pero ahora envuelven igual el `NoSuchBucket`. Tests contra MinIO con un bucket que no existe y, para no aflojar lo de antes, `no-encontrado` con una clave y con una versión inexistentes. MinIO responde a `publicar` en un bucket inexistente con 400 `InvalidRequest` (mira el bloqueo antes que el bucket): el test exige que salga la falla de S3 sin código de dominio, no el nombre.
+  - Test nuevo del corte en marcha: un middleware en el paso `deserialize` (después de firmar) reemplaza el cuerpo del PutObject por un flujo que manda la mitad y, con esa mitad ya en la conexión, vence el plazo; comprueba el `AbortError` y que no quedó objeto. Se comprobó que falla (se cuelga hasta el timeout) si `publicar` no le pasa `abortSignal` al SDK. El test anterior conserva sus asserts y se renombró a «plazo vencido antes de mandar el pedido».
+  - `SPEC.md`: tabla de errores (bucket inexistente, otras fallas del almacén, marcadores que alternan).
+  - Verificación: `pnpm verificar` en verde (454 archivos, 4810 tests). Sin pantallas, sin e2e.
+  - Revisión: en esta sesión no hay herramienta para lanzar subagentes; se hizo la revisión con el rol de `revisor-codigo` en el mismo contexto (sin hallazgos críticos ni altos). Conviene que la persona que la aprueba la mire con ojos limpios.

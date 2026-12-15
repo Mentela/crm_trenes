@@ -172,6 +172,24 @@ const anclaDemasiadoGrande = (clave: string) =>
     detalle: `${clave} supera los ${TAMANO_MAXIMO_DE_ANCLA} bytes de un anclaje`,
   });
 
+/**
+ * Códigos con los que S3 dice que la clave o la versión no existen en un bucket que sí existe. `NoSuchBucket` también
+ * llega con 404, pero es un error de configuración del almacén (ADR 0021, punto 3: anclajes no disponibles), no un
+ * anclaje que falta.
+ */
+const ANCLA_INEXISTENTE = new Set(["NoSuchKey", "NoSuchVersion"]);
+
+/** Envuelve un `NoSuchBucket` en un error que nombra el bucket y la variable; cualquier otro error sale tal cual. */
+function errorDelBucket(error: unknown, Bucket: string): unknown {
+  if (error instanceof Error && error.name === "NoSuchBucket") {
+    return new Error(
+      `El bucket de anclas ${Bucket} no existe: revisá ARCHIVOS_ANCLAS_S3_BUCKET (lo crea su administrador)`,
+      { cause: error },
+    );
+  }
+  return error;
+}
+
 /** Corta antes de mandar nada si el plazo ya venció (el SDK también corta un pedido en marcha). */
 function exigirPlazo(signal: AbortSignal | undefined): void {
   signal?.throwIfAborted();
@@ -215,17 +233,24 @@ export function crearAlmacenDeAnclas(
     async listar({ signal } = {}) {
       const encontradas: VersionDeAncla[] = [];
       let marcador: { KeyMarker?: string; VersionIdMarker?: string } = {};
+      // Todos los marcadores ya pedidos, no solo el anterior: un servidor o un proxy que alterna entre dos (A, B, A…)
+      // dejaría el listado en un bucle sin fin, y sin plazo si quien llama no pasó `signal`.
+      const vistos = new Set<string>();
       for (;;) {
         exigirPlazo(signal);
-        const pagina: ListObjectVersionsCommandOutput = await s3.send(
-          new ListObjectVersionsCommand({
-            Bucket,
-            Prefix: PREFIJO_ANCLAS,
-            ...marcador,
-            ...(versionesPorPagina ? { MaxKeys: versionesPorPagina } : {}),
-          }),
-          { abortSignal: signal },
-        );
+        const pagina: ListObjectVersionsCommandOutput = await s3
+          .send(
+            new ListObjectVersionsCommand({
+              Bucket,
+              Prefix: PREFIJO_ANCLAS,
+              ...marcador,
+              ...(versionesPorPagina ? { MaxKeys: versionesPorPagina } : {}),
+            }),
+            { abortSignal: signal },
+          )
+          .catch((error: unknown) => {
+            throw errorDelBucket(error, Bucket);
+          });
         const entradas = [
           ...(pagina.Versions ?? []).map((v) => ({ ...v, marcaDeBorrado: false })),
           ...(pagina.DeleteMarkers ?? []).map((v) => ({ ...v, marcaDeBorrado: true })),
@@ -244,11 +269,12 @@ export function crearAlmacenDeAnclas(
           ...(pagina.NextKeyMarker ? { KeyMarker: pagina.NextKeyMarker } : {}),
           ...(pagina.NextVersionIdMarker ? { VersionIdMarker: pagina.NextVersionIdMarker } : {}),
         };
-        // Un servidor que repite el mismo marcador dejaría el listado en un bucle sin fin (y sin plazo, si
-        // quien llama no pasó `signal`): se corta en lugar de seguir pidiendo la misma página.
-        if (siguiente.KeyMarker === marcador.KeyMarker && siguiente.VersionIdMarker === marcador.VersionIdMarker) {
-          throw new Error(`El bucket ${Bucket} repitió el marcador del listado sin avanzar`);
+        // JSON y no una concatenación: dos pares distintos de marcadores nunca dan la misma cadena.
+        const visto = JSON.stringify([siguiente.KeyMarker ?? null, siguiente.VersionIdMarker ?? null]);
+        if (vistos.has(visto)) {
+          throw new Error(`El bucket ${Bucket} repitió un marcador del listado sin avanzar`);
         }
+        vistos.add(visto);
         marcador = siguiente;
       }
     },
@@ -262,9 +288,10 @@ export function crearAlmacenDeAnclas(
         .send(new GetObjectCommand({ Bucket, Key: clave, VersionId: version }), { abortSignal: signal })
         .catch((error: unknown) => {
           // 405: el VersionId es de una marca de borrado (no tiene contenido); para quien lee, no hay anclaje ahí.
-          const estado = estadoHttp(error);
-          if (estado === 404 || estado === 405) throw noEncontrado("Anclaje", `${clave}@${version}`);
-          throw error;
+          // De los 404, solo la clave o la versión inexistentes: un bucket que no existe es un error del almacén.
+          const inexistente = error instanceof Error && ANCLA_INEXISTENTE.has(error.name);
+          if (inexistente || estadoHttp(error) === 405) throw noEncontrado("Anclaje", `${clave}@${version}`);
+          throw errorDelBucket(error, Bucket);
         });
       const cuerpo = respuesta.Body as AsyncIterable<Uint8Array> & { destroy?: () => void };
       if (respuesta.ContentLength !== undefined && respuesta.ContentLength > TAMANO_MAXIMO_DE_ANCLA) {
@@ -317,7 +344,7 @@ export function crearAlmacenDeAnclas(
         const conflictoCondicional =
           estadoHttp(error) === 409 && (error as Error).name === "ConditionalRequestConflict";
         if (estadoHttp(error) === 412 || conflictoCondicional) throw anclaYaPublicada(clave);
-        throw error;
+        throw errorDelBucket(error, Bucket);
       }
     },
   };
