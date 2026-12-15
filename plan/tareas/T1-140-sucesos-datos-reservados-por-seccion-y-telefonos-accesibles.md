@@ -3,7 +3,7 @@ id: T1-140
 titulo: Sucesos: datos reservados del detalle con una consulta por sección y enlaces de teléfono con su texto visible
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-37]
 requisitos: []
 requiere_humano: false
@@ -30,3 +30,8 @@ Cerrar dos hallazgos de la revisión de la PR #161 (T1-37, detalle del suceso) e
 ## Notas
 
 - Creada por T1-139 (2026-11-30).
+- Plan (T1-140): (1) tests de componente que fallan para cada criterio; (2) partir «Datos reservados» en dos `Seccion` (la pieza de `secciones.tsx` que ya usan avisos, normalización y convenio), una por consulta; (3) cambiar el `aria-label` de los enlaces `tel:` para que empiece por el texto visible.
+- Hecho: en `src/web/DetalleDelSuceso.tsx` el conteo de personas y el de pedidos de informe son dos `Seccion` con su propio cargando («Contando las personas…» / «Contando los pedidos de informe…»), su error («No pudimos contar las personas» / «… los pedidos de informe») y su reintento, que vuelve a pedir solo esa consulta; un 401/403 no ofrece reintento (`sePuedeReintentar`). Los enlaces `tel:` dicen `{nombre} {telefono}, llamar ({tipo})` (WCAG 2.5.3).
+- Tests en `src/web/DetalleDelSuceso.test.tsx`: 403 en personas con pedidos bien y al revés; error reintentable en pedidos con 403 en personas (reintentar pide solo pedidos) y al revés; una parte cargando mientras la otra muestra sus conteos; nombre accesible de cada enlace `tel:` empieza por su texto visible. Los dos tests que nombraban el enlace por su `aria-label` anterior esperan ahora el nombre nuevo (mismo assert exacto, cambia el texto que pide el criterio).
+- Los tests de este componente no usan `axe`; la accesibilidad del detalle en los dos temas la cubre `accesibleEnLosDosTemas` en `apps/web/e2e/sucesos.spec.ts`, que pasó sin cambios.
+- Sin requisitos asociados (`requisitos: []`): ninguna línea de `plan/requisitos/` cambia. No hace falta patrón nuevo en `docs/arquitectura.md`.
