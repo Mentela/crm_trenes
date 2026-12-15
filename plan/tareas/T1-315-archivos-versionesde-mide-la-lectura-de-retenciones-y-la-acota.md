@@ -1,0 +1,35 @@
+---
+id: T1-315
+titulo: Archivos: versionesDe mide la lectura de retenciones una por versión, la acota con un tope de versiones y, si la medición lo pide, la hace con concurrencia acotada que respeta la señal
+etapa: 1
+modulo: plataforma/archivos
+estado: lista
+depende: [T1-298]
+requisitos: [REQ-BIE-006]
+requiere_humano: true
+---
+
+## Objetivo
+
+Seguimiento de la revisión independiente de la PR #321 (T1-298, `origin/tarea/T1-298`, `7561256`), 2026-12-15, nit. `versionesDe` de `crearAlmacen` (`plataforma/archivos/src/almacen.ts`) lista las versiones de una clave y después llama a `GetObjectRetention` (`retencionDe`) **una vez por versión, en serie** («Una por una, en el orden del listado: son pocas por clave»): N+1 pedidos sin concurrencia y sin tope de versiones. Con una clave normal (una versión, a lo sumo una marca encima) no importa; con una clave con muchas versiones (justo el caso de una manipulación que la conciliación del acta de [T1-299](T1-299-bienes-la-conciliacion-de-pdf-del-acta-distingue-borrado-huella-distinta-y-subida-tardia.md) quiere ver) la lectura crece sin cota y se come el plazo que pasa quien concilia.
+
+Se abre como tarea porque lo consume una conciliación con efecto legal (ADR 0017; contrato 5.4.2 y 34.3) que corre con plazo. **Primero se mide; la concurrencia se cambia solo si pasa el umbral.**
+
+## Criterio de aceptación
+
+- **Medir primero.** Contra el MinIO de los tests (`src/pruebas.ts`), se mide `versionesDe` sobre una clave con 1, 10 y 50 versiones (5 corridas cada una, mediana) y se anotan los números en las Notas de la tarea y en `SPEC.md`. No es un test (un test de tiempo falla bajo carga compartida). **Umbral:** si la mediana con 10 versiones supera **250 ms**, se aplica la concurrencia acotada de abajo; si no, la lectura queda en serie y `SPEC.md` dice por qué (con la medición), y la PR lo explica.
+- **Tope de versiones (siempre).** `versionesDe` deja de listar al pasar un tope con nombre (por ejemplo `MAXIMO_DE_VERSIONES_POR_CLAVE = 100`, con un comentario que diga de dónde sale: `subir` escribe una sola vez por clave) y lanza un `Error` sin código que nombra la clave y el tope, **antes** de leer ninguna retención. Nunca devuelve una lista truncada: quien concilia lo trata como falla del almacén, no como una clave con menos versiones. Test con `REQ-BIE-006` en el título, con un cliente falso que lista más versiones que el tope (o con el tope bajado por opción, como `versionesPorPagina`): rechaza sin mandar ningún `GetObjectRetentionCommand`.
+- **Concurrencia acotada (solo si pasa el umbral).** Las retenciones se leen con a lo sumo **4** pedidos en vuelo (constante con nombre), el resultado sale en el orden del listado (el mismo que hoy) y la señal se respeta: con `signal` abortado no se lanza ningún pedido más, los que están en vuelo se cortan por su `abortSignal` y `versionesDe` rechaza con el aborto; la primera falla que no es `sin-retencion` ni `sin-permiso` corta los pedidos que faltan y se propaga. Tests con `REQ-BIE-006` en el título, con un cliente falso que cuenta los `GetObjectRetentionCommand` en vuelo y responde cuando el test lo libera: con 10 versiones nunca hay más de 4 en vuelo y la lista sale en el orden del listado; abortar con 4 en vuelo deja exactamente esos 4 pedidos mandados y rechaza; una falla en la segunda versión no lanza las que faltan después de la ventana en vuelo.
+- `plataforma/archivos/SPEC.md` («Versiones de una clave del almacén común») suma el tope, la medición y, si aplica, la concurrencia. Ningún test existente de `versionesDe` cambia de título ni de asserts. Nada cambia fuera de `plataforma/archivos`. `pnpm verificar` pasa.
+
+## Fuentes
+
+- Revisión independiente de las PR #319, #320 y #321 (2026-12-15), ítem p (nit de la #321).
+- [ADR 0017](../../docs/adr/0017-firma-y-huella-de-las-actas.md); ADR 0002 (COMPLIANCE); contrato 5.4.2 y 34.3; REQ-BIE-006.
+- `origin/tarea/T1-298` (`7561256`): `plataforma/archivos/src/almacen.ts` (`versionesDe`, `retencionDe`, `OpcionesDelAlmacen.versionesPorPagina`), `src/s3.ts` (`paginasDeVersiones`), `src/almacen.test.ts` (`describe("versionesDe")`, por ejemplo «REQ-BIE-006: pagina hasta el final y no pierde versiones ni marcas») y `SPEC.md`.
+
+## Notas
+
+- Creada el 2026-12-15 por [T1-312](T1-312-plan-seguimientos-de-las-pr-319-a-321.md).
+- **Humana:** `plataforma/archivos` es zona marcada, la consume una conciliación con efecto legal y depende de T1-298, humana. Depende de T1-298 porque cambia `versionesDe`, que entra con la #321.
+- Si [T1-309](T1-309-archivos-cota-de-paginas-de-las-anclas-nosuchbucket-al-publicar-y-senal-por-llamada-en-subir.md) ya puso la cota de páginas en `paginasDeVersiones` (donde la #321 movió la paginación de las anclas), el tope de versiones de esta tarea se suma a esa cota, no la reemplaza.
