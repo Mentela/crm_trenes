@@ -318,7 +318,16 @@ export async function reclamoPorId(
 ): Promise<Reclamo | null> {
   let consulta = consultaDeReclamos(db).where("r.id", "=", id);
   if (opciones.empresa !== undefined) consulta = consulta.where("r.empresa_id", "=", opciones.empresa);
-  if (opciones.bloquear) consulta = consulta.forUpdate("r");
+  if (!opciones.bloquear) {
+    const fila = await consulta.executeTakeFirst();
+    return fila ? reclamoDe(fila) : null;
+  }
+  let candado = db.selectFrom("bienes.reclamos_de_la_ac as r").select("r.id").where("r.id", "=", id);
+  if (opciones.empresa !== undefined) candado = candado.where("r.empresa_id", "=", opciones.empresa);
+  // Con `bloquear`, la fila se toma primero y el reclamo se lee después, en otra sentencia (T1-252): en READ COMMITTED,
+  // si `FOR UPDATE` esperó a otra transacción, la misma sentencia vuelve a leer la fila del reclamo pero ve el acta, la
+  // confirmación y las comunicaciones (otras tablas) como estaban antes de esa espera, y dejaría pasar una segunda acta.
+  if (!(await candado.forUpdate("r").executeTakeFirst())) return null;
   const fila = await consulta.executeTakeFirst();
   return fila ? reclamoDe(fila) : null;
 }
@@ -429,9 +438,11 @@ export async function editarReclamo(
   const ahora = ahoraDe(deps);
   const hoy = fechaArgentina(ahora);
   return enTransaccion(deps.db, async (trx) => {
-    const fila = await consultaDeReclamos(trx).where("r.id", "=", id).forUpdate("r").executeTakeFirst();
-    if (!fila) throw noEncontrado(TIPO, id);
-    const anterior = reclamoDe(fila);
+    // T1-252: la fila se toma y el reclamo se lee en sentencias aparte (`reclamoPorId` con `bloquear`). En una sola, si
+    // `FOR UPDATE` esperó a quien adjuntaba el acta, se vería la constatación (otra tabla) como antes de la espera y se
+    // dejaría cambiar el bien de un reclamo con el acta ya adjunta (contrato 9.6.7).
+    const anterior = await reclamoPorId(trx, id, { bloquear: true });
+    if (!anterior) throw noEncontrado(TIPO, id);
     exigirSobreElReclamo(usuario, "escribir", anterior);
     if (cambios.version !== anterior.version) throw registroCambiado("el reclamo");
     const inmutables = [

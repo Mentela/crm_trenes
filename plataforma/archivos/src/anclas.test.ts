@@ -3,7 +3,8 @@
 // administración del MinIO de prueba, como haría el administrador del bucket (T1-289). Cada corrida usa un bucket
 // nuevo, porque las claves de anclas son fijas (`auditoria/anclas/<secuencia>.json`) y sus versiones quedan en
 // COMPLIANCE por la retención fija de la concesión: solo se pueden escribir en un S3 descartable.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
@@ -365,6 +366,17 @@ describe("leer", () => {
     expect(comandos).toEqual([]);
   });
 
+  it.each([
+    ["una clave que no existe", () => claveDeAncla(34), randomUUID],
+    ["una versión que no existe de una clave que sí", () => claveDeAncla(7), randomUUID],
+  ])("REQ-PLA-003: leer %s da no-encontrado (404)", async (_caso, clave, version) => {
+    const error = await errorDe(anclas.leer({ clave: clave(), version: version() }));
+
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
+    expect((error as ErrorDeDominio).estado).toBe(404);
+  });
+
   it("REQ-PLA-003: rechaza una versión vacía", async () => {
     const error = await errorDe(anclas.leer({ clave: claveDeAncla(7), version: " " }));
     expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
@@ -372,6 +384,25 @@ describe("leer", () => {
 });
 
 describe("operaciones de S3", () => {
+  it("REQ-PLA-003: listar se corta con error si el servidor alterna entre dos marcadores, en una cantidad acotada de pedidos", async () => {
+    let pedidos = 0;
+    const marcadores = [
+      { NextKeyMarker: claveDeAncla(1), NextVersionIdMarker: "v1" },
+      { NextKeyMarker: claveDeAncla(2), NextVersionIdMarker: "v2" },
+    ];
+    const cliente = {
+      send: async () => {
+        pedidos += 1;
+        if (pedidos > 10) throw new Error("el listado siguió pidiendo páginas");
+        return { IsTruncated: true, ...marcadores[(pedidos - 1) % 2], Versions: [] };
+      },
+    } as unknown as S3Client;
+
+    await expect(crearAlmacenDeAnclas(config, { cliente }).listar()).rejects.toThrow(/sin avanzar/);
+    // Pide la página de A, la de B y, al recibir A otra vez, corta: no hay un cuarto pedido.
+    expect(pedidos).toBe(3);
+  });
+
   it("REQ-PLA-003: listar se corta si el servidor repite el marcador sin avanzar", async () => {
     let pedidos = 0;
     const cliente = {
@@ -400,7 +431,7 @@ describe("operaciones de S3", () => {
     expect(comandos).not.toContain("GetObjectLockConfigurationCommand");
   });
 
-  it("REQ-PLA-003: con un plazo vencido, listar, leer y publicar se cortan y lanzan; publicar no deja objeto", async () => {
+  it("REQ-PLA-003: con un plazo vencido antes de mandar el pedido, listar, leer y publicar se cortan y lanzan; publicar no deja objeto", async () => {
     const publicada = await anclas.publicar({ secuencia: 41, huella: huella(41) });
     const vencido = AbortSignal.abort(new Error("plazo vencido"));
 
@@ -410,12 +441,88 @@ describe("operaciones de S3", () => {
     ).rejects.toThrow();
     await expect(anclas.publicar({ secuencia: 42, huella: huella(42) }, { signal: vencido })).rejects.toThrow();
 
-    // Un plazo que vence con el pedido ya en marcha también lo corta.
+    // Un plazo que vence después de llamar, pero antes de que el pedido salga (lo de un pedido que ya salió lo
+    // prueba el test siguiente).
     const plazo = new AbortController();
     const enCurso = anclas.publicar({ secuencia: 43, huella: huella(43) }, { signal: plazo.signal });
     plazo.abort(new Error("plazo vencido"));
     await expect(enCurso).rejects.toThrow();
     expect(await versionesDe(claveDeAncla(42))).toEqual([]);
     expect(await versionesDe(claveDeAncla(43))).toEqual([]);
+  });
+
+  it("REQ-PLA-003: un plazo que vence con el PutObject ya enviado corta el pedido y publicar no deja objeto", async () => {
+    const plazo = new AbortController();
+    let bytesEnviados = 0;
+    const cliente = crearClienteS3(config);
+    // Después de firmar: el cuerpo sale a medias por la conexión y el plazo vence con el resto sin mandar.
+    cliente.middlewareStack.add(
+      (siguiente) => async (argumentos) => {
+        const pedido = argumentos.request as { body?: unknown };
+        const original = Buffer.from(pedido.body as Uint8Array);
+        const mitad = Math.floor(original.length / 2);
+        let leido = false;
+        pedido.body = new Readable({
+          read() {
+            if (!leido) {
+              leido = true;
+              bytesEnviados = mitad;
+              this.push(original.subarray(0, mitad));
+              return;
+            }
+            // El servidor ya recibió la primera mitad: vence el plazo y el resto no se manda nunca.
+            setTimeout(() => plazo.abort(new Error("plazo vencido")), 50);
+          },
+        });
+        return siguiente(argumentos);
+      },
+      { step: "deserialize", name: "cuerpoLento" },
+    );
+
+    const error = await errorDe(
+      crearAlmacenDeAnclas(config, { cliente }).publicar(
+        { secuencia: 44, huella: huella(44) },
+        { signal: plazo.signal },
+      ),
+    );
+
+    expect(bytesEnviados).toBeGreaterThan(0);
+    expect(plazo.signal.aborted).toBe(true);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toMatch(/Abort/);
+    expect(await versionesDe(claveDeAncla(44))).toEqual([]);
+  });
+});
+
+describe("bucket inexistente", () => {
+  // Un bucket que no existe es un error de configuración del almacén (ADR 0021, punto 3: 503 de anclajes no
+  // disponibles), nunca «anclaje no encontrado» ni «ya publicado».
+  const inexistente = crearAlmacenDeAnclas(
+    configuracionDeAnclasDesdeEntorno(entornoDeAnclas(`crm-pruebas-anclas-inexistente-${sufijo}`)),
+  );
+  const esErrorDelAlmacen = (error: unknown) => {
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(`crm-pruebas-anclas-inexistente-${sufijo}`);
+    expect((error as Error).message).toContain("ARCHIVOS_ANCLAS_S3_BUCKET");
+    expect(((error as Error).cause as Error | undefined)?.name).toBe("NoSuchBucket");
+  };
+
+  it("REQ-PLA-003: leer en un bucket que no existe da error del almacén, no no-encontrado", async () => {
+    esErrorDelAlmacen(await errorDe(inexistente.leer({ clave: claveDeAncla(7), version: randomUUID() })));
+  });
+
+  it("REQ-PLA-003: listar en un bucket que no existe da error del almacén", async () => {
+    esErrorDelAlmacen(await errorDe(inexistente.listar()));
+  });
+
+  it("REQ-PLA-003: publicar en un bucket que no existe da error del almacén, no ancla-ya-publicada", async () => {
+    const error = await errorDe(inexistente.publicar({ secuencia: 1, huella: huella(1) }));
+
+    // MinIO rechaza los encabezados de bloqueo (400 InvalidRequest) antes de mirar si el bucket existe; S3 responde
+    // 404 NoSuchBucket, que el almacén envuelve como en leer y listar. En los dos casos sale la falla de S3, sin código
+    // de dominio.
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    const s3 = (error as { cause?: unknown }).cause ?? error;
+    expect((s3 as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBeGreaterThanOrEqual(400);
   });
 });
