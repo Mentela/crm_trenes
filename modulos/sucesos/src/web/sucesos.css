@@ -40,12 +40,10 @@
   background: var(--superficie);
 }
 
-/* Las acciones quedan al alcance del pulgar: pegadas abajo mientras se recorre el formulario. */
+/* Las acciones van al final del formulario, en su lugar: una barra pegada abajo tapaba el campo con foco en el
+   teléfono (WCAG 2.4.11, T1-105). */
 .sucesos-aviso__acciones {
   grid-area: acciones;
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: var(--esp-2);
@@ -56,10 +54,6 @@
 
 .sucesos-aviso__acciones > .boton {
   flex: 1 1 auto;
-}
-
-.sucesos-aviso__acciones--fijas {
-  position: static;
 }
 
 @media (min-width: 960px) {
@@ -78,7 +72,6 @@
   }
 
   .sucesos-aviso__acciones {
-    position: static;
     border-top: 0;
   }
 
@@ -316,6 +309,11 @@
   border-radius: var(--r);
   background: var(--trigo-suave);
   color: var(--trigo-tinta);
+}
+
+/* Recibe el foco después de un reintento que no pasó a informado (WCAG 2.4.3). */
+.sucesos-resultado__aviso {
+  border-radius: var(--r-panel);
 }
 
 .sucesos-resultado__faltantes ul {

@@ -21,18 +21,29 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Clase } from "../dominio/catalogos.ts";
 import { DATOS_MINIMOS, type DatoMinimoId } from "../dominio/onceDatos.ts";
-import { informarAviso, obtenerRamales, registrarAviso, type SucesoRegistrado } from "./api.ts";
-import { CampoDeSeleccion, CampoDeTextoLargo, CampoSiNo, Casilla, Encabezado, useAlcanceDeLaVista } from "./comun.tsx";
+import { informarAviso, obtenerRamales, registrarAviso, releerSuceso, type SucesoRegistrado } from "./api.ts";
+import {
+  CampoDeSeleccion,
+  CampoDeTextoLargo,
+  CampoSiNo,
+  Casilla,
+  Encabezado,
+  RAIZ_DEL_MODULO,
+  useAlcanceDeLaVista,
+} from "./comun.tsx";
 import {
   CAMPO_DEL_DATO,
   CLASES,
   campoDeFundamento,
   categoriasDe,
   cuerpoDelAviso,
+  despuesDeReleer,
   type EstadoDelDato,
   estadoDeLosOnce,
+  type FallaAlInformar,
   type Faltas,
   type Formulario,
+  fallaAlInformar,
   faltantesDelAviso,
   faltasDeProblema,
   formatearKm,
@@ -115,7 +126,22 @@ function ubicacionInicial(lineas: Lineas, vista: { linea: string | null; ramal: 
   return { linea: linea.codigo, ramal: ramal?.id ?? "" };
 }
 
-type Registro = { suceso: SucesoRegistrado; quiereInformar: boolean; errorAlInformar: string; informando: boolean };
+/**
+ * El suceso ya registrado y su paso a «informado»: si falló, por qué (`falla`); `intento` cuenta los reintentos
+ * terminados, para llevar el foco a lo que quedó (WCAG 2.4.3).
+ */
+type Registro = {
+  suceso: SucesoRegistrado;
+  quiereInformar: boolean;
+  falla: FallaAlInformar | null;
+  /** Al releer, el suceso había cambiado: se muestra el conflicto en vez de informar. */
+  cambio: boolean;
+  informando: boolean;
+  intento: number;
+};
+
+/** A dónde va el foco del formulario después de un envío que no avanzó o de «Cargar otro aviso». */
+type Foco = "" | "problema" | "inicio";
 
 function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj: () => Date; cliente: Pedir }) {
   const vista = useAlcanceDeLaVista();
@@ -125,8 +151,19 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
   const [problema, setProblema] = useState("");
   const [enviando, setEnviando] = useState<"" | "registrar" | "informar">("");
   const [registro, setRegistro] = useState<Registro | null>(null);
+  const [foco, setFoco] = useState<Foco>("");
   const formulario = useRef<HTMLFormElement>(null);
+  const avisoDelProblema = useRef<HTMLParagraphElement>(null);
   const idProblema = useId();
+
+  // WCAG 2.4.3: el foco nunca queda en el body. Tras un alta que falló sin faltas de campo, al mensaje; tras «Cargar
+  // otro aviso», al primer campo del formulario nuevo.
+  useEffect(() => {
+    if (!foco || registro) return;
+    if (foco === "problema") avisoDelProblema.current?.focus();
+    else formulario.current?.querySelector<HTMLElement>(`#${ID("linea")}`)?.focus();
+    setFoco("");
+  }, [foco, registro]);
 
   const cambiar = <K extends keyof Formulario>(campo: K, valor: Formulario[K]) => {
     setDatos((d) => ({ ...d, [campo]: valor }));
@@ -185,13 +222,22 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
         const deLaApi = faltasDeProblema(r.problema, noAplicaDe(datos));
         setFaltas(deLaApi.faltas);
         setProblema(`No se registró. ${deLaApi.mensaje}`);
-        enfocarPrimeraFalta(deLaApi.faltas);
+        if (Object.keys(deLaApi.faltas).length > 0) enfocarPrimeraFalta(deLaApi.faltas);
+        else setFoco("problema");
       } else {
         setProblema(`No se registró. ${r.mensaje} Tus datos siguen acá.`);
+        setFoco("problema");
       }
       return;
     }
-    const nuevo: Registro = { suceso: r.suceso, quiereInformar: informar, errorAlInformar: "", informando: false };
+    const nuevo: Registro = {
+      suceso: r.suceso,
+      quiereInformar: informar,
+      falla: null,
+      cambio: false,
+      informando: false,
+      intento: 0,
+    };
     setRegistro(informar ? await informarRegistrado(nuevo) : nuevo);
     setEnviando("");
   };
@@ -199,14 +245,31 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
   /** El paso a «informado» del suceso ya registrado; si falla, queda registrado y se dice por qué. */
   const informarRegistrado = async (actual: Registro): Promise<Registro> => {
     const r = await informarAviso(actual.suceso.id, actual.suceso.version, cliente);
-    if (r.ok) return { ...actual, suceso: r.suceso, errorAlInformar: "", informando: false };
-    return { ...actual, errorAlInformar: r.mensaje, informando: false };
+    if (r.ok) return { ...actual, suceso: r.suceso, falla: null, cambio: false, informando: false };
+    return { ...actual, falla: fallaAlInformar(r.estado, r.mensaje, r.problema), cambio: false, informando: false };
   };
 
+  /**
+   * «Reintentar» relee primero el suceso: si ya pasó a informado (el intento anterior llegó aunque no hubo respuesta)
+   * no reenvía nada; si otra persona lo cambió, muestra el conflicto; solo si sigue como se vio, lo informa.
+   */
   const reintentarInforme = async () => {
     if (!registro) return;
     setRegistro({ ...registro, informando: true });
-    setRegistro(await informarRegistrado(registro));
+    const intento = registro.intento + 1;
+    const releido = await releerSuceso(registro.suceso.id, cliente);
+    if (!releido.ok) {
+      const falla = fallaAlInformar(releido.estado, releido.mensaje, releido.problema);
+      setRegistro({ ...registro, falla, informando: false, intento });
+      return;
+    }
+    const paso = despuesDeReleer(registro.suceso, releido.suceso);
+    if (paso === "informar") {
+      setRegistro({ ...(await informarRegistrado({ ...registro, suceso: releido.suceso })), intento });
+    } else {
+      const cambio = paso === "cambio";
+      setRegistro({ ...registro, suceso: releido.suceso, falla: null, cambio, informando: false, intento });
+    }
   };
 
   const otro = () => {
@@ -214,6 +277,7 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
     setFaltas({});
     setProblema("");
     setRegistro(null);
+    setFoco("inicio");
   };
 
   if (registro) {
@@ -308,7 +372,7 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
       }}
     >
       {problema && (
-        <p className="sucesos-aviso__problema" id={idProblema} role="alert">
+        <p className="sucesos-aviso__problema" id={idProblema} role="alert" ref={avisoDelProblema} tabIndex={-1}>
           {problema}
         </p>
       )}
@@ -359,7 +423,12 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
                   type: "datetime-local",
                   ayuda: "Cuándo lo supo el centro de control, en hora oficial: los plazos corren desde acá.",
                 })}
-                <Boton tamano="chico" variante="fantasma" onClick={() => ahora("horaConocimiento")}>
+                <Boton
+                  tamano="chico"
+                  variante="fantasma"
+                  aria-label="Ahora en la hora de conocimiento"
+                  onClick={() => ahora("horaConocimiento")}
+                >
                   Ahora
                 </Boton>
               </div>
@@ -610,10 +679,15 @@ function Resultado({
   alReintentar: () => void;
   alCargarOtro: () => void;
 }) {
-  const { suceso, quiereInformar, errorAlInformar, informando } = registro;
+  const { suceso, quiereInformar, falla, cambio, informando, intento } = registro;
   const titulo = useRef<HTMLHeadingElement>(null);
-  useEffect(() => titulo.current?.focus(), []);
+  const aviso = useRef<HTMLDivElement>(null);
   const informado = suceso.estado === "informado";
+  // WCAG 2.4.3: al llegar, el foco va al título; después de cada reintento, al título si pasó a informado o al aviso
+  // que quedó (el botón «Reintentar» se deshabilita mientras verifica y desaparece al terminar bien).
+  useEffect(() => {
+    (intento === 0 || informado ? titulo : aviso).current?.focus();
+  }, [intento, informado]);
   const faltantes = suceso.datosFaltantes
     .map((id) => DATOS_MINIMOS.find((d) => d.id === id)?.nombre)
     .filter((n): n is string => Boolean(n));
@@ -648,10 +722,10 @@ function Resultado({
           La ubicación cae fuera de la concesión: quedó registrado y marcado para revisarlo.
         </p>
       )}
-      {quiereInformar && errorAlInformar && (
-        <EstadoError titulo="No pasó a informado" alReintentar={alReintentar} reintentando={informando}>
-          Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {errorAlInformar}
-        </EstadoError>
+      {quiereInformar && !informado && (falla || cambio) && (
+        <div className="sucesos-resultado__aviso" ref={aviso} tabIndex={-1}>
+          <FallaDelInforme suceso={suceso} falla={falla} alReintentar={alReintentar} informando={informando} />
+        </div>
       )}
       {!informado && faltantes.length > 0 && (
         <div className="sucesos-resultado__faltantes">
@@ -663,11 +737,69 @@ function Resultado({
           </ul>
         </div>
       )}
-      <div className="sucesos-aviso__acciones sucesos-aviso__acciones--fijas">
+      <div className="sucesos-aviso__acciones">
         <Boton variante={informado ? "primario" : "secundario"} onClick={alCargarOtro}>
           Cargar otro aviso
         </Boton>
       </div>
     </section>
+  );
+}
+
+/**
+ * Por qué no pasó a informado y qué se puede hacer (T1-105). Solo se ofrece «Reintentar» cuando reenviar puede servir:
+ * tras un 409 (relee antes) o cuando no se pudo confirmar (verifica antes). Un 422, un rechazo o un cambio de otra
+ * persona no se arreglan reenviando: se muestran y se lleva al suceso.
+ */
+const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
+
+function FallaDelInforme({
+  suceso,
+  falla,
+  alReintentar,
+  informando,
+}: {
+  suceso: SucesoRegistrado;
+  falla: FallaAlInformar | null;
+  alReintentar: () => void;
+  informando: boolean;
+}) {
+  const verSuceso = (
+    <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}`}>
+      Ver el suceso
+    </a>
+  );
+  if (!falla) {
+    return (
+      <EstadoError titulo="No pasó a informado" accion={verSuceso}>
+        Otra persona cambió el suceso {suceso.numero} mientras lo informabas: no se reenvió el pedido. Revisá los
+        cambios antes de informarlo.
+      </EstadoError>
+    );
+  }
+  if (falla.tipo === "sin-confirmar") {
+    return (
+      <EstadoError
+        titulo="No se pudo confirmar si pasó a informado"
+        alReintentar={alReintentar}
+        reintentando={informando}
+      >
+        Quedó registrado con el número {suceso.numero}. {falla.mensaje} Puede que haya pasado a informado igual:
+        «Reintentar» primero lo verifica y solo lo vuelve a pedir si sigue registrado.
+      </EstadoError>
+    );
+  }
+  if (falla.tipo === "conflicto") {
+    return (
+      <EstadoError titulo="No pasó a informado" alReintentar={alReintentar} reintentando={informando}>
+        Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {conPunto(falla.mensaje)}
+        «Reintentar» vuelve a leer el suceso y no lo informa si otra persona lo cambió.
+      </EstadoError>
+    );
+  }
+  return (
+    <EstadoError titulo="No pasó a informado" accion={verSuceso}>
+      Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {falla.mensaje}
+    </EstadoError>
   );
 }

@@ -110,3 +110,23 @@ export const registrarAviso = (cuerpo: CuerpoDelAviso, cliente: Pedir = pedir) =
 /** Paso a «informado» de un suceso sin datos faltantes (REQ-SUC-001), con la versión que se vio. */
 export const informarAviso = (id: string, version: number, cliente: Pedir = pedir) =>
   escribir(cliente, `${RUTA_DE_SUCESOS}/${encodeURIComponent(id)}/informar`, { version });
+
+/**
+ * Relee el suceso (`GET /api/sucesos/:id`) antes de reintentar su paso a «informado» (T1-105): después de un 409 o de
+ * no saber si el intento anterior llegó, nunca se reenvía a ciegas la versión vieja.
+ */
+export async function releerSuceso(id: string, cliente: Pedir = pedir): Promise<Resultado> {
+  try {
+    const s = await leer<SucesoRegistrado>(`${RUTA_DE_SUCESOS}/${encodeURIComponent(id)}`, { cliente });
+    const { numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } = s;
+    return { ok: true, suceso: { id: s.id, numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } };
+  } catch (error) {
+    const estado = error instanceof ErrorDeApi ? error.estado : 0;
+    return {
+      ok: false,
+      estado,
+      problema: {},
+      mensaje: error instanceof ErrorDeApi ? error.message : mensajeDeError(0),
+    };
+  }
+}
