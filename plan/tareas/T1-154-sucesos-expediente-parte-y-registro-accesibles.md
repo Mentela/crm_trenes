@@ -3,7 +3,7 @@ id: T1-154
 titulo: Sucesos: expediente, parte diario y registro accesibles, con reintento que conserva el resultado y corte del servidor
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-39, T1-40]
 requisitos: []
 requiere_humano: false
@@ -41,3 +41,33 @@ Registro semestral (`src/web/RegistroSemestral.tsx`), REQ-SUC-014:
 ## Notas
 
 - Creada por T1-150 (2026-12-01), primera mitad del seguimiento de las pantallas de expediente y plan; la segunda es T1-155.
+- 2026-12-15 (implementación, agente autónomo). Plan: tests de cada criterio primero (rojos), después el código mínimo
+  en `src/web` (sin tocar `aplicacion/`, `http/` ni `db/`, que cambia T1-129 en paralelo, ni `AvisoNuevo.tsx`,
+  `api.ts`, `comun.tsx`, `modelo.ts` y `sucesos.css`, que cambia la #340 / T1-105).
+  - **Expediente (REQ-SUC-010).** El último desenlace de la verificación (resultado o error) se guarda en el estado
+    del componente desde `onSuccess`/`onError` (la mutación lo borra al volver a correr): mientras se verifica de nuevo
+    se sigue viendo lo anterior, con «Verificando las huellas…» y `aria-busy`, y el nuevo lo reemplaza al llegar. La
+    región `role="status"` está siempre montada: vacía lleva `oculto-visual` (no `display: none`) y no usa más la clase
+    `sucesos-expediente__vivo`. «Reintentar» no se deshabilita mientras corre (conserva el foco; la acción ignora el
+    doble clic); si al terminar el foco quedó en el `body` (el botón se fue o se deshabilitó), vuelve a «Reintentar» si
+    falló otra vez o a «Verificar de nuevo». La huella de cada evidencia se lee entera en el texto de la celda
+    («Completa: …», en grupos de 16 con `<wbr>`, `gruposDeHuella` en `expediente.ts`), además de la corta con su
+    `title`. Se eligió texto visible en vez de un `<details>` o un botón de copiar porque el test existente «se recorre
+    con el teclado en el orden de la página» fija las paradas de Tab y un control nuevo en la tabla lo rompería; el
+    prefijo no va con `oculto-visual` porque, con posición absoluta, se escapa del desplazamiento de la tabla y desborda
+    la página a 375 px (lo detectó el e2e).
+  - **Parte diario (REQ-SUC-018).** Al llegar a hoy con «Día siguiente» el foco pasa al campo Día. El orden visual del
+    día es el del DOM en cualquier ancho: los estilos pasan a `src/web/parte.css` (clases `sucesos-parte__dia` y
+    `sucesos-parte__campo-dia`, sin `order`: en el teléfono uno debajo del otro, desde 640 px en fila). Se probó con un
+    test de componente que lee las hojas del módulo (`estilos.test-utils.ts`); el e2e de sucesos a 375 px pasa, pero un
+    e2e propio del orden iría en `apps/web/e2e`, fuera del alcance de esta tarea.
+  - **Registro semestral (REQ-SUC-014), corte: opción (a) sin cambiar la API.** El corte lo fija el reloj del
+    servidor: la pantalla mide el desfase con la cabecera `Date` de la respuesta de los semestres (al segundo y al
+    llegar, así nunca adelanta al servidor), fija el corte una vez (apertura + desfase), muestra el `corte` que devuelve
+    la API y lo reusa al cambiar de semestre (no hay descarga en esta pantalla). Sin cabecera `Date` queda el reloj del
+    navegador. La variante «la respuesta fija el corte» (el servidor lo pone si no viene) necesita tocar `http/` y
+    `aplicacion/`, que cambia T1-129: queda para una tarea aparte si se prefiere.
+  - Pendiente para después de la #340 (no se tocó `sucesos.css`): quedan sin uso las reglas
+    `.sucesos-expediente__vivo:empty`, `.sucesos-dia`, `.sucesos-dia__campo` y `.sucesos-dia > .boton`; se pueden borrar.
+  - Revisión: la sesión no tiene herramienta de subagentes; se hizo la revisión de código y de UI con los roles de
+    `revisor-codigo` y `revisor-ui` en esta misma sesión (ver la PR).
