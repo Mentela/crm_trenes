@@ -440,3 +440,172 @@ describe("estadística por convenio", () => {
     expect(alReves.statusCode, alReves.body).toBe(422);
   });
 });
+
+describe("estadística por convenio al corte y línea del suceso vinculado (T1-141)", () => {
+  type Estadistica = {
+    convenios: { convenio: string; [k: string]: unknown }[];
+    total: Record<string, unknown> & { sucesos: number };
+    huella: string;
+  };
+  const delConvenio = (e: Estadistica, convenio: string) => e.convenios.find((c) => c.convenio === convenio);
+  const estadistica = async (usuario: Usuario, extra = "") =>
+    (await ok(
+      pedir(usuario, "GET", `/sucesos/convenios-de-pasajeros/estadistica?desde=2027-07-01&hasta=2027-07-31${extra}`),
+    )) as Estadistica;
+
+  it("REQ-SUC-028: la estadística a un corte da lo mismo aunque después se edite el suceso (línea, ramal, clasificación y víctimas); una edición anterior al corte sí cuenta", async () => {
+    const usuario = concesionarioDe("emp-cvp-corte");
+    const reclasificado = await alta(usuario);
+    const corregido = await alta(
+      usuario,
+      suceso({ horaSuceso: "2027-07-07T10:00:00-03:00", horaConocimiento: "2027-07-07T10:10:00-03:00" }),
+    );
+    await vincular(usuario, reclasificado.id, "acuerdo-marco-sofse-2014");
+    await vincular(usuario, corregido.id, "acuerdo-marco-sofse-2014");
+    // Antes del corte se corrige la gravedad de uno: a ese corte cuenta la corrección.
+    reloj.avanzar(60_000);
+    const antesDelCorte = await ok(
+      pedir(usuario, "PATCH", `/sucesos/${corregido.id}`, {
+        version: corregido.version,
+        gravedad: "accidente_grave",
+        victimas: { fatales: 0, heridosGraves: 1, heridosLeves: 0 },
+      }),
+    );
+
+    reloj.avanzar(60_000);
+    const corte = `&corte=${reloj.ahora().toISOString()}`;
+    const total = await estadistica(usuario, corte);
+    const enBelgranoC3 = await estadistica(usuario, `${corte}&linea=belgrano&ramal=c3`);
+    expect(delConvenio(total, "acuerdo-marco-sofse-2014")).toMatchObject({
+      sucesos: 2,
+      accidentes: 2,
+      incidentes: 0,
+      porGravedad: { accidente_grave: 1, accidente_leve: 1, incidente_grave: 0, incidente: 0 },
+      heridosGraves: 1,
+    });
+    expect(enBelgranoC3.total.sucesos).toBe(2);
+
+    // Después del corte: uno pasa a otro ramal y se reclasifica como incidente; el otro pasa a otra línea donde el
+    // Acuerdo Marco también rige y cambian sus víctimas.
+    reloj.avanzar(60_000);
+    await ok(
+      pedir(usuario, "PATCH", `/sucesos/${reclasificado.id}`, {
+        version: reclasificado.version,
+        ramal: "c14",
+        km: 40,
+        clase: "incidente",
+        categoria: "incidencia",
+        subtipo: null,
+        gravedad: "incidente",
+      }),
+    );
+    await ok(
+      pedir(usuario, "PATCH", `/sucesos/${corregido.id}`, {
+        version: antesDelCorte.version,
+        linea: "urquiza",
+        ramal: "lacroze",
+        km: 12,
+        victimas: { fatales: 1, heridosGraves: 1, heridosLeves: 3 },
+      }),
+    );
+
+    // Con el mismo corte, lo mismo y con la misma huella, con y sin filtro.
+    expect(await estadistica(usuario, corte)).toEqual(total);
+    expect(await estadistica(usuario, `${corte}&linea=belgrano&ramal=c3`)).toEqual(enBelgranoC3);
+    expect((await estadistica(usuario, `${corte}&ramal=c14`)).total.sucesos).toBe(0);
+    expect((await estadistica(usuario, `${corte}&linea=urquiza`)).total.sucesos).toBe(0);
+
+    // Al día, las ediciones cuentan.
+    const alDia = await estadistica(usuario);
+    expect(delConvenio(alDia, "acuerdo-marco-sofse-2014")).toMatchObject({
+      sucesos: 2,
+      accidentes: 1,
+      incidentes: 1,
+      victimasFatales: 1,
+      heridosGraves: 1,
+      heridosLeves: 3,
+    });
+    expect((await estadistica(usuario, "&ramal=c14")).total.sucesos).toBe(1);
+    expect((await estadistica(usuario, "&linea=urquiza")).total.sucesos).toBe(1);
+    expect(alDia.huella).not.toBe(total.huella);
+  });
+
+  it("REQ-SUC-029: la estadística cuenta en la consulta las demandas, las avisadas y las avisadas en plazo de varios sucesos, solo lo registrado hasta el corte", async () => {
+    const usuario = concesionarioDe("emp-cvp-demandas");
+    const deSalta = await alta(usuario);
+    const delAcuerdo = await alta(usuario);
+    await vincular(usuario, deSalta.id, "salta-2025");
+    await vincular(usuario, delAcuerdo.id, "acuerdo-marco-sofse-2014");
+    const registrar = async (sucesoId: string, cambios: Record<string, unknown> = {}) =>
+      (await ok(pedir(usuario, "POST", `/sucesos/${sucesoId}/demandas`, demanda(cambios)), 201)) as { id: string };
+    const avisar = (demandaId: string, cambios: Record<string, unknown> = {}) =>
+      ok(pedir(usuario, "POST", `/sucesos/demandas/${demandaId}/aviso`, aviso(cambios)), 201);
+
+    // Salta (2 días hábiles; el viernes 9 fue feriado): una avisada en plazo y otra sin aviso.
+    await avisar((await registrar(deSalta.id)).id);
+    const sinAviso = await registrar(deSalta.id, { referencia: "Reclamo 2" });
+    // Acuerdo Marco (48 h corridas): una avisada tarde y otra en plazo.
+    expect(await avisar((await registrar(delAcuerdo.id, { referencia: "Reclamo 3" })).id)).toMatchObject({
+      aviso: { enPlazo: false },
+    });
+    const reciente = await registrar(delAcuerdo.id, {
+      referencia: "Reclamo 4",
+      recibidaEn: "2027-07-11T09:00:00-03:00",
+    });
+    expect(await avisar(reciente.id)).toMatchObject({ aviso: { enPlazo: true } });
+
+    reloj.avanzar(60_000);
+    const corte = `&corte=${reloj.ahora().toISOString()}`;
+    const alCorte = await estadistica(usuario, corte);
+    expect(delConvenio(alCorte, "salta-2025")).toMatchObject({
+      demandas: 2,
+      demandasAvisadas: 1,
+      demandasAvisadasEnPlazo: 1,
+    });
+    expect(delConvenio(alCorte, "acuerdo-marco-sofse-2014")).toMatchObject({
+      demandas: 2,
+      demandasAvisadas: 2,
+      demandasAvisadasEnPlazo: 1,
+    });
+    expect(alCorte.total).toMatchObject({ demandas: 4, demandasAvisadas: 3, demandasAvisadasEnPlazo: 2 });
+
+    // Después del corte se carga un aviso enviado antes del corte y otra demanda: al mismo corte no cuentan.
+    reloj.avanzar(60_000);
+    await avisar(sinAviso.id, { enviadoEn: "2027-07-12T11:00:00-03:00" });
+    await registrar(deSalta.id, { referencia: "Reclamo 5" });
+    expect(await estadistica(usuario, corte)).toEqual(alCorte);
+    expect((await estadistica(usuario)).total).toMatchObject({ demandas: 5, demandasAvisadas: 4 });
+  });
+
+  it("REQ-SUC-028: mover a otra línea un suceso vinculado a un convenio que no rige ahí responde 422 y el suceso no cambia; sin convenio, o si el convenio rige en la línea nueva, se mueve", async () => {
+    const usuario = concesionarioDe("emp-cvp-linea");
+    const deSalta = await alta(usuario);
+    await vincular(usuario, deSalta.id, "salta-2025");
+    const aSanMartin = { linea: "san-martin", ramal: "mercedes", km: 30 };
+
+    const rechazado = await pedir(usuario, "PATCH", `/sucesos/${deSalta.id}`, { version: 1, ...aSanMartin });
+    expect(rechazado.statusCode, rechazado.body).toBe(422);
+    expect(rechazado.json().codigo).toBe("convenio-no-rige-en-la-linea");
+    expect(camposDe(rechazado)).toEqual(["linea"]);
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${deSalta.id}`))).toMatchObject({
+      linea: "belgrano",
+      ramal: "c3",
+      version: 1,
+    });
+    // En la misma línea se sigue editando.
+    expect(
+      await ok(pedir(usuario, "PATCH", `/sucesos/${deSalta.id}`, { version: 1, ramal: "c14", km: 40 })),
+    ).toMatchObject({ linea: "belgrano", ramal: "c14" });
+
+    const sinConvenio = await alta(usuario);
+    expect(
+      await ok(pedir(usuario, "PATCH", `/sucesos/${sinConvenio.id}`, { version: 1, ...aSanMartin })),
+    ).toMatchObject({ linea: "san-martin" });
+
+    const delAcuerdo = await alta(usuario);
+    await vincular(usuario, delAcuerdo.id, "acuerdo-marco-sofse-2014");
+    expect(await ok(pedir(usuario, "PATCH", `/sucesos/${delAcuerdo.id}`, { version: 1, ...aSanMartin }))).toMatchObject(
+      { linea: "san-martin" },
+    );
+  });
+});

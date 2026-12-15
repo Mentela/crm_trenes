@@ -12,6 +12,7 @@ import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { calendarioAdministrativo, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
+import type { ExpressionBuilder } from "kysely";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
@@ -220,6 +221,7 @@ export async function vincularConvenio(
         .execute(),
       "El suceso ya está vinculado a un convenio",
     );
+    await registrarDatosDelVinculo(deps, trx, { vinculoId: id, sucesoId, registradoEn: ahora });
     const visible = vinculoVisible({
       id,
       suceso_id: sucesoId,
@@ -250,6 +252,103 @@ export async function vincularConvenio(
     });
     return visible;
   });
+}
+
+/**
+ * REQ-SUC-028 (Acuerdo Marco SOFSE–BCyL art. 8): guarda lo que la estadística suma del suceso vinculado (empresa,
+ * línea, ramal, clase, gravedad, hora del suceso y víctimas) si cambió desde la última foto, con la hora de la
+ * aplicación. La estadística a un corte lee la última foto registrada hasta el corte: una edición posterior no la cambia.
+ */
+async function registrarDatosDelVinculo(
+  deps: DependenciasDeSucesos,
+  trx: Trx,
+  vinculo: { vinculoId: string; sucesoId: string; registradoEn: Date },
+): Promise<void> {
+  const s = await trx
+    .selectFrom("sucesos.sucesos")
+    .select([
+      "empresa_id",
+      "linea",
+      "ramal",
+      "clase",
+      "gravedad",
+      "hora_suceso",
+      "victimas_fatales",
+      "heridos_graves",
+      "heridos_leves",
+    ])
+    .where("id", "=", vinculo.sucesoId)
+    .executeTakeFirstOrThrow();
+  const datos = {
+    empresa_id: s.empresa_id,
+    linea: s.linea,
+    ramal: s.ramal,
+    clase: s.clase,
+    gravedad: s.gravedad,
+    hora_suceso: new Date(s.hora_suceso),
+    victimas_fatales: s.victimas_fatales,
+    heridos_graves: s.heridos_graves,
+    heridos_leves: s.heridos_leves,
+  };
+  const columnas = Object.keys(datos) as (keyof typeof datos)[];
+  const ultima = await trx
+    .selectFrom("sucesos.datos_del_vinculo")
+    .select(columnas)
+    .where("vinculo_id", "=", vinculo.vinculoId)
+    .orderBy("registrado_en", "desc")
+    .orderBy("secuencia", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  const comparable = (v: unknown) => (v instanceof Date ? v.toISOString() : v);
+  if (ultima && columnas.every((c) => comparable(ultima[c]) === comparable(datos[c]))) return;
+  await trx
+    .insertInto("sucesos.datos_del_vinculo")
+    .values({
+      id: nuevoId("dvc"),
+      vinculo_id: vinculo.vinculoId,
+      suceso_id: vinculo.sucesoId,
+      ...datos,
+      conservar_hasta: conservarDe(deps),
+      registrado_en: vinculo.registradoEn,
+    })
+    .execute();
+}
+
+const convenioNoRige = (convenio: ConvenioDePasajeros) =>
+  new ErrorDeDominio({
+    codigo: "convenio-no-rige-en-la-linea",
+    titulo: "El convenio del suceso no rige en la línea nueva",
+    detalle: "El suceso está vinculado a un convenio de pasajeros que no rige en esa línea",
+    errores: [{ campo: "linea", mensaje: `${convenio.nombre} rige en ${convenio.lineas.join(", ")}` }],
+  });
+
+/**
+ * REQ-SUC-028: antes de que la edición cambie la línea del suceso, el convenio al que está vinculado tiene que regir en
+ * la línea nueva (la misma regla que `validarVinculoConConvenio` al vincular). 422 si no rige.
+ */
+export async function exigirConvenioEnLaLinea(trx: Trx, sucesoId: string, linea: string): Promise<void> {
+  const vinculo = await trx
+    .selectFrom("sucesos.vinculos_con_convenio")
+    .select("convenio")
+    .where("suceso_id", "=", sucesoId)
+    .executeTakeFirst();
+  if (!vinculo) return;
+  const convenio = convenioDe(vinculo.convenio);
+  if (!convenio.lineas.includes(linea)) throw convenioNoRige(convenio);
+}
+
+/**
+ * REQ-SUC-028: después de editar el suceso, si está vinculado a un convenio, guarda lo que la estadística suma de él
+ * (solo si cambió), con la hora de la aplicación.
+ */
+export async function actualizarDatosDelVinculo(deps: DependenciasDeSucesos, trx: Trx, sucesoId: string) {
+  const vinculo = await trx
+    .selectFrom("sucesos.vinculos_con_convenio")
+    .select("id")
+    .where("suceso_id", "=", sucesoId)
+    .executeTakeFirst();
+  if (!vinculo) return;
+  await registrarDatosDelVinculo(deps, trx, { vinculoId: vinculo.id, sucesoId, registradoEn: ahoraDe(deps) });
 }
 
 async function vinculoDe(db: Db | Trx, sucesoId: string): Promise<FilaDeVinculo | undefined> {
@@ -640,6 +739,9 @@ export async function listarDemandas(
 
 // --- Estadística (REQ-SUC-028; Acuerdo Marco SOFSE–BCyL art. 8) -----------------------------------------------------
 
+/** Las tablas del esquema con el vínculo como `v`: lo que ven las subconsultas laterales de la estadística. */
+type TablasYVinculo = TablasDeSucesos & { v: TablasDeSucesos["sucesos.vinculos_con_convenio"] };
+
 const periodoInvalido = (errores: { campo: string; mensaje: string }[]) =>
   new ErrorDeDominio({ codigo: "periodo-invalido", titulo: "El período de la estadística no es válido", errores });
 
@@ -672,64 +774,70 @@ export async function estadisticaDeConvenios(
   else if (corte.getTime() > ahora.getTime()) errores.push({ campo: "corte", mensaje: "No puede ser futuro" });
   if (errores.length || !desde || !hasta) throw periodoInvalido(errores);
 
-  // Cada demanda cuenta si se registró hasta el corte; su aviso, si también se registró hasta el corte.
-  const demandas = deps.db
-    .selectFrom("sucesos.demandas_del_suceso as d")
-    .select([
-      "d.suceso_id",
-      sql<number>`count(*)::int`.as("demandas"),
-      sql<number>`count(*) filter (where d.aviso_registrado_en <= ${corte})::int`.as("avisadas"),
-    ])
-    .where("d.registrado_en", "<=", corte)
-    .groupBy("d.suceso_id")
-    .as("dm");
+  // REQ-SUC-028: de cada vínculo registrado hasta el corte, lo que se sabía del suceso al corte (la última foto de
+  // `datos_del_vinculo` registrada hasta el corte). El alcance, el período y los filtros van sobre esa foto.
+  const alCorte = (eb: ExpressionBuilder<TablasYVinculo, "v">) =>
+    eb
+      .selectFrom("sucesos.datos_del_vinculo as f")
+      .select([
+        "f.empresa_id",
+        "f.linea",
+        "f.ramal",
+        "f.clase",
+        "f.gravedad",
+        "f.hora_suceso",
+        "f.victimas_fatales",
+        "f.heridos_graves",
+        "f.heridos_leves",
+      ])
+      .whereRef("f.vinculo_id", "=", "v.id")
+      .where("f.registrado_en", "<=", corte)
+      .orderBy("f.registrado_en", "desc")
+      .orderBy("f.secuencia", "desc")
+      .limit(1)
+      .as("f");
+  // REQ-SUC-029: cada demanda cuenta si se registró hasta el corte; su aviso, si también se registró hasta el corte, y
+  // en plazo si se envió hasta el vencimiento de su reloj `demanda:<id>` (el que contó `relojDeDemanda` del dominio con
+  // el plazo y el calendario del convenio). Se agrega en la consulta, por vínculo.
+  const demandas = (eb: ExpressionBuilder<TablasYVinculo, "v">) =>
+    eb
+      .selectFrom("sucesos.demandas_del_suceso as d")
+      .leftJoin("sucesos.relojes_del_suceso as r", (j) =>
+        j.onRef("r.suceso_id", "=", "d.suceso_id").on("r.clave", "=", sql<string>`'demanda:' || d.id`),
+      )
+      .select([
+        sql<number>`count(*)::int`.as("demandas"),
+        sql<number>`count(*) filter (where d.aviso_registrado_en <= ${corte})::int`.as("avisadas"),
+        sql<number>`count(*) filter (where d.aviso_registrado_en <= ${corte} and d.aviso_enviado_en <= r.vence)::int`.as(
+          "en_plazo",
+        ),
+      ])
+      .whereRef("d.vinculo_id", "=", "v.id")
+      .where("d.registrado_en", "<=", corte)
+      .as("dm");
   let consulta = deps.db
     .selectFrom("sucesos.vinculos_con_convenio as v")
-    .innerJoin("sucesos.sucesos as s", "s.id", "v.suceso_id")
-    .leftJoin(demandas, "dm.suceso_id", "v.suceso_id")
+    .innerJoinLateral(alCorte, (j) => j.onTrue())
+    .innerJoinLateral(demandas, (j) => j.onTrue())
     .select([
-      "v.suceso_id",
       "v.convenio",
-      "s.clase",
-      "s.gravedad",
-      "s.victimas_fatales",
-      "s.heridos_graves",
-      "s.heridos_leves",
-      sql<number>`coalesce(dm.demandas, 0)`.as("demandas"),
-      sql<number>`coalesce(dm.avisadas, 0)`.as("avisadas"),
+      "f.clase",
+      "f.gravedad",
+      "f.victimas_fatales",
+      "f.heridos_graves",
+      "f.heridos_leves",
+      "dm.demandas",
+      "dm.avisadas",
+      "dm.en_plazo",
     ])
-    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where(condicionDe(usuario, "leer", "f", { ramal: true }))
     .where("v.registrado_en", "<=", corte)
-    .where("s.hora_suceso", ">=", inicioDelDiaAR(desde))
-    .where("s.hora_suceso", "<=", finDelDiaAR(hasta))
+    .where("f.hora_suceso", ">=", inicioDelDiaAR(desde))
+    .where("f.hora_suceso", "<=", finDelDiaAR(hasta))
     .orderBy("v.suceso_id");
-  if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
-  if (pedido.ramal) consulta = consulta.where("s.ramal", "=", pedido.ramal);
+  if (pedido.linea) consulta = consulta.where("f.linea", "=", pedido.linea);
+  if (pedido.ramal) consulta = consulta.where("f.ramal", "=", pedido.ramal);
   const filas = await consulta.execute();
-
-  // Avisadas en plazo: el plazo de cada demanda sale de su reloj, que cuenta el dominio.
-  const enPlazo = new Map<string, number>();
-  const conDemandas = filas.filter((f) => Number(f.avisadas) > 0).map((f) => f.suceso_id);
-  if (conDemandas.length) {
-    const avisadas = await deps.db
-      .selectFrom("sucesos.demandas_del_suceso")
-      .select(["id", "suceso_id", "recibida_en", "plazo", "aviso_enviado_en"])
-      .where("suceso_id", "in", conDemandas)
-      .where("registrado_en", "<=", corte)
-      .where("aviso_registrado_en", "<=", corte)
-      .execute();
-    for (const d of avisadas) {
-      if (!d.aviso_enviado_en) continue;
-      const avisoEn = new Date(d.aviso_enviado_en);
-      const reloj = relojDeDemanda(
-        { id: d.id, recibidaEn: new Date(d.recibida_en), plazo: d.plazo, avisoEn },
-        calendarioDe(deps),
-      );
-      if (avisoEn.getTime() <= reloj.reloj.vencimiento.getTime()) {
-        enPlazo.set(d.suceso_id, (enPlazo.get(d.suceso_id) ?? 0) + 1);
-      }
-    }
-  }
 
   const estadistica = estadisticaPorConvenio(
     filas.map((f) => ({
@@ -741,7 +849,7 @@ export async function estadisticaDeConvenios(
       heridosLeves: f.heridos_leves,
       demandas: Number(f.demandas),
       demandasAvisadas: Number(f.avisadas),
-      demandasAvisadasEnPlazo: enPlazo.get(f.suceso_id) ?? 0,
+      demandasAvisadasEnPlazo: Number(f.en_plazo),
     })),
   );
   const contenido = {

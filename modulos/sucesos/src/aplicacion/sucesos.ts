@@ -64,6 +64,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { actualizarDatosDelVinculo, exigirConvenioEnLaLinea } from "./convenios.ts";
 import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 
 const TIPO = "Suceso";
@@ -840,6 +841,8 @@ export async function editarSuceso(
         alcanceDe({ id, empresa_id: fila.empresa_id, linea: despues.linea, ramal: despues.ramal as string }),
       );
     }
+    // REQ-SUC-028: el convenio de pasajeros vinculado tiene que regir en la línea nueva (anexo 4 de los PBCP).
+    if (despues.linea !== anterior.linea) await exigirConvenioEnLaLinea(trx, id, despues.linea);
     if (fila.estado === "informado" && validado.faltantes.length > 0) {
       throw faltantesComoError(validado.faltantes, "Un suceso informado no puede quedar con datos faltantes");
     }
@@ -878,6 +881,8 @@ export async function editarSuceso(
       .execute();
     const nueva = await leerFila(trx, id);
     await sincronizarRelojes(deps, trx, nueva);
+    // REQ-SUC-028: lo que la estadística por convenio suma del suceso, desde ahora (la de un corte anterior no cambia).
+    await actualizarDatosDelVinculo(deps, trx, id);
     const suceso = sucesoDe(nueva);
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
