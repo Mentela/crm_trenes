@@ -8,7 +8,7 @@ import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
-import { avisarRelojesDelSuceso, relojesPorAvisar } from "./alertasDeRelojes.ts";
+import { avisarRelojesDelSuceso, relojesPorAvisar, SUBLOTE_DE_ALERTAS } from "./alertasDeRelojes.ts";
 
 let entorno: Entorno;
 
@@ -80,10 +80,13 @@ async function eventosDe(ids: string[]) {
 }
 
 /** Corre la tarea a esa hora; `db` permite pasar una conexión que cuenta las sentencias. */
-const correr = (hora: string, opciones: { lote?: number; db?: Kysely<TablasDeSucesos> } = {}) =>
+const correr = (hora: string, opciones: { lote?: number; sublote?: number; db?: Kysely<TablasDeSucesos> } = {}) =>
   avisarRelojesDelSuceso(
     { db: opciones.db ?? entorno.db, concesion: entorno.dependencias.concesion, reloj: relojFijo(hora) },
-    opciones.lote === undefined ? {} : { lote: opciones.lote },
+    {
+      ...(opciones.lote === undefined ? {} : { lote: opciones.lote }),
+      ...(opciones.sublote === undefined ? {} : { sublote: opciones.sublote }),
+    },
   );
 
 /**
@@ -202,5 +205,54 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
     expect(await auditoriasDe(alertas)).toHaveLength(12);
     const eventos = await eventosDe(ids);
     expect(eventos.map((e) => e.relojId).sort()).toEqual(relojes.map((r) => r.id).sort());
+  });
+
+  it("REQ-SUC-004: un lote grande se escribe en sublotes chicos, cada uno con su transacción corta de alerta, auditoría y evento", async () => {
+    // La auditoría bloquea la cabeza global de la cadena hasta el commit: un lote de 500 alertas en una sola
+    // transacción frenaría a todas las escrituras auditadas del CRM. Cada sublote confirma antes del siguiente.
+    expect(SUBLOTE_DE_ALERTAS).toBeGreaterThanOrEqual(2);
+    expect(SUBLOTE_DE_ALERTAS).toBeLessThanOrEqual(25);
+    const ids = await sucesos("emp-arl-sublotes", "2027-07-03T10:00:00-03:00", 3);
+    const relojes = await relojesDe(ids);
+    expect(relojes).toHaveLength(9);
+
+    // Por cada insert de alertas: cuántas auditorías se escribieron después (hasta el insert siguiente) y cuántas
+    // alertas de estos sucesos ya estaban confirmadas al insertar, vistas desde otra conexión del pool.
+    const auditoriasPorInsert: number[] = [];
+    const confirmadasAlInsertar: number[] = [];
+    const insertsDeAlertas = new Set<unknown>();
+    const db = entorno.db.withPlugin({
+      transformQuery(args) {
+        const { node } = args;
+        if (node.kind === "InsertQueryNode" && node.into?.table.identifier.name === "alertas_de_reloj_del_suceso") {
+          insertsDeAlertas.add(args.queryId);
+          auditoriasPorInsert.push(0);
+        } else if (node.kind === "RawNode" && node.sqlFragments.join("").includes("insert into auditoria.registro")) {
+          const ultimo = auditoriasPorInsert.length - 1;
+          auditoriasPorInsert[ultimo] = (auditoriasPorInsert[ultimo] ?? 0) + 1;
+        }
+        return node;
+      },
+      async transformResult(args) {
+        if (insertsDeAlertas.has(args.queryId)) {
+          const { rows } = await sql<{ n: string }>`
+            select count(*) as n from sucesos.alertas_de_reloj_del_suceso
+            where suceso_id = any(${ids})`.execute(entorno.db);
+          confirmadasAlInsertar.push(Number(rows[0]?.n));
+        }
+        return args.result;
+      },
+    });
+
+    const nuevas = await correr("2027-07-11T10:00:00-03:00", { db, sublote: 4 });
+    expect(nuevas.map((a) => [a.relojId, a.estado])).toEqual(relojes.map((r) => [r.id, "vencido"]));
+    // Un solo lote de lectura (9 < 500) en tres sublotes de 4, 4 y 1: un insert y sus auditorías por sublote.
+    expect(auditoriasPorInsert).toEqual([4, 4, 1]);
+    // Cada sublote ya confirmó cuando inserta el siguiente: la cabeza de la auditoría se soltó entre medio.
+    expect(confirmadasAlInsertar).toEqual([0, 4, 8]);
+    const alertas = await alertasDe(ids);
+    expect(alertas).toHaveLength(9);
+    expect(await auditoriasDe(alertas)).toHaveLength(9);
+    expect(await eventosDe(ids)).toHaveLength(9);
   });
 });

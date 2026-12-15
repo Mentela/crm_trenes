@@ -6,8 +6,9 @@
 //
 // A escala (T1-171): la tarea corre cada 5 minutos y los relojes vencidos que nunca se cumplen se acumulan. La consulta
 // deja afuera, en SQL, los que ya tienen la alerta del estado que les toca ahora (un vencido ya alertado no se vuelve a
-// leer), lee en lotes con cursor por (vence, id) y escribe cada lote con un solo insert; la auditoría y el outbox son
-// solo de las filas que el insert dejó.
+// leer), lee en lotes con cursor por (vence, id) y escribe cada lote en sublotes chicos: un insert por sublote, y la
+// auditoría y el outbox solo de las filas que el insert dejó, en la misma transacción. El sublote acota cuánto dura
+// tomada la cabeza de la auditoría, que frena a todas las escrituras auditadas del CRM hasta el commit.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -27,6 +28,12 @@ export const ACTOR_DE_LAS_ALERTAS_DE_RELOJES = "sistema:sucesos.relojes-del-suce
 
 /** Relojes que lee y escribe cada lote de la tarea. */
 export const LOTE_DE_RELOJES = 500;
+
+/**
+ * Alertas que escribe cada transacción: insert, auditoría y evento juntos. Chico a propósito, porque `auditar` retiene
+ * la cabeza global de la cadena (`auditoria.tomar_cabeza()`) hasta el commit.
+ */
+export const SUBLOTE_DE_ALERTAS = 20;
 
 /** Un reloj de 24 h que todavía no tiene la alerta del estado que le toca ahora. */
 export type RelojPorAvisar = {
@@ -93,16 +100,19 @@ export async function relojesPorAvisar(
 /** Evalúa los relojes de 24 h abiertos y deja las alertas que falten, lote por lote. Devuelve las nuevas. */
 export async function avisarRelojesDelSuceso(
   deps: DependenciasDelPlan,
-  opciones: { lote?: number } = {},
+  opciones: { lote?: number; sublote?: number } = {},
 ): Promise<DatosAlertaDeReloj[]> {
   const ahora = ahoraDe(deps);
   const limite = opciones.lote ?? LOTE_DE_RELOJES;
+  const sublote = Math.max(1, opciones.sublote ?? SUBLOTE_DE_ALERTAS);
   const nuevas: DatosAlertaDeReloj[] = [];
   let despuesDe: CursorDeRelojes | undefined;
   for (;;) {
     const lote = await relojesPorAvisar(deps.db, ahora, { ...(despuesDe ? { despuesDe } : {}), limite });
     if (lote.length === 0) break;
-    nuevas.push(...(await avisarLote(deps, ahora, lote)));
+    for (let i = 0; i < lote.length; i += sublote) {
+      nuevas.push(...(await avisarSublote(deps, ahora, lote.slice(i, i + sublote))));
+    }
     if (lote.length < limite) break;
     const ultimo = lote[lote.length - 1] as RelojPorAvisar;
     despuesDe = { vence: ultimo.vence, id: ultimo.id };
@@ -111,10 +121,12 @@ export async function avisarRelojesDelSuceso(
 }
 
 /**
- * Un lote en una transacción: un solo insert de todas sus alertas, que deja afuera las que otra corrida escribió
- * mientras tanto (`una_alerta_por_estado`), y la auditoría y el evento solo de las que quedaron.
+ * Un sublote en una transacción corta: un solo insert de sus alertas, que deja afuera las que otra corrida escribió
+ * mientras tanto (`una_alerta_por_estado`), y la auditoría y el evento solo de las que quedaron. El insert no se separa
+ * de la auditoría ni del outbox: si el proceso cae entre medio, una alerta quedaría sin auditar ni publicar y, como la
+ * consulta ya la deja afuera, nunca se volvería a emitir.
  */
-async function avisarLote(
+async function avisarSublote(
   deps: DependenciasDelPlan,
   ahora: Date,
   lote: RelojPorAvisar[],
