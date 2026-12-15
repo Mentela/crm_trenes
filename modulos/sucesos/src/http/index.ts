@@ -104,6 +104,7 @@ import {
   erroresDeLecturaDeSucesos,
   filtroDeSucesos,
   nuevoSuceso,
+  PERSONAS_VACIAS,
   paginaDeSucesos,
   pedidoDeInforme,
   suceso,
@@ -181,7 +182,8 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
           description:
             "Exige la hora del suceso, la hora de conocimiento, el ramal y el km; los otros datos de los once que " +
             "falten quedan listados en el suceso. La empresa es la del usuario. Una ubicación fuera de la concesión " +
-            "se registra marcada. Abre los relojes del suceso y publica `sucesos.suceso-registrado`.",
+            "se registra marcada. Abre los relojes del suceso y publica `sucesos.suceso-registrado`. " +
+            PERSONAS_VACIAS,
           tags: TAGS_DEL_SUCESO,
           body: nuevoSuceso,
           response: { 201: suceso, ...erroresDeEscrituraDeSucesos },
@@ -215,7 +217,8 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
           summary: "Edición de un suceso: completar los once datos, reclasificar o corregir la ubicación",
           description:
             "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance. Un suceso " +
-            "informado no puede quedar con datos faltantes. Publica `sucesos.suceso-actualizado`.",
+            "informado no puede quedar con datos faltantes. Publica `sucesos.suceso-actualizado`. " +
+            PERSONAS_VACIAS,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,
           body: cambiosDeSuceso,
