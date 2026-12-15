@@ -10,7 +10,8 @@
 //   registrado el arrollamiento, el legajo del conductor de ese suceso no cambia: el seguimiento ya se abrió con él.
 // - El historial del trabajador se consulta desde sus sucesos: la lectura del arrollamiento lista los otros
 //   arrollamientos del mismo legajo en la misma empresa, filtrados por el alcance del usuario, sin el legajo. Como
-//   revela el vínculo entre un trabajador y otros sucesos (Ley 25.326), sale solo con el rol `datos_reservados` (T1-137).
+//   revela el vínculo entre un trabajador y otros sucesos (Ley 25.326), sale solo con el rol `datos_reservados` (T1-137)
+//   y cada lectura queda auditada (recurso `sucesos.historial-del-conductor/<id>`), sin el legajo.
 // - Con el arrollamiento registrado, el suceso no se reclasifica a algo que deja de serlo (409; T1-137): el seguimiento
 //   del conductor ya se abrió.
 //
@@ -244,14 +245,30 @@ export const consultaDelHistorial = (
     .orderBy("s.hora_suceso")
     .orderBy("a.id");
 
+/** El recurso auditado de cada lectura del historial del trabajador (Ley 25.326). */
+export const recursoDelHistorial = (arrollamientoId: string) => `sucesos.historial-del-conductor/${arrollamientoId}`;
+
 /**
  * El arrollamiento, con el historial del trabajador solo si el usuario tiene el rol `datos_reservados`: el historial
- * revela el vínculo entre un legajo y otros sucesos (Ley 25.326; T1-86). Para los demás, sin `historial`.
+ * revela el vínculo entre un legajo y otros sucesos (Ley 25.326; T1-86). Para los demás, sin `historial`. Cada lectura
+ * del historial queda en la auditoría, en la misma transacción: si no se audita, no se lee (como T1-87). Se audita el
+ * usuario, el arrollamiento, su suceso, los campos y los ids leídos; nunca el legajo.
  */
-const conHistorial = async (db: Db | Trx, usuario: Usuario, f: Fila): Promise<ArrollamientoConHistorial> => {
+const conHistorial = async (trx: Trx, usuario: Usuario, f: Fila): Promise<ArrollamientoConHistorial> => {
   if (!tieneRol(usuario, "datos_reservados")) return arrollamientoDe(f);
-  const historial = await consultaDelHistorial(db, usuario, f).execute();
-  return { ...arrollamientoDe(f), historial: historial.map(anteriorDe) };
+  const historial = (await consultaDelHistorial(trx, usuario, f).execute()).map(anteriorDe);
+  await auditar<TablasDeSucesos>(trx, {
+    actor: actorDe(usuario),
+    accion: "leer",
+    recurso: recursoDelHistorial(f.id),
+    despues: {
+      arrollamientoId: f.id,
+      sucesoId: f.suceso_id,
+      campos: ["historial"],
+      arrollamientos: historial.map((a) => a.id),
+    },
+  });
+  return { ...arrollamientoDe(f), historial };
 };
 
 /**
@@ -304,7 +321,7 @@ export async function arrollamientoDelSuceso(
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
   const fila = await consultaDeArrollamientos(deps.db).where("a.suceso_id", "=", sucesoId).executeTakeFirst();
   if (!fila) throw noEncontrado(ARROLLAMIENTO, sucesoId);
-  return conHistorial(deps.db, usuario, fila);
+  return enTransaccion(deps.db, (trx) => conHistorial(trx, usuario, fila));
 }
 
 /** Un arrollamiento por su id: se carga el suceso del que cuelga y se autoriza antes de devolverlo. */
@@ -316,7 +333,7 @@ export async function leerArrollamiento(
   const fila = await consultaDeArrollamientos(deps.db).where("a.id", "=", arrollamientoId).executeTakeFirst();
   if (!fila) throw noEncontrado(ARROLLAMIENTO, arrollamientoId);
   await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: ARROLLAMIENTO, id: arrollamientoId });
-  return conHistorial(deps.db, usuario, fila);
+  return enTransaccion(deps.db, (trx) => conHistorial(trx, usuario, fila));
 }
 
 /** Los arrollamientos que el usuario puede ver: el alcance se filtra en la consulta (contrato 7.2.10.2). */

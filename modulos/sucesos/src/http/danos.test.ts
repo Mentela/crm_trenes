@@ -552,6 +552,44 @@ describe("arrollamientos", () => {
     expect(sinRol.body).not.toContain(anterior.id);
   });
 
+  it("REQ-SUC-026: cada lectura del historial del trabajador con el rol `datos_reservados` queda auditada, sin el legajo; sin el rol no se audita lectura", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    const anterior = await alta(usuario, arrollamiento("L-9119", { horaSuceso: "2027-05-04T08:00:00-03:00" }));
+    const nuevo = await alta(usuario, arrollamiento(null));
+    await completarLegajo(nuevo.id, "L-9119");
+    const registrado = await ok(pedir(RESERVADO, "POST", `/sucesos/${nuevo.id}/arrollamiento`), 201);
+    const previo = await ok(pedir(RESERVADO, "GET", `/sucesos/${anterior.id}/arrollamiento`));
+    const lecturas = async (arrollamientoId: string) => {
+      const { rows } = await sql<{ accion: string; actor: string; despues: unknown; texto: string }>`
+        select accion, actor, despues, despues::text as texto from auditoria.registro
+        where recurso = ${`sucesos.historial-del-conductor/${arrollamientoId}`} order by secuencia`.execute(entorno.db);
+      return rows;
+    };
+    // Registrarlo con el rol ya devolvió el historial: esa lectura quedó auditada.
+    expect(await lecturas(registrado.id)).toHaveLength(1);
+
+    await ok(pedir(RESERVADO, "GET", `/sucesos/${nuevo.id}/arrollamiento`));
+    await ok(pedir(RESERVADO, "GET", `/sucesos/arrollamientos/${registrado.id}`));
+    // Sin el rol no hay historial ni lectura que auditar.
+    await ok(pedir(usuario, "GET", `/sucesos/${nuevo.id}/arrollamiento`));
+    await ok(pedir(CNRT, "GET", `/sucesos/arrollamientos/${registrado.id}`));
+
+    const filas = await lecturas(registrado.id);
+    expect(filas).toHaveLength(3);
+    for (const fila of filas) {
+      expect(fila.accion).toBe("leer");
+      expect(fila.actor).toBe(`usuario:${RESERVADO.id}`);
+      expect(fila.despues).toEqual({
+        arrollamientoId: registrado.id,
+        sucesoId: nuevo.id,
+        campos: ["historial"],
+        arrollamientos: [previo.id],
+      });
+      // Ley 25.326: la auditoría no guarda el legajo.
+      expect(fila.texto).not.toContain("L-9119");
+    }
+  });
+
   it("REQ-SUC-026: el historial usa el índice parcial de los conductores (solo cuenta el legajo del conductor)", async () => {
     const usuario = concesionarioDe(CONCESIONARIA);
     // El mismo legajo como jefe de tren de un arrollamiento ajeno no es el mismo conductor.
