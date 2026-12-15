@@ -3,7 +3,7 @@
 // modo COMPLIANCE hasta la fecha de retención: nadie, ni la cuenta raíz, la puede borrar, sobrescribir ni acortar.
 // El almacén no guarda metadatos de negocio: cada módulo registra clave, versión y huella en su propio esquema.
 import { createHash } from "node:crypto";
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, GetObjectRetentionCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { conflicto, ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ConfiguracionArchivos } from "./configuracion.ts";
 import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl } from "./s3.ts";
@@ -30,14 +30,37 @@ export type ArchivoLeido = {
   contenido: Uint8Array;
 };
 
-/** Lo que el almacén sabe de un archivo que llegó, sin bajar su contenido. */
+/**
+ * Lo que el almacén sabe de un archivo que llegó, sin bajar su contenido. Un objeto escrito directo en S3 sobre la clave
+ * (salteando `subir`) también se devuelve: quien concilia decide con la retención, la fecha y el tipo si lo acepta como
+ * evidencia inalterable (ADR 0002; técnico 17.2.2 y anexo IV 7).
+ */
 export type ArchivoConsultado = {
   clave: string;
   version: string;
   /** SHA-256 registrado por `subir` al guardarlo (no se recalcula: para eso está `leer`). */
   huella: string;
+  /**
+   * El `ContentType` que trae S3 para esta versión, sin normalizar: no es el que `subir` validó, porque quien escribe
+   * directo en la clave pone el que quiere. Quien concilia lo compara con el tipo de su intención.
+   */
   tipo: string;
   tamano: number;
+  /**
+   * Modo de retención de la versión según `GetObjectRetention`; `null` solo cuando S3 dice que no tiene
+   * (`NoSuchObjectLockConfiguration`). Una evidencia del almacén es `COMPLIANCE`: `GOVERNANCE` se puede saltear y
+   * borrar. Una falla al leerla (403 sin `s3:GetObjectRetention`, red) se propaga: no se confunde con «sin retención».
+   */
+  modoBloqueo: "COMPLIANCE" | "GOVERNANCE" | null;
+  /** Hasta cuándo está retenida la versión; `null` junto con `modoBloqueo`. Compararla con `retencionMinimaDesde`. */
+  bloqueadoHasta: Date | null;
+  /**
+   * `LastModified` de la versión: la hora del servidor S3 al guardarla, truncada al segundo. Es la referencia para
+   * medir la retención (`retencionMinimaDesde(modificadoEn)`): la pone S3, quien escribe directo en la clave no la puede
+   * elegir, y es el mismo reloj con que S3 hace cumplir la retención. No usar la hora de registro de quien llama: es
+   * otro reloj, y un desfase dejaría fuera una evidencia legítima.
+   */
+  modificadoEn: Date;
 };
 
 export type Almacen = {
@@ -60,12 +83,22 @@ export type Almacen = {
   consultar?(clave: string): Promise<ArchivoConsultado | null>;
 };
 
-/** El almacén real: siempre trae `consultar`. */
-export type AlmacenS3 = Almacen & { consultar(clave: string): Promise<ArchivoConsultado | null> };
+/** El almacén real: siempre trae `consultar` y la retención mínima con que `subir` escribe. */
+export type AlmacenS3 = Almacen & {
+  consultar(clave: string): Promise<ArchivoConsultado | null>;
+  /**
+   * La fecha de retención que `subir` pone a un archivo escrito en `desde`: `desde` más `retencionDias` de la
+   * configuración, redondeado hacia arriba al segundo (la precisión con que S3 la guarda). Pura, sin llamar a S3. Quien
+   * concilia compara `bloqueadoHasta` con `retencionMinimaDesde(modificadoEn)` sin leer la configuración por su cuenta.
+   */
+  retencionMinimaDesde(desde: Date): Date;
+};
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const META_HUELLA = "sha256";
 const HUELLA_SHA256 = /^[0-9a-f]{64}$/;
+/** Código con que S3 y MinIO dicen que una versión no tiene retención (probado contra MinIO en almacen.test.ts). */
+const SIN_RETENCION = "NoSuchObjectLockConfiguration";
 
 /** Solo usa endpoint, región y credencial: el almacén de anclas arma el suyo con su propia configuración. */
 export function crearClienteS3(config: Pick<ConfiguracionArchivos, "endpoint" | "region" | "credenciales">): S3Client {
@@ -94,9 +127,19 @@ const sinHuella = (clave: string) =>
     detalle: `${clave} no tiene la huella SHA-256 que el almacén registra al subir: no lo subió el almacén`,
   });
 
-export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = relojDelSistema): AlmacenS3 {
-  const s3 = crearClienteS3(config);
+/**
+ * `cliente`: un S3 ya armado (en los tests, uno que simula una falla puntual). Por omisión, uno con `config`.
+ */
+export function crearAlmacen(
+  config: ConfiguracionArchivos,
+  reloj: Reloj = relojDelSistema,
+  cliente?: S3Client,
+): AlmacenS3 {
+  const s3 = cliente ?? crearClienteS3(config);
   const Bucket = config.bucket;
+  // Redondeado hacia arriba al segundo: S3 guarda la fecha con esa precisión y nunca se acorta.
+  const retencionMinimaDesde = (desde: Date) =>
+    new Date(Math.ceil((desde.getTime() + config.retencionDias * DIA_MS) / 1000) * 1000);
 
   return {
     async prepararBucket() {
@@ -109,10 +152,7 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
       const tipoValido = tipo as TipoArchivo;
       const digesto = createHash("sha256").update(contenido).digest();
       const huella = digesto.toString("hex");
-      // Redondeado hacia arriba al segundo: S3 guarda la fecha con esa precisión y nunca se acorta.
-      const bloqueadoHasta = new Date(
-        Math.ceil((reloj.ahora().getTime() + config.retencionDias * DIA_MS) / 1000) * 1000,
-      );
+      const bloqueadoHasta = retencionMinimaDesde(reloj.ahora());
       try {
         const respuesta = await s3.send(
           new PutObjectCommand({
@@ -170,6 +210,8 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
       return firmarUrl(s3, Bucket, { clave, version, expiraEnSegundos });
     },
 
+    retencionMinimaDesde,
+
     // Sin VersionId: como `subir` escribe con IfNoneMatch "*", una clave del almacén tiene a lo sumo una versión.
     async consultar(clave) {
       validarClaveComun(clave);
@@ -177,14 +219,31 @@ export function crearAlmacen(config: ConfiguracionArchivos, reloj: Reloj = reloj
       if (!cabecera) return null;
       const huella = cabecera.Metadata?.[META_HUELLA];
       if (!huella || !HUELLA_SHA256.test(huella)) throw sinHuella(clave);
-      if (!cabecera.VersionId)
-        throw new Error(`El bucket ${Bucket} no devolvió versión de ${clave}: ¿tiene bloqueo de objetos?`);
+      const version = cabecera.VersionId;
+      if (!version) throw new Error(`El bucket ${Bucket} no devolvió versión de ${clave}: ¿tiene bloqueo de objetos?`);
+      if (!cabecera.LastModified)
+        throw new Error(`El bucket ${Bucket} no devolvió LastModified de ${clave} (versión ${version})`);
+      // No se toma de HeadObject: omite el modo y la fecha tanto si la versión no tiene retención como si la
+      // credencial no tiene s3:GetObjectRetention. GetObjectRetention distingue los dos casos.
+      const retencion = await s3.send(new GetObjectRetentionCommand({ Bucket, Key: clave, VersionId: version })).then(
+        ({ Retention }) => Retention,
+        (error: unknown) => {
+          if (error instanceof Error && error.name === SIN_RETENCION) return undefined;
+          throw error;
+        },
+      );
+      const modo = retencion?.Mode;
+      if (retencion && (!(modo === "COMPLIANCE" || modo === "GOVERNANCE") || !retencion.RetainUntilDate))
+        throw new Error(`El bucket ${Bucket} devolvió una retención incompleta de ${clave} (versión ${version})`);
       return {
         clave,
-        version: cabecera.VersionId,
+        version,
         huella,
         tipo: cabecera.ContentType ?? "",
         tamano: cabecera.ContentLength ?? 0,
+        modoBloqueo: modo ?? null,
+        bloqueadoHasta: retencion?.RetainUntilDate ?? null,
+        modificadoEn: cabecera.LastModified,
       };
     },
   };

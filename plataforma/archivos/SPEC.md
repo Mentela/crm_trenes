@@ -8,6 +8,21 @@ Archivos en S3 con bloqueo de objetos en modo COMPLIANCE y huella SHA-256 (ADR 0
 | Exportaciones ([ADR 0015](../../docs/adr/0015-exportacion-completa-rol-trabajo-y-almacen.md)) | `crearAlmacenDeExportaciones` (`src/exportaciones.ts`) | El común, prefijo `exportaciones/` | Solo `exportaciones/` |
 | Anclas de la auditoría ([ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md)) | `crearAlmacenDeAnclas` (`src/anclas.ts`) | `ARCHIVOS_ANCLAS_S3_BUCKET`, dedicado | Solo `auditoria/anclas/<secuencia>.json` |
 
+## Consulta de una clave en el almacén común (T1-283)
+
+`consultar(clave)` devuelve, sin bajar el contenido, lo que hace falta para decidir si un objeto que llegó es una evidencia inalterable (lo consume la conciliación de fotos de `@crm/bienes`, T1-285). `null` solo si la clave no existe.
+
+| Campo | De dónde sale | Qué significa |
+| --- | --- | --- |
+| `version`, `huella`, `tamano` | HeadObject (`VersionId`, metadato `sha256`, `ContentLength`) | Como antes. Sin metadato `sha256` válido lanza `archivo-sin-huella`. |
+| `tipo` | HeadObject (`ContentType`) | El que guardó S3, sin normalizar: no el que validó `subir`. Quien concilia lo compara con el de su intención. |
+| `modoBloqueo`, `bloqueadoHasta` | GetObjectRetention con el `VersionId` de la cabecera | `null` los dos solo si S3 responde `NoSuchObjectLockConfiguration` (la versión no tiene retención; probado contra MinIO). Cualquier otra falla (403 sin `s3:GetObjectRetention`, red) se propaga. No se leen de HeadObject: omite los dos campos tanto sin retención como sin permiso. |
+| `modificadoEn` | HeadObject (`LastModified`) | Hora del servidor S3 al guardar la versión, truncada al segundo. Si falta, lanza. Es la referencia para medir la retención. |
+
+`retencionMinimaDesde(desde)` (función pura de `AlmacenS3`): `desde` más `ARCHIVOS_RETENCION_DIAS`, redondeado hacia arriba al segundo, la misma fecha que `subir` pone. Quien concilia exige `modoBloqueo === "COMPLIANCE"` y `bloqueadoHasta >= retencionMinimaDesde(modificadoEn)` sin leer la configuración por su cuenta.
+
+La credencial que consulta necesita `s3:GetObject` (HeadObject) y `s3:GetObjectRetention`.
+
 ## Almacén de anclas (T1-287)
 
 Guarda los anclajes `{ secuencia, huella }` de la cadena de auditoría. Lo escribe solo el worker y lo lee la API (ADR 0021, punto 2).

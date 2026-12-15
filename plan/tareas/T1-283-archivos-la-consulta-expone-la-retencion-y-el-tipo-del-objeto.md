@@ -3,7 +3,7 @@ id: T1-283
 titulo: Archivos: la consulta de una clave expone el modo y la fecha de retención del objeto, su fecha de escritura en S3 y su tipo, para que quien concilia no acepte un objeto sin COMPLIANCE
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-205]
 requisitos: [REQ-PLA-008]
 requiere_humano: true
@@ -49,3 +49,5 @@ Esta tarea es solo la parte de `plataforma/archivos`: que el contrato del almac�
 - `modificadoEn` se sumó el 2026-12-14 por la revisión de la PR de plan #298 (hallazgo medio): la primera versión de T1-285 medía la retención desde `registrada_en` de bienes, que usa otro reloj que el almacén.
 - El margen del reloj en el test de `modificadoEn` se sumó el 2026-12-14 por la revisión de la PR #300 (detalle de la sesión): el rango estricto antes y después de la subida fallaba con un S3 externo o con el reloj de la VM de Docker Desktop o WSL2.
 - Un `DeleteObject` sin `VersionId` sigue dejando la marca de borrado y `consultar` sigue dando `null` (sin cambios).
+- **Hecho (2026-12-14):** `ArchivoConsultado` suma `modoBloqueo`, `bloqueadoHasta` y `modificadoEn`. La retención se lee con `GetObjectRetention` sobre el `VersionId` de la cabecera (no de HeadObject, que la omite también sin permiso): `NoSuchObjectLockConfiguration` (confirmado contra MinIO por el test del objeto sin retención) da `null`; cualquier otra falla se propaga, y una retención sin modo conocido o sin fecha lanza. `modificadoEn` es el `LastModified` de HeadObject; si falta, lanza. Se eligió `AlmacenS3.retencionMinimaDesde(desde)` (pura, mismo redondeo al segundo hacia arriba que `subir`, que ahora la usa). `crearAlmacen` acepta un tercer parámetro opcional `cliente` (como `crearAlmacenDeAnclas`) para probar el 403 de `GetObjectRetention` y la cabecera sin `LastModified` con un cliente real al que un middleware le cambia solo esa respuesta: el root de MinIO no admite quitarse un permiso. Contrato en `plataforma/archivos/SPEC.md`. La fila «Política IAM» de `plan/handoff-cierre.md` no cambia (se usa `GetObjectRetention`). El consumo en `modulos/bienes` sigue en T1-285.
+- **Revisión:** sin herramienta de subagentes en la sesión; los roles revisor-codigo y revisor-seguridad se aplicaron sobre el diff en la misma sesión, sin hallazgos críticos ni altos.

@@ -1,7 +1,7 @@
 // Integración contra un S3 real (MinIO con bloqueo de objetos en Docker, ver pruebas.ts), nunca un mock.
 // Los objetos quedan en modo compliance y no se pueden borrar: los tests usan un bucket propio, claves nuevas en cada
 // corrida y una retención de 1 día.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -13,8 +13,9 @@ import {
   ListObjectVersionsCommand,
   PutObjectCommand,
   PutObjectRetentionCommand,
+  S3ServiceException,
 } from "@aws-sdk/client-s3";
-import { ErrorDeDominio } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAlmacen, crearClienteS3 } from "./almacen.ts";
 import { configuracionDesdeEntorno } from "./configuracion.ts";
@@ -41,6 +42,14 @@ const corrida = randomUUID();
 const clave = (nombre: string) => `pruebas/${corrida}/${nombre}`;
 const pdf = (texto: string) => new TextEncoder().encode(`%PDF-1.7\n${texto}\n`);
 const UN_DIA = 24 * 60 * 60 * 1000;
+/**
+ * Cuánto puede correrse el reloj del servidor S3 respecto del de este proceso al comparar `modificadoEn`: el
+ * `LastModified` lo pone S3, no el test. Con el MinIO que levanta `levantarS3DePrueba` en Docker son la misma máquina,
+ * pero con Docker Desktop o WSL2 el reloj de la VM puede correrse unos segundos respecto del anfitrión. Con un S3
+ * externo (ARCHIVOS_S3_ENDPOINT) el desfase no tiene cota: si supera este margen, el test falla diciendo que el reloj
+ * de ese S3 está corrido, y no se agranda el margen para que pase.
+ */
+const MARGEN_DEL_RELOJ_DE_S3_MS = 5_000;
 
 /**
  * Cómo rechaza S3 una operación sobre una versión en compliance: AWS responde 403 AccessDenied y MinIO
@@ -284,9 +293,12 @@ describe("leer", () => {
 });
 
 describe("consultar", () => {
-  it("REQ-PLA-008: un archivo recién subido se encuentra por su clave con su versión, su huella, su tipo y su tamaño", async () => {
+  it("REQ-PLA-008: un archivo recién subido se encuentra por su clave con su versión, su huella, su tipo, su tamaño, su retención COMPLIANCE y su fecha de escritura en S3", async () => {
     const contenido = pdf("foto que llegó");
+    // LastModified viene truncado al segundo: el piso es la hora de antes truncada.
+    const antes = Math.floor(Date.now() / 1000) * 1000;
     const guardado = await almacen.subir({ clave: clave("consultar/llego.pdf"), tipo: "application/pdf", contenido });
+    const despues = Date.now();
 
     const consultado = await almacen.consultar(guardado.clave);
 
@@ -296,7 +308,131 @@ describe("consultar", () => {
       huella: guardado.huella,
       tipo: "application/pdf",
       tamano: contenido.length,
+      modoBloqueo: "COMPLIANCE",
+      bloqueadoHasta: guardado.bloqueadoHasta,
+      modificadoEn: expect.any(Date),
     });
+    const modificadoEn = consultado?.modificadoEn.getTime() ?? Number.NaN;
+    expect(
+      modificadoEn >= antes - MARGEN_DEL_RELOJ_DE_S3_MS && modificadoEn <= despues + MARGEN_DEL_RELOJ_DE_S3_MS,
+      `modificadoEn (${consultado?.modificadoEn.toISOString()}) está a más de ${MARGEN_DEL_RELOJ_DE_S3_MS} ms de la ` +
+        `subida (${new Date(antes).toISOString()} a ${new Date(despues).toISOString()}): el reloj del S3 ` +
+        `${process.env.ARCHIVOS_S3_ENDPOINT ? `externo (${process.env.ARCHIVOS_S3_ENDPOINT}) ` : ""}está corrido`,
+    ).toBe(true);
+  });
+
+  it("REQ-PLA-008: un objeto escrito directo en S3 sin retención da modoBloqueo y bloqueadoHasta null, no se confunde con uno bloqueado", async () => {
+    const contenido = pdf("sin retención");
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/sin-retencion.pdf"),
+        Body: contenido,
+        ContentType: "application/pdf",
+        Metadata: { sha256: huellaSha256(contenido) },
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/sin-retencion.pdf"));
+
+    expect(consultado).toMatchObject({
+      huella: huellaSha256(contenido),
+      modoBloqueo: null,
+      bloqueadoHasta: null,
+    });
+    expect(consultado?.modificadoEn).toBeInstanceOf(Date);
+  });
+
+  it("REQ-PLA-008: un objeto escrito directo con retención GOVERNANCE da ese modo y su fecha", async () => {
+    const contenido = pdf("governance");
+    const hasta = new Date(Math.ceil((Date.now() + UN_DIA) / 1000) * 1000);
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/governance.pdf"),
+        Body: contenido,
+        ContentType: "application/pdf",
+        Metadata: { sha256: huellaSha256(contenido) },
+        ChecksumSHA256: createHash("sha256").update(contenido).digest("base64"),
+        ObjectLockMode: "GOVERNANCE",
+        ObjectLockRetainUntilDate: hasta,
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/governance.pdf"));
+
+    expect(consultado).toMatchObject({ modoBloqueo: "GOVERNANCE", bloqueadoHasta: hasta });
+  });
+
+  it("REQ-PLA-008: el tipo es el ContentType que guardó S3, tal cual, aunque no coincida con la extensión", async () => {
+    const contenido = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/foto.jpg"),
+        Body: contenido,
+        ContentType: "application/octet-stream",
+        Metadata: { sha256: huellaSha256(contenido) },
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/foto.jpg"));
+
+    expect(consultado?.tipo).toBe("application/octet-stream");
+  });
+
+  it("REQ-PLA-008: una falla al leer la retención que no es «sin retención» se propaga y no da null", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("consultar/retencion-prohibida.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención sin permiso"),
+    });
+    // Cliente real contra MinIO salvo GetObjectRetention, que responde como S3 a una credencial sin
+    // s3:GetObjectRetention (403 AccessDenied): el root de MinIO no admite quitarse un permiso.
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          throw new S3ServiceException({
+            name: "AccessDenied",
+            $fault: "client",
+            $metadata: { httpStatusCode: 403 },
+            message: "Access Denied.",
+          });
+        }
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "negarRetencion" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).consultar(guardado.clave));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as { name?: string }).name).toBe("AccessDenied");
+    expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
+  });
+
+  it("REQ-PLA-008: si la cabecera viene sin LastModified, lanza un error del almacén y no inventa una fecha", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("consultar/sin-fecha.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("sin fecha"),
+    });
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        const resultado = await siguiente(argumentos);
+        if (contexto.commandName === "HeadObjectCommand")
+          delete (resultado.output as { LastModified?: Date }).LastModified;
+        return resultado;
+      },
+      { step: "initialize", name: "quitarLastModified" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).consultar(guardado.clave));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain("LastModified");
   });
 
   it("REQ-PLA-008: una clave que nunca se subió da null", async () => {
@@ -350,6 +486,34 @@ describe("consultar", () => {
   it("rechaza una clave inválida como subir", async () => {
     const error = await errorDe(almacen.consultar("../fuera.pdf"));
     expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("retencionMinimaDesde", () => {
+  it("REQ-PLA-008: da la misma fecha de retención que subir pone en esa hora, redondeada al segundo hacia arriba", async () => {
+    // Aritmética pura, sin subir nada: una fecha fija acá no vence nunca.
+    const ahora = new Date("2026-12-14T10:00:00.250Z");
+    const conReloj = crearAlmacen(config, relojFijo(ahora));
+
+    expect(conReloj.retencionMinimaDesde(ahora)).toEqual(new Date("2026-12-15T10:00:01.000Z"));
+    expect(conReloj.retencionMinimaDesde(new Date("2026-12-14T10:00:00.000Z"))).toEqual(
+      new Date("2026-12-15T10:00:00.000Z"),
+    );
+  });
+
+  it("REQ-PLA-008: subir con el reloj en una hora con milisegundos bloquea hasta retencionMinimaDesde de esa hora, sin depender de la fecha en que corre el test", async () => {
+    // S3 rechaza un retain-until en el pasado: el reloj fijo sale de la hora actual, con 250 ms para probar el redondeo.
+    const ahora = new Date(Math.floor(Date.now() / 1000) * 1000 + 250);
+    const conReloj = crearAlmacen(config, relojFijo(ahora));
+
+    const guardado = await conReloj.subir({
+      clave: clave("retencion-minima.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención mínima"),
+    });
+
+    expect(guardado.bloqueadoHasta).toEqual(conReloj.retencionMinimaDesde(ahora));
+    expect(guardado.bloqueadoHasta?.getTime()).toBe(Math.ceil(ahora.getTime() / 1000) * 1000 + 24 * 60 * 60 * 1000);
   });
 });
 
