@@ -20,7 +20,7 @@ import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
 import { type OpcionesDelTopeDeCuerposGrandes, reglaDeCuerposGrandes } from "./topeDeCuerposGrandes.ts";
-import { instalarTopesAntesDeParsear } from "./topesAntesDeParsear.ts";
+import { instalarTopesAntesDeParsear, type PlazosDelCuerpo } from "./topesAntesDeParsear.ts";
 
 export type OpcionesApp<Esquema = object> = {
   /** La base única (técnico 9.2.1 inc. 5): la usan la salud y la auditoría de las consultas de la CNRT. */
@@ -49,6 +49,11 @@ export type OpcionesApp<Esquema = object> = {
    * contador.
    */
   topeDeCuerposGrandes?: OpcionesDelTopeDeCuerposGrandes;
+  /**
+   * Plazos para recibir el cuerpo de un pedido con lugar en un tope en curso (REQ-PLA-010): sin datos y en total. Sin
+   * esto, `PLAZOS_DEL_CUERPO`; los tests los acortan.
+   */
+  plazosDelCuerpo?: PlazosDelCuerpo;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
   modulos?: readonly FastifyPluginAsync[];
   /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
@@ -141,10 +146,14 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
   // Un solo gancho `preParsing` con todas las reglas de topes antes de leer el cuerpo (T1-317). El orden importa: en las
   // rutas de la constatación, sus topes (T1-317) se comprueban antes que el común de cuerpos grandes (T1-319).
-  instalarTopesAntesDeParsear(app, [
-    reglaDeSubidasDeLaConstatacion(opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION),
-    reglaDeCuerposGrandes(opciones.topeDeCuerposGrandes),
-  ]);
+  instalarTopesAntesDeParsear(
+    app,
+    [
+      reglaDeSubidasDeLaConstatacion(opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION),
+      reglaDeCuerposGrandes(opciones.topeDeCuerposGrandes),
+    ],
+    opciones.plazosDelCuerpo ? { plazosDelCuerpo: opciones.plazosDelCuerpo } : {},
+  );
   for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
 }

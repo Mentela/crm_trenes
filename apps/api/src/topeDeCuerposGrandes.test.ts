@@ -16,12 +16,12 @@ import { crearDb, sql } from "@crm/db";
 import type { BaseDePrueba } from "@crm/db/pruebas";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
-import { relojFijo } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
 import { crearPluginDeTrafico } from "@crm/trafico/http";
-import type { FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearApp } from "./app.ts";
 import { componerModulos, montarBajoSuPrefijo } from "./composicion.ts";
@@ -32,9 +32,17 @@ import {
   alcanzaElTopeDeCuerposGrandes,
   MAXIMO_DE_CUERPOS_GRANDES_EN_CURSO_POR_USUARIO,
   REINTENTAR_CUERPO_GRANDE_EN_CURSO_EN_SEGUNDOS,
+  reglaDeCuerposGrandes,
   UMBRAL_DE_CUERPO_GRANDE,
 } from "./topeDeCuerposGrandes.ts";
-import { type ContadorEnCurso, crearContadorEnCurso } from "./topesAntesDeParsear.ts";
+import {
+  type ContadorEnCurso,
+  crearContadorEnCurso,
+  instalarTopesAntesDeParsear,
+  PLAZOS_DEL_CUERPO,
+  type PlazosDelCuerpo,
+  type ReglaAntesDeParsear,
+} from "./topesAntesDeParsear.ts";
 
 const CONCESIONARIO = USUARIOS_DE_EJEMPLO.concesionario;
 /** Otro usuario de la misma concesionaria, con el mismo alcance. */
@@ -225,6 +233,8 @@ async function appCon(
     comun?: ContadorEnCurso | null;
     /** Las rutas cuyo manejador es el doble. */
     dobleEn?: readonly string[];
+    /** Plazos para recibir el cuerpo (por omisión, los de la app). */
+    plazosDelCuerpo?: PlazosDelCuerpo;
   } = {},
 ) {
   const comun = opciones.comun === null ? undefined : (opciones.comun ?? crearContadorEnCurso({ maximo: 2 }));
@@ -258,6 +268,7 @@ async function appCon(
     ],
     limiteDeSubidasDeLaConstatacion: { pedidos: 100, ventanaMs: VENTANA_MS, reloj, enCurso: deLaConstatacion },
     ...(comun ? { topeDeCuerposGrandes: { enCurso: comun } } : {}),
+    ...(opciones.plazosDelCuerpo ? { plazosDelCuerpo: opciones.plazosDelCuerpo } : {}),
   });
   const limites = new Map<string, number>();
   app.addHook("onRoute", (ruta) => {
@@ -287,14 +298,19 @@ async function appCon(
     // 202: un estado que ninguna ruta declara, así la respuesta del doble no pasa por el esquema de la ruta.
     if (desenlace === "responder") return reply.code(202).send({ doble: ruta });
   });
-  app.addHook("onRequestAbort", async (_request) => cortado.dar());
+  /** Lugares comunes en curso del usuario al correr el `onRequestAbort` del test, que va después del de crearApp. */
+  const enCursoAlCortar: number[] = [];
+  app.addHook("onRequestAbort", async (request) => {
+    if (comun && request.usuario) enCursoAlCortar.push(comun.enCurso(request.usuario.id));
+    cortado.dar();
+  });
   app.addHook("onSend", async (_request, reply, cuerpo) => {
     if (reply.statusCode === 404) await retencionDel404.pasar();
     return cuerpo;
   });
   abiertas.push(app);
   await app.ready();
-  return { app, comun, deLaConstatacion, doble, pasoElGancho, cortado, retencionDel404, limiteDe };
+  return { app, comun, deLaConstatacion, doble, pasoElGancho, cortado, enCursoAlCortar, retencionDel404, limiteDe };
 }
 
 async function escuchar(app: FastifyInstance): Promise<number> {
@@ -609,6 +625,91 @@ describe("tope común de cuerpos grandes antes de parsear (T1-319)", () => {
     expect(comun?.claves()).toBe(0);
   });
 
+  it("REQ-PLA-010: un pedido cortado por el cliente a mitad del cuerpo libera su lugar en onRequestAbort, antes de que el pedido termine por otro camino", async () => {
+    const { app, comun, pasoElGancho, cortado, enCursoAlCortar } = await appCon({ dobleEn: [EVIDENCIAS] });
+    const puerto = await escuchar(app);
+    const pedido = await pedidoCrudo(puerto, {
+      usuario: CONCESIONARIO,
+      url: `/sucesos/${randomUUID()}/evidencias`,
+      encabezados: { "Transfer-Encoding": "chunked" },
+      partes: [PARTE_DE_UNA_EVIDENCIA],
+    });
+    pedido.respuesta.catch(() => {});
+    await pasoElGancho.llego(1);
+    expect(comun?.enCurso(CONCESIONARIO.id)).toBe(1);
+    pedido.socket.destroy();
+    await cortado.llego(1);
+    // El `onRequestAbort` del test corre después del de crearApp: el lugar ya tiene que estar libre en ese momento.
+    expect(enCursoAlCortar).toEqual([0]);
+    expect(comun?.claves()).toBe(0);
+  });
+
+  it("REQ-PLA-010: dos subidas que dejan de mandar el cuerpo a mitad, sin cerrar la conexión, liberan su lugar al vencer el plazo sin datos y el servidor cierra la conexión; después el usuario vuelve a subir", async () => {
+    const { app, comun, doble, pasoElGancho } = await appCon({
+      dobleEn: [FOTOS],
+      plazosDelCuerpo: { sinDatosMs: 200, totalMs: 60_000 },
+    });
+    const puerto = await escuchar(app);
+    // Dos subidas colgadas (el celular perdió la señal): ni el resto del cuerpo, ni FIN, ni RST.
+    const colgadas = [];
+    for (let i = 1; i <= 2; i++) {
+      const pedido = await pedidoCrudo(puerto, {
+        usuario: CONCESIONARIO,
+        url: `/sucesos/${randomUUID()}/evidencias`,
+        encabezados: { "Transfer-Encoding": "chunked" },
+        partes: [PARTE_DE_UNA_EVIDENCIA],
+      });
+      pedido.respuesta.catch(() => {});
+      colgadas.push(pedido);
+      await pasoElGancho.llego(i);
+    }
+    expect(comun?.enCurso(CONCESIONARIO.id)).toBe(2);
+    expect((await fotos(app, CONCESIONARIO)).statusCode).toBe(429);
+
+    // Al vencer el plazo, el servidor cierra las dos conexiones y los lugares quedan libres.
+    await Promise.all(colgadas.map((pedido) => pedido.cerrada));
+    expect(comun?.claves()).toBe(0);
+    const siguiente = fotos(app, CONCESIONARIO);
+    await doble.llegaron(1);
+    doble.soltarTodos();
+    expect((await siguiente).statusCode).toBe(202);
+    expect(comun?.claves()).toBe(0);
+  });
+
+  it("REQ-PLA-010: una subida que gotea el cuerpo sin terminarlo libera su lugar al vencer el plazo total de recepción, aunque nunca pase el plazo sin datos", async () => {
+    const { app, comun, pasoElGancho } = await appCon({ plazosDelCuerpo: { sinDatosMs: 60_000, totalMs: 300 } });
+    const puerto = await escuchar(app);
+    const pedido = await pedidoCrudo(puerto, {
+      usuario: CONCESIONARIO,
+      url: `/sucesos/${randomUUID()}/evidencias`,
+      encabezados: { "Transfer-Encoding": "chunked" },
+      partes: [PARTE_DE_UNA_EVIDENCIA],
+    });
+    pedido.respuesta.catch(() => {});
+    await pasoElGancho.llego(1);
+    expect(comun?.enCurso(CONCESIONARIO.id)).toBe(1);
+    // Un byte por parte, cada poco, mientras la conexión siga abierta: el plazo sin datos no vence nunca.
+    let gotas = 0;
+    const goteo = setInterval(() => {
+      if (pedido.socket.destroyed) return;
+      gotas++;
+      pedido.socket.write("1\r\nA\r\n");
+    }, 20);
+    try {
+      await pedido.cerrada;
+    } finally {
+      clearInterval(goteo);
+    }
+    expect(gotas).toBeGreaterThan(0);
+    expect(comun?.claves()).toBe(0);
+  });
+
+  it("REQ-PLA-010: los plazos por omisión para recibir el cuerpo son finitos y el total no es menor que el plazo sin datos", () => {
+    expect(PLAZOS_DEL_CUERPO.sinDatosMs).toBeGreaterThan(0);
+    expect(Number.isFinite(PLAZOS_DEL_CUERPO.totalMs)).toBe(true);
+    expect(PLAZOS_DEL_CUERPO.totalMs).toBeGreaterThanOrEqual(PLAZOS_DEL_CUERPO.sinDatosMs);
+  });
+
   it("REQ-PLA-010: en rutas de otros módulos, el 401 y el 403 de la identidad no toman lugar en el tope en curso, y una ruta sin bodyLimit propio no pasa por el tope", async () => {
     const { app, comun, doble } = await appCon({ dobleEn: [FOTOS, EVIDENCIAS] });
     for (let i = 0; i < 3; i++) {
@@ -727,6 +828,33 @@ describe("la constatación bajo las dos reglas (T1-317 y T1-319)", () => {
     expect(comun?.claves()).toBe(0);
   });
 
+  it("REQ-PLA-010: con el tope en curso de T1-317 y el común llenos a la vez, la constatación da 429 demasiadas-subidas-en-curso (T1-317 se comprueba primero) y no toma lugar en ninguno", async () => {
+    retencionDelAlmacen = crearRetencion();
+    retencionDelAlmacen.activar();
+    const { app, comun, deLaConstatacion, doble } = await appCon({ dobleEn: [FOTOS] });
+    const [uno, dos] = [await reclamoNuevo(app), await reclamoNuevo(app)];
+    // Un acta en curso llena el tope de T1-317 (1) y ocupa uno común; una foto llena el común (2).
+    const enCurso = acta(app, CONCESIONARIO, uno);
+    await retencionDelAlmacen.llegaron(1);
+    const deFotos = fotos(app, CONCESIONARIO);
+    await doble.llegaron(1);
+    expect(deLaConstatacion.enCurso(CONCESIONARIO.id)).toBe(MAXIMO_DE_SUBIDAS_EN_CURSO_POR_USUARIO);
+    expect(comun?.enCurso(CONCESIONARIO.id)).toBe(2);
+
+    const pasado = await acta(app, CONCESIONARIO, dos);
+    expect(pasado.statusCode, pasado.body).toBe(429);
+    expect(pasado.json()).toMatchObject({ codigo: "demasiadas-subidas-en-curso" });
+    expect(deLaConstatacion.enCurso(CONCESIONARIO.id)).toBe(MAXIMO_DE_SUBIDAS_EN_CURSO_POR_USUARIO);
+    expect(comun?.enCurso(CONCESIONARIO.id)).toBe(2);
+
+    retencionDelAlmacen.soltarTodas();
+    doble.soltarTodos();
+    expect((await enCurso).statusCode).toBe(201);
+    expect((await deFotos).statusCode).toBe(202);
+    expect(comun?.claves()).toBe(0);
+    expect(deLaConstatacion.claves()).toBe(0);
+  });
+
   it("REQ-PLA-010: el 404 de un reclamo de otra empresa cuenta igual en el tope en curso y responde lo mismo que un reclamo que no existe", async () => {
     const { app, comun, deLaConstatacion, retencionDel404 } = await appCon({
       comun: crearContadorEnCurso({ maximo: 1 }),
@@ -761,6 +889,49 @@ describe("la constatación bajo las dos reglas (T1-317 y T1-319)", () => {
     };
     expect(respuestaAjena.statusCode, respuestaAjena.body).toBe(404);
     expect(sinElId(respuestaAjena, deOtraEmpresa)).toEqual(sinElId(respuestaInexistente, inexistente));
+  });
+});
+
+describe("el tope común dentro del gancho", () => {
+  it("REQ-PLA-010: si un tope que va después del común rechaza el pedido, el común devuelve el lugar que había tomado", async () => {
+    const comun = crearContadorEnCurso({ maximo: 2 });
+    const enCursoAlRechazar: number[] = [];
+    const rechazaDespues: ReglaAntesDeParsear = {
+      nombre: "rechaza después",
+      alcanza: () => true,
+      topes: [
+        {
+          admitir(clave) {
+            enCursoAlRechazar.push(comun.enCurso(clave));
+            return {
+              admitido: false,
+              error: new ErrorDeDominio({ codigo: "rechazo-posterior", titulo: "Rechazo posterior", estado: 429 }),
+              reintentarEnSegundos: 1,
+            };
+          },
+        },
+      ],
+    };
+    const app = Fastify();
+    abiertas.push(app);
+    app.decorateRequest("usuario", null);
+    app.addHook("onRequest", async (request) => {
+      request.usuario = CONCESIONARIO;
+    });
+    app.setErrorHandler((error, _request, reply) => {
+      reply.code(429).send({ codigo: error instanceof ErrorDeDominio ? error.codigo : "otro" });
+    });
+    instalarTopesAntesDeParsear(app, [reglaDeCuerposGrandes({ enCurso: comun }), rechazaDespues]);
+    app.post("/x", { bodyLimit: UMBRAL_DE_CUERPO_GRANDE + 1 }, async () => ({ llego: true }));
+    await app.ready();
+
+    for (let i = 0; i < 3; i++) {
+      const respuesta = await app.inject({ method: "POST", url: "/x", payload: { a: i } });
+      expect(respuesta.json()).toEqual({ codigo: "rechazo-posterior" });
+      expect(comun.claves()).toBe(0);
+    }
+    // El común sí había tomado su lugar antes de que el tope posterior rechazara.
+    expect(enCursoAlRechazar).toEqual([1, 1, 1]);
   });
 });
 
