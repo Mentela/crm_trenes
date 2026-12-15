@@ -774,18 +774,32 @@ function IconoDeReintentar() {
  * `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
  * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`.
  */
+/**
+ * El mismo giro que `Boton cargando` de @crm/ui (el trazo de `LoaderCircle` de lucide-react y su clase `boton__giro`,
+ * que se queda quieta con `prefers-reduced-motion`), sin sumar lucide-react como dependencia del módulo.
+ */
+function IconoDeCarga() {
+  return (
+    <svg className="sucesos-icono boton__giro" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
+  );
+}
+
 function BotonReintentar({ alReintentar, informando }: { alReintentar: () => void; informando: boolean }) {
+  // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
+  // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
   return (
     <button
       type="button"
-      className={clasesDeBoton()}
+      className={`${clasesDeBoton()} sucesos-reintentar`}
       aria-disabled={informando || undefined}
       aria-busy={informando || undefined}
       onClick={() => {
         if (!informando) alReintentar();
       }}
     >
-      <IconoDeReintentar />
+      {informando ? <IconoDeCarga /> : <IconoDeReintentar />}
       Reintentar
     </button>
   );

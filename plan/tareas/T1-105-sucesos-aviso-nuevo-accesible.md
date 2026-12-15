@@ -82,12 +82,15 @@ Corregir lo que la revisión de la PR #120 (T1-26) encontró y que se integró s
      el último campo enfocado queda visible y el foco no cae en el `body`». Hoy solo lo cubre `estilos.test.ts`, que
      comprueba por texto que la hoja no tenga `position: sticky`.
   Las dos tareas nuevas no se crean desde esta PR porque quedan fuera de su alcance (`plan/tareas/` de otras tareas);
-  las abre quien planifica. Esta tarea vuelve a `lista` cuando estén la decisión del punto 1 y las tareas 2 y 3.
+  las abre quien planifica. Esta nota quedó reemplazada por la de «Hecha» que sigue: la tarea no vuelve a `lista`, y
+  lo pendiente pasa a las tareas que se listan en «Pasan a otras tareas».
 - **Hecha (2026-12-15), tras la segunda revisión de la PR #340.** Se corrigió, con un test por arreglo:
   - «Reintentar» ya no usa el `cargando` de `Boton` (que lo deshabilita y tira el foco al `body`): es un `button` con
     las clases de `Boton`, `aria-disabled` y `aria-busy` mientras verifica, que ignora los clics. Una región viva
     (`role="status"`) dice «Reintentando…» (WCAG 2.4.3 y 4.1.3).
-  - Falta el espacio entre el mensaje del 409 y «Reintentar».
+  - Se agregó el espacio entre el mensaje del 409 y «Reintentar».
+  - Mientras verifica, «Reintentar» muestra el mismo giro de carga que `Boton cargando` (el trazo de `LoaderCircle`
+    con `boton__giro`, quieto con `prefers-reduced-motion`) y se ve atenuado y sin hover por `aria-disabled`.
   - `releerSuceso` pasa su propio `prohibido`: un 403 al releer dice «No se pudo leer el suceso registrado: tu rol no
     permite verlo.», no que el rol no permite registrar sucesos.
   - El aviso del resultado que recibe el foco es una `section` con `aria-label` (el título de la falla), sin otro

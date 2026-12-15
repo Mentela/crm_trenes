@@ -770,6 +770,32 @@
   stroke-linejoin: round;
 }
 
+/* «Reintentar» mientras verifica: no usa `disabled` para no perder el foco (WCAG 2.4.3), así que repite a mano lo que
+   `.boton:disabled` y `.boton[aria-busy="true"]` de @crm/ui dan a `Boton cargando`: atenuado, sin hover ni presión. */
+.boton.sucesos-reintentar[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.boton.sucesos-reintentar[aria-disabled="true"][aria-busy="true"] {
+  cursor: progress;
+}
+
+.boton.sucesos-reintentar[aria-disabled="true"]:hover {
+  background: var(--superficie);
+}
+
+.boton.sucesos-reintentar[aria-disabled="true"]:active {
+  transform: none;
+}
+
+/* El giro es `.boton__giro` de @crm/ui; como allí, se queda quieto si se pidió menos movimiento. */
+@media (prefers-reduced-motion: reduce) {
+  .sucesos-reintentar .boton__giro {
+    animation: none;
+  }
+}
+
 /* En el teléfono el estado va arriba del reloj y la exposición debajo, a todo el ancho. */
 @media (max-width: 639px) {
   .sucesos-tablero__suceso {

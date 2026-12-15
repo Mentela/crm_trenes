@@ -580,6 +580,33 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
     expect(pedidos.filter((p) => p.metodo === "GET" && p.ruta === "/api/sucesos/suc-1")).toHaveLength(1);
   });
 
+  it("REQ-SUC-001: mientras verifica, «Reintentar» muestra el giro de carga de @crm/ui y lo quita al terminar", async () => {
+    const usuario = userEvent.setup();
+    let liberar: (r: Response) => void = () => {};
+    const relectura = new Promise<Response>((resolver) => {
+      liberar = resolver;
+    });
+    abrir(
+      conPasos(
+        () => json({}, 503),
+        () => relectura,
+      ),
+    );
+    const alerta = await registrarEInformar(usuario);
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    expect(boton.querySelector(".boton__giro")).toBeNull();
+    await usuario.click(boton);
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    const giro = boton.querySelector("svg.boton__giro");
+    expect(giro).not.toBeNull();
+    expect(giro?.getAttribute("aria-hidden")).toBe("true");
+    liberar(json(suceso()));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Reintentar" }).getAttribute("aria-busy")).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: "Reintentar" }).querySelector(".boton__giro")).toBeNull();
+  });
+
   it("REQ-SUC-001: el conflicto del 409 separa su mensaje de «Reintentar» con un espacio", async () => {
     const usuario = userEvent.setup();
     abrir(
