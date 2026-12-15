@@ -15,7 +15,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import { validarQuienFirma } from "../dominio/expediente.ts";
+import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
 import {
   actorDe,
@@ -310,8 +310,9 @@ export async function editarInforme(
 
 /**
  * REQ-SUC-009 (técnico 8.3.4; contrato 7.6.4.3): firma el informe con al menos una causa y su cronograma de medidas
- * (o el fundamento de por qué no hacen falta). Lo firma un usuario `concesionario` de la empresa del suceso (como las
- * firmas del expediente; el cargo que la firma es de T1-91). Guarda la huella de lo firmado; después no cambia.
+ * (o el fundamento de por qué no hacen falta). Lo firma un usuario `concesionario` de la empresa del suceso
+ * (`validarEmpresaQueFirma`). A diferencia de las firmas del expediente (T1-91), no exige un cargo: el catálogo del
+ * ADR 0013 no dice qué cargo firma el informe de investigación. Guarda la huella de lo firmado; después no cambia.
  */
 export async function firmarInforme(
   deps: DependenciasDeSucesos,
@@ -323,7 +324,7 @@ export async function firmarInforme(
     const { fila, suceso } = await informeParaEscribir(trx, usuario, informeId);
     if (fila.firmado_en) throw conflicto("El informe ya está firmado", "Se firma una sola vez");
     if (pedido.version !== fila.version) throw versionCambiada();
-    validarQuienFirma(
+    validarEmpresaQueFirma(
       "concesionario",
       { empresa: usuario.empresa, roles: usuario.roles },
       { empresaDelSuceso: suceso.empresa_id, empresaOperadora: null },

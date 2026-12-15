@@ -120,6 +120,11 @@ const firma = {
     id: { type: "string" },
     firmante: { type: "string" },
     firmadoPor: { type: "string" },
+    cargoOcupado: {
+      type: ["string", "null"],
+      description:
+        "Cargo con el que firmó, como lo ocupaba quien firmó (cargo, cargo@linea o cargo@linea/ramal; ADR 0013). Null en firmas anteriores a T1-91",
+    },
     firmadoEn: { type: "string" },
   },
 } as const;

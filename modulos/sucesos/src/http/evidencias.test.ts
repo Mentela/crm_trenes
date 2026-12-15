@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import { conCargos } from "@crm/identidad/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registrarEvidencia } from "../aplicacion/index.ts";
@@ -342,7 +343,9 @@ describe("documentos firmados", () => {
     const usuario = concesionarioDe("emp-evi-version");
     const id = await suceso(usuario, true);
     const informe = await documento(usuario, id, "informe_tercero", { relato: "Camión detenido sobre la vía" });
-    const firmada = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+    // El informe /03 lo firma quien ocupa el cargo de Jefe de UP (ADR 0013, T1-91).
+    const jefeUp = conCargos(usuario, { cargo: "jefe_up" });
+    const firmada = await pedir(jefeUp, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
       firmante: "jefe_up",
       version: 1,
     });
