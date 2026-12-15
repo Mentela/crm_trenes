@@ -173,6 +173,19 @@ export function limitarElTamano(
 // ---------------------------------------------------------------------------------------------------------------------
 // El gancho
 
+/** La conexión del pedido ya se cerró (el cliente cortó): no va a llegar el cuerpo ni se va a poder responder. */
+const conexionCerrada = (request: FastifyRequest, reply: FastifyReply) =>
+  request.raw.destroyed || reply.raw.destroyed || reply.raw.writableEnded || request.raw.socket?.destroyed === true;
+
+/** Error con que se corta un pedido cuya conexión ya se cerró: no llega a nadie, solo deja de procesar el pedido. */
+const conexionCerradaPorElCliente = () =>
+  new ErrorDeDominio({
+    codigo: "conexion-cerrada",
+    titulo: "El cliente cerró la conexión",
+    estado: 400,
+    detalle: "La conexión se cerró antes de leer el cuerpo: el pedido no se procesó.",
+  });
+
 /**
  * Instala el gancho `preParsing` de la raíz con las reglas, y la liberación única de los lugares en `onResponse` u
  * `onRequestAbort` (lo que pase primero). Va antes de registrar los módulos (los hooks de la raíz alcanzan a sus rutas) y
@@ -184,6 +197,10 @@ export function limitarElTamano(
  * conexión ya se cerró, o al cerrarse la conexión si el manejador ya respondió. No se libera al cortarse mientras el
  * manejador corre: el pedido sigue reteniendo la fila y la conexión del pool, y cortar no puede servir para saltear el
  * tope.
+ *
+ * Otro: si el cliente corta mientras corre un `onRequest` asíncrono, el `close` y `onRequestAbort` pasan antes de que
+ * haya algo tomado, y el gancho corre igual después. Por eso, si al tomar la conexión ya está cerrada, devuelve lo
+ * tomado y corta el pedido.
  */
 export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readonly ReglaAntesDeParsear[]): void {
   /**
@@ -242,6 +259,15 @@ export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readon
           pendiente.cerrada = true;
           if (pendiente.respondido) liberar(request);
         });
+      }
+      // Si el cliente cortó mientras corría un `onRequest` asíncrono (la verificación del token, la consulta del alcance
+      // de red), Fastify igual corre este gancho: solo mira si ya se respondió. El `close` de la conexión y
+      // `onRequestAbort` ya pasaron, y el cuerpo de una conexión cerrada nunca termina, así que no habría manejador, ni
+      // `onSend`, ni `onResponse`: el lugar quedaría tomado para siempre. Se devuelve todo lo tomado y se corta.
+      if (conexionCerrada(request, reply)) {
+        pendientes.delete(request);
+        for (const tomado of tomados.reverse()) tomado.deshacer();
+        throw conexionCerradaPorElCliente();
       }
     }
     return limitarElTamano(request, reply, cuerpo, ruta.bodyLimit);

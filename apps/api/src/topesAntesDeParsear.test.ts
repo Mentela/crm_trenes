@@ -182,7 +182,13 @@ type AppDePrueba = {
 };
 
 /** La app con el plugin de bienes, el doble del almacén y el límite inyectado (ventana y contador en curso). */
-async function appCon(limite: { pedidos: number; ventanaMs: number; enCurso?: ContadorEnCurso }) {
+async function appCon(limite: {
+  pedidos: number;
+  ventanaMs: number;
+  enCurso?: ContadorEnCurso;
+  /** Retiene la verificación del token (el `onRequest` asíncrono de la identidad) hasta que el test la suelta. */
+  retencionDeLaIdentidad?: ReturnType<typeof crearRetencion>;
+}) {
   const enCurso = limite.enCurso ?? crearContadorEnCurso({ maximo: 1 });
   const bienes = crearPluginDeBienes({
     db: crearDb(base.poolApp),
@@ -190,9 +196,15 @@ async function appCon(limite: { pedidos: number; ventanaMs: number; enCurso?: Co
     almacen,
     reloj,
   });
+  const retencionDeLaIdentidad = limite.retencionDeLaIdentidad;
   const app = crearApp({
     db: base.dbApp,
-    verificar,
+    verificar: retencionDeLaIdentidad
+      ? async (token) => {
+          await retencionDeLaIdentidad.pasar();
+          return verificar(token);
+        }
+      : verificar,
     modulos: [montarBajoSuPrefijo({ nombre: "bienes", prefijo: "/bienes" }, bienes)],
     limiteDeSubidasDeLaConstatacion: { pedidos: limite.pedidos, ventanaMs: limite.ventanaMs, reloj, enCurso },
   });
@@ -620,6 +632,48 @@ describe("topes de las subidas de la constatación antes de leer el cuerpo (T1-3
     await enviado.llego(2);
     expect(enCurso.enCurso(CONCESIONARIO.id)).toBe(0);
     expect((await adjuntar(app, CONCESIONARIO, dos)).statusCode).toBe(201);
+  });
+
+  it("REQ-BIE-007: un pedido que el cliente corta mientras la identidad verifica el token no deja tomado un lugar en curso", async () => {
+    // El contador real, con una señal cada vez que el gancho toma un lugar.
+    const real = crearContadorEnCurso({ maximo: 1 });
+    const tomas = crearSenal();
+    const enCurso: ContadorEnCurso = {
+      maximo: real.maximo,
+      tomar(clave) {
+        const lugar = real.tomar(clave);
+        tomas.dar();
+        return lugar;
+      },
+      enCurso: real.enCurso,
+      claves: real.claves,
+    };
+    const retencionDeLaIdentidad = crearRetencion();
+    const { app } = await appCon({ pedidos: 100, ventanaMs: VENTANA_MS, enCurso, retencionDeLaIdentidad });
+    const id = await reclamoNuevo(app);
+    const puerto = await escuchar(app);
+    const conexionesCerradas = crearSenal();
+    app.server.on("connection", (conexion: Socket) => conexion.once("close", () => conexionesCerradas.dar()));
+
+    // El cliente manda la cabecera y corta mientras el `onRequest` de la identidad sigue verificando el token.
+    retencionDeLaIdentidad.activar();
+    const pedido = await pedidoCrudo(puerto, {
+      usuario: CONCESIONARIO,
+      url: `${RECLAMOS}/${id}/constatacion`,
+      encabezados: { "Content-Length": "1000" },
+    });
+    pedido.respuesta.catch(() => {});
+    await retencionDeLaIdentidad.llegaron(1);
+    pedido.socket.destroy();
+    await conexionesCerradas.llego(1);
+    // La identidad termina con la conexión ya cerrada: el gancho de los topes corre igual (Fastify solo mira si ya se
+    // respondió), pero no puede dejar el lugar tomado: el cuerpo de una conexión cerrada nunca llega.
+    retencionDeLaIdentidad.soltarTodas();
+    await tomas.llego(1);
+    expect(enCurso.enCurso(CONCESIONARIO.id)).toBe(0);
+    expect(enCurso.claves()).toBe(0);
+    const siguiente = await adjuntar(app, CONCESIONARIO, id);
+    expect(siguiente.statusCode, siguiente.body).toBe(201);
   });
 
   it("REQ-BIE-007: el 401 y el 403 de la identidad no cuentan para ninguno de los dos topes", async () => {
