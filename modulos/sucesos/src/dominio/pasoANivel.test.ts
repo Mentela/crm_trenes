@@ -112,3 +112,37 @@ describe("cruce del cierre contra la red", () => {
     }
   });
 });
+
+describe("cruce del cierre: sin oráculo del maestro de PaN", () => {
+  const delSuceso = { linea: "belgrano", ramal: "c3", km: 312.75 };
+  const ajeno = { linea: "san_martin", ramal: "m7", km: 287.5, vigente: true };
+
+  it("REQ-SUC-032: un PaN de otra línea o ramal responde cruce-de-otro-ramal aunque esté dado de baja", () => {
+    for (const encontrado of [
+      { ...ajeno, vigente: false },
+      { ...delSuceso, ramal: "c14", vigente: false },
+      { ...delSuceso, linea: "san_martin", vigente: false },
+      { ...ajeno, km: 999, vigente: false },
+    ]) {
+      expect(errorDe(() => validarCruceDelCierre(delSuceso, "pan-9", encontrado)).codigo).toBe("cruce-de-otro-ramal");
+    }
+  });
+
+  it("REQ-SUC-032: cruce-dado-de-baja y cruce-en-otro-km quedan solo para PaN de la línea y el ramal del suceso", () => {
+    // Dado de baja y en otro km del mismo ramal: la vigencia se revisa antes que el km.
+    const baja = errorDe(() => validarCruceDelCierre(delSuceso, "pan-9", { ...delSuceso, km: 400, vigente: false }));
+    expect(baja.codigo).toBe("cruce-dado-de-baja");
+    const otroKm = errorDe(() => validarCruceDelCierre(delSuceso, "pan-9", { ...delSuceso, km: 400, vigente: true }));
+    expect(otroKm.codigo).toBe("cruce-en-otro-km");
+  });
+
+  it("REQ-SUC-032: el 422 no muestra la línea, el ramal ni el km del PaN encontrado", () => {
+    for (const encontrado of [ajeno, { ...ajeno, vigente: false }, { ...delSuceso, km: 287.5, vigente: true }]) {
+      const error = errorDe(() => validarCruceDelCierre(delSuceso, "pan-9", encontrado));
+      const texto = JSON.stringify({ ...error, mensaje: error.message });
+      expect(texto).not.toContain("san_martin");
+      expect(texto).not.toContain("m7");
+      expect(texto).not.toContain("287");
+    }
+  });
+});

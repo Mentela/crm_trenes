@@ -92,35 +92,34 @@ const cruceRechazado = (codigo: string, titulo: string, mensaje: string) =>
  */
 export function validarCruceDelCierre(
   suceso: { linea: string; ramal: string; km: number },
-  cruceId: string,
+  _cruceId: string,
   paso: PasoDeLaRed | null,
 ): void {
+  // Los mensajes son fijos: no muestran la línea, el ramal ni el km del PaN encontrado, para que la ruta no sirva de
+  // oráculo del maestro de PaN de otras líneas o ramales (fuera del alcance de quien cierra). Por lo mismo, la línea
+  // y el ramal se revisan antes que la vigencia: un PaN ajeno responde `cruce-de-otro-ramal` esté vigente o no.
   if (!paso) {
     throw cruceRechazado(
       "cruce-inexistente",
       "El cruce no existe en la red ferroviaria",
-      `No hay un paso a nivel ${cruceId} en la red ferroviaria`,
-    );
-  }
-  if (!paso.vigente) {
-    throw cruceRechazado(
-      "cruce-dado-de-baja",
-      "El cruce no está vigente en la red ferroviaria",
-      `El paso a nivel ${cruceId} no regía el día del cierre`,
+      "No hay un paso a nivel con ese id en la red ferroviaria",
     );
   }
   if (paso.linea !== suceso.linea || paso.ramal !== suceso.ramal) {
     throw cruceRechazado(
       "cruce-de-otro-ramal",
       "El cruce está en otra línea o en otro ramal",
-      `El paso a nivel ${cruceId} está en ${paso.linea}/${paso.ramal} y el suceso en ${suceso.linea}/${suceso.ramal}`,
+      "El paso a nivel no corresponde a la línea y el ramal del suceso",
+    );
+  }
+  if (!paso.vigente) {
+    throw cruceRechazado(
+      "cruce-dado-de-baja",
+      "El cruce no está vigente en la red ferroviaria",
+      "El paso a nivel no regía el día del cierre",
     );
   }
   if (metros(paso.km) !== metros(suceso.km)) {
-    throw cruceRechazado(
-      "cruce-en-otro-km",
-      "El cruce está en otro km",
-      `El paso a nivel ${cruceId} está en el km ${paso.km} y el suceso en el km ${suceso.km}`,
-    );
+    throw cruceRechazado("cruce-en-otro-km", "El cruce está en otro km", "El paso a nivel no está en el km del suceso");
   }
 }

@@ -31,6 +31,15 @@ const PASOS = [
   { pasoANivelId: "pan-c14-312", ramal: "c14", km: 312.75, denominacion: "Calle 3" },
   { pasoANivelId: "pan-sm-312", linea: "san_martin", ramal: "c3", km: 312.75, denominacion: "Calle 7" },
   { pasoANivelId: "pan-c3-baja", ramal: "c3", km: 312.75, denominacion: "Calle 13", vigenteHasta: "2027-07-07" },
+  // De otra línea y otro ramal, en otro km y dado de baja: no tiene que filtrarse nada de él en el 422.
+  {
+    pasoANivelId: "pan-sm-m7-287",
+    linea: "san_martin",
+    ramal: "m7",
+    km: 287.5,
+    denominacion: "Calle 21",
+    vigenteHasta: "2027-07-07",
+  },
 ];
 
 beforeAll(async () => {
@@ -363,6 +372,30 @@ describe("cruce del cierre validado contra la red (T1-118)", () => {
       expect((await cerrar(usuario, suceso.id, { cruceId: "pan-c3-312" })).statusCode).toBe(201);
     });
   }
+
+  it("REQ-SUC-032: un PaN dado de baja de otra línea y ramal responde 422 cruce-de-otro-ramal sin mostrar sus datos", async () => {
+    const { usuario, suceso } = await listoParaCerrar("emp-cruce-ajeno-baja");
+    const r = await cerrar(usuario, suceso.id, { cruceId: "pan-sm-m7-287" });
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json()).toMatchObject({ codigo: "cruce-de-otro-ramal", errores: [{ campo: "cruceId" }] });
+    // Sin `instance` ni `traceId`, que llevan el id del suceso y de la petición (un uuid puede tener esos dígitos).
+    const { instance: _i, traceId: _t, ...cuerpo } = r.json();
+    const texto = JSON.stringify(cuerpo);
+    expect(texto).not.toContain("san_martin");
+    expect(texto).not.toContain("m7");
+    expect(texto).not.toContain("287");
+    await sinCierre(suceso.id);
+  });
+
+  it("REQ-SUC-032: el 422 de un PaN del ramal en otro km no muestra su km", async () => {
+    const { usuario, suceso } = await listoParaCerrar("emp-cruce-otro-km-sin-dato");
+    const r = await cerrar(usuario, suceso.id, { cruceId: "pan-c3-400" });
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().codigo).toBe("cruce-en-otro-km");
+    const { instance: _i, traceId: _t, ...cuerpo } = r.json();
+    expect(JSON.stringify(cuerpo)).not.toContain("400");
+    await sinCierre(suceso.id);
+  });
 });
 
 describe("contrato publicado", () => {
