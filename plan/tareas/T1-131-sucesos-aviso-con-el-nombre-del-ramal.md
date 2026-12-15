@@ -3,7 +3,7 @@ id: T1-131
 titulo: Sucesos: el resultado del aviso nuevo muestra el nombre del ramal y no su id
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-65]
 requisitos: []
 requiere_humano: false
@@ -26,3 +26,6 @@ Después de registrar un aviso, la pantalla muestra la ubicación con el id del 
 ## Notas
 
 - Creada por T1-128 (2026-11-30).
+- Plan (2026-12-15): función pura `nombreDelRamal(lineas, id)` en `src/web/modelo.ts` que busca el ramal en el catálogo que ya cargó el formulario (`obtenerRamales`); `Resultado` de `AvisoNuevo.tsx` la recibe por props. Tests de modelo y de componente primero (REQ-SUC-001), después el código.
+- Hecho: el resultado dice «Ramal C3, km 12,400». Si el nombre del catálogo ya empieza con «Ramal» no se repite; si el ramal no está en el catálogo, dice «Ramal con id x9 (no figura entre los ramales de tu alcance)». No se tocó el reintento, las regiones vivas ni el foco de T1-105.
+- e2e: solo cambió la aserción «Ramal c3, km 12,400» → «Ramal C3, km 12,400» de `apps/web/e2e/sucesos.spec.ts` (alcance ampliado de `plan/decisiones.md`). REQ-SUC-001 ya estaba en `hecho`; no hay requisitos nuevos.
