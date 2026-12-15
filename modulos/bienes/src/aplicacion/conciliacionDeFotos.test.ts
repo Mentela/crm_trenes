@@ -520,6 +520,83 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
       expect(await ampliaciones(observacionId)).toEqual([]);
     }
   });
+
+  it("REQ-BIE-005: con el archivo en el almacén, un bien transferido que no entró a ningún informe pero cuyo informe inicial de la línea actual se cerró no se asienta: la foto queda fallida con informe-inicial-cerrado y la versión encontrada", async () => {
+    // Informe de Urquiza de la concesionaria: ningún otro test de este archivo usa esa empresa y esa línea (T1-284).
+    const {
+      bienId,
+      observacionId,
+      foto: antes,
+    } = await pendiente("informe-de-la-linea-cerrado", "cortada", {
+      bien: { linea: "urquiza", ramal: "u1", km: 30 },
+    });
+    // Contrato 6.3.5: el informe inicial de la línea se cerró sin el bien; el control que corta es el de la línea
+    // actual del bien (`exigirInformeAbierto` con lo que leyó `candadoDelInformeSinEsperar`), no el de los bienes
+    // que entraron a un informe cerrado.
+    await entorno.dbAdmin
+      .insertInto("bienes.informes_conjuntos")
+      .values({
+        id: "inc_00000000-0000-4000-8000-000000000284",
+        empresa_id: "concesionaria",
+        linea: "urquiza",
+        contenido: JSON.stringify({ bienes: [] }),
+        // Otro bien de la línea entró; el de la foto no.
+        bienes: 1,
+        en_discrepancia: 0,
+        cerrado_por: "usuario:u-concesionario",
+        cerrado_en: "2027-03-10T15:00:00Z",
+      })
+      .execute();
+    const enAlgunInforme = await entorno.dbAdmin
+      .selectFrom("bienes.bienes_de_informe_conjunto")
+      .select("bien_id")
+      .where("bien_id", "=", bienId)
+      .execute();
+    expect(enAlgunInforme).toEqual([]);
+
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    const consultado = await delReal().consultar(antes.clave);
+    expect(consultado?.version).toEqual(expect.any(String));
+    expect((await deLaConciliacion(observacionId)).map((r) => [r.accion, r.despues])).toEqual([
+      [
+        "marcar-foto-fallida",
+        {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "informe-inicial-cerrado",
+          version: consultado?.version,
+        },
+      ],
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: con el candado del informe de la línea tomado por otra transacción, la foto sigue pendiente sin auditoría ni evento, y la corrida siguiente, ya suelto el candado, la concilia", async () => {
+    // Belgrano de la otra empresa: su informe sigue abierto; el candado es el de `candadoDelInforme` (contrato 6.3.5).
+    const { observacionId, foto: antes } = await pendiente("candado-ocupado", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 240 },
+    });
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      const resultado = await conciliar();
+      expect(resultado.pendientes).toContain(antes.id);
+      expect([...resultado.guardadas, ...resultado.fallidas]).not.toContain(antes.id);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+      expect(await deLaConciliacion(observacionId)).toEqual([]);
+      expect(await ampliaciones(observacionId)).toEqual([]);
+    });
+
+    const resultado = await conciliar();
+    expect(resultado.guardadas).toContain(antes.id);
+    const consultado = await delReal().consultar(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+    expect(await ampliaciones(observacionId)).toHaveLength(1);
+  });
 });
 
 describe("la tarea programada bienes.conciliar-fotos (T1-206)", () => {
