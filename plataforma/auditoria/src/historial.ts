@@ -90,6 +90,9 @@ export type HistorialDeRecursos = <E>(db: Kysely<E>, pedido: PedidoDeHistorial) 
 
 const NOMBRE = /^[a-z][a-z0-9-]*$/;
 
+/** El prefijo de los recursos propios de la auditoría (`auditoria.ancla/<n>`, `auditoria.cadena`). */
+const MODULO_DE_LA_AUDITORIA = "auditoria";
+
 const invalido = (campo: string, mensaje: string) =>
   new ErrorDeDominio({
     codigo: "historial-invalido",
@@ -163,7 +166,7 @@ function recursosVisibles(
 
 /**
  * Si el historial le quitaría algo a este registro para alguna autoridad (Ley 25.326, art. 4 y 5): un `antes` o un
- * `despues` de un pedido de una autoridad con `motivo` o `solicitante`. `anclarCabeza()` no publica su huella (T1-213).
+ * `despues` de un pedido de una autoridad con `motivo` o `solicitante`.
  */
 export function seDepuraParaAlgunaAutoridad(antes: unknown, despues: unknown): boolean {
   return depurar(antes, null) !== null || depurar(despues, null) !== null;
@@ -210,6 +213,11 @@ function registroDe(fila: Fila, autoridad: string | null): RegistroDelHistorial 
  */
 export function historialDelModulo(modulo: string): HistorialDeRecursos {
   if (!NOMBRE.test(modulo)) throw new Error(`nombre de módulo inválido para el historial: ${JSON.stringify(modulo)}`);
+  // ADR 0020, punto 3: los registros propios de la auditoría (el registro de ancla, con su sal; la verificación para
+  // terceros) no son recursos de un módulo y no salen por un historial (Ley 25.326, art. 4 y 5; técnico 9.1.4).
+  if (modulo === MODULO_DE_LA_AUDITORIA) {
+    throw new Error(`${MODULO_DE_LA_AUDITORIA} no es un módulo con historial: sus registros no salen por acá`);
+  }
   return async function historialDeRecursos<E>(db: Kysely<E>, pedido: PedidoDeHistorial) {
     const { recursos, acciones } = recursosVisibles(modulo, pedido);
     if (recursos.length === 0) return { registros: [], siguiente: null };
