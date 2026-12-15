@@ -24,7 +24,6 @@ import {
   useUsuario,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
 import { leer, leerSiExiste } from "./api.ts";
 import { Encabezado } from "./comun.tsx";
 import {
@@ -47,7 +46,7 @@ import {
 } from "./detalle.ts";
 import { LecturaReservada } from "./LecturaReservada.tsx";
 import { RUTA_DE_SUCESOS } from "./modelo.ts";
-import { Fila, mensajeDe, PROHIBIDO, Seccion, sePuedeReintentar } from "./secciones.tsx";
+import { Fila, mensajeDe, PROHIBIDO, Seccion } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
   /** La hora con que se evalúan los relojes (los tests la fijan); sin ella, corre sola cada 30 s. */
@@ -237,9 +236,11 @@ function Avisos({ ruta, cliente }: PropsDeSeccion) {
                       <ul className="sucesos-avisos__contactos">
                         {a.contactos.map((c) => (
                           <li key={c.id}>
+                            {/* WCAG 2.5.3 (Label in Name): el nombre accesible empieza por lo que se ve, así quien
+                                maneja la pantalla con la voz lo nombra como lo lee. */}
                             <a
                               href={telefonoDe(c.telefono)}
-                              aria-label={`Llamar a ${c.nombre} (${tipoDeContacto(c.tipo)}): ${c.telefono}`}
+                              aria-label={`${c.nombre} ${c.telefono}, llamar (${tipoDeContacto(c.tipo)})`}
                             >
                               {c.nombre} <span className="sucesos-mono">{c.telefono}</span>
                             </a>
@@ -443,6 +444,8 @@ function Reservados({ ruta, cliente }: PropsDeSeccion) {
   // Esconder el botón es comodidad: la API vuelve a exigir el rol y el alcance del suceso (ADR 0004).
   const conElRol = useUsuario()?.roles.includes("datos_reservados") ?? false;
   const opciones = { cliente, prohibido: PROHIBIDO };
+  // Cada conteo es su propia consulta con su cargando, su error y su reintento (T1-140): un 403 en uno no tapa el
+  // otro ni le quita el reintento.
   const personas = useQuery({
     queryKey: ["sucesos", ruta, "personas", "cantidad"],
     queryFn: ({ signal }) => leer<CantidadDePersonas>(`${ruta}/personas/cantidad`, { ...opciones, senal: signal }),
@@ -453,49 +456,40 @@ function Reservados({ ruta, cliente }: PropsDeSeccion) {
       leer<CantidadDePedidos>(`${ruta}/pedidos-de-informe/cantidad`, { ...opciones, senal: signal }),
   });
 
-  let cuerpo: ReactNode;
-  if (personas.isPending || pedidos.isPending) {
-    cuerpo = <Cargando etiqueta="Contando los datos reservados…" lineas={3} />;
-  } else if (personas.isError || pedidos.isError) {
-    const reintentar = () => {
-      if (personas.isError) void personas.refetch();
-      if (pedidos.isError) void pedidos.refetch();
-    };
-    cuerpo = (
-      <EstadoError
-        titulo="No pudimos contar los datos reservados"
-        {...([personas.error, pedidos.error].every((e) => !e || sePuedeReintentar(e)) && { alReintentar: reintentar })}
-        reintentando={personas.isFetching || pedidos.isFetching}
-      >
-        {mensajeDe(personas.error ?? pedidos.error)}
-      </EstadoError>
-    );
-  } else {
-    cuerpo = (
-      <dl className="sucesos-ficha sucesos-ficha--cuentas">
-        <Fila termino="Testigos" dato>
-          {personas.data.testigos}
-        </Fila>
-        <Fila termino="Víctimas" dato>
-          {personas.data.victimas}
-        </Fila>
-        <Fila termino="Personas con lesiones" dato>
-          {personas.data.lesiones}
-        </Fila>
-        <Fila termino="Pedidos de informe" dato>
-          {pedidos.data.pedidos}
-        </Fila>
-        <Fila termino="Descargos" dato>
-          {pedidos.data.descargos}
-        </Fila>
-      </dl>
-    );
-  }
-
   return (
     <Panel titulo="Datos reservados" detalle="Ley 25.326">
       <div className="sucesos-detalle__pila">
-        {cuerpo}
+        <Seccion consulta={personas} carga="Contando las personas…" error="No pudimos contar las personas">
+          {(cantidad) => (
+            <dl className="sucesos-ficha sucesos-ficha--cuentas">
+              <Fila termino="Testigos" dato>
+                {cantidad.testigos}
+              </Fila>
+              <Fila termino="Víctimas" dato>
+                {cantidad.victimas}
+              </Fila>
+              <Fila termino="Personas con lesiones" dato>
+                {cantidad.lesiones}
+              </Fila>
+            </dl>
+          )}
+        </Seccion>
+        <Seccion
+          consulta={pedidos}
+          carga="Contando los pedidos de informe…"
+          error="No pudimos contar los pedidos de informe"
+        >
+          {(cantidad) => (
+            <dl className="sucesos-ficha sucesos-ficha--cuentas">
+              <Fila termino="Pedidos de informe" dato>
+                {cantidad.pedidos}
+              </Fila>
+              <Fila termino="Descargos" dato>
+                {cantidad.descargos}
+              </Fila>
+            </dl>
+          )}
+        </Seccion>
         {conElRol ? (
           <p className="sucesos-detalle__nota">
             Son datos personales reservados (Ley 25.326). Con tu rol podés verlos diciendo para qué: cada consulta queda
