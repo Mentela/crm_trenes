@@ -8,6 +8,7 @@ import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { crearDb, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
+import { darDeAltaLinea } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
@@ -522,23 +523,45 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
   });
 
   it("REQ-BIE-005: con el archivo en el almacén, un bien transferido que no entró a ningún informe pero cuyo informe inicial de la línea actual se cerró no se asienta: la foto queda fallida con informe-inicial-cerrado y la versión encontrada", async () => {
-    // Informe de Urquiza de la concesionaria: ningún otro test de este archivo usa esa empresa y esa línea (T1-284).
+    // El bien nace en Belgrano (la foto queda pendiente ahí) y después pasa a San Martín con una versión nueva
+    // (`editarBien`, REQ-BIE-001). Solo se cierra el informe de San Martín de la concesionaria: el de Belgrano, la línea
+    // de origen, sigue abierto, y ninguna otra empresa tiene informe en San Martín. Si el control mirara la línea de
+    // origen o el informe de otra empresa, la foto se asentaría (T1-284).
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await darDeAltaLinea(trx, { codigo: "san-martin", nombre: "San Martín" });
+    });
     const {
       bienId,
       observacionId,
       foto: antes,
-    } = await pendiente("informe-de-la-linea-cerrado", "cortada", {
-      bien: { linea: "urquiza", ramal: "u1", km: 30 },
+    } = await pendiente("informe-de-la-linea-actual-cerrado", "cortada", {
+      bien: { tipo: "vehiculo", descripcion: "Locomotora 9001", ramal: undefined, km: undefined },
     });
-    // Contrato 6.3.5: el informe inicial de la línea se cerró sin el bien; el control que corta es el de la línea
-    // actual del bien (`exigirInformeAbierto` con lo que leyó `candadoDelInformeSinEsperar`), no el de los bienes
+    const movido = await pedir(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${bienId}`, {
+      version: 1,
+      linea: "san-martin",
+    });
+    expect(movido.statusCode, movido.body).toBe(200);
+    expect(movido.json()).toMatchObject({ version: 2, linea: "san-martin" });
+    const lineas = await entorno.dbAdmin
+      .selectFrom("bienes.versiones_bien")
+      .select(["numero", "linea"])
+      .where("bien_id", "=", bienId)
+      .orderBy("numero")
+      .execute();
+    expect(lineas).toEqual([
+      { numero: 1, linea: "belgrano" },
+      { numero: 2, linea: "san-martin" },
+    ]);
+    // Contrato 6.3.5: el informe inicial de la línea actual se cerró sin el bien; el control que corta es el de la
+    // línea actual del bien (`exigirInformeAbierto` con lo que leyó `candadoDelInformeSinEsperar`), no el de los bienes
     // que entraron a un informe cerrado.
     await entorno.dbAdmin
       .insertInto("bienes.informes_conjuntos")
       .values({
         id: "inc_00000000-0000-4000-8000-000000000284",
         empresa_id: "concesionaria",
-        linea: "urquiza",
+        linea: "san-martin",
         contenido: JSON.stringify({ bienes: [] }),
         // Otro bien de la línea entró; el de la foto no.
         bienes: 1,
@@ -547,6 +570,18 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
         cerrado_en: "2027-03-10T15:00:00Z",
       })
       .execute();
+    const informes = await entorno.dbAdmin
+      .selectFrom("bienes.informes_conjuntos")
+      .select(["empresa_id", "linea"])
+      .where((eb) =>
+        eb.or([
+          eb.and([eb("empresa_id", "=", "concesionaria"), eb("linea", "=", "belgrano")]),
+          eb("linea", "=", "san-martin"),
+        ]),
+      )
+      .execute();
+    // Abierto el de la línea de origen; cerrado solo el de la concesionaria en la actual.
+    expect(informes).toEqual([{ empresa_id: "concesionaria", linea: "san-martin" }]);
     const enAlgunInforme = await entorno.dbAdmin
       .selectFrom("bienes.bienes_de_informe_conjunto")
       .select("bien_id")
