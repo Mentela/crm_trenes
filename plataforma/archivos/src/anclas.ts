@@ -7,17 +7,11 @@
 // Decidir qué es manipulación (marcas de borrado, segundas versiones, claves no canónicas) es de `@crm/auditoria`
 // (T1-288): este almacén lista todo lo que hay bajo el prefijo, sin filtrar ni resumir.
 import { createHash } from "node:crypto";
-import {
-  GetObjectCommand,
-  ListObjectVersionsCommand,
-  type ListObjectVersionsCommandOutput,
-  PutObjectCommand,
-  type S3Client,
-} from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearClienteS3 } from "./almacen.ts";
 import { type ConfiguracionArchivos, RETENCION_PREDETERMINADA_DIAS } from "./configuracion.ts";
-import { estadoHttp } from "./s3.ts";
+import { estadoHttp, paginasDeVersiones } from "./s3.ts";
 import { PREFIJO_ANCLAS, validarVersion } from "./validacion.ts";
 
 // Contrato 24.3.3: conservar todo durante la concesión y 10 años desde la terminación.
@@ -232,51 +226,27 @@ export function crearAlmacenDeAnclas(
     // ADR 0021, punto 1: se listan las versiones, no las claves, porque el bloqueo protege versiones.
     async listar({ signal } = {}) {
       const encontradas: VersionDeAncla[] = [];
-      let marcador: { KeyMarker?: string; VersionIdMarker?: string } = {};
-      // Todos los marcadores ya pedidos, no solo el anterior: un servidor o un proxy que alterna entre dos (A, B, A…)
-      // dejaría el listado en un bucle sin fin, y sin plazo si quien llama no pasó `signal`.
-      const vistos = new Set<string>();
-      for (;;) {
-        exigirPlazo(signal);
-        const pagina: ListObjectVersionsCommandOutput = await s3
-          .send(
-            new ListObjectVersionsCommand({
-              Bucket,
-              Prefix: PREFIJO_ANCLAS,
-              ...marcador,
-              ...(versionesPorPagina ? { MaxKeys: versionesPorPagina } : {}),
-            }),
-            { abortSignal: signal },
-          )
-          .catch((error: unknown) => {
-            throw errorDelBucket(error, Bucket);
-          });
-        const entradas = [
-          ...(pagina.Versions ?? []).map((v) => ({ ...v, marcaDeBorrado: false })),
-          ...(pagina.DeleteMarkers ?? []).map((v) => ({ ...v, marcaDeBorrado: true })),
-        ];
-        for (const { Key, VersionId, LastModified, marcaDeBorrado } of entradas) {
-          if (!Key || !VersionId || !LastModified) {
-            throw new Error(`El bucket ${Bucket} listó una versión sin clave, VersionId o LastModified`);
+      try {
+        for await (const pagina of paginasDeVersiones(s3, Bucket, {
+          Prefix: PREFIJO_ANCLAS,
+          porPagina: versionesPorPagina,
+          signal,
+        })) {
+          const entradas = [
+            ...(pagina.Versions ?? []).map((v) => ({ ...v, marcaDeBorrado: false })),
+            ...(pagina.DeleteMarkers ?? []).map((v) => ({ ...v, marcaDeBorrado: true })),
+          ];
+          for (const { Key, VersionId, LastModified, marcaDeBorrado } of entradas) {
+            if (!Key || !VersionId || !LastModified) {
+              throw new Error(`El bucket ${Bucket} listó una versión sin clave, VersionId o LastModified`);
+            }
+            encontradas.push({ clave: Key, version: VersionId, marcaDeBorrado, modificado: LastModified });
           }
-          encontradas.push({ clave: Key, version: VersionId, marcaDeBorrado, modificado: LastModified });
         }
-        if (!pagina.IsTruncated) return encontradas;
-        if (!pagina.NextKeyMarker && !pagina.NextVersionIdMarker) {
-          throw new Error(`El bucket ${Bucket} cortó el listado sin decir dónde seguir`);
-        }
-        const siguiente = {
-          ...(pagina.NextKeyMarker ? { KeyMarker: pagina.NextKeyMarker } : {}),
-          ...(pagina.NextVersionIdMarker ? { VersionIdMarker: pagina.NextVersionIdMarker } : {}),
-        };
-        // JSON y no una concatenación: dos pares distintos de marcadores nunca dan la misma cadena.
-        const visto = JSON.stringify([siguiente.KeyMarker ?? null, siguiente.VersionIdMarker ?? null]);
-        if (vistos.has(visto)) {
-          throw new Error(`El bucket ${Bucket} repitió un marcador del listado sin avanzar`);
-        }
-        vistos.add(visto);
-        marcador = siguiente;
+      } catch (error) {
+        throw errorDelBucket(error, Bucket);
       }
+      return encontradas;
     },
 
     async leer({ clave, version }, { signal } = {}) {

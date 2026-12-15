@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { GetObjectCommand, GetObjectRetentionCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { conflicto, ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ConfiguracionArchivos } from "./configuracion.ts";
-import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl } from "./s3.ts";
+import { asegurarBucketConBloqueo, cabeceraDelObjeto, estadoHttp, firmarUrl, paginasDeVersiones } from "./s3.ts";
 import { huellaSha256, type TipoArchivo, validarArchivo, validarClaveComun, validarVersion } from "./validacion.ts";
 
 export type ArchivoGuardado = {
@@ -52,15 +52,53 @@ export type ArchivoConsultado = {
    * borrar. Una falla al leerla (403 sin `s3:GetObjectRetention`, red) se propaga: no se confunde con «sin retención».
    */
   modoBloqueo: "COMPLIANCE" | "GOVERNANCE" | null;
-  /** Hasta cuándo está retenida la versión; `null` junto con `modoBloqueo`. Compararla con `retencionMinimaDesde`. */
+  /**
+   * Hasta cuándo está retenida la versión; `null` junto con `modoBloqueo`. Compararla con
+   * `retencionMinimaDesde(modificadoEn)` menos una tolerancia con nombre de quien concilia: `subir` la calcula con su
+   * reloj antes del `PutObject`, así que puede quedar apenas por debajo (ver `AlmacenS3.retencionMinimaDesde`).
+   */
   bloqueadoHasta: Date | null;
   /**
    * `LastModified` de la versión: la hora del servidor S3 al guardarla, truncada al segundo. Es la referencia para
    * medir la retención (`retencionMinimaDesde(modificadoEn)`): la pone S3, quien escribe directo en la clave no la puede
    * elegir, y es el mismo reloj con que S3 hace cumplir la retención. No usar la hora de registro de quien llama: es
-   * otro reloj, y un desfase dejaría fuera una evidencia legítima.
+   * otro reloj, y un desfase dejaría fuera una evidencia legítima. S3 la fija al terminar de guardar, después de que
+   * `subir` calculó `bloqueadoHasta`: por eso la comparación lleva una tolerancia (ver `AlmacenS3.retencionMinimaDesde`).
    */
   modificadoEn: Date;
+};
+
+/**
+ * Retención de una versión según `GetObjectRetention`. `sin-retencion`: S3 dice que la versión no tiene
+ * (`NoSuchObjectLockConfiguration`). `sin-permiso`: la credencial no tiene `s3:GetObjectRetention` (403 `AccessDenied`):
+ * la versión existe, pero el almacén no sabe si está retenida y lo dice, en vez de suponerlo.
+ */
+export type RetencionDeVersion =
+  | { estado: "bloqueada"; modo: "COMPLIANCE" | "GOVERNANCE"; hasta: Date }
+  | { estado: "sin-retencion" }
+  | { estado: "sin-permiso" };
+
+/**
+ * Una versión o una marca de borrado de una clave del almacén común, tal como la lista S3 (T1-298). Una marca de borrado
+ * no tiene contenido ni retención: es lo que deja un `DeleteObject` sin `VersionId`, que S3 admite aun con COMPLIANCE.
+ * La versión que tapa sigue retenida (ADR 0002); para HeadObject la clave «no existe» y `consultar` da `null`.
+ */
+export type VersionDeClave = {
+  clave: string;
+  version: string;
+  /** `LastModified` que da el servidor S3. */
+  modificado: Date;
+  /** `IsLatest` de S3: la versión o marca que hoy está encima de la clave. A lo sumo una por clave. La lista no viene
+   * en orden cronológico (por página, versiones antes que marcas): lo que está encima se sabe por esto. */
+  ultima: boolean;
+} & ({ marcaDeBorrado: true } | { marcaDeBorrado: false; retencion: RetencionDeVersion });
+
+/** El plazo del pedido lo pone quien llama: con el plazo vencido, la operación se corta y lanza. */
+export type OpcionesDeLectura = { signal?: AbortSignal };
+
+export type OpcionesDelAlmacen = {
+  /** Tope de entradas por página de ListObjectVersions (S3 admite hasta 1000). Para los tests de paginación. */
+  versionesPorPagina?: number;
 };
 
 export type Almacen = {
@@ -88,10 +126,25 @@ export type AlmacenS3 = Almacen & {
   consultar(clave: string): Promise<ArchivoConsultado | null>;
   /**
    * La fecha de retención que `subir` pone a un archivo escrito en `desde`: `desde` más `retencionDias` de la
-   * configuración, redondeado hacia arriba al segundo (la precisión con que S3 la guarda). Pura, sin llamar a S3. Quien
-   * concilia compara `bloqueadoHasta` con `retencionMinimaDesde(modificadoEn)` sin leer la configuración por su cuenta.
+   * configuración, redondeado hacia arriba al segundo (la precisión con que S3 la guarda). Pura, sin llamar a S3.
+   *
+   * `retencionMinimaDesde(modificadoEn)` es la retención que `subir` habría puesto si la subida hubiera terminado en
+   * `modificadoEn`. Pero `subir` calcula `bloqueadoHasta` con su reloj antes del `PutObject` y S3 fija `LastModified`
+   * al terminar, así que quien concilia exige `bloqueadoHasta >= retencionMinimaDesde(modificadoEn) - tolerancia`, sin
+   * leer la configuración por su cuenta, con una tolerancia con nombre, suya (por ejemplo
+   * `TOLERANCIA_DE_LA_RETENCION_MS` de `modulos/bienes`, T1-285), que cubra la duración de la subida con sus reintentos
+   * y el desfase de relojes, despreciable frente a la retención. Sin tolerancia, una subida legítima que termina
+   * en un segundo posterior al que `subir` redondeó daría un falso rechazo. Este paquete no fija ni exporta la
+   * tolerancia: es una decisión de quien concilia.
    */
   retencionMinimaDesde(desde: Date): Date;
+  /**
+   * Todas las versiones y marcas de borrado de una clave exacta, con ListObjectVersions paginado hasta el final (T1-298).
+   * Distingue una clave que nunca llegó (lista vacía) de una con una marca de borrado encima de la versión retenida
+   * (contrato 5.4.2 y 34.3: la evidencia sigue y el borrado es un indicio de manipulación). Solo claves del almacén
+   * común. Un bucket inexistente lanza un error que lo nombra; cualquier otra falla de S3 se propaga.
+   */
+  versionesDe(clave: string, opciones?: OpcionesDeLectura): Promise<VersionDeClave[]>;
 };
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -129,17 +182,35 @@ const sinHuella = (clave: string) =>
 
 /**
  * `cliente`: un S3 ya armado (en los tests, uno que simula una falla puntual). Por omisión, uno con `config`.
+ * `versionesPorPagina`: tope de entradas por página de `versionesDe` (por omisión, el de S3).
  */
 export function crearAlmacen(
   config: ConfiguracionArchivos,
   reloj: Reloj = relojDelSistema,
   cliente?: S3Client,
+  { versionesPorPagina }: OpcionesDelAlmacen = {},
 ): AlmacenS3 {
   const s3 = cliente ?? crearClienteS3(config);
   const Bucket = config.bucket;
   // Redondeado hacia arriba al segundo: S3 guarda la fecha con esa precisión y nunca se acorta.
   const retencionMinimaDesde = (desde: Date) =>
     new Date(Math.ceil((desde.getTime() + config.retencionDias * DIA_MS) / 1000) * 1000);
+
+  // GetObjectRetention de una versión exacta: `undefined` solo si S3 dice que no tiene. Cualquier otra falla lanza.
+  const retencionDe = (clave: string, version: string, signal?: AbortSignal) =>
+    s3.send(new GetObjectRetentionCommand({ Bucket, Key: clave, VersionId: version }), { abortSignal: signal }).then(
+      ({ Retention }) => {
+        if (!Retention) return undefined;
+        const { Mode, RetainUntilDate } = Retention;
+        if (!(Mode === "COMPLIANCE" || Mode === "GOVERNANCE") || !RetainUntilDate)
+          throw new Error(`El bucket ${Bucket} devolvió una retención incompleta de ${clave} (versión ${version})`);
+        return { modo: Mode, hasta: RetainUntilDate };
+      },
+      (error: unknown) => {
+        if (error instanceof Error && error.name === SIN_RETENCION) return undefined;
+        throw error;
+      },
+    );
 
   return {
     async prepararBucket() {
@@ -225,26 +296,85 @@ export function crearAlmacen(
         throw new Error(`El bucket ${Bucket} no devolvió LastModified de ${clave} (versión ${version})`);
       // No se toma de HeadObject: omite el modo y la fecha tanto si la versión no tiene retención como si la
       // credencial no tiene s3:GetObjectRetention. GetObjectRetention distingue los dos casos.
-      const retencion = await s3.send(new GetObjectRetentionCommand({ Bucket, Key: clave, VersionId: version })).then(
-        ({ Retention }) => Retention,
-        (error: unknown) => {
-          if (error instanceof Error && error.name === SIN_RETENCION) return undefined;
-          throw error;
-        },
-      );
-      const modo = retencion?.Mode;
-      if (retencion && (!(modo === "COMPLIANCE" || modo === "GOVERNANCE") || !retencion.RetainUntilDate))
-        throw new Error(`El bucket ${Bucket} devolvió una retención incompleta de ${clave} (versión ${version})`);
+      const retencion = await retencionDe(clave, version);
       return {
         clave,
         version,
         huella,
         tipo: cabecera.ContentType ?? "",
         tamano: cabecera.ContentLength ?? 0,
-        modoBloqueo: modo ?? null,
-        bloqueadoHasta: retencion?.RetainUntilDate ?? null,
+        modoBloqueo: retencion?.modo ?? null,
+        bloqueadoHasta: retencion?.hasta ?? null,
         modificadoEn: cabecera.LastModified,
       };
+    },
+
+    // Prefijo exacto y filtro por clave igual: el prefijo también trae las claves que empiezan con esta (`acta.pdf.1`).
+    async versionesDe(clave, { signal } = {}) {
+      validarClaveComun(clave);
+      const listadas: { clave: string; version: string; modificado: Date; ultima: boolean; marcaDeBorrado: boolean }[] =
+        [];
+      try {
+        for await (const pagina of paginasDeVersiones(s3, Bucket, {
+          Prefix: clave,
+          porPagina: versionesPorPagina,
+          signal,
+        })) {
+          const entradas = [
+            ...(pagina.Versions ?? []).map((v) => ({ ...v, marcaDeBorrado: false })),
+            ...(pagina.DeleteMarkers ?? []).map((v) => ({ ...v, marcaDeBorrado: true })),
+          ];
+          for (const { Key, VersionId, LastModified, IsLatest, marcaDeBorrado } of entradas) {
+            // Sin clave no se sabe si la entrada es de esta clave o de una vecina: cortar ahí perdería en silencio las
+            // versiones de las páginas siguientes (como en anclas.listar, es un error del almacén).
+            if (!Key) throw new Error(`El bucket ${Bucket} listó una versión sin clave al buscar ${clave}`);
+            if (Key !== clave) continue;
+            if (!VersionId || !LastModified) {
+              throw new Error(`El bucket ${Bucket} listó una versión de ${clave} sin VersionId o LastModified`);
+            }
+            listadas.push({
+              clave,
+              version: VersionId,
+              modificado: LastModified,
+              ultima: IsLatest === true,
+              marcaDeBorrado,
+            });
+          }
+          // S3 lista por clave en orden: la clave exacta es la primera de su prefijo, así que una clave distinta en la
+          // página quiere decir que ya no quedan versiones de esta y no hace falta recorrer las vecinas.
+          const claves = [...(pagina.Versions ?? []), ...(pagina.DeleteMarkers ?? [])].map((v) => v.Key);
+          if (claves.some((k) => k !== clave)) break;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.name === "NoSuchBucket") {
+          throw new Error(
+            `El bucket ${Bucket} no existe: revisá ARCHIVOS_S3_BUCKET o corré prepararBucket al desplegar`,
+            {
+              cause: error,
+            },
+          );
+        }
+        throw error;
+      }
+      // Una por una, en el orden del listado: son pocas por clave (subir escribe una sola vez).
+      const encontradas: VersionDeClave[] = [];
+      for (const { marcaDeBorrado, ...base } of listadas) {
+        if (marcaDeBorrado) {
+          encontradas.push({ ...base, marcaDeBorrado: true });
+          continue;
+        }
+        signal?.throwIfAborted();
+        const retencion = await retencionDe(clave, base.version, signal).then(
+          (leida): RetencionDeVersion => (leida ? { estado: "bloqueada", ...leida } : { estado: "sin-retencion" }),
+          (error: unknown): RetencionDeVersion => {
+            // Sin s3:GetObjectRetention: la versión existe, pero su retención no se puede leer. Se dice, no se supone.
+            if (estadoHttp(error) === 403 && (error as Error).name === "AccessDenied") return { estado: "sin-permiso" };
+            throw error;
+          },
+        );
+        encontradas.push({ ...base, marcaDeBorrado: false, retencion });
+      }
+      return encontradas;
     },
   };
 }

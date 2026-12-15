@@ -3,9 +3,11 @@
 // presentación solo con el expediente completo. Cada escenario usa su propia empresa.
 import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import type { CargoOcupado, Usuario } from "@crm/identidad";
+import { conCargos } from "@crm/identidad/pruebas";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CARGO_DEL_FIRMANTE, type Firmante } from "../dominio/expediente.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -95,6 +97,13 @@ const presentar = (usuario: Usuario, sucesoId: string, version: number) =>
 /** Otra persona del mismo concesionario: cada cargo lo firma alguien distinto. */
 const colegaDe = (usuario: Usuario, quien: string): Usuario => ({ ...usuario, id: `${usuario.id}-${quien}` });
 
+/**
+ * El usuario, que además ocupa el cargo con el que firma (ADR 0013): en toda la concesión, o solo en la línea o el
+ * ramal que se le pase. Sin el cargo, el rol de base y la empresa ya no alcanzan para firmar (T1-91).
+ */
+const ocupa = (usuario: Usuario, firmante: Firmante, donde: Omit<CargoOcupado, "cargo"> = {}): Usuario =>
+  conCargos(usuario, { cargo: CARGO_DEL_FIRMANTE[firmante], ...donde } as CargoOcupado);
+
 const camposDe = (respuesta: { json(): { errores?: { campo: string }[] } }) =>
   (respuesta.json().errores ?? []).map((e) => e.campo);
 
@@ -113,7 +122,7 @@ describe("reloj del expediente", () => {
     expect(antes).toMatchObject({ presentadoEn: null, completo: false });
 
     const informe = await documento(usuario, id, "informe_incidente");
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
     const presentado = await presentar(usuario, id, antes.version);
     expect(presentado.statusCode, presentado.body).toBe(200);
     expect(presentado.json().presentadoEn).toBe(new Date(HOY).toISOString());
@@ -161,11 +170,11 @@ describe("completitud del expediente", () => {
 
     const informe = await documento(usuario, id, "informe_descarrilamiento");
     // Cada jefe es una persona distinta: una misma persona no firma dos cargos de la misma versión.
-    for (const firmante of ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica"]) {
-      await firmar(colegaDe(usuario, firmante), informe.id, firmante);
+    for (const firmante of ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica"] as const) {
+      await firmar(ocupa(colegaDe(usuario, firmante), firmante), informe.id, firmante);
     }
     const planilla = await documento(usuario, id, "planilla_recursos");
-    await firmar(colegaDe(usuario, "jefe_up"), planilla.id, "jefe_up");
+    await firmar(ocupa(colegaDe(usuario, "jefe_up"), "jefe_up"), planilla.id, "jefe_up");
 
     const sinUnaFirma = await presentar(usuario, id, 1);
     expect(sinUnaFirma.statusCode).toBe(422);
@@ -182,7 +191,7 @@ describe("completitud del expediente", () => {
       }),
     ]);
 
-    await firmar(colegaDe(usuario, "jefe_up"), informe.id, "jefe_up");
+    await firmar(ocupa(colegaDe(usuario, "jefe_up"), "jefe_up"), informe.id, "jefe_up");
     expect((await expediente(usuario, id)).completo).toBe(true);
     const presentado = await presentar(usuario, id, 1);
     expect(presentado.statusCode, presentado.body).toBe(200);
@@ -192,7 +201,7 @@ describe("completitud del expediente", () => {
     const usuario = concesionarioDe("emp-exp-version");
     const id = await suceso(usuario, incidente());
     const informe = await documento(usuario, id, "informe_incidente", { descripcion: "Señal transpuesta" });
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
 
     const sinMotivo = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/versiones`, {
       contenido: { descripcion: "Señal 14 transpuesta" },
@@ -209,13 +218,13 @@ describe("completitud del expediente", () => {
 
     // La firma vieja no vale para la versión nueva: falta firmar de nuevo.
     expect(camposDe(await presentar(usuario, id, 1))).toEqual(["informe_incidente"]);
-    const viejaFirma = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+    const viejaFirma = await pedir(ocupa(usuario, "referente_so"), "POST", `/sucesos/documentos/${informe.id}/firmas`, {
       firmante: "referente_so",
       version: 1,
     });
     expect(viejaFirma.statusCode).toBe(409);
 
-    const firma = await firmar(usuario, informe.id, "referente_so", 2);
+    const firma = await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so", 2);
     expect(firma.huella).toBe(corregido.json().huella);
     const leido = (await pedir(usuario, "GET", `/sucesos/documentos/${informe.id}`)).json();
     expect(leido.versiones.map((v: { numero: number; firmas: unknown[] }) => [v.numero, v.firmas.length])).toEqual([
@@ -231,13 +240,13 @@ describe("completitud del expediente", () => {
     const usuario = concesionarioDe("emp-exp-firma");
     const id = await suceso(usuario, incidente());
     const informe = await documento(usuario, id, "informe_incidente");
-    const ajena = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+    const ajena = await pedir(ocupa(usuario, "jefe_mecanica"), "POST", `/sucesos/documentos/${informe.id}/firmas`, {
       firmante: "jefe_mecanica",
       version: 1,
     });
     expect(ajena.statusCode).toBe(422);
-    await firmar(usuario, informe.id, "referente_so");
-    const repetida = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
+    const repetida = await pedir(ocupa(usuario, "referente_so"), "POST", `/sucesos/documentos/${informe.id}/firmas`, {
       firmante: "referente_so",
       version: 1,
     });
@@ -249,7 +258,7 @@ describe("completitud del expediente", () => {
     const operador = operadorDe("emp-exp-acta-op");
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const informe = await documento(usuario, id, "informe_incidente");
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
 
     expect(camposDe(await presentar(usuario, id, 1))).toEqual(["acta_conjunta"]);
 
@@ -258,7 +267,7 @@ describe("completitud del expediente", () => {
       mecanica: "Maniobra sin autorización",
       causas: "Señal mal interpretada",
     });
-    await firmar(usuario, acta.id, "concesionario");
+    await firmar(ocupa(usuario, "concesionario"), acta.id, "concesionario");
 
     const leido = await expediente(usuario, id);
     expect(leido.requisitos.map((r: { tipo: string }) => r.tipo)).toEqual(["informe_incidente", "acta_conjunta"]);
@@ -270,7 +279,7 @@ describe("completitud del expediente", () => {
     expect(camposDe(conUnaFirma)).toEqual(["acta_conjunta"]);
 
     // La firma del operador la pone un usuario de la empresa operadora, no el concesionario.
-    await firmar(operador, acta.id, "operador");
+    await firmar(ocupa(operador, "operador"), acta.id, "operador");
     expect((await presentar(usuario, id, 1)).statusCode).toBe(200);
   });
 
@@ -279,19 +288,25 @@ describe("completitud del expediente", () => {
     const operador = operadorDe("emp-exp-suplanta-op");
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
-    const porElOperador = await pedir(colegaDe(usuario, "otro"), "POST", `/sucesos/documentos/${acta.id}/firmas`, {
-      firmante: "operador",
-      version: 1,
-    });
+    // Cada uno ocupa el cargo con el que intenta firmar: lo que lo impide es su empresa o su rol (T1-24).
+    const porElOperador = await pedir(
+      ocupa(colegaDe(usuario, "otro"), "operador"),
+      "POST",
+      `/sucesos/documentos/${acta.id}/firmas`,
+      {
+        firmante: "operador",
+        version: 1,
+      },
+    );
     expect(porElOperador.statusCode).toBe(403);
-    const subcontratista = subcontratistaDe("emp-exp-suplanta", ["c3"]);
+    const subcontratista = ocupa(subcontratistaDe("emp-exp-suplanta", ["c3"]), "concesionario");
     const porElConcesionario = await pedir(subcontratista, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
       firmante: "concesionario",
       version: 1,
     });
     expect(porElConcesionario.statusCode).toBe(403);
     // El operador tampoco firma por el concesionario.
-    const alReves = await pedir(operador, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+    const alReves = await pedir(ocupa(operador, "concesionario"), "POST", `/sucesos/documentos/${acta.id}/firmas`, {
       firmante: "concesionario",
       version: 1,
     });
@@ -303,15 +318,25 @@ describe("completitud del expediente", () => {
     const usuario = concesionarioDe("emp-exp-sin-op");
     const id = await suceso(usuario, incidente(), { conOperador: true });
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
-    const sinOperadora = await pedir(operadorDe("emp-exp-sin-op-op"), "POST", `/sucesos/documentos/${acta.id}/firmas`, {
-      firmante: "operador",
-      version: 1,
-    });
+    const sinOperadora = await pedir(
+      ocupa(operadorDe("emp-exp-sin-op-op"), "operador"),
+      "POST",
+      `/sucesos/documentos/${acta.id}/firmas`,
+      {
+        firmante: "operador",
+        version: 1,
+      },
+    );
     expect(sinOperadora.statusCode).toBe(404);
-    const porElConcesionario = await pedir(usuario, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
-      firmante: "operador",
-      version: 1,
-    });
+    const porElConcesionario = await pedir(
+      ocupa(usuario, "operador"),
+      "POST",
+      `/sucesos/documentos/${acta.id}/firmas`,
+      {
+        firmante: "operador",
+        version: 1,
+      },
+    );
     expect(porElConcesionario.statusCode).toBe(422);
     const propia = await pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, {
       version: 1,
@@ -330,19 +355,24 @@ describe("completitud del expediente", () => {
     const leida = await pedir(operador, "GET", `/sucesos/documentos/${acta.id}`);
     expect(leida.statusCode, leida.body).toBe(200);
     expect(leida.json().contenido).toEqual({ hecho: "h", mecanica: "m", causas: "c" });
-    const firma = await firmar(operador, acta.id, "operador");
+    const firma = await firmar(ocupa(operador, "operador"), acta.id, "operador");
     expect(firma.firmadoPor).toBe(`usuario:${operador.id}`);
 
     for (const ruta of [`/sucesos/${id}/expediente`, `/sucesos/documentos/${informe.id}`, `/sucesos/${id}`]) {
       expect((await pedir(operador, "GET", ruta)).statusCode, ruta).toBe(404);
     }
-    const informeAjeno = await pedir(operador, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
-      firmante: "referente_so",
-      version: 1,
-    });
+    const informeAjeno = await pedir(
+      ocupa(operador, "referente_so"),
+      "POST",
+      `/sucesos/documentos/${informe.id}/firmas`,
+      {
+        firmante: "referente_so",
+        version: 1,
+      },
+    );
     expect(informeAjeno.statusCode).toBe(404);
 
-    const otro = operadorDe("emp-exp-op-acceso-otro");
+    const otro = ocupa(operadorDe("emp-exp-op-acceso-otro"), "operador");
     expect((await pedir(otro, "GET", `/sucesos/documentos/${acta.id}`)).statusCode).toBe(404);
     const ajena = await pedir(otro, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
       firmante: "operador",
@@ -362,13 +392,15 @@ describe("completitud del expediente", () => {
     const usuario = concesionarioDe("emp-exp-dos-cargos");
     const id = await suceso(usuario, descarrilamiento());
     const informe = await documento(usuario, id, "informe_descarrilamiento");
-    await firmar(usuario, informe.id, "jefe_via_y_obras");
-    const segunda = await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+    // Ocupa los dos cargos: lo que impide la segunda firma es que ya firmó la versión con otro.
+    const jefe = ocupa(ocupa(usuario, "jefe_via_y_obras"), "jefe_transporte");
+    await firmar(jefe, informe.id, "jefe_via_y_obras");
+    const segunda = await pedir(jefe, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
       firmante: "jefe_transporte",
       version: 1,
     });
     expect(segunda.statusCode).toBe(409);
-    await firmar(colegaDe(usuario, "transporte"), informe.id, "jefe_transporte");
+    await firmar(ocupa(colegaDe(usuario, "transporte"), "jefe_transporte"), informe.id, "jefe_transporte");
   });
 
   it("REQ-SUC-011: el acta conjunta sin el hecho, la mecánica o las causas no completa el expediente", async () => {
@@ -376,10 +408,10 @@ describe("completitud del expediente", () => {
     const operador = operadorDe("emp-exp-acta-campos-op");
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const informe = await documento(usuario, id, "informe_incidente");
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "Colisión en playa", causas: " " });
-    await firmar(usuario, acta.id, "concesionario");
-    await firmar(operador, acta.id, "operador");
+    await firmar(ocupa(usuario, "concesionario"), acta.id, "concesionario");
+    await firmar(ocupa(operador, "operador"), acta.id, "operador");
     const leido = await expediente(usuario, id);
     expect(leido.faltantes).toEqual([
       expect.objectContaining({ tipo: "acta_conjunta", firmas: [], campos: ["mecanica", "causas"] }),
@@ -391,7 +423,7 @@ describe("completitud del expediente", () => {
     const usuario = concesionarioDe("emp-exp-operador");
     const id = await suceso(usuario, incidente());
     const informe = await documento(usuario, id, "informe_incidente");
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
     const cambio = await pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, { version: 1, conOperador: true });
     expect(cambio.statusCode, cambio.body).toBe(200);
     expect(cambio.json()).toMatchObject({ conOperador: true, version: 2, completo: false });
@@ -403,6 +435,126 @@ describe("completitud del expediente", () => {
   });
 });
 
+describe("cada cargo lo firma quien lo ocupa (ADR 0013, T1-91)", () => {
+  /** Lo que la firma dejó en la base, la auditoría y el outbox. */
+  async function rastroDeLaFirma(firmaId: string) {
+    const { rows: base } = await sql<{ cargo_ocupado: string | null; firmado_por: string }>`
+      select cargo_ocupado, firmado_por from sucesos.firmas_de_documento where id = ${firmaId}`.execute(entorno.db);
+    const { rows: auditoria } = await sql<{ despues: Record<string, unknown> }>`
+      select despues from auditoria.registro where recurso = ${`sucesos.firma/${firmaId}`}`.execute(entorno.db);
+    const [evento] = await entorno.eventos("sucesos.documento-firmado", "firmaId", firmaId);
+    return { base, auditoria: auditoria.map((a) => a.despues), evento };
+  }
+
+  it("REQ-SUC-008: firmar con un cargo que no se ocupa, o que se ocupa en otra línea u otro ramal, responde 403", async () => {
+    const usuario = concesionarioDe("emp-exp-cargo");
+    const id = await suceso(usuario, descarrilamiento());
+    const informe = await documento(usuario, id, "informe_descarrilamiento");
+    const intentar = (quien: Usuario, firmante: Firmante) =>
+      pedir(quien, "POST", `/sucesos/documentos/${informe.id}/firmas`, { firmante, version: 1 });
+
+    // Del concesionario dueño del suceso, pero sin ningún cargo: la empresa y el rol de base ya no alcanzan.
+    const sinCargo = await intentar(colegaDe(usuario, "sin-cargo"), "jefe_via_y_obras");
+    expect(sinCargo.statusCode, sinCargo.body).toBe(403);
+    expect(sinCargo.json().detail).toContain("Jefe de Vía y Obras");
+    // Con otro cargo del mismo formulario.
+    const conOtro = await intentar(ocupa(colegaDe(usuario, "mecanica"), "jefe_mecanica"), "jefe_via_y_obras");
+    expect(conOtro.statusCode).toBe(403);
+    // El mismo cargo, en otra línea (el suceso es de Belgrano, ramal c3).
+    const otraLinea = await intentar(
+      ocupa(colegaDe(usuario, "via-urquiza"), "jefe_via_y_obras", { linea: "urquiza" }),
+      "jefe_via_y_obras",
+    );
+    expect(otraLinea.statusCode).toBe(403);
+    // El mismo cargo, en otro ramal de la misma línea.
+    const otroRamal = await intentar(
+      ocupa(colegaDe(usuario, "via-c14"), "jefe_via_y_obras", { linea: "belgrano", ramal: "c14" }),
+      "jefe_via_y_obras",
+    );
+    expect(otroRamal.statusCode).toBe(403);
+    expect((await expediente(usuario, id)).documentos[0].firmas).toEqual([]);
+
+    // Quien lo ocupa en el ramal del suceso, sí; y la firma guarda el cargo como lo ocupaba.
+    const jefe = ocupa(colegaDe(usuario, "via-c3"), "jefe_via_y_obras", { linea: "belgrano", ramal: "c3" });
+    const firma = await firmar(jefe, informe.id, "jefe_via_y_obras");
+    expect(firma).toMatchObject({
+      firmante: "jefe_via_y_obras",
+      firmadoPor: `usuario:${jefe.id}`,
+      cargoOcupado: "jefe_via_y_obras@belgrano/c3",
+    });
+    // El de toda la línea también lo ocupa en el ramal del suceso.
+    const deLaLinea = await firmar(
+      ocupa(colegaDe(usuario, "transporte"), "jefe_transporte", { linea: "belgrano" }),
+      informe.id,
+      "jefe_transporte",
+    );
+    expect(deLaLinea.cargoOcupado).toBe("jefe_transporte@belgrano");
+  });
+
+  it("REQ-SUC-011: el acta conjunta exige el cargo de responsable del concesionario y el de responsable del operador de la empresa operadora", async () => {
+    const usuario = concesionarioDe("emp-exp-cargo-acta");
+    const operador = operadorDe("emp-exp-cargo-acta-op");
+    const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
+    const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
+    const intentar = (quien: Usuario, firmante: Firmante) =>
+      pedir(quien, "POST", `/sucesos/documentos/${acta.id}/firmas`, { firmante, version: 1 });
+
+    // El Referente de SO del concesionario no es su responsable.
+    expect((await intentar(ocupa(usuario, "referente_so"), "concesionario")).statusCode).toBe(403);
+    // Un usuario de la empresa operadora sin el cargo de responsable no firma por ella.
+    expect((await intentar(operador, "operador")).statusCode).toBe(403);
+    // El responsable de otra empresa operadora tampoco (ni la ve: 404).
+    const deOtraOperadora = ocupa(operadorDe("emp-exp-cargo-acta-otro"), "operador");
+    expect((await intentar(deOtraOperadora, "operador")).statusCode).toBe(404);
+    expect((await expediente(usuario, id)).documentos[0].firmas).toEqual([]);
+
+    const delConcesionario = await firmar(ocupa(usuario, "concesionario"), acta.id, "concesionario");
+    const delOperador = await firmar(ocupa(operador, "operador"), acta.id, "operador");
+    expect(delConcesionario).toMatchObject({
+      firmadoPor: `usuario:${usuario.id}`,
+      cargoOcupado: "responsable_concesionario",
+    });
+    expect(delOperador).toMatchObject({ firmadoPor: `usuario:${operador.id}`, cargoOcupado: "responsable_operador" });
+    expect((await expediente(usuario, id)).faltantes).toEqual([
+      expect.objectContaining({ tipo: "informe_incidente", motivo: "falta" }),
+    ]);
+  });
+
+  it("REQ-SUC-008: cada firma guarda el cargo y quién lo ocupaba, y la auditoría y el evento lo incluyen", async () => {
+    const usuario = concesionarioDe("emp-exp-cargo-rastro");
+    const id = await suceso(usuario, incidente());
+    const informe = await documento(usuario, id, "informe_incidente");
+    const referente = ocupa(colegaDe(usuario, "referente"), "referente_so", { linea: "belgrano" });
+    const firma = await firmar(referente, informe.id, "referente_so");
+
+    const rastro = await rastroDeLaFirma(firma.id);
+    expect(rastro.base).toEqual([{ cargo_ocupado: "referente_so@belgrano", firmado_por: `usuario:${referente.id}` }]);
+    expect(rastro.auditoria).toEqual([
+      expect.objectContaining({
+        firmante: "referente_so",
+        cargo: "referente_so",
+        cargoOcupado: "referente_so@belgrano",
+        firmadoPor: `usuario:${referente.id}`,
+      }),
+    ]);
+    expect(rastro.evento).toMatchObject({
+      firmaId: firma.id,
+      firmante: "referente_so",
+      cargo: "referente_so",
+      cargoOcupado: "referente_so@belgrano",
+      firmadoPor: `usuario:${referente.id}`,
+    });
+    // La lectura de la firma y la del documento también lo muestran.
+    expect((await pedir(usuario, "GET", `/sucesos/firmas/${firma.id}`)).json()).toMatchObject({
+      cargoOcupado: "referente_so@belgrano",
+    });
+    const leido = (await pedir(usuario, "GET", `/sucesos/documentos/${informe.id}`)).json();
+    expect(leido.versiones[0].firmas).toEqual([
+      expect.objectContaining({ id: firma.id, cargoOcupado: "referente_so@belgrano" }),
+    ]);
+  });
+});
+
 describe("datos del expediente que deciden qué se exige", () => {
   it("REQ-SUC-011: con la empresa operadora registrada no se quita el operador, ni se borra la empresa, y el acta sigue exigida", async () => {
     const usuario = concesionarioDe("emp-exp-quita-op");
@@ -410,7 +562,7 @@ describe("datos del expediente que deciden qué se exige", () => {
     const subcontratista = subcontratistaDe("emp-exp-quita-op", ["c3"]);
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const informe = await documento(subcontratista, id, "informe_incidente");
-    await firmar(usuario, informe.id, "referente_so");
+    await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
     expect(camposDe(await presentar(usuario, id, 1))).toEqual(["acta_conjunta"]);
 
     for (const cambios of [
@@ -529,7 +681,7 @@ describe("altas del expediente", () => {
     const usuario = concesionarioDe("emp-exp-auditoria");
     const id = await suceso(usuario, incidente());
     const informe = await documento(usuario, id, "informe_incidente", { descripcion: "Primera" });
-    const firma = await firmar(usuario, informe.id, "referente_so");
+    const firma = await firmar(ocupa(usuario, "referente_so"), informe.id, "referente_so");
     await pedir(usuario, "POST", `/sucesos/documentos/${informe.id}/versiones`, {
       contenido: { descripcion: "Segunda" },
       motivo: "Corrección",
@@ -570,7 +722,7 @@ describe("documentos reservados", () => {
       testigos: `${TESTIGO}, DNI ${DNI}`,
       victimas: "Sin víctimas",
     });
-    const firma = await firmar(usuario, informe.id, "jefe_up");
+    const firma = await firmar(ocupa(usuario, "jefe_up"), informe.id, "jefe_up");
     const denuncia = await documento(usuario, id, "denuncia", {
       comisaria: "Comisaría 5ta",
       fecha: "2027-07-06",
@@ -657,7 +809,7 @@ describe("autorización por recurso", () => {
     const duenio = concesionarioDe("emp-exp-alcance");
     const id = await suceso(duenio, incidente());
     const informe = await documento(duenio, id, "informe_incidente");
-    const firma = await firmar(duenio, informe.id, "referente_so");
+    const firma = await firmar(ocupa(duenio, "referente_so"), informe.id, "referente_so");
     const ajena = concesionarioDe("emp-exp-ajena");
     const deOtroRamal = subcontratistaDe("emp-exp-alcance", ["c14"]);
 

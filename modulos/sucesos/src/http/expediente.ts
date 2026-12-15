@@ -201,8 +201,9 @@ export function rutasDelExpediente(app: FastifyInstance, dependencias: Dependenc
       schema: {
         summary: "Firma la versión vigente de un documento por el cargo que su formulario pide",
         description:
-          "`version` es la que se leyó: si ya no es la vigente, 409. Una firma por cargo y versión. Publica " +
-          "`sucesos.documento-firmado`.",
+          "`version` es la que se leyó: si ya no es la vigente, 409. Una firma por cargo y versión. Firma quien " +
+          "ocupa el cargo en la línea y el ramal del suceso (claim `cargos` del token; ADR 0013): si no, 403. " +
+          "Guarda el cargo como lo ocupaba (`cargoOcupado`) y publica `sucesos.documento-firmado`.",
         tags: TAGS,
         params: parametroDeDocumento,
         body: nuevaFirma,

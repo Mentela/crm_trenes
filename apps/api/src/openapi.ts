@@ -4,11 +4,30 @@
 import type { PermisoDeRuta } from "@crm/identidad";
 import swagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import { subeLaConstatacion } from "./limiteDeSubidasDeLaConstatacion.ts";
+import { esquemaDeProblema } from "./problema.ts";
 
 export const RUTA_OPENAPI = "/api/openapi.json";
 
 /** Versión del contrato; sube con cada cambio de la API que vean los clientes externos. */
 export const VERSION_DE_LA_API = "0.1.0";
+
+/**
+ * La 429 del tope de subidas de la constatación (T1-310): la pone `apps/api`, no el módulo, así que la documenta acá en
+ * las rutas que lo tienen.
+ */
+const respuestaDelTopeDeSubidas = {
+  description: "Demasiadas subidas del PDF de la constatación (`demasiadas-subidas-de-la-constatacion`)",
+  headers: {
+    "Retry-After": {
+      description: "Segundos hasta que se libera un lugar en la ventana del usuario",
+      schema: { type: "integer", minimum: 1 },
+    },
+  },
+  content: { "application/problem+json": { schema: esquemaDeProblema } },
+};
+
+const metodosDe = (metodo: string | string[]) => (Array.isArray(metodo) ? metodo : [metodo]);
 
 /**
  * Registra el generador antes que cualquier ruta: su hook `onRoute` solo ve las que se registran después. Las rutas
@@ -34,7 +53,16 @@ export function registrarOpenApi(app: FastifyInstance): void {
     transform: ({ schema, url, route }) => {
       const permiso = route.config?.permiso as PermisoDeRuta | undefined;
       const conSeguridad = permiso !== undefined && permiso !== "publico" && !schema?.security;
-      return { url, schema: conSeguridad ? { ...schema, security: [{ bearer: [] }] } : schema };
+      const conTope = metodosDe(route.method).some((metodo) => subeLaConstatacion(metodo, url));
+      const transformado = conSeguridad ? { ...schema, security: [{ bearer: [] }] } : schema;
+      if (!conTope) return { url, schema: transformado };
+      return {
+        url,
+        schema: {
+          ...transformado,
+          response: { ...(transformado?.response as object | undefined), 429: respuestaDelTopeDeSubidas },
+        },
+      };
     },
   });
 }

@@ -1,4 +1,4 @@
-// Piezas de S3 que comparten el almacén de evidencias y el de exportaciones. No se exportan desde el paquete.
+// Piezas de S3 que comparten los almacenes (evidencias, exportaciones y anclas). No se exportan desde el paquete.
 import {
   CreateBucketCommand,
   GetObjectCommand,
@@ -6,6 +6,8 @@ import {
   HeadBucketCommand,
   HeadObjectCommand,
   type HeadObjectCommandOutput,
+  ListObjectVersionsCommand,
+  type ListObjectVersionsCommandOutput,
   type ObjectLockConfiguration,
   type S3Client,
   S3ServiceException,
@@ -99,4 +101,42 @@ export async function firmarUrl(
   return getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: clave, VersionId: version }), {
     expiresIn: expiraEnSegundos,
   });
+}
+
+/**
+ * Las páginas de ListObjectVersions bajo `Prefix`, de la primera a la última. Lo comparten el listado de anclas
+ * (T1-287) y las versiones de una clave del almacén común (T1-298), con la misma regla de terminación (T1-297): se
+ * guardan todos los pares `KeyMarker` + `VersionIdMarker` ya pedidos, no solo el anterior, porque un servidor o un
+ * proxy que alterna entre dos (A, B, A…) dejaría el listado en un bucle sin fin, y sin plazo si quien llama no pasó
+ * `signal`. Un marcador repetido o una página cortada sin marcador lanzan. Con el plazo vencido, no manda el pedido
+ * siguiente y lanza. Los errores de S3 salen tal cual: cada almacén los traduce.
+ */
+export async function* paginasDeVersiones(
+  s3: S3Client,
+  Bucket: string,
+  { Prefix, porPagina, signal }: { Prefix: string; porPagina?: number; signal?: AbortSignal },
+): AsyncGenerator<ListObjectVersionsCommandOutput> {
+  let marcador: { KeyMarker?: string; VersionIdMarker?: string } = {};
+  const vistos = new Set<string>();
+  for (;;) {
+    signal?.throwIfAborted();
+    const pagina: ListObjectVersionsCommandOutput = await s3.send(
+      new ListObjectVersionsCommand({ Bucket, Prefix, ...marcador, ...(porPagina ? { MaxKeys: porPagina } : {}) }),
+      { abortSignal: signal },
+    );
+    yield pagina;
+    if (!pagina.IsTruncated) return;
+    if (!pagina.NextKeyMarker && !pagina.NextVersionIdMarker) {
+      throw new Error(`El bucket ${Bucket} cortó el listado sin decir dónde seguir`);
+    }
+    const siguiente = {
+      ...(pagina.NextKeyMarker ? { KeyMarker: pagina.NextKeyMarker } : {}),
+      ...(pagina.NextVersionIdMarker ? { VersionIdMarker: pagina.NextVersionIdMarker } : {}),
+    };
+    // JSON y no una concatenación: dos pares distintos de marcadores nunca dan la misma cadena.
+    const visto = JSON.stringify([siguiente.KeyMarker ?? null, siguiente.VersionIdMarker ?? null]);
+    if (vistos.has(visto)) throw new Error(`El bucket ${Bucket} repitió un marcador del listado sin avanzar`);
+    vistos.add(visto);
+    marcador = siguiente;
+  }
 }
