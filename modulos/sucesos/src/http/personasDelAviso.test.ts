@@ -155,8 +155,9 @@ describe("conductor y jefe de tren en la edición", () => {
 
 // T1-178: `""`, `0` y `false` en el conductor o el jefe de tren se aceptan como `null` (la coerción de ajv de `apps/api`,
 // `coerceTypes: "array"`), con el mismo efecto que `null` o que no mandarlo, en el alta y en la edición. Comportamiento
-// elegido y fijado acá; el porqué está en la tarea y en el comentario de `persona` (`esquemasDeSucesos.ts`).
-const VACIOS_QUE_VALEN_NULL = ["", 0, false] as const;
+// elegido y fijado acá; el porqué está en la tarea y en el comentario de `persona` (`esquemasDeSucesos.ts`). Con
+// `"array"` ajv también desenvuelve el arreglo de un elemento: `[""]`, `[0]` y `[false]` valen `null` igual.
+const VACIOS_QUE_VALEN_NULL = ["", 0, false, [""], [0], [false]] as const;
 const CAMPOS_DE_PERSONA = ["conductor", "jefeTren"] as const;
 
 describe("conductor y jefe de tren vacíos, 0 o false", () => {

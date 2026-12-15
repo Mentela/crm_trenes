@@ -80,12 +80,14 @@ const magnitud = {
 // `null` vale lo mismo que ausente (T1-173): la pantalla del aviso nuevo lo manda con el campo vacío, y el dato queda
 // faltante de los once hasta completarlo o marcarlo «no aplica» con fundamento (contrato 24.3.1; REQ-SUC-001).
 // `""`, `0` y `false` también valen `null` (T1-178): el ajv de `apps/api` coerciona tipos (`coerceTypes: "array"`) y,
-// como el tipo admite `null`, los convierte antes de que llegue el caso de uso. Se acepta a propósito y queda escrito
+// como el tipo admite `null`, los convierte antes de que llegue el caso de uso. Con `"array"` también desenvuelve un
+// arreglo de un elemento, así que `[""]`, `[0]` y `[false]` valen `null` igual (`[null]` y `[]` siguen dando 400). Se acepta a propósito y queda escrito
 // en la descripción de las rutas del alta y la edición (`PERSONAS_VACIAS`, sale en el OpenAPI): rechazarlos con 400 cambiaría
 // lo que fija la API de prueba del e2e de `apps/web` (réplica de este esquema). No se guarda persona (Ley 25.326) y
 // el dato queda faltante, como con `null`. La `description` de abajo no se toca: la réplica la compara textual.
 export const PERSONAS_VACIAS =
-  '`""`, `0` y `false` en `conductor` o `jefeTren` valen `null` (los convierte la validación): no se guarda persona ' +
+  '`""`, `0` y `false` en `conductor` o `jefeTren` valen `null`, y también `[""]`, `[0]` y `[false]` (los convierte ' +
+  "la validación): no se guarda persona " +
   "(Ley 25.326); en el alta el dato queda faltante y en la edición no borra la persona cargada.";
 
 const persona = {
