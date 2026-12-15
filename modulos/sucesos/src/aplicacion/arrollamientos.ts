@@ -9,18 +9,22 @@
 //   handlers internos, nunca una entrega externa), y no sale en ninguna respuesta, auditoría ni listado. Una vez
 //   registrado el arrollamiento, el legajo del conductor de ese suceso no cambia: el seguimiento ya se abrió con él.
 // - El historial del trabajador se consulta desde sus sucesos: la lectura del arrollamiento lista los otros
-//   arrollamientos del mismo legajo en la misma empresa, filtrados por el alcance del usuario, sin el legajo.
+//   arrollamientos del mismo legajo en la misma empresa, filtrados por el alcance del usuario, sin el legajo. Como
+//   revela el vínculo entre un trabajador y otros sucesos (Ley 25.326), sale solo con el rol `datos_reservados` (T1-137).
+// - Con el arrollamiento registrado, el suceso no se reclasifica a algo que deja de serlo (409; T1-137): el seguimiento
+//   del conductor ya se abrió.
 //
 // Cada caso de uso carga el suceso del que cuelga (por su id o por el del arrollamiento) y llama `exigir`; lo que el
 // usuario no ve responde 404 (contrato 7.2.10.2).
 import { auditar } from "@crm/auditoria";
 import { enTransaccion } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import type { Usuario } from "@crm/identidad";
+import { tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS, RESERVADOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { abreArrollamiento } from "../dominio/danos.ts";
+import { esArrollamiento } from "../dominio/derivacion.ts";
 import {
   actorDe,
   condicionDe,
@@ -52,8 +56,11 @@ export type Arrollamiento = ArrollamientoAnterior & {
   registradoEn: string;
 };
 
-/** El arrollamiento con el historial del trabajador: sus otros arrollamientos que el usuario puede ver. */
-export type ArrollamientoConHistorial = Arrollamiento & { historial: ArrollamientoAnterior[] };
+/**
+ * El arrollamiento con el historial del trabajador: sus otros arrollamientos que el usuario puede ver. Solo con el rol
+ * `datos_reservados` (Ley 25.326); para los demás, sin `historial`.
+ */
+export type ArrollamientoConHistorial = Arrollamiento & { historial?: ArrollamientoAnterior[] };
 
 export type FiltroDeArrollamientos = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
 
@@ -177,10 +184,48 @@ export async function exigirLegajoDelArrollamiento(trx: Trx, sucesoId: string, l
   }
 }
 
-/** Los otros arrollamientos del mismo trabajador (por legajo, en la misma empresa) que el usuario puede ver. */
-async function historialDe(db: Db | Trx, usuario: Usuario, f: Fila): Promise<ArrollamientoAnterior[]> {
-  const filas = await consultaDeArrollamientos(db)
+/**
+ * REQ-SUC-026 (CCT LF art. 34): con el arrollamiento registrado, el suceso no se reclasifica a algo que deja de ser un
+ * arrollamiento (409): el seguimiento del conductor ya se abrió con él. Se eligió rechazar en lugar de filtrar el
+ * historial y el listado por la clasificación vigente. Lo llama la edición del suceso, con el suceso bloqueado, al lado
+ * de la validación de la reclasificación del expediente.
+ */
+export async function exigirArrollamientoVigente(
+  trx: Trx,
+  sucesoId: string,
+  nueva: { categoria: string; subtipo: string | null },
+) {
+  if (esArrollamiento(nueva.categoria, nueva.subtipo)) return;
+  const registrado = await trx
+    .selectFrom("sucesos.arrollamientos_del_suceso")
+    .select("id")
+    .where("suceso_id", "=", sucesoId)
+    .executeTakeFirst();
+  if (registrado) {
+    throw new ErrorDeDominio({
+      codigo: "arrollamiento-registrado",
+      titulo: "El suceso tiene el arrollamiento registrado",
+      estado: 409,
+      detalle:
+        "El arrollamiento ya abrió el seguimiento del conductor (CCT LF art. 34): el suceso no se reclasifica a algo " +
+        "que deja de ser una colisión con una persona",
+    });
+  }
+}
+
+/**
+ * Los otros arrollamientos del mismo trabajador (por legajo del conductor, en la misma empresa) que el usuario puede
+ * ver. Las dos lecturas de `personas_del_suceso` filtran por el rol de conductor para usar el índice parcial
+ * `personas_del_suceso_conductor_por_legajo` (0013).
+ */
+export const consultaDelHistorial = (
+  db: Db | Trx,
+  usuario: Usuario,
+  f: Pick<Fila, "id" | "empresa_id" | "persona_id">,
+) =>
+  consultaDeArrollamientos(db)
     .innerJoin("sucesos.personas_del_suceso as p", "p.id", "a.persona_id")
+    .where("p.rol", "=", "conductor")
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .where("s.empresa_id", "=", f.empresa_id)
     .where("a.id", "<>", f.id)
@@ -189,19 +234,25 @@ async function historialDe(db: Db | Trx, usuario: Usuario, f: Fila): Promise<Arr
       eb(
         "p.legajo",
         "=",
-        eb.selectFrom("sucesos.personas_del_suceso as yo").select("yo.legajo").where("yo.id", "=", f.persona_id),
+        eb
+          .selectFrom("sucesos.personas_del_suceso as yo")
+          .select("yo.legajo")
+          .where("yo.id", "=", f.persona_id)
+          .where("yo.rol", "=", "conductor"),
       ),
     )
     .orderBy("s.hora_suceso")
-    .orderBy("a.id")
-    .execute();
-  return filas.map(anteriorDe);
-}
+    .orderBy("a.id");
 
-const conHistorial = async (db: Db | Trx, usuario: Usuario, f: Fila): Promise<ArrollamientoConHistorial> => ({
-  ...arrollamientoDe(f),
-  historial: await historialDe(db, usuario, f),
-});
+/**
+ * El arrollamiento, con el historial del trabajador solo si el usuario tiene el rol `datos_reservados`: el historial
+ * revela el vínculo entre un legajo y otros sucesos (Ley 25.326; T1-86). Para los demás, sin `historial`.
+ */
+const conHistorial = async (db: Db | Trx, usuario: Usuario, f: Fila): Promise<ArrollamientoConHistorial> => {
+  if (!tieneRol(usuario, "datos_reservados")) return arrollamientoDe(f);
+  const historial = await consultaDelHistorial(db, usuario, f).execute();
+  return { ...arrollamientoDe(f), historial: historial.map(anteriorDe) };
+};
 
 /**
  * REQ-SUC-026: registra el arrollamiento de un suceso cargado antes (o cuyo alta no lo registró). 422 si no es una

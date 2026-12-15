@@ -5,16 +5,45 @@ import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+import { consultaDelHistorial } from "../aplicacion/arrollamientos.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  prepararEntorno,
+  RED_DEL_ESCENARIO,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
+import { crearRedEnMemoria, tramo } from "../redEnMemoria.test-utils.ts";
 
 let entorno: Entorno;
+
+/** La concesionaria del escenario: sus usuarios pueden tener el rol `datos_reservados` (T1-86). */
+const CONCESIONARIA = "emp-arr-historial";
+/** Con el rol `datos_reservados`: ve el historial del trabajador. */
+const RESERVADO: Usuario = {
+  ...concesionarioDe(CONCESIONARIA),
+  id: "u-arr-reservados",
+  roles: ["concesionario", "datos_reservados"],
+};
+/** Con el rol, pero solo en el ramal C14 de Belgrano. */
+const RESERVADO_C14: Usuario = {
+  ...RESERVADO,
+  id: "u-arr-reservados-c14",
+  alcance: { empresas: [CONCESIONARIA], lineas: ["belgrano"], ramales: ["c14"] },
+};
 
 // Jueves 8 de julio de 2027, mediodía.
 const HOY = "2027-07-08T12:00:00-03:00";
 const HORA_DEL_SUCESO = "2027-07-06T10:00:00-03:00";
 
 beforeAll(async () => {
-  entorno = await prepararEntorno({ reloj: relojFijo(HOY) });
+  // Además de Belgrano C3 y C14, un ramal concesionado de San Martín (T1-137: un bien no va en un ramal de otra línea).
+  entorno = await prepararEntorno({
+    reloj: relojFijo(HOY),
+    red: crearRedEnMemoria([...RED_DEL_ESCENARIO, tramo("sm1", 0, 400, { linea: "san-martin" })]),
+    empresaConcesionaria: CONCESIONARIA,
+  });
 });
 
 afterAll(() => entorno?.cerrar());
@@ -64,6 +93,12 @@ const arrollamiento = (legajo: string | null, cambios: Record<string, unknown> =
     conductor: legajo ? { nombre: "Juan Pérez", legajo } : { nombre: "Juan Pérez" },
     ...cambios,
   });
+
+/** Completa el legajo del conductor sin pasar por la edición (que registraría el arrollamiento sola). */
+const completarLegajo = (sucesoId: string, legajo: string) =>
+  sql`update sucesos.personas_del_suceso set legajo = ${legajo} where suceso_id = ${sucesoId} and rol = 'conductor'`.execute(
+    entorno.db,
+  );
 
 async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
   const r = await respuesta;
@@ -319,6 +354,71 @@ describe("daños de terceros", () => {
   });
 });
 
+describe("ubicación del bien afectado", () => {
+  it("REQ-SUC-027: un bien afectado en un ramal inexistente o en un km fuera de la concesión se registra marcado; en otro ramal de la misma línea, ubicado en su tramo", async () => {
+    const usuario = concesionarioDe("emp-dan-ubicacion");
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    const ruta = `/sucesos/danos/${dano.id}/bienes`;
+    const desde = entorno.red.consultas.length;
+
+    const inexistente = await ok(
+      pedir(usuario, "POST", ruta, { tipo: "cerco", descripcion: "Alambrado", ramal: "c99", km: 5 }),
+      201,
+    );
+    expect(inexistente.bienes).toEqual([expect.objectContaining({ ramal: "c99", km: 5, fueraDeLaConcesion: true })]);
+    const fuera = await ok(pedir(usuario, "POST", ruta, { tipo: "via", descripcion: "Riel", km: 700 }), 201);
+    expect(fuera.bienes[1]).toMatchObject({ ramal: "c3", km: 700, fueraDeLaConcesion: true });
+    const enC14 = await ok(
+      pedir(usuario, "POST", ruta, { tipo: "senalamiento", descripcion: "Señal 3", ramal: "c14", km: 12.25 }),
+      201,
+    );
+    expect(enC14.bienes[2]).toMatchObject({ ramal: "c14", km: 12.25, fueraDeLaConcesion: false });
+
+    // Ubicado a la fecha del suceso, dentro de la transacción (ADR 0009 §2).
+    expect(entorno.red.consultas.slice(desde)).toEqual([
+      expect.objectContaining({ metodo: "tramo", ramal: "c99", km: 5, fecha: "2027-07-06", enTransaccion: true }),
+      expect.objectContaining({ metodo: "tramo", ramal: "c3", km: 700, fecha: "2027-07-06", enTransaccion: true }),
+      expect.objectContaining({ metodo: "tramo", ramal: "c14", km: 12.25, fecha: "2027-07-06", enTransaccion: true }),
+    ]);
+    const { rows } = await sql<{ ramal: string; fuera_de_la_concesion: boolean; tramo_id: string | null }>`
+      select ramal, fuera_de_la_concesion, tramo_id from sucesos.bienes_afectados_del_dano
+      where dano_id = ${dano.id} order by registrado_en, id
+    `.execute(entorno.db);
+    expect(rows).toEqual([
+      { ramal: "c99", fuera_de_la_concesion: true, tramo_id: null },
+      { ramal: "c3", fuera_de_la_concesion: true, tramo_id: null },
+      { ramal: "c14", fuera_de_la_concesion: false, tramo_id: "tra-c14-0" },
+    ]);
+    // La base no acepta un bien marcado fuera de la concesión con tramo.
+    await expect(
+      sql`insert into sucesos.bienes_afectados_del_dano
+        (id, suceso_id, dano_id, tipo, descripcion, ramal, km, conservar_hasta, registrado_por, fuera_de_la_concesion,
+         tramo_id)
+        values ('bie_00000000-0000-0000-0000-000000000000', ${id}, ${dano.id}, 'via', 'Riel', 'c3', 1, '2100-01-01',
+          'prueba', true, 'tra-c3-0')`.execute(entorno.db),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("REQ-SUC-027: un bien afectado en un ramal concesionado de otra línea es un error de carga: 422 y no se guarda nada", async () => {
+    const usuario = concesionarioDe("emp-dan-otra-linea");
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+
+    const r = await pedir(usuario, "POST", `/sucesos/danos/${dano.id}/bienes`, {
+      tipo: "via",
+      descripcion: "Riel",
+      ramal: "sm1",
+      km: 10,
+    });
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().codigo).toBe("ramal-de-otra-linea");
+    expect(camposDe(r)).toEqual(["ramal"]);
+    expect(await ok(pedir(usuario, "GET", `/sucesos/danos/${dano.id}`))).toMatchObject({ bienes: [], version: 1 });
+    expect((await entorno.auditados(`sucesos.dano-de-terceros/${dano.id}`)).map((a) => a.accion)).toEqual(["crear"]);
+  });
+});
+
 describe("arrollamientos", () => {
   it("REQ-SUC-026: una colisión con persona con conductor identificado publica el evento que abre el seguimiento del conductor, con el legajo como dato reservado", async () => {
     const usuario = concesionarioDe("emp-arr-evento");
@@ -344,7 +444,9 @@ describe("arrollamientos", () => {
 
     const leido = await pedir(usuario, "GET", `/sucesos/${id}/arrollamiento`);
     expect(leido.statusCode, leido.body).toBe(200);
-    expect(leido.json()).toMatchObject({ sucesoId: id, horaSuceso: iso(HORA_DEL_SUCESO), historial: [] });
+    expect(leido.json()).toMatchObject({ sucesoId: id, horaSuceso: iso(HORA_DEL_SUCESO) });
+    // Sin el rol `datos_reservados`, el historial del trabajador no sale (Ley 25.326; T1-137).
+    expect(leido.json()).not.toHaveProperty("historial");
     // El legajo y el nombre nunca salen, ni en la auditoría.
     expect(leido.body).not.toContain("L-9001");
     expect(leido.body).not.toContain("Juan Pérez");
@@ -386,14 +488,14 @@ describe("arrollamientos", () => {
   });
 
   it("REQ-SUC-026: el historial de arrollamientos del trabajador se consulta desde sus sucesos, solo de su empresa", async () => {
-    const usuario = concesionarioDe("emp-arr-historial");
+    const usuario = concesionarioDe(CONCESIONARIA);
     const primero = await alta(usuario, arrollamiento("L-3003", { horaSuceso: "2027-05-02T08:00:00-03:00" }));
     const otroConductor = await alta(usuario, arrollamiento("L-4004"));
     // Mismo legajo en otra empresa: es otro trabajador.
     await alta(concesionarioDe("emp-arr-otra"), arrollamiento("L-3003"));
     const segundo = await alta(usuario, arrollamiento("L-3003"));
 
-    const delSegundo = await ok(pedir(usuario, "GET", `/sucesos/${segundo.id}/arrollamiento`));
+    const delSegundo = await ok(pedir(RESERVADO, "GET", `/sucesos/${segundo.id}/arrollamiento`));
     expect(delSegundo.historial).toEqual([
       {
         id: expect.stringMatching(/^arr_/),
@@ -405,19 +507,116 @@ describe("arrollamientos", () => {
         horaSuceso: iso("2027-05-02T08:00:00-03:00"),
       },
     ]);
-    const delPrimero = await ok(pedir(usuario, "GET", `/sucesos/arrollamientos/${delSegundo.historial[0].id}`));
+    const delPrimero = await ok(pedir(RESERVADO, "GET", `/sucesos/arrollamientos/${delSegundo.historial[0].id}`));
     expect(delPrimero.historial.map((a: { sucesoId: string }) => a.sucesoId)).toEqual([segundo.id]);
-    expect((await ok(pedir(usuario, "GET", `/sucesos/${otroConductor.id}/arrollamiento`))).historial).toEqual([]);
+    expect((await ok(pedir(RESERVADO, "GET", `/sucesos/${otroConductor.id}/arrollamiento`))).historial).toEqual([]);
 
-    // Un subcontratista de otro ramal no ve los sucesos de C3 en el historial.
+    // Con el rol pero solo en el ramal C14, no ve los sucesos de C3 en el historial.
     const enC14 = await alta(usuario, arrollamiento("L-3003", { ramal: "c14", km: 20 }));
-    const sub = subcontratistaDe("emp-arr-historial", ["c14"]);
-    expect((await ok(pedir(sub, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial).toEqual([]);
+    expect((await ok(pedir(RESERVADO_C14, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial).toEqual([]);
     expect(
-      (await ok(pedir(usuario, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial.map(
+      (await ok(pedir(RESERVADO, "GET", `/sucesos/${enC14.id}/arrollamiento`))).historial.map(
         (a: { sucesoId: string }) => a.sucesoId,
       ),
     ).toEqual([primero.id, segundo.id]);
+  });
+
+  it("REQ-SUC-026: el historial del trabajador sale solo con el rol `datos_reservados`; el concesionario y la CNRT sin el rol no lo ven al leer ni al registrar", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    const anterior = await alta(usuario, arrollamiento("L-6006", { horaSuceso: "2027-05-03T08:00:00-03:00" }));
+    // Cargado sin el legajo; el arrollamiento se registra después, con el legajo completo.
+    const nuevo = await alta(usuario, arrollamiento(null));
+    await completarLegajo(nuevo.id, "L-6006");
+
+    const registrado = await ok(pedir(RESERVADO, "POST", `/sucesos/${nuevo.id}/arrollamiento`), 201);
+    expect(registrado.historial.map((a: { sucesoId: string }) => a.sucesoId)).toEqual([anterior.id]);
+
+    for (const sinRol of [usuario, CNRT]) {
+      const delSuceso = await pedir(sinRol, "GET", `/sucesos/${nuevo.id}/arrollamiento`);
+      expect(delSuceso.statusCode, delSuceso.body).toBe(200);
+      expect(delSuceso.json()).not.toHaveProperty("historial");
+      expect(delSuceso.body).not.toContain(anterior.id);
+      const porId = await pedir(sinRol, "GET", `/sucesos/arrollamientos/${registrado.id}`);
+      expect(porId.statusCode, porId.body).toBe(200);
+      expect(porId.json()).not.toHaveProperty("historial");
+      expect(porId.body).not.toContain(anterior.id);
+    }
+    expect((await ok(pedir(RESERVADO, "GET", `/sucesos/arrollamientos/${registrado.id}`))).historial).toHaveLength(1);
+
+    // Registrarlo sin el rol tampoco lo muestra.
+    const otro = await alta(usuario, arrollamiento(null));
+    await completarLegajo(otro.id, "L-6006");
+    const sinRol = await pedir(usuario, "POST", `/sucesos/${otro.id}/arrollamiento`);
+    expect(sinRol.statusCode, sinRol.body).toBe(201);
+    expect(sinRol.json()).not.toHaveProperty("historial");
+    expect(sinRol.body).not.toContain(anterior.id);
+  });
+
+  it("REQ-SUC-026: el historial usa el índice parcial de los conductores (solo cuenta el legajo del conductor)", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    // El mismo legajo como jefe de tren de un arrollamiento ajeno no es el mismo conductor.
+    const conJefe = await alta(usuario, arrollamiento("L-8008", { jefeTren: { legajo: "L-7007" } }));
+    const propio = await alta(usuario, arrollamiento("L-7007"));
+    const delPropio = await ok(pedir(RESERVADO, "GET", `/sucesos/${propio.id}/arrollamiento`));
+    expect(delPropio.historial).toEqual([]);
+    expect(
+      (await ok(pedir(RESERVADO, "GET", `/sucesos/${conJefe.id}/arrollamiento`))).historial.map(
+        (a: { sucesoId: string }) => a.sucesoId,
+      ),
+    ).not.toContain(propio.id);
+
+    const fila = await entorno.db
+      .selectFrom("sucesos.arrollamientos_del_suceso")
+      .select(["id", "persona_id"])
+      .where("suceso_id", "=", propio.id)
+      .executeTakeFirstOrThrow();
+    const consulta = consultaDelHistorial(entorno.db, RESERVADO, {
+      id: fila.id,
+      persona_id: fila.persona_id,
+      empresa_id: CONCESIONARIA,
+    }).compile();
+    // Con pocas filas el planificador prefiere recorrer la tabla: sin eso, el plan muestra qué índices puede usar.
+    const cliente = await entorno.base.pool.connect();
+    let plan: string;
+    try {
+      await cliente.query("begin");
+      await cliente.query("set local enable_seqscan = off");
+      const { rows } = await cliente.query<{ "QUERY PLAN": string }>(`explain ${consulta.sql}`, [
+        ...consulta.parameters,
+      ]);
+      plan = rows.map((r) => r["QUERY PLAN"]).join("\n");
+    } finally {
+      await cliente.query("rollback");
+      cliente.release();
+    }
+    expect(plan).toContain("personas_del_suceso_conductor_por_legajo");
+  });
+
+  it("REQ-SUC-026: un suceso con el arrollamiento registrado no se reclasifica a algo que deja de serlo (409); sin arrollamiento registrado, sí", async () => {
+    const usuario = concesionarioDe("emp-arr-reclasificar");
+    const { id } = await alta(usuario, arrollamiento("L-1101"));
+    const antes = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
+
+    const r = await pedir(usuario, "PATCH", `/sucesos/${id}`, { subtipo: "zona_via", version: antes.version });
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().codigo).toBe("arrollamiento-registrado");
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${id}`))).toEqual(antes);
+    expect(await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id)).toEqual([]);
+    // Otra colisión con persona lo sigue siendo: se reclasifica.
+    const peatonal = await ok(
+      pedir(usuario, "PATCH", `/sucesos/${id}`, { subtipo: "paso_peatonal", version: antes.version }),
+    );
+    expect(peatonal.subtipo).toBe("paso_peatonal");
+
+    // Sin el arrollamiento registrado (sin legajo), la reclasificación sigue igual.
+    const sinLegajo = await alta(usuario, arrollamiento(null));
+    expect(
+      (await ok(pedir(usuario, "PATCH", `/sucesos/${sinLegajo.id}`, { subtipo: "zona_via", version: 1 }))).subtipo,
+    ).toBe("zona_via");
+    const vandalismo = await alta(usuario);
+    expect(
+      (await ok(pedir(usuario, "PATCH", `/sucesos/${vandalismo.id}`, { subtipo: "apedreo", version: 1 }))).subtipo,
+    ).toBe("apedreo");
   });
 });
 

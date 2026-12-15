@@ -127,8 +127,10 @@ export function rutasDeDanos(app: FastifyInstance, dependencias: DependenciasDeS
       schema: {
         summary: "Suma un bien afectado, ubicado por ramal y km (REQ-SUC-027)",
         description:
-          "Sin ramal, el del suceso; otro ramal tiene que estar en el alcance del usuario. 409 con la reconstrucción " +
-          "cerrada. Inalterable.",
+          "Sin ramal, el del suceso; otro ramal tiene que estar en el alcance del usuario. Se ubica en la concesión a " +
+          "la fecha del suceso: fuera de ella (ramal o km no concesionado) se registra igual con " +
+          "`fueraDeLaConcesion: true`; un ramal concesionado de otra línea, 422 `ramal-de-otra-linea`. 409 con la " +
+          "reconstrucción cerrada. Inalterable.",
         tags: TAGS_DE_DANOS,
         params: parametroDeDano,
         body: nuevoBienAfectado,
@@ -244,7 +246,8 @@ export function rutasDeArrollamientos(app: FastifyInstance, dependencias: Depend
     {
       config: { permiso: leer },
       schema: {
-        summary: "El arrollamiento del suceso, con el historial de arrollamientos del conductor (CCT LF art. 34)",
+        summary:
+          "El arrollamiento del suceso, con el historial del conductor solo con el rol `datos_reservados` (CCT LF art. 34)",
         tags: TAGS_DE_ARROLLAMIENTOS,
         params: parametroId,
         response: { 200: arrollamiento, ...erroresDeLecturaDeDanos },
@@ -258,7 +261,7 @@ export function rutasDeArrollamientos(app: FastifyInstance, dependencias: Depend
     {
       config: { permiso: leer },
       schema: {
-        summary: "Un arrollamiento por su id, con el historial del conductor",
+        summary: "Un arrollamiento por su id, con el historial del conductor solo con el rol `datos_reservados`",
         tags: TAGS_DE_ARROLLAMIENTOS,
         params: parametroDeArrollamiento,
         response: { 200: arrollamiento, ...erroresDeLecturaDeDanos },

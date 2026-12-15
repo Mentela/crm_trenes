@@ -17,6 +17,8 @@ import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
+import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import {
@@ -56,6 +58,9 @@ const recursoDelDano = (id: string) => `sucesos.dano-de-terceros/${id}`;
 
 export type NuevoDano = { descripcion: string };
 
+/** Lo que necesita el alta de un bien afectado: además de lo del plan, el puerto de la red para ubicarlo (ADR 0009 §2). */
+export type DependenciasDeDanos = DependenciasDelPlan & { consultasDeRed: ConsultasDeRed };
+
 /** Un bien afectado; sin ramal, el del suceso. */
 export type NuevoBienAfectado = Omit<BienAfectado, "ramal"> & { ramal?: string | null };
 
@@ -79,6 +84,8 @@ export type BienRegistrado = {
   descripcion: string;
   ramal: string;
   km: number;
+  /** REQ-RED-001: el ramal y el km no caen en un tramo concesionado a la fecha del suceso (se registra igual). */
+  fueraDeLaConcesion: boolean;
   registradoEn: string;
 };
 
@@ -164,7 +171,7 @@ async function renglonesDe(db: Db | Trx, danos: readonly string[]) {
   if (!danos.length) return { bienes, costos };
   const filasDeBienes = await db
     .selectFrom("sucesos.bienes_afectados_del_dano")
-    .select(["id", "dano_id", "tipo", "descripcion", "ramal", "km", "registrado_en"])
+    .select(["id", "dano_id", "tipo", "descripcion", "ramal", "km", "fuera_de_la_concesion", "registrado_en"])
     .where("dano_id", "in", danos)
     .orderBy("registrado_en")
     .orderBy("id")
@@ -177,6 +184,7 @@ async function renglonesDe(db: Db | Trx, danos: readonly string[]) {
       descripcion: b.descripcion,
       ramal: b.ramal,
       km: Number(b.km),
+      fueraDeLaConcesion: b.fuera_de_la_concesion,
       registradoEn: iso(b.registrado_en),
     });
     bienes.set(b.dano_id, lista);
@@ -313,6 +321,38 @@ async function horaDelSuceso(db: Db | Trx, sucesoId: string) {
   return new Date(hora_suceso);
 }
 
+/**
+ * Ubicación del bien en la concesión a la fecha del suceso, dentro de la transacción (ADR 0009 §2; REQ-RED-001), con
+ * el criterio de `ubicar` del suceso: fuera de la concesión no se rechaza, el daño ocurrió igual y el bien queda marcado.
+ * `tramo` no distingue un ramal inexistente de un km fuera de la concesión: los dos quedan marcados. Un ramal concesionado
+ * de otra línea sí se rechaza (422): es un error de carga, no un hecho fuera de la concesión.
+ */
+async function ubicarBien(
+  deps: DependenciasDeDanos,
+  trx: Trx,
+  bien: Pick<BienAfectado, "ramal" | "km">,
+  suceso: { id: string; linea: string },
+) {
+  const ubicacion = await deps.consultasDeRed.tramo(trx, {
+    ramal: bien.ramal,
+    km: bien.km,
+    fecha: fechaCivilAR(await horaDelSuceso(trx, suceso.id)),
+  });
+  if (ubicacion.dentro && ubicacion.tramo.linea !== suceso.linea) {
+    throw new ErrorDeDominio({
+      codigo: "ramal-de-otra-linea",
+      titulo: "El ramal es de otra línea",
+      detalle: `El ramal ${bien.ramal} es de la línea ${ubicacion.tramo.linea}, no de la del suceso (${suceso.linea})`,
+      errores: [{ campo: "ramal", mensaje: "Va un ramal de la línea del suceso" }],
+    });
+  }
+  return {
+    km: ubicacion.km,
+    fuera_de_la_concesion: !ubicacion.dentro,
+    tramo_id: ubicacion.dentro ? ubicacion.tramo.tramoId : null,
+  };
+}
+
 /** Suma una versión al daño (cada renglón nuevo, la firma y cada avance de la reconstrucción). */
 const tocarDano = (trx: Trx, danoId: string) =>
   trx
@@ -358,10 +398,11 @@ export async function registrarDano(
 
 /**
  * REQ-SUC-027: suma un bien afectado, ubicado por ramal y km (sin ramal, el del suceso; uno distinto también tiene que
- * estar en el alcance del usuario). 409 con la reconstrucción cerrada.
+ * estar en el alcance del usuario) y en la concesión a la fecha del suceso (`ubicarBien`: fuera de ella, marcado; un
+ * ramal de otra línea, 422). 409 con la reconstrucción cerrada.
  */
 export async function registrarBienAfectado(
-  deps: DependenciasDelPlan,
+  deps: DependenciasDeDanos,
   usuario: Usuario,
   danoId: string,
   datos: NuevoBienAfectado,
@@ -387,6 +428,7 @@ export async function registrarBienAfectado(
     if (fila.reconstruccion === "cerrada") {
       throw conflicto("La reconstrucción está cerrada", "Un daño con la reconstrucción cerrada no suma bienes");
     }
+    const ubicacion = await ubicarBien(deps, trx, bien, suceso);
     const id = nuevoId("bie");
     await trx
       .insertInto("sucesos.bienes_afectados_del_dano")
@@ -397,7 +439,7 @@ export async function registrarBienAfectado(
         tipo: bien.tipo,
         descripcion: bien.descripcion.trim(),
         ramal: bien.ramal,
-        km: bien.km,
+        ...ubicacion,
         conservar_hasta: conservarDe(deps),
         registrado_por: actorDe(usuario),
       })
@@ -407,7 +449,13 @@ export async function registrarBienAfectado(
       actor: actorDe(usuario),
       accion: "agregar-bien",
       recurso: recursoDelDano(danoId),
-      despues: { bienId: id, ...bien, descripcion: bien.descripcion.trim() },
+      despues: {
+        bienId: id,
+        ...bien,
+        km: ubicacion.km,
+        descripcion: bien.descripcion.trim(),
+        fueraDeLaConcesion: ubicacion.fuera_de_la_concesion,
+      },
     });
     return leerDanoDe(trx, danoId);
   });

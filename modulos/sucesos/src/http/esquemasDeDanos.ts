@@ -19,7 +19,10 @@ export const erroresDeEscrituraDeDanos = {
   403: problema("Ningún rol permite escribir, o quien firma no es del concesionario dueño del suceso"),
   404: problema("No existe, o el suceso (o el ramal del bien) es de otra empresa, línea o ramal"),
   409: problema("Versión vieja, ya existe, la planilla ya está firmada o la reconstrucción no avanza"),
-  422: problema("Datos inválidos, el suceso no corresponde o lo que falta para firmar o cerrar (en `errores`)"),
+  422: problema(
+    "Datos inválidos, el suceso no corresponde, el ramal del bien es de otra línea (`ramal-de-otra-linea`) o lo que " +
+      "falta para firmar o cerrar (en `errores`)",
+  ),
 } as const;
 
 const textoONulo = { type: ["string", "null"] } as const;
@@ -106,6 +109,12 @@ const bien = {
     descripcion: { type: "string" },
     ramal: { type: "string" },
     km: { type: "number" },
+    fueraDeLaConcesion: {
+      type: "boolean",
+      description:
+        "El ramal y el km no caen en un tramo concesionado a la fecha del suceso (REQ-RED-001): el bien se registra " +
+        "igual, marcado",
+    },
     registradoEn: { type: "string" },
   },
 } as const;
@@ -221,7 +230,8 @@ export const arrollamiento = {
       items: arrollamientoAnterior,
       description:
         "Los otros arrollamientos del mismo conductor en la empresa, que el usuario puede ver (CCT LF art. 34). " +
-        "Sin el legajo",
+        "Sin el legajo. Revela el vínculo entre un trabajador y otros sucesos (Ley 25.326): sale solo con el rol " +
+        "`datos_reservados`; para los demás, se omite",
     },
   },
 } as const;
