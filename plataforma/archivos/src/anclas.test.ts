@@ -448,6 +448,42 @@ describe("operaciones de S3", () => {
     },
   );
 
+  it.each([
+    ["con las páginas de S3", undefined, MAXIMO_DE_PAGINAS_DE_ANCLAS],
+    ["con versionesPorPagina chico", 500, maximoDePaginasDeAnclas(500)],
+  ])(
+    "REQ-PLA-003: listar %s termina bien si la última página sin truncar es justo la del tope",
+    async (_caso, versionesPorPagina, tope) => {
+      let pedidos = 0;
+      const cliente = {
+        send: async () => {
+          pedidos += 1;
+          if (pedidos > tope) throw new Error("el listado pidió una página después de la última");
+          // Truncadas hasta la anterior al tope; la del tope es la última y ya no está truncada.
+          return pedidos < tope
+            ? {
+                IsTruncated: true,
+                NextKeyMarker: claveDeAncla(pedidos),
+                NextVersionIdMarker: `v${pedidos}`,
+                Versions: [],
+              }
+            : { IsTruncated: false, Versions: [] };
+        },
+      } as unknown as S3Client;
+
+      await expect(crearAlmacenDeAnclas(config, { cliente, versionesPorPagina }).listar()).resolves.toEqual([]);
+      expect(pedidos).toBe(tope);
+    },
+  );
+
+  it("REQ-PLA-003: el tope de páginas cubre al menos 4 veces un anclaje por día durante toda la retención", () => {
+    // Margen de 4 (marcas de borrado, segundas versiones, claves no canónicas y anclajes más seguidos que uno por
+    // día) sobre un anclaje por día durante RETENCION_DE_ANCLAS_DIAS, con las 1000 versiones por página de S3.
+    expect(MAXIMO_DE_PAGINAS_DE_ANCLAS * 1000).toBeGreaterThanOrEqual(4 * RETENCION_DE_ANCLAS_DIAS);
+    // Con páginas de una versión, el tope es directamente la cantidad de versiones esperables.
+    expect(maximoDePaginasDeAnclas(1)).toBeGreaterThanOrEqual(4 * RETENCION_DE_ANCLAS_DIAS);
+  });
+
   it("REQ-PLA-003: el tope de páginas sale de un anclaje por día durante la retención, con margen, y crece si las páginas son más chicas", () => {
     // Un anclaje por día (PERIODO_DE_ANCLAJE_MS de @crm/auditoria) durante la concesión más 10 años.
     expect(MAXIMO_DE_PAGINAS_DE_ANCLAS * 1000).toBeGreaterThanOrEqual(RETENCION_DE_ANCLAS_DIAS);
