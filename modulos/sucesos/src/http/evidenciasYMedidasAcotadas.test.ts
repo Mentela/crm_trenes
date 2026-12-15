@@ -3,11 +3,11 @@
 // con un almacén envoltorio que delega en el real. El escenario inyecta límites bajos (tamaño de archivo, cargas por
 // usuario y suceso, archivos y bytes por verificación) para probarlos sin mover megabytes. Cada escenario usa su propia
 // empresa.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Almacen } from "@crm/archivos";
 import { crearDb, crearPool, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
-import { relojFijo } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -197,6 +197,52 @@ describe("carga de evidencias acotada", () => {
     expect(await contar("cargas_de_evidencia", id, `usuario:${usuario.id}`)).toBe(LIMITES.cargasPorSuceso);
     expect(await contar("evidencias_del_suceso", id)).toBe(LIMITES.cargasPorSuceso + 1);
   });
+
+  it("REQ-SUC-010: el límite de cargas del usuario en el suceso se cuenta en serie: N cargas simultáneas con el límite en N-1 dan exactamente una rechazada", async () => {
+    const usuario = concesionarioDe("emp-aco-simultaneas-carga");
+    const id = await suceso(usuario);
+    const N = LIMITES.cargasPorVentana + 1;
+    // Otra transacción frena las inserciones en las intenciones de carga (SHARE no deja insertar pero sí leer): sin un
+    // candado que las serialice, las N cuentan antes de que ninguna inserte y pasan todas.
+    // Las cargas usan un pool propio, con una conexión para cada una: el del entorno queda para mirar y soltar.
+    const pool = crearPool({ url: entorno.base.url, max: N });
+    const deps: DependenciasDeSucesos = { ...entorno.dependencias, db: crearDb<TablasDeSucesos>(pool) };
+    const cliente = await entorno.base.pool.connect();
+    let cargas: PromiseSettledResult<unknown>[] = [];
+    try {
+      await cliente.query("begin");
+      await cliente.query("lock table sucesos.cargas_de_evidencia in share mode");
+      const enCurso = Array.from({ length: N }, () =>
+        registrarEvidencia(deps, usuario, id, {
+          archivo: { tipo: "image/png", contenido: archivo() },
+          capturadaEn: "2027-07-06T10:40:00-03:00",
+        }),
+      );
+      for (const c of enCurso) c.catch(() => {});
+      // Espera a que las N estén esperando un candado (la tabla o el del usuario en el suceso).
+      for (let i = 0; i < 200; i++) {
+        const { rows } = await entorno.base.pool.query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        if ((rows[0]?.n ?? 0) >= N) break;
+        await new Promise((resolver) => setTimeout(resolver, 25));
+      }
+      await cliente.query("commit");
+      cargas = await Promise.allSettled(enCurso);
+    } finally {
+      await cliente.query("rollback").catch(() => {});
+      cliente.release();
+      await pool.end();
+    }
+    const rechazadas = cargas.filter((c) => c.status === "rejected");
+    expect(rechazadas).toHaveLength(1);
+    expect((rechazadas[0] as PromiseRejectedResult).reason).toMatchObject({
+      estado: 429,
+      codigo: "demasiadas-cargas-de-evidencia",
+    });
+    expect(await contar("cargas_de_evidencia", id)).toBe(LIMITES.cargasPorVentana);
+  }, 15_000);
 
   it("REQ-SUC-010: la intención de carga queda registrada antes de subir: si la base falla después, el archivo se detecta como huérfano", async () => {
     const usuario = concesionarioDe("emp-aco-huerfano");
@@ -421,7 +467,8 @@ describe("verificación del expediente sin retener conexiones", () => {
         ...entorno.dependencias,
         db,
         almacen: bloqueado.almacen,
-        limitesDeEvidencias: { ...LIMITES, verificacionesSimultaneas: SUCESOS + 1 },
+        // Un solo usuario verifica todos los sucesos: su tope propio no es lo que se prueba acá.
+        limitesDeEvidencias: { ...LIMITES, verificacionesSimultaneas: SUCESOS + 1, verificacionesPorUsuario: SUCESOS },
       };
       const verificaciones = ids.map((id) => verificarExpediente(deps, usuario, id));
       for (const v of verificaciones) v.catch(() => {});
@@ -501,6 +548,255 @@ describe("verificación del expediente sin retener conexiones", () => {
       update sucesos.verificaciones_del_expediente set vence_en = now() - interval '1 second'
       where suceso_id = ${id}`.execute(entorno.db);
     expect((await verificarExpediente(entorno.dependencias, usuario, id)).integro).toBe(true);
+  });
+});
+
+describe("verificación del expediente: candado, auditoría y topes (revisión profunda de la PR #343)", () => {
+  function compuerta() {
+    let abrir: () => void = () => {};
+    const abierta = new Promise<void>((resolver) => {
+      abrir = resolver;
+    });
+    return { abierta, abrir };
+  }
+
+  const aTiempo = <T>(promesa: Promise<T>, ms: number, que: string) =>
+    Promise.race([
+      promesa,
+      new Promise<never>((_, rechazar) =>
+        setTimeout(() => rechazar(new Error(`${que}: no respondió en ${ms} ms`)), ms),
+      ),
+    ]);
+
+  const esperar = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
+
+  const verificacionesAuditadas = async (sucesoId: string) =>
+    (await entorno.auditados(`sucesos.suceso/${sucesoId}`)).filter((r) => r.accion === "verificar-integridad");
+
+  it("REQ-SUC-010: si el almacén falla con un error que no es 404, el candado se suelta: otra verificación inmediata del mismo suceso no da 409", async () => {
+    const usuario = concesionarioDe("emp-aco-almacen-caido");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    const caido: Almacen = {
+      ...almacenReal(),
+      async leer() {
+        throw new ErrorDeDominio({ codigo: "almacen-caido", titulo: "El almacén no responde", estado: 503 });
+      },
+    };
+    await expect(verificarExpediente({ ...entorno.dependencias, almacen: caido }, usuario, id)).rejects.toMatchObject({
+      estado: 503,
+      codigo: "almacen-caido",
+    });
+    expect((await verificarExpediente(entorno.dependencias, usuario, id)).integro).toBe(true);
+    expect(await verificacionesAuditadas(id)).toHaveLength(1);
+  });
+
+  it("REQ-SUC-010: una verificación cuyo candado venció y retomó otra no audita su resultado (409 verificacion-vencida) ni le suelta el candado a la nueva", async () => {
+    const usuario = concesionarioDe("emp-aco-retomado");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+
+    const a = compuerta();
+    const aLeyendo = compuerta();
+    const lentaA = almacenQueCuenta({ compuerta: a.abierta, alEntrar: () => aLeyendo.abrir() });
+    const primera = verificarExpediente(
+      {
+        ...entorno.dependencias,
+        almacen: lentaA.almacen,
+        limitesDeEvidencias: { ...LIMITES, vencimientoDeVerificacionMs: 200 },
+      },
+      usuario,
+      id,
+    );
+    primera.catch(() => {});
+    const b = compuerta();
+    try {
+      await aTiempo(aLeyendo.abierta, 3000, "la primera");
+      // El candado de la primera vence mientras lee, y otra verificación lo retoma.
+      await esperar(400);
+      const bLeyendo = compuerta();
+      const lentaB = almacenQueCuenta({ compuerta: b.abierta, alEntrar: () => bLeyendo.abrir() });
+      const segunda = verificarExpediente({ ...entorno.dependencias, almacen: lentaB.almacen }, CNRT, id);
+      segunda.catch(() => {});
+      await aTiempo(bLeyendo.abierta, 3000, "la segunda");
+
+      a.abrir();
+      await expect(primera).rejects.toMatchObject({ estado: 409, codigo: "verificacion-vencida" });
+      // La primera no le soltó el candado a la segunda, que sigue leyendo.
+      await expect(verificarExpediente(entorno.dependencias, usuario, id)).rejects.toMatchObject({
+        estado: 409,
+        codigo: "verificacion-en-curso",
+      });
+      b.abrir();
+      expect((await segunda).integro).toBe(true);
+    } finally {
+      a.abrir();
+      b.abrir();
+    }
+    // Solo la segunda, que terminó con el candado, quedó en la auditoría.
+    expect(await verificacionesAuditadas(id)).toEqual([
+      expect.objectContaining({ actor: expect.stringMatching(/cnrt/i) }),
+    ]);
+  }, 15_000);
+
+  it("REQ-SUC-010: la verificación renueva el candado mientras lee: una lectura más larga que el vencimiento no lo pierde", async () => {
+    const usuario = concesionarioDe("emp-aco-renueva");
+    const id = await suceso(usuario);
+    for (let i = 0; i < LIMITES.archivosPorVerificacion; i++) await ok(cargar(usuario, id), 201);
+    const real = almacenReal();
+    const lento: Almacen = {
+      ...real,
+      async leer(referencia) {
+        await esperar(250);
+        return real.leer(referencia);
+      },
+    };
+    const verificacion = verificarExpediente(
+      {
+        ...entorno.dependencias,
+        almacen: lento,
+        limitesDeEvidencias: { ...LIMITES, vencimientoDeVerificacionMs: 400 },
+      },
+      usuario,
+      id,
+    );
+    verificacion.catch(() => {});
+    // Pasado el vencimiento, la verificación sigue leyendo y el candado sigue siendo suyo.
+    await esperar(550);
+    await expect(verificarExpediente(entorno.dependencias, CNRT, id)).rejects.toMatchObject({
+      estado: 409,
+      codigo: "verificacion-en-curso",
+    });
+    expect((await verificacion).integro).toBe(true);
+    expect(await verificacionesAuditadas(id)).toHaveLength(1);
+  }, 15_000);
+
+  it("REQ-SUC-010: la auditoría de la verificación queda siempre: con más no íntegros de los que entran, resume con conteos y los primeros ids, marcada como truncada", async () => {
+    const usuario = concesionarioDe("emp-aco-muchas-faltan");
+    const id = await suceso(usuario);
+    const FALTANTES = 3000;
+    await sql`
+      insert into sucesos.evidencias_del_suceso (id, suceso_id, clave, version_archivo, huella, tipo, tamano, autor,
+        capturada_en, origen_de_captura, cargada_por, conservar_hasta)
+      select 'evi_' || gen_random_uuid(), ${id}, 'sucesos/' || ${id} || '/perdidas/' || g, 'v1', repeat('0', 64),
+        'image/png', 1, 'dispositivo:camara-12', now(), 'declarada', ${`usuario:${usuario.id}`}, '2099-12-31'
+      from generate_series(1, ${FALTANTES}::int) g`.execute(entorno.db);
+    const vacio: Almacen = {
+      ...almacenReal(),
+      async leer() {
+        throw new ErrorDeDominio({ codigo: "archivo-no-encontrado", titulo: "No está", estado: 404 });
+      },
+    };
+    const verificacion = await verificarExpediente(
+      {
+        ...entorno.dependencias,
+        almacen: vacio,
+        limitesDeEvidencias: { ...LIMITES, archivosPorVerificacion: FALTANTES, bytesPorVerificacion: FALTANTES },
+      },
+      usuario,
+      id,
+    );
+    expect(verificacion.integro).toBe(false);
+    expect(verificacion.evidencias).toHaveLength(FALTANTES);
+
+    const { rows } = await sql<{ despues: string }>`
+      select despues::text from auditoria.registro
+      where recurso = ${`sucesos.suceso/${id}`} and accion = 'verificar-integridad'`.execute(entorno.db);
+    expect(rows).toHaveLength(1);
+    const despues = JSON.parse(rows[0]?.despues ?? "{}");
+    expect(despues).toMatchObject({
+      integro: false,
+      evidencias: FALTANTES,
+      versiones: 0,
+      cantidadDeNoIntegras: FALTANTES,
+      noIntegrasPorEstado: { faltante: FALTANTES },
+      noIntegrasTruncada: true,
+    });
+    expect(despues.noIntegras.length).toBeGreaterThan(0);
+    expect(despues.noIntegras.length).toBeLessThan(FALTANTES);
+    // Los primeros, en el orden de la verificación.
+    expect(despues.noIntegras.slice(0, 3)).toEqual(
+      verificacion.evidencias.slice(0, 3).map(({ id: evidenciaId }) => ({ id: evidenciaId, estado: "faltante" })),
+    );
+  }, 30_000);
+
+  it("REQ-SUC-010: el tope de verificaciones en curso también es por usuario: uno solo no acapara los cupos del proceso (429)", async () => {
+    const usuario = concesionarioDe("emp-aco-por-usuario");
+    const otraEmpresa = concesionarioDe("emp-aco-por-usuario-otra");
+    const uno = await suceso(usuario);
+    const dos = await suceso(usuario);
+    const tres = await suceso(otraEmpresa);
+    for (const [quien, id] of [
+      [usuario, uno],
+      [usuario, dos],
+      [otraEmpresa, tres],
+    ] as const) {
+      await ok(cargar(quien, id), 201);
+    }
+
+    const { abierta, abrir } = compuerta();
+    const leyendo = compuerta();
+    const bloqueado = almacenQueCuenta({ compuerta: abierta, alEntrar: () => leyendo.abrir() });
+    const limites = { ...LIMITES, verificacionesSimultaneas: 3, verificacionesPorUsuario: 1 };
+    const deps: DependenciasDeSucesos = {
+      ...entorno.dependencias,
+      almacen: bloqueado.almacen,
+      limitesDeEvidencias: limites,
+    };
+    const conAlmacenReal: DependenciasDeSucesos = { ...entorno.dependencias, limitesDeEvidencias: limites };
+    const primera = verificarExpediente(deps, usuario, uno);
+    primera.catch(() => {});
+    try {
+      await aTiempo(leyendo.abierta, 3000, "la primera");
+      await expect(
+        aTiempo(verificarExpediente(conAlmacenReal, usuario, dos), 3000, "la segunda"),
+      ).rejects.toMatchObject({ estado: 429, codigo: "demasiadas-verificaciones" });
+      // Otro usuario, con cupo en el proceso, sigue.
+      expect((await aTiempo(verificarExpediente(conAlmacenReal, otraEmpresa, tres), 3000, "la de otro")).integro).toBe(
+        true,
+      );
+    } finally {
+      abrir();
+    }
+    expect((await primera).integro).toBe(true);
+    expect((await verificarExpediente(conAlmacenReal, usuario, dos)).integro).toBe(true);
+  }, 15_000);
+
+  it("REQ-SUC-010: el tope de bytes cuenta cada versión de documento con archivo con el tamaño máximo de archivo: 422 sin leer", async () => {
+    const usuario = concesionarioDe("emp-aco-bytes-documentos");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    const documento = `doc_${randomUUID()}`;
+    await sql`
+      insert into sucesos.documentos_del_suceso (id, suceso_id, tipo, conservar_hasta, registrado_por)
+      values (${documento}, ${id}, 'relevamiento', '2099-12-31', 'usuario:prueba')`.execute(entorno.db);
+    await sql`
+      insert into sucesos.versiones_de_documento (id, suceso_id, documento_id, numero, huella, archivo_clave,
+        archivo_version, conservar_hasta, registrado_por)
+      values (${`ver_${randomUUID()}`}, ${id}, ${documento}, 1, repeat('0', 64),
+        ${`sucesos/${id}/documentos/${documento}.pdf`}, 'v1', '2099-12-31', 'usuario:prueba')`.execute(entorno.db);
+
+    // Dos archivos (dentro del tope de archivos) y las evidencias suman menos que el tope de bytes, pero la versión no
+    // tiene tamaño guardado y cuenta como el máximo de un archivo.
+    const contador = almacenQueCuenta();
+    await expect(
+      verificarExpediente({ ...entorno.dependencias, almacen: contador.almacen }, usuario, id),
+    ).rejects.toMatchObject({ estado: 422, codigo: "verificacion-excede-tope" });
+    expect(contador.lecturas.total).toBe(0);
+  });
+
+  it("REQ-SUC-010: GET /sucesos/:id/evidencias con un despuesDe que no existe o es de otro suceso responde 400 con su código", async () => {
+    const usuario = concesionarioDe("emp-aco-cursor");
+    const id = await suceso(usuario);
+    const otro = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    const ajena = await ok(cargar(usuario, otro, { capturadaEn: "2027-07-06T10:00:00-03:00" }), 201);
+
+    for (const despuesDe of [ajena.id, "evi_00000000-0000-4000-8000-000000000000"]) {
+      const r = await pedir(CNRT, "GET", `/sucesos/${id}/evidencias?limite=2&despuesDe=${despuesDe}`);
+      expect(r.statusCode, r.body).toBe(400);
+      expect(r.json().codigo).toBe("cursor-invalido");
+    }
   });
 });
 

@@ -89,7 +89,8 @@ export function rutasDeEvidencias(app: FastifyInstance, dependencias: Dependenci
       schema: {
         summary: "Las evidencias del suceso, por hora de captura, de a una página",
         description:
-          "Pagina con `limite` (50 por omisión, hasta 200) y `despuesDe` (el id de la última de la página anterior). " +
+          "Pagina con `limite` (50 por omisión, hasta 200) y `despuesDe` (el id de la última de la página anterior; " +
+          "400 `cursor-invalido` si no es una evidencia de este suceso). " +
           "`siguiente` viene solo si hay otra página.",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
@@ -153,8 +154,8 @@ export function rutasDeEvidencias(app: FastifyInstance, dependencias: Dependenci
           "documentos (y la compara con la de sus firmas). Marca cada una íntegra, alterada o faltante y queda en la " +
           "auditoría. Los documentos van sin huella. Lee de a un archivo, con un tope de archivos y de bytes (422 " +
           "`verificacion-excede-tope`, controlado antes de leer), una sola verificación por suceso a la vez (409 " +
-          "`verificacion-en-curso`) y un tope de verificaciones simultáneas por servidor (429 " +
-          "`demasiadas-verificaciones`).",
+          "`verificacion-en-curso`; `verificacion-vencida` si perdió el candado antes de terminar) y un tope de " +
+          "verificaciones simultáneas por servidor y por usuario (429 `demasiadas-verificaciones`).",
         tags: TAGS_DE_EVIDENCIAS,
         params: parametroId,
         response: { 200: verificacionDelExpediente, ...erroresDeVerificacion },
