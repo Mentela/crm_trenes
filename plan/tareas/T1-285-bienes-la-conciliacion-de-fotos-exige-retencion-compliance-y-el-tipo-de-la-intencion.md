@@ -3,7 +3,7 @@ id: T1-285
 titulo: Bienes: la conciliación de fotos no da por guardado un objeto sin retención COMPLIANCE suficiente ni con otro tipo que el de la intención
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-206, T1-283]
 requisitos: [REQ-BIE-005]
 requiere_humano: true
@@ -45,3 +45,13 @@ En `origin/desarrollo` (`139e0eb`, la #294 integrada; el código de bienes es el
 - Ajustada el 2026-12-15 por [T1-301](T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md) (revisión independiente de la PR #311): la mínima sale de `retencionMinimaDesde`, que T1-283 integró (`13be20a`); la cita «`almacen.ts`, líneas 112 a 114» ya no correspondía y pasó a citar el símbolo; la documentación de `@crm/archivos` va en T1-305.
 - Toca el mismo archivo de test que [T1-284](T1-284-bienes-test-del-informe-inicial-cerrado-en-la-conciliacion-de-fotos.md): no dependen entre sí, pero conviene tomarlas en serie.
 - **Nombre exacto de la tolerancia (ajustada el 2026-12-15 por [T1-320](T1-320-plan-limite-del-ancla-y-seguimiento-de-la-pr-325.md), seguimiento de la PR #325):** la constante se llama exactamente `TOLERANCIA_DE_LA_RETENCION_MS`, porque desde la #325 (T1-305) la cita por ese nombre la documentación de `plataforma/archivos` (`SPEC.md` y el JSDoc de `retencionMinimaDesde` en `src/almacen.ts`). Si hiciera falta otro nombre, la documentación de `@crm/archivos` la corrige otra tarea de ese módulo; esta no la toca.
+- **Hecha el 2026-12-15 (agente autónomo):**
+  - Plan: función pura de la retención en `src/dominio/`, el caso de uso exige retención y tipo antes de devolver `esta` (después del recálculo de la huella, así un objeto con otro contenido sigue dando `otra-huella`), motivos fijos en la auditoría, la fábrica de la tarea exige `retencionMinimaDesde`.
+  - `modulos/bienes/src/dominio/retencionDeLaFoto.ts`: `TOLERANCIA_DE_LA_RETENCION_MS` (10 min, con su porqué) y `retencionSuficiente(encontrada, minimaExigida)`: COMPLIANCE y `bloqueadoHasta >= minimaExigida - tolerancia`. Tests unitarios en el borde (`retencionDeLaFoto.test.ts`) con la `retencionMinimaDesde` real de `crearAlmacen` (pura, sin red).
+  - `conciliacionDeFotos.ts`: la mínima es `almacen.retencionMinimaDesde(modificadoEn)` (no `registrada_en` ni `ARCHIVOS_RETENCION_DIAS`); la pendiente trae `tipo` de `fotos_de_observacion`; hallazgos nuevos `sin-retencion-compliance` (auditoría con `retencion: { modo, bloqueadoHasta, modificadoEn, minimaExigida }` y la versión) y `otro-tipo` (`tipos: { intencion, encontrado }` y la versión), los dos `fallida`. Tipo nuevo `AlmacenDeLaConciliacionDeFotos` (`AlmacenConConsulta` + `retencionMinimaDesde`); `AlmacenConConsulta` queda igual para la conciliación de los PDF del acta.
+  - `worker.ts`: `crearTareaDeConciliarFotos` falla al armarse si el almacén no trae `retencionMinimaDesde` (la de los PDF del acta no cambia).
+  - `s3Directo.test-utils.ts`: `escribirDirecto` admite `bloqueo` (modo y fecha de retención).
+  - Tests de integración nuevos en `conciliacionDeFotos.test.ts` (PostgreSQL y MinIO reales): sin retención, GOVERNANCE y COMPLIANCE de 1 h quedan `fallida` con `sin-retencion-compliance`; COMPLIANCE hasta 1 día − 5 min queda `guardada`; otro `ContentType` queda `fallida` con `otro-tipo`; un 403 al consultar deja la foto `pendiente` con log; la fábrica sin `retencionMinimaDesde` falla. El test «pasa a guardada» (el de la línea 195) y los demás existentes no cambiaron y pasan.
+  - Revisión: hecha por el propio agente contra los roles `revisor-codigo` y `revisor-seguridad` (en esta sesión no hay herramienta para lanzar subagentes); sin hallazgos críticos ni altos. Queda la revisión humana de la PR (`requiere-humano`).
+  - Verificación: los tests nuevos fallan sin el cambio de `conciliacionDeFotos.ts` (comprobado) y pasan con él; `pnpm verificar` en verde sobre `origin/desarrollo` (`60d08e7`): 463 archivos, 5022 tests. No se tocaron títulos ni asserts de tests existentes.
+  - Fuera de alcance: `crearTareaDeConciliarFotos` todavía no se registra en `apps/worker` (T1-207); cuando se registre, tiene que recibir el almacén de `crearAlmacen` (trae `retencionMinimaDesde`).
