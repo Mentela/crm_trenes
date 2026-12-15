@@ -261,38 +261,45 @@ async function agregarRegistroDeAncla<E>(
   verificado: Avance,
   hueco: HuecoEntreAnclajes | undefined,
 ): Promise<Anclaje> {
-  return await db.transaction().execute(async (trx) => {
-    const { rows: cabezas } = await sql<{ secuencia: string; huella: string }>`
+  // ADR 0020, punto 1 (enmienda del 2026-12-15): READ COMMITTED explícito, no el `default_transaction_isolation` de la
+  // base o del rol. Con la cabeza tomada por `tomar_cabeza()` las escrituras concurrentes no la mueven; en REPEATABLE
+  // READ o SERIALIZABLE, el `tomar_cabeza()` que esperó a otra escritura fallaría por serialización en cada intento.
+  return await db
+    .transaction()
+    .setIsolationLevel("read committed")
+    .execute(async (trx) => {
+      const { rows: cabezas } = await sql<{ secuencia: string; huella: string }>`
       select secuencia, huella from auditoria.tomar_cabeza()`.execute(trx);
-    const avance = { ...verificado };
-    const fallo = (await avanzar(trx, lote, anclajes, avance)) ?? contraElFinal(avance, anclajes, cabezas[0]);
-    if (fallo) rechazar(fallo);
-    // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento. ADR 0021,
-    // punto 4: si el worker pasa el hueco entre anclajes, va junto a la sal, nunca en lo publicado.
-    const sal = randomBytes(32).toString("hex");
-    const { secuencia, huella } = await auditar(trx, {
-      actor: ACTOR_DEL_ANCLA,
-      accion: "anclar",
-      recurso: `auditoria.ancla/${avance.esperada - 1}`,
-      antes: null,
-      despues: hueco
-        ? { sal, hueco: { ultimoAnclajeEn: hueco.ultimoAnclajeEn.toISOString(), periodos: hueco.periodos } }
-        : { sal },
+      const avance = { ...verificado };
+      const fallo = (await avanzar(trx, lote, anclajes, avance)) ?? contraElFinal(avance, anclajes, cabezas[0]);
+      if (fallo) rechazar(fallo);
+      // ADR 0020, punto 1.2: el registro de ancla lleva la sal y nada más; la sal no va a ningún log ni evento.
+      // ADR 0021, punto 4: si el worker pasa el hueco entre anclajes, va junto a la sal, nunca en lo publicado.
+      const sal = randomBytes(32).toString("hex");
+      const { secuencia, huella } = await auditar(trx, {
+        actor: ACTOR_DEL_ANCLA,
+        accion: "anclar",
+        recurso: `auditoria.ancla/${avance.esperada - 1}`,
+        antes: null,
+        despues: hueco
+          ? { sal, hueco: { ultimoAnclajeEn: hueco.ultimoAnclajeEn.toISOString(), periodos: hueco.periodos } }
+          : { sal },
+      });
+      return { secuencia, huella };
     });
-    return { secuencia, huella };
-  });
 }
 
 /**
  * Ancla la cadena fuera de la base (ADR 0020, opción C; Ley 25.326, art. 4 y 5; técnico 9.1.4 y 9.2.5):
  *
  * 1. verifica la cadena (contra los anclajes anteriores, si se pasan) en dos pasos: el recorrido largo en una foto
- *    REPEATABLE READ de solo lectura, sin frenar a las escrituras auditadas; después, en una transacción corta que
- *    toma la cabeza con `tomar_cabeza()`, la cola confirmada mientras tanto y el final contra la cabeza. En esa misma
- *    transacción agrega el **registro de ancla** (`ACTOR_DEL_ANCLA`, `anclar`, `auditoria.ancla/<secuencia
- *    verificada>`, `despues` `{ sal }` con 32 bytes aleatorios). Si la cadena no verifica, no escribe ni publica y
- *    lanza: anclar una cadena rota la legitimaría. Corre con `crm_app` (no lee `auditoria.cabeza`, ADR 0011). Un
- *    error de serialización o un interbloqueo reintenta la transacción corta, con espera y jitter;
+ *    REPEATABLE READ de solo lectura, sin frenar a las escrituras auditadas; después, en una transacción corta READ
+ *    COMMITTED que toma la cabeza con `tomar_cabeza()`, la cola confirmada mientras tanto y el final contra la
+ *    cabeza. En esa misma transacción agrega el **registro de ancla** (`ACTOR_DEL_ANCLA`, `anclar`,
+ *    `auditoria.ancla/<secuencia verificada>`, `despues` `{ sal }` con 32 bytes aleatorios). Si la cadena no
+ *    verifica, no escribe ni publica y lanza: anclar una cadena rota la legitimaría. Corre con `crm_app` (no lee
+ *    `auditoria.cabeza`, ADR 0011). Un error de serialización o un interbloqueo reintenta la transacción corta, con
+ *    espera y jitter;
  * 2. **después de confirmar**, publica con `publicar` exactamente `{ secuencia, huella }` de ese registro, que es la
  *    cabeza: el ancla no dice cuántos registros depurados hay al final, y su huella no se recalcula sin la sal.
  *    Publicar antes dejaría, si la transacción fallara, el ancla de un registro que no existe. Si `publicar` falla,
