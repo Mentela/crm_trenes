@@ -324,8 +324,21 @@ describe("anclarCabeza: transacción, publicación y reintentos (ADR 0020, punto
     const base = await baseMigrada();
     await comun(base.db, "abierto");
     const intentos = await fallarElRegistroDeAncla(base, "40001", 2);
+    // Las transacciones que abre el ancla, por su aislamiento: la foto (REPEATABLE READ) se saca una vez y lo que se
+    // reintenta es solo la transacción corta (READ COMMITTED). Si la foto se repitiera, habría una por intento.
+    const transacciones = Object.getPrototypeOf(base.db.transaction()) as {
+      setIsolationLevel: (nivel: string) => unknown;
+    };
+    const aislamientos = vi.spyOn(transacciones, "setIsolationLevel");
     const { anclaje, publicados } = await anclar(base.db);
     expect(await intentos()).toBe(3);
+    expect(aislamientos.mock.calls.map(([nivel]) => nivel)).toEqual([
+      "repeatable read",
+      "read committed",
+      "read committed",
+      "read committed",
+    ]);
+    aislamientos.mockRestore();
     expect(publicados).toEqual([anclaje]);
     expect(anclaje.secuencia).toBe(2);
     expect(await verificarCadena(base.db, { anclajes: [anclaje] })).toMatchObject({ integra: true, registros: 2 });
@@ -469,7 +482,8 @@ function enSegundoPlano(ancla: Promise<Anclaje>) {
   return { terminada, desenlace: () => desenlace };
 }
 
-type Bloqueada = { pid: number; usuario: string; espera: string | null; consulta: string };
+/** `inicio` es el `xact_start` de la sesión frenada: identifica la transacción que espera, no solo la conexión. */
+type Bloqueada = { pid: number; inicio: string; usuario: string; espera: string | null; consulta: string };
 
 /**
  * Espera, consultando el catálogo y sin dormir un tiempo fijo, a que alguna sesión quede frenada por `pid` (la
@@ -478,7 +492,8 @@ type Bloqueada = { pid: number; usuario: string; espera: string | null; consulta
 async function sesionesFrenadasPor(base: BaseDePrueba, pid: number, termino: () => boolean): Promise<Bloqueada[]> {
   for (let vuelta = 0; vuelta < 2000; vuelta++) {
     const { rows } = await base.pool.query<Bloqueada>(
-      `select pid, usename as usuario, wait_event_type as espera, query as consulta from pg_stat_activity
+      `select pid, xact_start::text as inicio, usename as usuario, wait_event_type as espera, query as consulta
+         from pg_stat_activity
         where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
       [pid],
     );
@@ -630,6 +645,10 @@ describe("anclarCabeza: la cola confirmada entre la foto y tomar_cabeza() (ADR 0
     // vuelve a tomar la versión nueva de la fila al liberarse, y la ronda siguiente puede ganarle esa toma. Cada ronda
     // que lo frenó agregó un registro antes del de ancla, y el ancla los verificó a todos.
     expect(frenadas.length).toBeGreaterThanOrEqual(1);
+    // Y ancló en un solo intento: todas las frenadas son la misma sesión y la misma transacción (mismo `xact_start`).
+    // Sin READ COMMITTED, cada frenada terminaría en un error de serialización y en un reintento, con otra transacción.
+    const sesiones = new Set(frenadas.flat().map((f) => `${f.pid} ${f.inicio}`));
+    expect(sesiones.size).toBe(1);
     const secuencia = 1 + frenadas.length + 1;
     expect(publicados).toHaveLength(1);
     expect(publicados[0]?.secuencia).toBe(secuencia);
