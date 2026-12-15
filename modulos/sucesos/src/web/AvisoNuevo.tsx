@@ -746,13 +746,13 @@ function Resultado({
   );
 }
 
+const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
+
 /**
  * Por qué no pasó a informado y qué se puede hacer (T1-105). Solo se ofrece «Reintentar» cuando reenviar puede servir:
  * tras un 409 (relee antes) o cuando no se pudo confirmar (verifica antes). Un 422, un rechazo o un cambio de otra
  * persona no se arreglan reenviando: se muestran y se lleva al suceso.
  */
-const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
-
 function FallaDelInforme({
   suceso,
   falla,
