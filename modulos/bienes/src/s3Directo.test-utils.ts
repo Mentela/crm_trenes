@@ -1,6 +1,6 @@
 // Escrituras directas en el S3 de prueba, salteando `subir` del almacén (T1-206): lo que puede hacer alguien con
-// credenciales del bucket (Notas de T1-205, «Límites conocidos»). Un objeto con otro contenido o con un metadato
-// `sha256` falso o ausente, y una marca de borrado (`DeleteObject` sin `VersionId`). El módulo no depende del SDK de
+// credenciales del bucket (Notas de T1-205, «Límites conocidos»). Un objeto con otro contenido, con un metadato
+// `sha256` falso o ausente, con otro tipo o con otra retención (T1-285), y una marca de borrado (`DeleteObject` sin `VersionId`). El módulo no depende del SDK de
 // S3 (solo de `@crm/archivos`), así que los pedidos se firman acá con SigV4, contra el MinIO real (ADR 0006).
 import { createHash, createHmac } from "node:crypto";
 
@@ -68,19 +68,28 @@ async function pedir(
 }
 
 /**
- * Escribe `contenido` en `clave` sin pasar por `subir`: con el metadato `sha256` que se le pase (o sin él). Devuelve la
- * versión que dio S3.
+ * Escribe `contenido` en `clave` sin pasar por `subir`: con el metadato `sha256` que se le pase (o sin él) y, con
+ * `bloqueo`, con esa retención (T1-285; sin él, la versión queda sin retención: el bucket no tiene una por omisión).
+ * Devuelve la versión que dio S3.
  */
 export async function escribirDirecto(
   s3: S3Directo,
   clave: string,
   contenido: Uint8Array,
-  opciones: { tipo?: string; sha256?: string } = {},
+  opciones: { tipo?: string; sha256?: string; bloqueo?: { modo: "COMPLIANCE" | "GOVERNANCE"; hasta: Date } } = {},
 ): Promise<string> {
+  const { bloqueo } = opciones;
   const respuesta = await pedir(s3, "PUT", clave, contenido, {
     "content-type": opciones.tipo ?? "image/jpeg",
     "content-md5": createHash("md5").update(contenido).digest("base64"),
     ...(opciones.sha256 === undefined ? {} : { "x-amz-meta-sha256": opciones.sha256 }),
+    ...(bloqueo
+      ? {
+          "x-amz-object-lock-mode": bloqueo.modo,
+          // S3 guarda la fecha al segundo.
+          "x-amz-object-lock-retain-until-date": bloqueo.hasta.toISOString().replace(/\.\d{3}Z$/, "Z"),
+        }
+      : {}),
   });
   if (!respuesta.ok) throw new Error(`PUT directo de ${clave}: ${respuesta.status} ${await respuesta.text()}`);
   return respuesta.headers.get("x-amz-version-id") ?? "";
