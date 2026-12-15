@@ -495,3 +495,14 @@ export const gravedadesDe = (clase: "" | Clase) =>
 export type RamalesPorLinea = {
   lineas: { codigo: string; nombre: string; ramales: { id: string; nombre: string }[] }[];
 };
+
+/**
+ * Cómo se nombra el ramal del suceso en pantalla (REQ-SUC-001: la ubicación es por ramal y km): con su nombre del
+ * catálogo de la red y no con su id. Si el catálogo ya lo nombra «Ramal …», no se repite. Si el ramal no está entre los
+ * que ve el usuario, se muestra el id y se aclara por qué (T1-131).
+ */
+export function nombreDelRamal(lineas: RamalesPorLinea["lineas"], id: string): string {
+  const ramal = lineas.flatMap((l) => l.ramales).find((r) => r.id === id);
+  if (!ramal) return `Ramal con id ${id} (no figura entre los ramales de tu alcance)`;
+  return /^ramal\s/i.test(ramal.nombre) ? ramal.nombre : `Ramal ${ramal.nombre}`;
+}

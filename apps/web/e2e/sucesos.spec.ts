@@ -139,7 +139,7 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   const resultado = page.getByRole("region", { name: "Suceso registrado" });
   await expect(resultado.getByRole("heading", { name: "Suceso registrado" })).toBeFocused();
   await expect(resultado).toContainText("BEL-2026-0001");
-  await expect(resultado).toContainText("Ramal c3, km 12,400");
+  await expect(resultado).toContainText("Ramal C3, km 12,400");
   await expect(resultado).toContainText("Registrado");
   await expect(resultado).toContainText("Para informarlo faltan 9 datos de los once:");
   await expect(resultado.getByRole("listitem")).toHaveText(FALTANTES);
