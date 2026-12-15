@@ -590,6 +590,26 @@ describe("arrollamientos", () => {
     }
   });
 
+  it("REQ-SUC-026: las rutas del arrollamiento responden con `cache-control: no-store`, con el rol reservado o sin él (Ley 25.326)", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    await alta(usuario, arrollamiento("L-9229", { horaSuceso: "2027-05-05T08:00:00-03:00" }));
+    const nuevo = await alta(usuario, arrollamiento(null));
+    await completarLegajo(nuevo.id, "L-9229");
+
+    const registrado = await pedir(RESERVADO, "POST", `/sucesos/${nuevo.id}/arrollamiento`);
+    expect(registrado.statusCode, registrado.body).toBe(201);
+    expect(registrado.headers["cache-control"]).toBe("no-store");
+    const id = registrado.json().id;
+
+    for (const lector of [RESERVADO, usuario]) {
+      for (const ruta of [`/sucesos/${nuevo.id}/arrollamiento`, `/sucesos/arrollamientos/${id}`]) {
+        const leido = await pedir(lector, "GET", ruta);
+        expect(leido.statusCode, leido.body).toBe(200);
+        expect(leido.headers["cache-control"], ruta).toBe("no-store");
+      }
+    }
+  });
+
   it("REQ-SUC-026: el historial usa el índice parcial de los conductores (solo cuenta el legajo del conductor)", async () => {
     const usuario = concesionarioDe(CONCESIONARIA);
     // El mismo legajo como jefe de tren de un arrollamiento ajeno no es el mismo conductor.
