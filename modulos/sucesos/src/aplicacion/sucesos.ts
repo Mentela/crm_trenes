@@ -84,6 +84,13 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
    * evidencias no se cargan ni se verifican (503).
    */
   almacen?: Almacen;
+  /**
+   * Bytes de un archivo de evidencia (T1-129): acota el cuerpo de las rutas que cargan evidencias y la carga misma. La
+   * API le pasa `configuracion.archivos.tamanoMaximo` (T1-136); sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
+   */
+  tamanoMaximoDeArchivo?: number;
+  /** Límites de carga y de verificación de evidencias (T1-129); por omisión, `LIMITES_DE_EVIDENCIAS`. */
+  limitesDeEvidencias?: Partial<import("./evidencias.ts").LimitesDeEvidencias>;
 };
 
 /** Conductor o jefe de tren: dato reservado, con nombre o legajo. */

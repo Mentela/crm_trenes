@@ -501,7 +501,11 @@ export type DatosMedidaRegistrada = Recurso & {
   medidaId: string;
   origen: OrigenDeMedida;
   autoridad: string | null;
-  responsable: string;
+  /**
+   * Solo si es un cargo del catálogo de `@crm/identidad` (código o nombre exacto; `responsableParaEventos`, T1-129):
+   * nunca el nombre de una persona (Ley 25.326). Si no lo es, el evento no trae el campo.
+   */
+  responsable?: string;
   /** `AAAA-MM-DD`. */
   vence: string;
   informeId: string | null;
@@ -519,7 +523,8 @@ export type DatosMedidaActualizada = Recurso & {
 export type DatosAlertaDeMedida = Recurso & {
   medidaId: string;
   origen: OrigenDeMedida;
-  responsable: string;
+  /** Como en `sucesos.medida-registrada`: solo si es un cargo del catálogo (T1-129). */
+  responsable?: string;
   /** `AAAA-MM-DD`. */
   vence: string;
   avisadaEn: string;
