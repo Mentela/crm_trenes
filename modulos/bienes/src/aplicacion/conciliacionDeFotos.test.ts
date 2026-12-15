@@ -511,6 +511,29 @@ describe("la retención COMPLIANCE y el tipo del objeto antes de asentar la foto
     expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
   });
 
+  it("REQ-BIE-005: un objeto escrito directo en COMPLIANCE hasta un día menos 15 min (apenas fuera de la tolerancia) queda fallida con sin-retencion-compliance, no guardada", async () => {
+    const { observacionId, foto: antes, contenido } = await pendiente("compliance-fuera-de-tolerancia", "caida");
+    await escribirDirecto(directo(), antes.clave, contenido, {
+      sha256: antes.huella,
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + DIA - 15 * MINUTO) },
+    });
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(resultado.guardadas).not.toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([
+      expect.objectContaining({
+        accion: "marcar-foto-fallida",
+        despues: {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "sin-retencion-compliance",
+          ...(await retencionEncontrada(antes.clave)),
+        },
+      }),
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
   it("REQ-BIE-005: un objeto escrito directo con el contenido correcto, retenido en COMPLIANCE y otro ContentType queda fallida con otro-tipo", async () => {
     const { observacionId, foto: antes, contenido } = await pendiente("otro-tipo", "caida");
     const version = await escribirDirecto(directo(), antes.clave, contenido, {
@@ -758,6 +781,40 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
     expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
     expect(await ampliaciones(observacionId)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005: una foto que encuentra el candado de la línea tomado se reintenta en la misma corrida: si el candado se suelta enseguida, la corrida la concilia en vez de dejarla para la próxima", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-breve", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 242 },
+    });
+    let soltar: () => void = () => {};
+    const suelto = new Promise<void>((resolver) => {
+      soltar = resolver;
+    });
+    let tomado: () => void = () => {};
+    const candadoTomado = new Promise<void>((resolver) => {
+      tomado = resolver;
+    });
+    const otra = entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      tomado();
+      await suelto;
+    });
+    await candadoTomado;
+    const corrida = conciliar();
+    // Se suelta el candado apenas la corrida consultó el almacén por la foto (ya lo encontró tomado o está por hacerlo).
+    while (!consultadas.includes(antes.clave)) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    soltar();
+    await otra;
+    const resultado = await corrida;
+    expect(resultado.guardadas).toContain(antes.id);
+    expect(resultado.pendientes).not.toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
   });
 });
 

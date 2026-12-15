@@ -21,6 +21,11 @@
 // pisa un reintento en curso de T1-204 ni otra corrida, y una pendiente cuyo reintento acaba de empezar no tiene la
 // antigüedad. La fila queda bloqueada mientras se consulta el almacén; la escritura, la auditoría y el evento van en esa
 // misma transacción (outbox, ADR 0003).
+//
+// Una foto que encuentra tomado el candado del informe de su línea (otra corrida está asentando una foto de la misma
+// línea) no queda vista: se reintenta en la misma corrida, tras una espera corta, hasta `RONDAS_CON_EL_CANDADO_OCUPADO`
+// veces. Si se diera por vista, la otra corrida podía saltearla por `skip locked` mientras esta todavía la tenía
+// bloqueada, y ninguna de las dos la conciliaba hasta la hora siguiente (revisión de la PR #346).
 import type { Almacen, AlmacenS3, ArchivoConsultado } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
@@ -52,6 +57,14 @@ export const ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS = 60 * 60 * 1000;
 
 /** Cuántas fotos concilia una corrida como mucho: el resto queda para la próxima (la tarea corre cada hora). */
 export const LOTE_DE_LA_CONCILIACION = 500;
+
+/**
+ * Cuántas veces reintenta una corrida las fotos que encontraron ocupado el candado de su línea, y la espera antes de
+ * cada ronda (crece con la ronda). El candado lo tiene una transacción de una sola foto, así que se suelta enseguida;
+ * si sigue tomado después de las rondas, la foto queda pendiente para la próxima corrida.
+ */
+export const RONDAS_CON_EL_CANDADO_OCUPADO = 3;
+const ESPERA_POR_RONDA_MS = 100;
 
 /** El almacén con `consultar`, que en el puerto de `@crm/archivos` es opcional. */
 export type AlmacenConConsulta = Almacen & Pick<AlmacenS3, "consultar">;
@@ -144,6 +157,12 @@ async function buscarEnElAlmacen(almacen: AlmacenDeLaConciliacionDeFotos, foto: 
   }
   // La mínima se cuenta desde el `LastModified` de S3 (`modificadoEn`), no desde `registrada_en`: es el reloj con que S3
   // hace cumplir el bloqueo y quien escribe directo no lo elige (T1-285).
+  // Ojo: la retención es la del almacén de ESTE proceso (`ARCHIVOS_RETENCION_DIAS` del worker), no la que usó la API al
+  // subir. Si el worker tiene más días que la API, o se suben los días con fotos pendientes en vuelo, una foto subida
+  // legítimamente por `subir` queda `fallida` (estado final) con `sin-retencion-compliance`; el archivo sigue retenido
+  // en el bucket, no se pierde, pero la foto no se asienta. Por eso `ARCHIVOS_RETENCION_DIAS` tiene que ser igual en la
+  // API y en el worker, y no se sube mientras haya fotos `pendiente` (bajarlo no tiene este efecto). Revisión de la
+  // PR #346.
   const minimaExigida = almacen.retencionMinimaDesde(consultado.modificadoEn);
   if (!retencionSuficiente(consultado, minimaExigida)) {
     return {
@@ -283,7 +302,7 @@ async function conciliarUna(
   trx: Trx,
   deps: DependenciasDeLaConciliacion,
   foto: Pendiente,
-): Promise<"guardada" | "fallida" | "pendiente"> {
+): Promise<"guardada" | "fallida" | "pendiente" | "ocupada"> {
   const hallazgo = await buscarEnElAlmacen(deps.almacen, foto);
   switch (hallazgo.tipo) {
     case "error": {
@@ -329,7 +348,7 @@ async function conciliarUna(
       return "fallida";
     case "esta": {
       const motivo = await motivoParaNoAsentar(trx, foto);
-      if (motivo === "ocupado") return "pendiente";
+      if (motivo === "ocupado") return "ocupada";
       if (motivo !== null) {
         // Contrato 6.3.5: cerrado el informe no se asienta nada nuevo.
         await marcarFallida(trx, foto, { motivo, version: hallazgo.version });
@@ -351,18 +370,36 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const limite = new Date(ahora.getTime() - ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS);
   const lote = deps.lote ?? LOTE_DE_LA_CONCILIACION;
   const resultado: ResultadoDeLaConciliacion = { guardadas: [], fallidas: [], pendientes: [] };
+  /** Las que ya tienen resultado en esta corrida. */
   const vistas = new Set<string>();
-  while (vistas.size < lote && !deps.senal?.aborted) {
+  /** Las que encontraron el candado de su línea ocupado en esta ronda: se reintentan en la próxima. */
+  const ocupadas = new Set<string>();
+  let ronda = 0;
+  while (vistas.size + ocupadas.size < lote && !deps.senal?.aborted) {
+    const excluidas = new Set([...vistas, ...ocupadas]);
     const conciliada = await deps.db.transaction().execute(async (trx) => {
-      const foto = await proximaPendiente(trx, limite, vistas);
+      const foto = await proximaPendiente(trx, limite, excluidas);
       return foto ? { foto, estado: await conciliarUna(trx, deps, foto) } : null;
     });
-    if (!conciliada) break;
-    vistas.add(conciliada.foto.id);
+    if (!conciliada) {
+      if (ocupadas.size === 0 || ronda >= RONDAS_CON_EL_CANDADO_OCUPADO) break;
+      ronda += 1;
+      await new Promise((resolver) => setTimeout(resolver, ESPERA_POR_RONDA_MS * ronda));
+      ocupadas.clear();
+      continue;
+    }
     const { foto, estado } = conciliada;
+    if (estado === "ocupada") {
+      ocupadas.add(foto.id);
+      continue;
+    }
+    ocupadas.delete(foto.id);
+    vistas.add(foto.id);
     if (estado === "guardada") resultado.guardadas.push(foto.id);
     else if (estado === "fallida") resultado.fallidas.push(foto.id);
     else resultado.pendientes.push(foto.id);
   }
+  // Las que siguieron con el candado ocupado quedan para la próxima corrida.
+  resultado.pendientes.push(...ocupadas);
   return resultado;
 }
