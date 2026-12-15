@@ -15,11 +15,12 @@ import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, type Usuario } from "@crm/identidad";
+import { exigir, textoDeCargo, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import {
+  CARGO_DEL_FIRMANTE,
   CARGOS_DEL_OPERADOR,
   DOCUMENTOS_DEL_EXPEDIENTE,
   type Faltante,
@@ -75,7 +76,17 @@ export type DatosDelExpediente = {
 
 export type CambiosDelExpediente = Partial<DatosDelExpediente> & { version: number };
 
-export type FirmaDelDocumento = { id: string; firmante: Firmante; firmadoPor: string; firmadoEn: string };
+export type FirmaDelDocumento = {
+  id: string;
+  firmante: Firmante;
+  firmadoPor: string;
+  /**
+   * El cargo con el que firmó, como lo ocupaba quien firmó (`cargo`, `cargo@linea` o `cargo@linea/ramal`; ADR 0013).
+   * Null solo en las firmas anteriores a T1-91, que no lo comprobaban.
+   */
+  cargoOcupado: string | null;
+  firmadoEn: string;
+};
 
 /** Un documento con su versión vigente. Si es reservado, sin contenido, huella ni motivo. */
 export type DocumentoDelSuceso = {
@@ -316,7 +327,7 @@ async function firmasDe(db: Db | Trx, versiones: readonly string[]) {
   if (!versiones.length) return new Map<string, FirmaDelDocumento[]>();
   const filas = await db
     .selectFrom("sucesos.firmas_de_documento")
-    .select(["id", "version_id", "firmante", "firmado_por", "firmado_en"])
+    .select(["id", "version_id", "firmante", "firmado_por", "cargo_ocupado", "firmado_en"])
     .where("version_id", "in", versiones)
     .orderBy("firmado_en")
     .orderBy("id")
@@ -324,7 +335,13 @@ async function firmasDe(db: Db | Trx, versiones: readonly string[]) {
   const porVersion = new Map<string, FirmaDelDocumento[]>();
   for (const f of filas) {
     const lista = porVersion.get(f.version_id) ?? [];
-    lista.push({ id: f.id, firmante: f.firmante, firmadoPor: f.firmado_por, firmadoEn: iso(f.firmado_en) });
+    lista.push({
+      id: f.id,
+      firmante: f.firmante,
+      firmadoPor: f.firmado_por,
+      cargoOcupado: f.cargo_ocupado,
+      firmadoEn: iso(f.firmado_en),
+    });
     porVersion.set(f.version_id, lista);
   }
   return porVersion;
@@ -949,7 +966,15 @@ export async function corregirDocumento(
 }
 
 const firmaRegistradaDe = (
-  f: { id: string; firmante: Firmante; firmado_por: string; firmado_en: Date; version_id: string; huella: string },
+  f: {
+    id: string;
+    firmante: Firmante;
+    firmado_por: string;
+    cargo_ocupado: string | null;
+    firmado_en: Date;
+    version_id: string;
+    huella: string;
+  },
   d: { id: string; suceso_id: string; reservado: boolean },
   numero: number,
 ): FirmaRegistrada => ({
@@ -961,6 +986,7 @@ const firmaRegistradaDe = (
   firmante: f.firmante,
   huella: d.reservado ? null : f.huella,
   firmadoPor: f.firmado_por,
+  cargoOcupado: f.cargo_ocupado,
   firmadoEn: iso(f.firmado_en),
 });
 
@@ -996,10 +1022,15 @@ export async function firmarDocumento(
       delOperador: true,
     });
     validarFirmante(documento.tipo, entrada.firmante);
-    validarQuienFirma(entrada.firmante, usuario, {
-      empresaDelSuceso: suceso.empresa_id,
-      empresaOperadora: await empresaOperadoraDe(trx, suceso.id),
-    });
+    // ADR 0013: además de la empresa y el rol de base, quien firma ocupa el cargo en la línea y el ramal del suceso.
+    const cargoOcupado = textoDeCargo(
+      validarQuienFirma(entrada.firmante, usuario, {
+        empresaDelSuceso: suceso.empresa_id,
+        empresaOperadora: await empresaOperadoraDe(trx, suceso.id),
+        linea: suceso.linea,
+        ramal: suceso.ramal,
+      }),
+    );
     const vigente = await documentoVigente(trx, documentoId);
     if (vigente.version !== entrada.version) {
       throw new ErrorDeDominio({
@@ -1035,6 +1066,7 @@ export async function firmarDocumento(
             firmante: entrada.firmante,
             huella,
             firmado_por: actorDe(usuario),
+            cargo_ocupado: cargoOcupado,
             firmado_en: ahoraDe(deps),
             conservar_hasta: conservarDe(deps),
           })
@@ -1044,7 +1076,7 @@ export async function firmarDocumento(
     );
     const fila = await trx
       .selectFrom("sucesos.firmas_de_documento")
-      .select(["id", "firmante", "firmado_por", "firmado_en", "version_id", "huella"])
+      .select(["id", "firmante", "firmado_por", "cargo_ocupado", "firmado_en", "version_id", "huella"])
       .where("id", "=", id)
       .executeTakeFirstOrThrow();
     const firma = firmaRegistradaDe(fila, documento, vigente.version);
@@ -1053,11 +1085,24 @@ export async function firmarDocumento(
       accion: "firmar",
       recurso: recursoDeLaFirma(id),
       // De un documento reservado, solo ids: ni siquiera la huella de lo firmado.
-      despues: { ...firma, reservado: documento.reservado, tipo: documento.tipo },
+      // El cargo y quién lo ocupaba al firmar (ADR 0013).
+      despues: {
+        ...firma,
+        cargo: CARGO_DEL_FIRMANTE[entrada.firmante],
+        reservado: documento.reservado,
+        tipo: documento.tipo,
+      },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.documentoFirmado,
-      datos: { ...datosDelDocumento(suceso, vigente), firmaId: id, firmante: entrada.firmante },
+      datos: {
+        ...datosDelDocumento(suceso, vigente),
+        firmaId: id,
+        firmante: entrada.firmante,
+        cargo: CARGO_DEL_FIRMANTE[entrada.firmante],
+        cargoOcupado,
+        firmadoPor: actorDe(usuario),
+      },
     });
     return firma;
   });
@@ -1135,6 +1180,7 @@ export async function leerFirma(deps: DependenciasDelPlan, usuario: Usuario, fir
       "f.id",
       "f.firmante",
       "f.firmado_por",
+      "f.cargo_ocupado",
       "f.firmado_en",
       "f.version_id",
       "f.huella",

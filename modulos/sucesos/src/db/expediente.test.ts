@@ -125,6 +125,7 @@ beforeAll(async () => {
       firmante: "concesionario",
       huella: HUELLA_1,
       firmado_por: "usuario:responsable",
+      cargo_ocupado: "responsable_concesionario",
       conservar_hasta: CONSERVAR,
     })
     .execute();
@@ -262,6 +263,7 @@ describe("cada tabla del expediente cuelga del suceso", () => {
           firmante: "operador",
           huella: HUELLA_1,
           firmado_por: "usuario:operador",
+          cargo_ocupado: "responsable_operador",
           conservar_hasta: CONSERVAR,
         })
         .execute(),
@@ -362,6 +364,7 @@ describe("documentos, versiones y firmas", () => {
           firmante: "operador",
           huella: HUELLA_1,
           firmado_por: "usuario:operador",
+          cargo_ocupado: "responsable_operador",
           conservar_hasta: CONSERVAR,
         })
         .execute(),
@@ -376,6 +379,7 @@ describe("documentos, versiones y firmas", () => {
           firmante: "operador",
           huella: HUELLA_1,
           firmado_por: "usuario:operador",
+          cargo_ocupado: "responsable_operador",
           conservar_hasta: CONSERVAR,
         })
         .execute(),
@@ -395,6 +399,41 @@ describe("documentos, versiones y firmas", () => {
         where conrelid = 'sucesos.firmas_de_documento'::regclass and contype = 'u'`,
     );
     expect(rows.map((r) => r.def)).toContainEqual("UNIQUE (version_id, firmante)");
+  });
+
+  it("REQ-SUC-008: una firma nueva guarda el cargo que ocupaba quien firmó, y es el cargo del firmante (ADR 0013)", async () => {
+    const firma = (id: string, firmante: "referente_so" | "concesionario", cargo: string | null) =>
+      base.dbApp
+        .insertInto("sucesos.firmas_de_documento")
+        .values({
+          id,
+          suceso_id: SUCESO,
+          version_id: VERSION_2,
+          firmante,
+          huella: HUELLA_2,
+          firmado_por: `usuario:${id}`,
+          cargo_ocupado: cargo,
+          conservar_hasta: CONSERVAR,
+        })
+        .execute();
+    // Sin el cargo ocupado, la base la rechaza aunque el código lo olvidara.
+    await expect(firma("fir_00000000-0000-4000-8000-000000000031", "referente_so", null)).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("cargo"),
+    });
+    // El cargo ocupado es el del firmante: «concesionario» lo firma el responsable del concesionario, no un jefe.
+    await expect(
+      firma("fir_00000000-0000-4000-8000-000000000032", "concesionario", "jefe_up@belgrano"),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      firma("fir_00000000-0000-4000-8000-000000000033", "referente_so", "referente_so@belgrano/c3/otro"),
+    ).rejects.toMatchObject({ code: "23514" });
+    const columna = await base.pool.query(
+      `select is_nullable from information_schema.columns
+        where table_schema = 'sucesos' and table_name = 'firmas_de_documento' and column_name = 'cargo_ocupado'`,
+    );
+    // Nulo solo en las firmas anteriores a T1-91, que no comprobaban el cargo.
+    expect(columna.rows).toEqual([{ is_nullable: "YES" }]);
   });
 
   it("REQ-SUC-011: una misma persona no firma dos cargos de la misma versión, aunque el código lo intentara", async () => {
@@ -446,6 +485,7 @@ describe("documentos, versiones y firmas", () => {
           firmante: "referente_so",
           huella: HUELLA_1,
           firmado_por: "usuario:referente",
+          cargo_ocupado: "referente_so",
           conservar_hasta: CONSERVAR,
         })
         .execute();

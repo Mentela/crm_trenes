@@ -6,8 +6,9 @@
 // - Contrato 9.3.3 a 9.3.5: el concesionario reconstruye los bienes perdidos o destruidos, incluso por hechos de
 //   terceros, y cuantifica los daños para el reclamo al tercero o a la aseguradora (SO-PE-001 V.1.3.9).
 // - SO-PE-001/04: los recursos y costos por área (infraestructura, transporte y UP, material rodante, personal y costos
-//   indirectos), con inicio y fin de los trabajos, firmados por el jefe de UP. Mientras no haya roles funcionales
-//   (ADR 0013, Propuesta) la firma un usuario `concesionario` de la empresa del suceso, como el informe de investigación.
+//   indirectos), con inicio y fin de los trabajos, firmados por el jefe de UP. Por ahora la firma un usuario
+//   `concesionario` de la empresa del suceso (`validarEmpresaQueFirma`), como el informe de investigación: exigirle el
+//   cargo de Jefe de UP (ADR 0013, como las firmas del expediente desde T1-91) queda para otra tarea.
 // - La reconstrucción solo avanza (pendiente → en curso → cerrada) y se cierra con los bienes cargados y la planilla
 //   firmada. El suceso cerrado no impide seguirla: la reconstrucción puede durar más que la investigación.
 import { createHash } from "node:crypto";
@@ -33,7 +34,7 @@ import {
   validarDanoDeTerceros,
   validarFirmaDeLaPlanilla,
 } from "../dominio/danos.ts";
-import { validarQuienFirma } from "../dominio/expediente.ts";
+import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import {
   actorDe,
   ahoraDe,
@@ -468,7 +469,7 @@ export async function firmarPlanillaDeCostos(
     const { fila, suceso } = await danoParaEscribir(trx, usuario, danoId);
     if (fila.firmado_en) throw conflicto("La planilla ya está firmada", "Se firma una sola vez");
     if (pedido.version !== fila.version) throw versionCambiada();
-    validarQuienFirma(
+    validarEmpresaQueFirma(
       "concesionario",
       { empresa: usuario.empresa, roles: usuario.roles },
       { empresaDelSuceso: suceso.empresa_id, empresaOperadora: null },

@@ -218,6 +218,11 @@ export type TablasDeSucesos = {
     firmante: Firmante;
     huella: string;
     firmado_por: string;
+    /**
+     * El cargo con el que firmó, como lo ocupaba quien firmó (`textoDeCargo` de `@crm/identidad`; ADR 0013). Nulo solo
+     * en las firmas anteriores a T1-91: toda firma nueva lo exige (migración 0017).
+     */
+    cargo_ocupado: Opcional<string>;
     firmado_en: Automatico;
   };
   /** Pedido de informe al agente (SO-PE-001/06): solo id y notificación; lo reservado va aparte. Inalterable. */

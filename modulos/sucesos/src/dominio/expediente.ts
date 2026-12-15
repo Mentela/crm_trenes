@@ -1,6 +1,7 @@
 // Documentos y firmas que exige el expediente de cada suceso y cuándo se puede presentar o cerrar, migrado de la
 // demo (domain/expediente.ts). Fuentes: SO-PE-001 V.1.6 a V.1.11, V.2.5, V.3.3, V.3.7, V.4 y V.5, formularios /02 a
 // /05; SO-001 IV.4.5; técnico 8.3.6. Las definiciones de campos de cada formulario (editor e impresión) no van acá.
+import { type Cargo, type CargoOcupado, ocupaCargo, type Ubicacion, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { subtipo as buscarSubtipo, type Categoria, type Clase } from "./catalogos.ts";
 
@@ -187,13 +188,27 @@ export type QuienFirma = { empresa: string; roles: readonly string[] };
 export type PartesDelSuceso = { empresaDelSuceso: string; empresaOperadora: string | null };
 
 /**
- * La firma queda atada a quien la pone, no solo al cargo que se declara (SO-001 IV.4.5 y SO-PE-001 V.5: el acta la
- * firman los responsables de las dos empresas). El cargo del operador lo firma un usuario con rol `operador` de la
- * empresa operadora que registró el expediente; los demás cargos, un usuario con rol `concesionario` de la empresa del
- * suceso. Que cada cargo lo firme la persona que lo ocupa (los cuatro jefes del /02, el responsable del concesionario)
- * pide roles funcionales que la identidad todavía no tiene: ADR 0013 (Propuesta).
+ * El cargo funcional de `@crm/identidad` (ADR 0013) que ocupa quien firma por cada firmante del expediente. El acta
+ * conjunta y el informe conjunto final los firman los responsables de las dos empresas (SO-001 IV.4.5; SO-PE-001 V.5);
+ * los demás, el jefe o el referente que pide su formulario (SO-PE-001 V.1.6 a V.1.10, V.2.5 y V.3.7).
  */
-export function validarQuienFirma(firmante: Firmante, quien: QuienFirma, partes: PartesDelSuceso): void {
+export const CARGO_DEL_FIRMANTE: Record<Firmante, Cargo> = {
+  jefe_via_y_obras: "jefe_via_y_obras",
+  jefe_transporte: "jefe_transporte",
+  jefe_mecanica: "jefe_mecanica",
+  jefe_up: "jefe_up",
+  referente_so: "referente_so",
+  concesionario: "responsable_concesionario",
+  operador: "responsable_operador",
+};
+
+/**
+ * La firma queda atada a la empresa de quien la pone, no solo al cargo que se declara (SO-001 IV.4.5 y SO-PE-001 V.5:
+ * el acta la firman los responsables de las dos empresas). El cargo del operador lo firma un usuario con rol `operador`
+ * de la empresa operadora que registró el expediente; los demás cargos, un usuario con rol `concesionario` de la
+ * empresa del suceso (T1-24). Las firmas del expediente exigen además el cargo: `validarQuienFirma`.
+ */
+export function validarEmpresaQueFirma(firmante: Firmante, quien: QuienFirma, partes: PartesDelSuceso): void {
   if (CARGOS_DEL_OPERADOR.includes(firmante)) {
     if (partes.empresaOperadora === null) {
       throw new ErrorDeDominio({
@@ -209,6 +224,32 @@ export function validarQuienFirma(firmante: Firmante, quien: QuienFirma, partes:
   }
   if (quien.roles.includes("concesionario") && quien.empresa === partes.empresaDelSuceso) return;
   throw prohibido(`${FIRMANTES[firmante]} lo firma un usuario del concesionario dueño del suceso`);
+}
+
+/**
+ * Quien firma un documento del expediente es de la empresa que corresponde (`validarEmpresaQueFirma`) y ocupa el cargo
+ * con el que firma en la línea y el ramal del suceso (ADR 0013, opción A; SO-PE-001 V.1.6 a V.1.10, V.2.5, V.3.7 y V.5;
+ * SO-001 IV.4.5): un Jefe de Vía y Obras de una línea no firma por otra, ni un usuario del concesionario por un jefe que
+ * no es. Devuelve el cargo ocupado con el que firma (el más específico para esa ubicación), que la firma guarda.
+ */
+export function validarQuienFirma(
+  firmante: Firmante,
+  quien: Usuario,
+  partes: PartesDelSuceso & Ubicacion,
+): CargoOcupado {
+  validarEmpresaQueFirma(firmante, quien, partes);
+  const cargo = CARGO_DEL_FIRMANTE[firmante];
+  const ocupados = (quien.cargos ?? []).filter((ocupado) => ocupaCargo({ ...quien, cargos: [ocupado] }, cargo, partes));
+  // Del más específico al más general: el del ramal, el de la línea, el de toda la concesión.
+  const especificidad = (o: CargoOcupado) => (o.ramal !== undefined ? 2 : o.linea !== undefined ? 1 : 0);
+  const [elegido] = ocupados.sort((a, b) => especificidad(b) - especificidad(a));
+  if (elegido) return elegido;
+  const donde = [partes.linea && `la línea ${partes.linea}`, partes.ramal && `el ramal ${partes.ramal}`]
+    .filter(Boolean)
+    .join(", ");
+  throw prohibido(
+    `${FIRMANTES[firmante]} lo firma quien ocupa ese cargo${donde ? ` en ${donde}` : ""}; tu usuario no lo ocupa`,
+  );
 }
 
 /**

@@ -4,6 +4,7 @@
 // bloquea la fila del suceso desde otra conexión, encola los pedidos uno detrás del otro y después la suelta.
 // También la separación de funciones de la presentación y la lectura de la firma propia del operador.
 import type { Usuario } from "@crm/identidad";
+import { conCargos } from "@crm/identidad/pruebas";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +22,10 @@ beforeAll(async () => {
 afterAll(() => entorno?.cerrar());
 
 const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
+
+/** Otra persona del concesionario, que ocupa el cargo de Referente de SO (ADR 0013, T1-91). */
+const referenteDe = (usuario: Usuario): Usuario =>
+  conCargos({ ...usuario, id: `${usuario.id}-referente` }, { cargo: "referente_so" });
 
 const incidente = (cambios: Record<string, unknown> = {}) => ({
   linea: "belgrano",
@@ -176,7 +181,8 @@ describe("orden de los bloqueos", () => {
 
   it("REQ-SUC-011: la firma del operador que una edición simultánea del expediente dejó sin efecto responde 409", async () => {
     const usuario = concesionarioDe("emp-conc-firma-edita");
-    const operador = operadorDe("emp-conc-firma-edita-op");
+    // Ocupa el cargo de responsable del operador (ADR 0013, T1-91): lo que decide acá es la concurrencia.
+    const operador = conCargos(operadorDe("emp-conc-firma-edita-op"), { cargo: "responsable_operador" });
     const otraOperadora = "emp-conc-firma-edita-otra";
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
@@ -214,7 +220,7 @@ describe("orden de los bloqueos", () => {
           motivo: "Número de señal",
         }),
       () =>
-        pedir({ ...usuario, id: `${usuario.id}-referente` }, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+        pedir(referenteDe(usuario), "POST", `/sucesos/documentos/${informe.id}/firmas`, {
           firmante: "referente_so",
           version: 1,
         }),
@@ -231,7 +237,7 @@ describe("orden de los bloqueos", () => {
     const [editado, firmado] = await enCola(id, [
       () => pedir(usuario, "PATCH", `/sucesos/${id}/expediente`, { version: 1, conDanos: true }),
       () =>
-        pedir({ ...usuario, id: `${usuario.id}-referente` }, "POST", `/sucesos/documentos/${informe.id}/firmas`, {
+        pedir(referenteDe(usuario), "POST", `/sucesos/documentos/${informe.id}/firmas`, {
           firmante: "referente_so",
           version: 1,
         }),
@@ -359,7 +365,8 @@ describe("separación de funciones", () => {
 describe("firma del operador", () => {
   it("REQ-SUC-011: el operador que firmó el acta conjunta lee su propia firma, y nada más del suceso", async () => {
     const usuario = concesionarioDe("emp-conc-lee-firma");
-    const operador = operadorDe("emp-conc-lee-firma-op");
+    // Cada firma la pone quien ocupa su cargo (ADR 0013, T1-91).
+    const operador = conCargos(operadorDe("emp-conc-lee-firma-op"), { cargo: "responsable_operador" });
     const id = await suceso(usuario, incidente(), { conOperador: true, empresaOperadora: operador.empresa });
     const acta = await documento(usuario, id, "acta_conjunta", { hecho: "h", mecanica: "m", causas: "c" });
 
@@ -368,7 +375,8 @@ describe("firma del operador", () => {
       version: 1,
     });
     expect(firmaDelOperador.statusCode, firmaDelOperador.body).toBe(201);
-    const firmaDelConcesionario = await pedir(usuario, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
+    const responsable = conCargos(usuario, { cargo: "responsable_concesionario" });
+    const firmaDelConcesionario = await pedir(responsable, "POST", `/sucesos/documentos/${acta.id}/firmas`, {
       firmante: "concesionario",
       version: 1,
     });
