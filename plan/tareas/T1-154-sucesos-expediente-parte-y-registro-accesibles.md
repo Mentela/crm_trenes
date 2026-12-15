@@ -71,3 +71,16 @@ Registro semestral (`src/web/RegistroSemestral.tsx`), REQ-SUC-014:
     `.sucesos-expediente__vivo:empty`, `.sucesos-dia`, `.sucesos-dia__campo` y `.sucesos-dia > .boton`; se pueden borrar.
   - Revisión: la sesión no tiene herramienta de subagentes; se hizo la revisión de código y de UI con los roles de
     `revisor-codigo` y `revisor-ui` en esta misma sesión (ver la PR).
+- 2026-12-15 (ajustes de la revisión de la PR #344).
+  - **Evidencias de a páginas (REQ-SUC-010).** La #343 (T1-129) pagina `GET /sucesos/:id/evidencias` (`despuesDe`,
+    `siguiente` solo si hay otra página). La sección Evidencias del expediente pasa a `useInfiniteQuery`: la primera
+    página se pide igual que antes (sin parámetros) y, si viene `siguiente`, aparece «Cargar más evidencias» (un `Boton`
+    con su estado de carga) que pide `?despuesDe=<siguiente>` y suma las filas a la misma tabla. Sin `siguiente` (la API
+    actual) no hay botón y se ve la lista entera. Si falla una página siguiente, lo leído queda y el error se dice
+    debajo (`role="alert"`); se reintenta con el mismo botón. `EvidenciasDelSuceso` suma `siguiente?`. Test con dos
+    páginas que muestra la evidencia 51 y otro sin `siguiente`.
+  - **Progreso de la verificación sin depender de `aria-busy` (WCAG 4.1.3).** «Verificando las huellas…» se anuncia en
+    un `<p aria-live="polite" class="oculto-visual">` aparte, siempre montado y fuera de la región `role="status"` con
+    `aria-busy`. En la región ocupada el texto sigue visible pero con `aria-hidden`, así no se oye dos veces en los
+    lectores que no respetan `aria-busy`. Los tests existentes (la región `status` con `aria-busy` y el texto) no
+    cambiaron.

@@ -93,7 +93,8 @@ export type Evidencia = {
   cargadaEn: string;
 };
 
-export type EvidenciasDelSuceso = { sucesoId: string; evidencias: Evidencia[] };
+/** Una página de `GET /api/sucesos/:id/evidencias`; `siguiente`, solo si hay otra (el `despuesDe` para pedirla). */
+export type EvidenciasDelSuceso = { sucesoId: string; evidencias: Evidencia[]; siguiente?: string };
 
 export type EstadoDeIntegridad = "integra" | "alterada" | "faltante";
 

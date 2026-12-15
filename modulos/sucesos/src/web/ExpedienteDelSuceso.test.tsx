@@ -835,3 +835,79 @@ describe("expediente del suceso: la verificación se anuncia y no se pierde (T1-
     expect(completa.parentElement?.textContent).toBe(`Completa: ${HUELLA}`);
   });
 });
+
+/** Una evidencia de ejemplo numerada (para las páginas de la lista). */
+const evidenciaN = (n: number) => ({
+  ...EVIDENCIAS.evidencias[0],
+  id: `evi_${n}`,
+  clave: `sucesos/suc_1/evi_${n}.jpg`,
+  nombreDeArchivo: `foto-${n}.jpg`,
+  descripcion: null,
+});
+
+describe("expediente del suceso: evidencias de a páginas y progreso anunciado (T1-154)", () => {
+  it("REQ-SUC-010: con más de una página de evidencias, «Cargar más evidencias» trae la siguiente y muestra la 51", async () => {
+    const usuario = userEvent.setup();
+    const primera = Array.from({ length: 50 }, (_, i) => evidenciaN(i + 1));
+    const r = abrir(
+      responder({
+        [`${BASE}/evidencias`]: () => json({ sucesoId: "suc_1", evidencias: primera, siguiente: "evi_50" }),
+        [`${BASE}/evidencias?despuesDe=evi_50`]: () => json({ sucesoId: "suc_1", evidencias: [evidenciaN(51)] }),
+      }),
+    );
+    await titulo();
+    const evidencias = region("Evidencias");
+    const tabla = await within(evidencias).findByRole("table", { name: "Evidencias preservadas" });
+    expect(within(tabla).getByText("foto-50.jpg")).toBeTruthy();
+    expect(within(tabla).queryByText("foto-51.jpg")).toBeNull();
+
+    await usuario.click(within(evidencias).getByRole("button", { name: "Cargar más evidencias" }));
+    expect(await within(evidencias).findByText("foto-51.jpg")).toBeTruthy();
+    expect(within(evidencias).getByText("foto-1.jpg")).toBeTruthy();
+    // Sin `siguiente` en la última página no hay más que pedir.
+    expect(within(evidencias).queryByRole("button", { name: "Cargar más evidencias" })).toBeNull();
+    expect(r.pedidos.filter((p) => p.ruta.startsWith(`${BASE}/evidencias`)).map((p) => p.ruta)).toEqual([
+      `${BASE}/evidencias`,
+      `${BASE}/evidencias?despuesDe=evi_50`,
+    ]);
+  });
+
+  it("REQ-SUC-010: sin `siguiente` (la API sin paginar) muestra todas y no ofrece cargar más", async () => {
+    abrir();
+    await titulo();
+    const evidencias = region("Evidencias");
+    await within(evidencias).findByRole("table", { name: "Evidencias preservadas" });
+    expect(within(evidencias).getByText("vagon-4.jpg")).toBeTruthy();
+    expect(within(evidencias).queryByRole("button", { name: "Cargar más evidencias" })).toBeNull();
+  });
+
+  it("REQ-SUC-010: «Verificando las huellas…» se anuncia en una región viva que no está ocupada (sin aria-busy)", async () => {
+    const usuario = userEvent.setup();
+    const segunda = demorada();
+    abrir(verificaciones([() => json(verificacion()), () => segunda.promesa]));
+    await titulo();
+    const panel = region("Verificación de huellas");
+    const vivas = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>("[aria-live], [role=status], [role=alert]")).filter(
+        (el) => el.closest("[aria-busy=true]") === null && el.closest("[aria-hidden=true]") === null,
+      );
+    // Montada desde el principio, vacía, para que el lector oiga el cambio.
+    const progreso = vivas().find((el) => el.getAttribute("aria-live") === "polite" && el.textContent === "");
+    expect(progreso).toBeTruthy();
+
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar huellas" }));
+    await within(panel).findByText("Todas las huellas coinciden");
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar de nuevo" }));
+    await waitFor(() => expect(within(panel).getByRole("status").getAttribute("aria-busy")).toBe("true"));
+    // El progreso lo dice una región viva fuera de cualquier aria-busy, y una sola vez para el lector de pantalla.
+    expect(progreso?.textContent).toContain("Verificando las huellas…");
+    expect(progreso?.closest("[aria-busy=true]")).toBeNull();
+    const audibles = vivas().filter((el) => el.textContent?.includes("Verificando las huellas…"));
+    expect(audibles).toEqual([progreso]);
+    const visible = within(panel).getByRole("status").querySelector<HTMLElement>(".sucesos-detalle__nota");
+    expect(visible?.closest("[aria-hidden=true]")).not.toBeNull();
+
+    segunda.soltar(json(verificacion()));
+    await waitFor(() => expect(progreso?.textContent).toBe(""));
+  });
+});

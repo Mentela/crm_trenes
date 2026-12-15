@@ -22,7 +22,7 @@ import {
   Tabla,
   useAhora,
 } from "@crm/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { leer, leerSiExiste } from "./api.ts";
 import { Encabezado, RAIZ_DEL_MODULO } from "./comun.tsx";
@@ -323,13 +323,24 @@ function Verificacion({
       }
     >
       <div className="sucesos-detalle__pila">
+        {/* El progreso se anuncia acá, fuera de la región con `aria-busy`: los lectores que lo respetan callarían un
+            texto que se pone y se quita mientras la región está ocupada (WCAG 4.1.3). Siempre montada, para que se oiga
+            el cambio. */}
+        <p aria-live="polite" className="oculto-visual">
+          {pendiente
+            ? desenlace
+              ? "Verificando las huellas… Hasta que llegue el resultado nuevo, queda el anterior."
+              : "Verificando las huellas…"
+            : ""}
+        </p>
         <div
           role="status"
           aria-busy={pendiente || undefined}
           className={anuncia ? "sucesos-detalle__pila" : "oculto-visual"}
         >
           {pendiente && (
-            <p className="sucesos-detalle__nota">
+            // Se ve; para el lector de pantalla ya lo dijo la región de arriba, así no se oye dos veces.
+            <p className="sucesos-detalle__nota" aria-hidden="true">
               {desenlace
                 ? "Verificando las huellas… Hasta que llegue el resultado nuevo, queda el anterior."
                 : "Verificando las huellas…"}
@@ -567,10 +578,17 @@ function Versiones({
 // --- Evidencias ---------------------------------------------------------------------------------------------------
 
 function Evidencias({ ruta, cliente, verificada }: PropsDeSeccion & { verificada: VerificacionDelExpediente | null }) {
-  const consulta = useQuery({
+  // De a páginas (`despuesDe`; `siguiente` viene solo si hay otra, T1-129): sin `siguiente` es la lista entera, así
+  // anda igual con la API sin paginar. Las siguientes se piden con «Cargar más evidencias», no todas de una.
+  const consulta = useInfiniteQuery({
     queryKey: ["sucesos", ruta, "evidencias"],
-    queryFn: ({ signal }) =>
-      leer<EvidenciasDelSuceso>(`${ruta}/evidencias`, { senal: signal, cliente, prohibido: PROHIBIDO }),
+    queryFn: ({ signal, pageParam }) =>
+      leer<EvidenciasDelSuceso>(
+        pageParam ? `${ruta}/evidencias?despuesDe=${encodeURIComponent(pageParam)}` : `${ruta}/evidencias`,
+        { senal: signal, cliente, prohibido: PROHIBIDO },
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
   });
   const columnas: Columna<Evidencia>[] = [
     {
@@ -637,21 +655,38 @@ function Evidencias({ ruta, cliente, verificada }: PropsDeSeccion & { verificada
   ];
   return (
     <Panel titulo="Evidencias" detalle="Técnico 8.3.4; contrato 7.6.4.3">
-      <Seccion consulta={consulta} carga="Cargando las evidencias…" error="No pudimos traer las evidencias">
-        {(datos) => (
+      {consulta.isPending || (consulta.isError && !consulta.data) ? (
+        <Seccion consulta={consulta} carga="Cargando las evidencias…" error="No pudimos traer las evidencias">
+          {() => null}
+        </Seccion>
+      ) : (
+        <>
           <Tabla
             titulo="Evidencias preservadas"
             columnas={columnas}
             claveDeFila={(e) => e.id}
-            estado={{ tipo: "listo", filas: datos.evidencias }}
+            estado={{ tipo: "listo", filas: consulta.data.pages.flatMap((p) => p.evidencias) }}
             vacio={{
               titulo: "Todavía no hay evidencias",
               texto:
                 "Fotos, video, documentos firmados, la descarga del registrador y las inspecciones se preservan acá con su huella.",
             }}
           />
-        )}
-      </Seccion>
+          {consulta.isFetchNextPageError && (
+            // Lo ya leído queda; el error de la página siguiente se dice debajo y se reintenta con el mismo botón.
+            <p className="sucesos-detalle__nota" role="alert">
+              No pudimos traer más evidencias. {mensajeDe(consulta.error)}
+            </p>
+          )}
+          {consulta.hasNextPage && (
+            <div className="sucesos-tablero__mas">
+              <Boton cargando={consulta.isFetchingNextPage} onClick={() => void consulta.fetchNextPage()}>
+                Cargar más evidencias
+              </Boton>
+            </div>
+          )}
+        </>
+      )}
     </Panel>
   );
 }
