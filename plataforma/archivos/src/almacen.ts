@@ -312,6 +312,9 @@ export function crearAlmacen(
             ...(pagina.DeleteMarkers ?? []).map((v) => ({ ...v, marcaDeBorrado: true })),
           ];
           for (const { Key, VersionId, LastModified, IsLatest, marcaDeBorrado } of entradas) {
+            // Sin clave no se sabe si la entrada es de esta clave o de una vecina: cortar ahí perdería en silencio las
+            // versiones de las páginas siguientes (como en anclas.listar, es un error del almacén).
+            if (!Key) throw new Error(`El bucket ${Bucket} listó una versión sin clave al buscar ${clave}`);
             if (Key !== clave) continue;
             if (!VersionId || !LastModified) {
               throw new Error(`El bucket ${Bucket} listó una versión de ${clave} sin VersionId o LastModified`);

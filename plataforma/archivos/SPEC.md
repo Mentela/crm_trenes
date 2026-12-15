@@ -29,7 +29,7 @@ La credencial que consulta necesita `s3:GetObject` (HeadObject) y `s3:GetObjectR
 
 | Campo | De dónde sale | Qué significa |
 | --- | --- | --- |
-| `clave`, `version`, `modificado` | ListObjectVersions (`Key`, `VersionId`, `LastModified`) | Sin `VersionId` o `LastModified`, lanza. |
+| `clave`, `version`, `modificado` | ListObjectVersions (`Key`, `VersionId`, `LastModified`) | Sin `Key`, `VersionId` o `LastModified`, lanza (una entrada sin clave no corta el listado en silencio). |
 | `marcaDeBorrado` | Si la entrada vino en `DeleteMarkers` | Una marca no tiene contenido ni retención: no trae `retencion`. |
 | `ultima` | `IsLatest` | La versión o marca que hoy está encima de la clave. |
 | `retencion` (solo versiones) | GetObjectRetention con el `VersionId` | `{ estado: "bloqueada", modo, hasta }`; `{ estado: "sin-retencion" }` si S3 responde `NoSuchObjectLockConfiguration`; `{ estado: "sin-permiso" }` si responde 403 `AccessDenied` (la credencial no tiene `s3:GetObjectRetention`: la versión se lista igual y se dice que su retención no se pudo leer). Cualquier otra falla se propaga. |

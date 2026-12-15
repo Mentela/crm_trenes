@@ -635,6 +635,44 @@ describe("versionesDe", () => {
     expect((error as Error).message).toBe("se cortó la red");
   });
 
+  it("REQ-BIE-006: una entrada del listado sin clave es un error y no corta el listado en silencio", async () => {
+    const Key = clave("versiones/sin-clave.pdf");
+    const fecha = new Date("2026-12-15T12:00:00Z");
+    // Cliente que responde el listado como un servidor roto: la primera página, truncada, trae una entrada sin Key;
+    // la segunda, otra versión de la misma clave. Sin el error, esa segunda versión se perdería sin aviso.
+    const cliente = crearClienteS3(config);
+    const pedidos: unknown[] = [];
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          return { output: { $metadata: {} }, response: {} } as never;
+        }
+        if (contexto.commandName !== "ListObjectVersionsCommand") return siguiente(argumentos);
+        pedidos.push(argumentos.input);
+        const output =
+          pedidos.length === 1
+            ? {
+                IsTruncated: true,
+                NextKeyMarker: Key,
+                NextVersionIdMarker: "zz",
+                Versions: [
+                  { Key, VersionId: "v1", LastModified: fecha, IsLatest: false },
+                  { VersionId: "zz", LastModified: fecha },
+                ],
+              }
+            : { IsTruncated: false, Versions: [{ Key, VersionId: "v2", LastModified: fecha, IsLatest: true }] };
+        return { output: { ...output, $metadata: {} }, response: {} } as never;
+      },
+      { step: "initialize", name: "listadoSinClave" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("sin clave");
+    expect(pedidos).toHaveLength(1);
+  });
+
   it("REQ-BIE-006: pagina hasta el final y no pierde versiones ni marcas", async () => {
     const Key = clave("versiones/muchas.pdf");
     for (let i = 0; i < 3; i++) {
