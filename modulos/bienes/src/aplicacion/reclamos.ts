@@ -438,9 +438,11 @@ export async function editarReclamo(
   const ahora = ahoraDe(deps);
   const hoy = fechaArgentina(ahora);
   return enTransaccion(deps.db, async (trx) => {
-    const fila = await consultaDeReclamos(trx).where("r.id", "=", id).forUpdate("r").executeTakeFirst();
-    if (!fila) throw noEncontrado(TIPO, id);
-    const anterior = reclamoDe(fila);
+    // T1-252: la fila se toma y el reclamo se lee en sentencias aparte (`reclamoPorId` con `bloquear`). En una sola, si
+    // `FOR UPDATE` esperó a quien adjuntaba el acta, se vería la constatación (otra tabla) como antes de la espera y se
+    // dejaría cambiar el bien de un reclamo con el acta ya adjunta (contrato 9.6.7).
+    const anterior = await reclamoPorId(trx, id, { bloquear: true });
+    if (!anterior) throw noEncontrado(TIPO, id);
     exigirSobreElReclamo(usuario, "escribir", anterior);
     if (cambios.version !== anterior.version) throw registroCambiado("el reclamo");
     const inmutables = [

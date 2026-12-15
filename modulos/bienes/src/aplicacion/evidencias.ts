@@ -90,31 +90,72 @@ export const incompleto = (codigo: string, titulo: string, errores: ErrorDeCampo
   });
 
 /**
+ * Lo que `subirPdf` anota en `subidos` (T1-252): lo que el almacén confirmó que guardó (su clave y versión, con la huella
+ * y el tamaño de lo que se mandó) o, si la subida falló o venció sin respuesta, la clave y la huella intentadas con
+ * `version: null` y `sinConfirmar: true`: el objeto puede haber quedado en COMPLIANCE igual (la respuesta se perdió
+ * después de escribirlo, o el reintento del cliente recibió el 412 de `IfNoneMatch`), y quien concilia lo busca por la
+ * clave (`almacen.consultar`).
+ */
+export type ArchivoAnotado =
+  | ArchivoGuardadoDelActa
+  | { clave: string; version: null; huella: string; tamano: number; sinConfirmar: true };
+
+/** T1-252: cuánto se espera la respuesta del almacén dentro de los candados, si la composición no dice otra cosa. */
+export const PLAZO_DE_SUBIDA_MS = 15_000;
+
+const SIN_RESPUESTA = Symbol("subida-sin-respuesta");
+
+/**
  * Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. Con
- * `subidos`, anota lo que el almacén guardó (su clave y versión, con la huella y el tamaño de lo que se mandó) apenas lo
- * guarda, antes de comprobarlo: si el pedido falla después, lo subido queda en COMPLIANCE y se audita el intento
- * (T1-252).
+ * `subidos`, anota la subida (T1-252): lo que el almacén guardó apenas lo guarda, antes de comprobarlo, y si la subida
+ * lanza o vence, la clave y la huella intentadas como subida sin confirmar. Así, si el pedido falla, lo que pudo quedar
+ * en COMPLIANCE se audita como intento. Con `plazoMs`, deja de esperar la respuesta del almacén a ese plazo (504
+ * `subida-sin-respuesta`): el pedido corre con la fila del reclamo y una conexión del pool tomadas.
  */
 export async function subirPdf(
   almacen: Almacen,
   clave: string,
   pdf: PdfValidado,
-  subidos?: ArchivoGuardadoDelActa[],
+  subidos?: ArchivoAnotado[],
+  plazoMs?: number,
 ): Promise<ArchivoGuardadoDelActa> {
-  let guardado: Awaited<ReturnType<Almacen["subir"]>>;
+  const tamano = pdf.contenido.length;
+  const sinConfirmar = () => subidos?.push({ clave, version: null, huella: pdf.huella, tamano, sinConfirmar: true });
+  let respuesta: Awaited<ReturnType<Almacen["subir"]>> | typeof SIN_RESPUESTA;
+  let plazo: ReturnType<typeof setTimeout> | undefined;
   try {
-    guardado = await almacen.subir({ clave, tipo: PDF, contenido: pdf.contenido });
+    const subida = almacen.subir({ clave, tipo: PDF, contenido: pdf.contenido });
+    // Si vence el plazo, la subida sigue sola: su resultado (o su error) ya no importa, lo cubre la auditoría del intento.
+    subida.catch(() => {});
+    const vencimiento = new Promise<typeof SIN_RESPUESTA>((vencio) => {
+      if (plazoMs !== undefined) plazo = setTimeout(() => vencio(SIN_RESPUESTA), plazoMs);
+    });
+    respuesta = await Promise.race([subida, vencimiento]);
   } catch (causa) {
+    // La subida lanzó, pero el objeto pudo quedar escrito (la respuesta se perdió o venció después del PutObject).
+    sinConfirmar();
     const error = new ErrorDeDominio({
       codigo: "archivo-no-subido",
       titulo: "El almacén no guardó el PDF",
       estado: 502,
-      detalle: "No se registró nada: volvé a intentarlo",
+      detalle: "El almacén no confirmó la subida: no se guardó el registro; volvé a intentarlo",
     });
     error.cause = causa;
     throw error;
+  } finally {
+    clearTimeout(plazo);
   }
-  subidos?.push({ clave: guardado.clave, version: guardado.version, huella: pdf.huella, tamano: pdf.contenido.length });
+  if (respuesta === SIN_RESPUESTA) {
+    sinConfirmar();
+    throw new ErrorDeDominio({
+      codigo: "subida-sin-respuesta",
+      titulo: "El almacén no respondió a tiempo",
+      estado: 504,
+      detalle: `El almacén no confirmó la subida en ${plazoMs} ms: no se guardó el registro; volvé a intentarlo`,
+    });
+  }
+  const guardado = respuesta;
+  subidos?.push({ clave: guardado.clave, version: guardado.version, huella: pdf.huella, tamano });
   if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
     throw new ErrorDeDominio({
       codigo: "huella-del-almacen-no-coincide",
@@ -123,7 +164,7 @@ export async function subirPdf(
       detalle: "La huella que devolvió el almacén no es la calculada: no se registró nada",
     });
   }
-  return { clave, version: guardado.version, huella: pdf.huella, tamano: pdf.contenido.length };
+  return { clave, version: guardado.version, huella: pdf.huella, tamano };
 }
 
 const leidoDe = (registro: RegistroDeAuditoria) => (registro.despues ?? {}) as Record<string, unknown>;

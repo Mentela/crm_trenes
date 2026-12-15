@@ -23,7 +23,10 @@
 // y huella del acta: dos pedidos del mismo reclamo, o dos reclamos con la misma acta, no suben los dos su PDF para que
 // el segundo falle después. Si el pedido falla igual después de subir, lo subido queda en COMPLIANCE y el intento
 // rechazado se audita en su propia transacción, con la clave, la versión y la huella de cada archivo y el código del
-// error (como `rechazar-conformidad-de-correcciones` de T1-210).
+// error (como `rechazar-conformidad-de-correcciones` de T1-210). Si la subida lanza o no responde a tiempo, el objeto
+// pudo quedar escrito igual: se audita su clave y huella como subida sin confirmar (`version: null`). Con topes, para
+// que un almacén lento no agote el pool de toda la API: la subida espera la respuesta hasta `subidaMs` (504) y quien
+// espera la fila o el candado de la huella, hasta `esperaDelCandadoMs` (409 `reclamo-ocupado`).
 import { validarClaveComun } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -42,12 +45,14 @@ import { type EntradaDeConstatacion, validarConstatacion } from "../dominio/cons
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
 import { type Db, instante, type Trx } from "./comun.ts";
 import {
+  type ArchivoAnotado,
   type ArchivoGuardadoDelActa,
   almacenDeLasActas,
   contraElAlmacen,
   contraElRegistro,
   incompleto,
   type PdfNuevo,
+  PLAZO_DE_SUBIDA_MS,
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
@@ -148,6 +153,40 @@ async function candadoDeLaHuella(trx: Trx, empresaId: string, huella: string): P
   );
 }
 
+/** T1-252: cuánto espera un pedido la fila del reclamo o el candado de la huella, si la composición no dice otra cosa. */
+export const ESPERA_DEL_CANDADO_MS = 5_000;
+
+const esCandadoVencido = (error: unknown) =>
+  typeof error === "object" && error !== null && (error as { code?: string }).code === "55P03";
+
+/**
+ * T1-252: la transacción que sube dentro de los candados, con topes. Quien espera la fila del reclamo o el candado de
+ * la huella lo hace hasta `esperaDelCandadoMs` (`lock_timeout` local de la transacción) y después responde 409
+ * `reclamo-ocupado`: con el almacén lento, los pedidos que esperan no agotan el pool de conexiones de toda la API. La
+ * subida, a su vez, espera la respuesta del almacén hasta `subidaMs` (`subirPdf`).
+ */
+async function enTransaccionConTopes<R>(deps: DependenciasDeBienes, trabajo: (trx: Trx) => Promise<R>): Promise<R> {
+  const espera = deps.plazosDeLasCargas?.esperaDelCandadoMs ?? ESPERA_DEL_CANDADO_MS;
+  try {
+    return await enTransaccion(deps.db, async (trx) => {
+      await sql`select set_config('lock_timeout', ${`${Math.max(1, Math.trunc(espera))}ms`}, true)`.execute(trx);
+      return trabajo(trx);
+    });
+  } catch (error) {
+    if (!esCandadoVencido(error)) throw error;
+    const ocupado = new ErrorDeDominio({
+      codigo: "reclamo-ocupado",
+      titulo: "Otro pedido está cargando en este reclamo",
+      estado: 409,
+      detalle: `Otro pedido tiene tomado el reclamo o la misma acta desde hace más de ${espera} ms: volvé a intentarlo`,
+    });
+    ocupado.cause = error;
+    throw ocupado;
+  }
+}
+
+const plazoDeSubida = (deps: DependenciasDeBienes) => deps.plazosDeLasCargas?.subidaMs ?? PLAZO_DE_SUBIDA_MS;
+
 /**
  * El intento rechazado se audita en la conexión raíz, después de que la transacción del pedido se revirtió: dentro de
  * una transacción del llamador ese registro se desharía con ella. Por eso estas escrituras exigen la conexión raíz.
@@ -169,7 +208,7 @@ function exigirConexionRaiz(deps: DependenciasDeBienes, operacion: string): void
 async function conElIntentoAuditado<R>(
   deps: DependenciasDeBienes,
   intento: { usuario: Usuario; accion: string; reclamoId: string; despues: Record<string, unknown> },
-  subidos: ArchivoGuardadoDelActa[],
+  subidos: ArchivoAnotado[],
   trabajo: () => Promise<R>,
 ): Promise<R> {
   try {
@@ -252,7 +291,7 @@ export async function adjuntarActaDeConstatacion(
     );
   }
   const id = nuevoId("cra");
-  const subidos: ArchivoGuardadoDelActa[] = [];
+  const subidos: ArchivoAnotado[] = [];
   const intento = {
     usuario,
     accion: ACCIONES_DEL_INTENTO_RECHAZADO.adjuntar,
@@ -261,7 +300,7 @@ export async function adjuntarActaDeConstatacion(
   };
 
   return conElIntentoAuditado(deps, intento, subidos, () =>
-    enTransaccion(deps.db, async (trx) => {
+    enTransaccionConTopes(deps, async (trx) => {
       // Contrato 9.6.7: una sola acta por reclamo, comprobada con la fila tomada hasta guardar (T1-252).
       const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
       if (actual.constatacion) throw yaAdjunta(reclamoId);
@@ -270,7 +309,7 @@ export async function adjuntarActaDeConstatacion(
       const almacen = almacenDeLasActas(deps);
       const clave = `bienes/${actual.empresaId}/reclamos/${reclamoId}/constataciones/${id}.pdf`;
       validarClaveComun(clave);
-      const archivo = await subirPdf(almacen, clave, pdf, subidos);
+      const archivo = await subirPdf(almacen, clave, pdf, subidos, plazoDeSubida(deps));
       return guardarActa(trx, deps, usuario, { id, reclamoId, actual, datos, archivo });
     }),
   );
@@ -454,7 +493,7 @@ export async function comunicarHuellaDeLaConstatacion(
   if (!reclamo.constatacion) throw sinActa(reclamoId);
 
   const id = nuevoId("ccc");
-  const subidos: ArchivoGuardadoDelActa[] = [];
+  const subidos: ArchivoAnotado[] = [];
   const intento = {
     usuario,
     accion: ACCIONES_DEL_INTENTO_RECHAZADO.comunicar,
@@ -463,14 +502,14 @@ export async function comunicarHuellaDeLaConstatacion(
   };
 
   return conElIntentoAuditado(deps, intento, subidos, () =>
-    enTransaccion(deps.db, async (trx) => {
+    enTransaccionConTopes(deps, async (trx) => {
       const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
       const constatacion = actual.constatacion;
       if (!constatacion) throw sinActa(reclamoId);
       const almacen = almacenDeLasActas(deps);
       const clave = `bienes/${actual.empresaId}/reclamos/${reclamoId}/comunicaciones/${id}.pdf`;
       validarClaveComun(clave);
-      const constanciaDeEnvio = await subirPdf(almacen, clave, pdf, subidos);
+      const constanciaDeEnvio = await subirPdf(almacen, clave, pdf, subidos, plazoDeSubida(deps));
       return guardarComunicacion(trx, deps, usuario, { id, reclamoId, actual, constatacion, datos, constanciaDeEnvio });
     }),
   );
