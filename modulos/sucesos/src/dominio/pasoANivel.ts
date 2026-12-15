@@ -73,3 +73,53 @@ export function validarCierreDelCruce(
     });
   }
 }
+
+/** Lo que dice red ferroviaria de un paso a nivel por su id, a la fecha del cierre (`ConsultasDeRed.pasoANivel`). */
+export type PasoDeLaRed = { linea: string; ramal: string; km: number; vigente: boolean };
+
+/** El km al metro, la precisión del maestro de pasos a nivel: 312.75 y 312.750 son el mismo km. */
+const metros = (km: number) => Math.round(km * 1000);
+
+const cruceRechazado = (codigo: string, titulo: string, mensaje: string) =>
+  new ErrorDeDominio({ codigo, titulo, errores: [{ campo: "cruceId", mensaje }] });
+
+/**
+ * SO-PE-001 V.3.3.4 y T1-118: el `cruceId` del cierre tiene que ser un paso a nivel de la red que rija a la fecha del
+ * cierre, en la línea, el ramal y el mismo km del suceso. Red ferroviaria da de baja ese PaN al escuchar el cierre
+ * (REQ-RED-014): sin este control, quien escribe un suceso podría publicar la baja de cualquier PaN del maestro. La
+ * tolerancia es la igualdad exacta (al metro), el mismo criterio que aplica el suscriptor (`cruce-en-otro-km`); ningún
+ * artículo fija otra. Interpretación: validar con el asesor.
+ */
+export function validarCruceDelCierre(
+  suceso: { linea: string; ramal: string; km: number },
+  _cruceId: string,
+  paso: PasoDeLaRed | null,
+): void {
+  // Los mensajes son fijos: no muestran la línea, el ramal ni el km del PaN encontrado, para que la ruta no sirva de
+  // oráculo del maestro de PaN de otras líneas o ramales (fuera del alcance de quien cierra). Por lo mismo, la línea
+  // y el ramal se revisan antes que la vigencia: un PaN ajeno responde `cruce-de-otro-ramal` esté vigente o no.
+  if (!paso) {
+    throw cruceRechazado(
+      "cruce-inexistente",
+      "El cruce no existe en la red ferroviaria",
+      "No hay un paso a nivel con ese id en la red ferroviaria",
+    );
+  }
+  if (paso.linea !== suceso.linea || paso.ramal !== suceso.ramal) {
+    throw cruceRechazado(
+      "cruce-de-otro-ramal",
+      "El cruce está en otra línea o en otro ramal",
+      "El paso a nivel no corresponde a la línea y el ramal del suceso",
+    );
+  }
+  if (!paso.vigente) {
+    throw cruceRechazado(
+      "cruce-dado-de-baja",
+      "El cruce no está vigente en la red ferroviaria",
+      "El paso a nivel no regía el día del cierre",
+    );
+  }
+  if (metros(paso.km) !== metros(suceso.km)) {
+    throw cruceRechazado("cruce-en-otro-km", "El cruce está en otro km", "El paso a nivel no está en el km del suceso");
+  }
+}

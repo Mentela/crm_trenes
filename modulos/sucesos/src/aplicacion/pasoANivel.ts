@@ -5,7 +5,8 @@
 //   mantenimiento. Se emite una sola vez por suceso y orden, cuando el alta, la edición del suceso o el expediente dejan
 //   ver que corresponde. Una reclasificación posterior no la retira: la orden ya salió.
 // - El cierre del cruce irregular se registra una vez, con la constancia de escribano completa en el expediente, y
-//   publica `sucesos.cruce-irregular-cerrado` (lo escucha red ferroviaria, T1-41).
+//   publica `sucesos.cruce-irregular-cerrado` (lo escucha red ferroviaria, T1-41). Si trae `cruceId`, antes se valida
+//   contra la red con `ConsultasDeRed.pasoANivel` a la fecha del cierre (T1-118, ADR 0009 §2).
 //
 // Que el expediente no se presente sin el relevamiento lo exige `requisitosDelExpediente` (`dominio/expediente.ts`).
 import { auditar } from "@crm/auditoria";
@@ -13,6 +14,8 @@ import { enTransaccion } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, nuevoId } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
+import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { faltantesDelExpediente, type SucesoParaExpediente } from "../dominio/expediente.ts";
@@ -22,6 +25,7 @@ import {
   type OrdenDePaso,
   ordenesDePaso,
   validarCierreDelCruce,
+  validarCruceDelCierre,
 } from "../dominio/pasoANivel.ts";
 import {
   actorDe,
@@ -187,12 +191,37 @@ export async function leerPasoANivel(
 }
 
 /**
+ * T1-118: el cruce del cierre, validado contra red ferroviaria a la fecha del cierre (en Argentina) y dentro de la
+ * transacción del cierre (ADR 0009 §2). Sin la consulta en el puerto no se publica un cruce sin validar: 503.
+ */
+async function validarCruceEnLaRed(
+  consultasDeRed: ConsultasDeRed,
+  trx: Trx,
+  suceso: SucesoDelExpediente,
+  cruceId: string,
+  cerradoEn: Date,
+): Promise<void> {
+  const consultar = consultasDeRed.pasoANivel?.bind(consultasDeRed);
+  if (!consultar) {
+    throw new ErrorDeDominio({
+      codigo: "red-no-disponible",
+      titulo: "No se puede validar el cruce contra la red ferroviaria",
+      estado: 503,
+      detalle: "La consulta de pasos a nivel por id no está disponible: el cierre con cruce no se registra",
+    });
+  }
+  const paso = await consultar(trx, { id: cruceId, fecha: fechaCivilAR(cerradoEn) });
+  validarCruceDelCierre({ linea: suceso.linea, ramal: suceso.ramal, km: Number(suceso.km) }, cruceId, paso);
+}
+
+/**
  * Registra el cierre del cruce irregular por Vía y Obras (SO-PE-001 V.3.3.4): solo después de un accidente en un cruce
- * irregular, con la constancia de escribano completa en el expediente, y una sola vez. Publica
+ * irregular, con la constancia de escribano completa en el expediente, y una sola vez. Si trae `cruceId`, tiene que
+ * ser un PaN vigente de la línea, el ramal y el km del suceso (T1-118; 422 si no). Publica
  * `sucesos.cruce-irregular-cerrado` con la constancia como referencia del acta.
  */
 export async function cerrarCruceIrregular(
-  deps: DependenciasDelPlan,
+  deps: DependenciasDelPlan & { consultasDeRed: ConsultasDeRed },
   usuario: Usuario,
   sucesoId: string,
   entrada: NuevoCierreDelCruce,
@@ -256,6 +285,10 @@ export async function cerrarCruceIrregular(
     // Entre varias completas, la última cargada (los ids no ordenan por fecha: se elige por el orden de carga).
     const constancia = documentos.filter((d) => !faltaLaConstancia([d])).at(-1) as (typeof documentos)[number];
 
+    // T1-118: red ferroviaria da de baja el PaN que publica el cierre; antes se valida que sea el del suceso.
+    const cruceId = entrada.cruceId?.trim() || null;
+    if (cruceId) await validarCruceEnLaRed(deps.consultasDeRed, trx, suceso, cruceId, cerradoEn);
+
     const id = nuevoId("cie");
     await sinDuplicado(
       trx
@@ -263,7 +296,7 @@ export async function cerrarCruceIrregular(
         .values({
           id,
           suceso_id: sucesoId,
-          cruce_id: entrada.cruceId?.trim() || null,
+          cruce_id: cruceId,
           cerrado_en: cerradoEn,
           documento_id: constancia.id,
           conservar_hasta: conservarDe(deps),
