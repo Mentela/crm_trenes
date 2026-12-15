@@ -278,6 +278,41 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect((await leer(sinEstadoAlta)).evaluacion.calificacion).toBe("pendiente_de_constatacion");
   });
 
+  it("REQ-BIE-007: un acta fechada antes del reclamo o antes del Acta de TdP da 422 `constatacion-incompleta` con la falta en `fechaDeConstatacion`, junto con las demás, y no sube nada (T1-253)", async () => {
+    const antes = subidas.length;
+    // Contrato 9.6.7: el acta constata el estado del bien en el reclamo (del 2027-03-12).
+    const id = await reclamoNuevo();
+    const anteriorAlReclamo = await adjuntar(
+      USUARIOS.concesionario,
+      id,
+      pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-11" }),
+    );
+    expect(anteriorAlReclamo.statusCode, anteriorAlReclamo.body).toBe(422);
+    expect(anteriorAlReclamo.json()).toMatchObject({ codigo: "constatacion-incompleta" });
+    expect(campos(anteriorAlReclamo)).toEqual(["fechaDeConstatacion"]);
+    expect(anteriorAlReclamo.body).toContain("2027-03-12");
+    const conOtrasFaltas = await adjuntar(
+      USUARIOS.concesionario,
+      id,
+      pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-11", estadoConstatado: null, archivo: null }),
+    );
+    expect(conOtrasFaltas.statusCode, conOtrasFaltas.body).toBe(422);
+    expect(campos(conOtrasFaltas)).toEqual(["estadoConstatado", "fechaDeConstatacion", "archivo/contenido"]);
+    // Contrato 9.6.7 y 5.4.2: un reclamo del 2027-03-05 y un acta del 2027-03-08, antes del Acta de TdP del 2027-03-10.
+    const anteriorALaTdp = await adjuntar(
+      USUARIOS.concesionario,
+      await reclamoNuevo(USUARIOS.concesionario, { fecha: "2027-03-05" }),
+      pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
+    );
+    expect(anteriorALaTdp.statusCode, anteriorALaTdp.body).toBe(422);
+    expect(anteriorALaTdp.json()).toMatchObject({ codigo: "constatacion-incompleta" });
+    expect(campos(anteriorALaTdp)).toEqual(["fechaDeConstatacion"]);
+    expect(anteriorALaTdp.body).toContain("Acta de TdP");
+    expect(anteriorALaTdp.body).toContain("2027-03-10");
+    expect(subidas).toHaveLength(antes);
+    expect((await leer(id)).constatacion).toBeNull();
+  });
+
   it("REQ-BIE-007: el acta se adjunta con su huella y la constancia de quién constató según el acta, encadenada en la auditoría, y sin la confirmación de otra persona el reclamo sigue pendiente", async () => {
     entorno.reloj.avanzar(60 * 60 * 1000); // 16:00 UTC
     for (const [rol, usuario] of ROLES_DEL_CONCESIONARIO) {

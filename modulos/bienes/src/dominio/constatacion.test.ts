@@ -2,7 +2,7 @@
 // solo con el acta de constatación adjunta con su huella y confirmada por otra persona; el estado constatado que cuenta
 // es el que figura en el acta, cargado con ella.
 import { describe, expect, it } from "vitest";
-import { apoyoDeLaConstatacion, validarConstatacion } from "./constatacion.ts";
+import { apoyoDeLaConstatacion, faltaPorFechaAnterior, validarConstatacion } from "./constatacion.ts";
 import { CITA_DEL_9_6_7, calificarReclamo } from "./lineaDeBase.ts";
 
 const lineaDeBase = {
@@ -123,5 +123,71 @@ describe("lo que se carga con el acta de constatación (REQ-BIE-007)", () => {
       "constatadaPor/cargo",
       "fechaDeConstatacion",
     ]);
+  });
+});
+
+// T1-253 (revisión de la PR #248): el acta constata el estado del bien en el reclamo, así que no puede ser anterior al
+// reclamo ni al Acta de TdP desde la que corren los 2 años y el inventario de inicio (contrato 9.6.7 y 5.4.2).
+describe("la fecha del acta de constatación frente al reclamo y al Acta de TdP (REQ-BIE-007)", () => {
+  const HOY = "2028-01-10";
+  const completa = {
+    estadoConstatado: "regular",
+    constatadaPor: { nombre: "Ana Pérez", cargo: "Inspectora de la CNRT" },
+    fechaDeConstatacion: "2027-06-01",
+  };
+  const conFecha = (fechaDeConstatacion: string) => ({ ...completa, fechaDeConstatacion });
+
+  it("REQ-BIE-007: una constatación anterior al reclamo da la falta en `fechaDeConstatacion`, junto con las demás faltas", () => {
+    const limites = { fechaDelReclamo: "2027-06-02", fechaDeLaTdp: "2027-03-10" };
+    const { datos, errores } = validarConstatacion(conFecha("2027-06-01"), HOY, limites);
+    expect(datos).toBeNull();
+    expect(errores.map((e) => e.campo)).toEqual(["fechaDeConstatacion"]);
+    expect(errores[0]?.mensaje).toContain("2027-06-02");
+    expect(errores[0]?.mensaje).toContain("reclamo");
+    expect(errores[0]?.mensaje).toContain("9.6.7");
+    const conOtras = validarConstatacion({ ...conFecha("2027-06-01"), estadoConstatado: null }, HOY, limites);
+    expect(conOtras.errores.map((e) => e.campo)).toEqual(["estadoConstatado", "fechaDeConstatacion"]);
+  });
+
+  it("REQ-BIE-007: una constatación anterior al Acta de TdP da la falta en `fechaDeConstatacion` y nombra la TdP", () => {
+    const limites = { fechaDelReclamo: "2027-03-01", fechaDeLaTdp: "2027-03-10" };
+    const { datos, errores } = validarConstatacion(conFecha("2027-03-05"), HOY, limites);
+    expect(datos).toBeNull();
+    expect(errores.map((e) => e.campo)).toEqual(["fechaDeConstatacion"]);
+    expect(errores[0]?.mensaje).toContain("Acta de TdP");
+    expect(errores[0]?.mensaje).toContain("2027-03-10");
+    expect(faltaPorFechaAnterior("2027-03-09", limites)?.mensaje).toContain("Acta de TdP");
+  });
+
+  it("REQ-BIE-007: la misma fecha que el reclamo o que la TdP se acepta: el límite es inclusivo", () => {
+    expect(
+      validarConstatacion(conFecha("2027-06-02"), HOY, { fechaDelReclamo: "2027-06-02", fechaDeLaTdp: "2027-03-10" })
+        .errores,
+    ).toEqual([]);
+    expect(
+      validarConstatacion(conFecha("2027-03-10"), HOY, { fechaDelReclamo: "2027-03-01", fechaDeLaTdp: "2027-03-10" })
+        .datos,
+    ).toMatchObject({ fechaDeConstatacion: "2027-03-10" });
+    expect(
+      faltaPorFechaAnterior("2027-03-10", { fechaDelReclamo: "2027-03-10", fechaDeLaTdp: "2027-03-10" }),
+    ).toBeNull();
+  });
+
+  it("REQ-BIE-007: sin inventario inicial congelado solo se compara con el reclamo, y la falta no inventa una TdP", () => {
+    expect(faltaPorFechaAnterior("2027-01-01", { fechaDelReclamo: "2027-01-01", fechaDeLaTdp: null })).toBeNull();
+    const falta = faltaPorFechaAnterior("2026-12-31", { fechaDelReclamo: "2027-01-01", fechaDeLaTdp: null });
+    expect(falta?.campo).toBe("fechaDeConstatacion");
+    expect(falta?.mensaje).toContain("2027-01-01");
+    expect(falta?.mensaje).not.toContain("TdP");
+  });
+
+  it("REQ-BIE-007: las fechas se comparan como fechas argentinas: un reclamo con hora y zona cuenta por su día en la Argentina", () => {
+    // 2027-06-02T02:00Z es el 1 de junio a las 23 en la Argentina: una constatación del 1 no es anterior.
+    expect(
+      faltaPorFechaAnterior("2027-06-01", { fechaDelReclamo: "2027-06-02T02:00:00Z", fechaDeLaTdp: "2027-03-10" }),
+    ).toBeNull();
+    expect(
+      faltaPorFechaAnterior("2027-05-31", { fechaDelReclamo: "2027-06-02T02:00:00Z", fechaDeLaTdp: "2027-03-10" }),
+    ).not.toBeNull();
   });
 });

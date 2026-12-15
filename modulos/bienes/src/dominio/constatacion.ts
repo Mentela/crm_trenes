@@ -6,7 +6,14 @@
 // distinta de quien la cargó (revisión de la PR #200, `plan/decisiones.md`). El estado constatado que cuenta es el que
 // figura en el acta y se carga con ella. Lo que el sistema registra es la «constancia de quién constató según el acta»
 // (nombre y cargo en la AC y la fecha de la constatación): que el PDF diga eso lo verifica una persona mirándolo.
-import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, esEstadoDeBien, fechaValida } from "./bienes.ts";
+import {
+  aFechaArgentina,
+  type ErrorDeCampo,
+  ESTADOS_DE_BIEN,
+  type EstadoDeBien,
+  esEstadoDeBien,
+  fechaValida,
+} from "./bienes.ts";
 import { type RespaldoDeLaConstatacion, texto } from "./lineaDeBase.ts";
 
 export type { RespaldoDeLaConstatacion } from "./lineaDeBase.ts";
@@ -29,13 +36,54 @@ export type EntradaDeConstatacion = {
 };
 
 /**
+ * Las fechas contra las que se mide la del acta de constatación: la del reclamo que respalda y la del Acta de TdP de la
+ * línea de base (`fechaDelActa` del inventario inicial congelado), `null` si todavía no hay inventario inicial.
+ */
+export type LimitesDeLaConstatacion = { fechaDelReclamo: string; fechaDeLaTdp: string | null };
+
+/**
+ * La falta de una constatación fechada antes del reclamo o antes del Acta de TdP (T1-253), o `null`. El límite es
+ * inclusivo: la misma fecha se acepta. Las fechas se comparan como fechas argentinas (`aFechaArgentina`).
+ *
+ * Contrato 9.6.7: los 2 años del escudo y el inventario de inicio con el que se compara corren desde la TdP; contrato
+ * 5.4.2: el Acta de TdP fija ese inventario de inicio; anexo IV 7, paso 1: el acta de constatación lleva lugar, fecha y
+ * hora de lo constatado. Un acta anterior al reclamo o a la TdP no constata el estado del bien en el reclamo.
+ * Interpretación (el pliego no lo dice con estas palabras): validar con el asesor.
+ */
+export function faltaPorFechaAnterior(
+  fechaDeConstatacion: string,
+  { fechaDelReclamo, fechaDeLaTdp }: LimitesDeLaConstatacion,
+): ErrorDeCampo | null {
+  const constatacion = aFechaArgentina(fechaDeConstatacion);
+  if (constatacion === null) return null;
+  const reclamo = aFechaArgentina(fechaDelReclamo);
+  const tdp = fechaDeLaTdp === null ? null : aFechaArgentina(fechaDeLaTdp);
+  // Se informa el límite más tardío: es el que hay que cumplir.
+  if (tdp !== null && constatacion < tdp && (reclamo === null || tdp >= reclamo)) {
+    return {
+      campo: "fechaDeConstatacion",
+      mensaje: `La constatación no puede ser anterior al Acta de TdP de la línea (${tdp}): desde ahí corren los 2 años y el inventario de inicio (contrato 9.6.7 y 5.4.2)`,
+    };
+  }
+  if (reclamo !== null && constatacion < reclamo) {
+    return {
+      campo: "fechaDeConstatacion",
+      mensaje: `La constatación no puede ser anterior al reclamo que respalda (${reclamo}): el acta constata el estado del bien en el reclamo (contrato 9.6.7; anexo IV 7)`,
+    };
+  }
+  return null;
+}
+
+/**
  * Valida lo que se carga con el acta de constatación: el estado que figura en ella (de la escala; sin él no se adjunta
- * el acta), nombre y cargo de quien constató según el acta y la fecha de la constatación (no futura). Devuelve los datos
- * y todas las faltas, para juntarlas con las del PDF en un solo 422.
+ * el acta), nombre y cargo de quien constató según el acta y la fecha de la constatación (no futura y, con `limites`, no
+ * anterior al reclamo ni al Acta de TdP: `faltaPorFechaAnterior`). Devuelve los datos y todas las faltas, para juntarlas
+ * con las del PDF en un solo 422.
  */
 export function validarConstatacion(
   entrada: EntradaDeConstatacion,
   hoy: string,
+  limites?: LimitesDeLaConstatacion,
 ): { datos: DatosDeLaConstatacion | null; errores: ErrorDeCampo[] } {
   const errores: ErrorDeCampo[] = [];
   const estado = entrada.estadoConstatado ?? null;
@@ -65,6 +113,9 @@ export function validarConstatacion(
       campo: "fechaDeConstatacion",
       mensaje: "Fecha AAAA-MM-DD de la constatación en el acta, no futura",
     });
+  } else if (limites) {
+    const falta = faltaPorFechaAnterior(fecha, limites);
+    if (falta) errores.push(falta);
   }
   if (errores.length > 0 || estado === null || !esEstadoDeBien(estado) || !nombre || !cargo || !fecha) {
     return { datos: null, errores };
