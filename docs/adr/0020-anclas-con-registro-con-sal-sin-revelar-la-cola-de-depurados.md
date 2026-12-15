@@ -1,6 +1,6 @@
 # 0020. Anclas de la auditoría: compromiso con sal, sin revelar cuántos registros depurados hay al final de la cadena
 
-Estado: Aceptada por delegación: opción C (revisar al cierre) · Fecha: 2026-12-14 · Aceptada: 2026-12-14, por la sesión de revisión de la PR #299, por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación»; revisable con un ADR nuevo) · Origen: revisión de la PR #274 (T1-213), seguimiento en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md) · Decide: una persona (`requiere-humano`: auditoría inviolable con efecto legal y datos personales)
+Estado: Aceptada por delegación: opción C (revisar al cierre) · Fecha: 2026-12-14 · Aceptada: 2026-12-14, por la sesión de revisión de la PR #299, por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación»; revisable con un ADR nuevo) · Enmienda del punto 1: 2026-12-15, aceptada por delegación por la sesión de revisión de la PR #312 ([T1-301](../../plan/tareas/T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md); ver «Enmienda del 2026-12-15») · Origen: revisión de la PR #274 (T1-213), seguimiento en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md) · Decide: una persona (`requiere-humano`: auditoría inviolable con efecto legal y datos personales)
 
 ## Contexto
 
@@ -56,12 +56,13 @@ D queda como segunda opción si no se acepta que anclar escriba en la cadena. E 
 
 *Aceptada por delegación (2026-12-14, [T1-295](../../plan/tareas/T1-295-plan-aceptacion-del-adr-0020-y-seguimientos-de-las-pr-299-y-301.md)), con dos condiciones para la implementación en [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md): un test de que el registro de ancla no sale por el historial, los logs ni los eventos (punto 3), y que la periodicidad fija (punto 4) se decide y se programa en `apps/worker` ([T1-290](../../plan/tareas/T1-290-worker-anclar-la-cabeza-con-periodo-fijo-y-publicar-los-anclajes-en-el-almacen-de-anclas.md)), no en `plataforma/auditoria`. El punto 5 queda como criterio de [T2-69](../../plan/tareas/T2-69-stc-aviso-de-cambio-prueba-y-acceso.md) (la exportación de STC «con la huella de la cadena»). Dónde se publican los anclajes lo decide el [ADR 0021](0021-anclajes-publicados-al-alcance-de-la-api.md).*
 
-1. **Qué se ancla.** `anclarCabeza(db, publicar, opciones)`, en una sola transacción:
-   1. verifica la cadena completa (contra los anclajes anteriores, como hoy); si no verifica, no escribe ni publica y lanza;
-   2. agrega con `auditar()` el **registro de ancla**: `actor` `sistema:auditoria.ancla`, `accion` `anclar`, `recurso` `auditoria.ancla/<secuencia verificada>`, `antes` `null`, `despues` `{ sal }` con 32 bytes de `crypto.randomBytes` en hex. Ninguna otra cosa en el registro;
-   3. confirma la transacción y **después** publica `{ secuencia, huella }` de ese registro. Publicar antes de confirmar dejaría, si la transacción falla, un ancla de un registro que no existe (la verificación siguiente lo daría como `cadena-recortada`). Si `publicar` falla, el registro de ancla queda sin anclar y no pasa nada: lo cubre el ancla siguiente.
+1. **Qué se ancla** (texto enmendado el 2026-12-15; el original está citado en «Enmienda del 2026-12-15», abajo). `anclarCabeza(db, publicar, opciones)`, en dos pasos y sin recibir una transacción del llamador:
+   1. **verifica en una foto de solo lectura**: recorre la cadena completa (contra los anclajes anteriores, como hoy) en una transacción REPEATABLE READ `read only` propia, sin tomar ni leer la cabeza (`crm_app` no puede, ADR 0011) y sin frenar a las escrituras auditadas. Si no verifica, no escribe ni publica y lanza;
+   2. **en una transacción corta READ COMMITTED** toma la cabeza con `auditoria.tomar_cabeza()` (la misma función `SECURITY DEFINER` que usa `auditar()`, que frena a las demás escrituras auditadas mientras dura), verifica **entera la cola nueva**, la que se confirmó después de la foto (enlazada por `huella_anterior` desde el último registro verificado en el paso 1 hasta la cabeza tomada), y que la cadena termine en esa cabeza. Si no verifica, no escribe ni publica y lanza. Si verifica, en esa misma transacción agrega con `auditar()` el **registro de ancla**: `actor` `sistema:auditoria.ancla`, `accion` `anclar`, `recurso` `auditoria.ancla/<secuencia verificada>`, `antes` `null`, `despues` `{ sal }` con 32 bytes de `crypto.randomBytes` en hex. Ninguna otra cosa en el registro;
+   3. confirma esa transacción y **después** publica `{ secuencia, huella }` del registro de ancla. Publicar antes de confirmar dejaría, si la transacción falla, un ancla de un registro que no existe (la verificación siguiente lo daría como `cadena-recortada`). Si `publicar` falla, el registro de ancla queda sin anclar y no pasa nada: lo cubre el ancla siguiente.
 
-   Con REPEATABLE READ, `auditar()` puede fallar por serialización si otra escritura movió la cabeza: se reintenta todo el ancla (verificar y agregar), como cualquier caso de uso.
+   Un error de serialización (`40001`) o un interbloqueo (`40P01`) reintenta la transacción corta (paso 2), con un tope de intentos y espera; la foto del paso 1 no se repite. Con la cabeza tomada nadie la mueve mientras dura el paso 2, así que las escrituras auditadas concurrentes no lo hacen fallar.
+
 2. **Se deja de saltear depurados.** El registro anclado es siempre el de ancla, que nunca se depura; la regla de T1-213 (`anclable` = último no depurado) se retira de `anclarCabeza()`. `seDepuraParaAlgunaAutoridad()` sigue en el historial.
 3. **El registro de ancla no sale por ningún lado** (Ley 25.326, art. 4 y 5; técnico 9.1.4): `historialDelModulo` no lo entrega a ningún módulo (su recurso es de `auditoria`, no de un módulo: tiene que quedar probado), `verificarParaTerceros()` sigue con solo el estado, `comprobarRegistro()` sigue siendo de uso interno. La sal nunca va en un log, un evento ni una respuesta.
 4. **Cuándo se ancla**: con una periodicidad fija (por ejemplo, diaria) que no dependa del contenido, nunca a raíz de un pedido de una autoridad: el momento del ancla no tiene que decir nada de los registros.
@@ -70,6 +71,27 @@ D queda como segunda opción si no se acepta que anclar escriba en la cadena. E 
 7. **Fuera de alcance**: dejar que la CNRT pase sus propias anclas a `verificarParaTerceros()` (hoy las pone la composición y el pedido no puede: no es un oráculo). Con C seguiría sin poder probar candidatos, porque no tiene la sal, pero cambia el contrato de la verificación para terceros: si se quiere, otra tarea.
 
 Citas: Ley 25.326, art. 4 (calidad y finalidad de los datos) y art. 5 (consentimiento y cesión); técnico 9.1.4 y 9.2.5 (registros inviolables, auditables por la CNRT en integridad y trazabilidad); contrato 7.2.9.1 y 24.3.3; REQ-PLA-003.
+
+## Enmienda del 2026-12-15 (punto 1)
+
+*Aceptada por delegación (2026-12-15, sesión de revisión de la PR #312, [T1-301](../../plan/tareas/T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md); `plan/decisiones.md`, «Aceptadas por delegación»). Revisable al cierre, con el resto del ADR.*
+
+**Qué cambia.** El punto 1 decía «en una sola transacción» REPEATABLE READ que verificaba la cadena completa y agregaba el registro de ancla, reintentando todo ante un error de serialización. Pasa a dos pasos: la verificación larga en una foto REPEATABLE READ de solo lectura y una transacción corta READ COMMITTED que toma la cabeza con `tomar_cabeza()`, verifica entera la cola confirmada después de la foto y el final contra la cabeza, y agrega el registro de ancla; solo se reintenta la transacción corta.
+
+**Por qué.** Con escritores concurrentes, la transacción única no anclaba nunca: cada escritura auditada confirmada mientras recorría la cadena movía la cabeza, y el `auditar()` del registro de ancla fallaba por serialización en cada intento, hasta agotar los reintentos. Lo encontró la implementación de [T1-277](../../plan/tareas/T1-277-auditoria-adr-de-compromiso-con-clave-para-las-anclas-sin-revelar-la-cola-de-depurados.md) (PR #312, test «con escrituras auditadas confirmadas desde otra conexión mientras recorre la cadena, ancla igual», `plataforma/auditoria/src/ancla.test.ts`), y es el diseño que quedó integrado en `desarrollo` (`d7803b3`, `anclarCabeza`, `verificarHastaLaFoto` y `agregarRegistroDeAncla` de `plataforma/auditoria/src/verificar.ts`).
+
+**Qué no cambia.** Lo que se ancla y se publica (el registro de ancla con sal, `{ secuencia, huella }`), publicar solo después de confirmar, no anclar una cadena que no verifica (ahora también si la cola nueva no verifica o la cabeza no la sigue) y los puntos 2 a 7. Lo que verifica el paso 2 es todo lo que el paso 1 no vio, así que el registro de ancla sigue cubriendo una cadena verificada entera hasta la cabeza.
+
+**Seguimientos** (revisión de la PR #312): [T1-302](../../plan/tareas/T1-302-auditoria-seguimientos-del-ancla-en-dos-pasos.md) suma el test de un registro de la cola nueva alterado entre la foto y `tomar_cabeza()`, fija READ COMMITTED de forma explícita en la transacción corta y alinea `docs/arquitectura.md` y los títulos de los tests con este texto.
+
+Texto original del punto 1 (2026-12-14), conservado:
+
+> 1. **Qué se ancla.** `anclarCabeza(db, publicar, opciones)`, en una sola transacción:
+>    1. verifica la cadena completa (contra los anclajes anteriores, como hoy); si no verifica, no escribe ni publica y lanza;
+>    2. agrega con `auditar()` el **registro de ancla**: `actor` `sistema:auditoria.ancla`, `accion` `anclar`, `recurso` `auditoria.ancla/<secuencia verificada>`, `antes` `null`, `despues` `{ sal }` con 32 bytes de `crypto.randomBytes` en hex. Ninguna otra cosa en el registro;
+>    3. confirma la transacción y **después** publica `{ secuencia, huella }` de ese registro. Publicar antes de confirmar dejaría, si la transacción falla, un ancla de un registro que no existe (la verificación siguiente lo daría como `cadena-recortada`). Si `publicar` falla, el registro de ancla queda sin anclar y no pasa nada: lo cubre el ancla siguiente.
+>
+>    Con REPEATABLE READ, `auditar()` puede fallar por serialización si otra escritura movió la cabeza: se reintenta todo el ancla (verificar y agregar), como cualquier caso de uso.
 
 ## Consecuencias
 
