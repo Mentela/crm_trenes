@@ -3,41 +3,129 @@
 // relevante (contrato 24.3.1, REQ-SUC-006). Cada reloj abierto avisa a la hora 18 («por vencer») y al vencer, una sola
 // vez por reloj y estado (la tarea es idempotente): queda en `alertas_de_reloj_del_suceso`, auditado y publicado en el
 // outbox (`sucesos.alerta-de-reloj`) para quien notifique. Sin datos personales: solo ids, ubicación y horas.
+//
+// A escala (T1-171): la tarea corre cada 5 minutos y los relojes vencidos que nunca se cumplen se acumulan. La consulta
+// deja afuera, en SQL, los que ya tienen la alerta del estado que les toca ahora (un vencido ya alertado no se vuelve a
+// leer), lee en lotes con cursor por (vence, id) y escribe cada lote con un solo insert; la auditoría y el outbox son
+// solo de las filas que el insert dejó.
 import { auditar } from "@crm/auditoria";
-import { enTransaccion } from "@crm/db";
+import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { nuevoId } from "@crm/nucleo";
 import { type DatosAlertaDeReloj, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import { alertaDeRelojDe24Horas, HORAS_DE_AVISO_DE_24_HORAS, RELOJES_DE_24_HORAS } from "../dominio/relojes.ts";
-import { ahoraDe, conservarDe, type DependenciasDelPlan, iso } from "./comun.ts";
+import {
+  type AlertaDeReloj,
+  alertaDeRelojDe24Horas,
+  HORAS_DE_AVISO_DE_24_HORAS,
+  RELOJES_DE_24_HORAS,
+} from "../dominio/relojes.ts";
+import { ahoraDe, conservarDe, type Db, type DependenciasDelPlan, iso } from "./comun.ts";
 
 /** Quién escribe las alertas en la auditoría. */
 export const ACTOR_DE_LAS_ALERTAS_DE_RELOJES = "sistema:sucesos.relojes-del-suceso";
 
-/** Evalúa los relojes de 24 h abiertos y deja las alertas que falten. Devuelve las nuevas. */
-export async function avisarRelojesDelSuceso(deps: DependenciasDelPlan): Promise<DatosAlertaDeReloj[]> {
-  const ahora = ahoraDe(deps);
-  // Solo los que ya entraron en aviso: vencen dentro de las próximas 6 h o ya vencieron.
+/** Relojes que lee y escribe cada lote de la tarea. */
+export const LOTE_DE_RELOJES = 500;
+
+/** Un reloj de 24 h que todavía no tiene la alerta del estado que le toca ahora. */
+export type RelojPorAvisar = {
+  id: string;
+  suceso_id: string;
+  tipo: string;
+  vence: Date;
+  numero: string;
+  empresa_id: string;
+  linea: string;
+  ramal: string;
+  km: string | number;
+  estado: AlertaDeReloj;
+};
+
+/** Cursor de la lectura por lotes: el último reloj leído en el orden (vence, id). */
+export type CursorDeRelojes = { vence: Date; id: string };
+
+/**
+ * Los relojes de 24 h abiertos que ya entraron en aviso (vencen dentro de las próximas 6 h o ya vencieron) y no tienen
+ * la alerta del estado que les toca ahora, en orden (vence, id) y desde el cursor. El estado es el de
+ * `alertaDeRelojDe24Horas`: «vencido» pasado el vencimiento y «por vencer» desde la hora 18 hasta el vencimiento. Un
+ * reloj que vence sin haber avisado a la hora 18 queda solo con la de vencido: el aviso tardío no sirve (técnico
+ * 8.3.1; contrato 7.6.4.1 y 24.3.1).
+ */
+export async function relojesPorAvisar(
+  db: Db,
+  ahora: Date,
+  opciones: { despuesDe?: CursorDeRelojes; limite: number },
+): Promise<RelojPorAvisar[]> {
   const hasta = new Date(ahora.getTime() + HORAS_DE_AVISO_DE_24_HORAS * 3_600_000);
-  const relojes = await deps.db
+  // Igual que `alertaDeRelojDe24Horas`: vencido si el vencimiento ya pasó (estrictamente).
+  const estado = sql<AlertaDeReloj>`case when r.vence < ${ahora} then 'vencido' else 'por_vencer' end`;
+  const { despuesDe } = opciones;
+  const filas = await db
     .selectFrom("sucesos.relojes_del_suceso as r")
     .innerJoin("sucesos.sucesos as s", "s.id", "r.suceso_id")
     .select(["r.id", "r.suceso_id", "r.tipo", "r.vence", "s.numero", "s.empresa_id", "s.linea", "s.ramal", "s.km"])
+    .select(estado.as("estado"))
     .where("r.tipo", "in", [...RELOJES_DE_24_HORAS])
     .where("r.cumplido_en", "is", null)
     .where("r.descartado_en", "is", null)
     .where("r.vence", "<=", hasta)
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom("sucesos.alertas_de_reloj_del_suceso as a")
+            .select(sql.lit(1).as("uno"))
+            .whereRef("a.reloj_id", "=", "r.id")
+            .where(sql<boolean>`a.estado = ${estado}`),
+        ),
+      ),
+    )
+    .$if(despuesDe !== undefined, (q) =>
+      q.where(sql<boolean>`(r.vence, r.id) > (${despuesDe?.vence ?? null}, ${despuesDe?.id ?? null})`),
+    )
     .orderBy("r.vence")
     .orderBy("r.id")
+    .limit(opciones.limite)
     .execute();
+  return filas.map((f) => ({ ...f, vence: new Date(f.vence) }));
+}
+
+/** Evalúa los relojes de 24 h abiertos y deja las alertas que falten, lote por lote. Devuelve las nuevas. */
+export async function avisarRelojesDelSuceso(
+  deps: DependenciasDelPlan,
+  opciones: { lote?: number } = {},
+): Promise<DatosAlertaDeReloj[]> {
+  const ahora = ahoraDe(deps);
+  const limite = opciones.lote ?? LOTE_DE_RELOJES;
   const nuevas: DatosAlertaDeReloj[] = [];
-  for (const r of relojes) {
-    const vence = new Date(r.vence);
-    const estado = alertaDeRelojDe24Horas({ vence }, ahora);
-    if (!estado) continue;
-    // Si la tarea no corrió a la hora 18 y el reloj ya venció, sale solo la de vencido: el aviso tardío no sirve.
-    const alerta: DatosAlertaDeReloj = {
+  let despuesDe: CursorDeRelojes | undefined;
+  for (;;) {
+    const lote = await relojesPorAvisar(deps.db, ahora, { ...(despuesDe ? { despuesDe } : {}), limite });
+    if (lote.length === 0) break;
+    nuevas.push(...(await avisarLote(deps, ahora, lote)));
+    if (lote.length < limite) break;
+    const ultimo = lote[lote.length - 1] as RelojPorAvisar;
+    despuesDe = { vence: ultimo.vence, id: ultimo.id };
+  }
+  return nuevas;
+}
+
+/**
+ * Un lote en una transacción: un solo insert de todas sus alertas, que deja afuera las que otra corrida escribió
+ * mientras tanto (`una_alerta_por_estado`), y la auditoría y el evento solo de las que quedaron.
+ */
+async function avisarLote(
+  deps: DependenciasDelPlan,
+  ahora: Date,
+  lote: RelojPorAvisar[],
+): Promise<DatosAlertaDeReloj[]> {
+  const conservar = conservarDe(deps);
+  const porId = new Map<string, DatosAlertaDeReloj>();
+  const filas = lote.map((r) => {
+    // El estado lo decide el dominio; la consulta ya filtró con la misma regla.
+    const estado = alertaDeRelojDe24Horas({ vence: r.vence }, ahora) ?? r.estado;
+    const id = nuevoId("arl");
+    porId.set(id, {
       sucesoId: r.suceso_id,
       numero: r.numero,
       empresaId: r.empresa_id,
@@ -47,34 +135,32 @@ export async function avisarRelojesDelSuceso(deps: DependenciasDelPlan): Promise
       relojId: r.id,
       tipo: r.tipo as DatosAlertaDeReloj["tipo"],
       estado,
-      vence: iso(vence),
-    };
-    const nueva = await enTransaccion(deps.db, async (trx) => {
-      const id = nuevoId("arl");
-      const insertada = await trx
-        .insertInto("sucesos.alertas_de_reloj_del_suceso")
-        .values({
-          id,
-          suceso_id: r.suceso_id,
-          reloj_id: r.id,
-          estado,
-          avisado_en: ahora,
-          conservar_hasta: conservarDe(deps),
-        })
-        .onConflict((oc) => oc.constraint("una_alerta_por_estado").doNothing())
-        .returning("id")
-        .executeTakeFirst();
-      if (!insertada) return false;
+      vence: iso(r.vence),
+    });
+    return { id, suceso_id: r.suceso_id, reloj_id: r.id, estado, avisado_en: ahora, conservar_hasta: conservar };
+  });
+  return enTransaccion(deps.db, async (trx) => {
+    const insertadas = await trx
+      .insertInto("sucesos.alertas_de_reloj_del_suceso")
+      .values(filas)
+      .onConflict((oc) => oc.constraint("una_alerta_por_estado").doNothing())
+      .returning("id")
+      .execute();
+    const nuevas: DatosAlertaDeReloj[] = [];
+    // En el orden del lote (vence, id), no en el que devuelve el insert.
+    const quedaron = new Set(insertadas.map((f) => f.id));
+    for (const fila of filas) {
+      if (!quedaron.has(fila.id)) continue;
+      const alerta = porId.get(fila.id) as DatosAlertaDeReloj;
       await auditar<TablasDeSucesos>(trx, {
         actor: ACTOR_DE_LAS_ALERTAS_DE_RELOJES,
         accion: "avisar",
-        recurso: `sucesos.alerta-de-reloj/${id}`,
+        recurso: `sucesos.alerta-de-reloj/${fila.id}`,
         despues: alerta,
       });
       await publicar(trx, { ...EVENTOS_DE_SUCESOS.alertaDeReloj, datos: alerta });
-      return true;
-    });
-    if (nueva) nuevas.push(alerta);
-  }
-  return nuevas;
+      nuevas.push(alerta);
+    }
+    return nuevas;
+  });
 }
