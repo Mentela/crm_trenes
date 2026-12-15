@@ -3,7 +3,7 @@ id: T1-129
 titulo: Sucesos: verificación del expediente y carga de evidencias acotadas, y alertas de medidas sin carreras ni datos de más
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-29, T1-30]
 requisitos: []
 requiere_humano: false
@@ -40,3 +40,10 @@ Medidas (`src/aplicacion/medidas.ts`), REQ-SUC-013:
 
 - Creada por T1-128 (2026-11-30).
 - Ajustada por T1-150 (2026-12-01): el `bodyLimit` sale de la configuración del módulo (`tamanoMaximoDeArchivo`), no del puerto `Almacen`, que no expone `tamanoMaximo`; y se corrige que `almacen.leer` esté acotado por `tamanoMaximo` (no lo está: lo acotan el tamaño validado al subir y el tope de bytes). Sigue sin depender de `plataforma/archivos` (ver `plan/decisiones.md`).
+- Hecha por T1-129 (2026-12-15). Plan: (1) tests de integración nuevos en `src/http/evidenciasYMedidasAcotadas.test.ts` y unitario en `dominio/investigacion.test.ts`; (2) migración `0022-cargas-de-evidencia.sql`; (3) carga acotada; (4) verificación acotada; (5) medidas; (6) SPEC, contrato y arquitectura. Lo hecho:
+  - Carga: `registrarEvidencia` valida el archivo con `validarArchivo` contra la opción nueva `tamanoMaximoDeArchivo` de `DependenciasDeSucesos` (50 MiB por omisión, `TAMANO_MAXIMO_PREDETERMINADO`), confirma la intención en `cargas_de_evidencia` (0022, inalterable, sin clave foránea desde la evidencia porque las anteriores no tienen carga) antes de subir, y cuenta ahí el límite por usuario y suceso con `pg_advisory_xact_lock` (`limitesDeEvidencias`, por omisión 30 cada 10 minutos y 1000 en total; 429 `demasiadas-cargas-de-evidencia` o `tope-de-cargas-del-suceso`). `cargasHuerfanas` lista las intenciones sin evidencia (sin ruta: para quien concilie). El `bodyLimit` de `POST /sucesos/:id/evidencias` y `POST /sucesos/medidas/:id/evidencias` es `limiteDelCuerpoConEvidencia` (4/3 más 64 KiB). La auditoría del alta guarda `largoDeNombreDeArchivo` y `largoDeDescripcion`; el OpenAPI advierte en los dos campos. `GET /sucesos/:id/evidencias` pagina con `limite` y `despuesDe` (cursor por hora de captura e id).
+  - Verificación: una transacción con `pg_try_advisory_xact_lock` por suceso (409 `verificacion-en-curso`), tope de archivos (evidencias y versiones con archivo) y de bytes de evidencias con el `tamano` guardado antes de leer (422 `verificacion-excede-tope`; por omisión 2000 archivos y 10 GiB) y lectura de a un archivo (solo queda la huella).
+  - Medidas: `avisarMedidasVencidas` bloquea la medida (`for update`) y vuelve a comprobar que siga pendiente y vencida; `vencidas=false` devuelve todas menos las vencidas sin cumplir; `responsable` sale en `sucesos.medida-registrada` y `sucesos.alerta-de-medida` solo si es un cargo del catálogo de `@crm/identidad` (código o nombre exacto, `responsableParaEventos`), si no el campo no viene (contrato y SPEC actualizados; el evento sigue en versión 1 porque el campo pasa a opcional y no hay consumidores).
+  - `cargas_de_evidencia` se suma a las tablas hijas del suceso de la exportación (`aplicacion/exportacion.ts`), que exige filtro de alcance para toda tabla del esquema.
+- Choques con tests existentes (no se cambiaron): `http/evidencias.test.ts` compara `GET /sucesos/:id/evidencias` con `toEqual({ sucesoId, evidencias })`, por eso `siguiente` viene solo cuando hay otra página (en `GET /sucesos/evidencias` viene `null`). `http/investigacion.test.ts` espera `responsable: "Jefe de Vía y Obras"` en la alerta: por eso se acepta también el nombre exacto del cargo del catálogo, no solo su código.
+- Para otra tarea (fuera del alcance: `src/web` lo toca T1-154): `ExpedienteDelSuceso.tsx` lee `GET /sucesos/:id/evidencias` sin seguir `siguiente`, así que con más de 50 evidencias muestra solo la primera página. Tampoco hay todavía una tarea del worker que concilie `cargasHuerfanas`, ni la API (T1-136) pasa `tamanoMaximoDeArchivo`.

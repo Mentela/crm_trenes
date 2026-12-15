@@ -34,6 +34,13 @@ describe("eventos del módulo", () => {
     }
   });
 
+  it("REQ-SUC-013: SPEC.md dice que el responsable sale en los eventos de medidas solo si es un cargo del catálogo", () => {
+    for (const tipo of ["sucesos.medida-registrada", "sucesos.alerta-de-medida"]) {
+      const seccion = spec.split(`### \`${tipo}\``)[1]?.split("### ")[0] ?? "";
+      expect(seccion, tipo).toMatch(/`responsable` \([^)]*solo si es un cargo del catálogo/);
+    }
+  });
+
   it("los únicos datos reservados son los que SPEC.md declara", () => {
     expect(RESERVADOS_DE_SUCESOS).toEqual({ arrollamientoRegistrado: ["conductor"] });
     expect(spec).toContain("Reservados: `conductor`");

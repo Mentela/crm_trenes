@@ -20,6 +20,7 @@ import {
   medidaVencida,
   type NuevaMedida,
   type OrigenDeMedida,
+  responsableParaEventos,
   validarCumplimiento,
   validarNuevaMedida,
   validarVerificacion,
@@ -43,6 +44,12 @@ import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 const MEDIDA = "Medida";
 const recursoDeLaMedida = (id: string) => `sucesos.medida/${id}`;
+
+/** El responsable para un evento: solo si es un cargo del catálogo (T1-129; Ley 25.326), si no, sin el campo. */
+const conResponsable = (responsable: string) => {
+  const publicable = responsableParaEventos(responsable);
+  return publicable === undefined ? {} : { responsable: publicable };
+};
 
 /** Quién escribe las alertas de medidas vencidas en la auditoría. */
 export const ACTOR_DE_LAS_ALERTAS_DE_MEDIDAS = "sistema:sucesos.medidas-vencidas";
@@ -91,7 +98,7 @@ export type FiltroDeMedidas = {
   linea?: string;
   ramal?: string;
   estado?: EstadoDeMedida;
-  /** Solo las pendientes con el vencimiento ya pasado. */
+  /** `true`: solo las pendientes con el vencimiento ya pasado; `false`: todas menos esas. */
   vencidas?: boolean;
   despuesDe?: string;
   limite?: number;
@@ -245,7 +252,7 @@ export async function registrarMedida(
         medidaId: id,
         origen: registrada.origen,
         autoridad: registrada.autoridad,
-        responsable: registrada.responsable,
+        ...conResponsable(registrada.responsable),
         vence: registrada.vence,
         informeId,
       },
@@ -432,7 +439,10 @@ export async function listarMedidas(
   if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
   if (filtro.estado) consulta = consulta.where("m.estado", "=", filtro.estado);
-  if (filtro.vencidas) consulta = consulta.where("m.estado", "=", "pendiente").where("m.vence", "<", hoy);
+  if (filtro.vencidas === true) consulta = consulta.where("m.estado", "=", "pendiente").where("m.vence", "<", hoy);
+  if (filtro.vencidas === false) {
+    consulta = consulta.where((eb) => eb.or([eb("m.estado", "<>", "pendiente"), eb("m.vence", ">=", hoy)]));
+  }
   if (filtro.despuesDe) consulta = consulta.where("m.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
@@ -445,7 +455,11 @@ export async function listarMedidas(
 /**
  * REQ-SUC-013: deja la alerta de cada medida vencida sin cumplir que todavía no avisó, una sola vez por medida
  * (idempotente), auditada y publicada en el outbox (`sucesos.alerta-de-medida`) para quien notifique. Devuelve las
- * nuevas. Sin datos personales: ids, ubicación, responsable (un cargo o área) y fechas.
+ * nuevas. Sin datos personales: ids, ubicación, fechas y el responsable solo si es un cargo del catálogo.
+ *
+ * La lectura de las vencidas es una foto: antes de avisar, cada medida se bloquea (`for update`) dentro de su
+ * transacción y se vuelve a comprobar que siga pendiente y vencida (T1-129). Así una medida cumplida entre la lectura y
+ * el aviso no avisa: el cumplimiento la bloquea igual (`medidaParaEscribir`) y uno espera al otro.
  */
 export async function avisarMedidasVencidas(deps: DependenciasDelPlan): Promise<DatosAlertaDeMedida[]> {
   const ahora = ahoraDe(deps);
@@ -486,11 +500,18 @@ export async function avisarMedidasVencidas(deps: DependenciasDelPlan): Promise<
       km: Number(m.km),
       medidaId: m.id,
       origen: m.origen,
-      responsable: m.responsable,
+      ...conResponsable(m.responsable),
       vence: m.vence,
       avisadaEn: iso(ahora),
     };
     const nueva = await enTransaccion(deps.db, async (trx) => {
+      const vigente = await trx
+        .selectFrom("sucesos.medidas_del_suceso")
+        .select(["estado", sql<string>`vence::text`.as("vence")])
+        .where("id", "=", m.id)
+        .forUpdate()
+        .executeTakeFirstOrThrow();
+      if (!medidaVencida(vigente, hoy)) return false;
       const id = nuevoId("alm");
       const insertada = await trx
         .insertInto("sucesos.alertas_de_medida")

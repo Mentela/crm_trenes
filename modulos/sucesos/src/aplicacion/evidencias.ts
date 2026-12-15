@@ -8,9 +8,14 @@
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso del que cuelga (por su id, o el de la
 // evidencia) y llama `exigir` antes de leer o escribir; el listado filtra el alcance en la consulta. Lo que no se ve
 // responde 404, y el 404 de una evidencia no nombra su suceso.
-import { type Almacen, huellaSha256 } from "@crm/archivos";
+//
+// Acotado (T1-129): la carga valida el archivo contra `tamanoMaximoDeArchivo` del módulo, tiene un límite de frecuencia
+// y de cantidad por usuario y por suceso (429), y registra la intención (`cargas_de_evidencia`, 0022) antes de subir;
+// la verificación tiene un tope de archivos y de bytes (422, con el tamaño guardado, antes de leer nada), lee de a un
+// archivo y se serializa por suceso con un candado de transacción (409 si ya hay una en curso).
+import { type Almacen, huellaSha256, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
-import { enTransaccion } from "@crm/db";
+import { enTransaccion, type Insertable, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
@@ -64,6 +69,60 @@ export type EvidenciaListada = Evidencia & { numero: string; linea: string; rama
 
 export type FiltroDeEvidencias = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
 
+export type PaginaDeEvidenciasDelSuceso = { despuesDe?: string; limite?: number };
+
+/**
+ * Límites de carga y de verificación de evidencias (T1-129). El pliego no fija números: son de operación, para que la
+ * carga no llene el almacén COMPLIANCE (que no se vacía) y la verificación no agote memoria ni conexiones. Se
+ * configuran con `limitesDeEvidencias` del módulo.
+ */
+export type LimitesDeEvidencias = {
+  /** Cargas de un usuario en un suceso dentro de la ventana. */
+  cargasPorVentana: number;
+  /** La ventana del límite de frecuencia, en milisegundos. */
+  ventanaDeCargasMs: number;
+  /** Cargas de un usuario en un suceso, en total. */
+  cargasPorSuceso: number;
+  /** Archivos que lee una verificación del expediente (evidencias y versiones de documentos con archivo). */
+  archivosPorVerificacion: number;
+  /** Bytes de evidencias que lee una verificación, sumados con el tamaño guardado de cada una. */
+  bytesPorVerificacion: number;
+};
+
+export const LIMITES_DE_EVIDENCIAS: LimitesDeEvidencias = {
+  cargasPorVentana: 30,
+  ventanaDeCargasMs: 10 * 60 * 1000,
+  cargasPorSuceso: 1000,
+  archivosPorVerificacion: 2000,
+  bytesPorVerificacion: 10 * 1024 * 1024 * 1024,
+};
+
+/**
+ * Tamaño máximo de un archivo de evidencia sin la opción `tamanoMaximoDeArchivo`: 50 MiB, el valor por omisión de
+ * `ARCHIVOS_TAMANO_MAXIMO_MB` (`plataforma/archivos/src/configuracion.ts`), que es el que aplica el almacén.
+ */
+export const TAMANO_MAXIMO_PREDETERMINADO = 50 * 1024 * 1024;
+
+export const tamanoMaximoDeArchivoDe = (deps: DependenciasDeSucesos) =>
+  deps.tamanoMaximoDeArchivo ?? TAMANO_MAXIMO_PREDETERMINADO;
+
+const limitesDe = (deps: DependenciasDeSucesos): LimitesDeEvidencias => ({
+  ...LIMITES_DE_EVIDENCIAS,
+  ...deps.limitesDeEvidencias,
+});
+
+/** Una intención de carga sin evidencia con su id: el archivo puede estar en el almacén sin registro que lo nombre. */
+export type CargaHuerfana = {
+  id: string;
+  sucesoId: string;
+  clave: string;
+  tipo: string;
+  tamano: number;
+  huella: string;
+  cargadaPor: string;
+  iniciadaEn: string;
+};
+
 export type VerificacionDelExpediente = {
   sucesoId: string;
   verificadaEn: string;
@@ -76,7 +135,8 @@ export type VerificacionDelExpediente = {
 
 const EVIDENCIA = "Evidencia";
 const recursoDeLaEvidencia = (id: string) => `sucesos.evidencia/${id}`;
-const EXTENSIONES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
+const EXTENSIONES: Record<TipoArchivo, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
+const TIPOS_DE_EVIDENCIA = Object.keys(EXTENSIONES) as TipoArchivo[];
 
 /** El almacén de evidencias; 503 si la API no lo tiene configurado. */
 export function almacenDeEvidencias(deps: DependenciasDeSucesos): Almacen {
@@ -132,10 +192,50 @@ const evidenciaDe = (f: FilaDeEvidencia): Evidencia => ({
   cargadaEn: iso(f.cargada_en),
 });
 
+const demasiadasCargas = (codigo: string, detalle: string) =>
+  new ErrorDeDominio({ codigo, titulo: "Demasiadas cargas de evidencia", estado: 429, detalle });
+
+/**
+ * Registra la intención de carga, con el límite de frecuencia y de cantidad del usuario en el suceso (T1-129). El
+ * candado de transacción por usuario y suceso serializa dos cargas simultáneas: ninguna cuenta sin ver a la otra.
+ */
+async function registrarIntencionDeCarga(
+  trx: Trx,
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  carga: Insertable<TablasDeSucesos["sucesos.cargas_de_evidencia"]> & { iniciada_en: Date },
+) {
+  const limites = limitesDe(deps);
+  const actor = actorDe(usuario);
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`sucesos.cargas-de-evidencia:${carga.suceso_id}:${actor}`}, 0))`.execute(
+    trx,
+  );
+  const desde = new Date(carga.iniciada_en.getTime() - limites.ventanaDeCargasMs);
+  const { rows } = await sql<{ total: number; recientes: number }>`
+    select count(*)::int as total, (count(*) filter (where iniciada_en > ${desde}))::int as recientes
+    from sucesos.cargas_de_evidencia where suceso_id = ${carga.suceso_id} and cargada_por = ${actor}`.execute(trx);
+  const { total = 0, recientes = 0 } = rows[0] ?? {};
+  if (total >= limites.cargasPorSuceso) {
+    throw demasiadasCargas(
+      "tope-de-cargas-del-suceso",
+      `Ya cargaste ${total} evidencias en este suceso; el tope es ${limites.cargasPorSuceso}`,
+    );
+  }
+  if (recientes >= limites.cargasPorVentana) {
+    throw demasiadasCargas(
+      "demasiadas-cargas-de-evidencia",
+      `Cargaste ${recientes} evidencias en este suceso en los últimos ${Math.round(limites.ventanaDeCargasMs / 60000)} minutos; esperá un rato`,
+    );
+  }
+  await trx.insertInto("sucesos.cargas_de_evidencia").values(carga).execute();
+}
+
 /**
  * Carga una evidencia del suceso (técnico 8.3.4): la sube al almacén con una clave nueva y la registra con su huella,
- * su autor y sus horas. Se autoriza antes de subir (nada de archivos de quien no ve el suceso) y otra vez dentro de la
- * transacción. Si la transacción falla, el archivo queda en el almacén sin registro que lo nombre, pero nunca se pisa.
+ * su autor y sus horas. Se autoriza antes de subir (nada de archivos de quien no ve el suceso) y otra vez dentro de cada
+ * transacción. Antes de subir, valida el archivo (tipo, firma y `tamanoMaximoDeArchivo`) y confirma la intención de
+ * carga con su clave, que cuenta para el límite del usuario en el suceso (T1-129). Si la base falla después de subir,
+ * la intención queda sin evidencia y el archivo se encuentra como huérfano (`cargasHuerfanas`); nunca se pisa.
  */
 export async function registrarEvidencia(
   deps: DependenciasDeSucesos,
@@ -151,12 +251,29 @@ export async function registrarEvidencia(
   const autor = textoONulo(entrada.autor) ?? actorDe(usuario);
   const capturadaEn = new Date(entrada.capturadaEn);
   validarEvidencia({ autor, capturadaEn }, { ahora });
+  const { tipo, contenido } = entrada.archivo;
+  validarArchivo(
+    { tipo, contenido },
+    { tamanoMaximo: tamanoMaximoDeArchivoDe(deps), tiposPermitidos: TIPOS_DE_EVIDENCIA },
+  );
   const id = nuevoId("evi");
-  const guardado = await almacen.subir({
-    clave: `sucesos/${sucesoId}/evidencias/${id}.${EXTENSIONES[entrada.archivo.tipo] ?? "bin"}`,
-    tipo: entrada.archivo.tipo,
-    contenido: entrada.archivo.contenido,
+  const clave = `sucesos/${sucesoId}/evidencias/${id}.${EXTENSIONES[tipo as TipoArchivo]}`;
+  await enTransaccion(deps.db, async (trx) => {
+    await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    await registrarIntencionDeCarga(trx, deps, usuario, {
+      id,
+      suceso_id: sucesoId,
+      medida_id: opciones.medidaId ?? null,
+      clave,
+      tipo,
+      tamano: contenido.length,
+      huella: huellaSha256(contenido),
+      cargada_por: actorDe(usuario),
+      iniciada_en: ahora,
+      conservar_hasta: conservarDe(deps),
+    });
   });
+  const guardado = await almacen.subir({ clave, tipo, contenido });
   return enTransaccion(deps.db, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
     await trx
@@ -181,11 +298,17 @@ export async function registrarEvidencia(
       })
       .execute();
     const evidencia = evidenciaDe(await consultaDeEvidencias(trx).where("e.id", "=", id).executeTakeFirstOrThrow());
+    const { nombreDeArchivo, descripcion, ...sinTextos } = evidencia;
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeLaEvidencia(id),
-      despues: evidencia,
+      // El nombre y la descripción son texto libre y pueden traer datos personales (Ley 25.326): solo su largo.
+      despues: {
+        ...sinTextos,
+        largoDeNombreDeArchivo: nombreDeArchivo?.length ?? 0,
+        largoDeDescripcion: descripcion?.length ?? 0,
+      },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.evidenciaRegistrada,
@@ -213,14 +336,34 @@ export async function leerEvidencia(deps: DependenciasDeSucesos, usuario: Usuari
 const evidenciasDe = (db: Db | Trx, sucesoId: string) =>
   consultaDeEvidencias(db).where("e.suceso_id", "=", sucesoId).orderBy("e.capturada_en").orderBy("e.id").execute();
 
-/** Las evidencias del suceso, por hora de captura. */
+/**
+ * Las evidencias del suceso, por hora de captura, de a una página (T1-129): `limite` (50 por omisión, hasta 200) y
+ * `despuesDe`, el id de la última de la página anterior. `siguiente` viene solo si hay otra página.
+ */
 export async function evidenciasDelSuceso(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   sucesoId: string,
-): Promise<{ sucesoId: string; evidencias: Evidencia[] }> {
+  pagina: PaginaDeEvidenciasDelSuceso = {},
+): Promise<{ sucesoId: string; evidencias: Evidencia[]; siguiente?: string }> {
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
-  return { sucesoId, evidencias: (await evidenciasDe(deps.db, sucesoId)).map(evidenciaDe) };
+  const limite = limiteDeListado(pagina.limite);
+  let consulta = consultaDeEvidencias(deps.db)
+    .where("e.suceso_id", "=", sucesoId)
+    .orderBy("e.capturada_en")
+    .orderBy("e.id")
+    .limit(limite + 1);
+  if (pagina.despuesDe) {
+    // El cursor es (hora de captura, id) de la última evidencia de la página anterior, del mismo suceso.
+    consulta = consulta.where(
+      sql<boolean>`(e.capturada_en, e.id) > (select c.capturada_en, c.id from sucesos.evidencias_del_suceso c
+        where c.id = ${pagina.despuesDe} and c.suceso_id = ${sucesoId})`,
+    );
+  }
+  const filas = await consulta.execute();
+  const evidencias = filas.slice(0, limite).map(evidenciaDe);
+  const ultima = evidencias.at(-1);
+  return { sucesoId, evidencias, ...(filas.length > limite && ultima ? { siguiente: ultima.id } : {}) };
 }
 
 /** Las evidencias que el usuario puede ver, de todos sus sucesos: el alcance se filtra en la consulta. */
@@ -248,6 +391,40 @@ export async function listarEvidencias(
 }
 
 /**
+ * Las intenciones de carga sin evidencia con su id, iniciadas antes de `iniciadasAntesDe` (una más reciente puede
+ * estar subiendo): el archivo pudo llegar al almacén sin registro que lo nombre (T1-129). Para quien concilia (por
+ * ejemplo, una tarea del worker): no es una consulta de usuario, no aplica alcance. Por hora de inicio.
+ */
+export async function cargasHuerfanas(
+  deps: DependenciasDeSucesos,
+  filtro: { iniciadasAntesDe: Date; limite?: number },
+): Promise<CargaHuerfana[]> {
+  const filas = await deps.db
+    .selectFrom("sucesos.cargas_de_evidencia as c")
+    .select(["c.id", "c.suceso_id", "c.clave", "c.tipo", "c.tamano", "c.huella", "c.cargada_por", "c.iniciada_en"])
+    .where("c.iniciada_en", "<", filtro.iniciadasAntesDe)
+    .where((eb) =>
+      eb.not(
+        eb.exists(eb.selectFrom("sucesos.evidencias_del_suceso as e").select("e.id").whereRef("e.id", "=", "c.id")),
+      ),
+    )
+    .orderBy("c.iniciada_en")
+    .orderBy("c.id")
+    .limit(limiteDeListado(filtro.limite))
+    .execute();
+  return filas.map((f) => ({
+    id: f.id,
+    sucesoId: f.suceso_id,
+    clave: f.clave,
+    tipo: f.tipo,
+    tamano: Number(f.tamano),
+    huella: f.huella,
+    cargadaPor: f.cargada_por,
+    iniciadaEn: iso(f.iniciada_en),
+  }));
+}
+
+/**
  * La huella del archivo tal como está hoy en el almacén: null si ya no está; un valor que nunca coincide si el almacén
  * detecta que el contenido no es el que subió.
  */
@@ -261,10 +438,52 @@ async function huellaEnElAlmacen(almacen: Almacen, referencia: { clave: string; 
   }
 }
 
+const verificacionEnCurso = () =>
+  new ErrorDeDominio({
+    codigo: "verificacion-en-curso",
+    titulo: "Ya hay una verificación de este expediente en curso",
+    estado: 409,
+    detalle: "Esperá a que termine y volvé a pedirla",
+  });
+
+const excedeTope = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "verificacion-excede-tope",
+    titulo: "El expediente supera lo que lee una verificación",
+    estado: 422,
+    detalle,
+  });
+
+/**
+ * El tope de la verificación (T1-129), antes de leer nada del almacén: cuántos archivos hay que leer (evidencias y
+ * versiones de documentos con archivo) y cuántos bytes suman las evidencias según el `tamano` guardado de cada una.
+ * Lo que acota cada lectura es que `registrarEvidencia` no acepta archivos de más de `tamanoMaximoDeArchivo`.
+ */
+async function exigirTopeDeVerificacion(trx: Trx, limites: LimitesDeEvidencias, sucesoId: string) {
+  const { rows } = await sql<{ evidencias: number; bytes: string; documentos: number }>`
+    select (select count(*)::int from sucesos.evidencias_del_suceso where suceso_id = ${sucesoId}) as evidencias,
+           (select coalesce(sum(tamano), 0)::text from sucesos.evidencias_del_suceso where suceso_id = ${sucesoId})
+             as bytes,
+           (select count(*)::int from sucesos.versiones_de_documento
+             where suceso_id = ${sucesoId} and archivo_clave is not null) as documentos`.execute(trx);
+  const { evidencias = 0, bytes = "0", documentos = 0 } = rows[0] ?? {};
+  const archivos = evidencias + documentos;
+  if (archivos > limites.archivosPorVerificacion) {
+    throw excedeTope(`Tiene ${archivos} archivos; una verificación lee hasta ${limites.archivosPorVerificacion}`);
+  }
+  if (Number(bytes) > limites.bytesPorVerificacion) {
+    throw excedeTope(`Sus evidencias suman ${bytes} bytes; una verificación lee hasta ${limites.bytesPorVerificacion}`);
+  }
+}
+
 /**
  * REQ-SUC-010: verifica el expediente del suceso. Recalcula la huella de cada evidencia con el archivo del almacén y la
  * de cada versión de los documentos con su contenido (y la compara también con la que guardó cada firma), y deja en la
  * auditoría el resultado con ids y estados. La pueden pedir todos los que leen el suceso, también la CNRT.
+ *
+ * Acotada (T1-129): corre en una transacción que toma un candado por suceso (`pg_try_advisory_xact_lock`): si otra
+ * verificación del mismo suceso está en curso, 409 sin esperar. Antes de leer controla el tope de archivos y de bytes
+ * (422) y después lee de a un archivo: de cada uno queda solo la huella, el contenido se suelta antes del siguiente.
  */
 export async function verificarExpediente(
   deps: DependenciasDeSucesos,
@@ -273,57 +492,62 @@ export async function verificarExpediente(
 ): Promise<VerificacionDelExpediente> {
   const almacen = almacenDeEvidencias(deps);
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
+  return enTransaccion(deps.db, async (trx) => {
+    const { rows } = await sql<{ tomado: boolean }>`
+      select pg_try_advisory_xact_lock(hashtextextended(${`sucesos.verificacion-del-expediente:${sucesoId}`}, 0))
+        as tomado`.execute(trx);
+    if (!rows[0]?.tomado) throw verificacionEnCurso();
+    await exigirTopeDeVerificacion(trx, limitesDe(deps), sucesoId);
 
-  const evidencias: VerificacionDelExpediente["evidencias"] = [];
-  for (const e of await evidenciasDe(deps.db, sucesoId)) {
-    const recalculada = await huellaEnElAlmacen(almacen, { clave: e.clave, version: e.version_archivo });
-    evidencias.push({ id: e.id, huella: e.huella, estado: estadoDeIntegridad(e.huella, recalculada) });
-  }
+    const evidencias: VerificacionDelExpediente["evidencias"] = [];
+    for (const e of await evidenciasDe(trx, sucesoId)) {
+      const recalculada = await huellaEnElAlmacen(almacen, { clave: e.clave, version: e.version_archivo });
+      evidencias.push({ id: e.id, huella: e.huella, estado: estadoDeIntegridad(e.huella, recalculada) });
+    }
 
-  const versiones = await deps.db
-    .selectFrom("sucesos.versiones_de_documento as v")
-    .innerJoin("sucesos.documentos_del_suceso as d", "d.id", "v.documento_id")
-    .select([
-      "v.id",
-      "v.documento_id",
-      "d.tipo",
-      "v.numero",
-      "v.contenido",
-      "v.huella",
-      "v.archivo_clave",
-      "v.archivo_version",
-    ])
-    .where("v.suceso_id", "=", sucesoId)
-    .orderBy("d.registrado_en")
-    .orderBy("d.id")
-    .orderBy("v.numero")
-    .execute();
-  const firmas = await deps.db
-    .selectFrom("sucesos.firmas_de_documento")
-    .select(["version_id", "huella"])
-    .where("suceso_id", "=", sucesoId)
-    .execute();
-  const documentos: VerificacionDelExpediente["documentos"] = [];
-  for (const v of versiones) {
-    // La huella de la versión es la del archivo, si lo tiene, o la del contenido.
-    const recalculada =
-      v.archivo_clave && v.archivo_version
-        ? await huellaEnElAlmacen(almacen, { clave: v.archivo_clave, version: v.archivo_version })
-        : huellaDe(v.contenido as Record<string, string>);
-    const firmasIntegras = firmas.filter((f) => f.version_id === v.id).every((f) => f.huella === v.huella);
-    const estado = estadoDeIntegridad(v.huella, recalculada);
-    documentos.push({
-      documentoId: v.documento_id,
-      tipo: v.tipo,
-      version: v.numero,
-      estado: estado === "integra" && !firmasIntegras ? "alterada" : estado,
-    });
-  }
+    const versiones = await trx
+      .selectFrom("sucesos.versiones_de_documento as v")
+      .innerJoin("sucesos.documentos_del_suceso as d", "d.id", "v.documento_id")
+      .select([
+        "v.id",
+        "v.documento_id",
+        "d.tipo",
+        "v.numero",
+        "v.contenido",
+        "v.huella",
+        "v.archivo_clave",
+        "v.archivo_version",
+      ])
+      .where("v.suceso_id", "=", sucesoId)
+      .orderBy("d.registrado_en")
+      .orderBy("d.id")
+      .orderBy("v.numero")
+      .execute();
+    const firmas = await trx
+      .selectFrom("sucesos.firmas_de_documento")
+      .select(["version_id", "huella"])
+      .where("suceso_id", "=", sucesoId)
+      .execute();
+    const documentos: VerificacionDelExpediente["documentos"] = [];
+    for (const v of versiones) {
+      // La huella de la versión es la del archivo, si lo tiene, o la del contenido.
+      const recalculada =
+        v.archivo_clave && v.archivo_version
+          ? await huellaEnElAlmacen(almacen, { clave: v.archivo_clave, version: v.archivo_version })
+          : huellaDe(v.contenido as Record<string, string>);
+      const firmasIntegras = firmas.filter((f) => f.version_id === v.id).every((f) => f.huella === v.huella);
+      const estado = estadoDeIntegridad(v.huella, recalculada);
+      documentos.push({
+        documentoId: v.documento_id,
+        tipo: v.tipo,
+        version: v.numero,
+        estado: estado === "integra" && !firmasIntegras ? "alterada" : estado,
+      });
+    }
 
-  const ahora = ahoraDe(deps);
-  const integro = [...evidencias, ...documentos].every((r) => r.estado === "integra");
-  await enTransaccion(deps.db, (trx) =>
-    auditar<TablasDeSucesos>(trx, {
+    const ahora = ahoraDe(deps);
+    const integro = [...evidencias, ...documentos].every((r) => r.estado === "integra");
+    await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "verificar-integridad",
       recurso: `sucesos.suceso/${sucesoId}`,
@@ -340,7 +564,7 @@ export async function verificarExpediente(
             .map(({ documentoId, version, estado }) => ({ id: documentoId, version, estado })),
         ],
       },
-    }),
-  );
-  return { sucesoId, verificadaEn: iso(ahora), integro, evidencias, documentos };
+    });
+    return { sucesoId, verificadaEn: iso(ahora), integro, evidencias, documentos };
+  });
 }

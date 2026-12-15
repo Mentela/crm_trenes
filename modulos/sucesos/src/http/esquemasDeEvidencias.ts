@@ -16,6 +16,8 @@ export const erroresDeLectura = {
 
 export const erroresDeVerificacion = {
   ...erroresDeLectura,
+  409: problema("Ya hay una verificación de este suceso en curso (`verificacion-en-curso`)"),
+  422: problema("El expediente pasa el tope de archivos o de bytes de una verificación (`verificacion-excede-tope`)"),
   503: problema("El almacén de evidencias no está configurado"),
 } as const;
 
@@ -30,8 +32,12 @@ export const erroresDeEscritura = {
 export const erroresDeCarga = {
   ...erroresDeEscritura,
   409: problema("Ya existe un archivo con esa clave"),
-  413: problema("El archivo supera el tamaño máximo del almacén"),
+  413: problema("El archivo o el cuerpo superan el tamaño máximo de archivo"),
   415: problema("Tipo de archivo no permitido o que no coincide con su contenido"),
+  429: problema(
+    "Límite de cargas del usuario en el suceso: en la ventana (`demasiadas-cargas-de-evidencia`) o en total " +
+      "(`tope-de-cargas-del-suceso`)",
+  ),
   503: problema("El almacén de evidencias no está configurado"),
 } as const;
 
@@ -72,8 +78,20 @@ export const nuevaEvidencia = {
       maxLength: 200,
       description: "Quién la produjo, como identificador (dispositivo:camara-12); por omisión, quien la carga",
     },
-    nombreDeArchivo: { type: ["string", "null"], maxLength: 255 },
-    descripcion: { type: ["string", "null"], maxLength: 4000 },
+    nombreDeArchivo: {
+      type: ["string", "null"],
+      maxLength: 255,
+      description:
+        "Nombre del archivo. No debe llevar datos personales (Ley 25.326): no sale de la respuesta, pero se guarda " +
+        "tal cual (la auditoría guarda solo su largo)",
+    },
+    descripcion: {
+      type: ["string", "null"],
+      maxLength: 4000,
+      description:
+        "Qué muestra la evidencia. No debe llevar datos personales (Ley 25.326): testigos, víctimas y lesiones se " +
+        "cargan como personas del suceso, en la tabla reservada (la auditoría guarda solo su largo)",
+    },
   },
 } as const;
 
@@ -98,7 +116,20 @@ export const evidencia = { type: "object", properties: propiedadesDeLaEvidencia 
 
 export const evidenciasDelSuceso = {
   type: "object",
-  properties: { sucesoId: { type: "string" }, evidencias: { type: "array", items: evidencia } },
+  properties: {
+    sucesoId: { type: "string" },
+    evidencias: { type: "array", items: evidencia },
+    siguiente: { type: "string", description: "Solo si hay otra página: el `despuesDe` para pedirla" },
+  },
+} as const;
+
+export const filtroDeEvidenciasDelSuceso = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    despuesDe: { type: "string", maxLength: 60, description: "Id de la última de la página anterior" },
+    limite: { type: "integer", minimum: 1, maximum: 200 },
+  },
 } as const;
 
 export const filtroDeEvidencias = {

@@ -1,0 +1,480 @@
+// Evidencias acotadas y alertas de medidas sin carreras (T1-129; REQ-SUC-010 y REQ-SUC-013) contra PostgreSQL y MinIO
+// reales (ADR 0006), con `fastify.inject` y, donde hace falta controlar el almacén o la hora, llamando al caso de uso
+// con un almacén envoltorio que delega en el real. El escenario inyecta límites bajos (tamaño de archivo, cargas por
+// usuario y suceso, archivos y bytes por verificación) para probarlos sin mover megabytes. Cada escenario usa su propia
+// empresa.
+import { randomBytes } from "node:crypto";
+import type { Almacen } from "@crm/archivos";
+import { crearDb, crearPool, sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { relojFijo } from "@crm/nucleo";
+import type { LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  avisarMedidasVencidas,
+  cargasHuerfanas,
+  type DependenciasDeSucesos,
+  registrarEvidencia,
+  verificarExpediente,
+} from "../aplicacion/index.ts";
+import type { TablasDeSucesos } from "../db/esquema.ts";
+import { CNRT, concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
+
+let entorno: Entorno;
+
+// Jueves 8 de julio de 2027, mediodía.
+const HOY = "2027-07-08T12:00:00-03:00";
+const ONCE_MINUTOS_DESPUES = "2027-07-08T12:11:00-03:00";
+const HORA_DEL_SUCESO = "2027-07-06T10:00:00-03:00";
+
+const TAMANO_MAXIMO = 3000;
+/** Cada archivo de los tests: la firma PNG (8 bytes) más 64 al azar. */
+const BYTES_POR_ARCHIVO = 72;
+const LIMITES = {
+  cargasPorVentana: 3,
+  ventanaDeCargasMs: 10 * 60 * 1000,
+  cargasPorSuceso: 4,
+  archivosPorVerificacion: 3,
+  bytesPorVerificacion: 3 * BYTES_POR_ARCHIVO,
+};
+
+beforeAll(async () => {
+  entorno = await prepararEntorno({
+    reloj: relojFijo(HOY),
+    conAlmacen: true,
+    opciones: { tamanoMaximoDeArchivo: TAMANO_MAXIMO, limitesDeEvidencias: LIMITES },
+  });
+});
+
+afterAll(() => entorno?.cerrar());
+
+const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
+const iso = (fecha: string) => new Date(fecha).toISOString();
+const almacenReal = () => entorno.almacen as Almacen;
+
+const FIRMA_PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const archivo = (extra = 64) => new Uint8Array(Buffer.concat([FIRMA_PNG, randomBytes(extra)]));
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+/** Otro usuario concesionario de la misma empresa (los límites de carga son por usuario). */
+const otroDe = (empresa: string, sufijo: string): Usuario => ({
+  ...concesionarioDe(empresa),
+  id: `u-${empresa}-${sufijo}`,
+});
+
+async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
+  const r = await respuesta;
+  expect(r.statusCode, r.body).toBe(estado);
+  return r.json();
+}
+
+async function suceso(usuario: Usuario) {
+  const alta = await ok(
+    pedir(usuario, "POST", "/sucesos", {
+      linea: "belgrano",
+      ramal: "c3",
+      km: 210.5,
+      horaSuceso: HORA_DEL_SUCESO,
+      horaConocimiento: "2027-07-06T10:10:00-03:00",
+      clase: "accidente",
+      categoria: "colision",
+      subtipo: "zona_via",
+      gravedad: "accidente_leve",
+      interrumpe: false,
+    }),
+    201,
+  );
+  return alta.id as string;
+}
+
+const cuerpoDeEvidencia = (contenido: Uint8Array, cambios: Record<string, unknown> = {}) => ({
+  archivo: { tipo: "image/png", contenido: base64(contenido) },
+  capturadaEn: "2027-07-06T10:40:00-03:00",
+  origenDeCaptura: "dispositivo",
+  autor: "dispositivo:camara-12",
+  nombreDeArchivo: "frente-del-camion.png",
+  descripcion: "Frente del camión contra la locomotora",
+  ...cambios,
+});
+
+const cargar = (usuario: Usuario, sucesoId: string, cambios: Record<string, unknown> = {}) =>
+  pedir(usuario, "POST", `/sucesos/${sucesoId}/evidencias`, cuerpoDeEvidencia(archivo(), cambios));
+
+async function contar(tabla: "cargas_de_evidencia" | "evidencias_del_suceso", sucesoId: string, por?: string) {
+  const { rows } = await sql<{ n: number }>`
+    select count(*)::int as n from ${sql.table(`sucesos.${tabla}`)}
+    where suceso_id = ${sucesoId} and (${por ?? null}::text is null or cargada_por = ${por ?? null})`.execute(
+    entorno.db,
+  );
+  return rows[0]?.n;
+}
+
+/** Un almacén que delega en el real y deja en `lecturas` cuántas veces se leyó y el máximo de lecturas simultáneas. */
+function almacenQueCuenta(opciones: { compuerta?: Promise<void>; alEntrar?: () => void } = {}) {
+  const real = almacenReal();
+  const lecturas = { total: 0, enCurso: 0, maximo: 0 };
+  const almacen: Almacen = {
+    ...real,
+    async leer(referencia) {
+      lecturas.total++;
+      lecturas.enCurso++;
+      lecturas.maximo = Math.max(lecturas.maximo, lecturas.enCurso);
+      try {
+        opciones.alEntrar?.();
+        if (opciones.compuerta) await opciones.compuerta;
+        return await real.leer(referencia);
+      } finally {
+        lecturas.enCurso--;
+      }
+    },
+  };
+  return { almacen, lecturas };
+}
+
+describe("carga de evidencias acotada", () => {
+  it("REQ-SUC-010: el cuerpo se acota con el tamaño máximo de archivo del módulo: por encima, 413; por debajo, llega a la aplicación", async () => {
+    // base64 ocupa 4/3 de los bytes, más el margen para el resto del cuerpo (64 KiB).
+    const limite = Math.ceil(TAMANO_MAXIMO / 3) * 4 + 64 * 1024;
+    const cuerpo = (largo: number) => {
+      const base = JSON.stringify(
+        cuerpoDeEvidencia(new Uint8Array(), { archivo: { tipo: "image/png", contenido: "" } }),
+      );
+      return base.replace('"contenido":""', `"contenido":"${"A".repeat(largo - Buffer.byteLength(base))}"`);
+    };
+    const usuario = concesionarioDe("emp-aco-cuerpo");
+    const inexistentes = [
+      "/sucesos/suc_00000000-0000-4000-8000-000000000000/evidencias",
+      "/sucesos/medidas/med_00000000-0000-4000-8000-000000000000/evidencias",
+    ];
+    const enviar = async (ruta: string, payload: string) =>
+      entorno.app.inject({
+        method: "POST",
+        url: ruta,
+        headers: { authorization: `Bearer ${await entorno.token(usuario)}`, "content-type": "application/json" },
+        payload,
+      });
+    for (const ruta of inexistentes) {
+      const encima = await enviar(ruta, cuerpo(limite + 1));
+      expect(encima.statusCode, `${ruta} ${encima.body}`).toBe(413);
+      // Por debajo pasa el límite del cuerpo y la aplicación responde que el suceso o la medida no existen.
+      const debajo = await enviar(ruta, cuerpo(limite));
+      expect(debajo.statusCode, `${ruta} ${debajo.body}`).toBe(404);
+    }
+
+    // Un archivo más grande que el máximo del módulo no se sube ni deja intención de carga.
+    const id = await suceso(usuario);
+    const grande = await pedir(usuario, "POST", `/sucesos/${id}/evidencias`, cuerpoDeEvidencia(archivo(TAMANO_MAXIMO)));
+    expect(grande.statusCode, grande.body).toBe(413);
+    expect(grande.json().codigo).toBe("archivo-demasiado-grande");
+    expect(await contar("cargas_de_evidencia", id)).toBe(0);
+  });
+
+  it("REQ-SUC-010: la carga tiene un límite de frecuencia y de cantidad por usuario y por suceso: pasado, 429 con su código", async () => {
+    const empresa = "emp-aco-frecuencia";
+    const usuario = concesionarioDe(empresa);
+    const id = await suceso(usuario);
+    const otroSuceso = await suceso(usuario);
+
+    for (let i = 0; i < LIMITES.cargasPorVentana; i++) await ok(cargar(usuario, id), 201);
+    const demasiadas = await cargar(usuario, id);
+    expect(demasiadas.statusCode, demasiadas.body).toBe(429);
+    expect(demasiadas.json().codigo).toBe("demasiadas-cargas-de-evidencia");
+    // El límite es por usuario y por suceso: otro usuario en el mismo suceso, o el mismo en otro suceso, siguen.
+    await ok(cargar(otroDe(empresa, "b"), id), 201);
+    await ok(cargar(usuario, otroSuceso), 201);
+    // El rechazo no subió nada ni dejó intención de carga.
+    expect(await contar("cargas_de_evidencia", id, `usuario:${usuario.id}`)).toBe(LIMITES.cargasPorVentana);
+
+    // Pasada la ventana vuelve a poder cargar, hasta el tope de cargas del usuario en el suceso.
+    const despues: DependenciasDeSucesos = { ...entorno.dependencias, reloj: relojFijo(ONCE_MINUTOS_DESPUES) };
+    const nueva = () =>
+      registrarEvidencia(despues, usuario, id, {
+        archivo: { tipo: "image/png", contenido: archivo() },
+        capturadaEn: "2027-07-06T10:40:00-03:00",
+      });
+    await expect(nueva()).resolves.toMatchObject({ sucesoId: id });
+    await expect(nueva()).rejects.toMatchObject({ estado: 429, codigo: "tope-de-cargas-del-suceso" });
+    expect(await contar("cargas_de_evidencia", id, `usuario:${usuario.id}`)).toBe(LIMITES.cargasPorSuceso);
+    expect(await contar("evidencias_del_suceso", id)).toBe(LIMITES.cargasPorSuceso + 1);
+  });
+
+  it("REQ-SUC-010: la intención de carga queda registrada antes de subir: si la base falla después, el archivo se detecta como huérfano", async () => {
+    const usuario = concesionarioDe("emp-aco-huerfano");
+    const id = await suceso(usuario);
+    // Una conexión propia que se cae apenas el archivo llegó al almacén.
+    const dbQueSeCae = crearDb<TablasDeSucesos>(crearPool({ url: entorno.base.url, max: 2 }));
+    const real = almacenReal();
+    const subidas: string[] = [];
+    const deps: DependenciasDeSucesos = {
+      ...entorno.dependencias,
+      db: dbQueSeCae,
+      almacen: {
+        ...real,
+        async subir(entrada) {
+          // Cuando sube, la intención ya está confirmada en la base.
+          const { rows } = await sql<{ n: number }>`
+            select count(*)::int as n from sucesos.cargas_de_evidencia where clave = ${entrada.clave}`.execute(
+            entorno.db,
+          );
+          expect(rows[0]?.n).toBe(1);
+          const guardado = await real.subir(entrada);
+          subidas.push(guardado.clave);
+          await dbQueSeCae.destroy();
+          return guardado;
+        },
+      },
+    };
+    const contenido = archivo();
+    await expect(
+      registrarEvidencia(deps, usuario, id, {
+        archivo: { tipo: "image/png", contenido },
+        capturadaEn: "2027-07-06T10:40:00-03:00",
+      }),
+    ).rejects.toThrow();
+
+    expect(subidas).toHaveLength(1);
+    const clave = subidas[0] as string;
+    expect(await contar("evidencias_del_suceso", id)).toBe(0);
+    // El archivo está en el almacén y la intención lo nombra: es un huérfano que se puede conciliar.
+    expect(await real.consultar?.(clave)).toMatchObject({ huella: expect.any(String) });
+    const huerfanas = await cargasHuerfanas(entorno.dependencias, { iniciadasAntesDe: new Date(ONCE_MINUTOS_DESPUES) });
+    expect(huerfanas.filter((h) => h.sucesoId === id)).toEqual([
+      {
+        id: expect.stringMatching(/^evi_/),
+        sucesoId: id,
+        clave,
+        tipo: "image/png",
+        tamano: contenido.length,
+        huella: expect.stringMatching(/^[0-9a-f]{64}$/),
+        cargadaPor: `usuario:${usuario.id}`,
+        iniciadaEn: iso(HOY),
+      },
+    ]);
+    // Una carga completa no es huérfana, y una reciente (que puede estar subiendo) todavía no se cuenta.
+    await ok(cargar(usuario, id), 201);
+    expect((await cargasHuerfanas(entorno.dependencias, { iniciadasAntesDe: new Date(HOY) })).length).toBe(0);
+    expect(
+      (await cargasHuerfanas(entorno.dependencias, { iniciadasAntesDe: new Date(ONCE_MINUTOS_DESPUES) })).filter(
+        (h) => h.sucesoId === id,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("REQ-SUC-010: la auditoría del alta guarda el largo de la descripción y del nombre del archivo, no el texto, y el OpenAPI advierte que no lleven datos personales", async () => {
+    const usuario = concesionarioDe("emp-aco-auditoria");
+    const id = await suceso(usuario);
+    const guardada = await ok(
+      cargar(usuario, id, { nombreDeArchivo: "dni-marta-sosa.png", descripcion: "Marta Sosa, DNI 27345678, herida" }),
+      201,
+    );
+    const { rows } = await sql<{ despues: string }>`
+      select despues::text from auditoria.registro
+      where recurso = ${`sucesos.evidencia/${guardada.id}`} and accion = 'crear'`.execute(entorno.db);
+    expect(rows).toHaveLength(1);
+    const despues = JSON.parse(rows[0]?.despues ?? "{}");
+    expect(despues).toMatchObject({ id: guardada.id, huella: guardada.huella, largoDeNombreDeArchivo: 18 });
+    expect(despues.largoDeDescripcion).toBe("Marta Sosa, DNI 27345678, herida".length);
+    expect(rows[0]?.despues).not.toContain("Marta");
+    expect(rows[0]?.despues).not.toContain("27345678");
+
+    const documento = entorno.app.swagger() as unknown as {
+      paths: Record<string, Record<string, { requestBody: { content: Record<string, { schema: unknown }> } }>>;
+    };
+    const esquema = documento.paths["/sucesos/{id}/evidencias"]?.post?.requestBody.content["application/json"]
+      ?.schema as { properties: Record<string, { description?: string }> };
+    for (const campo of ["descripcion", "nombreDeArchivo"]) {
+      expect(esquema.properties[campo]?.description, campo).toMatch(/datos personales/);
+    }
+  });
+
+  it("REQ-SUC-010: las evidencias del suceso se paginan con limite y despuesDe, por hora de captura", async () => {
+    const empresa = "emp-aco-pagina";
+    const usuario = concesionarioDe(empresa);
+    const id = await suceso(usuario);
+    const tercera = await ok(cargar(usuario, id, { capturadaEn: "2027-07-06T10:32:00-03:00" }), 201);
+    const primera = await ok(cargar(usuario, id, { capturadaEn: "2027-07-06T10:30:00-03:00" }), 201);
+    const segunda = await ok(cargar(otroDe(empresa, "b"), id, { capturadaEn: "2027-07-06T10:31:00-03:00" }), 201);
+
+    const pagina = await ok(pedir(CNRT, "GET", `/sucesos/${id}/evidencias?limite=2`));
+    expect(pagina).toEqual({ sucesoId: id, evidencias: [primera, segunda], siguiente: segunda.id });
+    const resto = await ok(pedir(CNRT, "GET", `/sucesos/${id}/evidencias?limite=2&despuesDe=${pagina.siguiente}`));
+    expect(resto).toEqual({ sucesoId: id, evidencias: [tercera] });
+    const mal = await pedir(CNRT, "GET", `/sucesos/${id}/evidencias?limite=0`);
+    expect(mal.statusCode).toBe(400);
+  });
+});
+
+describe("verificación del expediente acotada", () => {
+  it("REQ-SUC-010: la verificación tiene un tope de archivos y de bytes, controlado con el tamaño guardado antes de leer: al pasarlo, 422 con su código", async () => {
+    const empresa = "emp-aco-tope";
+    const usuario = concesionarioDe(empresa);
+    const id = await suceso(usuario);
+    for (let i = 0; i < LIMITES.archivosPorVerificacion; i++) await ok(cargar(usuario, id), 201);
+
+    // En el tope: lee de a un archivo y verifica todo.
+    const enElTope = almacenQueCuenta();
+    const verificacion = await verificarExpediente({ ...entorno.dependencias, almacen: enElTope.almacen }, usuario, id);
+    expect(verificacion.integro).toBe(true);
+    expect(enElTope.lecturas).toMatchObject({ total: LIMITES.archivosPorVerificacion, maximo: 1 });
+
+    // Un archivo más: 422 sin leer ninguno.
+    await ok(cargar(otroDe(empresa, "b"), id), 201);
+    const porArchivos = almacenQueCuenta();
+    await expect(
+      verificarExpediente({ ...entorno.dependencias, almacen: porArchivos.almacen }, usuario, id),
+    ).rejects.toMatchObject({ estado: 422, codigo: "verificacion-excede-tope" });
+    expect(porArchivos.lecturas.total).toBe(0);
+    const r = await pedir(usuario, "POST", `/sucesos/${id}/expediente/verificacion`, {});
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().codigo).toBe("verificacion-excede-tope");
+
+    // Un solo archivo que pasa el tope de bytes: 422 sin leerlo.
+    const otro = await suceso(usuario);
+    await ok(
+      pedir(usuario, "POST", `/sucesos/${otro}/evidencias`, cuerpoDeEvidencia(archivo(LIMITES.bytesPorVerificacion))),
+      201,
+    );
+    const porBytes = almacenQueCuenta();
+    await expect(
+      verificarExpediente({ ...entorno.dependencias, almacen: porBytes.almacen }, usuario, otro),
+    ).rejects.toMatchObject({ estado: 422, codigo: "verificacion-excede-tope" });
+    expect(porBytes.lecturas.total).toBe(0);
+  });
+
+  it("REQ-SUC-010: una verificación simultánea del mismo suceso se rechaza con 409; la de otro suceso sigue", async () => {
+    const usuario = concesionarioDe("emp-aco-candado");
+    const id = await suceso(usuario);
+    const otro = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    await ok(cargar(usuario, otro), 201);
+
+    let entro: () => void = () => {};
+    const enLectura = new Promise<void>((resolver) => {
+      entro = resolver;
+    });
+    let soltar: () => void = () => {};
+    const compuerta = new Promise<void>((resolver) => {
+      soltar = resolver;
+    });
+    const lento = almacenQueCuenta({ compuerta, alEntrar: () => entro() });
+    const primera = verificarExpediente({ ...entorno.dependencias, almacen: lento.almacen }, usuario, id);
+    await enLectura;
+
+    await expect(verificarExpediente(entorno.dependencias, CNRT, id)).rejects.toMatchObject({
+      estado: 409,
+      codigo: "verificacion-en-curso",
+    });
+    const r = await pedir(usuario, "POST", `/sucesos/${id}/expediente/verificacion`, {});
+    expect(r.statusCode, r.body).toBe(409);
+    expect((await verificarExpediente(entorno.dependencias, usuario, otro)).integro).toBe(true);
+
+    soltar();
+    expect((await primera).integro).toBe(true);
+    // Terminada la primera, el candado se suelta.
+    expect((await verificarExpediente(entorno.dependencias, usuario, id)).integro).toBe(true);
+  });
+});
+
+describe("medidas sin carreras ni datos de más", () => {
+  const medida = async (usuario: Usuario, sucesoId: string, cambios: Record<string, unknown> = {}) =>
+    ok(
+      pedir(usuario, "POST", `/sucesos/${sucesoId}/medidas`, {
+        origen: "jst",
+        descripcion: "Reemplazar la lámpara de la señal 14",
+        responsable: "jefe_via_y_obras",
+        vence: "2027-07-07",
+        ...cambios,
+      }),
+      201,
+    );
+
+  it("REQ-SUC-013: una medida cumplida entre la lectura y el aviso no avisa: el aviso la bloquea y vuelve a comprobarla", async () => {
+    const usuario = concesionarioDe("emp-aco-carrera");
+    const id = await suceso(usuario);
+    const vencida = await medida(usuario, id);
+    await ok(
+      pedir(usuario, "POST", `/sucesos/medidas/${vencida.id}/evidencias`, {
+        archivo: { tipo: "image/png", contenido: base64(archivo()) },
+        capturadaEn: "2027-07-07T09:00:00-03:00",
+      }),
+      201,
+    );
+
+    // Otra transacción la cumple y todavía no confirmó: el aviso la lee pendiente.
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query(
+        `update sucesos.medidas_del_suceso set estado = 'cumplida', cumplida_en = $2, version = version + 1
+         where id = $1`,
+        [vencida.id, "2027-07-07T10:00:00-03:00"],
+      );
+      const aviso = avisarMedidasVencidas(entorno.dependencias);
+      // Espera a que el aviso quede bloqueado en la medida (o un rato, si no la bloquea).
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await entorno.base.pool.query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock' and query ilike '%for update%'`,
+        );
+        if ((rows[0]?.n ?? 0) > 0) break;
+        await new Promise((resolver) => setTimeout(resolver, 50));
+      }
+      await cliente.query("commit");
+      const avisadas = await aviso;
+      expect(avisadas.map((a) => a.medidaId)).not.toContain(vencida.id);
+    } finally {
+      cliente.release();
+    }
+
+    expect(await entorno.eventos("sucesos.alerta-de-medida", "medidaId", vencida.id)).toEqual([]);
+    const leida = await ok(pedir(usuario, "GET", `/sucesos/medidas/${vencida.id}`));
+    expect(leida).toMatchObject({ estado: "cumplida", alertadaEn: null });
+  });
+
+  it("REQ-SUC-013: GET /sucesos/medidas?vencidas=false devuelve solo las que no están vencidas sin cumplir", async () => {
+    const usuario = concesionarioDe("emp-aco-no-vencidas");
+    const id = await suceso(usuario);
+    const vencida = await medida(usuario, id, { vence: "2027-07-07" });
+    const alDia = await medida(usuario, id, { vence: "2027-07-08" });
+    const futura = await medida(usuario, id, { vence: "2027-09-01" });
+
+    const noVencidas = await ok(pedir(usuario, "GET", "/sucesos/medidas?vencidas=false"));
+    expect(noVencidas.medidas.map((m: { id: string }) => m.id).sort()).toEqual([alDia.id, futura.id].sort());
+    const vencidas = await ok(pedir(usuario, "GET", "/sucesos/medidas?vencidas=true"));
+    expect(vencidas.medidas.map((m: { id: string }) => m.id)).toEqual([vencida.id]);
+    const todas = await ok(pedir(usuario, "GET", "/sucesos/medidas"));
+    expect(todas.medidas).toHaveLength(3);
+  });
+
+  it("REQ-SUC-013: el responsable sale en los eventos de medidas solo si es un cargo del catálogo, nunca un nombre", async () => {
+    const usuario = concesionarioDe("emp-aco-responsable");
+    const id = await suceso(usuario);
+    const conNombre = await medida(usuario, id, { responsable: "Ing. Marta Sosa" });
+    const conCargo = await medida(usuario, id, { responsable: "jefe_via_y_obras" });
+    expect(conNombre.responsable).toBe("Ing. Marta Sosa");
+
+    const [registradaConNombre] = await entorno.eventos("sucesos.medida-registrada", "medidaId", conNombre.id);
+    expect(registradaConNombre).toBeDefined();
+    expect(registradaConNombre).not.toHaveProperty("responsable");
+    expect(await entorno.eventos("sucesos.medida-registrada", "medidaId", conCargo.id)).toEqual([
+      expect.objectContaining({ medidaId: conCargo.id, responsable: "jefe_via_y_obras" }),
+    ]);
+
+    await avisarMedidasVencidas(entorno.dependencias);
+    const [alertaConNombre] = await entorno.eventos("sucesos.alerta-de-medida", "medidaId", conNombre.id);
+    expect(alertaConNombre).toMatchObject({ medidaId: conNombre.id, vence: "2027-07-07" });
+    expect(alertaConNombre).not.toHaveProperty("responsable");
+    expect(await entorno.eventos("sucesos.alerta-de-medida", "medidaId", conCargo.id)).toEqual([
+      expect.objectContaining({ responsable: "jefe_via_y_obras" }),
+    ]);
+    // Ni el evento ni la auditoría de la alerta llevan el nombre.
+    const { rows } = await sql<{ fila: string }>`
+      select row_to_json(r)::text as fila from auditoria.registro r
+      where recurso like 'sucesos.alerta-de-medida/%' and despues->>'medidaId' = ${conNombre.id}`.execute(entorno.db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.fila).not.toContain("Marta Sosa");
+    const { rows: eventos } = await sql<{ datos: string }>`
+      select datos::text from eventos.outbox where datos->>'medidaId' = ${conNombre.id}`.execute(entorno.db);
+    for (const { datos } of eventos) expect(datos).not.toContain("Marta Sosa");
+  });
+});

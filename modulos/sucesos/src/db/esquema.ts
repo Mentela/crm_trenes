@@ -486,6 +486,19 @@ export type TablasDeSucesos = {
     registrado_en: Automatico;
     actualizado_en: Automatico;
   };
+  /**
+   * La intención de carga de una evidencia, confirmada antes de subir el archivo (0022, T1-129; REQ-SUC-010): una sin
+   * evidencia con su id es un archivo huérfano. Cuenta para el límite de cargas. Inalterable.
+   */
+  "sucesos.cargas_de_evidencia": DelSuceso & {
+    medida_id: Opcional<string>;
+    clave: string;
+    tipo: string;
+    tamano: ColumnType<string, string | number, string | number>;
+    huella: string;
+    cargada_por: string;
+    iniciada_en: Instante;
+  };
   /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
   "sucesos.alertas_de_medida": DelSuceso & {
     medida_id: string;

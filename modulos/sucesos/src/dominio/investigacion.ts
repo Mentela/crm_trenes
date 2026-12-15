@@ -9,6 +9,7 @@
 // - Técnico 8.3: el suceso se cierra con la investigación concluida (informe firmado) y el expediente presentado y
 //   completo para el cierre (`faltantesDelExpediente(…, "cierre")`: el informe conjunto final con el operador, la
 //   constancia de escribano del cruce irregular).
+import { CARGOS, esCargo } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { esFechaCivil, fechaCivilAR } from "@crm/plazos";
 
@@ -176,6 +177,20 @@ export function validarVerificacion(entrada: {
   );
   siHayErrores(errores, "validacion", "La verificación no es válida");
   return { verificadaEn: entrada.verificadaEn, evaluacionDeEficacia: entrada.evaluacionDeEficacia.trim() };
+}
+
+const NOMBRES_DE_CARGOS: ReadonlySet<string> = new Set(Object.values(CARGOS).map((c) => c.nombre));
+
+/**
+ * REQ-SUC-013; Ley 25.326 (datos personales): el responsable de una medida es texto libre («el cargo o área, no una
+ * persona», pero nada impide escribir un nombre). En los eventos (`sucesos.medida-registrada` y
+ * `sucesos.alerta-de-medida`) sale solo si es un cargo del catálogo de `@crm/identidad` (ADR 0013), por su código
+ * (`jefe_via_y_obras`) o por su nombre exacto («Jefe de Vía y Obras»); si no, el evento no lo lleva. Un área no tiene
+ * catálogo todavía: no sale.
+ */
+export function responsableParaEventos(responsable: string): string | undefined {
+  const valor = responsable.trim();
+  return esCargo(valor) || NOMBRES_DE_CARGOS.has(valor) ? valor : undefined;
 }
 
 /** REQ-SUC-013: una medida sin cumplir vence al terminar el día de su vencimiento (hora argentina). */

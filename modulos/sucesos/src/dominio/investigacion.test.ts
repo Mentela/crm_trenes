@@ -2,6 +2,7 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import {
   medidaVencida,
+  responsableParaEventos,
   validarCierre,
   validarCumplimiento,
   validarFirmaDelInforme,
@@ -186,5 +187,17 @@ describe("cierre del suceso", () => {
   it("REQ-SUC-009: solo se cierra un suceso normalizado, y una sola vez", () => {
     expect(errorDe(() => validarCierre({ ...completo, estado: "informado" })).estado).toBe(409);
     expect(errorDe(() => validarCierre({ ...completo, estado: "cerrado" })).estado).toBe(409);
+  });
+});
+
+describe("responsable en los eventos de medidas", () => {
+  it("REQ-SUC-013: el responsable sale en los eventos solo si es un cargo del catálogo, por código o por su nombre", () => {
+    expect(responsableParaEventos("jefe_via_y_obras")).toBe("jefe_via_y_obras");
+    expect(responsableParaEventos("Jefe de Vía y Obras")).toBe("Jefe de Vía y Obras");
+    expect(responsableParaEventos("  referente_so ")).toBe("referente_so");
+    // Un nombre de persona, un área libre o un texto parecido no salen: el evento no lleva datos personales.
+    for (const libre of ["Juan Pérez", "Ing. Marta Sosa (Vía y Obras)", "jefe de vía y obras", "toString", ""]) {
+      expect(responsableParaEventos(libre)).toBeUndefined();
+    }
   });
 });

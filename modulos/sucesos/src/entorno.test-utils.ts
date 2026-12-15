@@ -106,6 +106,8 @@ export async function prepararEntorno(opciones: {
   concesion?: DependenciasDeSucesos["concesion"];
   /** La empresa del concesionario, la única cuyos usuarios pueden tener el rol `datos_reservados` (T1-86). */
   empresaConcesionaria?: string;
+  /** Opciones del módulo para el escenario (T1-129: el tamaño máximo de un archivo y los límites de las evidencias). */
+  opciones?: Pick<DependenciasDeSucesos, "tamanoMaximoDeArchivo" | "limitesDeEvidencias">;
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -140,6 +142,7 @@ export async function prepararEntorno(opciones: {
     reloj: opciones.reloj,
     consultasDeRed: red,
     ...(almacen ? { almacen } : {}),
+    ...opciones.opciones,
   };
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
