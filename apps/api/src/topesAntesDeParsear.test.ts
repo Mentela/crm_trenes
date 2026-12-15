@@ -702,14 +702,14 @@ describe("contador de pedidos en curso", () => {
     const contador = crearContadorEnCurso({ maximo: 2 });
     const a = contador.tomar("a");
     const b = contador.tomar("a");
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
+    expect(a).toEqual({ liberar: expect.any(Function) });
+    expect(b).toEqual({ liberar: expect.any(Function) });
     expect(contador.tomar("a")).toBeNull();
-    expect(contador.tomar("otra")).not.toBeNull();
+    expect(contador.tomar("otra")).toEqual({ liberar: expect.any(Function) });
     a?.liberar();
     a?.liberar();
     expect(contador.enCurso("a")).toBe(1);
-    expect(contador.tomar("a")).not.toBeNull();
+    expect(contador.tomar("a")).toEqual({ liberar: expect.any(Function) });
     expect(contador.tomar("a")).toBeNull();
     expect(() => crearContadorEnCurso({ maximo: 0 })).toThrow();
     const solo = crearContadorEnCurso({ maximo: 1 });
