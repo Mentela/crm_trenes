@@ -533,3 +533,81 @@ describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {
     expect(relectura).toBeLessThan(pedidos.indexOf(segundo as Pedido));
   });
 });
+
+describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión de la PR #340)", () => {
+  /** Alta 201, la relectura (GET) y el paso a informado, cada uno con su respuesta. */
+  const conPasos = (
+    informar: (n: number) => Response | Promise<Response>,
+    releer: () => Response | Promise<Response>,
+  ) => {
+    let n = 0;
+    return conRed((pedido) => {
+      if (pedido.ruta.endsWith("/informar")) return informar(n++);
+      if (pedido.metodo === "GET") return releer();
+      return json(suceso(), 201);
+    });
+  };
+
+  async function registrarEInformar(usuario: ReturnType<typeof userEvent.setup>) {
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    return screen.findByRole("alert");
+  }
+
+  it("REQ-SUC-001: mientras corre «Reintentar», el foco no se va al body y se anuncia «Reintentando…» (WCAG 2.4.3)", async () => {
+    const usuario = userEvent.setup();
+    abrir(conPasos(() => json({}, 503), nunca));
+    const alerta = await registrarEInformar(usuario);
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    await usuario.click(boton);
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(boton);
+    expect(boton.hasAttribute("disabled")).toBe(false);
+    expect(boton.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("status").textContent).toBe("Reintentando…");
+  });
+
+  it("REQ-SUC-001: un segundo clic en «Reintentar» mientras verifica no vuelve a pedir nada", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conPasos(() => json({}, 503), nunca));
+    const alerta = await registrarEInformar(usuario);
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    await usuario.click(boton);
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    await usuario.click(boton);
+    expect(pedidos.filter((p) => p.metodo === "GET" && p.ruta === "/api/sucesos/suc-1")).toHaveLength(1);
+  });
+
+  it("REQ-SUC-001: el conflicto del 409 separa su mensaje de «Reintentar» con un espacio", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      conPasos(
+        () => json({ title: "Otra persona lo cambió" }, 409),
+        () => json(suceso()),
+      ),
+    );
+    const alerta = await registrarEInformar(usuario);
+    expect(alerta.textContent).toContain("Otra persona lo cambió. «Reintentar» vuelve a leer el suceso");
+  });
+
+  it("REQ-SUC-001: tras un reintento, el aviso enfocado tiene nombre accesible y hay un solo role=alert, que no es el destino del foco", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      conPasos(
+        () => json({ title: "Otra persona lo cambió" }, 409),
+        () => json(suceso({ version: 2 })),
+      ),
+    );
+    const alerta = await registrarEInformar(usuario);
+    await usuario.click(within(alerta).getByRole("button", { name: "Reintentar" }));
+    await screen.findByText(/Otra persona cambió el suceso LB-2026-0007/);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    const enfocado = document.activeElement as HTMLElement;
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(enfocado.getAttribute("role")).not.toBe("alert");
+    expect(enfocado.getAttribute("aria-label")).toBe("No pasó a informado");
+    expect(screen.getByRole("region", { name: "No pasó a informado" })).toBe(enfocado);
+  });
+});

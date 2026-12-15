@@ -8,6 +8,7 @@ import {
   Boton,
   Campo,
   Cargando,
+  clasesDeBoton,
   ErrorDeApi,
   EstadoError,
   EstadoVacio,
@@ -681,10 +682,11 @@ function Resultado({
 }) {
   const { suceso, quiereInformar, falla, cambio, informando, intento } = registro;
   const titulo = useRef<HTMLHeadingElement>(null);
-  const aviso = useRef<HTMLDivElement>(null);
+  const aviso = useRef<HTMLElement>(null);
   const informado = suceso.estado === "informado";
   // WCAG 2.4.3: al llegar, el foco va al título; después de cada reintento, al título si pasó a informado o al aviso
-  // que quedó (el botón «Reintentar» se deshabilita mientras verifica y desaparece al terminar bien).
+  // que quedó. Mientras verifica, «Reintentar» sigue enfocable (`aria-disabled`, no `disabled`), así el foco no cae en
+  // el body; el estado se anuncia en la región viva de abajo.
   useEffect(() => {
     (intento === 0 || informado ? titulo : aviso).current?.focus();
   }, [intento, informado]);
@@ -723,10 +725,15 @@ function Resultado({
         </p>
       )}
       {quiereInformar && !informado && (falla || cambio) && (
-        <div className="sucesos-resultado__aviso" ref={aviso} tabIndex={-1}>
+        // El aviso que recibe el foco es una sección con nombre propio, no otro role=alert: el único anuncio es el de
+        // `EstadoError` adentro (T1-105).
+        <section className="sucesos-resultado__aviso" ref={aviso} tabIndex={-1} aria-label={tituloDeLaFalla(falla)}>
           <FallaDelInforme suceso={suceso} falla={falla} alReintentar={alReintentar} informando={informando} />
-        </div>
+        </section>
       )}
+      <p className="oculto-visual" role="status">
+        {informando ? "Reintentando…" : ""}
+      </p>
       {!informado && faltantes.length > 0 && (
         <div className="sucesos-resultado__faltantes">
           <p>Para informarlo faltan {faltantes.length === 1 ? "1 dato" : `${faltantes.length} datos`} de los once:</p>
@@ -748,6 +755,42 @@ function Resultado({
 
 const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
 
+/** El título del aviso de la falla, que también nombra a la sección que recibe el foco. */
+const tituloDeLaFalla = (falla: FallaAlInformar | null) =>
+  falla?.tipo === "sin-confirmar" ? "No se pudo confirmar si pasó a informado" : "No pasó a informado";
+
+/** La flecha circular de «Reintentar», dibujada en línea como la de `EstadoError` (decorativa). */
+function IconoDeReintentar() {
+  return (
+    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
+  );
+}
+
+/**
+ * «Reintentar» que no pierde el foco (WCAG 2.4.3): mientras verifica queda `aria-disabled` y `aria-busy` en vez de
+ * `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
+ * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`.
+ */
+function BotonReintentar({ alReintentar, informando }: { alReintentar: () => void; informando: boolean }) {
+  return (
+    <button
+      type="button"
+      className={clasesDeBoton()}
+      aria-disabled={informando || undefined}
+      aria-busy={informando || undefined}
+      onClick={() => {
+        if (!informando) alReintentar();
+      }}
+    >
+      <IconoDeReintentar />
+      Reintentar
+    </button>
+  );
+}
+
 /**
  * Por qué no pasó a informado y qué se puede hacer (T1-105). Solo se ofrece «Reintentar» cuando reenviar puede servir:
  * tras un 409 (relee antes) o cuando no se pudo confirmar (verifica antes). Un 422, un rechazo o un cambio de otra
@@ -764,14 +807,16 @@ function FallaDelInforme({
   alReintentar: () => void;
   informando: boolean;
 }) {
+  const titulo = tituloDeLaFalla(falla);
   const verSuceso = (
     <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}`}>
       Ver el suceso
     </a>
   );
+  const reintentar = <BotonReintentar alReintentar={alReintentar} informando={informando} />;
   if (!falla) {
     return (
-      <EstadoError titulo="No pasó a informado" accion={verSuceso}>
+      <EstadoError titulo={titulo} accion={verSuceso}>
         Otra persona cambió el suceso {suceso.numero} mientras lo informabas: no se reenvió el pedido. Revisá los
         cambios antes de informarlo.
       </EstadoError>
@@ -779,11 +824,7 @@ function FallaDelInforme({
   }
   if (falla.tipo === "sin-confirmar") {
     return (
-      <EstadoError
-        titulo="No se pudo confirmar si pasó a informado"
-        alReintentar={alReintentar}
-        reintentando={informando}
-      >
+      <EstadoError titulo={titulo} accion={reintentar}>
         Quedó registrado con el número {suceso.numero}. {falla.mensaje} Puede que haya pasado a informado igual:
         «Reintentar» primero lo verifica y solo lo vuelve a pedir si sigue registrado.
       </EstadoError>
@@ -791,14 +832,14 @@ function FallaDelInforme({
   }
   if (falla.tipo === "conflicto") {
     return (
-      <EstadoError titulo="No pasó a informado" alReintentar={alReintentar} reintentando={informando}>
-        Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {conPunto(falla.mensaje)}
+      <EstadoError titulo={titulo} accion={reintentar}>
+        Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {conPunto(falla.mensaje)}{" "}
         «Reintentar» vuelve a leer el suceso y no lo informa si otra persona lo cambió.
       </EstadoError>
     );
   }
   return (
-    <EstadoError titulo="No pasó a informado" accion={verSuceso}>
+    <EstadoError titulo={titulo} accion={verSuceso}>
       Quedó registrado con el número {suceso.numero}, pero la API no lo pasó a informado: {falla.mensaje}
     </EstadoError>
   );

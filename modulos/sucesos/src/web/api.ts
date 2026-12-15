@@ -117,7 +117,11 @@ export const informarAviso = (id: string, version: number, cliente: Pedir = pedi
  */
 export async function releerSuceso(id: string, cliente: Pedir = pedir): Promise<Resultado> {
   try {
-    const s = await leer<SucesoRegistrado>(`${RUTA_DE_SUCESOS}/${encodeURIComponent(id)}`, { cliente });
+    // Un 403 acá es sobre la lectura del suceso ya registrado, no sobre registrar sucesos.
+    const s = await leer<SucesoRegistrado>(`${RUTA_DE_SUCESOS}/${encodeURIComponent(id)}`, {
+      cliente,
+      prohibido: "No se pudo leer el suceso registrado: tu rol no permite verlo.",
+    });
     const { numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } = s;
     return { ok: true, suceso: { id: s.id, numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } };
   } catch (error) {

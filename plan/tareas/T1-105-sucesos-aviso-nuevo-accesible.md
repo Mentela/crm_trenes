@@ -3,7 +3,7 @@ id: T1-105
 titulo: Sucesos: pantalla del aviso nuevo accesible (foco no tapado, foco que no se pierde, errores ligados) y reintento seguro
 etapa: 1
 modulo: modulos/sucesos
-estado: bloqueada
+estado: hecha
 depende: [T1-26]
 requisitos: []
 requiere_humano: false
@@ -83,3 +83,25 @@ Corregir lo que la revisión de la PR #120 (T1-26) encontró y que se integró s
      comprueba por texto que la hoja no tenga `position: sticky`.
   Las dos tareas nuevas no se crean desde esta PR porque quedan fuera de su alcance (`plan/tareas/` de otras tareas);
   las abre quien planifica. Esta tarea vuelve a `lista` cuando estén la decisión del punto 1 y las tareas 2 y 3.
+- **Hecha (2026-12-15), tras la segunda revisión de la PR #340.** Se corrigió, con un test por arreglo:
+  - «Reintentar» ya no usa el `cargando` de `Boton` (que lo deshabilita y tira el foco al `body`): es un `button` con
+    las clases de `Boton`, `aria-disabled` y `aria-busy` mientras verifica, que ignora los clics. Una región viva
+    (`role="status"`) dice «Reintentando…» (WCAG 2.4.3 y 4.1.3).
+  - Falta el espacio entre el mensaje del 409 y «Reintentar».
+  - `releerSuceso` pasa su propio `prohibido`: un 403 al releer dice «No se pudo leer el suceso registrado: tu rol no
+    permite verlo.», no que el rol no permite registrar sucesos.
+  - El aviso del resultado que recibe el foco es una `section` con `aria-label` (el título de la falla), sin otro
+    `role="alert"` encima del de `EstadoError`.
+- **Pasan a otras tareas** (no se cambió ningún título ni assert de test existente):
+  - **T1-327 (sucesos, humana):** los criterios que chocan con asserts existentes: el alta con 5xx o sin red que diga
+    «No se pudo confirmar» y verifique antes de reenviar (el test exige «No se registró. El servidor no respondió…»);
+    los dos «Ahora» con nombres distintos (el test exige un botón llamado exactamente «Ahora»); y «Reintentar» tras
+    un 409 que no reenvíe la misma versión (el test del 409 espera que termine en informado si la relectura devuelve
+    la misma versión). También el doble anuncio del mensaje del alta que falla: el test «si el alta falla (…), el
+    mensaje se anuncia y el foco va a él» exige que el elemento enfocado sea el mismo `role="alert"`, y en el
+    resultado el test del 409 exige un `role="alert"` dentro del aviso enfocado; dejar una sola vía obliga a cambiar
+    esos asserts.
+  - **apps/web:** el e2e del aviso nuevo a 390 px (el último campo enfocado queda visible y el foco no cae en el
+    `body`), en una tarea propia.
+  - **plataforma/ui:** exportar el pie de error de `Campo` (con su ícono) para reusarlo en los controles propios, en
+    una tarea propia; después se reemplazan `IconoDeError` y `PieDeCampo` de `comun.tsx`.
