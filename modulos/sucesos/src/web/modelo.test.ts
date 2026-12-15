@@ -245,4 +245,9 @@ describe("nombre del ramal en el resultado del aviso (T1-131)", () => {
   it("REQ-SUC-001: si el ramal no está en el catálogo, muestra el id con una aclaración", () => {
     expect(nombreDelRamal(lineas, "x9")).toBe("Ramal con id x9 (no figura entre los ramales de tu alcance)");
   });
+
+  it("REQ-SUC-001: un nombre que empieza con «Ramal» sin ser esa palabra (Ramallo) lleva «Ramal» adelante", () => {
+    const conRamallo = [{ codigo: "mitre", nombre: "Mitre", ramales: [{ id: "r1", nombre: "Ramallo" }] }];
+    expect(nombreDelRamal(conRamallo, "r1")).toBe("Ramal Ramallo");
+  });
 });
