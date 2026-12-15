@@ -27,7 +27,8 @@ Hoy no existe: `verificarCadena()` no tiene ningún llamador programado (en `app
   - con el almacén de anclas que falla al leer y la cadena alterada igual que arriba, la pasada alerta por las dos cosas (no deja de verificar);
   - el log y la alerta no traen la sal, el `despues` del registro alterado ni ninguna huella;
   - la tarea está registrada con su período fijo (en `src/composicion.test.ts`, sumando la expectativa sin quitar ninguna).
-- Ningún test existente se afloja. Nada cambia fuera de `apps/worker`. `pnpm verificar` pasa.
+- Ningún test existente se afloja. Nada de código cambia fuera de `apps/worker`. `pnpm verificar` pasa.
+- **ADR 0020 al día:** la PR actualiza en «Límites» la frase «Al 2026-12-15 no existe en el código» para que nombre la tarea programada y su período (archivo y símbolo), y la de T1-290 si ya se integró. Es el único cambio fuera de `apps/worker`.
 
 ## Fuentes
 
@@ -41,4 +42,4 @@ Hoy no existe: `verificarCadena()` no tiene ningún llamador programado (en `app
 - **Humana:** depende de T1-290, humana (ninguna automática depende de una humana, ADR 0012 §1), y compone lo que acredita la integridad de la cadena ante la CNRT.
 - **Por qué `apps/worker` y no `plataforma/auditoria`:** `verificarCadena()` ya recorre desde el génesis y devuelve `integra` y `primerError`; falta programarla y alertar, y el reloj lo pone el worker (ADR 0020, punto 4). Si la implementación necesitara cambiar `@crm/auditoria`, es otra tarea de `plataforma/auditoria` (humana).
 - **Por qué no es un criterio más de T1-290:** la sesión pidió una verificación desacoplada del anclaje, y la pasada de T1-290 no verifica cuando no puede leer los anclajes. Con T1-290 sola, la alteración se detecta en la pasada siguiente del ancla (un período) mientras el almacén responda; con esta, en un período de esta tarea, responda o no.
-- El costo es un recorrido completo de la cadena por período (en lotes, sin bloquear escrituras). La PR anota cuánto tarda con el volumen de los tests.
+- El costo es un recorrido completo de la cadena por período (en lotes, sin bloquear escrituras). La PR anota cuánto tarda con el volumen de los tests. También anota si la foto REPEATABLE READ del recorrido (`recorrerEnFoto`) retiene el vacuum de la base mientras dura (el `xmin` de la transacción frena la limpieza de filas muertas en todas las tablas) y, si con el volumen esperado eso importa, cómo se acota (período, lotes o plazo de la sentencia).

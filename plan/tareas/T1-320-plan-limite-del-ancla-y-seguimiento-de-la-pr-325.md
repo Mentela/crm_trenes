@@ -41,3 +41,7 @@ Cargar en el plan dos ítems pendientes de la sesión de revisión del 2026-12-1
 - **Cita de líneas:** el hallazgo dice `verificar.ts:270-276`; en `fbe6c9f`, la llamada a `avanzar` desde `verificado` está en la línea 268, dentro de `agregarRegistroDeAncla` (líneas 257 a 284). El ADR conserva la cita del hallazgo y suma la de `fbe6c9f`.
 - **Ítem h:** T1-285 ya pedía `TOLERANCIA_DE_LA_RETENCION_MS`; la nota fija que el nombre no se cambia sin corregir también la documentación de `plataforma/archivos` (otro módulo: otra tarea).
 - Ids: T1-320 y T1-321. El siguiente libre es T1-322.
+- **Revisión en contexto limpio (2026-12-15), sin problemas; sugerencias:**
+  - Aplicada: T1-321 pide que su PR actualice en el ADR 0020, «Límites», la frase «Al 2026-12-15 no existe en el código», que envejece apenas se integren T1-290 o T1-321.
+  - Aplicada: T1-321 pide anotar si la foto REPEATABLE READ del recorrido completo (`recorrerEnFoto`) retiene el vacuum mientras dura, y cómo se acota.
+  - Descartada: tocar el ADR 0021, «Ventana de exposición». Habla de la cola posterior al último anclaje. La alteración del prefijo ya anclado en la ventana foto-cabeza la cubre «Límites» del ADR 0020, y las dos cosas no se contradicen.
