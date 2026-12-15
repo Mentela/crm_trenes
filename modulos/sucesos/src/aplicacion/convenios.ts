@@ -754,7 +754,9 @@ const periodoInvalido = (errores: { campo: string; mensaje: string }[]) =>
  * La estadística de los sucesos con trenes de pasajeros por convenio y período (Acuerdo Marco art. 8: registros y
  * estadísticas de cada evento dañoso). El período es por la fecha del suceso en Argentina; solo cuenta lo registrado
  * hasta el corte (por omisión, ahora), así que con el mismo período, corte y alcance sale siempre lo mismo, con la
- * misma huella. El alcance del usuario se filtra en la consulta.
+ * misma huella, para un alcance fijo. El alcance del usuario se filtra en la consulta sobre la foto al corte y, además,
+ * sobre el suceso hoy (T1-323): quien ya no alcanza el suceso, porque cambió el suceso o su alcance, deja de contarlo
+ * aunque el corte sea anterior.
  */
 export async function estadisticaDeConvenios(
   deps: DependenciasDeSucesos,
@@ -780,7 +782,8 @@ export async function estadisticaDeConvenios(
   if (errores.length || !desde || !hasta) throw periodoInvalido(errores);
 
   // REQ-SUC-028: de cada vínculo registrado hasta el corte, lo que se sabía del suceso al corte (la última foto de
-  // `datos_del_vinculo` registrada hasta el corte). El alcance, el período y los filtros van sobre esa foto.
+  // `datos_del_vinculo` registrada hasta el corte). El período y los filtros van sobre esa foto; el alcance, sobre esa
+  // foto y sobre el suceso hoy.
   const alCorte = (eb: ExpressionBuilder<TablasYVinculo, "v">) =>
     eb
       .selectFrom("sucesos.datos_del_vinculo as f")
@@ -825,6 +828,7 @@ export async function estadisticaDeConvenios(
     .selectFrom("sucesos.vinculos_con_convenio as v")
     .innerJoinLateral(alCorte, (j) => j.onTrue())
     .innerJoinLateral(demandas, (j) => j.onTrue())
+    .innerJoin("sucesos.sucesos as s", "s.id", "v.suceso_id")
     .select([
       "v.convenio",
       "f.clase",
@@ -837,6 +841,9 @@ export async function estadisticaDeConvenios(
       "dm.en_plazo",
     ])
     .where(condicionDe(usuario, "leer", "f", { ramal: true }))
+    // Contrato 7.2.10.2 (alcance por empresa, línea y ramal): el usuario tiene que alcanzar también el suceso hoy, como
+    // en la exportación (T1-323). Sin esto, un corte anterior a un cambio de ramal mostraría un suceso fuera de alcance.
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .where("v.registrado_en", "<=", corte)
     .where("f.hora_suceso", ">=", inicioDelDiaAR(desde))
     .where("f.hora_suceso", "<=", finDelDiaAR(hasta))
