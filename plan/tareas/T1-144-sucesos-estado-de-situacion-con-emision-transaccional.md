@@ -3,7 +3,7 @@ id: T1-144
 titulo: Sucesos: el estado de situación se emite, audita y publica en una sola transacción
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-141]
 requisitos: []
 requiere_humano: false
@@ -30,3 +30,10 @@ Fijar del lado del consumidor el contrato de la emisión transaccional de `@crm/
 
 - Creada por T1-139 (2026-11-30). Depende de T1-141 porque las dos tocan `src/aplicacion/tablero.ts`.
 - Invertida en la revisión de la PR #162: antes dependía de T1-143 (humana), lo que violaba T0-30 instrucción 9 y ADR 0012 (una automática no depende de una humana). Es viable porque sucesos ya recibe `Informes` por `informesDe` y puede inyectar un doble en los tests; el adaptador conserva el comportamiento actual hasta que T1-143 cumpla el contrato. Quitar el camino de respaldo del adaptador queda para una tarea posterior a T1-143.
+- Hecho (T1-144, 2026-12-15). Plan: (1) tests del contrato con un doble de `Informes` sobre la base real y del respaldo con el `@crm/informes` real; (2) contrato y adaptador en `src/aplicacion/informes.ts`; (3) `emitirEstadoDeSituacion` audita y publica en `alRegistrar`; (4) SPEC y arquitectura. TDD contra PostgreSQL y MinIO reales.
+- Contrato: `EmisionTransaccional` y `AlRegistrar` en `src/aplicacion/informes.ts`, escrito en `SPEC.md` («Emisión transaccional de informes») para que T1-143 lo copie. Adaptador: `emitirConRegistro(db, informes, entrada, alRegistrar)`; si el resultado no trae `registradoEnTransaccion: true` y es `nuevo`, corre `alRegistrar` en una transacción propia (lo de antes).
+- Evento nuevo `sucesos.estado-de-situacion-emitido` v1 (`contratos.ts` y SPEC), publicado junto con la auditoría solo en la emisión nueva. `emitirEstadoDeSituacion` recibe un `informes` opcional (el doble de los tests); sin él usa `informesDe(deps)`, después de `exigirLinea` como antes.
+- Tests en `src/aplicacion/emisionTransaccional.test.ts`: el doble registra en una tabla de prueba (`sucesos.informes_del_doble`, creada por el test en su base) y las fallas de auditoría y outbox se provocan con triggers de prueba que rechazan un corte dado. Sin migración nueva; sin cambios en `plataforma/` (el cumplimiento del contrato es de T1-143).
+- Para T1-143: el tipo de `trx` del contrato es `Transaction<TablasDeSucesos>` del lado de sucesos; `plataforma/informes` puede tiparlo como `Transaction<unknown>` y la misma base lo hace válido. Con el contrato cumplido, el PDF subido queda huérfano si `alRegistrar` falla (igual que hoy si falla el registro).
+- El enlace a ADR 0012 de «Fuentes» apunta a `0012-contrato-de-eventos-y-designaciones.md`; el archivo real es `0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md` (no se corrigió: fuera del cambio pedido).
+- Revisión: hecha en la misma sesión siguiendo los roles de revisor (sin herramienta de subagentes disponible en esta corrida); sin hallazgos críticos ni altos.
