@@ -13,6 +13,7 @@ import {
   ListObjectVersionsCommand,
   PutObjectCommand,
   PutObjectRetentionCommand,
+  type S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
@@ -486,6 +487,223 @@ describe("consultar", () => {
   it("rechaza una clave inválida como subir", async () => {
     const error = await errorDe(almacen.consultar("../fuera.pdf"));
     expect((error as ErrorDeDominio).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("versionesDe", () => {
+  /** Cliente real que anota cada comando que manda: para probar que una clave rechazada no llega a S3. */
+  function clienteQueRegistra(): { cliente: S3Client; comandos: string[] } {
+    const cliente = crearClienteS3(config);
+    const comandos: string[] = [];
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        comandos.push(String(contexto.commandName));
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "registrarComandos" },
+    );
+    return { cliente, comandos };
+  }
+
+  it("REQ-BIE-006: una clave con una sola versión la lista con su VersionId, su LastModified y su retención COMPLIANCE", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-1.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta 1"),
+    });
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({
+      clave: guardado.clave,
+      version: guardado.version,
+      marcaDeBorrado: false,
+      ultima: true,
+      retencion: { estado: "bloqueada", modo: "COMPLIANCE", hasta: guardado.bloqueadoHasta },
+    });
+    expect(versiones[0]?.modificado).toBeInstanceOf(Date);
+  });
+
+  it("REQ-BIE-006: con una marca de borrado encima (DeleteObject directo) aparecen la marca, que es la última, y la versión retenida", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-borrada.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta borrada"),
+    });
+    // Sin VersionId, S3 no borra nada en un bucket versionado: apila una marca de borrado encima (aun en COMPLIANCE).
+    const borrado = await s3.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: guardado.clave }));
+    expect(borrado.DeleteMarker).toBe(true);
+    // Para HeadObject la clave ya «no existe»: es lo que confundía la conciliación del acta (T1-217, T1-299).
+    expect(await almacen.consultar(guardado.clave)).toBeNull();
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(2);
+    const marca = versiones.find((v) => v.marcaDeBorrado);
+    const retenida = versiones.find((v) => !v.marcaDeBorrado);
+    expect(marca).toMatchObject({ clave: guardado.clave, version: borrado.VersionId, ultima: true });
+    expect(marca).not.toHaveProperty("retencion");
+    expect(marca?.modificado).toBeInstanceOf(Date);
+    expect(retenida).toMatchObject({
+      clave: guardado.clave,
+      version: guardado.version,
+      ultima: false,
+      retencion: { estado: "bloqueada", modo: "COMPLIANCE", hasta: guardado.bloqueadoHasta },
+    });
+  });
+
+  it("REQ-BIE-006: una clave que nunca existió da una lista vacía", async () => {
+    expect(await almacen.versionesDe(clave("versiones/nunca-subida.pdf"))).toEqual([]);
+  });
+
+  it("REQ-BIE-006: solo lista la clave exacta, no las que la tienen de prefijo", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-2.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta 2"),
+    });
+    await almacen.subir({
+      clave: clave("versiones/acta-2.pdf.firmado"),
+      tipo: "application/pdf",
+      contenido: pdf("otra clave con el mismo prefijo"),
+    });
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones.map((v) => v.clave)).toEqual([guardado.clave]);
+  });
+
+  it("REQ-BIE-006: una versión escrita directo sin retención lo dice, y no se confunde con una bloqueada", async () => {
+    const Key = clave("versiones/sin-retencion.pdf");
+    await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key, Body: pdf("x"), ContentType: "application/pdf" }));
+
+    const versiones = await almacen.versionesDe(Key);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({ marcaDeBorrado: false, retencion: { estado: "sin-retencion" } });
+  });
+
+  it("REQ-BIE-006: sin permiso para leer la retención (403), la versión sale igual y dice que la retención no está disponible", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/retencion-prohibida.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención sin permiso"),
+    });
+    // Cliente real contra MinIO salvo GetObjectRetention, que responde como S3 a una credencial sin
+    // s3:GetObjectRetention (403 AccessDenied): el root de MinIO no admite quitarse un permiso.
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          throw new S3ServiceException({
+            name: "AccessDenied",
+            $fault: "client",
+            $metadata: { httpStatusCode: 403 },
+            message: "Access Denied.",
+          });
+        }
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "negarRetencion" },
+    );
+
+    const versiones = await crearAlmacen(config, undefined, cliente).versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({ version: guardado.version, retencion: { estado: "sin-permiso" } });
+  });
+
+  it("REQ-BIE-006: otra falla al leer la retención (no 403 ni «sin retención») se propaga", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/retencion-falla.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención con falla"),
+    });
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") throw new Error("se cortó la red");
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "fallarRetencion" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(guardado.clave));
+
+    expect((error as Error).message).toBe("se cortó la red");
+  });
+
+  it("REQ-BIE-006: pagina hasta el final y no pierde versiones ni marcas", async () => {
+    const Key = clave("versiones/muchas.pdf");
+    for (let i = 0; i < 3; i++) {
+      await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key, Body: pdf(`v${i}`) }));
+      await s3.send(new DeleteObjectCommand({ Bucket: config.bucket, Key }));
+    }
+    // Claves vecinas con el mismo prefijo: el listado sigue de largo por ellas si no corta.
+    await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key: `${Key}.1`, Body: pdf("vecina") }));
+    const { cliente, comandos } = clienteQueRegistra();
+
+    const versiones = await crearAlmacen(config, undefined, cliente, { versionesPorPagina: 2 }).versionesDe(Key);
+
+    expect(versiones).toHaveLength(6);
+    expect(versiones.filter((v) => v.marcaDeBorrado)).toHaveLength(3);
+    expect(versiones.filter((v) => v.ultima)).toHaveLength(1);
+    expect(new Set(versiones.map((v) => v.version)).size).toBe(6);
+    expect(comandos.filter((c) => c === "ListObjectVersionsCommand").length).toBeGreaterThan(1);
+  });
+
+  it("REQ-BIE-006: se corta con error si el servidor alterna entre dos marcadores, en una cantidad acotada de pedidos", async () => {
+    let pedidos = 0;
+    const Key = clave("versiones/alterna.pdf");
+    const marcadores = [
+      { NextKeyMarker: Key, NextVersionIdMarker: "v1" },
+      { NextKeyMarker: Key, NextVersionIdMarker: "v2" },
+    ];
+    const cliente = {
+      send: async () => {
+        pedidos += 1;
+        if (pedidos > 10) throw new Error("el listado siguió pidiendo páginas");
+        return { IsTruncated: true, ...marcadores[(pedidos - 1) % 2], Versions: [] };
+      },
+    } as unknown as S3Client;
+
+    await expect(crearAlmacen(config, undefined, cliente).versionesDe(Key)).rejects.toThrow(/sin avanzar/);
+    expect(pedidos).toBe(3);
+  });
+
+  it("REQ-BIE-006: con un plazo vencido no manda nada y lanza", async () => {
+    const { cliente, comandos } = clienteQueRegistra();
+    const vencido = AbortSignal.abort(new Error("plazo vencido"));
+
+    await expect(
+      crearAlmacen(config, undefined, cliente).versionesDe(clave("versiones/acta-1.pdf"), { signal: vencido }),
+    ).rejects.toThrow("plazo vencido");
+    expect(comandos).toEqual([]);
+  });
+
+  it("REQ-BIE-006: con un bucket que no existe, lanza un error que lo nombra y no da lista vacía", async () => {
+    const inexistente = `crm-pruebas-no-existe-${corrida.slice(0, 8)}`;
+
+    const error = await errorDe(
+      crearAlmacen({ ...config, bucket: inexistente }).versionesDe(clave("versiones/cualquiera.pdf")),
+    );
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(inexistente);
+    expect((error as Error).message).toContain("ARCHIVOS_S3_BUCKET");
+  });
+
+  it("REQ-BIE-006: una clave fuera del almacén común se rechaza sin llamar a S3", async () => {
+    const { cliente, comandos } = clienteQueRegistra();
+    const conRegistro = crearAlmacen(config, undefined, cliente);
+
+    for (const ajena of ["auditoria/anclas/7.json", "exportaciones/2026/completa.zip"]) {
+      const error = await errorDe(conRegistro.versionesDe(ajena));
+      expect((error as ErrorDeDominio).codigo).toBe("clave-de-otro-almacen");
+    }
+    expect(((await errorDe(conRegistro.versionesDe("../fuera.pdf"))) as ErrorDeDominio).codigo).toBe("clave-invalida");
+    expect(comandos).toEqual([]);
   });
 });
 

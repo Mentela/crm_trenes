@@ -23,6 +23,29 @@ Archivos en S3 con bloqueo de objetos en modo COMPLIANCE y huella SHA-256 (ADR 0
 
 La credencial que consulta necesita `s3:GetObject` (HeadObject) y `s3:GetObjectRetention`.
 
+## Versiones de una clave del almacén común (T1-298)
+
+`versionesDe(clave, { signal })` lista **todas** las versiones y marcas de borrado de una clave exacta. Distingue una clave que nunca llegó (lista vacía) de una con una marca de borrado encima de la versión retenida: un `DeleteObject` sin `VersionId` se admite aun en COMPLIANCE y deja una marca; para HeadObject la clave «no existe» y `consultar` da `null`, pero la versión sigue retenida (ADR 0002). Lo consume la conciliación del PDF del acta de `@crm/bienes` (ADR 0017, T1-299): un borrado es un indicio de manipulación, no un PDF que nunca llegó.
+
+| Campo | De dónde sale | Qué significa |
+| --- | --- | --- |
+| `clave`, `version`, `modificado` | ListObjectVersions (`Key`, `VersionId`, `LastModified`) | Sin `VersionId` o `LastModified`, lanza. |
+| `marcaDeBorrado` | Si la entrada vino en `DeleteMarkers` | Una marca no tiene contenido ni retención: no trae `retencion`. |
+| `ultima` | `IsLatest` | La versión o marca que hoy está encima de la clave. |
+| `retencion` (solo versiones) | GetObjectRetention con el `VersionId` | `{ estado: "bloqueada", modo, hasta }`; `{ estado: "sin-retencion" }` si S3 responde `NoSuchObjectLockConfiguration`; `{ estado: "sin-permiso" }` si responde 403 `AccessDenied` (la credencial no tiene `s3:GetObjectRetention`: la versión se lista igual y se dice que su retención no se pudo leer). Cualquier otra falla se propaga. |
+
+- **Solo claves del almacén común** (`validarClaveComun`): `auditoria/anclas/` y `exportaciones/` dan `clave-de-otro-almacen` (400) sin llamar a S3.
+- **Prefijo exacto, filtro por clave igual:** `Prefix` es la clave y se descartan las vecinas que la tienen de prefijo (`acta.pdf.firmado`). Como S3 lista por clave en orden y la clave exacta es la primera de su prefijo, el listado termina en la primera página que trae otra clave.
+- **Paginación:** hasta el final, con la regla de terminación de T1-297 compartida con el almacén de anclas (`paginasDeVersiones` en `src/s3.ts`): un par `KeyMarker` + `VersionIdMarker` ya visto, o una página cortada sin marcador, lanzan (`Error` sin código).
+- **Plazo:** con `signal` vencido no manda el pedido siguiente y lanza.
+- **Bucket inexistente:** `Error` sin código que nombra el bucket y `ARCHIVOS_S3_BUCKET`, con el error de S3 en `cause`; nunca lista vacía.
+
+Tests: `src/almacen.test.ts`, `describe("versionesDe")` (MinIO real; REQ-BIE-006).
+
+### IAM
+
+La credencial que llama (el worker, que concilia el acta) necesita `s3:ListBucketVersions` sobre el bucket de evidencias (`ARCHIVOS_S3_BUCKET`) y `s3:GetObjectRetention` sobre sus objetos. Sin `s3:ListBucketVersions` el listado falla con 403 y se propaga; sin `s3:GetObjectRetention` las versiones salen con `retencion: { estado: "sin-permiso" }`. Este cambio no toca `infra/`: la política vive en el despliegue (sección c de `plan/handoff-cierre.md`).
+
 ## Almacén de anclas (T1-287)
 
 Guarda los anclajes `{ secuencia, huella }` de la cadena de auditoría. Lo escribe solo el worker y lo lee la API (ADR 0021, punto 2).
