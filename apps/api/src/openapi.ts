@@ -13,17 +13,26 @@ export const RUTA_OPENAPI = "/api/openapi.json";
 export const VERSION_DE_LA_API = "0.1.0";
 
 /**
- * La 429 del tope de subidas de la constatación (T1-310): la pone `apps/api`, no el módulo, así que la documenta acá en
- * las rutas que lo tienen.
+ * La 429 de los topes de subidas de la constatación (T1-310 y T1-317) y la 413 del tope de tamaño antes de parsear
+ * (T1-317): las pone `apps/api`, no el módulo, así que las documenta acá en las rutas que las tienen.
  */
 const respuestaDelTopeDeSubidas = {
-  description: "Demasiadas subidas del PDF de la constatación (`demasiadas-subidas-de-la-constatacion`)",
+  description:
+    "Demasiadas subidas del PDF de la constatación: por ventana (`demasiadas-subidas-de-la-constatacion`) o en curso " +
+    "(`demasiadas-subidas-en-curso`). Se responde sin leer el cuerpo y cierra la conexión.",
   headers: {
     "Retry-After": {
-      description: "Segundos hasta que se libera un lugar en la ventana del usuario",
+      description: "Segundos hasta que se libera un lugar en la ventana del usuario o termina su subida en curso",
       schema: { type: "integer", minimum: 1 },
     },
   },
+  content: { "application/problem+json": { schema: esquemaDeProblema } },
+};
+
+const respuestaDelTopeDeTamano = {
+  description:
+    "El cuerpo pasa el máximo de la ruta (`http-413`): con `Content-Length`, sin leerlo; por partes, apenas lo pasa. " +
+    "Cierra la conexión.",
   content: { "application/problem+json": { schema: esquemaDeProblema } },
 };
 
@@ -60,7 +69,11 @@ export function registrarOpenApi(app: FastifyInstance): void {
         url,
         schema: {
           ...transformado,
-          response: { ...(transformado?.response as object | undefined), 429: respuestaDelTopeDeSubidas },
+          response: {
+            ...(transformado?.response as object | undefined),
+            413: respuestaDelTopeDeTamano,
+            429: respuestaDelTopeDeSubidas,
+          },
         },
       };
     },
