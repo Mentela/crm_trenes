@@ -361,3 +361,220 @@ test("el operador elige Urquiza: el informe de carga pide y muestra solo lo de e
   await sinViolacionesDeAxe(page);
   await sinScrollHorizontal(page);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// La tira con situación (T1-170): GET /red/situaciones de la API de prueba y un ramal con tramos cortos (de menos de
+// 100 m) y un hueco. La tira no ensancha la página (WCAG 1.4.10: se desplaza dentro de su caja), los tramos no se pisan
+// y llegan al mínimo de los tokens (WCAG 2.5.8): el área táctil en el teléfono y 24 px en el escritorio (T1-254). El
+// foco vuelve al tramo al cerrar la ficha (WCAG 2.4.3), también si la fecha cambió con la ficha abierta (T1-169). Y los
+// dos reintentos: el de la situación y el del dibujo del mapa.
+
+/** El piso de WCAG 2.2 (2.5.8, tamaño del objetivo AA): 24 × 24 px. Ningún token de la tira puede quedar por debajo. */
+const MINIMO_WCAG_PX = 24;
+/** El área táctil del estándar de UI (44 px), que la tira exige en el teléfono: el token no puede quedar por debajo. */
+const MINIMO_TACTIL_PX = 44;
+
+/**
+ * Lee en la página el valor calculado de un token de longitud (una propiedad personalizada de `:root`) en px. Así el e2e
+ * sigue al token si cambia y no a un número copiado; si el token no existe o no está en px, falla.
+ */
+async function tokenEnPx(page: Page, token: string): Promise<number> {
+  const valor = await page.evaluate(
+    (nombre) => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim(),
+    token,
+  );
+  expect(valor, `el token ${token} en px`).toMatch(/^\d+(\.\d+)?px$/);
+  return Number.parseFloat(valor);
+}
+
+/** Los tramos del ramal C6 de prueba, en el orden de la tira, con la situación que les da la API de prueba. */
+const TRAMOS_DE_C6 = [
+  "Tramo km 0,000 a 8,000, en operación: ver la ficha",
+  "Tramo km 8,000 a 8,060, a la demanda: ver la ficha",
+  "Tramo km 8,060 a 8,140, sin operación: ver la ficha",
+  "Tramo km 10,000 a 20,000, sin situación registrada: ver la ficha",
+];
+
+const SITUACIONES_DE_C6 = ["En operación", "A la demanda", "Sin operación", "Sin situación registrada"];
+
+const botonesDeTramos = (page: Page) => page.getByRole("button", { name: /^Tramo km .*: ver la ficha$/ });
+const tramo = (page: Page, nombre: string) => page.getByRole("button", { name: nombre, exact: true });
+const leyendaDeSituacion = (page: Page) => page.getByRole("list", { name: "Situación del tramo" });
+const errorDeSituacion = (page: Page) => page.getByText("No pudimos traer la situación de los tramos");
+
+/** Entra a la tira y elige el ramal C6 de prueba en el filtro de la página. */
+async function abrirLaTiraDeC6(page: Page) {
+  await page.goto("/modulos/red");
+  await expect(page.getByRole("heading", { name: "Ramal C3", level: 2 })).toBeVisible();
+  await page.getByLabel("Ramal", { exact: true }).selectOption("c6");
+  await expect(page.getByRole("heading", { name: "Ramal C6", level: 2 })).toBeVisible();
+}
+
+/**
+ * Los botones de los tramos no se pisan entre sí y cada uno llega, en ancho y en alto, al mínimo que dan los tokens: en
+ * el teléfono el área táctil (`--area-tactil`, no menos de 44 px) y en el escritorio el mínimo de la tira
+ * (`--red-tramo-minimo`, no menos de 24 px, WCAG 2.2 2.5.8).
+ */
+async function tramosTocables(page: Page) {
+  const cajas: { x: number; width: number; height: number }[] = [];
+  for (const boton of await botonesDeTramos(page).all()) {
+    const caja = await boton.boundingBox();
+    expect(caja).not.toBeNull();
+    if (caja) cajas.push(caja);
+  }
+  expect(cajas).toHaveLength(TRAMOS_DE_C6.length);
+  const deIzquierdaADerecha = [...cajas].sort((a, b) => a.x - b.x);
+  for (let i = 1; i < deIzquierdaADerecha.length; i++) {
+    const [anterior, actual] = [deIzquierdaADerecha[i - 1], deIzquierdaADerecha[i]];
+    // Medio píxel de tolerancia por el redondeo de las fracciones de la grilla.
+    if (anterior && actual) expect(anterior.x + anterior.width).toBeLessThanOrEqual(actual.x + 0.5);
+  }
+  const { token, piso } = esTelefono(page)
+    ? { token: "--area-tactil", piso: MINIMO_TACTIL_PX }
+    : { token: "--red-tramo-minimo", piso: MINIMO_WCAG_PX };
+  const minimo = await tokenEnPx(page, token);
+  // Un token achicado no tiene que pasar: el mínimo leído no baja del piso de cada ancho.
+  expect(minimo, `${token} no baja de ${piso} px`).toBeGreaterThanOrEqual(piso);
+  for (const caja of cajas) {
+    expect(caja.width).toBeGreaterThanOrEqual(minimo);
+    expect(caja.height).toBeGreaterThanOrEqual(minimo);
+  }
+}
+
+test("journey: la tira de un ramal con tramos cortos y un hueco muestra la situación de cada tramo, se toca sin desbordar y la ficha devuelve el foco al tramo", async ({
+  page,
+}) => {
+  const api = await ingresarComo(page, "concesionario");
+  api.conRamalDeTramosCortos();
+  await abrirLaTiraDeC6(page);
+
+  // 1. Cada tramo con su situación a la fecha, en el botón y en la leyenda; el que no aparece en la respuesta queda
+  //    «sin situación registrada». El hueco entre el km 8,140 y el 10,000 no tiene botón.
+  await expect(botonesDeTramos(page)).toHaveCount(TRAMOS_DE_C6.length);
+  for (const nombre of TRAMOS_DE_C6) await expect(tramo(page, nombre)).toBeVisible();
+  await expect(leyendaDeSituacion(page).getByRole("listitem")).toHaveText(SITUACIONES_DE_C6);
+  await expect(errorDeSituacion(page)).toHaveCount(0);
+  const pedidas = api.pedidos.filter((p) => p.ruta === "/red/situaciones" && p.consulta.get("ramal") === "c6");
+  expect(pedidas.length).toBeGreaterThan(0);
+  expect(pedidas.every((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.consulta.get("fecha") ?? ""))).toBe(true);
+
+  // 2. La página no se ensancha (la tira se desplaza dentro de su caja) y los tramos cortos se pueden tocar.
+  await sinScrollHorizontal(page);
+  await tramosTocables(page);
+  await sinViolacionesDeAxe(page);
+
+  // 3. Se toca un tramo corto: la ficha recibe el foco y, al cerrarla, el foco vuelve al tramo.
+  const corto = tramo(page, TRAMOS_DE_C6[1] as string);
+  await corto.click();
+  await expect(page.getByRole("heading", { name: /^Ficha del km 8,0\d\d$/ })).toBeFocused();
+  await expect(page.getByRole("main")).toContainText("Ramal C6 · al");
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  await page.getByRole("button", { name: "Cerrar la ficha" }).click();
+  await expect(corto).toBeFocused();
+
+  // 4. Con el teclado, el km medio del tramo; se cambia la fecha con la ficha abierta (la tira se vuelve a dibujar a la
+  //    fecha nueva) y, al cerrarla, el foco va al mismo tramo de la tira redibujada (T1-169).
+  const otro = tramo(page, TRAMOS_DE_C6[2] as string);
+  await otro.focus();
+  // Marca el botón de ahora: el que recibe el foco al final tiene que ser el de la tira nueva, sin la marca.
+  await otro.evaluate((boton) => boton.setAttribute("data-e2e-antes-de-cambiar-la-fecha", ""));
+  await page.keyboard.press("Enter");
+  const fichaDelMedio = page.getByRole("heading", { name: "Ficha del km 8,100" });
+  await expect(fichaDelMedio).toBeFocused();
+  await page.getByLabel("Red al").fill("2025-06-30");
+  await expect(page.getByRole("main")).toContainText("Ramal C6 · al 30/06/2025");
+  await expect(otro).toBeVisible();
+  await expect(otro).not.toHaveAttribute("data-e2e-antes-de-cambiar-la-fecha");
+  expect(
+    api.pedidos.some(
+      (p) =>
+        p.ruta === "/red/situaciones" && p.consulta.get("ramal") === "c6" && p.consulta.get("fecha") === "2025-06-30",
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Cerrar la ficha" }).click();
+  await expect(fichaDelMedio).toHaveCount(0);
+  await expect(otro).toBeFocused();
+  await sinScrollHorizontal(page);
+  await sinViolacionesDeAxe(page);
+});
+
+test("sin la situación de los tramos, la tira se dibuja con «situación no disponible» y «Reintentar» la trae", async ({
+  page,
+}) => {
+  const api = await ingresarComo(page, "concesionario");
+  api.conRamalDeTramosCortos();
+  // GET /red/situaciones del C6 falla hasta el reintento (también el reintento automático de la consulta, `retry: 1`).
+  // Esta ruta se registra después de la de la API de prueba, así Playwright la mira primero; lo demás sigue hacia aquella.
+  let falla = true;
+  let fallidas = 0;
+  await page.route("**/api/red/situaciones?**", (route) => {
+    const ramal = new URL(route.request().url()).searchParams.get("ramal");
+    if (!falla || ramal !== "c6") return route.fallback();
+    fallidas += 1;
+    return route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ type: "about:blank", title: "La red no responde", status: 503 }),
+    });
+  });
+  await abrirLaTiraDeC6(page);
+
+  // 1. La tira se dibuja igual: los tramos y sus km, cada uno «situación no disponible», y el motivo con su reintento.
+  await expect(errorDeSituacion(page)).toBeVisible();
+  await expect(
+    page.getByText(
+      "El servidor no respondió. Probá de nuevo en un momento. La tira muestra los tramos y lo que hay a lo largo, sin su situación.",
+    ),
+  ).toBeVisible();
+  await expect(botonesDeTramos(page)).toHaveCount(TRAMOS_DE_C6.length);
+  for (const nombre of TRAMOS_DE_C6) {
+    await expect(
+      tramo(page, nombre.replace(/, [^,]+: ver la ficha$/, ", situación no disponible: ver la ficha")),
+    ).toBeVisible();
+  }
+  await expect(leyendaDeSituacion(page).getByRole("listitem")).toHaveText(["Situación no disponible"]);
+  expect(fallidas).toBeGreaterThan(0);
+  await sinScrollHorizontal(page);
+  await tramosTocables(page);
+  await sinViolacionesDeAxe(page);
+
+  // 2. «Reintentar» la vuelve a pedir y la tira toma la situación de cada tramo.
+  falla = false;
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(errorDeSituacion(page)).toHaveCount(0);
+  for (const nombre of TRAMOS_DE_C6) await expect(tramo(page, nombre)).toBeVisible();
+  await expect(leyendaDeSituacion(page).getByRole("listitem")).toHaveText(SITUACIONES_DE_C6);
+  await sinScrollHorizontal(page);
+  await sinViolacionesDeAxe(page);
+});
+
+test("si el archivo del dibujo del mapa no llega, «Reintentar» lo vuelve a pedir y dibuja el mapa", async ({
+  page,
+}) => {
+  await ingresarComo(page, "concesionario");
+  // El dibujo del mapa se carga aparte (import dinámico): el primer pedido de su archivo se corta, como sin red.
+  const pedidosDelDibujo: string[] = [];
+  await page.route(/\/DibujoDelMapa[^/]*$/, (route) => {
+    pedidosDelDibujo.push(route.request().url());
+    return pedidosDelDibujo.length === 1 ? route.abort("internetdisconnected") : route.fallback();
+  });
+  await page.goto("/modulos/red/mapa");
+
+  // 1. Sin el dibujo, lo dice y deja reintentar; la tabla de los tramos (la alternativa del mapa) sigue.
+  await expect(page.getByText("No pudimos dibujar el mapa")).toBeVisible();
+  await expect(dibujoDelMapa(page)).toHaveCount(0);
+  await expect(tablaDeTramos(page).getByRole("row")).toHaveCount(4);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  // 2. «Reintentar» pide el archivo de nuevo, con una URL nueva (el navegador guarda el import fallido), y dibuja.
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(dibujoDelMapa(page)).toBeVisible();
+  await expect(dibujoDelMapa(page).getByRole("link")).toHaveCount(2);
+  await expect(page.getByText("No pudimos dibujar el mapa")).toHaveCount(0);
+  expect(pedidosDelDibujo).toHaveLength(2);
+  expect(pedidosDelDibujo[1]).toContain("reintento=1");
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+});

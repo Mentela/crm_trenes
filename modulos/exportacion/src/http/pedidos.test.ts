@@ -36,7 +36,7 @@ async function nuevoPedido(usuario: Usuario = USUARIOS.ana): Promise<string> {
 const outboxDe = async (pedidoId: string) =>
   (
     await sql<{ tipo: string; datos: unknown }>`
-      select tipo, datos from eventos.outbox where datos->>'pedidoId' = ${pedidoId}`.execute(entorno.db)
+      select tipo, datos from eventos.outbox where datos->>'pedidoId' = ${pedidoId}`.execute(entorno.dbDuena)
   ).rows;
 
 describe("POST /exportacion/pedidos", () => {

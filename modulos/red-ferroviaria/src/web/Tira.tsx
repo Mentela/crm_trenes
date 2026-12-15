@@ -73,6 +73,42 @@ const variables = (valores: Record<`--${string}`, string | number>) => valores a
 const columnasDeLaGrilla = (segmentos: readonly SegmentoDeLaTira[]) =>
   segmentos.map((s) => `minmax(${s.tramoId === null ? "0" : "var(--red-tramo-minimo)"}, ${s.peso}fr)`).join(" ");
 
+/**
+ * Lo que puede abrir la ficha lleva una clave estable (el tramo, la marca o el campo del km), que sobrevive a que la tira
+ * se vuelva a dibujar con otra fecha: al cerrar la ficha, el foco se busca por ella (T1-169; WCAG 2.4.3).
+ */
+const ATRIBUTO_DE_ORIGEN = "data-origen-de-ficha";
+const origenDeLaFicha = (clave: string) => ({ [ATRIBUTO_DE_ORIGEN]: clave });
+
+/** Lo que tenía el foco al abrir la ficha, y su clave estable si la tiene. */
+type OrigenDelFoco = { elemento: HTMLElement; clave: string | null };
+
+/**
+ * Devuelve el foco al cerrar la ficha (T1-169; WCAG 2.4.3): al mismo elemento si sigue en la página; si la tira se
+ * volvió a dibujar (otra fecha), al que tiene su misma clave; y si ya no está (el tramo no regía a la fecha nueva, o la
+ * tira todavía carga), al título de la tira. Nunca lo deja caer en el `body`.
+ */
+function devolverElFoco(origen: OrigenDelFoco | null, tira: HTMLElement | null) {
+  if (origen?.elemento.isConnected) {
+    origen.elemento.focus();
+    return;
+  }
+  const clave = origen?.clave;
+  const mismo = clave
+    ? [...document.querySelectorAll<HTMLElement>(`[${ATRIBUTO_DE_ORIGEN}]`)].find(
+        (e) => e.getAttribute(ATRIBUTO_DE_ORIGEN) === clave,
+      )
+    : undefined;
+  if (mismo) {
+    mismo.focus();
+    return;
+  }
+  const titulo = tira?.querySelector<HTMLElement>(".panel__titulo");
+  if (!titulo) return;
+  titulo.tabIndex = -1;
+  titulo.focus();
+}
+
 /** Una ubicación elegida en la tira: la fecha es siempre la de la pantalla, así la ficha sigue a la fecha. */
 type Elegida = { ramal: string; km: number };
 
@@ -164,6 +200,7 @@ function Dibujo({ tira, alElegir }: { tira: DatosDeLaTira; alElegir: (km: number
               className="red-tira__boton"
               style={variables({ "--columna": t.columna })}
               aria-label={`Tramo ${rangoDeKm(t.kmDesde, t.kmHasta)}, ${VISTA_DE_SITUACION[t.situacion].texto.toLowerCase()}: ver la ficha`}
+              {...origenDeLaFicha(`tramo:${t.tramoId}`)}
               title={`${rangoDeKm(t.kmDesde, t.kmHasta)} · ${VISTA_DE_SITUACION[t.situacion].texto}`}
               onClick={alTocar(t)}
             />
@@ -205,9 +242,10 @@ function IrAUnKm({ alElegir }: { alElegir: (km: number) => void }) {
         value={texto}
         onChange={(e) => setTexto(e.target.value)}
         ayuda="Con coma decimal, por ejemplo 12,345."
+        {...origenDeLaFicha("ir-a-un-km:campo")}
         {...(error ? { error } : {})}
       />
-      <Boton type="submit" variante="primario">
+      <Boton type="submit" variante="primario" {...origenDeLaFicha("ir-a-un-km:boton")}>
         Ver la ficha
       </Boton>
     </form>
@@ -224,6 +262,7 @@ function columnas(alElegir: (km: number) => void): readonly Columna<Marca>[] {
           type="button"
           className="red-tira__km mono"
           aria-label={`km ${kmCorto(m.km)}: ver la ficha de ${m.nombre}`}
+          {...origenDeLaFicha(`marca:${m.clave}`)}
           onClick={() => alElegir(m.km)}
         >
           km {kmCorto(m.km)}
@@ -300,8 +339,10 @@ export default function Tira(_: PropsDePagina) {
   const [fecha, setFecha] = useState(textoDeFecha);
   const [elegido, setElegido] = useState<string | null>(null);
   const [abierta, setAbierta] = useState<Elegida | null>(null);
-  /** Lo que tenía el foco al abrir la ficha: al cerrarla, el foco vuelve ahí (WCAG 2.4.3). */
-  const origenDelFoco = useRef<HTMLElement | null>(null);
+  /** Lo que tenía el foco al abrir la ficha: al cerrarla, el foco vuelve ahí o a su par redibujado (WCAG 2.4.3). */
+  const origenDelFoco = useRef<OrigenDelFoco | null>(null);
+  /** El panel de la tira: si el origen ya no está, el foco va a su título. */
+  const regionDeLaTira = useRef<HTMLDivElement>(null);
 
   const ramales = useQuery({ queryKey: ["red", "ramales"], queryFn: ({ signal }) => obtenerRamales(signal) });
   const lineas = useMemo(
@@ -338,7 +379,11 @@ export default function Tira(_: PropsDePagina) {
   const abrirLaFicha = useCallback(
     (km: number) => {
       if (!ramal) return;
-      origenDelFoco.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const activo = document.activeElement;
+      origenDelFoco.current =
+        activo instanceof HTMLElement && activo !== document.body
+          ? { elemento: activo, clave: activo.getAttribute(ATRIBUTO_DE_ORIGEN) }
+          : null;
       setAbierta({ ramal, km });
     },
     [ramal],
@@ -347,7 +392,7 @@ export default function Tira(_: PropsDePagina) {
     setAbierta(null);
     const origen = origenDelFoco.current;
     origenDelFoco.current = null;
-    if (origen?.isConnected) origen.focus();
+    devolverElFoco(origen, regionDeLaTira.current);
   };
   const columnasDeLaTabla = useMemo(() => columnas(abrirLaFicha), [abrirLaFicha]);
 
@@ -410,41 +455,46 @@ export default function Tira(_: PropsDePagina) {
             {...(errorDeFecha ? { error: errorDeFecha } : { ayuda: "Hora argentina. La red de ese día." })}
           />
         </search>
-        <Panel titulo={`Ramal ${nombre}`} detalle={datos?.extension ? extensionEnPalabras(datos.extension) : undefined}>
-          {tramos.isPending ? (
-            <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
-          ) : tramos.isError ? (
-            <EstadoError
-              titulo={`No pudimos cargar la tira del ramal ${nombre}`}
-              alReintentar={() => void tramos.refetch()}
-              reintentando={tramos.isFetching}
-            >
-              {mensajeDe(tramos.error)}
-            </EstadoError>
-          ) : tramos.data.tramos.length === 0 ? (
-            <EstadoVacio titulo={`El ramal ${nombre} no tenía tramos concesionados el ${fechaCorta(fecha)}`}>
-              Probá con otra fecha. Los tramos entran con la importación del anexo I del PBCP de cada línea, o con un
-              acto de afectación del Concedente (PBCG 3.2.2.1).
-            </EstadoVacio>
-          ) : !datos?.extension ? (
-            <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
-          ) : (
-            <>
-              {situacionesFallaron && (
-                <EstadoError
-                  titulo="No pudimos traer la situación de los tramos"
-                  alReintentar={() => void situaciones.refetch()}
-                  reintentando={situaciones.isFetching}
-                >
-                  {mensajeDe(situaciones.error)} La tira muestra los tramos y lo que hay a lo largo, sin su situación.
-                </EstadoError>
-              )}
-              <Leyenda tira={datos} />
-              <Dibujo tira={datos} alElegir={abrirLaFicha} />
-              <IrAUnKm alElegir={abrirLaFicha} />
-            </>
-          )}
-        </Panel>
+        <div ref={regionDeLaTira} className="red-tira__region">
+          <Panel
+            titulo={`Ramal ${nombre}`}
+            detalle={datos?.extension ? extensionEnPalabras(datos.extension) : undefined}
+          >
+            {tramos.isPending ? (
+              <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
+            ) : tramos.isError ? (
+              <EstadoError
+                titulo={`No pudimos cargar la tira del ramal ${nombre}`}
+                alReintentar={() => void tramos.refetch()}
+                reintentando={tramos.isFetching}
+              >
+                {mensajeDe(tramos.error)}
+              </EstadoError>
+            ) : tramos.data.tramos.length === 0 ? (
+              <EstadoVacio titulo={`El ramal ${nombre} no tenía tramos concesionados el ${fechaCorta(fecha)}`}>
+                Probá con otra fecha. Los tramos entran con la importación del anexo I del PBCP de cada línea, o con un
+                acto de afectación del Concedente (PBCG 3.2.2.1).
+              </EstadoVacio>
+            ) : !datos?.extension ? (
+              <Cargando etiqueta={`Cargando la tira del ramal ${nombre}…`} lineas={3} />
+            ) : (
+              <>
+                {situacionesFallaron && (
+                  <EstadoError
+                    titulo="No pudimos traer la situación de los tramos"
+                    alReintentar={() => void situaciones.refetch()}
+                    reintentando={situaciones.isFetching}
+                  >
+                    {mensajeDe(situaciones.error)} La tira muestra los tramos y lo que hay a lo largo, sin su situación.
+                  </EstadoError>
+                )}
+                <Leyenda tira={datos} />
+                <Dibujo tira={datos} alElegir={abrirLaFicha} />
+                <IrAUnKm alElegir={abrirLaFicha} />
+              </>
+            )}
+          </Panel>
+        </div>
         {ubicacion && (
           <FichaAbierta key={`${ubicacion.ramal}|${ubicacion.km}`} ubicacion={ubicacion} alCerrar={cerrarLaFicha} />
         )}

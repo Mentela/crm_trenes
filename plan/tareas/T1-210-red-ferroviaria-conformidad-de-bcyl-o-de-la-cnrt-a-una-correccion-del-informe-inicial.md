@@ -3,7 +3,7 @@ id: T1-210
 titulo: Red ferroviaria: cargar la conformidad de BCyL o de la CNRT a una corrección propuesta del informe inicial
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-71]
 requisitos: [REQ-RED-022, REQ-RED-023]
 requiere_humano: true
@@ -38,3 +38,14 @@ Desde T1-71, una corrección de un dato del pliego que carga el concesionario qu
 
 - Creada por T1-209 (2026-12-02). Humana: la conformidad decide qué correcciones entran en la línea de base del escudo de los dos primeros años (contrato 9.6.7), un dato con efecto legal, y la pidió así la sesión de revisión.
 - T1-211 va después de esta (`depende: [T1-71, T1-210]`): toca las mismas migraciones y casos de uso del informe inicial (otras reglas).
+- Hecha (2026-12-09). Plan y decisiones:
+  - Migración `0017-conformidad-de-las-correcciones.sql`: `conformidades_de_correcciones` (constancia de quién dio la conformidad según el acta, PDF del acta y constancia de envío con clave, versión, SHA-256 y tamaño, comunicación fehaciente con la CNRT y BCyL obligatorios, secuencia y huella del registro de auditoría) y `correcciones_conformes` (clave primaria por corrección: a lo sumo una conformidad). Solo de alta, con `rechazar_edicion`, `rechazar_borrado` y `rechazar_truncate`; un trigger rechaza cubrir una observación de estado o una corrección de otra línea.
+  - Un solo paso (A + D juntos): `registrarConformidadDeCorrecciones({ db, almacen?, reloj?, tamanoMaximoDeArchivo? }, usuario, pedido)` en `src/aplicacion/conformidades.ts`. Puede cubrir varias correcciones de la línea. La huella que se imprime en el acta la da `huellaDeLasCorrecciones`, y la carga verifica que la impresa coincida (422). Todo se revisa antes de subir los PDF y otra vez en la transacción, con el candado `informe-inicial` de la línea (el mismo que el cierre y las discrepancias). Listado: `conformidadesDelInformeInicial`.
+  - Quién: el rol `concesionario`, con escritura en la línea y los ramales de las correcciones (contrato 6.1.1 y 7.2.10.2; `cnrt` es de solo lectura, REQ-PLA-006), y nunca quien cargó la corrección (403, cuatro ojos como en T1-175). El autor se compara con `usuario:<id>` (y con `<id>`): cuando se sumen las rutas HTTP, el actor de `registrarDiscrepancia` tiene que seguir ese formato.
+  - Plazo (contrato 6.1.1 y 6.3.5): la conformidad es parte del informe inicial conjunto; con el cierre registrado o pasados 120 días de la TdP, 422 `fuera-de-termino` (no se registra y por lo tanto no se aplica: opción conservadora, «Interpretación: validar con el asesor»). La fecha de la conformidad no puede ser anterior al último relevamiento que cubre, y `cerrarInformeInicial` rechaza un cierre anterior a la última conformidad.
+  - `correccionesDelInforme` y el listado leen el estado de la base (`conforme`/`propuesta`); `lineaDeBase` no cambió.
+  - Evento `red-ferroviaria.conformidad-de-correcciones-registrada` v1 (sin representante ni cargo).
+  - `DependenciasDeRedFerroviaria` suma `almacen?`; dependencia `@crm/archivos` en el package del módulo (lockfile).
+- Pendiente fuera del alcance (regla de un solo módulo y alcance de la PR): pasarle el almacén al plugin de red desde `apps/api` ([T1-259](T1-259-api-pasar-el-almacen-de-archivos-al-plugin-de-red-ferroviaria.md), como T1-136) y las rutas HTTP del informe inicial. El criterio del plazo de la conformidad ya no está pendiente: la misma PR #254 agregó la fila «Conformidad de BCyL o la CNRT cargada tarde…» (422 `fuera-de-termino`, opción conservadora) en `plan/decisiones.md`, sección «Aceptadas por delegación», no en «Pendientes de revisar» (corregido por T1-279, como pedía [T1-258](T1-258-red-ferroviaria-la-carga-de-conformidades-no-espera-el-candado-y-el-intento-rechazado-no-se-pierde.md)).
+- Ajustes posteriores de [T1-258](T1-258-red-ferroviaria-la-carga-de-conformidades-no-espera-el-candado-y-el-intento-rechazado-no-se-pierde.md) (PR #291): la carga de conformidades de una línea ya no espera el candado de sesión (`pg_try_advisory_lock`; si otra carga de la línea lo tiene, 409 `carga-en-curso` antes de subir nada), `registrarConformidadDeCorrecciones` exige la conexión raíz (con una transacción del llamador lanza un error de uso) y, si falla la auditoría del intento rechazado, el error del pedido sigue igual y lleva ese fallo en `falloDeLaAuditoria`.
+- Revisión: la sesión no tenía herramienta para lanzar subagentes; se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` en la misma sesión (ver la PR).

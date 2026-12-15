@@ -600,12 +600,18 @@ describe("el archivo de las fotos (T1-135)", () => {
       "bienes.observacion-ampliada",
     ]);
 
-    // La pendiente cuenta como foto cargada: la misma foto no se vuelve a registrar.
+    // T1-204 (contrato 6.3.5; cambio autorizado por la decisión de la revisión de la PR #213): reenviar la pendiente
+    // reusa su intención y la guarda en la misma fila, con la misma clave, en vez de dar 422.
     const otraVez = await pedir(USUARIOS.concesionario, "POST", `${OBSERVACIONES}/${observacion.id}/fotos`, {
       fotos: [foto("n")],
     });
-    expect(otraVez.statusCode).toBe(422);
-    expect(campos(otraVez)).toEqual(["fotos/0/huella"]);
+    expect(otraVez.statusCode, otraVez.body).toBe(200);
+    expect(otraVez.json().fotos.map((f: { huella: string }) => f.huella)).toEqual([huella("a"), huella("n")]);
+    const despues = await filasDeFotos(observacion.id);
+    expect(despues.map((f) => [f.id, f.huella, f.estado, f.archivo_clave])).toEqual([
+      [filas[0]?.id, huella("a"), "guardada", filas[0]?.archivo_clave],
+      [filas[1]?.id, huella("n"), "guardada", filas[1]?.archivo_clave],
+    ]);
   });
 
   it("REQ-BIE-005: si falla la subida en el alta, el 502 nombra la observación que quedó registrada (Location y detalle)", async () => {
@@ -721,6 +727,370 @@ describe("el archivo de las fotos (T1-135)", () => {
     expect((await pedir(USUARIOS.otraEmpresa, "POST", OBSERVACIONES, pedido(bienId))).statusCode).toBe(404);
     expect(almacenDePrueba.subidas).toHaveLength(subidas);
     expect(await filasDeFotos(observacion.id)).toHaveLength(1);
+  });
+});
+
+describe("reintento de una foto pendiente y errores de la carga (T1-204)", () => {
+  // Una base propia con un tope bajo de observaciones por bien y un almacén que delega en el MinIO real: cada test
+  // reemplaza solo `subir` (el doble hereda lo demás del almacén real).
+  const TOPE = 2;
+  let propio: Entorno;
+  type Subir = Almacen["subir"];
+  let subir: Subir;
+  const subidasDelPropio: string[] = [];
+  const delReal = (): Almacen => (real as NonNullable<typeof real>).almacen;
+
+  beforeAll(async () => {
+    const almacenPropio: Almacen = {
+      ...delReal(),
+      subir: (entrada) => {
+        subidasDelPropio.push(entrada.clave);
+        return subir(entrada);
+      },
+    };
+    propio = await prepararEntorno("2027-03-10T12:00:00-03:00", {
+      almacen: almacenPropio,
+      maximoDeObservacionesPorBien: TOPE,
+    });
+  });
+
+  afterAll(() => propio?.cerrar());
+
+  /** Vuelve al almacén real antes de cada test. */
+  const conSubir = (otro?: Subir) => {
+    subir = otro ?? ((entrada) => delReal().subir(entrada));
+  };
+
+  async function pedirAlPropio(usuario: Usuario, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
+    return propio.app.inject({
+      method: metodo,
+      url,
+      headers: { authorization: `Bearer ${await propio.token(usuario)}` },
+      ...(cuerpo === undefined ? {} : { payload: cuerpo as object }),
+    });
+  }
+
+  async function bienPropio(cambios: Record<string, unknown> = {}, usuario: Usuario = USUARIOS.concesionario) {
+    const respuesta = await pedirAlPropio(usuario, "POST", INVENTARIO, {
+      clase: "transferido",
+      linea: "belgrano",
+      tipo: "estacion",
+      descripcion: "Estación del km 20",
+      ramal: "c3",
+      km: 20,
+      ...cambios,
+    });
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    return (respuesta.json() as { id: string }).id;
+  }
+
+  async function observarEnElPropio(cuerpo: Record<string, unknown>, usuario: Usuario = USUARIOS.concesionario) {
+    const respuesta = await pedirAlPropio(usuario, "POST", OBSERVACIONES, cuerpo);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    return respuesta.json() as { id: string; fotos: { id: string; huella: string }[] };
+  }
+
+  const sumar = (id: string, fotos: unknown[], usuario: Usuario = USUARIOS.concesionario) =>
+    pedirAlPropio(usuario, "POST", `${OBSERVACIONES}/${id}/fotos`, { fotos });
+
+  /** El almacén no responde: la foto queda pendiente. */
+  const caido: Subir = async () => {
+    throw new Error("El S3 no responde");
+  };
+
+  /** Deja pendiente la foto de `letra` en la observación: la subida se corta. */
+  async function pendiente(observacionId: string, letra: string, cambios: Record<string, unknown> = {}) {
+    conSubir(caido);
+    const cortada = await sumar(observacionId, [foto(letra, cambios)]);
+    expect(cortada.statusCode, cortada.body).toBe(502);
+    conSubir();
+  }
+
+  async function fotosDelPropio(observacionId: string) {
+    return propio.dbAdmin
+      .selectFrom("bienes.fotos_de_observacion")
+      .select(["id", "estado", "archivo_clave", "archivo_version", "huella", "registrada_en", "intentada_en"])
+      .where("observacion_id", "=", observacionId)
+      .orderBy("secuencia")
+      .execute();
+  }
+
+  async function accionesDelPropio(id: string) {
+    const { rows } = await sql<{ accion: string; despues: unknown }>`
+      select accion, despues from auditoria.registro where recurso = ${`bienes.observacion/${id}`}
+       order by secuencia`.execute(propio.dbAdmin);
+    return rows;
+  }
+
+  async function observacionesDelBien(bienId: string) {
+    return propio.dbAdmin.selectFrom("bienes.observaciones").select("id").where("bien_id", "=", bienId).execute();
+  }
+
+  it("REQ-BIE-005: reenviar una foto pendiente la guarda en la misma fila y con la misma clave, adelanta su último intento sin tocar el registro y se audita como reintento", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    await pendiente(observacion.id, "r1");
+    const [, antes] = await fotosDelPropio(observacion.id);
+    expect(antes).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(antes?.intentada_en).toEqual(antes?.registrada_en);
+
+    propio.reloj.avanzar(10 * 60 * 1000);
+    try {
+      const reenviada = await sumar(observacion.id, [foto("r1")]);
+      expect(reenviada.statusCode, reenviada.body).toBe(200);
+      expect(reenviada.json().fotos.map((f: { id: string; huella: string }) => [f.id, f.huella])).toEqual([
+        [observacion.fotos[0]?.id, huella("a")],
+        [antes?.id, huella("r1")],
+      ]);
+    } finally {
+      propio.reloj.avanzar(-10 * 60 * 1000);
+    }
+    const filas = await fotosDelPropio(observacion.id);
+    expect(filas).toHaveLength(2);
+    expect(filas[1]).toMatchObject({
+      id: antes?.id,
+      estado: "guardada",
+      archivo_clave: antes?.archivo_clave,
+      archivo_version: expect.any(String),
+      registrada_en: antes?.registrada_en,
+    });
+    expect(new Date(String(filas[1]?.intentada_en)).getTime()).toBe(
+      new Date(String(antes?.registrada_en)).getTime() + 10 * 60 * 1000,
+    );
+    expect(subidasDelPropio.filter((c) => c === antes?.archivo_clave)).toHaveLength(2);
+
+    const registros = await accionesDelPropio(observacion.id);
+    expect(registros.map((r) => r.accion)).toEqual([
+      "crear",
+      "guardar-fotos",
+      "registrar-carga-de-fotos",
+      "reintentar-carga-de-fotos",
+      "guardar-fotos",
+    ]);
+    expect(registros[3]?.despues).toEqual({
+      fotosReintentadas: [
+        {
+          id: antes?.id,
+          clave: antes?.archivo_clave,
+          huella: huella("r1"),
+          tipo: "image/jpeg",
+          tamano: jpeg("r1").length,
+        },
+      ],
+    });
+  });
+
+  it("REQ-BIE-005: la foto reenviada no cuenta dos veces para el tope de fotos de la observación", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    const tanda = (desde: number, cantidad: number) =>
+      Array.from({ length: cantidad }, (_, i) => foto(`reintento-tope-${desde + i}`));
+    // 49 guardadas (con la del alta) y una pendiente: la observación llega al tope de 50.
+    for (let i = 0; i < 4; i++) expect((await sumar(observacion.id, tanda(10 * i, 10))).statusCode).toBe(200);
+    expect((await sumar(observacion.id, tanda(40, 8))).statusCode).toBe(200);
+    await pendiente(observacion.id, "reintento-tope-99");
+    expect(await fotosDelPropio(observacion.id)).toHaveLength(50);
+
+    const reenviada = await sumar(observacion.id, [foto("reintento-tope-99")]);
+    expect(reenviada.statusCode, reenviada.body).toBe(200);
+    expect(reenviada.json().fotos).toHaveLength(50);
+    const filas = await fotosDelPropio(observacion.id);
+    expect(filas).toHaveLength(50);
+    expect(filas.every((f) => f.estado === "guardada")).toBe(true);
+    // Una más sí pasa el tope.
+    const otra = await sumar(observacion.id, [foto("reintento-tope-100")]);
+    expect(otra.statusCode, otra.body).toBe(422);
+    expect(campos(otra)).toEqual(["fotos"]);
+  });
+
+  it("REQ-BIE-005: si la clave del reenvío ya existe en el almacén, la foto sigue pendiente para conciliar y la respuesta es 502 propio, sin subir a otra clave", async () => {
+    // La primera subida llega al almacén pero la respuesta se corta: la foto queda pendiente con su archivo guardado.
+    const bienId = await bienPropio();
+    conSubir();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    conSubir(async (entrada) => {
+      await delReal().subir(entrada);
+      throw new Error("Se cortó la conexión");
+    });
+    const cortada = await sumar(observacion.id, [foto("r2")]);
+    expect(cortada.statusCode, cortada.body).toBe(502);
+    const [, antes] = await fotosDelPropio(observacion.id);
+
+    // El reenvío vuelve a subir a esa clave: el MinIO real responde que ya existe (409 `conflicto`).
+    conSubir();
+    const subidas = subidasDelPropio.length;
+    const reenviada = await sumar(observacion.id, [foto("r2")]);
+    expect(reenviada.statusCode, reenviada.body).toBe(502);
+    expect(reenviada.json()).toMatchObject({ codigo: "foto-pendiente-de-conciliar" });
+    expect(subidasDelPropio.slice(subidas)).toEqual([antes?.archivo_clave]);
+    const filas = await fotosDelPropio(observacion.id);
+    expect(filas.map((f) => [f.id, f.estado, f.archivo_clave, f.archivo_version])).toEqual([
+      [observacion.fotos[0]?.id, "guardada", expect.any(String), expect.any(String)],
+      [antes?.id, "pendiente", antes?.archivo_clave, null],
+    ]);
+  });
+
+  it("REQ-BIE-005: reenviar una foto ya guardada sigue dando 422 en la huella, sin llegar al almacén", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    const subidas = subidasDelPropio.length;
+    const repetida = await sumar(observacion.id, [foto("a")]);
+    expect(repetida.statusCode, repetida.body).toBe(422);
+    expect(campos(repetida)).toEqual(["fotos/0/huella"]);
+    expect(subidasDelPropio).toHaveLength(subidas);
+  });
+
+  it("REQ-BIE-005: si el tipo calculado no es el de la intención pendiente, 422 en el tipo, sin llegar al almacén", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    // Una intención pendiente con la huella del JPEG pero registrada como PNG.
+    await propio.dbAdmin
+      .insertInto("bienes.fotos_de_observacion")
+      .values({
+        id: "fob_00000000-0000-4000-8000-000000000204",
+        observacion_id: observacion.id,
+        empresa_id: "concesionaria",
+        huella: huella("r3"),
+        nombre: "foto-r3.jpg",
+        autor: "Ana Pérez (concesionario)",
+        capturada_en: "2027-03-09T10:30:00-03:00",
+        registrada_por: "usuario:u-concesionario",
+        registrada_en: "2027-03-10T15:00:00Z",
+        archivo_clave: `bienes/concesionaria/observaciones/${observacion.id}/fotos/fob_00000000-0000-4000-8000-000000000204.png`,
+        tipo: "image/png",
+        tamano: jpeg("r3").length,
+      })
+      .execute();
+    const subidas = subidasDelPropio.length;
+    const distinta = await sumar(observacion.id, [foto("r3")]);
+    expect(distinta.statusCode, distinta.body).toBe(422);
+    expect(campos(distinta)).toEqual(["fotos/0/tipo"]);
+    expect(subidasDelPropio).toHaveLength(subidas);
+    expect((await fotosDelPropio(observacion.id)).map((f) => f.estado)).toEqual(["guardada", "pendiente"]);
+  });
+
+  it("REQ-BIE-005: la misma huella con otro nombre, autor u hora de captura que la pendiente da 409 foto-pendiente-distinta", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    const observacion = await observarEnElPropio(pedido(bienId));
+    await pendiente(observacion.id, "r4");
+    const subidas = subidasDelPropio.length;
+    for (const cambios of [
+      { nombre: "otra.jpg" },
+      { autor: "Juan Gómez (CNRT)" },
+      { capturadaEn: "2027-03-09T11:30:00-03:00" },
+    ]) {
+      const otra = await sumar(observacion.id, [foto("r4", cambios)]);
+      expect(otra.statusCode, otra.body).toBe(409);
+      expect(otra.json()).toMatchObject({ codigo: "foto-pendiente-distinta" });
+    }
+    expect(subidasDelPropio).toHaveLength(subidas);
+    // La misma hora de captura escrita en otra zona es la misma foto declarada.
+    const misma = await sumar(observacion.id, [foto("r4", { capturadaEn: "2027-03-09T13:30:00Z" })]);
+    expect(misma.statusCode, misma.body).toBe(200);
+    expect((await fotosDelPropio(observacion.id)).map((f) => f.estado)).toEqual(["guardada", "guardada"]);
+  });
+
+  it("REQ-BIE-005: en el alta, si la foto ya no estaba pendiente al completar la carga, 409 fotos-sin-completar con la observación nombrada", async () => {
+    const bienId = await bienPropio();
+    conSubir(async (entrada) => {
+      const guardado = await delReal().subir(entrada);
+      // La conciliación la marca fallida mientras tanto.
+      await propio.dbAdmin
+        .updateTable("bienes.fotos_de_observacion")
+        .set({ estado: "fallida" })
+        .where("archivo_clave", "=", entrada.clave)
+        .execute();
+      return guardado;
+    });
+    const alta = await pedirAlPropio(USUARIOS.concesionario, "POST", OBSERVACIONES, pedido(bienId));
+    conSubir();
+    expect(alta.statusCode, alta.body).toBe(409);
+    expect(alta.json()).toMatchObject({ codigo: "fotos-sin-completar" });
+    const [registrada] = await observacionesDelBien(bienId);
+    expect(alta.headers.location).toBe(`${OBSERVACIONES}/${registrada?.id}`);
+    expect(alta.json().detail).toContain(String(registrada?.id));
+    expect(alta.json().detail).toContain("ya no está pendiente");
+  });
+
+  it("REQ-BIE-005: en el alta, si el informe inicial se cerró mientras subía, 409 fotos-sin-completar con la observación nombrada (contrato 6.3.5)", async () => {
+    // Otra empresa, para que el cierre de su informe de Belgrano no toque a los demás tests.
+    const bienId = await bienPropio({}, USUARIOS.otraEmpresa);
+    conSubir(async (entrada) => {
+      const guardado = await delReal().subir(entrada);
+      await propio.dbAdmin
+        .insertInto("bienes.informes_conjuntos")
+        .values({
+          id: "inc_00000000-0000-4000-8000-000000000204",
+          empresa_id: "otra-concesionaria",
+          linea: "belgrano",
+          contenido: JSON.stringify({ bienes: [] }),
+          bienes: 1,
+          en_discrepancia: 0,
+          cerrado_por: "usuario:u-otra",
+          cerrado_en: "2027-03-10T15:00:00Z",
+        })
+        .execute();
+      return guardado;
+    });
+    const alta = await pedirAlPropio(USUARIOS.otraEmpresa, "POST", OBSERVACIONES, pedido(bienId));
+    conSubir();
+    expect(alta.statusCode, alta.body).toBe(409);
+    expect(alta.json()).toMatchObject({ codigo: "fotos-sin-completar" });
+    const [registrada] = await observacionesDelBien(bienId);
+    expect(alta.headers.location).toBe(`${OBSERVACIONES}/${registrada?.id}`);
+    expect(alta.json().detail).toContain(String(registrada?.id));
+    expect(alta.json().detail).toContain("contrato 6.3.5");
+    expect((await fotosDelPropio(String(registrada?.id))).map((f) => f.estado)).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-005: en el alta, si el usuario perdió el alcance sobre el bien mientras subía, 404 sin Location ni la observación (contrato 7.2.10.2)", async () => {
+    const bienId = await bienPropio({ linea: "urquiza", ramal: "u1", km: 15 });
+    conSubir(async (entrada) => {
+      const guardado = await delReal().subir(entrada);
+      // El bien pasa a Belgrano, fuera del alcance de quien observa.
+      const vigente = await pedirAlPropio(USUARIOS.concesionario, "GET", `${INVENTARIO}/${bienId}`);
+      const editado = await pedirAlPropio(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${bienId}`, {
+        version: vigente.json().version,
+        linea: "belgrano",
+        ramal: "c3",
+        km: 31,
+      });
+      expect(editado.statusCode, editado.body).toBe(200);
+      return guardado;
+    });
+    const alta = await pedirAlPropio(USUARIOS.soloUrquiza, "POST", OBSERVACIONES, pedido(bienId));
+    conSubir();
+    expect(alta.statusCode, alta.body).toBe(404);
+    expect(Object.keys(alta.headers)).not.toContain("location");
+    // La observación quedó registrada, pero la respuesta no la nombra.
+    const registradas = await observacionesDelBien(bienId);
+    expect(registradas.map((o) => o.id)).toEqual([expect.stringMatching(/^obs_/)]);
+    expect(alta.body).not.toContain(String(registradas[0]?.id));
+    expect(alta.json()).toMatchObject({ status: 404, codigo: "no-encontrado", detail: bienId });
+  });
+
+  it("REQ-BIE-005: pasado el tope de observaciones por bien, el alta da 422 tope-de-observaciones sin registrar ni subir nada", async () => {
+    conSubir();
+    const bienId = await bienPropio();
+    for (let i = 0; i < TOPE; i++) await observarEnElPropio(pedido(bienId, { fotos: [foto(`tope-obs-${i}`)] }));
+    const subidas = subidasDelPropio.length;
+    const pasada = await pedirAlPropio(
+      USUARIOS.concesionario,
+      "POST",
+      OBSERVACIONES,
+      pedido(bienId, { fotos: [foto("tope-obs-x")] }),
+    );
+    expect(pasada.statusCode, pasada.body).toBe(422);
+    expect(pasada.json()).toMatchObject({ codigo: "tope-de-observaciones" });
+    expect(subidasDelPropio).toHaveLength(subidas);
+    expect(await observacionesDelBien(bienId)).toHaveLength(TOPE);
+    // El tope es por bien: otro bien se sigue observando.
+    await observarEnElPropio(pedido(await bienPropio(), { fotos: [foto("tope-obs-y")] }));
   });
 });
 

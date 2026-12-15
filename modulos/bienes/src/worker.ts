@@ -1,9 +1,15 @@
 // Lo que el módulo de bienes aporta al worker: sus handlers de eventos y sus tareas programadas. `apps/worker` los
 // registra una sola vez (`apps/worker/src/registro.ts`). Las tareas que necesitan la configuración de la concesión
-// salen de `crearTareasDeBienes`, que la app llama con las fechas de su configuración (como `crearPluginDeBienes`).
+// salen de `crearTareasDeBienes`, que la app llama con las fechas de su configuración (como `crearPluginDeBienes`); la
+// conciliación de las fotos pendientes, de `crearTareaDeConciliarFotos`, con el almacén de archivos (T1-206; el registro
+// en `apps/worker` es de T1-207); la de los PDF del acta del inventario inicial, de `crearTareaDeConciliarPdfsDelActa`
+// (T1-217; el registro en `apps/worker` es de T1-218).
+import type { Almacen } from "@crm/archivos";
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
+import { type AlmacenConConsulta, conciliarFotosPendientes } from "./aplicacion/conciliacionDeFotos.ts";
+import { conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { avisarInformeConjunto } from "./aplicacion/informeConjunto.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { fechaValida } from "./dominio/bienes.ts";
@@ -18,7 +24,13 @@ export type TareaDeBienes = {
   /** Expresión cron de 5 campos (o 6, con segundos al principio). */
   cron: string;
   zonaHoraria?: string;
-  manejar(contexto: { trabajoId: string; db: Kysely<object>; senal: AbortSignal }): Promise<void>;
+  manejar(contexto: {
+    trabajoId: string;
+    db: Kysely<object>;
+    senal: AbortSignal;
+    /** El log del worker (pino), si lo pasa. */
+    log?: { warn(objeto: object, mensaje?: string): void };
+  }): Promise<void>;
 };
 
 export const suscriptores: readonly Suscriptor[] = [];
@@ -59,4 +71,80 @@ export function crearTareasDeBienes(configuracion: ConfiguracionDeTareas): Tarea
       },
     },
   ];
+}
+
+/** Nombre de la tarea que concilia las fotos pendientes de las observaciones con el almacén (REQ-BIE-005, T1-206). */
+export const CONCILIAR_FOTOS = "bienes.conciliar-fotos";
+
+/** La configuración de una tarea del módulo no sirve: se lanza al armarla, no en cada corrida. */
+export class ConfiguracionInvalida extends Error {
+  override name = "ConfiguracionInvalida";
+}
+
+export type ConfiguracionDeLaConciliacion = {
+  /** El almacén de las fotos (`crearAlmacen` de @crm/archivos): tiene que traer `consultar`. */
+  almacen: Almacen;
+  reloj?: Reloj;
+};
+
+const conConsulta = (almacen: Almacen): almacen is AlmacenConConsulta => typeof almacen.consultar === "function";
+
+/**
+ * La tarea que concilia las fotos `pendiente` de las observaciones con el almacén (REQ-BIE-005; contrato 6.3.5; T1-206):
+ * cada hora en el minuto 23 (fuera de la hora en punto, como el reloj del informe conjunto), en la hora de Buenos
+ * Aires. Exige que el almacén traiga `consultar` (opcional en el puerto de @crm/archivos): sin él, falla al armarse.
+ */
+export function crearTareaDeConciliarFotos(configuracion: ConfiguracionDeLaConciliacion): TareaDeBienes {
+  const { almacen, reloj } = configuracion;
+  if (!conConsulta(almacen)) {
+    throw new ConfiguracionInvalida(
+      `La tarea ${CONCILIAR_FOTOS} necesita un almacén con consultar (crearAlmacen de @crm/archivos lo trae)`,
+    );
+  }
+  return {
+    nombre: CONCILIAR_FOTOS,
+    cron: "23 * * * *",
+    zonaHoraria: "America/Argentina/Buenos_Aires",
+    async manejar({ db, senal, log }) {
+      await conciliarFotosPendientes({
+        db: db as Kysely<TablasDeBienes>,
+        almacen,
+        senal,
+        ...(reloj ? { reloj } : {}),
+        ...(log ? { log } : {}),
+      });
+    },
+  };
+}
+
+/** Nombre de la tarea que concilia los PDF pendientes del acta del inventario inicial (REQ-BIE-006, T1-217). */
+export const CONCILIAR_PDFS_DEL_ACTA = "bienes.conciliar-pdfs-del-acta";
+
+/**
+ * La tarea que concilia las intenciones `pendiente` de los PDF del acta del inventario inicial y de sus comunicaciones
+ * con el almacén (REQ-BIE-006; ADR 0002; T1-217): marca los huérfanos sin borrarlos. Cada hora en el minuto 37 (fuera
+ * de la hora en punto y del minuto 23 de las otras dos), en la hora de Buenos Aires. Exige que el almacén traiga
+ * `consultar`: sin él, falla al armarse.
+ */
+export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeLaConciliacion): TareaDeBienes {
+  const { almacen, reloj } = configuracion;
+  if (!conConsulta(almacen)) {
+    throw new ConfiguracionInvalida(
+      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un almacén con consultar (crearAlmacen de @crm/archivos lo trae)`,
+    );
+  }
+  return {
+    nombre: CONCILIAR_PDFS_DEL_ACTA,
+    cron: "37 * * * *",
+    zonaHoraria: "America/Argentina/Buenos_Aires",
+    async manejar({ db, senal, log }) {
+      await conciliarPdfsDelActa({
+        db: db as Kysely<TablasDeBienes>,
+        almacen,
+        senal,
+        ...(reloj ? { reloj } : {}),
+        ...(log ? { log } : {}),
+      });
+    },
+  };
 }

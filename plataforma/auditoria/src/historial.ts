@@ -24,8 +24,13 @@
 import { type Kysely, sql } from "@crm/db";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 
-/** Topes de un pedido de historial: registros por página y recursos por pedido. */
-export const LIMITES_DEL_HISTORIAL = { registros: 1000, recursos: 1000 } as const;
+/**
+ * Topes de un pedido de historial: registros por página, recursos por pedido y acciones por filtro. Las acciones son
+ * las pocas que un módulo encadena para comprobarlas después (por ejemplo `cargar-acta` y `comunicar-huella`), no
+ * un catálogo: 50 deja margen de sobra y acota el arreglo que viaja a la consulta. `accion` es el largo máximo de
+ * una acción (la más larga que se audita hoy ronda los 45 caracteres).
+ */
+export const LIMITES_DEL_HISTORIAL = { registros: 1000, recursos: 1000, acciones: 50, accion: 100 } as const;
 
 /**
  * Campos de un registro de un pedido de una autoridad (un `antes` o `despues` con `autoridad`) que no salen para
@@ -52,6 +57,14 @@ export type PedidoDeHistorial = {
   limite?: number;
   /** Secuencia desde la que sigue (exclusiva): el `siguiente` de la página anterior. */
   despuesDe?: number;
+  /**
+   * Solo los registros con una de estas acciones (de 1 a `LIMITES_DEL_HISTORIAL.acciones`, con el formato de las que
+   * se auditan: `cargar-acta`). Es para quien solo necesita sus registros encadenados y no tiene por qué leer los
+   * demás: el filtro va en la consulta, así la página, el `limite` y el `siguiente` cuentan solo los que pasan. Sin
+   * la lista, todas. No reemplaza el alcance: se aplica además del módulo, el tipo, la empresa y los ramales, y la
+   * depuración para otras autoridades no cambia. Una lista vacía es un error, no «todas».
+   */
+  acciones?: readonly string[];
 };
 
 export type RegistroDelHistorial = {
@@ -77,6 +90,9 @@ export type HistorialDeRecursos = <E>(db: Kysely<E>, pedido: PedidoDeHistorial) 
 
 const NOMBRE = /^[a-z][a-z0-9-]*$/;
 
+/** El prefijo de los recursos propios de la auditoría (`auditoria.ancla/<n>`, `auditoria.cadena`). */
+const MODULO_DE_LA_AUDITORIA = "auditoria";
+
 const invalido = (campo: string, mensaje: string) =>
   new ErrorDeDominio({
     codigo: "historial-invalido",
@@ -90,8 +106,31 @@ const textoConValor = (valor: unknown): valor is string => typeof valor === "str
 const esObjeto = (valor: unknown): valor is Record<string, unknown> =>
   typeof valor === "object" && valor !== null && !Array.isArray(valor);
 
-/** Valida el pedido sin tocar la base y devuelve los recursos que la empresa y los ramales pedidos pueden ver. */
-function recursosVisibles(modulo: string, pedido: PedidoDeHistorial): string[] {
+/** Valida el filtro de acciones: una lista de 1 a `LIMITES_DEL_HISTORIAL.acciones` nombres (`cargar-acta`). */
+function accionesPedidas(acciones: unknown): string[] | null {
+  if (acciones === undefined) return null;
+  const { acciones: tope, accion: largo } = LIMITES_DEL_HISTORIAL;
+  // Pedir nada y recibir todo sería el error más caro: una lista vacía se rechaza.
+  if (!Array.isArray(acciones) || acciones.length < 1 || acciones.length > tope) {
+    throw invalido("acciones", `tiene que ser una lista de 1 a ${tope} acciones`);
+  }
+  for (const accion of acciones) {
+    // Con otro formato que el de las que se auditan no hay registro que la tenga: un 422 y no una página vacía.
+    if (typeof accion !== "string" || accion.length > largo || !NOMBRE.test(accion)) {
+      throw invalido("acciones", `cada acción es un nombre en minúsculas con guiones (cargar-acta), de hasta ${largo}`);
+    }
+  }
+  return [...new Set<string>(acciones)];
+}
+
+/**
+ * Valida el pedido sin tocar la base y devuelve los recursos que la empresa y los ramales pedidos pueden ver y las
+ * acciones pedidas (`null`: todas).
+ */
+function recursosVisibles(
+  modulo: string,
+  pedido: PedidoDeHistorial,
+): { recursos: string[]; acciones: string[] | null } {
   // Contrato 7.2.10.2 y CLAUDE.md: un módulo no lee datos de otro. Un error del catálogo, sin leer nada.
   if (pedido.modulo !== modulo) {
     throw prohibido(`el historial de ${modulo} no lee recursos del módulo ${String(pedido.modulo)}`);
@@ -112,6 +151,7 @@ function recursosVisibles(modulo: string, pedido: PedidoDeHistorial): string[] {
     throw invalido("recursos", `tiene que ser una lista de hasta ${LIMITES_DEL_HISTORIAL.recursos} recursos`);
   }
   if (ramales !== undefined && !Array.isArray(ramales)) throw invalido("ramales", "tiene que ser una lista");
+  const acciones = accionesPedidas(pedido.acciones);
   const visibles = new Set<string>();
   for (const recurso of recursos) {
     if (!textoConValor(recurso?.id) || typeof recurso.empresa !== "string" || typeof recurso.ramal !== "string") {
@@ -121,7 +161,15 @@ function recursosVisibles(modulo: string, pedido: PedidoDeHistorial): string[] {
     if (ramales !== undefined && !ramales.includes(recurso.ramal)) continue;
     visibles.add(`${modulo}.${pedido.tipo}/${recurso.id}`);
   }
-  return [...visibles];
+  return { recursos: [...visibles], acciones };
+}
+
+/**
+ * Si el historial le quitaría algo a este registro para alguna autoridad (Ley 25.326, art. 4 y 5): un `antes` o un
+ * `despues` de un pedido de una autoridad con `motivo` o `solicitante`.
+ */
+export function seDepuraParaAlgunaAutoridad(antes: unknown, despues: unknown): boolean {
+  return depurar(antes, null) !== null || depurar(despues, null) !== null;
 }
 
 /** Quita de un `antes` o `despues` de un pedido de otra autoridad su motivo y los datos de quien lo pidió. */
@@ -165,17 +213,24 @@ function registroDe(fila: Fila, autoridad: string | null): RegistroDelHistorial 
  */
 export function historialDelModulo(modulo: string): HistorialDeRecursos {
   if (!NOMBRE.test(modulo)) throw new Error(`nombre de módulo inválido para el historial: ${JSON.stringify(modulo)}`);
+  // ADR 0020, punto 3: los registros propios de la auditoría (el registro de ancla, con su sal; la verificación para
+  // terceros) no son recursos de un módulo y no salen por un historial (Ley 25.326, art. 4 y 5; técnico 9.1.4).
+  if (modulo === MODULO_DE_LA_AUDITORIA) {
+    throw new Error(`${MODULO_DE_LA_AUDITORIA} no es un módulo con historial: sus registros no salen por acá`);
+  }
   return async function historialDeRecursos<E>(db: Kysely<E>, pedido: PedidoDeHistorial) {
-    const recursos = recursosVisibles(modulo, pedido);
+    const { recursos, acciones } = recursosVisibles(modulo, pedido);
     if (recursos.length === 0) return { registros: [], siguiente: null };
     const limite = pedido.limite ?? LIMITES_DEL_HISTORIAL.registros;
     // Uno más que el tope: dice si hay otra página sin cargar todo el historial en memoria. Sin huellas y sin leer
-    // otros registros de la cadena: solo los de los recursos pedidos, que ya se filtraron por empresa y ramal.
+    // otros registros de la cadena: solo los de los recursos pedidos, que ya se filtraron por empresa y ramal, y, si
+    // se pidieron acciones, solo los que tienen una (en la consulta: la página cuenta solo los que pasan).
     const { rows } = await sql<Fila>`
       select secuencia, registrado_en, actor, accion, recurso, antes, despues
         from auditoria.registro
        where recurso = any(${recursos}::text[])
          and secuencia > ${pedido.despuesDe ?? 0}::bigint
+         ${acciones === null ? sql`` : sql`and accion = any(${acciones}::text[])`}
        order by secuencia
        limit ${limite + 1}`.execute(db);
     const autoridad = pedido.autoridad === undefined ? null : pedido.autoridad.trim();

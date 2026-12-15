@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool, enTransaccion, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ACCION_CONSULTA,
   type Anclaje,
@@ -29,8 +29,18 @@ async function baseMigrada() {
   return base;
 }
 
+// Cada test cierra las bases que creó al terminar, en serie, y las de beforeAll se cierran al final: acumularlas
+// hasta el afterAll agotaba las conexiones del Postgres de CI (max_connections por omisión, 100) mientras corren
+// otros archivos (T1-292).
+let abiertasAntes = 0;
+beforeEach(() => {
+  abiertasAntes = abiertas.length;
+});
+afterEach(async () => {
+  for (const abierta of abiertas.splice(abiertasAntes).reverse()) await abierta.cerrar();
+});
 afterAll(async () => {
-  await Promise.all(abiertas.map((b) => b.cerrar()));
+  for (const abierta of abiertas.splice(0).reverse()) await abierta.cerrar();
 });
 
 type Fila = {
@@ -651,17 +661,19 @@ describe("anclaje de la cabeza fuera de la base", () => {
       publicados.push(a);
     });
     expect(publicados).toEqual([anclaje]);
-    expect(anclaje).toMatchObject({ secuencia: 3, huella: (await verificarCadena(db)).cabeza });
+    // ADR 0020: lo anclado es el registro de ancla que `anclarCabeza()` agrega después de los tres, la cabeza.
+    expect(anclaje).toMatchObject({ secuencia: 4, huella: (await verificarCadena(db)).cabeza });
 
     // Borra quién cerró el suceso y rehace la cadena desde ahí.
     await reescribirDesde(comoDueno, 3, { estado: "paso-2", km: 102, ramal: "C", nota: "reescrito" });
 
     // Contra lo que está en la misma base, la reescritura pasa: por eso hace falta el anclaje.
-    expect(await verificarCadena(db)).toMatchObject({ integra: true, registros: 3 });
+    expect(await verificarCadena(db)).toMatchObject({ integra: true, registros: 4 });
+    // El registro 3 rehecho cambia la huella del 4, el anclado: el anclaje lo delata ahí.
     expect(await verificarCadena(db, { anclajes: publicados })).toMatchObject({
       integra: false,
-      registros: 2,
-      primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
+      registros: 3,
+      primerError: { secuencia: 4, motivo: expect.stringMatching(/anclaje/) },
     });
   });
 
@@ -671,8 +683,9 @@ describe("anclaje de la cabeza fuera de la base", () => {
     const anclaje = await anclarCabeza(db, async () => undefined);
     await reescribirDesde(comoDueno, 2, { estado: "otro" });
 
+    // ADR 0020: el anclado es el registro de ancla (4), después de los tres.
     expect((await verificarCadena(db, { anclajes: [anclaje] })).primerError).toEqual({
-      secuencia: 3,
+      secuencia: 4,
       motivo: expect.stringMatching(/anclaje/),
     });
   });
@@ -682,9 +695,10 @@ describe("anclaje de la cabeza fuera de la base", () => {
     await cargarTres(base);
     const anclaje = await anclarCabeza(base.db, async () => undefined);
     const [, segundo] = await filas(base);
+    // Recorta el final: el registro 3 y el de ancla que `anclarCabeza()` agregó después (ADR 0020), el 4.
     await saltandoTriggers(
       base,
-      `delete from auditoria.registro where secuencia = 3;
+      `delete from auditoria.registro where secuencia >= 3;
        update auditoria.cabeza set secuencia = 2, huella = '${segundo?.huella}'`,
     );
 
@@ -698,17 +712,19 @@ describe("anclaje de la cabeza fuera de la base", () => {
 
   it("REQ-PLA-003: con los anclajes publicados una cadena intacta y que siguió creciendo verifica", async () => {
     const base = await baseMigrada();
+    // ADR 0020: aun con la cadena vacía se agrega y se ancla un registro de ancla (el 1), no el génesis.
     const vacia = await anclarCabeza(base.db, async () => undefined);
-    expect(vacia).toMatchObject({ secuencia: 0, huella: GENESIS });
+    expect(vacia).toMatchObject({ secuencia: 1, huella: (await verificarCadena(base.db)).cabeza });
     await cargarTres(base);
     const primero = await anclarCabeza(base.db, async () => undefined);
     await cargarTres(base);
     const segundo = await anclarCabeza(base.db, async () => undefined, { anclajes: [vacia, primero] });
     await cargarTres(base);
 
+    // Nueve registros más los tres de ancla.
     expect(await verificarCadena(base.db, { lote: 2, anclajes: [segundo, vacia, primero] })).toMatchObject({
       integra: true,
-      registros: 9,
+      registros: 12,
     });
   });
 
@@ -1244,10 +1260,11 @@ describe("roles separados: la aplicación no puede tocar la auditoría (ADR 0011
 /** Lo que un módulo guarda de lo que le devolvió `auditar()` para comprobarlo después (ADR 0017, opción D). */
 const guardado = (r: { secuencia: number; huella: string }) => ({ secuencia: r.secuencia, huella: r.huella });
 
-/** El registro que devolvió `comprobarRegistro()`, o un error si no lo trae (`no-existe`). */
-function registroDe(resultado: Awaited<ReturnType<typeof comprobarRegistro>>): RegistroDeAuditoria {
+/** La secuencia y la huella que la base tiene hoy para el registro comprobado, o un error si no está (`no-existe`). */
+function enLaBase(resultado: Awaited<ReturnType<typeof comprobarRegistro>>): { secuencia: number; huella: string } {
   if (resultado.estado === "no-existe") throw new Error(`el registro ${resultado.secuencia} no existe`);
-  return resultado.registro;
+  if (resultado.estado === "coincide") return resultado.registro;
+  return { secuencia: resultado.secuencia, huella: resultado.huella };
 }
 
 describe("comprobarRegistro", () => {
@@ -1282,11 +1299,11 @@ describe("comprobarRegistro", () => {
     await enTransaccion(base.dbApp, async (trx) => {
       expect((await comprobarRegistro(trx, guardado(tercero))).estado).toBe("coincide");
     });
-    // No escribe nada: la cadena sigue igual y la cabeza no se movió.
-    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 6 });
+    // No escribe nada: la cadena sigue igual y la cabeza no se movió (seis registros más el de ancla, ADR 0020).
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true, registros: 7 });
   });
 
-  it("REQ-PLA-003: un registro alterado saltando los triggers da huella-distinta con su contenido actual, sin lanzar", async () => {
+  it("REQ-PLA-003: un registro alterado saltando los triggers da huella-distinta sin su contenido, sin lanzar", async () => {
     const base = await baseMigrada();
     const [, segundo] = await cargarTres(base);
     if (!segundo) throw new Error("falta el registro 2");
@@ -1295,10 +1312,12 @@ describe("comprobarRegistro", () => {
       `update auditoria.registro set despues = '{"estado": "paso-1", "km": 999, "ramal": "C"}' where secuencia = 2`,
     );
 
+    // Técnico 9.1.4 y 9.2.5: lo que la cadena ya no respalda no sale como registro de la auditoría.
     expect(await comprobarRegistro(base.db, guardado(segundo))).toEqual({
       estado: "huella-distinta",
+      secuencia: 2,
+      huella: segundo.huella,
       motivo: expect.stringMatching(/contenido.*huella/),
-      registro: expect.objectContaining({ secuencia: 2, despues: { estado: "paso-1", km: 999, ramal: "C" } }),
     });
   });
 
@@ -1309,8 +1328,9 @@ describe("comprobarRegistro", () => {
 
     expect(await comprobarRegistro(base.db, { secuencia: 2, huella: "a".repeat(64) })).toEqual({
       estado: "huella-distinta",
+      secuencia: 2,
+      huella: segundo.huella,
       motivo: expect.stringMatching(/huella guardada/),
-      registro: expect.objectContaining({ secuencia: 2, huella: segundo.huella }),
     });
   });
 
@@ -1345,16 +1365,19 @@ describe("comprobarRegistro", () => {
     await saltandoTriggers(alterado, `update auditoria.registro set actor = 'usuario:otro' where secuencia = 1`);
     expect(await comprobarRegistro(alterado.db, guardado(tercero))).toEqual({
       estado: "cadena-rota",
+      secuencia: 3,
+      huella: tercero.huella,
       primerError: { secuencia: 1, motivo: expect.stringMatching(/contenido.*huella/) },
-      registro: expect.objectContaining({ secuencia: 3, huella: tercero.huella }),
     });
 
     const borrado = await baseMigrada();
     const [, , otroTercero] = await cargarTres(borrado);
     if (!otroTercero) throw new Error("falta el registro 3");
     await saltandoTriggers(borrado, "delete from auditoria.registro where secuencia = 2");
-    expect(await comprobarRegistro(borrado.db, guardado(otroTercero))).toMatchObject({
+    expect(await comprobarRegistro(borrado.db, guardado(otroTercero))).toEqual({
       estado: "cadena-rota",
+      secuencia: 3,
+      huella: otroTercero.huella,
       primerError: { secuencia: 2, motivo: expect.stringMatching(/falta/) },
     });
   });
@@ -1377,8 +1400,10 @@ describe("comprobarRegistro", () => {
       cliente.release();
     }
 
-    expect(await comprobarRegistro(db, guardado(tercero))).toMatchObject({
+    expect(await comprobarRegistro(db, guardado(tercero))).toEqual({
       estado: "cadena-rota",
+      secuencia: 3,
+      huella: tercero.huella,
       primerError: { secuencia: 3, motivo: expect.stringMatching(/enlace/) },
     });
   });
@@ -1392,33 +1417,46 @@ describe("comprobarRegistro", () => {
     await reescribirDesde(comoDueno, 2, { estado: "otro" });
     // Con la huella que guardó el módulo, la reescritura ya se nota.
     const reescrito = await comprobarRegistro(db, guardado(segundo));
-    expect(reescrito).toMatchObject({ estado: "huella-distinta", registro: { despues: { estado: "otro" } } });
+    expect(reescrito).toEqual({
+      estado: "huella-distinta",
+      secuencia: 2,
+      huella: expect.not.stringMatching(segundo.huella),
+      motivo: expect.stringMatching(/huella guardada/),
+    });
 
     // Si también se reescribió lo que guardó el módulo, contra la base sola pasa: solo el anclaje lo delata.
-    const tapado = guardado(registroDe(reescrito));
-    expect((await comprobarRegistro(db, tapado)).estado).toBe("coincide");
-    expect(await comprobarRegistro(db, tapado, { anclajes: [anclaje] })).toMatchObject({
-      estado: "cadena-rota",
-      primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
+    const tapado = guardado(enLaBase(reescrito));
+    expect(await comprobarRegistro(db, tapado)).toMatchObject({
+      estado: "coincide",
       registro: { secuencia: 2, despues: { estado: "otro" } },
+    });
+    // Con el anclaje, el contenido reescrito ya no sale como registro de la auditoría. Lo anclado es el registro de
+    // ancla (ADR 0020), el 4: ahí se delata.
+    expect(await comprobarRegistro(db, tapado, { anclajes: [anclaje] })).toEqual({
+      estado: "cadena-rota",
+      secuencia: 2,
+      huella: tapado.huella,
+      primerError: { secuencia: 4, motivo: expect.stringMatching(/anclaje/) },
     });
   });
 
   it("REQ-PLA-003: con anclajes empieza por el último anterior al registro y lo exige con la huella publicada", async () => {
     const { db, comoDueno } = await baseConDuenoSinSuperusuario();
     await cargarTres({ db });
+    // El anclado es el registro de ancla (ADR 0020), el 4; los tres siguientes son del 5 al 7.
     const anclaje = await anclarCabeza(db, async () => undefined);
-    const [, quinto] = await cargarTres({ db });
-    if (!quinto) throw new Error("falta el registro 5");
-    expect((await comprobarRegistro(db, guardado(quinto), { anclajes: [anclaje] })).estado).toBe("coincide");
+    expect(anclaje.secuencia).toBe(4);
+    const [, sexto] = await cargarTres({ db });
+    if (!sexto) throw new Error("falta el registro 6");
+    expect((await comprobarRegistro(db, guardado(sexto), { anclajes: [anclaje] })).estado).toBe("coincide");
 
     // Reescribir desde el 3 cambia la huella del registro anclado: no se puede empezar por él.
     await reescribirDesde(comoDueno, 3, { estado: "otro" });
-    const tapado = guardado(registroDe(await comprobarRegistro(db, guardado(quinto))));
+    const tapado = guardado(enLaBase(await comprobarRegistro(db, guardado(sexto))));
     expect((await comprobarRegistro(db, tapado)).estado).toBe("coincide");
     expect(await comprobarRegistro(db, tapado, { anclajes: [anclaje] })).toMatchObject({
       estado: "cadena-rota",
-      primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
+      primerError: { secuencia: 4, motivo: expect.stringMatching(/anclaje/) },
     });
   });
 
@@ -1442,9 +1480,10 @@ describe("comprobarRegistro", () => {
     const [, segundo] = await cargarTres(base);
     if (!segundo) throw new Error("falta el registro 2");
     const anclaje = await anclarCabeza(base.db, async () => undefined);
+    // Recorta el final: el registro 3 y el de ancla (ADR 0020), el 4.
     await saltandoTriggers(
       base,
-      `delete from auditoria.registro where secuencia = 3;
+      `delete from auditoria.registro where secuencia >= 3;
        update auditoria.cabeza set secuencia = 2, huella = '${segundo.huella}'`,
     );
 
@@ -1453,5 +1492,43 @@ describe("comprobarRegistro", () => {
       estado: "cadena-rota",
       primerError: { secuencia: 3, motivo: expect.stringMatching(/anclaje/) },
     });
+  });
+
+  it("REQ-PLA-003: ni un registro alterado ni una cadena rota antes del registro devuelven antes ni despues", async () => {
+    const base = await baseMigrada();
+    const [, segundo, tercero] = await cargarTres(base);
+    if (!segundo || !tercero) throw new Error("faltan registros");
+    await saltandoTriggers(base, `update auditoria.registro set antes = '{"estado": "otro"}' where secuencia = 2`);
+
+    const alterado = await comprobarRegistro(base.db, guardado(segundo));
+    const conRotaAntes = await comprobarRegistro(base.db, guardado(tercero));
+    expect(alterado.estado).toBe("huella-distinta");
+    expect(conRotaAntes.estado).toBe("cadena-rota");
+    for (const resultado of [alterado, conRotaAntes]) {
+      const detalle = resultado.estado === "cadena-rota" ? "primerError" : "motivo";
+      expect(Object.keys(resultado).sort(), resultado.estado).toEqual(
+        ["estado", "huella", detalle, "secuencia"].sort(),
+      );
+      expect(JSON.stringify(resultado), resultado.estado).not.toMatch(/"(antes|despues|actor|recurso)"/);
+    }
+  });
+
+  it("REQ-PLA-003: un lote que no es un entero seguro mayor o igual a 1 es un error de uso al comprobar, verificar y anclar", async () => {
+    const base = await baseMigrada();
+    const [, segundo] = await cargarTres(base);
+    if (!segundo) throw new Error("falta el registro 2");
+    let publicadas = 0;
+    const publicar = async () => {
+      publicadas++;
+    };
+    for (const lote of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      await expect(comprobarRegistro(base.db, guardado(segundo), { lote }), String(lote)).rejects.toThrow(/lote/);
+      await expect(verificarCadena(base.db, { lote }), String(lote)).rejects.toThrow(/lote/);
+      await expect(anclarCabeza(base.db, publicar, { lote }), String(lote)).rejects.toThrow(/lote/);
+    }
+    expect(publicadas).toBe(0);
+    // Un lote válido, aun de 1, sigue funcionando.
+    expect((await comprobarRegistro(base.db, guardado(segundo), { lote: 1 })).estado).toBe("coincide");
+    expect(await verificarCadena(base.db, { lote: 1 })).toMatchObject({ integra: true, registros: 3 });
   });
 });

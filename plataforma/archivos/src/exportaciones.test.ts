@@ -244,6 +244,26 @@ describe("subir", () => {
 });
 
 describe("borrar", () => {
+  // Un DeleteObject sin VersionId dejaría una marca de borrado sobre la clave en vez de eliminar la versión (ADR 0015).
+  it.each(["", "  "])(
+    "REQ-PLA-011: con la versión %j, lanza version-invalida y no toca la clave: ni borra ni deja marca de borrado",
+    async (version) => {
+      const guardado = await exportaciones.subir({
+        clave: clave(`borrar-version-vacia-${version.length}.zip`),
+        tipo: "application/zip",
+        contenido: deUnTrozo(zip("sigue ahí")),
+      });
+
+      const error = await errorDe(exportaciones.borrar({ clave: guardado.clave, version }));
+
+      expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+      expect((error as ErrorDeDominio).estado).toBe(400);
+      const versiones = await versionesDe(guardado.clave);
+      expect(versiones.map((v) => v.VersionId)).toEqual([guardado.version]);
+      await exportaciones.borrar(guardado);
+    },
+  );
+
   it("REQ-PLA-011: elimina la versión, no solo agrega una marca de borrado: GetObject con la versión da 404", async () => {
     const guardado = await exportaciones.subir({
       clave: clave("entregada.zip"),
@@ -262,6 +282,26 @@ describe("borrar", () => {
 });
 
 describe("existe", () => {
+  // La misma regla que el check de version en modulos/exportacion (btrim(version) <> ''): una versión vacía es un dato
+  // roto del llamador. Sin VersionId, HeadObject consultaría la última versión de la clave y daría true.
+  it.each(["", "  "])(
+    "REQ-PLA-011: con una clave subida y la versión %j, lanza version-invalida y no devuelve true",
+    async (version) => {
+      const guardado = await exportaciones.subir({
+        clave: clave(`existe-version-vacia-${version.length}.zip`),
+        tipo: "application/zip",
+        contenido: deUnTrozo(zip("con versión real")),
+      });
+
+      const error = await errorDe(exportaciones.existe({ clave: guardado.clave, version }));
+
+      expect(error).toBeInstanceOf(ErrorDeDominio);
+      expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+      expect((error as ErrorDeDominio).estado).toBe(400);
+      await exportaciones.borrar(guardado);
+    },
+  );
+
   it("REQ-PLA-011: una versión recién subida existe y, después de borrarla, no", async () => {
     const guardado = await exportaciones.subir({
       clave: clave("existe.zip"),
@@ -344,6 +384,13 @@ describe("urlFirmada", () => {
     expect(respuesta.status).toBe(200);
     expect(Buffer.from(await respuesta.arrayBuffer())).toEqual(contenido);
     await exportaciones.borrar(guardado);
+  });
+
+  it.each(["", "  "])("REQ-PLA-011: con la versión %j, lanza version-invalida y no firma", async (version) => {
+    const error = await errorDe(exportaciones.urlFirmada({ clave: clave("descarga.zip"), version }));
+
+    expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+    expect((error as ErrorDeDominio).estado).toBe(400);
   });
 
   it.each([0, 3601])("rechaza una expiración de %s segundos", async (expiraEnSegundos) => {

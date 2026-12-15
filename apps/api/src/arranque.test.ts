@@ -8,10 +8,14 @@ import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import { claimsDe, crearEmisorDePrueba, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { crearApp } from "./app.ts";
 import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
+import { componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
+import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
 import { identidadDePrueba } from "./pruebas.test-utils.ts";
 
@@ -415,5 +419,402 @@ describe("iniciarApi y las migraciones (ADR 0011)", () => {
 
     expect(lineas.some((l) => l.msg === "migraciones aplicadas")).toBe(false);
     expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+  }, 60_000);
+});
+
+// Control del STC en el arranque de producción (REQ-STC-002; contrato 7.7.2; anexo IV 5.5; ADR 0019): la API arranca
+// siempre. Si una línea opera con el simulador, sin sistema (desde la TdP) o con su licencia o contrato fuera de
+// vigencia, queda en modo degradado: sus rutas de operación de STC y tráfico responden 503 `stc-no-habilitado`, y el
+// arranque audita y loguea qué líneas quedaron así y por qué. Lo arma composicion.ts (`componerEvaluacionDelStc`, con
+// `evaluarConfiguracionDeArranque` de @crm/stc) y lo corre arranque.ts después de comprobar que la base está al día.
+//
+// Revisión de la PR #269 (ADR 0019): antes estos tests pedían que la API no arrancara; el comportamiento cambió por
+// decisión, no para que pasen (Notas de T1-84).
+describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
+  // Después de la TdP: «sin-sistema» también degrada.
+  const MODULOS = leerConfiguracionDeLosModulos({ CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00" });
+  const vigente = { tipo: "licencia", referencia: "LIC-VIGENTE", vigenteDesde: "2024-01-01", venceEl: "2099-12-31" };
+  const vencida = { tipo: "licencia", referencia: "LIC-2024-7", vigenteDesde: "2024-01-01", venceEl: "2025-12-31" };
+  const real = (linea: string, instrumento: object) => ({
+    linea,
+    tipo: "stc_bcyl",
+    nombre: `STC de BCyL en ${linea}`,
+    instrumento,
+    rigeDesde: "2024-01-01",
+  });
+  const simulador = (linea: string) => ({
+    linea,
+    tipo: "simulador",
+    nombre: "Simulador del STC",
+    instrumento: null,
+    rigeDesde: "2024-01-01",
+  });
+
+  /** Base al día (como en producción) con los sistemas conectados cargados por la API, con el concesionario. */
+  async function baseConSistemas(sistemas: object[]) {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { verificar, emisor } = await identidadDePrueba();
+    const app = crearApp({
+      db: base.dbApp,
+      verificar,
+      modulos: componerModulos({ pool: base.poolApp, configuracion: MODULOS }),
+    });
+    const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
+    try {
+      for (const sistema of sistemas) {
+        const alta = await app.inject({
+          method: "POST",
+          url: "/stc/sistemas-conectados",
+          headers: { authorization: `Bearer ${token}` },
+          payload: sistema,
+        });
+        expect(alta.statusCode, alta.body).toBe(201);
+      }
+    } finally {
+      await app.close();
+    }
+    return { verificar, token };
+  }
+
+  const enProduccion = (url: string) => configuracionDePrueba(url, { NODE_ENV: "production", ...OIDC_DE_PRODUCCION });
+
+  /** Los registros de auditoría del modo degradado (el arranque los escribe como sistema). */
+  async function auditados() {
+    const { rows } = await (base as BaseDePrueba).pool.query<{ accion: string; despues: Record<string, unknown> }>(
+      "select accion, despues from auditoria.registro where actor = 'sistema:api.modo-degradado' order by secuencia",
+    );
+    return rows;
+  }
+
+  it("REQ-STC-002: en producción, con el simulador en una línea y una licencia vencida en otra, arranca en modo degradado, lo audita y lo loguea", async () => {
+    const { verificar, token } = await baseConSistemas([
+      simulador("belgrano"),
+      real("san-martin", vigente),
+      real("urquiza", vencida),
+    ]);
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    // El log del arranque nombra cada línea degradada con su motivo, y remite al ADR.
+    const aviso = lineas.find((l) => /modo degradado/.test(l.msg)) as
+      | { level: number; msg: string; lineasDegradadas: { linea: string; motivo: string; detalle: string }[] }
+      | undefined;
+    expect(aviso?.level).toBe(40);
+    expect(aviso?.msg).toMatch(/ADR 0019/);
+    expect(aviso?.lineasDegradadas.map((l) => [l.linea, l.motivo])).toEqual([
+      ["belgrano", "simulador"],
+      ["urquiza", "instrumento-vencido"],
+    ]);
+    expect(lineas.some((l) => l.msg === "api escuchando")).toBe(true);
+
+    // Y queda en la auditoría, con el detalle de cada línea.
+    const registros = await auditados();
+    expect(registros).toHaveLength(1);
+    expect(registros[0]?.accion).toBe("evaluar");
+    expect(registros[0]?.despues).toMatchObject({
+      momento: "arranque",
+      lineasDegradadas: [
+        { linea: "belgrano", motivo: "simulador", detalle: "La línea belgrano tiene configurado el simulador del STC" },
+        {
+          linea: "urquiza",
+          motivo: "instrumento-vencido",
+          detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+        },
+      ],
+    });
+
+    const conToken = (ruta: string) => fetch(`${api?.url}${ruta}`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect((await conToken("/stc/sistemas-conectados")).status).toBe(200);
+    expect((await conToken("/trafico/decisiones-de-sistema?linea=san-martin")).status).toBe(200);
+    const degradada = await conToken("/trafico/decisiones-de-sistema?linea=urquiza");
+    expect(degradada.status).toBe(503);
+    expect(await degradada.json()).toMatchObject({ codigo: "stc-no-habilitado" });
+  }, 60_000);
+
+  it("REQ-STC-002: en producción, con un sistema real y su licencia vigente en cada línea, arranca sin líneas degradadas", async () => {
+    const { verificar } = await baseConSistemas([
+      real("belgrano", vigente),
+      real("san-martin", vigente),
+      real("urquiza", vigente),
+    ]);
+    const { log, lineas } = logCapturado();
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(lineas.some((l) => /modo degradado/.test(l.msg))).toBe(false);
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+    ]);
+  }, 60_000);
+
+  it("REQ-STC-002: al detener la API, el modo degradado audita los cambios pendientes con la base todavía abierta", async () => {
+    const { verificar, token } = await baseConSistemas([]);
+    const { log, lineas } = logCapturado();
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const vencidaEnUrquiza = {
+      linea: "urquiza",
+      motivo: "instrumento-vencido" as const,
+      detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+    };
+    let resultado: (typeof vencidaEnUrquiza)[] = [];
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      reloj: { ahora: () => new Date(ahora) },
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: () => ({ empresa: MODULOS.concesion.empresa, evaluar: async () => resultado }),
+    });
+
+    // La auditoría falla (crm_app pierde el INSERT, un error transitorio): el cambio queda pendiente.
+    await (base as BaseDePrueba).pool.query(`revoke insert on auditoria.registro from ${ROLES.app}`);
+    resultado = [vencidaEnUrquiza];
+    ahora += 60_000;
+    const evaluadoEn = new Date(ahora).toISOString();
+    const degradada = await fetch(`${api.url}/trafico/decisiones-de-sistema?linea=urquiza`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(degradada.status).toBe(503);
+    expect(lineas.some((l) => l.msg === "no se pudo auditar el cambio del modo degradado")).toBe(true);
+    expect((await auditados()).map((r) => r.despues.momento)).toEqual(["arranque"]);
+
+    // Se arregla y se detiene: el onClose audita antes de cerrar la base.
+    await (base as BaseDePrueba).pool.query(`grant insert on auditoria.registro to ${ROLES.app}`);
+    const detenida = api;
+    api = undefined;
+    await detenida.detener();
+
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+      { momento: "cambio", lineasDegradadas: [vencidaEnUrquiza], evaluadoEn },
+    ]);
+    expect(
+      lineas.some(
+        (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+      ),
+    ).toBe(false);
+  }, 60_000);
+
+  it("REQ-STC-002: al detener la API con la base colgada, detener() vuelve con tope aunque el último intento siga en vuelo, y si después termina el log lo dice", async () => {
+    const { verificar, token } = await baseConSistemas([]);
+    const { log, lineas } = logCapturado();
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const vencidaEnUrquiza = {
+      linea: "urquiza",
+      motivo: "instrumento-vencido" as const,
+      detalle: "La licencia LIC-2024-7 de la línea urquiza venció el 2025-12-31",
+    };
+    let resultado: (typeof vencidaEnUrquiza)[] = [];
+
+    api = await iniciarApi({
+      configuracion: enProduccion(base?.urlApp ?? ""),
+      log,
+      verificar,
+      reloj: { ahora: () => new Date(ahora) },
+      topeDeCierreMs: 300,
+      componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
+      evaluacionDelStc: () => ({ empresa: MODULOS.concesion.empresa, evaluar: async () => resultado }),
+    });
+
+    // Un cambio queda pendiente (la auditoría falla) y, al detener, otra sesión tiene tomada la cabeza de la auditoría:
+    // el último intento queda esperando el bloqueo con un cliente del pool de la API tomado.
+    await (base as BaseDePrueba).pool.query(`revoke insert on auditoria.registro from ${ROLES.app}`);
+    resultado = [vencidaEnUrquiza];
+    ahora += 60_000;
+    const evaluadoEn = new Date(ahora).toISOString();
+    const degradada = await fetch(`${api.url}/trafico/decisiones-de-sistema?linea=urquiza`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(degradada.status).toBe(503);
+    await (base as BaseDePrueba).pool.query(`grant insert on auditoria.registro to ${ROLES.app}`);
+    const bloqueo = await (base as BaseDePrueba).pool.connect();
+    try {
+      await bloqueo.query("begin");
+      await bloqueo.query("select * from auditoria.cabeza for update");
+
+      const detenida = api;
+      api = undefined;
+      const detener = detenida.detener().then(() => "detenida");
+      const tope = new Promise((listo) => setTimeout(() => listo("colgada"), 4000));
+      expect(await Promise.race([detener, tope])).toBe("detenida");
+      expect(
+        lineas.find(
+          (l) => l.msg === "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log",
+        ),
+      ).toMatchObject({ topeDeCierreMs: 300, pendientes: [{ momento: "cambio", evaluadoEn }] });
+      expect(
+        lineas.find(
+          (l) =>
+            l.msg ===
+            "el pool de la base no se cerró a tiempo: quedan consultas en vuelo y la API se cierra sin esperarlas",
+        ),
+      ).toMatchObject({ level: 50, topeDeCierreMs: 300, clientesTomados: 1 });
+    } finally {
+      await bloqueo.query("rollback").catch(() => undefined);
+      bloqueo.release();
+    }
+
+    // Liberado el bloqueo, el intento colgado termina: el cambio queda auditado y el log lo aclara.
+    await vi.waitFor(
+      () => {
+        expect(
+          lineas.some(
+            (l) =>
+              l.msg ===
+              "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados",
+          ),
+        ).toBe(true);
+      },
+      { timeout: 5000 },
+    );
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+      { momento: "cambio", lineasDegradadas: [vencidaEnUrquiza], evaluadoEn },
+    ]);
+  }, 60_000);
+
+  it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
+    const { verificar } = await baseConSistemas([simulador("belgrano")]);
+
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base?.urlApp ?? "", { DATABASE_URL_MIGRACION: base?.urlMigrador }),
+      log: crearLog("silent"),
+      verificar,
+      evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: MODULOS }),
+    });
+
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(await auditados()).toEqual([]);
+  }, 60_000);
+
+  it("REQ-STC-002: el proceso en producción, antes de la TdP y sin sistema conectado en las líneas, arranca sin degradarlas", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { salida } = lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: base.urlApp,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      ...OIDC_DE_PRODUCCION,
+      ...CONCESION_DE_PRODUCCION,
+      // La TdP lejos en el futuro: «sin-sistema» todavía no degrada.
+      CONCESION_TOMA_DE_POSESION: "2099-03-01T00:00:00-03:00",
+      CONCESION_FIN: "2149-02-28",
+    });
+
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+    expect(salida.stdout).not.toContain("modo degradado");
+    expect(salida.stdout).not.toContain("no tiene un sistema conectado vigente");
+    expect((await auditados()).map((r) => r.despues)).toEqual([
+      expect.objectContaining({ momento: "arranque", lineasDegradadas: [] }),
+    ]);
+  }, 60_000);
+
+  it("REQ-STC-002: el proceso en producción, desde la TdP y sin sistema conectado en las líneas, arranca degradado y nombra cada una", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { salida } = lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: base.urlApp,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      ...OIDC_DE_PRODUCCION,
+      ...CONCESION_DE_PRODUCCION,
+      CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00",
+    });
+
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+    expect(salida.stdout).toContain("modo degradado");
+    for (const linea of ["belgrano", "san-martin", "urquiza"]) {
+      expect(salida.stdout).toContain(`La línea ${linea} no tiene un sistema conectado vigente`);
+    }
+    const [registro] = await auditados();
+    expect(registro?.despues).toMatchObject({
+      momento: "arranque",
+      lineasDegradadas: ["belgrano", "san-martin", "urquiza"].map((linea) => ({ linea, motivo: "sin-sistema" })),
+    });
+  }, 60_000);
+});
+
+// Alcance por ramal de los subcontratistas (ADR 0009 §4, REQ-RED-006): el proceso real inyecta la implementación de la
+// red ferroviaria en el plugin de identidad (T1-84). Un subcontratista al que la red no le asigna el ramal no puede
+// dar de alta un bien ahí aunque su token lo traiga.
+describe("proceso de la API y las asignaciones de red", () => {
+  it("REQ-RED-006: el proceso inyecta las asignaciones de red: sin el ramal asignado, el subcontratista no lo alcanza", async () => {
+    base = await crearBaseDePrueba();
+    const realm = await realmPorHttp();
+    try {
+      const { salida } = lanzar({
+        DATABASE_URL: base.url,
+        PUERTO_API: "0",
+        HOST_API: "127.0.0.1",
+        LOG_LEVEL: "info",
+        OIDC_EMISOR: realm.emisor,
+        OIDC_AUDIENCIA: "crm-api",
+      });
+      await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+        timeout: 45_000,
+        interval: 200,
+      });
+      const linea = salida.stdout.split("\n").find((l) => l.includes("api escuchando"));
+      const { url } = JSON.parse(linea ?? "{}") as { url: string };
+      // La red del ramal, ya migrada por el proceso: un tramo del anexo I y ningún responsable asignado a via-norte.
+      await base.db.transaction().execute(async (trx) => {
+        await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
+        await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C-3" });
+      });
+      await base.pool.query(`
+        insert into red_ferroviaria.tramos
+          (linea, ramal, km_desde, km_hasta, origen_tipo, origen_linea, origen_pagina, origen_fila, vigente_desde)
+        values ('belgrano', 'c3', 0, 100, 'anexo-i', 'belgrano', 30, 1, '2024-01-01')`);
+      const alta = (usuario: Usuario) =>
+        fetch(`${url}/bienes/inventario`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${realm.tokenDe(usuario)}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            clase: "transferido",
+            linea: "belgrano",
+            tipo: "otro",
+            descripcion: "Galpón",
+            ramal: "c3",
+            km: 5,
+          }),
+        });
+      const subcontratista: Usuario = {
+        ...USUARIOS_DE_EJEMPLO.subcontratista,
+        alcance: { empresas: ["via-norte"], lineas: ["belgrano"], ramales: ["c3"] },
+      };
+
+      const sinAsignar = await alta(subcontratista);
+      expect(sinAsignar.status).toBe(404);
+      const delConcesionario = await alta(USUARIOS_DE_EJEMPLO.concesionario);
+      expect(delConcesionario.status).toBe(201);
+    } finally {
+      await realm.cerrar();
+    }
   }, 60_000);
 });

@@ -179,12 +179,15 @@
   --tono-del-estado: var(--tenue);
 }
 
+/* Un tramo corto no baja del ancho en que se lee su marca (T1-190; WCAG 1.4.1 y 1.4.11): dos pasos del patrón más
+   largo, la punteada (un punto cada --esp-2). Si ese ancho lo empujaría fuera de la tira, se corre hacia adentro. */
 .capa__tramo {
+  --ancho-del-tramo: max(var(--largo), var(--esp-4));
   position: absolute;
   top: var(--esp-2);
   bottom: var(--esp-2);
-  left: var(--desde);
-  width: max(var(--largo), var(--esp-1));
+  left: clamp(0%, var(--desde), 100% - var(--ancho-del-tramo));
+  width: var(--ancho-del-tramo);
   border-radius: var(--r-pildora);
 }
 
@@ -225,7 +228,11 @@
   transform: rotate(45deg);
 }
 
+/* Centrado en su km y acotado para que en el primer y el último km quede entero dentro de la tira (T1-190): media
+   diagonal del rombo girado (--esp-2-5 · √2 / 2 ≈ 7 px) cabe en --esp-2. El km lo anuncia la tira, no su posición. */
 .capa__tramo.capa__marca--rombo {
+  --medio-rombo: var(--esp-2);
+  left: clamp(var(--medio-rombo), var(--desde), 100% - var(--medio-rombo));
   top: var(--esp-1-75);
   bottom: auto;
   width: var(--esp-2-5);

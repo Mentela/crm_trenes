@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "@crm/db";
-import { identidad, type Verificador } from "@crm/identidad";
+import { identidad, type OpcionesAsignacionesDeRed, type Verificador } from "@crm/identidad";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
 import Fastify, {
   type FastifyBaseLogger,
@@ -10,7 +10,13 @@ import Fastify, {
   LogController,
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
+import {
+  instalarLimiteDeSubidasDeLaConstatacion,
+  LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
+  type OpcionesDelLimite,
+} from "./limiteDeSubidasDeLaConstatacion.ts";
 import { crearLog } from "./log.ts";
+import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
 
@@ -19,6 +25,21 @@ export type OpcionesApp<Esquema = object> = {
   db: Kysely<Esquema>;
   /** Verificador de tokens del realm `crm` (`crearVerificador` de @crm/identidad). */
   verificar: Verificador;
+  /**
+   * Alcance por ramal de los subcontratistas derivado de la red ferroviaria (ADR 0009 §4, REQ-RED-006): lo arma
+   * `componerAsignacionesDeRed` de composicion.ts. Sin esto, el alcance es el del token.
+   */
+  asignacionesDeRed?: OpcionesAsignacionesDeRed;
+  /**
+   * Modo degradado del STC (ADR 0019): las rutas de operación de STC y tráfico de una línea que no puede operar
+   * responden 503 `stc-no-habilitado`. Lo crea arranque.ts solo en producción.
+   */
+  modoDegradado?: ModoDegradado;
+  /**
+   * Tope por usuario de las rutas que suben el PDF de la constatación del reclamo (T1-310; ADR 0015 y 0017). Sin esto,
+   * `LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION` con el reloj del sistema; los tests lo inyectan con su reloj.
+   */
+  limiteDeSubidasDeLaConstatacion?: OpcionesDelLimite;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
   modulos?: readonly FastifyPluginAsync[];
   /** Por omisión, silencioso (los tests); el proceso pasa el de `crearLog`. */
@@ -100,12 +121,19 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   app.register(identidad, {
     verificar: opciones.verificar,
     auditarConsulta: auditarConsultasEn(opciones.db, acciones),
+    ...(opciones.asignacionesDeRed ? { asignacionesDeRed: opciones.asignacionesDeRed } : {}),
   });
   app.register(rutasDeSalud, {
     db: opciones.db,
     ...(opciones.saludTimeoutMs ? { timeoutMs: opciones.saludTimeoutMs } : {}),
   });
   app.register(rutasDeOpenApi);
+  // Antes de los módulos: los hooks de la raíz alcanzan a sus rutas (después de la identidad, que corre en onRequest).
+  if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
+  instalarLimiteDeSubidasDeLaConstatacion(
+    app,
+    opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
+  );
   for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
 }

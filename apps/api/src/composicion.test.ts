@@ -15,7 +15,7 @@ import { RUTA_OPENAPI } from "./openapi.ts";
 import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
 import { modulos } from "./registro.ts";
 
-/** Los módulos de la etapa 1 que no requieren a una persona (T1-60), cada uno con el prefijo de sus rutas. */
+/** Los módulos de la etapa 1 (T1-60, T1-61 y T1-84), cada uno con el prefijo de sus rutas. */
 const ESPERADOS = [
   { nombre: "red-ferroviaria", prefijo: "/red" },
   { nombre: "sucesos", prefijo: "/sucesos" },
@@ -23,6 +23,11 @@ const ESPERADOS = [
   { nombre: "ambiente", prefijo: "/ambiente" },
   { nombre: "peaje", prefijo: "/peaje" },
   { nombre: "acceso", prefijo: "/acceso" },
+  // El pedido de exportación completa (ADR 0016; T1-61): la API solo monta el plugin del módulo.
+  { nombre: "exportacion", prefijo: "/exportacion" },
+  // El sistema conectado de cada línea (REQ-STC-002) y la decisión del sistema de tráfico (REQ-TRA-002): T1-84.
+  { nombre: "stc", prefijo: "/stc" },
+  { nombre: "trafico", prefijo: "/trafico" },
 ];
 
 /** Las rutas propias de la API, que no son de ningún módulo. */
@@ -60,7 +65,7 @@ const deModulo = () => rutas.filter((r) => !DE_LA_API.includes(r.url) && r.metho
 const bajo = (prefijo: string, url: string) => url === prefijo || url.startsWith(`${prefijo}/`);
 
 describe("composición de la API (ADR 0009 §2)", () => {
-  it("registro.ts monta los seis módulos de la etapa 1, cada uno con su prefijo", () => {
+  it("registro.ts monta los nueve módulos de la etapa 1, cada uno con su prefijo", () => {
     expect(modulos.map(({ nombre, prefijo }) => ({ nombre, prefijo }))).toEqual(ESPERADOS);
   });
 
@@ -120,6 +125,9 @@ describe("composición de la API (ADR 0009 §2)", () => {
         "/ambiente/linea-de-base/puntos",
         "/peaje/peaje-maximo",
         "/acceso/operadores",
+        "/stc/sistemas-conectados",
+        "/stc/sistemas-conectados/{id}/renovaciones",
+        "/trafico/decisiones-de-sistema",
       ]),
     );
     for (const ruta of deModulo()) {
@@ -132,10 +140,53 @@ describe("composición de la API (ADR 0009 §2)", () => {
     const sinToken = await app.inject({ method: "GET", url: "/peaje/peaje-maximo" });
     expect(sinToken.statusCode).toBe(401);
     const autorizacion = { authorization: `Bearer ${token}` };
-    for (const url of ["/sucesos", "/bienes/inventario", "/peaje/peaje-maximo", "/acceso/operadores"]) {
+    for (const url of [
+      "/sucesos",
+      "/bienes/inventario",
+      "/peaje/peaje-maximo",
+      "/acceso/operadores",
+      "/stc/sistemas-conectados",
+      "/trafico/decisiones-de-sistema",
+    ]) {
       const respuesta = await app.inject({ method: "GET", url, headers: autorizacion });
       expect(respuesta.statusCode, `${url}: ${respuesta.body}`).toBe(200);
     }
+  });
+
+  it("REQ-STC-002: STC y tráfico quedan montados con config.permiso de su módulo en cada ruta", () => {
+    for (const [prefijo, recurso] of [
+      ["/stc", "stc.sistema-conectado"],
+      ["/trafico", "trafico.decision-de-sistema"],
+    ] as const) {
+      const delModulo = deModulo().filter((r) => bajo(prefijo, r.url));
+      expect(delModulo.length, prefijo).toBeGreaterThan(0);
+      for (const ruta of delModulo) {
+        const permiso = ruta.config?.permiso as Exclude<PermisoDeRuta, "publico">;
+        expect(permiso, `${ruta.method} ${ruta.url}`).toMatchObject({ recurso });
+        expect(["leer", "escribir"], `${ruta.method} ${ruta.url}`).toContain(permiso.accion);
+      }
+    }
+  });
+
+  it("REQ-STC-002: el concesionario registra el sistema conectado de una línea por la API compuesta", async () => {
+    const autorizacion = { authorization: `Bearer ${token}` };
+    const alta = await app.inject({
+      method: "POST",
+      url: "/stc/sistemas-conectados",
+      headers: autorizacion,
+      payload: {
+        linea: "belgrano",
+        tipo: "stc_bcyl",
+        nombre: "STC de Belgrano Cargas y Logística",
+        instrumento: { tipo: "licencia", referencia: "LIC-T1-84", vigenteDesde: "2027-01-01", venceEl: "2028-12-31" },
+        rigeDesde: "2027-03-01",
+      },
+    });
+    expect(alta.statusCode, alta.body).toBe(201);
+    // El fin de la concesión de la configuración llega al módulo: de él sale la conservación (contrato 24.3.3).
+    expect(alta.json().conservarHasta).toBe("2087-02-28");
+    const sinToken = await app.inject({ method: "GET", url: "/stc/sistemas-conectados" });
+    expect(sinToken.statusCode).toBe(401);
   });
 
   it("bienes recibe la implementación real de ConsultasDeRed: un km sin tramo del anexo I se rechaza", async () => {

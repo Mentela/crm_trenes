@@ -70,14 +70,14 @@ function crearAyudas(obtener: () => Entorno) {
     async eventos(tipo: string, id: string) {
       const { rows } = await sql<{ datos: Record<string, unknown> }>`
         select datos from eventos.outbox where tipo = ${tipo} and datos->>'versionId' = ${id} order by seq`.execute(
-        obtener().db,
+        obtener().dbDuena,
       );
       return rows.map((r) => r.datos);
     },
     async auditados(recurso: string) {
       const { rows } = await sql<{ accion: string; actor: string }>`
         select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
-        obtener().db,
+        obtener().dbDuena,
       );
       return rows;
     },

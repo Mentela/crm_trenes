@@ -8,10 +8,14 @@ import { crearPluginDeAmbiente } from "@crm/ambiente/http";
 import type { Almacen } from "@crm/archivos";
 import { crearPluginDeBienes } from "@crm/bienes/http";
 import type { Kysely } from "@crm/db";
+import { type AlmacenDeExportaciones, crearPluginDeExportacion } from "@crm/exportacion/http";
+import type { Reloj } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
+import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
+import { crearPluginDeTrafico } from "@crm/trafico/http";
 import type { FastifyPluginAsync } from "fastify";
 import type { ConcesionDeLaApi } from "./configuracionDeLosModulos.ts";
 
@@ -26,9 +30,20 @@ export type ConcesionDeLaRed = { tomaDePosesion: string; empresaConcesionaria: s
 export type Puertos = {
   /** La base única, tipada con las tablas del módulo que la pide (todas comparten el pool de la API). */
   db<Tablas>(): Kysely<Tablas>;
-  /** Almacén con bloqueo de objetos para las evidencias (`@crm/archivos`). */
+  /**
+   * Almacén con bloqueo de objetos (`@crm/archivos`), uno solo para toda la API: las evidencias de ambiente, las
+   * constancias de tráfico y las actas de conformidad de las correcciones del informe inicial de red ferroviaria, con
+   * sus constancias de envío (contrato 6.1.4 a 6.1.6; ADR 0017, A + D).
+   */
   almacen: Almacen;
+  /**
+   * Almacén de exportaciones (ADR 0015): el de `@crm/archivos` con la forma del puerto del módulo de exportación. Solo
+   * para la descarga de la exportación completa: el almacén común nunca firma una clave `exportaciones/*`.
+   */
+  almacenDeExportaciones: AlmacenDeExportaciones;
   concesion: ConcesionDeLaApi;
+  /** El reloj del sistema: los vencimientos de la exportación (la URL firmada, el archivo) se cuentan con él. */
+  reloj: Reloj;
   concesionDeLaRed: ConcesionDeLaRed;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
@@ -45,7 +60,12 @@ export const modulos: readonly ModuloDeLaApi[] = [
   {
     nombre: "red-ferroviaria",
     prefijo: "/red",
-    plugin: ({ db, concesionDeLaRed }) => crearPluginDeRedFerroviaria({ db: db(), ...concesionDeLaRed }),
+    // Las actas de conformidad de las correcciones del informe inicial y sus constancias de envío van al almacén
+    // común (REQ-RED-023; contrato 6.1.4 a 6.1.6): sin él, cargar una conformidad responde 503
+    // `almacen-no-configurado`. El tamaño máximo queda en el predeterminado del módulo hasta que `Puertos` lo tenga
+    // (T1-136) y `DependenciasDeRedFerroviaria` lo reciba.
+    plugin: ({ db, almacen, concesionDeLaRed }) =>
+      crearPluginDeRedFerroviaria({ db: db(), almacen, ...concesionDeLaRed }),
   },
   {
     nombre: "sucesos",
@@ -67,5 +87,30 @@ export const modulos: readonly ModuloDeLaApi[] = [
     nombre: "acceso",
     prefijo: "/acceso",
     plugin: ({ db, concesion }) => crearPluginDeAcceso({ db: db(), concesion }),
+  },
+  {
+    // Pedido de exportación completa (REQ-PLA-011, técnico 9.2.6; ADR 0016, opción A): las reglas y las rutas son del
+    // módulo; la API solo lo monta con la base y el almacén de exportaciones. El trabajo lo corre el worker (T1-126).
+    nombre: "exportacion",
+    prefijo: "/exportacion",
+    plugin: ({ db, reloj, almacenDeExportaciones }) =>
+      crearPluginDeExportacion({ db: db(), reloj, almacen: almacenDeExportaciones }),
+  },
+  {
+    // Sistema conectado de cada línea con su licencia o contrato (REQ-STC-002; contrato 5.2.1 inc. 7 y 7.7.2). El fin
+    // de la concesión da la conservación (contrato 24.3.3). La evaluación del STC en producción no es una ruta: la arma
+    // composicion.ts (`componerEvaluacionDelStc`) y la corre arranque.ts al arrancar; con ella, el modo degradado
+    // (modoDegradado.ts, ADR 0019) responde 503 en las rutas de operación de una línea que no puede operar, y estas
+    // rutas de configuración quedan siempre disponibles para corregirlo.
+    nombre: "stc",
+    prefijo: "/stc",
+    plugin: ({ db, concesion }) => crearPluginDeStc({ db: db(), concesion }),
+  },
+  {
+    // Decisión y comunicación del sistema de tráfico de cada línea en la transición (REQ-TRA-002; contrato 5.2.1
+    // inc. 7): las constancias van al almacén con bloqueo de objetos y «hoy» sale del reloj del sistema.
+    nombre: "trafico",
+    prefijo: "/trafico",
+    plugin: ({ db, almacen, reloj }) => crearPluginDeTrafico({ db: db(), almacen, reloj }),
   },
 ];

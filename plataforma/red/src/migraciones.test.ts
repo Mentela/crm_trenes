@@ -37,7 +37,8 @@ describe("migración 0002 sobre datos de la 0001", () => {
         ('viejo', 20, public.st_setsrid(public.st_makepoint(-60, -31.9), 4326));
       insert into red.estaciones (ramal, nombre, km) values ('viejo', 'Vieja', 15);`.execute(base.db);
 
-    const aplicadas = await migrar(base.pool, [fuenteDeMigracionesRed]);
+    // Tope en la 0002: lo que se prueba es esa migración; las siguientes (0003, permisos de crm_app) no cambian datos.
+    const aplicadas = await migrar(base.pool, [fuenteDeMigracionesRed], { hasta: { red: "0002" } });
     expect(aplicadas.map((m) => m.nombre)).toEqual(["0002-eje-opcional-y-vigencia.sql"]);
 
     const medio = await kmACoordenada(base.db, { ramal: "viejo", km: 15, fecha: "1990-01-01" });

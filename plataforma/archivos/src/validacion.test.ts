@@ -9,6 +9,7 @@ import {
   validarClaveDeExportacion,
   validarFirmaEmpaquetado,
   validarTipoEmpaquetado,
+  validarVersion,
 } from "./validacion.ts";
 
 const PDF = new TextEncoder().encode("%PDF-1.7\n%evidencia\n");
@@ -106,6 +107,18 @@ describe("validarClave", () => {
   });
 });
 
+describe("validarVersion", () => {
+  it("REQ-PLA-011: acepta un id de versión de S3", () => {
+    expect(() => validarVersion("3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo")).not.toThrow();
+  });
+
+  it.each(["", " ", "  ", "\t\n"])("REQ-PLA-011: rechaza la versión %j con version-invalida (400)", (version) => {
+    const error = errorDe(() => validarVersion(version));
+    expect(error.codigo).toBe("version-invalida");
+    expect(error.estado).toBe(400);
+  });
+});
+
 describe("empaquetados de exportación", () => {
   const tar = new Uint8Array(512);
   tar.set(new TextEncoder().encode("ustar"), 257);
@@ -136,6 +149,15 @@ describe("empaquetados de exportación", () => {
     expect(errorDe(() => validarClaveComun("exportaciones/2026/entrega.tar")).codigo).toBe("clave-de-otro-almacen");
     expect(errorDe(() => validarClaveDeExportacion("sucesos/1/acta.pdf")).codigo).toBe("clave-de-otro-almacen");
     expect(errorDe(() => validarClaveDeExportacion("exportaciones/../x")).codigo).toBe("clave-invalida");
+  });
+});
+
+describe("prefijo de anclas", () => {
+  it("REQ-PLA-003: el almacén común rechaza las claves auditoria/anclas/* con clave-de-otro-almacen", () => {
+    const error = errorDe(() => validarClaveComun("auditoria/anclas/1.json"));
+    expect(error.codigo).toBe("clave-de-otro-almacen");
+    expect(error.estado).toBe(400);
+    expect(() => validarClaveComun("auditoria/otros/1.json")).not.toThrow();
   });
 });
 

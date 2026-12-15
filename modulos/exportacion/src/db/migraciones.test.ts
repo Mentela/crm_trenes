@@ -639,3 +639,188 @@ describe("listo → fallido solo por archivo no disponible (T1-149, migración 0
     expect(await fila(pedido)).toMatchObject({ estado: "pedido" });
   });
 });
+
+describe("fechas en el orden de los estados (T1-184, migración 0005)", () => {
+  // Cada regla es un `check` con nombre: el error lo nombra en `constraint`, además del SQLSTATE 23514.
+  const fueraDeOrden = (constraint: string) => ({ code: "23514", constraint });
+
+  it("REQ-PLA-011: entrar en curso con `en_curso_en` anterior a `resuelto_en` falla con 23514 y el pedido sigue aprobado", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(
+      actualizar(id, "estado = 'en-curso', intentos = intentos + 1, en_curso_en = resuelto_en - interval '1 second'"),
+    ).rejects.toMatchObject(fueraDeOrden("orden_en_curso_tras_resolucion"));
+    expect(await fila(id)).toMatchObject({ estado: "aprobado", intentos: 0, en_curso_en: null });
+  });
+
+  it("REQ-PLA-011: quedar listo con `listo_en` anterior a `en_curso_en` falla con 23514 y el pedido sigue en curso", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(
+      actualizar(id, LISTO.replace("listo_en = now()", "listo_en = en_curso_en - interval '1 second'")),
+    ).rejects.toMatchObject(fueraDeOrden("orden_listo_tras_en_curso"));
+    expect(await fila(id)).toMatchObject({ estado: "en-curso", listo_en: null });
+  });
+
+  it("REQ-PLA-011: fallar desde en curso con `fallido_en` anterior a `en_curso_en` falla con 23514", async () => {
+    const id = await pedidoEn("en-curso");
+    await expect(
+      actualizar(id, FALLIDO.replace("fallido_en = now()", "fallido_en = en_curso_en - interval '1 second'")),
+    ).rejects.toMatchObject(fueraDeOrden("orden_fallido_tras_lo_anterior"));
+    expect(await fila(id)).toMatchObject({ estado: "en-curso", fallido_en: null });
+  });
+
+  it("REQ-PLA-011: fallar desde aprobado (nunca en curso) con `fallido_en` anterior a `resuelto_en` falla con 23514", async () => {
+    const id = await pedidoEn("aprobado");
+    await expect(
+      actualizar(id, FALLIDO.replace("fallido_en = now()", "fallido_en = resuelto_en - interval '1 second'")),
+    ).rejects.toMatchObject(fueraDeOrden("orden_fallido_tras_lo_anterior"));
+    expect(await fila(id)).toMatchObject({ estado: "aprobado", fallido_en: null });
+  });
+
+  it("REQ-PLA-011: fallar desde listo por archivo no disponible con `fallido_en` anterior a `listo_en` falla con 23514", async () => {
+    const id = await pedidoEn("listo");
+    await expect(
+      actualizar(
+        id,
+        "estado = 'fallido', motivo_de_falla = 'archivo-no-disponible', fallido_en = listo_en - interval '1 second'",
+      ),
+    ).rejects.toMatchObject(fueraDeOrden("orden_fallido_tras_lo_anterior"));
+    expect(await fila(id)).toMatchObject({ estado: "listo", fallido_en: null });
+  });
+
+  it("REQ-PLA-011: vencer con `vencido_en` anterior a `listo_en` falla con 23514 y el pedido sigue listo", async () => {
+    const id = await pedidoEn("listo");
+    await expect(
+      actualizar(id, "estado = 'vencido', vencido_en = listo_en - interval '1 second'"),
+    ).rejects.toMatchObject(fueraDeOrden("orden_vencido_tras_listo"));
+    expect(await fila(id)).toMatchObject({ estado: "listo", vencido_en: null });
+  });
+
+  it("REQ-PLA-011: las transiciones válidas pasan aun con la fecha igual a la del estado anterior", async () => {
+    const vencido = await pedidoEn("aprobado");
+    await actualizar(vencido, "estado = 'en-curso', intentos = intentos + 1, en_curso_en = resuelto_en");
+    await actualizar(vencido, LISTO.replace("listo_en = now()", "listo_en = en_curso_en"));
+    await actualizar(vencido, "estado = 'vencido', vencido_en = listo_en");
+    const fechas = await fila(vencido);
+    expect(fechas).toMatchObject({ estado: "vencido" });
+    expect(fechas.en_curso_en).toEqual(fechas.resuelto_en);
+    expect(fechas.listo_en).toEqual(fechas.en_curso_en);
+    expect(fechas.vencido_en).toEqual(fechas.listo_en);
+
+    const desdeAprobado = await pedidoEn("aprobado");
+    await actualizar(desdeAprobado, FALLIDO.replace("fallido_en = now()", "fallido_en = resuelto_en"));
+    const desdeEnCurso = await pedidoEn("en-curso");
+    await actualizar(desdeEnCurso, FALLIDO.replace("fallido_en = now()", "fallido_en = en_curso_en"));
+    const desdeListo = await pedidoEn("listo");
+    await actualizar(
+      desdeListo,
+      "estado = 'fallido', motivo_de_falla = 'archivo-no-disponible', fallido_en = listo_en",
+    );
+    for (const id of [desdeAprobado, desdeEnCurso, desdeListo]) {
+      expect(await fila(id)).toMatchObject({ estado: "fallido" });
+    }
+  });
+
+  it("REQ-PLA-011: las transiciones válidas con `now()` siguen pasando de punta a punta, también el reintento", async () => {
+    for (const estado of ["rechazado", "aprobado", "en-curso", "listo", "vencido"] as const) {
+      expect(await fila(await pedidoEn(estado))).toMatchObject({ estado });
+    }
+    const reintento = await pedidoEn("en-curso");
+    await actualizar(reintento, EN_CURSO);
+    await actualizar(reintento, FALLIDO);
+    expect(await fila(reintento)).toMatchObject({ estado: "fallido", intentos: 2 });
+  });
+});
+
+describe("ninguna fecha del pedido es infinita (T1-184, migración 0005)", () => {
+  // PostgreSQL acepta 'infinity' y '-infinity' en timestamptz: un pedido que nunca vence o que se resolvió antes de
+  // todo. El `check` `fechas_finitas` las rechaza en todas las columnas de fecha con 23514; PostgreSQL evalúa los
+  // `check` por orden alfabético de nombre, así que lo nombra aun cuando la fecha también quedaría fuera de orden.
+  const INFINITA = { code: "23514", constraint: "fechas_finitas" };
+  const INFINITOS = ["infinity", "-infinity"] as const;
+
+  it("REQ-PLA-011: `pedido_en` infinito en el insert falla con 23514", async () => {
+    for (const infinito of INFINITOS) {
+      const id = randomUUID();
+      await expect(
+        app(
+          `insert into exportacion.pedidos (id, empresa_id, pedido_por, alcance, incluye_reservados, motivo, pedido_en)
+           values ($1, $2, $3, 'completa', true, 'Fin de la concesión', $4)`,
+          [id, EMPRESA, ANA, infinito],
+        ),
+        infinito,
+      ).rejects.toMatchObject(INFINITA);
+      expect(await fila(id), infinito).toBeUndefined();
+    }
+  });
+
+  it("REQ-PLA-011: `resuelto_en` infinito al aprobar o rechazar falla con 23514", async () => {
+    const id = await nuevoPedido();
+    for (const infinito of INFINITOS) {
+      for (const resolucion of [APROBAR, RECHAZAR]) {
+        await expect(
+          actualizar(id, resolucion.replace("resuelto_en = now()", "resuelto_en = $2"), [infinito]),
+          infinito,
+        ).rejects.toMatchObject(INFINITA);
+      }
+    }
+    expect(await fila(id)).toMatchObject({ estado: "pedido", resuelto_en: null });
+  });
+
+  it("REQ-PLA-011: `en_curso_en` infinito al entrar en curso falla con 23514", async () => {
+    const id = await pedidoEn("aprobado");
+    for (const infinito of INFINITOS) {
+      await expect(
+        actualizar(id, EN_CURSO.replace("en_curso_en = now()", "en_curso_en = $2"), [infinito]),
+        infinito,
+      ).rejects.toMatchObject(INFINITA);
+    }
+    expect(await fila(id)).toMatchObject({ estado: "aprobado", en_curso_en: null });
+  });
+
+  it("REQ-PLA-011: `vence_el` o `listo_en` infinitos al quedar listo fallan con 23514", async () => {
+    const id = await pedidoEn("en-curso");
+    for (const infinito of INFINITOS) {
+      for (const [columna, valor] of [
+        ["vence_el", "now() + interval '7 days'"],
+        ["listo_en", "now()"],
+      ] as const) {
+        await expect(
+          actualizar(id, LISTO.replace(`${columna} = ${valor}`, `${columna} = $2`), [infinito]),
+          `${columna} ${infinito}`,
+        ).rejects.toMatchObject(INFINITA);
+      }
+    }
+    expect(await fila(id)).toMatchObject({ estado: "en-curso", vence_el: null, listo_en: null });
+  });
+
+  it("REQ-PLA-011: `fallido_en` infinito al fallar, desde aprobado, en curso o listo, falla con 23514", async () => {
+    const aprobado = await pedidoEn("aprobado");
+    const enCurso = await pedidoEn("en-curso");
+    const listo = await pedidoEn("listo");
+    for (const infinito of INFINITOS) {
+      for (const id of [aprobado, enCurso]) {
+        await expect(
+          actualizar(id, FALLIDO.replace("fallido_en = now()", "fallido_en = $2"), [infinito]),
+          infinito,
+        ).rejects.toMatchObject(INFINITA);
+      }
+      await expect(
+        actualizar(listo, "estado = 'fallido', motivo_de_falla = 'archivo-no-disponible', fallido_en = $2", [infinito]),
+        infinito,
+      ).rejects.toMatchObject(INFINITA);
+    }
+    expect(await fila(aprobado)).toMatchObject({ estado: "aprobado", fallido_en: null });
+    expect(await fila(enCurso)).toMatchObject({ estado: "en-curso", fallido_en: null });
+    expect(await fila(listo)).toMatchObject({ estado: "listo", fallido_en: null });
+  });
+
+  it("REQ-PLA-011: `vencido_en` infinito al vencer falla con 23514", async () => {
+    const id = await pedidoEn("listo");
+    for (const infinito of INFINITOS) {
+      await expect(actualizar(id, "estado = 'vencido', vencido_en = $2", [infinito]), infinito).rejects.toMatchObject(
+        INFINITA,
+      );
+    }
+    expect(await fila(id)).toMatchObject({ estado: "listo", vencido_en: null });
+  });
+});

@@ -50,6 +50,18 @@ export type DependenciasDeBienes = {
    * acota el cuerpo de las rutas que las cargan. Sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
    */
   tamanoMaximoDeArchivo?: number;
+  /**
+   * Tope de observaciones por bien (T1-204; contrato 6.3.5 y ADR 0002). Sin él, `MAXIMO_DE_OBSERVACIONES_POR_BIEN` del
+   * dominio.
+   */
+  maximoDeObservacionesPorBien?: number;
+  /**
+   * T1-252: los topes de un pedido que sube un PDF dentro de los candados del reclamo (la fila y una conexión del pool
+   * quedan tomadas): cuánto espera la respuesta del almacén (`subidaMs`; sin él, `PLAZO_DE_SUBIDA_MS`) y cuánto espera
+   * otro pedido la fila o el candado de la huella antes de responder 409 `reclamo-ocupado` (`esperaDelCandadoMs`; sin
+   * él, `ESPERA_DEL_CANDADO_MS`).
+   */
+  plazosDeLasCargas?: { subidaMs?: number; esperaDelCandadoMs?: number };
 };
 
 /** Un bien en una de sus versiones: la vigente o la que regía a una fecha. */

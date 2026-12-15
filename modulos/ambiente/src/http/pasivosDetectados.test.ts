@@ -121,7 +121,7 @@ const clasificar = (usuario: Usuario, pasivo: { id: string; version: number }, c
 async function eventos(tipo: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>'pasivoDetectadoId' = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
@@ -129,7 +129,7 @@ async function eventos(tipo: string, id: string) {
 async function auditados(id: string) {
   const { rows } = await sql<{ accion: string; actor: string; antes: unknown; despues: Record<string, unknown> }>`
     select accion, actor, antes, despues from auditoria.registro
-     where recurso = ${`ambiente.pasivo-detectado/${id}`} order by secuencia`.execute(entorno.db);
+     where recurso = ${`ambiente.pasivo-detectado/${id}`} order by secuencia`.execute(entorno.dbDuena);
   return rows;
 }
 

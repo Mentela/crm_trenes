@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { huellaDeContenido, jsonCanonico } from "./huella.ts";
 import {
   claveDeElemento,
+  conformidadesSinEfecto,
   type ElementoDeLaRed,
   empeoramientos,
   erroresDelValorCorregido,
@@ -10,6 +11,7 @@ import {
   finDelInformeInicial,
   inicioDelEmpeoramiento,
   lineaDeBase,
+  PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO,
   validarActaDeTdP,
   validarCierreDelInformeInicial,
   validarDiscrepancia,
@@ -495,6 +497,59 @@ describe("línea de base: inventario de inicio más informe inicial", () => {
     expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/3", "senalP3", "2027-03-20")).toBeNull();
     expect(valorCorregidoVigente(inicial, [primera], "paso-a-nivel/4", "proteccion", "2027-03-20")).toBeNull();
   });
+
+  it("REQ-RED-022: una conformidad que dejaría la corrección sin efecto, o que dejaría sin efecto otra ya conforme, se detecta antes de registrarla", () => {
+    const inicial = [elemento("paso-a-nivel", "3", { proteccion: "barrera-automatica" }, { kmHasta: 0 })];
+    // A y B cargadas como propuestas: las dos parten del valor del acta.
+    const a = {
+      discrepanciaId: "1",
+      clave: "paso-a-nivel/3",
+      atributo: "proteccion",
+      valorOriginal: "barrera-automatica",
+      valorNuevo: "fonoluminosa",
+      relevadoEl: "2027-03-10",
+      conforme: false,
+    };
+    const b = { ...a, discrepanciaId: "2", valorNuevo: "barrera-manual", relevadoEl: "2027-03-12" };
+    const motivos = (r: ReturnType<typeof conformidadesSinEfecto>) => ({
+      cubiertas: r.cubiertas.map((c) => [c.discrepanciaId, c.motivo]),
+      desplazadas: r.desplazadas.map((c) => [c.discrepanciaId, c.motivo]),
+    });
+    // Juntas: A se aplica y B no encadena.
+    expect(motivos(conformidadesSinEfecto(inicial, [a, b], ["1", "2"]))).toEqual({
+      cubiertas: [["2", "otro-valor-del-acta"]],
+      desplazadas: [],
+    });
+    // Primero A: B, cargada antes de esa conformidad, ya no encadena.
+    expect(motivos(conformidadesSinEfecto(inicial, [{ ...a, conforme: true }, b], ["2"]))).toEqual({
+      cubiertas: [["2", "otro-valor-del-acta"]],
+      desplazadas: [],
+    });
+    // Primero B (sola tiene efecto); después A la dejaría sin efecto.
+    expect(motivos(conformidadesSinEfecto(inicial, [a, b], ["2"]))).toEqual({ cubiertas: [], desplazadas: [] });
+    expect(motivos(conformidadesSinEfecto(inicial, [a, { ...b, conforme: true }], ["1"]))).toEqual({
+      cubiertas: [],
+      desplazadas: [["2", "otro-valor-del-acta"]],
+    });
+    // Encadenadas (B cargada sobre el valor de A conforme): las dos tienen efecto.
+    expect(
+      motivos(
+        conformidadesSinEfecto(
+          inicial,
+          [
+            { ...a, conforme: true },
+            { ...b, valorOriginal: "fonoluminosa" },
+          ],
+          ["2"],
+        ),
+      ),
+    ).toEqual({ cubiertas: [], desplazadas: [] });
+    // Una conforme que ya estaba sin efecto no frena una conformidad nueva: no la desplaza esta.
+    const c = { ...a, discrepanciaId: "3", valorNuevo: "senalizacion-pasiva", relevadoEl: "2027-03-14" };
+    expect(
+      motivos(conformidadesSinEfecto(inicial, [{ ...a, conforme: true }, { ...b, conforme: true }, c], ["3"])),
+    ).toEqual({ cubiertas: [["3", "otro-valor-del-acta"]], desplazadas: [] });
+  });
 });
 
 describe("validaciones", () => {
@@ -703,6 +758,36 @@ describe("validaciones", () => {
     expect(campos(() => validarDiscrepancia({ ...correccion, valorNuevo: justo }, HOY))).toEqual([
       `valorNuevo${"/a".repeat(31)}`,
     ]);
+  });
+
+  it("REQ-RED-023: el valor nuevo de una corrección tiene a lo sumo 4 niveles de anidamiento; más hondo da 422 en valorNuevo", () => {
+    expect(PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO).toBe(4);
+    const anidar = (
+      niveles: number,
+      hoja: unknown = "senalizacion-pasiva",
+      envolver: (v: unknown) => unknown = (v) => ({ a: v }),
+    ) => {
+      let v = hoja;
+      for (let i = 0; i < niveles; i++) v = envolver(v);
+      return v;
+    };
+    // En el tope pasa, en un objeto o en una lista.
+    expect(validarDiscrepancia({ ...correccion, valorNuevo: anidar(4) }, HOY)).toMatchObject({
+      valorNuevo: anidar(4),
+    });
+    expect(validarDiscrepancia({ ...correccion, valorNuevo: anidar(4, 1, (v) => [v]) }, HOY)).toMatchObject({
+      valorNuevo: [[[[1]]]],
+    });
+    // Un nivel más, no: en un objeto, en una lista o con la rama honda al lado de una chata.
+    for (const valorNuevo of [anidar(5), anidar(5, 1, (v) => [v]), { b: 1, c: anidar(4, [], (v) => [v]) }]) {
+      const error = errorDe(() => validarDiscrepancia({ ...correccion, valorNuevo }, HOY));
+      expect(error).toMatchObject({ codigo: "discrepancia-invalida", estado: 422 });
+      expect(error.errores).toEqual([{ campo: "valorNuevo", mensaje: expect.stringContaining("4 niveles") }]);
+    }
+    // El resto de la entrada sigue con el tope general.
+    expect(validarDiscrepancia({ ...correccion, extra: anidar(10) }, HOY)).toMatchObject({
+      valorNuevo: "senalizacion-pasiva",
+    });
   });
 
   it("REQ-RED-023: una foto tomada después de hoy no es fuente del relevamiento", () => {

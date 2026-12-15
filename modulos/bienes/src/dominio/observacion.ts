@@ -46,6 +46,13 @@ export type EntradaDeObservacion = {
 export const MAXIMO_DE_FOTOS = 50;
 /** Tope de fotos por pedido (T1-135): el contenido viaja en el cuerpo, acotado además por su tamaño. */
 export const MAXIMO_DE_FOTOS_POR_PEDIDO = 10;
+/**
+ * Tope de observaciones de un bien si el módulo no recibe `maximoDeObservacionesPorBien` (T1-204). Contrato 6.3.5: la
+ * oportunidad de observar el estado es una sola, durante la confección del informe inicial, así que un bien no necesita
+ * más que unas pocas; y el almacén es COMPLIANCE (ADR 0002): sin tope de observaciones, las fotos de un bien
+ * (`MAXIMO_DE_FOTOS` por observación) tampoco lo tendrían, y lo que se sube no se borra.
+ */
+export const MAXIMO_DE_OBSERVACIONES_POR_BIEN = 20;
 
 const HUELLA = /^[0-9a-f]{64}$/;
 // ISO 8601 con la zona explícita: sin zona, la hora de captura sería ambigua.
@@ -178,6 +185,49 @@ export function validarObservacion(
     pideDesafectacion: entrada.pideDesafectacion === true,
     fotos,
   };
+}
+
+/**
+ * Tope de observaciones por bien (T1-204; contrato 6.3.5 y ADR 0002): con `existentes` ya registradas, una más pasa el
+ * tope → 422 `tope-de-observaciones`.
+ */
+export function exigirDebajoDelTopeDeObservaciones(existentes: number, maximo: number): void {
+  if (existentes < maximo) return;
+  throw new ErrorDeDominio({
+    codigo: "tope-de-observaciones",
+    titulo: "El bien ya tiene todas las observaciones que admite",
+    estado: 422,
+    detalle:
+      `El bien ya tiene ${existentes} observaciones; hasta ${maximo}. La oportunidad de observar su estado es una ` +
+      "sola (contrato 6.3.5): sumá las fotos a una observación que ya tiene",
+  });
+}
+
+/**
+ * El reenvío de una foto pendiente (T1-204; contrato 6.3.5): con la misma huella, tiene que ser la misma foto
+ * declarada (nombre, autor y hora de captura). Si no, 409 `foto-pendiente-distinta`: una intención de carga no se
+ * reusa para otra foto (revisión de la PR #220). `campo` es el de la foto en el pedido.
+ */
+export function exigirMismaFotoPendiente(
+  reenviada: FotoDeObservacion,
+  pendiente: FotoDeObservacion,
+  campo: string,
+): void {
+  const distintos = (["nombre", "autor", "capturadaEn"] as const).filter((c) =>
+    c === "capturadaEn"
+      ? new Date(reenviada.capturadaEn).getTime() !== new Date(pendiente.capturadaEn).getTime()
+      : reenviada[c] !== pendiente[c],
+  );
+  if (distintos.length === 0) return;
+  throw new ErrorDeDominio({
+    codigo: "foto-pendiente-distinta",
+    titulo: "La foto no es la que quedó pendiente",
+    estado: 409,
+    detalle:
+      "La observación tiene pendiente de carga un archivo con la misma huella, pero declarado con otro nombre, autor " +
+      "u hora de captura: reenviala con los mismos datos",
+    errores: distintos.map((c) => ({ campo: `${campo}/${c}`, mensaje: "No es el de la foto pendiente" })),
+  });
 }
 
 /**

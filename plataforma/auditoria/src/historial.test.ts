@@ -304,3 +304,139 @@ describe("historialDelModulo", () => {
     }
   });
 });
+
+describe("historialDelModulo con acciones", () => {
+  // Recursos propios de este bloque: no cambian lo que ven los tests de arriba (ningún test existente cambia).
+  const A1: RecursoDelHistorial = { id: "A-1", empresa: "via-norte", ramal: "C" };
+  const A2: RecursoDelHistorial = { id: "A-2", empresa: "via-norte", ramal: "C3" };
+  const A3: RecursoDelHistorial = { id: "A-3", empresa: "via-sur", ramal: "C" };
+  const ENCADENADAS = ["cargar-acta", "comunicar-huella"] as const;
+  /** Secuencias de A-1 con una acción encadenada, en el orden de la cadena. */
+  const pedidas: number[] = [];
+  const deA1: number[] = [];
+
+  beforeAll(async () => {
+    const acciones = [
+      "crear",
+      "cargar-acta",
+      "verificar",
+      "verificar",
+      "verificar",
+      "comunicar-huella",
+      "verificar",
+      "verificar",
+      "verificar",
+      "cargar-acta",
+      "verificar",
+    ];
+    for (const accion of acciones) {
+      const registro = await registrar("sucesos.suceso/A-1", { paso: accion }, accion);
+      deA1.push(registro.secuencia);
+      if ((ENCADENADAS as readonly string[]).includes(accion)) pedidas.push(registro.secuencia);
+      // Intercalados: la misma acción en otros recursos, tipos y módulos.
+      if (accion === "cargar-acta") {
+        await registrar("sucesos.suceso/A-2", { paso: accion }, accion);
+        await registrar("sucesos.suceso/A-3", { paso: accion }, accion);
+        await registrar("sucesos.documento/A-1", { paso: accion }, accion);
+        await registrar("bienes.inventario/A-1", { paso: accion }, accion);
+      }
+    }
+  });
+
+  const deA = (cambios: Partial<PedidoDeHistorial> = {}) =>
+    pedido({ recursos: [A1, A2, A3], ramales: ["C"], acciones: ENCADENADAS, ...cambios });
+
+  it("REQ-PLA-003: con acciones sale solo lo pedido, en el orden de la cadena; sin ellas, todo", async () => {
+    const pagina = await historialDeSucesos(base.dbApp, deA());
+    expect(pagina.registros.map((r) => r.accion)).toEqual(["cargar-acta", "comunicar-huella", "cargar-acta"]);
+    expect(secuencias(pagina)).toEqual(pedidas);
+    expect(pagina.siguiente).toBeNull();
+    for (const registro of pagina.registros) expect(campos(registro)).toEqual(CAMPOS_DEL_REGISTRO);
+
+    const todo = await historialDeSucesos(base.db, deA({ acciones: undefined }));
+    expect(secuencias(todo)).toEqual(deA1);
+  });
+
+  it("REQ-PLA-003: la página, el límite y el siguiente cuentan solo los registros que pasan el filtro", async () => {
+    const primera = await historialDeSucesos(base.db, deA({ limite: 2 }));
+    expect(secuencias(primera)).toEqual(pedidas.slice(0, 2));
+    expect(primera.siguiente).toBe(pedidas[1]);
+    const segunda = await historialDeSucesos(base.db, deA({ limite: 2, despuesDe: primera.siguiente ?? 0 }));
+    expect(secuencias(segunda)).toEqual(pedidas.slice(2));
+    expect(segunda.siguiente).toBeNull();
+
+    const solo = await historialDeSucesos(base.db, deA({ limite: 1, acciones: ["comunicar-huella"] }));
+    expect(secuencias(solo)).toEqual([pedidas[1]]);
+    expect(solo.siguiente).toBeNull();
+  });
+
+  it("REQ-PLA-003: el filtro no saca registros de otra empresa ni de otro ramal (contrato 7.2.10.2) ni de otro tipo o módulo", async () => {
+    const pagina = await historialDeSucesos(base.db, deA({ acciones: ["cargar-acta"] }));
+    expect(new Set(pagina.registros.map((r) => r.recurso))).toEqual(new Set(["sucesos.suceso/A-1"]));
+    const enC3 = await historialDeSucesos(base.db, deA({ ramales: ["C3"], acciones: ["cargar-acta"] }));
+    expect(enC3.registros.map((r) => r.recurso)).toEqual(["sucesos.suceso/A-2", "sucesos.suceso/A-2"]);
+    const deViaSur = await historialDeSucesos(base.db, deA({ empresa: "via-sur", acciones: ["cargar-acta"] }));
+    expect(deViaSur.registros.map((r) => r.recurso)).toEqual(["sucesos.suceso/A-3", "sucesos.suceso/A-3"]);
+    const documentos = await historialDeSucesos(base.db, deA({ tipo: "documento", acciones: ["cargar-acta"] }));
+    expect(documentos.registros.map((r) => r.recurso)).toEqual(["sucesos.documento/A-1", "sucesos.documento/A-1"]);
+    const deOtroModulo = await rechazo(historialDeSucesos(base.db, deA({ tipo: "bienes.inventario" })));
+    expect((deOtroModulo as ErrorDeDominio).codigo).toBe("prohibido");
+  });
+
+  it("REQ-PLA-003: acciones vacías, con una acción vacía o de otro formato, o más largas que el tope, se rechazan sin leer la base", async () => {
+    // Una conexión cerrada: si la función leyera, fallaría por la conexión y no por el pedido.
+    const cerrada: Kysely<unknown> = crearDb(crearPool({ url: base.urlApp }));
+    await cerrada.destroy();
+    const demasiadas = Array.from({ length: LIMITES_DEL_HISTORIAL.acciones + 1 }, (_, i) => `accion-${i}`);
+    for (const acciones of [
+      [],
+      [""],
+      ["  "],
+      ["cargar-acta", ""],
+      ["Cargar-Acta"],
+      ["cargar acta"],
+      ["cargar-acta%"],
+      ["a".repeat(LIMITES_DEL_HISTORIAL.accion + 1)],
+      [7],
+      "cargar-acta",
+      demasiadas,
+    ]) {
+      const error = await rechazo(historialDeSucesos(cerrada, deA({ acciones: acciones as unknown as string[] })));
+      expect(error, JSON.stringify(acciones).slice(0, 80)).toBeInstanceOf(ErrorDeDominio);
+      expect((error as ErrorDeDominio).codigo).toBe("historial-invalido");
+      expect((error as ErrorDeDominio).estado).toBe(422);
+    }
+    // El tope justo pasa la validación (y lee).
+    const enElTope = demasiadas.slice(0, LIMITES_DEL_HISTORIAL.acciones);
+    expect((await historialDeSucesos(base.db, deA({ acciones: enElTope }))).registros).toEqual([]);
+  });
+
+  it("REQ-PLA-003: con acciones, el registro que sigue a uno depurado sale sin huellas aunque el depurado no pase el filtro (Ley 25.326, art. 4 y 5)", async () => {
+    const depurado = await registrar(
+      "sucesos.suceso/A-1",
+      { autoridad: "JST", motivo: "Oficio 14/2026", solicitante: { nombre: "Perito" }, formato: "pdf" },
+      "exportar",
+    );
+    const siguiente = await registrar("sucesos.suceso/A-1", { paso: "cargar-acta" }, "cargar-acta");
+    for (const autoridad of ["CNRT", "JST", undefined]) {
+      const pagina = await historialDeSucesos(
+        base.db,
+        deA({ autoridad, acciones: ["cargar-acta"], despuesDe: depurado.secuencia - 1 }),
+      );
+      expect(secuencias(pagina), String(autoridad)).toEqual([siguiente.secuencia]);
+      expect(campos(pagina.registros[0])).toEqual(CAMPOS_DEL_REGISTRO);
+      expect(hashesEn(pagina)).toEqual([]);
+      expect(JSON.stringify(pagina)).not.toContain(depurado.huella);
+      expect(JSON.stringify(pagina)).not.toContain(siguiente.huella);
+      expect(JSON.stringify(pagina)).not.toContain("Oficio 14/2026");
+    }
+    // Pedido con la acción del depurado, para otra autoridad: sale depurado.
+    const exportaciones = await historialDeSucesos(
+      base.db,
+      deA({ autoridad: "CNRT", acciones: ["exportar"], despuesDe: depurado.secuencia - 1 }),
+    );
+    expect(exportaciones.registros).toHaveLength(1);
+    expect(exportaciones.registros[0]?.depurado).toBe(true);
+    expect(exportaciones.registros[0]?.despues).toEqual({ autoridad: "JST", formato: "pdf" });
+  });
+});

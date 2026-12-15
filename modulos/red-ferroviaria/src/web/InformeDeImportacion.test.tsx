@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { informeDeRamales } from "./datosDelMapa.test-utils.ts";
@@ -152,5 +152,26 @@ describe("la huella del archivo (T1-101)", () => {
     await userEvent.keyboard("{Enter}");
     expect(escrito).toEqual(["a".repeat(64)]);
     expect((await screen.findByRole("status")).textContent).toBe("Huella copiada");
+  });
+
+  it("REQ-RED-004: cada clic en «Copiar» se vuelve a anunciar: el aviso se vacía antes de escribirse (WCAG 4.1.3)", async () => {
+    const portapapeles = { writeText: vi.fn(async () => {}) };
+    Object.defineProperty(navigator, "clipboard", { value: portapapeles, configurable: true });
+    mostrar(() => json(informeDeRamales()));
+    const copiar = await screen.findByRole("button", { name: "Copiar la huella" });
+    const aviso = screen.getByRole("status");
+    // Lo que el lector ve cambiar en el aviso, en orden.
+    const textos: string[] = [];
+    const observador = new MutationObserver(() => textos.push(aviso.textContent ?? ""));
+    observador.observe(aviso, { childList: true, characterData: true, subtree: true });
+    await userEvent.click(copiar);
+    await waitFor(() => expect(aviso.textContent).toBe("Huella copiada"));
+    await userEvent.click(copiar);
+    // El segundo clic vacía el aviso y lo vuelve a escribir: el cambio hace que el lector lo lea otra vez.
+    await waitFor(() => expect(textos.filter((t) => t !== "")).toEqual(["Huella copiada", "Huella copiada"]));
+    observador.disconnect();
+    expect(portapapeles.writeText).toHaveBeenCalledTimes(2);
+    expect(textos.slice(textos.indexOf("Huella copiada") + 1, -1)).toContain("");
+    expect(aviso.textContent).toBe("Huella copiada");
   });
 });

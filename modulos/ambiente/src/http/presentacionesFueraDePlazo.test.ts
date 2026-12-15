@@ -97,7 +97,7 @@ const presentacion = (cambios: Record<string, unknown> = {}) => ({
 async function eventos(tipo: string, clave: string, valor: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>${clave} = ${valor} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }

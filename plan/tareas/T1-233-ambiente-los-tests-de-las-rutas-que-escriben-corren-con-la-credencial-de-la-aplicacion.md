@@ -1,0 +1,53 @@
+---
+id: T1-233
+titulo: Ambiente: los tests de las rutas que escriben corren con la credencial de la aplicación (crm_app)
+etapa: 1
+modulo: modulos/ambiente
+estado: hecha
+depende: [T1-227, T1-230]
+requisitos: [REQ-PLA-004]
+requiere_humano: true
+---
+
+## Objetivo
+
+Pedido de la sesión de revisión del 2026-12-09, decidido por delegación de Lorenzo (`plan/decisiones.md`, «Aceptadas por delegación», fila «Tests de rutas con la credencial de la aplicación»), a partir del crítico confirmado en la revisión de la PR #236 (T1-61): `crm_app` no tenía USAGE ni privilegios en `eventos`, así que en producción fallaba toda escritura que publica al outbox (lo cierra T1-227). Ningún test lo vio porque los de rutas atienden con la credencial dueña de la base de prueba.
+
+En `modulos/ambiente`, `prepararEntorno` (`src/entorno.test-utils.ts`, línea 123 (`crearDb<TablasDeAmbiente>(base.pool)`)) arma el plugin con la conexión del rol administrador de `DATABASE_URL`, que es dueño de todo: las 44 rutas que escriben (`src/http/` (`documentos.ts` 7, `residuos.ts` 8, `index.ts` 6, `inspecciones.ts` 6, `incidentes.ts` 4, `pasivosDetectados.ts` 4, `pedidos.ts` 4, `remediaciones.ts` 3 y `presentaciones.ts` 2)) publican en el outbox y auditan sin que ningún test pruebe que la API, que atiende como `crm_app` (ADR 0011; `apps/api/src/arranque.ts`, líneas 4 a 7), puede hacerlo. Lo que `crm_app` puede en el esquema del módulo ya lo prueban sus tests de `src/db/` con `base.poolApp`, pero solo con SQL directo, no por las rutas. Otros esquemas que tocan estas rutas: `red` (`src/aplicacion/comun.ts`, líneas 87, 97, 118, 347 y 357: `red.ramales`, `red.lineas` y `kmACoordenada`: T1-230); el almacén de archivos no es de la base.
+
+## Criterio de aceptación
+
+- `prepararEntorno` le pasa al plugin y a los casos de uso la conexión de la aplicación (`base.dbApp`, o `crearDb(base.poolApp)`; `plataforma/db/src/pruebas.ts`) sobre una base migrada como `crm_migrador` (`base.migrar()`), no la dueña. La siembra de datos que la aplicación no escribe (líneas y ramales de la red, catálogos, fixtures) y las inspecciones de lo que la aplicación no puede leer (`eventos.outbox`, la auditoría) siguen con la credencial dueña, expuesta aparte en el entorno (por ejemplo `dbDuena`), con un comentario que diga por qué.
+- **Al menos un test de punta a punta por cada ruta que escribe** corre con la credencial de la aplicación: el pedido HTTP llega a la ruta, el caso de uso escribe, audita y publica en la misma transacción, y el test comprueba con la credencial dueña la fila del módulo, el registro de auditoría y el evento en `eventos.outbox`. Si una ruta no tenía ningún test que llegara a escribir, se suma uno con el requisito de la ruta en el título. La lista de rutas y su test va en Notas.
+- Los tests existentes de rutas pasan a la credencial de la aplicación **sin cambiar sus asserts** (solo la conexión con la que corren y, si hace falta, la conexión con la que inspeccionan); ninguno se afloja, se saltea ni se borra (`CLAUDE.md`, «Reglas de la casa»).
+- Si una ruta falla como `crm_app` por un privilegio que falta en el esquema del módulo, la tarea lo otorga en una migración nueva del módulo con `plataforma.otorgar_a_app` (lo mínimo que la ruta usa) y suma el `42501` de lo que no se otorgó, como los tests de `src/db/`. Si falta un privilegio en otro esquema, no lo toca: la tarea pasa a `bloqueada` y se anota para abrir la tarea de ese módulo.
+- `pnpm verificar` pasa.
+
+## Fuentes
+
+- Revisión de la PR #236 (T1-61), 2026-12-09; Notas de T1-61 en `origin/tarea/T1-61` (`ecfcc0e`), «Pendiente fuera de esta tarea» (los tests de rutas usan la credencial dueña «como los demás tests de rutas»).
+- REQ-PLA-004 (el evento se publica en la misma transacción que el cambio); ADR 0003 (outbox) y ADR 0011 (roles de base separados).
+- Verificado contra `origin/desarrollo` (`a43ebf2`): `modulos/ambiente/src/entorno.test-utils.ts` (línea 123 (`crearDb<TablasDeAmbiente>(base.pool)`)), 15 archivos de test que usan `prepararEntorno`, las rutas de `src/http/` (`documentos.ts` 7, `residuos.ts` 8, `index.ts` 6, `inspecciones.ts` 6, `incidentes.ts` 4, `pasivosDetectados.ts` 4, `pedidos.ts` 4, `remediaciones.ts` 3 y `presentaciones.ts` 2), `plataforma/db/src/pruebas.ts` (`dbApp`, `poolApp`, `urlApp`) y `plataforma/eventos/db/migraciones/0001-eventos.sql` (sin grants); contra `origin/tarea/T1-227` (`5077192`): `plataforma/eventos/db/migraciones/0002-app-publica-en-outbox.sql` (INSERT en `eventos.outbox`).
+
+## Notas
+
+- Creada por T1-229 (2026-12-09). **Humana** porque depende de T1-227 y T1-230 (humanas, sin integrar): T0-30 inst. 9 y ADR 0012 §1 («Ninguna tarea automática puede depender de una con `requiere_humano: true`»; si no se cumple, la tarea pasa a humana). Por su contenido sería automática: cambia con qué credencial corren los tests de rutas, no sus asserts (decisión de T1-228), y `modulos/ambiente` no exige humana. Si Lorenzo acepta de forma expresa la excepción (dependencia solo en orden), puede volver a automática con una fila en `plan/decisiones.md`. No se toma hasta que T1-227 y T1-230 estén `hecha` en `desarrollo`: sus tests corren como `crm_app` y fallan sin esas migraciones. Si al pasar a `crm_app` algún assert existente tuviera que cambiar, la tarea pasa a `bloqueada`.
+- Plan (2026-12-10, con T1-227 y T1-230 ya `hecha` en `desarrollo`): (1) `prepararEntorno` migra como `crm_migrador` y atiende como `crm_app`, con `dbDuena` aparte; (2) correr los tests de rutas y pasar a la dueña solo lo que `crm_app` no puede (inspecciones del outbox) o lo que no corresponde probar con su credencial; (3) test nuevo de punta a punta por cada una de las 44 rutas que escriben; (4) `pnpm verificar`.
+- Hecha (2026-12-10):
+  - `src/entorno.test-utils.ts`: `base.migrar(fuentes)` (como `crm_migrador`) en vez de `migrar(base.pool, …)`; `db` y `dependencias.db` (plugin y casos de uso) son `crearDb(base.poolApp)` (crm_app, como `apps/api/src/arranque.ts`). Se expone `dbDuena` (`base.pool`) con un comentario que dice por qué existe: siembra la red (líneas, ramales, ejes y puntos fijos, que escribe su módulo y `crm_app` solo lee) e inspecciona el outbox y la auditoría. Nunca se le pasa al plugin.
+  - Al pasar a `crm_app` fallaron 65 tests, todos con `permission denied for table outbox` en sus ayudantes de inspección: en los 14 archivos de `src/http/` las consultas a `eventos.outbox` y a `auditoria.registro` pasan de `entorno.db` a `entorno.dbDuena`. Ningún assert cambió; ninguno se aflojó, salteó ni borró.
+  - Una sola inspección más cambió de conexión: en `pedidos.test.ts` («la respuesta se arma con documentos del módulo…»), el UPDATE y el DELETE directos sobre `ambiente.documentos_pedido_informacion` que prueban el disparador de inalterabilidad (`/no admite DELETE/`) corren con `dbDuena`: como `crm_app` el DELETE falla antes por falta de privilegio (42501, que ya prueba `src/db/`), así que con la credencial de la aplicación el test ya no probaba el disparador. El assert es el mismo.
+  - No faltó ningún privilegio: con las migraciones de `ambiente` (`otorgar_a_app`), `red` (0003, T1-230), `auditoria` (0003) y `eventos` (0002, T1-227) las 44 rutas escriben, auditan y publican como `crm_app`. Sin migración nueva ni `42501` nuevo.
+  - Test nuevo `src/http/credencialDeLaAplicacion.test.ts`: uno que comprueba que `dependencias.db` atiende como `crm_app` y no lee `eventos.outbox` (42501), para que volver a la dueña rompa un test (con la dueña falla), y uno por ruta que escribe. Cada uno pide por HTTP y, con la dueña, comprueba lo nuevo en `eventos.outbox` (el evento de la ruta) y en `auditoria.registro` (el recurso, con el actor), que todo eso tiene un solo `xmin` (una transacción, REQ-PLA-004) y que la tabla del módulo tiene una fila con ese `xmin`. Rutas y su test (título «REQ-PLA-004, REQ-AMB-…: <método> <ruta> … en una sola transacción»):
+    - `index.ts`: `POST` y `PATCH /ambiente/linea-de-base/puntos[/:id]` (`puntos_linea_base`); `POST` y `PATCH /ambiente/linea-de-base/pasivos[/:id]` (`pasivos_linea_base`); `POST /ambiente/linea-de-base/versiones` (`versiones_linea_base`); `POST …/versiones/:id/acto-de-la-ac` (`actos_ac_linea_base`).
+    - `presentaciones.ts`: `POST /ambiente/linea-de-base/versiones/:id/presentacion` y `POST /ambiente/sgas/versiones/:id/presentacion` (`presentaciones_ac`).
+    - `documentos.ts`: `POST /ambiente/sgas/versiones` (`versiones_sgas`); `POST` y `PATCH /ambiente/licencias[/:id]` (`licencias`); `POST` y `PATCH /ambiente/legajos[/:id]` (`legajos_ambientales`); `POST …/legajos/:id/documentos` (`documentos_legajo`); `POST …/legajos/:id/asignaciones` (`asignaciones_legajo`).
+    - `pasivosDetectados.ts`: `POST` y `PATCH /ambiente/pasivos-detectados[/:id]` y `POST …/:id/clasificacion` (`pasivos_detectados`); `POST …/:id/comunicacion` (`comunicaciones_pasivo`).
+    - `remediaciones.ts`: `POST` y `PATCH /ambiente/remediaciones[/:id]` (`remediaciones_pasivos`); `POST …/:id/cierre` (`evidencias_remediacion`).
+    - `inspecciones.ts`: `POST` y `PATCH /ambiente/inspecciones[/:id]` (`inspecciones_ambientales`); `POST` y `PATCH /ambiente/acciones-correctivas[/:id]` (`acciones_correctivas`); `POST …/:id/implementacion` (`evidencias_accion_correctiva`); `POST …/:id/verificacion` (`verificaciones_eficacia`).
+    - `incidentes.ts`: `POST /ambiente/incidentes/:id/evaluacion` y `…/cierre` (`incidentes_ambientales`); `…/medidas` (`medidas_contencion`); `…/aviso-a-seguridad` (`avisos_seguridad_trabajo`). El incidente lo abre el suscriptor de sucesos con la dueña, como en `incidentes.test.ts` (el worker todavía no corre como `crm_app`: T0-41).
+    - `residuos.ts`: `POST` y `PATCH /ambiente/residuos/retiros[/:id]` y `POST …/:id/cierre` (`retiros_residuos`); `POST` y `PATCH /ambiente/gestion-social/registros[/:id]` (`registros_sociales`); `POST` y `PATCH /ambiente/gestion-social/reclamos[/:id]` y `POST …/:id/respuesta` (`reclamos_comunidad`).
+    - `pedidos.ts`: `POST` y `PATCH /ambiente/pedidos-de-informacion[/:id]` (`pedidos_informacion`); `POST …/:id/documentos` (`documentos_pedido_informacion`); `POST …/:id/respuesta` (`respuestas_pedido_informacion`).
+    - Además siguen corriendo como `crm_app` todos los tests previos de rutas del módulo (y los de las tareas del worker que reciben `entorno.db`).
+  - REQ-PLA-004 ya estaba `hecho`: no cambia. El patrón ya está en `docs/arquitectura.md` (T1-237): no se agrega nada.
+  - Verificación: `pnpm verificar` en verde (límites ok; trazabilidad ok, 277 requisitos; 434 archivos, 4454 tests). Revisión: no hubo herramienta de subagentes en la sesión; se hizo la revisión con el rol de `revisor-codigo` sobre el diff en el mismo contexto, sin hallazgos críticos ni altos.

@@ -71,6 +71,14 @@ describe("montaje del módulo", () => {
       `POST /bienes/reclamos ${permisoDe("escribir", "bienes.reclamo")}`,
       `GET /bienes/reclamos/:id ${permisoDe("leer", "bienes.reclamo")}`,
       `PATCH /bienes/reclamos/:id ${permisoDe("escribir", "bienes.reclamo")}`,
+      // T1-175 (ADR 0017, A + D): el acta de constatación de la AC en el reclamo, que no se cambia ni se borra, su
+      // confirmación por otra persona, la comunicación de su huella y la verificación (REQ-BIE-007).
+      `POST /bienes/reclamos/:id/constatacion ${permisoDe("escribir", "bienes.reclamo")}`,
+      `PATCH /bienes/reclamos/:id/constatacion ${permisoDe("escribir", "bienes.reclamo")}`,
+      `DELETE /bienes/reclamos/:id/constatacion ${permisoDe("escribir", "bienes.reclamo")}`,
+      `POST /bienes/reclamos/:id/constatacion/confirmacion ${permisoDe("escribir", "bienes.reclamo")}`,
+      `POST /bienes/reclamos/:id/constatacion/comunicaciones ${permisoDe("escribir", "bienes.reclamo")}`,
+      `POST /bienes/reclamos/:id/verificacion ${permisoDe("leer", "bienes.reclamo")}`,
     ]);
     await app.close();
   });

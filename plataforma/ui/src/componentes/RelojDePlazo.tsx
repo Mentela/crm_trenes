@@ -1,5 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
-import { estadoDePlazo } from "../logica/plazo.ts";
+import { type CSSProperties, Fragment, type ReactNode } from "react";
+import { estadoDePlazo, gruposDeCifra } from "../logica/plazo.ts";
 import "./reloj.css";
 import { useAhora } from "./useAhora.ts";
 
@@ -59,7 +59,16 @@ export function RelojDePlazo({
         <span className="reloj__relleno" />
       </span>
       <p className="reloj__cifra">
-        <time dateTime={instante.toISOString()}>{vista.figura}</time>
+        <time dateTime={instante.toISOString()}>
+          {/* El texto queda directo en <time> y con espacios comunes («2 h 15 min»): lo que se lee no cambia. Entre
+              grupos va un corte vacío, y el reloj compacto parte solo ahí, nunca entre número y unidad (T1-215). */}
+          {gruposDeCifra(vista.figura).map((grupo, i) => (
+            <Fragment key={grupo}>
+              {i > 0 && <span className="reloj__corte" />}
+              {i > 0 ? ` ${grupo}` : grupo}
+            </Fragment>
+          ))}
+        </time>
         <small>
           {vista.estado === "por-vencer" ? (
             // Corriendo y por vencer comparten la leyenda «restan»: el estado va aparte, en palabras (T1-176).

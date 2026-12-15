@@ -375,6 +375,36 @@ export function valorCorregidoVigente(
 }
 
 /**
+ * Qué conformidades quedarían sin efecto si se diera la conformidad a las correcciones `cubiertas` (T1-210; contrato
+ * 6.1.4 a 6.1.6; ADR 0017, A + D). El valor original de una corrección se fija al cargarla con las correcciones ya
+ * conformes en ese momento (`valorCorregidoVigente`), así que el orden en que se dan las conformidades importa: si A y
+ * B corrigen el mismo atributo y se cargaron las dos como propuestas, B parte del valor del acta; dar la conformidad a
+ * las dos (juntas o primero A) aplica A y deja B en `otro-valor-del-acta` para siempre, con una conformidad que no se
+ * reemplaza. Devuelve, con su motivo según `lineaDeBase`:
+ * - `cubiertas`: las correcciones cubiertas que con la conformidad igual no entrarían en la línea de base;
+ * - `desplazadas`: las correcciones ya conformes que hoy entran y con esta conformidad dejarían de entrar.
+ * Una conformidad así se rechaza: no se registra una conformidad que no corrige la línea de base ni una que anula otra.
+ */
+export function conformidadesSinEfecto(
+  inicial: readonly ElementoDeLaRed[],
+  correcciones: readonly CorreccionDelInforme[],
+  cubiertas: readonly string[],
+  opciones: { relevadasHasta?: FechaCivil } = {},
+): { cubiertas: CorreccionNoAplicada[]; desplazadas: CorreccionNoAplicada[] } {
+  const nuevas = new Set(cubiertas);
+  const conConformidad = correcciones.map((c) => (nuevas.has(c.discrepanciaId) ? { ...c, conforme: true } : c));
+  const conformes = new Set(conConformidad.filter((c) => c.conforme).map((c) => c.discrepanciaId));
+  const yaSinEfecto = new Set(lineaDeBase(inicial, correcciones, opciones).noAplicadas.map((c) => c.discrepanciaId));
+  const sinEfecto = lineaDeBase(inicial, conConformidad, opciones).noAplicadas.filter((c) =>
+    conformes.has(c.discrepanciaId),
+  );
+  return {
+    cubiertas: sinEfecto.filter((c) => nuevas.has(c.discrepanciaId)),
+    desplazadas: sinEfecto.filter((c) => !nuevas.has(c.discrepanciaId) && !yaSinEfecto.has(c.discrepanciaId)),
+  };
+}
+
+/**
  * Desde cuándo rige el empeoramiento: el primer día de la última racha de valores peores que llega hasta `fecha`. La
  * historia son los valores con el día desde el que rigen, en cualquier orden. `null` si en `fecha` no es peor.
  */
@@ -412,6 +442,21 @@ const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : ""
 
 /** Hasta cuántos niveles de anidamiento se revisa una entrada; más hondo se rechaza (revisión de la PR #215). */
 export const PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA = 32;
+
+/**
+ * Hasta cuántos niveles de anidamiento admite el `valorNuevo` de una corrección (un escalar tiene 0; `{ a: 1 }` y `[1]`,
+ * 1). Contrato 6.1.5: lo que se corrige es un dato del pliego, un escalar o un objeto chico; en un atributo no
+ * comparable podría llegar cualquier JSON anidado hasta `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA`, y eso no es un dato del
+ * inventario (revisión de la PR #215; T1-211). El resto de la entrada sigue con el tope general.
+ */
+export const PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO = 4;
+
+/** Si `valor` se anida a más de `tope` niveles; no baja más allá de `tope + 1`. */
+function anidadoAMasDe(valor: unknown, tope: number): boolean {
+  if (typeof valor !== "object" || valor === null) return false;
+  if (tope === 0) return true;
+  return Object.values(valor).some((v) => anidadoAMasDe(v, tope - 1));
+}
 
 /** Por qué PostgreSQL no admitiría un texto en `text` ni en `jsonb`, o `null` si lo admite. */
 function textoQueLaBaseNoAdmite(t: string): string | null {
@@ -653,6 +698,16 @@ export function validarDiscrepancia(entrada: unknown, hoy: FechaCivil): DatosDeL
     const json = valorNuevo === null ? null : JSON.stringify(valorNuevo);
     if (json === null || json === undefined || json.length > LARGO_DEL_TEXTO) {
       errores.push({ campo: "valorNuevo", mensaje: "El valor relevado que corrige al del pliego" });
+    } else if (
+      // Un error por campo: si la revisión general ya marcó algo dentro del valor (un texto que la base no admite o el
+      // tope general), ese error, más preciso, es el que se informa.
+      !errores.some((e) => e.campo === "valorNuevo" || e.campo.startsWith("valorNuevo/")) &&
+      anidadoAMasDe(valorNuevo, PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO)
+    ) {
+      errores.push({
+        campo: "valorNuevo",
+        mensaje: `Un dato del pliego es un escalar o un objeto chico: hasta ${PROFUNDIDAD_MAXIMA_DEL_VALOR_NUEVO} niveles de anidamiento (contrato 6.1.5)`,
+      });
     }
   } else if (tipo === "observacion-de-estado") {
     observacion = texto(e.observacion) || null;
@@ -674,5 +729,199 @@ export function validarDiscrepancia(entrada: unknown, hoy: FechaCivil): DatosDeL
     observacion,
     relevadoEl,
     fuente: { acta, fotos },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conformidad de BCyL o de la CNRT a las correcciones del informe inicial (T1-210; ADR 0017, A + D)
+
+/**
+ * Quién da la conformidad a una corrección: la otra parte del relevamiento conjunto (contrato 6.1.1: el informe inicial
+ * es del concesionario, la CNRT y BCyL). Lo que se registra es la constancia de quién la dio según el acta.
+ */
+export const PARTES_DE_LA_CONFORMIDAD = ["bcyl", "cnrt"] as const;
+export type ParteDeLaConformidad = (typeof PARTES_DE_LA_CONFORMIDAD)[number];
+
+/** Contrato 34.3: los medios fehacientes de comunicación entre las partes. */
+export const MEDIOS_FEHACIENTES = ["carta-documento", "nota-con-cargo", "correo-electronico"] as const;
+export type MedioFehaciente = (typeof MEDIOS_FEHACIENTES)[number];
+
+/**
+ * A quién se comunica la huella (ADR 0017, D; contrato 34.3): a la CNRT y a las partes. La CNRT y BCyL, que relevan
+ * con el concesionario (contrato 6.1.1), son obligatorios; el Concedente, opcional.
+ */
+export const DESTINATARIOS_DE_LA_HUELLA = ["cnrt", "bcyl", "concedente"] as const;
+export type DestinatarioDeLaHuella = (typeof DESTINATARIOS_DE_LA_HUELLA)[number];
+export const DESTINATARIOS_OBLIGATORIOS: readonly DestinatarioDeLaHuella[] = ["cnrt", "bcyl"];
+
+/** Cuántas correcciones cubre, como mucho, una conformidad. */
+export const MAXIMO_DE_CORRECCIONES_POR_CONFORMIDAD = 500;
+
+/** La constancia de quién dio la conformidad según el acta: lo que figura en el PDF, tal como lo carga una persona. */
+export type ConstanciaDeConformidad = {
+  parte: ParteDeLaConformidad;
+  /** Nombre (y documento) del representante que figura en el acta. */
+  representante: string;
+  /** Cargo o poder con que figura. */
+  cargo: string;
+  /** El día de la conformidad que figura en el acta. */
+  fecha: FechaCivil;
+};
+
+/** La comunicación fehaciente de la huella (contrato 34.3). */
+export type ComunicacionDeLaHuella = {
+  medio: MedioFehaciente;
+  destinatarios: DestinatarioDeLaHuella[];
+  fechaDeEnvio: FechaCivil;
+};
+
+export type DatosDeLaConformidad = {
+  linea: string;
+  /** Los ids de las correcciones que cubre, sin repetir, de menor a mayor. */
+  discrepancias: string[];
+  /** La huella del contenido de esas correcciones que figura impresa en el acta. */
+  huellaDelContenido: string;
+  constancia: ConstanciaDeConformidad;
+  comunicacion: ComunicacionDeLaHuella;
+};
+
+export const conformidadInvalida = (errores: ErrorDeCampo[]) =>
+  error("conformidad-invalida", "La conformidad no se puede registrar", errores);
+
+/** Una corrección tiene a lo sumo una conformidad: la de BCyL o la de la CNRT, una vez. */
+export const correccionYaConforme = (detalle: string) =>
+  new ErrorDeDominio({
+    codigo: "correccion-ya-conforme",
+    titulo: "La corrección ya tiene su conformidad",
+    estado: 409,
+    detalle,
+  });
+
+const ordenNumerico = (a: string, b: string) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
+
+/**
+ * Valida lo que figura en el acta o nota de conformidad (sin los PDF, que valida la aplicación): la línea, las
+ * correcciones que cubre (ids, al menos una, sin repetir), la huella impresa, la constancia de quién dio la conformidad
+ * según el acta (parte BCyL o CNRT, representante, cargo y fecha no futura) y la comunicación fehaciente de la huella
+ * (contrato 34.3: medio, destinatarios con la CNRT y BCyL, y fecha de envío no futura ni anterior a la conformidad).
+ */
+export function validarConformidad(entrada: unknown, hoy: FechaCivil): DatosDeLaConformidad {
+  const e = comoObjeto(entrada);
+  const errores: ErrorDeCampo[] = [];
+  camposQueLaBaseNoAdmite(e, "", errores);
+  const linea = lineaValida(e.linea, errores);
+  const ids: string[] = [];
+  if (!Array.isArray(e.discrepancias) || e.discrepancias.length === 0) {
+    errores.push({ campo: "discrepancias", mensaje: "Las correcciones que cubre la conformidad (al menos una)" });
+  } else if (e.discrepancias.length > MAXIMO_DE_CORRECCIONES_POR_CONFORMIDAD) {
+    errores.push({ campo: "discrepancias", mensaje: `Hasta ${MAXIMO_DE_CORRECCIONES_POR_CONFORMIDAD} correcciones` });
+  } else {
+    e.discrepancias.forEach((d: unknown, i: number) => {
+      const id = typeof d === "number" && Number.isSafeInteger(d) ? String(d) : texto(d);
+      if (!RE_ID.test(id)) {
+        errores.push({ campo: `discrepancias/${i}`, mensaje: "El id de una corrección del informe inicial" });
+      } else if (ids.includes(String(BigInt(id)))) {
+        errores.push({ campo: `discrepancias/${i}`, mensaje: "Sin repetir" });
+      } else {
+        ids.push(String(BigInt(id)));
+      }
+    });
+  }
+  const huellaDelContenido = texto(e.huellaDelContenido).toLowerCase();
+  if (!RE_HUELLA.test(huellaDelContenido)) {
+    errores.push({
+      campo: "huellaDelContenido",
+      mensaje: "La huella SHA-256 de las correcciones impresa en el acta (64 caracteres hexadecimales)",
+    });
+  }
+  const c = comoObjeto(e.constancia);
+  const parte = texto(c.parte) as ParteDeLaConformidad;
+  if (!PARTES_DE_LA_CONFORMIDAD.includes(parte)) {
+    errores.push({
+      campo: "constancia/parte",
+      mensaje: `Quién da la conformidad según el acta: ${PARTES_DE_LA_CONFORMIDAD.join(" o ")} (contrato 6.1.1)`,
+    });
+  }
+  const representante = textoCorto(
+    c.representante,
+    "constancia/representante",
+    "Nombre y documento del representante que figura en el acta",
+    errores,
+  );
+  const cargo = textoCorto(c.cargo, "constancia/cargo", "Cargo o poder que figura en el acta", errores);
+  const fecha = fechaNoFutura(c.fecha, "constancia/fecha", hoy, errores);
+  const m = comoObjeto(e.comunicacion);
+  const medio = texto(m.medio) as MedioFehaciente;
+  if (!MEDIOS_FEHACIENTES.includes(medio)) {
+    errores.push({ campo: "comunicacion/medio", mensaje: `Uno de: ${MEDIOS_FEHACIENTES.join(", ")} (contrato 34.3)` });
+  }
+  const destinatarios: DestinatarioDeLaHuella[] = [];
+  if (!Array.isArray(m.destinatarios)) {
+    errores.push({ campo: "comunicacion/destinatarios", mensaje: "A quién se comunicó la huella" });
+  } else {
+    m.destinatarios.forEach((d: unknown, i: number) => {
+      const valor = texto(d) as DestinatarioDeLaHuella;
+      if (!DESTINATARIOS_DE_LA_HUELLA.includes(valor)) {
+        errores.push({
+          campo: `comunicacion/destinatarios/${i}`,
+          mensaje: `Uno de: ${DESTINATARIOS_DE_LA_HUELLA.join(", ")}`,
+        });
+      } else if (destinatarios.includes(valor)) {
+        errores.push({ campo: `comunicacion/destinatarios/${i}`, mensaje: "Sin repetir" });
+      } else {
+        destinatarios.push(valor);
+      }
+    });
+    for (const obligatorio of DESTINATARIOS_OBLIGATORIOS) {
+      if (!destinatarios.includes(obligatorio)) {
+        errores.push({
+          campo: "comunicacion/destinatarios",
+          mensaje: `Falta ${obligatorio}: la huella se comunica a la CNRT y a las partes (ADR 0017, D; contrato 34.3)`,
+        });
+      }
+    }
+  }
+  const fechaDeEnvio = fechaNoFutura(m.fechaDeEnvio, "comunicacion/fechaDeEnvio", hoy, errores);
+  if (esFechaCivil(fecha) && esFechaCivil(fechaDeEnvio) && fechaDeEnvio < fecha) {
+    errores.push({
+      campo: "comunicacion/fechaDeEnvio",
+      mensaje: `La huella de la conformidad se comunica después de darla (${fecha}), no antes`,
+    });
+  }
+  if (errores.length > 0) throw conformidadInvalida(errores);
+  return {
+    linea,
+    discrepancias: ids.sort(ordenNumerico),
+    huellaDelContenido,
+    constancia: { parte, representante, cargo, fecha },
+    comunicacion: { medio, destinatarios, fechaDeEnvio },
+  };
+}
+
+/** Una corrección tal como entra en la huella que se imprime en el acta de conformidad. */
+export type CorreccionDeLaConformidad = {
+  discrepanciaId: string;
+  clave: string;
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  atributo: string;
+  valorOriginal: unknown;
+  valorNuevo: unknown;
+  relevadoEl: FechaCivil;
+  acta: string;
+};
+
+/** El contenido cuya huella se imprime en el acta de conformidad: la línea y las correcciones, por id. */
+export type ContenidoDeLaConformidad = { linea: string; correcciones: CorreccionDeLaConformidad[] };
+
+/** El contenido de la conformidad en orden canónico (por id de corrección): el mismo conjunto da la misma huella. */
+export function contenidoDeLaConformidad(
+  linea: string,
+  correcciones: readonly CorreccionDeLaConformidad[],
+): ContenidoDeLaConformidad {
+  return {
+    linea,
+    correcciones: [...correcciones].sort((a, b) => ordenNumerico(a.discrepanciaId, b.discrepanciaId)),
   };
 }

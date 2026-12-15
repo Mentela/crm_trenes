@@ -2,14 +2,17 @@
 // (REQ-RED-032; contrato 6.2.1 y 6.3.1 a 6.3.7; circular 5, C62): el pedido con su reloj de 30 días, el rechazo por
 // una Obra Adicional en curso, la respuesta del Concedente y el cambio de alcance desde la fecha del acto.
 import path from "node:path";
-import { sql } from "@crm/db";
+import { sql, type Transaction } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { calendarioAdministrativo } from "@crm/plazos";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
+import { Kysely, PostgresDialect } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   afectarTramo,
+  bloquearTramosEnOrden,
   desafectarTramo,
   kmConcesionadosALaFecha,
   pedidosDeDesafectacion,
@@ -316,6 +319,151 @@ describe("pedidos en paralelo", () => {
     expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rechazado = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(rechazado.reason).toMatchObject({ codigo: "pedido-en-curso", estado: 409 });
+  });
+});
+
+/** Cuántas sesiones de la base efímera esperan a la sesión `pid`. */
+async function esperandoA(pid: number): Promise<number> {
+  const { rows } = await base.pool.query<{ n: number }>(
+    "select count(*)::int as n from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))",
+    [pid],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+type Resultado<T> = { valor: T } | { error: unknown };
+
+/**
+ * Corre `primero` en una transacción y, sin confirmarla, lanza `segundo` desde otra conexión; espera a que `segundo`
+ * quede bloqueado por la primera (si no se bloquea, el test falla: el orden no quedaría fijado) y recién ahí confirma.
+ */
+async function enOrden<T>(
+  primero: (trx: Transaction<Record<string, never>>) => Promise<unknown>,
+  segundo: () => Promise<T>,
+): Promise<Resultado<T>> {
+  let enCurso: Promise<Resultado<T>> | undefined;
+  await base.db.transaction().execute(async (trx) => {
+    await primero(trx);
+    const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
+    const pid = (rows[0] as { pid: number }).pid;
+    enCurso = segundo().then(
+      (valor) => ({ valor }),
+      (error: unknown) => ({ error }),
+    );
+    const limite = Date.now() + 3000;
+    while ((await esperandoA(pid)) < 1 && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
+    expect(await esperandoA(pid), "el segundo no espera al primero").toBe(1);
+  });
+  return enCurso as Promise<Resultado<T>>;
+}
+
+describe("progresivas futuras y cambios de progresivas en paralelo (contrato 6.3.1 a 6.3.4)", () => {
+  const cambioDe = (tramo: { tramoId: string; kmDesde: number; kmHasta: number }, extra: Record<string, unknown>) => ({
+    tramoId: tramo.tramoId,
+    kmDesde: tramo.kmDesde,
+    kmHasta: tramo.kmHasta - 1,
+    acto: "Nota AC 21/2026",
+    actoFecha: "2026-03-01",
+    ...extra,
+  });
+
+  async function nadaDelPedido(tramoId: string) {
+    const { rows } = await sql<{ tramos: number; auditorias: number; eventos: number }>`
+      select (select count(*)::int from red_ferroviaria.tramos_de_pedidos_de_desafectacion
+               where tramo_id = ${tramoId}::bigint) as tramos,
+             (select count(*)::int from auditoria.registro r
+               where r.accion = 'pedir-desafectacion' and r.despues->'tramoIds' ? ${tramoId}) as auditorias,
+             (select count(*)::int from eventos.outbox o
+               where o.tipo = 'red-ferroviaria.desafectacion-pedida' and o.datos->'tramoIds' ? ${tramoId}) as eventos`.execute(
+      base.db,
+    );
+    return rows[0];
+  }
+
+  it("REQ-RED-032: un tramo con una versión de progresivas que empieza después del día del pedido se rechaza con tramo-con-progresivas-futuras y no deja pedido, auditoría ni evento", async () => {
+    const tramo = await tramoNuevo();
+    // El 1 de marzo la AC ordenó progresivas nuevas desde el 23 de marzo; el pedido es del 2 de marzo.
+    await cambiarProgresivas(base.db, cambioDe(tramo, { vigenteDesde: "2026-03-23" }), ACTOR, relojDel("2026-03-01"));
+    const error = await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")));
+    expect(error).toMatchObject({ codigo: "tramo-con-progresivas-futuras", estado: 422 });
+    expect(error.message).toContain("2026-03-23");
+    expect(await nadaDelPedido(tramo.tramoId)).toEqual({ tramos: 0, auditorias: 0, eventos: 0 });
+
+    // Pedido desde el día en que rigen las progresivas nuevas, se acepta.
+    const aceptado = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId], { pedidoEl: "2026-03-23" }),
+      ACTOR,
+      relojDel("2026-03-23"),
+    );
+    expect(aceptado.tramoIds).toEqual([tramo.tramoId]);
+  });
+
+  it("REQ-RED-032: con dos cambios de progresivas futuros encadenados, el rechazo indica la fecha del último y pedir desde esa fecha se acepta", async () => {
+    const tramo = await tramoNuevo();
+    // v2 desde el 23 de marzo (km desde a hasta-1) y v3 desde el 10 de abril (km desde a hasta-2); el pedido es del 2.
+    await cambiarProgresivas(base.db, cambioDe(tramo, { vigenteDesde: "2026-03-23" }), ACTOR, relojDel("2026-03-01"));
+    await cambiarProgresivas(
+      base.db,
+      cambioDe(tramo, { kmHasta: tramo.kmHasta - 2, actoFecha: "2026-03-02", vigenteDesde: "2026-04-10" }),
+      ACTOR,
+      relojDel("2026-03-02"),
+    );
+    const error = await errorDe(pedirDesafectacion(base.db, pedido([tramo.tramoId]), ACTOR, relojDel("2026-03-03")));
+    expect(error).toMatchObject({ codigo: "tramo-con-progresivas-futuras", estado: 422 });
+    expect(error.message).toContain("rigen desde el 2026-04-10");
+    expect(error.message).toContain(`km ${tramo.kmDesde} a ${tramo.kmHasta - 2}`);
+    expect(await nadaDelPedido(tramo.tramoId)).toEqual({ tramos: 0, auditorias: 0, eventos: 0 });
+
+    // Pedido desde la fecha que indica el mensaje, se acepta.
+    const aceptado = await pedirDesafectacion(
+      base.db,
+      pedido([tramo.tramoId], { pedidoEl: "2026-04-10" }),
+      ACTOR,
+      relojDel("2026-04-10"),
+    );
+    expect(aceptado.tramoIds).toEqual([tramo.tramoId]);
+  });
+
+  it("REQ-RED-032: con cambiarProgresivas en paralelo, el pedido relee las versiones tras el lock y nunca da un tramo-sin-vigencia falso", async () => {
+    // 1. El cambio llega primero, retroactivo al día del pedido: el pedido espera y se hace sobre la versión nueva.
+    const retro = await tramoNuevo();
+    const sobreLaNueva = await enOrden(
+      (trx) =>
+        cambiarProgresivas(
+          trx,
+          cambioDe(retro, { fundamento: "Relevamiento de la AC del 1 de marzo" }),
+          ACTOR,
+          relojDel("2026-03-03"),
+        ),
+      () => pedirDesafectacion(base.db, pedido([retro.tramoId]), ACTOR, relojDel("2026-03-03")),
+    );
+    expect(sobreLaNueva).toEqual({ valor: expect.objectContaining({ tramoIds: [retro.tramoId] }) });
+
+    // 2. El cambio llega primero y rige después del día del pedido: el rechazo legítimo, con su código propio.
+    const futuro = await tramoNuevo();
+    const conFuturas = await enOrden(
+      (trx) =>
+        cambiarProgresivas(
+          trx,
+          cambioDe(futuro, { actoFecha: "2026-03-03", vigenteDesde: "2026-03-23" }),
+          ACTOR,
+          relojDel("2026-03-03"),
+        ),
+      () => pedirDesafectacion(base.db, pedido([futuro.tramoId]), ACTOR, relojDel("2026-03-03")),
+    );
+    expect(conFuturas).toEqual({
+      error: expect.objectContaining({ codigo: "tramo-con-progresivas-futuras", estado: 422 }),
+    });
+    expect(await nadaDelPedido(futuro.tramoId)).toEqual({ tramos: 0, auditorias: 0, eventos: 0 });
+
+    // 3. El pedido llega primero: el cambio espera y lo rechaza el 409 de cambiarProgresivas.
+    const pedido1 = await tramoNuevo();
+    const rechazado = await enOrden(
+      (trx) => pedirDesafectacion(trx, pedido([pedido1.tramoId]), ACTOR, relojDel("2026-03-03")),
+      () => cambiarProgresivas(base.db, cambioDe(pedido1, { actoFecha: "2026-03-03" }), ACTOR, relojDel("2026-03-03")),
+    );
+    expect(rechazado).toEqual({ error: expect.objectContaining({ codigo: "pedido-en-curso", estado: 409 }) });
   });
 });
 
@@ -678,5 +826,62 @@ describe("afectarTramo", () => {
         ),
       ),
     ).toMatchObject({ codigo: "tramo-superpuesto", estado: 409 });
+  });
+});
+
+describe("orden de bloqueo de los tramos (PostgreSQL, «Deadlocks», 13.3.4)", () => {
+  it("REQ-RED-032: bloquearTramosEnOrden pide los locks de los tramos en orden ascendente de id numérico, no en el de entrada ni como texto", async () => {
+    // Las sentencias que llegan a la base, en el orden en que se emiten, con sus parámetros.
+    const sentencias: { sql: string; parametros: readonly unknown[] }[] = [];
+    // Sin destroy(): el pool es el de la base de prueba y lo cierra `base.cerrar()`.
+    const conRegistro = new Kysely<TablasDeRedFerroviaria>({
+      dialect: new PostgresDialect({ pool: base.pool }),
+      log: (evento) => {
+        if (evento.level === "query") {
+          sentencias.push({ sql: evento.query.sql, parametros: evento.query.parameters });
+        }
+      },
+    });
+    const bloqueadas = await conRegistro.transaction().execute((trx) => bloquearTramosEnOrden(trx, ["10", "9", "2"]));
+
+    // El id de tramo de cada `for update`, incluidas las relecturas de las versiones bloqueadas.
+    const ids = sentencias
+      .filter((s) => /\bfor update\b/i.test(s.sql))
+      .map((s) => {
+        const posicion = /t\.tramo_id = \$(\d+)/.exec(s.sql)?.[1];
+        expect(posicion, `sentencia sin tramo: ${s.sql}`).toBeDefined();
+        return String(s.parametros[Number(posicion) - 1]);
+      });
+    // Cada tramo se bloquea al menos dos veces (el lock y la relectura).
+    expect(ids.length).toBeGreaterThanOrEqual(6);
+    for (let i = 1; i < ids.length; i++) {
+      expect(BigInt(ids[i] as string) >= BigInt(ids[i - 1] as string), `${ids.join(", ")} decrece`).toBe(true);
+    }
+    expect(ids.filter((id, i) => i === 0 || id !== ids[i - 1])).toEqual(["2", "9", "10"]);
+    expect([...bloqueadas.keys()]).toEqual(["2", "9", "10"]);
+  });
+
+  it("REQ-RED-032: dos pedidos con los mismos tramos en distinto orden no se interbloquean: el segundo espera y termina con pedido-en-curso, nunca con 40P01", async () => {
+    // Ids de distinta cantidad de dígitos (por ejemplo 99 y 100): el siguiente id de la tabla queda justo antes de una
+    // potencia de 10, así un orden de texto pondría al mayor primero.
+    const { rows } = await sql<{ maximo: string }>`
+      select coalesce(max(id), 0)::text as maximo from red_ferroviaria.tramos`.execute(base.db);
+    const maximo = Number((rows[0] as { maximo: string }).maximo);
+    const potencia = 10 ** String(maximo + 1).length;
+    await sql`select setval(pg_get_serial_sequence('red_ferroviaria.tramos', 'id'), ${potencia - 2})`.execute(base.db);
+    const a = await tramoNuevo();
+    const b = await tramoNuevo();
+    expect([a.tramoId, b.tramoId]).toEqual([String(potencia - 1), String(potencia)]);
+
+    const segundo = await enOrden(
+      (trx) => pedirDesafectacion(trx, pedido([a.tramoId, b.tramoId]), ACTOR, relojDel("2026-03-03")),
+      () => pedirDesafectacion(base.db, pedido([b.tramoId, a.tramoId]), ACTOR, relojDel("2026-03-03")),
+    );
+    expect(segundo).not.toEqual({ error: expect.objectContaining({ code: "40P01" }) });
+    expect(segundo).toEqual({ error: expect.objectContaining({ codigo: "pedido-en-curso", estado: 409 }) });
+    const { rows: pedidos } = await sql<{ n: number }>`
+      select count(distinct pedido_id)::int as n from red_ferroviaria.tramos_de_pedidos_de_desafectacion
+       where tramo_id in (${a.tramoId}::bigint, ${b.tramoId}::bigint)`.execute(base.db);
+    expect(pedidos[0]).toEqual({ n: 1 });
   });
 });

@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Capa from "./Capa.tsx";
+import { aplicarHojaDeBienes, geometria, TOKENS } from "./geometria.test-utils.ts";
 import type { ItemDeLaCapa } from "./modelo.ts";
 import { json, montar, nunca } from "./pruebas.test-utils.tsx";
 
@@ -155,6 +156,87 @@ describe("pantalla de la capa geográfica de bienes", () => {
       .getAllByRole("row")
       .slice(1);
     expect(filas.map((f) => f.textContent?.includes("Fuera de la concesión"))).toEqual([true, false, true]);
+  });
+
+  // T1-190: lo que mide la tira en Chromium con el marco de la aplicación (medido con Playwright): 305 px a 375 y 890 px
+  // a 1280.
+  const ANCHOS_DE_LA_TIRA = { "375 px": 305, "1280 px": 890 } as const;
+
+  it("REQ-BIE-008: un tramo corto se dibuja con el ancho en que se lee su marca, a 375 y a 1280 px, sin salir de la tira", async () => {
+    aplicarHojaDeBienes();
+    mostrar(() =>
+      pagina([
+        item("al-inicio", {
+          km: 0.05,
+          tramo: { tramoId: "trm_a", kmDesde: 0, kmHasta: 0.1 },
+          situacion: null,
+          estado: "sin_situacion",
+        }),
+        item("largo", { km: 200, tramo: { tramoId: "trm_b", kmDesde: 100, kmHasta: 400 } }),
+        item("en-el-medio", {
+          km: 500.05,
+          tramo: { tramoId: "trm_c", kmDesde: 500, kmHasta: 500.1 },
+          situacion: "clausurado-transitorio",
+          estado: "sin_operacion",
+        }),
+        item("al-final", {
+          km: 999.95,
+          tramo: { tramoId: "trm_d", kmDesde: 999.9, kmHasta: 1000 },
+          situacion: "en-traspaso",
+          estado: "en_traspaso",
+        }),
+      ]),
+    );
+    const c3 = await screen.findByRole("img", { name: /Ramal C3/ });
+    const [alInicio, largo, enElMedio, alFinal] = [...c3.querySelectorAll(".capa__tramo")];
+    // La marca con el paso más largo es la punteada (un punto cada --esp-2): un tramo corto muestra al menos dos.
+    const anchoLegible = 2 * (TOKENS["--esp-2"] as number);
+    for (const [pantalla, tira] of Object.entries(ANCHOS_DE_LA_TIRA)) {
+      for (const corto of [alInicio, enElMedio, alFinal]) {
+        const { izquierda, ancho } = geometria(corto as Element, tira);
+        expect(ancho, pantalla).toBeGreaterThanOrEqual(anchoLegible);
+        expect(izquierda, pantalla).toBeGreaterThanOrEqual(0);
+        expect(izquierda + ancho, pantalla).toBeLessThanOrEqual(tira);
+      }
+      // Un tramo corto lejos de los extremos sigue en su km; uno largo, en su lugar y con su largo.
+      expect(geometria(enElMedio as Element, tira).izquierda, pantalla).toBeCloseTo(tira / 2);
+      expect(geometria(largo as Element, tira).izquierda, pantalla).toBeCloseTo(tira / 10);
+      expect(geometria(largo as Element, tira).ancho, pantalla).toBeCloseTo((tira * 3) / 10);
+    }
+  });
+
+  it("REQ-BIE-008: los rombos de los extremos quedan dentro de la tira, sin cambiar el km que anuncian", async () => {
+    aplicarHojaDeBienes();
+    const fuera = { tramo: null, situacion: null, estado: "fuera_de_la_concesion" } as const;
+    mostrar(() =>
+      pagina([
+        item("primero", { km: 0, ...fuera }),
+        item("dentro", { km: 55, tramo: { tramoId: "trm_c3", kmDesde: 50, kmHasta: 60 } }),
+        item("medio", { km: 100, ...fuera }),
+        item("ultimo", { km: 200, ...fuera }),
+      ]),
+    );
+    const c3 = await screen.findByRole("img", { name: /Ramal C3/ });
+    expect(c3.getAttribute("aria-label")).toBe(
+      "Ramal C3 de Belgrano, del km 0,000 al 200,000: km 0,000 fuera de la concesión (1 bien); " +
+        "km 50,000 a 60,000 en operación (1 bien); km 100,000 fuera de la concesión (1 bien); " +
+        "km 200,000 fuera de la concesión (1 bien)",
+    );
+    const rombos = [...c3.querySelectorAll(".capa__marca--rombo")];
+    expect(rombos).toHaveLength(3);
+    for (const [pantalla, tira] of Object.entries(ANCHOS_DE_LA_TIRA)) {
+      const centros = rombos.map((rombo) => {
+        const { izquierda, ancho, transform } = geometria(rombo, tira);
+        // El rombo es un cuadrado girado 45° y centrado en su `left`: ocupa media diagonal a cada lado.
+        expect(transform).toBe("translateX(-50%) rotate(45deg)");
+        const mediaDiagonal = ancho * Math.SQRT1_2;
+        expect(izquierda - mediaDiagonal, pantalla).toBeGreaterThanOrEqual(0);
+        expect(izquierda + mediaDiagonal, pantalla).toBeLessThanOrEqual(tira);
+        return izquierda;
+      });
+      // El del medio no se mueve de su km.
+      expect(centros[1], pantalla).toBeCloseTo(tira / 2);
+    }
   });
 
   it("REQ-BIE-008: la alternativa en tabla lista cada tramo con su estado, la situación en la red y sus bienes", async () => {

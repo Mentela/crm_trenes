@@ -70,6 +70,24 @@ export function validarClave(clave: string): void {
 }
 
 /**
+ * Id de versión de S3 que recibe una operación sobre una versión exacta: no vacío ni solo con espacios (la misma regla
+ * que el `check (btrim(version) <> '')` de los pedidos de exportación). Una versión vacía es un dato roto del llamador:
+ * sin esta validación el pedido saldría sin VersionId y S3 tomaría la última versión de la clave (en DeleteObject,
+ * dejaría una marca de borrado en vez de borrar la versión). Se rechaza con 400, nunca se trata como inexistente.
+ */
+export function validarVersion(version: string): void {
+  if (typeof version !== "string" || version.trim() === "") {
+    throw new ErrorDeDominio({
+      codigo: "version-invalida",
+      titulo: "Versión de archivo inválida",
+      estado: 400,
+      detalle: "La versión del archivo no puede estar vacía",
+      errores: [{ campo: "version", mensaje: "Obligatoria, no vacía" }],
+    });
+  }
+}
+
+/**
  * Archivos empaquetados que acepta solo el almacén de exportaciones (ADR 0015). Igual que con TIPOS, el tipo
  * declarado no alcanza: el contenido trae la firma del formato en su desplazamiento.
  */
@@ -112,6 +130,13 @@ export function validarFirmaEmpaquetado(tipo: TipoEmpaquetado, inicio: Uint8Arra
  */
 export const PREFIJO_EXPORTACIONES = "exportaciones/";
 
+/**
+ * Prefijo de los anclajes de la cadena de auditoría (ADR 0021, punto 2). Viven en un bucket dedicado, pero el almacén
+ * común igual reserva el prefijo: ningún módulo puede crear por el almacén de evidencias una clave que se confunda con
+ * un anclaje.
+ */
+export const PREFIJO_ANCLAS = "auditoria/anclas/";
+
 const claveDeOtroAlmacen = (clave: string, almacen: string) =>
   new ErrorDeDominio({
     codigo: "clave-de-otro-almacen",
@@ -121,10 +146,12 @@ const claveDeOtroAlmacen = (clave: string, almacen: string) =>
     errores: [{ campo: "clave", mensaje: `El almacén ${almacen} no acepta esta clave` }],
   });
 
-/** Clave del almacén común: válida y fuera de exportaciones/. */
+/** Clave del almacén común: válida y fuera de exportaciones/ y de auditoria/anclas/. */
 export function validarClaveComun(clave: string): void {
   validarClave(clave);
-  if (clave.startsWith(PREFIJO_EXPORTACIONES)) throw claveDeOtroAlmacen(clave, "de evidencias");
+  if (clave.startsWith(PREFIJO_EXPORTACIONES) || clave.startsWith(PREFIJO_ANCLAS)) {
+    throw claveDeOtroAlmacen(clave, "de evidencias");
+  }
 }
 
 /** Clave del almacén de exportaciones: válida y dentro de exportaciones/. */

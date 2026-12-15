@@ -39,6 +39,7 @@ import {
   pedidoInvalido,
   pedidoRespondido,
   type ResultadoDeLaRespuesta,
+  tramoConProgresivasFuturas,
   validarPedidoDeDesafectacion,
   validarRespuestaAlPedido,
 } from "../dominio/desafectacion.ts";
@@ -78,7 +79,8 @@ const describirObra = (o: ObraAdicionalEnCurso) => `${o.obra} (ramal ${o.ramal},
  * `opciones.calendario` (`calendarioAdministrativo` de @crm/plazos con los puentes y asuetos cargados; por omisión,
  * solo los feriados nacionales). Rechaza un pedido inválido o con tramos de más de una línea (`pedido-invalido`, 422), un
  * tramo que no existe (404), que no rige el día del pedido o que ya tiene una baja, aunque rija después del pedido
- * (`tramo-sin-vigencia`, 422), un tramo que comparte km con
+ * (`tramo-sin-vigencia`, 422), uno con progresivas nuevas que rigen después del día del pedido
+ * (`tramo-con-progresivas-futuras`, 422), un tramo que comparte km con
  * una de las obras adicionales en curso informadas (`obra-adicional-en-curso`, 409) y uno que ya tiene otro pedido sin
  * respuesta (`pedido-en-curso`, 409; los tramos se bloquean, así dos pedidos en paralelo no pasan los dos).
  */
@@ -92,10 +94,9 @@ export async function pedirDesafectacion<E>(
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const pedido = validarPedidoDeDesafectacion(entrada, { hoy, calendario: opciones.calendario });
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    const bloqueadas = await bloquearTramosEnOrden(trx, pedido.tramoIds);
     const tramos: VersionDeTramo[] = [];
-    for (const tramoId of pedido.tramoIds) {
-      // Todas las versiones del tramo, bloqueadas: un pedido o una desafectación en paralelo espera.
-      const versiones = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${tramoId}::bigint`, { bloquear: true });
+    for (const [tramoId, versiones] of bloqueadas) {
       if (versiones.length === 0) throw noEncontrado("Tramo", tramoId);
       // Contrato 6.3.1 a 6.3.4: se pide la desafectación de un tramo del alcance. Uno que ya tiene su baja (el
       // Concedente lo desafectó por su cuenta, 6.3.6 y 6.3.7) no se pide, rija la baja antes o después del pedido.
@@ -108,6 +109,21 @@ export async function pedirDesafectacion<E>(
       }
       const vigente = versionALaFecha(versiones, pedido.pedidoEl);
       if (!vigente) throw tramoSinVigencia(`El tramo ${tramoId} no rige el ${pedido.pedidoEl}, día del pedido`);
+      // Contrato 6.3.1 a 6.3.4: el pedido es sobre el tramo tal como rige. Con progresivas nuevas que empiezan después
+      // del día del pedido, la aprobación ya no le podría poner la baja a esa versión y el pedido quedaría trabado.
+      // Con varios cambios futuros encadenados se informa el último: es la fecha desde la que el pedido se acepta.
+      const futura = versiones
+        .filter((v) => v.vigenteDesde > pedido.pedidoEl)
+        .reduce<VersionDeTramo | undefined>(
+          (ultima, v) => (!ultima || v.vigenteDesde > ultima.vigenteDesde ? v : ultima),
+          undefined,
+        );
+      if (futura) {
+        throw tramoConProgresivasFuturas(
+          `El tramo ${tramoId} tiene progresivas nuevas (km ${futura.kmDesde} a ${futura.kmHasta}) que rigen desde el ` +
+            `${futura.vigenteDesde}, después del ${pedido.pedidoEl}, día del pedido: la desafectación se pide desde esa fecha`,
+        );
+      }
       tramos.push(vigente);
     }
     const lineas = [...new Set(tramos.map((t) => t.linea))];
@@ -165,6 +181,49 @@ export async function pedirDesafectacion<E>(
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desafectacionPedida, datos });
     return registrado;
   });
+}
+
+/** Orden ascendente por id numérico (bigint): `"9"` va antes que `"10"`, que como texto irían al revés. */
+const porIdNumerico = (a: string, b: string) => {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * Bloquea las versiones de varios tramos y las devuelve por tramo, en el orden en que se bloquearon: ascendente por id
+ * numérico, sin repetidos (un tramo sin versiones vuelve con la lista vacía). El orden se fija acá, donde se toman los
+ * locks, y no depende de quien llama: dos transacciones que bloquean los mismos tramos los piden en el mismo orden y no
+ * se interbloquean (PostgreSQL, «Explicit Locking», «Deadlocks», 13.3.4). Si se recorrieran tal como llegan, un pedido
+ * con `[A, B]` y otro con `[B, A]` podrían quedar esperándose y terminar en `40P01` (deadlock_detected).
+ */
+export async function bloquearTramosEnOrden(
+  trx: Transaction<Tablas>,
+  tramoIds: readonly string[],
+): Promise<Map<string, VersionDeTramo[]>> {
+  const bloqueadas = new Map<string, VersionDeTramo[]>();
+  for (const tramoId of [...new Set(tramoIds)].sort(porIdNumerico)) {
+    bloqueadas.set(tramoId, await versionesBloqueadas(trx, tramoId));
+  }
+  return bloqueadas;
+}
+
+/**
+ * Todas las versiones del tramo, bloqueadas: un pedido, una desafectación o un cambio de progresivas en paralelo espera.
+ * Si al tomar el lock otra transacción ya había cerrado una versión y creado la siguiente (`cambiarProgresivas`), el
+ * `select ... for update` en READ COMMITTED devuelve la vieja ya cerrada pero no ve la nueva: se vuelve a leer con una
+ * lectura nueva hasta que el conjunto no cambie. Con todas las versiones bloqueadas, nadie puede agregar otra (hay que
+ * bloquear la última para cerrarla), así que la última lectura es la que rige hasta el final de la transacción.
+ */
+async function versionesBloqueadas(trx: Transaction<Tablas>, tramoId: string): Promise<VersionDeTramo[]> {
+  const delTramo = sql<boolean>`t.tramo_id = ${tramoId}::bigint`;
+  let versiones = await leerVersiones(trx, delTramo, { bloquear: true });
+  for (;;) {
+    const releidas = await leerVersiones(trx, delTramo, { bloquear: true });
+    const firma = (vs: VersionDeTramo[]) => vs.map((v) => `${v.versionId}:${v.vigenteHasta}`).join(",");
+    if (firma(releidas) === firma(versiones)) return releidas;
+    versiones = releidas;
+  }
 }
 
 type FilaDePedido = {
@@ -261,7 +320,10 @@ export async function responderPedidoDeDesafectacion<E>(
     // pero la omisión queda explícita en la respuesta, en el evento y en la auditoría.
     const omitidos: TramoOmitidoEnLaAprobacion[] = [];
     if (validada.cambio) {
-      for (const tramoId of antes.tramoIds) {
+      // Los tramos se bloquean todos antes de tocar ninguno, en el orden de `bloquearTramosEnOrden` (contra el
+      // interbloqueo con otro pedido, una desafectación o un cambio de progresivas), y se desafectan en ese orden.
+      const bloqueados = await bloquearTramosEnOrden(trx, antes.tramoIds);
+      for (const tramoId of bloqueados.keys()) {
         const resultado = await desafectarEn(trx, tramoId, validada.cambio, pedidoId, contexto, {
           omitirSiYaNoRige: true,
         });

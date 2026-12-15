@@ -3,7 +3,7 @@ id: T1-220
 titulo: DB: la exportación rechaza una tabla que pisa el manifiesto, no sigue enlaces ni trunca y exige un destino nuevo o vacío
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: [T1-201]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -35,3 +35,9 @@ Seguimientos bajos de la revisión de la PR #222 (T1-201, integrada), sesión de
 
 - Creada por T1-219 (2026-12-02). Humana: cambia la exportación completa de los datos de la concesión (técnico 9.2.6), como T1-183 y T1-201, y el camino que escribe los archivos del paquete con datos reservados. Ninguna automática depende de ella.
 - La exportación de sucesos escribe después `contenidos_de_documentos.json` y reescribe `manifiesto.json` en el mismo `destino` (`modulos/sucesos/src/aplicacion/exportacion.ts`, `escribirContenidos` y `escribirManifiesto`): no lo cambia esta tarea (otro módulo). Si una tabla de sucesos pudiera chocar con esos nombres, es un seguimiento de `modulos/sucesos`.
+- Hecha (2026-12-09). Plan: (1) tests rojos en `plataforma/db/src/exportacion.test.ts` (describe «el paquete no se pisa ni sigue enlaces (T1-220)», esquemas de prueba `paquete` y `enlaces`); (2) código mínimo en `exportacion.ts`; (3) refactor y revisión.
+- `exportacion.ts`: junto al control de `IDENTIFICADOR`, una tabla de `aExportar` cuyo archivo (`archivoDeTabla`) es `ARCHIVO_DE_MANIFIESTO` da `ErrorDeExportacion` nombrando `esquema.tabla`, antes de tocar el disco. No se generalizó a un conjunto de nombres reservados: el paquete de @crm/db solo escribe el manifiesto, y `@crm/db` no tiene `SPEC.md`. `prepararDestino` reemplaza `mkdir(destino, { recursive: true })`: `lstat` sobre `path.resolve(destino)` (sin la barra final, que haría seguir el enlace); si no existe, se crea con las carpetas intermedias; si es un enlace, no es una carpeta o no está vacía, `ErrorDeExportacion`. `crearArchivo` abre cada tabla y el manifiesto con `"wx"` y modo `0o600`, y traduce `EEXIST` a `ErrorDeExportacion`; el `rm` del camino de error de `exportarTabla` solo corre si la apertura tuvo éxito. El comentario de cabecera dice las dos reglas (técnico 9.2.6).
+- Tests (REQ-PLA-011, PostgreSQL real): `manifiesto` en JSON falla sin dejar archivos (exportación completa y filtrada); en CSV se exporta y verifica; un destino con un archivo, un destino que es un archivo y un destino que es un enlace (también con barra final) fallan sin cambiar nada; un destino nuevo con carpetas intermedias funciona; un enlace con el nombre de la segunda tabla, creado mientras se lee la primera, hace fallar la apertura, el archivo de afuera queda intacto y el enlace no se borra; un `manifiesto.json` que aparece durante la exportación no se pisa.
+- Llamadores verificados: el worker (`path.join(<mkdtemp>, "datos", esquema)`, no existe), sucesos y ambiente (`mkdtemp`, vacía) ya cumplen; no hizo falta tocar otro módulo. Un intento que falla a mitad deja en `destino` los archivos de las tablas ya escritas (como antes); reintentar exige otra carpeta.
+- Revisión: esta sesión no tenía herramienta de subagentes, así que la revisión de `revision/SKILL.md` se hizo en el mismo contexto con los roles de revisor de código y de seguridad. Hallazgo corregido: `lstat` con barra final seguía el enlace (se agregó el test). Sin hallazgos críticos ni altos pendientes.
+- `pnpm verificar` en verde (416 archivos, 4175 tests). REQ-PLA-011 sigue `en-curso`: quedan abiertas T1-61, T1-184, T1-192, T1-221 y T1-222.

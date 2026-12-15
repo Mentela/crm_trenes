@@ -1,7 +1,7 @@
 // Integración contra un S3 real (MinIO con bloqueo de objetos en Docker, ver pruebas.ts), nunca un mock.
 // Los objetos quedan en modo compliance y no se pueden borrar: los tests usan un bucket propio, claves nuevas en cada
 // corrida y una retención de 1 día.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -13,8 +13,10 @@ import {
   ListObjectVersionsCommand,
   PutObjectCommand,
   PutObjectRetentionCommand,
+  type S3Client,
+  S3ServiceException,
 } from "@aws-sdk/client-s3";
-import { ErrorDeDominio } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAlmacen, crearClienteS3 } from "./almacen.ts";
 import { configuracionDesdeEntorno } from "./configuracion.ts";
@@ -41,6 +43,14 @@ const corrida = randomUUID();
 const clave = (nombre: string) => `pruebas/${corrida}/${nombre}`;
 const pdf = (texto: string) => new TextEncoder().encode(`%PDF-1.7\n${texto}\n`);
 const UN_DIA = 24 * 60 * 60 * 1000;
+/**
+ * Cuánto puede correrse el reloj del servidor S3 respecto del de este proceso al comparar `modificadoEn`: el
+ * `LastModified` lo pone S3, no el test. Con el MinIO que levanta `levantarS3DePrueba` en Docker son la misma máquina,
+ * pero con Docker Desktop o WSL2 el reloj de la VM puede correrse unos segundos respecto del anfitrión. Con un S3
+ * externo (ARCHIVOS_S3_ENDPOINT) el desfase no tiene cota: si supera este margen, el test falla diciendo que el reloj
+ * de ese S3 está corrido, y no se agranda el margen para que pase.
+ */
+const MARGEN_DEL_RELOJ_DE_S3_MS = 5_000;
 
 /**
  * Cómo rechaza S3 una operación sobre una versión en compliance: AWS responde 403 AccessDenied y MinIO
@@ -231,6 +241,22 @@ describe("leer", () => {
     expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
   });
 
+  // Una versión vacía es un dato roto del llamador, no un archivo que no está: sin la validación, GetObject recibiría
+  // un VersionId vacío.
+  it.each(["", "  "])("REQ-PLA-011: con la versión %j, lanza version-invalida y no lee", async (version) => {
+    const guardado = await almacen.subir({
+      clave: clave(`leer-version-vacia-${version.length}.pdf`),
+      tipo: "application/pdf",
+      contenido: pdf("con versión real"),
+    });
+
+    const error = await errorDe(almacen.leer({ clave: guardado.clave, version }));
+
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+    expect((error as ErrorDeDominio).estado).toBe(400);
+  });
+
   it("un id de versión con formato inválido también es 404", async () => {
     const error = await errorDe(almacen.leer({ clave: clave("no-existe.pdf"), version: "v" }));
     expect((error as ErrorDeDominio).codigo).toBe("no-encontrado");
@@ -268,9 +294,12 @@ describe("leer", () => {
 });
 
 describe("consultar", () => {
-  it("REQ-PLA-008: un archivo recién subido se encuentra por su clave con su versión, su huella, su tipo y su tamaño", async () => {
+  it("REQ-PLA-008: un archivo recién subido se encuentra por su clave con su versión, su huella, su tipo, su tamaño, su retención COMPLIANCE y su fecha de escritura en S3", async () => {
     const contenido = pdf("foto que llegó");
+    // LastModified viene truncado al segundo: el piso es la hora de antes truncada.
+    const antes = Math.floor(Date.now() / 1000) * 1000;
     const guardado = await almacen.subir({ clave: clave("consultar/llego.pdf"), tipo: "application/pdf", contenido });
+    const despues = Date.now();
 
     const consultado = await almacen.consultar(guardado.clave);
 
@@ -280,7 +309,131 @@ describe("consultar", () => {
       huella: guardado.huella,
       tipo: "application/pdf",
       tamano: contenido.length,
+      modoBloqueo: "COMPLIANCE",
+      bloqueadoHasta: guardado.bloqueadoHasta,
+      modificadoEn: expect.any(Date),
     });
+    const modificadoEn = consultado?.modificadoEn.getTime() ?? Number.NaN;
+    expect(
+      modificadoEn >= antes - MARGEN_DEL_RELOJ_DE_S3_MS && modificadoEn <= despues + MARGEN_DEL_RELOJ_DE_S3_MS,
+      `modificadoEn (${consultado?.modificadoEn.toISOString()}) está a más de ${MARGEN_DEL_RELOJ_DE_S3_MS} ms de la ` +
+        `subida (${new Date(antes).toISOString()} a ${new Date(despues).toISOString()}): el reloj del S3 ` +
+        `${process.env.ARCHIVOS_S3_ENDPOINT ? `externo (${process.env.ARCHIVOS_S3_ENDPOINT}) ` : ""}está corrido`,
+    ).toBe(true);
+  });
+
+  it("REQ-PLA-008: un objeto escrito directo en S3 sin retención da modoBloqueo y bloqueadoHasta null, no se confunde con uno bloqueado", async () => {
+    const contenido = pdf("sin retención");
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/sin-retencion.pdf"),
+        Body: contenido,
+        ContentType: "application/pdf",
+        Metadata: { sha256: huellaSha256(contenido) },
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/sin-retencion.pdf"));
+
+    expect(consultado).toMatchObject({
+      huella: huellaSha256(contenido),
+      modoBloqueo: null,
+      bloqueadoHasta: null,
+    });
+    expect(consultado?.modificadoEn).toBeInstanceOf(Date);
+  });
+
+  it("REQ-PLA-008: un objeto escrito directo con retención GOVERNANCE da ese modo y su fecha", async () => {
+    const contenido = pdf("governance");
+    const hasta = new Date(Math.ceil((Date.now() + UN_DIA) / 1000) * 1000);
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/governance.pdf"),
+        Body: contenido,
+        ContentType: "application/pdf",
+        Metadata: { sha256: huellaSha256(contenido) },
+        ChecksumSHA256: createHash("sha256").update(contenido).digest("base64"),
+        ObjectLockMode: "GOVERNANCE",
+        ObjectLockRetainUntilDate: hasta,
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/governance.pdf"));
+
+    expect(consultado).toMatchObject({ modoBloqueo: "GOVERNANCE", bloqueadoHasta: hasta });
+  });
+
+  it("REQ-PLA-008: el tipo es el ContentType que guardó S3, tal cual, aunque no coincida con la extensión", async () => {
+    const contenido = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: clave("consultar/foto.jpg"),
+        Body: contenido,
+        ContentType: "application/octet-stream",
+        Metadata: { sha256: huellaSha256(contenido) },
+      }),
+    );
+
+    const consultado = await almacen.consultar(clave("consultar/foto.jpg"));
+
+    expect(consultado?.tipo).toBe("application/octet-stream");
+  });
+
+  it("REQ-PLA-008: una falla al leer la retención que no es «sin retención» se propaga y no da null", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("consultar/retencion-prohibida.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención sin permiso"),
+    });
+    // Cliente real contra MinIO salvo GetObjectRetention, que responde como S3 a una credencial sin
+    // s3:GetObjectRetention (403 AccessDenied): el root de MinIO no admite quitarse un permiso.
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          throw new S3ServiceException({
+            name: "AccessDenied",
+            $fault: "client",
+            $metadata: { httpStatusCode: 403 },
+            message: "Access Denied.",
+          });
+        }
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "negarRetencion" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).consultar(guardado.clave));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as { name?: string }).name).toBe("AccessDenied");
+    expect((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(403);
+  });
+
+  it("REQ-PLA-008: si la cabecera viene sin LastModified, lanza un error del almacén y no inventa una fecha", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("consultar/sin-fecha.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("sin fecha"),
+    });
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        const resultado = await siguiente(argumentos);
+        if (contexto.commandName === "HeadObjectCommand")
+          delete (resultado.output as { LastModified?: Date }).LastModified;
+        return resultado;
+      },
+      { step: "initialize", name: "quitarLastModified" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).consultar(guardado.clave));
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain("LastModified");
   });
 
   it("REQ-PLA-008: una clave que nunca se subió da null", async () => {
@@ -337,6 +490,290 @@ describe("consultar", () => {
   });
 });
 
+describe("versionesDe", () => {
+  /** Cliente real que anota cada comando que manda: para probar que una clave rechazada no llega a S3. */
+  function clienteQueRegistra(): { cliente: S3Client; comandos: string[] } {
+    const cliente = crearClienteS3(config);
+    const comandos: string[] = [];
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        comandos.push(String(contexto.commandName));
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "registrarComandos" },
+    );
+    return { cliente, comandos };
+  }
+
+  it("REQ-BIE-006: una clave con una sola versión la lista con su VersionId, su LastModified y su retención COMPLIANCE", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-1.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta 1"),
+    });
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({
+      clave: guardado.clave,
+      version: guardado.version,
+      marcaDeBorrado: false,
+      ultima: true,
+      retencion: { estado: "bloqueada", modo: "COMPLIANCE", hasta: guardado.bloqueadoHasta },
+    });
+    expect(versiones[0]?.modificado).toBeInstanceOf(Date);
+  });
+
+  it("REQ-BIE-006: con una marca de borrado encima (DeleteObject directo) aparecen la marca, que es la última, y la versión retenida", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-borrada.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta borrada"),
+    });
+    // Sin VersionId, S3 no borra nada en un bucket versionado: apila una marca de borrado encima (aun en COMPLIANCE).
+    const borrado = await s3.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: guardado.clave }));
+    expect(borrado.DeleteMarker).toBe(true);
+    // Para HeadObject la clave ya «no existe»: es lo que confundía la conciliación del acta (T1-217, T1-299).
+    expect(await almacen.consultar(guardado.clave)).toBeNull();
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(2);
+    const marca = versiones.find((v) => v.marcaDeBorrado);
+    const retenida = versiones.find((v) => !v.marcaDeBorrado);
+    expect(marca).toMatchObject({ clave: guardado.clave, version: borrado.VersionId, ultima: true });
+    // Una marca no tiene contenido ni retención: solo estos campos.
+    expect(Object.keys(marca ?? {}).sort()).toEqual(["clave", "marcaDeBorrado", "modificado", "ultima", "version"]);
+    expect(marca?.modificado).toBeInstanceOf(Date);
+    expect(retenida).toMatchObject({
+      clave: guardado.clave,
+      version: guardado.version,
+      ultima: false,
+      retencion: { estado: "bloqueada", modo: "COMPLIANCE", hasta: guardado.bloqueadoHasta },
+    });
+  });
+
+  it("REQ-BIE-006: una clave que nunca existió da una lista vacía", async () => {
+    expect(await almacen.versionesDe(clave("versiones/nunca-subida.pdf"))).toEqual([]);
+  });
+
+  it("REQ-BIE-006: solo lista la clave exacta, no las que la tienen de prefijo", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/acta-2.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("acta 2"),
+    });
+    await almacen.subir({
+      clave: clave("versiones/acta-2.pdf.firmado"),
+      tipo: "application/pdf",
+      contenido: pdf("otra clave con el mismo prefijo"),
+    });
+
+    const versiones = await almacen.versionesDe(guardado.clave);
+
+    expect(versiones.map((v) => v.clave)).toEqual([guardado.clave]);
+  });
+
+  it("REQ-BIE-006: una versión escrita directo sin retención lo dice, y no se confunde con una bloqueada", async () => {
+    const Key = clave("versiones/sin-retencion.pdf");
+    await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key, Body: pdf("x"), ContentType: "application/pdf" }));
+
+    const versiones = await almacen.versionesDe(Key);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({ marcaDeBorrado: false, retencion: { estado: "sin-retencion" } });
+  });
+
+  it("REQ-BIE-006: sin permiso para leer la retención (403), la versión sale igual y dice que la retención no está disponible", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/retencion-prohibida.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención sin permiso"),
+    });
+    // Cliente real contra MinIO salvo GetObjectRetention, que responde como S3 a una credencial sin
+    // s3:GetObjectRetention (403 AccessDenied): el root de MinIO no admite quitarse un permiso.
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          throw new S3ServiceException({
+            name: "AccessDenied",
+            $fault: "client",
+            $metadata: { httpStatusCode: 403 },
+            message: "Access Denied.",
+          });
+        }
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "negarRetencion" },
+    );
+
+    const versiones = await crearAlmacen(config, undefined, cliente).versionesDe(guardado.clave);
+
+    expect(versiones).toHaveLength(1);
+    expect(versiones[0]).toMatchObject({ version: guardado.version, retencion: { estado: "sin-permiso" } });
+  });
+
+  it("REQ-BIE-006: otra falla al leer la retención (no 403 ni «sin retención») se propaga", async () => {
+    const guardado = await almacen.subir({
+      clave: clave("versiones/retencion-falla.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención con falla"),
+    });
+    const cliente = crearClienteS3(config);
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") throw new Error("se cortó la red");
+        return siguiente(argumentos);
+      },
+      { step: "initialize", name: "fallarRetencion" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(guardado.clave));
+
+    expect((error as Error).message).toBe("se cortó la red");
+  });
+
+  it("REQ-BIE-006: una entrada del listado sin clave es un error y no corta el listado en silencio", async () => {
+    const Key = clave("versiones/sin-clave.pdf");
+    const fecha = new Date("2026-12-15T12:00:00Z");
+    // Cliente que responde el listado como un servidor roto: la primera página, truncada, trae una entrada sin Key;
+    // la segunda, otra versión de la misma clave. Sin el error, esa segunda versión se perdería sin aviso.
+    const cliente = crearClienteS3(config);
+    const pedidos: unknown[] = [];
+    cliente.middlewareStack.add(
+      (siguiente, contexto) => async (argumentos) => {
+        if (contexto.commandName === "GetObjectRetentionCommand") {
+          return { output: { $metadata: {} }, response: {} } as never;
+        }
+        if (contexto.commandName !== "ListObjectVersionsCommand") return siguiente(argumentos);
+        pedidos.push(argumentos.input);
+        const output =
+          pedidos.length === 1
+            ? {
+                IsTruncated: true,
+                NextKeyMarker: Key,
+                NextVersionIdMarker: "zz",
+                Versions: [
+                  { Key, VersionId: "v1", LastModified: fecha, IsLatest: false },
+                  { VersionId: "zz", LastModified: fecha },
+                ],
+              }
+            : { IsTruncated: false, Versions: [{ Key, VersionId: "v2", LastModified: fecha, IsLatest: true }] };
+        return { output: { ...output, $metadata: {} }, response: {} } as never;
+      },
+      { step: "initialize", name: "listadoSinClave" },
+    );
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("sin clave");
+    expect(pedidos).toHaveLength(1);
+  });
+
+  it("REQ-BIE-006: pagina hasta el final y no pierde versiones ni marcas", async () => {
+    const Key = clave("versiones/muchas.pdf");
+    for (let i = 0; i < 3; i++) {
+      await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key, Body: pdf(`v${i}`) }));
+      await s3.send(new DeleteObjectCommand({ Bucket: config.bucket, Key }));
+    }
+    // Claves vecinas con el mismo prefijo: el listado sigue de largo por ellas si no corta.
+    await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key: `${Key}.1`, Body: pdf("vecina") }));
+    const { cliente, comandos } = clienteQueRegistra();
+
+    const versiones = await crearAlmacen(config, undefined, cliente, { versionesPorPagina: 2 }).versionesDe(Key);
+
+    expect(versiones).toHaveLength(6);
+    expect(versiones.filter((v) => v.marcaDeBorrado)).toHaveLength(3);
+    expect(versiones.filter((v) => v.ultima)).toHaveLength(1);
+    expect(new Set(versiones.map((v) => v.version)).size).toBe(6);
+    expect(comandos.filter((c) => c === "ListObjectVersionsCommand").length).toBeGreaterThan(1);
+  });
+
+  it("REQ-BIE-006: se corta con error si el servidor alterna entre dos marcadores, en una cantidad acotada de pedidos", async () => {
+    let pedidos = 0;
+    const Key = clave("versiones/alterna.pdf");
+    const marcadores = [
+      { NextKeyMarker: Key, NextVersionIdMarker: "v1" },
+      { NextKeyMarker: Key, NextVersionIdMarker: "v2" },
+    ];
+    const cliente = {
+      send: async () => {
+        pedidos += 1;
+        if (pedidos > 10) throw new Error("el listado siguió pidiendo páginas");
+        return { IsTruncated: true, ...marcadores[(pedidos - 1) % 2], Versions: [] };
+      },
+    } as unknown as S3Client;
+
+    await expect(crearAlmacen(config, undefined, cliente).versionesDe(Key)).rejects.toThrow(/sin avanzar/);
+    expect(pedidos).toBe(3);
+  });
+
+  it("REQ-BIE-006: con un plazo vencido no manda nada y lanza", async () => {
+    const { cliente, comandos } = clienteQueRegistra();
+    const vencido = AbortSignal.abort(new Error("plazo vencido"));
+
+    await expect(
+      crearAlmacen(config, undefined, cliente).versionesDe(clave("versiones/acta-1.pdf"), { signal: vencido }),
+    ).rejects.toThrow("plazo vencido");
+    expect(comandos).toEqual([]);
+  });
+
+  it("REQ-BIE-006: con un bucket que no existe, lanza un error que lo nombra y no da lista vacía", async () => {
+    const inexistente = `crm-pruebas-no-existe-${corrida.slice(0, 8)}`;
+
+    const error = await errorDe(
+      crearAlmacen({ ...config, bucket: inexistente }).versionesDe(clave("versiones/cualquiera.pdf")),
+    );
+
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(inexistente);
+    expect((error as Error).message).toContain("ARCHIVOS_S3_BUCKET");
+  });
+
+  it("REQ-BIE-006: una clave fuera del almacén común se rechaza sin llamar a S3", async () => {
+    const { cliente, comandos } = clienteQueRegistra();
+    const conRegistro = crearAlmacen(config, undefined, cliente);
+
+    for (const ajena of ["auditoria/anclas/7.json", "exportaciones/2026/completa.zip"]) {
+      const error = await errorDe(conRegistro.versionesDe(ajena));
+      expect((error as ErrorDeDominio).codigo).toBe("clave-de-otro-almacen");
+    }
+    expect(((await errorDe(conRegistro.versionesDe("../fuera.pdf"))) as ErrorDeDominio).codigo).toBe("clave-invalida");
+    expect(comandos).toEqual([]);
+  });
+});
+
+describe("retencionMinimaDesde", () => {
+  it("REQ-PLA-008: da la misma fecha de retención que subir pone en esa hora, redondeada al segundo hacia arriba", async () => {
+    // Aritmética pura, sin subir nada: una fecha fija acá no vence nunca.
+    const ahora = new Date("2026-12-14T10:00:00.250Z");
+    const conReloj = crearAlmacen(config, relojFijo(ahora));
+
+    expect(conReloj.retencionMinimaDesde(ahora)).toEqual(new Date("2026-12-15T10:00:01.000Z"));
+    expect(conReloj.retencionMinimaDesde(new Date("2026-12-14T10:00:00.000Z"))).toEqual(
+      new Date("2026-12-15T10:00:00.000Z"),
+    );
+  });
+
+  it("REQ-PLA-008: subir con el reloj en una hora con milisegundos bloquea hasta retencionMinimaDesde de esa hora, sin depender de la fecha en que corre el test", async () => {
+    // S3 rechaza un retain-until en el pasado: el reloj fijo sale de la hora actual, con 250 ms para probar el redondeo.
+    const ahora = new Date(Math.floor(Date.now() / 1000) * 1000 + 250);
+    const conReloj = crearAlmacen(config, relojFijo(ahora));
+
+    const guardado = await conReloj.subir({
+      clave: clave("retencion-minima.pdf"),
+      tipo: "application/pdf",
+      contenido: pdf("retención mínima"),
+    });
+
+    expect(guardado.bloqueadoHasta).toEqual(conReloj.retencionMinimaDesde(ahora));
+    expect(guardado.bloqueadoHasta?.getTime()).toBe(Math.ceil(ahora.getTime() / 1000) * 1000 + 24 * 60 * 60 * 1000);
+  });
+});
+
 describe("urlFirmada", () => {
   it("REQ-PLA-008: firma una URL de lectura de la versión exacta, que descarga el mismo contenido", async () => {
     const contenido = pdf("plano firmado");
@@ -358,6 +795,13 @@ describe("urlFirmada", () => {
     const respuesta = await fetch(url.replace("plano-2.pdf", "plano.pdf"));
 
     expect(respuesta.status).toBe(403);
+  });
+
+  it.each(["", "  "])("REQ-PLA-011: con la versión %j, lanza version-invalida y no firma", async (version) => {
+    const error = await errorDe(almacen.urlFirmada({ clave: clave("plano.pdf"), version }));
+
+    expect((error as ErrorDeDominio).codigo).toBe("version-invalida");
+    expect((error as ErrorDeDominio).estado).toBe(400);
   });
 
   it.each([0, 3601, 1.5])("rechaza una expiración de %s segundos", async (expiraEnSegundos) => {

@@ -23,6 +23,17 @@ export function indexarAnclajes(anclajes: readonly Anclaje[]): Map<number, strin
   return porSecuencia;
 }
 
+/**
+ * Registros por lote al recorrer la cadena (1000 si no se pasa). Un lote que no es un entero seguro ≥ 1 es un
+ * error de uso y se lanza: con 0 el recorrido no leería nada y la cadena saldría rota sin estarlo; con un negativo
+ * o un decimal la consulta fallaría o haría algo imprevisto (técnico 9.2.5: la verificación tiene que ser confiable).
+ */
+export function loteDe(lote: number | undefined): number {
+  if (lote === undefined) return 1000;
+  if (!Number.isSafeInteger(lote) || lote < 1) throw new Error(`lote inválido: ${String(lote)}`);
+  return lote;
+}
+
 /** Motivo del error si la huella del registro `secuencia` no es la de todos sus anclajes, o `null`. */
 export function contraAnclajes(anclajes: Map<number, string[]>, secuencia: number, huella: string): string | null {
   const publicadas = anclajes.get(secuencia) ?? [];
@@ -47,18 +58,42 @@ export type Fila = {
 /** El registro anterior ya verificado: su huella y su `registrado_en` (null antes del primero). */
 export type Anterior = { huella: string; registradoEn: Date | null };
 
-/** Compara una fila con lo esperado: devuelve el motivo del error o `null` si está bien. */
-export function problemaDe(fila: Fila, esperada: number, anterior: Anterior): string | null {
+/**
+ * Vocabulario cerrado de los problemas de una fila. Lo usa quien tiene que clasificar el problema sin leer el texto
+ * del motivo (`verificarParaTerceros`, T1-256): agregar un código obliga a mapearlo donde se lo clasifica.
+ */
+export type CodigoDeProblema = "repetido" | "faltante" | "enlace" | "tiempo-retrocede" | "contenido-alterado";
+
+/** Compara una fila con lo esperado: devuelve el código y el motivo detallado del error, o `null` si está bien. */
+export function problemaConCodigoDe(
+  fila: Fila,
+  esperada: number,
+  anterior: Anterior,
+): { codigo: CodigoDeProblema; motivo: string } | null {
   const secuencia = Number(fila.secuencia);
-  if (secuencia < esperada) return `el registro ${secuencia} está repetido`;
-  if (secuencia > esperada) return `falta el registro ${esperada}: la cadena salta al ${secuencia}`;
-  if (fila.huella_anterior !== anterior.huella) return "el enlace con el registro anterior no coincide con su huella";
+  if (secuencia < esperada) return { codigo: "repetido", motivo: `el registro ${secuencia} está repetido` };
+  if (secuencia > esperada) {
+    return { codigo: "faltante", motivo: `falta el registro ${esperada}: la cadena salta al ${secuencia}` };
+  }
+  if (fila.huella_anterior !== anterior.huella) {
+    return { codigo: "enlace", motivo: "el enlace con el registro anterior no coincide con su huella" };
+  }
   // Contrato 7.2.9.1 y técnico 9.2.5: el orden de la cadena es el del tiempo (el trigger lo exige desde T0-36).
   if (anterior.registradoEn && fila.registrado_en.getTime() < anterior.registradoEn.getTime()) {
-    return `el registrado_en del registro ${secuencia} retrocede respecto del registro ${secuencia - 1}`;
+    return {
+      codigo: "tiempo-retrocede",
+      motivo: `el registrado_en del registro ${secuencia} retrocede respecto del registro ${secuencia - 1}`,
+    };
   }
-  if (huellaDeRegistro(contenidoDe(fila)) !== fila.huella) return CONTENIDO_ALTERADO;
+  if (huellaDeRegistro(contenidoDe(fila)) !== fila.huella) {
+    return { codigo: "contenido-alterado", motivo: CONTENIDO_ALTERADO };
+  }
   return null;
+}
+
+/** Compara una fila con lo esperado: devuelve el motivo del error o `null` si está bien. */
+export function problemaDe(fila: Fila, esperada: number, anterior: Anterior): string | null {
+  return problemaConCodigoDe(fila, esperada, anterior)?.motivo ?? null;
 }
 
 /** Lo que entra en la huella de una fila, con los nombres de `ContenidoDeRegistro`. */

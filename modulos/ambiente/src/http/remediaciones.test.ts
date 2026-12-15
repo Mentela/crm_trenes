@@ -104,14 +104,14 @@ const planificar = (usuario: Usuario, pasivoDetectadoId: string, cambios: Record
 async function eventos(tipo: string, remediacionId: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>'remediacionId' = ${remediacionId}
-     order by seq`.execute(entorno.db);
+     order by seq`.execute(entorno.dbDuena);
   return rows.map((r) => r.datos);
 }
 
 async function auditados(id: string) {
   const { rows } = await sql<{ accion: string; actor: string; antes: unknown; despues: Record<string, unknown> }>`
     select accion, actor, antes, despues from auditoria.registro
-     where recurso = ${`ambiente.remediacion/${id}`} order by secuencia`.execute(entorno.db);
+     where recurso = ${`ambiente.remediacion/${id}`} order by secuencia`.execute(entorno.dbDuena);
   return rows;
 }
 
@@ -433,7 +433,7 @@ describe("alerta de la fecha comprometida vencida", () => {
     const { rows } = await sql<{ accion: string; actor: string }>`
       select r.accion, r.actor from auditoria.registro r
        where r.recurso like 'ambiente.aviso-remediacion/%' and r.despues->>'remediacionId' = ${vencida.id}`.execute(
-      entorno.db,
+      entorno.dbDuena,
     );
     expect(rows).toEqual([{ accion: "avisar", actor: "sistema:ambiente.remediacion-vencida" }]);
 

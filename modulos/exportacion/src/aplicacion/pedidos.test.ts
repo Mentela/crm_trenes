@@ -26,7 +26,7 @@ const pedir = (usuario: Usuario = USUARIOS.ana) =>
 async function outboxDe(pedidoId: string) {
   const { rows } = await sql<{ tipo: string; version: number; datos: unknown }>`
     select tipo, version, datos from eventos.outbox where datos->>'pedidoId' = ${pedidoId} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows;
 }
@@ -36,6 +36,15 @@ async function auditoriaDe(pedidoId: string) {
     select actor, accion, antes, despues, registrado_en from auditoria.registro
      where recurso = ${`exportacion.pedido/${pedidoId}`} order by secuencia`.execute(entorno.db);
   return rows;
+}
+
+/** Cuántas filas hay en `exportacion.pedidos`, en la auditoría de los pedidos y en el outbox de exportación. */
+async function registrosDePedidos() {
+  const { rows } = await sql<{ pedidos: number; auditoria: number; outbox: number }>`
+    select (select count(*)::int from exportacion.pedidos) as pedidos,
+           (select count(*)::int from auditoria.registro where recurso like 'exportacion.pedido/%') as auditoria,
+           (select count(*)::int from eventos.outbox where tipo = ${TIPO}) as outbox`.execute(entorno.dbDuena);
+  return rows[0];
 }
 
 const estadoEnLaBase = async (id: string) =>
@@ -81,9 +90,18 @@ describe("pedir", () => {
   });
 
   it("REQ-PLA-011: sin motivo o sin decir si incluye los reservados da 422 y no registra nada", async () => {
+    const antes = await registrosDePedidos();
     await expect(pedirExportacion(entorno.dependencias, USUARIOS.ana, { motivo: "  " } as never)).rejects.toMatchObject(
       { codigo: "pedido-invalido", estado: 422 },
     );
+    await expect(
+      pedirExportacion(entorno.dependencias, USUARIOS.ana, { incluyeReservados: true, motivo: "  " }),
+    ).rejects.toMatchObject({ codigo: "pedido-invalido", estado: 422 });
+    await expect(pedirExportacion(entorno.dependencias, USUARIOS.ana, { motivo: MOTIVO })).rejects.toMatchObject({
+      codigo: "pedido-invalido",
+      estado: 422,
+    });
+    expect(await registrosDePedidos()).toEqual(antes);
   });
 });
 
@@ -110,6 +128,31 @@ describe("quién puede (rol administracion, en el caso de uso)", () => {
       await expect(listarPedidos(entorno.dependencias, usuario, {}), usuario.id).rejects.toEqual(prohibido);
     }
     expect(await estadoEnLaBase(pedido.id)).toBe("pedido");
+  });
+});
+
+describe("sub fuera de formato (T1-192)", () => {
+  // Migración 0003: pedido_por y resuelto_por son el `sub` recortado, en minúsculas, con ^[a-z0-9][a-z0-9._:@-]*$ y a
+  // lo sumo 255 caracteres. Uno que no lo cumple no llega a la base (donde el `check` daría 500): 403 en el caso de uso.
+  const fueraDeFormato = ["U-Beto", " u-beto", "u-beto ", "u beto", "u/beto", "u-beto!", `u-${"b".repeat(254)}`];
+
+  it("REQ-PLA-011: pedir, aprobar y rechazar con un sub con mayúsculas, espacios, caracteres fuera del patrón o de más de 255 caracteres dan 403 sin registrar, auditar ni publicar nada", async () => {
+    const pedido = await pedir();
+    const antes = await registrosDePedidos();
+    for (const id of fueraDeFormato) {
+      const usuario = { ...USUARIOS.beto, id };
+      const fuera = expect.objectContaining({ codigo: "usuario-fuera-de-formato", estado: 403 });
+      await expect(pedir(usuario), id).rejects.toEqual(fuera);
+      await expect(aprobarPedido(entorno.dependencias, usuario, pedido.id), id).rejects.toEqual(fuera);
+      await expect(
+        rechazarPedido(entorno.dependencias, usuario, pedido.id, { motivo: "No corresponde" }),
+        id,
+      ).rejects.toEqual(fuera);
+    }
+    expect(await registrosDePedidos()).toEqual(antes);
+    expect(await estadoEnLaBase(pedido.id)).toBe("pedido");
+    expect(await outboxDe(pedido.id)).toEqual([]);
+    expect((await auditoriaDe(pedido.id)).map((r) => r.accion)).toEqual(["pedir"]);
   });
 });
 
@@ -209,7 +252,7 @@ describe("aprobar", () => {
          create trigger falla_inyectada before insert on auditoria.registro
            for each row execute function public.falla_inyectada();`,
       )
-      .execute(entorno.db);
+      .execute(entorno.dbDuena);
     try {
       await expect(aprobarPedido(entorno.dependencias, USUARIOS.beto, pedido.id)).rejects.toThrow(
         "falla inyectada en la auditoría",
@@ -217,7 +260,7 @@ describe("aprobar", () => {
     } finally {
       await sql
         .raw("drop trigger falla_inyectada on auditoria.registro; drop function public.falla_inyectada();")
-        .execute(entorno.db);
+        .execute(entorno.dbDuena);
     }
     expect(await estadoEnLaBase(pedido.id)).toBe("pedido");
     expect(await outboxDe(pedido.id)).toEqual([]);

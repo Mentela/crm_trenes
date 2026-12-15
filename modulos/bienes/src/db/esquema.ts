@@ -9,6 +9,10 @@ type Fija<T> = ColumnType<T, T, never>;
  * encuentra que el archivo no llegó (no ocupa la huella ni el tope).
  */
 export type EstadoDeFoto = "pendiente" | "guardada" | "fallida";
+/** T1-217: el PDF del acta del inventario inicial o la constancia de envío de una comunicación de su huella. */
+export type TipoDePdfDelActa = "acta" | "constancia-de-envio";
+/** T1-217: `pendiente` hasta que la transacción del acta la asienta o la conciliación la marca. */
+export type EstadoDeIntencionDePdf = "pendiente" | "asentada" | "huerfana" | "fallida";
 type Instante = ColumnType<Date, Date | string, Date | string>;
 /** Se escribe solo en el alta (puede faltar) y nunca en un UPDATE: el origen en los anexos (REQ-BIE-002). */
 type DelAlta<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -174,6 +178,11 @@ export type TablasDeBienes = {
     tamano: ColumnType<string | null, number, never>;
     /** `pendiente` (la intención de carga) hasta que el almacén guarda el archivo; después, `guardada` o `fallida`. */
     estado: ColumnType<EstadoDeFoto, EstadoDeFoto | undefined, EstadoDeFoto>;
+    /**
+     * T1-204: el último intento de carga. Nace igual a `registrada_en` y el reintento de una pendiente lo adelanta; la
+     * conciliación cuenta la antigüedad desde acá.
+     */
+    intentada_en: ColumnType<Date | string, Date | string | undefined, Date | string>;
   };
   /** REQ-BIE-006: el inventario inicial del Acta de TdP, uno por empresa y línea. No cambia ni se borra. */
   "bienes.inventarios_iniciales": {
@@ -231,6 +240,24 @@ export type TablasDeBienes = {
     auditoria_secuencia: ColumnType<string, number, never>;
     auditoria_huella: Fija<string>;
   };
+  /**
+   * T1-217 (REQ-BIE-006; ADR 0002): la intención de cada PDF del acta y de sus comunicaciones, registrada antes de
+   * subirlo. Nace `pendiente`; su único cambio es pasar a `asentada`, `huerfana` o `fallida` (trigger).
+   */
+  "bienes.intenciones_de_pdf_del_acta": {
+    id: Fija<string>;
+    inventario_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    tipo: Fija<TipoDePdfDelActa>;
+    documento_id: Fija<string>;
+    archivo_clave: Fija<string>;
+    huella: Fija<string>;
+    tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDeIntencionDePdf, EstadoDeIntencionDePdf | undefined, EstadoDeIntencionDePdf>;
+  };
   /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
   "bienes.reclamos_de_la_ac": {
     id: Fija<string>;
@@ -248,5 +275,53 @@ export type TablasDeBienes = {
     registrado_en: Fija<Date | string>;
     actualizado_por: string;
     actualizado_en: Instante;
+  };
+  /**
+   * REQ-BIE-007 (T1-175; ADR 0017, A + D): el acta de constatación de la AC de un reclamo, con su PDF, el estado que
+   * figura en ella y la constancia de quién constató según el acta. Una por reclamo; su huella no se repite.
+   */
+  "bienes.constataciones_de_reclamo": {
+    id: Fija<string>;
+    reclamo_id: Fija<string>;
+    estado_constatado: Fija<string>;
+    constato_nombre: Fija<string>;
+    constato_cargo: Fija<string>;
+    fecha_de_constatacion: Fija<string>;
+    archivo_clave: Fija<string>;
+    archivo_version: Fija<string>;
+    archivo_huella: Fija<string>;
+    archivo_tamano: ColumnType<string, number, never>;
+    cargada_por: Fija<string>;
+    cargada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-007 (T1-175): la confirmación del escudo por una persona distinta de quien cargó el acta. */
+  "bienes.confirmaciones_de_constatacion": {
+    id: Fija<string>;
+    constatacion_id: Fija<string>;
+    reclamo_id: Fija<string>;
+    confirmada_por: Fija<string>;
+    confirmada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
+  /** REQ-BIE-007 (T1-175; contrato 34.3): cada comunicación fehaciente de la huella del acta de constatación. */
+  "bienes.comunicaciones_de_constatacion": {
+    id: Fija<string>;
+    constatacion_id: Fija<string>;
+    reclamo_id: Fija<string>;
+    medio: Fija<string>;
+    destinatarios: Fija<string[]>;
+    fecha_de_envio: Fija<string>;
+    huella_del_acta: Fija<string>;
+    constancia_clave: Fija<string>;
+    constancia_version: Fija<string>;
+    constancia_huella: Fija<string>;
+    constancia_tamano: ColumnType<string, number, never>;
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
   };
 };

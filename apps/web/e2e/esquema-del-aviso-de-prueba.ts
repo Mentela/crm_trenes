@@ -11,6 +11,12 @@
 // real, y el error de validación sale normalizado como lo hace `normalizar` de `apps/api/src/app.ts`: `campo` es el
 // `instancePath` o, si falta una propiedad obligatoria, su nombre (`params.missingProperty`), y el 400 lleva el título
 // `TITULO_DEL_400` («Solicitud inválida», `TITULOS_4XX[400]` de la real).
+//
+// Lo mismo para el cuerpo de la lectura de los datos reservados (`POST /sucesos/:id/datos-reservados/lecturas`;
+// REQ-SUC-024; Ley 25.326): `ESQUEMA_DE_LA_LECTURA` es la réplica de `pedidoDeLectura`
+// (`modulos/sucesos/src/http/esquemasDeDatosReservados.ts`) y `validarLectura` la aplica con las mismas opciones, así
+// un `motivo` numérico se convierte en texto, uno de más de 2000 caracteres da 400 y una propiedad extra se descarta,
+// como en la real (T1-245). El mismo test lo compara con el esquema que registra la ruta real.
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { ErrorDeCampo } from "./once-datos-de-prueba.ts";
 
@@ -153,14 +159,37 @@ export const ESQUEMA_DEL_ALTA = {
   },
 } as const;
 
+/**
+ * `MOTIVO_MAXIMO` del dominio del módulo: el caso de uso lo aplica (422) y el esquema solo lo nombra en la descripción;
+ * el esquema corta en 2000 (400).
+ */
+const MOTIVO_MAXIMO = 500;
+
+/** Réplica de `pedidoDeLectura` (`modulos/sucesos/src/http/esquemasDeDatosReservados.ts`), con su misma descripción. */
+export const ESQUEMA_DE_LA_LECTURA = {
+  type: "object",
+  required: ["motivo"],
+  additionalProperties: false,
+  properties: {
+    motivo: {
+      type: "string",
+      maxLength: 2000,
+      description: `Para qué se leen (Ley 25.326). Obligatorio, hasta ${MOTIVO_MAXIMO} caracteres sin los espacios de los bordes; queda en la auditoría`,
+    },
+  },
+} as const;
+
 /** El título del 400 de validación en la API real (`TITULOS_4XX[400]` de `apps/api/src/app.ts`). */
 export const TITULO_DEL_400 = "Solicitud inválida";
 
 /** El cuerpo como lo recibe el caso de uso (coercionado y sin lo no declarado), o el error de validación (400). */
 export type AltaValidada = { cuerpo: unknown } | { errores: ErrorDeCampo[] };
 
-/** Un Fastify con sus opciones por omisión y una sola ruta que valida el alta y devuelve el cuerpo ya validado. */
-async function crearValidador(): Promise<FastifyInstance> {
+/** Lo mismo para la lectura de los datos reservados. */
+export type LecturaValidada = { cuerpo: { motivo: string } } | { errores: ErrorDeCampo[] };
+
+/** Un Fastify con sus opciones por omisión y una sola ruta que valida con el esquema y devuelve el cuerpo validado. */
+async function crearValidador(esquema: object): Promise<FastifyInstance> {
   const app = Fastify();
   app.setErrorHandler((error: FastifyError, _request, reply) => {
     if (!error.validation) return reply.status(500).send({ error: error.message });
@@ -171,16 +200,20 @@ async function crearValidador(): Promise<FastifyInstance> {
     }));
     return reply.status(400).send({ errores });
   });
-  app.post("/", { schema: { body: ESQUEMA_DEL_ALTA } }, async (request) => ({ cuerpo: request.body }));
+  app.post("/", { schema: { body: esquema } }, async (request) => ({ cuerpo: request.body }));
   await app.ready();
   return app;
 }
 
-let validador: Promise<FastifyInstance> | undefined;
+const validadores = new Map<object, Promise<FastifyInstance>>();
 
-/** Valida el cuerpo del alta con el esquema de la API real y las opciones de Ajv de Fastify. */
-export async function validarAlta(cuerpo: unknown): Promise<AltaValidada> {
-  validador ??= crearValidador();
+/** Valida el cuerpo con el esquema dado y las opciones de Ajv de Fastify; `nombre` solo aparece en un error interno. */
+async function validar(esquema: object, nombre: string, cuerpo: unknown): Promise<AltaValidada> {
+  let validador = validadores.get(esquema);
+  if (!validador) {
+    validador = crearValidador(esquema);
+    validadores.set(esquema, validador);
+  }
   const r = await (await validador).inject({
     method: "POST",
     url: "/",
@@ -190,5 +223,15 @@ export async function validarAlta(cuerpo: unknown): Promise<AltaValidada> {
   const respuesta = r.json() as { cuerpo?: unknown; errores?: ErrorDeCampo[]; error?: string };
   if (r.statusCode === 200) return { cuerpo: respuesta.cuerpo };
   if (r.statusCode === 400 && respuesta.errores) return { errores: respuesta.errores };
-  throw new Error(`El validador del alta respondió ${r.statusCode}: ${respuesta.error ?? r.body}`);
+  throw new Error(`El validador ${nombre} respondió ${r.statusCode}: ${respuesta.error ?? r.body}`);
+}
+
+/** Valida el cuerpo del alta con el esquema de la API real y las opciones de Ajv de Fastify. */
+export function validarAlta(cuerpo: unknown): Promise<AltaValidada> {
+  return validar(ESQUEMA_DEL_ALTA, "del alta", cuerpo);
+}
+
+/** Valida el pedido de lectura de los datos reservados como la ruta real (`pedidoDeLectura`). */
+export function validarLectura(cuerpo: unknown): Promise<LecturaValidada> {
+  return validar(ESQUEMA_DE_LA_LECTURA, "de la lectura", cuerpo) as Promise<LecturaValidada>;
 }

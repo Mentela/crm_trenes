@@ -49,12 +49,19 @@ describe("RelojDePlazo compacto: la leyenda no desborda su columna", () => {
     expect(leyenda.textContent).toBe("restan · por vencer");
     expect(getComputedStyle(leyenda).whiteSpace).toBe("normal");
     // Si una palabra sola no entra (texto al 200 %), se corta dentro de la columna en vez de salirse.
-    expect(getComputedStyle(leyenda).overflowWrap).toBe("anywhere");
+    expect(getComputedStyle(leyenda).overflowWrap).toBe("break-word");
   });
 
-  it("la cifra del reloj compacto sigue en un renglón: solo la leyenda reflota", () => {
+  it("la cifra del reloj compacto parte entre grupos, nunca entre el número y su unidad", () => {
     const { cifra } = reloj("Hecho relevante a la CNRT", true);
+    const tiempo = cifra.querySelector("time");
+    if (!tiempo) throw new Error("la cifra no tiene <time>");
+    // Los grupos son ítems de una caja flexible que baja de renglón; adentro de cada uno no se parte.
+    expect(getComputedStyle(tiempo).display).toBe("flex");
+    expect(getComputedStyle(tiempo).flexWrap).toBe("wrap");
     expect(getComputedStyle(cifra).whiteSpace).toBe("nowrap");
+    // «3 h» es un solo grupo: sin corte adentro.
+    expect(tiempo.querySelectorAll(".reloj__corte")).toHaveLength(0);
   });
 
   it("el reloj normal no cambia: su leyenda sigue en un renglón, como la cifra", () => {

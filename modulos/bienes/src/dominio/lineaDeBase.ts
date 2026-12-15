@@ -10,7 +10,14 @@
 // años desde la TdP el concesionario conserva las condiciones iniciales de los bienes y solo se le sanciona lo que
 // modifique las condiciones relevadas en los inventarios de inicio. El inventario inicial es la línea de base legal.
 import { ErrorDeDominio } from "@crm/nucleo";
-import { type ErrorDeCampo, ESTADOS_DE_BIEN, type EstadoDeBien, esEstadoDeBien, fechaValida } from "./bienes.ts";
+import {
+  aFechaArgentina,
+  type ErrorDeCampo,
+  ESTADOS_DE_BIEN,
+  type EstadoDeBien,
+  esEstadoDeBien,
+  fechaValida,
+} from "./bienes.ts";
 import type { Existencia } from "./relevamiento.ts";
 
 /** Contrato 5.4.2: las tres partes del Acta de TdP y del inventario que la acompaña (lo firman fuera del sistema). */
@@ -74,13 +81,22 @@ export const ANIOS_DE_LA_LINEA_DE_BASE = 2;
  * febrero y el aniversario no es bisiesto, el 1 de marzo (interpretación: validar con el asesor).
  */
 export function finDeLaLineaDeBase(fechaDelActa: string): string {
-  const [anio, mes, dia] = fechaDelActa.split("-").map(Number) as [number, number, number];
+  const acta = aFechaArgentina(fechaDelActa) ?? fechaDelActa;
+  const [anio, mes, dia] = acta.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(anio + ANIOS_DE_LA_LINEA_DE_BASE, mes - 1, dia)).toISOString().slice(0, 10);
 }
 
-/** Si una fecha cae en los 2 años desde la TdP: desde el día del acta, inclusive, hasta el aniversario, exclusive. */
-export const dentroDeLaLineaDeBase = (fechaDelActa: string, fecha: string): boolean =>
-  fecha >= fechaDelActa && fecha < finDeLaLineaDeBase(fechaDelActa);
+/**
+ * Si una fecha cae en los 2 años desde la TdP: desde el día del acta, inclusive, hasta el aniversario, exclusive
+ * (contrato 9.6.7). Las dos fechas se llevan antes a fecha argentina AAAA-MM-DD (T1-168): comparadas como texto, una
+ * fecha con hora caería del lado equivocado del borde. Una fecha inválida no cae adentro.
+ */
+export function dentroDeLaLineaDeBase(fechaDelActa: string, fecha: string): boolean {
+  const acta = aFechaArgentina(fechaDelActa);
+  const dia = aFechaArgentina(fecha);
+  if (acta === null || dia === null) return false;
+  return dia >= acta && dia < finDeLaLineaDeBase(acta);
+}
 
 /** Cómo estaba un bien en el inventario inicial congelado: su existencia relevada y su estado. */
 export type EstadoInicial = { existencia: Existencia; estado: EstadoDeBien | null };
@@ -101,14 +117,25 @@ export type ComparacionConElInicio = {
 
 /**
  * Compara el estado actual de un bien con el del inventario inicial (REQ-BIE-007): solo un estado peor es «deterioro
- * respecto del inicio». Un bien que ya faltaba al inicio no puede estar peor que como se recibió. Sin el estado de uno
- * de los dos lados no hay comparación: no se marca deterioro, pero tampoco hay escudo (ver `calificarReclamo`).
+ * respecto del inicio». Un bien que ya faltaba al inicio y sigue faltando (sin estado) no puede estar peor que como se
+ * recibió; si aparece con un estado, no hay con qué compararlo. Sin el estado de uno de los dos lados no hay
+ * comparación: no se marca deterioro, pero tampoco hay escudo (ver `calificarReclamo`).
  */
 export function compararConElInicio(inicial: EstadoInicial, actual: EstadoDeBien | null): ComparacionConElInicio {
-  if (inicial.existencia === "faltante") return { comparable: true, deterioro: false };
+  // Contrato 9.6.7: el escudo cubre «las condiciones relevadas en los inventarios de inicio». Un bien que faltaba y sigue
+  // sin estado conserva la condición relevada; si aparece con un estado (cargado o constatado por la AC), no hay estado
+  // inicial con qué compararlo (T1-168; como un bien sin estado inicial, decisión del 2026-12-01).
+  if (inicial.existencia === "faltante") return { comparable: actual === null, deterioro: false };
   if (inicial.estado === null || actual === null) return { comparable: false, deterioro: false };
   return { comparable: true, deterioro: gravedad(actual) > gravedad(inicial.estado) };
 }
+
+/**
+ * En qué se apoya el estado constatado de un reclamo (ADR 0017, A; T1-175): el acta de constatación de la AC adjunta,
+ * con la huella SHA-256 de su PDF, y si ya la confirmó una persona distinta de quien la cargó. Sin respaldo, el estado
+ * constatado (si vino) es solo lo que declaró quien cargó el reclamo.
+ */
+export type RespaldoDeLaConstatacion = { huellaDelActa: string; confirmada: boolean };
 
 /** La cita que acompaña la calificación de un reclamo en la línea de base. */
 export const CITA_DEL_9_6_7 =
@@ -129,7 +156,7 @@ export type EvaluacionDeReclamo = {
   calificacion: CalificacionDeReclamo;
   /**
    * Solo `true` cuando el contrato 9.6.7 lo deja fuera de sanción: dentro de los 2 años, sin deterioro y con el estado
-   * constatado por la AC.
+   * constatado por la AC en el acta de constatación adjunta y confirmada por otra persona (ADR 0017; T1-175).
    */
   noSancionable: boolean;
   /** La cita del 9.6.7 cuando el reclamo cae en la línea de base; `null` si no. */
@@ -148,20 +175,45 @@ export type EvaluacionDeReclamo = {
  * (interpretación conservadora, validar con el asesor). Sin constatación de la AC, el maestro alcanza para marcar el
  * deterioro que el concesionario mismo cargó, pero no para dar el escudo: el reclamo queda «pendiente de constatación»
  * (decisión de Lorenzo del 2026-12-01, opción A de la revisión de la PR #173).
+ *
+ * ADR 0017 (A + D; T1-175): el escudo pide, además, el `respaldo` del estado constatado: el acta de constatación de la
+ * AC adjunta con la huella de su PDF y confirmada por una persona distinta de quien la cargó. Un estado constatado sin
+ * acta (lo que declara quien carga el reclamo) o con el acta sin confirmar deja el reclamo «pendiente de constatación»;
+ * igual cuenta para marcar un deterioro, porque va contra quien lo declara.
+ *
+ * Revisión de la PR #248 (T1-175; decisión por delegación del 2026-12-09): con el acta adjunta, el estado `declarado` en
+ * el alta del reclamo sigue contando para el deterioro. El estado que califica es el peor entre el del acta y el
+ * declarado: un acta que carga el concesionario y confirma un colega no borra un deterioro que ya se declaró.
  */
 export function calificarReclamo(datos: {
   fecha: string;
   lineaDeBase: { fechaDelActa: string; inicial: EstadoInicial } | null;
   actual: EstadoDeBien | null;
   constatado?: EstadoDeBien | null;
+  respaldo?: RespaldoDeLaConstatacion | null;
+  /** El estado constatado declarado en el alta del reclamo, cuando `constatado` es el del acta adjunta. */
+  declarado?: EstadoDeBien | null;
 }): EvaluacionDeReclamo {
-  const { fecha, lineaDeBase } = datos;
+  const { lineaDeBase } = datos;
+  // T1-168: la fecha del reclamo se compara como fecha argentina AAAA-MM-DD.
+  const fecha = aFechaArgentina(datos.fecha) ?? datos.fecha;
   const constatado = datos.constatado ?? null;
-  const actual = peor(datos.actual, constatado);
+  const respaldo = datos.respaldo ?? null;
+  // Contrato 9.6.7 (revisión de la PR #248): el declarado en el alta solo cuenta junto al acta (sin acta, `constatado`
+  // ya es el declarado) y el peor de los dos es el que califica.
+  const declarado = respaldo === null ? null : (datos.declarado ?? null);
+  const actual = peor(peor(datos.actual, constatado), declarado);
+  // ADR 0017 (A): el detalle dice en qué se apoya el estado constatado y no afirma una constatación que el sistema no
+  // comprobó (quién constató lo verifica una persona mirando el PDF).
+  const enElMaestro = `en el maestro: ${datos.actual ?? "sin estado"}`;
   const origen =
     constatado === null
-      ? " (sin estado constatado por la AC: es el estado cargado en el maestro por el concesionario)"
-      : ` (constatado por la AC: ${constatado}; en el maestro: ${datos.actual ?? "sin estado"})`;
+      ? " (sin estado constatado por la AC ni acta de constatación: es el estado cargado en el maestro por el concesionario)"
+      : respaldo === null
+        ? ` (estado constatado declarado sin acta de constatación: ${constatado}; ${enElMaestro})`
+        : ` (estado que figura en el acta de constatación adjunta (huella ${respaldo.huellaDelActa})` +
+          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}: ${constatado}; ` +
+          `${declarado === null ? "" : `declarado en el alta del reclamo: ${declarado}; `}${enElMaestro})`;
   if (lineaDeBase === null) {
     return {
       calificacion: "sin_linea_de_base",
@@ -183,6 +235,16 @@ export function calificarReclamo(datos: {
   const { comparable, deterioro } = compararConElInicio(lineaDeBase.inicial, actual);
   const inicial =
     lineaDeBase.inicial.existencia === "faltante" ? "faltante" : (lineaDeBase.inicial.estado ?? "sin estado");
+  if (!comparable && lineaDeBase.inicial.existencia === "faltante") {
+    return {
+      calificacion: "sin_linea_de_base",
+      noSancionable: false,
+      cita: null,
+      detalle:
+        `El bien estaba faltante en el inventario inicial y al ${fecha} tiene estado ${actual}${origen}: no hay estado ` +
+        "inicial con qué compararlo, el escudo del 9.6.7 cubre solo las condiciones relevadas",
+    };
+  }
   if (!comparable) {
     return {
       calificacion: "sin_linea_de_base",
@@ -201,15 +263,24 @@ export function calificarReclamo(datos: {
   }
   // Contrato 9.6.7 y anexo IV 5 (regla general): el escudo protege «las condiciones relevadas en los inventarios de
   // inicio»; que no se modificaron lo dice la AC, no el estado que carga el concesionario. Sin su constatación, el reclamo
-  // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01).
-  if (constatado === null) {
+  // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01). ADR 0017 (A + D; T1-175): la
+  // constatación es el acta de la AC adjunta con su huella, confirmada por una persona distinta de quien la cargó; un
+  // estado constatado sin acta, o el acta sin confirmar, no dan el escudo.
+  if (constatado === null || respaldo === null || !respaldo.confirmada) {
+    const falta =
+      constatado === null
+        ? "el escudo del 9.6.7 pide el estado constatado por la AC, con su acta de constatación adjunta"
+        : respaldo === null
+          ? "el escudo del 9.6.7 pide el acta de constatación de la AC adjunta con su huella (sin acta de constatación)"
+          : `el acta de constatación está adjunta (huella ${respaldo.huellaDelActa}) y falta que la confirme una ` +
+            "persona distinta de quien la cargó";
     return {
       calificacion: "pendiente_de_constatacion",
       noSancionable: false,
       cita: CITA_DEL_9_6_7,
       detalle:
         `Pendiente de constatación: sin deterioro según el maestro (${inicial} en el inventario inicial, ` +
-        `${actual ?? "sin estado"} al ${fecha})${origen}; el escudo del 9.6.7 pide el estado constatado por la AC`,
+        `${actual ?? "sin estado"} al ${fecha})${origen}; ${falta}`,
     };
   }
   return {
@@ -245,9 +316,10 @@ export type EntradaDeReclamo = {
  */
 export function validarReclamo(entrada: EntradaDeReclamo, hoy: string): DatosDeReclamo {
   const errores: ErrorDeCampo[] = [];
-  const fecha = entrada.fecha ?? null;
-  if (fecha === null || !fechaValida(fecha) || fecha > hoy) {
-    errores.push({ campo: "fecha", mensaje: "Fecha AAAA-MM-DD del reclamo, no futura" });
+  // T1-168: se guarda la fecha argentina; una fecha con hora pasa al día argentino antes de medir si es futura.
+  const fecha = entrada.fecha === null || entrada.fecha === undefined ? null : aFechaArgentina(entrada.fecha.trim());
+  if (fecha === null || fecha > hoy) {
+    errores.push({ campo: "fecha", mensaje: "Fecha AAAA-MM-DD (o con hora) del reclamo, no futura" });
   }
   const referencia = texto(entrada.referencia);
   if (referencia === null || referencia.length > 300) {

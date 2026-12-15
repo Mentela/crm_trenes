@@ -7,7 +7,9 @@
 // con el rol `datos_reservados`, el motivo y una entrada de auditoría por ocupación leída. Sin el rol, el informe no se
 // genera (403). El informe guardado no la lleva: vive solo en `bienes.ocupantes`, y el documento para el Concedente la
 // vuelve a leer por la misma función. En los dos casos se piden solo las ocupaciones de los bienes del informe, de su
-// empresa (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133).
+// empresa (Ley 25.326, art. 4: datos adecuados y no excesivos; T1-133). Se autoriza por el informe y sus bienes, no por
+// la ocupación: el ocupante de un bien que cambió de línea antes del cierre (su ocupación sigue con la línea vieja)
+// entra igual al informe de la línea nueva (contrato 6.1.2 iii; T1-199).
 //
 // Contrato 6.3.5 (T1-133): el cierre fija cada bien con la línea y la clase que tenía al cerrar
 // (`bienes.bienes_de_informe_conjunto`): la observación lo busca por el bien, así que cambiarlo de línea o de clase no
@@ -110,10 +112,17 @@ export async function armarContenido(trx: Trx, empresa: string, linea: string): 
   });
 }
 
-/** Lo que el informe pide leer de los ocupantes: su empresa, su línea, sus bienes y sus ocupaciones (T1-133). */
-const delInforme = (informe: { empresaId: string; linea: string }, bienes: readonly BienDelInformeCerrado[]) => ({
+/**
+ * Lo que el informe pide leer de los ocupantes: su empresa, su línea, sus bienes y sus ocupaciones (T1-133). Cerrado,
+ * también su id: los bienes son los que llevó al cierre, aunque después cambien de línea (T1-199).
+ */
+const delInforme = (
+  informe: { id?: string; empresaId: string; linea: string },
+  bienes: readonly BienDelInformeCerrado[],
+) => ({
   empresa: informe.empresaId,
   linea: informe.linea,
+  ...(informe.id ? { informeId: informe.id } : {}),
   bienIds: bienes.map((b) => b.bienId),
   ocupacionIds: bienes.flatMap((b) => b.ocupaciones.map((o) => o.id)),
 });

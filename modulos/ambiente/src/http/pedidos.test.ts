@@ -77,14 +77,16 @@ const nuevoPedido = (cambios: Record<string, unknown> = {}) => ({
 
 async function auditados(recurso: string) {
   const { rows } = await sql<{ accion: string; actor: string }>`
-    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(entorno.db);
+    select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
+    entorno.dbDuena,
+  );
   return rows;
 }
 
 async function eventos(tipo: string, id: string) {
   const { rows } = await sql<{ datos: Record<string, unknown> }>`
     select datos from eventos.outbox where tipo = ${tipo} and datos->>'pedidoId' = ${id} order by seq`.execute(
-    entorno.db,
+    entorno.dbDuena,
   );
   return rows.map((r) => r.datos);
 }
@@ -252,14 +254,15 @@ describe("pedidos de información de la AC", () => {
       descripcion: "Otra vez",
     });
     expect(repetido.statusCode).toBe(409);
-    // Vinculado, no cambia ni se borra: la base lo rechaza.
+    // Vinculado, no cambia ni se borra: la base lo rechaza. Con la dueña, para probar el disparador de inalterabilidad
+    // y no la falta de privilegio de crm_app (que no tiene DELETE en la tabla: lo prueba `src/db/`).
     await expect(
       sql`update ambiente.documentos_pedido_informacion set descripcion = 'otra' where pedido_id = ${pedido.id}`.execute(
-        entorno.db,
+        entorno.dbDuena,
       ),
     ).rejects.toThrow();
     await expect(
-      sql`delete from ambiente.documentos_pedido_informacion where pedido_id = ${pedido.id}`.execute(entorno.db),
+      sql`delete from ambiente.documentos_pedido_informacion where pedido_id = ${pedido.id}`.execute(entorno.dbDuena),
     ).rejects.toThrow(/no admite DELETE/);
   });
 

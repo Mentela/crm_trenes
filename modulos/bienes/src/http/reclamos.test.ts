@@ -2,19 +2,26 @@
 // 26.2.6) contra PostgreSQL real (ADR 0006), con `fastify.inject`: dentro de los 2 años desde la TdP, sobre un bien sin
 // deterioro respecto del inventario inicial congelado, el reclamo queda no sancionable con la cita del 9.6.7.
 // Autorización por recurso (contrato 7.2.10.2): la empresa del usuario, el alcance sobre el bien y sobre la ubicación
-// nueva al editar, el listado filtrado en SQL y 404 para lo ajeno. Auditoría y outbox.
+// nueva al editar, el listado filtrado en SQL y 404 para lo ajeno. Auditoría y outbox. T1-175 (ADR 0017, A + D): el
+// escudo del 9.6.7 pide el acta de constatación de la AC adjunta con su huella y confirmada por otra persona, así que el
+// entorno lleva el almacén real de `@crm/archivos/pruebas`.
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
+let almacen: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 
 beforeAll(async () => {
-  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00");
+  almacen = await levantarAlmacenDePrueba();
+  entorno = await prepararEntorno("2027-03-10T12:00:00-03:00", { almacen: almacen.almacen });
 });
 
-afterAll(() => entorno?.cerrar());
+afterAll(async () => {
+  await entorno?.cerrar();
+  await almacen?.detener();
+});
 
 const DIA = 24 * 60 * 60 * 1000;
 const INVENTARIO = "/bienes/inventario";
@@ -78,6 +85,27 @@ async function reclamoCreado(bienId: string, cambios: Record<string, unknown> = 
   return respuesta.json();
 }
 
+let actas = 0;
+
+/**
+ * T1-175 (ADR 0017, A + D): adjunta el acta de constatación de la AC (un PDF distinto cada vez) con el estado que figura
+ * en ella, la carga el concesionario y la confirma otra persona (su colega). Devuelve el reclamo confirmado.
+ */
+async function conActaConfirmada(reclamoId: string, estadoConstatado: string, fechaDeConstatacion: string) {
+  const pdf = Buffer.from(`%PDF-1.7\nActa de constatación CNRT N.º ${++actas}\n%%EOF\n`).toString("base64");
+  const adjunta = await pedir(USUARIOS.concesionario, "POST", `${RECLAMOS}/${reclamoId}/constatacion`, {
+    estadoConstatado,
+    constatadaPor: { nombre: "Ana Pérez", cargo: "Inspectora de la CNRT" },
+    fechaDeConstatacion,
+    archivo: { tipo: "application/pdf", contenido: pdf },
+  });
+  expect(adjunta.statusCode, adjunta.body).toBe(201);
+  expect(adjunta.json().evaluacion.calificacion).not.toBe("no_sancionable");
+  const confirmada = await pedir(USUARIOS.colega, "POST", `${RECLAMOS}/${reclamoId}/constatacion/confirmacion`);
+  expect(confirmada.statusCode, confirmada.body).toBe(201);
+  return confirmada.json();
+}
+
 describe("reclamos de la AC en la línea de base de Belgrano", () => {
   let estacion: string;
   let galpon: string;
@@ -113,9 +141,12 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
   });
 
   it("REQ-BIE-007: un reclamo de la AC dentro de los 2 años sobre un bien sin deterioro queda no sancionable con la cita del 9.6.7", async () => {
-    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta. La AC constata el estado (sin él, el
-    // reclamo queda pendiente de constatación: opción A de la revisión de la PR #173).
-    const creado = await reclamoCreado(estacion, { empresaId: "otra-concesionaria", estadoConstatado: "regular" });
+    // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta. T1-175 (ADR 0017, A + D): el estado
+    // constatado del alta no alcanza (pendiente de constatación); el escudo pide el acta de constatación de la AC
+    // adjunta con su huella y el estado que figura en ella, confirmada por otra persona.
+    const alta = await reclamoCreado(estacion, { empresaId: "otra-concesionaria", estadoConstatado: "regular" });
+    expect(alta.evaluacion).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
+    const creado = await conActaConfirmada(alta.id, "regular", "2027-03-10");
     expect(creado).toMatchObject({
       bienId: estacion,
       empresaId: "concesionaria",
@@ -132,6 +163,12 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
         fechaDelActa: "2027-03-10",
         inicial: { existencia: "verificada", estado: "regular" },
         estadoAlReclamo: "regular",
+        constatacion: { apoyo: "acta_confirmada", huellaDelActa: creado.constatacion.archivo.huella },
+      },
+      constatacion: {
+        estadoConstatado: "regular",
+        cargadaPor: "usuario:u-concesionario",
+        confirmacion: { confirmadaPor: "usuario:u-colega" },
       },
     });
     const leido = await pedir(USUARIOS.cnrt, "GET", `${RECLAMOS}/${creado.id}`);
@@ -141,11 +178,29 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
     const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
       select datos from eventos.outbox where tipo = 'bienes.reclamo-registrado'`.execute(entorno.dbAdmin);
     expect(eventos).toEqual([
+      {
+        datos: expect.objectContaining({
+          reclamoId: creado.id,
+          calificacion: "pendiente_de_constatacion",
+          ramal: "c3",
+        }),
+      },
+    ]);
+    const { rows: confirmados } = await sql<{ datos: Record<string, unknown> }>`
+      select datos from eventos.outbox where tipo = 'bienes.constatacion-del-reclamo-confirmada'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(confirmados).toEqual([
       { datos: expect.objectContaining({ reclamoId: creado.id, calificacion: "no_sancionable", ramal: "c3" }) },
     ]);
     const { rows: auditoria } = await sql<{ accion: string }>`
-      select accion from auditoria.registro where recurso = ${`bienes.reclamo/${creado.id}`}`.execute(entorno.dbAdmin);
-    expect(auditoria).toEqual([{ accion: "crear" }]);
+      select accion from auditoria.registro where recurso = ${`bienes.reclamo/${creado.id}`}
+       order by secuencia`.execute(entorno.dbAdmin);
+    expect(auditoria).toEqual([
+      { accion: "crear" },
+      { accion: "adjuntar-constatacion" },
+      { accion: "confirmar-constatacion" },
+    ]);
   });
 
   it("REQ-BIE-007: con deterioro respecto del inicio el reclamo no queda no sancionable; antes del deterioro, sí", async () => {
@@ -162,7 +217,9 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
       inicial: { estado: "bueno" },
       estadoAlReclamo: "malo",
     });
-    expect((await reclamoCreado(galpon, { fecha: "2027-03-10", estadoConstatado: "bueno" })).evaluacion).toMatchObject({
+    // T1-175: el escudo, con el acta de constatación adjunta y confirmada por otra persona.
+    const antesDelDeterioro = await reclamoCreado(galpon, { fecha: "2027-03-10" });
+    expect((await conActaConfirmada(antesDelDeterioro.id, "bueno", "2027-03-10")).evaluacion).toMatchObject({
       calificacion: "no_sancionable",
       estadoAlReclamo: "bueno",
     });
@@ -272,9 +329,9 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
 
   it("REQ-BIE-007: pasados los 2 años desde la TdP el reclamo queda fuera de la línea de base", async () => {
     entorno.reloj.avanzar(735 * DIA); // 2029-03-16
-    expect(
-      (await reclamoCreado(estacion, { fecha: "2029-03-09", estadoConstatado: "regular" })).evaluacion,
-    ).toMatchObject({
+    // T1-175: el escudo, con el acta de constatación adjunta y confirmada por otra persona.
+    const ultimoDia = await reclamoCreado(estacion, { fecha: "2029-03-09" });
+    expect((await conActaConfirmada(ultimoDia.id, "regular", "2029-03-09")).evaluacion).toMatchObject({
       calificacion: "no_sancionable",
     });
     expect((await reclamoCreado(estacion, { fecha: "2029-03-10" })).evaluacion).toMatchObject({

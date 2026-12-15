@@ -3,7 +3,7 @@
 // `@crm/red`; la app de Fastify con identidad, OpenAPI y el plugin del módulo, como la arma `apps/api`. `ConsultasDeRed` es una implementación en memoria de la interfaz (ADR 0009 §2): el dueño
 // prueba la suya contra la base.
 import path from "node:path";
-import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -24,6 +24,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { DependenciasDeBienes } from "./aplicacion/index.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { crearPluginDeBienes } from "./http/index.ts";
+import type { S3Directo } from "./s3Directo.test-utils.ts";
 
 const usuario = (id: string, empresa: string, roles: Usuario["roles"], alcance: Usuario["alcance"]): Usuario => ({
   id,
@@ -115,6 +116,15 @@ export const USUARIOS = {
     lineas: SIN_RESTRICCION,
     ramales: SIN_RESTRICCION,
   }),
+  /**
+   * T1-175: un usuario de la concesionaria con el rol operador (acceso abierto), que escribe sobre sus bienes como el
+   * concesionario y el subcontratista: también carga reclamos de la AC.
+   */
+  operadorDeLaConcesionaria: usuario("u-operador-propio", "concesionaria", ["operador"], {
+    empresas: ["concesionaria"],
+    lineas: SIN_RESTRICCION,
+    ramales: SIN_RESTRICCION,
+  }),
 } as const;
 
 /**
@@ -202,8 +212,14 @@ function situacionDePrueba(tramo: TramoDePrueba, situacion: SituacionDeTramo): S
 
 export type Entorno = {
   base: BaseDePrueba;
+  /** Conexión de la aplicación (crm_app): la del plugin y los casos de uso, como en `apps/api` (ADR 0011). */
   db: Kysely<TablasDeBienes>;
-  /** El mismo Kysely, para inspeccionar auditoría y outbox. */
+  /**
+   * Conexión de la dueña de la base (el rol administrador de `DATABASE_URL`). La aplicación nunca la usa: siembra lo
+   * que la aplicación no escribe (las líneas y los ramales de la red, que escribe su módulo y crm_app solo lee) e
+   * inspecciona lo que no puede leer (el outbox, donde crm_app solo inserta) o, para no depender de lo que la
+   * aplicación lee, la auditoría.
+   */
   dbAdmin: Kysely<TablasDeBienes>;
   dependencias: DependenciasDeBienes;
   reloj: ReturnType<typeof relojFijo>;
@@ -231,31 +247,47 @@ function normalizar(error: unknown): unknown {
 
 /**
  * T1-135: un almacén con bloqueo de objetos sobre el MinIO real de `@crm/archivos/pruebas` (ADR 0006: nunca mocks),
- * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos.
+ * con un bucket propio de la corrida. `detener` borra el contenedor y sus objetos. `directo`: el endpoint, las
+ * credenciales y el bucket, para escribir en el S3 salteando `subir` (T1-206, `s3Directo.test-utils.ts`).
  */
-export async function levantarAlmacenDePrueba(): Promise<{ almacen: Almacen; detener(): Promise<void> }> {
+export async function levantarAlmacenDePrueba(): Promise<{
+  almacen: AlmacenS3;
+  directo: S3Directo;
+  detener(): Promise<void>;
+}> {
   const s3 = await levantarS3DePrueba();
+  const directo: S3Directo = {
+    endpoint: s3.endpoint,
+    accessKeyId: s3.accessKeyId,
+    secretAccessKey: s3.secretAccessKey,
+    bucket: "crm-pruebas-bienes",
+  };
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
       ARCHIVOS_S3_ENDPOINT: s3.endpoint,
       ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
       ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
-      ARCHIVOS_S3_BUCKET: "crm-pruebas-bienes",
+      ARCHIVOS_S3_BUCKET: directo.bucket,
       ARCHIVOS_RETENCION_DIAS: "1",
     }),
   );
   await almacen.prepararBucket();
-  return { almacen, detener: () => s3.detener() };
+  return { almacen, directo, detener: () => s3.detener() };
 }
 
 /**
  * `inicio`: la hora del reloj fijo con que arranca el entorno (los tests lo avanzan para crear versiones). `tramos`: la
  * red de mentira, si el test necesita otra (por omisión, `TRAMOS`). `almacen` y `tamanoMaximoDeArchivo`: los del
- * módulo (T1-135); sin almacén, cargar fotos da 503.
+ * módulo (T1-135); sin almacén, cargar fotos da 503. `maximoDeObservacionesPorBien`: el tope del módulo (T1-204).
  */
 export async function prepararEntorno(
   inicio = "2027-03-01T12:00:00-03:00",
-  opciones: { tramos?: readonly TramoDePrueba[]; almacen?: Almacen; tamanoMaximoDeArchivo?: number } = {},
+  opciones: {
+    tramos?: readonly TramoDePrueba[];
+    almacen?: Almacen;
+    tamanoMaximoDeArchivo?: number;
+    maximoDeObservacionesPorBien?: number;
+  } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
   const raiz = path.resolve(import.meta.dirname, "../../..");
@@ -271,10 +303,10 @@ export async function prepararEntorno(
     await darDeAltaRamal(trx, { id: "c14", linea: "belgrano", nombre: "Ramal C-14" });
     await darDeAltaRamal(trx, { id: "u1", linea: "urquiza", nombre: "Ramal U-1" });
   });
-  // Como los demás módulos: los esquemas de la plataforma (red, auditoría, eventos) todavía no otorgan nada a crm_app,
-  // así que la app de los tests usa la conexión con privilegios. Lo que crm_app puede en `bienes` lo prueba
-  // `db/migraciones.test.ts`.
-  const db = dbAdmin;
+  // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
+  // credencial, así un privilegio que falte en `bienes`, `red`, `auditoria` o `eventos` falla acá y no en producción.
+  // La red y la inspección del outbox y la auditoría siguen con `dbAdmin` (la dueña).
+  const db = crearDb<TablasDeBienes>(base.poolApp);
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
@@ -284,6 +316,9 @@ export async function prepararEntorno(
     reloj,
     ...(opciones.almacen ? { almacen: opciones.almacen } : {}),
     ...(opciones.tamanoMaximoDeArchivo ? { tamanoMaximoDeArchivo: opciones.tamanoMaximoDeArchivo } : {}),
+    ...(opciones.maximoDeObservacionesPorBien
+      ? { maximoDeObservacionesPorBien: opciones.maximoDeObservacionesPorBien }
+      : {}),
   };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();

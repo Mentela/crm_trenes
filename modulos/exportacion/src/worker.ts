@@ -6,27 +6,45 @@
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
-import { vencerPedidos } from "./aplicacion/avance.ts";
+import {
+  fallarPedidosSinTerminar,
+  SIN_TRABAJOS_EN_LA_COLA,
+  type TrabajosDeExportacion,
+  validarTrabajosDeExportacion,
+  vencerPedidos,
+} from "./aplicacion/avance.ts";
 import type { TablasDeExportacion } from "./db/esquema.ts";
+import { TIEMPO_MAXIMO_EN_CURSO_MS, validarTiempoMaximoEnCurso } from "./dominio/avance.ts";
 
 // Avance del pedido por el trabajo, siempre con `crm_app` y por la capa de aplicación (ADR 0015 y 0016).
 export {
   ACTOR_DEL_TRABAJO,
   type BaseDelPedido,
   cargarPedidoParaExportar,
+  fallarPedidoSinTerminar,
+  fallarPedidosSinTerminar,
+  type IntentoLeido,
   marcarEnCurso,
   marcarFallido,
   marcarListo,
   marcarVencido,
   type OpcionesDelAvance,
   type PedidoParaExportar,
+  SIN_TRABAJOS_EN_LA_COLA,
+  type TrabajosDeExportacion,
   vencerPedidos,
 } from "./aplicacion/avance.ts";
 export {
   type ArchivoListo,
   type EntradaDeArchivoListo,
+  ESTADOS_DEL_TRABAJO,
+  type EstadoDelTrabajo,
   MOTIVO_ARCHIVO_NO_DISPONIBLE,
+  MOTIVO_EN_CURSO_SIN_TERMINAR,
   PedidoNoExportable,
+  TIEMPO_MAXIMO_EN_CURSO_MS,
+  TIEMPO_MINIMO_EN_CURSO_MS,
+  TIEMPO_TOPE_EN_CURSO_MS,
 } from "./dominio/avance.ts";
 
 /**
@@ -45,18 +63,37 @@ export type TareaDeExportacion = {
 /**
  * `exportacion.vencer-pedidos`, diaria (03:17, en la zona horaria por omisión del worker): pasa a `vencido` los pedidos
  * `listo` con `vence_el <= ahora`, uno por transacción auditada, para que un pedido vencido no quede `listo` aunque
- * nadie intente descargarlo (ADR 0016). El reloj se inyecta en los tests.
+ * nadie intente descargarlo (ADR 0016). Después pasa a `fallido` los `en-curso` cuyo último intento es anterior a
+ * `ahora - tiempoMaximoEnCursoMs` (T1-222: el proceso murió en el último intento), con `MOTIVO_EN_CURSO_SIN_TERMINAR`.
+ * El tiempo máximo es por omisión 24 h (`TIEMPO_MAXIMO_EN_CURSO_MS`); uno menor que 13 h (`TIEMPO_MINIMO_EN_CURSO_MS`: un
+ * intento, la espera al siguiente con jitter y un trabajo de otro pedido en la cola) o mayor que 30 días (`TIEMPO_TOPE_EN_CURSO_MS`) se rechaza al
+ * armar la tarea, no en cada corrida. El reloj se inyecta en los tests.
+ *
+ * El puerto `trabajos` es obligatorio (T1-263): el barrido no falla un pedido cuyo trabajo `exportacion.completa` sigue
+ * en la cola o corriendo. Una tarea sin él no se arma (`puerto-de-trabajos-faltante`).
  */
-export function crearTareaDeVencimiento(opciones: { reloj?: Reloj } = {}): TareaDeExportacion {
+export function crearTareaDeVencimiento(opciones: {
+  trabajos: TrabajosDeExportacion;
+  reloj?: Reloj;
+  tiempoMaximoEnCursoMs?: number;
+}): TareaDeExportacion {
+  const tiempoMaximoMs = validarTiempoMaximoEnCurso(opciones?.tiempoMaximoEnCursoMs ?? TIEMPO_MAXIMO_EN_CURSO_MS);
+  const trabajos = validarTrabajosDeExportacion(opciones?.trabajos);
+  const reloj = opciones.reloj ? { reloj: opciones.reloj } : {};
   return {
     nombre: "exportacion.vencer-pedidos",
     cron: "17 3 * * *",
     async manejar({ db, senal }) {
-      await vencerPedidos(db as unknown as Kysely<TablasDeExportacion>, { senal, ...opciones });
+      const base = db as unknown as Kysely<TablasDeExportacion>;
+      await vencerPedidos(base, { senal, ...reloj });
+      await fallarPedidosSinTerminar(base, { senal, tiempoMaximoMs, trabajos, ...reloj });
     },
   };
 }
 
 export const suscriptores: readonly Suscriptor[] = [];
 
-export const tareas: readonly TareaDeExportacion[] = [crearTareaDeVencimiento()];
+// Transitorio (T1-263): la composición todavía registra esta tarea con el puerto «sin trabajo», que reproduce el
+// comportamiento de antes, así `apps/worker` no cambia. T1-267 la arma con el adaptador de pg-boss; hasta entonces el
+// barrido sigue sin protección frente a la espera en cola.
+export const tareas: readonly TareaDeExportacion[] = [crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA })];

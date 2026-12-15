@@ -184,6 +184,9 @@ describe("esquema bienes", () => {
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
+      // T1-217: la intención de cada PDF del acta es de la línea, como el acta.
+      { table_name: "intenciones_de_pdf_del_acta", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "intenciones_de_pdf_del_acta", column_name: "linea", is_nullable: "NO" },
       // T1-77: el inventario inicial es de toda la línea, como el informe conjunto del que sale.
       { table_name: "inventarios_iniciales", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "inventarios_iniciales", column_name: "linea", is_nullable: "NO" },
@@ -434,6 +437,65 @@ describe("informe conjunto y observaciones (T1-76)", () => {
       { id: fob(22), estado: "pendiente" },
     ]);
   });
+
+  it("REQ-BIE-005: una foto nace con su último intento en el registro y, pendiente, solo lo adelanta sin cambiar nada más (T1-204)", async () => {
+    const f = "f".repeat(64);
+    await foto(30, f);
+    const marcas = async (n: number) =>
+      (
+        await base.poolApp.query(
+          "select registrada_en, intentada_en, estado from bienes.fotos_de_observacion where id = $1",
+          [fob(n)],
+        )
+      ).rows[0];
+    const alNacer = await marcas(30);
+    expect(alNacer.intentada_en).toEqual(alNacer.registrada_en);
+    // No nace con otro intento que el de su registro.
+    await expect(
+      base.pool.query(
+        `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+           registrada_por, registrada_en, intentada_en, archivo_clave, tipo, tamano)
+         values ($1, $2, 'concesionaria', $3, 'a.jpg', 'Ana', now(), 'usuario:u', now(), now() + interval '1 hour',
+           'bienes/f/31.jpg', 'image/jpeg', 10)`,
+        [fob(31), obs(1), "9".repeat(64)],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    const cambiar = (n: number, cambios: string) =>
+      base.poolApp.query(`update bienes.fotos_de_observacion set ${cambios} where id = $1`, [fob(n)]);
+    // El reintento adelanta el intento; nunca lo atrasa ni cambia otra cosa a la vez.
+    await expect(cambiar(30, "intentada_en = intentada_en - interval '1 minute'")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      cambiar(30, "intentada_en = intentada_en + interval '1 minute', nombre = 'otra.jpg'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      cambiar(
+        30,
+        "intentada_en = intentada_en + interval '1 minute', registrada_en = registrada_en + interval '1 minute'",
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await cambiar(30, "intentada_en = intentada_en + interval '10 minutes'");
+    const reintentada = await marcas(30);
+    expect(reintentada.registrada_en).toEqual(alNacer.registrada_en);
+    expect(reintentada.intentada_en.getTime() - alNacer.registrada_en.getTime()).toBe(10 * 60 * 1000);
+    // Al guardarse o fallar, el intento queda como estaba; una guardada ya no lo cambia.
+    await expect(
+      cambiar(30, "estado = 'guardada', archivo_version = 'v1', intentada_en = intentada_en + interval '1 minute'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await cambiar(30, "estado = 'guardada', archivo_version = 'v1'");
+    await expect(cambiar(30, "intentada_en = intentada_en + interval '1 minute'")).rejects.toMatchObject({
+      code: "42501",
+    });
+
+    // La conciliación busca las pendientes por la antigüedad de su último intento.
+    const { rows } = await base.pool.query(
+      "select indexdef from pg_indexes where schemaname = 'bienes' and indexname = 'fotos_de_observacion_pendientes'",
+    );
+    expect(rows[0]?.indexdef).toContain("(empresa_id, intentada_en)");
+    expect(rows[0]?.indexdef).toContain("WHERE (estado = 'pendiente'::text)");
+  });
 });
 
 describe("inventario inicial y reclamos de la AC (T1-77)", () => {
@@ -590,6 +652,63 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     ).rejects.toMatchObject({ code: "42501" });
   });
 
+  it("REQ-BIE-006: la intención de un PDF del acta nace pendiente, solo pasa a asentada, huerfana o fallida, una por clave, y no se borra", async () => {
+    const ipa = (n: number) => `ipa_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const intencion = (n: number, opciones: { tipo?: string; documento?: string; estado?: string } = {}) =>
+      base.poolApp.query(
+        `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+           archivo_clave, huella, tamano, registrada_por, registrada_en${opciones.estado ? ", estado" : ""})
+         values ($1, $2, 'concesionaria', 'urquiza', $3, $4, $5, $6, 10, 'usuario:u', now()
+           ${opciones.estado ? ", $7" : ""})`,
+        [
+          ipa(n),
+          bii(1),
+          opciones.tipo ?? "acta",
+          opciones.documento ?? aii(10 + n),
+          `bienes/intencion-${n}.pdf`,
+          huella("a"),
+          ...(opciones.estado ? [opciones.estado] : []),
+        ],
+      );
+    await expect(intencion(1, { estado: "asentada" })).rejects.toMatchObject({ code: "23514" });
+    await expect(intencion(1, { tipo: "constancia-de-envio" })).rejects.toMatchObject({ code: "23514" });
+    await expect(intencion(1, { tipo: "otro" })).rejects.toMatchObject({ code: "23514" });
+    for (const n of [1, 2, 3]) await intencion(n);
+    await intencion(4, { tipo: "constancia-de-envio", documento: chi(14) });
+    await expect(
+      base.poolApp.query(
+        `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+           archivo_clave, huella, tamano, registrada_por, registrada_en)
+         values ($1, $2, 'concesionaria', 'urquiza', 'acta', $3, 'bienes/intencion-1.pdf', $4, 10, 'usuario:u', now())`,
+        [ipa(5), bii(1), aii(15), huella("a")],
+      ),
+    ).rejects.toMatchObject({ code: "23505" });
+    const marcar = (n: number, estado: string) =>
+      base.poolApp.query("update bienes.intenciones_de_pdf_del_acta set estado = $2 where id = $1", [ipa(n), estado]);
+    await marcar(1, "asentada");
+    await marcar(2, "huerfana");
+    await marcar(3, "fallida");
+    // Las tres son finales, y nada más cambia.
+    await expect(marcar(1, "huerfana")).rejects.toMatchObject({ code: "42501" });
+    await expect(marcar(2, "pendiente")).rejects.toMatchObject({ code: "42501" });
+    await expect(marcar(4, "pendiente")).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      base.poolApp.query(
+        "update bienes.intenciones_de_pdf_del_acta set estado = 'asentada', huella = $2 where id = $1",
+        [ipa(4), huella("b")],
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.pool.query("truncate bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+      code: "42501",
+    });
+  });
+
   it("REQ-BIE-007: un reclamo es de la empresa de su bien, la empresa no cambia y no se borra", async () => {
     await expect(reclamo(2, "otra")).rejects.toMatchObject({ code: "23503" });
     await reclamo(1);
@@ -622,6 +741,75 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
       base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(4), id(72)]),
     ).rejects.toMatchObject({ code: "42501" });
     await base.poolApp.query("update bienes.reclamos_de_la_ac set descripcion = 'Rieles' where id = $1", [rac(4)]);
+  });
+
+  it("REQ-BIE-007: un acta de constatación por reclamo con huella única entre reclamos, que confirma otra persona y que no cambia ni se borra; con ella el reclamo no cambia de bien", async () => {
+    const cra = (n: number) => `cra_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const ccr = (n: number) => `ccr_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const constatacion = (n: number, reclamoN: number, huellaDelActa: string, pool = base.pool) =>
+      pool.query(
+        `insert into bienes.constataciones_de_reclamo (id, reclamo_id, estado_constatado, constato_nombre,
+           constato_cargo, fecha_de_constatacion, archivo_clave, archivo_version, archivo_huella, archivo_tamano,
+           cargada_por, cargada_en, auditoria_secuencia, auditoria_huella)
+         values ($1, $2, 'regular', 'Ana Pérez', 'Inspectora', '2027-08-01', 'bienes/constatacion.pdf', 'v1', $3, 10,
+           'usuario:carga', now(), 4, $4)`,
+        [cra(n), rac(reclamoN), huellaDelActa, huella("e")],
+      );
+    const confirmacion = (n: number, constatacionN: number, reclamoN: number, por: string, pool = base.pool) =>
+      pool.query(
+        `insert into bienes.confirmaciones_de_constatacion (id, constatacion_id, reclamo_id, confirmada_por,
+           confirmada_en, auditoria_secuencia, auditoria_huella)
+         values ($1, $2, $3, $4, now(), 5, $5)`,
+        [ccr(n), cra(constatacionN), rac(reclamoN), por, huella("f")],
+      );
+    await reclamo(5);
+    await reclamo(6);
+    // Los reclamos cargados sin acta siguen sin ella: la migración no inventa actas.
+    const { rows: sinActa } = await base.pool.query("select count(*)::int as n from bienes.constataciones_de_reclamo");
+    expect(sinActa).toEqual([{ n: 0 }]);
+    await expect(constatacion(9, 5, "no es una huella")).rejects.toMatchObject({ code: "23514" });
+    await constatacion(1, 5, huella("1"), base.poolApp);
+    // Una por reclamo, y la misma huella no respalda otro reclamo.
+    await expect(constatacion(2, 5, huella("2"))).rejects.toMatchObject({ code: "23505" });
+    await expect(constatacion(3, 6, huella("1"))).rejects.toMatchObject({ code: "23505" });
+    // Revisión de la PR #248: la huella es única por empresa; en un reclamo de otra empresa, la misma acta se acepta.
+    await bien(73, "otra");
+    await base.pool.query(
+      `insert into bienes.reclamos_de_la_ac (id, bien_id, empresa_id, linea, ramal, fecha, referencia, descripcion,
+         registrado_por, registrado_en, actualizado_por, actualizado_en)
+       values ($1, $2, 'otra', 'belgrano', 'c3', '2027-08-01', 'Nota CNRT 7', 'Durmientes', 'usuario:u', now(),
+         'usuario:u', now())`,
+      [rac(7), id(73)],
+    );
+    await constatacion(4, 7, huella("1"), base.poolApp);
+    // Confirma otra persona, y la confirmación es de la constatación de ese reclamo.
+    await expect(confirmacion(1, 1, 5, "usuario:carga", base.poolApp)).rejects.toMatchObject({ code: "42501" });
+    await expect(confirmacion(1, 1, 6, "usuario:otra")).rejects.toMatchObject({ code: "23514" });
+    await confirmacion(1, 1, 5, "usuario:otra", base.poolApp);
+    await expect(confirmacion(2, 1, 5, "usuario:tercera")).rejects.toMatchObject({ code: "23505" });
+    // Con filas, ni el dueño las cambia ni las borra; en las tres, ni `TRUNCATE` ni la aplicación borrando.
+    for (const tabla of ["constataciones_de_reclamo", "confirmaciones_de_constatacion"]) {
+      await expect(base.pool.query(`update bienes.${tabla} set reclamo_id = reclamo_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(base.pool.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`update bienes.${tabla} set reclamo_id = reclamo_id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+    for (const tabla of [
+      "constataciones_de_reclamo",
+      "confirmaciones_de_constatacion",
+      "comunicaciones_de_constatacion",
+    ]) {
+      await expect(base.pool.query(`truncate bienes.${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from bienes.${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    }
+    // Con el acta, el reclamo no cambia de bien.
+    await expect(
+      base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(5), id(72)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await base.poolApp.query("update bienes.reclamos_de_la_ac set bien_id = $2 where id = $1", [rac(6), id(72)]);
   });
 });
 

@@ -11,8 +11,8 @@
 //
 // Lo que entra en COMPLIANCE no se borra: antes de subir nada, el inventario se busca con la empresa del usuario, se
 // exige escribir sobre su empresa y línea, y el archivo se valida (solo PDF, hasta el tamaño máximo de las cargas).
-import { type Almacen, huellaSha256, validarArchivo, validarClaveComun } from "@crm/archivos";
-import { auditar, comprobarRegistro, type RegistroDeAuditoria } from "@crm/auditoria";
+import { validarClaveComun } from "@crm/archivos";
+import { auditar, historialDelModulo, type PaginaDelHistorial } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Recurso, type Usuario } from "@crm/identidad";
@@ -33,14 +33,29 @@ import {
   validarComunicacion,
   validarConstancias,
 } from "../dominio/actaDelInventario.ts";
-import { type ErrorDeCampo, fechaArgentina } from "../dominio/bienes.ts";
-import { huellaDeContenido, jsonCanonico } from "../dominio/huella.ts";
+import { fechaArgentina } from "../dominio/bienes.ts";
+import { huellaDeContenido } from "../dominio/huella.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
 import { type Db, instante, type Trx } from "./comun.ts";
-import { tamanoMaximoDe } from "./fotos.ts";
+import {
+  type ArchivoGuardadoDelActa,
+  almacenDeLasActas,
+  contraElAlmacen,
+  contraElRegistro as contraElRegistroDe,
+  incompleto,
+  type PdfNuevo,
+  type RegistroEncadenado,
+  subirPdf,
+  validarPdf,
+} from "./evidencias.ts";
+import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
+
+export type { ArchivoGuardadoDelActa, PdfNuevo, RegistroEncadenado } from "./evidencias.ts";
 
 export const TIPO_DEL_INVENTARIO = "InventarioInicial";
-export const recursoDeInventario = (id: string) => `bienes.inventario-inicial/${id}`;
+/** El tipo con que se audita el inventario: el recurso es `bienes.inventario-inicial/<id>`. */
+const TIPO_EN_LA_AUDITORIA = "inventario-inicial";
+export const recursoDeInventario = (id: string) => `bienes.${TIPO_EN_LA_AUDITORIA}/${id}`;
 export const recursoDelInventario = (inventario: { id?: string; empresaId: string; linea: string }): Recurso => ({
   tipo: TIPO_DEL_INVENTARIO,
   ...(inventario.id ? { id: inventario.id } : {}),
@@ -48,21 +63,12 @@ export const recursoDelInventario = (inventario: { id?: string; empresaId: strin
   linea: inventario.linea,
 });
 
-/** El acta y la constancia de envío: solo PDF (el almacén acepta también JPEG y PNG). */
-const PDF = "application/pdf";
-
 /** Acciones con que se encadenan en la auditoría el congelamiento, la carga del acta y cada comunicación. */
 export const ACCIONES_ENCADENADAS = {
   congelar: "congelar",
   cargarActa: "cargar-acta",
   comunicarHuella: "comunicar-huella",
 } as const;
-
-/** Un archivo en el almacén: clave, versión, SHA-256 y tamaño en bytes. */
-export type ArchivoGuardadoDelActa = { clave: string; version: string; huella: string; tamano: number };
-
-/** El registro de la auditoría que encadena un paso: lo que devolvió `auditar`. */
-export type RegistroEncadenado = { secuencia: number; huella: string };
 
 /** El acta firmada fuera del sistema, cargada con su PDF y la constancia de quién firmó según el acta. */
 export type ActaDelInventario = {
@@ -91,8 +97,12 @@ export type ComunicacionDeLaHuella = {
   registro: RegistroEncadenado;
 };
 
-/** Un PDF tal como llega: tipo y bytes (nulo si no vino o no se pudo leer). */
-export type PdfNuevo = { tipo?: string | null; contenido?: Uint8Array | null };
+/**
+ * Comunicaciones fehacientes de la huella por inventario (contrato 34.3): las tres partes (CNRT, Concedente y BCyL),
+ * por más de un medio y con reenvíos de sobra. Cada una suma un PDF que la verificación lee del almacén y un registro
+ * que `comprobarRegistro` comprueba recorriendo la cadena: sin tope, la verificación se haría tan lenta como se quiera.
+ */
+export const TOPE_DE_COMUNICACIONES = 30;
 
 export type PedidoDeActa = EntradaDeConstancias & { archivo?: PdfNuevo | null };
 
@@ -202,65 +212,6 @@ async function inventarioParaEscribir(db: Db | Trx, usuario: Usuario, id: string
   return inventario;
 }
 
-type PdfValidado = { contenido: Uint8Array; huella: string };
-
-/**
- * Valida el PDF sin tocar el almacén: solo `application/pdf` (415), hasta el tamaño máximo de las cargas de bienes
- * (413) y con la firma del formato (415). Si no vino, la falta va al 422 junto con las demás.
- */
-function validarPdf(
-  deps: DependenciasDeBienes,
-  archivo: PdfNuevo | null | undefined,
-  campo: string,
-): { pdf: PdfValidado | null; errores: ErrorDeCampo[] } {
-  const contenido = archivo?.contenido;
-  if (!contenido || contenido.length === 0) {
-    return { pdf: null, errores: [{ campo: `${campo}/contenido`, mensaje: "El PDF, en base64" }] };
-  }
-  const tipo = archivo?.tipo ?? "";
-  if (tipo !== PDF) {
-    throw new ErrorDeDominio({
-      codigo: "tipo-no-permitido",
-      titulo: "Tipo de archivo no permitido",
-      estado: 415,
-      detalle: `Solo PDF (${PDF}); llegó ${tipo || "sin tipo"}`,
-      errores: [{ campo: `${campo}/tipo`, mensaje: `Solo ${PDF}` }],
-    });
-  }
-  const tamanoMaximo = tamanoMaximoDe(deps);
-  if (contenido.length > tamanoMaximo) {
-    throw new ErrorDeDominio({
-      codigo: "archivo-demasiado-grande",
-      titulo: "El archivo supera el tamaño máximo",
-      estado: 413,
-      detalle: `Pesa ${contenido.length} bytes; el máximo es ${tamanoMaximo}`,
-    });
-  }
-  validarArchivo({ tipo, contenido }, { tamanoMaximo, tiposPermitidos: [PDF] });
-  return { pdf: { contenido, huella: huellaSha256(contenido) }, errores: [] };
-}
-
-function almacenDeLasActas(deps: DependenciasDeBienes): Almacen {
-  if (!deps.almacen) {
-    throw new ErrorDeDominio({
-      codigo: "almacen-no-configurado",
-      titulo: "El almacén de las actas no está disponible",
-      estado: 503,
-      detalle: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
-    });
-  }
-  return deps.almacen;
-}
-
-const incompleto = (codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
-  new ErrorDeDominio({
-    codigo,
-    titulo,
-    estado: 422,
-    detalle: errores.map((e) => `${e.campo}: ${e.mensaje}`).join("; "),
-    errores,
-  });
-
 /** El contenido tiene que seguir dando su huella: no se imprime ni se comunica la huella de algo alterado. */
 function huellaVigente(inventario: InventarioParaElActa): string {
   const huella = huellaDeContenido(inventario.contenido);
@@ -272,35 +223,25 @@ function huellaVigente(inventario: InventarioParaElActa): string {
   return huella;
 }
 
-/** Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. */
-async function subirPdf(almacen: Almacen, clave: string, pdf: PdfValidado): Promise<ArchivoGuardadoDelActa> {
-  let guardado: Awaited<ReturnType<Almacen["subir"]>>;
-  try {
-    guardado = await almacen.subir({ clave, tipo: PDF, contenido: pdf.contenido });
-  } catch (causa) {
-    const error = new ErrorDeDominio({
-      codigo: "archivo-no-subido",
-      titulo: "El almacén no guardó el PDF",
-      estado: 502,
-      detalle: "No se registró nada: volvé a intentarlo",
-    });
-    error.cause = causa;
-    throw error;
-  }
-  if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
-    throw new ErrorDeDominio({
-      codigo: "huella-del-almacen-no-coincide",
-      titulo: "El almacén guardó otro archivo",
-      estado: 502,
-      detalle: "La huella que devolvió el almacén no es la calculada: no se registró nada",
-    });
-  }
-  return { clave, version: guardado.version, huella: pdf.huella, tamano: pdf.contenido.length };
-}
-
-/** Ordena dos cargas del acta (o una carga y una comunicación) del mismo inventario. */
-const candadoDelActa = (trx: Trx, inventarioId: string) =>
+/**
+ * Ordena dos cargas del acta (o una carga y una comunicación) del mismo inventario, y la verificación con ellas: así
+ * no ve un registro encadenado sin su fila (ni una fila sin su registro) a mitad de una carga.
+ */
+export const candadoDelActa = (trx: Trx, inventarioId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`bienes.acta-del-inventario/${inventarioId}`}, 0))`.execute(trx);
+
+/** 422 antes de subir nada: lo que entra en COMPLIANCE no se borra. */
+function exigirLugarParaComunicar(inventarioId: string, comunicaciones: number) {
+  if (comunicaciones < TOPE_DE_COMUNICACIONES) return;
+  throw new ErrorDeDominio({
+    codigo: "tope-de-comunicaciones",
+    titulo: "El inventario llegó al tope de comunicaciones de la huella",
+    estado: 422,
+    detalle:
+      `El inventario ${inventarioId} ya tiene ${comunicaciones} comunicaciones de la huella; ` +
+      `el tope es ${TOPE_DE_COMUNICACIONES} (contrato 34.3)`,
+  });
+}
 
 const yaCargada = (inventarioId: string) =>
   conflicto(`El acta del inventario ${inventarioId} ya está cargada: no se edita ni se reemplaza (contrato 5.4.2)`);
@@ -335,11 +276,23 @@ export async function cargarActaDelInventarioInicial(
   const id = nuevoId("aii");
   const clave = `bienes/${inventario.empresaId}/inventarios-iniciales/${inventarioId}/actas/${id}.pdf`;
   validarClaveComun(clave);
+  // T1-217: antes de subir, la intención del PDF queda en la base; si la transacción de abajo falla (por ejemplo, otra
+  // carga a la par ganó el candado), la conciliación marca el archivo huérfano (ADR 0002: no se borra).
+  const intencionId = await registrarIntencionDePdf(deps.db, {
+    inventario,
+    tipo: "acta",
+    documentoId: id,
+    clave,
+    pdf,
+    registradaPor: actorDe(usuario),
+    registradaEn: ahoraDe(deps),
+  });
   const archivo = await subirPdf(almacen, clave, pdf);
 
   return enTransaccion(deps.db, async (trx) => {
     await candadoDelActa(trx, inventarioId);
     if ((await pruebasDelInventario(trx, inventarioId)).acta) throw yaCargada(inventarioId);
+    await asentarIntencionDePdf(trx, intencionId);
     const cargadaPor = actorDe(usuario);
     const cargadaEn = instante(ahoraDe(deps));
     const registro = await auditar<TablasDeBienes>(trx, {
@@ -411,7 +364,7 @@ export async function registrarComunicacionDeLaHuella(
   if (faltas.length > 0 || !pdf || !datos) {
     throw incompleto("comunicacion-incompleta", "La comunicación de la huella está incompleta (contrato 34.3)", faltas);
   }
-  const { acta } = await pruebasDelInventario(deps.db, inventarioId);
+  const { acta, comunicaciones } = await pruebasDelInventario(deps.db, inventarioId);
   if (!acta) {
     throw new ErrorDeDominio({
       codigo: "acta-sin-cargar",
@@ -420,16 +373,35 @@ export async function registrarComunicacionDeLaHuella(
       detalle: "Se comunica la huella del contenido y la del PDF del acta: cargá el acta firmada primero",
     });
   }
+  exigirLugarParaComunicar(inventarioId, comunicaciones.length);
   const almacen = almacenDeLasActas(deps);
   const huellaDelContenido = huellaVigente(inventario);
 
   const id = nuevoId("chi");
   const clave = `bienes/${inventario.empresaId}/inventarios-iniciales/${inventarioId}/comunicaciones/${id}.pdf`;
   validarClaveComun(clave);
+  // T1-217: la intención antes de subir, como en la carga del acta.
+  const intencionId = await registrarIntencionDePdf(deps.db, {
+    inventario,
+    tipo: "constancia-de-envio",
+    documentoId: id,
+    clave,
+    pdf,
+    registradaPor: actorDe(usuario),
+    registradaEn: ahoraDe(deps),
+  });
   const constanciaDeEnvio = await subirPdf(almacen, clave, pdf);
 
   return enTransaccion(deps.db, async (trx) => {
     await candadoDelActa(trx, inventarioId);
+    // Otra vez con el candado: dos pedidos a la par pasaron los dos el control de antes de subir.
+    const { n } = await trx
+      .selectFrom("bienes.comunicaciones_de_la_huella")
+      .select((eb) => eb.fn.countAll<string>().as("n"))
+      .where("inventario_id", "=", inventarioId)
+      .executeTakeFirstOrThrow();
+    exigirLugarParaComunicar(inventarioId, Number(n));
+    await asentarIntencionDePdf(trx, intencionId);
     const registradaPor = actorDe(usuario);
     const registradaEn = instante(ahoraDe(deps));
     const comunicada = {
@@ -517,54 +489,15 @@ export type Comprobacion = {
   detalle: string;
 };
 
-const leidoDe = (registro: RegistroDeAuditoria) => (registro.despues ?? {}) as Record<string, unknown>;
-
-/**
- * Comprueba un registro encadenado: que siga en la cadena con su huella y la cadena íntegra hasta él
- * (`comprobarRegistro`), que sea de este inventario y de esta acción, y que diga lo que se esperaba. Devuelve qué no
- * coincidió, o `null`.
- */
-async function contraElRegistro(
+/** Comprueba un registro encadenado de este inventario (ver `contraElRegistro` de `evidencias.ts`). */
+const contraElRegistro = (
   trx: Trx,
   registro: RegistroEncadenado | null,
   inventarioId: string,
   accion: string,
   esperado: Record<string, unknown>,
-): Promise<string | null> {
-  if (!registro) return "no tiene registro encadenado en la auditoría";
-  const resultado = await comprobarRegistro<TablasDeBienes>(trx, registro);
-  if (resultado.estado === "no-existe") return `el registro ${registro.secuencia} no existe en la auditoría`;
-  if (resultado.estado === "huella-distinta") return `registro ${registro.secuencia}: ${resultado.motivo}`;
-  if (resultado.estado === "cadena-rota") {
-    return `la cadena de la auditoría está rota en el registro ${resultado.primerError.secuencia}`;
-  }
-  const leido = resultado.registro;
-  if (leido.recurso !== recursoDeInventario(inventarioId) || leido.accion !== accion) {
-    return `el registro ${registro.secuencia} no es «${accion}» de este inventario`;
-  }
-  const despues = leidoDe(leido);
-  const distintos = Object.entries(esperado)
-    .filter(([clave, valor]) => jsonCanonico(despues[clave] ?? null) !== jsonCanonico(valor ?? null))
-    .map(([clave]) => clave);
-  if (distintos.length > 0) {
-    return `no coincide con el registro ${registro.secuencia} de la auditoría: ${distintos.join(", ")}`;
-  }
-  return null;
-}
-
-/** Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada. */
-async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
-  try {
-    const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
-    if (leido.huella !== archivo.huella) return `el almacén tiene otro archivo en ${archivo.clave}`;
-    return null;
-  } catch (error) {
-    if (error instanceof ErrorDeDominio && (error.estado === 404 || error.codigo === "huella-no-coincide")) {
-      return `${archivo.clave}: ${error.message}`;
-    }
-    throw error;
-  }
-}
+  nombres: Readonly<Record<string, string>> = {},
+) => contraElRegistroDe(trx, registro, recursoDeInventario(inventarioId), "este inventario", accion, esperado, nombres);
 
 /** Lo que dio leer `clave` del almacén; si no se leyó (la fila cambió entre la lectura y la transacción), no coincide. */
 const delAlmacen = (archivos: Map<string, string | null>, clave: string): string | null =>
@@ -584,29 +517,141 @@ export type PruebaDelInventario = {
   faltaComunicarA: DestinatarioDeLaHuella[];
 };
 
+/** Las columnas de la fila del inventario que el registro del congelamiento tiene que repetir, y cómo nombrarlas. */
+export type FilaContraElCongelamiento = {
+  esperado: Record<string, unknown>;
+  nombres: Readonly<Record<string, string>>;
+};
+
+const historialDeBienes = historialDelModulo("bienes");
+
+/** Un registro encadenado de este inventario, tal como lo da el historial (sin huellas). */
+type RegistroDelInventario = { secuencia: number; accion: string };
+
 /**
- * Lo que la verificación compara fuera de la fila del inventario: la huella recalculada contra el registro del
- * congelamiento; el PDF del acta contra el almacén y, con las constancias, contra el registro de su carga; cada
+ * Los registros `cargar-acta` y `comunicar-huella` del inventario en la auditoría, de todas las páginas, con la lectura
+ * pública de `@crm/auditoria` atada a este módulo (`historialDelModulo`, T1-187): el módulo no lee el esquema
+ * `auditoria`. El historial no devuelve huellas; el cruce con las filas es por secuencia, acción y recurso.
+ * El inventario es por empresa y línea, sin ramal: el pedido no lleva `ramales`, así que el ramal del recurso no filtra
+ * nada y va vacío (si el historial llegara a exigirlo, falla acá y no se lee de más).
+ */
+async function registrosEncadenados(
+  trx: Trx,
+  inventario: { id: string; empresaId: string },
+): Promise<RegistroDelInventario[]> {
+  const acciones = new Set<string>([ACCIONES_ENCADENADAS.cargarActa, ACCIONES_ENCADENADAS.comunicarHuella]);
+  const registros: RegistroDelInventario[] = [];
+  let despuesDe: number | null = null;
+  do {
+    const pagina: PaginaDelHistorial = await historialDeBienes<TablasDeBienes>(trx, {
+      modulo: "bienes",
+      tipo: TIPO_EN_LA_AUDITORIA,
+      recursos: [{ id: inventario.id, empresa: inventario.empresaId, ramal: "" }],
+      empresa: inventario.empresaId,
+      ...(despuesDe === null ? {} : { despuesDe }),
+    });
+    for (const r of pagina.registros) {
+      if (acciones.has(r.accion)) registros.push({ secuencia: r.secuencia, accion: r.accion });
+    }
+    despuesDe = pagina.siguiente;
+  } while (despuesDe !== null);
+  return registros;
+}
+
+/**
+ * ADR 0017 (D): cada registro `cargar-acta` y `comunicar-huella` del inventario tiene que tener su fila, y cada fila
+ * apuntar a uno de esos registros, distinto del de las demás. Una fila borrada o desenganchada saltando los triggers
+ * (`rechazar_borrado`, `constancia_inmutable`) deja su registro sin fila. Solo devuelve lo que no coincide: cada
+ * problema es una comprobación con la secuencia en el detalle. Si la fila apunta a un registro que sí es de su acción,
+ * lo que guarda lo compara `contraElRegistro` (con `comprobarRegistro`, la única que mira la huella).
+ */
+function cruceConLasFilas(
+  registros: RegistroDelInventario[],
+  pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
+): Comprobacion[] {
+  const pasos = [
+    {
+      accion: ACCIONES_ENCADENADAS.cargarActa,
+      comprobado: "pdf-del-acta",
+      contra: "registro-de-la-carga-del-acta",
+      fila: "El acta",
+      tabla: "bienes.actas_de_inventario_inicial",
+      filas: pruebas.acta ? [pruebas.acta] : [],
+    },
+    {
+      accion: ACCIONES_ENCADENADAS.comunicarHuella,
+      comprobado: "constancia-de-envio",
+      contra: "registro-de-la-comunicacion",
+      fila: "La comunicación",
+      tabla: "bienes.comunicaciones_de_la_huella",
+      filas: pruebas.comunicaciones,
+    },
+  ] as const;
+  const problemas: Comprobacion[] = [];
+  for (const paso of pasos) {
+    const problema = (detalle: string) =>
+      problemas.push({ comprobado: paso.comprobado, contra: paso.contra, coincide: false, detalle });
+    const delHistorial = new Set(registros.filter((r) => r.accion === paso.accion).map((r) => r.secuencia));
+    const filasPorRegistro = new Map<number, string[]>();
+    for (const f of paso.filas) {
+      filasPorRegistro.set(f.registro.secuencia, [...(filasPorRegistro.get(f.registro.secuencia) ?? []), f.id]);
+    }
+    for (const secuencia of delHistorial) {
+      if (filasPorRegistro.has(secuencia)) continue;
+      problema(
+        `El registro ${secuencia} de la auditoría (${paso.accion}) de este inventario no tiene su fila en ` +
+          `${paso.tabla}: se borró o se desenganchó`,
+      );
+    }
+    for (const [secuencia, ids] of filasPorRegistro) {
+      if (!delHistorial.has(secuencia)) {
+        problema(
+          `${paso.fila} ${ids.join(", ")} apunta al registro ${secuencia}, que no es un registro ` +
+            `«${paso.accion}» de este inventario en la auditoría`,
+        );
+      } else if (ids.length > 1) {
+        problema(`Las filas ${ids.join(", ")} apuntan al mismo registro ${secuencia} de la auditoría (${paso.accion})`);
+      }
+    }
+  }
+  return problemas;
+}
+
+/**
+ * Lo que la verificación compara fuera de la fila del inventario: la huella recalculada y las columnas de la línea de
+ * base de la fila contra el registro del congelamiento; el PDF del acta contra el almacén y, con las constancias, contra el registro de su carga; cada
  * constancia de envío contra el almacén y cada comunicación contra su registro. Los PDF se leen antes de abrir la
  * transacción (`leerArchivos`) y los registros se comprueban en ella.
  */
 export async function pruebaDelInventario(
   trx: Trx,
-  inventario: { id: string; registro: RegistroEncadenado | null; huellaRecalculada: string },
+  inventario: {
+    id: string;
+    empresaId: string;
+    registro: RegistroEncadenado | null;
+    huellaRecalculada: string;
+    fila: FilaContraElCongelamiento;
+  },
   pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
   archivos: Map<string, string | null>,
 ): Promise<PruebaDelInventario> {
-  const { id, huellaRecalculada } = inventario;
+  const { id, huellaRecalculada, fila } = inventario;
   const comprobaciones: Comprobacion[] = [];
-  const delCongelamiento = await contraElRegistro(trx, inventario.registro, id, ACCIONES_ENCADENADAS.congelar, {
-    huella: huellaRecalculada,
-  });
+  const delCongelamiento = await contraElRegistro(
+    trx,
+    inventario.registro,
+    id,
+    ACCIONES_ENCADENADAS.congelar,
+    { huella: huellaRecalculada, ...fila.esperado },
+    fila.nombres,
+  );
   comprobaciones.push(
     comprobacion(
       "contenido",
       "registro-del-congelamiento",
       delCongelamiento,
-      `Coincide con el registro ${inventario.registro?.secuencia} de la auditoría (congelar)`,
+      `El contenido y las columnas de la línea de base coinciden con el registro ${inventario.registro?.secuencia} ` +
+        "de la auditoría (congelar)",
     ),
   );
   const { acta, comunicaciones } = pruebas;
@@ -663,6 +708,7 @@ export async function pruebaDelInventario(
       ),
     );
   }
+  comprobaciones.push(...cruceConLasFilas(await registrosEncadenados(trx, inventario), pruebas));
   const comunicadaA = [...new Set(comunicaciones.flatMap((c) => c.destinatarios))];
   return {
     comprobaciones,

@@ -30,7 +30,9 @@ const problema = (description: string) => ({ description, ...esquemaDeProblema }
 
 const ERRORES_DE_AUTORIZACION = {
   401: problema("Sin token o token inválido"),
-  403: problema("Sin el rol administracion de la concesión, o quien pidió intenta resolver su propio pedido"),
+  403: problema(
+    "Sin el rol administracion de la concesión, quien pidió intenta resolver su propio pedido, o al pedir o resolver el usuario no tiene un identificador válido (`usuario-fuera-de-formato`)",
+  ),
 } as const;
 
 export const erroresDeLectura = {
