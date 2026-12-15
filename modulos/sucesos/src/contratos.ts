@@ -82,6 +82,7 @@ export const EVENTOS_DE_SUCESOS = {
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
   comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
+  estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
 } as const;
 
 /**
@@ -653,3 +654,28 @@ export type DatosComunicacionEnviada = Recurso & {
 };
 
 export type EventoComunicacionEnviada = Evento<"sucesos.comunicacion-enviada", DatosComunicacionEnviada>;
+
+/**
+ * `sucesos.estado-de-situacion-emitido` (T1-144; REQ-SUC-034; SO-001 IV.4.8): se emitió un estado de situación nuevo de
+ * una línea a una fecha de corte. Una sola vez por informe: emitir otra vez el mismo corte con el mismo contenido no
+ * lo publica. Es de toda la línea: sin ramal ni suceso.
+ */
+export type DatosEstadoDeSituacionEmitido = {
+  informeId: string;
+  empresaId: string;
+  linea: string;
+  /** ISO 8601. */
+  corte: string;
+  plantilla: string;
+  version: number;
+  /** SHA-256 del PDF y del JSON canónico de los datos. */
+  huella: string;
+  huellaDatos: string;
+  /** ISO 8601. */
+  emitidoEn: string;
+};
+
+export type EventoEstadoDeSituacionEmitido = Evento<
+  "sucesos.estado-de-situacion-emitido",
+  DatosEstadoDeSituacionEmitido
+>;
