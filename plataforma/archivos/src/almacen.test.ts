@@ -856,9 +856,10 @@ describe("tope de versiones por clave (T1-315)", () => {
   /**
    * S3 falso: lista las entradas que le da el test, en páginas de `porPagina` (versiones antes que marcas, como S3), y
    * cuenta cada pedido. Responde la retención como COMPLIANCE. Sin S3 real: crear 101 versiones retenidas en MinIO por
-   * test no prueba nada más que esto y deja basura bloqueada.
+   * test no prueba nada más que esto y deja basura bloqueada. `vecinas` suma versiones de `<clave>.1` después de las de
+   * la clave, como las lista S3 con el mismo prefijo.
    */
-  function s3QueLista(Key: string, versiones: number, marcas: number, porPagina = 1000) {
+  function s3QueLista(Key: string, versiones: number, marcas: number, porPagina = 1000, vecinas = 0) {
     const entradas: (Entrada & { marca: boolean })[] = [
       ...Array.from({ length: versiones }, (_, i) => ({
         Key,
@@ -873,6 +874,13 @@ describe("tope de versiones por clave (T1-315)", () => {
         LastModified: fecha,
         IsLatest: i === 0,
         marca: true,
+      })),
+      ...Array.from({ length: vecinas }, (_, i) => ({
+        Key: `${Key}.1`,
+        VersionId: `w${i}`,
+        LastModified: fecha,
+        IsLatest: i === 0,
+        marca: false,
       })),
     ];
     const pedidos = { listados: 0, retenciones: 0 };
@@ -948,6 +956,42 @@ describe("tope de versiones por clave (T1-315)", () => {
     // 60 + 60 entradas: la segunda página pasa el tope y la tercera no se pide.
     expect(pedidos.listados).toBe(2);
     expect(pedidos.retenciones).toBe(0);
+  });
+  it("REQ-BIE-006: las marcas de borrado cuentan aunque haya pocas versiones: 1 versión y 100 marcas (101 entradas) rechaza sin leer ninguna retención", async () => {
+    // El falso lista las versiones antes que las marcas: con muchas versiones el tope se pasa antes de llegar a las
+    // marcas, así que solo un caso con pocas versiones fija que las marcas suman al tope.
+    const Key = clave("tope/1-version-100-marcas.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 1, 100);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(Key);
+    expect((error as Error).message).toContain("100");
+    expect(pedidos.retenciones).toBe(0);
+  });
+
+  it("REQ-BIE-006: en el borde entre páginas (100 entradas que cierran la segunda página y la 101.ª en la tercera) rechaza sin leer ninguna retención", async () => {
+    const Key = clave("tope/borde-de-pagina.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 101, 0, 50);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente, { versionesPorPagina: 50 }).versionesDe(Key));
+
+    expect((error as Error).message).toContain(Key);
+    // 50 + 50 entradas justas en el tope: hace falta la tercera página para ver la 101.ª.
+    expect(pedidos.listados).toBe(3);
+    expect(pedidos.retenciones).toBe(0);
+  });
+
+  it("REQ-BIE-006: una clave con justo 100 entradas seguida de una clave vecina en la misma página no lanza: las vecinas no cuentan", async () => {
+    const Key = clave("tope/100-con-vecina.pdf");
+    const { cliente, pedidos } = s3QueLista(Key, 100, 0, 1000, 3);
+
+    const versiones = await crearAlmacen(config, undefined, cliente).versionesDe(Key);
+
+    expect(versiones).toHaveLength(100);
+    expect(versiones.every((v) => v.clave === Key)).toBe(true);
+    expect(pedidos.retenciones).toBe(100);
   });
 });
 
