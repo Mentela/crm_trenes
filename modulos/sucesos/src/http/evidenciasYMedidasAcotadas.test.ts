@@ -798,6 +798,109 @@ describe("verificación del expediente: candado, auditoría y topes (revisión p
       expect(r.json().codigo).toBe("cursor-invalido");
     }
   });
+
+  /** La fila del candado del suceso: de qué verificación es, su vencimiento tal como lo guarda la base y si ya venció. */
+  const candado = async (sucesoId: string) => {
+    const { rows } = await sql<{ verificacion: string; vence_en: string; vencido: boolean }>`
+      select verificacion, vence_en::text as vence_en, vence_en <= now() as vencido
+      from sucesos.verificaciones_del_expediente where suceso_id = ${sucesoId}`.execute(entorno.db);
+    return rows[0];
+  };
+
+  /** Una verificación de `usuario` con vencimiento corto cuya primera lectura del almacén espera a `compuerta`. */
+  function verificacionQueEspera(usuario: Usuario, sucesoId: string, vencimientoDeVerificacionMs: number) {
+    const puede = compuerta();
+    const leyendo = compuerta();
+    const lenta = almacenQueCuenta({ compuerta: puede.abierta, alEntrar: () => leyendo.abrir() });
+    const verificacion = verificarExpediente(
+      {
+        ...entorno.dependencias,
+        almacen: lenta.almacen,
+        limitesDeEvidencias: { ...LIMITES, vencimientoDeVerificacionMs },
+      },
+      usuario,
+      sucesoId,
+    );
+    verificacion.catch(() => {});
+    return { verificacion, lecturas: lenta.lecturas, leyendo: leyendo.abierta, seguir: puede.abrir };
+  }
+
+  it("REQ-SUC-010: una verificación que perdió el candado entre dos lecturas (otra lo retomó) no lo renueva: 409 verificacion-vencida sin leer el archivo siguiente ni tocar el vencimiento de la otra", async () => {
+    const usuario = concesionarioDe("emp-aco-renovar-ajeno");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    await ok(cargar(usuario, id), 201);
+
+    const a = verificacionQueEspera(usuario, id, 300);
+    const b = compuerta();
+    try {
+      await aTiempo(a.leyendo, 3000, "la primera");
+      // El candado de la primera vence mientras lee el primer archivo, y otra verificación lo retoma.
+      await esperar(450);
+      const bLeyendo = compuerta();
+      const lentaB = almacenQueCuenta({ compuerta: b.abierta, alEntrar: () => bLeyendo.abrir() });
+      const segunda = verificarExpediente({ ...entorno.dependencias, almacen: lentaB.almacen }, CNRT, id);
+      segunda.catch(() => {});
+      await aTiempo(bLeyendo.abierta, 3000, "la segunda");
+      const deLaSegunda = await candado(id);
+      expect(deLaSegunda?.vencido).toBe(false);
+
+      // La primera termina el primer archivo y, antes del segundo, intenta renovar un candado que ya no es suyo.
+      a.seguir();
+      await expect(a.verificacion).rejects.toMatchObject({ estado: 409, codigo: "verificacion-vencida" });
+      expect(a.lecturas.total).toBe(1);
+      expect(await candado(id)).toEqual(deLaSegunda);
+
+      b.abrir();
+      expect((await segunda).integro).toBe(true);
+    } finally {
+      a.seguir();
+      b.abrir();
+    }
+    expect(await verificacionesAuditadas(id)).toEqual([
+      expect.objectContaining({ actor: expect.stringMatching(/cnrt/i) }),
+    ]);
+  }, 15_000);
+
+  it("REQ-SUC-010: una verificación cuyo candado venció sin que nadie lo retome no lo renueva antes del archivo siguiente: 409 verificacion-vencida, sin leerlo ni auditar", async () => {
+    const usuario = concesionarioDe("emp-aco-renovar-vencido");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+    await ok(cargar(usuario, id), 201);
+
+    const a = verificacionQueEspera(usuario, id, 300);
+    try {
+      await aTiempo(a.leyendo, 3000, "la verificación");
+      await esperar(450);
+      expect((await candado(id))?.vencido).toBe(true);
+      a.seguir();
+      await expect(a.verificacion).rejects.toMatchObject({ estado: 409, codigo: "verificacion-vencida" });
+    } finally {
+      a.seguir();
+    }
+    expect(a.lecturas.total).toBe(1);
+    expect((await candado(id))?.vencido).toBe(true);
+    expect(await verificacionesAuditadas(id)).toHaveLength(0);
+  }, 15_000);
+
+  it("REQ-SUC-010: una verificación cuyo candado venció sin que nadie lo retome mientras leía el último archivo no audita: 409 verificacion-vencida", async () => {
+    const usuario = concesionarioDe("emp-aco-vencido-al-final");
+    const id = await suceso(usuario);
+    await ok(cargar(usuario, id), 201);
+
+    const a = verificacionQueEspera(usuario, id, 300);
+    try {
+      await aTiempo(a.leyendo, 3000, "la verificación");
+      await esperar(450);
+      a.seguir();
+      await expect(a.verificacion).rejects.toMatchObject({ estado: 409, codigo: "verificacion-vencida" });
+    } finally {
+      a.seguir();
+    }
+    expect(a.lecturas.total).toBe(1);
+    expect((await candado(id))?.vencido).toBe(true);
+    expect(await verificacionesAuditadas(id)).toHaveLength(0);
+  }, 15_000);
 });
 
 describe("medidas sin carreras ni datos de más", () => {

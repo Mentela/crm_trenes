@@ -387,8 +387,9 @@ export async function evidenciasDelSuceso(
     .limit(limite + 1);
   if (pagina.despuesDe) {
     // El cursor es (hora de captura, id) de la última evidencia de la página anterior, del mismo suceso. Uno que no
-    // existe o es de otro suceso es un error de quien pide (400), no una página vacía. La hora va como texto para no
-    // perder los microsegundos de la base.
+    // existe o es de otro suceso es un error de quien pide (400), no una página vacía. La hora va como texto, con la
+    // precisión que guarda la base: un Date de JS la redondea al milisegundo y, si alguna tuviera microsegundos (la
+    // columna los admite), el cursor podría repetir o saltear evidencias.
     const { rows } = await sql<{ capturada_en: string }>`
       select c.capturada_en::text as capturada_en from sucesos.evidencias_del_suceso c
       where c.id = ${pagina.despuesDe} and c.suceso_id = ${sucesoId}`.execute(deps.db);
@@ -653,6 +654,10 @@ function resumenDeVerificacion(
   // Margen para lo que no son los ids (conteos, claves): la auditoría rechaza lo que pasa el límite.
   const presupuesto = LIMITES_DE_AUDITORIA.bytes - 4096;
   let cuantas = Math.min(noIntegras.length, NO_INTEGRAS_EN_AUDITORIA);
+  // Red de seguridad, hoy inalcanzable: los ids tienen largo fijo (prefijo + uuid, por el check de la base), así que la
+  // entrada más larga (`{"id":"doc_…","version":2147483647,"estado":"alterada"}`, unos 90 bytes) por
+  // NO_INTEGRAS_EN_AUDITORIA da unos 90 KB, debajo del presupuesto (~124 KB). Achica la lista a la mitad hasta que entre
+  // si mañana crece el largo de los ids, cambia lo que se enumera de cada no íntegro o baja el límite de la auditoría.
   while (cuantas > 0 && Buffer.byteLength(JSON.stringify(resumen(cuantas))) > presupuesto) {
     cuantas = Math.floor(cuantas / 2);
   }
