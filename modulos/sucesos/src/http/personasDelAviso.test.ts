@@ -153,6 +153,114 @@ describe("conductor y jefe de tren en la edición", () => {
   });
 });
 
+// T1-178: `""`, `0` y `false` en el conductor o el jefe de tren se aceptan como `null` (la coerción de ajv de `apps/api`,
+// `coerceTypes: "array"`), con el mismo efecto que `null` o que no mandarlo, en el alta y en la edición. Comportamiento
+// elegido y fijado acá; el porqué está en la tarea y en el comentario de `persona` (`esquemasDeSucesos.ts`).
+const VACIOS_QUE_VALEN_NULL = ["", 0, false] as const;
+const CAMPOS_DE_PERSONA = ["conductor", "jefeTren"] as const;
+
+describe("conductor y jefe de tren vacíos, 0 o false", () => {
+  it('REQ-SUC-001: en el alta, "", 0 y false en el conductor o el jefe de tren responden 201 como null: no guardan persona y el dato queda faltante', async () => {
+    const usuario = concesionarioDe("emp-t1178-alta");
+    for (const valor of VACIOS_QUE_VALEN_NULL) {
+      for (const campo of CAMPOS_DE_PERSONA) {
+        const otro = campo === "conductor" ? "jefeTren" : "conductor";
+        const etiqueta = `${campo}: ${JSON.stringify(valor)}`;
+        // Solo ese campo vacío y el otro tampoco cargado: el dato 3 de los once falta (contrato 24.3.1).
+        const respuesta = await pedir(usuario, "POST", SUCESOS, aviso({ [campo]: valor, [otro]: null }));
+        expect(respuesta.statusCode, `${etiqueta} ${respuesta.body}`).toBe(201);
+        expect(respuesta.json().datosFaltantes, etiqueta).toEqual(["conductor"]);
+        // Ley 25.326: ninguna fila de persona reservada.
+        expect(await personasDe(respuesta.json().id), etiqueta).toEqual([]);
+      }
+    }
+    // Los dos a la vez, también como null.
+    for (const valor of VACIOS_QUE_VALEN_NULL) {
+      const suceso = await alta(usuario, aviso({ conductor: valor, jefeTren: valor }));
+      expect(suceso.datosFaltantes).toEqual(["conductor"]);
+      expect(await personasDe(suceso.id)).toEqual([]);
+    }
+  });
+
+  it('REQ-SUC-001: en el alta, "", 0 o false en uno con el otro cargado: se guarda solo el cargado y el dato sigue faltante', async () => {
+    const usuario = concesionarioDe("emp-t1178-mixto");
+    for (const valor of VACIOS_QUE_VALEN_NULL) {
+      const conConductor = await alta(usuario, aviso({ conductor: { nombre: "Juan Pérez" }, jefeTren: valor }));
+      // Contrato 24.3.1 (dato 3): hacen falta los dos; el vacío cuenta como no cargado.
+      expect(conConductor.datosFaltantes).toEqual(["conductor"]);
+      expect(await personasDe(conConductor.id)).toEqual(["conductor"]);
+
+      const conJefe = await alta(usuario, aviso({ conductor: valor, jefeTren: { legajo: "L-5678" } }));
+      expect(conJefe.datosFaltantes).toEqual(["conductor"]);
+      expect(await personasDe(conJefe.id)).toEqual(["jefe_tren"]);
+    }
+  });
+
+  it('REQ-SUC-001: en la edición, "", 0 y false valen null: responden 200 y no borran la persona cargada', async () => {
+    const usuario = concesionarioDe("emp-t1178-edicion");
+    for (const valor of VACIOS_QUE_VALEN_NULL) {
+      for (const campo of CAMPOS_DE_PERSONA) {
+        const etiqueta = `${campo}: ${JSON.stringify(valor)}`;
+        const suceso = await alta(
+          usuario,
+          aviso({ conductor: { nombre: "Juan Pérez" }, jefeTren: { legajo: "L-5678" } }),
+        );
+        const editado = await pedir(usuario, "PATCH", `${SUCESOS}/${suceso.id}`, {
+          version: 1,
+          [campo]: valor,
+          clima: "Lluvia",
+        });
+        expect(editado.statusCode, `${etiqueta} ${editado.body}`).toBe(200);
+        expect(editado.json().datosFaltantes, etiqueta).toEqual([]);
+        // Ley 25.326: las filas reservadas siguen, con lo que se cargó en el alta.
+        const { rows } = await sql<{ rol: string; nombre: string | null; legajo: string | null }>`
+          select rol, nombre, legajo from sucesos.personas_del_suceso
+          where suceso_id = ${suceso.id} order by rol`.execute(entorno.db);
+        expect(rows, etiqueta).toEqual([
+          { rol: "conductor", nombre: "Juan Pérez", legajo: null },
+          { rol: "jefe_tren", nombre: null, legajo: "L-5678" },
+        ]);
+      }
+    }
+  });
+
+  it('REQ-SUC-001: en la edición de un aviso sin persona, "", 0 y false no la cargan: el dato sigue faltante y no se informa', async () => {
+    const usuario = concesionarioDe("emp-t1178-faltante");
+    for (const valor of VACIOS_QUE_VALEN_NULL) {
+      const suceso = await alta(usuario, aviso());
+      const editado = await pedir(usuario, "PATCH", `${SUCESOS}/${suceso.id}`, {
+        version: 1,
+        conductor: valor,
+        jefeTren: valor,
+      });
+      expect(editado.statusCode, `${JSON.stringify(valor)} ${editado.body}`).toBe(200);
+      expect(editado.json().datosFaltantes).toEqual(["conductor"]);
+      expect(await personasDe(suceso.id)).toEqual([]);
+      // Anexo IV 5.2: con el dato faltante y sin «no aplica», no pasa a «informado».
+      const informe = await pedir(usuario, "POST", `${SUCESOS}/${suceso.id}/informar`, {
+        version: editado.json().version,
+      });
+      expect(informe.statusCode).toBe(422);
+      expect(informe.json().codigo).toBe("datos-faltantes");
+    }
+  });
+
+  it('REQ-SUC-001: el OpenAPI del alta y de la edición dice que "", 0 y false valen null en el conductor y el jefe de tren', async () => {
+    const documento = entorno.app.swagger() as unknown as {
+      paths: Record<string, Record<string, { description?: string }>>;
+    };
+    for (const [ruta, metodo] of [
+      ["/sucesos", "post"],
+      ["/sucesos/{id}", "patch"],
+    ] as const) {
+      const descripcion = documento.paths[ruta]?.[metodo]?.description ?? "";
+      expect(descripcion, `${metodo} ${ruta}`).toContain(
+        '`""`, `0` y `false` en `conductor` o `jefeTren` valen `null`',
+      );
+    }
+  });
+});
+
 describe("la pantalla del aviso nuevo y la API no divergen", () => {
   it("REQ-SUC-001: el cuerpo que arma la pantalla con el conductor y el jefe de tren vacíos pasa el esquema del alta", async () => {
     const usuario = concesionarioDe("emp-t1173-pantalla");
