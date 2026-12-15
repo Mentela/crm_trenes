@@ -127,17 +127,41 @@ const proximoVencimiento = sql<Date | null>`(
   select min(r.vence) from sucesos.relojes_del_suceso r
   where r.suceso_id = s.id and r.cumplido_en is null and r.descartado_en is null)`;
 
-async function relojesGuardados(db: Db, ids: readonly string[]): Promise<Map<string, RelojGuardado[]>> {
+/**
+ * Los relojes guardados de los sucesos. Con `cargadoHasta` (el corte del estado de situación; REQ-SUC-034), solo lo
+ * cargado hasta ese instante: el reloj registrado hasta entonces, y su cumplimiento o su descarte si también se cargó
+ * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga).
+ */
+async function relojesGuardados(
+  db: Db,
+  ids: readonly string[],
+  cargadoHasta?: Date,
+): Promise<Map<string, RelojGuardado[]>> {
   const porSuceso = new Map<string, RelojGuardado[]>();
   if (ids.length === 0) return porSuceso;
-  const filas = await db
+  let consulta = db
     .selectFrom("sucesos.relojes_del_suceso")
-    .select(["suceso_id", "clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en"])
+    .select([
+      "suceso_id",
+      "clave",
+      "tipo",
+      "inicio",
+      "vence",
+      "cumplido_en",
+      "descartado_en",
+      "cumplimiento_registrado_en",
+      "descarte_registrado_en",
+    ])
     .where("suceso_id", "in", ids)
     // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
     .orderBy("vence")
-    .orderBy("clave")
-    .execute();
+    .orderBy("clave");
+  if (cargadoHasta) consulta = consulta.where("registrado_en", "<=", cargadoHasta);
+  const cargado = (instante: Date | null, cargadoEn: Date | null) =>
+    instante && (!cargadoHasta || (cargadoEn && new Date(cargadoEn).getTime() <= cargadoHasta.getTime()))
+      ? new Date(instante)
+      : null;
+  const filas = await consulta.execute();
   for (const f of filas) {
     const lista = porSuceso.get(f.suceso_id) ?? [];
     lista.push({
@@ -145,8 +169,8 @@ async function relojesGuardados(db: Db, ids: readonly string[]): Promise<Map<str
       tipo: f.tipo,
       inicio: new Date(f.inicio),
       vence: new Date(f.vence),
-      cumplidoEn: f.cumplido_en ? new Date(f.cumplido_en) : null,
-      descartadoEn: f.descartado_en ? new Date(f.descartado_en) : null,
+      cumplidoEn: cargado(f.cumplido_en, f.cumplimiento_registrado_en),
+      descartadoEn: cargado(f.descartado_en, f.descarte_registrado_en),
     });
     porSuceso.set(f.suceso_id, lista);
   }
@@ -331,7 +355,8 @@ async function datosAlCorte(
   linea: string,
   corte: Date,
 ): Promise<DatosDelEstadoDeSituacion> {
-  // Abiertos al corte: ocurridos hasta el corte y no cerrados hasta el corte.
+  // Abiertos al corte: ocurridos y cargados hasta el corte y no cerrados hasta el corte. La hora de carga
+  // (`registrado_en`) la pone la base: un suceso cargado después del corte no está aunque haya ocurrido antes.
   const filas = await deps.db
     .selectFrom("sucesos.sucesos as s")
     .select([
@@ -349,12 +374,14 @@ async function datosAlCorte(
     .where("s.empresa_id", "=", empresa)
     .where("s.linea", "=", linea)
     .where("s.hora_suceso", "<=", corte)
+    .where("s.registrado_en", "<=", corte)
     .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">", corte)]))
     .orderBy("s.id")
     .execute();
   const relojes = await relojesGuardados(
     deps.db,
     filas.map((f) => f.id),
+    corte,
   );
   return estadoDeSituacion({
     empresa,
