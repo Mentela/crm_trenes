@@ -483,6 +483,8 @@ describe("verificarParaTerceros: anclajes no disponibles antes del recorrido (AD
     expect(await verificarParaTerceros(db, quien, { hasta: 4 }, { anclajes, ahora: reloj })).toEqual({
       estado: "integra",
       hasta: 4,
+      // El anclaje en 2 de `objetosBuenos()`, contrastado dentro de `hasta` (T1-291).
+      ultimoAnclajeContrastado: 2,
     });
     expect(llamadas.n).toBe(1);
     const { iniciada, aceptada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
@@ -537,6 +539,7 @@ describe("verificarParaTerceros: la antigüedad y la lista vacía, después del 
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 2, motivo: "contenido-alterado" },
+      ultimoAnclajeContrastado: 1,
     });
     const { iniciada, aceptada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
     expect((await registrosDe(base, actorDe(quien))).map((r) => r.accion)).toEqual([iniciada, aceptada]);
@@ -562,6 +565,7 @@ describe("verificarParaTerceros: la antigüedad y la lista vacía, después del 
       estado: "rota",
       hasta: 6,
       primerError: { secuencia: 2, motivo: "contenido-alterado" },
+      ultimoAnclajeContrastado: null,
     });
   });
 
@@ -585,7 +589,11 @@ describe("verificarParaTerceros: la antigüedad y la lista vacía, después del 
     });
     let ahora = AHORA;
     const opciones = { anclajes, ahora: () => ahora };
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, opciones)).toEqual({ estado: "integra", hasta: 4 });
+    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, opciones)).toEqual({
+      estado: "integra",
+      hasta: 4,
+      ultimoAnclajeContrastado: 2,
+    });
     ahora = new Date(AHORA.getTime() + 2 * DIA + 1);
     await expect(verificarParaTerceros(db, usuario(), { hasta: 4 }, opciones)).rejects.toMatchObject(
       ANCLAJES_NO_DISPONIBLES,
@@ -647,6 +655,7 @@ describe("verificarParaTerceros: el proveedor perezoso, el rol, el cuerpo y el t
     expect(await verificarParaTerceros(db, quien, { hasta: 2 }, { anclajes: buenos, ahora: reloj })).toEqual({
       estado: "integra",
       hasta: 2,
+      ultimoAnclajeContrastado: 1,
     });
   });
 
