@@ -543,7 +543,8 @@ describe("versionesDe", () => {
     const marca = versiones.find((v) => v.marcaDeBorrado);
     const retenida = versiones.find((v) => !v.marcaDeBorrado);
     expect(marca).toMatchObject({ clave: guardado.clave, version: borrado.VersionId, ultima: true });
-    expect(marca).not.toHaveProperty("retencion");
+    // Una marca no tiene contenido ni retención: solo estos campos.
+    expect(Object.keys(marca ?? {}).sort()).toEqual(["clave", "marcaDeBorrado", "modificado", "ultima", "version"]);
     expect(marca?.modificado).toBeInstanceOf(Date);
     expect(retenida).toMatchObject({
       clave: guardado.clave,

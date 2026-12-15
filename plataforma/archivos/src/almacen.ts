@@ -83,7 +83,8 @@ export type VersionDeClave = {
   version: string;
   /** `LastModified` que da el servidor S3. */
   modificado: Date;
-  /** `IsLatest` de S3: la versión o marca que hoy está encima de la clave. A lo sumo una por clave. */
+  /** `IsLatest` de S3: la versión o marca que hoy está encima de la clave. A lo sumo una por clave. La lista no viene
+   * en orden cronológico (por página, versiones antes que marcas): lo que está encima se sabe por esto. */
   ultima: boolean;
 } & ({ marcaDeBorrado: true } | { marcaDeBorrado: false; retencion: RetencionDeVersion });
 

@@ -38,6 +38,7 @@ La credencial que consulta necesita `s3:GetObject` (HeadObject) y `s3:GetObjectR
 - **Prefijo exacto, filtro por clave igual:** `Prefix` es la clave y se descartan las vecinas que la tienen de prefijo (`acta.pdf.firmado`). Como S3 lista por clave en orden y la clave exacta es la primera de su prefijo, el listado termina en la primera página que trae otra clave.
 - **Paginación:** hasta el final, con la regla de terminación de T1-297 compartida con el almacén de anclas (`paginasDeVersiones` en `src/s3.ts`): un par `KeyMarker` + `VersionIdMarker` ya visto, o una página cortada sin marcador, lanzan (`Error` sin código).
 - **Plazo:** con `signal` vencido no manda el pedido siguiente y lanza.
+- **Orden:** el de cada página de S3, versiones antes que marcas; no es cronológico. Para saber qué está encima de la clave se usa `ultima`, no la posición.
 - **Bucket inexistente:** `Error` sin código que nombra el bucket y `ARCHIVOS_S3_BUCKET`, con el error de S3 en `cause`; nunca lista vacía.
 
 Tests: `src/almacen.test.ts`, `describe("versionesDe")` (MinIO real; REQ-BIE-006).
