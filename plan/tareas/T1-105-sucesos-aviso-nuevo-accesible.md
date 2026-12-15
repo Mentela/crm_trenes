@@ -3,7 +3,7 @@ id: T1-105
 titulo: Sucesos: pantalla del aviso nuevo accesible (foco no tapado, foco que no se pierde, errores ligados) y reintento seguro
 etapa: 1
 modulo: modulos/sucesos
-estado: hecha
+estado: bloqueada
 depende: [T1-26]
 requisitos: []
 requiere_humano: false
@@ -68,4 +68,18 @@ Corregir lo que la revisión de la PR #120 (T1-26) encontró y que se integró s
     informa con esa versión (ya verificada, no a ciegas).
   - El e2e de foco a 390 px no se agregó a `apps/web/e2e` (otro paquete): lo cubren el test de la hoja y una prueba
     manual con Playwright descrita en la PR.
-
+- **Bloqueada (2026-12-15), por la revisión de la PR #340.** No se cumplen tres criterios de aceptación, y ninguno se
+  puede cerrar dentro de `modulos/sucesos` sin una decisión humana:
+  1. **Alta con 5xx o sin red (decisión humana).** Cumplir «no decir “No se registró” como un hecho» obliga a cambiar
+     el assert del test existente «REQ-SUC-001: si el servidor no responde, lo dice y los datos siguen en el
+     formulario», que exige ese texto exacto. Cambiar un assert existente no lo decide un agente. Además, «verificar
+     antes de reenviar» el alta necesita una clave de idempotencia o una búsqueda del alta en la API, que puede pedir
+     un ADR. Hace falta que una persona diga si se cambia ese assert y cómo se verifica el alta.
+  2. **Pie de error compartido (otro paquete).** Tarea nueva propuesta, módulo `plataforma/ui`: «UI: exportar el pie
+     de error de `Campo` (con su ícono) para controles propios». Después, en `modulos/sucesos`, reemplazar
+     `IconoDeError` y `PieDeCampo` de `comun.tsx` por el export.
+  3. **E2e a 390 px (otro paquete).** Tarea nueva propuesta, módulo `apps/web`: «Web: e2e del aviso nuevo a 390 px,
+     el último campo enfocado queda visible y el foco no cae en el `body`». Hoy solo lo cubre `estilos.test.ts`, que
+     comprueba por texto que la hoja no tenga `position: sticky`.
+  Las dos tareas nuevas no se crean desde esta PR porque quedan fuera de su alcance (`plan/tareas/` de otras tareas);
+  las abre quien planifica. Esta tarea vuelve a `lista` cuando estén la decisión del punto 1 y las tareas 2 y 3.
