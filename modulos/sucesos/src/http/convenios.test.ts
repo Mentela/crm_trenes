@@ -609,3 +609,69 @@ describe("estadística por convenio al corte y línea del suceso vinculado (T1-1
     );
   });
 });
+
+describe("vínculo con el convenio y edición del suceso a la vez (T1-141)", () => {
+  /** Cuántas sesiones esperan, directa o indirectamente, a la sesión `pid`. */
+  async function encolados(pid: number): Promise<number> {
+    const { rows } = await entorno.base.pool.query<{ n: number }>(
+      `with recursive cola(pid) as (
+         select a.pid from pg_stat_activity a where $1::int = any(pg_blocking_pids(a.pid))
+         union
+         select a.pid from pg_stat_activity a join cola c on c.pid = any(pg_blocking_pids(a.pid))
+       )
+       select count(*)::int as n from cola`,
+      [pid],
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  /** Bloquea el suceso desde otra conexión y lanza los pedidos de a uno, cada uno cuando el anterior ya espera. */
+  async function enCola(sucesoId: string, pedidos: (() => Promise<LightMyRequestResponse>)[]) {
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select id from sucesos.sucesos where id = $1 for update", [sucesoId]);
+      const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+      const enCurso: Promise<LightMyRequestResponse>[] = [];
+      for (const [i, pedido] of pedidos.entries()) {
+        enCurso.push(pedido());
+        const limite = Date.now() + 3000;
+        while ((await encolados(pid)) < i + 1 && Date.now() < limite) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        expect(await encolados(pid), `el pedido ${i + 1} no espera al suceso bloqueado`).toBe(i + 1);
+      }
+      await cliente.query("commit");
+      return await Promise.all(enCurso);
+    } finally {
+      cliente.release();
+    }
+  }
+
+  it("REQ-SUC-028: si el suceso se mueve a otra línea mientras se lo vincula a un convenio que no rige ahí, el vínculo responde 422 y no queda vinculado", async () => {
+    const usuario = concesionarioDe("emp-cvp-carrera");
+    const deSalta = await alta(usuario);
+
+    // Primero la edición que lo pasa a San Martín y detrás el vínculo con Salta 2025 (solo Belgrano): el vínculo tiene
+    // que validar la línea con el suceso ya movido, no con la que leyó antes de que la edición se confirmara.
+    const [edicion, vinculo] = await enCola(deSalta.id, [
+      () =>
+        pedir(usuario, "PATCH", `/sucesos/${deSalta.id}`, {
+          version: deSalta.version,
+          linea: "san-martin",
+          ramal: "mercedes",
+          km: 30,
+        }),
+      () =>
+        pedir(usuario, "POST", `/sucesos/${deSalta.id}/convenio-de-pasajeros`, {
+          convenio: "salta-2025",
+          tren: "Tren 101",
+        }),
+    ]);
+    expect(edicion?.statusCode, edicion?.body).toBe(200);
+    expect(vinculo?.statusCode, vinculo?.body).toBe(422);
+    expect(vinculo ? camposDe(vinculo) : []).toEqual(["convenio"]);
+    const leido = await pedir(usuario, "GET", `/sucesos/${deSalta.id}/convenio-de-pasajeros`);
+    expect(leido.statusCode, leido.body).toBe(404);
+  });
+});

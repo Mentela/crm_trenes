@@ -201,7 +201,9 @@ export async function vincularConvenio(
   entrada: NuevoVinculoConConvenio,
 ): Promise<VinculoVisible> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // REQ-SUC-028: el suceso se bloquea antes de validar la línea y el alcance. Si una edición lo mueve a la vez, el
+    // vínculo espera a que se confirme y valida contra la línea y el ramal nuevos (la edición, a su vez, ve el vínculo).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "actualizar");
     const { convenio, tren } = validarVinculoConConvenio(entrada, { linea: suceso.linea });
     const id = nuevoId("vcp");
     const ahora = ahoraDe(deps);
