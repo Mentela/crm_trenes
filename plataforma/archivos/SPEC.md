@@ -8,6 +8,17 @@ Archivos en S3 con bloqueo de objetos en modo COMPLIANCE y huella SHA-256 (ADR 0
 | Exportaciones ([ADR 0015](../../docs/adr/0015-exportacion-completa-rol-trabajo-y-almacen.md)) | `crearAlmacenDeExportaciones` (`src/exportaciones.ts`) | El común, prefijo `exportaciones/` | Solo `exportaciones/` |
 | Anclas de la auditoría ([ADR 0021](../../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md)) | `crearAlmacenDeAnclas` (`src/anclas.ts`) | `ARCHIVOS_ANCLAS_S3_BUCKET`, dedicado | Solo `auditoria/anclas/<secuencia>.json` |
 
+## Plazo de `subir` en el almacén común (T1-309)
+
+`subir(entrada, { signal })`: la señal es opcional (los dobles de `Almacen` de los módulos que no la reciben siguen compilando) y va como `abortSignal` al `PutObject`.
+
+- **Con la señal ya abortada** no manda ningún pedido y lanza el motivo de la señal (`signal.reason`).
+- **Abortar en marcha** corta el pedido en curso **y** los reintentos pendientes del cliente S3 (`crearClienteS3` usa `maxAttempts: 3` y `requestTimeout: 30_000`): el plazo de quien llama es el plazo real de la E/S, con los reintentos adentro si hay tiempo. `subir` rechaza con el `AbortError`.
+- **Abortar no deshace nada.** Si el `PutObject` ya llegó al servidor, el objeto puede haber quedado escrito y retenido en COMPLIANCE igual. Quien llama trata el aborto como una **subida sin confirmar** (la concilia después con `consultar` o `versionesDe`), nunca como «no se subió».
+- Sin señal, todo sigue igual: hasta `maxAttempts` intentos ante errores transitorios. Los reintentos se mantienen en el cliente porque sirven fuera de un plazo corto (fotos, actas del inventario); quien sube dentro de candados (el PDF de la constatación de `@crm/bienes`, T1-311) pasa su plazo como señal.
+
+Tests: `src/almacen.test.ts`, `describe("subir con señal (T1-309)")` (señal abortada antes, contra MinIO; intentos contados por un S3 falso que responde 503, con el manejador HTTP y la estrategia de reintentos reales del SDK).
+
 ## Consulta de una clave en el almacén común (T1-283)
 
 `consultar(clave)` devuelve, sin bajar el contenido, lo que hace falta para decidir si un objeto que llegó es una evidencia inalterable (lo consume la conciliación de fotos de `@crm/bienes`, T1-285). `null` solo si la clave no existe.
@@ -67,7 +78,7 @@ El almacén **no crea ni prepara el bucket**: no manda HeadBucket, CreateBucket 
 
 | Operación | S3 | Qué hace |
 | --- | --- | --- |
-| `listar()` | ListObjectVersions sobre `auditoria/anclas/`, paginando hasta el final | Todas las versiones y marcas de borrado: `{ clave, version, marcaDeBorrado, modificado }` (`modificado` es el `LastModified` del servidor). No filtra: devuelve también las claves no canónicas. Decidir qué es manipulación es de `@crm/auditoria` (T1-288). |
+| `listar()` | ListObjectVersions sobre `auditoria/anclas/`, paginando hasta el final, con un tope de páginas | Todas las versiones y marcas de borrado: `{ clave, version, marcaDeBorrado, modificado }` (`modificado` es el `LastModified` del servidor). No filtra: devuelve también las claves no canónicas. Decidir qué es manipulación es de `@crm/auditoria` (T1-288). |
 | `leer({ clave, version })` | GetObject con `VersionId` | Los bytes y el `LastModified` de esa versión, nunca la última de la clave. Solo claves canónicas (`^auditoria/anclas/(0\|[1-9][0-9]*)\.json$` y entero seguro). Tope de `TAMANO_MAXIMO_DE_ANCLA` bytes, sin leer el resto. |
 | `publicar({ secuencia, huella })` | PutObject con `If-None-Match: *`, `ObjectLockMode: COMPLIANCE` y la retención fija | Arma la clave canónica y el cuerpo `{ secuencia, huella }` y los valida antes de llamar a S3. |
 
@@ -80,11 +91,19 @@ El almacén **no crea ni prepara el bucket**: no manda HeadBucket, CreateBucket 
 | `leer` de una clave fuera del prefijo o no canónica (sin llamar a S3) | 400 | `clave-de-ancla-invalida` |
 | `leer` con versión vacía | 400 | `version-invalida` |
 | `leer` de una clave o una versión que no existen (S3 da 404 `NoSuchKey` o `NoSuchVersion`), o del `VersionId` de una marca de borrado (S3 da 405; `@crm/auditoria` no debería leer las marcas: son manipulación) | 404 | `no-encontrado` |
-| `leer`, `listar` o `publicar` en un bucket que no existe (S3 da 404 `NoSuchBucket`): error de configuración, no un anclaje que falta (T1-297) | se propaga (`Error` sin código que nombra el bucket y `ARCHIVOS_ANCLAS_S3_BUCKET`, con el error de S3 en `cause`) | — |
+| `leer`, `listar` o `publicar` en un bucket que no existe (S3 da 404 `NoSuchBucket`): error de configuración, no un anclaje que falta ni `ancla-ya-publicada` (T1-297). En `publicar` lo prueba un cliente falso, porque MinIO responde antes 400 `InvalidRequest` (T1-309) | se propaga (`Error` sin código que nombra el bucket y `ARCHIVOS_ANCLAS_S3_BUCKET`, con el error de S3 en `cause`) | — |
+| `publicar` con un 403 `AccessDenied` (u otro error de S3 que no es 412, 409 `ConditionalRequestConflict` ni `NoSuchBucket`) | se propaga tal cual, sin envolver | — |
 | Cualquier otra falla de S3 (permiso, red, plazo vencido antes de mandar o con el pedido ya enviado). Es el error del almacén que `leerAnclajes()` convierte en el 503 de anclajes no disponibles (ADR 0021, punto 3) | se propaga (el error de S3 o el `AbortError`) | — |
 | `listar` cuando el servidor devuelve un marcador de página que ya había dado (el mismo que la anterior o uno que alterna, A, B, A…): se guardan todos los pares `KeyMarker` + `VersionIdMarker` vistos, así el listado siempre termina (T1-297) | se propaga (`Error` sin código) | — |
+| `listar` cuando el servidor sigue con `IsTruncated` y un marcador distinto en cada página hasta pasar el tope de páginas (ver abajo, T1-309): pide exactamente el tope y lanza, sin pedir otra | se propaga (`Error` sin código) | — |
 | `leer` de un objeto mayor que el tope | 500 | `ancla-demasiado-grande` |
 | `publicar` en un bucket sin bloqueo de objetos (S3 rechaza los encabezados de bloqueo; no deja objeto). MinIO da lo mismo con un bucket inexistente: mira el bloqueo antes que el bucket | se propaga (400 `InvalidRequest` de S3) | — |
+
+### Tope de páginas de `listar` (T1-309)
+
+Los marcadores ya vistos cortan un servidor que repite o alterna marcadores, pero no uno que inventa un marcador **distinto** en cada página con `IsTruncated: true`: sin `signal`, ese listado no tendría fin ni cota de memoria. Por eso `listar` pide a lo sumo `MAXIMO_DE_PAGINAS_DE_ANCLAS` páginas (88) y, si la última sigue truncada, lanza.
+
+De dónde sale: `@crm/auditoria` publica un anclaje por día (`PERIODO_DE_ANCLAJE_MS`, T1-288; se cita, no se importa) y el bucket los guarda durante la concesión más 10 años (`RETENCION_DE_ANCLAS_DIAS`, contrato 24.3.3): a lo sumo un anclaje por día de retención. Por 4 de margen (marcas de borrado, segundas versiones, claves no canónicas, anclajes más seguidos), dividido por las 1000 versiones por página de S3. Con `versionesPorPagina` menor, el tope es `maximoDePaginasDeAnclas(versionesPorPagina)`, calculado con ese valor.
 
 ### Lo que el bucket no exige
 

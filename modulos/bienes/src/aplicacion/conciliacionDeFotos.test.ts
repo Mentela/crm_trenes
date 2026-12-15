@@ -8,6 +8,7 @@ import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { crearDb, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
+import { darDeAltaLinea } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
@@ -519,6 +520,117 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
       ]);
       expect(await ampliaciones(observacionId)).toEqual([]);
     }
+  });
+
+  it("REQ-BIE-005: con el archivo en el almacén, un bien transferido que no entró a ningún informe pero cuyo informe inicial de la línea actual se cerró no se asienta: la foto queda fallida con informe-inicial-cerrado y la versión encontrada", async () => {
+    // El bien nace en Belgrano (la foto queda pendiente ahí) y después pasa a San Martín con una versión nueva
+    // (`editarBien`, REQ-BIE-001). Solo se cierra el informe de San Martín de la concesionaria: el de Belgrano, la línea
+    // de origen, sigue abierto, y ninguna otra empresa tiene informe en San Martín. Si el control mirara la línea de
+    // origen o el informe de otra empresa, la foto se asentaría (T1-284).
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await darDeAltaLinea(trx, { codigo: "san-martin", nombre: "San Martín" });
+    });
+    const {
+      bienId,
+      observacionId,
+      foto: antes,
+    } = await pendiente("informe-de-la-linea-actual-cerrado", "cortada", {
+      bien: { tipo: "vehiculo", descripcion: "Locomotora 9001", ramal: undefined, km: undefined },
+    });
+    const movido = await pedir(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${bienId}`, {
+      version: 1,
+      linea: "san-martin",
+    });
+    expect(movido.statusCode, movido.body).toBe(200);
+    expect(movido.json()).toMatchObject({ version: 2, linea: "san-martin" });
+    const lineas = await entorno.dbAdmin
+      .selectFrom("bienes.versiones_bien")
+      .select(["numero", "linea"])
+      .where("bien_id", "=", bienId)
+      .orderBy("numero")
+      .execute();
+    expect(lineas).toEqual([
+      { numero: 1, linea: "belgrano" },
+      { numero: 2, linea: "san-martin" },
+    ]);
+    // Contrato 6.3.5: el informe inicial de la línea actual se cerró sin el bien; el control que corta es el de la
+    // línea actual del bien (`exigirInformeAbierto` con lo que leyó `candadoDelInformeSinEsperar`), no el de los bienes
+    // que entraron a un informe cerrado.
+    await entorno.dbAdmin
+      .insertInto("bienes.informes_conjuntos")
+      .values({
+        id: "inc_00000000-0000-4000-8000-000000000284",
+        empresa_id: "concesionaria",
+        linea: "san-martin",
+        contenido: JSON.stringify({ bienes: [] }),
+        // Otro bien de la línea entró; el de la foto no.
+        bienes: 1,
+        en_discrepancia: 0,
+        cerrado_por: "usuario:u-concesionario",
+        cerrado_en: "2027-03-10T15:00:00Z",
+      })
+      .execute();
+    const informes = await entorno.dbAdmin
+      .selectFrom("bienes.informes_conjuntos")
+      .select(["empresa_id", "linea"])
+      .where((eb) =>
+        eb.or([
+          eb.and([eb("empresa_id", "=", "concesionaria"), eb("linea", "=", "belgrano")]),
+          eb("linea", "=", "san-martin"),
+        ]),
+      )
+      .execute();
+    // Abierto el de la línea de origen; cerrado solo el de la concesionaria en la actual.
+    expect(informes).toEqual([{ empresa_id: "concesionaria", linea: "san-martin" }]);
+    const enAlgunInforme = await entorno.dbAdmin
+      .selectFrom("bienes.bienes_de_informe_conjunto")
+      .select("bien_id")
+      .where("bien_id", "=", bienId)
+      .execute();
+    expect(enAlgunInforme).toEqual([]);
+
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    const consultado = await delReal().consultar(antes.clave);
+    expect(consultado?.version).toEqual(expect.any(String));
+    expect((await deLaConciliacion(observacionId)).map((r) => [r.accion, r.despues])).toEqual([
+      [
+        "marcar-foto-fallida",
+        {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "informe-inicial-cerrado",
+          version: consultado?.version,
+        },
+      ],
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: con el candado del informe de la línea tomado por otra transacción, la foto sigue pendiente sin auditoría ni evento, y la corrida siguiente, ya suelto el candado, la concilia", async () => {
+    // Belgrano de la otra empresa: su informe sigue abierto; el candado es el de `candadoDelInforme` (contrato 6.3.5).
+    const { observacionId, foto: antes } = await pendiente("candado-ocupado", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 240 },
+    });
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      const resultado = await conciliar();
+      expect(resultado.pendientes).toContain(antes.id);
+      expect([...resultado.guardadas, ...resultado.fallidas]).not.toContain(antes.id);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+      expect(await deLaConciliacion(observacionId)).toEqual([]);
+      expect(await ampliaciones(observacionId)).toEqual([]);
+    });
+
+    const resultado = await conciliar();
+    expect(resultado.guardadas).toContain(antes.id);
+    const consultado = await delReal().consultar(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+    expect(await ampliaciones(observacionId)).toHaveLength(1);
   });
 });
 

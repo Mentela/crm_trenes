@@ -3,7 +3,7 @@ id: T1-302
 titulo: Auditoría: el ancla en dos pasos no ancla una cola nueva alterada entre la foto y tomar_cabeza(), fija READ COMMITTED y su documentación describe el diseño integrado
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-277]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -42,3 +42,13 @@ La revisión dejó un medio y dos bajos:
 - **Humana:** es `plataforma/auditoria` (zona marcada), cambia títulos de tests existentes y borra una línea de `docs/arquitectura.md`. Depende de T1-277, humana y ya `hecha`.
 - Toca `verificar.ts` como [T1-288](T1-288-auditoria-leeranclajes-compartido-y-proveedor-perezoso-de-anclajes-en-verificarparaterceros.md) (el `hueco` del registro de ancla): no dependen entre sí, pero conviene tomarlas en serie.
 - El nit de `comprobarRegistro` (devuelve `despues.sal` de un registro de ancla) quedó en la sección e de `plan/handoff-cierre.md`, no en esta tarea.
+- **Plan (2026-12-15, agente de T1-302):** (1) tests nuevos en `ancla.test.ts` que intercalan escrituras entre los dos pasos con el candado de `tomar_cabeza()` y lo confirman en `pg_stat_activity`; (2) `.setIsolationLevel("read committed")` en `agregarRegistroDeAncla` con la cita del ADR 0020; (3) los dos títulos; (4) la línea del patrón de T1-277 en `docs/arquitectura.md`, el JSDoc de `anclarCabeza` y `SPEC.md`.
+- **Hecho (2026-12-15):**
+  - Describe nuevo «anclarCabeza: la cola confirmada entre la foto y tomar_cabeza()» en `plataforma/auditoria/src/ancla.test.ts`, con la ayuda `entreLaFotoYTomarLaCabeza`: otra transacción (rol administrador) toma la cabeza con `tomar_cabeza()` antes de llamar a `anclarCabeza(base.dbApp, …)`; espera, consultando `pg_stat_activity` con `pg_blocking_pids` (sin dormir un tiempo fijo), a que la sesión de `crm_app` quede frenada (`wait_event_type = 'Lock'`, consulta `tomar_cabeza`); recién ahí audita dos registros, altera uno con `session_replication_role = replica` y confirma. Sin ganchos en producción. Tres tests: (a) con el registro 3 alterado lanza con «registro 3, el contenido del registro no coincide con su huella», no publica y no deja registro de ancla; (b) con la cola íntegra ancla en el 5 (`auditoria.ancla/4`) y publica la cabeza; (c) con `alter role crm_app in database <base de prueba> set default_transaction_isolation = 'repeatable read'` y una escritura que mueve la cabeza cada vez que el paso 2 espera (hasta 3 rondas), ancla igual.
+  - Mutaciones: sin el `avanzar` del paso 2, (a) falla (el motivo pasa a ser el del final contra la cabeza) y también fallan (b) y los dos de tráfico concurrente; sin `.setIsolationLevel("read committed")`, (c) falla con `could not serialize access due to concurrent update` (3 de 3 corridas).
+  - (c) aprendió algo de PostgreSQL: el que espera un `for update` vuelve a tomar la versión nueva de la fila al liberarse y la ronda siguiente puede ganarle; por eso el test acepta una o más esperas y comprueba que el ancla cubra todos los registros agregados.
+  - `verificar.ts`: `agregarRegistroDeAncla` abre su transacción con `.setIsolationLevel("read committed")` y el comentario del ADR 0020, punto 1 (enmienda del 2026-12-15); el JSDoc de `anclarCabeza` dice READ COMMITTED.
+  - Títulos corregidos sin tocar asserts: «…si la cadena se recortó sin mover la cabeza, no ancla» y «…reintenta la transacción del registro de ancla y publica una sola vez…».
+  - `docs/arquitectura.md`: la línea del patrón de T1-277 se reemplazó en el lugar por el diseño en dos pasos (y la técnica de intercalar con el candado). `SPEC.md` («Qué se ancla», 1.2): READ COMMITTED explícito y por qué.
+  - `REQ-PLA-003` ya estaba `hecho`: no cambia.
+
