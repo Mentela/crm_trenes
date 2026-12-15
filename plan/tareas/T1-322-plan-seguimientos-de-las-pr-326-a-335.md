@@ -22,6 +22,7 @@ Cargar en el plan lo que dejaron las revisiones independientes de las PR #326 a 
   - [T1-326](T1-326-auditoria-leeranclajes-clasifica-el-tope-de-paginas-de-las-anclas-como-manipulacion.md) (`plataforma/auditoria`, humana, depende de T1-325): `leerAnclajes` clasifica ese error como `manipulacion` y no como `almacen`. De seguridad e integridad (#331).
 - [`plan/handoff-cierre.md`](../handoff-cierre.md), sección e (deuda técnica): seis filas al final, de las #327, #326, #335, #334, #330 y #331.
 - [`plan/decisiones.md`](../decisiones.md), «Aceptadas por delegación», fila al final: el alcance actual prima sobre la reproducibilidad de la estadística por convenio (T1-323).
+- [`plan/handoff-cierre.md`](../handoff-cierre.md), sección a, fila al final: la misma decisión, confirmada por la sesión de revisión por delegación (gana lo más restrictivo de los dos alcances).
 - `node herramientas/tareas.mjs`, `pnpm trazabilidad` y `pnpm lint` pasan.
 
 ## Fuentes
