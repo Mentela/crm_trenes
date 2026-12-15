@@ -322,6 +322,72 @@ describe("alcance antes que los bloqueos", () => {
     expect(edicion?.json().km).toBe(211);
     expect(edicion?.json().version).toBe(version + 1);
   });
+
+  /**
+   * Otra transacción bloquea el suceso, le aplica `cambio` (SQL sobre `sucesos.sucesos`, con `$1` = id) y, mientras
+   * tanto, el pedido queda esperando detrás; al confirmar, el pedido sigue con lo que quedó escrito.
+   */
+  async function cambiadoMientrasEspera(
+    sucesoId: string,
+    cambio: string,
+    pedido: () => Promise<LightMyRequestResponse>,
+  ) {
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select id from sucesos.sucesos where id = $1 for update", [sucesoId]);
+      await cliente.query(cambio, [sucesoId]);
+      const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+      const enCurso = pedido();
+      const limite = Date.now() + 3000;
+      while ((await encolados(pid)) < 1 && Date.now() < limite) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(await encolados(pid), "el pedido no espera al suceso bloqueado").toBe(1);
+      await cliente.query("commit");
+      return await enCurso;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  const filaDelSuceso = async (id: string) =>
+    (
+      await entorno.base.pool.query<{ ramal: string; km: number; clima: string | null; version: number }>(
+        "select ramal, km::float8 as km, clima, version from sucesos.sucesos where id = $1",
+        [id],
+      )
+    ).rows[0];
+
+  it("REQ-SUC-010: editar el suceso vuelve a autorizar sobre la fila bloqueada: si otra transacción lo movió fuera del alcance, 404 y no escribe", async () => {
+    const usuario = concesionarioDe("emp-conc-reubicado");
+    const id = await suceso(usuario, incidente());
+    const version = await versionDelSuceso(usuario, id);
+    // Contrato 7.2.10.2: el subcontratista ve y escribe solo en su ramal (C3); el suceso empieza ahí.
+    const sub = subcontratistaDe("emp-conc-reubicado", ["c3"]);
+
+    const respuesta = await cambiadoMientrasEspera(
+      id,
+      "update sucesos.sucesos set ramal = 'c14', version = version + 1 where id = $1",
+      () => pedir(sub, "PATCH", `/sucesos/${id}`, { version: version + 1, km: 211 }),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(404);
+    expect(await filaDelSuceso(id)).toMatchObject({ ramal: "c14", km: 210.5, version: version + 1 });
+  });
+
+  it("REQ-SUC-010: editar el suceso compara la versión de la fila bloqueada: con la versión de antes de un cambio simultáneo, 409 y el cambio queda", async () => {
+    const usuario = concesionarioDe("emp-conc-version-bloqueada");
+    const id = await suceso(usuario, incidente());
+    const version = await versionDelSuceso(usuario, id);
+
+    const respuesta = await cambiadoMientrasEspera(
+      id,
+      "update sucesos.sucesos set clima = 'Niebla', version = version + 1 where id = $1",
+      () => pedir(usuario, "PATCH", `/sucesos/${id}`, { version, clima: "Lluvia" }),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(409);
+    expect(await filaDelSuceso(id)).toMatchObject({ clima: "Niebla", km: 210.5, version: version + 1 });
+  });
 });
 
 describe("cierre del cruce irregular", () => {
