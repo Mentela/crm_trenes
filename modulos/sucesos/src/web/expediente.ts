@@ -93,7 +93,8 @@ export type Evidencia = {
   cargadaEn: string;
 };
 
-export type EvidenciasDelSuceso = { sucesoId: string; evidencias: Evidencia[] };
+/** Una página de `GET /api/sucesos/:id/evidencias`; `siguiente`, solo si hay otra (el `despuesDe` para pedirla). */
+export type EvidenciasDelSuceso = { sucesoId: string; evidencias: Evidencia[]; siguiente?: string };
 
 export type EstadoDeIntegridad = "integra" | "alterada" | "faltante";
 
@@ -349,6 +350,12 @@ export function importeLegible(importe: string): string {
 
 /** Los primeros 12 caracteres de una huella SHA-256, para compararla a ojo; la completa va en el título. */
 export const huellaCorta = (huella: string) => (huella.length > 12 ? `${huella.slice(0, 12)}…` : huella);
+
+/**
+ * La huella completa en grupos de 16 caracteres, para leerla entera sin pasar el mouse (técnico 8.3.4; T1-154): la
+ * pantalla corta el renglón entre grupos sin agregar caracteres, así lo que se copia es la huella tal cual.
+ */
+export const gruposDeHuella = (huella: string): string[] => huella.match(/.{1,16}/g) ?? [];
 
 /** «1,2 MB», «340 kB» o «512 B». */
 export function tamanoLegible(bytes: number): string {

@@ -3,7 +3,7 @@ id: T1-137
 titulo: Sucesos: bien afectado en un ramal de la línea, arrollamiento sin reclasificar e historial solo con rol reservado
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-31]
 requisitos: []
 requiere_humano: false
@@ -29,3 +29,12 @@ Cerrar lo que encontró la revisión automática de la PR #155 (T1-31, daños de
 
 - Creada por T1-128 (2026-11-30).
 - Ajustada por T1-150 (2026-12-01): un bien afectado fuera de la concesión se registra marcado en lugar de rechazarse con 422, como los sucesos fuera de la concesión (`ubicar`, `src/aplicacion/sucesos.ts`).
+- Plan e implementación (T1-137, 2026-12-15), todo en `modulos/sucesos`:
+  1. Bien afectado: `registrarBienAfectado` (`src/aplicacion/danos.ts`) recibe `DependenciasDeDanos` (lo del plan más `consultasDeRed`; la ruta ya le pasaba `DependenciasDeSucesos`) y ubica el bien con `ubicarBien` a la fecha del suceso, dentro de la transacción, después de los 404/409 de siempre. Fuera de la concesión se registra marcado (`fuera_de_la_concesion`, `tramo_id` null); dentro, con su `tramo_id`; un ramal concesionado de otra línea, 422 `ramal-de-otra-linea` con `errores` en `ramal`. Migración `0021-ubicacion-del-bien-afectado.sql` (0020 la reservó T1-324) con las dos columnas y el check «tramo solo dentro»; los bienes ya cargados quedan sin marca (no se reubican). `fueraDeLaConcesion` sale en la respuesta y en el OpenAPI.
+  2. `tramo` del puerto de red **no distingue** un ramal inexistente de un km fuera de la concesión (los dos devuelven `dentro: false`): los dos se registran marcados, como pide el criterio.
+  3. Reclasificación: `exigirArrollamientoVigente` (`src/aplicacion/arrollamientos.ts`) responde 409 `arrollamiento-registrado` si el suceso tiene el arrollamiento registrado y la clasificación nueva deja de ser una colisión con persona (`esArrollamiento` de `dominio/derivacion.ts`, el que usa `abreArrollamiento`: el legajo ya no cambia por `exigirLegajoDelArrollamiento`). `editarSuceso` la llama justo después de `validarReclasificacionDelExpediente`, con el suceso ya bloqueado: un solo renglón en `sucesos.ts`, para no chocar con la PR #336 (T1-223), que cambia el inicio de `editarSuceso`.
+  4. Historial: `consultaDelHistorial` (exportada para el test del plan) filtra `p.rol = 'conductor'` en el join y en la subconsulta `yo`; el test hace `EXPLAIN` con `enable_seqscan = off` y comprueba que nombra `personas_del_suceso_conductor_por_legajo` (sin el filtro, no la nombra: se probó quitándolo).
+  5. Rol reservado: `conHistorial` arma el historial solo con `tieneRol(usuario, "datos_reservados")`; para los demás se **omite** `historial` (no `[]`, para que una pantalla no lo confunda con «sin arrollamientos anteriores»). Documentado en el OpenAPI. Los tests existentes del historial (T1-31) leían con un concesionario sin el rol: ahora leen con un usuario con el rol (y uno con el rol restringido a C14 en lugar del subcontratista, que no puede tener el rol), sin quitar ninguna aserción; el del evento comprueba que sin el rol no sale `historial` en vez de `historial: []`. El entorno de `danos.test.ts` suma la empresa concesionaria (para aceptar el rol) y un ramal concesionado de San Martín.
+  6. Requisitos: REQ-SUC-026 y REQ-SUC-027 ya estaban `hecho`; REQ-RED-001 es del módulo red-ferroviaria y no se toca.
+  7. Verificación: `pnpm verificar` completo en verde (459 archivos, 4938 tests). Revisión hecha por el mismo agente con los criterios de `revisor-codigo` y `revisor-seguridad` (en esta sesión no hay herramienta de subagentes): sin problemas críticos ni altos. Sin pantallas: no corresponde e2e.
+- Ajuste (revisión independiente de la PR #339, 2026-12-15): las tres rutas del arrollamiento (`POST` y `GET /sucesos/:id/arrollamiento`, `GET /sucesos/arrollamientos/:id`) responden siempre con `cache-control: no-store` (hook `onRequest` en `src/http/danos.ts`, como `datosReservados.ts` y `exportacion.ts`; vale con o sin el rol, en el 201 y en los errores), y cada lectura del historial del conductor con el rol `datos_reservados` queda auditada. La reubicación de los bienes afectados ya cargados al editar la fecha o la línea del suceso queda para T1-328.

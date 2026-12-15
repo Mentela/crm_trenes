@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { sucesoDeEjemplo } from "./detalle.test-utils.ts";
 import ExpedienteDelSuceso from "./ExpedienteDelSuceso.tsx";
+import { clasesDe, reglasDe } from "./estilos.test-utils.ts";
 import type {
   DanoDelSuceso,
   DocumentoConVersiones,
@@ -712,5 +713,201 @@ describe("expediente del suceso: secciones vacías y con error", () => {
     abrir(responder({ [`${BASE}/dano`]: () => nunca() }));
     await titulo();
     expect(within(region("Daños por terceros")).getByRole("status").textContent).toBe("Cargando los daños…");
+  });
+});
+
+/** Una respuesta que llega cuando el test la suelta: deja ver la pantalla mientras la verificación corre. */
+function demorada() {
+  let soltar: (respuesta: Response) => void = () => {};
+  const promesa = new Promise<Response>((resolver) => {
+    soltar = resolver;
+  });
+  return { promesa, soltar };
+}
+
+/** Responde la verificación con la cola: cada pedido toma la siguiente respuesta. */
+const verificaciones = (cola: (() => Response | Promise<Response>)[]) =>
+  responder({ [VERIFICACION]: () => (cola.shift() ?? (() => json(verificacion())))() });
+
+const sinAlmacen = () => json({ title: "Sin almacén", detail: "El almacén de evidencias no está configurado" }, 503);
+
+describe("expediente del suceso: la verificación se anuncia y no se pierde (T1-154)", () => {
+  it("REQ-SUC-010: la región que anuncia la verificación está montada desde el principio y no se oculta con display: none", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await titulo();
+    const panel = region("Verificación de huellas");
+    const vivo = within(panel).getByRole("status");
+    expect(vivo.textContent).toBe("");
+    expect(vivo.hidden).toBe(false);
+    expect(vivo.closest("[aria-hidden=true]")).toBeNull();
+    // Ninguna regla de las hojas del módulo la saca del árbol de accesibilidad, ni vacía.
+    const ocultas = reglasDe(clasesDe(vivo)).filter((r) => /display\s*:\s*none|visibility\s*:\s*hidden/.test(r.cuerpo));
+    expect(ocultas).toEqual([]);
+
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar huellas" }));
+    await waitFor(() => expect(vivo.textContent).toContain("Todas las huellas coinciden"));
+    // Es el mismo nodo: el lector de pantalla oye el cambio porque la región ya estaba.
+    expect(within(panel).getByRole("status")).toBe(vivo);
+  });
+
+  it("REQ-SUC-010: «Reintentar» conserva el error a la vista y el foco mientras corre, y el resultado lo reemplaza al llegar", async () => {
+    const usuario = userEvent.setup();
+    const segundo = demorada();
+    const tercero = demorada();
+    abrir(verificaciones([sinAlmacen, () => segundo.promesa, () => tercero.promesa]));
+    await titulo();
+    const panel = region("Verificación de huellas");
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar huellas" }));
+    const alerta = await within(panel).findByRole("alert");
+    const reintentar = within(alerta).getByRole("button", { name: "Reintentar" });
+    reintentar.focus();
+    await usuario.keyboard("{Enter}");
+
+    // Mientras se reintenta: el error sigue, el botón conserva el foco y se dice que se está verificando.
+    await waitFor(() => expect(within(panel).getByRole("status").textContent).toContain("Verificando las huellas…"));
+    expect(within(panel).getByRole("alert")).toBe(alerta);
+    expect(alerta.textContent).toContain("El almacén de evidencias no está disponible");
+    expect(document.activeElement).toBe(reintentar);
+
+    // Vuelve a fallar: el error queda y el foco sigue en «Reintentar».
+    segundo.soltar(sinAlmacen());
+    await waitFor(() => expect(within(panel).getByRole("status").textContent).toBe(""));
+    expect(within(panel).getByRole("alert").textContent).toContain("No pudimos verificar las huellas");
+    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Reintentar" }));
+
+    // Ahora sí: el resultado reemplaza al error recién cuando llega y el foco pasa a «Verificar de nuevo».
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(within(panel).getByRole("status").textContent).toContain("Verificando las huellas…"));
+    expect(within(panel).getByRole("alert")).toBeTruthy();
+    tercero.soltar(json(verificacion()));
+    expect(await within(panel).findByText("Todas las huellas coinciden")).toBeTruthy();
+    expect(within(panel).queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Verificar de nuevo" }));
+  });
+
+  it("REQ-SUC-010: verificar de nuevo sigue mostrando el resultado anterior, marcado «verificando…» con aria-busy, hasta que llega el nuevo", async () => {
+    const usuario = userEvent.setup();
+    const segunda = demorada();
+    abrir(verificaciones([() => json(verificacion()), () => segunda.promesa]));
+    await titulo();
+    const panel = region("Verificación de huellas");
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar huellas" }));
+    await within(panel).findByText("Todas las huellas coinciden");
+
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar de nuevo" }));
+    const vivo = within(panel).getByRole("status");
+    await waitFor(() => expect(vivo.getAttribute("aria-busy")).toBe("true"));
+    expect(vivo.textContent).toContain("Verificando las huellas…");
+    expect(vivo.textContent).toContain("Todas las huellas coinciden");
+    expect(within(region("Evidencias")).getByText("Íntegra")).toBeTruthy();
+
+    segunda.soltar(
+      json(
+        verificacion({
+          verificadaEn: "2026-11-28T12:30:00Z",
+          integro: false,
+          evidencias: [{ id: "evi_1", huella: HUELLA, estado: "alterada" }],
+        }),
+      ),
+    );
+    const alerta = await within(panel).findByRole("alert");
+    expect(alerta.textContent).toContain("Una huella no coincide");
+    expect(vivo.textContent).not.toContain("Todas las huellas coinciden");
+    expect(vivo.hasAttribute("aria-busy")).toBe(false);
+    expect(within(region("Evidencias")).getByText("Alterada")).toBeTruthy();
+  });
+
+  it("REQ-SUC-010: la huella completa de cada evidencia se lee con el teclado, sin pasar el mouse", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await titulo();
+    const tabla = await within(region("Evidencias")).findByRole("table", { name: "Evidencias preservadas" });
+    const desplazable = tabla.closest("section") as HTMLElement;
+    for (let i = 0; i < 10 && document.activeElement !== desplazable; i++) await usuario.tab();
+    expect(document.activeElement).toBe(desplazable);
+    const fila = within(tabla).getAllByRole("row")[1] as HTMLElement;
+    // Entera en el texto de la celda (no solo en un title), visible y para los lectores de pantalla.
+    const completa = within(fila).getByText((_, el) => el?.tagName === "CODE" && el.textContent === HUELLA);
+    expect(completa.closest("[title]")).toBeNull();
+    expect(completa.closest("[aria-hidden=true]")).toBeNull();
+    expect(completa.closest(".oculto-visual")).toBeNull();
+    expect(completa.parentElement?.textContent).toBe(`Completa: ${HUELLA}`);
+  });
+});
+
+/** Una evidencia de ejemplo numerada (para las páginas de la lista). */
+const evidenciaN = (n: number) => ({
+  ...EVIDENCIAS.evidencias[0],
+  id: `evi_${n}`,
+  clave: `sucesos/suc_1/evi_${n}.jpg`,
+  nombreDeArchivo: `foto-${n}.jpg`,
+  descripcion: null,
+});
+
+describe("expediente del suceso: evidencias de a páginas y progreso anunciado (T1-154)", () => {
+  it("REQ-SUC-010: con más de una página de evidencias, «Cargar más evidencias» trae la siguiente y muestra la 51", async () => {
+    const usuario = userEvent.setup();
+    const primera = Array.from({ length: 50 }, (_, i) => evidenciaN(i + 1));
+    const r = abrir(
+      responder({
+        [`${BASE}/evidencias`]: () => json({ sucesoId: "suc_1", evidencias: primera, siguiente: "evi_50" }),
+        [`${BASE}/evidencias?despuesDe=evi_50`]: () => json({ sucesoId: "suc_1", evidencias: [evidenciaN(51)] }),
+      }),
+    );
+    await titulo();
+    const evidencias = region("Evidencias");
+    const tabla = await within(evidencias).findByRole("table", { name: "Evidencias preservadas" });
+    expect(within(tabla).getByText("foto-50.jpg")).toBeTruthy();
+    expect(within(tabla).queryByText("foto-51.jpg")).toBeNull();
+
+    await usuario.click(within(evidencias).getByRole("button", { name: "Cargar más evidencias" }));
+    expect(await within(evidencias).findByText("foto-51.jpg")).toBeTruthy();
+    expect(within(evidencias).getByText("foto-1.jpg")).toBeTruthy();
+    // Sin `siguiente` en la última página no hay más que pedir.
+    expect(within(evidencias).queryByRole("button", { name: "Cargar más evidencias" })).toBeNull();
+    expect(r.pedidos.filter((p) => p.ruta.startsWith(`${BASE}/evidencias`)).map((p) => p.ruta)).toEqual([
+      `${BASE}/evidencias`,
+      `${BASE}/evidencias?despuesDe=evi_50`,
+    ]);
+  });
+
+  it("REQ-SUC-010: sin `siguiente` (la API sin paginar) muestra todas y no ofrece cargar más", async () => {
+    abrir();
+    await titulo();
+    const evidencias = region("Evidencias");
+    await within(evidencias).findByRole("table", { name: "Evidencias preservadas" });
+    expect(within(evidencias).getByText("vagon-4.jpg")).toBeTruthy();
+    expect(within(evidencias).queryByRole("button", { name: "Cargar más evidencias" })).toBeNull();
+  });
+
+  it("REQ-SUC-010: «Verificando las huellas…» se anuncia en una región viva que no está ocupada (sin aria-busy)", async () => {
+    const usuario = userEvent.setup();
+    const segunda = demorada();
+    abrir(verificaciones([() => json(verificacion()), () => segunda.promesa]));
+    await titulo();
+    const panel = region("Verificación de huellas");
+    const vivas = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>("[aria-live], [role=status], [role=alert]")).filter(
+        (el) => el.closest("[aria-busy=true]") === null && el.closest("[aria-hidden=true]") === null,
+      );
+    // Montada desde el principio, vacía, para que el lector oiga el cambio.
+    const progreso = vivas().find((el) => el.getAttribute("aria-live") === "polite" && el.textContent === "");
+    expect(progreso).toBeTruthy();
+
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar huellas" }));
+    await within(panel).findByText("Todas las huellas coinciden");
+    await usuario.click(within(panel).getByRole("button", { name: "Verificar de nuevo" }));
+    await waitFor(() => expect(within(panel).getByRole("status").getAttribute("aria-busy")).toBe("true"));
+    // El progreso lo dice una región viva fuera de cualquier aria-busy, y una sola vez para el lector de pantalla.
+    expect(progreso?.textContent).toContain("Verificando las huellas…");
+    expect(progreso?.closest("[aria-busy=true]")).toBeNull();
+    const audibles = vivas().filter((el) => el.textContent?.includes("Verificando las huellas…"));
+    expect(audibles).toEqual([progreso]);
+    const visible = within(panel).getByRole("status").querySelector<HTMLElement>(".sucesos-detalle__nota");
+    expect(visible?.closest("[aria-hidden=true]")).not.toBeNull();
+
+    segunda.soltar(json(verificacion()));
+    await waitFor(() => expect(progreso?.textContent).toBe(""));
   });
 });

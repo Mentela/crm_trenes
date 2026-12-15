@@ -11,14 +11,15 @@ import Fastify, {
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import {
-  instalarLimiteDeSubidasDeLaConstatacion,
   LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
   type OpcionesDelLimite,
+  reglaDeSubidasDeLaConstatacion,
 } from "./limiteDeSubidasDeLaConstatacion.ts";
 import { crearLog } from "./log.ts";
 import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
 import { rutasDeSalud } from "./salud.ts";
+import { instalarTopesAntesDeParsear } from "./topesAntesDeParsear.ts";
 
 export type OpcionesApp<Esquema = object> = {
   /** La base única (técnico 9.2.1 inc. 5): la usan la salud y la auditoría de las consultas de la CNRT. */
@@ -36,8 +37,9 @@ export type OpcionesApp<Esquema = object> = {
    */
   modoDegradado?: ModoDegradado;
   /**
-   * Tope por usuario de las rutas que suben el PDF de la constatación del reclamo (T1-310; ADR 0015 y 0017). Sin esto,
-   * `LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION` con el reloj del sistema; los tests lo inyectan con su reloj.
+   * Topes por usuario de las rutas que suben el PDF de la constatación del reclamo (T1-310 y T1-317; ADR 0015 y 0017):
+   * la ventana y los pedidos en curso. Sin esto, `LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION` con el reloj del sistema y
+   * `MAXIMO_DE_SUBIDAS_EN_CURSO_POR_USUARIO`; los tests lo inyectan con su reloj y su contador.
    */
   limiteDeSubidasDeLaConstatacion?: OpcionesDelLimite;
   /** Plugins de rutas de cada módulo (registro.ts). Se registran después de la identidad: toda ruta declara permiso. */
@@ -130,10 +132,10 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   app.register(rutasDeOpenApi);
   // Antes de los módulos: los hooks de la raíz alcanzan a sus rutas (después de la identidad, que corre en onRequest).
   if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
-  instalarLimiteDeSubidasDeLaConstatacion(
-    app,
-    opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
-  );
+  // Un solo gancho `preParsing` con todas las reglas de topes antes de leer el cuerpo (T1-317).
+  instalarTopesAntesDeParsear(app, [
+    reglaDeSubidasDeLaConstatacion(opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION),
+  ]);
   for (const modulo of opciones.modulos ?? []) app.register(modulo);
   return app;
 }

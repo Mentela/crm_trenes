@@ -14,6 +14,7 @@ import {
   FIRMANTES,
   fechaCivil,
   firmasPendientes,
+  gruposDeHuella,
   huellaCorta,
   importeLegible,
   integridadDeDocumento,
@@ -151,5 +152,18 @@ describe("expediente: medidas y formatos", () => {
     expect(tamanoLegible(512)).toBe("512 B");
     expect(tamanoLegible(340 * 1024)).toBe("340 kB");
     expect(tamanoLegible(1.25 * 1024 * 1024)).toBe("1,3 MB");
+  });
+
+  it("REQ-SUC-010: la huella completa se parte en grupos de 16 para leerla y cortarla sin perder ningún carácter", () => {
+    const huella = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    expect(gruposDeHuella(huella)).toEqual([
+      "9f86d081884c7d65",
+      "9a2feaa0c55ad015",
+      "a3bf4f1b2b0b822c",
+      "d15d6c15b0f00a08",
+    ]);
+    expect(gruposDeHuella(huella).join("")).toBe(huella);
+    expect(gruposDeHuella("abc")).toEqual(["abc"]);
+    expect(gruposDeHuella("")).toEqual([]);
   });
 });

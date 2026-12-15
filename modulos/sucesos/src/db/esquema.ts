@@ -540,6 +540,9 @@ export type TablasDeSucesos = {
     descripcion: string;
     ramal: string;
     km: Numero;
+    /** 0021 (T1-137): fuera de la concesión a la fecha del suceso se registra igual, marcado y sin tramo. */
+    fuera_de_la_concesion: Generated<boolean>;
+    tramo_id: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
   };

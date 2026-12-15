@@ -47,6 +47,20 @@ function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: strin
   return { idCampo, idAyuda, idError, describe: [idAyuda, idError].filter(Boolean).join(" ") || undefined };
 }
 
+/**
+ * El ícono del pie de error de `Campo` (`CircleAlert` de Lucide), dibujado acá porque @crm/ui no exporta el pie y el
+ * módulo no depende de Lucide: el error no se distingue solo por el color (WCAG 1.4.1). Decorativo: el texto lo dice.
+ */
+function IconoDeError() {
+  return (
+    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 8v4M12 16h.01" />
+    </svg>
+  );
+}
+
+/** El pie de un campo como el de `Campo` de @crm/ui: la ayuda y, si hay, el error con su ícono. */
 function PieDeCampo({
   ayuda,
   error,
@@ -67,6 +81,7 @@ function PieDeCampo({
       )}
       {error && (
         <p className="campo__error" id={idError}>
+          <IconoDeError />
           <span>{error}</span>
         </p>
       )}
@@ -157,7 +172,10 @@ type PropsDeSiNo = {
   id?: string;
 };
 
-/** Una pregunta de sí o no: dos radios grandes en un grupo con su leyenda; el error se lee con el grupo. */
+/**
+ * Una pregunta de sí o no: dos radios grandes en un grupo con su leyenda. El error se liga al grupo y a cada radio,
+ * porque el foco de la validación cae en un radio y los lectores no siempre leen la descripción del `fieldset`.
+ */
 export function CampoSiNo({ etiqueta, name, valor, alCambiar, error, id }: PropsDeSiNo) {
   const d = useDescripcion(id, undefined, error);
   return (
@@ -175,6 +193,8 @@ export function CampoSiNo({ etiqueta, name, valor, alCambiar, error, id }: Props
               name={name}
               value={opcion}
               id={i === 0 ? d.idCampo : undefined}
+              aria-describedby={d.describe}
+              aria-invalid={error ? true : undefined}
               checked={valor === opcion}
               onChange={() => alCambiar(opcion)}
             />

@@ -283,7 +283,7 @@ describe("detalle del suceso: éxito", () => {
     expect(items[1]?.textContent).toContain("SO-001 IV.3.2");
     expect(items[2]?.textContent).toContain("Se comunica aparte");
     const telefono = within(items[1] as HTMLElement).getByRole("link", {
-      name: "Llamar a Comisaría 3.ª de Rosario (Policía): 0341 472-0000",
+      name: "Comisaría 3.ª de Rosario 0341 472-0000, llamar (Policía)",
     });
     expect(telefono.getAttribute("href")).toBe("tel:03414720000");
     const enviados = within(avisos).getByRole("table", { name: "Avisos enviados" });
@@ -351,8 +351,8 @@ describe("detalle del suceso: éxito", () => {
       orden.push(activo.getAttribute("aria-label") ?? activo.textContent ?? "");
     }
     expect(orden).toEqual([
-      "Llamar a Comisaría 3.ª de Rosario (Policía): 0341 472-0000",
-      "Llamar a Policía de la Provincia (Policía): 911",
+      "Comisaría 3.ª de Rosario 0341 472-0000, llamar (Policía)",
+      "Policía de la Provincia 911, llamar (Policía)",
       "Avisos enviados",
       "Demandas y reclamos",
     ]);
@@ -420,6 +420,114 @@ describe("detalle del suceso: secciones vacías y con error", () => {
     expect(within(region("Convenio de pasajeros")).getByRole("status").textContent).toBe(
       "Cargando el convenio de pasajeros…",
     );
+  });
+});
+
+describe("detalle del suceso: cada conteo de los datos reservados carga, falla y se reintenta solo", () => {
+  const PERSONAS_RUTA = `${BASE}/personas/cantidad`;
+  const PEDIDOS_RUTA = `${BASE}/pedidos-de-informe/cantidad`;
+  const prohibido = () => json({ title: "Prohibido" }, 403);
+  /** Falla la primera vez con un error que se puede reintentar; después responde bien. */
+  const fallaUnaVez = (cuerpo: unknown) => {
+    let intentos = 0;
+    return () => {
+      intentos++;
+      return intentos === 1 ? json({ title: "Error" }, 500) : json(cuerpo);
+    };
+  };
+  const reservados = () => region("Datos reservados");
+  const cuenta = (t: string) => within(reservados()).getByText(t).nextElementSibling?.textContent;
+  const alertaDe = async (titulo: string) => {
+    const alertas = await within(reservados()).findAllByRole("alert");
+    const alerta = alertas.find((a) => within(a).queryByText(titulo));
+    if (!alerta) throw new Error(`No está la alerta «${titulo}»`);
+    return alerta;
+  };
+  const vecesQueSePidio = (pedidos: Pedido[], ruta: string) => pedidos.filter((p) => p.ruta === ruta).length;
+
+  it("un 403 en personas no tapa los pedidos de informe y no ofrece reintentar personas", async () => {
+    abrir(responder({ [PERSONAS_RUTA]: prohibido }));
+    await titulo();
+    const alerta = await alertaDe("No pudimos contar las personas");
+    expect(alerta.textContent).toContain("Tu rol no permite ver esta información.");
+    expect(within(alerta).queryByRole("button", { name: "Reintentar" })).toBeNull();
+    await waitFor(() => expect(cuenta("Pedidos de informe")).toBe("2"));
+    expect(cuenta("Descargos")).toBe("1");
+    expect(within(reservados()).getAllByRole("alert")).toHaveLength(1);
+    expect(within(reservados()).queryByText("Testigos")).toBeNull();
+  });
+
+  it("un 403 en pedidos de informe no tapa las personas y no ofrece reintentar los pedidos", async () => {
+    abrir(responder({ [PEDIDOS_RUTA]: prohibido }));
+    await titulo();
+    const alerta = await alertaDe("No pudimos contar los pedidos de informe");
+    expect(alerta.textContent).toContain("Tu rol no permite ver esta información.");
+    expect(within(alerta).queryByRole("button", { name: "Reintentar" })).toBeNull();
+    await waitFor(() => expect(cuenta("Testigos")).toBe("2"));
+    expect(cuenta("Víctimas")).toBe("3");
+    expect(cuenta("Personas con lesiones")).toBe("1");
+    expect(within(reservados()).getAllByRole("alert")).toHaveLength(1);
+    expect(within(reservados()).queryByText("Descargos")).toBeNull();
+  });
+
+  it("si pedidos falla y se puede reintentar pero personas da 403, reintentar vuelve a pedir solo los pedidos", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(responder({ [PERSONAS_RUTA]: prohibido, [PEDIDOS_RUTA]: fallaUnaVez(PEDIDOS) }));
+    await titulo();
+    const sinPermiso = await alertaDe("No pudimos contar las personas");
+    expect(within(sinPermiso).queryByRole("button", { name: "Reintentar" })).toBeNull();
+    const fallo = await alertaDe("No pudimos contar los pedidos de informe");
+    expect(vecesQueSePidio(pedidos, PERSONAS_RUTA)).toBe(1);
+    expect(vecesQueSePidio(pedidos, PEDIDOS_RUTA)).toBe(1);
+    await usuario.click(within(fallo).getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(cuenta("Pedidos de informe")).toBe("2"));
+    expect(cuenta("Descargos")).toBe("1");
+    expect(vecesQueSePidio(pedidos, PEDIDOS_RUTA)).toBe(2);
+    expect(vecesQueSePidio(pedidos, PERSONAS_RUTA)).toBe(1);
+    expect((await alertaDe("No pudimos contar las personas")).textContent).toContain(
+      "Tu rol no permite ver esta información.",
+    );
+  });
+
+  it("si personas falla y se puede reintentar pero pedidos da 403, reintentar vuelve a pedir solo las personas", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(responder({ [PEDIDOS_RUTA]: prohibido, [PERSONAS_RUTA]: fallaUnaVez(PERSONAS) }));
+    await titulo();
+    const sinPermiso = await alertaDe("No pudimos contar los pedidos de informe");
+    expect(within(sinPermiso).queryByRole("button", { name: "Reintentar" })).toBeNull();
+    const fallo = await alertaDe("No pudimos contar las personas");
+    await usuario.click(within(fallo).getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(cuenta("Testigos")).toBe("2"));
+    expect(cuenta("Víctimas")).toBe("3");
+    expect(cuenta("Personas con lesiones")).toBe("1");
+    expect(vecesQueSePidio(pedidos, PERSONAS_RUTA)).toBe(2);
+    expect(vecesQueSePidio(pedidos, PEDIDOS_RUTA)).toBe(1);
+    expect(await alertaDe("No pudimos contar los pedidos de informe")).toBeTruthy();
+  });
+
+  it("mientras una parte carga, la otra ya muestra sus conteos", async () => {
+    abrir(responder({ [PEDIDOS_RUTA]: () => nunca() }));
+    await titulo();
+    await waitFor(() => expect(cuenta("Testigos")).toBe("2"));
+    expect(within(reservados()).getByRole("status").textContent).toBe("Contando los pedidos de informe…");
+  });
+});
+
+describe("detalle del suceso: teléfonos de los avisos (WCAG 2.5.3)", () => {
+  it("el nombre accesible de cada enlace de teléfono empieza por su texto visible", async () => {
+    abrir();
+    await titulo();
+    const avisos = region("Avisos");
+    await within(avisos).findByRole("list", { name: "Avisos que deriva el suceso" });
+    const enlaces = within(avisos).getAllByRole("link");
+    expect(enlaces.length).toBeGreaterThan(0);
+    for (const enlace of enlaces) {
+      const visible = (enlace.textContent ?? "").replace(/\s+/g, " ").trim();
+      const nombre = enlace.getAttribute("aria-label") ?? visible;
+      expect(nombre.startsWith(visible)).toBe(true);
+    }
+    const comisaria = within(avisos).getByRole("link", { name: /Comisaría 3\.ª de Rosario 0341 472-0000/ });
+    expect(comisaria.getAttribute("href")).toBe("tel:03414720000");
   });
 });
 

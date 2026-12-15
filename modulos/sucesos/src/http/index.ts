@@ -217,7 +217,8 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
           summary: "Edición de un suceso: completar los once datos, reclasificar o corregir la ubicación",
           description:
             "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance. Un suceso " +
-            "informado no puede quedar con datos faltantes. Publica `sucesos.suceso-actualizado`. " +
+            "informado no puede quedar con datos faltantes. Con el arrollamiento registrado no se reclasifica a algo " +
+            "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Publica `sucesos.suceso-actualizado`. " +
             PERSONAS_VACIAS,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,

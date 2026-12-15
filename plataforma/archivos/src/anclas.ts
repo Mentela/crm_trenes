@@ -25,6 +25,37 @@ export const RETENCION_DE_ANCLAS_DIAS = RETENCION_PREDETERMINADA_DIAS;
 /** Un anclaje son unos 100 bytes: algo mucho mayor no es un anclaje y se rechaza sin leerlo entero. */
 export const TAMANO_MAXIMO_DE_ANCLA = 1024;
 
+/** Lo más que S3 devuelve en una página de ListObjectVersions, pida lo que pida `MaxKeys`. */
+const VERSIONES_POR_PAGINA_DE_S3 = 1000;
+
+/**
+ * Versiones que puede llegar a tener el bucket de anclas, con margen. `@crm/auditoria` publica un anclaje por período
+ * fijo de un día (`PERIODO_DE_ANCLAJE_MS`, T1-288; se cita y no se importa: este paquete no depende de
+ * `@crm/auditoria`) y el bucket los guarda durante la concesión más 10 años (contrato 24.3.3,
+ * `RETENCION_DE_ANCLAS_DIAS`): a lo sumo un anclaje por día de retención. El margen de 4 cubre lo que no es un
+ * anclaje canónico y igual se lista: marcas de borrado, segundas versiones escritas sin `If-None-Match` y claves no
+ * canónicas (ADR 0021, punto 1), y anclajes más seguidos que uno por día.
+ */
+const VERSIONES_ESPERABLES_DE_ANCLAS = RETENCION_DE_ANCLAS_DIAS * 4;
+
+/**
+ * Tope de páginas de `listar` (T1-309): las versiones esperables divididas por las versiones por página, redondeado
+ * hacia arriba. Con un `versionesPorPagina` menor que el de S3, el tope se calcula con ese valor (hacen falta más
+ * páginas para lo mismo); con uno mayor, con el de S3, que nunca da más de 1000.
+ */
+export function maximoDePaginasDeAnclas(versionesPorPagina: number = VERSIONES_POR_PAGINA_DE_S3): number {
+  const pedidas = Number.isFinite(versionesPorPagina) ? Math.floor(versionesPorPagina) : VERSIONES_POR_PAGINA_DE_S3;
+  const porPagina = Math.max(1, Math.min(pedidas, VERSIONES_POR_PAGINA_DE_S3));
+  return Math.ceil(VERSIONES_ESPERABLES_DE_ANCLAS / porPagina);
+}
+
+/**
+ * Pasado este tope de páginas, `listar` lanza en vez de seguir: un servidor o un proxy que inventa un marcador distinto
+ * en cada página (con `IsTruncated`) no se corta con los marcadores vistos, y sin `signal` el listado no tendría fin
+ * ni cota de memoria. Con las páginas de S3 (1000 versiones) son 88.
+ */
+export const MAXIMO_DE_PAGINAS_DE_ANCLAS = maximoDePaginasDeAnclas();
+
 /** ADR 0021, punto 1: la única forma canónica de la clave de un anclaje. */
 const CLAVE_CANONICA = /^auditoria\/anclas\/(0|[1-9][0-9]*)\.json$/;
 /** ADR 0021, punto 3: la huella es un SHA-256 en hexadecimal en minúsculas. */
@@ -92,7 +123,10 @@ export type AnclaPublicada = {
 export type OpcionesDePedido = { signal?: AbortSignal };
 
 export type AlmacenDeAnclas = {
-  /** Todas las versiones y marcas de borrado del prefijo, paginando hasta el final, sin filtrar. */
+  /**
+   * Todas las versiones y marcas de borrado del prefijo, paginando hasta el final, sin filtrar. Lanza al pasar
+   * `MAXIMO_DE_PAGINAS_DE_ANCLAS` (o el tope de `maximoDePaginasDeAnclas(versionesPorPagina)`).
+   */
   listar(opciones?: OpcionesDePedido): Promise<VersionDeAncla[]>;
   /** Una versión exacta por su `VersionId`, nunca la última de la clave. Solo claves canónicas. */
   leer(referencia: { clave: string; version: string }, opciones?: OpcionesDePedido): Promise<AnclaLeida>;
@@ -230,6 +264,7 @@ export function crearAlmacenDeAnclas(
         for await (const pagina of paginasDeVersiones(s3, Bucket, {
           Prefix: PREFIJO_ANCLAS,
           porPagina: versionesPorPagina,
+          maximoDePaginas: maximoDePaginasDeAnclas(versionesPorPagina),
           signal,
         })) {
           const entradas = [

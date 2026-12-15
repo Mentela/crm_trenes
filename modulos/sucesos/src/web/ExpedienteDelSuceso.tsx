@@ -22,8 +22,8 @@ import {
   Tabla,
   useAhora,
 } from "@crm/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { leer, leerSiExiste } from "./api.ts";
 import { Encabezado, RAIZ_DEL_MODULO } from "./comun.tsx";
 import { clasificacionDe, fechaHora, RELOJES, type SucesoDelDetalle, ubicacionDe } from "./detalle.ts";
@@ -43,6 +43,7 @@ import {
   fechaCivil,
   firmanteDe,
   firmasPendientes,
+  gruposDeHuella,
   huellaCorta,
   INTEGRIDAD,
   type InformeDeInvestigacion,
@@ -125,7 +126,10 @@ function Expediente({
     queryFn: ({ signal }) =>
       leerSiExiste<ExpedienteLeido>(`${ruta}/expediente`, { senal: signal, cliente, prohibido: PROHIBIDO }),
   });
-  // La verificación recalcula las huellas en el servidor y queda en la auditoría; no cambia el expediente.
+  // La verificación recalcula las huellas en el servidor y queda en la auditoría; no cambia el expediente. Su último
+  // desenlace (resultado o error) queda aparte de la mutación, que lo borra al volver a correr: así se sigue viendo
+  // mientras se verifica de nuevo y el nuevo lo reemplaza recién cuando llega (T1-154).
+  const [desenlace, setDesenlace] = useState<Desenlace | null>(null);
   const verificacion = useMutation({
     mutationFn: () =>
       leer<VerificacionDelExpediente>(`${ruta}/expediente/verificacion`, {
@@ -133,8 +137,10 @@ function Expediente({
         prohibido: PROHIBIDO,
         metodo: "POST",
       }),
+    onSuccess: (datos) => setDesenlace({ tipo: "verificada", datos }),
+    onError: (error) => setDesenlace({ tipo: "error", error }),
   });
-  const verificada = verificacion.data ?? null;
+  const verificada = desenlace?.tipo === "verificada" ? desenlace.datos : null;
 
   return (
     <>
@@ -160,9 +166,8 @@ function Expediente({
             </Seccion>
           </Panel>
           <Verificacion
-            verificada={verificada}
+            desenlace={desenlace}
             pendiente={verificacion.isPending}
-            error={verificacion.error}
             alVerificar={() => verificacion.mutate()}
           />
           <Panel titulo="Documentos" detalle="SO-PE-001 V.1.6 a V.1.11 y V.5">
@@ -266,31 +271,81 @@ function Presentacion({
 
 // --- Verificación de huellas --------------------------------------------------------------------------------------
 
+/** Lo último que dijo la verificación: el resultado o por qué no se pudo. */
+type Desenlace = { tipo: "verificada"; datos: VerificacionDelExpediente } | { tipo: "error"; error: Error };
+
 function Verificacion({
-  verificada,
+  desenlace,
   pendiente,
-  error,
   alVerificar,
 }: {
-  verificada: VerificacionDelExpediente | null;
+  desenlace: Desenlace | null;
   pendiente: boolean;
-  error: Error | null;
   alVerificar: () => void;
 }) {
+  const verificada = desenlace?.tipo === "verificada" ? desenlace.datos : null;
+  const error = desenlace?.tipo === "error" ? desenlace.error : null;
   const resumen = verificada && resumenDeVerificacion(verificada);
+  const accion = useRef<HTMLSpanElement>(null);
+  const reintento = useRef<HTMLDivElement>(null);
+  const devolverFoco = useRef(false);
+
+  const verificar = () => {
+    if (pendiente) return;
+    devolverFoco.current = true;
+    alVerificar();
+  };
+
+  // Al terminar, si el foco se perdió (el botón usado se deshabilitó mientras corría, o «Reintentar» se fue porque
+  // llegó el resultado), vuelve a la acción que sigue: «Reintentar» si falló otra vez, «Verificar de nuevo» si no
+  // (WCAG 2.4.3). Si la persona lo llevó a otro lado mientras tanto, no se lo saca.
+  useEffect(() => {
+    if (pendiente || !devolverFoco.current) return;
+    devolverFoco.current = false;
+    const activo = document.activeElement;
+    if (activo && activo !== document.body && activo.isConnected) return;
+    (error ? reintento : accion).current?.querySelector("button")?.focus();
+  }, [pendiente, error]);
+
+  // La región que anuncia está siempre montada (WCAG 4.1.3): vacía queda fuera de la vista pero en el árbol de
+  // accesibilidad, así el lector de pantalla oye cuando cambia. Mientras corre, `aria-busy` y el resultado anterior.
+  const anuncia = pendiente || Boolean(resumen?.integro);
   return (
     <Panel
       titulo="Verificación de huellas"
       detalle="Técnico 8.3.4"
       accion={
-        <Boton variante={verificada ? "secundario" : "primario"} cargando={pendiente} onClick={alVerificar}>
-          {verificada ? "Verificar de nuevo" : "Verificar huellas"}
-        </Boton>
+        <span ref={accion}>
+          <Boton variante={verificada ? "secundario" : "primario"} cargando={pendiente} onClick={verificar}>
+            {verificada ? "Verificar de nuevo" : "Verificar huellas"}
+          </Boton>
+        </span>
       }
     >
       <div className="sucesos-detalle__pila">
-        <div role="status" className="sucesos-expediente__vivo">
-          {pendiente && "Recalculando las huellas…"}
+        {/* El progreso se anuncia acá, fuera de la región con `aria-busy`: los lectores que lo respetan callarían un
+            texto que se pone y se quita mientras la región está ocupada (WCAG 4.1.3). Siempre montada, para que se oiga
+            el cambio. */}
+        <p aria-live="polite" className="oculto-visual">
+          {pendiente
+            ? desenlace
+              ? "Verificando las huellas… Hasta que llegue el resultado nuevo, queda el anterior."
+              : "Verificando las huellas…"
+            : ""}
+        </p>
+        <div
+          role="status"
+          aria-busy={pendiente || undefined}
+          className={anuncia ? "sucesos-detalle__pila" : "oculto-visual"}
+        >
+          {pendiente && (
+            // Se ve; para el lector de pantalla ya lo dijo la región de arriba, así no se oye dos veces.
+            <p className="sucesos-detalle__nota" aria-hidden="true">
+              {desenlace
+                ? "Verificando las huellas… Hasta que llegue el resultado nuevo, queda el anterior."
+                : "Verificando las huellas…"}
+            </p>
+          )}
           {resumen?.integro && (
             <div className="sucesos-verificacion sucesos-verificacion--integra">
               <p className="sucesos-verificacion__titulo">{resumen.titulo}</p>
@@ -302,7 +357,11 @@ function Verificacion({
           )}
         </div>
         {resumen && !resumen.integro && (
-          <div className="sucesos-verificacion sucesos-verificacion--alterada" role="alert">
+          <div
+            className="sucesos-verificacion sucesos-verificacion--alterada"
+            role="alert"
+            aria-busy={pendiente || undefined}
+          >
             <p className="sucesos-verificacion__titulo">{resumen.titulo}</p>
             <p>
               {resumen.detalle} Verificado el{" "}
@@ -310,17 +369,20 @@ function Verificacion({
             </p>
           </div>
         )}
-        {error && !pendiente && (
-          <EstadoError
-            titulo="No pudimos verificar las huellas"
-            {...(sePuedeReintentar(error) && { alReintentar: alVerificar })}
-          >
-            {error instanceof ErrorDeApi && error.estado === 503
-              ? "El almacén de evidencias no está disponible y la verificación necesita leer cada archivo. Probá de nuevo en un momento."
-              : mensajeDe(error)}
-          </EstadoError>
+        {error && (
+          // El error sigue a la vista mientras se reintenta; «Reintentar» no se deshabilita, así conserva el foco.
+          <div ref={reintento} aria-busy={pendiente || undefined}>
+            <EstadoError
+              titulo="No pudimos verificar las huellas"
+              {...(sePuedeReintentar(error) && { alReintentar: verificar })}
+            >
+              {error instanceof ErrorDeApi && error.estado === 503
+                ? "El almacén de evidencias no está disponible y la verificación necesita leer cada archivo. Probá de nuevo en un momento."
+                : mensajeDe(error)}
+            </EstadoError>
+          </div>
         )}
-        {!verificada && !error && !pendiente && (
+        {!desenlace && !pendiente && (
           <p className="sucesos-detalle__nota">
             Recalcula la huella SHA-256 de cada evidencia y de cada versión de los documentos y la compara con la que se
             registró. No cambia nada y queda en la auditoría.
@@ -516,10 +578,17 @@ function Versiones({
 // --- Evidencias ---------------------------------------------------------------------------------------------------
 
 function Evidencias({ ruta, cliente, verificada }: PropsDeSeccion & { verificada: VerificacionDelExpediente | null }) {
-  const consulta = useQuery({
+  // De a páginas (`despuesDe`; `siguiente` viene solo si hay otra, T1-129): sin `siguiente` es la lista entera, así
+  // anda igual con la API sin paginar. Las siguientes se piden con «Cargar más evidencias», no todas de una.
+  const consulta = useInfiniteQuery({
     queryKey: ["sucesos", ruta, "evidencias"],
-    queryFn: ({ signal }) =>
-      leer<EvidenciasDelSuceso>(`${ruta}/evidencias`, { senal: signal, cliente, prohibido: PROHIBIDO }),
+    queryFn: ({ signal, pageParam }) =>
+      leer<EvidenciasDelSuceso>(
+        pageParam ? `${ruta}/evidencias?despuesDe=${encodeURIComponent(pageParam)}` : `${ruta}/evidencias`,
+        { senal: signal, cliente, prohibido: PROHIBIDO },
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
   });
   const columnas: Columna<Evidencia>[] = [
     {
@@ -551,10 +620,27 @@ function Evidencias({ ruta, cliente, verificada }: PropsDeSeccion & { verificada
     {
       clave: "huella",
       titulo: "Huella",
+      // La corta para compararla a ojo y, debajo, la completa en el texto (no solo en el title): se lee sin pasar el
+      // mouse, con el teclado o el lector de pantalla, y se copia entera (técnico 8.3.4; T1-154).
       celda: (e) => (
-        <span className="sucesos-mono" title={e.huella}>
-          {huellaCorta(e.huella)}
-        </span>
+        <>
+          <span className="sucesos-mono" title={e.huella} aria-hidden="true">
+            {huellaCorta(e.huella)}
+          </span>
+          <span className="sucesos-expediente__detalle">
+            {/* Visible: un texto oculto con posición absoluta escaparía del desplazamiento de la tabla en el teléfono. */}
+            Completa:{" "}
+            <code className="mono">
+              {gruposDeHuella(e.huella).map((grupo, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: los grupos de una huella no se reordenan y pueden repetirse.
+                <Fragment key={i}>
+                  {i > 0 && <wbr />}
+                  {grupo}
+                </Fragment>
+              ))}
+            </code>
+          </span>
+        </>
       ),
     },
     ...(verificada
@@ -569,21 +655,38 @@ function Evidencias({ ruta, cliente, verificada }: PropsDeSeccion & { verificada
   ];
   return (
     <Panel titulo="Evidencias" detalle="Técnico 8.3.4; contrato 7.6.4.3">
-      <Seccion consulta={consulta} carga="Cargando las evidencias…" error="No pudimos traer las evidencias">
-        {(datos) => (
+      {consulta.isPending || (consulta.isError && !consulta.data) ? (
+        <Seccion consulta={consulta} carga="Cargando las evidencias…" error="No pudimos traer las evidencias">
+          {() => null}
+        </Seccion>
+      ) : (
+        <>
           <Tabla
             titulo="Evidencias preservadas"
             columnas={columnas}
             claveDeFila={(e) => e.id}
-            estado={{ tipo: "listo", filas: datos.evidencias }}
+            estado={{ tipo: "listo", filas: consulta.data.pages.flatMap((p) => p.evidencias) }}
             vacio={{
               titulo: "Todavía no hay evidencias",
               texto:
                 "Fotos, video, documentos firmados, la descarga del registrador y las inspecciones se preservan acá con su huella.",
             }}
           />
-        )}
-      </Seccion>
+          {consulta.isFetchNextPageError && (
+            // Lo ya leído queda; el error de la página siguiente se dice debajo y se reintenta con el mismo botón.
+            <p className="sucesos-detalle__nota" role="alert">
+              No pudimos traer más evidencias. {mensajeDe(consulta.error)}
+            </p>
+          )}
+          {consulta.hasNextPage && (
+            <div className="sucesos-tablero__mas">
+              <Boton cargando={consulta.isFetchingNextPage} onClick={() => void consulta.fetchNextPage()}>
+                Cargar más evidencias
+              </Boton>
+            </div>
+          )}
+        </>
+      )}
     </Panel>
   );
 }

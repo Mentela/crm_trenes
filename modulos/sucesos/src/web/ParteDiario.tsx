@@ -22,7 +22,7 @@ import {
   useAhora,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { leer } from "./api.ts";
 import { Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
 import { clasificacionDe, fechaHora, ubicacionDe } from "./detalle.ts";
@@ -42,6 +42,7 @@ import {
   victimasDe,
 } from "./informes.ts";
 import { mensajeDe, sePuedeReintentar } from "./secciones.tsx";
+import "./parte.css";
 
 type Props = PropsDePagina & {
   /** La hora con que se arma la página (los tests la fijan); sin ella, corre sola cada 30 s. */
@@ -80,21 +81,29 @@ export default function ParteDiario({ ahora, cliente = pedir }: Props) {
   const elegirDia = (valor: string) => {
     if (DIA_VALIDO.test(valor) && valor <= hoy) setElegido(valor);
   };
+  const idDelDia = `dia-${useId()}`;
+  // Al llegar a hoy, «Día siguiente» se deshabilita y perdería el foco: pasa al campo Día (WCAG 2.4.3; T1-154).
+  const diaSiguiente = () => {
+    const siguiente = sumarDias(dia, 1);
+    elegirDia(siguiente);
+    if (siguiente >= hoy) document.getElementById(idDelDia)?.focus();
+  };
 
   const controles = (
-    <div className="sucesos-dia">
+    <div className="sucesos-parte__dia">
       <Boton variante="secundario" onClick={() => elegirDia(sumarDias(dia, -1))}>
         Día anterior
       </Boton>
       <Campo
         etiqueta="Día"
+        id={idDelDia}
         type="date"
         max={hoy}
         value={dia}
         onChange={(evento) => elegirDia(evento.target.value)}
-        className="sucesos-dia__campo"
+        className="sucesos-parte__campo-dia"
       />
-      <Boton variante="secundario" disabled={dia >= hoy} onClick={() => elegirDia(sumarDias(dia, 1))}>
+      <Boton variante="secundario" disabled={dia >= hoy} onClick={diaSiguiente}>
         Día siguiente
       </Boton>
     </div>

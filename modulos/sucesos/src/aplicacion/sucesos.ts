@@ -48,7 +48,11 @@ import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpedi
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
-import { exigirLegajoDelArrollamiento, registrarArrollamientoSiCorresponde } from "./arrollamientos.ts";
+import {
+  exigirArrollamientoVigente,
+  exigirLegajoDelArrollamiento,
+  registrarArrollamientoSiCorresponde,
+} from "./arrollamientos.ts";
 import {
   actorDe,
   camposCambiados,
@@ -863,6 +867,8 @@ export async function editarSuceso(
       throw faltantesComoError(validado.faltantes, "Un suceso informado no puede quedar con datos faltantes");
     }
     await validarReclasificacionDelExpediente(trx, id, anterior, validado.clasificacion);
+    // REQ-SUC-026 (CCT LF art. 34): con el arrollamiento registrado no deja de serlo (409).
+    await exigirArrollamientoVigente(trx, id, validado.clasificacion);
 
     const reubicar =
       despues.ramal !== anterior.ramal ||

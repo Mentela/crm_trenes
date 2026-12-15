@@ -13,6 +13,7 @@ import {
   PutBucketVersioningCommand,
   PutObjectCommand,
   type S3Client,
+  S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +22,8 @@ import {
   claveDeAncla,
   configuracionDeAnclasDesdeEntorno,
   crearAlmacenDeAnclas,
+  MAXIMO_DE_PAGINAS_DE_ANCLAS,
+  maximoDePaginasDeAnclas,
   RETENCION_DE_ANCLAS_DIAS,
   TAMANO_MAXIMO_DE_ANCLA,
 } from "./anclas.ts";
@@ -414,6 +417,139 @@ describe("operaciones de S3", () => {
 
     await expect(crearAlmacenDeAnclas(config, { cliente }).listar()).rejects.toThrow(/sin avanzar/);
     expect(pedidos).toBe(2);
+  });
+
+  it.each([
+    ["con las páginas de S3", undefined, MAXIMO_DE_PAGINAS_DE_ANCLAS],
+    ["con versionesPorPagina chico", 500, maximoDePaginasDeAnclas(500)],
+  ])(
+    "REQ-PLA-003: listar %s se corta con error al llegar al tope de páginas si el servidor inventa un marcador nuevo en cada una",
+    async (_caso, versionesPorPagina, tope) => {
+      let pedidos = 0;
+      const cliente = {
+        send: async () => {
+          pedidos += 1;
+          // Un marcador distinto en cada página: el conjunto de marcadores vistos no lo corta nunca.
+          return {
+            IsTruncated: true,
+            NextKeyMarker: claveDeAncla(pedidos),
+            NextVersionIdMarker: `v${pedidos}`,
+            Versions: [],
+          };
+        },
+      } as unknown as S3Client;
+
+      // Sin signal: lo único que corta el listado es el tope.
+      const error = await errorDe(crearAlmacenDeAnclas(config, { cliente, versionesPorPagina }).listar());
+
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect((error as Error).message).toMatch(/tope de \d+ páginas/);
+      expect(pedidos).toBe(tope);
+    },
+  );
+
+  it.each([
+    ["con las páginas de S3", undefined, MAXIMO_DE_PAGINAS_DE_ANCLAS],
+    ["con versionesPorPagina chico", 500, maximoDePaginasDeAnclas(500)],
+  ])(
+    "REQ-PLA-003: listar %s termina bien si la última página sin truncar es justo la del tope",
+    async (_caso, versionesPorPagina, tope) => {
+      let pedidos = 0;
+      const cliente = {
+        send: async () => {
+          pedidos += 1;
+          if (pedidos > tope) throw new Error("el listado pidió una página después de la última");
+          // Truncadas hasta la anterior al tope; la del tope es la última y ya no está truncada.
+          return pedidos < tope
+            ? {
+                IsTruncated: true,
+                NextKeyMarker: claveDeAncla(pedidos),
+                NextVersionIdMarker: `v${pedidos}`,
+                Versions: [],
+              }
+            : { IsTruncated: false, Versions: [] };
+        },
+      } as unknown as S3Client;
+
+      await expect(crearAlmacenDeAnclas(config, { cliente, versionesPorPagina }).listar()).resolves.toEqual([]);
+      expect(pedidos).toBe(tope);
+    },
+  );
+
+  it("REQ-PLA-003: el tope de páginas cubre al menos 4 veces un anclaje por día durante toda la retención", () => {
+    // Margen de 4 (marcas de borrado, segundas versiones, claves no canónicas y anclajes más seguidos que uno por
+    // día) sobre un anclaje por día durante RETENCION_DE_ANCLAS_DIAS, con las 1000 versiones por página de S3.
+    expect(MAXIMO_DE_PAGINAS_DE_ANCLAS * 1000).toBeGreaterThanOrEqual(4 * RETENCION_DE_ANCLAS_DIAS);
+    // Con páginas de una versión, el tope es directamente la cantidad de versiones esperables.
+    expect(maximoDePaginasDeAnclas(1)).toBeGreaterThanOrEqual(4 * RETENCION_DE_ANCLAS_DIAS);
+  });
+
+  it("REQ-PLA-003: el tope de páginas sale de un anclaje por día durante la retención, con margen, y crece si las páginas son más chicas", () => {
+    // Un anclaje por día (PERIODO_DE_ANCLAJE_MS de @crm/auditoria) durante la concesión más 10 años.
+    expect(MAXIMO_DE_PAGINAS_DE_ANCLAS * 1000).toBeGreaterThanOrEqual(RETENCION_DE_ANCLAS_DIAS);
+    expect(MAXIMO_DE_PAGINAS_DE_ANCLAS).toBe(maximoDePaginasDeAnclas(1000));
+    // S3 no da más de 1000 por página: pedir más no achica el tope.
+    expect(maximoDePaginasDeAnclas(5000)).toBe(MAXIMO_DE_PAGINAS_DE_ANCLAS);
+    expect(maximoDePaginasDeAnclas(2)).toBeGreaterThan(MAXIMO_DE_PAGINAS_DE_ANCLAS);
+    expect(maximoDePaginasDeAnclas(2) * 2).toBeGreaterThanOrEqual(RETENCION_DE_ANCLAS_DIAS);
+  });
+
+  it("REQ-PLA-003: la paginación de siempre no llega al tope: un listado real de varias páginas termina bien", async () => {
+    const { cliente, comandos } = clienteQueRegistra();
+
+    await crearAlmacenDeAnclas(config, { cliente, versionesPorPagina: 1 }).listar();
+
+    const pedidos = comandos.filter((c) => c === "ListObjectVersionsCommand").length;
+    expect(pedidos).toBeGreaterThan(1);
+    expect(pedidos).toBeLessThan(maximoDePaginasDeAnclas(1));
+  });
+
+  it("REQ-PLA-003: publicar con un NoSuchBucket 404 de S3 lanza el error que nombra el bucket, no ancla-ya-publicada", async () => {
+    const noExiste = new S3ServiceException({
+      name: "NoSuchBucket",
+      $fault: "client",
+      $metadata: { httpStatusCode: 404 },
+      message: "The specified bucket does not exist",
+    });
+    const comandos: string[] = [];
+    const cliente = {
+      send: async (comando: { constructor: { name: string } }) => {
+        comandos.push(comando.constructor.name);
+        throw noExiste;
+      },
+    } as unknown as S3Client;
+
+    const error = await errorDe(
+      crearAlmacenDeAnclas(config, { cliente }).publicar({ secuencia: 1, huella: huella(1) }),
+    );
+
+    expect(comandos).toEqual(["PutObjectCommand"]);
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as Error).message).toContain(Bucket);
+    expect((error as Error).message).toContain("ARCHIVOS_ANCLAS_S3_BUCKET");
+    expect((error as Error).cause).toBe(noExiste);
+    expect(((error as Error).cause as Error).name).toBe("NoSuchBucket");
+  });
+
+  it("REQ-PLA-003: publicar con un AccessDenied 403 de S3 lo deja salir tal cual, sin envolverlo como bucket inexistente ni ancla-ya-publicada", async () => {
+    const sinPermiso = new S3ServiceException({
+      name: "AccessDenied",
+      $fault: "client",
+      $metadata: { httpStatusCode: 403 },
+      message: "Access Denied",
+    });
+    const cliente = {
+      send: async () => {
+        throw sinPermiso;
+      },
+    } as unknown as S3Client;
+
+    const error = await errorDe(
+      crearAlmacenDeAnclas(config, { cliente }).publicar({ secuencia: 1, huella: huella(1) }),
+    );
+
+    expect(error).toBe(sinPermiso);
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
   });
 
   it("REQ-PLA-003: el almacén solo manda ListObjectVersions, GetObject y PutObject: nunca prepara el bucket", async () => {
