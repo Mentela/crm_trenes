@@ -8,8 +8,11 @@
 --      (sin huella ni versión si el objeto no trae el metadato de `subir`). El archivo queda en el almacén.
 --   `fallida`: el archivo no está (la subida no llegó, o hay una marca de borrado encima).
 --   `asentada`: la evidencia apareció mientras se conciliaba (su transacción se confirmó).
--- Las tres son finales: una carga tiene a lo sumo una marca y, marcada, ya no admite su evidencia (409 en
--- `registrarEvidencia`). Las cargas sin marca y sin evidencia son las pendientes de conciliar.
+-- Una carga tiene a lo sumo una marca y, marcada, ya no admite su evidencia (409 en `registrarEvidencia`). Las cargas
+-- sin marca y sin evidencia son las pendientes de conciliar. `huerfana` y `asentada` son finales. `fallida` admite una
+-- sola corrección: si la subida termina después de que la conciliación vio la clave vacía (el PUT seguía en curso),
+-- `registrarEvidencia` la pasa a `huerfana` con motivo `subida-tardia` y la versión y la huella guardadas, auditado,
+-- antes de responder 409: el archivo quedó en el almacén COMPLIANCE y la marca no lo niega.
 
 -- La marca tiene que ser del suceso de su carga: la clave foránea compuesta necesita esta unicidad.
 alter table cargas_de_evidencia add constraint carga_del_suceso unique (id, suceso_id);
@@ -27,7 +30,7 @@ create table conciliaciones_de_cargas_de_evidencia (
   conservar_hasta date not null,
   constraint marca_de_la_carga foreign key (carga_id, suceso_id) references cargas_de_evidencia (id, suceso_id),
   constraint motivo_del_estado check (
-    (estado = 'huerfana' and motivo in ('sin-evidencia', 'otra-huella', 'archivo-sin-huella'))
+    (estado = 'huerfana' and motivo in ('sin-evidencia', 'otra-huella', 'archivo-sin-huella', 'subida-tardia'))
     or (estado = 'fallida' and motivo = 'archivo-ausente')
     or (estado = 'asentada' and motivo = 'evidencia-registrada')
   ),
@@ -39,15 +42,37 @@ create table conciliaciones_de_cargas_de_evidencia (
 
 create index conciliaciones_de_cargas_de_evidencia_por_suceso on conciliaciones_de_cargas_de_evidencia (suceso_id);
 
--- Inalterable: solo se extiende su conservación, y no se borra.
+-- No se borra.
 create trigger rechazar_borrado before delete on conciliaciones_de_cargas_de_evidencia
   for each row execute function sucesos.rechazar_borrado();
 create trigger rechazar_truncate before truncate on conciliaciones_de_cargas_de_evidencia
   for each statement execute function sucesos.rechazar_borrado();
 create trigger conservacion_no_se_acorta before update of conservar_hasta on conciliaciones_de_cargas_de_evidencia
   for each row execute function sucesos.conservacion_no_se_acorta();
-create trigger rechazar_cambio before update on conciliaciones_de_cargas_de_evidencia
-  for each row execute function sucesos.rechazar_cambio();
+-- Inalterable salvo la corrección de una `fallida` por subida tardía (con la versión y la huella guardadas): ni la carga,
+-- ni el suceso, ni la hora de la conciliación cambian, y una huérfana o una asentada no cambian más.
+create function sucesos.marca_de_carga_inalterable() returns trigger
+language plpgsql as $$
+declare
+  fijos constant text[] := array['conservar_hasta', 'estado', 'motivo', 'version_encontrada', 'huella_encontrada'];
+begin
+  if (to_jsonb(new) - 'conservar_hasta') is not distinct from (to_jsonb(old) - 'conservar_hasta') then
+    return new;
+  end if;
+  if old.estado = 'fallida' and new.estado = 'huerfana' and new.motivo = 'subida-tardia'
+     and new.version_encontrada is not null and new.huella_encontrada is not null
+     and (to_jsonb(new) - fijos) = (to_jsonb(old) - fijos) then
+    return new;
+  end if;
+  raise exception 'sucesos.%: la marca no se modifica (solo una fallida se corrige por subida tardía)', tg_table_name
+    using errcode = 'insufficient_privilege',
+          hint = 'Técnico 8.3.4: la marca de la conciliación se preserva como se guardó';
+end;
+$$;
 
--- La aplicación (crm_app, ADR 0011) lee y agrega; el único UPDATE que pasa es extender la conservación.
+create trigger rechazar_cambio before update on conciliaciones_de_cargas_de_evidencia
+  for each row execute function sucesos.marca_de_carga_inalterable();
+
+-- La aplicación (crm_app, ADR 0011) lee y agrega; los únicos UPDATE que pasan son extender la conservación y corregir
+-- una fallida por subida tardía.
 select plataforma.otorgar_a_app('conciliaciones_de_cargas_de_evidencia', array['select', 'insert', 'update']);

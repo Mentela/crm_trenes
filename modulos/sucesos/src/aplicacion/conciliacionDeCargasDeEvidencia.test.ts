@@ -339,6 +339,173 @@ describe("conciliación de las cargas de evidencia sin evidencia (T1-334)", () =
     expect(rows[0]?.n).toBe(0);
   });
 
+  it("REQ-SUC-010: una subida que llega después de que la conciliación marcó la carga fallida la corrige a huérfana (subida tardía) con su versión y su huella, auditada, y responde 409", async () => {
+    const usuario = concesionarioDe("emp-con-tardia-fallida");
+    const id = await suceso(usuario);
+    let conciliada: ResultadoDeLaConciliacionDeCargas | undefined;
+    let guardadoEnElAlmacen: { version: string; huella: string } | undefined;
+    const almacen: Almacen = {
+      ...real(),
+      async subir(entrada) {
+        // La subida tarda más que la antigüedad mínima: la conciliación mira el almacén antes de que el PUT confirme.
+        conciliada = await conciliar();
+        const guardado = await real().subir(entrada);
+        guardadoEnElAlmacen = { version: guardado.version, huella: guardado.huella };
+        return guardado;
+      },
+    };
+    const carga = await cargaNueva(id, () =>
+      expect(
+        registrarEvidencia({ ...entorno.dependencias, almacen }, usuario, id, {
+          archivo: { tipo: "image/png", contenido: archivo() },
+          capturadaEn: "2027-07-06T10:40:00-03:00",
+        }),
+      ).rejects.toMatchObject({ codigo: "carga-conciliada", estado: 409 }),
+    );
+    expect(conciliada?.fallidas).toContain(carga.id);
+    expect(guardadoEnElAlmacen?.huella).toBe(carga.huella);
+    // La marca ya no niega el archivo que quedó en el almacén COMPLIANCE.
+    expect(await marcas(carga.id)).toEqual([
+      {
+        carga_id: carga.id,
+        estado: "huerfana",
+        motivo: "subida-tardia",
+        version_encontrada: guardadoEnElAlmacen?.version,
+        huella_encontrada: carga.huella,
+      },
+    ]);
+    expect(await auditados(carga.id)).toMatchObject([
+      { accion: "marcar-carga-fallida", actor: ACTOR_DE_LA_CONCILIACION_DE_CARGAS },
+      {
+        accion: "marcar-carga-huerfana",
+        actor: `usuario:${usuario.id}`,
+        despues: {
+          estado: "huerfana",
+          motivo: "subida-tardia",
+          encontrado: { version: guardadoEnElAlmacen?.version, huella: carga.huella },
+        },
+      },
+    ]);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from sucesos.evidencias_del_suceso where id = ${carga.id}`.execute(entorno.db);
+    expect(rows[0]?.n).toBe(0);
+  });
+
+  it("REQ-SUC-010: una carga bloqueada por la transacción de su evidencia se saltea sin esperarla (skip locked)", async () => {
+    const usuario = concesionarioDe("emp-con-bloqueada");
+    const id = await suceso(usuario);
+    const bloqueada = await cargarCon(usuario, id, "cortada");
+    // Como `registrarEvidencia`, que bloquea la carga antes de insertar su evidencia.
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select 1 from sucesos.cargas_de_evidencia where id = $1 for update", [bloqueada.id]);
+      consultadas.length = 0;
+      const resultado = await Promise.race([
+        conciliar(),
+        new Promise<"esperando">((r) => setTimeout(() => r("esperando"), 5000)),
+      ]);
+      expect(resultado).not.toBe("esperando");
+      expect(todas(resultado as ResultadoDeLaConciliacionDeCargas)).not.toContain(bloqueada.id);
+      expect(consultadas).not.toContain(bloqueada.clave);
+    } finally {
+      await cliente.query("rollback");
+      cliente.release();
+    }
+    expect(await marcas(bloqueada.id)).toEqual([]);
+    expect(await auditados(bloqueada.id)).toEqual([]);
+  });
+
+  it("REQ-SUC-010: una carga listada que se resuelve antes de tomarla (otra corrida la marcó o llegó su evidencia) no se consulta ni se marca", async () => {
+    const usuario = concesionarioDe("emp-con-resuelta");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "cortada", desde(-2 * MINUTO));
+    const marcadaPorOtra = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    const conEvidencia = await cargarCon(usuario, id, "cortada");
+    const version = (await real().consultar(conEvidencia.clave))?.version;
+    // Mientras se consulta la primera, otra corrida marca la segunda y se confirma la evidencia de la tercera.
+    antesDeResponder = async (clave) => {
+      if (clave !== primera.clave) return;
+      await entorno.db
+        .insertInto("sucesos.conciliaciones_de_cargas_de_evidencia")
+        .values({
+          carga_id: marcadaPorOtra.id,
+          suceso_id: id,
+          estado: "fallida",
+          motivo: "archivo-ausente",
+          conciliada_en: HOY,
+          conservar_hasta: "2087-02-28",
+        })
+        .execute();
+      await entorno.db
+        .insertInto("sucesos.evidencias_del_suceso")
+        .values({
+          id: conEvidencia.id,
+          suceso_id: id,
+          clave: conEvidencia.clave,
+          version_archivo: String(version),
+          huella: conEvidencia.huella,
+          tipo: "image/png",
+          tamano: 72,
+          autor: `usuario:${usuario.id}`,
+          capturada_en: "2027-07-06T10:40:00-03:00",
+          origen_de_captura: "declarada",
+          cargada_por: `usuario:${usuario.id}`,
+          cargada_en: HOY,
+          conservar_hasta: "2087-02-28",
+        })
+        .execute();
+    };
+    consultadas.length = 0;
+    let resultado: ResultadoDeLaConciliacionDeCargas;
+    try {
+      resultado = await conciliar();
+    } finally {
+      antesDeResponder = undefined;
+    }
+    expect(resultado.huerfanas).toContain(primera.id);
+    expect(todas(resultado)).not.toContain(marcadaPorOtra.id);
+    expect(todas(resultado)).not.toContain(conEvidencia.id);
+    expect(consultadas).not.toContain(marcadaPorOtra.clave);
+    expect(consultadas).not.toContain(conEvidencia.clave);
+    expect(await marcas(conEvidencia.id)).toEqual([]);
+    expect(await auditados(marcadaPorOtra.id)).toEqual([]);
+    expect(await auditados(conEvidencia.id)).toEqual([]);
+  });
+
+  it("REQ-SUC-010: si la marca aparece después de tomar la carga, la corrida no falla ni la audita otra vez", async () => {
+    const usuario = concesionarioDe("emp-con-marca-tardia");
+    const id = await suceso(usuario);
+    const carga = await cargarCon(usuario, id, "cortada");
+    // Una marca que entra sin esperar el bloqueo de la carga (sin la clave foránea, que lo pediría): solo la clave
+    // primaria de la marca y la condición de auditar solo lo insertado la sostienen.
+    antesDeResponder = async (clave) => {
+      if (clave !== carga.clave) return;
+      const cliente = await entorno.base.pool.connect();
+      try {
+        await cliente.query("set session_replication_role = replica");
+        await cliente.query(
+          `insert into sucesos.conciliaciones_de_cargas_de_evidencia
+             (carga_id, suceso_id, estado, motivo, conciliada_en, conservar_hasta)
+           values ($1, $2, 'fallida', 'archivo-ausente', $3, '2087-02-28')`,
+          [carga.id, id, HOY],
+        );
+      } finally {
+        await cliente.query("reset session_replication_role");
+        cliente.release();
+      }
+    };
+    let resultado: ResultadoDeLaConciliacionDeCargas;
+    try {
+      resultado = await conciliar();
+    } finally {
+      antesDeResponder = undefined;
+    }
+    expect(todas(resultado)).not.toContain(carga.id);
+    expect(await marcas(carga.id)).toMatchObject([{ estado: "fallida", motivo: "archivo-ausente" }]);
+    expect(await auditados(carga.id)).toEqual([]);
+  });
+
   it("REQ-SUC-010: un error del almacén deja la carga pendiente para la próxima corrida y sigue con las demás, con un log sin contenido", async () => {
     const usuario = concesionarioDe("emp-con-error");
     const id = await suceso(usuario);

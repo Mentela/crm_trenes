@@ -206,6 +206,70 @@ describe("conciliaciones_de_cargas_de_evidencia (0025)", () => {
       .execute();
   });
 
+  it("REQ-SUC-010: una marca fallida se corrige una sola vez a huérfana por subida tardía, con su versión y su huella; nada más cambia", async () => {
+    const CUARTA = "evi_00000000-0000-4000-8000-000000003344";
+    await base.dbApp.insertInto("sucesos.cargas_de_evidencia").values(carga(CUARTA, SUCESO)).execute();
+    await base.dbApp
+      .insertInto(TABLA)
+      .values(
+        marca({
+          carga_id: CUARTA,
+          estado: "fallida",
+          motivo: "archivo-ausente",
+          version_encontrada: null,
+          huella_encontrada: null,
+        }),
+      )
+      .execute();
+    const corregir = (cambio: Record<string, unknown>) =>
+      base.dbApp
+        .updateTable(TABLA)
+        .set(cambio as never)
+        .where("carga_id", "=", CUARTA)
+        .execute();
+    // Sin huella, con otro motivo o cambiando la hora de la conciliación: no.
+    await expect(
+      corregir({ estado: "huerfana", motivo: "subida-tardia", version_encontrada: "v-9", huella_encontrada: null }),
+    ).rejects.toThrow();
+    await expect(
+      corregir({ estado: "huerfana", motivo: "sin-evidencia", version_encontrada: "v-9", huella_encontrada: HUELLA }),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      corregir({
+        estado: "huerfana",
+        motivo: "subida-tardia",
+        version_encontrada: "v-9",
+        huella_encontrada: HUELLA,
+        conciliada_en: "2027-04-11T10:05:00-03:00",
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
+    // Una subida tardía solo es de una huérfana.
+    await expect(
+      base.dbApp
+        .insertInto(TABLA)
+        .values(marca({ carga_id: OTRA_CARGA, estado: "asentada", motivo: "subida-tardia" }))
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514" });
+    await corregir({
+      estado: "huerfana",
+      motivo: "subida-tardia",
+      version_encontrada: "v-9",
+      huella_encontrada: HUELLA,
+    });
+    expect(
+      await base.dbApp
+        .selectFrom(TABLA)
+        .select(["estado", "motivo", "version_encontrada", "huella_encontrada"])
+        .where("carga_id", "=", CUARTA)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ estado: "huerfana", motivo: "subida-tardia", version_encontrada: "v-9", huella_encontrada: HUELLA });
+    // Ya huérfana, es final.
+    await expect(
+      corregir({ estado: "fallida", motivo: "archivo-ausente", version_encontrada: null, huella_encontrada: null }),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(corregir({ version_encontrada: "v-10" })).rejects.toMatchObject({ code: "42501" });
+  });
+
   it("REQ-SUC-010: crm_app no tiene el permiso de borrar la tabla", async () => {
     const { rows } = await base.pool.query(
       "select has_table_privilege('crm_app', $1, 'DELETE') as borra, has_table_privilege('crm_app', $1, 'INSERT') as agrega",

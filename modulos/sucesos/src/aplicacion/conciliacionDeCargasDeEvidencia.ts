@@ -16,7 +16,8 @@
 //
 // Cada carga va en su propia transacción, que la bloquea (`for update skip locked`): no pisa otra corrida ni la
 // transacción de la evidencia, que bloquea la carga antes de insertar y rechaza la evidencia de una carga ya marcada
-// (409 `carga-conciliada`). La marca y su auditoría van en esa misma transacción; la clave primaria de la marca es la
+// (409 `carga-conciliada`; si la marca es `fallida` porque el PUT seguía en curso, antes la corrige a `huerfana` con
+// motivo `subida-tardia`). La marca y su auditoría van en esa misma transacción; la clave primaria de la marca es la
 // carga, así que dos corridas nunca la marcan dos veces.
 import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";

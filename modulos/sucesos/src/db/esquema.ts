@@ -36,7 +36,8 @@ export type MotivoDeConciliacionDeCarga =
   | "otra-huella"
   | "archivo-sin-huella"
   | "archivo-ausente"
-  | "evidencia-registrada";
+  | "evidencia-registrada"
+  | "subida-tardia";
 
 type EstadoDelSuceso = "registrado" | "informado" | "normalizado" | "en_investigacion" | "cerrado";
 type RolDePersona =
