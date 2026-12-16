@@ -3,7 +3,7 @@ id: T1-330
 titulo: Web: e2e del foco no tapado del aviso nuevo a 390 px y del orden del día del parte diario a 375 px
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-105, T1-154]
 requisitos: [REQ-SUC-001, REQ-SUC-018]
 requiere_humano: false
@@ -34,3 +34,16 @@ Seguimiento de las PR #340 (T1-105) y #344 (T1-154), integradas en `desarrollo` 
 - Creada el 2026-12-15 por [T1-329](T1-329-plan-seguimientos-de-las-pr-336-a-344.md).
 - **Automática:** solo suma e2e en `apps/web/e2e`. Van juntas porque las dos son e2e de pantallas de sucesos en el mismo archivo y la misma API falsa.
 - Si alguna falla porque la pantalla no cumple, no se afloja: se anota y se abre una tarea de `modulos/sucesos`.
+
+### Plan y resultado (2026-12-16)
+
+Plan: dos tests al final de `apps/web/e2e/sucesos.spec.ts` (usan su `ingresarComo` con la API falsa de sucesos; un archivo nuevo tendría que duplicar el arranque de la sesión), primero el test, después probar a mano que falla con la regresión, sin tocar la pantalla.
+
+- **`REQ-SUC-001: a 390 px el teclado recorre el aviso nuevo…`** Con `page.setViewportSize(390 × 844)` (no se tocó `playwright.config.ts`) recorre el aviso nuevo con Tab desde arriba hasta la última parada de la página y mide cada parada en el navegador (`getBoundingClientRect` contra `innerWidth`/`innerHeight` y `document.elementFromPoint` en el centro). Nombra las dos paradas del criterio («11 Otra información útil» de la lista de los once, la última antes de «Registrar e informar», y «Sistema de diseño» del pie, la última de la página) y pide que estén enteras y sin tapar. Después de «Cargar otro aviso», el foco está en «Línea» (no en el body), entera y sin tapar. Corre en los dos proyectos.
+  - Hallazgo al probar la regresión: con `position: sticky; bottom: 0` de vuelta en `.sucesos-aviso__acciones`, esas dos paradas **no** quedan tapadas (Chromium, al enfocar un control fuera de la ventana, lo centra). Lo que la barra pegada tapa son los controles que ya estaban en la ventana cerca del borde de abajo, donde Chromium no desplaza. Por eso el test también pide, para **cada** parada, el centro dentro de la ventana y sin nada encima (WCAG 2.4.11). Con la barra pegada falla con 8 controles tapados («Hora de conocimiento», «Interrumpe la circulación», «Incendio», «Destino», «Estado del tiempo»…). Para las paradas intermedias no se pide la caja entera: sin regresión, el borde de «Destino» queda a 0,34 px del fondo, porque Chromium no desplaza por una fracción de píxel (2.4.11, nivel AA, pide que no quede del todo tapado; la caja entera es 2.4.12, AAA). Las dos paradas que nombra el criterio sí tienen que estar enteras.
+- **`REQ-SUC-018: el día del parte diario se ve en el mismo orden en que se recorre con Tab…`** Con la hora fija, entra al parte por las consultas del tablero, elige el día anterior (así «Día siguiente» se habilita y entra en el orden de Tab) y, a 375, 640 y 1280 px, compara el orden de Tab desde «Día anterior» hasta «Día siguiente» (el campo Día recorre día, mes y año sin cambiar de elemento) con el orden visual de las cajas (de arriba abajo y, en una fila, de izquierda a derecha). Desde 640 px pide que cada par se solape en vertical (los tres en una fila).
+  - Regresión probada a mano: con `order: -1` en `.sucesos-parte__campo-dia` falla a 375 px («Día» antes de «Día anterior»); con `order: -1` en el último hijo de `.sucesos-parte__dia` desde 640 px falla a 640 px. Los cambios de CSS se descartaron.
+- `REQ-SUC-018` queda `en-curso`: este e2e cubre solo el orden del día de la pantalla, no la obligación entera (armar y enviar el parte a la CNRT). `REQ-SUC-001` ya estaba `hecho`.
+- No se tocó `tactil.spec.ts` (la sesión principal avisó que su línea 109 es inestable bajo carga).
+- Revisión (`delta4c-dev:revision`, rol `revisor-codigo`): esta sesión no tenía herramienta de subagentes, así que el rol lo aplicó el mismo agente sobre el diff. Sin problemas de correctitud ni de requisitos. El pre-commit avisa de «asserts negados»: el único es `expect(caja).not.toBeNull()` sobre la caja medida, no sobre un locator.
+- Verificación: `pnpm verificar` en verde (467 archivos, 5113 tests; límites y trazabilidad ok) y `pnpm --filter @crm/web e2e` en verde (166 tests). Una primera corrida de `verificar` falló porque el contenedor de PostgreSQL compartido se reinició a mitad de la corrida («the database system is shutting down»), sin relación con este cambio.
