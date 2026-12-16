@@ -3,7 +3,7 @@ id: T1-328
 titulo: Sucesos: editar la fecha o la línea de un suceso con bienes afectados no deja los bienes con una ubicación vieja
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-137]
 requisitos: [REQ-SUC-027]
 requiere_humano: false
@@ -37,3 +37,11 @@ Seguimiento de la PR #339 (T1-137, integrada en `desarrollo`, `06e2ea6`), que lo
 - **Automática:** un caso de uso y tests del propio módulo, sin cambiar tests existentes. La opción (a) es reversible y no toca la base; la (b) solo con un ADR aprobado (ajuste de la revisión de la PR #345: aflojar la inalterabilidad de una prueba conservada no se decide sola).
 - El OpenAPI de `PATCH /sucesos/:id` está en `src/http/index.ts:212-230` (la descripción ya nombra el 409 `arrollamiento-registrado`); el 409 nuevo se suma ahí.
 - [T1-324](T1-324-sucesos-el-indice-de-los-relojes-de-24-horas-deja-afuera-los-vencidos-ya-alertados.md) también mira lo que hace la edición del suceso (los relojes que recalcula): si se toman en la misma época, revisar el conflicto en `aplicacion/sucesos.ts`.
+- **Hecha el 2026-12-16 con la opción (a), el 409** (no hay ADR que levante la inalterabilidad de los bienes). Plan seguido: tests de los criterios en `src/http/danos.test.ts` (describe «edición del suceso con bienes afectados») → `exigirSinBienesAfectados` → OpenAPI y SPEC.
+  - `src/aplicacion/danos.ts`: `exigirSinBienesAfectados(trx, sucesoId)` responde 409 `suceso-con-bienes-afectados` si el suceso tiene algún bien en `bienes_afectados_del_dano`; el `detalle` dice que la línea y la fecha se corrigen antes de cargar los bienes.
+  - `src/aplicacion/sucesos.ts` (`editarSuceso`): la llama, ya autorizado y bloqueado el suceso y después de `exigirArrollamientoVigente`, solo si cambia la línea o la fecha civil (`fechaCivilAR`) de `horaSuceso`. La hora dentro del mismo día civil, el ramal y el km siguen editando.
+  - Ajuste de la revisión: `registrarBienAfectado` no bloqueaba el suceso, así que un bien cargado a la vez que la edición leía la línea y la fecha viejas y quedaba mal ubicado igual (el test de concurrencia lo reproducía: un bien en C14 aceptado en un suceso ya pasado a San Martín). Ahora comparte el suceso (`FOR KEY SHARE`, el bloqueo `compartir` de `sucesoAutorizado`) antes de leerlas: la edición en curso termina antes y el bien se ubica con lo nuevo, o la edición llega después, ve el bien y responde 409. Orden de bloqueos: daño y después suceso; la edición del suceso no toma el daño, así que no se cruzan.
+  - OpenAPI de `PATCH /sucesos/:id` (`src/http/index.ts`) y `SPEC.md` (alta y edición; rutas) nombran el 409.
+  - Tests `REQ-SUC-027`: cambiar la línea y cambiar la fecha civil (5 de julio a las 22 en la Argentina, mismo día UTC que el suceso) con un bien cargado → 409 sin cambios en el suceso, el daño, el bien, eventos ni auditoría; la hora en el mismo día civil y el ramal y el km siguen editando sin tocar el bien; y la carga concurrente de un bien. No cambió ningún test existente. REQ-SUC-027 ya estaba `hecho`.
+  - Revisión: el plugin no está registrado y la sesión no tiene herramienta de subagentes, así que la revisión con el rol de `revisor-codigo` la hizo la misma sesión sobre el diff; el hallazgo de concurrencia quedó corregido con su test.
+
