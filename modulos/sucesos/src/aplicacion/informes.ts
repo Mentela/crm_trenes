@@ -1,8 +1,8 @@
 // Emisión transaccional de informes (T1-144; REQ-SUC-034). El contrato lo fija el consumidor (ADR 0012 §1, aplicado
 // por analogía): sucesos dice qué espera de `emitir` de @crm/informes para que un informe nuevo quede registrado,
 // auditado y publicado en una sola transacción, o nada de eso. Lo cumple T1-143 en `plataforma/informes`; mientras
-// tanto `emitirConRegistro` conserva el comportamiento de antes (registrar y después, en otra transacción, auditar y
-// publicar). El contrato está escrito en SPEC.md («Emisión transaccional de informes»).
+// tanto `emitirConRegistro` registra y después, en otra transacción, audita y publica; si esa falla, la reemisión del
+// mismo corte lo completa. El contrato está escrito en SPEC.md («Emisión transaccional de informes»).
 import { enTransaccion, type Transaction } from "@crm/db";
 import type { InformeEmitido, Informes } from "@crm/informes";
 import type { TablasDeSucesos } from "../db/esquema.ts";
@@ -41,19 +41,48 @@ export type EmisionTransaccional = {
 };
 
 /**
- * Emite el informe y corre `alRegistrar` una sola vez por informe nuevo. Si `emitir` cumple el contrato, en su
- * transacción; si no (el @crm/informes de antes de T1-143), después, en una transacción propia: el comportamiento de
- * antes, sin pérdida. Quitar este respaldo queda para una tarea posterior a T1-143.
+ * Corre `alRegistrar` en `trx` solo si el informe todavía no tiene fila en `sucesos.informes_registrados` (0023), y la
+ * inserta en la misma transacción: si `alRegistrar` falla, tampoco queda la fila. Con dos a la vez, la segunda espera
+ * la clave primaria y no inserta.
+ */
+async function registrarUnaVez(
+  trx: Transaction<TablasDeSucesos>,
+  informe: InformeEmitido,
+  conservarHasta: string,
+  alRegistrar: AlRegistrar,
+): Promise<void> {
+  const insertada = await trx
+    .insertInto("sucesos.informes_registrados")
+    .values({
+      informe_id: informe.id,
+      empresa_id: informe.empresa,
+      linea: informe.linea,
+      conservar_hasta: conservarHasta,
+    })
+    .onConflict((c) => c.column("informe_id").doNothing())
+    .returning("informe_id")
+    .executeTakeFirst();
+  if (insertada) await alRegistrar(trx, informe);
+}
+
+/**
+ * Emite el informe y corre `alRegistrar` una sola vez por informe. Si `emitir` cumple el contrato, en su transacción;
+ * si no (el @crm/informes de antes de T1-143), después, en una transacción propia. En ese respaldo, el registro del
+ * informe y su auditoría y publicación no son atómicos: si la segunda transacción falla, el informe queda emitido sin
+ * auditar ni publicar. Por eso el respaldo también corre con `nuevo: false`: la reemisión del mismo corte audita y
+ * publica la emisión que había quedado sin hacerlo (`sucesos.informes_registrados` evita repetirla). Quitar este
+ * respaldo queda para una tarea posterior a T1-143.
  */
 export async function emitirConRegistro(
-  db: Db,
+  { db, conservarHasta }: { db: Db; conservarHasta: string },
   informes: EmisionTransaccional,
   entrada: EntradaDeEmision,
   alRegistrar: AlRegistrar,
 ): Promise<InformeEmitidoConRegistro> {
-  const informe = await informes.emitir({ ...entrada, alRegistrar });
-  if (informe.registradoEnTransaccion !== true && informe.nuevo) {
-    await enTransaccion(db, (trx) => alRegistrar(trx, informe));
+  const unaVez: AlRegistrar = (trx, registrado) => registrarUnaVez(trx, registrado, conservarHasta, alRegistrar);
+  const informe = await informes.emitir({ ...entrada, alRegistrar: unaVez });
+  if (informe.registradoEnTransaccion !== true) {
+    await enTransaccion(db, (trx) => unaVez(trx, informe));
   }
   return informe;
 }

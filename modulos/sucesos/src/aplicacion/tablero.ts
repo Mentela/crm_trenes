@@ -41,7 +41,7 @@ import {
   NOMBRES_DE_RELOJ,
   type RelojGuardado,
 } from "../dominio/tablero.ts";
-import { actorDe, ahoraDe, condicionDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
@@ -444,7 +444,7 @@ export async function emitirEstadoDeSituacion(
   const corte = corteDe(deps, pedido.corte);
   const datos = await datosAlCorte(deps, usuario, empresa, pedido.linea, corte);
   const informe = await emitirConRegistro(
-    deps.db,
+    { db: deps.db, conservarHasta: conservarDe(deps) },
     emisor,
     { empresa, linea: pedido.linea, plantilla: PLANTILLA_DE_ESTADO_DE_SITUACION, corte, datos },
     async (trx, registrado) => {
