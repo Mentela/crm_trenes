@@ -112,11 +112,13 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     />
   );
 
+  // Las consultas del módulo no dependen del tablero: se enlazan también mientras carga o si falla (T1-159).
   if (tablero.isPending) {
     return (
       <>
         <Encabezado titulo="Tablero de sucesos" bajada={BAJADA} />
         <Cargando etiqueta="Cargando el tablero…" lineas={6} />
+        <Consultas />
       </>
     );
   }
@@ -132,6 +134,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
         >
           {mensajeDe(tablero.error)}
         </EstadoError>
+        <Consultas />
       </>
     );
   }

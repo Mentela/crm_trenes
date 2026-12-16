@@ -491,4 +491,16 @@ describe("tablero de sucesos: enlaces a las consultas del módulo (T1-159)", () 
     expect(screen.queryByRole("link", { name: "Registrar un aviso" })).toBeNull();
     expect(enlacesDeConsultas()).toEqual(CONSULTAS);
   });
+
+  it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: si el tablero no se pudo traer, las consultas del módulo siguen enlazadas", async () => {
+    abrir(responder({ ...comunes, [TABLERO]: () => json({ title: "Error interno" }, 503) }));
+    await screen.findByRole("alert");
+    expect(enlacesDeConsultas()).toEqual(CONSULTAS);
+  });
+
+  it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: mientras llega el tablero, las consultas del módulo ya están enlazadas", () => {
+    abrir(() => nunca());
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("Cargando el tablero…");
+    expect(enlacesDeConsultas()).toEqual(CONSULTAS);
+  });
 });
