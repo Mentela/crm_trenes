@@ -19,6 +19,7 @@ export * from "./avisos.ts";
 export * from "./capacitaciones.ts";
 export type { Concesion, DependenciasDelPlan } from "./comun.ts";
 export * from "./comunicaciones.ts";
+export * from "./conciliacionDeCargasDeEvidencia.ts";
 export * from "./convenios.ts";
 export * from "./danos.ts";
 export * from "./datosReservados.ts";

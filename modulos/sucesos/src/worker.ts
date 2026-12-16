@@ -1,7 +1,10 @@
 // Lo que el módulo de sucesos aporta al worker: sus handlers de eventos y sus tareas programadas. `apps/worker` los
 // registra una sola vez (`apps/worker/src/registro.ts`, T1-62) y las tareas siguientes del módulo solo suman acá. Las
 // tareas que necesitan la configuración de la concesión salen de `crearTareasDeSucesos`, que la app llama con las
-// fechas de su configuración (como `crearPluginDeSucesos`).
+// fechas de su configuración (como `crearPluginDeSucesos`); la conciliación de las cargas de evidencia, de
+// `crearTareaDeConciliarCargasDeEvidencia`, con el almacén de archivos (T1-334; registrarla en `apps/worker` es otra
+// tarea, como la de bienes).
+import type { Almacen } from "@crm/archivos";
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
@@ -9,6 +12,7 @@ import { avisarRelojesDelPlan } from "./aplicacion/alertas.ts";
 import { avisarRelojesDelSuceso } from "./aplicacion/alertasDeRelojes.ts";
 import { avisarPartesSinEnviar, avisarRemisionDelRegistro } from "./aplicacion/alertasDeRemision.ts";
 import type { Concesion } from "./aplicacion/comun.ts";
+import { type AlmacenConConsulta, conciliarCargasDeEvidencia } from "./aplicacion/conciliacionDeCargasDeEvidencia.ts";
 import { avisarMedidasVencidas } from "./aplicacion/medidas.ts";
 import type { TablasDeSucesos } from "./db/esquema.ts";
 
@@ -22,7 +26,13 @@ export type TareaDeSucesos = {
   /** Expresión cron de 5 campos (o 6, con segundos al principio). */
   cron: string;
   zonaHoraria?: string;
-  manejar(contexto: { trabajoId: string; db: Kysely<object>; senal: AbortSignal }): Promise<void>;
+  manejar(contexto: {
+    trabajoId: string;
+    db: Kysely<object>;
+    senal: AbortSignal;
+    /** El log del worker (pino), si lo pasa. */
+    log?: { warn(objeto: object, mensaje?: string): void };
+  }): Promise<void>;
 };
 
 export const suscriptores: readonly Suscriptor[] = [];
@@ -161,6 +171,54 @@ export function crearTareaDeRemisionDelRegistro(configuracion: ConfiguracionDeTa
         db: db as Kysely<TablasDeSucesos>,
         concesion: configuracion.concesion,
         ...(configuracion.reloj ? { reloj: configuracion.reloj } : {}),
+      });
+    },
+  };
+}
+
+/** Nombre de la tarea que concilia las cargas de evidencia sin evidencia con el almacén (REQ-SUC-010; T1-334). */
+export const CONCILIAR_CARGAS_DE_EVIDENCIA = "sucesos.conciliar-cargas-de-evidencia";
+
+/** La configuración de una tarea del módulo no sirve: se lanza al armarla, no en cada corrida. */
+export class ConfiguracionInvalida extends Error {
+  override name = "ConfiguracionInvalida";
+}
+
+export type ConfiguracionDeLaConciliacion = {
+  /** El almacén (`crearAlmacen` de @crm/archivos): tiene que traer `consultar`. */
+  almacen: Almacen;
+  reloj?: Reloj;
+};
+
+const conConsulta = (almacen: Almacen): almacen is AlmacenConConsulta => typeof almacen.consultar === "function";
+
+/**
+ * La tarea que concilia las cargas de evidencia sin evidencia con el almacén (REQ-SUC-010; técnico 8.3.4; ADR 0015 y
+ * 0017; T1-334): marca los archivos huérfanos sin borrarlos y las cargas cuyo archivo no llegó. Cada hora en el minuto
+ * 44 (fuera de la hora en punto, de los minutos de las conciliaciones de bienes y de los de cada 5 minutos de los
+ * relojes del suceso), en la hora de Buenos Aires. Exige que
+ * el almacén traiga `consultar` (opcional en el puerto de @crm/archivos): sin él, falla al armarse. Va aparte de
+ * `crearTareasDeSucesos` por lo mismo que las otras: registrarla en `apps/worker` es una tarea de esa app, que necesita
+ * el almacén del worker (T1-207).
+ */
+export function crearTareaDeConciliarCargasDeEvidencia(configuracion: ConfiguracionDeLaConciliacion): TareaDeSucesos {
+  const { almacen, reloj } = configuracion;
+  if (!conConsulta(almacen)) {
+    throw new ConfiguracionInvalida(
+      `La tarea ${CONCILIAR_CARGAS_DE_EVIDENCIA} necesita un almacén con consultar (crearAlmacen de @crm/archivos lo trae)`,
+    );
+  }
+  return {
+    nombre: CONCILIAR_CARGAS_DE_EVIDENCIA,
+    cron: "44 * * * *",
+    zonaHoraria: "America/Argentina/Buenos_Aires",
+    async manejar({ db, senal, log }) {
+      await conciliarCargasDeEvidencia({
+        db: db as Kysely<TablasDeSucesos>,
+        almacen,
+        senal,
+        ...(reloj ? { reloj } : {}),
+        ...(log ? { log } : {}),
       });
     },
   };

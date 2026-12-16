@@ -254,6 +254,26 @@ async function registrarIntencionDeCarga(
 }
 
 /**
+ * Bloquea la carga (T1-334): la conciliación (`conciliarCargasDeEvidencia`) la toma con `for update skip locked`, así
+ * que no la marca mientras se registra su evidencia, y si ya la marcó (la subida tardó más que la antigüedad mínima de
+ * la conciliación) la evidencia no se registra: 409, y la marca no queda contradicha. El archivo queda en el almacén
+ * como lo dice la marca.
+ */
+async function exigirCargaSinConciliar(trx: Trx, cargaId: string) {
+  const { rows } = await sql<{ marcada: boolean }>`
+    select exists (select 1 from sucesos.conciliaciones_de_cargas_de_evidencia m where m.carga_id = c.id) as marcada
+      from sucesos.cargas_de_evidencia c where c.id = ${cargaId} for update of c`.execute(trx);
+  if (rows[0]?.marcada) {
+    throw new ErrorDeDominio({
+      codigo: "carga-conciliada",
+      titulo: "La carga de la evidencia ya se concilió",
+      estado: 409,
+      detalle: "La subida tardó más de lo esperado y la carga ya quedó conciliada; volvé a cargar la evidencia",
+    });
+  }
+}
+
+/**
  * Carga una evidencia del suceso (técnico 8.3.4): la sube al almacén con una clave nueva y la registra con su huella,
  * su autor y sus horas. Se autoriza antes de subir (nada de archivos de quien no ve el suceso) y otra vez dentro de cada
  * transacción. Antes de subir, valida el archivo (tipo, firma y `tamanoMaximoDeArchivo`) y confirma la intención de
@@ -299,6 +319,7 @@ export async function registrarEvidencia(
   const guardado = await almacen.subir({ clave, tipo, contenido });
   return enTransaccion(deps.db, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    await exigirCargaSinConciliar(trx, id);
     await trx
       .insertInto("sucesos.evidencias_del_suceso")
       .values({

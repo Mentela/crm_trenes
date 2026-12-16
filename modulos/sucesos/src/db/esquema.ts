@@ -1,8 +1,9 @@
 // Tipos de Kysely de las tablas del esquema `sucesos` (db/migraciones/0002-suceso.sql, 0003-expediente.sql,
 // 0004-plan-de-respuesta.sql, 0005-alta-del-suceso.sql, 0006-expediente-documentos-y-firmas.sql,
 // 0008-pedidos-de-informe-y-cruces.sql, 0009-avisos-contactos-y-recursos.sql, 0010-normalizacion.sql,
-// 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql y
-// 0014-convenios-de-pasajeros.sql, 0015-parte-y-registro.sql y 0016-comunicaciones-con-constancia.sql). `numeric`
+// 0011-evidencias-y-personas.sql, 0012-investigacion-y-medidas.sql, 0013-danos-y-arrollamientos.sql,
+// 0014-convenios-de-pasajeros.sql, 0015-parte-y-registro.sql, 0016-comunicaciones-con-constancia.sql y las siguientes,
+// como 0025-conciliaciones-de-cargas-de-evidencia.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
 import type { ColumnType, Generated } from "kysely";
@@ -27,6 +28,15 @@ type Instante = ColumnType<Date, Date | string, Date | string>;
 type InstanteOpcional = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 type Automatico = ColumnType<Date, Date | string | undefined, Date | string>;
 type Json<T> = ColumnType<T, string | undefined, string>;
+
+/** Cómo quedó una carga de evidencia conciliada con el almacén (0025, T1-334). */
+export type EstadoDeConciliacionDeCarga = "huerfana" | "fallida" | "asentada";
+export type MotivoDeConciliacionDeCarga =
+  | "sin-evidencia"
+  | "otra-huella"
+  | "archivo-sin-huella"
+  | "archivo-ausente"
+  | "evidencia-registrada";
 
 type EstadoDelSuceso = "registrado" | "informado" | "normalizado" | "en_investigacion" | "cerrado";
 type RolDePersona =
@@ -500,6 +510,20 @@ export type TablasDeSucesos = {
     huella: string;
     cargada_por: string;
     iniciada_en: Instante;
+  };
+  /**
+   * La marca de la conciliación de una carga sin evidencia, una por carga (0025, T1-334; REQ-SUC-010): `huerfana` (el
+   * archivo está en el almacén, con la versión y la huella encontradas), `fallida` (no está) o `asentada` (la evidencia
+   * apareció mientras se conciliaba). Inalterable.
+   */
+  "sucesos.conciliaciones_de_cargas_de_evidencia": Conservacion & {
+    carga_id: string;
+    suceso_id: string;
+    estado: EstadoDeConciliacionDeCarga;
+    motivo: MotivoDeConciliacionDeCarga;
+    version_encontrada: Opcional<string>;
+    huella_encontrada: Opcional<string>;
+    conciliada_en: Instante;
   };
   /**
    * El candado de la verificación del expediente, una fila por suceso (0022, T1-129; REQ-SUC-010): la tiene `verificacion`
