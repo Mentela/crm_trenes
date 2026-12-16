@@ -13,11 +13,15 @@ alter table relojes_del_suceso add column alertado_vencido_en timestamptz;
 comment on column relojes_del_suceso.alertado_vencido_en is
   'Hora en que la tarea de los relojes de 24 h dejó (o encontró) la alerta «vencido» del reloj: sale del índice por cursor.';
 
--- Los relojes que ya tienen su alerta de vencido, con la hora de esa alerta.
+-- Los relojes que ya tienen su alerta de vencido, con la hora de esa alerta. Con la misma regla que la tarea y la
+-- edición: el reloj que una edición llevó a un vencimiento futuro sin haber avisado «por vencer» queda sin marcar, en
+-- el índice, y recibe esa alerta a la hora 18.
 update relojes_del_suceso r
   set alertado_vencido_en = a.avisado_en
   from alertas_de_reloj_del_suceso a
-  where a.reloj_id = r.id and a.estado = 'vencido' and r.alertado_vencido_en is null;
+  where a.reloj_id = r.id and a.estado = 'vencido' and r.alertado_vencido_en is null
+    and (r.vence < now() or exists (
+      select 1 from alertas_de_reloj_del_suceso a2 where a2.reloj_id = r.id and a2.estado = 'por_vencer'));
 
 create index relojes_de_24_horas_por_avisar on relojes_del_suceso (vence, id)
   where cumplido_en is null and descartado_en is null and alertado_vencido_en is null

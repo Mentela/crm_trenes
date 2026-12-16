@@ -379,4 +379,49 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
     expect(await auditoriasDe(alertas)).toHaveLength(6);
     expect(await eventosDe(ids)).toHaveLength(6);
   });
+
+  it("REQ-SUC-006: una edición que lleva al futuro el vencimiento entre la lectura del lote y su sublote no deja el reloj marcado, y después recibe su aviso de por vencer", async () => {
+    // El sublote marca los relojes con alerta de vencido con la misma regla que la edición (`sincronizarRelojes`): si
+    // el vencimiento ya está en el futuro y el reloj no avisó «por vencer», queda sin marcar y en el índice.
+    const [id] = await sucesos("emp-arl-carrera", "2027-06-14T08:00:00-03:00", 1);
+    const ids = [id as string];
+    expect(await relojesDe(ids)).toHaveLength(3);
+    const usuario = concesionarioDe("emp-arl-carrera");
+
+    // La edición entra, desde otra conexión, cuando la tarea ya leyó el lote (los tres relojes, vencidos) y antes de su
+    // sublote: lleva el vencimiento de los tres al 7/7 a las 11:00. El sublote igual deja la alerta de vencido que
+    // calculó con la lectura, pero ya no puede marcar el reloj.
+    let editado = false;
+    let lectura: unknown;
+    const db = entorno.db.withPlugin({
+      transformQuery(args) {
+        if (lectura === undefined && args.node.kind === "SelectQueryNode") lectura = args.queryId;
+        return args.node;
+      },
+      async transformResult(args) {
+        if (!editado && args.queryId === lectura) {
+          editado = true;
+          const edicion = await entorno.pedir(usuario, "PATCH", `/sucesos/${id}`, {
+            version: 1,
+            horaConocimiento: "2027-07-06T11:00:00-03:00",
+          });
+          expect(edicion.statusCode, edicion.body).toBe(200);
+        }
+        return args.result;
+      },
+    });
+
+    const vencidas = await correr("2027-06-16T08:00:00-03:00", { db });
+    expect(editado).toBe(true);
+    expect(vencidas.filter((a) => a.sucesoId === id).map((a) => a.estado)).toEqual(Array(3).fill("vencido"));
+    const { rows } = await sql<{ alertado_vencido_en: Date | null }>`
+      select alertado_vencido_en from sucesos.relojes_del_suceso
+      where suceso_id = ${id} and tipo in ('restitucion', 'restablecimiento', 'hecho_relevante')`.execute(entorno.db);
+    expect(rows.map((r) => r.alertado_vencido_en)).toEqual([null, null, null]);
+
+    // A la hora 18 del vencimiento nuevo avisa «por vencer»: el reloj siguió en el índice.
+    const porVencer = await correr("2027-07-07T06:00:00-03:00");
+    expect(porVencer.filter((a) => a.sucesoId === id).map((a) => a.estado)).toEqual(Array(3).fill("por_vencer"));
+    expect((await alertasDe(ids)).map((a) => a.estado)).toEqual(Array(3).fill(["por_vencer", "vencido"]).flat());
+  });
 });

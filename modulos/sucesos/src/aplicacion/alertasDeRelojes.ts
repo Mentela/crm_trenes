@@ -199,6 +199,20 @@ async function avisarSublote(
             .where("a.estado", "=", "vencido"),
         ),
       )
+      // La misma regla que la edición (`sincronizarRelojes`): si una edición confirmada después de leer el lote llevó
+      // el vencimiento al futuro y el reloj todavía no avisó «por vencer», no se marca. Sigue en el índice y recibe esa
+      // alerta a la hora 18 (técnico 8.3.1; contrato 7.6.4.1 y 24.3.1).
+      .where(({ eb, exists, selectFrom, or }) =>
+        or([
+          eb("r.vence", "<", ahora),
+          exists(
+            selectFrom("sucesos.alertas_de_reloj_del_suceso as a2")
+              .select(sql.lit(1).as("uno"))
+              .whereRef("a2.reloj_id", "=", "r.id")
+              .where("a2.estado", "=", "por_vencer"),
+          ),
+        ]),
+      )
       .execute();
     const nuevas: DatosAlertaDeReloj[] = [];
     // En el orden del lote (vence, id), no en el que devuelve el insert.
