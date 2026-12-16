@@ -3,7 +3,7 @@ id: T1-323
 titulo: Sucesos: la estadística por convenio exige el alcance actual del suceso, además del de la foto al corte
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-141]
 requisitos: [REQ-SUC-028]
 requiere_humano: false
@@ -36,3 +36,7 @@ Seguimiento de la revisión independiente de la PR #332 (T1-141, ya integrada en
 - **Automática:** cambia una consulta del propio módulo y suma tests sin cambiar los existentes. La decisión de fondo (el alcance actual prima) ya está tomada y anotada en `plan/decisiones.md`; es reversible.
 - **Requisito:** REQ-SUC-028 (accidentes con trenes de pasajeros: estadísticas e informe, `plan/requisitos/SUC.md:250`) es el de la estadística por convenio; ya está `hecho`.
 - El estado de situación al corte de T1-141 no se toca acá: si la revisión de esta tarea encuentra el mismo patrón ahí, se anota como seguimiento.
+- **Plan (T1-323, 2026-12-15):** (1) dos tests nuevos `REQ-SUC-028` en `src/http/convenios.test.ts` (rojo con el código de T1-141: el restringido a C3 seguía contando el suceso movido); (2) en `estadisticaDeConvenios`, `innerJoin` con `sucesos.sucesos as s` por `v.suceso_id` y `condicionDe(usuario, "leer", "s", { ramal: true })` además de la de la foto `f`; período y filtros `linea`/`ramal` siguen sobre la foto; (3) comentario de la función y ruta de la estadística en `SPEC.md`.
+- **Hecho:** tests nuevos: un subcontratista de C3 cuenta el suceso al corte; tras moverlo a C14, con el mismo corte deja de contarlo (total 0, huella distinta), ni con `linea=belgrano&ramal=c3`, y su respuesta es idéntica (huella incluida) a la de un usuario sin sucesos, así que no se filtra la existencia; un subcontratista de C14 tampoco lo cuenta (al corte era de C3: hace falta alcanzar las dos). Con alcance pleno (`concesionarioDe`), el mismo corte da lo mismo y la misma huella antes y después del movimiento. Los tests existentes de la estadística pasan sin cambios.
+- **Fuera de alcance, sin hacer:** el criterio pide anotar «Ajustada por T1-323» en las Notas de [T1-141](T1-141-sucesos-convenios-y-estado-de-situacion-reproducibles-al-corte.md); esa tarea es otro archivo de `plan/tareas/` fuera del alcance de esta PR, así que queda para el orquestador o un seguimiento.
+- **Revisión:** hecha en la sesión con los criterios de revisor-codigo y revisor-seguridad (no había herramienta de subagentes). Sin hallazgos críticos ni altos: el join es por la clave del suceso, la condición es la misma que usa el listado de vínculos (`condicionDe` sobre `s`). Seguimiento posible, no revisado a fondo acá por correr en paralelo con T1-144: verificar si el estado de situación al corte (`tablero.ts`) tiene el mismo patrón de alcance solo sobre datos al corte.
