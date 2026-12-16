@@ -3,7 +3,7 @@ id: T1-314
 titulo: Auditoría: el registro de la verificación para terceros guarda la secuencia del último anclaje contrastado
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-291]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -37,3 +37,11 @@ Lo que se le responde a la CNRT tiene efecto legal y el registro tiene que permi
 - **Decisión (2026-12-15, sesión de revisión, por delegación de Lorenzo):** se audita. Estuvo `bloqueada` hasta la decisión; la fila pasó de «Pendientes de revisar» a «Aceptadas por delegación» en `plan/decisiones.md` y a la redacción de las aceptadas en la sección a del handoff.
 - **No se incluye la clave, la versión ni la huella del anclaje:** la sesión pidió «clave, versión y huella del anclaje», pero choca con la regla de T1-291 (`SPEC.md`: «Solo la secuencia: nunca la huella del anclaje ni la de un registro») y con el técnico 10.2 (solo el estado); `UltimoAnclajeContrastado` es `number | null`. Se aplica lo conservador: solo la secuencia. Guardar la huella o la versión queda pendiente de confirmar con la sesión de revisión; si se quiere, va con ADR nuevo.
 - **Ajustada por T1-316** ([T1-316](T1-316-plan-seguimientos-de-las-pr-319-a-323.md), 2026-12-15): suma el criterio del registro repetido (ítem e de la sesión de revisión sobre la #320, `terceros.ts:516` contra `SPEC.md:69`), porque es la misma función (`recorrer`, que arma lo que `comoSeAudita` guarda) y el mismo archivo. Sin cambio de id, estado ni dependencias. Además: el test de T1-291 «REQ-PLA-003: lo que se audita no cambia: el resultado registrado no trae la secuencia del anclaje» (`src/terceros.test.ts`) contradice la decisión de esta tarea: cambian su título (dice que el resultado no trae la secuencia) y el assert del `resultado` auditado (`resultado: { estado: "integra", hasta: 4 }`, `terceros.test.ts:1122`, pasa a llevar `ultimoAnclajeContrastado: 4`, igual que la respuesta); sigue con `toEqual` exacto y no se afloja. El resto de sus asserts (la respuesta, las acciones, `autoridad`, `hasta` e `intento`) no cambia. La PR lo lista con su motivo, como los otros dos.
+- **Hecha (2026-12-16, agente autónomo).** Plan y resultado:
+  - `comoSeAudita` (`src/terceros.ts`) suma `ultimoAnclajeContrastado` en `integra` y `rota` (el mismo valor que la respuesta, `null` incluido); sigue campo por campo (también `primerError`, con `secuencia` y `motivo`); `no-existe` no la lleva. Solo la secuencia, nunca una huella.
+  - `recorrer`: con un error en un registro (`rotaEnElRegistro`) informa el último anclaje anterior al registro fallido. Con `repetido`, si la primera copia ya había contrastado un anclaje en esa secuencia, se informa el anterior (se guarda el contrastado antes del último); con los demás errores el valor no cambia.
+  - Tests nuevos (`src/terceros.test.ts`, describe «el registro guarda el último anclaje contrastado (T1-314)», contra PostgreSQL real): hasta 4 → 4, hasta 3 → 2, anclaje distinto → 4, sin anclajes dentro de `hasta` → `null`, `no-existe` sin la secuencia; en todos, el resultado auditado es igual a la respuesta, sin huellas, y `verificarCadena` sigue íntegra. Repetido en 2 con anclajes en 1 y 2 → `rota` en 2 `secuencia-irregular` con `ultimoAnclajeContrastado: 1`, en la respuesta y en el registro.
+  - Asserts existentes cambiados (por la decisión del 2026-12-15, siguen con `toEqual` exacto): el `resultado` auditado en «la llamada aceptada queda auditada…» (`ultimoAnclajeContrastado: null`), en «el plazo que vence después del lote N…» (`null`) y en el ex «lo que se audita no cambia…», renombrado «el resultado registrado trae la secuencia del último anclaje contrastado, igual que la respuesta» (`4`).
+  - `SPEC.md`: «Lo que se audita» reemplaza «Lo que se audita no cambia», con la decisión, su motivo y por qué basta la secuencia (ADR 0021, puntos 1 a 3).
+  - Verificación: `pnpm verificar` en verde (467 archivos, 5119 tests). REQ-PLA-003 ya estaba en `hecho`.
+  - Revisión: no hubo herramienta de subagentes en la sesión; se hizo la revisión de código del diff en el mismo contexto, sin hallazgos críticos ni altos.
