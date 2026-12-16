@@ -462,3 +462,33 @@ describe("tablero de sucesos: teclado y ARIA", () => {
     expect(within(articulo).getByRole("list", { name: "Relojes de LB-2026-0007" })).toBeTruthy();
   });
 });
+
+describe("tablero de sucesos: enlaces a las consultas del módulo (T1-159)", () => {
+  const CONSULTAS = [
+    ["Parte diario", "/modulos/sucesos/parte-diario"],
+    ["Registro semestral", "/modulos/sucesos/registro-semestral"],
+    ["Plan de respuesta", "/modulos/sucesos/plan-de-respuesta"],
+  ];
+  const enlacesDeConsultas = () =>
+    within(screen.getByRole("navigation", { name: "Consultas del módulo" }))
+      .getAllByRole("link")
+      .map((a) => [a.textContent, a.getAttribute("href")]);
+
+  it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: la portada enlaza al parte diario, al registro semestral y al plan de respuesta con el texto de su miga", async () => {
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([PRIMERO])) }));
+    await lista();
+    expect(enlacesDeConsultas()).toEqual(CONSULTAS);
+  });
+
+  it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: la CNRT, que solo lee, ve los mismos tres enlaces (técnico 10.2)", async () => {
+    montar(
+      (cliente) => <TableroDeSucesos params={{}} ahora={AHORA} cliente={cliente} />,
+      responder({ ...comunes, [TABLERO]: () => json(pagina([])) }),
+      undefined,
+      { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] },
+    );
+    expect(await screen.findByRole("heading", { name: "No hay sucesos abiertos" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Registrar un aviso" })).toBeNull();
+    expect(enlacesDeConsultas()).toEqual(CONSULTAS);
+  });
+});

@@ -1,12 +1,11 @@
 // Pantallas del módulo de sucesos (ADR 0010): el tablero (T1-38), portada del módulo y de lectura, a todo el ancho
 // porque es un panorama; el aviso nuevo (T1-26), que crea sucesos y por eso es de escritura (la CNRT no la ve: técnico
-// 10.2), y el detalle del suceso (T1-37), de lectura: la CNRT también lo consulta, como el expediente (T1-39), que también es de lectura: verificar sus huellas no
-// cambia nada (técnico 8.3.4). Cada componente se carga recién
-// cuando alguien visita su página.
+// 10.2); el detalle del suceso (T1-37) y su expediente (T1-39), de lectura: la CNRT también los consulta, y verificar
+// las huellas del expediente no cambia nada (técnico 8.3.4); y las consultas del parte diario, el registro semestral
+// y el plan de respuesta (T1-40). Cada componente se carga recién cuando alguien visita su página.
 //
-// `apps/web` monta `paginas` bajo `/modulos/sucesos` (T1-65) y fija ese inventario en su test. Montar una página nueva
-// es tarea de `apps/web` (ADR 0010; T1-37: «montarlas en apps/web es otra tarea»): `paginasDelModulo` las declara todas,
-// validadas juntas, y la web pasa a importarla cuando monte el detalle.
+// `apps/web` monta `paginasDelModulo` bajo `/modulos/sucesos` (T1-66, `apps/web/src/modulos.ts`) y fija ese inventario
+// en su test. Montar una página nueva es tarea de `apps/web` (ADR 0010): acá solo se declara, validada con las demás.
 import { type DescriptorDePagina, definirPaginas } from "@crm/ui";
 
 const avisoNuevo: DescriptorDePagina = {
@@ -79,5 +78,9 @@ export const paginasDelModulo = definirPaginas([
   planDeRespuesta,
 ]);
 
-/** Las que `apps/web` monta hoy (T1-65). */
+/**
+ * Solo el aviso nuevo, lo que montó T1-65. Fuera del módulo ya no lo importa nadie (`apps/web` monta
+ * `paginasDelModulo` desde T1-66); queda porque los tests de `index.test.ts` lo usan para fijar qué páginas no eran
+ * de aquel primer montaje (T1-159).
+ */
 export const paginas = definirPaginas([avisoNuevo]);

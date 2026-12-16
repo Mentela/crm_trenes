@@ -214,6 +214,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
           </Panel>
         </div>
         <div className="sucesos-detalle__lateral">
+          <Consultas />
           <Indicadores alcance={alcance} ahora={instante} cliente={cliente} />
           {advertencia && (
             <p className="sucesos-detalle__nota">
@@ -365,6 +366,37 @@ type PropsDeIndicadores = {
   ahora: Date;
   cliente: Pedir;
 };
+
+// --- Consultas del módulo -----------------------------------------------------------------------------------------
+
+/**
+ * El parte diario, el registro semestral y el plan de respuesta (T1-40), con el texto de su miga (`index.ts`). Son de
+ * lectura, así que la CNRT también los ve (técnico 10.2). Van en la columna lateral y no en el encabezado para no
+ * adelantarse, en el orden del teclado, a los sucesos abiertos (T1-159).
+ */
+const CONSULTAS = [
+  { ruta: "/parte-diario", texto: "Parte diario" },
+  { ruta: "/registro-semestral", texto: "Registro semestral" },
+  { ruta: "/plan-de-respuesta", texto: "Plan de respuesta" },
+] as const;
+
+function Consultas() {
+  return (
+    <Panel titulo="Consultas" detalle="De lectura · técnico 10.2">
+      <nav aria-label="Consultas del módulo">
+        <ul className="sucesos-consultas">
+          {CONSULTAS.map((c) => (
+            <li key={c.ruta}>
+              <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}${c.ruta}`}>
+                {c.texto}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </Panel>
+  );
+}
 
 /** Fecha `AAAA-MM-DD` como «dd/mm/aaaa». */
 const fecha = (iso: string) => iso.split("-").reverse().join("/");

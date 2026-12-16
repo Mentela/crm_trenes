@@ -921,3 +921,18 @@
   font-weight: var(--peso-medio);
   overflow-wrap: anywhere;
 }
+
+/* Los enlaces a las consultas del módulo en el tablero y el del expediente en el detalle (T1-159): cada uno en su
+   renglón, con el área táctil de `.sucesos-enlace` y sin estirarse a todo el ancho de la columna. */
+.sucesos-consultas {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sucesos-detalle__pila > .sucesos-enlace {
+  justify-self: start;
+}

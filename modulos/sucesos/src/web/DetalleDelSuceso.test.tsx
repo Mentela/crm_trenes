@@ -775,3 +775,13 @@ describe("detalle del suceso: lectura de los datos reservados", () => {
     });
   });
 });
+
+describe("detalle del suceso: enlace al expediente (T1-159)", () => {
+  it("REQ-SUC-008: el detalle enlaza al expediente del suceso con un texto que dice a dónde lleva", async () => {
+    abrir();
+    await titulo();
+    const enlace = within(region("Expediente")).getByRole("link", { name: "Ver el expediente" });
+    expect(enlace.tagName).toBe("A");
+    expect(enlace.getAttribute("href")).toBe("/modulos/sucesos/suc_1/expediente");
+  });
+});
