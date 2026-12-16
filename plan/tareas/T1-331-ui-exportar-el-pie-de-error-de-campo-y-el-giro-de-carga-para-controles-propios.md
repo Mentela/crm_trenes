@@ -3,7 +3,7 @@ id: T1-331
 titulo: UI: exportar el pie de error de Campo (con su ícono) y el giro de carga de Boton para los controles propios de los módulos
 etapa: 1
 modulo: plataforma/ui
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -33,3 +33,8 @@ Seguimiento de la PR #340 (T1-105, integrada en `desarrollo`, `3b998d9`). T1-105
 - Creada el 2026-12-15 por [T1-329](T1-329-plan-seguimientos-de-las-pr-336-a-344.md).
 - **Automática:** `plataforma/ui` no es zona marcada (identidad, auditoría y archivos lo son; `docs/automatizacion.md`, «Evaluar»), y no cambia el marcado de lo que ya se exporta.
 - El reemplazo en sucesos es [T1-332](T1-332-sucesos-el-aviso-nuevo-usa-el-pie-de-error-y-el-giro-de-carga-de-crm-ui.md), que depende de esta.
+- **Plan (2026-12-16):** 1) tests de componente nuevos en `plataforma/ui/src/componentes/pie-y-giro.test.tsx` (rojo); 2) `PieDeError.tsx` y `GiroDeCarga.tsx` con el marcado que ya armaban `Campo` y `Boton`; 3) `Campo` y `Boton` los usan; 4) export con JSDoc en `src/index.ts`; 5) `pnpm verificar`.
+- **Hecho:** `PieDeError` (`id` y el mensaje como hijos; `p.campo__error` con `CircleAlert aria-hidden` y el texto en `span`; importa `campo.css`, así un control propio lo trae sin `Campo`) y `GiroDeCarga` (`LoaderCircle` con `boton__giro` y `aria-hidden`; importa `boton.css`, la regla de `prefers-reduced-motion` no cambia). `Campo` y `Boton` los usan. Los tests nuevos comparan el `outerHTML` de `Campo error` con el de `PieDeError` y el del giro de `Boton cargando` con el de `GiroDeCarga`, y que salgan por la entrada pública; los de `componentes.test.tsx` no se tocaron. Además, antes del cambio se guardó el HTML de `Campo` (con ayuda y error) y de `Boton cargando` y después dio idéntico byte a byte.
+- No hay requisitos asociados (`requisitos: []`), por eso los títulos de los tests no nombran uno. No es un patrón nuevo: no se suma ejemplo a `docs/arquitectura.md`. Nada visible cambia en `apps/web` (mismo marcado), por eso no hay e2e nuevo.
+- **Revisión:** en esta sesión no había herramienta para lanzar subagentes; se aplicaron los roles `revisor-codigo` y `revisor-ui` sobre el diff sin hallazgos (el pie y el giro siguen siendo decorativos, el error se lee en texto y `Campo` lo sigue ligando por `aria-describedby`).
+- La adopción en `modulos/sucesos` (`IconoDeError`, `PieDeCampo`, `IconoDeCarga`) queda para T1-332.
