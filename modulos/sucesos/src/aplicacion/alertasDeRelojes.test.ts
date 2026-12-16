@@ -8,7 +8,12 @@ import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
-import { avisarRelojesDelSuceso, relojesPorAvisar, SUBLOTE_DE_ALERTAS } from "./alertasDeRelojes.ts";
+import {
+  avisarRelojesDelSuceso,
+  consultaDeRelojesPorAvisar,
+  relojesPorAvisar,
+  SUBLOTE_DE_ALERTAS,
+} from "./alertasDeRelojes.ts";
 
 let entorno: Entorno;
 
@@ -254,5 +259,123 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
     expect(alertas).toHaveLength(9);
     expect(await auditoriasDe(alertas)).toHaveLength(9);
     expect(await eventosDe(ids)).toHaveLength(9);
+  });
+
+  it("REQ-SUC-004: con cientos de relojes vencidos ya alertados y ninguno por avisar, la consulta no los visita: salen del índice", async () => {
+    // T1-324: el índice de 0019 tenía el predicado de la consulta y guardaba todos los vencidos que nunca se cumplen; cada
+    // corrida los recorría y sondeaba su alerta. Ahora la tarea marca el reloj al dejar su alerta de vencido y el índice
+    // de 0024 lo deja afuera.
+    const [id] = await sucesos("emp-arl-indice", "2027-06-20T10:00:00-03:00", 1);
+    // Cientos de relojes de 24 h abiertos, vencidos hace días, colgados del mismo suceso (otra clave cada uno).
+    const N = 300;
+    await sql`
+      insert into sucesos.relojes_del_suceso (id, suceso_id, clave, tipo, inicio, vence, conservar_hasta)
+      select 'rel_' || gen_random_uuid(), ${id}, 'restitucion:carga-' || i, 'restitucion',
+        timestamptz '2027-06-20T10:00:00-03:00', timestamptz '2027-06-21T10:00:00-03:00' + i * interval '1 second',
+        date '2037-12-31'
+      from generate_series(1, ${N}) as i`.execute(entorno.db);
+    const ids = [id as string];
+    const relojes = await relojesDe(ids);
+    expect(relojes).toHaveLength(N + 3);
+
+    const nuevas = await correr("2027-06-25T10:00:00-03:00");
+    expect(nuevas.filter((a) => a.sucesoId === id).map((a) => a.estado)).toEqual(Array(N + 3).fill("vencido"));
+    // Cada reloj quedó marcado en la misma corrida, con la hora de la tarea, y la marca no toca las horas de carga.
+    const { rows: marcas } = await sql<{ marcados: string; carga: string }>`
+      select count(*) filter (where alertado_vencido_en = ${new Date("2027-06-25T10:00:00-03:00")}) as marcados,
+        count(*) filter (where cumplimiento_registrado_en is not null or descarte_registrado_en is not null) as carga
+      from sucesos.relojes_del_suceso where suceso_id = ${id}`.execute(entorno.db);
+    expect(marcas).toEqual([{ marcados: String(N + 3), carga: "0" }]);
+
+    // Más tarde no hay nada que avisar: la consulta no devuelve nada y el plan no lee ninguno de estos relojes. El
+    // vacuum (en producción, el autovacuum) limpia del índice las entradas de las versiones de antes de la marca.
+    await sql`vacuum analyze sucesos.relojes_del_suceso`.execute(entorno.db);
+    const despues = new Date("2027-07-20T10:00:00-03:00");
+    expect(await relojesPorAvisar(entorno.db, despues, { limite: 1000 })).toEqual([]);
+    const compilada = consultaDeRelojesPorAvisar(entorno.db, despues, { limite: 1000 }).compile();
+    const explicada = await entorno.db.executeQuery<{ "QUERY PLAN": unknown }>({
+      ...compilada,
+      sql: `explain (analyze, format json) ${compilada.sql}`,
+    });
+    // Los nodos del plan que leen relojes: los de la tabla y los de sus índices.
+    type Nodo = Record<string, unknown> & { Plans?: Nodo[] };
+    const lecturas: Nodo[] = [];
+    const recorrer = (nodo: Nodo) => {
+      const indice = nodo["Index Name"];
+      if (
+        nodo["Relation Name"] === "relojes_del_suceso" ||
+        (typeof indice === "string" && indice.startsWith("relojes_"))
+      )
+        lecturas.push(nodo);
+      for (const hijo of nodo.Plans ?? []) recorrer(hijo);
+    };
+    const plan = explicada.rows[0]?.["QUERY PLAN"] as [{ Plan: Nodo }];
+    recorrer(plan[0].Plan);
+    // Usa el índice nuevo (nada de recorrer la tabla) y no lee ninguna fila: los N vencidos alertados no están.
+    expect(lecturas.filter((n) => n["Index Name"] !== undefined).map((n) => n["Index Name"])).toEqual([
+      "relojes_de_24_horas_por_avisar",
+    ]);
+    expect(lecturas.map((n) => n["Node Type"])).not.toContain("Seq Scan");
+    const leidas = lecturas.map(
+      (n) =>
+        Number(n["Actual Rows"]) +
+        Number(n["Rows Removed by Filter"] ?? 0) +
+        Number(n["Rows Removed by Index Recheck"] ?? 0),
+    );
+    expect(leidas.every((filas) => filas === 0)).toBe(true);
+  });
+
+  it("REQ-SUC-006: una edición que lleva al futuro el vencimiento de un reloj ya alertado como vencido le deja su aviso de por vencer, y después sale del índice", async () => {
+    // Igual que antes de la marca (T1-324): sin la alerta de la hora 18, el reloj que la edición vuelve a poner en curso
+    // la recibe; la de vencido ya existe (`una_alerta_por_estado`) y no se repite.
+    const [id] = await sucesos("emp-arl-edicion", "2027-06-28T08:00:00-03:00", 1);
+    const ids = [id as string];
+    const relojes = await relojesDe(ids);
+    expect(relojes).toHaveLength(3);
+    const marcas = async () => {
+      const { rows } = await sql<{ id: string; alertado_vencido_en: Date | null }>`
+        select id, alertado_vencido_en from sucesos.relojes_del_suceso
+        where suceso_id = ${id} and tipo in ('restitucion', 'restablecimiento', 'hecho_relevante') order by id`.execute(
+        entorno.db,
+      );
+      return rows.map((r) => (r.alertado_vencido_en ? r.alertado_vencido_en.toISOString() : null));
+    };
+
+    expect((await correr("2027-06-30T08:00:00-03:00")).filter((a) => a.sucesoId === id)).toHaveLength(3);
+    expect(await marcas()).toEqual(Array(3).fill(iso("2027-06-30T08:00:00-03:00")));
+
+    // La edición (a la hora del entorno, 6/7 12:00) corre el conocimiento: los tres relojes vencen el 7/7 a las 11:00.
+    const usuario = concesionarioDe("emp-arl-edicion");
+    const edicion = await entorno.pedir(usuario, "PATCH", `/sucesos/${id}`, {
+      version: 1,
+      horaConocimiento: "2027-07-06T11:00:00-03:00",
+    });
+    expect(edicion.statusCode, edicion.body).toBe(200);
+    expect((await relojesDe(ids)).map((r) => iso(String(r.vence)))).toEqual(
+      Array(3).fill(iso("2027-07-07T11:00:00-03:00")),
+    );
+    expect(await marcas()).toEqual([null, null, null]);
+
+    // A la hora 18 avisa «por vencer» y, como la de vencido ya existe, el reloj vuelve a quedar marcado.
+    const porVencer = await correr("2027-07-07T06:00:00-03:00");
+    expect(porVencer.filter((a) => a.sucesoId === id).map((a) => a.estado)).toEqual(Array(3).fill("por_vencer"));
+    expect(await marcas()).toEqual(Array(3).fill(iso("2027-07-07T06:00:00-03:00")));
+    const vencido = new Date("2027-07-07T12:00:00-03:00");
+    expect((await relojesPorAvisar(entorno.db, vencido, { limite: 1000 })).filter((r) => r.suceso_id === id)).toEqual(
+      [],
+    );
+    expect((await correr(vencido.toISOString())).filter((a) => a.sucesoId === id)).toEqual([]);
+
+    // Con las dos alertas ya dadas, otra edición que vuelve a mover el vencimiento no lo devuelve al índice.
+    const otra = await entorno.pedir(usuario, "PATCH", `/sucesos/${id}`, {
+      version: 2,
+      horaConocimiento: "2027-07-06T11:30:00-03:00",
+    });
+    expect(otra.statusCode, otra.body).toBe(200);
+    expect(await marcas()).toEqual(Array(3).fill(iso("2027-07-07T06:00:00-03:00")));
+    const alertas = await alertasDe(ids);
+    expect(alertas.map((a) => a.estado)).toEqual(Array(3).fill(["por_vencer", "vencido"]).flat());
+    expect(await auditoriasDe(alertas)).toHaveLength(6);
+    expect(await eventosDe(ids)).toHaveLength(6);
   });
 });

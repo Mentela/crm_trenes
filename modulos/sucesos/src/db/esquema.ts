@@ -140,6 +140,8 @@ export type TablasDeSucesos = {
     /** Hora de carga del cumplimiento y del descarte: las pone la base (0018, T1-141; REQ-SUC-034). */
     cumplimiento_registrado_en: Generated<Date | null>;
     descarte_registrado_en: Generated<Date | null>;
+    /** Hora en que la tarea dejó o encontró la alerta «vencido» del reloj: sale del índice por cursor (0024, T1-324). */
+    alertado_vencido_en: Generated<Date | null>;
   };
   "sucesos.avisos_del_suceso": DelSuceso & {
     tipo: TipoDeAviso;
