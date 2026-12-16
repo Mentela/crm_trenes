@@ -19,7 +19,11 @@ export const erroresDeEscrituraDeSucesos = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite escribir"),
   404: problema("No existe, o la línea o el ramal están fuera del alcance del usuario"),
-  409: problema("Otra persona lo cambió (versión vieja) o ya fue informado"),
+  409: problema(
+    "Otra persona lo cambió (versión vieja) o ya fue informado. En la edición, también `arrollamiento-registrado` " +
+      "(con el arrollamiento registrado no se reclasifica a otra cosa) y `suceso-con-bienes-afectados` (con bienes " +
+      "afectados cargados no cambian la línea ni la fecha civil)",
+  ),
   422: problema("Faltan la hora, el ramal o el km, la clasificación no es válida o faltan datos de los once"),
 } as const;
 
