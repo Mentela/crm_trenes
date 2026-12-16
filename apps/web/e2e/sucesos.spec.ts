@@ -757,3 +757,223 @@ test("REQ-SUC-024: sin el rol de datos reservados, el detalle cuenta cuántos ha
   expect(sinRol).toEqual({ estado: 403, cuerpo: expect.objectContaining({ codigo: "prohibido" }) });
   expect(api.lecturas).toEqual([]);
 });
+
+// ---------- Foco no tapado y orden visual (T1-330) ----------
+// T1-105 sacó la barra pegada de las acciones del aviso nuevo (tapaba el campo con foco en el teléfono) y T1-154 dejó
+// el orden visual del día del parte igual al del DOM; las dos lo probaron leyendo las hojas de estilo. Estas pruebas lo
+// miden en el navegador: la caja del control enfocado con el teclado y la posición de los controles del día.
+
+/** Dónde quedó el foco, medido en la ventana: su caja, la ventana y qué elemento hay en el centro de la caja. */
+type FocoMedido = {
+  control: string;
+  /** El foco avanzó en el orden del documento desde la parada anterior (no volvió atrás ni cayó en el body). */
+  avanzo: boolean;
+  /** Sigue en el mismo control (un campo de fecha recorre día, mes y año con Tab sin cambiar de elemento). */
+  mismo: boolean;
+  enElBody: boolean;
+  caja: { arriba: number; izquierda: number; abajo: number; derecha: number };
+  ventana: { alto: number; ancho: number };
+  /** El elemento que está en el centro de la caja cuando no es el control ni uno de sus descendientes. */
+  tapadoPor: string | null;
+};
+
+/** Mide el elemento con foco y lo compara con la parada anterior que se midió con esta función. */
+async function medirElFoco(page: Page): Promise<FocoMedido> {
+  return page.evaluate(() => {
+    const describir = (el: Element | null) => {
+      if (!el) return "nada";
+      const nombre =
+        el.getAttribute("aria-label") ||
+        (el as HTMLInputElement).labels?.[0]?.textContent?.trim() ||
+        (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60) ||
+        el.id;
+      return `${el.tagName.toLowerCase()} «${nombre}»`;
+    };
+    const ventana = window as unknown as { focoPrevioE2e?: Element };
+    const previo = ventana.focoPrevioE2e;
+    const actual = document.activeElement ?? document.body;
+    ventana.focoPrevioE2e = actual;
+    const caja = actual.getBoundingClientRect();
+    const encima = document.elementFromPoint(caja.left + caja.width / 2, caja.top + caja.height / 2);
+    const enElBody = actual === document.body || actual === document.documentElement;
+    return {
+      control: describir(actual),
+      avanzo:
+        !enElBody &&
+        (!previo ||
+          (previo !== actual && Boolean(previo.compareDocumentPosition(actual) & Node.DOCUMENT_POSITION_FOLLOWING))),
+      mismo: previo === actual,
+      enElBody,
+      caja: { arriba: caja.top, izquierda: caja.left, abajo: caja.bottom, derecha: caja.right },
+      ventana: { alto: window.innerHeight, ancho: window.innerWidth },
+      tapadoPor: encima && (encima === actual || actual.contains(encima)) ? null : describir(encima),
+    };
+  });
+}
+
+/**
+ * WCAG 2.4.11: la caja del control enfocado queda entera dentro de la ventana y nada la tapa (en su centro está el
+ * propio control o un descendiente). Falla con el nombre del control y lo que lo tapa.
+ */
+function enteroYNoTapado(foco: FocoMedido) {
+  const { caja, ventana } = foco;
+  expect(
+    {
+      control: foco.control,
+      dentro: caja.arriba >= 0 && caja.izquierda >= 0 && caja.abajo <= ventana.alto && caja.derecha <= ventana.ancho,
+      tapadoPor: foco.tapadoPor,
+    },
+    `caja de ${foco.control}: ${JSON.stringify(caja)} en una ventana de ${ventana.ancho} × ${ventana.alto}`,
+  ).toEqual({ control: foco.control, dentro: true, tapadoPor: null });
+}
+
+/** Tantas paradas de Tab como para recorrer el aviso nuevo entero (unos 50 controles) con margen. */
+const MAXIMO_DE_TABS = 150;
+
+test("REQ-SUC-001: a 390 px el teclado recorre el aviso nuevo sin que la barra de acciones ni la cabecera tapen el control con foco", async ({
+  page,
+}) => {
+  // Un teléfono de 390 × 844 (WCAG 2.4.11): el ancho donde la barra pegada tapaba el campo (T1-105).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ingresarComo(page, "concesionario");
+  await page.goto("/modulos/sucesos/nuevo");
+  await expect(titulo(page)).toHaveText("Aviso nuevo");
+  const form = formulario(page);
+  const primeraAccion = form.getByRole("button", { name: "Registrar e informar" });
+  await expect(primeraAccion).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  // Con Tab desde arriba, como una persona con teclado. Se mide cada parada: con la barra pegada, el control que ya
+  // estaba en la ventana sin desplazarla quedaba debajo de ella (Chromium solo desplaza si el foco sale de la ventana,
+  // y entonces lo centra). Se recorre hasta la última parada de la página: después el foco sale de la página o vuelve
+  // al principio.
+  const paradas: FocoMedido[] = [];
+  let anteriorALasAcciones: FocoMedido | undefined;
+  let llegoAlFinal = false;
+  for (let i = 0; i < MAXIMO_DE_TABS && !llegoAlFinal; i++) {
+    await page.keyboard.press("Tab");
+    const foco = await medirElFoco(page);
+    if (foco.mismo) continue;
+    if (!foco.avanzo) {
+      llegoAlFinal = true;
+      continue;
+    }
+    if (!anteriorALasAcciones && (await primeraAccion.evaluate((boton) => boton === document.activeElement))) {
+      anteriorALasAcciones = paradas.at(-1);
+    }
+    paradas.push(foco);
+  }
+  expect(llegoAlFinal, "el Tab no llegó al final de la página").toBe(true);
+  // El último control del formulario antes de la barra de acciones y el último de la página, con nombre: si cambian,
+  // que se vea qué se está midiendo.
+  expect(anteriorALasAcciones?.control).toBe("a «11Otra información útil»");
+  expect(paradas.at(-1)?.control).toBe("a «Sistema de diseño»");
+  // Cada parada, sin nada encima (WCAG 2.4.11): Chromium no desplaza por una fracción de píxel fuera de la ventana
+  // (el borde de «Destino» queda a 0,34 px del fondo), así que acá se pide el centro adentro y sin tapar; las dos
+  // paradas nombradas, enteras.
+  const tapadas = paradas
+    .filter((p) => {
+      const x = (p.caja.izquierda + p.caja.derecha) / 2;
+      const y = (p.caja.arriba + p.caja.abajo) / 2;
+      return p.tapadoPor !== null || x < 0 || y < 0 || x > p.ventana.ancho || y > p.ventana.alto;
+    })
+    .map((p) => `${p.control} tapado por ${p.tapadoPor ?? "el borde de la ventana"}`);
+  expect(tapadas).toEqual([]);
+  if (anteriorALasAcciones) enteroYNoTapado(anteriorALasAcciones);
+  enteroYNoTapado(paradas.at(-1) as FocoMedido);
+
+  // WCAG 2.4.3: después de «Cargar otro aviso» el foco no queda en el body, sino en la línea, visible y sin tapar.
+  await cargarLoMinimo(page, "2026-11-30T08:15");
+  await form.getByRole("button", { name: "Registrar sin informar" }).click();
+  const resultado = page.getByRole("region", { name: "Suceso registrado" });
+  await expect(resultado.getByRole("heading", { name: "Suceso registrado" })).toBeFocused();
+  await resultado.getByRole("button", { name: "Cargar otro aviso" }).click();
+  await expect(form.getByRole("combobox", { name: "Ramal" })).toHaveValue("c3");
+  await expect(form.getByRole("combobox", { name: "Línea" })).toBeFocused();
+  const trasCargarOtro = await medirElFoco(page);
+  expect(trasCargarOtro.enElBody).toBe(false);
+  enteroYNoTapado(trasCargarOtro);
+});
+
+type Caja = { nombre: string; arriba: number; izquierda: number; abajo: number; derecha: number };
+
+/** Dos cajas están en la misma fila si se solapan en vertical. */
+const mismaFila = (a: Caja, b: Caja) => Math.min(a.abajo, b.abajo) > Math.max(a.arriba, b.arriba);
+
+/** Las cajas en el orden en que se leen: de arriba abajo y, en una misma fila, de izquierda a derecha. */
+function enOrdenDeLectura(cajas: readonly Caja[]): string[] {
+  return [...cajas]
+    .sort((a, b) => (mismaFila(a, b) ? a.izquierda - b.izquierda : a.arriba - b.arriba))
+    .map((c) => c.nombre);
+}
+
+test("REQ-SUC-018: el día del parte diario se ve en el mismo orden en que se recorre con Tab, a 375 px y desde 640 px en una fila", async ({
+  page,
+}) => {
+  // La hora fija hace que «hoy» no dependa de cuándo corre: con el día anterior elegido, «Día siguiente» se puede usar.
+  await page.clock.setFixedTime(new Date(AHORA));
+  const { api } = await ingresarComo(page, "concesionario");
+  api.ahora = () => Date.parse(AHORA);
+  await page.goto("/modulos/sucesos");
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
+  await page
+    .getByRole("navigation", { name: "Consultas del módulo" })
+    .getByRole("link", { name: "Parte diario" })
+    .click();
+  await expect(titulo(page)).toHaveText("Parte diario de novedades");
+
+  const anterior = principal(page).getByRole("button", { name: "Día anterior" });
+  const campo = principal(page).getByLabel("Día", { exact: true });
+  const siguiente = principal(page).getByRole("button", { name: "Día siguiente" });
+  await anterior.click();
+  await expect(principal(page).getByRole("paragraph").first()).toContainText("Parte del 29/11/2026.");
+  await expect(siguiente).toBeEnabled();
+  const controles = [
+    { nombre: "Día anterior", control: anterior },
+    { nombre: "Día", control: campo },
+    { nombre: "Día siguiente", control: siguiente },
+  ];
+
+  for (const ancho of [375, 640, 1280]) {
+    await page.setViewportSize({ width: ancho, height: 812 });
+
+    // El orden de Tab, desde «Día anterior» hasta «Día siguiente» (el campo Día recorre día, mes y año sin salir).
+    await anterior.focus();
+    const recorrido = ["Día anterior"];
+    for (let i = 0; i < 10 && recorrido.at(-1) !== "Día siguiente"; i++) {
+      await page.keyboard.press("Tab");
+      for (const { nombre, control } of controles) {
+        if (nombre !== recorrido.at(-1) && (await control.evaluate((el) => el === document.activeElement))) {
+          recorrido.push(nombre);
+        }
+      }
+    }
+    expect(recorrido, `orden de Tab a ${ancho} px`).toEqual(["Día anterior", "Día", "Día siguiente"]);
+
+    // El orden visual, por la posición de las cajas: el mismo que el de Tab (WCAG 1.3.2 y 2.4.3).
+    const cajas: Caja[] = [];
+    for (const { nombre, control } of controles) {
+      const caja = await control.boundingBox();
+      expect(caja, `${nombre} sin caja a ${ancho} px`).not.toBeNull();
+      if (caja) {
+        cajas.push({
+          nombre,
+          arriba: caja.y,
+          izquierda: caja.x,
+          abajo: caja.y + caja.height,
+          derecha: caja.x + caja.width,
+        });
+      }
+    }
+    expect(enOrdenDeLectura(cajas), `orden visual a ${ancho} px`).toEqual(recorrido);
+
+    // Desde 640 px, los tres en una fila: cada par se solapa en vertical.
+    if (ancho >= 640) {
+      const pares = cajas.flatMap((caja, i) => cajas.slice(i + 1).map((otra) => [caja, otra] as const));
+      const enOtraFila = pares
+        .filter(([caja, otra]) => !mismaFila(caja, otra))
+        .map(([c, o]) => `${c.nombre} y ${o.nombre}`);
+      expect(enOtraFila, `los tres en una fila a ${ancho} px: ${JSON.stringify(cajas)}`).toEqual([]);
+    }
+  }
+});
