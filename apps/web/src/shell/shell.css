@@ -1017,6 +1017,12 @@
 
 /* ---------- Columna: cabecera, contenido y pie ---------- */
 
+/* WCAG 2.4.11: la cabecera es pegada arriba; sin este margen, el control al que se vuelve con Shift+Tab (o al que se
+   salta por un ancla) queda debajo de ella. El navegador desplaza el foco respetando el scroll-padding (T1-330). */
+html {
+  scroll-padding-top: calc(var(--alto-cabecera) + var(--esp-2));
+}
+
 .marco__columna {
   display: flex;
   flex-direction: column;

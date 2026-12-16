@@ -895,6 +895,46 @@ test("REQ-SUC-001: a 390 px el teclado recorre el aviso nuevo sin que la barra d
   enteroYNoTapado(trasCargarOtro);
 });
 
+test("REQ-SUC-001: a 390 px el teclado recorre el aviso nuevo hacia atrás con Shift+Tab sin que la cabecera tape el control con foco", async ({
+  page,
+}) => {
+  // La cabecera es pegada arriba (shell.css, .cabecera): con Tab hacia adelante nunca tapa nada, porque Chromium centra
+  // el control que sale por abajo. Hacia atrás, el control que quedó a medias debajo de ella es el que se tapaba
+  // (WCAG 2.4.11), así que se recorre de «Registrar e informar» hacia el principio.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ingresarComo(page, "concesionario");
+  await page.goto("/modulos/sucesos/nuevo");
+  await expect(titulo(page)).toHaveText("Aviso nuevo");
+  const primeraAccion = formulario(page).getByRole("button", { name: "Registrar e informar" });
+  await expect(primeraAccion).toBeVisible();
+  await primeraAccion.focus();
+  await medirElFoco(page); // la parada de partida, para que cada Shift+Tab se compare con la anterior
+
+  const paradas: FocoMedido[] = [];
+  const vistos = new Set<string>();
+  for (let i = 0; i < MAXIMO_DE_TABS; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const foco = await medirElFoco(page);
+    if (foco.mismo) continue;
+    if (foco.enElBody || foco.avanzo) break; // salió de la página o dio la vuelta hasta el final
+    paradas.push(foco);
+    vistos.add(foco.control);
+  }
+  // Que el recorrido de verdad haya subido por el formulario hasta la cabecera, no que haya cortado al principio.
+  expect([...vistos].some((c) => c.includes("Destino"))).toBe(true);
+  expect(paradas.length).toBeGreaterThan(20);
+  const tapadas = paradas
+    .filter((p) => {
+      const x = (p.caja.izquierda + p.caja.derecha) / 2;
+      const y = (p.caja.arriba + p.caja.abajo) / 2;
+      return p.tapadoPor !== null || x < 0 || y < 0 || x > p.ventana.ancho || y > p.ventana.alto;
+    })
+    .map(
+      (p) => `${p.control} (arriba ${Math.round(p.caja.arriba)}) tapado por ${p.tapadoPor ?? "el borde de la ventana"}`,
+    );
+  expect(tapadas).toEqual([]);
+});
+
 type Caja = { nombre: string; arriba: number; izquierda: number; abajo: number; derecha: number };
 
 /** Dos cajas están en la misma fila si se solapan en vertical. */
