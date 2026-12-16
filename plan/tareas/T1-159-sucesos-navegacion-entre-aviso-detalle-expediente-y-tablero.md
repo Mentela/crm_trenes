@@ -3,7 +3,7 @@ id: T1-159
 titulo: Sucesos: navegación entre aviso nuevo, detalle, expediente y tablero, y el export de páginas al día
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-66, T1-37, T1-38, T1-39, T1-40]
 requisitos: []
 requiere_humano: false
@@ -31,3 +31,10 @@ Que se pueda recorrer el módulo de sucesos con enlaces, sin escribir direccione
 ## Notas
 
 - Creada por T1-158 (2026-12-01). T1-161 depende de esta tarea para cambiar los `page.goto` del e2e por clics.
+- Hecha (2026-12-16). Plan y decisiones:
+  - **Aviso nuevo → detalle:** la confirmación (`Resultado` de `AvisoNuevo.tsx`) suma, junto a «Cargar otro aviso», el enlace «Ver el detalle del suceso» a `RAIZ_DEL_MODULO/<id>`, siempre (registrado, informado o fuera de la concesión). Se tocó `Resultado` solo con ese enlace para que el merge con la #347 (T1-131) sea simple. El texto no repite «Ver el suceso», que es el del aviso de la falla al informar (T1-105) y sus tests lo buscan por nombre exacto.
+  - **Detalle → expediente:** un panel «Expediente» (técnico 8.3.2 y 8.3.3) al tope de la columna lateral con «Ver el expediente». No va en el encabezado porque el test del orden del teclado del detalle fija que los teléfonos de los avisos son lo primero que se enfoca.
+  - **Tablero → consultas:** un panel «Consultas» en la columna lateral, con un `nav` «Consultas del módulo» y los tres enlaces con el texto de su miga. Por el mismo motivo (el test del orden del teclado del tablero: escenario, sucesos, «Ver más sucesos») no va en el encabezado. Se ve con el tablero cargado, también vacío y también para la CNRT; mientras carga o si falla la lectura del tablero no se muestra.
+  - **Export `paginas`:** se dejó, con un comentario cierto, porque `index.test.ts` lo usa en tres asserts y la indicación de la tarea fue no cambiar asserts de tests existentes; el comentario de cabecera ahora dice que `apps/web` monta `paginasDelModulo`. Quitarlo (y reemplazar esos asserts) queda para una tarea que lo autorice.
+  - Sin e2e nuevo: `apps/web/e2e` está fuera del alcance del módulo; T1-161 cambia los `page.goto` por clics en estos enlaces. El e2e de sucesos existente (axe y sin desborde a 375 y 1280 px en el tablero, el aviso, el detalle y el expediente) pasa con los enlaces nuevos.
+  - La revisión con subagentes no se pudo lanzar (esta sesión no tiene herramienta de subagentes): se hizo la revisión con los criterios de `revisor-codigo` y `revisor-ui` sobre el diff.
