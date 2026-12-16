@@ -10,7 +10,7 @@ Paquete `@crm/sucesos`, esquema `sucesos`. Registra los accidentes e incidencias
 | `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento |
 | `src/http/` | `crearPluginDeSucesos(dependencias)`: el plugin de Fastify que monta `apps/api`. Las dependencias (`DependenciasDeSucesos`) son la base, las fechas de la concesión y el puerto `consultasDeRed` de red ferroviaria (ADR 0009 §2), más un calendario administrativo opcional y el almacén de evidencias (`almacen`, `crearAlmacen` de `@crm/archivos`; sin él, cargar o verificar evidencias responde 503) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/sucesos` |
+| `src/web/` | Pantallas: `paginasDelModulo` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/sucesos` |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
