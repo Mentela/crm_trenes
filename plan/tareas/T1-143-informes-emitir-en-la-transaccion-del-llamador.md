@@ -3,7 +3,7 @@ id: T1-143
 titulo: Informes: emitir registra, audita y publica en la transacción del llamador
 etapa: 1
 modulo: plataforma/informes
-estado: bloqueada
+estado: lista
 depende: [T1-144, T1-227, T1-231, T1-337]
 requisitos: []
 requiere_humano: true
@@ -40,3 +40,4 @@ La revisión de la PR #158 (T1-34) encontró que el estado de situación se emit
   - Documentación (a hacer al retomar): copiar el contrato al JSDoc de `Informes.emitir` (en el código descartado ya estaba) y sumar una línea a `docs/arquitectura.md` (emisión en la transacción del llamador con callback, ejemplo `plataforma/informes/src/informes.ts`).
 - Revisión: no se abrió con código (PR solo con esta nota); se hizo la autorrevisión del diff descartado según el rol de revisor de código, sin hallazgos críticos ni altos (sin herramienta de subagentes en esta corrida).
 - 2026-12-16, sesión de revisión (por delegación de Lorenzo): alcanza con envolver el real (T1-337). El camino del contrato con el `@crm/informes` real completo lo prueba T1-338, que depende de esta.
+- 2026-12-16, revisión de la PR #354: vuelve a `lista` con T1-337 en `depende`, para que el orquestador la retome sola cuando T1-337 esté hecha.
