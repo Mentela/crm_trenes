@@ -197,7 +197,10 @@ export const filtroDeMedidas = {
     linea: codigo,
     ramal: codigo,
     estado: { type: "string", enum: ESTADOS },
-    vencidas: { type: "boolean", description: "Solo las pendientes con el vencimiento ya pasado" },
+    vencidas: {
+      type: "boolean",
+      description: "true: solo las pendientes con el vencimiento ya pasado; false: todas menos esas",
+    },
     despuesDe: { type: "string", maxLength: 60, description: "Id de la última de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200 },
   },

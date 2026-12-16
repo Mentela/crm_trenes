@@ -90,16 +90,31 @@ export type UsuarioQueVerifica = { id: string; empresa: string; roles: readonly 
 export type OpcionesDeVerificacionParaTerceros = Omit<OpcionesDeVerificacion, "anclajes"> & {
   plazo?: AbortSignal;
   /**
-   * Los anclajes publicados. La composición de la ruta para terceros pasa el **proveedor perezoso** (ADR 0021, punto
-   * 6; `proveedorDeAnclajes` sobre `leerAnclajes`): se llama solo con el rol y el cuerpo válido, antes de la cola, del
-   * turno y de la transacción del tope, y con su lectura la cadena solo sale «íntegra» si los anclajes están al día
-   * (`anclajesAlDia`, después del recorrido). Una lista fija (o nada) contrasta contra ella sin mirar la antigüedad:
-   * es la forma de `verificarCadena` y de los tests, no la de la ruta para terceros (T1-257).
+   * El **proveedor perezoso** de los anclajes publicados (ADR 0021, punto 6; `proveedorDeAnclajes` sobre
+   * `leerAnclajes`). **Obligatorio** (ADR 0021, punto 3; T1-308): sin él no hay con qué mirar si los anclajes están al
+   * día, y una composición equivocada (una lista fija, una vacía o ninguna) le diría «íntegra» a la CNRT sin
+   * contrastar. No hay otra forma pública: si no es una función, `verificarParaTerceros` lanza un error de programación
+   * antes de tocar la base. Se llama solo con el rol y el cuerpo válido, antes de la cola, del turno y de la
+   * transacción del tope, y con su lectura la cadena solo sale «íntegra» si los anclajes están al día
+   * (`anclajesAlDia`, después del recorrido).
    */
-  anclajes?: readonly Anclaje[] | (() => Promise<LecturaDeAnclajes>);
+  anclajes: () => Promise<LecturaDeAnclajes>;
   /** La hora con la que se mira la antigüedad de los anclajes, después del recorrido (por omisión, la del sistema). */
   ahora?: () => Date;
 };
+
+/**
+ * Las opciones de `verificarParaTercerosConListaFija`, la entrada interna de los tests del paquete: una lista fija
+ * (o nada) contrasta contra ella sin mirar la antigüedad ni si está vacía. No sale de `index.ts`.
+ */
+export type OpcionesConListaFija = Omit<OpcionesDeVerificacionParaTerceros, "anclajes"> & {
+  anclajes?: readonly Anclaje[];
+};
+
+/** De dónde salen los anclajes: el proveedor (la ruta para terceros) o una lista fija (solo los tests). */
+type ControlDeAnclajes =
+  | { tipo: "proveedor"; leer: () => Promise<LecturaDeAnclajes> }
+  | { tipo: "lista"; anclajes: readonly Anclaje[] };
 
 /** Lo único que el tercero elige: hasta qué secuencia verificar (por defecto, hasta el final de la cadena). */
 export type PedidoDeVerificacionParaTerceros = { hasta?: number };
@@ -229,7 +244,7 @@ function validarUsuario(usuario: UsuarioQueVerifica) {
  * cabeza de la cadena (una escritura auditada sin confirmar): esta función audita en otra conexión y esperaría para
  * siempre. Los anclajes y el plazo de `opciones` los pone la composición (`anclarCabeza()`); nunca el pedido.
  *
- * Anclajes (ADR 0021, puntos 3, 5 y 6): con el proveedor perezoso en `opciones.anclajes`, se llama con el rol y el
+ * Anclajes (ADR 0021, puntos 3, 5 y 6): el proveedor perezoso de `opciones.anclajes` es obligatorio (T1-308); se llama con el rol y el
  * cuerpo válido, antes de la cola y del turno; si falla, 503 `anclajes-no-disponibles` sin registro ni cuenta. Después
  * del recorrido, si no dio `rota` y los anclajes no están al día (`anclajesAlDia`), se registra
  * `verificar-cadena-sin-contraste` en la transacción del recorrido y se lanza el mismo 503.
@@ -238,7 +253,39 @@ export async function verificarParaTerceros<E>(
   db: Kysely<E>,
   usuario: UsuarioQueVerifica,
   pedido: PedidoDeVerificacionParaTerceros,
-  opciones: OpcionesDeVerificacionParaTerceros = {},
+  opciones: OpcionesDeVerificacionParaTerceros,
+): Promise<ResultadoParaTerceros> {
+  // ADR 0021, punto 3 (T1-308): sin el proveedor no se verifica para terceros. Es un error de la composición (un 500),
+  // no una respuesta al pedido: se lanza antes de cualquier sentencia, sin registro y sin contar para el tope.
+  const leer = (opciones as Partial<OpcionesDeVerificacionParaTerceros> | undefined)?.anclajes;
+  if (typeof leer !== "function") {
+    throw new Error(
+      "verificarParaTerceros necesita el proveedor de anclajes (proveedorDeAnclajes) en opciones.anclajes: ADR 0021, punto 3",
+    );
+  }
+  return verificar(db, usuario, pedido, opciones, { tipo: "proveedor", leer });
+}
+
+/**
+ * Entrada **interna** de los tests del paquete (T1-308): la misma verificación, contrastando contra una lista fija (o
+ * ninguna) sin mirar la antigüedad ni si la lista está vacía. No sale de `index.ts`: la ruta para terceros solo tiene
+ * `verificarParaTerceros`, con el proveedor obligatorio (ADR 0021, punto 3).
+ */
+export function verificarParaTercerosConListaFija<E>(
+  db: Kysely<E>,
+  usuario: UsuarioQueVerifica,
+  pedido: PedidoDeVerificacionParaTerceros,
+  opciones: OpcionesConListaFija = {},
+): Promise<ResultadoParaTerceros> {
+  return verificar(db, usuario, pedido, opciones, { tipo: "lista", anclajes: opciones.anclajes ?? [] });
+}
+
+async function verificar<E>(
+  db: Kysely<E>,
+  usuario: UsuarioQueVerifica,
+  pedido: PedidoDeVerificacionParaTerceros,
+  opciones: Omit<OpcionesDeVerificacionParaTerceros, "anclajes">,
+  control: ControlDeAnclajes,
 ): Promise<ResultadoParaTerceros> {
   validarUsuario(usuario);
   // El cuerpo se valida solo con el rol, y antes de tocar la base (T1-256): con el rol, un cuerpo inválido da 422 sin
@@ -256,10 +303,10 @@ export async function verificarParaTerceros<E>(
   // transacción del tope (nunca con una conexión ni el candado tomados). Si falla, 503 sin registro y sin contar.
   let lectura: LecturaDeAnclajes | null = null;
   let anclajes: Map<number, string[]>;
-  if (typeof opciones.anclajes === "function") {
+  if (control.tipo === "proveedor") {
     if (conRol) {
       try {
-        lectura = await opciones.anclajes();
+        lectura = await control.leer();
         anclajes = indexarAnclajes(lectura.anclajes);
       } catch (error) {
         throw anclajesNoDisponibles(error);
@@ -268,7 +315,7 @@ export async function verificarParaTerceros<E>(
       anclajes = new Map();
     }
   } else {
-    anclajes = indexarAnclajes(opciones.anclajes ?? []);
+    anclajes = indexarAnclajes(control.anclajes);
   }
   const actor = `usuario:${usuario.id}`;
   const autoridad = { roles: [...usuario.roles], empresa: usuario.empresa };

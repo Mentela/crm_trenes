@@ -60,6 +60,8 @@ const HIJAS_DEL_SUCESO = [
   "arrollamientos_del_suceso",
   "avisos_del_suceso",
   "bienes_afectados_del_dano",
+  // Las intenciones de carga de evidencias (0022, T1-129): sin texto libre ni datos personales.
+  "cargas_de_evidencia",
   "cierres_de_cruce_del_suceso",
   "comunicaciones_del_suceso",
   "costos_del_dano",
@@ -80,6 +82,8 @@ const HIJAS_DEL_SUCESO = [
   "personas_del_suceso",
   "relojes_del_suceso",
   "validaciones_de_difusion",
+  // El candado de la verificación del expediente (0022, T1-129): solo el suceso, un token y horas.
+  "verificaciones_del_expediente",
   "vinculos_con_convenio",
   // Las versiones y las firmas de un documento reservado tienen además su propio filtro (abajo).
   "versiones_de_documento",
@@ -97,6 +101,8 @@ const DE_LINEA = [
   "capacitaciones_del_pre",
   "coordinaciones_del_pre",
   "envios_a_la_cnrt",
+  // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas.
+  "informes_registrados",
   "personal_del_pre",
   "versiones_del_pre",
 ] as const;

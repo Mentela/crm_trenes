@@ -8,7 +8,11 @@ import type { Almacen } from "@crm/archivos";
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
-import { type AlmacenConConsulta, conciliarFotosPendientes } from "./aplicacion/conciliacionDeFotos.ts";
+import {
+  type AlmacenConConsulta,
+  type AlmacenDeLaConciliacionDeFotos,
+  conciliarFotosPendientes,
+} from "./aplicacion/conciliacionDeFotos.ts";
 import { conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { avisarInformeConjunto } from "./aplicacion/informeConjunto.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
@@ -82,23 +86,32 @@ export class ConfiguracionInvalida extends Error {
 }
 
 export type ConfiguracionDeLaConciliacion = {
-  /** El almacén de las fotos (`crearAlmacen` de @crm/archivos): tiene que traer `consultar`. */
+  /**
+   * El almacén (`crearAlmacen` de @crm/archivos): tiene que traer `consultar`, y para las fotos también
+   * `retencionMinimaDesde` (T1-285).
+   */
   almacen: Almacen;
   reloj?: Reloj;
 };
 
 const conConsulta = (almacen: Almacen): almacen is AlmacenConConsulta => typeof almacen.consultar === "function";
 
+/** Con `consultar` y `retencionMinimaDesde`, que la conciliación de fotos exige a la versión encontrada (T1-285). */
+const conRetencionMinima = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDeFotos =>
+  conConsulta(almacen) &&
+  typeof (almacen as Partial<AlmacenDeLaConciliacionDeFotos>).retencionMinimaDesde === "function";
+
 /**
  * La tarea que concilia las fotos `pendiente` de las observaciones con el almacén (REQ-BIE-005; contrato 6.3.5; T1-206):
  * cada hora en el minuto 23 (fuera de la hora en punto, como el reloj del informe conjunto), en la hora de Buenos
- * Aires. Exige que el almacén traiga `consultar` (opcional en el puerto de @crm/archivos): sin él, falla al armarse.
+ * Aires. Exige que el almacén traiga `consultar` (opcional en el puerto de @crm/archivos) y `retencionMinimaDesde`
+ * (T1-285): sin ellos, falla al armarse.
  */
 export function crearTareaDeConciliarFotos(configuracion: ConfiguracionDeLaConciliacion): TareaDeBienes {
   const { almacen, reloj } = configuracion;
-  if (!conConsulta(almacen)) {
+  if (!conRetencionMinima(almacen)) {
     throw new ConfiguracionInvalida(
-      `La tarea ${CONCILIAR_FOTOS} necesita un almacén con consultar (crearAlmacen de @crm/archivos lo trae)`,
+      `La tarea ${CONCILIAR_FOTOS} necesita un almacén con consultar y retencionMinimaDesde (crearAlmacen de @crm/archivos los trae)`,
     );
   }
   return {

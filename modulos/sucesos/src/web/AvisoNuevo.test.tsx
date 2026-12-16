@@ -660,3 +660,44 @@ describe("aviso nuevo: el resultado nombra el ramal (T1-131)", () => {
     expect(ubicacion?.textContent).toBe("Ramal con id x9 (no figura entre los ramales de tu alcance), km 12,400");
   });
 });
+
+describe("aviso nuevo: la confirmación lleva al detalle del suceso (T1-159)", () => {
+  const enlaceAlDetalle = (resultado: HTMLElement) =>
+    within(resultado).getByRole("link", { name: "Ver el detalle del suceso" });
+
+  it("REQ-SUC-001: registrado sin informar, la confirmación enlaza al detalle del suceso creado", async () => {
+    const usuario = userEvent.setup();
+    abrir(conRed(() => json(suceso({ id: "suc/1", datosFaltantes: ["tren"] }), 201)));
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    const enlace = enlaceAlDetalle(screen.getByRole("region", { name: "Suceso registrado" }));
+    expect(enlace.tagName).toBe("A");
+    expect(enlace.getAttribute("href")).toBe("/modulos/sucesos/suc%2F1");
+  });
+
+  it("REQ-SUC-001: registrado e informado, la confirmación también enlaza al detalle", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      conRed((pedido) =>
+        pedido.ruta.endsWith("/informar") ? json(suceso({ estado: "informado", version: 2 })) : json(suceso(), 201),
+      ),
+    );
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    await screen.findByRole("heading", { name: "Suceso registrado e informado" });
+    const resultado = screen.getByRole("region", { name: "Suceso registrado e informado" });
+    expect(enlaceAlDetalle(resultado).getAttribute("href")).toBe("/modulos/sucesos/suc-1");
+  });
+
+  it("REQ-SUC-001: fuera de la concesión, la confirmación enlaza al detalle para revisarlo", async () => {
+    const usuario = userEvent.setup();
+    abrir(conRed(() => json(suceso({ fueraDeLaConcesion: true }), 201)));
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByText(/La ubicación cae fuera de la concesión/);
+    const resultado = screen.getByRole("region", { name: "Suceso registrado" });
+    expect(enlaceAlDetalle(resultado).getAttribute("href")).toBe("/modulos/sucesos/suc-1");
+  });
+});

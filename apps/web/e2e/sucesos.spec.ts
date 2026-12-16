@@ -11,7 +11,9 @@ import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 // suceso del aviso a la normalización, el expediente, el tablero y el parte del día; y la CNRT, de solo lectura, que
 // ve el tablero pero no la acción del aviso (técnico 10.2; REQ-PLA-006); y «Ver datos reservados» del detalle (T1-87 y
 // T1-214; REQ-SUC-024), que solo tiene quien tiene el rol `datos_reservados`. Cada test corre a 375 y 1280 px
-// (playwright.config.ts).
+// (playwright.config.ts). Solo se entra por dirección al módulo (el tablero y el aviso nuevo): al detalle, al
+// expediente y al parte diario se llega con clics en sus enlaces, como una persona, para que un enlace roto o ausente
+// haga fallar el journey (T1-159 y T1-161).
 
 const NORMAS_AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -67,6 +69,17 @@ async function enLaMiga(page: Page, tramos: readonly string[]) {
   await expect(cabecera.getByRole("navigation", { name: "Ruta de navegación" }).getByRole("listitem")).toHaveText([
     ...tramos,
   ]);
+}
+
+/**
+ * El tramo de la miga que lleva a la página anterior: en escritorio, su enlace en la ruta de navegación; en el
+ * teléfono, la flecha «Volver» de la cabecera.
+ */
+function enlaceDeLaMiga(page: Page, tramo: string) {
+  const cabecera = page.getByRole("banner");
+  return esTelefono(page)
+    ? cabecera.getByRole("link", { name: `Volver a ${tramo}` })
+    : cabecera.getByRole("navigation", { name: "Ruta de navegación" }).getByRole("link", { name: tramo });
 }
 const formulario = (page: Page) => page.getByRole("form", { name: "Aviso inicial" });
 const estadoDeLosOnce = (page: Page) => page.getByRole("complementary", { name: "Estado de los once" });
@@ -216,9 +229,10 @@ test("journey de un suceso: del aviso a la normalización, el expediente, el tab
   expect(api.escrituras.map((p) => p.ruta)).toEqual(["/sucesos", `/sucesos/${SUCESO}/informar`]);
   expect(api.escrituras[0]?.cuerpo).toMatchObject({ interrumpe: true, danosViaM: 15 });
 
-  // 3. El detalle: informado, con los relojes de la restitución, el restablecimiento y el expediente corriendo
-  // (técnico 8.3.1 a 8.3.3; contrato 7.6.4.1), y todavía sin normalizar.
-  await page.goto(`/modulos/sucesos/${SUCESO}`);
+  // 3. El detalle, por el enlace de la confirmación del aviso (T1-159): informado, con los relojes de la restitución,
+  // el restablecimiento y el expediente corriendo (técnico 8.3.1 a 8.3.3; contrato 7.6.4.1), y todavía sin normalizar.
+  await resultado.getByRole("link", { name: "Ver el detalle del suceso" }).click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${SUCESO}$`));
   await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
   await expect(page).toHaveTitle("Suceso BEL-2026-0001 · CRM ferroviario");
   await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Detalle del suceso"]);
@@ -279,16 +293,13 @@ test("journey de un suceso: del aviso a la normalización, el expediente, el tab
       capturadaEn: "2026-11-30T09:10:00-03:00",
     },
   );
-  await page.goto(`/modulos/sucesos/${SUCESO}/expediente`);
+  // Se llega desde el detalle, por su enlace al expediente (T1-159).
+  await panel(page, "Expediente").getByRole("link", { name: "Ver el expediente" }).click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${SUCESO}/expediente$`));
   await expect(titulo(page)).toHaveText("Expediente BEL-2026-0001");
   // El expediente cuelga del detalle del suceso: la miga pasa por él y la vuelta del teléfono lleva ahí (T1-160).
   await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Detalle del suceso", "Expediente"]);
-  const cabecera = page.getByRole("banner");
-  const haciaElDetalle = esTelefono(page)
-    ? cabecera.getByRole("link", { name: "Volver a Detalle del suceso" })
-    : cabecera
-        .getByRole("navigation", { name: "Ruta de navegación" })
-        .getByRole("link", { name: "Detalle del suceso" });
+  const haciaElDetalle = enlaceDeLaMiga(page, "Detalle del suceso");
   await expect(haciaElDetalle).toHaveAttribute("href", `/modulos/sucesos/${SUCESO}`);
   await expect(panel(page, "Presentación")).toContainText("Listo para presentar");
   await expect(panel(page, "Presentación").getByRole("group", { name: "Presentar el expediente" })).toContainText(
@@ -320,6 +331,10 @@ test("journey de un suceso: del aviso a la normalización, el expediente, el tab
     "href",
     `/modulos/sucesos/${SUCESO}`,
   );
+  // La miga vuelve al detalle: en el teléfono, con «Volver» (T1-160).
+  await haciaElDetalle.click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${SUCESO}$`));
+  await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
 
   // 6. El tablero: el suceso abierto con sus tres relojes, lo pendiente primero (SO-PE-001 V.7), y el indicador.
   await page.goto("/modulos/sucesos");
@@ -347,10 +362,16 @@ test("journey de un suceso: del aviso a la normalización, el expediente, el tab
   await tarjeta.getByRole("link", { name: "Suceso BEL-2026-0001" }).click();
   await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${SUCESO}$`));
   await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
+  await enlaceDeLaMiga(page, "Sucesos y emergencias").click();
+  await expect(titulo(page)).toHaveText("Tablero de sucesos");
 
-  // 7. El parte del día (SO-PE-001 V.1.12): el suceso como novedad, ya normalizado, con el inicio de los trabajos y la
-  // normalización como ampliaciones y sin cortes de vía vigentes.
-  await page.goto("/modulos/sucesos/parte-diario");
+  // 7. El parte del día (SO-PE-001 V.1.12), por las consultas del tablero (T1-159): el suceso como novedad, ya
+  // normalizado, con el inicio de los trabajos y la normalización como ampliaciones y sin cortes de vía vigentes.
+  await page
+    .getByRole("navigation", { name: "Consultas del módulo" })
+    .getByRole("link", { name: "Parte diario" })
+    .click();
+  await expect(page).toHaveURL(/\/modulos\/sucesos\/parte-diario$/);
   await expect(titulo(page)).toHaveText("Parte diario de novedades");
   await enLaMiga(page, ["Todas las líneas", "Sucesos y emergencias", "Parte diario"]);
   await expect(principal(page).getByRole("paragraph").first()).toHaveText(
@@ -716,7 +737,10 @@ test("REQ-SUC-024: sin el rol de datos reservados, el detalle cuenta cuántos ha
 }) => {
   const { api, token, primero } = await detalleConReservados(page, "concesionario");
 
-  await page.goto(`/modulos/sucesos/${primero.id}`);
+  // Desde el tablero, por la tarjeta del suceso: se entra por dirección solo al módulo.
+  await page.goto("/modulos/sucesos");
+  await panel(page, "Sucesos abiertos").getByRole("link", { name: "Suceso BEL-2026-0001" }).click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${primero.id}$`));
   await expect(titulo(page)).toHaveText("Suceso BEL-2026-0001");
   const reservados = panel(page, "Datos reservados");
   await expect(reservados.getByRole("definition")).toHaveText(["1", "1", "1", "1", "1"]);

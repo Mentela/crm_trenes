@@ -140,6 +140,8 @@ export type TablasDeSucesos = {
     /** Hora de carga del cumplimiento y del descarte: las pone la base (0018, T1-141; REQ-SUC-034). */
     cumplimiento_registrado_en: Generated<Date | null>;
     descarte_registrado_en: Generated<Date | null>;
+    /** Hora en que la tarea dejó o encontró la alerta «vencido» del reloj: sale del índice por cursor (0024, T1-324). */
+    alertado_vencido_en: Generated<Date | null>;
   };
   "sucesos.avisos_del_suceso": DelSuceso & {
     tipo: TipoDeAviso;
@@ -485,6 +487,38 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Automatico;
     actualizado_en: Automatico;
+  };
+  /**
+   * La intención de carga de una evidencia, confirmada antes de subir el archivo (0022, T1-129; REQ-SUC-010): una sin
+   * evidencia con su id es un archivo huérfano. Cuenta para el límite de cargas. Inalterable.
+   */
+  "sucesos.cargas_de_evidencia": DelSuceso & {
+    medida_id: Opcional<string>;
+    clave: string;
+    tipo: string;
+    tamano: ColumnType<string, string | number, string | number>;
+    huella: string;
+    cargada_por: string;
+    iniciada_en: Instante;
+  };
+  /**
+   * El candado de la verificación del expediente, una fila por suceso (0022, T1-129; REQ-SUC-010): la tiene `verificacion`
+   * hasta `vence_en`. Se suelta poniendo `vence_en` en la hora de la base; no se borra.
+   */
+  "sucesos.verificaciones_del_expediente": Conservacion & {
+    suceso_id: string;
+    verificacion: string;
+    tomada_en: Instante;
+    vence_en: Instante;
+  };
+  /**
+   * El informe emitido cuya emisión ya se auditó y publicó, uno por informe (0023, T1-144; REQ-SUC-034). Inalterable.
+   */
+  "sucesos.informes_registrados": Conservacion & {
+    informe_id: string;
+    empresa_id: string;
+    linea: string | null;
+    registrado_en: Automatico;
   };
   /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
   "sucesos.alertas_de_medida": DelSuceso & {

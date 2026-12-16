@@ -758,6 +758,9 @@ function Resultado({
         <Boton variante={informado ? "primario" : "secundario"} onClick={alCargarOtro}>
           Cargar otro aviso
         </Boton>
+        <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}`}>
+          Ver el detalle del suceso
+        </a>
       </div>
     </section>
   );

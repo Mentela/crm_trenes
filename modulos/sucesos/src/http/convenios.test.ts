@@ -530,6 +530,60 @@ describe("estadística por convenio al corte y línea del suceso vinculado (T1-1
     expect(alDia.huella).not.toBe(total.huella);
   });
 
+  // T1-323: el alcance actual del suceso prima sobre el de la foto al corte (Contrato 7.2.10.2; Ley 25.326, art. 4 y 5).
+  /** Un suceso de Belgrano C3 vinculado al Acuerdo Marco, un corte y, después del corte, el suceso movido a C14. */
+  const movidoDespuesDelCorte = async (empresa: string) => {
+    const duenio = concesionarioDe(empresa);
+    const movido = await alta(duenio);
+    await vincular(duenio, movido.id, "acuerdo-marco-sofse-2014");
+    reloj.avanzar(60_000);
+    const corte = `&corte=${reloj.ahora().toISOString()}`;
+    const mover = async () => {
+      reloj.avanzar(60_000);
+      await ok(pedir(duenio, "PATCH", `/sucesos/${movido.id}`, { version: movido.version, ramal: "c14", km: 40 }));
+    };
+    return { duenio, movido, corte, mover };
+  };
+
+  it("REQ-SUC-028: un usuario restringido a un ramal deja de contar, con el mismo corte anterior al movimiento, el suceso que hoy está en otro ramal, sin que la respuesta delate que existe", async () => {
+    const { duenio, movido, corte, mover } = await movidoDespuesDelCorte("emp-cvp-alcance-actual");
+    const deC3 = subcontratistaDe("emp-cvp-alcance-actual", ["c3"]);
+    // Otra empresa sin sucesos: lo que ve quien no alcanza nada, con el mismo período y corte.
+    const vacia = subcontratistaDe("emp-cvp-alcance-actual-vacia", ["c3"]);
+
+    const antes = await estadistica(deC3, corte);
+    expect(antes.total.sucesos).toBe(1);
+    expect(delConvenio(antes, "acuerdo-marco-sofse-2014")).toMatchObject({ sucesos: 1, accidentes: 1 });
+
+    await mover();
+
+    const despues = await estadistica(deC3, corte);
+    expect(despues.total.sucesos).toBe(0);
+    expect(despues.huella).not.toBe(antes.huella);
+    // Ni con los filtros de la foto (que sí es de C3) vuelve a aparecer.
+    expect((await estadistica(deC3, `${corte}&linea=belgrano&ramal=c3`)).total.sucesos).toBe(0);
+    // No se filtra su existencia: la respuesta es la misma, huella incluida, que la de quien no tiene ningún suceso.
+    expect(despues).toEqual(await estadistica(vacia, corte));
+    expect(JSON.stringify(despues)).not.toContain(movido.id);
+    // Tiene que alcanzar las dos: quien solo ve el ramal nuevo tampoco lo cuenta (al corte era de C3).
+    expect((await estadistica(subcontratistaDe("emp-cvp-alcance-actual", ["c14"]), corte)).total.sucesos).toBe(0);
+    expect((await estadistica(duenio, corte)).total.sucesos).toBe(1);
+  });
+
+  it("REQ-SUC-028: con alcance de toda la red, la estadística a un corte sigue reproducible aunque después el suceso cambie de ramal: lo mismo y con la misma huella", async () => {
+    const { duenio, corte, mover } = await movidoDespuesDelCorte("emp-cvp-alcance-pleno");
+    const antes = await estadistica(duenio, corte);
+    const antesEnC3 = await estadistica(duenio, `${corte}&linea=belgrano&ramal=c3`);
+    expect(antes.total.sucesos).toBe(1);
+    expect(antesEnC3.total.sucesos).toBe(1);
+
+    await mover();
+
+    expect(await estadistica(duenio, corte)).toEqual(antes);
+    expect(await estadistica(duenio, `${corte}&linea=belgrano&ramal=c3`)).toEqual(antesEnC3);
+    expect((await estadistica(duenio, `${corte}&ramal=c14`)).total.sucesos).toBe(0);
+  });
+
   it("REQ-SUC-029: la estadística cuenta en la consulta las demandas, las avisadas y las avisadas en plazo de varios sucesos, solo lo registrado hasta el corte", async () => {
     const usuario = concesionarioDe("emp-cvp-demandas");
     const deSalta = await alta(usuario);

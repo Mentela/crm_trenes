@@ -10,13 +10,14 @@
 // subcontratista de un ramal no lo ve: 404). Sus datos se arman a una fecha de corte, que no puede ser posterior a
 // ahora, solo con lo que había pasado hasta el corte (`dominio/tablero.ts`), así el mismo corte da el mismo contenido.
 // Se emite como PDF con @crm/informes (plantilla versionada, almacén con bloqueo de objetos y huella); emitir otra vez
-// con el mismo corte devuelve el ya emitido. La emisión nueva se audita.
+// con el mismo corte devuelve el ya emitido. La emisión nueva se audita y publica su evento juntas (T1-144).
 import { auditar } from "@crm/auditoria";
-import { enTransaccion, sql } from "@crm/db";
+import { sql } from "@crm/db";
+import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
 import { crearInformes, crearRegistroDePlantillas, type InformeEmitido, type Informes } from "@crm/informes";
 import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
-import type { EstadoDelSuceso } from "../contratos.ts";
+import { type DatosEstadoDeSituacionEmitido, type EstadoDelSuceso, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
 import {
@@ -40,7 +41,8 @@ import {
   NOMBRES_DE_RELOJ,
   type RelojGuardado,
 } from "../dominio/tablero.ts";
-import { actorDe, ahoraDe, condicionDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 export type RelojDelTablero = {
@@ -425,38 +427,51 @@ const emitidoDe = (i: InformeEmitido): EstadoDeSituacionEmitido => ({
 
 /**
  * Emite el estado de situación de la línea de la empresa del usuario a la fecha de corte (SO-001 IV.4.8). Con el
- * mismo corte y el mismo contenido devuelve el ya emitido (`nuevo: false`).
+ * mismo corte y el mismo contenido devuelve el ya emitido (`nuevo: false`). La emisión nueva se audita y publica
+ * `sucesos.estado-de-situacion-emitido` juntas, en la transacción que registra el informe si @crm/informes cumple el
+ * contrato de `informes.ts` (T1-144); si no, en una propia después de registrarlo. `informes` reemplaza el de
+ * `deps.almacen` (los tests inyectan un doble).
  */
 export async function emitirEstadoDeSituacion(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   pedido: Omit<PedidoDeEstadoDeSituacion, "empresa">,
+  informes?: EmisionTransaccional,
 ): Promise<EstadoDeSituacionEmitido & { nuevo: boolean }> {
   const empresa = usuario.empresa;
   exigirLinea(usuario, "escribir", empresa, pedido.linea);
-  const informes = informesDe(deps);
+  const emisor = informes ?? informesDe(deps);
   const corte = corteDe(deps, pedido.corte);
   const datos = await datosAlCorte(deps, usuario, empresa, pedido.linea, corte);
-  // El PDF se sube fuera de una transacción (no se llama al almacén con una transacción abierta).
-  const informe = await informes.emitir({
-    empresa,
-    linea: pedido.linea,
-    plantilla: PLANTILLA_DE_ESTADO_DE_SITUACION,
-    corte,
-    datos,
-  });
-  const emitido = emitidoDe(informe);
-  if (informe.nuevo) {
-    await enTransaccion(deps.db, (trx) =>
-      auditar<TablasDeSucesos>(trx, {
+  const informe = await emitirConRegistro(
+    { db: deps.db, conservarHasta: conservarDe(deps) },
+    emisor,
+    { empresa, linea: pedido.linea, plantilla: PLANTILLA_DE_ESTADO_DE_SITUACION, corte, datos },
+    async (trx, registrado) => {
+      const emitido = emitidoDe(registrado);
+      await auditar<TablasDeSucesos>(trx, {
         actor: actorDe(usuario),
         accion: "emitir",
-        recurso: recursoDelEstado(informe.id),
+        recurso: recursoDelEstado(registrado.id),
         despues: emitido,
-      }),
-    );
-  }
-  return { ...emitido, nuevo: informe.nuevo };
+      });
+      await publicar(trx, {
+        ...EVENTOS_DE_SUCESOS.estadoDeSituacionEmitido,
+        datos: {
+          informeId: emitido.id,
+          empresaId: registrado.empresa,
+          linea: emitido.linea,
+          corte: emitido.corte,
+          plantilla: emitido.plantilla,
+          version: emitido.version,
+          huella: emitido.huella,
+          huellaDatos: emitido.huellaDatos,
+          emitidoEn: emitido.emitidoEn,
+        } satisfies DatosEstadoDeSituacionEmitido,
+      });
+    },
+  );
+  return { ...emitidoDe(informe), nuevo: informe.nuevo };
 }
 
 /** Carga un estado de situación emitido si el usuario puede ver su línea; si no, o si es otro informe, 404. */

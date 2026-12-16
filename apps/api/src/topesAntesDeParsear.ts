@@ -171,6 +171,72 @@ export function limitarElTamano(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Plazos para recibir el cuerpo
+
+/**
+ * Plazos para recibir el cuerpo de un pedido que tomó lugar en un tope en curso (REQ-PLA-010, técnico 9.2.2 y 9.2.3:
+ * funcionamiento 24 h). El lugar se libera en `onResponse`, en `onRequestAbort` o al cerrarse la conexión, pero la app no
+ * fija `requestTimeout` ni `connectionTimeout` (Fastify 5 trae 0, sin límite) y el socket no tiene keep-alive de TCP:
+ * una subida que se cuelga a mitad del cuerpo (el celular pierde la señal sin que llegue FIN ni RST, o el cuerpo gotea)
+ * retendría su lugar sin límite y, con el tope común lleno, dejaría al usuario con 429 hasta reiniciar el proceso.
+ * `sinDatosMs`: cuánto puede pasar sin recibir nada del cuerpo; `totalMs`: cuánto puede tardar el cuerpo entero desde
+ * que el pedido pasa los topes. Al vencer cualquiera, el lugar se libera y se cierra la conexión.
+ */
+export type PlazosDelCuerpo = { sinDatosMs: number; totalMs: number };
+
+/**
+ * Un minuto sin datos alcanza para un corte de señal breve en una recorrida; media hora en total, para el `bodyLimit`
+ * mayor (128 MiB) con una conexión móvil lenta (unos 0,6 Mbit/s).
+ */
+export const PLAZOS_DEL_CUERPO: PlazosDelCuerpo = { sinDatosMs: 60_000, totalMs: 30 * 60_000 };
+
+/**
+ * Pasa el cuerpo tal cual y llama a `alVencer` (una vez) si deja de llegar por más de `sinDatosMs` o si no termina antes
+ * de `totalMs`. Los relojes se apagan cuando el cuerpo termina, falla o la conexión se cierra.
+ */
+function vigilarLaRecepcion(
+  request: FastifyRequest,
+  cuerpo: NodeJS.ReadableStream,
+  plazos: PlazosDelCuerpo,
+  alVencer: (plazo: "sin-datos" | "total") => void,
+): NodeJS.ReadableStream {
+  let sinDatos: NodeJS.Timeout | undefined;
+  let total: NodeJS.Timeout | undefined;
+  const apagar = () => {
+    clearTimeout(sinDatos);
+    clearTimeout(total);
+  };
+  const vencer = (plazo: "sin-datos" | "total") => {
+    apagar();
+    alVencer(plazo);
+  };
+  const rearmarSinDatos = () => {
+    clearTimeout(sinDatos);
+    sinDatos = setTimeout(() => vencer("sin-datos"), plazos.sinDatosMs);
+    sinDatos.unref();
+  };
+  total = setTimeout(() => vencer("total"), plazos.totalMs);
+  total.unref();
+  rearmarSinDatos();
+  const vigilado = new Transform({
+    transform(parte: Buffer, _codificacion, listo) {
+      rearmarSinDatos();
+      listo(null, parte);
+    },
+    flush(listo) {
+      apagar();
+      listo();
+    },
+  });
+  vigilado.once("close", apagar);
+  request.raw.once("close", apagar);
+  // `pipe` y no `pipeline`, como en `limitarElTamano`: el error del cuerpo pasa al flujo vigilado sin destruir el pedido.
+  cuerpo.on("error", (error) => vigilado.destroy(error));
+  cuerpo.pipe(vigilado);
+  return vigilado;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // El gancho
 
 /** La conexión del pedido ya se cerró (el cliente cortó): no va a llegar el cuerpo ni se va a poder responder. */
@@ -188,7 +254,7 @@ const conexionCerradaPorElCliente = () =>
 
 /**
  * Instala el gancho `preParsing` de la raíz con las reglas, y la liberación única de los lugares en `onResponse` u
- * `onRequestAbort` (lo que pase primero). Va antes de registrar los módulos (los hooks de la raíz alcanzan a sus rutas) y
+ * `onRequestAbort` (lo que pase primero), o al vencer un plazo para recibir el cuerpo (`PlazosDelCuerpo`). Va antes de registrar los módulos (los hooks de la raíz alcanzan a sus rutas) y
  * después de la identidad. Cuenta por `request.usuario.id`, nunca por IP ni por un dato del cuerpo.
  *
  * Un caso que ninguno de los dos cubre: si el cliente corta cuando el cuerpo ya llegó entero y el manejador sigue
@@ -202,7 +268,12 @@ const conexionCerradaPorElCliente = () =>
  * haya algo tomado, y el gancho corre igual después. Por eso, si al tomar la conexión ya está cerrada, devuelve lo
  * tomado y corta el pedido.
  */
-export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readonly ReglaAntesDeParsear[]): void {
+export function instalarTopesAntesDeParsear(
+  app: FastifyInstance,
+  reglas: readonly ReglaAntesDeParsear[],
+  opciones: { plazosDelCuerpo?: PlazosDelCuerpo } = {},
+): void {
+  const plazos = opciones.plazosDelCuerpo ?? PLAZOS_DEL_CUERPO;
   /**
    * Lo que hay que liberar de cada pedido admitido; sacarlo del mapa es la marca de que ya se liberó. `respondido`: el
    * manejador (o el de errores) ya respondió; `cerrada`: la conexión ya se cerró.
@@ -228,6 +299,7 @@ export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readon
     if (aplicables.length === 0) return cuerpo;
 
     const usuario = request.usuario;
+    let tomoLugar = false;
     // Sin usuario la identidad ya respondió (401 o 403) o la ruta es pública: no hay a quién contar, pero el tamaño sí.
     if (usuario) {
       const topes = [...new Set(aplicables.flatMap((regla) => regla.topes))];
@@ -255,6 +327,7 @@ export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readon
       if (alTerminar.length > 0) {
         const pendiente = { alTerminar, respondido: false, cerrada: false };
         pendientes.set(request, pendiente);
+        tomoLugar = true;
         reply.raw.once("close", () => {
           pendiente.cerrada = true;
           if (pendiente.respondido) liberar(request);
@@ -270,7 +343,16 @@ export function instalarTopesAntesDeParsear(app: FastifyInstance, reglas: readon
         throw conexionCerradaPorElCliente();
       }
     }
-    return limitarElTamano(request, reply, cuerpo, ruta.bodyLimit);
+    const limitado = limitarElTamano(request, reply, cuerpo, ruta.bodyLimit);
+    if (!tomoLugar) return limitado;
+    // Con un lugar tomado, el cuerpo tiene plazo: si se cuelga, se libera el lugar y se cierra la conexión (el cuerpo
+    // no terminó, así que no hay manejador corriendo ni respuesta posible).
+    return vigilarLaRecepcion(request, limitado, plazos, (plazo) => {
+      request.log.warn({ usuario: usuario?.id, plazo }, "venció el plazo para recibir el cuerpo");
+      liberar(request);
+      request.raw.socket?.destroy();
+      request.raw.destroy();
+    });
   });
 
   app.addHook("onSend", async (request, _reply, respuesta) => {

@@ -52,6 +52,7 @@ import {
   sucesoCerrado,
   verificacionDeMedida,
 } from "./esquemasDeInvestigacion.ts";
+import { limiteDelCuerpoConEvidencia } from "./evidencias.ts";
 
 const SUCESOS = "/sucesos";
 const INFORMES = "/sucesos/investigaciones";
@@ -59,9 +60,6 @@ const MEDIDAS = "/sucesos/medidas";
 const EVIDENCIAS = "/sucesos/evidencias";
 const TAGS_DEL_INFORME = ["Sucesos · investigación"];
 const TAGS_DE_MEDIDAS = ["Sucesos · medidas correctivas"];
-
-/** Un archivo en base64 ocupa un tercio más que sus bytes; el almacén aplica su propio tope. */
-const LIMITE_DEL_CUERPO = 64 * 1024 * 1024;
 
 type ConId = { Params: { id: string } };
 type EvidenciaEnCuerpo = {
@@ -264,7 +262,7 @@ export function rutasDeMedidas(app: FastifyInstance, dependencias: DependenciasD
   app.post<ConId & { Body: EvidenciaEnCuerpo }>(
     `${MEDIDAS}/:id/evidencias`,
     {
-      bodyLimit: LIMITE_DEL_CUERPO,
+      bodyLimit: limiteDelCuerpoConEvidencia(dependencias),
       config: { permiso: escribir },
       schema: {
         summary: "Adjunta a la medida la evidencia documental de que se aplicó o de su eficacia (técnico 8.3.5)",

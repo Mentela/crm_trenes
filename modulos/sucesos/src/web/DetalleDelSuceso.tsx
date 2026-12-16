@@ -25,7 +25,7 @@ import {
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import { leer, leerSiExiste } from "./api.ts";
-import { Encabezado } from "./comun.tsx";
+import { Encabezado, RAIZ_DEL_MODULO } from "./comun.tsx";
 import {
   type CantidadDePedidos,
   type CantidadDePersonas,
@@ -122,6 +122,7 @@ function Detalle({ suceso, ruta, ahora, cliente }: PropsDelDetalle) {
           <Convenio ruta={ruta} cliente={cliente} />
         </div>
         <div className="sucesos-detalle__lateral">
+          <EnlaceAlExpediente suceso={suceso} />
           <DatosDelSuceso suceso={suceso} />
           <Reservados ruta={ruta} cliente={cliente} />
         </div>
@@ -410,6 +411,23 @@ function Convenio({ ruta, cliente }: PropsDeSeccion) {
 }
 
 // --- Datos del suceso ---------------------------------------------------------------------------------------------
+
+/**
+ * El expediente del suceso (T1-39) en su propia página: acá solo se enlaza (T1-159). Va al tope de la columna lateral
+ * y no en el encabezado para no adelantarse, en el orden del teclado, a los teléfonos de los avisos.
+ */
+function EnlaceAlExpediente({ suceso }: { suceso: SucesoDelDetalle }) {
+  return (
+    <Panel titulo="Expediente" detalle="Técnico 8.3.2 y 8.3.3">
+      <div className="sucesos-detalle__pila">
+        <p className="sucesos-detalle__nota">La presentación, los documentos, las evidencias y la investigación.</p>
+        <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}/expediente`}>
+          Ver el expediente
+        </a>
+      </div>
+    </Panel>
+  );
+}
 
 function DatosDelSuceso({ suceso }: { suceso: SucesoDelDetalle }) {
   const faltan = faltantesDe(suceso);

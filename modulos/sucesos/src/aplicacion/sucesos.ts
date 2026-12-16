@@ -55,6 +55,7 @@ import {
 } from "./arrollamientos.ts";
 import {
   actorDe,
+  ahoraDe,
   camposCambiados,
   comoTexto,
   condicionDe,
@@ -84,6 +85,13 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
    * evidencias no se cargan ni se verifican (503).
    */
   almacen?: Almacen;
+  /**
+   * Bytes de un archivo de evidencia (T1-129): acota el cuerpo de las rutas que cargan evidencias y la carga misma. La
+   * API le pasa `configuracion.archivos.tamanoMaximo` (T1-136); sin él, 50 MiB (`TAMANO_MAXIMO_PREDETERMINADO`).
+   */
+  tamanoMaximoDeArchivo?: number;
+  /** Límites de carga y de verificación de evidencias (T1-129); por omisión, `LIMITES_DE_EVIDENCIAS`. */
+  limitesDeEvidencias?: Partial<import("./evidencias.ts").LimitesDeEvidencias>;
 };
 
 /** Conductor o jefe de tren: dato reservado, con nombre o legajo. */
@@ -579,6 +587,15 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
             inicio: r.reloj.inicio,
             vence: r.reloj.vencimiento,
             cumplido_en: r.reloj.cumplidoEn,
+            // T1-324: la marca de vencido ya alertado saca al reloj del índice de la tarea de alertas. Si el vencimiento
+            // pasa al futuro y el reloj todavía no avisó «por vencer», se borra: vuelve al índice, recibe esa alerta a la
+            // hora 18 (técnico 8.3.1; contrato 7.6.4.1 y 24.3.1) y la tarea lo vuelve a marcar. La de vencido ya existe
+            // (`una_alerta_por_estado`) y no se repite. Con las dos alertas dadas, la marca queda.
+            alertado_vencido_en: sql<Date | null>`case
+              when ${r.reloj.vencimiento}::timestamptz > ${ahoraDe(deps)}::timestamptz and not exists (
+                select 1 from sucesos.alertas_de_reloj_del_suceso a
+                where a.reloj_id = sucesos.relojes_del_suceso.id and a.estado = 'por_vencer')
+              then null else sucesos.relojes_del_suceso.alertado_vencido_en end`,
             actualizado_en: sql<Date>`now()`,
           })
           .where("sucesos.relojes_del_suceso.cumplido_en", "is", null)

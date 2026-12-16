@@ -9,6 +9,12 @@
 // leer), lee en lotes con cursor por (vence, id) y escribe cada lote en sublotes chicos: un insert por sublote, y la
 // auditoría y el outbox solo de las filas que el insert dejó, en la misma transacción. El sublote acota cuánto dura
 // tomada la cabeza de la auditoría, que frena a todas las escrituras auditadas del CRM hasta el commit.
+//
+// Un vencido ya alertado sale del índice (T1-324): el sublote marca `alertado_vencido_en` en los relojes que tienen su
+// alerta «vencido» (recién insertada o de otra corrida), y el índice por cursor de la migración 0024 deja afuera a los
+// marcados. Así la consulta ni siquiera los visita y el costo de una corrida no crece con los vencidos acumulados. La
+// edición del suceso que lleva el vencimiento al futuro, si el reloj todavía no avisó «por vencer», borra la marca
+// (`sincronizarRelojes` en `sucesos.ts`): recibe esa alerta como antes y el sublote lo vuelve a marcar.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -64,11 +70,25 @@ export async function relojesPorAvisar(
   ahora: Date,
   opciones: { despuesDe?: CursorDeRelojes; limite: number },
 ): Promise<RelojPorAvisar[]> {
+  const filas = await consultaDeRelojesPorAvisar(db, ahora, opciones).execute();
+  return filas.map((f) => ({ ...f, vence: new Date(f.vence) }));
+}
+
+/**
+ * La consulta de `relojesPorAvisar`, sin ejecutar (para medir su plan). Los relojes con `alertado_vencido_en` ya tienen
+ * la de vencido, la última que pueden recibir: quedan fuera del `where` y del índice `relojes_de_24_horas_por_avisar`
+ * (0024, T1-324). El `not exists` sigue cubriendo la alerta «por vencer» y la de vencido de otra corrida a la vez.
+ */
+export function consultaDeRelojesPorAvisar(
+  db: Db,
+  ahora: Date,
+  opciones: { despuesDe?: CursorDeRelojes; limite: number },
+) {
   const hasta = new Date(ahora.getTime() + HORAS_DE_AVISO_DE_24_HORAS * 3_600_000);
   // Igual que `alertaDeRelojDe24Horas`: vencido si el vencimiento ya pasó (estrictamente).
   const estado = sql<AlertaDeReloj>`case when r.vence < ${ahora} then 'vencido' else 'por_vencer' end`;
   const { despuesDe } = opciones;
-  const filas = await db
+  return db
     .selectFrom("sucesos.relojes_del_suceso as r")
     .innerJoin("sucesos.sucesos as s", "s.id", "r.suceso_id")
     .select(["r.id", "r.suceso_id", "r.tipo", "r.vence", "s.numero", "s.empresa_id", "s.linea", "s.ramal", "s.km"])
@@ -76,6 +96,7 @@ export async function relojesPorAvisar(
     .where("r.tipo", "in", [...RELOJES_DE_24_HORAS])
     .where("r.cumplido_en", "is", null)
     .where("r.descartado_en", "is", null)
+    .where("r.alertado_vencido_en", "is", null)
     .where("r.vence", "<=", hasta)
     .where(({ not, exists, selectFrom }) =>
       not(
@@ -92,9 +113,7 @@ export async function relojesPorAvisar(
     )
     .orderBy("r.vence")
     .orderBy("r.id")
-    .limit(opciones.limite)
-    .execute();
-  return filas.map((f) => ({ ...f, vence: new Date(f.vence) }));
+    .limit(opciones.limite);
 }
 
 /** Evalúa los relojes de 24 h abiertos y deja las alertas que falten, lote por lote. Devuelve las nuevas. */
@@ -122,7 +141,8 @@ export async function avisarRelojesDelSuceso(
 
 /**
  * Un sublote en una transacción corta: un solo insert de sus alertas, que deja afuera las que otra corrida escribió
- * mientras tanto (`una_alerta_por_estado`), y la auditoría y el evento solo de las que quedaron. El insert no se separa
+ * mientras tanto (`una_alerta_por_estado`), la marca de los relojes que ya tienen su alerta de vencido, y la auditoría
+ * y el evento solo de las alertas que quedaron. El insert no se separa
  * de la auditoría ni del outbox: si el proceso cae entre medio, una alerta quedaría sin auditar ni publicar y, como la
  * consulta ya la deja afuera, nunca se volvería a emitir.
  */
@@ -157,6 +177,42 @@ async function avisarSublote(
       .values(filas)
       .onConflict((oc) => oc.constraint("una_alerta_por_estado").doNothing())
       .returning("id")
+      .execute();
+    // La marca que saca del índice a los relojes con su alerta de vencido, la de recién o la que otra corrida ya dejó
+    // (el `on conflict` no la devuelve). Va antes de auditar, como en todo caso de uso que toca los relojes (la
+    // edición, los cumplimientos, el descarte): primero las filas del reloj y después la cabeza de la auditoría, en el
+    // mismo orden en todas las transacciones, así no se traban entre sí.
+    await trx
+      .updateTable("sucesos.relojes_del_suceso as r")
+      .set({ alertado_vencido_en: ahora })
+      .where(
+        "r.id",
+        "in",
+        lote.map((reloj) => reloj.id),
+      )
+      .where("r.alertado_vencido_en", "is", null)
+      .where(({ exists, selectFrom }) =>
+        exists(
+          selectFrom("sucesos.alertas_de_reloj_del_suceso as a")
+            .select(sql.lit(1).as("uno"))
+            .whereRef("a.reloj_id", "=", "r.id")
+            .where("a.estado", "=", "vencido"),
+        ),
+      )
+      // La misma regla que la edición (`sincronizarRelojes`): si una edición confirmada después de leer el lote llevó
+      // el vencimiento al futuro y el reloj todavía no avisó «por vencer», no se marca. Sigue en el índice y recibe esa
+      // alerta a la hora 18 (técnico 8.3.1; contrato 7.6.4.1 y 24.3.1).
+      .where(({ eb, exists, selectFrom, or }) =>
+        or([
+          eb("r.vence", "<", ahora),
+          exists(
+            selectFrom("sucesos.alertas_de_reloj_del_suceso as a2")
+              .select(sql.lit(1).as("uno"))
+              .whereRef("a2.reloj_id", "=", "r.id")
+              .where("a2.estado", "=", "por_vencer"),
+          ),
+        ]),
+      )
       .execute();
     const nuevas: DatosAlertaDeReloj[] = [];
     // En el orden del lote (vence, id), no en el que devuelve el insert.
