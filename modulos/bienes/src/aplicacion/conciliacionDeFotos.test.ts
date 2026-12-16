@@ -435,6 +435,156 @@ describe("conciliar las fotos pendientes (T1-206)", () => {
   });
 });
 
+describe("la retención COMPLIANCE y el tipo del objeto antes de asentar la foto (T1-285)", () => {
+  const DIA = 24 * HORA;
+  const directo = () => (real as NonNullable<typeof real>).directo;
+
+  /** Lo que la auditoría guarda de la retención encontrada, con la mínima que exige el almacén que concilia. */
+  async function retencionEncontrada(clave: string) {
+    const consultado = await delReal().consultar(clave);
+    if (!consultado) throw new Error(`${clave} no está en el almacén`);
+    return {
+      version: consultado.version,
+      retencion: {
+        modo: consultado.modoBloqueo,
+        bloqueadoHasta: consultado.bloqueadoHasta?.toISOString() ?? null,
+        modificadoEn: consultado.modificadoEn.toISOString(),
+        minimaExigida: delReal().retencionMinimaDesde(consultado.modificadoEn).toISOString(),
+      },
+    };
+  }
+
+  it("REQ-BIE-005: un objeto escrito directo con el contenido y el sha256 de la intención pero sin retención, en GOVERNANCE o en COMPLIANCE más corta que la mínima queda fallida con sin-retencion-compliance, no guardada", async () => {
+    const sinRetencion = await pendiente("sin-retencion", "caida");
+    const enGovernance = await pendiente("en-governance", "caida");
+    const cortaCompliance = await pendiente("compliance-corta", "caida");
+    await escribirDirecto(directo(), sinRetencion.foto.clave, sinRetencion.contenido, {
+      sha256: sinRetencion.foto.huella,
+    });
+    // GOVERNANCE se puede saltear y borrar, aunque la fecha pase la mínima.
+    await escribirDirecto(directo(), enGovernance.foto.clave, enGovernance.contenido, {
+      sha256: enGovernance.foto.huella,
+      bloqueo: { modo: "GOVERNANCE", hasta: new Date(Date.now() + 2 * DIA) },
+    });
+    // El almacén de prueba retiene 1 día (`levantarAlmacenDePrueba`): 1 h es mucho menos que la mínima.
+    await escribirDirecto(directo(), cortaCompliance.foto.clave, cortaCompliance.contenido, {
+      sha256: cortaCompliance.foto.huella,
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + HORA) },
+    });
+    const resultado = await conciliar();
+    const casos = [
+      [sinRetencion, null],
+      [enGovernance, "GOVERNANCE"],
+      [cortaCompliance, "COMPLIANCE"],
+    ] as const;
+    for (const [{ observacionId, foto: antes }, modo] of casos) {
+      expect(resultado.fallidas).toContain(antes.id);
+      expect(resultado.guardadas).not.toContain(antes.id);
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+      const encontrada = await retencionEncontrada(antes.clave);
+      expect(encontrada.retencion.modo).toBe(modo);
+      expect(await deLaConciliacion(observacionId)).toEqual([
+        expect.objectContaining({
+          accion: "marcar-foto-fallida",
+          despues: {
+            foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+            motivo: "sin-retencion-compliance",
+            ...encontrada,
+          },
+        }),
+      ]);
+      expect(await ampliaciones(observacionId)).toEqual([]);
+      // El archivo queda en el almacén como está.
+      expect((await delReal().consultar(antes.clave))?.version).toBe(encontrada.version);
+    }
+  });
+
+  it("REQ-BIE-005: un objeto escrito directo en COMPLIANCE hasta un día menos 5 min (dentro de la tolerancia) queda guardada", async () => {
+    const { observacionId, foto: antes, contenido } = await pendiente("compliance-tolerada", "caida");
+    const version = await escribirDirecto(directo(), antes.clave, contenido, {
+      sha256: antes.huella,
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + DIA - 5 * MINUTO) },
+    });
+    const resultado = await conciliar();
+    expect(resultado.guardadas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: version });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+  });
+
+  it("REQ-BIE-005: un objeto escrito directo en COMPLIANCE hasta un día menos 15 min (apenas fuera de la tolerancia) queda fallida con sin-retencion-compliance, no guardada", async () => {
+    const { observacionId, foto: antes, contenido } = await pendiente("compliance-fuera-de-tolerancia", "caida");
+    await escribirDirecto(directo(), antes.clave, contenido, {
+      sha256: antes.huella,
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + DIA - 15 * MINUTO) },
+    });
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(resultado.guardadas).not.toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([
+      expect.objectContaining({
+        accion: "marcar-foto-fallida",
+        despues: {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "sin-retencion-compliance",
+          ...(await retencionEncontrada(antes.clave)),
+        },
+      }),
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: un objeto escrito directo con el contenido correcto, retenido en COMPLIANCE y otro ContentType queda fallida con otro-tipo", async () => {
+    const { observacionId, foto: antes, contenido } = await pendiente("otro-tipo", "caida");
+    const version = await escribirDirecto(directo(), antes.clave, contenido, {
+      sha256: antes.huella,
+      tipo: "image/png",
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + 2 * DIA) },
+    });
+    const resultado = await conciliar();
+    expect(resultado.fallidas).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "fallida", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([
+      expect.objectContaining({
+        accion: "marcar-foto-fallida",
+        despues: {
+          foto: { id: antes.id, clave: antes.clave, huella: antes.huella },
+          motivo: "otro-tipo",
+          version,
+          tipos: { intencion: "image/jpeg", encontrado: "image/png" },
+        },
+      }),
+    ]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005: un error al leer la retención es un error del almacén: la foto sigue pendiente y va al log", async () => {
+    const { observacionId, foto: antes } = await pendiente("retencion-ilegible", "cortada");
+    const avisos: unknown[][] = [];
+    const resultado = await conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacenDeLaConciliacion(),
+        async consultar(clave) {
+          if (clave === antes.clave) {
+            throw Object.assign(new Error("Access Denied"), {
+              name: "AccessDenied",
+              $metadata: { httpStatusCode: 403 },
+            });
+          }
+          return delReal().consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => avisos.push(a) },
+    });
+    expect(resultado.pendientes).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+    expect(JSON.stringify(avisos.find((a) => JSON.stringify(a).includes(antes.id)))).toContain("Access Denied");
+  });
+});
+
 describe("controles de la observación antes de asentar la foto (T1-206)", () => {
   it("REQ-BIE-005: con el archivo en el almacén, una observación cuyo informe se cerró, cuyo bien entró a un informe cerrado, dejó de ser transferido o es de otra empresa no se asienta: la foto queda fallida con la versión encontrada", async () => {
     const otra = USUARIOS.otraEmpresa;
@@ -632,12 +782,51 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
     expect(await ampliaciones(observacionId)).toHaveLength(1);
   });
+
+  it("REQ-BIE-005: una foto que encuentra el candado de la línea tomado se reintenta en la misma corrida: si el candado se suelta enseguida, la corrida la concilia en vez de dejarla para la próxima", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-breve", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 242 },
+    });
+    let soltar: () => void = () => {};
+    const suelto = new Promise<void>((resolver) => {
+      soltar = resolver;
+    });
+    let tomado: () => void = () => {};
+    const candadoTomado = new Promise<void>((resolver) => {
+      tomado = resolver;
+    });
+    const otra = entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      tomado();
+      await suelto;
+    });
+    await candadoTomado;
+    const corrida = conciliar();
+    // Se suelta el candado apenas la corrida consultó el almacén por la foto (ya lo encontró tomado o está por hacerlo).
+    while (!consultadas.includes(antes.clave)) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    soltar();
+    await otra;
+    const resultado = await corrida;
+    expect(resultado.guardadas).toContain(antes.id);
+    expect(resultado.pendientes).not.toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+  });
 });
 
 describe("la tarea programada bienes.conciliar-fotos (T1-206)", () => {
   it("REQ-BIE-005: un almacén sin consultar hace fallar la fábrica con un error de configuración, al armar la tarea", () => {
     const { consultar: _, ...sinConsultar } = delReal();
     expect(() => crearTareaDeConciliarFotos({ almacen: sinConsultar })).toThrow(ConfiguracionInvalida);
+  });
+
+  it("REQ-BIE-005: un almacén con consultar pero sin retencionMinimaDesde hace fallar la fábrica al armar la tarea (T1-285)", () => {
+    const { retencionMinimaDesde: _, ...sinRetencionMinima } = delReal();
+    expect(() => crearTareaDeConciliarFotos({ almacen: sinRetencionMinima })).toThrow(ConfiguracionInvalida);
   });
 
   it("REQ-BIE-005: la tarea corre en el minuto 23 en la hora de Buenos Aires y llama al caso de uso con el almacén que recibe", async () => {
