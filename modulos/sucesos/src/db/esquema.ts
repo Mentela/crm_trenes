@@ -509,6 +509,15 @@ export type TablasDeSucesos = {
     tomada_en: Instante;
     vence_en: Instante;
   };
+  /**
+   * El informe emitido cuya emisión ya se auditó y publicó, uno por informe (0023, T1-144; REQ-SUC-034). Inalterable.
+   */
+  "sucesos.informes_registrados": Conservacion & {
+    informe_id: string;
+    empresa_id: string;
+    linea: string | null;
+    registrado_en: Automatico;
+  };
   /** El aviso de la medida vencida sin cumplir, uno por medida (0012, T1-30; REQ-SUC-013). Inalterable. */
   "sucesos.alertas_de_medida": DelSuceso & {
     medida_id: string;
