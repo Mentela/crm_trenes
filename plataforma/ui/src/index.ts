@@ -44,8 +44,19 @@ export { Cargando } from "./componentes/Cargando.tsx";
 export { type AnchoDeEsqueleto, Esqueleto, type FormaDeEsqueleto } from "./componentes/Esqueleto.tsx";
 export { EstadoError } from "./componentes/EstadoError.tsx";
 export { EstadoVacio } from "./componentes/EstadoVacio.tsx";
+/**
+ * El giro de `Boton cargando`, suelto: para un botón que tiene que mostrar que envía sin deshabilitarse (porque
+ * `cargando` lo deshabilita y se pierde el foco). Si el botón puede deshabilitarse, usá `Boton cargando`.
+ */
+export { GiroDeCarga } from "./componentes/GiroDeCarga.tsx";
 export { Insignia, type TonoInsignia } from "./componentes/Insignia.tsx";
 export { Panel } from "./componentes/Panel.tsx";
+/**
+ * El pie de error de `Campo`, suelto: para controles propios (un select, un grupo de opciones, un campo compuesto)
+ * que no pueden ser `Campo`. Su `id` va en el `aria-describedby` del control, con `aria-invalid`. Para un input de
+ * texto, usá `Campo error`, que ya lo arma.
+ */
+export { PieDeError } from "./componentes/PieDeError.tsx";
 export { RelojDePlazo } from "./componentes/RelojDePlazo.tsx";
 export { type Columna, type EstadoTabla, Tabla } from "./componentes/Tabla.tsx";
 export { useAhora } from "./componentes/useAhora.ts";

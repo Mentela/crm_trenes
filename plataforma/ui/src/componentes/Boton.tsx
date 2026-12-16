@@ -1,6 +1,6 @@
-import { LoaderCircle } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import "./boton.css";
+import { GiroDeCarga } from "./GiroDeCarga.tsx";
 
 export type VarianteBoton = "primario" | "secundario" | "fantasma" | "peligro";
 export type TamanoBoton = "normal" | "chico";
@@ -37,7 +37,7 @@ export function Boton({
       aria-busy={cargando || undefined}
       className={[clasesDeBoton(variante, tamano), className].filter(Boolean).join(" ")}
     >
-      {cargando ? <LoaderCircle aria-hidden="true" className="boton__giro" /> : icono}
+      {cargando ? <GiroDeCarga /> : icono}
       {children}
     </button>
   );

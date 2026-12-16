@@ -1,6 +1,6 @@
-import { CircleAlert } from "lucide-react";
 import { type InputHTMLAttributes, useId } from "react";
 import "./campo.css";
+import { PieDeError } from "./PieDeError.tsx";
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & {
   etiqueta: string;
@@ -37,12 +37,7 @@ export function Campo({ etiqueta, ayuda, error, km = false, id, className, ...re
           {ayuda}
         </small>
       )}
-      {error && (
-        <p className="campo__error" id={idError}>
-          <CircleAlert aria-hidden="true" />
-          <span>{error}</span>
-        </p>
-      )}
+      {error && idError && <PieDeError id={idError}>{error}</PieDeError>}
     </div>
   );
 }
