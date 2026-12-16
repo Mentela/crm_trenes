@@ -101,6 +101,8 @@ const DE_LINEA = [
   "capacitaciones_del_pre",
   "coordinaciones_del_pre",
   "envios_a_la_cnrt",
+  // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas.
+  "informes_registrados",
   "personal_del_pre",
   "versiones_del_pre",
 ] as const;
