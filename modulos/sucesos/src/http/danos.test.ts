@@ -489,6 +489,7 @@ describe("edición del suceso con bienes afectados", () => {
   async function rechazada(empresa: string, cambios: Record<string, unknown>) {
     const { usuario, id, leer } = await conBien(empresa);
     const antes = await leer();
+    const auditadosAntes = await entorno.auditados(`sucesos.suceso/${id}`);
 
     const r = await pedir(usuario, "PATCH", `/sucesos/${id}`, { ...cambios, version: antes.suceso.version });
     expect(r.statusCode, r.body).toBe(409);
@@ -496,7 +497,7 @@ describe("edición del suceso con bienes afectados", () => {
     expect(r.json().detail).toContain("antes de cargar los bienes");
     expect(await leer()).toEqual(antes);
     expect(await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id)).toEqual([]);
-    expect((await entorno.auditados(`sucesos.suceso/${id}`)).map((a) => a.accion)).not.toContain("modificar");
+    expect(await entorno.auditados(`sucesos.suceso/${id}`)).toEqual(auditadosAntes);
   }
 
   it("REQ-SUC-027: con un bien afectado cargado, cambiar la línea del suceso es un conflicto (409) y no cambia ni el suceso ni el bien", async () => {
