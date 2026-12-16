@@ -50,7 +50,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
-import { recursoDe, type SucesoDelExpediente, sucesoAutorizado } from "./delSuceso.ts";
+import { type BloqueoDelSuceso, recursoDe, type SucesoDelExpediente, sucesoAutorizado } from "./delSuceso.ts";
 import { canonico } from "./investigacion.ts";
 
 const DANO = "Daño de terceros";
@@ -288,7 +288,7 @@ const huellaDeLaPlanilla = (p: { inicio: string; fin: string; costos: readonly C
     .digest("hex");
 
 /** Un daño por su id, bloqueado para escribir, con su suceso ya autorizado; 404 con el id del daño si no lo ve. */
-async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string) {
+async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string, bloqueo?: BloqueoDelSuceso) {
   const fila = await trx
     .selectFrom("sucesos.danos_de_terceros")
     .select(["id", "suceso_id", "version", "firmado_en", "reconstruccion", "reconstruccion_iniciada_en"])
@@ -296,7 +296,7 @@ async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string) {
     .forUpdate()
     .executeTakeFirst();
   if (!fila) throw noEncontrado(DANO, danoId);
-  const suceso = await sucesoAutorizado(trx, usuario, "escribir", fila.suceso_id, { tipo: DANO, id: danoId });
+  const suceso = await sucesoAutorizado(trx, usuario, "escribir", fila.suceso_id, { tipo: DANO, id: danoId }, bloqueo);
   return { fila, suceso };
 }
 
@@ -351,6 +351,31 @@ async function ubicarBien(
     fuera_de_la_concesion: !ubicacion.dentro,
     tramo_id: ubicacion.dentro ? ubicacion.tramo.tramoId : null,
   };
+}
+
+/**
+ * REQ-SUC-027 (T1-328; ADR 0009 §2): cada bien afectado quedó ubicado a la fecha civil del suceso y contra su línea
+ * (`ubicarBien`), y es inalterable (técnico 8.3; 0013 `valor_inalterable`). Si el suceso ya tiene bienes, cambiarle la
+ * línea o la fecha civil los dejaría con una ubicación vieja, así que la edición se rechaza (409) en vez de reubicarlos.
+ * El ramal y el km del suceso sí cambian: el bien tiene los suyos. Se llama con el suceso ya bloqueado.
+ */
+export async function exigirSinBienesAfectados(trx: Trx, sucesoId: string): Promise<void> {
+  const bien = await trx
+    .selectFrom("sucesos.bienes_afectados_del_dano")
+    .select("id")
+    .where("suceso_id", "=", sucesoId)
+    .limit(1)
+    .executeTakeFirst();
+  if (bien) {
+    throw new ErrorDeDominio({
+      codigo: "suceso-con-bienes-afectados",
+      titulo: "El suceso tiene bienes afectados cargados",
+      estado: 409,
+      detalle:
+        "Los bienes afectados del daño de terceros quedaron ubicados a la fecha y en la línea del suceso, y no se " +
+        "modifican: la línea y la fecha del suceso se corrigen antes de cargar los bienes",
+    });
+  }
 }
 
 /** Suma una versión al daño (cada renglón nuevo, la firma y cada avance de la reconstrucción). */
@@ -408,7 +433,10 @@ export async function registrarBienAfectado(
   datos: NuevoBienAfectado,
 ): Promise<DanoDeTerceros> {
   return enTransaccion(deps.db, async (trx) => {
-    const { fila, suceso } = await danoParaEscribir(trx, usuario, danoId);
+    // T1-328: el bien se ubica con la línea y la fecha del suceso, que la edición no cambia con bienes cargados
+    // (`exigirSinBienesAfectados`). Con el suceso compartido, una edición en curso termina antes de leerlas y una que
+    // llega después ve el bien: ninguna lo deja con una ubicación vieja.
+    const { fila, suceso } = await danoParaEscribir(trx, usuario, danoId, "compartir");
     const bien: BienAfectado = {
       tipo: datos.tipo,
       descripcion: datos.descripcion,

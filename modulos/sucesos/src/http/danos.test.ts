@@ -109,6 +109,46 @@ async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
 const alta = async (usuario: Usuario, datos = suceso()) =>
   (await ok(pedir(usuario, "POST", "/sucesos", datos), 201)) as { id: string; version: number; numero: string };
 
+/** Cuántas sesiones esperan, directa o indirectamente, a la sesión `pid` (como en expedienteConcurrencia.test.ts). */
+async function encolados(pid: number): Promise<number> {
+  const { rows } = await entorno.base.pool.query<{ n: number }>(
+    `with recursive cola(pid) as (
+       select a.pid from pg_stat_activity a where $1::int = any(pg_blocking_pids(a.pid))
+       union
+       select a.pid from pg_stat_activity a join cola c on c.pid = any(pg_blocking_pids(a.pid))
+     )
+     select count(*)::int as n from cola`,
+    [pid],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * Bloquea el suceso desde otra conexión y lanza los pedidos de a uno, cada uno cuando el anterior quedó esperando, así
+ * que llegan al suceso en ese orden; al soltarlo, devuelve las respuestas en el mismo orden (expedienteConcurrencia).
+ */
+async function enCola(sucesoId: string, pedidos: (() => Promise<LightMyRequestResponse>)[]) {
+  const cliente = await entorno.base.pool.connect();
+  try {
+    await cliente.query("begin");
+    await cliente.query("select id from sucesos.sucesos where id = $1 for update", [sucesoId]);
+    const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+    const enCurso: Promise<LightMyRequestResponse>[] = [];
+    for (const [i, pedido] of pedidos.entries()) {
+      enCurso.push(pedido());
+      const limite = Date.now() + 3000;
+      while ((await encolados(pid)) < i + 1 && Date.now() < limite) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(await encolados(pid), `el pedido ${i + 1} no espera al suceso bloqueado`).toBe(i + 1);
+    }
+    await cliente.query("commit");
+    return await Promise.all(enCurso);
+  } finally {
+    cliente.release();
+  }
+}
+
 const costo = (cambios: Record<string, unknown> = {}) => ({
   area: "infraestructura",
   rubro: "Cable de señales",
@@ -416,6 +456,110 @@ describe("ubicación del bien afectado", () => {
     expect(camposDe(r)).toEqual(["ramal"]);
     expect(await ok(pedir(usuario, "GET", `/sucesos/danos/${dano.id}`))).toMatchObject({ bienes: [], version: 1 });
     expect((await entorno.auditados(`sucesos.dano-de-terceros/${dano.id}`)).map((a) => a.accion)).toEqual(["crear"]);
+  });
+});
+
+describe("edición del suceso con bienes afectados", () => {
+  /** Un suceso con su daño y un bien cargado en C14, con lo que se lee para ver que la edición no cambia nada. */
+  const conBien = async (empresa: string) => {
+    const usuario = concesionarioDe(empresa);
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    await ok(
+      pedir(usuario, "POST", `/sucesos/danos/${dano.id}/bienes`, {
+        tipo: "senalamiento",
+        descripcion: "Señal 3",
+        ramal: "c14",
+        km: 12.25,
+      }),
+      201,
+    );
+    const leer = async () => ({
+      suceso: await ok(pedir(usuario, "GET", `/sucesos/${id}`)),
+      dano: await ok(pedir(usuario, "GET", `/sucesos/danos/${dano.id}`)),
+      bienes: (
+        await sql`select * from sucesos.bienes_afectados_del_dano where dano_id = ${dano.id} order by id`.execute(
+          entorno.db,
+        )
+      ).rows,
+    });
+    return { usuario, id, leer };
+  };
+
+  async function rechazada(empresa: string, cambios: Record<string, unknown>) {
+    const { usuario, id, leer } = await conBien(empresa);
+    const antes = await leer();
+
+    const r = await pedir(usuario, "PATCH", `/sucesos/${id}`, { ...cambios, version: antes.suceso.version });
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().codigo).toBe("suceso-con-bienes-afectados");
+    expect(r.json().detail).toContain("antes de cargar los bienes");
+    expect(await leer()).toEqual(antes);
+    expect(await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id)).toEqual([]);
+    expect((await entorno.auditados(`sucesos.suceso/${id}`)).map((a) => a.accion)).not.toContain("modificar");
+  }
+
+  it("REQ-SUC-027: con un bien afectado cargado, cambiar la línea del suceso es un conflicto (409) y no cambia ni el suceso ni el bien", async () => {
+    await rechazada("emp-dan-editar-linea", { linea: "san-martin", ramal: "sm1", km: 10 });
+  });
+
+  it("REQ-SUC-027: con un bien afectado cargado, cambiar la fecha civil del suceso es un conflicto (409) y no cambia ni el suceso ni el bien, aunque el día UTC sea el mismo", async () => {
+    // 5 de julio a las 22 en la Argentina es el 6 en UTC, como el suceso (6 de julio, 13 UTC): cuenta el día civil.
+    await rechazada("emp-dan-editar-fecha", { horaSuceso: "2027-07-05T22:00:00-03:00" });
+  });
+
+  it("REQ-SUC-027: con un bien afectado cargado, cambiar la hora dentro del mismo día civil, o el ramal o el km del suceso, sigue editando sin tocar el bien", async () => {
+    const { usuario, id, leer } = await conBien("emp-dan-editar-hora");
+    const antes = await leer();
+
+    const hora = await ok(
+      pedir(usuario, "PATCH", `/sucesos/${id}`, {
+        horaSuceso: "2027-07-06T00:30:00-03:00",
+        version: antes.suceso.version,
+      }),
+    );
+    expect(hora.horaSuceso).toBe(iso("2027-07-06T00:30:00-03:00"));
+    const ubicacion = await ok(
+      pedir(usuario, "PATCH", `/sucesos/${id}`, { ramal: "c14", km: 30, version: hora.version }),
+    );
+    expect(ubicacion).toMatchObject({ ramal: "c14", km: 30, fueraDeLaConcesion: false });
+
+    const despues = await leer();
+    expect(despues.bienes).toEqual(antes.bienes);
+    expect(despues.dano.bienes).toEqual(antes.dano.bienes);
+    expect(await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id)).toHaveLength(2);
+  });
+
+  it("REQ-SUC-027: un bien que se carga mientras se edita la línea o la fecha del suceso espera la edición y se ubica con lo nuevo", async () => {
+    const usuario = concesionarioDe("emp-dan-editar-a-la-vez");
+    const conDano = async () => {
+      const { id } = await alta(usuario);
+      const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+      return { id, bienes: `/sucesos/danos/${dano.id}/bienes` };
+    };
+
+    // Primero la edición de la línea y detrás el bien en un ramal de la línea anterior: ya es de otra línea (422).
+    const linea = await conDano();
+    const [cambioDeLinea, enLaAnterior] = await enCola(linea.id, [
+      () => pedir(usuario, "PATCH", `/sucesos/${linea.id}`, { linea: "san-martin", ramal: "sm1", km: 10, version: 1 }),
+      () => pedir(usuario, "POST", linea.bienes, { tipo: "via", descripcion: "Riel", ramal: "c14", km: 12 }),
+    ]);
+    expect(cambioDeLinea?.statusCode, cambioDeLinea?.body).toBe(200);
+    expect(enLaAnterior?.statusCode, enLaAnterior?.body).toBe(422);
+    expect(enLaAnterior?.json().codigo).toBe("ramal-de-otra-linea");
+
+    // Primero la edición de la fecha y detrás el bien: se ubica a la fecha nueva.
+    const fecha = await conDano();
+    const desde = entorno.red.consultas.length;
+    const [cambioDeFecha, bien] = await enCola(fecha.id, [
+      () => pedir(usuario, "PATCH", `/sucesos/${fecha.id}`, { horaSuceso: "2027-07-05T22:00:00-03:00", version: 1 }),
+      () => pedir(usuario, "POST", fecha.bienes, { tipo: "via", descripcion: "Riel", km: 12 }),
+    ]);
+    expect(cambioDeFecha?.statusCode, cambioDeFecha?.body).toBe(200);
+    expect(bien?.statusCode, bien?.body).toBe(201);
+    expect(entorno.red.consultas.slice(desde).filter((c) => c.metodo === "tramo" && c.km === 12)).toEqual([
+      expect.objectContaining({ ramal: "c3", fecha: "2027-07-05" }),
+    ]);
   });
 });
 
