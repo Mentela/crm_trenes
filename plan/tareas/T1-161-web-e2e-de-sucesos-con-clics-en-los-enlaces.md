@@ -3,7 +3,7 @@ id: T1-161
 titulo: Web: el e2e de sucesos llega al expediente y al parte diario con clics en los enlaces
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-159, T1-160]
 requisitos: []
 requiere_humano: false
@@ -28,3 +28,7 @@ Que el journey e2e de sucesos recorra la navegación como una persona (revisión
 ## Notas
 
 - Creada por T1-158 (2026-12-01).
+- Plan (T1-161, 2026-12-16): T1-159 (#351) y T1-160 (#217) ya están en `desarrollo`. En `apps/web/e2e/sucesos.spec.ts` se cambian los `page.goto` al detalle, al expediente y al parte diario por clics en los enlaces, buscados por rol y nombre accesible; los `goto` que quedan son solo a `/modulos/sucesos` y `/modulos/sucesos/nuevo`. No cambia ningún assert existente.
+- Hecho: en el journey de un suceso, el detalle se alcanza con «Ver el detalle del suceso» de la confirmación del aviso; el expediente con «Ver el expediente» del panel «Expediente» del detalle; el parte diario con «Parte diario» de la navegación «Consultas del módulo» del tablero (se vuelve al tablero desde el detalle por la miga «Sucesos y emergencias», o «Volver a Sucesos y emergencias» en el teléfono). En el expediente, además de verificar la miga de cuatro tramos y el `href` del tramo del detalle, ahora se hace clic en él (en el teléfono, «Volver a Detalle del suceso») y se comprueba que lleva al detalle. El test de REQ-SUC-024 sin el rol entraba al detalle por dirección: ahora entra por el tablero y la tarjeta del suceso. Se agregó el helper `enlaceDeLaMiga` (enlace de la miga en escritorio, flecha «Volver» en el teléfono). La tarea no tiene requisitos asociados.
+- Revisión: hecha en la misma sesión con el rol de `revisor-codigo` (no había herramienta de subagentes disponible); sin hallazgos. Ningún assert se aflojó ni se salteó; `tactil.spec.ts` no se tocó.
+- Verificación (2026-12-16): `pnpm verificar` en verde (lint, tipos, límites, trazabilidad; Vitest 465 archivos, 5061 tests). E2E de sucesos a 375 y 1280 px: 10/10 en verde en cuatro corridas seguidas. `pnpm --filter @crm/web e2e` completo: 162 passed.
