@@ -354,18 +354,26 @@ async function ubicarBien(
 }
 
 /**
+ * Un bien afectado cualquiera del suceso, si tiene alguno. Va por el daño: `suceso_id` del bien no tiene índice y la
+ * tabla se conserva 10 años; así usa `un_dano_por_suceso` y después `bienes_afectados_por_dano` (0013), sin recorrer
+ * todos los bienes mientras la edición tiene el suceso bloqueado.
+ */
+export const primerBienDelSuceso = (db: Db | Trx, sucesoId: string) =>
+  db
+    .selectFrom("sucesos.danos_de_terceros as d")
+    .innerJoin("sucesos.bienes_afectados_del_dano as b", "b.dano_id", "d.id")
+    .select("b.id")
+    .where("d.suceso_id", "=", sucesoId)
+    .limit(1);
+
+/**
  * REQ-SUC-027 (T1-328; ADR 0009 §2): cada bien afectado quedó ubicado a la fecha civil del suceso y contra su línea
  * (`ubicarBien`), y es inalterable (técnico 8.3; 0013 `valor_inalterable`). Si el suceso ya tiene bienes, cambiarle la
  * línea o la fecha civil los dejaría con una ubicación vieja, así que la edición se rechaza (409) en vez de reubicarlos.
  * El ramal y el km del suceso sí cambian: el bien tiene los suyos. Se llama con el suceso ya bloqueado.
  */
 export async function exigirSinBienesAfectados(trx: Trx, sucesoId: string): Promise<void> {
-  const bien = await trx
-    .selectFrom("sucesos.bienes_afectados_del_dano")
-    .select("id")
-    .where("suceso_id", "=", sucesoId)
-    .limit(1)
-    .executeTakeFirst();
+  const bien = await primerBienDelSuceso(trx, sucesoId).executeTakeFirst();
   if (bien) {
     throw new ErrorDeDominio({
       codigo: "suceso-con-bienes-afectados",

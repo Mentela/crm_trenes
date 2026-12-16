@@ -6,6 +6,7 @@ import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { consultaDelHistorial } from "../aplicacion/arrollamientos.ts";
+import { primerBienDelSuceso } from "../aplicacion/danos.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -561,6 +562,61 @@ describe("edición del suceso con bienes afectados", () => {
     expect(entorno.red.consultas.slice(desde).filter((c) => c.metodo === "tramo" && c.km === 12)).toEqual([
       expect.objectContaining({ ramal: "c3", fecha: "2027-07-05" }),
     ]);
+  });
+
+  it("REQ-SUC-027: una edición de la línea o la fecha que llega mientras se carga un bien espera la carga y ve el bien: 409 y el bien queda con la ubicación del suceso", async () => {
+    const usuario = concesionarioDe("emp-dan-bien-y-despues-edicion");
+    const conDano = async () => {
+      const { id } = await alta(usuario);
+      const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+      return { id, bienes: `/sucesos/danos/${dano.id}/bienes` };
+    };
+
+    // Primero el bien y detrás la edición de la línea: la edición lo ve recién confirmado y no cambia la línea.
+    const linea = await conDano();
+    const [bienEnLinea, cambioDeLinea] = await enCola(linea.id, [
+      () => pedir(usuario, "POST", linea.bienes, { tipo: "via", descripcion: "Riel", km: 12 }),
+      () => pedir(usuario, "PATCH", `/sucesos/${linea.id}`, { linea: "san-martin", ramal: "sm1", km: 10, version: 1 }),
+    ]);
+    expect(bienEnLinea?.statusCode, bienEnLinea?.body).toBe(201);
+    expect(cambioDeLinea?.statusCode, cambioDeLinea?.body).toBe(409);
+    expect(cambioDeLinea?.json().codigo).toBe("suceso-con-bienes-afectados");
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${linea.id}`))).toMatchObject({ linea: "belgrano", version: 1 });
+
+    // Primero el bien y detrás la edición de la fecha: tampoco la cambia.
+    const fecha = await conDano();
+    const [bienEnFecha, cambioDeFecha] = await enCola(fecha.id, [
+      () => pedir(usuario, "POST", fecha.bienes, { tipo: "via", descripcion: "Riel", km: 12 }),
+      () => pedir(usuario, "PATCH", `/sucesos/${fecha.id}`, { horaSuceso: "2027-07-05T22:00:00-03:00", version: 1 }),
+    ]);
+    expect(bienEnFecha?.statusCode, bienEnFecha?.body).toBe(201);
+    expect(cambioDeFecha?.statusCode, cambioDeFecha?.body).toBe(409);
+    expect(cambioDeFecha?.json().codigo).toBe("suceso-con-bienes-afectados");
+    expect(await ok(pedir(usuario, "GET", `/sucesos/${fecha.id}`))).toMatchObject({ version: 1 });
+  });
+
+  it("REQ-SUC-027: el OpenAPI documenta en la respuesta 409 de la edición del suceso los conflictos por bienes afectados y por arrollamiento registrado", async () => {
+    const documento = entorno.app.swagger() as unknown as {
+      paths: Record<string, Record<string, { responses: Record<string, { description: string }> }>>;
+    };
+    const conflicto = documento.paths["/sucesos/{id}"]?.patch?.responses["409"]?.description;
+    expect(conflicto).toContain("versión vieja");
+    expect(conflicto).toContain("`suceso-con-bienes-afectados`");
+    expect(conflicto).toContain("`arrollamiento-registrado`");
+  });
+
+  it("REQ-SUC-027: buscar si el suceso tiene bienes afectados usa índices (el del daño por suceso y el de bienes por daño), sin recorrer todos los bienes con el suceso bloqueado", async () => {
+    const usuario = concesionarioDe("emp-dan-bienes-por-indice");
+    const { id } = await alta(usuario);
+    const plan = await entorno.db.transaction().execute(async (trx) => {
+      // Con la tabla de prueba chica el planificador elegiría recorrerla igual: se le prohíbe para ver qué índices hay.
+      await sql`set local enable_seqscan = off`.execute(trx);
+      const filas = await primerBienDelSuceso(trx, id).explain();
+      return filas.map((f) => String(f["QUERY PLAN"])).join("\n");
+    });
+    expect(plan).toContain("un_dano_por_suceso");
+    expect(plan).toContain("bienes_afectados_por_dano");
+    expect(plan).not.toMatch(/Seq Scan/);
   });
 });
 
