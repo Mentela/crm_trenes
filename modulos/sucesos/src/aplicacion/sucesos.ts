@@ -592,7 +592,7 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
             // hora 18 (técnico 8.3.1; contrato 7.6.4.1 y 24.3.1) y la tarea lo vuelve a marcar. La de vencido ya existe
             // (`una_alerta_por_estado`) y no se repite. Con las dos alertas dadas, la marca queda.
             alertado_vencido_en: sql<Date | null>`case
-              when ${r.reloj.vencimiento} > ${ahoraDe(deps)} and not exists (
+              when ${r.reloj.vencimiento}::timestamptz > ${ahoraDe(deps)}::timestamptz and not exists (
                 select 1 from sucesos.alertas_de_reloj_del_suceso a
                 where a.reloj_id = sucesos.relojes_del_suceso.id and a.estado = 'por_vencer')
               then null else sucesos.relojes_del_suceso.alertado_vencido_en end`,

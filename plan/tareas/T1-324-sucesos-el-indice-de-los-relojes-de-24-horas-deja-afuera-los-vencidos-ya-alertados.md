@@ -3,7 +3,7 @@ id: T1-324
 titulo: Sucesos: el índice de los relojes de 24 h deja afuera los vencidos ya alertados, para que el costo de la tarea no crezca con ellos
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-171]
 requisitos: [REQ-SUC-004, REQ-SUC-005, REQ-SUC-006]
 requiere_humano: false
@@ -37,3 +37,10 @@ T1-171 dejó de **devolver** los relojes vencidos ya alertados: `relojesPorAvisa
 - **Automática:** cambio del propio módulo, sin efecto legal: las alertas que salen son las mismas.
 - El trigger `hora_de_carga_del_reloj` (0018, `:94`) corre en todo `update` de `relojes_del_suceso`: escribir la marca no cambia `cumplimiento_registrado_en` ni `descarte_registrado_en` (solo se tocan cuando `cumplido_en` o `descartado_en` pasan de nulos a no nulos), pero la tarea lo comprueba con el test.
 - La app ya tiene `update` sobre la tabla (`0002-suceso.sql:256`): no hace falta otro grant.
+- **Hecha (2026-12-16).** Plan y resultado:
+  - Migración `db/migraciones/0024-relojes-de-24-horas-sin-vencidos-alertados.sql` (la 0020 quedó libre en el directorio, pero la 0023 la toma T1-144 en la PR #350 y se pidió usar la siguiente libre: 0024). Suma `relojes_del_suceso.alertado_vencido_en`, la completa desde las alertas `vencido` existentes (con su `avisado_en`), crea `relojes_de_24_horas_por_avisar (vence, id)` con el predicado de la 0019 más `alertado_vencido_en is null` y borra `relojes_de_24_horas_por_cursor`.
+  - `alertasDeRelojes.ts`: la consulta sale a `consultaDeRelojesPorAvisar` (para medir su plan) y suma `alertado_vencido_en is null`; el `not exists` se queda. `avisarSublote`, en la misma transacción y después del insert, marca los relojes del sublote que tienen la alerta `vencido` (insertada ahora o ya existente). La marca va antes de auditar, igual que los demás casos de uso que tocan relojes (edición, cumplimientos, descarte), así todas toman primero las filas del reloj y después la cabeza de la auditoría y no se traban.
+  - Edición del suceso (`sincronizarRelojes`, `sucesos.ts`): si el nuevo `vence` es posterior a ahora y el reloj no tiene la alerta `por_vencer`, borra la marca; si no, la deja. Así recibe la alerta de la hora 18 como antes y el sublote lo vuelve a marcar (la de vencido ya existe y no se repite). Si ya tiene las dos alertas, no puede recibir ninguna más y sigue fuera del índice. Lo fija el test «REQ-SUC-006: una edición que lleva al futuro el vencimiento…».
+  - Test «REQ-SUC-004: con cientos de relojes vencidos ya alertados…» (300 relojes más los 3 del suceso): tras la corrida todos quedan marcados sin tocar `cumplimiento_registrado_en` ni `descarte_registrado_en` (trigger `hora_de_carga_del_reloj`), y el `EXPLAIN (ANALYZE, FORMAT JSON)` de la misma consulta usa solo `relojes_de_24_horas_por_avisar` y lee 0 filas. Antes de medir corre `vacuum analyze`: un update que saca una fila de un índice parcial deja la entrada vieja hasta el vacuum (en producción, el autovacuum); sin él el plan leía las 303 entradas muertas.
+  - Los tests existentes de `alertasDeRelojes.test.ts` y del módulo no cambiaron.
+  - Resto conocido, sin efecto en las alertas: un reloj cuya marca borró una edición y que vence sin que la tarea corra en su ventana «por vencer» (o una edición concurrente con el sublote que lo marca) queda en el índice sin marca; son casos acotados a ediciones, no crecen con cada corrida.

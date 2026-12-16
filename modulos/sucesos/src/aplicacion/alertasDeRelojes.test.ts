@@ -315,7 +315,8 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
     expect(lecturas.filter((n) => n["Index Name"] !== undefined).map((n) => n["Index Name"])).toEqual([
       "relojes_de_24_horas_por_avisar",
     ]);
-    expect(lecturas.map((n) => n["Node Type"])).not.toContain("Seq Scan");
+    const porIndice = ["Index Scan", "Index Only Scan", "Bitmap Heap Scan", "Bitmap Index Scan"];
+    expect(lecturas.every((n) => porIndice.includes(String(n["Node Type"])))).toBe(true);
     const leidas = lecturas.map(
       (n) =>
         Number(n["Actual Rows"]) +
@@ -351,7 +352,7 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
       horaConocimiento: "2027-07-06T11:00:00-03:00",
     });
     expect(edicion.statusCode, edicion.body).toBe(200);
-    expect((await relojesDe(ids)).map((r) => iso(String(r.vence)))).toEqual(
+    expect((await relojesDe(ids)).map((r) => new Date(r.vence).toISOString())).toEqual(
       Array(3).fill(iso("2027-07-07T11:00:00-03:00")),
     );
     expect(await marcas()).toEqual([null, null, null]);
