@@ -287,16 +287,28 @@ const huellaDeLaPlanilla = (p: { inicio: string; fin: string; costos: readonly C
     )
     .digest("hex");
 
-/** Un daño por su id, bloqueado para escribir, con su suceso ya autorizado; 404 con el id del daño si no lo ve. */
+/**
+ * Un daño por su id, bloqueado para escribir, con su suceso ya autorizado; 404 con el id del daño si no lo ve.
+ *
+ * T1-347: primero autoriza sin bloquear y recién después toma el daño (FOR UPDATE) y vuelve a autorizar con el bloqueo
+ * del suceso que pide quien llama, como `sucesoAutorizado`: quien no tiene el suceso en su alcance no bloquea un daño
+ * ajeno ni espera el bloqueo de otro (la demora antes del 404 le diría que el daño existe y que alguien lo está
+ * editando; contrato 7.2.10.2, ley 25.326 art. 9). El orden de bloqueo no cambia: el daño y después el suceso.
+ */
 async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string, bloqueo?: BloqueoDelSuceso) {
-  const fila = await trx
-    .selectFrom("sucesos.danos_de_terceros")
-    .select(["id", "suceso_id", "version", "firmado_en", "reconstruccion", "reconstruccion_iniciada_en"])
-    .where("id", "=", danoId)
-    .forUpdate()
-    .executeTakeFirst();
-  if (!fila) throw noEncontrado(DANO, danoId);
-  const suceso = await sucesoAutorizado(trx, usuario, "escribir", fila.suceso_id, { tipo: DANO, id: danoId }, bloqueo);
+  const pedido = { tipo: DANO, id: danoId };
+  const consulta = () =>
+    trx
+      .selectFrom("sucesos.danos_de_terceros")
+      .select(["id", "suceso_id", "version", "firmado_en", "reconstruccion", "reconstruccion_iniciada_en"])
+      .where("id", "=", danoId);
+  const libre = await consulta().executeTakeFirst();
+  if (!libre) throw noEncontrado(DANO, danoId);
+  await sucesoAutorizado(trx, usuario, "escribir", libre.suceso_id, pedido);
+  const fila = await consulta().forUpdate().executeTakeFirst();
+  // Entre la lectura libre y el bloqueo el daño pudo cambiar de suceso o dejar de existir: se autoriza sobre lo bloqueado.
+  if (!fila || fila.suceso_id !== libre.suceso_id) throw noEncontrado(DANO, danoId);
+  const suceso = await sucesoAutorizado(trx, usuario, "escribir", fila.suceso_id, pedido, bloqueo);
   return { fila, suceso };
 }
 
