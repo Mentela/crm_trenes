@@ -1,14 +1,18 @@
 // Emisión transaccional del estado de situación (T1-144; REQ-SUC-034): el informe nuevo queda registrado, auditado y
 // publicado en una sola transacción, o nada de eso. Contra PostgreSQL real (ADR 0006), con su propia base. Con un doble
 // de `Informes` que cumple el contrato de `src/aplicacion/informes.ts` (registra la fila en una tabla de prueba dentro
-// de la transacción y llama a `alRegistrar`) y con el @crm/informes real, que todavía no lo cumple (MinIO real).
+// de la transacción y llama a `alRegistrar`) y con el @crm/informes real (MinIO real) envuelto para ocultar el contrato
+// (descarta `alRegistrar` y `registradoEnTransaccion`): así el respaldo de `emitirConRegistro` se prueba con el real
+// antes y después de que T1-143 lo haga cumplir el contrato, que si no dejaría de pasar por ese camino (T1-337).
 // Las fallas de la auditoría y del outbox se provocan con triggers de prueba que solo rechazan un corte dado.
 import { createHash } from "node:crypto";
 import { enTransaccion, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import { crearInformes, crearRegistroDePlantillas } from "@crm/informes";
 import { nuevoId, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
+import { estadoDeSituacionV1 } from "../dominio/plantillaDeEstadoDeSituacion.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
 import type { AlRegistrar, EmisionTransaccional } from "./informes.ts";
 import { emitirEstadoDeSituacion } from "./tablero.ts";
@@ -127,6 +131,27 @@ async function hastaQueOtraEspereUnBloqueo() {
 const emitir = (usuario: Usuario, corte: string, informes?: EmisionTransaccional) =>
   emitirEstadoDeSituacion(entorno.dependencias, usuario, { linea: "belgrano", corte }, informes);
 
+/**
+ * El @crm/informes real, armado como lo arma `tablero.ts`, con el contrato oculto: el mismo objeto, con un `emitir` que
+ * descarta `alRegistrar` y no devuelve `registradoEnTransaccion`. Así `emitirConRegistro` siempre toma el respaldo,
+ * cumpla o no el real el contrato (T1-143).
+ */
+function realSinContrato(): EmisionTransaccional {
+  const { db, almacen, reloj } = entorno.dependencias;
+  if (!almacen) throw new Error("el entorno de este test se prepara con almacén");
+  const real: EmisionTransaccional = crearInformes({
+    db,
+    almacen,
+    plantillas: crearRegistroDePlantillas([estadoDeSituacionV1]),
+    ...(reloj ? { reloj } : {}),
+  });
+  return {
+    ...real,
+    emitir: ({ alRegistrar: _ignorado, ...entrada }) =>
+      real.emitir(entrada).then(({ registradoEnTransaccion: _ignorado, ...resto }) => resto),
+  };
+}
+
 describe("con una emisión que cumple el contrato", () => {
   it("REQ-SUC-034: el informe nuevo queda registrado, auditado y publicado una sola vez, aunque se emita dos veces el mismo corte", async () => {
     const empresa = "emp-emision-atomica";
@@ -235,9 +260,9 @@ describe("con el @crm/informes de hoy, que no cumple el contrato", () => {
     const usuario = concesionarioDe(empresa);
     const corte = "2027-08-09T21:00:00-03:00";
 
-    const primero = await emitir(usuario, corte);
-    const segundo = await emitir(usuario, corte);
-    const otroCorte = await emitir(usuario, "2027-08-09T22:00:00-03:00");
+    const primero = await emitir(usuario, corte, realSinContrato());
+    const segundo = await emitir(usuario, corte, realSinContrato());
+    const otroCorte = await emitir(usuario, "2027-08-09T22:00:00-03:00", realSinContrato());
 
     expect(primero.nuevo).toBe(true);
     expect(segundo).toEqual({ ...primero, nuevo: false });
@@ -258,13 +283,13 @@ describe("con el @crm/informes de hoy, que no cumple el contrato", () => {
       execute function sucesos.rechazar_corte_de_prueba()`.execute(entorno.db);
 
     // El informe queda registrado en @crm/informes, pero la auditoría y el evento no.
-    await expect(emitir(usuario, corte)).rejects.toThrow(/falla de prueba: registro/);
+    await expect(emitir(usuario, corte, realSinContrato())).rejects.toThrow(/falla de prueba: registro/);
     expect(await auditoriasDelCorte(corte)).toEqual([]);
     expect(await entorno.eventos(EMITIDO, "empresaId", empresa)).toEqual([]);
 
     await sql`drop trigger rechazar_auditoria_a_reparar on auditoria.registro`.execute(entorno.db);
-    const reintento = await emitir(usuario, corte);
-    const otraVez = await emitir(usuario, corte);
+    const reintento = await emitir(usuario, corte, realSinContrato());
+    const otraVez = await emitir(usuario, corte, realSinContrato());
 
     expect(reintento.nuevo).toBe(false);
     expect(otraVez).toEqual(reintento);

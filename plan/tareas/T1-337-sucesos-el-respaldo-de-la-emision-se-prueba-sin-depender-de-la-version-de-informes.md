@@ -3,7 +3,7 @@ id: T1-337
 titulo: Sucesos: el respaldo de la emisión del estado de situación se prueba sin depender de la versión de @crm/informes
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-SUC-034]
 requiere_humano: false
@@ -29,3 +29,8 @@ Destrabar T1-143. El describe «con el @crm/informes de hoy, que no cumple el co
 ## Notas
 
 - Creada por la sesión principal (2026-12-16) al bloquearse T1-143. Automática: no cambia títulos ni asserts. Se suma a `depende` de T1-143.
+- **Hecha (2026-12-16, corrida autónoma).** Plan: solo el test; ni títulos ni asserts cambian. En `emisionTransaccional.test.ts`, `realSinContrato()` arma el `@crm/informes` real como `informesDe` de `tablero.ts` (misma base, almacén, plantilla `estadoDeSituacionV1` y reloj de `entorno.dependencias`), anotado como `EmisionTransaccional`, y lo envuelve: `emitir` descarta `alRegistrar` y quita `registradoEnTransaccion`. Las cinco llamadas del describe «con el @crm/informes de hoy, que no cumple el contrato» lo reciben como tercer argumento de `emitir`. La cabecera del archivo dice que el respaldo se prueba con el real envuelto y por qué.
+- Evidencia: (1) en `origin/desarrollo` (`ebe2311`, con #354) el test original **pasa** 8/8: #354 solo bloqueó T1-143 y dejó sus notas, `plataforma/informes` todavía no acepta `alRegistrar`; el «hoy debería fallar en desarrollo» de la indicación no se cumple. (2) En un worktree aparte, sin commitear, con una `emitir` mínima de T1-143 (insert y `alRegistrar` en una transacción, `registradoEnTransaccion: true` si vino `alRegistrar`): el test original falla en `:254` con `expected true to be false` (lo mismo que vio T1-143) y el de esta tarea pasa 8/8; los 57 tests de `plataforma/informes` siguen en verde con ese patch.
+- `pnpm verificar` en verde: 467 archivos, 5113 tests; lint, tipos, límites y trazabilidad ok.
+- Revisión: rol `revisor-codigo` aplicado sin subagentes (no hay herramienta de subagentes en esta corrida), sin problemas. Sugerencia: la configuración de `crearInformes` del test copia la de `informesDe` (no exportada); si cambian las plantillas de `tablero.ts`, hay que actualizar el test.
+- REQ-SUC-034 ya estaba en `Estado: hecho`; no cambia.
