@@ -155,10 +155,29 @@ export type AlmacenS3 = Almacen & {
    * Todas las versiones y marcas de borrado de una clave exacta, con ListObjectVersions paginado hasta el final (T1-298).
    * Distingue una clave que nunca llegó (lista vacía) de una con una marca de borrado encima de la versión retenida
    * (contrato 5.4.2 y 34.3: la evidencia sigue y el borrado es un indicio de manipulación). Solo claves del almacén
-   * común. Un bucket inexistente lanza un error que lo nombra; cualquier otra falla de S3 se propaga.
+   * común. Un bucket inexistente lanza un error que lo nombra; cualquier otra falla de S3 se propaga. Más de
+   * `MAXIMO_DE_VERSIONES_POR_CLAVE` entradas (versiones más marcas) lanzan antes de leer retenciones: nunca trunca.
    */
   versionesDe(clave: string, opciones?: OpcionesDeLectura): Promise<VersionDeClave[]>;
 };
+
+/**
+ * Tope de entradas (versiones más marcas de borrado) que `versionesDe` acepta de una clave (T1-315; valor confirmado
+ * por delegación el 2026-12-15, `plan/decisiones.md`). `subir` escribe una sola vez por clave (`IfNoneMatch: "*"`),
+ * así que una clave sana tiene una versión y a lo sumo una marca encima: 100 entradas ya son una clave manipulada a
+ * mano. Las marcas cuentan porque cada una es una entrada más de ListObjectVersions y alarga el listado y su
+ * paginación. Pasarlo lanza: una lista truncada haría creer a quien concilia que la clave tiene menos versiones.
+ */
+export const MAXIMO_DE_VERSIONES_POR_CLAVE = 100;
+
+/**
+ * Mediana de `versionesDe` con 10 versiones por encima de la cual las retenciones se leerían con concurrencia acotada
+ * en vez de en serie (T1-315; umbral confirmado por delegación el 2026-12-15, `plan/decisiones.md`). No se usa en
+ * tiempo de ejecución: documenta la decisión. Medido contra el MinIO de `pruebas.ts` (5 corridas, mediana): 1 versión
+ * ~6 ms, 10 versiones ~24 ms, 50 versiones ~100 ms; con 10 versiones queda diez veces por debajo, así que la lectura
+ * sigue en serie. Contra un S3 remoto se vuelve a medir (ver SPEC.md).
+ */
+export const UMBRAL_DE_LA_LECTURA_EN_SERIE_MS = 250;
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const META_HUELLA = "sha256";
@@ -348,6 +367,13 @@ export function crearAlmacen(
             if (!VersionId || !LastModified) {
               throw new Error(`El bucket ${Bucket} listó una versión de ${clave} sin VersionId o LastModified`);
             }
+            // Antes de sumarla y antes de leer retenciones: se corta el listado (no se pide la página siguiente) y nunca
+            // se devuelve una lista truncada.
+            if (listadas.length >= MAXIMO_DE_VERSIONES_POR_CLAVE) {
+              throw new Error(
+                `La clave ${clave} del bucket ${Bucket} tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado: subir escribe una sola vez por clave, así que no se lista truncada`,
+              );
+            }
             listadas.push({
               clave,
               version: VersionId,
@@ -372,7 +398,8 @@ export function crearAlmacen(
         }
         throw error;
       }
-      // Una por una, en el orden del listado: son pocas por clave (subir escribe una sola vez).
+      // Una por una, en el orden del listado: son pocas por clave (subir escribe una sola vez y el tope las acota). En
+      // serie y no concurrente porque la medición quedó lejos del umbral (UMBRAL_DE_LA_LECTURA_EN_SERIE_MS).
       const encontradas: VersionDeClave[] = [];
       for (const { marcaDeBorrado, ...base } of listadas) {
         if (marcaDeBorrado) {
