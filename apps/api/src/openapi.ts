@@ -6,6 +6,7 @@ import swagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { subeLaConstatacion } from "./limiteDeSubidasDeLaConstatacion.ts";
 import { esquemaDeProblema } from "./problema.ts";
+import { alcanzaElTopeDeCuerposGrandes } from "./topeDeCuerposGrandes.ts";
 
 export const RUTA_OPENAPI = "/api/openapi.json";
 
@@ -13,21 +14,29 @@ export const RUTA_OPENAPI = "/api/openapi.json";
 export const VERSION_DE_LA_API = "0.1.0";
 
 /**
- * La 429 de los topes de subidas de la constatación (T1-310 y T1-317) y la 413 del tope de tamaño antes de parsear
- * (T1-317): las pone `apps/api`, no el módulo, así que las documenta acá en las rutas que las tienen.
+ * La 429 de los topes antes de parsear y la 413 del tope de tamaño (T1-310, T1-317 y T1-319): las pone `apps/api`, no
+ * el módulo, así que las documenta acá en las rutas que las tienen. Toda ruta con cuerpo grande tiene el tope común en
+ * curso; las dos de la constatación, además, los suyos.
  */
-const respuestaDelTopeDeSubidas = {
+const respuestaDelTope = (constatacion: boolean) => ({
   description:
-    "Demasiadas subidas del PDF de la constatación: por ventana (`demasiadas-subidas-de-la-constatacion`) o en curso " +
-    "(`demasiadas-subidas-en-curso`). Se responde sin leer el cuerpo y cierra la conexión.",
+    "Demasiados pedidos con archivos en curso del usuario, sumando todas las rutas que los reciben " +
+    "(`demasiados-cuerpos-grandes-en-curso`)" +
+    (constatacion
+      ? "; o demasiadas subidas del PDF de la constatación: por ventana (`demasiadas-subidas-de-la-constatacion`) o " +
+        "en curso (`demasiadas-subidas-en-curso`)"
+      : "") +
+    ". Se responde sin leer el cuerpo y cierra la conexión.",
   headers: {
     "Retry-After": {
-      description: "Segundos hasta que se libera un lugar en la ventana del usuario o termina su subida en curso",
+      description: constatacion
+        ? "Segundos hasta que se libera un lugar en la ventana del usuario o termina su pedido en curso"
+        : "Segundos hasta que termina, en principio, uno de sus pedidos en curso",
       schema: { type: "integer", minimum: 1 },
     },
   },
   content: { "application/problem+json": { schema: esquemaDeProblema } },
-};
+});
 
 const respuestaDelTopeDeTamano = {
   description:
@@ -62,7 +71,12 @@ export function registrarOpenApi(app: FastifyInstance): void {
     transform: ({ schema, url, route }) => {
       const permiso = route.config?.permiso as PermisoDeRuta | undefined;
       const conSeguridad = permiso !== undefined && permiso !== "publico" && !schema?.security;
-      const conTope = metodosDe(route.method).some((metodo) => subeLaConstatacion(metodo, url));
+      const metodos = metodosDe(route.method);
+      const constatacion = metodos.some((metodo) => subeLaConstatacion(metodo, url));
+      // El `bodyLimit` de la ruta, o el de omisión de la app si no declara uno (el mismo que ve el gancho).
+      const bodyLimit = route.bodyLimit ?? app.initialConfig.bodyLimit ?? 0;
+      const conTope =
+        constatacion || metodos.some((metodo) => alcanzaElTopeDeCuerposGrandes({ metodo, url, bodyLimit }));
       const transformado = conSeguridad ? { ...schema, security: [{ bearer: [] }] } : schema;
       if (!conTope) return { url, schema: transformado };
       return {
@@ -72,7 +86,7 @@ export function registrarOpenApi(app: FastifyInstance): void {
           response: {
             ...(transformado?.response as object | undefined),
             413: respuestaDelTopeDeTamano,
-            429: respuestaDelTopeDeSubidas,
+            429: respuestaDelTope(constatacion),
           },
         },
       };
