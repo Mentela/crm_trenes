@@ -16,7 +16,7 @@ import {
   verificarCadena,
   verificarParaTerceros,
 } from "./index.ts";
-import { motivoParaTercerosDe } from "./terceros.ts";
+import { motivoParaTercerosDe, verificarParaTercerosConListaFija } from "./terceros.ts";
 
 /**
  * Envoltorios de `leerLote` y de `auditar` (T1-269): llaman a las funciones reales y dejan que un test cuente los
@@ -192,7 +192,7 @@ describe("verificarParaTerceros: solo el estado", () => {
   });
 
   it("REQ-PLA-003: con la cadena íntegra devuelve solo el estado, hasta la última secuencia, sin ningún campo de registro", async () => {
-    const respuesta = await verificarParaTerceros(db, usuario(), {});
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), {});
     // Cuatro registros de la carga: el intento de esta llamada (T1-269) se registra después de tomar la última
     // secuencia, y el resultado, después de leer.
     expect(respuesta).toEqual({ estado: "integra", hasta: 4, ultimoAnclajeContrastado: null });
@@ -200,12 +200,12 @@ describe("verificarParaTerceros: solo el estado", () => {
   });
 
   it("REQ-PLA-003: verifica hasta la secuencia pedida", async () => {
-    const respuesta = await verificarParaTerceros(db, usuario(), { hasta: 2 });
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), { hasta: 2 });
     expect(respuesta).toEqual({ estado: "integra", hasta: 2, ultimoAnclajeContrastado: null });
   });
 
   it("REQ-PLA-003: una secuencia posterior al final de la cadena da no-existe, sin decir dónde termina", async () => {
-    const respuesta = await verificarParaTerceros(db, usuario(), { hasta: 1_000_000 });
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), { hasta: 1_000_000 });
     expect(respuesta).toEqual({ estado: "no-existe", hasta: 1_000_000 });
   });
 
@@ -214,13 +214,13 @@ describe("verificarParaTerceros: solo el estado", () => {
       "select huella from auditoria.registro where secuencia = 3",
     );
     const anclaje = { secuencia: 3, huella: rows[0]?.huella ?? "" };
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes: [anclaje] })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes: [anclaje] })).toEqual({
       estado: "integra",
       hasta: 4,
       ultimoAnclajeContrastado: 3,
     });
     const distinto = { secuencia: 3, huella: "f".repeat(64) };
-    const respuesta = await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes: [distinto] });
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes: [distinto] });
     expect(respuesta).toEqual({
       estado: "rota",
       hasta: 4,
@@ -230,7 +230,7 @@ describe("verificarParaTerceros: solo el estado", () => {
     sinNadaDeLaCadena(respuesta, await huellasDe(base));
     // Un anclaje posterior al final de la cadena: la cadena se recortó.
     const posterior = { secuencia: 1_000_000, huella: GENESIS };
-    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes: [posterior] })).toMatchObject({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), {}, { anclajes: [posterior] })).toMatchObject({
       estado: "rota",
       primerError: { motivo: "cadena-recortada" },
     });
@@ -249,7 +249,7 @@ describe("verificarParaTerceros: solo el estado", () => {
       { hasta: "2" },
     ]) {
       const error = await rechazo(
-        verificarParaTerceros(dbOtra, quien, pedido as unknown as PedidoDeVerificacionParaTerceros),
+        verificarParaTercerosConListaFija(dbOtra, quien, pedido as unknown as PedidoDeVerificacionParaTerceros),
       );
       expect(error).toBeInstanceOf(ErrorDeDominio);
       expect(error).toMatchObject({ estado: 422, codigo: "verificacion-invalida" });
@@ -261,10 +261,10 @@ describe("verificarParaTerceros: solo el estado", () => {
   it("REQ-PLA-003: la autoridad auditada es la del usuario autenticado aunque el pedido traiga otra", async () => {
     const quien = usuario(["cnrt"], "cnrt");
     const pedido = { hasta: 2, autoridad: "JST", empresa: "otra" } as unknown as PedidoDeVerificacionParaTerceros;
-    await expect(verificarParaTerceros(db, quien, pedido)).rejects.toMatchObject({ estado: 422 });
+    await expect(verificarParaTercerosConListaFija(db, quien, pedido)).rejects.toMatchObject({ estado: 422 });
     expect(await registrosDe(base, actorDe(quien))).toEqual([]);
 
-    await verificarParaTerceros(db, quien, { hasta: 2 });
+    await verificarParaTercerosConListaFija(db, quien, { hasta: 2 });
     const registros = await registrosDe(base, actorDe(quien));
     // El intento y el resultado (T1-269), los dos con la autoridad del usuario.
     expect(registros).toHaveLength(2);
@@ -278,7 +278,7 @@ describe("verificarParaTerceros: solo el estado", () => {
   it("REQ-PLA-003: la llamada aceptada queda auditada con quién, la autoridad, hasta qué secuencia y el resultado", async () => {
     const quien = usuario(["cnrt", "consulta"], "cnrt");
     const antes = await verificarCadena(base.db);
-    const respuesta = await verificarParaTerceros(db, quien, { hasta: 3 });
+    const respuesta = await verificarParaTercerosConListaFija(db, quien, { hasta: 3 });
     expect(respuesta).toEqual({ estado: "integra", hasta: 3, ultimoAnclajeContrastado: null });
     const registros = await registrosDe(base, actorDe(quien));
     // Primero el intento (T1-269), sin datos de la cadena; después el resultado, que lo referencia.
@@ -309,7 +309,7 @@ describe("verificarParaTerceros: solo el estado", () => {
   });
 
   it("REQ-PLA-003: exige la conexión raíz: con una transacción el rechazo se desharía con ella", async () => {
-    await expect(enTransaccion(db, (trx) => verificarParaTerceros(trx, usuario(), {}))).rejects.toThrow(
+    await expect(enTransaccion(db, (trx) => verificarParaTercerosConListaFija(trx, usuario(), {}))).rejects.toThrow(
       /conexión raíz/,
     );
   });
@@ -328,7 +328,7 @@ describe("verificarParaTerceros: cadena alterada", () => {
       await cliente.query("reset session_replication_role");
       cliente.release();
     }
-    const respuesta = await verificarParaTerceros(db, usuario(), {});
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), {});
     expect(respuesta).toEqual({
       estado: "rota",
       hasta: 4,
@@ -337,7 +337,7 @@ describe("verificarParaTerceros: cadena alterada", () => {
     });
     sinNadaDeLaCadena(respuesta, await huellasDe(base));
     // Hasta antes del registro alterado, íntegra.
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 1 })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 1 })).toEqual({
       estado: "integra",
       hasta: 1,
       ultimoAnclajeContrastado: null,
@@ -354,7 +354,7 @@ describe("verificarParaTerceros: cadena alterada", () => {
       await cliente.query("reset session_replication_role");
       cliente.release();
     }
-    expect(await verificarParaTerceros(db, usuario(), {})).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), {})).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 3, motivo: "secuencia-irregular" },
@@ -374,7 +374,7 @@ describe("verificarParaTerceros: rol cnrt", () => {
   it("REQ-PLA-003: sin el rol cnrt da 403 sin leer la cadena", async () => {
     for (const roles of [[], ["concesionario"], ["consulta", "operador"], ["CNRT"]]) {
       sentencias.length = 0;
-      const error = await rechazo(verificarParaTerceros(db, usuario(roles, "via-norte"), {}));
+      const error = await rechazo(verificarParaTercerosConListaFija(db, usuario(roles, "via-norte"), {}));
       expect(error).toBeInstanceOf(ErrorDeDominio);
       expect(error).toMatchObject({ estado: 403, codigo: "prohibido" });
       expect(leyoLaCadena(sentencias)).toBe(false);
@@ -387,7 +387,7 @@ describe("verificarParaTerceros: rol cnrt", () => {
     await expect(
       enTransaccion(db, async (trx) => {
         await sql`select 1`.execute(trx);
-        await verificarParaTerceros(db, quien, {});
+        await verificarParaTercerosConListaFija(db, quien, {});
       }),
     ).rejects.toMatchObject({ estado: 403 });
     // Otra conexión ve el registro del rechazo, con el actor y el motivo.
@@ -421,11 +421,11 @@ describe("verificarParaTerceros: tope de llamadas", () => {
   it("REQ-PLA-003: pasado el tope da 429 sin leer la cadena, y el 429 se audita a lo sumo una vez por ventana", async () => {
     const quien = usuario();
     for (let i = 0; i < llamadas; i++) {
-      expect(await verificarParaTerceros(db, quien, {})).toMatchObject({ estado: "integra" });
+      expect(await verificarParaTercerosConListaFija(db, quien, {})).toMatchObject({ estado: "integra" });
     }
     for (let i = 0; i < 3; i++) {
       sentencias.length = 0;
-      const error = await rechazo(verificarParaTerceros(db, quien, {}));
+      const error = await rechazo(verificarParaTercerosConListaFija(db, quien, {}));
       expect(error).toBeInstanceOf(ErrorDeDominio);
       expect(error).toMatchObject({ estado: 429, codigo: "demasiadas-verificaciones" });
       expect(leyoLaCadena(sentencias)).toBe(false);
@@ -438,10 +438,10 @@ describe("verificarParaTerceros: tope de llamadas", () => {
   it("REQ-PLA-003: los rechazos por falta de rol cuentan para el tope: el siguiente da 429", async () => {
     const quien = usuario(["consulta"], "via-norte");
     for (let i = 0; i < llamadas; i++) {
-      await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 403 });
+      await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 403 });
     }
-    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
-    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
     const { rechazada, limitada } = ACCIONES_DE_VERIFICACION_PARA_TERCEROS;
     expect(await accionesDe(quien)).toEqual([...Array(llamadas).fill(rechazada), limitada]);
   });
@@ -452,17 +452,17 @@ describe("verificarParaTerceros: tope de llamadas", () => {
     const b = usuario(["cnrt"], "cnrt");
     const pedido = { hasta: 1 };
     for (let i = 0; i < llamadas; i++) {
-      await expect(verificarParaTerceros(db, a, pedido)).rejects.toMatchObject({ estado: 403 });
+      await expect(verificarParaTercerosConListaFija(db, a, pedido)).rejects.toMatchObject({ estado: 403 });
     }
-    await expect(verificarParaTerceros(db, a, pedido)).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, a, pedido)).rejects.toMatchObject({ estado: 429 });
     for (let i = 0; i < 3; i++) {
-      expect(await verificarParaTerceros(db, b, pedido)).toEqual({
+      expect(await verificarParaTercerosConListaFija(db, b, pedido)).toEqual({
         estado: "integra",
         hasta: 1,
         ultimoAnclajeContrastado: null,
       });
     }
-    await expect(verificarParaTerceros(db, a, pedido)).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, a, pedido)).rejects.toMatchObject({ estado: 429 });
   });
 
   it("REQ-PLA-003: con pedidos en paralelo del mismo actor no se pasa el tope", async () => {
@@ -470,7 +470,7 @@ describe("verificarParaTerceros: tope de llamadas", () => {
       const quien = usuario(roles);
       const n = llamadas + 15;
       const resultados = await Promise.allSettled(
-        Array.from({ length: n }, () => verificarParaTerceros(db, quien, {})),
+        Array.from({ length: n }, () => verificarParaTercerosConListaFija(db, quien, {})),
       );
       const estados = resultados.map((r) => (r.status === "fulfilled" ? 200 : (r.reason as ErrorDeDominio).estado));
       expect(estados.filter((e) => e !== 429)).toHaveLength(llamadas);
@@ -510,7 +510,7 @@ describe("verificarParaTerceros: el pool compartido", () => {
     let terminadas = 0;
     const pedidos = [a, b].flatMap((quien) =>
       Array.from({ length: 6 }, () =>
-        verificarParaTerceros(db, quien, {}, { lote: 1 }).finally(() => {
+        verificarParaTercerosConListaFija(db, quien, {}, { lote: 1 }).finally(() => {
           terminadas++;
         }),
       ),
@@ -572,7 +572,7 @@ describe("verificarParaTerceros: el candado del tope, sin la cola del proceso", 
     const pedidos = copias.map((copia) => {
       const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
       abiertas.push({ cerrar: () => db.destroy() });
-      return copia.verificarParaTerceros(db, quien, {}, { lote: 1 });
+      return copia.verificarParaTercerosConListaFija(db, quien, {}, { lote: 1 });
     });
     const resultados = await Promise.allSettled(pedidos);
     const estados = resultados
@@ -596,7 +596,7 @@ describe("verificarParaTerceros: el cuerpo se valida solo con el rol, y antes de
     const { base, db } = await baseConCadena(2);
     const quien = usuario(["concesionario"], "via-norte");
     const pedido = { huella: "a".repeat(64) } as unknown as PedidoDeVerificacionParaTerceros;
-    const error = await rechazo(verificarParaTerceros(db, quien, pedido));
+    const error = await rechazo(verificarParaTercerosConListaFija(db, quien, pedido));
     expect(error).toBeInstanceOf(ErrorDeDominio);
     expect(error).toMatchObject({ estado: 403, codigo: "prohibido" });
     // Otra conexión ve el registro del rechazo.
@@ -615,7 +615,7 @@ describe("verificarParaTerceros: el cuerpo se valida solo con el rol, y antes de
     const quien = usuario(["consulta"]);
     await llamadasPrevias(base, quien, TOPE_DE_VERIFICACION_PARA_TERCEROS.llamadas);
     const pedido = { hasta: "x" } as unknown as PedidoDeVerificacionParaTerceros;
-    await expect(verificarParaTerceros(db, quien, pedido)).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, pedido)).rejects.toMatchObject({ estado: 429 });
   });
 
   it("REQ-PLA-003: con el rol cnrt y ya en el tope, un cuerpo inválido da 422 sin ninguna sentencia y sin registro nuevo", async () => {
@@ -625,7 +625,7 @@ describe("verificarParaTerceros: el cuerpo se valida solo con el rol, y antes de
     const antes = await registrosDe(base, actorDe(quien));
     sentencias.length = 0;
     const error = await rechazo(
-      verificarParaTerceros(db, quien, {
+      verificarParaTercerosConListaFija(db, quien, {
         hasta: 0,
         huella: "a".repeat(64),
       } as unknown as PedidoDeVerificacionParaTerceros),
@@ -665,7 +665,7 @@ describe("verificarParaTerceros: el motivo genérico sale de un código", () => 
       await cliente.query("reset session_replication_role");
       cliente.release();
     }
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 })).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 3, motivo: "secuencia-irregular" },
@@ -683,7 +683,7 @@ describe("verificarParaTerceros: el motivo genérico sale de un código", () => 
       await cliente.query("reset session_replication_role");
       cliente.release();
     }
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 })).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 3, motivo: "enlace-roto" },
@@ -704,7 +704,7 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
   it("REQ-PLA-003: un anclaje publicado en la última secuencia da la cadena íntegra", async () => {
     const { base, db } = await baseConCadena(4);
     const ultimo = await final(base);
-    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes: [ultimo] })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), {}, { anclajes: [ultimo] })).toEqual({
       estado: "integra",
       hasta: ultimo.secuencia,
       ultimoAnclajeContrastado: ultimo.secuencia,
@@ -715,7 +715,7 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
     const { base, db } = await baseConCadena(4);
     const ultimo = await final(base);
     const anclaje = { secuencia: ultimo.secuencia + 1, huella: "c".repeat(64) };
-    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes: [anclaje] })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), {}, { anclajes: [anclaje] })).toEqual({
       estado: "rota",
       hasta: ultimo.secuencia,
       primerError: { secuencia: ultimo.secuencia + 1, motivo: "cadena-recortada" },
@@ -730,7 +730,12 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
     const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
     abiertas.push({ cerrar: () => db.destroy() });
     expect(
-      await verificarParaTerceros(db, usuario(), {}, { anclajes: [{ secuencia: 1, huella: "c".repeat(64) }] }),
+      await verificarParaTercerosConListaFija(
+        db,
+        usuario(),
+        {},
+        { anclajes: [{ secuencia: 1, huella: "c".repeat(64) }] },
+      ),
     ).toEqual({
       estado: "rota",
       hasta: 0,
@@ -743,7 +748,7 @@ describe("verificarParaTerceros: el borde de cadena-recortada", () => {
     const { base, db } = await baseConCadena(4);
     const ultimo = await final(base);
     const anclaje = { secuencia: ultimo.secuencia + 50, huella: "c".repeat(64) };
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 2 }, { anclajes: [anclaje] })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 2 }, { anclajes: [anclaje] })).toEqual({
       estado: "integra",
       hasta: 2,
       ultimoAnclajeContrastado: null,
@@ -784,7 +789,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     ganchos.antesDelLote = async () => {
       vistoAntesDelLote ??= await registrosDe(base, actorDe(quien));
     };
-    await verificarParaTerceros(db, quien, { hasta: 3 });
+    await verificarParaTercerosConListaFija(db, quien, { hasta: 3 });
     expect(vistoAntesDelLote).toEqual([
       expect.objectContaining({
         accion: iniciada,
@@ -798,7 +803,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     sinGanchos();
     const { base, db } = await baseConCadena(3);
     const quien = usuario();
-    const error = await rechazo(verificarParaTerceros(db, quien, { hasta: 2 }, { plazo: vencido() }));
+    const error = await rechazo(verificarParaTercerosConListaFija(db, quien, { hasta: 2 }, { plazo: vencido() }));
     expect(error).toBeInstanceOf(ErrorDeDominio);
     expect(error).toMatchObject({ estado: 503, codigo: "verificacion-cortada" });
     expect(ganchos.lotes).toBe(0);
@@ -819,7 +824,9 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     ganchos.despuesDelLote = (lote) => {
       if (lote === n) controlador.abort();
     };
-    const error = await rechazo(verificarParaTerceros(db, quien, {}, { lote: 1, plazo: controlador.signal }));
+    const error = await rechazo(
+      verificarParaTercerosConListaFija(db, quien, {}, { lote: 1, plazo: controlador.signal }),
+    );
     expect(error).toMatchObject({ estado: 503, codigo: "verificacion-cortada" });
     expect(ganchos.lotes).toBe(n);
     intentoYCorte(await registrosDe(base, actorDe(quien)));
@@ -827,7 +834,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     sinGanchos();
     const otro = usuario();
     const nunca = new AbortController().signal;
-    const resultado = await verificarParaTerceros(db, otro, { hasta: 8 }, { lote: 1, plazo: nunca });
+    const resultado = await verificarParaTercerosConListaFija(db, otro, { hasta: 8 }, { lote: 1, plazo: nunca });
     expect(resultado).toEqual({ estado: "integra", hasta: 8, ultimoAnclajeContrastado: null });
     expect(ganchos.lotes).toBeGreaterThan(n);
     const registros = await registrosDe(base, actorDe(otro));
@@ -849,7 +856,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
       await llamadasPrevias(base, quien, llamadas - 1);
       ganchos.fallarAlAuditar = accion;
       const plazo = accion === cortada ? vencido() : undefined;
-      const error = await rechazo(verificarParaTerceros(db, quien, {}, { plazo }));
+      const error = await rechazo(verificarParaTercerosConListaFija(db, quien, {}, { plazo }));
       expect(error).not.toBeInstanceOf(ErrorDeDominio);
       expect(String((error as Error).message)).toContain(`falla forzada al auditar ${accion}`);
       ganchos.fallarAlAuditar = null;
@@ -860,7 +867,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
       expect(nuevos.map((r) => ({ accion: r.accion, despues: r.despues }))).toEqual([
         { accion: iniciada, despues: { autoridad: autoridadCnrt } },
       ]);
-      await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+      await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
     }
   });
 
@@ -876,7 +883,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
         await sql`select pg_sleep(2)`.execute(trx as Db);
       }
     };
-    const error = await rechazo(verificarParaTerceros(db, quien, {}, { lote: 1 }));
+    const error = await rechazo(verificarParaTercerosConListaFija(db, quien, {}, { lote: 1 }));
     expect(error).not.toBeInstanceOf(ErrorDeDominio);
     expect(error).toMatchObject({ code: "57014" });
     sinGanchos();
@@ -887,7 +894,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     expect(nuevos.map((r) => ({ accion: r.accion, despues: r.despues }))).toEqual([
       { accion: iniciada, despues: { autoridad: autoridadCnrt } },
     ]);
-    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
   });
 
   it("REQ-PLA-003: un 57014 esperando el candado del tope se propaga sin intento y sin leer ningún lote", async () => {
@@ -902,7 +909,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
       await otro.query("select pg_advisory_lock(hashtextextended($1, 0))", [
         `auditoria.verificacion-para-terceros/${quien.id}`,
       ]);
-      const error = await rechazo(verificarParaTerceros(db, quien, {}));
+      const error = await rechazo(verificarParaTercerosConListaFija(db, quien, {}));
       expect(error).toMatchObject({ code: "57014" });
     } finally {
       await otro.query("select pg_advisory_unlock_all()");
@@ -919,18 +926,18 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     for (let i = 0; i < llamadas; i++) {
       const caso = i % 3;
       if (caso === 0) {
-        await expect(verificarParaTerceros(db, quien, {}, { plazo: vencido() })).rejects.toMatchObject({
+        await expect(verificarParaTercerosConListaFija(db, quien, {}, { plazo: vencido() })).rejects.toMatchObject({
           estado: 503,
         });
       } else if (caso === 1) {
-        expect(await verificarParaTerceros(db, quien, {})).toMatchObject({ estado: "integra" });
+        expect(await verificarParaTercerosConListaFija(db, quien, {})).toMatchObject({ estado: "integra" });
       } else {
         ganchos.fallarAlAuditar = aceptada;
-        await expect(verificarParaTerceros(db, quien, {})).rejects.toThrow(/falla forzada/);
+        await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toThrow(/falla forzada/);
         ganchos.fallarAlAuditar = null;
       }
     }
-    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
     const acciones = (await registrosDe(base, actorDe(quien))).map((r) => r.accion);
     expect(acciones.filter((a) => a === iniciada)).toHaveLength(llamadas);
     expect(acciones.filter((a) => a === limitada)).toHaveLength(1);
@@ -951,7 +958,12 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
         const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
         abiertas.push({ cerrar: () => db.destroy() });
         // Una con el plazo vencido (corta) y otra que termina: gane la que gane, el intento cuenta.
-        return copia.verificarParaTerceros(db, quien, {}, { lote: 1, plazo: i === 0 ? vencido() : undefined });
+        return copia.verificarParaTercerosConListaFija(
+          db,
+          quien,
+          {},
+          { lote: 1, plazo: i === 0 ? vencido() : undefined },
+        );
       }),
     );
     const estados = resultados.map((r) => (r.status === "fulfilled" ? 200 : (r.reason as { estado?: number }).estado));
@@ -966,7 +978,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     const { base, db } = await baseConCadena(2);
     const quien = usuario();
     await llamadasPrevias(base, quien, llamadas);
-    await expect(verificarParaTerceros(db, quien, {})).rejects.toMatchObject({ estado: 429 });
+    await expect(verificarParaTercerosConListaFija(db, quien, {})).rejects.toMatchObject({ estado: 429 });
     expect(ganchos.lotes).toBe(0);
     const intentos = (await registrosDe(base, actorDe(quien))).filter((r) => r.accion === iniciada);
     expect(intentos).toEqual([]);
@@ -1002,7 +1014,7 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
       copias.map((copia) => {
         const db: Db = crearDb(crearPool({ url: base.urlApp, max: 3 }));
         abiertas.push({ cerrar: () => db.destroy() });
-        return copia.verificarParaTerceros(db, quien, {});
+        return copia.verificarParaTercerosConListaFija(db, quien, {});
       }),
     );
     for (const r of resultados) expect(r).toMatchObject({ estado: "integra" });
@@ -1033,13 +1045,13 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
   });
 
   it("REQ-PLA-003: con anclajes en 2 y 4 y hasta 4, íntegra trae el 4, sin ninguna huella", async () => {
-    const respuesta = await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes });
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes });
     expect(respuesta).toEqual({ estado: "integra", hasta: 4, ultimoAnclajeContrastado: 4 });
     sinNadaDeLaCadena(respuesta, await huellasDe(base));
   });
 
   it("REQ-PLA-003: con hasta 3, el anclaje en 4 no cuenta: íntegra trae el 2", async () => {
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 3 }, { anclajes })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 3 }, { anclajes })).toEqual({
       estado: "integra",
       hasta: 3,
       ultimoAnclajeContrastado: 2,
@@ -1047,12 +1059,12 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
   });
 
   it("REQ-PLA-003: sin anclajes dentro de hasta, íntegra trae null", async () => {
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 1 }, { anclajes })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 1 }, { anclajes })).toEqual({
       estado: "integra",
       hasta: 1,
       ultimoAnclajeContrastado: null,
     });
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 })).toEqual({
       estado: "integra",
       hasta: 4,
       ultimoAnclajeContrastado: null,
@@ -1061,7 +1073,7 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
 
   it("REQ-PLA-003: con un anclaje distinto en 4, rota trae el 4: el anclaje contra el que falló la cadena", async () => {
     const distinto = [anclajes[0] as { secuencia: number; huella: string }, { secuencia: 4, huella: "f".repeat(64) }];
-    const respuesta = await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes: distinto });
+    const respuesta = await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes: distinto });
     expect(respuesta).toEqual({
       estado: "rota",
       hasta: 4,
@@ -1073,7 +1085,7 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
 
   it("REQ-PLA-003: con un anclaje distinto en 2, rota trae el 2 y el anclaje en 4 ya no se contrasta", async () => {
     const distinto = [{ secuencia: 2, huella: "f".repeat(64) }, anclajes[1] as { secuencia: number; huella: string }];
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes: distinto })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes: distinto })).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 2, motivo: "anclaje-distinto" },
@@ -1083,7 +1095,7 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
 
   it("REQ-PLA-003: un anclaje en 0 contrasta el génesis: distinto, rota en 0 trae el 0; igual, sin otro, íntegra trae el 0", async () => {
     expect(
-      await verificarParaTerceros(
+      await verificarParaTercerosConListaFija(
         db,
         usuario(),
         { hasta: 4 },
@@ -1096,12 +1108,17 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
       ultimoAnclajeContrastado: 0,
     });
     expect(
-      await verificarParaTerceros(db, usuario(), { hasta: 1 }, { anclajes: [{ secuencia: 0, huella: GENESIS }] }),
+      await verificarParaTercerosConListaFija(
+        db,
+        usuario(),
+        { hasta: 1 },
+        { anclajes: [{ secuencia: 0, huella: GENESIS }] },
+      ),
     ).toEqual({ estado: "integra", hasta: 1, ultimoAnclajeContrastado: 0 });
   });
 
   it("REQ-PLA-003: no-existe no trae la secuencia del anclaje", async () => {
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 1_000_000 }, { anclajes })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 1_000_000 }, { anclajes })).toEqual({
       estado: "no-existe",
       hasta: 1_000_000,
     });
@@ -1109,7 +1126,7 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
 
   it("REQ-PLA-003: lo que se audita no cambia: el resultado registrado no trae la secuencia del anclaje", async () => {
     const quien = usuario();
-    const respuesta = await verificarParaTerceros(db, quien, { hasta: 4 }, { anclajes });
+    const respuesta = await verificarParaTercerosConListaFija(db, quien, { hasta: 4 }, { anclajes });
     expect(respuesta).toEqual({ estado: "integra", hasta: 4, ultimoAnclajeContrastado: 4 });
     const registros = await registrosDe(base, actorDe(quien));
     expect(registros.map((r) => r.accion)).toEqual([
@@ -1140,7 +1157,7 @@ describe("verificarParaTerceros: el último anclaje contrastado con la cadena al
       await cliente.query("reset session_replication_role");
       cliente.release();
     }
-    expect(await verificarParaTerceros(db, usuario(), { hasta: 4 }, { anclajes })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), { hasta: 4 }, { anclajes })).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 3, motivo: "contenido-alterado" },
@@ -1157,11 +1174,70 @@ describe("verificarParaTerceros: el último anclaje contrastado con la cadena al
       { secuencia: 2, huella: rows[0]?.huella ?? "" },
       { secuencia: 5, huella: "c".repeat(64) },
     ];
-    expect(await verificarParaTerceros(db, usuario(), {}, { anclajes })).toEqual({
+    expect(await verificarParaTercerosConListaFija(db, usuario(), {}, { anclajes })).toEqual({
       estado: "rota",
       hasta: 4,
       primerError: { secuencia: 5, motivo: "cadena-recortada" },
       ultimoAnclajeContrastado: 2,
     });
+  });
+});
+
+// T1-308 (ADR 0021, punto 3): lo que exporta `@crm/auditoria` no permite verificar para terceros sin el proveedor de
+// anclajes: sin él, una composición equivocada le diría «íntegra» a la CNRT sin anclajes al día.
+describe("verificarParaTerceros: sin el proveedor de anclajes no se puede llamar (T1-308)", () => {
+  const anclaje = { secuencia: 1, huella: "a".repeat(64) };
+  const sinProveedor: [string, unknown][] = [
+    ["una lista vacía", { anclajes: [] }],
+    ["una lista con anclajes", { anclajes: [anclaje] }],
+    ["sin la opción", {}],
+    ["sin opciones", undefined],
+  ];
+
+  for (const [caso, opciones] of sinProveedor) {
+    it(`REQ-PLA-003: con ${caso} lanza un error de programación antes de cualquier sentencia, sin registro y sin contar para el tope`, async () => {
+      const { base, db, sentencias } = await baseConCadena(2);
+      const filasAntes = await base.pool.query("select secuencia, huella from auditoria.registro order by secuencia");
+      sinGanchos();
+      const quien = usuario();
+      const error = await rechazo(
+        verificarParaTerceros(db, quien, {}, opciones as Parameters<typeof verificarParaTerceros>[3]),
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect((error as Error).message).toMatch(/proveedor de anclajes/);
+      expect(sentencias).toEqual([]);
+      expect(ganchos.lotes).toBe(0);
+      const filasDespues = await base.pool.query("select secuencia, huella from auditoria.registro order by secuencia");
+      expect(filasDespues.rows).toEqual(filasAntes.rows);
+      expect(await registrosDe(base, actorDe(quien))).toEqual([]);
+    });
+  }
+
+  it("REQ-PLA-003: el tipo de las opciones exige el proveedor: una lista, nada o sin opciones no compila", () => {
+    const db = {} as Db;
+    const quien = usuario();
+    // Solo se arma la llamada para el chequeo de tipos; no se ejecuta.
+    const llamadas = () => [
+      // @ts-expect-error: una lista vacía no es el proveedor de anclajes.
+      verificarParaTerceros(db, quien, {}, { anclajes: [] }),
+      // @ts-expect-error: una lista con anclajes no es el proveedor de anclajes.
+      verificarParaTerceros(db, quien, {}, { anclajes: [anclaje] }),
+      // @ts-expect-error: sin la opción `anclajes`.
+      verificarParaTerceros(db, quien, {}, {}),
+      // @ts-expect-error: sin opciones.
+      verificarParaTerceros(db, quien, {}),
+    ];
+    expect(typeof llamadas).toBe("function");
+  });
+
+  it("REQ-PLA-003: @crm/auditoria no exporta la entrada con lista fija de los tests", async () => {
+    const publico = await import("./index.ts");
+    const interno = await import("./terceros.ts");
+    expect(typeof interno.verificarParaTercerosConListaFija).toBe("function");
+    expect(publico).not.toHaveProperty("verificarParaTercerosConListaFija");
+    // Tampoco con otro nombre: ninguna función exportada es la entrada interna.
+    const nombres = Object.values(publico).map((v) => (typeof v === "function" ? v.name : null));
+    expect(nombres).not.toContain(interno.verificarParaTercerosConListaFija.name);
   });
 });
