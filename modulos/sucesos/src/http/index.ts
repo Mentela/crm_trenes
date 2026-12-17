@@ -218,7 +218,9 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
           description:
             "La empresa no cambia nunca; una línea o un ramal nuevos tienen que estar en el alcance. Un suceso " +
             "informado no puede quedar con datos faltantes. Con el arrollamiento registrado no se reclasifica a algo " +
-            "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Publica `sucesos.suceso-actualizado`. " +
+            "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Con bienes afectados cargados no cambia " +
+            "la línea ni la fecha civil del suceso (409 `suceso-con-bienes-afectados`; REQ-SUC-027): se corrigen antes " +
+            "de cargar los bienes. Publica `sucesos.suceso-actualizado`. " +
             PERSONAS_VACIAS,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,

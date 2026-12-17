@@ -70,6 +70,7 @@ import {
   versionCambiada,
 } from "./comun.ts";
 import { actualizarDatosDelVinculo, exigirConvenioEnLaLinea } from "./convenios.ts";
+import { exigirSinBienesAfectados } from "./danos.ts";
 import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 
 const TIPO = "Suceso";
@@ -879,11 +880,12 @@ export async function editarSuceso(
     await validarReclasificacionDelExpediente(trx, id, anterior, validado.clasificacion);
     // REQ-SUC-026 (CCT LF art. 34): con el arrollamiento registrado no deja de serlo (409).
     await exigirArrollamientoVigente(trx, id, validado.clasificacion);
-
-    const reubicar =
-      despues.ramal !== anterior.ramal ||
-      despues.km !== anterior.km ||
+    const otroDia =
       fechaCivilAR(new Date(despues.horaSuceso as string)) !== fechaCivilAR(new Date(anterior.horaSuceso));
+    // REQ-SUC-027 (T1-328; ADR 0009 §2): los bienes afectados quedaron ubicados a la fecha civil y en la línea del suceso.
+    if (otroDia || despues.linea !== anterior.linea) await exigirSinBienesAfectados(trx, id);
+
+    const reubicar = despues.ramal !== anterior.ramal || despues.km !== anterior.km || otroDia;
     const ubicacion = reubicar
       ? await ubicar(deps, trx, despues)
       : { km: anterior.km, fuera_de_la_concesion: anterior.fueraDeLaConcesion, tramo_id: anterior.tramoId };
