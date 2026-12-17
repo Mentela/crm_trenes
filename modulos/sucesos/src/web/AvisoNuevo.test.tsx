@@ -445,7 +445,7 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
     const pie = document.getElementById("aviso-afectaViaPrincipal-error");
     const mensaje = pie?.querySelector("span")?.textContent ?? "";
-    expect(mensaje).not.toBe("");
+    expect(mensaje.length).toBeGreaterThan(0);
     expect(pie?.outerHTML).toBe(
       renderToStaticMarkup(<PieDeError id="aviso-afectaViaPrincipal-error">{mensaje}</PieDeError>),
     );
