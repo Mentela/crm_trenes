@@ -398,7 +398,8 @@ export type FilaDelSucesoEnElRegistro = {
 
 /**
  * La fila de un suceso en el registro a una fecha de corte (REQ-SUC-014). Pasa por `exigir` sobre el suceso: uno que
- * el usuario no ve responde 404. Uno del SGSO, que no va al registro, o posterior al corte, responde 422.
+ * el usuario no ve responde 404. Uno del SGSO, que no va al registro, posterior al corte o cargado después del corte
+ * (no estaba en el registro a esa fecha, como en `contenidoDelRegistro`), responde 422.
  */
 export async function filaDelSucesoEnElRegistro(
   deps: DependenciasDeSucesos,
@@ -408,7 +409,7 @@ export async function filaDelSucesoEnElRegistro(
 ): Promise<FilaDelSucesoEnElRegistro> {
   const corte = corteDelRegistro(deps, pedido.corte);
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
-  const fila = (await consultaDeSucesos(deps.db).where("s.id", "=", sucesoId).execute())[0];
+  const fila = (await consultaDeSucesos(deps.db).select("s.registrado_en").where("s.id", "=", sucesoId).execute())[0];
   if (!fila) {
     throw invalido("fuera-del-registro", "El suceso no va al registro", "id", "Una no conformidad va al SGSO");
   }
@@ -418,6 +419,15 @@ export async function filaDelSucesoEnElRegistro(
       "La fecha de corte es anterior al suceso",
       "corte",
       "Usá un corte posterior",
+    );
+  }
+  // Técnico 8.4.1: el registro a una fecha de corte es lo que estaba cargado a esa fecha; así el mismo corte da la misma fila.
+  if (fecha(fila.registrado_en).getTime() > corte.getTime()) {
+    throw invalido(
+      "fuera-del-registro-al-corte",
+      "El suceso se cargó después de la fecha de corte",
+      "corte",
+      `Se cargó el ${iso(fecha(fila.registrado_en))}: usá un corte posterior`,
     );
   }
   const [datos] = await datosDeLasFilas(deps.db, [fila]);

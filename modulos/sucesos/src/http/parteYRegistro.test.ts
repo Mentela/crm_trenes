@@ -366,6 +366,22 @@ describe("contenido del registro semestral", () => {
     expect(sgso.statusCode).toBe(422);
   });
 
+  it("REQ-SUC-014: la fila de un suceso cargado después del corte no está en el registro a esa fecha", async () => {
+    // Ocurrido en el semestre, pero cargado al mediodía de hoy, después del corte de las 11.
+    const tardio = (await alta(usuario, incidente("2027-07-15"))).id;
+    await sql`update sucesos.sucesos set registrado_en = ${new Date(HOY)} where id = ${tardio}`.execute(entorno.db);
+    const ruta = (c: string) => `/sucesos/${tardio}/registro-semestral?corte=${encodeURIComponent(c)}`;
+
+    const antes = await pedir(usuario, "GET", ruta(corte));
+    expect(antes.statusCode).toBe(422);
+    expect(antes.json().codigo).toBe("fuera-del-registro-al-corte");
+    // Como en el contenido del registro con ese corte.
+    expect(ids((await registro(usuario)).filas)).toEqual([escenario.accidente, escenario.incidencia]);
+
+    // Con un corte posterior a la carga, está.
+    expect(await ok(pedir(usuario, "GET", ruta(HOY)))).toMatchObject({ semestre: 1, fila: { sucesoId: tardio } });
+  });
+
   it("REQ-SUC-014: un corte futuro, sin zona o anterior al semestre, o un semestre inválido, se rechazan", async () => {
     const futuro = await pedir(usuario, "GET", `/sucesos/registro-semestral?semestre=1&corte=2027-09-11T00:00:00Z`);
     expect(futuro.statusCode).toBe(422);
