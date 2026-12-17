@@ -16,7 +16,16 @@ import type {
   NormalizacionDelSuceso,
   SucesoDelDetalle,
 } from "./detalle.ts";
-import { json, montar, nunca, type Pedido, type Responder, TODO } from "./pruebas.test-utils.tsx";
+import {
+  conRutasQueFallan,
+  json,
+  montar,
+  nunca,
+  type Pedido,
+  type Responder,
+  refetchFallido,
+  TODO,
+} from "./pruebas.test-utils.tsx";
 
 /** 09:00 del 28/11 en la hora oficial. */
 const AHORA = new Date("2026-11-28T12:00:00Z");
@@ -783,5 +792,40 @@ describe("detalle del suceso: enlace al expediente (T1-159)", () => {
     const enlace = within(region("Expediente")).getByRole("link", { name: "Ver el expediente" });
     expect(enlace.tagName).toBe("A");
     expect(enlace.getAttribute("href")).toBe("/modulos/sucesos/suc_1/expediente");
+  });
+});
+
+describe("detalle del suceso: un refetch fallido no desmonta lo que se ve (T1-341)", () => {
+  it("REQ-SUC-001: con el detalle a la vista, si falla volver a pedir el suceso, sigue el detalle y el foco", async () => {
+    const red = conRutasQueFallan(responder());
+    const { consultas } = abrir(red.responder);
+    const encabezado = await titulo();
+    const avisos = region("Avisos");
+    const telefono = await within(avisos).findByRole("link", {
+      name: "Comisaría 3.ª de Rosario 0341 472-0000, llamar (Policía)",
+    });
+    telefono.focus();
+    red.romper(BASE);
+    await refetchFallido(consultas, ["sucesos", "suc_1"]);
+    expect(screen.queryByText("No pudimos traer el suceso")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0007" })).toBe(encabezado);
+    expect(document.activeElement).toBe(telefono);
+  });
+
+  it("REQ-SUC-003: con los avisos a la vista, si falla volver a pedirlos, la sección los sigue mostrando con el foco", async () => {
+    const red = conRutasQueFallan(responder());
+    const { consultas } = abrir(red.responder);
+    await titulo();
+    const avisos = region("Avisos");
+    const lista = await within(avisos).findByRole("list", { name: "Avisos que deriva el suceso" });
+    const telefono = within(lista).getByRole("link", {
+      name: "Comisaría 3.ª de Rosario 0341 472-0000, llamar (Policía)",
+    });
+    telefono.focus();
+    red.romper(`${BASE}/avisos`);
+    await refetchFallido(consultas, ["sucesos", BASE, "avisos"]);
+    expect(within(avisos).queryByText("No pudimos traer los avisos")).toBeNull();
+    expect(within(avisos).getByRole("list", { name: "Avisos que deriva el suceso" })).toBe(lista);
+    expect(document.activeElement).toBe(telefono);
   });
 });

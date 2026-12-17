@@ -88,7 +88,10 @@ export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }
   let cuerpo: ReactNode;
   if (ramales.isPending) {
     cuerpo = <Cargando etiqueta="Cargando los ramales de tu alcance…" lineas={4} />;
-  } else if (ramales.isError) {
+  } else if (ramales.data === undefined) {
+    // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+    // `isError` y conserva `data`. Mirar `isError` primero desmontaría el formulario y, con él, el resultado del alta,
+    // su «Reintentar» y el foco (WCAG 2.4.3 y 3.2.2). Con los ramales de la lectura anterior se sigue trabajando.
     cuerpo = (
       <EstadoError
         titulo="No pudimos traer los ramales"
