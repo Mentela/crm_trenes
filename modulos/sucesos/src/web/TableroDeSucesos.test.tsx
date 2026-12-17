@@ -132,7 +132,8 @@ const INDICADORES: IndicadoresDelPeriodo = {
 
 const RECURRENTE: RecurrenciaDelSuceso = {
   recurrente: true,
-  kilometro: 12,
+  km: 12,
+  toleranciaKm: 0.1,
   pasoANivel: null,
   antecedentes: [{ id: "suc_8" }, { id: "suc_9" }],
 };
@@ -397,7 +398,9 @@ describe("tablero de sucesos: exposición, recurrencia e indicadores", () => {
     abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([PRIMERO, SEGUNDO])) }));
     const [primero, segundo] = within(await lista()).getAllByRole("article");
     expect(
-      await within(primero as HTMLElement).findByText("Recurrente: 2 antecedentes en 12 meses en el km 12"),
+      await within(primero as HTMLElement).findByText(
+        "Recurrente: 2 antecedentes en 12 meses a 100 m o menos del km 12,000",
+      ),
     ).toBeTruthy();
     expect(segundo?.textContent).not.toContain("Recurrente");
   });
