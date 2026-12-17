@@ -943,3 +943,91 @@ describe("autorización por recurso", () => {
     await ok(pedir(CNRT, "GET", `/sucesos/arrollamientos/${delSuceso.id}`));
   });
 });
+
+describe("alcance antes que el bloqueo del daño", () => {
+  /**
+   * Toma el daño con FOR UPDATE desde otra conexión (sin confirmar), lanza el pedido y mira, con `pg_blocking_pids`,
+   * cuántas sesiones quedaron esperando a ese bloqueo (hasta `esperados` o 3 s) y si el pedido respondió antes de 2 s.
+   * Después suelta el bloqueo y devuelve todo con la respuesta final.
+   */
+  async function conElDanoBloqueado(danoId: string, pedido: () => Promise<LightMyRequestResponse>, esperados = 0) {
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select id from sucesos.danos_de_terceros where id = $1 for update", [danoId]);
+      const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+      const enCurso = pedido();
+      let enEspera = 0;
+      let antes: LightMyRequestResponse | "esperando";
+      try {
+        if (esperados > 0) {
+          const limite = Date.now() + 3000;
+          while ((await encolados(pid)) < esperados && Date.now() < limite) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          enEspera = await encolados(pid);
+          antes = "esperando";
+        } else {
+          antes = await Promise.race([
+            enCurso,
+            new Promise<"esperando">((r) => setTimeout(() => r("esperando"), 2000)),
+          ]);
+          enEspera = await encolados(pid);
+        }
+      } finally {
+        await cliente.query("commit");
+      }
+      return { antes, enEspera, respuesta: await enCurso };
+    } finally {
+      cliente.release();
+    }
+  }
+
+  it("REQ-SUC-010: quien no tiene el daño en su alcance recibe 404 sin esperar el bloqueo de otra transacción ni tomar uno; con alcance, espera y escribe", async () => {
+    const usuario = concesionarioDe("emp-dan-alcance-bloqueo");
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    const ruta = `/sucesos/danos/${dano.id}`;
+    await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
+
+    // Otra empresa, y un subcontratista de la misma en un ramal que no es el del suceso (contrato 7.2.10.2): ni la
+    // demora antes del 404 les dice que el daño existe y que alguien lo está editando (ley 25.326 art. 9).
+    const ajenos = [
+      concesionarioDe("emp-dan-alcance-bloqueo-otra"),
+      subcontratistaDe("emp-dan-alcance-bloqueo", ["c14"]),
+    ];
+    const pedidos: [string, (u: Usuario) => Promise<LightMyRequestResponse>][] = [
+      [
+        "cargar un bien",
+        (u) => pedir(u, "POST", `${ruta}/bienes`, { tipo: "cerco", descripcion: "Alambrado", km: 210 }),
+      ],
+      ["cargar un costo", (u) => pedir(u, "POST", `${ruta}/costos`, costo())],
+      ["firmar la planilla", (u) => pedir(u, "POST", `${ruta}/planilla/firma`, firma(2))],
+      [
+        "avanzar la reconstrucción",
+        (u) => pedir(u, "POST", `${ruta}/reconstruccion`, { estado: "en_curso", en: HOY, version: 2 }),
+      ],
+    ];
+    for (const ajeno of ajenos) {
+      for (const [operacion, pedido] of pedidos) {
+        const caso = `${ajeno.id}: ${operacion}`;
+        const { antes, enEspera, respuesta } = await conElDanoBloqueado(dano.id, () => pedido(ajeno));
+        expect(antes === "esperando" ? "esperando" : antes.statusCode, caso).toBe(404);
+        // No quedó en la cola del daño ni tomó su bloqueo.
+        expect(enEspera, caso).toBe(0);
+        expect(respuesta.body, caso).toContain(dano.id);
+      }
+    }
+
+    // Quien lo tiene en su alcance sí queda en la cola del daño y, cuando se suelta, escribe.
+    const { enEspera, respuesta } = await conElDanoBloqueado(
+      dano.id,
+      () => pedir(usuario, "POST", `${ruta}/costos`, costo({ rubro: "Cuadrilla" })),
+      1,
+    );
+    expect(enEspera, "el pedido con alcance no espera al daño bloqueado").toBe(1);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    expect(respuesta.json().costos).toHaveLength(2);
+    expect(respuesta.json().version).toBe(3);
+  });
+});
