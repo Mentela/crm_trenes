@@ -287,6 +287,8 @@ export async function prepararEntorno(
     almacen?: Almacen;
     tamanoMaximoDeArchivo?: number;
     maximoDeObservacionesPorBien?: number;
+    /** T1-273: el límite de cargas de fotos por usuario (sin él, el del dominio). */
+    limiteDeCargasDeFotos?: DependenciasDeBienes["limiteDeCargasDeFotos"];
   } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
@@ -319,6 +321,7 @@ export async function prepararEntorno(
     ...(opciones.maximoDeObservacionesPorBien
       ? { maximoDeObservacionesPorBien: opciones.maximoDeObservacionesPorBien }
       : {}),
+    ...(opciones.limiteDeCargasDeFotos ? { limiteDeCargasDeFotos: opciones.limiteDeCargasDeFotos } : {}),
   };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
