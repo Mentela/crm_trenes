@@ -111,6 +111,12 @@ const DE_LINEA = [
 
 const NADA: CondicionDeAlcance = condicionDeAlcance(null, {});
 
+/** Estado técnico de una tarea, sin suceso ni línea: no sale en la exportación por alcance. */
+const TECNICAS = [
+  // El cursor de la conciliación de las cargas (0026, T1-346): una fila con el id de la última carga mirada.
+  "cursor_de_la_conciliacion_de_cargas",
+] as const;
+
 /**
  * El filtro de cada tabla del esquema para el alcance del usuario. Con `sucesoId`, solo lo de ese suceso (lo de la
  * línea queda fuera). Sin `incluirReservados`, las versiones y las firmas de los documentos reservados (informe /03
@@ -146,6 +152,7 @@ export function filtrosDeSucesos(
     firmas_de_documento: { condicion: firmas },
     ...Object.fromEntries(CON_RAMAL.map((t) => [t, { condicion: conRamal }])),
     ...Object.fromEntries(DE_LINEA.map((t) => [t, { condicion: deLinea }])),
+    ...Object.fromEntries(TECNICAS.map((t) => [t, { condicion: NADA }])),
   };
 }
 

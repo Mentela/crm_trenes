@@ -533,6 +533,7 @@ export type TablasDeSucesos = {
   "sucesos.cursor_de_la_conciliacion_de_cargas": {
     unica: ColumnType<boolean, boolean | undefined, never>;
     carga_id: string | null;
+    conservar_hasta: ColumnType<string, string | undefined, string>;
   };
   /**
    * El candado de la verificación del expediente, una fila por suceso (0022, T1-129; REQ-SUC-010): la tiene `verificacion`
