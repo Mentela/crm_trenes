@@ -410,16 +410,30 @@ const motivoSinContraste = (motivo: MotivoSinContraste) =>
   new Error(`la cadena verifica pero sin anclajes al día con que afirmar íntegra: ${motivo}`);
 
 /**
- * El resultado tal como se audita, sin `ultimoAnclajeContrastado` (T1-291: lo que se audita no cambia). Se arma campo
- * por campo, así un campo nuevo de la respuesta no entra al registro sin decidirlo acá.
+ * El resultado tal como se audita. Se arma campo por campo, así un campo nuevo de la respuesta no entra al registro
+ * sin decidirlo acá. `integra` y `rota` llevan `ultimoAnclajeContrastado`, el mismo valor que la respuesta (`null`
+ * incluido): decisión del 2026-12-15 por delegación de Lorenzo (T1-314), para que la cadena permita reconstruir contra
+ * qué anclaje se contrastó lo que recibió la CNRT aunque el bucket cambie después. Basta la secuencia: la clave del
+ * anclaje se deriva de ella y cada clave tiene una sola versión con COMPLIANCE (ADR 0021, puntos 1 a 3). Nunca la
+ * huella del anclaje ni la de un registro (técnico 10.2: solo el estado; ADR 0021, «Límites»).
  */
 function comoSeAudita(resultado: ResultadoParaTerceros) {
   switch (resultado.estado) {
     case "integra":
+      return {
+        estado: resultado.estado,
+        hasta: resultado.hasta,
+        ultimoAnclajeContrastado: resultado.ultimoAnclajeContrastado,
+      };
     case "no-existe":
       return { estado: resultado.estado, hasta: resultado.hasta };
     case "rota":
-      return { estado: resultado.estado, hasta: resultado.hasta, primerError: resultado.primerError };
+      return {
+        estado: resultado.estado,
+        hasta: resultado.hasta,
+        primerError: { secuencia: resultado.primerError.secuencia, motivo: resultado.primerError.motivo },
+        ultimoAnclajeContrastado: resultado.ultimoAnclajeContrastado,
+      };
   }
 }
 
@@ -535,16 +549,38 @@ async function recorrer<E>(
   // T1-291: la secuencia del último anclaje efectivamente comparado. Solo se compara dentro de `hasta` (el recorrido
   // corta al pasar el límite) y hasta el primer error, así que un anclaje posterior nunca cuenta.
   let ultimoAnclajeContrastado: UltimoAnclajeContrastado = null;
+  // El contrastado antes del último (T1-314): lo necesita un registro repetido, ver `rotaEnElRegistro`.
+  let anteriorAlUltimo: UltimoAnclajeContrastado = null;
   const contrastar = (secuencia: number, huella: string) => {
-    if (anclajes.has(secuencia)) ultimoAnclajeContrastado = secuencia;
+    if (anclajes.has(secuencia)) {
+      anteriorAlUltimo = ultimoAnclajeContrastado;
+      ultimoAnclajeContrastado = secuencia;
+    }
     return contraAnclajes(anclajes, secuencia, huella);
   };
-  const rota = (secuencia: number, motivo: MotivoParaTerceros): ResultadoParaTerceros => ({
+  const rota = (
+    secuencia: number,
+    motivo: MotivoParaTerceros,
+    ultimo: UltimoAnclajeContrastado = ultimoAnclajeContrastado,
+  ): ResultadoParaTerceros => ({
     estado: "rota",
     hasta,
     primerError: { secuencia, motivo },
-    ultimoAnclajeContrastado,
+    ultimoAnclajeContrastado: ultimo,
   });
+  // Un error en un registro informa el último anclaje ANTERIOR al registro fallido (SPEC, «El último anclaje
+  // contrastado»; T1-314). Con `faltante`, `enlace`, `contenido-alterado` y `tiempo-retrocede` el registro fallido
+  // todavía no se contrastó. Con `repetido`, su secuencia es la última ya contrastada (la cadena se lee ordenada por
+  // secuencia, así que la copia sigue a la primera): si había un anclaje en ella, se informa el anterior. Como se
+  // contrasta en orden creciente, a lo sumo un anclaje contrastado alcanza la secuencia fallida.
+  const rotaEnElRegistro = (secuencia: number, motivo: MotivoParaTerceros) =>
+    rota(
+      secuencia,
+      motivo,
+      ultimoAnclajeContrastado !== null && ultimoAnclajeContrastado >= secuencia
+        ? anteriorAlUltimo
+        : ultimoAnclajeContrastado,
+    );
 
   if (contrastar(0, GENESIS)) return rota(0, "anclaje-distinto");
   let anterior: Anterior = { huella: GENESIS, registradoEn: null };
@@ -560,7 +596,7 @@ async function recorrer<E>(
       // Tramo completo y la fila ya está fuera. Un repetido del último del tramo sí se mira (problemaConCodigoDe).
       if (secuencia > limite && esperada > limite) break recorrido;
       const problema = problemaConCodigoDe(fila, esperada, anterior);
-      if (problema) return rota(Math.min(secuencia, esperada), motivoParaTercerosDe(problema.codigo));
+      if (problema) return rotaEnElRegistro(Math.min(secuencia, esperada), motivoParaTercerosDe(problema.codigo));
       if (contrastar(esperada, fila.huella)) return rota(esperada, "anclaje-distinto");
       anterior = { huella: fila.huella, registradoEn: fila.registrado_en };
       esperada++;

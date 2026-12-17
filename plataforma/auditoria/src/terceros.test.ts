@@ -298,8 +298,8 @@ describe("verificarParaTerceros: solo el estado", () => {
         despues: {
           autoridad: { roles: ["cnrt", "consulta"], empresa: "cnrt" },
           hasta: 3,
-          // Lo que se audita no cambia (T1-291): el resultado sin la secuencia del último anclaje contrastado.
-          resultado: { estado: "integra", hasta: 3 },
+          // T1-314: el resultado auditado trae la secuencia del último anclaje contrastado, igual que la respuesta.
+          resultado: { estado: "integra", hasta: 3, ultimoAnclajeContrastado: null },
           intento: antes.registros + 1,
         },
       },
@@ -842,8 +842,8 @@ describe("verificarParaTerceros: el intento, el plazo y el corte (T1-269)", () =
     expect(registros[1]?.despues).toEqual({
       autoridad: autoridadCnrt,
       hasta: 8,
-      // Lo que se audita no cambia (T1-291): el resultado sin la secuencia del último anclaje contrastado.
-      resultado: { estado: "integra", hasta: 8 },
+      // T1-314: el resultado auditado trae la secuencia del último anclaje contrastado, igual que la respuesta.
+      resultado: { estado: "integra", hasta: 8, ultimoAnclajeContrastado: null },
       intento: Number(registros[0]?.secuencia),
     });
   });
@@ -1124,7 +1124,7 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
     });
   });
 
-  it("REQ-PLA-003: lo que se audita no cambia: el resultado registrado no trae la secuencia del anclaje", async () => {
+  it("REQ-PLA-003: el resultado registrado trae la secuencia del último anclaje contrastado, igual que la respuesta", async () => {
     const quien = usuario();
     const respuesta = await verificarParaTercerosConListaFija(db, quien, { hasta: 4 }, { anclajes });
     expect(respuesta).toEqual({ estado: "integra", hasta: 4, ultimoAnclajeContrastado: 4 });
@@ -1136,7 +1136,8 @@ describe("verificarParaTerceros: la secuencia del último anclaje contrastado (T
     expect(registros[1]?.despues).toEqual({
       autoridad: { roles: ["cnrt"], empresa: "cnrt" },
       hasta: 4,
-      resultado: { estado: "integra", hasta: 4 },
+      // T1-314: la misma secuencia que la respuesta (antes, T1-291, el registro no la traía).
+      resultado: { estado: "integra", hasta: 4, ultimoAnclajeContrastado: 4 },
       intento: Number(registros[0]?.secuencia),
     });
   });
@@ -1180,6 +1181,123 @@ describe("verificarParaTerceros: el último anclaje contrastado con la cadena al
       primerError: { secuencia: 5, motivo: "cadena-recortada" },
       ultimoAnclajeContrastado: 2,
     });
+  });
+});
+
+// T1-314 (decisión del 2026-12-15, por delegación de Lorenzo): el registro `verificar-cadena` guarda la secuencia del
+// último anclaje contrastado, el mismo valor que la respuesta, para reconstruir contra qué anclaje se contrastó lo que
+// recibió la CNRT. Solo la secuencia: nunca la huella del anclaje ni la de un registro (técnico 10.2; ADR 0021).
+describe("verificarParaTerceros: el registro guarda el último anclaje contrastado (T1-314)", () => {
+  type Anclaje = { secuencia: number; huella: string };
+
+  async function huellaEn(base: BaseDePrueba, secuencia: number) {
+    const { rows } = await base.pool.query<{ huella: string }>(
+      "select huella from auditoria.registro where secuencia = $1 order by registrado_en limit 1",
+      [secuencia],
+    );
+    return { secuencia, huella: rows[0]?.huella ?? "" };
+  }
+
+  /** El `despues` del registro `verificar-cadena` de `quien`, después de su intento. */
+  async function resultadoAuditado(base: BaseDePrueba, quien: UsuarioQueVerifica) {
+    const registros = await registrosDe(base, actorDe(quien));
+    expect(registros.map((r) => r.accion)).toEqual([
+      ACCIONES_DE_VERIFICACION_PARA_TERCEROS.iniciada,
+      ACCIONES_DE_VERIFICACION_PARA_TERCEROS.aceptada,
+    ]);
+    return registros[1]?.despues as { resultado: unknown };
+  }
+
+  let base: BaseDePrueba;
+  let db: Db;
+  let anclajes: Anclaje[];
+  beforeAll(async () => {
+    // La cadena llega al menos a la 4: un anclaje en 4 contrasta un registro, no delata un recorte.
+    ({ base, db } = await baseConCadena(4));
+    anclajes = [await huellaEn(base, 2), await huellaEn(base, 4)];
+  });
+
+  /** Verifica, y comprueba que el resultado auditado es exactamente la respuesta, sin huellas, y que la cadena sigue. */
+  async function verificarYAuditar(pedido: { hasta?: number }, conAnclajes: Anclaje[]) {
+    const quien = usuario();
+    const respuesta = await verificarParaTercerosConListaFija(db, quien, pedido, { anclajes: conAnclajes });
+    const { resultado } = await resultadoAuditado(base, quien);
+    expect(resultado).toEqual(respuesta);
+    sinNadaDeLaCadena(resultado, await huellasDe(base));
+    expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
+    return resultado;
+  }
+
+  it("REQ-PLA-003: con anclajes en 2 y 4 y hasta 4, el registro guarda ultimoAnclajeContrastado 4", async () => {
+    expect(await verificarYAuditar({ hasta: 4 }, anclajes)).toEqual({
+      estado: "integra",
+      hasta: 4,
+      ultimoAnclajeContrastado: 4,
+    });
+  });
+
+  it("REQ-PLA-003: con hasta 3, el registro guarda ultimoAnclajeContrastado 2", async () => {
+    expect(await verificarYAuditar({ hasta: 3 }, anclajes)).toEqual({
+      estado: "integra",
+      hasta: 3,
+      ultimoAnclajeContrastado: 2,
+    });
+  });
+
+  it("REQ-PLA-003: con un anclaje distinto, el registro de rota guarda la secuencia del anclaje que no coincidió", async () => {
+    const distinto = [anclajes[0] as Anclaje, { secuencia: 4, huella: "f".repeat(64) }];
+    expect(await verificarYAuditar({ hasta: 4 }, distinto)).toEqual({
+      estado: "rota",
+      hasta: 4,
+      primerError: { secuencia: 4, motivo: "anclaje-distinto" },
+      ultimoAnclajeContrastado: 4,
+    });
+  });
+
+  it("REQ-PLA-003: sin anclajes dentro de hasta, el registro guarda ultimoAnclajeContrastado null", async () => {
+    expect(await verificarYAuditar({ hasta: 1 }, anclajes)).toEqual({
+      estado: "integra",
+      hasta: 1,
+      ultimoAnclajeContrastado: null,
+    });
+  });
+
+  it("REQ-PLA-003: el registro de no-existe no lleva la secuencia del anclaje, como la respuesta", async () => {
+    expect(await verificarYAuditar({ hasta: 1_000_000 }, anclajes)).toEqual({ estado: "no-existe", hasta: 1_000_000 });
+  });
+
+  it("REQ-PLA-003: con el registro 2 repetido y anclajes en 1 y 2, rota en 2 trae el 1: el último anclaje anterior al registro fallido", async () => {
+    const repetida = await baseConCadena(4);
+    const enRepetida = [await huellaEn(repetida.base, 1), await huellaEn(repetida.base, 2)];
+    const cliente = await repetida.base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      await cliente.query(
+        `insert into auditoria.registro
+           select secuencia, registrado_en + interval '1 second', actor, accion, recurso, antes, despues, huella_anterior, huella
+           from auditoria.registro where secuencia = 2`,
+      );
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    const esperado = {
+      estado: "rota",
+      hasta: 4,
+      primerError: { secuencia: 2, motivo: "secuencia-irregular" },
+      ultimoAnclajeContrastado: 1,
+    };
+    const quien = usuario();
+    const respuesta = await verificarParaTercerosConListaFija(
+      repetida.db,
+      quien,
+      { hasta: 4 },
+      { anclajes: enRepetida },
+    );
+    expect(respuesta).toEqual(esperado);
+    const { resultado } = await resultadoAuditado(repetida.base, quien);
+    expect(resultado).toEqual(esperado);
+    sinNadaDeLaCadena(resultado, await huellasDe(repetida.base));
   });
 });
 
