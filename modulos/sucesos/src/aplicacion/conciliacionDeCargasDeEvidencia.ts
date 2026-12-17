@@ -263,8 +263,8 @@ async function conciliarUna(
 /**
  * Concilia las cargas de evidencia sin evidencia ni marca iniciadas antes de la antigüedad mínima (REQ-SUC-010; técnico
  * 8.3.4): una por transacción, hasta el lote, desde el cursor. Una excepción en una carga no corta la corrida (T1-346).
- * Idempotente: una corrida que se corta deja cada carga como estaba o ya
- * marcada. Nunca borra ni pisa nada en el almacén: solo lo consulta.
+ * Idempotente: una corrida que se corta deja cada carga como estaba o ya marcada. Nunca borra ni pisa nada en el
+ * almacén: solo lo consulta.
  */
 export async function conciliarCargasDeEvidencia(
   deps: DependenciasDeLaConciliacionDeCargas,

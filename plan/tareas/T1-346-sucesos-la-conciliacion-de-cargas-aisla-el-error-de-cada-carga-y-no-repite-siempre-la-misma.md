@@ -3,7 +3,7 @@ id: T1-346
 titulo: Sucesos: la conciliación de cargas de evidencia aísla el error de cada carga y avanza con un cursor, así las que fallan o quedan pendientes no frenan a las demás
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-SUC-010]
 requiere_humano: false
@@ -35,3 +35,13 @@ Seguimiento de la revisión de la PR #358 (T1-334), 2026-12-16, y de la sesión 
 
 - Creada el 2026-12-17 por [T1-345](T1-345-plan-seguimientos-de-las-pr-356-a-361.md).
 - **Automática:** la aplicación del módulo, tests nuevos y, si el cursor va en una tabla, una migración del módulo; sin cambiar asserts ni tocar otro módulo.
+- **Plan (2026-12-17, agente):** (1) tests `REQ-SUC-010` de la excepción y de la inanición, rojos con el código de hoy; (2) `try` por carga con `conError` y log; (3) cursor persistente con migración 0026; (4) verificar, revisión y PR.
+- **Hecho (2026-12-17):**
+  - `conciliarCargasDeEvidencia` envuelve la transacción de cada carga en un `try`: si lanza (al tomarla, marcarla o auditarla), esa transacción vuelve atrás, la carga va a `conError` (aparte de `fallidas` y `pendientes`) y al `warn` del log con su id, el nombre, el mensaje y el SQLSTATE del error (sin la clave, el contenido ni el `detail` de PostgreSQL), y la corrida sigue. La señal se sigue mirando entre cargas.
+  - **Dónde va el cursor:** en una tabla de una sola fila del módulo, `sucesos.cursor_de_la_conciliacion_de_cargas` (migración `0026-cursor-de-la-conciliacion-de-cargas.sql`, select/insert/update para crm_app, que el worker hereda por el ADR 0018). `@crm/worker` no ofrece estado por tarea y un módulo no importa una app. Es lo más simple y reversible: borrar la tabla solo hace que la conciliación recorra desde el principio. Guarda el id de la última carga mirada; `candidatas()` compara `(iniciada_en, id)` contra la fila de esa carga en la base (sin copiar la hora a JS, que perdería los microsegundos). Sin clave foránea: su chequeo pide `for key share` sobre la carga y mover el cursor a una carga bloqueada por la transacción de su evidencia esperaría a esa transacción (lo mostró el test existente de `skip locked`).
+  - Como toda tabla del esquema `sucesos` (REQ-SUC-016, test de `db/expediente.test.ts`), el cursor lleva `conservar_hasta` (sin vencimiento, `infinity`) y rechaza el borrado: la fila se reusa. La exportación por alcance exige un filtro por tabla: en `src/aplicacion/exportacion.ts` va como estado técnico (`TECNICAS`) con la condición `NADA` (no es de ningún suceso ni línea), como manda el patrón del candado `verificaciones_del_expediente`. Además de lo que indicaba la sesión principal, se tocaron `src/db/esquema.ts` (el tipo de la tabla) y `src/aplicacion/exportacion.ts` (el filtro): sin ellos fallaban los tests existentes de la exportación y del esquema. Ninguna PR abierta del módulo toca esos dos archivos en esas líneas.
+  - El cursor avanza, fuera de la transacción de la carga, con cada carga mirada (pendiente, con error, marcada o ya resuelta), y vuelve al principio (`null`) cuando la corrida llega al final sin llenar el lote; si la corta la señal, queda donde estaba. Con el lote por omisión (500) y menos candidatas, cada corrida vuelve al principio, como antes.
+  - Consecuencia aceptada: la carga en la que quedó el cursor se vuelve a mirar en la vuelta siguiente, no en la corrida que sigue (el test de inanición lo muestra con dos corridas al final).
+  - Tests nuevos en `src/aplicacion/conciliacionDeCargasDeEvidencia.test.ts`: la excepción en la segunda de tres cargas (trigger del test sobre la marca de su `carga_id`) y la inanición con `lote: 1` y dos cargas (el almacén lanza siempre para la primera). Los dos fallaban antes del cambio. Ningún assert existente cambió; el helper `conciliar` del test suma la opción `lote`.
+  - `docs/arquitectura.md`: el patrón nuevo (error aislado por registro y cursor entre corridas) con su ejemplo.
+  - Revisión: la sesión no tiene herramienta de subagentes, así que la revisión con el rol de `revisor-codigo` y `revisor-seguridad` la hizo el mismo agente sobre el diff; sin problemas críticos ni altos (detalle en la PR).
