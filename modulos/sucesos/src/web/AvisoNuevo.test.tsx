@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { GiroDeCarga, PieDeError } from "@crm/ui";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import AvisoNuevo from "./AvisoNuevo.tsx";
 import type { RamalesPorLinea } from "./modelo.ts";
@@ -435,6 +437,41 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
       expect(pie?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     }
   });
+
+  it("REQ-SUC-001: el pie de error de los controles propios es el `PieDeError` de @crm/ui, sin copia en el módulo (T1-332)", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await formulario();
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    const pie = document.getElementById("aviso-afectaViaPrincipal-error");
+    const mensaje = pie?.querySelector("span")?.textContent ?? "";
+    expect(mensaje.length).toBeGreaterThan(0);
+    expect(pie?.outerHTML).toBe(
+      renderToStaticMarkup(<PieDeError id="aviso-afectaViaPrincipal-error">{mensaje}</PieDeError>),
+    );
+    const via = screen.getByRole("group", { name: "¿Afecta la vía principal?" });
+    for (const radio of within(via).getAllByRole("radio")) {
+      expect(radio.getAttribute("aria-describedby")).toContain("aviso-afectaViaPrincipal-error");
+      expect(radio.getAttribute("aria-invalid")).toBe("true");
+    }
+  });
+  it("REQ-SUC-001: la ayuda de «Gravedad» y de «Vagones afectados» existe y es la que nombra su aria-describedby", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    const controles = [
+      screen.getByRole("combobox", { name: "Gravedad" }),
+      screen.getByRole("textbox", { name: "Vagones afectados y su posición" }),
+    ];
+    for (const control of controles) {
+      const idAyuda = `${control.id}-ayuda`;
+      expect((control.getAttribute("aria-describedby") ?? "").split(" ")).toContain(idAyuda);
+      const ayuda = document.getElementById(idAyuda);
+      expect(ayuda?.tagName).toBe("SMALL");
+      expect(ayuda?.className).toBe("campo__ayuda");
+      expect((ayuda?.textContent ?? "").trim().length).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {
@@ -605,6 +642,16 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
       expect(screen.getByRole("button", { name: "Reintentar" }).getAttribute("aria-busy")).toBeNull(),
     );
     expect(screen.getByRole("button", { name: "Reintentar" }).querySelector(".boton__giro")).toBeNull();
+  });
+
+  it("REQ-SUC-001: el giro de «Reintentar» es el `GiroDeCarga` de @crm/ui, sin copia del trazo en el módulo (T1-332)", async () => {
+    const usuario = userEvent.setup();
+    abrir(conPasos(() => json({}, 503), nunca));
+    const alerta = await registrarEInformar(usuario);
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    await usuario.click(boton);
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(boton.querySelector("svg.boton__giro")?.outerHTML).toBe(renderToStaticMarkup(<GiroDeCarga />));
   });
 
   it("REQ-SUC-001: el conflicto del 409 separa su mensaje de «Reintentar» con un espacio", async () => {

@@ -789,13 +789,6 @@
   transform: none;
 }
 
-/* El giro es `.boton__giro` de @crm/ui; como allí, se queda quieto si se pidió menos movimiento. */
-@media (prefers-reduced-motion: reduce) {
-  .sucesos-reintentar .boton__giro {
-    animation: none;
-  }
-}
-
 /* En el teléfono el estado va arriba del reloj y la exposición debajo, a todo el ancho. */
 @media (max-width: 639px) {
   .sucesos-tablero__suceso {
