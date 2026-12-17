@@ -1,0 +1,37 @@
+---
+id: T1-346
+titulo: Sucesos: la conciliación de cargas de evidencia aísla el error de cada carga y avanza con un cursor, así las que fallan o quedan pendientes no frenan a las demás
+etapa: 1
+modulo: modulos/sucesos
+estado: lista
+depende: []
+requisitos: [REQ-SUC-010]
+requiere_humano: false
+---
+
+## Objetivo
+
+Seguimiento de la revisión de la PR #358 (T1-334), 2026-12-16, y de la sesión de revisión sobre la PR #362. `conciliarCargasDeEvidencia` (`modulos/sucesos/src/aplicacion/conciliacionDeCargasDeEvidencia.ts:236-259`) recorre las candidatas una por transacción, pero no aísla el error de cada una. Hay dos problemas:
+
+- **Una excepción corta la corrida.** Si lanza algo fuera de la consulta al almacén, la excepción corta toda la corrida y las cargas que seguían no se miran. Puede lanzar `tomar` (`:121-133`), `tieneEvidencia` (`:177-179`) o `marcar` (`:143-175`: el insert de la marca o `auditar`). La falla del almacén no corta: `buscarEnElAlmacen` la devuelve como `{ tipo: "error" }` y `conciliarUna` (`:189-202`) deja la carga **`pendiente`, sin marca**, con un aviso en el log.
+- **Inanición.** Una carga sin marca, sea porque lanzó (la transacción vuelve atrás) o porque quedó `pendiente`, sigue siendo candidata. `candidatas()` (`:92-115`) ordena por `iniciada_en` e `id`, con `limit(lote)` y sin cota inferior, así que la devuelve primera en cada corrida. Con un almacén que falla siempre para unas claves, o una carga que lanza siempre, las mismas cargas ocupan el lote en todas las corridas y las de atrás nunca se concilian.
+
+## Criterio de aceptación
+
+- **Error aislado por carga.** Una excepción al conciliar una carga no corta la corrida. Se registra en el log del worker con el id de la carga y sin datos personales, la transacción de esa carga vuelve atrás y la corrida sigue con la siguiente. El resultado la informa aparte (por ejemplo `conError: string[]`), sin confundirla con `fallidas` (marcadas) ni con `pendientes` (sin marca por falla del almacén). La señal de corte (`deps.senal`) se sigue respetando entre cargas.
+- **Sin inanición, con cursor.** `candidatas()` toma una cota inferior `(iniciada_en, id)` y devuelve las cargas estrictamente posteriores. La corrida avanza el cursor con cada carga que mira, sea cual sea su desenlace (pendiente, con error o ya resuelta). El cursor se guarda entre corridas y vuelve al principio cuando una corrida llega al final sin llenar el lote. Así, las cargas que quedan pendientes o con error vuelven a mirarse en la vuelta siguiente, pero no ocupan el lote de las de atrás. Dónde se guarda el cursor (una tabla de una fila del módulo, con su migración, o el estado de la tarea del worker si `@crm/worker` lo ofrece) se anota en Notas, eligiendo lo más simple y reversible.
+- **Tests `REQ-SUC-010` nuevos en `src/aplicacion/conciliacionDeCargasDeEvidencia.test.ts`**, contra PostgreSQL real. Los dos fallan con el código de hoy:
+  - **Corte de la corrida.** Hay tres candidatas y la conciliación de la segunda lanza **fuera de la consulta al almacén**, por ejemplo con un trigger del test sobre `sucesos.conciliaciones_de_cargas_de_evidencia` que lanza para su `carga_id`, o con una falla de `auditar`. La primera y la tercera quedan conciliadas. La segunda queda sin marca y figura en el resultado como error.
+  - **Inanición.** Con `lote = N`, hay N+1 cargas. La primera en el orden queda siempre `pendiente` (un almacén que lanza solo para su clave). En corridas sucesivas, la última igual se concilia, y la primera sigue sin marca y se vuelve a mirar.
+- Sin cambiar asserts de tests existentes. Si alguno tuviera que cambiar, la tarea pasa a humana y se dice por qué. `pnpm verificar` en verde.
+
+## Fuentes
+
+- Revisión de la PR #358 (T1-334), 2026-12-16, hallazgo bajo; sesión de revisión sobre la PR #362 (T1-345), 2026-12-17, hallazgo medio sobre esta tarea (el estado tras una falla del almacén y el cursor).
+- Técnico 8.3.4 (conciliación de cargas), como T1-334.
+- Código leído en `origin/desarrollo` (`b7194b5`): `modulos/sucesos/src/aplicacion/conciliacionDeCargasDeEvidencia.ts` y su test; `modulos/sucesos/src/worker.ts`.
+
+## Notas
+
+- Creada el 2026-12-17 por [T1-345](T1-345-plan-seguimientos-de-las-pr-356-a-361.md).
+- **Automática:** la aplicación del módulo, tests nuevos y, si el cursor va en una tabla, una migración del módulo; sin cambiar asserts ni tocar otro módulo.
