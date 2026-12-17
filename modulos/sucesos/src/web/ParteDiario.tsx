@@ -120,7 +120,9 @@ export default function ParteDiario({ ahora, cliente = pedir }: Props) {
       </>
     );
   }
-  if (consulta.isError) {
+  // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+  // `isError` y conserva `data`. Mirar `isError` primero desmontaría lo que se ve, lo escrito y el foco (WCAG 2.4.3 y 3.2.2).
+  if (consulta.data === undefined) {
     return (
       <>
         <Encabezado titulo={TITULO} bajada={bajadaBase} extra={controles} />

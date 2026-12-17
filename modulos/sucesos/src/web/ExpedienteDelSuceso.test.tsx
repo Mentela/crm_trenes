@@ -16,7 +16,15 @@ import type {
   PedidosDelSuceso,
   VerificacionDelExpediente,
 } from "./expediente.ts";
-import { json, montar, nunca, type Pedido, type Responder } from "./pruebas.test-utils.tsx";
+import {
+  conRutasQueFallan,
+  json,
+  montar,
+  nunca,
+  type Pedido,
+  type Responder,
+  refetchFallido,
+} from "./pruebas.test-utils.tsx";
 
 /** 09:00 del 28/11 en la hora oficial. */
 const AHORA = new Date("2026-11-28T12:00:00Z");
@@ -909,5 +917,24 @@ describe("expediente del suceso: evidencias de a páginas y progreso anunciado (
 
     segunda.soltar(json(verificacion()));
     await waitFor(() => expect(progreso?.textContent).toBe(""));
+  });
+});
+
+describe("expediente del suceso: un refetch fallido no desmonta lo que se ve (T1-341)", () => {
+  it("REQ-SUC-010: con el expediente a la vista, si falla volver a pedir el suceso, siguen las evidencias y el foco", async () => {
+    const red = conRutasQueFallan(responder());
+    const { consultas } = abrir(red.responder);
+    const encabezado = await titulo();
+    const tabla = await within(region("Evidencias")).findByRole("table", { name: "Evidencias preservadas" });
+    // La tabla se desplaza dentro de su sección, que entra en el orden del teclado.
+    const desplazable = tabla.closest("section") as HTMLElement;
+    desplazable.focus();
+    expect(document.activeElement).toBe(desplazable);
+    red.romper(BASE);
+    await refetchFallido(consultas, ["sucesos", "suc_1"]);
+    expect(screen.queryByText("No pudimos traer el suceso")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Expediente LB-2026-0007" })).toBe(encabezado);
+    expect(within(region("Evidencias")).getByRole("table", { name: "Evidencias preservadas" })).toBe(tabla);
+    expect(document.activeElement).toBe(desplazable);
   });
 });

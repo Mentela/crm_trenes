@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import AvisoNuevo from "./AvisoNuevo.tsx";
@@ -699,5 +699,83 @@ describe("aviso nuevo: la confirmación lleva al detalle del suceso (T1-159)", (
     await screen.findByText(/La ubicación cae fuera de la concesión/);
     const resultado = screen.getByRole("region", { name: "Suceso registrado" });
     expect(enlaceAlDetalle(resultado).getAttribute("href")).toBe("/modulos/sucesos/suc-1");
+  });
+});
+
+describe("aviso nuevo: un refetch fallido de los ramales no desmonta lo que hay (T1-341)", () => {
+  /** Los ramales responden bien hasta que el test los hace fallar; las escrituras, lo que diga `escribir`. */
+  function conRedQueFalla(escribir: Responder) {
+    let fallar = false;
+    const responder: Responder = (pedido) => {
+      if (pedido.ruta !== "/api/red/ramales") return escribir(pedido);
+      return fallar ? json({ title: "Error interno" }, 503) : json(RED);
+    };
+    return { responder, romper: () => (fallar = true) };
+  }
+
+  /** Vuelve a pedir los ramales (como al volver a la ventana con la consulta vieja) y espera a que falle. */
+  async function refetchFallido(consultas: ReturnType<typeof abrir>["consultas"], pedidos: Pedido[]) {
+    const antes = pedidos.filter((p) => p.ruta === "/api/red/ramales").length;
+    await act(async () => {
+      await consultas.invalidateQueries({ queryKey: ["red", "ramales"] });
+      // TanStack Query avisa a los componentes en una tarea aparte (notifyManager): se le da tiempo a que lo haga.
+      await new Promise((listo) => setTimeout(listo, 20));
+    });
+    expect(pedidos.filter((p) => p.ruta === "/api/red/ramales")).toHaveLength(antes + 1);
+    expect(consultas.getQueryState(["red", "ramales"])?.status).toBe("error");
+  }
+
+  it("REQ-SUC-001: con el resultado a la vista, un refetch fallido de los ramales no lo desmonta ni mueve el foco (WCAG 3.2.2)", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueFalla(() => json(suceso(), 201));
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const titulo = await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    expect(document.activeElement).toBe(titulo);
+    red.romper();
+    await refetchFallido(consultas, pedidos);
+    expect(screen.queryByText("No pudimos traer los ramales")).toBeNull();
+    const resultado = screen.getByRole("region", { name: "Suceso registrado" });
+    expect(within(resultado).getByText("LB-2026-0007")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Suceso registrado" })).toBe(titulo);
+    expect(document.activeElement).toBe(titulo);
+  });
+
+  it("REQ-SUC-001: con «Reintentar» del informe a la vista, un refetch fallido de los ramales lo deja y conserva el foco", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueFalla((pedido) =>
+      pedido.ruta.endsWith("/informar") ? json({ title: "Otra persona lo cambió" }, 409) : json(suceso(), 201),
+    );
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    const alerta = await screen.findByRole("alert");
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    boton.focus();
+    red.romper();
+    await refetchFallido(consultas, pedidos);
+    expect(screen.queryByText("No pudimos traer los ramales")).toBeNull();
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(alerta.textContent).toContain("Quedó registrado con el número LB-2026-0007");
+    expect(within(alerta).getByRole("button", { name: "Reintentar" })).toBe(boton);
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-001: con el formulario a medio llenar, un refetch fallido de los ramales no borra lo escrito", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueFalla(() => json(suceso(), 201));
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    const km = screen.getByRole("textbox", { name: "Km" });
+    km.focus();
+    red.romper();
+    await refetchFallido(consultas, pedidos);
+    expect(screen.queryByText("No pudimos traer los ramales")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Km" })).toBe(km);
+    expect((km as HTMLInputElement).value).toBe("12,4");
+    expect((screen.getByRole("combobox", { name: "Ramal" }) as HTMLSelectElement).value).toBe("c3");
+    expect(document.activeElement).toBe(km);
   });
 });
