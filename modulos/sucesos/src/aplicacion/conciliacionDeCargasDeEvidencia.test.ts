@@ -61,13 +61,14 @@ const almacenDeLaConciliacion = (): AlmacenS3 => ({
 /** Una corrida con su reloj `ms` después de `HOY` (por omisión, pasada la antigüedad mínima). */
 const conciliar = (
   ms = ANTIGUEDAD_MINIMA_DE_UNA_CARGA_MS + MINUTO,
-  extra: { log?: { warn: (...a: unknown[]) => void }; db?: Kysely<TablasDeSucesos> } = {},
+  extra: { log?: { warn: (...a: unknown[]) => void }; db?: Kysely<TablasDeSucesos>; lote?: number } = {},
 ) =>
   conciliarCargasDeEvidencia({
     db: extra.db ?? entorno.db,
     almacen: almacenDeLaConciliacion(),
     reloj: relojFijo(desde(ms)),
     ...(extra.log ? { log: extra.log } : {}),
+    ...(extra.lote ? { lote: extra.lote } : {}),
   });
 
 async function suceso(usuario: Usuario) {
@@ -551,6 +552,128 @@ describe("conciliación de las cargas de evidencia sin evidencia (T1-334)", () =
       expect(await marcas(e.id)).toMatchObject([{ estado: e.estado }]);
       expect(await auditados(e.id)).toHaveLength(1);
     }
+  });
+
+  it("REQ-SUC-010: una excepción al conciliar una carga (fuera de la consulta al almacén) no corta la corrida: esa carga vuelve atrás sin marca, figura como error y las demás se concilian", async () => {
+    const usuario = concesionarioDe("emp-con-excepcion");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-3 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "cortada", desde(-2 * MINUTO));
+    const tercera = await cargarCon(usuario, id, "cortada", desde(-MINUTO));
+    // La marca de la segunda no entra: el insert lanza después de consultar el almacén, dentro de su transacción.
+    await entorno.base.pool.query(`
+      create function sucesos.falla_de_prueba_t1_346() returns trigger language plpgsql as $$
+      begin
+        if new.carga_id = '${segunda.id}' then raise exception 'falla de prueba al marcar'; end if;
+        return new;
+      end $$;
+      create trigger falla_de_prueba_t1_346 before insert on sucesos.conciliaciones_de_cargas_de_evidencia
+        for each row execute function sucesos.falla_de_prueba_t1_346();`);
+    const avisos: unknown[][] = [];
+    let resultado: ResultadoDeLaConciliacionDeCargas;
+    try {
+      resultado = await conciliar(undefined, { log: { warn: (...a) => avisos.push(a) } });
+    } finally {
+      await entorno.base.pool.query(`
+        drop trigger falla_de_prueba_t1_346 on sucesos.conciliaciones_de_cargas_de_evidencia;
+        drop function sucesos.falla_de_prueba_t1_346();`);
+    }
+    expect(resultado.fallidas).toContain(primera.id);
+    expect(resultado.huerfanas).toContain(tercera.id);
+    expect(resultado.conError).toEqual([segunda.id]);
+    expect(todas(resultado)).not.toContain(segunda.id);
+    expect(await marcas(primera.id)).toMatchObject([{ estado: "fallida" }]);
+    expect(await marcas(tercera.id)).toMatchObject([{ estado: "huerfana" }]);
+    expect(await marcas(segunda.id)).toEqual([]);
+    expect(await auditados(segunda.id)).toEqual([]);
+    // Un aviso en el log con el id de la carga, sin su clave ni el contenido.
+    const texto = JSON.stringify(avisos);
+    expect(texto).toContain(segunda.id);
+    expect(texto).not.toContain(segunda.clave);
+    // Sin la falla, la próxima corrida la concilia.
+    expect((await conciliar()).huerfanas).toEqual([segunda.id]);
+  });
+
+  it("REQ-SUC-010: una carga que queda siempre pendiente no frena a las de atrás: la corrida avanza con un cursor y la pendiente se vuelve a mirar en la vuelta siguiente", async () => {
+    // Sin cargas de los tests anteriores por conciliar: el cursor vuelve al principio.
+    const previa = await conciliar();
+    expect(previa.pendientes).toEqual([]);
+    expect(previa.conError).toEqual([]);
+    const usuario = concesionarioDe("emp-con-inanicion");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "cortada", desde(-2 * MINUTO));
+    const ultima = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    // Con lote = 1 hay 2 cargas; el almacén falla siempre para la clave de la primera.
+    fallanAlConsultar.add(primera.clave);
+    consultadas.length = 0;
+    const corridas: ResultadoDeLaConciliacionDeCargas[] = [];
+    try {
+      for (let n = 0; n < 4; n++) corridas.push(await conciliar(undefined, { lote: 1 }));
+    } finally {
+      fallanAlConsultar.clear();
+    }
+    // La última igual se concilia, aunque la primera ocupa el lote cada vez que se la mira.
+    expect(corridas.flatMap((r) => r.fallidas)).toEqual([ultima.id]);
+    expect(await marcas(ultima.id)).toMatchObject([{ estado: "fallida", motivo: "archivo-ausente" }]);
+    // La primera sigue sin marca y se vuelve a mirar en la vuelta siguiente.
+    expect(await marcas(primera.id)).toEqual([]);
+    expect(corridas.flatMap((r) => r.pendientes)).toEqual([primera.id, primera.id]);
+    expect(consultadas.filter((c) => c === primera.clave)).toHaveLength(2);
+    // Cuando el almacén responde, se concilia en la vuelta siguiente (la cuarta corrida dejó el cursor en ella).
+    const despues = [await conciliar(), await conciliar()];
+    expect(despues.flatMap((r) => r.huerfanas)).toEqual([primera.id]);
+  });
+
+  it("REQ-SUC-010: la cota del cursor es escalar y entra en el índice por hora como condición de índice: la corrida no recorre las cargas anteriores al cursor", async () => {
+    // Sin cargas de los tests anteriores por conciliar: el cursor vuelve al principio.
+    await conciliar();
+    const usuario = concesionarioDe("emp-con-cota");
+    const id = await suceso(usuario);
+    await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    // Con lote = 1 la corrida deja el cursor en la primera.
+    await conciliar(undefined, { lote: 1 });
+    // La corrida siguiente, con un db que anota cada consulta compilada.
+    const consultas: { sql: string; parameters: readonly unknown[] }[] = [];
+    const ejecutor = entorno.db.getExecutor();
+    const anotador: Parameters<Kysely<TablasDeSucesos>["withPlugin"]>[0] = {
+      transformQuery(args) {
+        consultas.push(ejecutor.compileQuery(args.node, args.queryId));
+        return args.node;
+      },
+      transformResult: async (args) => args.result,
+    };
+    await conciliar(undefined, { lote: 1, db: entorno.db.withPlugin(anotador) });
+    const lista = consultas.find((q) => q.sql.includes('order by "c"."iniciada_en"'));
+    expect(lista, "la consulta de las candidatas").toBeDefined();
+    // El plan, sin seq scan ni sort (con pocas filas el planificador elegiría cualquiera), para que recorra el índice
+    // por hora y se vea si puede arrancar en el cursor.
+    const cliente = await entorno.base.pool.connect();
+    let plan: unknown;
+    try {
+      await cliente.query("begin");
+      await cliente.query("set local enable_seqscan = off");
+      await cliente.query("set local enable_bitmapscan = off");
+      await cliente.query("set local enable_sort = off");
+      const { rows } = await cliente.query(`explain (format json) ${lista?.sql}`, [...(lista?.parameters ?? [])]);
+      plan = rows[0]["QUERY PLAN"];
+    } finally {
+      await cliente.query("rollback");
+      cliente.release();
+    }
+    type Nodo = { "Relation Name"?: string; Alias?: string; "Index Name"?: string; "Index Cond"?: string };
+    const nodos: Nodo[] = [];
+    const recorrer = (n: unknown): void => {
+      if (Array.isArray(n)) n.forEach(recorrer);
+      else if (n && typeof n === "object") {
+        nodos.push(n as Nodo);
+        Object.values(n).forEach(recorrer);
+      }
+    };
+    recorrer(plan);
+    const delRecorrido = nodos.find((n) => n["Relation Name"] === "cargas_de_evidencia" && n.Alias === "c");
+    expect(delRecorrido?.["Index Name"]).toBe("cargas_de_evidencia_por_hora");
+    expect(delRecorrido?.["Index Cond"]).toMatch(/ROW\((c\.)?iniciada_en, (c\.)?id\) >/);
   });
 
   it("REQ-SUC-010: la tarea programada exige un almacén con consultar y corre fuera de la hora en punto en la hora de Buenos Aires", async () => {
