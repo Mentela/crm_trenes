@@ -52,6 +52,7 @@ import {
   gravedadesDe,
   horaLocalOficial,
   noAplicaDe,
+  nombreDelRamal,
   ORDEN_DE_CAMPOS,
   type RamalesPorLinea,
   subtiposDe,
@@ -282,7 +283,14 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
   };
 
   if (registro) {
-    return <Resultado registro={registro} alReintentar={() => void reintentarInforme()} alCargarOtro={otro} />;
+    return (
+      <Resultado
+        registro={registro}
+        lineas={lineas}
+        alReintentar={() => void reintentarInforme()}
+        alCargarOtro={otro}
+      />
+    );
   }
 
   const linea = lineas.find((l) => l.codigo === datos.linea);
@@ -673,10 +681,12 @@ function EstadoDelDatoInsignia({ estado }: { estado: EstadoDelDato }) {
 
 function Resultado({
   registro,
+  lineas,
   alReintentar,
   alCargarOtro,
 }: {
   registro: Registro;
+  lineas: Lineas;
   alReintentar: () => void;
   alCargarOtro: () => void;
 }) {
@@ -707,7 +717,7 @@ function Resultado({
         <div>
           <dt>Ubicación</dt>
           <dd>
-            Ramal {suceso.ramal}, km <span className="mono">{formatearKm(suceso.km)}</span>
+            {nombreDelRamal(lineas, suceso.ramal)}, km <span className="mono">{formatearKm(suceso.km)}</span>
           </dd>
         </div>
         <div>
