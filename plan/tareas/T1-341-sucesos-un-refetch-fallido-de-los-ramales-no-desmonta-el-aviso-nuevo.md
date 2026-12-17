@@ -3,7 +3,7 @@ id: T1-341
 titulo: Sucesos: un refetch fallido de los ramales no desmonta el aviso nuevo ni pierde su resultado
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-131]
 requisitos: [REQ-SUC-001]
 requiere_humano: false
@@ -31,3 +31,8 @@ Seguimiento de la revisión de la PR #347 (T1-131, todavía sin integrar), halla
 - Creada el 2026-12-16 por [T1-339](T1-339-plan-seguimientos-de-las-pr-341-a-353.md).
 - **Automática:** un componente del módulo y un test nuevo, sin cambiar asserts. Depende de [T1-131](T1-131-sucesos-aviso-con-el-nombre-del-ramal.md) (automática), cuya PR #347 toca el mismo archivo y todavía no se integró.
 - [T1-327](T1-327-sucesos-aviso-nuevo-alta-sin-confirmar-ahora-con-nombre-reintento-tras-409-y-un-solo-anuncio.md) y [T1-332](T1-332-sucesos-el-aviso-nuevo-usa-el-pie-de-error-y-el-giro-de-carga-de-crm-ui.md) también tocan `AvisoNuevo.tsx`: conviene tomarlas en serie.
+- **Plan (2026-12-17):** tamaño chico. (1) Test de componente que reproduce: con datos previos, invalidar la consulta `["red", "ramales"]` con la red rota y comprobar que el resultado, «Reintentar» y el foco siguen; (2) en `AvisoNuevo` elegir la rama de error por la falta de `data` y no por `isError`; (3) `pnpm verificar` y e2e de sucesos.
+- **Hecho:** `AvisoNuevo.tsx` muestra `EstadoError` solo si la consulta de ramales no tiene `data` (`ramales.data === undefined` tras descartar `isPending`), con el porqué en un comentario. Con datos de una lectura anterior y un refetch fallido se sigue mostrando el formulario o el resultado con esos ramales; no se agregó un aviso de la falla (el criterio lo deja opcional) para no cambiar el contexto (WCAG 3.2.2).
+- **Tests nuevos (`src/web/AvisoNuevo.test.tsx`, bloque «T1-341»), los tres `REQ-SUC-001`:** el resultado registrado sigue con su número y el foco en su título; el «Reintentar» del informe tras un 409 sigue (mismo nodo) con el foco; el formulario a medio llenar conserva lo escrito y el foco en el km. Los tres fallaban con el código anterior (`expected <p class="estado__titulo"> to be null`). El refetch se provoca con `invalidateQueries` y se espera una tarea aparte porque el `notifyManager` de TanStack Query avisa a los componentes con `setTimeout`. No se cambió ningún assert existente; «si la red no responde, lo dice y deja reintentar» pasa igual.
+- **Fuera de alcance (anotado, no hecho):** si el refetch responde bien pero con `lineas: []`, la pantalla pasa a `EstadoVacio` y desmonta el resultado; es una respuesta válida de la API (alcance revocado) y no lo pide esta tarea.
+- **Revisión:** sin herramienta de subagentes en esta sesión, la revisión con el rol `revisor-codigo` y `revisor-ui` se hizo en el mismo contexto, contra este criterio; sin problemas confirmados.
