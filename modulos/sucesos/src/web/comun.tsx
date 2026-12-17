@@ -2,7 +2,7 @@
 // formulario que @crm/ui todavía no tiene (selección, texto largo, sí o no y casilla), con la forma de `Campo`: etiqueta
 // asociada, ayuda y error ligados con `aria-describedby`. Usan los tokens de @crm/ui; el encabezado repite las clases
 // del de la web (`encabezado`), que estila el shell.
-import { useAlcance } from "@crm/ui";
+import { PieDeError, useAlcance } from "@crm/ui";
 import {
   type InputHTMLAttributes,
   type ReactNode,
@@ -45,48 +45,6 @@ function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: strin
   const idAyuda = ayuda ? `${idCampo}-ayuda` : undefined;
   const idError = error ? `${idCampo}-error` : undefined;
   return { idCampo, idAyuda, idError, describe: [idAyuda, idError].filter(Boolean).join(" ") || undefined };
-}
-
-/**
- * El ícono del pie de error de `Campo` (`CircleAlert` de Lucide), dibujado acá porque @crm/ui no exporta el pie y el
- * módulo no depende de Lucide: el error no se distingue solo por el color (WCAG 1.4.1). Decorativo: el texto lo dice.
- */
-function IconoDeError() {
-  return (
-    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 8v4M12 16h.01" />
-    </svg>
-  );
-}
-
-/** El pie de un campo como el de `Campo` de @crm/ui: la ayuda y, si hay, el error con su ícono. */
-function PieDeCampo({
-  ayuda,
-  error,
-  idAyuda,
-  idError,
-}: {
-  ayuda?: ReactNode;
-  error?: string;
-  idAyuda?: string;
-  idError?: string;
-}) {
-  return (
-    <>
-      {ayuda && (
-        <small className="campo__ayuda" id={idAyuda}>
-          {ayuda}
-        </small>
-      )}
-      {error && (
-        <p className="campo__error" id={idError}>
-          <IconoDeError />
-          <span>{error}</span>
-        </p>
-      )}
-    </>
-  );
 }
 
 const clasesDeCampo = (error?: string, extra?: string) =>
@@ -132,7 +90,12 @@ export function CampoDeSeleccion({
           </option>
         ))}
       </select>
-      <PieDeCampo ayuda={ayuda} error={error} idAyuda={d.idAyuda} idError={d.idError} />
+      {ayuda && (
+        <small className="campo__ayuda" id={d.idAyuda}>
+          {ayuda}
+        </small>
+      )}
+      {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
     </div>
   );
 }
@@ -158,7 +121,12 @@ export function CampoDeTextoLargo({ etiqueta, ayuda, error, id, className, ...re
         aria-invalid={error ? true : undefined}
         aria-describedby={d.describe}
       />
-      <PieDeCampo ayuda={ayuda} error={error} idAyuda={d.idAyuda} idError={d.idError} />
+      {ayuda && (
+        <small className="campo__ayuda" id={d.idAyuda}>
+          {ayuda}
+        </small>
+      )}
+      {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
     </div>
   );
 }
@@ -202,7 +170,7 @@ export function CampoSiNo({ etiqueta, name, valor, alCambiar, error, id }: Props
           </label>
         ))}
       </div>
-      <PieDeCampo error={error} idError={d.idError} />
+      {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
     </fieldset>
   );
 }
