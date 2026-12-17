@@ -392,6 +392,71 @@ describe("proveedorDeAnclajes: las cachés (ADR 0021, punto 6)", () => {
     expect(llamadas.n).toBe(2);
   });
 
+  // T1-343 (revisión de la #341): al vencer el plazo, el proveedor rechazaba pero la lectura de S3 seguía corriendo
+  // porque `leer` no recibía ninguna señal que la cortara.
+  it("REQ-PLA-003: vencido su plazo propio, el proveedor aborta la señal que le pasó a leer y rechaza con anclajes no disponibles (almacén)", async () => {
+    const recibidas: AbortSignal[] = [];
+    const leer = (signal: AbortSignal) => {
+      recibidas.push(signal);
+      return new Promise<LecturaDeAnclajes>(() => {});
+    };
+    const proveedor = proveedorDeAnclajes(leer, { plazoMs: 20 });
+    const error = await rechazo(proveedor());
+    expect(error).toBeInstanceOf(AnclajesNoDisponibles);
+    expect((error as AnclajesNoDisponibles).causa).toBe("almacen");
+    expect(recibidas).toHaveLength(1);
+    const [senal] = recibidas as [AbortSignal];
+    expect(senal.aborted).toBe(true);
+    // El motivo de la señal es la misma falla con la que rechaza el proveedor: el cliente S3 la ve en su log.
+    expect(senal.reason).toBe(error);
+  });
+
+  it("REQ-PLA-003: dos pedidos a la vez comparten una sola lectura con una sola señal, y vencido el plazo ambos fallan igual", async () => {
+    const recibidas: AbortSignal[] = [];
+    const leer = (signal: AbortSignal) => {
+      recibidas.push(signal);
+      return new Promise<LecturaDeAnclajes>(() => {});
+    };
+    const proveedor = proveedorDeAnclajes(leer, { plazoMs: 20 });
+    const [a, b] = await Promise.all([rechazo(proveedor()), rechazo(proveedor())]);
+    expect(recibidas).toHaveLength(1);
+    expect(recibidas[0]?.aborted).toBe(true);
+    expect(a).toBeInstanceOf(AnclajesNoDisponibles);
+    expect(b).toBe(a);
+  });
+
+  it("REQ-PLA-003: una lectura que termina a tiempo no ve su señal abortada, ni después de vencido el plazo", async () => {
+    const recibidas: AbortSignal[] = [];
+    const leer = async (signal: AbortSignal) => {
+      recibidas.push(signal);
+      return lecturaBuena;
+    };
+    const proveedor = proveedorDeAnclajes(leer, { plazoMs: 20 });
+    expect(await proveedor()).toBe(lecturaBuena);
+    await new Promise((resolver) => setTimeout(resolver, 40));
+    expect(recibidas).toHaveLength(1);
+    expect(recibidas[0]?.aborted).toBe(false);
+  });
+
+  it("REQ-PLA-003: lo que leer entregue después de abortada su señal se ignora y la caché negativa no cambia", async () => {
+    let reloj = 0;
+    let entregar: (lectura: LecturaDeAnclajes) => void = () => {};
+    const llamadas = { n: 0 };
+    const leer = (_signal: AbortSignal) => {
+      llamadas.n++;
+      return new Promise<LecturaDeAnclajes>((resolver) => {
+        entregar = resolver;
+      });
+    };
+    const proveedor = proveedorDeAnclajes(leer, { plazoMs: 20, cacheNegativaMs: 5_000, reloj: () => reloj });
+    const primera = await rechazo(proveedor());
+    entregar(lecturaBuena);
+    await new Promise((resolver) => setTimeout(resolver, 0));
+    reloj = 4_999;
+    await expect(proveedor()).rejects.toBe(primera);
+    expect(llamadas.n).toBe(1);
+  });
+
   it("REQ-PLA-003: el plazo propio del proveedor es un número de milisegundos positivo y no mayor que el período", () => {
     const { leer } = leerCon([lecturaBuena]);
     expect(() => proveedorDeAnclajes(leer, { plazoMs: 0 })).toThrow(/plazoMs/);

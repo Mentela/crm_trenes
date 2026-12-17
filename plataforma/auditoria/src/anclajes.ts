@@ -261,15 +261,16 @@ function plazoDeCache(nombre: string, valor: number, maximo: number, minimo = 0)
 
 /**
  * Arma el proveedor perezoso de anclajes de `verificarParaTerceros` (ADR 0021, punto 6) sobre `leer` (en la
- * composición, `() => leerAnclajes(almacen, { signal: AbortSignal.timeout(plazo) })`). Guarda la lectura buena hasta
- * `cachePositivaMs` y la descarta ante cualquier error; una falla se recuerda `cacheNegativaMs` y en ese plazo el
- * proveedor relanza la misma falla sin volver a leer. Guarda la lectura con su `LastModified`, nunca la conclusión
- * «al día»: la frescura la evalúa `verificarParaTerceros` en cada llamada. No lee la base. Lecturas pedidas a la vez
- * comparten la que está en curso, que nunca dura más que `plazoMs`: vencido, todas fallan con anclajes no
- * disponibles (almacén) y la falla entra a la caché negativa, aunque `leer` siga colgada.
+ * composición, `(signal) => leerAnclajes(almacen, { signal })`). Guarda la lectura buena hasta `cachePositivaMs` y la
+ * descarta ante cualquier error; una falla se recuerda `cacheNegativaMs` y en ese plazo el proveedor relanza la misma
+ * falla sin volver a leer. Guarda la lectura con su `LastModified`, nunca la conclusión «al día»: la frescura la evalúa
+ * `verificarParaTerceros` en cada llamada. No lee la base. Lecturas pedidas a la vez comparten la que está en curso, con
+ * una sola señal, que nunca dura más que `plazoMs`: vencido, el proveedor aborta esa señal (con la misma falla como
+ * motivo) para que el cliente S3 corte la lectura, y todos los pedidos fallan con anclajes no disponibles (almacén); la
+ * falla entra a la caché negativa y lo que `leer` entregue después se ignora.
  */
 export function proveedorDeAnclajes(
-  leer: () => Promise<LecturaDeAnclajes>,
+  leer: (signal: AbortSignal) => Promise<LecturaDeAnclajes>,
   opciones: OpcionesDelProveedorDeAnclajes = {},
 ): () => Promise<LecturaDeAnclajes> {
   const negativa = plazoDeCache(
@@ -300,14 +301,18 @@ export function proveedorDeAnclajes(
     // T1-308: `leer` compite con un plazo propio. Si `leer` nunca se resolviera (sin signal, o un cliente que no la
     // respeta), `enCurso` quedaría colgada para siempre y ningún pedido llegaría al 503. Lo que `leer` entregue
     // después del plazo se ignora.
+    // T1-343: una señal por lectura (la comparten los pedidos simultáneos). Al vencer el plazo se aborta, para que la
+    // lectura de S3 no siga corriendo hasta que el cliente la corte (ADR 0021, punto 5).
+    const controlador = new AbortController();
     let temporizador: ReturnType<typeof setTimeout> | undefined;
     const vencida = new Promise<never>((_, rechazar) => {
-      temporizador = setTimeout(
-        () => rechazar(new AnclajesNoDisponibles("almacen", `la lectura no respondió en ${plazo} ms`)),
-        plazo,
-      );
+      temporizador = setTimeout(() => {
+        const error = new AnclajesNoDisponibles("almacen", `la lectura no respondió en ${plazo} ms`);
+        rechazar(error);
+        controlador.abort(error);
+      }, plazo);
     });
-    const esta = Promise.race([Promise.resolve().then(() => leer()), vencida])
+    const esta = Promise.race([Promise.resolve().then(() => leer(controlador.signal)), vencida])
       .then(
         (lectura) => {
           guardada = { lectura, hasta: reloj() + positiva };
