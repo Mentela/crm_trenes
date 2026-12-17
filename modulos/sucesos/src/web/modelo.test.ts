@@ -14,6 +14,7 @@ import {
   horaLegible,
   horaLocalOficial,
   instanteOficial,
+  nombreDelRamal,
   subtiposDe,
   validarAviso,
 } from "./modelo.ts";
@@ -224,5 +225,29 @@ describe("reintento seguro del paso a informado (T1-105)", () => {
     expect(despuesDeReleer(visto, { version: 2, estado: "informado" })).toBe("informado");
     expect(despuesDeReleer(visto, { version: 2, estado: "registrado" })).toBe("cambio");
     expect(despuesDeReleer(visto, { version: 1, estado: "registrado" })).toBe("informar");
+  });
+});
+
+describe("nombre del ramal en el resultado del aviso (T1-131)", () => {
+  const lineas = [
+    { codigo: "belgrano", nombre: "Belgrano", ramales: [{ id: "c3", nombre: "C3" }] },
+    { codigo: "urquiza", nombre: "Urquiza", ramales: [{ id: "u1", nombre: "Ramal U1" }] },
+  ];
+
+  it("REQ-SUC-001: muestra el nombre del ramal del catálogo, no su id", () => {
+    expect(nombreDelRamal(lineas, "c3")).toBe("Ramal C3");
+  });
+
+  it("REQ-SUC-001: no repite «Ramal» si el nombre del catálogo ya lo trae", () => {
+    expect(nombreDelRamal(lineas, "u1")).toBe("Ramal U1");
+  });
+
+  it("REQ-SUC-001: si el ramal no está en el catálogo, muestra el id con una aclaración", () => {
+    expect(nombreDelRamal(lineas, "x9")).toBe("Ramal con id x9 (no figura entre los ramales de tu alcance)");
+  });
+
+  it("REQ-SUC-001: un nombre que empieza con «Ramal» sin ser esa palabra (Ramallo) lleva «Ramal» adelante", () => {
+    const conRamallo = [{ codigo: "mitre", nombre: "Mitre", ramales: [{ id: "r1", nombre: "Ramallo" }] }];
+    expect(nombreDelRamal(conRamallo, "r1")).toBe("Ramal Ramallo");
   });
 });

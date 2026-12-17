@@ -639,6 +639,28 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
   });
 });
 
+describe("aviso nuevo: el resultado nombra el ramal (T1-131)", () => {
+  it("REQ-SUC-001: el resultado muestra la ubicación con el nombre del ramal del catálogo y no con su id", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    const ubicacion = within(resultado).getByText("Ubicación").nextElementSibling;
+    expect(ubicacion?.textContent).toBe("Ramal C3, km 12,400");
+  });
+
+  it("REQ-SUC-001: si el ramal del suceso no está en el catálogo, muestra su id con una aclaración", async () => {
+    const usuario = userEvent.setup();
+    abrir(conRed(() => json(suceso({ ramal: "x9" }), 201)));
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    const ubicacion = within(resultado).getByText("Ubicación").nextElementSibling;
+    expect(ubicacion?.textContent).toBe("Ramal con id x9 (no figura entre los ramales de tu alcance), km 12,400");
+  });
+});
+
 describe("aviso nuevo: la confirmación lleva al detalle del suceso (T1-159)", () => {
   const enlaceAlDetalle = (resultado: HTMLElement) =>
     within(resultado).getByRole("link", { name: "Ver el detalle del suceso" });
