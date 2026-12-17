@@ -24,7 +24,7 @@ Fijar del lado del consumidor el contrato de la emisión transaccional de `@crm/
 ## Fuentes
 
 - Revisión de la PR #158 (T1-34), 2026-11-30; revisión de la PR #162.
-- REQ-SUC-034; [ADR 0012](../../docs/adr/0012-contrato-de-eventos-y-designaciones.md) §1 (contrato fijado por el consumidor, aplicado por analogía como en T1-113 y T1-112).
+- REQ-SUC-034; [ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md) §1 (contrato fijado por el consumidor, aplicado por analogía como en T1-113 y T1-112).
 
 ## Notas
 
@@ -42,3 +42,4 @@ Fijar del lado del consumidor el contrato de la emisión transaccional de `@crm/
   - Test de una falla en la transacción de `emitir` después de `alRegistrar`: no queda informe, auditoría ni evento (detecta publicar en una transacción propia; mutación M5 comprobada).
   - Respaldo con el `@crm/informes` real: `emitirConRegistro` corre `alRegistrar` una sola vez por informe con la fila de `sucesos.informes_registrados` (migración 0023, con empresa, línea y `conservar_hasta`, sin borrado; la exportación del módulo la filtra como registro de la línea), y en el respaldo también con `nuevo: false`: si auditar o publicar falla después de registrar, la reemisión del mismo corte lo completa una vez. Firma nueva: `emitirConRegistro({ db, conservarHasta }, informes, entrada, alRegistrar)`. Los informes emitidos antes de 0023 se auditarían otra vez si se reemiten (no se completa desde `auditoria`, que es de otro esquema).
   - Test de que la CNRT (lee la línea, no escribe) recibe 403 al emitir, sin registrar, auditar ni publicar (detecta bajar la guarda a «leer»; mutación M7 comprobada).
+- Ajustada por T1-339 (2026-12-16, revisión de la PR #350): el enlace de «Fuentes» al ADR 0012 pasa al archivo real (`0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md`). Y la sugerencia de arriba para T1-143 (tipar la `trx` como `Transaction<unknown>`) no compila: Kysely es invariante en el esquema y sucesos la tipa `Transaction<TablasDeSucesos>`; hace falta `Transaction<any>` con `biome-ignore lint/suspicious/noExplicitAny`, como lo dejó escrito [T1-143](T1-143-informes-emitir-en-la-transaccion-del-llamador.md) en sus Notas.
