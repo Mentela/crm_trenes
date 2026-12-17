@@ -455,6 +455,23 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
       expect(radio.getAttribute("aria-invalid")).toBe("true");
     }
   });
+  it("REQ-SUC-001: la ayuda de «Gravedad» y de «Vagones afectados» existe y es la que nombra su aria-describedby", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    const controles = [
+      screen.getByRole("combobox", { name: "Gravedad" }),
+      screen.getByRole("textbox", { name: "Vagones afectados y su posición" }),
+    ];
+    for (const control of controles) {
+      const idAyuda = `${control.id}-ayuda`;
+      expect((control.getAttribute("aria-describedby") ?? "").split(" ")).toContain(idAyuda);
+      const ayuda = document.getElementById(idAyuda);
+      expect(ayuda?.tagName).toBe("SMALL");
+      expect(ayuda?.className).toBe("campo__ayuda");
+      expect((ayuda?.textContent ?? "").trim().length).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {

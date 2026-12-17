@@ -47,6 +47,15 @@ function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: strin
   return { idCampo, idAyuda, idError, describe: [idAyuda, idError].filter(Boolean).join(" ") || undefined };
 }
 
+/** El pie de ayuda, como el de `Campo` de @crm/ui: un solo lugar para el id que nombra `aria-describedby`. */
+function PieDeAyuda({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <small className="campo__ayuda" id={id}>
+      {children}
+    </small>
+  );
+}
+
 const clasesDeCampo = (error?: string, extra?: string) =>
   ["campo", error ? "campo--error" : "", extra ?? ""].filter(Boolean).join(" ");
 
@@ -90,11 +99,7 @@ export function CampoDeSeleccion({
           </option>
         ))}
       </select>
-      {ayuda && (
-        <small className="campo__ayuda" id={d.idAyuda}>
-          {ayuda}
-        </small>
-      )}
+      {d.idAyuda && <PieDeAyuda id={d.idAyuda}>{ayuda}</PieDeAyuda>}
       {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
     </div>
   );
@@ -121,11 +126,7 @@ export function CampoDeTextoLargo({ etiqueta, ayuda, error, id, className, ...re
         aria-invalid={error ? true : undefined}
         aria-describedby={d.describe}
       />
-      {ayuda && (
-        <small className="campo__ayuda" id={d.idAyuda}>
-          {ayuda}
-        </small>
-      )}
+      {d.idAyuda && <PieDeAyuda id={d.idAyuda}>{ayuda}</PieDeAyuda>}
       {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
     </div>
   );
