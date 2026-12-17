@@ -294,8 +294,12 @@ const huellaDeLaPlanilla = (p: { inicio: string; fin: string; costos: readonly C
  * del suceso que pide quien llama, como `sucesoAutorizado`: quien no tiene el suceso en su alcance no bloquea un daño
  * ajeno ni espera el bloqueo de otro (la demora antes del 404 le diría que el daño existe y que alguien lo está
  * editando; contrato 7.2.10.2, ley 25.326 art. 9). El orden de bloqueo no cambia: el daño y después el suceso.
+ *
+ * La segunda autorización bloquea siempre el suceso (por omisión FOR KEY SHARE, `compartir`): una edición en curso que
+ * le cambia el ramal termina antes y se autoriza con el ramal nuevo; sin bloqueo, quien perdió el alcance escribía igual
+ * (el INSERT del costo esperaba la clave foránea y no volvía a autorizar; la firma y la reconstrucción ni esperaban).
  */
-async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string, bloqueo?: BloqueoDelSuceso) {
+async function danoParaEscribir(trx: Trx, usuario: Usuario, danoId: string, bloqueo: BloqueoDelSuceso = "compartir") {
   const pedido = { tipo: DANO, id: danoId };
   const consulta = () =>
     trx
