@@ -2,11 +2,13 @@
 import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen, huellaSha256 } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
-import { crearDb, type Kysely, migrar, sql } from "@crm/db";
+import { auditar } from "@crm/auditoria";
+import { crearDb, type Kysely, migrar, sql, type Transaction } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { publicar, type TablasDeEventos } from "@crm/eventos";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearInformes, type Informes } from "./informes.ts";
+import { type AlRegistrarInforme, crearInformes, type InformeEmitido, type Informes } from "./informes.ts";
 import { leerMetadatos } from "./pdf.ts";
 import { datosDeEjemplo } from "./plantillas/parte-diario.ejemplo.ts";
 import { parteDiarioV1 } from "./plantillas/parte-diario.ts";
@@ -228,3 +230,224 @@ describe("tabla de informes emitidos", () => {
     expect((await informes.obtener({ empresa, id: emitido.id })).huella).toBe(emitido.huella);
   });
 });
+
+// Emisión en la transacción del llamador (T1-143; contrato fijado por modulos/sucesos en T1-144, su SPEC.md
+// «Emisión transaccional de informes»). Base propia migrada como crm_migrador con informes, auditoría y eventos, y
+// `crearInformes` sobre la conexión de la aplicación (`dbApp`): la emisión, la auditoría y la publicación confirman
+// juntas con la credencial de crm_app, o no queda nada.
+describe("emitir en la transacción del llamador", () => {
+  type Tablas = TablasDeInformes & TablasDeEventos;
+  let baseApp: BaseDePrueba<Tablas>;
+  let informesApp: Informes;
+  const migraciones = (paquete: string) => path.resolve(import.meta.dirname, "../..", paquete, "db/migraciones");
+
+  beforeAll(async () => {
+    baseApp = await crearBaseDePrueba<Tablas>();
+    await baseApp.migrar([
+      { esquema: "auditoria", carpeta: migraciones("auditoria") },
+      { esquema: "eventos", carpeta: migraciones("eventos") },
+      { esquema: "informes", carpeta: migraciones("informes") },
+    ]);
+    informesApp = crearInformes({ db: baseApp.dbApp, almacen, plantillas, reloj });
+  });
+
+  afterAll(async () => {
+    await baseApp?.cerrar();
+  });
+
+  /** Lo que haría un módulo: auditar la emisión y publicar su evento, en la `trx` que registra el informe. */
+  const auditarYPublicar: AlRegistrarInforme = async (trx, informe) => {
+    await auditar(trx, {
+      actor: "sistema:prueba",
+      accion: "emitir",
+      recurso: `pruebas.informe/${informe.id}`,
+      despues: { empresa: informe.empresa, corte: informe.corte.toISOString() },
+    });
+    await publicar(trx, { tipo: "pruebas.informe-emitido", version: 1, datos: { informeId: informe.id } });
+  };
+
+  /** Lo que quedó confirmado de una empresa, visto como dueña: informes, auditorías y eventos. */
+  async function confirmado(empresa: string) {
+    const emitidos = await baseApp.db
+      .selectFrom("informes.emitidos")
+      .select("id")
+      .where("empresa", "=", empresa)
+      .execute();
+    const auditorias = (
+      await sql<{ recurso: string }>`select recurso from auditoria.registro
+        where recurso like 'pruebas.informe/%' and despues->>'empresa' = ${empresa}`.execute(baseApp.db)
+    ).rows;
+    const eventos = await baseApp.db
+      .selectFrom("eventos.outbox")
+      .select("datos")
+      .where("tipo", "=", "pruebas.informe-emitido")
+      .where(sql<boolean>`datos->>'informeId' in (${sql.join([...emitidos.map((e) => e.id), "-"])})`)
+      .execute();
+    return { emitidos, auditorias, eventos };
+  }
+
+  const emitirCon = (empresa: string, alRegistrar?: AlRegistrarInforme) =>
+    informesApp.emitir({
+      empresa,
+      linea: "belgrano",
+      plantilla: "parte-diario",
+      corte,
+      datos: datosDeEjemplo,
+      alRegistrar,
+    });
+
+  it("REQ-PLA-009: como crm_app, registra el informe nuevo y corre alRegistrar en la misma transacción, que audita y publica", async () => {
+    const empresa = nuevaEmpresa();
+    const recibidos: { esTransaccion: boolean; informe: InformeEmitido }[] = [];
+
+    const emitido = await emitirCon(empresa, async (trx, informe) => {
+      recibidos.push({ esTransaccion: trx.isTransaction, informe });
+      // Dentro de la transacción la fila ya está, aunque nadie más la vea todavía.
+      const enTrx = await (trx as Transaction<TablasDeInformes>)
+        .selectFrom("informes.emitidos")
+        .select("id")
+        .where("id", "=", informe.id)
+        .execute();
+      expect(enTrx).toEqual([{ id: informe.id }]);
+      await auditarYPublicar(trx, informe);
+    });
+
+    expect(emitido).toMatchObject({ nuevo: true, registradoEnTransaccion: true, empresa, corte });
+    const { nuevo: _nuevo, registradoEnTransaccion: _enTrx, ...informe } = emitido;
+    expect(recibidos).toEqual([{ esTransaccion: true, informe }]);
+    expect(await informesApp.obtener({ empresa, id: emitido.id })).toEqual(informe);
+    expect(await confirmado(empresa)).toEqual({
+      emitidos: [{ id: emitido.id }],
+      auditorias: [{ recurso: `pruebas.informe/${emitido.id}` }],
+      eventos: [{ datos: { informeId: emitido.id } }],
+    });
+  });
+
+  it("REQ-PLA-009: si alRegistrar falla, no queda fila en informes.emitidos ni auditoría ni evento, el error se propaga y el PDF subido queda huérfano", async () => {
+    const empresa = nuevaEmpresa();
+    const falla = new Error("falla al auditar");
+    let subido: InformeEmitido["archivo"] | undefined;
+
+    const error = await errorDe(
+      emitirCon(empresa, async (trx, informe) => {
+        subido = informe.archivo;
+        await auditarYPublicar(trx, informe);
+        throw falla;
+      }),
+    );
+
+    expect(error).toBe(falla);
+    expect(await confirmado(empresa)).toEqual({ emitidos: [], auditorias: [], eventos: [] });
+    // Documentado: el PDF se sube antes y fuera de la transacción, así que queda en el almacén sin informe que lo
+    // registre (ocupa lugar, pero no es un informe: nadie lo obtiene ni lo verifica).
+    expect(subido).toBeDefined();
+    const huerfano = await almacen.leer(subido as InformeEmitido["archivo"]);
+    expect(huerfano.tamano).toBeGreaterThan(0);
+
+    // La falla no deja nada que trabe la emisión siguiente: el mismo corte se emite como nuevo.
+    const reintento = await emitirCon(empresa, auditarYPublicar);
+    expect(reintento).toMatchObject({ nuevo: true, registradoEnTransaccion: true });
+    expect(reintento.archivo.clave).not.toBe(subido?.clave);
+    expect(await confirmado(empresa)).toEqual({
+      emitidos: [{ id: reintento.id }],
+      auditorias: [{ recurso: `pruebas.informe/${reintento.id}` }],
+      eventos: [{ datos: { informeId: reintento.id } }],
+    });
+  });
+
+  it("REQ-PLA-009: emitir otra vez lo mismo devuelve el ya emitido con nuevo: false, sin volver a llamar a alRegistrar: un registro, una auditoría y un evento", async () => {
+    const empresa = nuevaEmpresa();
+    let llamadas = 0;
+    const contando: AlRegistrarInforme = async (trx, informe) => {
+      llamadas++;
+      await auditarYPublicar(trx, informe);
+    };
+
+    const primero = await emitirCon(empresa, contando);
+    const segundo = await emitirCon(empresa, contando);
+
+    expect(primero).toMatchObject({ nuevo: true, registradoEnTransaccion: true });
+    expect(segundo).toEqual({ ...primero, nuevo: false });
+    expect(llamadas).toBe(1);
+    expect(await confirmado(empresa)).toEqual({
+      emitidos: [{ id: primero.id }],
+      auditorias: [{ recurso: `pruebas.informe/${primero.id}` }],
+      eventos: [{ datos: { informeId: primero.id } }],
+    });
+  });
+
+  it("REQ-PLA-009: dos emisiones idénticas a la vez: la que pierde la carrera del onConflict devuelve nuevo: false sin llamar a alRegistrar", async () => {
+    const empresa = nuevaEmpresa();
+    let llamadas = 0;
+    // La primera que registra retiene su transacción hasta que la otra espera el índice único: así las dos pasaron la
+    // búsqueda previa sin encontrar nada y la decide el `on conflict do nothing`.
+    const reteniendo: AlRegistrarInforme = async (trx, informe) => {
+      llamadas++;
+      await hastaQueOtraEspereUnBloqueo(baseApp.db);
+      await auditarYPublicar(trx, informe);
+    };
+
+    const emitidos = await Promise.all([emitirCon(empresa, reteniendo), emitirCon(empresa, reteniendo)]);
+
+    expect(llamadas).toBe(1);
+    expect(new Set(emitidos.map((e) => e.id)).size).toBe(1);
+    expect(emitidos.map((e) => e.nuevo).sort()).toEqual([false, true]);
+    expect(emitidos.every((e) => e.registradoEnTransaccion === true)).toBe(true);
+    expect(await confirmado(empresa)).toEqual({
+      emitidos: [{ id: emitidos[0]?.id }],
+      auditorias: [{ recurso: `pruebas.informe/${emitidos[0]?.id}` }],
+      eventos: [{ datos: { informeId: emitidos[0]?.id } }],
+    });
+  });
+
+  it("REQ-PLA-009: si la que ganó la carrera falla en alRegistrar, la otra registra el informe como nuevo y corre el suyo", async () => {
+    const empresa = nuevaEmpresa();
+    const falla = new Error("falla de la primera");
+    let llamadas = 0;
+    const primeraFalla: AlRegistrarInforme = async (trx, informe) => {
+      llamadas++;
+      if (llamadas === 1) {
+        await hastaQueOtraEspereUnBloqueo(baseApp.db);
+        throw falla;
+      }
+      await auditarYPublicar(trx, informe);
+    };
+
+    const [a, b] = await Promise.allSettled([emitirCon(empresa, primeraFalla), emitirCon(empresa, primeraFalla)]);
+    const resultados = [a, b];
+
+    expect(llamadas).toBe(2);
+    expect(resultados.filter((r) => r.status === "rejected").map((r) => r.reason)).toEqual([falla]);
+    const exito = resultados.find((r) => r.status === "fulfilled")?.value;
+    expect(exito).toMatchObject({ nuevo: true, registradoEnTransaccion: true });
+    expect(await confirmado(empresa)).toEqual({
+      emitidos: [{ id: exito?.id }],
+      auditorias: [{ recurso: `pruebas.informe/${exito?.id}` }],
+      eventos: [{ datos: { informeId: exito?.id } }],
+    });
+  });
+
+  it("REQ-PLA-009: como crm_app, sin alRegistrar emite como antes y no declara registradoEnTransaccion", async () => {
+    const empresa = nuevaEmpresa();
+
+    const primero = await emitirCon(empresa);
+    const segundo = await emitirCon(empresa);
+
+    expect(primero.nuevo).toBe(true);
+    expect("registradoEnTransaccion" in primero).toBe(false);
+    expect(segundo).toEqual({ ...primero, nuevo: false });
+    expect("registradoEnTransaccion" in segundo).toBe(false);
+    expect((await confirmado(empresa)).emitidos).toEqual([{ id: primero.id }]);
+  });
+});
+
+/** Espera a que otra conexión de la base quede esperando un bloqueo (la emisión que pierde la carrera). */
+async function hastaQueOtraEspereUnBloqueo<Esquema>(db: Kysely<Esquema>) {
+  for (let intento = 0; intento < 400; intento++) {
+    const { rows } = await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'`.execute(db);
+    if ((rows[0]?.n ?? 0) > 0) return;
+    await new Promise((listo) => setTimeout(listo, 25));
+  }
+  throw new Error("la otra emisión no llegó a esperar el índice único");
+}
