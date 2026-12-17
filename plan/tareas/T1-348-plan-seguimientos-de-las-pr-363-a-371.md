@@ -16,11 +16,11 @@ Cargar en el plan lo que dejaron las revisiones de las PR #363 (T1-341), #364 (T
 ## Criterio de aceptación
 
 - Tareas nuevas, una por módulo, con criterios verificables y tests con el requisito en el título:
-  - [T1-349](T1-349-sucesos-el-cursor-del-parte-diario-respeta-el-alcance-y-no-depende-de-la-fila-actual.md) (`modulos/sucesos`, humana, depende de T1-142): el cursor del parte diario lleva su cota `(hora, número, id)` en el token, no filtra por fuera del alcance y responde 400 a un id desconocido. De la #364; de seguridad.
+  - [T1-349](T1-349-sucesos-el-cursor-del-parte-diario-respeta-el-alcance-y-no-depende-de-la-fila-actual.md) (`modulos/sucesos`, humana, depende de T1-142): el cursor del parte diario lleva su cota `(hora, id)` en el token y el servidor no lee la fila del cursor: la cota se aplica dentro de la consulta filtrada por alcance, sin oráculo de existencia; 400 solo para un token mal formado. De la #364; de seguridad; decidido por la sesión de revisión por delegación.
   - [T1-350](T1-350-sucesos-el-respaldo-de-la-emision-corre-tambien-en-la-reemision.md) (`modulos/sucesos`, humana, depende de T1-143): el respaldo que audita y publica corre también cuando la emisión devuelve un informe ya registrado. De la #365; toca la auditoría.
   - [T1-351](T1-351-sucesos-un-refetch-con-ramales-vacios-no-desmonta-el-resultado-del-aviso-nuevo.md) (`modulos/sucesos`, automática, depende de T1-332): un refetch exitoso sin líneas no desmonta el resultado del aviso nuevo. De la #363.
   - [T1-352](T1-352-sucesos-mover-el-cursor-de-la-conciliacion-una-vez-por-corrida-y-sin-cortarla.md) (`modulos/sucesos`, automática): el cursor de la conciliación se mueve una vez por corrida, en un `finally` que no lanza, con tests del cursor tras `conError`, del corte por señal y de la vuelta al principio. De la #370.
-- [`plan/handoff-cierre.md`](../handoff-cierre.md), sección e: filas nuevas al final, de las #363, #364, #365, #369, #370 y #371.
+- [`plan/handoff-cierre.md`](../handoff-cierre.md), sección e: filas nuevas al final, de las #363, #364, #365, #369, #370 y #371; sección a y [`plan/decisiones.md`](../decisiones.md), «Aceptadas por delegación»: la decisión del cursor del parte diario.
 - `node herramientas/tareas.mjs` y `pnpm trazabilidad` pasan.
 
 ## Fuentes
@@ -32,4 +32,5 @@ Cargar en el plan lo que dejaron las revisiones de las PR #363 (T1-341), #364 (T
 
 - **Ids:** el siguiente libre era T1-348.
 - **Humanas:** T1-349 y T1-350 dependen de tareas humanas todavía sin integrar (T1-142 y T1-143); una automática no puede depender de una humana.
-- **El tope de 500 de la recurrencia** (hallazgo medio de la #364) va a la sección e y no a una tarea: la sesión de revisión lo dio como deuda (el tope ya devuelve `truncado` y no oculta datos al usuario, solo puede dejar afuera antecedentes que sí cuentan). Si se lo quiere antes del cierre, es una tarea humana que depende de T1-142.
+- **El tope de 500 de la recurrencia** (hallazgo medio de la #364) va a la sección e y no a una tarea, como lo decidió la sesión de revisión: REQ-SUC-035 no tiene plazo, multa ni informe externo. El riesgo no es menor: la web no lee `truncado`, así que muestra la cuenta truncada como si fuera exacta y puede dar un falso «no recurrente». Lo cubre en parte [T1-153](T1-153-sucesos-tablero-sin-datos-de-otro-alcance-y-recurrencia-en-lote.md), que lleva `truncado` al tablero; la fila de la sección e pide además que la web lo muestre en el detalle.
+- **`plan/decisiones.md`**, «Aceptadas por delegación»: fila del cursor del parte diario. **`plan/handoff-cierre.md`**, sección a: la misma fila.
