@@ -96,22 +96,36 @@ async function buscarEnElAlmacen(almacen: AlmacenConConsulta, clave: string): Pr
   }
 }
 
+/** Dónde quedó el cursor: la hora (en texto, con sus microsegundos) y el id de su carga. `null`: el principio. */
+type Cursor = { iniciadaEn: string; id: string };
+
+/**
+ * Lee el cursor antes de listar, en una consulta aparte (T1-346). Se toma la hora de la fila de su carga, en la base y
+ * como texto, para no perder los microsegundos de `iniciada_en` (un `Date` de JavaScript llega hasta el milisegundo).
+ * Un id que no está en `cargas_de_evidencia` cuenta como el principio (0026).
+ */
+async function leerElCursor(db: Db): Promise<Cursor | null> {
+  const { rows } = await sql<{ iniciada: string; id: string }>`
+    select k.iniciada_en::text as iniciada, k.id
+      from sucesos.cursor_de_la_conciliacion_de_cargas x
+      join sucesos.cargas_de_evidencia k on k.id = x.carga_id`.execute(db);
+  const fila = rows[0];
+  return fila ? { iniciadaEn: fila.iniciada, id: fila.id } : null;
+}
+
 /**
  * Las cargas candidatas, por hora: sin evidencia con su id y sin marca, estrictamente después del cursor (T1-346). No
- * bloquea: cada una se toma en su transacción. El cursor se compara con la fila de su carga, en la base, para no perder
- * los microsegundos de `iniciada_en`.
+ * bloquea: cada una se toma en su transacción. La cota del cursor va como parámetros escalares, `(iniciada_en, id) >
+ * ($1, $2)`: así es condición del índice `cargas_de_evidencia_por_hora` (0022) y el recorrido arranca en el cursor, en
+ * vez de leer desde la primera carga y descartar por filtro las anteriores (las cargas no se borran: crecen con todo el
+ * histórico).
  */
-async function candidatas(db: Db, limite: Date, lote: number): Promise<string[]> {
-  const filas = await db
-    .selectFrom("sucesos.cargas_de_evidencia as c")
-    .select("c.id")
-    .where("c.iniciada_en", "<", limite)
-    .where(
-      sql<boolean>`not exists (
-        select 1 from sucesos.cursor_de_la_conciliacion_de_cargas x
-          join sucesos.cargas_de_evidencia k on k.id = x.carga_id
-         where (c.iniciada_en, c.id) <= (k.iniciada_en, k.id))`,
-    )
+async function candidatas(db: Db, limite: Date, lote: number, cursor: Cursor | null): Promise<string[]> {
+  let consulta = db.selectFrom("sucesos.cargas_de_evidencia as c").select("c.id").where("c.iniciada_en", "<", limite);
+  if (cursor) {
+    consulta = consulta.where(sql<boolean>`(c.iniciada_en, c.id) > (${cursor.iniciadaEn}::timestamptz, ${cursor.id})`);
+  }
+  const filas = await consulta
     .where((eb) =>
       eb.not(
         eb.or([
@@ -285,7 +299,7 @@ export async function conciliarCargasDeEvidencia(
     fallida: resultado.fallidas,
     pendiente: resultado.pendientes,
   } as const;
-  const ids = await candidatas(deps.db, limite, lote);
+  const ids = await candidatas(deps.db, limite, lote, await leerElCursor(deps.db));
   for (const id of ids) {
     if (deps.senal?.aborted) return resultado;
     try {

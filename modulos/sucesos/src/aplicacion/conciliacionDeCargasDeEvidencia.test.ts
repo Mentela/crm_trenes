@@ -624,6 +624,58 @@ describe("conciliación de las cargas de evidencia sin evidencia (T1-334)", () =
     expect(despues.flatMap((r) => r.huerfanas)).toEqual([primera.id]);
   });
 
+  it("REQ-SUC-010: la cota del cursor es escalar y entra en el índice por hora como condición de índice: la corrida no recorre las cargas anteriores al cursor", async () => {
+    // Sin cargas de los tests anteriores por conciliar: el cursor vuelve al principio.
+    await conciliar();
+    const usuario = concesionarioDe("emp-con-cota");
+    const id = await suceso(usuario);
+    await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    // Con lote = 1 la corrida deja el cursor en la primera.
+    await conciliar(undefined, { lote: 1 });
+    // La corrida siguiente, con un db que anota cada consulta compilada.
+    const consultas: { sql: string; parameters: readonly unknown[] }[] = [];
+    const ejecutor = entorno.db.getExecutor();
+    const anotador: Parameters<Kysely<TablasDeSucesos>["withPlugin"]>[0] = {
+      transformQuery(args) {
+        consultas.push(ejecutor.compileQuery(args.node, args.queryId));
+        return args.node;
+      },
+      transformResult: async (args) => args.result,
+    };
+    await conciliar(undefined, { lote: 1, db: entorno.db.withPlugin(anotador) });
+    const lista = consultas.find((q) => q.sql.includes('order by "c"."iniciada_en"'));
+    expect(lista, "la consulta de las candidatas").toBeDefined();
+    // El plan, sin seq scan ni sort (con pocas filas el planificador elegiría cualquiera), para que recorra el índice
+    // por hora y se vea si puede arrancar en el cursor.
+    const cliente = await entorno.base.pool.connect();
+    let plan: unknown;
+    try {
+      await cliente.query("begin");
+      await cliente.query("set local enable_seqscan = off");
+      await cliente.query("set local enable_bitmapscan = off");
+      await cliente.query("set local enable_sort = off");
+      const { rows } = await cliente.query(`explain (format json) ${lista?.sql}`, [...(lista?.parameters ?? [])]);
+      plan = rows[0]["QUERY PLAN"];
+    } finally {
+      await cliente.query("rollback");
+      cliente.release();
+    }
+    type Nodo = { "Relation Name"?: string; Alias?: string; "Index Name"?: string; "Index Cond"?: string };
+    const nodos: Nodo[] = [];
+    const recorrer = (n: unknown): void => {
+      if (Array.isArray(n)) n.forEach(recorrer);
+      else if (n && typeof n === "object") {
+        nodos.push(n as Nodo);
+        Object.values(n).forEach(recorrer);
+      }
+    };
+    recorrer(plan);
+    const delRecorrido = nodos.find((n) => n["Relation Name"] === "cargas_de_evidencia" && n.Alias === "c");
+    expect(delRecorrido?.["Index Name"]).toBe("cargas_de_evidencia_por_hora");
+    expect(delRecorrido?.["Index Cond"]).toMatch(/ROW\((c\.)?iniciada_en, (c\.)?id\) >/);
+  });
+
   it("REQ-SUC-010: la tarea programada exige un almacén con consultar y corre fuera de la hora en punto en la hora de Buenos Aires", async () => {
     const { consultar: _, ...sinConsultar } = real();
     expect(() => crearTareaDeConciliarCargasDeEvidencia({ almacen: sinConsultar })).toThrow(ConfiguracionInvalida);
