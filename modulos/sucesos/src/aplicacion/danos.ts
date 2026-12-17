@@ -6,16 +6,17 @@
 // - Contrato 9.3.3 a 9.3.5: el concesionario reconstruye los bienes perdidos o destruidos, incluso por hechos de
 //   terceros, y cuantifica los daños para el reclamo al tercero o a la aseguradora (SO-PE-001 V.1.3.9).
 // - SO-PE-001/04: los recursos y costos por área (infraestructura, transporte y UP, material rodante, personal y costos
-//   indirectos), con inicio y fin de los trabajos, firmados por el jefe de UP. Por ahora la firma un usuario
-//   `concesionario` de la empresa del suceso (`validarEmpresaQueFirma`), como el informe de investigación: exigirle el
-//   cargo de Jefe de UP (ADR 0013, como las firmas del expediente desde T1-91) queda para otra tarea.
+//   indirectos), con inicio y fin de los trabajos, firmados por el jefe de UP (SO-PE-001 V.1.6 a V.1.10 y V.3.7). La
+//   firma un usuario `concesionario` de la empresa del suceso que ocupa el cargo `jefe_up` en la línea y el ramal del
+//   suceso (`validarQuienFirma`; ADR 0013, opción A; T1-240, como las firmas del expediente desde T1-91), y guarda el
+//   cargo como lo ocupaba (`cargo_ocupado`, 0027).
 // - La reconstrucción solo avanza (pendiente → en curso → cerrada) y se cierra con los bienes cargados y la planilla
 //   firmada. El suceso cerrado no impide seguirla: la reconstrucción puede durar más que la investigación.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, type Usuario } from "@crm/identidad";
+import { exigir, textoDeCargo, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
@@ -36,7 +37,7 @@ import {
   validarDanoDeTerceros,
   validarFirmaDeLaPlanilla,
 } from "../dominio/danos.ts";
-import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
+import { validarQuienFirma } from "../dominio/expediente.ts";
 import {
   actorDe,
   ahoraDe,
@@ -116,6 +117,8 @@ export type DanoDeTerceros = {
     inicio: string | null;
     fin: string | null;
     firmadoPor: string | null;
+    /** El cargo con el que se firmó, como lo ocupaba quien firmó (`jefe_up@linea/ramal`; ADR 0013). */
+    cargoOcupado: string | null;
     firmadoEn: string | null;
     /** SHA-256 de lo firmado: inicio, fin y renglones. */
     huella: string | null;
@@ -149,6 +152,7 @@ const consultaDeDanos = (db: Db | Trx) =>
       "d.planilla_inicio",
       "d.planilla_fin",
       "d.firmado_por",
+      "d.cargo_ocupado",
       "d.firmado_en",
       "d.huella",
       "d.version",
@@ -247,6 +251,7 @@ const danoDe = (f: FilaDeDano, bienes: BienRegistrado[], costos: CostoRegistrado
     inicio: isoONulo(f.planilla_inicio),
     fin: isoONulo(f.planilla_fin),
     firmadoPor: f.firmado_por,
+    cargoOcupado: f.cargo_ocupado,
     firmadoEn: isoONulo(f.firmado_en),
     huella: f.huella,
   },
@@ -569,10 +574,15 @@ export async function firmarPlanillaDeCostos(
     const { fila, suceso } = await danoParaEscribir(trx, usuario, danoId);
     if (fila.firmado_en) throw conflicto("La planilla ya está firmada", "Se firma una sola vez");
     if (pedido.version !== fila.version) throw versionCambiada();
-    validarEmpresaQueFirma(
-      "concesionario",
-      { empresa: usuario.empresa, roles: usuario.roles },
-      { empresaDelSuceso: suceso.empresa_id, empresaOperadora: null },
+    // SO-PE-001 V.1.6 a V.1.10 y V.3.7: la /04 la firma el Jefe de UP. ADR 0013, opción A: además de la empresa y el
+    // rol de base, quien firma ocupa el cargo en la línea y el ramal del suceso; se guarda el más específico.
+    const cargoOcupado = textoDeCargo(
+      validarQuienFirma("jefe_up", usuario, {
+        empresaDelSuceso: suceso.empresa_id,
+        empresaOperadora: null,
+        linea: suceso.linea,
+        ramal: suceso.ramal,
+      }),
     );
     const anterior = await leerDanoDe(trx, danoId);
     const inicio = instante(pedido.inicio, "inicio");
@@ -589,6 +599,7 @@ export async function firmarPlanillaDeCostos(
         planilla_inicio: inicio,
         planilla_fin: fin,
         firmado_por: actorDe(usuario),
+        cargo_ocupado: cargoOcupado,
         firmado_en: ahora,
         huella,
         version: sql<number>`version + 1`,
@@ -602,7 +613,16 @@ export async function firmarPlanillaDeCostos(
       accion: "firmar",
       recurso: recursoDelDano(danoId),
       antes: { version: anterior.version, firmada: false },
-      despues: { version: dano.version, firmadoEn: dano.planilla.firmadoEn, huella, total: dano.totales.total },
+      // El cargo y quién lo ocupaba al firmar (ADR 0013), como las firmas del expediente.
+      despues: {
+        version: dano.version,
+        firmadoEn: dano.planilla.firmadoEn,
+        firmadoPor: actorDe(usuario),
+        cargo: "jefe_up",
+        cargoOcupado,
+        huella,
+        total: dano.totales.total,
+      },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.planillaDeCostosFirmada,

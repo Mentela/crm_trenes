@@ -573,6 +573,11 @@ export type TablasDeSucesos = {
     firmado_por: Opcional<string>;
     firmado_en: InstanteOpcional;
     huella: Opcional<string>;
+    /**
+     * El cargo con el que se firmó la planilla /04, como lo ocupaba quien firmó (0027, T1-240; ADR 0013): `jefe_up`,
+     * `jefe_up@linea` o `jefe_up@linea/ramal`. Nulo sin firmar o en las planillas firmadas antes de exigirlo.
+     */
+    cargo_ocupado: Opcional<string>;
     version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;
