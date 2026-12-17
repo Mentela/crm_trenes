@@ -52,6 +52,26 @@ async function todosTactiles(region: Locator, esperados: number) {
   expect(chicos).toEqual([]);
 }
 
+/**
+ * Espera a que terminen las animaciones de entrada de `region` y de lo que contiene antes de medir (T1-333): el aviso
+ * flotante, el cajón del menú y el menú de cuenta entran desplazándose (`translate`), y una medida tomada a mitad de
+ * camino dio 43,99 px en CI. Se elige esperar y no emular `reducedMotion: "reduce"` para medir lo que ve quien no
+ * pidió menos movimiento. Las animaciones infinitas (giro del botón ocupado, esqueleto) no terminan: no se esperan.
+ */
+async function sinAnimaciones(region: Locator) {
+  await region.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((animacion) =>
+          Number.isFinite(animacion.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY),
+        )
+        // Una animación cancelada (el elemento se fue) rechaza `finished`: ya no hay nada que esperar.
+        .map((animacion) => animacion.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 /** Altos distintos que miden los elementos de un selector (uno solo si todos son iguales). */
 async function altos(page: Page, selector: string): Promise<number[]> {
   const medidos = await page
@@ -103,6 +123,7 @@ test.describe("con sesión", () => {
     // de la cuenta, los tres temas, «Atajos de teclado» y «Cerrar sesión».
     await menu.getByRole("button", { name: /^Cuenta:/ }).click();
     await expect(menu.getByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
+    await sinAnimaciones(menu);
     await todosTactiles(menu, 28);
   });
 
@@ -115,6 +136,7 @@ test.describe("con sesión", () => {
       expect(await altos(page, ".flotante__cerrar")).toEqual([28]);
       return;
     }
+    await sinAnimaciones(avisos);
     await todosTactiles(avisos, 1);
   });
 });
