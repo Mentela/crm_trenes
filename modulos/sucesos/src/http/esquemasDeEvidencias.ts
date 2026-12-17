@@ -37,7 +37,10 @@ export const erroresDeEscritura = {
 
 export const erroresDeCarga = {
   ...erroresDeEscritura,
-  409: problema("Ya existe un archivo con esa clave"),
+  409: problema(
+    "Ya existe un archivo con esa clave, o la subida tardó tanto que la carga ya se concilió como huérfana o fallida " +
+      "(`carga-conciliada`, T1-334): hay que volver a cargarla",
+  ),
   413: problema("El archivo o el cuerpo superan el tamaño máximo de archivo"),
   415: problema("Tipo de archivo no permitido o que no coincide con su contenido"),
   429: problema(

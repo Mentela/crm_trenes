@@ -23,7 +23,7 @@ import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
-import type { TablasDeSucesos } from "../db/esquema.ts";
+import type { EstadoDeConciliacionDeCarga, TablasDeSucesos } from "../db/esquema.ts";
 import {
   type EstadoDeIntegridad,
   estadoDeIntegridad,
@@ -32,6 +32,7 @@ import {
 } from "../dominio/evidencias.ts";
 import type { TipoDeDocumento } from "../dominio/expediente.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado, type Trx } from "./comun.ts";
+import { recursoDeLaCarga } from "./conciliacionDeCargasDeEvidencia.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { huellaDe } from "./expediente.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -254,6 +255,64 @@ async function registrarIntencionDeCarga(
 }
 
 /**
+ * Bloquea la carga (T1-334) y devuelve su marca, si la tiene: la conciliación (`conciliarCargasDeEvidencia`) la toma
+ * con `for update skip locked`, así que no la marca mientras se registra su evidencia. Si ya la marcó (la subida tardó
+ * más que la antigüedad mínima de la conciliación), la evidencia no se registra.
+ */
+async function marcaDeLaCarga(trx: Trx, cargaId: string) {
+  const { rows } = await sql<{ estado: EstadoDeConciliacionDeCarga | null; motivo: string | null }>`
+    select m.estado, m.motivo
+      from sucesos.cargas_de_evidencia c
+      left join sucesos.conciliaciones_de_cargas_de_evidencia m on m.carga_id = c.id
+     where c.id = ${cargaId}
+       for update of c`.execute(trx);
+  const fila = rows[0];
+  return fila?.estado ? { estado: fila.estado, motivo: fila.motivo } : null;
+}
+
+/**
+ * La conciliación marcó la carga `fallida` mientras el PUT seguía en curso (vio la clave vacía), y el archivo llegó: la
+ * marca pasa a `huerfana` con motivo `subida-tardia` y la versión y la huella guardadas, auditada en la misma
+ * transacción (migración 0025). Así el archivo que quedó en el almacén COMPLIANCE no queda con una marca que lo niega.
+ */
+async function corregirMarcaFallida(
+  trx: Trx,
+  usuario: Usuario,
+  carga: { id: string; sucesoId: string; clave: string; huella: string },
+  guardado: { version: string; huella: string },
+) {
+  const corregida = await trx
+    .updateTable("sucesos.conciliaciones_de_cargas_de_evidencia")
+    .set({
+      estado: "huerfana",
+      motivo: "subida-tardia",
+      version_encontrada: guardado.version,
+      huella_encontrada: guardado.huella,
+    })
+    .where("carga_id", "=", carga.id)
+    .where("estado", "=", "fallida")
+    .returning("carga_id")
+    .executeTakeFirst();
+  if (!corregida) return;
+  const encontrado = { version: guardado.version, huella: guardado.huella };
+  await auditar<TablasDeSucesos>(trx, {
+    actor: actorDe(usuario),
+    accion: "marcar-carga-huerfana",
+    recurso: recursoDeLaCarga(carga.id),
+    antes: { estado: "fallida", motivo: "archivo-ausente" },
+    despues: { carga, estado: "huerfana", motivo: "subida-tardia", encontrado },
+  });
+}
+
+const cargaConciliada = () =>
+  new ErrorDeDominio({
+    codigo: "carga-conciliada",
+    titulo: "La carga de la evidencia ya se concilió",
+    estado: 409,
+    detalle: "La subida tardó más de lo esperado y la carga ya quedó conciliada; volvé a cargar la evidencia",
+  });
+
+/**
  * Carga una evidencia del suceso (técnico 8.3.4): la sube al almacén con una clave nueva y la registra con su huella,
  * su autor y sus horas. Se autoriza antes de subir (nada de archivos de quien no ve el suceso) y otra vez dentro de cada
  * transacción. Antes de subir, valida el archivo (tipo, firma y `tamanoMaximoDeArchivo`) y confirma la intención de
@@ -281,6 +340,7 @@ export async function registrarEvidencia(
   );
   const id = nuevoId("evi");
   const clave = `sucesos/${sucesoId}/evidencias/${id}.${EXTENSIONES[tipo as TipoArchivo]}`;
+  const huella = huellaSha256(contenido);
   await enTransaccion(deps.db, async (trx) => {
     await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
     await registrarIntencionDeCarga(trx, deps, usuario, {
@@ -290,15 +350,23 @@ export async function registrarEvidencia(
       clave,
       tipo,
       tamano: contenido.length,
-      huella: huellaSha256(contenido),
+      huella,
       cargada_por: actorDe(usuario),
       iniciada_en: ahora,
       conservar_hasta: conservarDe(deps),
     });
   });
   const guardado = await almacen.subir({ clave, tipo, contenido });
-  return enTransaccion(deps.db, async (trx) => {
+  const registrada = await enTransaccion(deps.db, async (trx): Promise<Evidencia | null> => {
     const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    const marca = await marcaDeLaCarga(trx, id);
+    if (marca) {
+      // La marca no se contradice con una evidencia: se responde 409 después de confirmar la corrección, si hubo.
+      if (marca.estado === "fallida") {
+        await corregirMarcaFallida(trx, usuario, { id, sucesoId, clave, huella }, guardado);
+      }
+      return null;
+    }
     await trx
       .insertInto("sucesos.evidencias_del_suceso")
       .values({
@@ -346,6 +414,8 @@ export async function registrarEvidencia(
     });
     return evidencia;
   });
+  if (!registrada) throw cargaConciliada();
+  return registrada;
 }
 
 /** Una evidencia por su id: carga su suceso y exige el alcance; 404 con el id de la evidencia si no la ve. */

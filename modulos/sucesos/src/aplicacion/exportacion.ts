@@ -62,6 +62,8 @@ const HIJAS_DEL_SUCESO = [
   "bienes_afectados_del_dano",
   // Las intenciones de carga de evidencias (0022, T1-129): sin texto libre ni datos personales.
   "cargas_de_evidencia",
+  // La marca de la conciliación de cada carga sin evidencia (0025, T1-334): ids, estado, versión y huella encontradas.
+  "conciliaciones_de_cargas_de_evidencia",
   "cierres_de_cruce_del_suceso",
   "comunicaciones_del_suceso",
   "costos_del_dano",
