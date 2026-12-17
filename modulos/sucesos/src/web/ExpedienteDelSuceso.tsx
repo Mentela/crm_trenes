@@ -89,7 +89,9 @@ export default function ExpedienteDelSuceso({ params, ahora, cliente = pedir }: 
       </>
     );
   }
-  if (suceso.isError) {
+  // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+  // `isError` y conserva `data`. Mirar `isError` primero desmontaría lo que se ve, lo escrito y el foco (WCAG 2.4.3 y 3.2.2).
+  if (suceso.data === undefined) {
     const noExiste = suceso.error instanceof ErrorDeApi && suceso.error.estado === 404;
     return (
       <>
