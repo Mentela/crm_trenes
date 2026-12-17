@@ -35,6 +35,7 @@ import {
   estadoDeNovedad,
   type NovedadDelParte,
   type ParteDelDia,
+  parteEntero,
   relojDelParte,
   resumenDelParte,
   rutaDelParte,
@@ -74,8 +75,15 @@ export default function ParteDiario({ ahora, cliente = pedir }: Props) {
 
   const consulta = useQuery({
     queryKey: ["sucesos", "parte-diario", dia, linea],
+    // Con muchos sucesos la API da el parte por páginas: se muestra entero o no se muestra (REQ-SUC-018).
     queryFn: ({ signal }) =>
-      leer<ParteDelDia>(rutaDelParte({ dia, linea }), { senal: signal, cliente, prohibido: PROHIBIDO }),
+      parteEntero((despuesDe) =>
+        leer<ParteDelDia>(rutaDelParte({ dia, linea, ...(despuesDe ? { despuesDe } : {}) }), {
+          senal: signal,
+          cliente,
+          prohibido: PROHIBIDO,
+        }),
+      ),
   });
 
   const elegirDia = (valor: string) => {

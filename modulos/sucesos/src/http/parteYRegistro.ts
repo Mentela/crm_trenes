@@ -43,7 +43,8 @@ export function rutasDelParteYElRegistro(app: FastifyInstance, dependencias: Dep
         description:
           "Los sucesos ocurridos ese día, los anteriores todavía abiertos, sus ampliaciones (inicio de trabajos, " +
           "normalización, expediente, investigación, medidas y cierre registrados ese día) y los cortes de vía " +
-          "vigentes, entre los que el usuario puede ver. Hasta el fin del día o, si es hoy, hasta ahora. SO-PE-001 " +
+          "vigentes, entre los que el usuario puede ver. Hasta el fin del día o, si es hoy, hasta ahora. Va por " +
+          "páginas de 1.000 sucesos: si `siguiente` no es null, se pide con `despuesDe` y el mismo corte. SO-PE-001 " +
           "V.1.5, V.1.12 y formulario /01.",
         tags: TAGS,
         querystring: pedidoDelParte,

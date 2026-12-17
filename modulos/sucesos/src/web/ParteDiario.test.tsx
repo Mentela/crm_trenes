@@ -174,6 +174,24 @@ describe("parte diario: el contenido", () => {
   });
 });
 
+describe("parte diario por páginas", () => {
+  it("REQ-SUC-018: con más sucesos que una página, pide las siguientes con el cursor y muestra el parte entero", async () => {
+    const segunda = novedad({ sucesoId: "suc_3", numero: "BEL-2027-0009", horaSuceso: "2027-09-10T11:00:00.000Z" });
+    const r = abrir(
+      porRuta({
+        [PARTE]: (p) =>
+          consultaDe(p).despuesDe === "pagina-2"
+            ? json(parte({ novedadesAnteriores: [], ampliaciones: [], cortesDeVia: [], novedadesDelDia: [segunda] }))
+            : json(parte({ siguiente: "pagina-2" })),
+      }),
+    );
+    const tabla = await screen.findByRole("table", { name: "Novedades del día" });
+    expect(within(tabla).getByText("BEL-2027-0007")).toBeTruthy();
+    expect(within(tabla).getByText("BEL-2027-0009")).toBeTruthy();
+    expect(partes(r.pedidos).map((p) => consultaDe(p).despuesDe ?? null)).toEqual([null, "pagina-2"]);
+  });
+});
+
 describe("parte diario: el día y el alcance", () => {
   it("REQ-SUC-018: elegir otro día pide ese parte; no se puede pasar de hoy", async () => {
     const r = abrir(porRuta({ [PARTE]: (p) => json(parte({ dia: consultaDe(p).dia ?? "" })) }));
