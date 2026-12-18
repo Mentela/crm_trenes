@@ -6,8 +6,9 @@
 // - Del módulo completo (REQ-SUC-016; técnico 8.4.1.1; contrato 7.6.5.2 y 24.3.3): sucesos, expedientes, evidencias
 //   y registros emitidos con su fecha de conservación, de lo que está en el alcance de quien la pide, sin datos
 //   personales reservados (opción por omisión de T1-56). De cada evidencia va solo la fila con su huella, sin el
-//   archivo. Los textos libres de comunicaciones y avisos salen como «[reservado]» salvo con el rol
-//   `datos_reservados` (Ley 25.326; `dominio/exportacion.ts`).
+//   archivo. Los textos libres (de comunicaciones, avisos, evidencias, el suceso y los daños) y las huellas de los
+//   textos reservados salen como «[reservado]» salvo con el rol `datos_reservados` (Ley 25.326;
+//   `dominio/exportacion.ts`).
 // - Del expediente de un suceso para la JST u otra autoridad (REQ-SUC-017; técnico 8.4.2; contrato 7.6.4.2): sus
 //   documentos, evidencias (la fila y el archivo, con su huella), comunicaciones completas y lo demás que cuelga de
 //   él. Los datos reservados (Ley 25.326) salen solo con el rol `datos_reservados` (T1-86) y siempre con la autoridad
@@ -42,10 +43,10 @@ import {
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import { reservarTextosLibres, TEXTOS_LIBRES } from "../dominio/exportacion.ts";
+import { COLUMNAS_RESERVADAS, reservarTextosLibres } from "../dominio/exportacion.ts";
 import { actorDe, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
-import { almacenDeEvidencias } from "./evidencias.ts";
+import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 export const RECURSO_DE_EXPORTACION = "sucesos.exportacion";
@@ -214,12 +215,13 @@ async function escribirContenidos(
 
 /**
  * Ley 25.326 (arts. 2, 4 y 10): en la exportación general, sin el rol de datos reservados, reescribe el archivo de
- * cada tabla con textos libres (`TEXTOS_LIBRES`) con esos valores como «[reservado]» y recalcula su huella.
+ * cada tabla con textos libres o huellas de textos reservados (`COLUMNAS_RESERVADAS`) con esos valores como
+ * «[reservado]» y recalcula su huella: la de la tabla ya redactada es la que verifica la integridad.
  */
 async function reservarTextosLibresDelPaquete(manifiesto: Manifiesto, destino: string): Promise<Manifiesto> {
   const tablas = await Promise.all(
     manifiesto.tablas.map(async (tabla) => {
-      const columnas = TEXTOS_LIBRES[tabla.tabla];
+      const columnas = COLUMNAS_RESERVADAS[tabla.tabla];
       if (!columnas) return tabla;
       const archivo = path.join(destino, tabla.archivo);
       const reservado = reservarTextosLibres(await readFile(archivo, "utf8"), manifiesto.formato, columnas);
@@ -230,13 +232,43 @@ async function reservarTextosLibresDelPaquete(manifiesto: Manifiesto, destino: s
   return { ...manifiesto, tablas };
 }
 
-type FilaDeEvidencia = { id: string; clave: string; version_archivo: string; huella: string };
+type FilaDeEvidencia = { id: string; clave: string; version_archivo: string; huella: string; tamano: string };
+
+/**
+ * Cuántas veces el tamaño máximo de un archivo (`tamanoMaximoDeArchivo`, que la API toma de `ARCHIVOS_TAMANO_MAXIMO_MB`)
+ * pueden sumar las evidencias de un expediente para una autoridad. La respuesta lleva cada archivo en base64 y se arma
+ * en memoria: con el valor por omisión (50 MiB), hasta 200 MiB de evidencias, unos 270 MiB en base64 más su copia al
+ * serializar la respuesta, por cada una de las exportaciones en curso que admite la ruta.
+ */
+export const MULTIPLO_DEL_TOPE_DEL_EXPEDIENTE = 4;
+
+/** Bytes que pueden sumar, como mucho, las evidencias de un expediente para una autoridad. */
+export const topeDeEvidenciasDelExpediente = (deps: DependenciasDeSucesos) =>
+  MULTIPLO_DEL_TOPE_DEL_EXPEDIENTE * tamanoMaximoDeArchivoDe(deps);
+
+/**
+ * Antes de armar el paquete: 413 si las evidencias suman más que el tope (con el `tamano` guardado de cada una, que
+ * `registrarEvidencia` comprobó al cargarla) y 503 si hay evidencias y la API no tiene almacén.
+ */
+function exigirQueEntrenLasEvidencias(deps: DependenciasDeSucesos, filas: readonly FilaDeEvidencia[]) {
+  const total = filas.reduce((suma, fila) => suma + BigInt(fila.tamano), 0n);
+  const tope = topeDeEvidenciasDelExpediente(deps);
+  if (total > BigInt(tope)) {
+    throw new ErrorDeDominio({
+      codigo: "expediente-demasiado-grande",
+      titulo: "Las evidencias del expediente superan lo que entrega una exportación",
+      estado: 413,
+      detalle: `Sus ${filas.length} evidencias suman ${total} bytes; una exportación entrega hasta ${tope}`,
+    });
+  }
+  if (filas.length > 0) almacenDeEvidencias(deps);
+}
 
 /** Las evidencias que salen en el expediente: las del suceso raíz que deja pasar el filtro, en orden estable. */
 async function evidenciasDelPaquete(trx: Trx, filtroDelSuceso: FiltroDeTabla | undefined) {
   if (!filtroDelSuceso) throw new Error("sucesos no tiene filtro de exportación");
   const { rows } = await sql<FilaDeEvidencia>`
-    select e.id, e.clave, e.version_archivo, e.huella
+    select e.id, e.clave, e.version_archivo, e.huella, e.tamano::text as tamano
     from sucesos.evidencias_del_suceso as e join sucesos.sucesos as s on s.id = e.suceso_id
     where ${filtroDelSuceso.condicion.enAlias("s")}
     order by e.id`.execute(trx);
@@ -246,12 +278,14 @@ async function evidenciasDelPaquete(trx: Trx, filtroDelSuceso: FiltroDeTabla | u
 /**
  * Escribe el archivo de cada evidencia (técnico 8.3.4 y 8.4.2: la prueba documental, con su huella) tal como está en
  * el almacén con bloqueo de objetos. El almacén ya rechaza un contenido que no coincide con la huella que guardó al
- * subirlo; acá se compara además con la registrada en `evidencias_del_suceso`, y si no coincide no se exporta nada.
+ * subirlo; acá se compara además con la registrada en `evidencias_del_suceso`, y si no coincide no se exporta nada
+ * (409): antes de responder, `alRechazar` registra el intento.
  */
 async function escribirEvidencias(
   deps: DependenciasDeSucesos,
   destino: string,
   filas: readonly FilaDeEvidencia[],
+  alRechazar: (evidenciaAlterada: string) => Promise<void>,
 ): Promise<ArchivoDelPaquete[]> {
   if (filas.length === 0) return [];
   const almacen = almacenDeEvidencias(deps);
@@ -260,6 +294,7 @@ async function escribirEvidencias(
     const { contenido } = await almacen.leer({ clave: fila.clave, version: fila.version_archivo });
     const huella = sha256(contenido);
     if (huella !== fila.huella) {
+      await alRechazar(fila.id);
       throw new ErrorDeDominio({
         codigo: "evidencia-alterada",
         titulo: "Una evidencia del expediente no coincide con su huella",
@@ -401,8 +436,10 @@ function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string
  * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
  * archivo. Los textos libres salen completos (técnico 8.4.2: el expediente entero). Carga el suceso y exige el
  * alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
- * los datos reservados, solo con su rol (403). Todo se lee en
- * una sola foto de la base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas.
+ * los datos reservados, solo con su rol (403). Antes de armar nada, 413 si las evidencias suman más que
+ * `topeDeEvidenciasDelExpediente` y 503 si hay evidencias y no hay almacén (T1-189). Todo se lee en una sola foto de la
+ * base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas; si una evidencia no coincide con su
+ * huella, 409 y queda auditado el intento (`exportar-rechazada`).
  */
 export async function exportarExpedienteParaAutoridad(
   deps: DependenciasDeSucesos,
@@ -420,6 +457,8 @@ export async function exportarExpedienteParaAutoridad(
   const { exportado, contenidos, filasDeEvidencias } = await enFoto(deps, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "leer", sucesoId);
     exigirConcesionarioDelSuceso(usuario, suceso.empresa_id);
+    const filasDeEvidencias = await evidenciasDelPaquete(trx, filtros.sucesos);
+    exigirQueEntrenLasEvidencias(deps, filasDeEvidencias);
     const exportado = await exportarEsquema(trx, {
       esquema: "sucesos",
       destino: pedido.destino,
@@ -428,10 +467,26 @@ export async function exportarExpedienteParaAutoridad(
       filtros,
     });
     const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
-    return { exportado, contenidos, filasDeEvidencias: await evidenciasDelPaquete(trx, filtros.sucesos) };
+    return { exportado, contenidos, filasDeEvidencias };
   });
+  const registro = {
+    autoridad: pedido.autoridad.trim(),
+    motivo: pedido.motivo.trim(),
+    formato,
+  };
   // Los archivos del almacén no cambian (bloqueo de objetos en modo compliance): se leen fuera de la foto.
-  const evidencias = await escribirEvidencias(deps, pedido.destino, filasDeEvidencias);
+  // Técnico 8.4.2: una evidencia que no coincide con su huella no se entrega, y el intento queda auditado con la
+  // autoridad, el motivo y la evidencia (nunca su contenido), para que se investigue.
+  const evidencias = await escribirEvidencias(deps, pedido.destino, filasDeEvidencias, (evidenciaId) =>
+    enTransaccion(deps.db, async (trx) => {
+      await auditar<TablasDeSucesos>(trx, {
+        actor: actorDe(usuario),
+        accion: "exportar-rechazada",
+        recurso: `sucesos.suceso/${sucesoId}`,
+        despues: { ...registro, incluyeReservados: incluirReservados, codigo: "evidencia-alterada", evidenciaId },
+      });
+    }),
+  );
   const manifiesto = await escribirManifiesto(pedido.destino, exportado, contenidos, evidencias);
 
   await enTransaccion(deps.db, (trx) =>
@@ -441,9 +496,7 @@ export async function exportarExpedienteParaAutoridad(
       recurso: `sucesos.suceso/${sucesoId}`,
       // La autoridad, el motivo y las huellas de lo entregado; nunca los valores (Ley 25.326).
       despues: {
-        autoridad: pedido.autoridad.trim(),
-        motivo: pedido.motivo.trim(),
-        formato,
+        ...registro,
         ...resumen(manifiesto),
         contenidos,
       },
