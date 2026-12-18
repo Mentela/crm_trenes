@@ -3,7 +3,7 @@ id: T1-313
 titulo: Bienes: la segunda comprobación de la fecha del acta de constatación con la fila tomada y el camino sin Acta de TdP, probados
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-253]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
@@ -38,3 +38,13 @@ El impacto es nulo hoy: sin inventario inicial congelado no hay escudo del 9.6.7
 - Creada el 2026-12-15 por [T1-312](T1-312-plan-seguimientos-de-las-pr-319-a-321.md).
 - **Humana:** toca la constatación de un reclamo, que entra en el acta con efecto legal (contrato 9.6.7, ADR 0017), y depende de T1-253, humana (ninguna automática depende de una humana). Depende de T1-253 porque prueba el código que entra con la #319.
 - Si [T1-307](T1-307-bienes-la-edicion-del-reclamo-autoriza-antes-del-candado-y-las-esperas-de-la-constatacion-tienen-tope.md) ya dejó en el archivo de tests una barrera sobre `pg_stat_activity`/`pg_locks`, se reusa.
+- **Plan (2026-12-18):** solo tests nuevos en `src/http/constatacionDelReclamo.test.ts`, en un `describe` anidado al final (T1-313) sobre dos bienes nuevos del ramal U-1 de Urquiza, la línea sin inventario inicial congelado del entorno. Orden: el camino sin Acta de TdP; después (b), que mueve el reclamo a Belgrano; al final (a), que congela Urquiza. Sin cambios en la aplicación, en `entorno.test-utils.ts` ni migraciones. T1-307 no dejó una barrera en el archivo (la espera de «editar el bien…» es con `setTimeout`), así que la barrera es nueva.
+- **Hecho (2026-12-18):**
+  - La barrera (`esperarBloqueadoPor`): la transacción del test toma la fila del reclamo `FOR UPDATE` con la conexión de la aplicación, lanza `POST …/constatacion` y consulta `pg_stat_activity` hasta ver una sesión en espera de `Lock` sobre `reclamos_de_la_ac` cuyo `pg_blocking_pids` incluye su `pg_backend_pid()`. No hay `setTimeout`: el tope de 10 s con `Date.now()` solo evita colgar la suite. Mientras tanto se sube `esperaDelCandadoMs` a 30 s para que el 409 `reclamo-ocupado` de T1-252 no se cruce.
+  - (b) `editarReclamo` mismo, con `{ ...entorno.dependencias, db: trx }` (la transacción que tiene la fila; `enTransaccion` la reusa): el reclamo del 2027-03-05 pasa del andén de Urquiza a la estación de Belgrano (TdP 2027-03-10) y el acta del 2027-03-08 da 422 `constatacion-incompleta` que nombra el Acta de TdP y el 2027-03-10.
+  - (a) `congelarInventarioInicial` en otra conexión, con la fila todavía tomada: Urquiza se congela con Acta de TdP del 2027-03-10 y la misma acta del 2027-03-08 da el mismo 422.
+  - En los dos: la cuenta de subidas y la de `bienes.constataciones_de_reclamo` no cambian y el reclamo queda sin constatación.
+  - Sin Acta de TdP por HTTP: un acta del 2027-03-11 sobre un reclamo del 2027-03-12 da 422 en `fechaDeConstatacion` que nombra el 2027-03-12 y no dice «TdP», sin subir nada; la del 2027-03-12 se adjunta y, confirmada por el colega, el reclamo queda `sin_linea_de_base` (lo que da `calificarReclamo` sin línea de base), `noSancionable: false`.
+  - Mutante: con la segunda comprobación reemplazada por `void falta`, los tests (a) y (b) fallan (201 en vez de 422); con el código original, 25/25 en verde, tres corridas seguidas.
+  - Ningún test existente cambió; el código de la aplicación no cambió. REQ-BIE-007 ya estaba `hecho`.
+  - La revisión de `/delta4c-dev:revision` la hizo este mismo agente con el rol de `revisor-codigo` (la sesión no tiene herramienta de subagentes): sin problemas críticos ni altos.
