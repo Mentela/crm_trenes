@@ -13,7 +13,7 @@ import {
   type AlmacenDeLaConciliacionDeFotos,
   conciliarFotosPendientes,
 } from "./aplicacion/conciliacionDeFotos.ts";
-import { conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
+import { type AlmacenDeLaConciliacionDePdfs, conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { avisarInformeConjunto } from "./aplicacion/informeConjunto.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { fechaValida } from "./dominio/bienes.ts";
@@ -32,8 +32,8 @@ export type TareaDeBienes = {
     trabajoId: string;
     db: Kysely<object>;
     senal: AbortSignal;
-    /** El log del worker (pino), si lo pasa. */
-    log?: { warn(objeto: object, mensaje?: string): void };
+    /** El log del worker (pino), si lo pasa. `error`, para las alertas de la conciliación de PDF (T1-299). */
+    log?: { warn(objeto: object, mensaje?: string): void; error?(objeto: object, mensaje?: string): void };
   }): Promise<void>;
 };
 
@@ -101,6 +101,10 @@ const conRetencionMinima = (almacen: Almacen): almacen is AlmacenDeLaConciliacio
   conConsulta(almacen) &&
   typeof (almacen as Partial<AlmacenDeLaConciliacionDeFotos>).retencionMinimaDesde === "function";
 
+/** Con `consultar` y `versionesDe` (T1-298), para ver una marca de borrado encima de la versión retenida (T1-299). */
+const conVersiones = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDePdfs =>
+  conConsulta(almacen) && typeof (almacen as Partial<AlmacenDeLaConciliacionDePdfs>).versionesDe === "function";
+
 /**
  * La tarea que concilia las fotos `pendiente` de las observaciones con el almacén (REQ-BIE-005; contrato 6.3.5; T1-206):
  * cada hora en el minuto 23 (fuera de la hora en punto, como el reloj del informe conjunto), en la hora de Buenos
@@ -137,13 +141,13 @@ export const CONCILIAR_PDFS_DEL_ACTA = "bienes.conciliar-pdfs-del-acta";
  * La tarea que concilia las intenciones `pendiente` de los PDF del acta del inventario inicial y de sus comunicaciones
  * con el almacén (REQ-BIE-006; ADR 0002; T1-217): marca los huérfanos sin borrarlos. Cada hora en el minuto 37 (fuera
  * de la hora en punto y del minuto 23 de las otras dos), en la hora de Buenos Aires. Exige que el almacén traiga
- * `consultar`: sin él, falla al armarse.
+ * `consultar` y `versionesDe` (T1-299): sin ellos, falla al armarse.
  */
 export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeLaConciliacion): TareaDeBienes {
   const { almacen, reloj } = configuracion;
-  if (!conConsulta(almacen)) {
+  if (!conVersiones(almacen)) {
     throw new ConfiguracionInvalida(
-      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un almacén con consultar (crearAlmacen de @crm/archivos lo trae)`,
+      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un almacén con consultar y versionesDe (crearAlmacen de @crm/archivos los trae)`,
     );
   }
   return {
