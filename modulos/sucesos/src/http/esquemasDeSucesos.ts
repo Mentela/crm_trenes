@@ -291,8 +291,9 @@ export const altaPorVerificar = {
   properties: {
     ramal: codigo,
     km: { type: "number", minimum: 0 },
-    horaSuceso: instante,
-    horaConocimiento: instante,
+    // Con formato: la consulta compara instantes en la base y un texto que no lo es tiene que ser un 400, no un 500.
+    horaSuceso: { ...instante, format: "date-time" },
+    horaConocimiento: { ...instante, format: "date-time" },
   },
 } as const;
 

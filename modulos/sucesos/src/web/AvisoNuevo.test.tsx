@@ -156,7 +156,7 @@ describe("aviso nuevo: estructura, teclado y teléfono", () => {
     expect((screen.getByLabelText("Hora de conocimiento") as HTMLInputElement).value).toBe("2026-11-27T10:30");
     const suceso = screen.getByLabelText("Fecha y hora del suceso") as HTMLInputElement;
     expect(suceso.value).toBe("");
-    await usuario.click(screen.getByRole("button", { name: "Ahora en la fecha y hora del suceso" }));
+    await usuario.click(screen.getByRole("button", { name: "Ahora en la hora del suceso" }));
     expect(suceso.value).toBe("2026-11-27T10:30");
   });
 
@@ -1145,7 +1145,7 @@ describe("aviso nuevo: los «Ahora» por su campo, el 409 y un solo anuncio (T1-
     const usuario = userEvent.setup();
     abrir();
     await formulario();
-    const boton = screen.getByRole("button", { name: "Ahora en la fecha y hora del suceso" });
+    const boton = screen.getByRole("button", { name: "Ahora en la hora del suceso" });
     expect(boton.textContent).toBe("Ahora");
     expect(boton.getAttribute("aria-label")?.startsWith(boton.textContent ?? "")).toBe(true);
     const conocimiento = screen.getByRole("button", { name: "Ahora en la hora de conocimiento" });

@@ -556,7 +556,7 @@ function FormularioDelAviso({
                 <Boton
                   tamano="chico"
                   variante="fantasma"
-                  aria-label="Ahora en la fecha y hora del suceso"
+                  aria-label="Ahora en la hora del suceso"
                   onClick={() => ahora("horaSuceso")}
                 >
                   Ahora

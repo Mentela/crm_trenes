@@ -108,6 +108,7 @@ describe("verificación del alta propia (T1-327)", () => {
     expect((await pedir(CNRT, "GET", verificacion())).statusCode).toBe(403);
     const usuario = concesionarioDe("emp-verif-5");
     expect((await pedir(usuario, "GET", "/sucesos/altas-propias?ramal=c3&km=1")).statusCode).toBe(400);
+    expect((await pedir(usuario, "GET", verificacion({ horaSuceso: "ayer a la tarde" }))).statusCode).toBe(400);
   });
 
   it("publica la ruta con su esquema, sus errores RFC 9457 y su resumen en el OpenAPI", () => {
