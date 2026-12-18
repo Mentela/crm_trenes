@@ -51,6 +51,9 @@ export type OpcionesDeLimpieza = {
 /** SQLSTATE de PostgreSQL para una base que no existe (`invalid_catalog_name`). */
 const BASE_INEXISTENTE = "3D000";
 
+/** Descarta un error que ya se trata por otro lado (la consulta en curso se rechaza igual) o que no cambia nada. */
+function ignorar(): void {}
+
 /**
  * Desmarca una plantilla propia en una conexión aparte. Si entre el listado y este paso otra corrida empezó a borrarla,
  * la base quedó inválida y PostgreSQL contesta `cannot alter invalid database` con un FATAL (55000) que cierra la
@@ -61,7 +64,7 @@ const BASE_INEXISTENTE = "3D000";
 async function desmarcarPlantilla(urlBase: string, datname: string): Promise<void> {
   const cliente = new pg.Client({ connectionString: urlBase });
   // El FATAL llega también como evento `error` del cliente; sin este manejador sería una excepción no capturada.
-  cliente.on("error", () => {});
+  cliente.on("error", ignorar);
   await cliente.connect();
   try {
     await cliente.query(`alter database "${datname}" is_template false`);
@@ -72,7 +75,7 @@ async function desmarcarPlantilla(urlBase: string, datname: string): Promise<voi
     if (code === "XX000" && message === "tuple concurrently updated") return;
     throw error;
   } finally {
-    await cliente.end().catch(() => {});
+    await cliente.end().catch(ignorar);
   }
 }
 
@@ -89,7 +92,7 @@ export async function limpiarBasesHuerfanas(urlBase: string, opciones: OpcionesD
   const admin = new pg.Client({ connectionString: urlBase });
   // Un corte de la conexión ya rechaza la consulta en curso; sin este manejador, además, sería una excepción no
   // capturada que corta la corrida.
-  admin.on("error", () => {});
+  admin.on("error", ignorar);
   await admin.connect();
   try {
     // `datconnlimit = -2`: la base quedó inválida porque otra corrida la está borrando (o un DROP se cortó). No se
