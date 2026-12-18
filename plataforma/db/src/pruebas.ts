@@ -10,9 +10,15 @@
 // Roles separados (ADR 0011, T0-40): la base asegura en el servidor crm_migrador, crm_app, crm_auditoria y
 // crm_exportacion (ADR 0015) y crm_worker (ADR 0018; rolesDePrueba.ts). `base.migrar()` migra como crm_migrador y `base.poolApp` atiende como crm_app; `base.pool`
 // sigue siendo el rol administrador de DATABASE_URL, para preparar datos o inspeccionar el catálogo.
-import { randomBytes } from "node:crypto";
+//
+// Nombre: `crm_prueba_<segundos-unix>_<16 hex>` (T1-336). La hora de creación va en el nombre para que la corrida
+// siguiente pueda borrar las bases que dejó una corrida cortada: una vez por proceso, antes de crear la primera base,
+// `limpiarBasesHuerfanas` (limpieza.ts) borra las `crm_prueba_…` y `crm_plantilla_test_…` con hora de hace más de
+// 2 h y sin conexiones. Las que no tienen hora en el nombre (de antes de T1-336) no se tocan; cómo borrarlas a mano
+// está en limpieza.ts.
 import type { Kysely } from "kysely";
 import pg from "pg";
+import { limpiarBasesHuerfanas, nombreDePrueba } from "./limpieza.ts";
 import { type FuenteDeMigraciones, type MigracionAplicada, migrar } from "./migrador.ts";
 import { migrarMonorepo } from "./monorepo.ts";
 import { crearBaseDesdePlantilla, PLANTILLA_DE_PRUEBAS, prepararPlantilla } from "./plantilla.ts";
@@ -27,7 +33,7 @@ import {
   urlComo,
 } from "./rolesDePrueba.ts";
 
-export { asegurarRolesDePrueba, type ClavesDePrueba, clavesDePrueba, ROLES, type RolesDeBase };
+export { asegurarRolesDePrueba, type ClavesDePrueba, clavesDePrueba, limpiarBasesHuerfanas, ROLES, type RolesDeBase };
 
 /** Una fuente de migraciones con un tope opcional: `hasta: "0002"` aplica hasta la 0002 inclusive (T1-183). */
 export type FuenteDePrueba = FuenteDeMigraciones & { hasta?: string };
@@ -94,6 +100,22 @@ function unaVez(clave: string, preparar: () => Promise<unknown>) {
   return listo;
 }
 
+/**
+ * Limpia las bases de prueba huérfanas del servidor de `urlBase` una sola vez por proceso. Nunca falla: un error se
+ * avisa y la corrida sigue (la limpieza es un favor al servidor compartido, no una condición para testear).
+ */
+export function limpiarUnaVezPorProceso(
+  urlBase: string,
+  limpiar: (urlBase: string) => Promise<unknown> = limpiarBasesHuerfanas,
+  avisar: (mensaje: string) => void = console.warn,
+) {
+  return unaVez(`limpieza#${urlBase}`, () =>
+    limpiar(urlBase).catch((error: unknown) =>
+      avisar(`No se pudieron limpiar las bases de prueba huérfanas: ${(error as Error).message}`),
+    ),
+  );
+}
+
 export async function crearBaseDePrueba<Esquema = Record<string, never>>(
   opciones: {
     urlBase?: string;
@@ -106,9 +128,10 @@ export async function crearBaseDePrueba<Esquema = Record<string, never>>(
   const plantilla = opciones.plantilla ?? PLANTILLA_DE_PRUEBAS;
 
   // Solo minúsculas, dígitos y guiones bajos: se puede interpolar como identificador sin riesgo.
-  const nombre = `crm_prueba_${randomBytes(8).toString("hex")}`;
+  const nombre = nombreDePrueba("crm_prueba_", 8);
   const url = new URL(urlBase);
   await Promise.all([
+    limpiarUnaVezPorProceso(urlBase),
     unaVez(`plantilla#${urlBase}#${plantilla}`, () => prepararPlantilla(urlBase, plantilla)),
     unaVez(`roles#${urlBase}`, () => asegurarRolesDePrueba(urlBase, ROLES)),
   ]);

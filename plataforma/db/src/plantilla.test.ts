@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
+import { nombreDePrueba } from "./limpieza.ts";
 import { crearBaseDesdePlantilla, PLANTILLA_DE_PRUEBAS, prepararPlantilla } from "./plantilla.ts";
 import { crearBaseDePrueba } from "./pruebas.ts";
 
@@ -23,10 +23,11 @@ function urlDe(nombre: string) {
 }
 
 // Plantillas propias de este archivo: así los tests que la ocupan o la recrean no frenan a los demás procesos,
-// que usan la compartida (crm_plantilla_pruebas).
+// que usan la compartida (crm_plantilla_pruebas). Llevan la hora en el nombre (T1-336): si la corrida se corta antes
+// del afterAll, la limpieza de una corrida siguiente las borra.
 const propias: string[] = [];
 function plantillaPropia() {
-  const nombre = `crm_plantilla_test_${randomBytes(6).toString("hex")}`;
+  const nombre = nombreDePrueba("crm_plantilla_test_", 6);
   propias.push(nombre);
   return nombre;
 }
@@ -99,7 +100,7 @@ describe("bases de prueba desde una plantilla con PostGIS", () => {
     await ocupante.connect();
     const liberar = setTimeout(() => void ocupante.end(), 6_000);
 
-    const nombre = `crm_prueba_${randomBytes(8).toString("hex")}`;
+    const nombre = nombreDePrueba("crm_prueba_", 8);
     try {
       await crearBaseDesdePlantilla(urlBase, nombre, plantilla);
       expect(await consultar("select 1 from pg_database where datname = $1", [nombre])).toHaveLength(1);
