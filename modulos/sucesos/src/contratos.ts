@@ -82,6 +82,7 @@ export const EVENTOS_DE_SUCESOS = {
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
   comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
+  constanciaDeComunicacionAsociada: { tipo: "sucesos.constancia-de-comunicacion-asociada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
 } as const;
 
@@ -655,10 +656,36 @@ export type DatosComunicacionEnviada = Recurso & {
   huella: string;
   /** Vencimiento del reloj que cumple (hecho relevante) y si salió a tiempo; null sin reloj. */
   vence: string | null;
+  /**
+   * A qué hora quedó cumplido el reloj (T1-172): la del envío, o la del registro si se registró retroactivo sin
+   * constancia. `enPlazo` compara esta hora con `vence`. Null sin reloj.
+   */
+  cumplidoEn: string | null;
   enPlazo: boolean | null;
 };
 
 export type EventoComunicacionEnviada = Evento<"sucesos.comunicacion-enviada", DatosComunicacionEnviada>;
+
+/**
+ * `sucesos.constancia-de-comunicacion-asociada` (T1-172; REQ-SUC-006; contrato 24.3.1): se asoció después una evidencia
+ * del suceso como constancia de un envío. Si con ella cada destino del hecho relevante tiene su constancia, el reloj
+ * pasó a estar cumplido a la hora del envío (`cumplimientoMovido`). Sin destinatarios ni texto.
+ */
+export type DatosConstanciaDeComunicacionAsociada = Recurso & {
+  comunicacionId: string;
+  tipo: string;
+  destino: string | null;
+  evidenciaId: string;
+  /** El cumplimiento vigente del reloj del hecho relevante y si está en plazo; null si la comunicación no tiene reloj. */
+  cumplidoEn: string | null;
+  enPlazo: boolean | null;
+  cumplimientoMovido: boolean;
+};
+
+export type EventoConstanciaDeComunicacionAsociada = Evento<
+  "sucesos.constancia-de-comunicacion-asociada",
+  DatosConstanciaDeComunicacionAsociada
+>;
 
 /**
  * `sucesos.estado-de-situacion-emitido` (T1-144; REQ-SUC-034; SO-001 IV.4.8): se emitió un estado de situación nuevo de

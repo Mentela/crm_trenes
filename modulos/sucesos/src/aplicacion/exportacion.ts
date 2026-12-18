@@ -66,6 +66,9 @@ const HIJAS_DEL_SUCESO = [
   "conciliaciones_de_cargas_de_evidencia",
   "cierres_de_cruce_del_suceso",
   "comunicaciones_del_suceso",
+  // Las evidencias que prueban cada envío y el historial de cumplimientos del reloj (0028, T1-172): ids y horas.
+  "constancias_de_comunicacion",
+  "cumplimientos_de_reloj",
   "costos_del_dano",
   "danos_de_terceros",
   "datos_del_vinculo",

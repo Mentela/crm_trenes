@@ -10,7 +10,7 @@ import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
-import type { PapelDelDestino } from "../dominio/comunicaciones.ts";
+import type { MotivoDelCumplimiento, PapelDelDestino } from "../dominio/comunicaciones.ts";
 import type { MedioDeAviso, TipoDeDemanda } from "../dominio/convenios.ts";
 import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
@@ -682,6 +682,27 @@ export type TablasDeSucesos = {
     victimas_fatales: number;
     heridos_graves: number;
     heridos_leves: number;
+    registrado_en: Instante;
+  };
+  /**
+   * La evidencia del suceso con su huella que prueba el envío de una comunicación a un destino (0028, T1-172;
+   * contrato 24.3.1): en el envío o después. Inalterable.
+   */
+  "sucesos.constancias_de_comunicacion": DelSuceso & {
+    comunicacion_id: string;
+    evidencia_id: string;
+    momento: "envio" | "posterior";
+    asociada_por: string;
+    asociada_en: Instante;
+  };
+  /** Cada cumplimiento de un reloj por una comunicación, con su motivo; el vigente está en el reloj (0028). */
+  "sucesos.cumplimientos_de_reloj": DelSuceso & {
+    secuencia: Generated<string>;
+    reloj_id: string;
+    cumplido_en: Instante;
+    motivo: MotivoDelCumplimiento;
+    comunicacion_tipo: string;
+    registrado_por: string;
     registrado_en: Instante;
   };
 };
