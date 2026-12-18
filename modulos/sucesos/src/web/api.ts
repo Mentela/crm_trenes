@@ -134,3 +134,34 @@ export async function releerSuceso(id: string, cliente: Pedir = pedir): Promise<
     };
   }
 }
+
+/** Lo que dice la verificación de un alta sin confirmar: el suceso si quedó registrado, `null` si no está. */
+export type Verificacion =
+  | { ok: true; suceso: SucesoRegistrado | null }
+  | { ok: false; estado: number; mensaje: string };
+
+/**
+ * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada (T1-327): busca, entre las altas del
+ * mismo usuario de las últimas horas, la del mismo ramal, km, hora del suceso y hora de conocimiento. Así la pantalla
+ * no reenvía a ciegas un alta que pudo haber llegado. La API autoriza por usuario, empresa y alcance.
+ */
+export async function verificarAlta(cuerpo: CuerpoDelAviso, cliente: Pedir = pedir): Promise<Verificacion> {
+  const consulta = new URLSearchParams({
+    ramal: cuerpo.ramal ?? "",
+    km: String(cuerpo.km),
+    horaSuceso: cuerpo.horaSuceso ?? "",
+    horaConocimiento: cuerpo.horaConocimiento ?? "",
+  });
+  try {
+    const { sucesos } = await leer<{ sucesos: SucesoRegistrado[] }>(`${RUTA_DE_SUCESOS}/altas-propias?${consulta}`, {
+      cliente,
+    });
+    const s = sucesos[0];
+    if (!s) return { ok: true, suceso: null };
+    const { numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } = s;
+    return { ok: true, suceso: { id: s.id, numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } };
+  } catch (error) {
+    if (error instanceof ErrorDeApi) return { ok: false, estado: error.estado, mensaje: error.message };
+    return { ok: false, estado: 0, mensaje: mensajeDeError(0) };
+  }
+}

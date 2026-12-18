@@ -24,6 +24,15 @@
   font-weight: var(--peso-medio);
 }
 
+/* El mensaje del alta puede traer «Verificar y reenviar» (T1-327): el texto arriba y el botón debajo. */
+.sucesos-aviso__problema > p {
+  margin: 0;
+}
+
+.sucesos-aviso__problema > .boton {
+  margin-top: var(--esp-2);
+}
+
 .sucesos-aviso__campos {
   grid-area: campos;
   display: grid;
