@@ -10,7 +10,7 @@ import type { ColumnType, Generated } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
-import type { PapelDelDestino } from "../dominio/comunicaciones.ts";
+import type { MotivoDelCumplimiento, PapelDelDestino } from "../dominio/comunicaciones.ts";
 import type { MedioDeAviso, TipoDeDemanda } from "../dominio/convenios.ts";
 import type { AreaDeLaPlanilla, EstadoDeReconstruccion, TipoDeBien } from "../dominio/danos.ts";
 import type { TipoDeAviso } from "../dominio/derivacion.ts";
@@ -153,6 +153,11 @@ export type TablasDeSucesos = {
     descarte_registrado_en: Generated<Date | null>;
     /** Hora en que la tarea dejó o encontró la alerta «vencido» del reloj: sale del índice por cursor (0024, T1-324). */
     alertado_vencido_en: Generated<Date | null>;
+    /**
+     * La hora declarada de un envío retroactivo con la evidencia de cada destino, a validar por otro usuario (0029,
+     * T1-172; contrato 24.3.1). Mientras está, el reloj no cuenta como cumplido ni como vencido.
+     */
+    a_validar_en: InstanteOpcional;
   };
   "sucesos.avisos_del_suceso": DelSuceso & {
     tipo: TipoDeAviso;
@@ -682,6 +687,27 @@ export type TablasDeSucesos = {
     victimas_fatales: number;
     heridos_graves: number;
     heridos_leves: number;
+    registrado_en: Instante;
+  };
+  /**
+   * La evidencia del suceso con su huella que prueba el envío de una comunicación a un destino (0028, T1-172;
+   * contrato 24.3.1): en el envío o después. Inalterable.
+   */
+  "sucesos.constancias_de_comunicacion": DelSuceso & {
+    comunicacion_id: string;
+    evidencia_id: string;
+    momento: "envio" | "posterior";
+    asociada_por: string;
+    asociada_en: Instante;
+  };
+  /** Cada cumplimiento de un reloj por una comunicación, con su motivo; el vigente está en el reloj (0028). */
+  "sucesos.cumplimientos_de_reloj": DelSuceso & {
+    secuencia: Generated<string>;
+    reloj_id: string;
+    cumplido_en: Instante;
+    motivo: MotivoDelCumplimiento;
+    comunicacion_tipo: string;
+    registrado_por: string;
     registrado_en: Instante;
   };
 };

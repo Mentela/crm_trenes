@@ -350,6 +350,34 @@ describe("tablero de sucesos: los sucesos y sus relojes", () => {
     expect(tablero(pedidos).map((p) => p.ruta)).toContain(`${TABLERO}?despuesDe=cur1`);
     expect(screen.queryByRole("button", { name: "Ver más sucesos" })).toBeNull();
   });
+
+  it("REQ-SUC-006: un reloj a validar no se dibuja como vencido ni corre: muestra la hora declarada (Contrato 24.3.1)", async () => {
+    // Como lo manda GET /tablero: sin cumplidoEn y con la hora declarada; la hora del test ya pasó el vencimiento.
+    const aValidar = suceso({
+      relojes: [
+        reloj("hecho_relevante", "2026-11-28T12:00:00.000Z", "2026-11-28T06:00:00.000Z", {
+          estado: "a_validar",
+          aValidarEn: "2026-11-27T20:00:00.000Z",
+        }),
+      ],
+    });
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([aValidar])) }), {
+      ahora: new Date("2026-11-29T00:00:00Z"),
+    });
+    await lista();
+    const relojes = screen.getByRole("list", { name: "Relojes de LB-2026-0007" });
+    const item = within(relojes).getByRole("listitem");
+    expect(item.querySelector("[data-estado]")?.textContent).toBe("A validar");
+    expect(item.textContent).not.toMatch(/vencid/i);
+    expect(item.textContent).not.toMatch(/restan|por vencer|cumplido/i);
+    expect(item.querySelector(".reloj--vencido")).toBeNull();
+    expect(item.querySelector(".reloj__cinta")).toBeNull();
+    const grupo = within(item).getByRole("group", { name: "Informar el hecho relevante" });
+    expect(grupo.textContent).toContain("Contrato 24.3.1");
+    expect(grupo.textContent).toContain("Envío declarado");
+    expect(grupo.querySelector("time")?.getAttribute("dateTime")).toBe("2026-11-27T20:00:00.000Z");
+    expect(grupo.textContent).toContain("a validar por otro usuario");
+  });
 });
 
 describe("tablero de sucesos: exposición, recurrencia e indicadores", () => {

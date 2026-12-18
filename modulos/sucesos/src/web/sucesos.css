@@ -740,6 +740,26 @@
   border-top: 0;
 }
 
+/* Reloj a validar (Contrato 24.3.1): sin cinta ni cifra, porque no corre; ni cumplido ni vencido. */
+.sucesos-tablero__a-validar {
+  padding-block: var(--esp-2);
+}
+
+.sucesos-tablero__a-validar-nombre,
+.sucesos-tablero__a-validar-pie {
+  margin: 0;
+}
+
+.sucesos-tablero__a-validar-norma {
+  margin-left: var(--esp-2);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-tablero__a-validar-pie {
+  font-size: var(--texto-leyenda);
+}
+
 .sucesos-tablero__exposicion {
   grid-column: 2;
   margin: 0 0 var(--esp-2);
