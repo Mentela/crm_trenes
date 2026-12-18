@@ -34,9 +34,31 @@ async function existe(nombre: string) {
 const creadas: string[] = [];
 async function crear(nombre: string, { plantilla = false } = {}) {
   creadas.push(nombre);
-  await consultar(`create database "${nombre}"`);
-  if (plantilla) await consultar(`alter database "${nombre}" is_template true`);
+  // Plantilla en la misma sentencia: con un `alter` aparte, la limpieza de otro proceso podía empezar a borrar la base
+  // vieja recién creada y el `alter` fallaba con `cannot alter invalid database`.
+  await consultar(`create database "${nombre}"${plantilla ? " is_template true" : ""}`);
   return nombre;
+}
+
+/**
+ * Una base vieja con una conexión abierta. Entre crearla y conectarse, la limpieza de otro proceso del servidor
+ * compartido puede borrarla (es vieja y todavía no tiene conexiones): ese intento no prueba nada y se repite.
+ */
+async function crearOcupada() {
+  for (let intento = 0; intento < 20; intento++) {
+    const nombre = await crear(nombreDePrueba("crm_prueba_", 8, HACE_TRES_HORAS));
+    const conexion = new pg.Client({ connectionString: urlDe(nombre) });
+    conexion.on("error", () => {});
+    try {
+      await conexion.connect();
+      return { nombre, conexion };
+    } catch (error) {
+      await conexion.end().catch(() => {});
+      // 3D000: ya la borraron; 55000: la están borrando (`cannot connect to invalid database`).
+      if (!["3D000", "55000"].includes((error as { code?: string }).code ?? "")) throw error;
+    }
+  }
+  throw new Error("en veinte intentos, otra limpieza borró la base vieja antes de conectarse");
 }
 
 afterAll(async () => {
@@ -65,9 +87,7 @@ describe("limpieza de las bases de prueba que dejó una corrida cortada", () => 
 
   it("REQ-PLA-002: una reciente, o una vieja con una conexión abierta, no se borra", async () => {
     const reciente = await crear(nombreDePrueba("crm_prueba_", 8));
-    const ocupada = await crear(nombreDePrueba("crm_prueba_", 8, HACE_TRES_HORAS));
-    const conexion = new pg.Client({ connectionString: urlDe(ocupada) });
-    await conexion.connect();
+    const { nombre: ocupada, conexion } = await crearOcupada();
     try {
       const borradas = await limpiarBasesHuerfanas(urlBase);
 
@@ -132,6 +152,115 @@ describe("limpieza de las bases de prueba que dejó una corrida cortada", () => 
     } finally {
       await base.cerrar();
     }
+  });
+
+  // Simula la carrera: otra corrida (o su dueño) borra la base después de que la limpieza la listó y antes de su DROP.
+  // En el servidor compartido, la base vieja también la pueden agarrar las limpiezas de otros procesos: puede no entrar
+  // en el listado (ya la borraron o la están borrando) o el borrado simulado puede chocar con el de ellos. Ese intento
+  // no prueba nada y se repite con una base nueva; lo que se comprueba es la llamada en la que el borrado simulado
+  // fue el que la borró.
+  async function limpiarConCarrera(crearVieja: () => Promise<string>, borrarla: (nombre: string) => Promise<void>) {
+    for (let intento = 0; intento < 20; intento++) {
+      // Otra limpieza puede agarrarla apenas se crea (por ejemplo, antes de marcarla como plantilla).
+      const nombre = await crearVieja().catch(() => undefined);
+      if (nombre === undefined) continue;
+      const avisos: string[] = [];
+      let laBorroLaCarrera = false;
+      const borradas = await limpiarBasesHuerfanas(urlBase, {
+        avisar: (mensaje) => avisos.push(mensaje),
+        antesDeBorrar: async (datname) => {
+          if (datname !== nombre) return;
+          await borrarla(nombre).then(
+            () => {
+              laBorroLaCarrera = true;
+            },
+            () => {},
+          );
+        },
+      });
+      if (laBorroLaCarrera) return { nombre, borradas, avisos };
+    }
+    throw new Error("en veinte intentos, la base vieja no la borró el borrado simulado");
+  }
+
+  it("REQ-PLA-002: una base que otra corrida borra entre el listado y el borrado no se cuenta como borrada ni se avisa", async () => {
+    const { nombre, borradas, avisos } = await limpiarConCarrera(
+      () => crear(nombreDePrueba("crm_prueba_", 8, HACE_TRES_HORAS)),
+      (vieja) => consultar(`drop database "${vieja}"`).then(() => {}),
+    );
+
+    expect(await existe(nombre)).toBe(false);
+    expect(borradas).not.toContain(nombre);
+    expect(avisos.filter((aviso) => aviso.includes(nombre))).toEqual([]);
+  });
+
+  it("REQ-PLA-002: una plantilla propia que desaparece antes de desmarcarla tampoco se cuenta ni se avisa", async () => {
+    const { nombre, borradas, avisos } = await limpiarConCarrera(
+      () => crear(nombreDePrueba("crm_plantilla_test_", 6, HACE_TRES_HORAS), { plantilla: true }),
+      async (plantilla) => {
+        await consultar(`alter database "${plantilla}" is_template false`);
+        await consultar(`drop database "${plantilla}"`);
+      },
+    );
+
+    expect(await existe(nombre)).toBe(false);
+    expect(borradas).not.toContain(nombre);
+    expect(avisos.filter((aviso) => aviso.includes(nombre))).toEqual([]);
+  });
+
+  it("REQ-PLA-002: una plantilla propia que otra corrida empieza a borrar después del listado se borra sin avisos y la limpieza sigue con las demás", async () => {
+    // Otra corrida la desmarca y empieza su DROP: la base queda inválida (`datconnlimit = -2`) y `alter database`
+    // contesta con un FATAL (55000) que cierra la conexión. Se simula desmarcándola y marcándola inválida en el catálogo.
+    let otra = "";
+    const { nombre, avisos } = await limpiarConCarrera(
+      async () => {
+        const plantilla = await crear(nombreDePrueba("crm_plantilla_test_", 6, HACE_TRES_HORAS), { plantilla: true });
+        otra = await crear(nombreDePrueba("crm_prueba_", 8, HACE_TRES_HORAS));
+        return plantilla;
+      },
+      async (plantilla) => {
+        await consultar(`alter database "${plantilla}" is_template false`);
+        const marcadas = await consultar(
+          "update pg_database set datconnlimit = -2 where datname = $1 and not datistemplate returning datname",
+          [plantilla],
+        );
+        if (marcadas.length !== 1) throw new Error("ya no estaba");
+      },
+    );
+
+    expect(avisos.filter((aviso) => aviso.includes(nombre) || aviso.includes(otra))).toEqual([]);
+    expect(await existe(nombre)).toBe(false);
+    expect(await existe(otra)).toBe(false);
+  });
+
+  it("REQ-PLA-002: una plantilla propia que otra corrida desmarca a la vez se borra igual y sin avisos", async () => {
+    // Dos limpiezas desmarcan la misma plantilla: el `alter database` que llega segundo espera al primero y falla con
+    // `tuple concurrently updated` (XX000). Se simula con otra conexión que la desmarca en una transacción abierta y
+    // confirma un rato después, cuando la limpieza ya está esperando.
+    const { nombre, avisos } = await limpiarConCarrera(
+      () => crear(nombreDePrueba("crm_plantilla_test_", 6, HACE_TRES_HORAS), { plantilla: true }),
+      async (plantilla) => {
+        const otraCorrida = new pg.Client({ connectionString: urlBase });
+        otraCorrida.on("error", () => {});
+        await otraCorrida.connect();
+        try {
+          await otraCorrida.query("begin");
+          await otraCorrida.query(`alter database "${plantilla}" is_template false`);
+        } catch (error) {
+          await otraCorrida.end();
+          throw error;
+        }
+        setTimeout(() => {
+          otraCorrida
+            .query("commit")
+            .catch(() => {})
+            .finally(() => otraCorrida.end().catch(() => {}));
+        }, 300);
+      },
+    );
+
+    expect(avisos.filter((aviso) => aviso.includes(nombre))).toEqual([]);
+    expect(await existe(nombre)).toBe(false);
   });
 
   it("REQ-PLA-002: la limpieza corre una sola vez por proceso, y crearBaseDePrueba ya la corrió", async () => {
