@@ -134,6 +134,60 @@ describe("limpieza de las bases de prueba que dejó una corrida cortada", () => 
     }
   });
 
+  // Simula la carrera: otra corrida (o su dueño) borra la base después de que la limpieza la listó y antes de su DROP.
+  // En el servidor compartido, la base vieja también la pueden agarrar las limpiezas de otros procesos: puede no entrar
+  // en el listado (ya la borraron o la están borrando) o el borrado simulado puede chocar con el de ellos. Ese intento
+  // no prueba nada y se repite con una base nueva; lo que se comprueba es la llamada en la que el borrado simulado
+  // fue el que la borró.
+  async function limpiarConCarrera(crearVieja: () => Promise<string>, borrarla: (nombre: string) => Promise<void>) {
+    for (let intento = 0; intento < 5; intento++) {
+      // Otra limpieza puede agarrarla apenas se crea (por ejemplo, antes de marcarla como plantilla).
+      const nombre = await crearVieja().catch(() => undefined);
+      if (nombre === undefined) continue;
+      const avisos: string[] = [];
+      let laBorroLaCarrera = false;
+      const borradas = await limpiarBasesHuerfanas(urlBase, {
+        avisar: (mensaje) => avisos.push(mensaje),
+        antesDeBorrar: async (datname) => {
+          if (datname !== nombre) return;
+          await borrarla(nombre).then(
+            () => {
+              laBorroLaCarrera = true;
+            },
+            () => {},
+          );
+        },
+      });
+      if (laBorroLaCarrera) return { nombre, borradas, avisos };
+    }
+    throw new Error("en cinco intentos, la base vieja no la borró el borrado simulado");
+  }
+
+  it("REQ-PLA-002: una base que otra corrida borra entre el listado y el borrado no se cuenta como borrada ni se avisa", async () => {
+    const { nombre, borradas, avisos } = await limpiarConCarrera(
+      () => crear(nombreDePrueba("crm_prueba_", 8, HACE_TRES_HORAS)),
+      (vieja) => consultar(`drop database "${vieja}"`).then(() => {}),
+    );
+
+    expect(await existe(nombre)).toBe(false);
+    expect(borradas).not.toContain(nombre);
+    expect(avisos.filter((aviso) => aviso.includes(nombre))).toEqual([]);
+  });
+
+  it("REQ-PLA-002: una plantilla propia que desaparece antes de desmarcarla tampoco se cuenta ni se avisa", async () => {
+    const { nombre, borradas, avisos } = await limpiarConCarrera(
+      () => crear(nombreDePrueba("crm_plantilla_test_", 6, HACE_TRES_HORAS), { plantilla: true }),
+      async (plantilla) => {
+        await consultar(`alter database "${plantilla}" is_template false`);
+        await consultar(`drop database "${plantilla}"`);
+      },
+    );
+
+    expect(await existe(nombre)).toBe(false);
+    expect(borradas).not.toContain(nombre);
+    expect(avisos.filter((aviso) => aviso.includes(nombre))).toEqual([]);
+  });
+
   it("REQ-PLA-002: la limpieza corre una sola vez por proceso, y crearBaseDePrueba ya la corrió", async () => {
     let veces = 0;
     const contar = async () => {

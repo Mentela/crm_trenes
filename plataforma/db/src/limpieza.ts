@@ -44,12 +44,19 @@ export type OpcionesDeLimpieza = {
   ahora?: number;
   /** Dónde se avisa un error al borrar una base; por defecto, `console.warn`. */
   avisar?: (mensaje: string) => void;
+  /** Solo para tests: corre entre el listado y el borrado de cada base, para simular a otra corrida que la borra. */
+  antesDeBorrar?: (datname: string) => Promise<void>;
 };
+
+/** SQLSTATE de PostgreSQL para una base que no existe (`invalid_catalog_name`). */
+const BASE_INEXISTENTE = "3D000";
 
 /**
  * Borra las bases de prueba con hora de hace más de ANTIGUEDAD_PARA_LIMPIAR y sin conexiones. Una plantilla propia se
  * desmarca antes (`is_template false`). Un error con una base se avisa y sigue con las demás: otra corrida puede
- * estar borrándola a la vez. Devuelve las que borró esta llamada.
+ * estar borrándola a la vez. Una base que desapareció entre el listado y el borrado (3D000: la borró su dueño u otra
+ * corrida) no se cuenta ni se avisa. Devuelve solo las que borró esta llamada: por eso el DROP va sin `if exists`,
+ * que haría pasar por borrada una base que ya no estaba.
  */
 export async function limpiarBasesHuerfanas(urlBase: string, opciones: OpcionesDeLimpieza = {}): Promise<string[]> {
   const ahora = opciones.ahora ?? Date.now();
@@ -57,21 +64,25 @@ export async function limpiarBasesHuerfanas(urlBase: string, opciones: OpcionesD
   const admin = new pg.Client({ connectionString: urlBase });
   await admin.connect();
   try {
-    const { rows } = await admin.query<{ datname: string; datistemplate: boolean }>(
-      `select datname, datistemplate from pg_database d
+    // `datconnlimit = -2`: la base quedó inválida porque otra corrida la está borrando (o un DROP se cortó). No se
+    // puede desmarcar (`cannot alter invalid database`), pero sí borrar: va directo al DROP.
+    const { rows } = await admin.query<{ datname: string; datistemplate: boolean; invalida: boolean }>(
+      `select datname, datistemplate, datconnlimit = -2 as invalida from pg_database d
         where (${PREFIJOS_DE_PRUEBA.map((_, i) => `starts_with(datname, $${i + 1})`).join(" or ")})
           and not exists (select 1 from pg_stat_activity a where a.datid = d.oid)`,
       [...PREFIJOS_DE_PRUEBA],
     );
     const borradas: string[] = [];
-    for (const { datname, datistemplate } of rows) {
+    for (const { datname, datistemplate, invalida } of rows) {
       const hora = CON_HORA.exec(datname)?.[1];
       if (hora === undefined || ahora - Number(hora) * 1000 <= ANTIGUEDAD_PARA_LIMPIAR) continue;
       try {
-        if (datistemplate) await admin.query(`alter database "${datname}" is_template false`);
-        await admin.query(`drop database if exists "${datname}"`);
+        await opciones.antesDeBorrar?.(datname);
+        if (datistemplate && !invalida) await admin.query(`alter database "${datname}" is_template false`);
+        await admin.query(`drop database "${datname}"`);
         borradas.push(datname);
       } catch (error) {
+        if ((error as { code?: unknown }).code === BASE_INEXISTENTE) continue;
         avisar(`No se pudo borrar la base de prueba huérfana ${datname}: ${(error as Error).message}`);
       }
     }
