@@ -698,3 +698,151 @@ describe("conciliación de las cargas de evidencia sin evidencia (T1-334)", () =
     expect(await marcas(caida.id)).toMatchObject([{ estado: "fallida" }]);
   });
 });
+
+/** La carga donde quedó el cursor de la conciliación (`null`: el principio). */
+async function cursor(): Promise<string | null> {
+  const fila = await entorno.db
+    .selectFrom("sucesos.cursor_de_la_conciliacion_de_cargas")
+    .select("carga_id")
+    .executeTakeFirstOrThrow();
+  return fila.carga_id;
+}
+
+/** Corre `cuerpo` con un trigger de prueba que hace fallar `operacion` sobre `tabla` (para `carga`, o siempre). */
+async function conFalla<T>(
+  nombre: string,
+  tabla: string,
+  operacion: "insert" | "update" | "insert or update",
+  carga: string | null,
+  cuerpo: () => Promise<T>,
+): Promise<T> {
+  const condicion = carga === null ? "true" : `new.carga_id = '${carga}'`;
+  await entorno.base.pool.query(`
+    create function sucesos.${nombre}() returns trigger language plpgsql as $$
+    begin
+      if ${condicion} then raise exception 'falla de prueba'; end if;
+      return new;
+    end $$;
+    create trigger ${nombre} before ${operacion} on sucesos.${tabla}
+      for each row execute function sucesos.${nombre}();`);
+  try {
+    return await cuerpo();
+  } finally {
+    await entorno.base.pool.query(`
+      drop trigger ${nombre} on sucesos.${tabla};
+      drop function sucesos.${nombre}();`);
+  }
+}
+
+describe("el cursor de la conciliación se mueve una vez por corrida y sin cortarla (T1-352)", () => {
+  it("REQ-SUC-010: el cursor avanza después de una carga que va a conError, y la corrida siguiente sigue con la de atrás", async () => {
+    // Sin cargas de los tests anteriores por conciliar: el cursor vuelve al principio.
+    await conciliar();
+    expect(await cursor()).toBeNull();
+    const usuario = concesionarioDe("emp-cur-error");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    const resultado = await conFalla(
+      "falla_de_prueba_t1_352_marca",
+      "conciliaciones_de_cargas_de_evidencia",
+      "insert",
+      primera.id,
+      () => conciliar(undefined, { lote: 1, log: { warn: () => {} } }),
+    );
+    expect(resultado.conError).toEqual([primera.id]);
+    expect(await cursor()).toBe(primera.id);
+    // La siguiente sigue después de la que falló, sin volver a mirarla en esta vuelta.
+    const siguiente = await conciliar(undefined, { lote: 1 });
+    expect(siguiente.fallidas).toEqual([segunda.id]);
+    expect(await cursor()).toBe(segunda.id);
+    // La corrida que sigue no encuentra nada después del cursor y lo vuelve al principio; en la vuelta siguiente se
+    // concilia la que falló.
+    expect(todas(await conciliar())).toEqual([]);
+    expect(await cursor()).toBeNull();
+    expect((await conciliar()).fallidas).toEqual([primera.id]);
+    expect(await cursor()).toBeNull();
+  });
+
+  it("REQ-SUC-010: el corte por la señal entre cargas deja el cursor en la última carga mirada y la corrida siguiente sigue desde ahí", async () => {
+    await conciliar();
+    const usuario = concesionarioDe("emp-cur-senal");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-3 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const tercera = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    // La señal se aborta mientras se consulta la primera: la corrida la concilia y no toma más.
+    const control = new AbortController();
+    antesDeResponder = async (clave) => {
+      if (clave === primera.clave) control.abort();
+    };
+    let cortada: ResultadoDeLaConciliacionDeCargas;
+    try {
+      cortada = await conciliarCargasDeEvidencia({
+        db: entorno.db,
+        almacen: almacenDeLaConciliacion(),
+        reloj: relojFijo(desde(ANTIGUEDAD_MINIMA_DE_UNA_CARGA_MS + MINUTO)),
+        senal: control.signal,
+      });
+    } finally {
+      antesDeResponder = undefined;
+    }
+    expect(cortada.fallidas).toEqual([primera.id]);
+    expect(await cursor()).toBe(primera.id);
+    consultadas.length = 0;
+    const siguiente = await conciliar(undefined, { lote: 1 });
+    expect(siguiente.fallidas).toEqual([segunda.id]);
+    expect(consultadas).toEqual([segunda.clave]);
+    expect(await cursor()).toBe(segunda.id);
+    expect((await conciliar()).fallidas).toEqual([tercera.id]);
+  });
+
+  it("REQ-SUC-010: una corrida con lote mayor que las candidatas vuelve el cursor al principio, y una corrida vacía también", async () => {
+    await conciliar();
+    const usuario = concesionarioDe("emp-cur-principio");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-3 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const tercera = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    await conciliar(undefined, { lote: 1 });
+    expect(await cursor()).toBe(primera.id);
+    // Quedan 2 candidatas y el lote es 3: llega al final sin llenarlo.
+    const resto = await conciliar(undefined, { lote: 3 });
+    expect(resto.fallidas).toEqual([segunda.id, tercera.id]);
+    expect(await cursor()).toBeNull();
+    // Con el cursor en la última carga (lote lleno) la corrida siguiente no encuentra nada y vuelve al principio.
+    const cuarta = await cargarCon(usuario, id, "caida", desde(-30 * 1000));
+    await conciliar(undefined, { lote: 1 });
+    expect(await cursor()).toBe(cuarta.id);
+    const vacia = await conciliar(undefined, { lote: 1 });
+    expect(todas(vacia)).toEqual([]);
+    expect(await cursor()).toBeNull();
+  });
+
+  it("REQ-SUC-010: una falla al mover el cursor no corta la corrida ni pierde su resultado: va al log sin datos de la carga y el cursor queda donde estaba", async () => {
+    await conciliar();
+    const usuario = concesionarioDe("emp-cur-falla");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "cortada", desde(-MINUTO));
+    const avisos: unknown[][] = [];
+    const resultado = await conFalla(
+      "falla_de_prueba_t1_352_cursor",
+      "cursor_de_la_conciliacion_de_cargas",
+      "insert or update",
+      null,
+      () => conciliar(undefined, { lote: 1, log: { warn: (...a) => avisos.push(a) } }),
+    );
+    expect(resultado.fallidas).toEqual([primera.id]);
+    expect(resultado.conError).toEqual([]);
+    expect(await marcas(primera.id)).toMatchObject([{ estado: "fallida" }]);
+    expect(await cursor()).toBeNull();
+    expect(avisos).toHaveLength(1);
+    const texto = JSON.stringify(avisos);
+    expect(texto).toContain("cursor");
+    expect(texto).not.toContain(primera.clave);
+    expect(texto).not.toContain(usuario.id);
+    // Sin la falla, la corrida siguiente concilia lo que quedó.
+    expect((await conciliar()).huerfanas).toEqual([segunda.id]);
+  });
+});
