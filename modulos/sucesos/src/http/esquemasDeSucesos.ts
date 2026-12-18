@@ -283,6 +283,29 @@ export const filtroDeSucesos = {
   },
 } as const;
 
+/** La verificación del alta que no se pudo confirmar (T1-327): el ramal, el km y las dos horas del aviso que se mandó. */
+export const altaPorVerificar = {
+  type: "object",
+  additionalProperties: false,
+  required: ["ramal", "km", "horaSuceso", "horaConocimiento"],
+  properties: {
+    ramal: codigo,
+    km: { type: "number", minimum: 0 },
+    horaSuceso: instante,
+    horaConocimiento: instante,
+  },
+} as const;
+
+export const erroresDeLaVerificacion = {
+  ...erroresDeLecturaDeSucesos,
+  403: problema("Ningún rol permite registrar sucesos"),
+} as const;
+
+export const altasPropias = {
+  type: "object",
+  properties: { sucesos: { type: "array", items: suceso, maxItems: 5 } },
+} as const;
+
 export const paginaDeSucesos = {
   type: "object",
   properties: { sucesos: { type: "array", items: suceso }, siguiente: { type: ["string", "null"] } },
