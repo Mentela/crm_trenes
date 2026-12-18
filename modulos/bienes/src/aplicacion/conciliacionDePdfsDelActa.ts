@@ -23,6 +23,20 @@
 //   - un error del almacén: queda como estaba para la próxima corrida, con un log sin contenido.
 // Un objeto sin el metadato de la huella (`archivo-sin-huella`: no lo subió `subir`) se resuelve por su contenido.
 //
+// T1-354 (revisión de la PR #385), con la misma huella recalculada:
+//   - la clave tiene otras versiones o marcas además de la vigente (`versionesDe`): el PDF se escribió más de una vez,
+//     y `subir` escribe una sola. Con una marca de borrado en el historial (alguien lo borró y lo volvió a subir, aun
+//     con los mismos bytes) es `borrada-con-retencion`; sin marca, `huella-distinta`. Final y con alerta;
+//   - una fila nombra la clave con otra versión (o es otro documento que el de la intención): `huella-distinta`;
+//   - el tamaño de HEAD pasa el tamaño máximo de archivo: `huella-distinta` sin bajar el contenido (ningún PDF que el
+//     sistema aceptó es tan grande). Si es otro pero cabe, se baja para dejar su huella recalculada en la auditoría
+//     (como pide la de T1-299). Y la lectura se corta al pasar el tamaño esperado (el de la intención, o el de HEAD si
+//     es otro): un objeto enorme sin ContentLength, o debajo de una marca, no agota el plazo;
+//   - la lectura que vence el plazo suma una lectura vencida (`lecturas_vencidas`, 0015); desde
+//     `LECTURAS_VENCIDAS_PARA_ALERTAR` corridas seguidas, alerta. Un corte por la señal (el worker se apaga) no cuenta;
+//   - más de 100 versiones y marcas en la clave (`versionesDe` de `@crm/archivos` no la lista truncada): alerta, y la
+//     intención queda como estaba.
+//
 // El contenido se lee por la URL firmada de la versión exacta (`urlFirmada`) y se hashea en streaming: `leer` de
 // `@crm/archivos` rechaza un objeto cuyo contenido no coincide con su metadato (o sin metadato) sin devolver la huella
 // recalculada, que es justo lo que hace falta acá (Notas de T1-299).
@@ -31,13 +45,14 @@
 // locked`): no pisa una carga en curso (que la bloquea al asentarla) ni otra corrida. La marca y la auditoría van en esa
 // misma transacción. Un PDF huérfano no es parte del acta: la verificación del inventario no lo mira.
 import { createHash } from "node:crypto";
-import type { AlmacenS3, ArchivoConsultado } from "@crm/archivos";
+import type { AlmacenS3, ArchivoConsultado, VersionDeClave } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { EstadoDeIntencionDePdf, TablasDeBienes, TipoDePdfDelActa } from "../db/esquema.ts";
 import type { Db, Trx } from "./comun.ts";
 import type { AlmacenConConsulta, LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
+import { TAMANO_MAXIMO_PREDETERMINADO } from "./fotos.ts";
 import { recursoDeIntencionDePdf } from "./intencionesDePdfDelActa.ts";
 
 /** Quién escribe la conciliación en la auditoría. */
@@ -65,9 +80,17 @@ export const TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS = 30 * 24 * HORA_MS;
 /**
  * Plazo para leer el contenido de una versión y recalcular su huella: 2 min. Un PDF del acta pesa a lo sumo el tamaño
  * máximo de archivo (50 MiB por omisión), que en la red del worker se lee en segundos; también es lo que dura la URL
- * firmada con que se lee. Pasado el plazo, es un error del almacén: la intención queda como estaba.
+ * firmada con que se lee. Pasado el plazo, es un error del almacén: la intención queda como estaba y suma una lectura
+ * vencida (T1-354; desde `LECTURAS_VENCIDAS_PARA_ALERTAR`, alerta).
  */
 export const PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS = 2 * 60 * 1000;
+
+/**
+ * Desde cuántas corridas seguidas con la lectura vencida se alerta (T1-354): 3, tres horas con la tarea horaria. Una o
+ * dos pueden ser un corte del almacén o de la red; tres seguidas sobre la misma intención (cuyo tamaño ya se acotó) ya
+ * no se explican así y alguien tiene que mirarlo. La intención sigue como estaba: una lectura posterior la resuelve.
+ */
+export const LECTURAS_VENCIDAS_PARA_ALERTAR = 3;
 
 /** Cuántas intenciones mira una corrida como mucho: el resto queda para la próxima (la tarea corre cada hora). */
 export const LOTE_DE_LA_CONCILIACION_DE_PDFS = 500;
@@ -87,6 +110,10 @@ export type DependenciasDeLaConciliacionDePdfs = {
   lote?: number;
   /** Si se aborta (el trabajo venció o el worker se apaga), no toma más intenciones y corta la lectura en curso. */
   senal?: AbortSignal;
+  /** Plazo de la lectura de cada versión, en ms (por omisión, `PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS`). */
+  plazoDeLectura?: number;
+  /** El tope de `ARCHIVOS_TAMANO_MAXIMO_MB` con que se cargaron los PDF (por omisión, `TAMANO_MAXIMO_PREDETERMINADO`). */
+  tamanoMaximoDeArchivo?: number;
 };
 
 /**
@@ -114,39 +141,83 @@ type Marca = Exclude<EstadoDeLaConciliacionDePdf, "pendiente">;
 type Examinada = {
   id: string;
   tipo: TipoDePdfDelActa;
+  /** El acta (`aii_…`) o la comunicación (`chi_…`) que la va a nombrar. */
+  documentoId: string;
   clave: string;
   huella: string;
+  /** Bytes del PDF que se registró. */
+  tamano: number;
   estado: "pendiente" | "fallida";
+  lecturasVencidas: number;
 };
 
-/** Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido de `version`. */
-type Hallazgo =
-  | { tipo: "esta"; version: string; huella: string; huellaDelMetadato: string | null }
-  | { tipo: "borrada"; version: string; huella: string; marcaDeBorrado: string }
-  | { tipo: "ausente" }
-  | { tipo: "error"; error: unknown };
+/** Una entrada del historial de la clave que no es la versión vigente (T1-354). */
+type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
 
-/** El SHA-256 del contenido de una versión exacta, leído en streaming por su URL firmada (sin guardarlo en memoria). */
+/**
+ * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido de `version`, o `null` si el
+ * contenido pasó el tamaño de la intención y se dejó de leer.
+ */
+type Hallazgo =
+  | { tipo: "esta"; version: string; huella: string; huellaDelMetadato: string | null; historial: OtraEntrada[] }
+  | { tipo: "tamano-distinto"; version: string; tamano: number | null; huellaDelMetadato: string | null }
+  | { tipo: "borrada"; version: string; huella: string | null; marcaDeBorrado: string }
+  | { tipo: "ausente" }
+  | { tipo: "error"; error: unknown; motivo: "lectura-vencida" | "demasiadas-versiones" | "almacen" };
+
+/** El plazo de la lectura venció (no la señal de la corrida): cuenta para `LECTURAS_VENCIDAS_PARA_ALERTAR`. */
+class LecturaVencida extends Error {
+  override name = "LecturaVencida";
+}
+
+/**
+ * `versionesDe` de `@crm/archivos` lanza un `Error` sin código al pasar `MAXIMO_DE_VERSIONES_POR_CLAVE` (100) entradas
+ * (decisión de T1-315/T1-316, `plan/decisiones.md`): se reconoce por su texto. Si plataforma cambia la redacción, el
+ * test de T1-354 con más de 100 versiones contra el MinIO real deja de pasar (Notas de T1-354: falta un código).
+ */
+const DEMASIADAS_VERSIONES = /tiene más de \d+ versiones y marcas de borrado/;
+
+/**
+ * El SHA-256 del contenido de una versión exacta, leído en streaming por su URL firmada (sin guardarlo en memoria).
+ * Deja de leer al pasar `tamano` bytes (T1-354): el contenido no es el de la intención y devuelve `null`.
+ */
 async function huellaDelContenido(
   almacen: AlmacenDeLaConciliacionDePdfs,
   clave: string,
   version: string,
+  tamano: number,
   senal: AbortSignal | undefined,
-): Promise<string> {
-  const plazo = AbortSignal.timeout(PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS);
+  plazoMs: number,
+): Promise<string | null> {
+  const plazo = AbortSignal.timeout(plazoMs);
   const url = await almacen.urlFirmada({
     clave,
     version,
-    expiraEnSegundos: PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS / 1000,
+    expiraEnSegundos: Math.max(1, Math.ceil(plazoMs / 1000)),
   });
-  const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
-  if (!respuesta.ok || !respuesta.body) {
-    await respuesta.body?.cancel();
-    throw new Error(`El almacén respondió ${respuesta.status} al leer la versión ${version} de ${clave}`);
+  try {
+    const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
+    if (!respuesta.ok || !respuesta.body) {
+      await respuesta.body?.cancel();
+      throw new Error(`El almacén respondió ${respuesta.status} al leer la versión ${version} de ${clave}`);
+    }
+    const hash = createHash("sha256");
+    let leidos = 0;
+    // Salir del `for await` cancela el resto del cuerpo.
+    for await (const trozo of respuesta.body) {
+      leidos += trozo.byteLength;
+      if (leidos > tamano) return null;
+      hash.update(trozo);
+    }
+    return hash.digest("hex");
+  } catch (error) {
+    if (plazo.aborted && !senal?.aborted) {
+      throw new LecturaVencida(`Venció el plazo de ${plazoMs} ms para leer la versión ${version} de ${clave}`, {
+        cause: error,
+      });
+    }
+    throw error;
   }
-  const hash = createHash("sha256");
-  for await (const trozo of respuesta.body) hash.update(trozo);
-  return hash.digest("hex");
 }
 
 /** `consultar`, con un objeto sin el metadato de `subir` como `sin-huella` (está, pero no se sabe su versión). */
@@ -162,25 +233,50 @@ async function consultar(
   }
 }
 
+/** Las entradas del historial de la clave que no son la versión vigente. */
+const otrasEntradas = (versiones: readonly VersionDeClave[], vigente: string): OtraEntrada[] =>
+  versiones
+    .filter((v) => v.version !== vigente)
+    .map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado, modificado: v.modificado }));
+
 async function buscarEnElAlmacen(
   almacen: AlmacenDeLaConciliacionDePdfs,
-  clave: string,
+  intencion: Examinada,
   senal: AbortSignal | undefined,
+  plazoMs: number,
+  tamanoMaximo: number,
 ): Promise<Hallazgo> {
+  const { clave } = intencion;
+  const leer = (version: string, tope = intencion.tamano) =>
+    huellaDelContenido(almacen, clave, version, tope, senal, plazoMs);
+  const listar = () => almacen.versionesDe(clave, senal ? { signal: senal } : {});
   try {
     const consultado = await consultar(almacen, clave);
     if (consultado !== null && consultado !== "sin-huella") {
       const { version } = consultado;
-      const huella = await huellaDelContenido(almacen, clave, version, senal);
-      return { tipo: "esta", version, huella, huellaDelMetadato: consultado.huella };
+      const huellaDelMetadato = consultado.huella;
+      // Antes de bajar nada (T1-354): más grande que cualquier PDF aceptado, no se baja. `consultar` da 0 si HEAD no
+      // trajo ContentLength: entonces se lee con el tope de la intención (que nunca es 0: `tamano > 0`, 0012).
+      if (consultado.tamano > tamanoMaximo) {
+        return { tipo: "tamano-distinto", version, tamano: consultado.tamano, huellaDelMetadato };
+      }
+      const huella = await leer(version, Math.max(intencion.tamano, consultado.tamano));
+      if (huella === null) return { tipo: "tamano-distinto", version, tamano: null, huellaDelMetadato };
+      // Con otra huella no hace falta el historial: ya es `huella-distinta`.
+      const historial = huella === intencion.huella ? otrasEntradas(await listar(), version) : [];
+      return { tipo: "esta", version, huella, huellaDelMetadato, historial };
     }
     // Sin objeto vigente (o sin su versión): las versiones y marcas de la clave dicen qué hay.
-    const versiones = await almacen.versionesDe(clave, senal ? { signal: senal } : {});
+    const versiones = await listar();
     const encima = versiones.find((v) => v.ultima);
     if (consultado === "sin-huella") {
       if (!encima || encima.marcaDeBorrado) throw new Error(`La clave ${clave} cambió mientras se conciliaba`);
-      const huella = await huellaDelContenido(almacen, clave, encima.version, senal);
-      return { tipo: "esta", version: encima.version, huella, huellaDelMetadato: null };
+      const huella = await leer(encima.version);
+      if (huella === null) {
+        return { tipo: "tamano-distinto", version: encima.version, tamano: null, huellaDelMetadato: null };
+      }
+      const historial = otrasEntradas(versiones, encima.version);
+      return { tipo: "esta", version: encima.version, huella, huellaDelMetadato: null, historial };
     }
     if (versiones.length === 0) return { tipo: "ausente" };
     // Con versiones, alguna está encima; si no es una marca, el objeto apareció entre las dos consultas.
@@ -190,28 +286,34 @@ async function buscarEnElAlmacen(
       .filter((v) => !v.marcaDeBorrado)
       .sort((a, b) => b.modificado.getTime() - a.modificado.getTime())[0];
     if (!retenida) return { tipo: "ausente" };
-    const huella = await huellaDelContenido(almacen, clave, retenida.version, senal);
+    const huella = await leer(retenida.version);
     return { tipo: "borrada", version: retenida.version, huella, marcaDeBorrado: encima.version };
   } catch (error) {
-    return { tipo: "error", error };
+    const motivo =
+      error instanceof LecturaVencida
+        ? "lectura-vencida"
+        : error instanceof Error && DEMASIADAS_VERSIONES.test(error.message)
+          ? "demasiadas-versiones"
+          : "almacen";
+    return { tipo: "error", error, motivo };
   }
 }
 
-/** El acta o la comunicación que nombra la clave (según el tipo de la intención), o `null`. */
-async function documentoQueLaNombra(trx: Trx, intencion: Examinada): Promise<string | null> {
+/** El acta o la comunicación que nombra la clave (según el tipo de la intención), con la versión que registró, o `null`. */
+async function documentoQueLaNombra(trx: Trx, intencion: Examinada): Promise<{ id: string; version: string } | null> {
   const fila =
     intencion.tipo === "acta"
       ? await trx
           .selectFrom("bienes.actas_de_inventario_inicial")
-          .select("id")
+          .select(["id", "archivo_version as version"])
           .where("archivo_clave", "=", intencion.clave)
           .executeTakeFirst()
       : await trx
           .selectFrom("bienes.comunicaciones_de_la_huella")
-          .select("id")
+          .select(["id", "constancia_version as version"])
           .where("constancia_clave", "=", intencion.clave)
           .executeTakeFirst();
-  return fila?.id ?? null;
+  return fila ?? null;
 }
 
 const ACCIONES: Record<Marca, string> = {
@@ -260,7 +362,7 @@ async function proximaIntencion(
 ): Promise<Examinada | null> {
   let consulta = trx
     .selectFrom("bienes.intenciones_de_pdf_del_acta")
-    .select(["id", "tipo", "archivo_clave", "huella", "estado"])
+    .select(["id", "tipo", "documento_id", "archivo_clave", "huella", "tamano", "estado", "lecturas_vencidas"])
     .where((eb) =>
       eb.or([
         eb.and([eb("estado", "=", "pendiente"), eb("registrada_en", "<", limite)]),
@@ -277,7 +379,16 @@ async function proximaIntencion(
     .skipLocked()
     .executeTakeFirst();
   if (!fila || (fila.estado !== "pendiente" && fila.estado !== "fallida")) return null;
-  return { id: fila.id, tipo: fila.tipo, clave: fila.archivo_clave, huella: fila.huella, estado: fila.estado };
+  return {
+    id: fila.id,
+    tipo: fila.tipo,
+    documentoId: fila.documento_id,
+    clave: fila.archivo_clave,
+    huella: fila.huella,
+    tamano: Number(fila.tamano),
+    estado: fila.estado,
+    lecturasVencidas: Number(fila.lecturas_vencidas),
+  };
 }
 
 /** Concilia una intención con la fila ya bloqueada. Devuelve cómo quedó, o `null` si una fallida siguió igual. */
@@ -286,22 +397,78 @@ async function conciliarUna(
   deps: DependenciasDeLaConciliacionDePdfs,
   intencion: Examinada,
 ): Promise<EstadoDeLaConciliacionDePdf | null> {
-  const hallazgo = await buscarEnElAlmacen(deps.almacen, intencion.clave, deps.senal);
+  const plazoMs = deps.plazoDeLectura ?? PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS;
+  const tamanoMaximo = deps.tamanoMaximoDeArchivo ?? TAMANO_MAXIMO_PREDETERMINADO;
+  const hallazgo = await buscarEnElAlmacen(deps.almacen, intencion, deps.senal, plazoMs, tamanoMaximo);
   const sinCambios = intencion.estado === "pendiente" ? "pendiente" : null;
   switch (hallazgo.tipo) {
     case "error": {
       // Red, credenciales, bucket, plazo: queda como estaba para la próxima corrida. En el log, nunca el contenido.
-      const { error } = hallazgo;
-      deps.log?.warn(
+      const { error, motivo } = hallazgo;
+      const objeto = {
+        intencionId: intencion.id,
+        clave: intencion.clave,
+        estado: intencion.estado,
+        motivo,
+        error: error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error),
+      };
+      if (motivo === "demasiadas-versiones") {
+        // T1-354: `subir` escribe una sola vez por clave; más de 100 entradas son reescrituras o marcas a propósito.
+        alertar(
+          deps.log,
+          objeto,
+          "La clave del PDF del acta tiene más versiones y marcas de borrado de las que se listan: posible manipulación del almacén",
+        );
+        return sinCambios;
+      }
+      if (motivo === "lectura-vencida") {
+        // T1-354: se cuenta en la misma transacción (el trigger de la 0015 solo deja sumar de a una).
+        const { rows } = await sql<{ lecturas_vencidas: number }>`
+          update bienes.intenciones_de_pdf_del_acta set lecturas_vencidas = lecturas_vencidas + 1
+           where id = ${intencion.id} and estado = ${intencion.estado}
+          returning lecturas_vencidas`.execute(trx);
+        const lecturasVencidas = Number(rows[0]?.lecturas_vencidas ?? intencion.lecturasVencidas + 1);
+        if (lecturasVencidas >= LECTURAS_VENCIDAS_PARA_ALERTAR) {
+          alertar(
+            deps.log,
+            { ...objeto, lecturasVencidas, plazoMs },
+            `No se pudo leer el PDF del acta en plazo en ${lecturasVencidas} corridas seguidas: sigue ${intencion.estado}`,
+          );
+          return sinCambios;
+        }
+        deps.log?.warn(
+          { ...objeto, lecturasVencidas, plazoMs },
+          `No se pudo conciliar el PDF del acta con el almacén: sigue ${intencion.estado}`,
+        );
+        return sinCambios;
+      }
+      deps.log?.warn(objeto, `No se pudo conciliar el PDF del acta con el almacén: sigue ${intencion.estado}`);
+      return sinCambios;
+    }
+    case "tamano-distinto": {
+      // T1-354: no es el PDF de la intención; no se bajó (pasa el tamaño máximo) o se dejó de bajar al pasar el esperado.
+      const encontrado = {
+        version: hallazgo.version,
+        tamano: hallazgo.tamano,
+        huellaDelMetadato: hallazgo.huellaDelMetadato,
+      };
+      await marcar(trx, intencion, "huella-distinta", {
+        motivo: "tamano-distinto",
+        tamanoDeLaIntencion: intencion.tamano,
+        encontrado,
+      });
+      alertar(
+        deps.log,
         {
           intencionId: intencion.id,
           clave: intencion.clave,
-          estado: intencion.estado,
-          error: error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error),
+          version: hallazgo.version,
+          tamanoDeLaIntencion: intencion.tamano,
+          tamanoEncontrado: hallazgo.tamano,
         },
-        `No se pudo conciliar el PDF del acta con el almacén: sigue ${intencion.estado}`,
+        "El PDF del acta en el almacén no tiene el tamaño de su intención: posible manipulación del almacén",
       );
-      return sinCambios;
+      return "huella-distinta";
     }
     case "ausente":
       // Una fallida que sigue sin estar no deja rastro: ni auditoría ni log (revisión de la PR #309).
@@ -339,9 +506,44 @@ async function conciliarUna(
         );
         return "huella-distinta";
       }
-      const documentoId = await documentoQueLaNombra(trx, intencion);
-      if (documentoId) {
-        await marcar(trx, intencion, "asentada", { documentoId, encontrado });
+      if (hallazgo.historial.length > 0) {
+        // T1-354: la clave se escribió más de una vez (`subir` escribe una sola). Con una marca de borrado en el medio,
+        // alguien borró el PDF y lo volvió a subir, aunque sean los mismos bytes.
+        const conMarca = hallazgo.historial.some((v) => v.marcaDeBorrado);
+        const estado = conMarca ? "borrada-con-retencion" : "huella-distinta";
+        const motivo = conMarca ? "re-subida-despues-de-un-borrado" : "otras-versiones-en-la-clave";
+        await marcar(trx, intencion, estado, { motivo, encontrado, historial: hallazgo.historial });
+        alertar(
+          deps.log,
+          {
+            intencionId: intencion.id,
+            clave: intencion.clave,
+            version: hallazgo.version,
+            motivo,
+            historial: hallazgo.historial.map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado })),
+          },
+          "El PDF del acta se escribió más de una vez en su clave del almacén: posible manipulación del almacén",
+        );
+        return estado;
+      }
+      const documento = await documentoQueLaNombra(trx, intencion);
+      if (documento && (documento.id !== intencion.documentoId || documento.version !== hallazgo.version)) {
+        // T1-354: la fila que nombra la clave registró otra versión (u otro documento): lo vigente no es lo registrado.
+        const registrado = { documentoId: documento.id, version: documento.version };
+        await marcar(trx, intencion, "huella-distinta", {
+          motivo: "no-es-la-version-registrada",
+          registrado,
+          encontrado,
+        });
+        alertar(
+          deps.log,
+          { intencionId: intencion.id, clave: intencion.clave, version: hallazgo.version, registrado },
+          "El PDF del acta en el almacén no es la versión que registró el acta o la comunicación: posible manipulación del almacén",
+        );
+        return "huella-distinta";
+      }
+      if (documento) {
+        await marcar(trx, intencion, "asentada", { documentoId: documento.id, encontrado });
         return "asentada";
       }
       // ADR 0002: el archivo queda en el almacén; la marca y la auditoría lo dejan a la vista.
