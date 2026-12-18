@@ -172,7 +172,7 @@ function FormularioDelAviso({
   lineas: Lineas;
   reloj: () => Date;
   cliente: Pedir;
-  /** Avisa si hay un resultado a la vista, para que un refetch sin líneas no lo desmonte. */
+  /** Avisa si hay un envío en curso o un resultado a la vista, para que un refetch sin líneas no lo desmonte. */
   alCambiarResultado: (hay: boolean) => void;
 }) {
   const vista = useAlcanceDeLaVista();
@@ -196,7 +196,9 @@ function FormularioDelAviso({
     setFoco("");
   }, [foco, registro]);
 
-  const hayResultado = registro !== null;
+  // También mientras se envía: el alta y el informe pueden tardar, y un refetch sin líneas en ese intervalo desmontaría
+  // el formulario y el número del suceso recién creado no se vería nunca.
+  const hayResultado = registro !== null || enviando !== "";
   useEffect(() => alCambiarResultado(hayResultado), [hayResultado, alCambiarResultado]);
 
   const cambiar = <K extends keyof Formulario>(campo: K, valor: Formulario[K]) => {

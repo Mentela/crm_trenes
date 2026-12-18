@@ -913,3 +913,73 @@ describe("aviso nuevo: un refetch de los ramales que vuelve sin líneas no desmo
     expect(screen.queryByRole("form")).toBeNull();
   });
 });
+
+describe("aviso nuevo: un refetch sin líneas durante el envío no desmonta el formulario (T1-351)", () => {
+  /** Una respuesta que el test resuelve cuando quiere. */
+  function diferida() {
+    let resolver: (r: Response) => void = () => {};
+    const promesa = new Promise<Response>((listo) => {
+      resolver = listo;
+    });
+    return { promesa, resolver };
+  }
+
+  /** Los ramales responden la red hasta que el test se los quita; las escrituras, lo que diga `escribir`. */
+  function conRedQueSeVacia(escribir: Responder) {
+    let vacia = false;
+    const responder: Responder = (pedido) => {
+      if (pedido.ruta !== "/api/red/ramales") return escribir(pedido);
+      return json(vacia ? { lineas: [] } : RED);
+    };
+    return { responder, vaciar: () => (vacia = true) };
+  }
+
+  async function refetchSinLineas(consultas: ReturnType<typeof abrir>["consultas"], pedidos: Pedido[]) {
+    const antes = pedidos.filter((p) => p.ruta === "/api/red/ramales").length;
+    await act(async () => {
+      await consultas.invalidateQueries({ queryKey: ["red", "ramales"] });
+      await new Promise((listo) => setTimeout(listo, 20));
+    });
+    expect(pedidos.filter((p) => p.ruta === "/api/red/ramales")).toHaveLength(antes + 1);
+    expect(consultas.getQueryData<RamalesPorLinea>(["red", "ramales"])?.lineas).toEqual([]);
+  }
+
+  it("REQ-SUC-001: con el alta pendiente, un refetch que vuelve sin ramales no desmonta el formulario y el número se muestra", async () => {
+    const usuario = userEvent.setup();
+    const alta = diferida();
+    const red = conRedQueSeVacia(() => alta.promesa);
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await waitFor(() => expect(pedidos.some((p) => p.metodo === "POST")).toBe(true));
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+    expect(screen.getByRole("form", { name: "Aviso inicial" })).toBeTruthy();
+    await act(async () => alta.resolver(json(suceso(), 201)));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(within(resultado).getByText("LB-2026-0007")).toBeTruthy();
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+  });
+
+  it("REQ-SUC-001: con el informe pendiente, un refetch que vuelve sin ramales no desmonta el formulario y el número se muestra", async () => {
+    const usuario = userEvent.setup();
+    const informe = diferida();
+    const red = conRedQueSeVacia((pedido) =>
+      pedido.ruta.endsWith("/informar") ? informe.promesa : json(suceso(), 201),
+    );
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    await waitFor(() => expect(pedidos.some((p) => p.ruta.endsWith("/informar"))).toBe(true));
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+    expect(screen.getByRole("form", { name: "Aviso inicial" })).toBeTruthy();
+    await act(async () => informe.resolver(json(suceso({ estado: "informado", version: 2 }))));
+    const resultado = await screen.findByRole("region", { name: /Suceso/ });
+    expect(within(resultado).getByText("LB-2026-0007")).toBeTruthy();
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+  });
+});
