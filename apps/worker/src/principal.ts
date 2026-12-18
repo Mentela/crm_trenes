@@ -5,7 +5,7 @@ import { componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { EsquemaDesactualizado } from "./esquema.ts";
+import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import { crearLog } from "./log.ts";
 import { crearWorker } from "./worker.ts";
 
@@ -46,8 +46,10 @@ instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo
 try {
   await worker.iniciar();
 } catch (error) {
-  // Con el esquema atrasado el mensaje ya dice qué hacer (migrar con la credencial del migrador, ADR 0011).
+  // Con el esquema (o el de pg-boss) atrasado el mensaje ya dice qué hacer (migrar con la credencial del migrador,
+  // ADR 0011 y 0018).
   if (error instanceof EsquemaDesactualizado) log.error({ pendientes: error.pendientes.length }, error.message);
+  else if (error instanceof PgBossDesactualizado) log.error(error.message);
   else log.error({ err: error }, "el worker no pudo arrancar");
   process.exit(1);
 }
