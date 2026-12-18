@@ -5,6 +5,8 @@
 // lo marca `huerfana` (o `fallida`, si no llegó), sin borrarlo.
 
 import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { crearDb, sql } from "@crm/db";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
@@ -22,6 +24,7 @@ import {
   ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA,
   ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS,
   conciliarPdfsDelActa,
+  LECTURAS_VENCIDAS_PARA_ALERTAR,
   TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS,
 } from "./conciliacionDePdfsDelActa.ts";
 
@@ -59,12 +62,20 @@ const almacenDeLaApi: Almacen = {
 const consultadas: string[] = [];
 const fallanAlConsultar = new Set<string>();
 
+/** Las claves cuyo contenido pidió leer la conciliación, y las que se leen de otra URL (un S3 lento o sin fin, T1-354). */
+const leidas: string[] = [];
+const lecturasDesviadas = new Map<string, string>();
+
 const almacenDeLaConciliacion = (): AlmacenS3 => ({
   ...delReal(),
   async consultar(clave) {
     consultadas.push(clave);
     if (fallanAlConsultar.has(clave)) throw new Error("Las credenciales del S3 vencieron");
     return delReal().consultar(clave);
+  },
+  async urlFirmada(referencia) {
+    leidas.push(referencia.clave);
+    return lecturasDesviadas.get(referencia.clave) ?? delReal().urlFirmada(referencia);
   },
 });
 
@@ -613,5 +624,239 @@ describe("PDF del acta borrados, con otra huella o que llegaron tarde (T1-299)",
     await expect(marcar(c.id, "pendiente")).rejects.toMatchObject({ code: "42501" });
     await marcar(c.id, "huella-distinta");
     expect((await intencion(c.id))?.estado).toBe("huella-distinta");
+  });
+});
+
+describe("PDF del acta re-subidos, que no se leen en plazo o con más de 100 versiones (T1-354)", () => {
+  type Registro = { nivel: "warn" | "error"; objeto: object; mensaje?: string };
+  let registros: Registro[] = [];
+  const log = {
+    warn: (objeto: object, mensaje?: string) => registros.push({ nivel: "warn", objeto, mensaje }),
+    error: (objeto: object, mensaje?: string) => registros.push({ nivel: "error", objeto, mensaje }),
+  };
+  const corrida = (
+    opciones: { plazoDeLectura?: number; senal?: AbortSignal; ms?: number; tamanoMaximoDeArchivo?: number } = {},
+  ) =>
+    conciliarPdfsDelActa({
+      db: entorno.db,
+      almacen: almacenDeLaConciliacion(),
+      reloj: relojFijo(
+        new Date(new Date(INICIO).getTime() + (opciones.ms ?? ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS + MINUTO)),
+      ),
+      log,
+      ...(opciones.plazoDeLectura ? { plazoDeLectura: opciones.plazoDeLectura } : {}),
+      ...(opciones.senal ? { senal: opciones.senal } : {}),
+      ...(opciones.tamanoMaximoDeArchivo ? { tamanoMaximoDeArchivo: opciones.tamanoMaximoDeArchivo } : {}),
+    });
+  const directo = () => (real as NonNullable<typeof real>).directo;
+  const deNivel = (nivel: Registro["nivel"], intencionId: string) =>
+    registros.filter((r) => r.nivel === nivel && JSON.stringify(r.objeto).includes(intencionId));
+  const lecturasVencidas = async (id: string) =>
+    Number(
+      (
+        await entorno.dbAdmin
+          .selectFrom("bienes.intenciones_de_pdf_del_acta")
+          .select("lecturas_vencidas")
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow()
+      ).lecturas_vencidas,
+    );
+
+  /** Un S3 de mentira para leer el contenido: `colgado` manda las cabeceras y nunca el cuerpo; `sin-fin` no termina. */
+  let servidor: Server;
+  let urlDelServidor: string;
+  let bytesServidos = 0;
+  beforeAll(async () => {
+    servidor = createServer((pedido, respuesta) => {
+      respuesta.writeHead(200, { "content-type": "application/pdf" });
+      if (pedido.url === "/colgado") {
+        respuesta.flushHeaders();
+        return;
+      }
+      const trozo = Buffer.alloc(64 * 1024, 0x41);
+      const escribir = () => {
+        while (!respuesta.destroyed) {
+          bytesServidos += trozo.length;
+          if (!respuesta.write(trozo)) return void respuesta.once("drain", escribir);
+        }
+      };
+      escribir();
+    });
+    await new Promise<void>((r) => servidor.listen(0, "127.0.0.1", r));
+    urlDelServidor = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    servidor?.closeAllConnections();
+    await new Promise((r) => servidor?.close(r));
+  });
+
+  it("REQ-BIE-006: una re-subida con los mismos bytes después de una marca de borrado queda borrada-con-retencion con una alerta, no huérfana", async () => {
+    const tapada = await comunicarCon("cortada", "constancia borrada y vuelta a subir");
+    const original = await delReal().consultar(tapada.archivo_clave);
+    await marcarBorrado(directo(), tapada.archivo_clave);
+    const nueva = await escribirDirecto(directo(), tapada.archivo_clave, pdf("constancia borrada y vuelta a subir"), {
+      tipo: "application/pdf",
+      sha256: tapada.huella,
+    });
+    expect(nueva).not.toBe(original?.version);
+
+    registros = [];
+    const resultado = await corrida();
+    expect(resultado.borradasConRetencion).toEqual([tapada.id]);
+    expect(resultado.huerfanas).not.toContain(tapada.id);
+    expect((await intencion(tapada.id))?.estado).toBe("borrada-con-retencion");
+    expect(await deLaConciliacion(tapada.id)).toMatchObject([
+      {
+        accion: "marcar-pdf-borrado-con-retencion",
+        despues: {
+          motivo: "re-subida-despues-de-un-borrado",
+          encontrado: { version: nueva, huella: tapada.huella },
+        },
+      },
+    ]);
+    const historial = JSON.stringify((await deLaConciliacion(tapada.id))[0]?.despues);
+    expect(historial).toContain(original?.version);
+    const alertas = deNivel("error", tapada.id);
+    expect(alertas).toHaveLength(1);
+    expect(JSON.stringify(alertas)).not.toContain("constancia borrada y vuelta a subir");
+  });
+
+  it("REQ-BIE-006: el archivo está con la huella de la intención pero no es la versión que registró la fila que lo nombra: huella-distinta con alerta, nunca asentada", async () => {
+    const asentada = await comunicarCon("real", "constancia con otra versión registrada");
+    await saltandoTriggers("update bienes.intenciones_de_pdf_del_acta set estado = 'pendiente' where id = $1", [
+      asentada.id,
+    ]);
+    await saltandoTriggers("update bienes.comunicaciones_de_la_huella set constancia_version = $2 where id = $1", [
+      asentada.documento_id,
+      "version-que-no-esta",
+    ]);
+
+    registros = [];
+    const resultado = await corrida();
+    expect(resultado.huellasDistintas).toEqual([asentada.id]);
+    expect(resultado.asentadas).not.toContain(asentada.id);
+    expect(await deLaConciliacion(asentada.id)).toMatchObject([
+      {
+        accion: "marcar-pdf-con-huella-distinta",
+        despues: {
+          motivo: "no-es-la-version-registrada",
+          registrado: { documentoId: asentada.documento_id, version: "version-que-no-esta" },
+        },
+      },
+    ]);
+    expect(deNivel("error", asentada.id)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-006: un objeto más grande que el tamaño máximo de archivo queda huella-distinta sin bajar su contenido", async () => {
+    const intencionDeTamano = await comunicarCon("caida", "constancia del tamaño justo");
+    // Con el metadato de la huella de la intención y más bytes que el tope (acá, 4 KiB): `consultar` da el tamaño y basta.
+    await escribirDirecto(
+      directo(),
+      intencionDeTamano.archivo_clave,
+      pdf(`constancia del tamaño justo${" relleno".repeat(1000)}`),
+      { tipo: "application/pdf", sha256: intencionDeTamano.huella },
+    );
+    leidas.length = 0;
+    registros = [];
+    const resultado = await corrida({ tamanoMaximoDeArchivo: 4096 });
+    expect(resultado.huellasDistintas).toEqual([intencionDeTamano.id]);
+    expect(leidas).not.toContain(intencionDeTamano.archivo_clave);
+    expect(await deLaConciliacion(intencionDeTamano.id)).toMatchObject([
+      {
+        accion: "marcar-pdf-con-huella-distinta",
+        despues: { motivo: "tamano-distinto", tamanoDeLaIntencion: Number(intencionDeTamano.tamano) },
+      },
+    ]);
+    expect(deNivel("error", intencionDeTamano.id)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-006: un contenido más largo que el de la intención se deja de leer al pasar su tamaño: huella-distinta, sin esperar el plazo", async () => {
+    const sinFin = await comunicarCon("caida", "constancia sin fin");
+    // Sin metadato, `consultar` no da el tamaño: se lee, y el contenido no termina nunca.
+    await escribirDirecto(directo(), sinFin.archivo_clave, pdf("constancia sin fin"), { tipo: "application/pdf" });
+    lecturasDesviadas.set(sinFin.archivo_clave, `${urlDelServidor}/sin-fin`);
+    bytesServidos = 0;
+    registros = [];
+    try {
+      const resultado = await corrida({ plazoDeLectura: 30_000 });
+      expect(resultado.huellasDistintas).toEqual([sinFin.id]);
+    } finally {
+      lecturasDesviadas.delete(sinFin.archivo_clave);
+    }
+    expect(bytesServidos).toBeLessThan(16 * 1024 * 1024);
+    expect(await deLaConciliacion(sinFin.id)).toMatchObject([
+      { accion: "marcar-pdf-con-huella-distinta", despues: { motivo: "tamano-distinto" } },
+    ]);
+    expect(deNivel("error", sinFin.id)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-006: la lectura que vence en varias corridas seguidas da una alerta; la que corta el apagado del worker no cuenta", async () => {
+    expect(LECTURAS_VENCIDAS_PARA_ALERTAR).toBeGreaterThan(1);
+    const lenta = await comunicarCon("cortada", "constancia que no se lee");
+    lecturasDesviadas.set(lenta.archivo_clave, `${urlDelServidor}/colgado`);
+    try {
+      for (let n = 1; n <= LECTURAS_VENCIDAS_PARA_ALERTAR; n += 1) {
+        registros = [];
+        const resultado = await corrida({ plazoDeLectura: 200 });
+        expect(resultado.pendientes).toEqual([lenta.id]);
+        expect(await lecturasVencidas(lenta.id)).toBe(n);
+        const alerta = n >= LECTURAS_VENCIDAS_PARA_ALERTAR;
+        expect(deNivel("error", lenta.id)).toHaveLength(alerta ? 1 : 0);
+        expect(deNivel("warn", lenta.id)).toHaveLength(alerta ? 0 : 1);
+      }
+      expect(JSON.stringify(deNivel("error", lenta.id))).toContain(
+        `"lecturasVencidas":${LECTURAS_VENCIDAS_PARA_ALERTAR}`,
+      );
+      // El worker se apaga en medio de la lectura: no es un plazo vencido.
+      registros = [];
+      const apagado = new AbortController();
+      const corte = setTimeout(() => apagado.abort(), 300);
+      try {
+        await corrida({ plazoDeLectura: 30_000, senal: apagado.signal });
+      } finally {
+        clearTimeout(corte);
+      }
+      expect(await lecturasVencidas(lenta.id)).toBe(LECTURAS_VENCIDAS_PARA_ALERTAR);
+      expect(deNivel("error", lenta.id)).toEqual([]);
+      expect((await intencion(lenta.id))?.estado).toBe("pendiente");
+    } finally {
+      lecturasDesviadas.delete(lenta.archivo_clave);
+    }
+    // Cuando se puede leer, se resuelve.
+    expect((await corrida()).huerfanas).toEqual([lenta.id]);
+  });
+
+  it("REQ-BIE-006: una clave con más de 100 versiones y marcas de borrado da una alerta, no solo un aviso, y la intención sigue pendiente", async () => {
+    const repetida = await comunicarCon("caida", "constancia escrita mil veces");
+    for (let n = 0; n < 100; n += 1) {
+      await escribirDirecto(directo(), repetida.archivo_clave, pdf(`versión ${n}`), { tipo: "application/pdf" });
+    }
+    await marcarBorrado(directo(), repetida.archivo_clave);
+
+    registros = [];
+    const resultado = await corrida();
+    expect(resultado.pendientes).toEqual([repetida.id]);
+    expect((await intencion(repetida.id))?.estado).toBe("pendiente");
+    const alertas = deNivel("error", repetida.id);
+    expect(alertas).toHaveLength(1);
+    expect(alertas[0]?.objeto).toMatchObject({ motivo: "demasiadas-versiones", clave: repetida.archivo_clave });
+    expect(deNivel("warn", repetida.id)).toEqual([]);
+  });
+
+  it("REQ-BIE-006: la base deja sumar de a una lectura vencida sin cambiar de estado, y nada más", async () => {
+    const actualizar = (sentencia: string, id: string) =>
+      entorno.base.poolApp.query(`update bienes.intenciones_de_pdf_del_acta set ${sentencia} where id = $1`, [id]);
+    const una = await comunicarCon("caida", "contador de lecturas");
+    await actualizar("lecturas_vencidas = lecturas_vencidas + 1", una.id);
+    expect(await lecturasVencidas(una.id)).toBe(1);
+    await expect(actualizar("lecturas_vencidas = lecturas_vencidas + 2", una.id)).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(actualizar("lecturas_vencidas = 0", una.id)).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      actualizar("estado = 'huerfana', lecturas_vencidas = lecturas_vencidas + 1", una.id),
+    ).rejects.toMatchObject({ code: "42501" });
+    await actualizar("estado = 'fallida'", una.id);
+    expect(await lecturasVencidas(una.id)).toBe(1);
   });
 });
