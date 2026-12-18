@@ -826,3 +826,90 @@ describe("aviso nuevo: un refetch fallido de los ramales no desmonta lo que hay 
     expect(document.activeElement).toBe(km);
   });
 });
+
+describe("aviso nuevo: un refetch de los ramales que vuelve sin líneas no desmonta el resultado (T1-351)", () => {
+  /** Los ramales responden la red hasta que el test se los quita al usuario; las escrituras, lo que diga `escribir`. */
+  function conRedQueSeVacia(escribir: Responder) {
+    let vacia = false;
+    const responder: Responder = (pedido) => {
+      if (pedido.ruta !== "/api/red/ramales") return escribir(pedido);
+      return json(vacia ? { lineas: [] } : RED);
+    };
+    return { responder, vaciar: () => (vacia = true) };
+  }
+
+  /** Vuelve a pedir los ramales y espera a que la respuesta sin líneas quede en la consulta. */
+  async function refetchSinLineas(consultas: ReturnType<typeof abrir>["consultas"], pedidos: Pedido[]) {
+    const antes = pedidos.filter((p) => p.ruta === "/api/red/ramales").length;
+    await act(async () => {
+      await consultas.invalidateQueries({ queryKey: ["red", "ramales"] });
+      // TanStack Query avisa a los componentes en una tarea aparte (notifyManager): se le da tiempo a que lo haga.
+      await new Promise((listo) => setTimeout(listo, 20));
+    });
+    expect(pedidos.filter((p) => p.ruta === "/api/red/ramales")).toHaveLength(antes + 1);
+    expect(consultas.getQueryData<RamalesPorLinea>(["red", "ramales"])?.lineas).toEqual([]);
+  }
+
+  it("REQ-SUC-001: con el resultado a la vista, un refetch que vuelve sin ramales no lo desmonta ni mueve el foco (WCAG 3.2.2)", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueSeVacia(() => json(suceso(), 201));
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const titulo = await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+    const resultado = screen.getByRole("region", { name: "Suceso registrado" });
+    expect(within(resultado).getByText("LB-2026-0007")).toBeTruthy();
+    const ubicacion = within(resultado).getByText("Ubicación").nextElementSibling;
+    expect(ubicacion?.textContent).toBe("Ramal C3, km 12,400");
+    expect(screen.getByRole("heading", { level: 2, name: "Suceso registrado" })).toBe(titulo);
+    expect(document.activeElement).toBe(titulo);
+  });
+
+  it("REQ-SUC-001: con «Reintentar» del informe a la vista, un refetch sin ramales lo deja y conserva el foco", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueSeVacia((pedido) =>
+      pedido.ruta.endsWith("/informar") ? json({ title: "Otra persona lo cambió" }, 409) : json(suceso(), 201),
+    );
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    const alerta = await screen.findByRole("alert");
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    boton.focus();
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(within(alerta).getByRole("button", { name: "Reintentar" })).toBe(boton);
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-001: sin aviso enviado, un refetch que vuelve sin ramales explica que no puede registrar", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueSeVacia(() => json(suceso(), 201));
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    expect(screen.getByRole("heading", { level: 2, name: "No hay ramales en tu alcance" })).toBeTruthy();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  it("REQ-SUC-001: tras «Cargar otro aviso» sin ramales en el alcance, explica que no puede registrar", async () => {
+    const usuario = userEvent.setup();
+    const red = conRedQueSeVacia(() => json(suceso(), 201));
+    const { consultas, pedidos } = abrir(red.responder);
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    red.vaciar();
+    await refetchSinLineas(consultas, pedidos);
+    await usuario.click(screen.getByRole("button", { name: "Cargar otro aviso" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "No hay ramales en tu alcance" })).toBeTruthy();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+});
