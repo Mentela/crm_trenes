@@ -164,6 +164,11 @@ export const dano = {
         inicio: textoONulo,
         fin: textoONulo,
         firmadoPor: textoONulo,
+        cargoOcupado: {
+          ...textoONulo,
+          description:
+            "El cargo con el que se firmó, como lo ocupaba quien firmó: `jefe_up`, `jefe_up@linea` o `jefe_up@linea/ramal` (ADR 0013; SO-PE-001 V.3.7). Nulo sin firmar o en una planilla firmada antes de exigirlo",
+        },
         firmadoEn: textoONulo,
         huella: { ...textoONulo, description: "SHA-256 de lo firmado" },
       },

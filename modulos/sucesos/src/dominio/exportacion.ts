@@ -1,9 +1,19 @@
 // Textos libres en la exportación general del módulo (REQ-SUC-016; técnico 8.4.1.1; contrato 7.6.5.2; Ley 25.326,
-// arts. 2, 4 y 10). El asunto y el texto de las comunicaciones y el destinatario de los avisos se escriben a mano y
-// pueden nombrar a una persona (el conductor, un herido, un vecino). La migración no los marca `reservado` porque son
-// del trabajo diario, así que la exportación de @crm/db los deja pasar: sin el rol `datos_reservados`, la exportación
-// general los reemplaza por «[reservado]» (el nulo queda nulo: no había texto). En el expediente para una autoridad
-// salen completos: ya exige autoridad y motivo y queda auditado.
+// arts. 2, 4 y 10). El asunto y el texto de las comunicaciones, el destinatario de los avisos, la descripción y el
+// nombre de archivo de las evidencias, los otros datos del suceso, el fundamento del descarte de su hecho relevante (en
+// el suceso y en su reloj) y la descripción del daño y de cada bien afectado se escriben a mano y pueden nombrar a una
+// persona (el conductor, un herido, un vecino). La migración no los marca `reservado` porque son del trabajo diario,
+// así que la exportación de @crm/db los deja pasar: sin el rol `datos_reservados`, la exportación general los reemplaza
+// por «[reservado]» (el nulo queda nulo: no había texto). En el expediente para una autoridad salen completos: ya exige
+// autoridad y motivo y queda auditado.
+//
+// Huellas de textos reservados (decidido por delegación, `plan/decisiones.md`, 2026-12-01; T1-189): la huella SHA-256
+// de un texto de plantilla con un nombre adentro se recupera probando candidatos (el texto del hecho relevante sale del
+// suceso; falta adivinar el nombre). Así que, sin el rol, la huella individual de cada texto reservado también sale como
+// «[reservado]»: la de las comunicaciones (de su texto), la de los avisos (del texto enviado, que no se guarda) y la de
+// la validación de la difusión (del mismo texto que el aviso). La integridad de lo exportado se verifica con la huella
+// de la tabla ya redactada en `manifiesto.json`. La huella de una evidencia es la de su archivo, no la de un texto, y
+// sigue saliendo: es la que permite verificar el archivo que entrega el expediente (REQ-SUC-016 y REQ-SUC-017).
 
 /** Lo que sale en lugar de un texto libre sin el rol de datos reservados. */
 export const MARCA_DE_RESERVADO = "[reservado]";
@@ -12,7 +22,28 @@ export const MARCA_DE_RESERVADO = "[reservado]";
 export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   comunicaciones_del_suceso: ["asunto", "texto"],
   avisos_del_suceso: ["destinatario"],
+  evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
+  sucesos: ["otros_datos", "descarte_de_hecho_relevante"],
+  // El mismo fundamento del descarte queda también en el reloj de 24 h del hecho relevante (`hechoRelevante.ts`).
+  relojes_del_suceso: ["fundamento_del_descarte"],
+  danos_de_terceros: ["descripcion"],
+  bienes_afectados_del_dano: ["descripcion"],
 };
+
+/** Las columnas con la huella de un texto reservado, que se reservan igual que el texto en la exportación general. */
+export const HUELLAS_DE_TEXTOS_RESERVADOS: Readonly<Record<string, readonly string[]>> = {
+  comunicaciones_del_suceso: ["huella"],
+  avisos_del_suceso: ["huella"],
+  validaciones_de_difusion: ["huella"],
+};
+
+/** Todo lo que la exportación general reserva de cada tabla sin el rol: sus textos libres y sus huellas. */
+export const COLUMNAS_RESERVADAS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  [...new Set([...Object.keys(TEXTOS_LIBRES), ...Object.keys(HUELLAS_DE_TEXTOS_RESERVADOS)])].map((tabla) => [
+    tabla,
+    [...(TEXTOS_LIBRES[tabla] ?? []), ...(HUELLAS_DE_TEXTOS_RESERVADOS[tabla] ?? [])],
+  ]),
+);
 
 /** Un campo CSV tal como está en el archivo (con sus comillas) y si es el nulo (vacío sin comillas). */
 type Campo = { crudo: string; nulo: boolean };

@@ -3,7 +3,7 @@ id: T1-347
 titulo: Sucesos: corregir, firmar y cargar un daño de terceros autoriza antes de bloquear la fila del daño
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-SUC-010, REQ-SUC-027]
 requiere_humano: false
@@ -35,3 +35,12 @@ Es la misma regla que T1-89 aplicó al expediente y [T1-223](T1-223-sucesos-edit
 
 - Creada el 2026-12-17 por [T1-345](T1-345-plan-seguimientos-de-las-pr-356-a-361.md).
 - **Automática:** un archivo de aplicación del módulo, un test nuevo y, si hace falta, una frase de la SPEC del módulo; no cambia asserts ni toca otro módulo.
+- **Plan (2026-12-17):** 1) test `REQ-SUC-010` nuevo en `src/http/danos.test.ts` (rojo: el ajeno quedaba «esperando» detrás del `FOR UPDATE` del daño); 2) `danoParaEscribir` lee sin bloqueo, autoriza, toma el daño con `FOR UPDATE`, comprueba que siga con el mismo suceso y vuelve a autorizar con el bloqueo pedido; 3) frase de la SPEC; 4) `pnpm verificar`.
+- **Hecho:** `modulos/sucesos/src/aplicacion/danos.ts` (`danoParaEscribir`): autoriza el suceso sin bloquear antes de tomar el daño; si entre la lectura libre y el bloqueo el daño desapareció o cambió de suceso, 404 con el id del daño; con el daño bloqueado vuelve a autorizar con el bloqueo del suceso de quien llama. El orden de bloqueo sigue siendo daño y después suceso. Los cuatro llamados (bien, costo, firma de la planilla y reconstrucción) no cambian.
+- **Test:** `src/http/danos.test.ts`, «alcance antes que el bloqueo del daño»: con el daño tomado `FOR UPDATE` desde otra conexión, un concesionario de otra empresa y un subcontratista de la misma empresa en otro ramal reciben 404 (con el id del daño) en las cuatro rutas de escritura antes de 2 s y sin quedar en la cola (`pg_blocking_pids`); el usuario con alcance queda en la cola y escribe (201) al soltarse. Ningún assert existente cambió.
+- **SPEC:** la frase de T1-89/T1-223 sobre autorizar antes de bloquear suma las escrituras de daños.
+- **Revisión:** sin herramienta de subagentes en esta sesión; se hizo con los criterios de `revisor-codigo` y `revisor-seguridad` sobre el diff, sin hallazgos críticos ni altos.
+- **Verificación:** `pnpm verificar` en verde (lint, tipos, límites, trazabilidad; 470 archivos, 5157 tests). Una corrida anterior falló en módulos ajenos porque el contenedor de PostgreSQL compartido se reinició a mitad de camino; se repitió completa. REQ-SUC-010 y REQ-SUC-027 ya estaban en `Estado: hecho`.
+- **Correcciones de la revisión (PR #369):**
+  1. Faltaba cubrir la segunda autorización con el daño bloqueado. Test nuevo `REQ-SUC-010` en `src/http/danos.test.ts`: un subcontratista con alcance solo en C3 queda en la cola del daño bloqueado y, mientras espera, el concesionario pasa el suceso a C14. Al soltarse el daño, las cuatro escrituras responden 404 y no escriben nada. Lo comprobé con una mutación que usa la autorización libre en lugar de la segunda: el test nuevo falla.
+  2. Las escrituras de costo, firma de la planilla y reconstrucción volvían a autorizar leyendo el suceso sin bloquearlo. `danoParaEscribir` ahora bloquea el suceso con `compartir` (FOR KEY SHARE) por omisión. El orden sigue siendo daño y después suceso, y es el mismo que ya tenía cargar un bien. Una edición en curso del suceso termina antes, y la escritura se autoriza con el ramal nuevo. Test nuevo `REQ-SUC-010`: otra conexión toma el suceso FOR UPDATE y le cambia el ramal sin confirmar. Las cuatro escrituras esperan y, al confirmarse la edición, responden 404 sin escribir. Antes del arreglo estaba en rojo: el costo se escribía (201). La SPEC aclara qué bloqueo toman.

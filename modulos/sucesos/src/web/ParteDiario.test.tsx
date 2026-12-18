@@ -5,7 +5,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import { clasesDe, reglasDe } from "./estilos.test-utils.ts";
 import type { NovedadDelParte, ParteDelDia } from "./informes.ts";
 import ParteDiario from "./ParteDiario.tsx";
-import { consultaDe, json, montar, nunca, type Pedido, porRuta, type Responder } from "./pruebas.test-utils.tsx";
+import {
+  conRutasQueFallan,
+  consultaDe,
+  json,
+  montar,
+  nunca,
+  type Pedido,
+  porRuta,
+  type Responder,
+  refetchFallido,
+} from "./pruebas.test-utils.tsx";
 
 /** 09:00 del viernes 10/9/2027 en la hora oficial. */
 const AHORA = new Date("2027-09-10T12:00:00Z");
@@ -282,5 +292,20 @@ describe("parte diario: el foco y el orden del día (T1-154)", () => {
       ),
     );
     expect(reordenan).toEqual([]);
+  });
+});
+
+describe("parte diario: un refetch fallido no desmonta lo que se ve (T1-341)", () => {
+  it("REQ-SUC-018: con el parte a la vista, si falla volver a pedirlo, las novedades y el foco siguen", async () => {
+    const red = conRutasQueFallan(porRuta({ [PARTE]: () => json(parte()) }));
+    const { consultas } = abrir(red.responder);
+    const delDia = await screen.findByRole("table", { name: "Novedades del día" });
+    const enlace = within(delDia).getByRole("link", { name: "BEL-2027-0007" });
+    enlace.focus();
+    red.romper(PARTE);
+    await refetchFallido(consultas, ["sucesos", "parte-diario"]);
+    expect(screen.queryByText("No pudimos traer el parte")).toBeNull();
+    expect(screen.getByRole("table", { name: "Novedades del día" })).toBe(delDia);
+    expect(document.activeElement).toBe(enlace);
   });
 });

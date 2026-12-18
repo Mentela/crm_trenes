@@ -1,13 +1,14 @@
 // Integración contra PostgreSQL real (base efímera de `pnpm infra`) y pg-boss real: cada test arma su base,
 // la migra con el arranque del worker y la borra al final.
-import { crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
+import { crearDb, crearPool, enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { publicar, type Suscriptor, type TablasDeEventos } from "@crm/eventos";
 import pino from "pino";
 import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import type { Configuracion } from "./configuracion.ts";
-import { EsquemaDesactualizado } from "./esquema.ts";
+import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import type { TareaProgramada } from "./tareas.ts";
+import type { TrabajoADemanda } from "./trabajos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const log = pino({ level: "silent" });
@@ -358,13 +359,14 @@ describe("arranque en producción", () => {
     expect(conexiones.rows).toEqual([{ n: 0 }]);
   });
 
-  it("REQ-PLA-003: con el esquema ya migrado por el despliegue, arranca sin migrar", async () => {
+  it("REQ-PLA-003, REQ-PLA-004: con el esquema ya migrado por el despliegue, arranca como crm_worker sin migrar", async () => {
     const base = await nuevaBase();
     await base.migrar(RAIZ_DEL_MONOREPO);
     const antes = await migraciones(base);
-    // Con la credencial de administración de la base de prueba: pg-boss instala su esquema al arrancar y crm_app
-    // todavía no tiene permisos sobre `eventos` ni `pgboss` (ver Notas de T0-41).
-    const worker = nuevoWorker(base, { configuracion: { produccion: true } });
+    // ADR 0018 (B + ii): la credencial del worker (crm_worker, DATABASE_URL_WORKER) y el esquema de pg-boss que
+    // instaló el migrador. Antes de T1-249 este test usaba la de administración porque pg-boss instalaba su esquema
+    // al arrancar (Notas de T0-41).
+    const worker = nuevoWorker(base, { configuracion: { produccion: true, databaseUrl: base.urlWorker } });
 
     await worker.iniciar();
 
@@ -373,6 +375,116 @@ describe("arranque en producción", () => {
       "select count(*)::int as n from information_schema.schemata where schema_name = 'pgboss'",
     );
     expect(rows).toEqual([{ n: 1 }]);
+  });
+
+  it("REQ-PLA-004: de punta a punta como crm_worker: un evento de crm_app llega al suscriptor y al trabajo, la tarea corre y el apagado no deja conexiones", async () => {
+    const base = await nuevaBase();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const recibidos: string[] = [];
+    const trabajados: unknown[] = [];
+    const tareaCorrio = senal();
+    const trabajo: TrabajoADemanda<{ sucesoId: string }> = {
+      nombre: "regulatorio.aviso-de-suceso",
+      validar(payload) {
+        const { sucesoId } = payload as { sucesoId?: unknown };
+        if (typeof sucesoId !== "string") throw new Error("sucesoId: obligatorio");
+        return { sucesoId };
+      },
+      cola: { politica: "standard", vencimientoSegundos: 60, reintentos: 0, esperaSegundos: 0 },
+      encoladoPor: { suscriptor: "regulatorio.encola-aviso", tipo: "sucesos.suceso-registrado", version: 1 },
+      async manejar(payload) {
+        trabajados.push(payload);
+      },
+    };
+    const worker = crearWorker({
+      configuracion: configuracionDe(base, { produccion: true, databaseUrl: base.urlWorker }),
+      suscriptores: [
+        {
+          nombre: "regulatorio.hechos-relevantes",
+          tipos: ["sucesos.*"],
+          async manejar(evento) {
+            recibidos.push(evento.id);
+          },
+        },
+      ],
+      tareas: [
+        {
+          nombre: "plazos.recordatorios",
+          cron: "0 3 1 1 *",
+          async manejar() {
+            tareaCorrio.resolver();
+          },
+        },
+      ],
+      trabajos: [trabajo as TrabajoADemanda],
+      log,
+    });
+    workers.push(worker);
+    await worker.iniciar();
+
+    // Las colas de las tareas y de los trabajos (createQueue sin `partition`) las creó crm_worker: es la única
+    // credencial con la que el worker se conecta.
+    const { rows: colas } = await base.pool.query<{ name: string; partition: boolean }>(
+      "select name, partition from pgboss.queue where name in ('plazos.recordatorios', 'regulatorio.aviso-de-suceso') order by name",
+    );
+    expect(colas).toEqual([
+      { name: "plazos.recordatorios", partition: false },
+      { name: "regulatorio.aviso-de-suceso", partition: false },
+    ]);
+    const { rows: usuarios } = await base.pool.query<{ usename: string }>(
+      `select distinct usename from pg_stat_activity
+       where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'`,
+    );
+    expect(usuarios).toEqual([{ usename: "crm_worker" }]);
+
+    // La API publica como crm_app (solo INSERT en eventos.outbox, T1-227), con un pool propio que se cierra acá
+    // para que el conteo final mire solo las conexiones del worker.
+    const poolApp = crearPool({ url: base.urlApp, max: 1 });
+    const evento = await enTransaccion(crearDb<TablasDeEventos>(poolApp), (trx) =>
+      publicar(trx, { tipo: "sucesos.suceso-registrado", version: 1, datos: { sucesoId: "s1" } }),
+    ).finally(() => poolApp.end());
+    await worker.ejecutarAhora("plazos.recordatorios");
+
+    await vi.waitFor(() => expect(recibidos).toEqual([evento.id]), { timeout: 15_000, interval: 100 });
+    await vi.waitFor(() => expect(trabajados).toEqual([{ sucesoId: "s1" }]), { timeout: 15_000, interval: 100 });
+    await tareaCorrio.promesa;
+    await vi.waitFor(async () => expect(await trabajosDe(base, "plazos.recordatorios")).toEqual(["completed"]), {
+      timeout: 15_000,
+      interval: 100,
+    });
+
+    await worker.detener();
+    await expect.poll(() => conexionesAbiertas(base)).toBe(0);
+  }, 60_000);
+
+  it("REQ-PLA-004: sin el esquema de pg-boss no arranca, dice cómo migrar, no lo crea y no deja nada abierto", async () => {
+    const base = await nuevaBase();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    // Todas las migraciones aplicadas pero sin `pgboss` (por ejemplo, alguien lo borró): el worker no lo instala.
+    await base.pool.query("drop schema pgboss cascade");
+    const worker = nuevoWorker(base, { configuracion: { produccion: true, databaseUrl: base.urlWorker } });
+
+    const error = await worker.iniciar().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PgBossDesactualizado);
+    expect((error as Error).message).toContain("pnpm --filter @crm/db db:migrar");
+    expect((error as Error).message).toContain("DATABASE_URL_MIGRACION");
+    const { rows } = await base.pool.query("select to_regnamespace('pgboss') as esquema");
+    expect(rows).toEqual([{ esquema: null }]);
+    await expect.poll(() => conexionesAbiertas(base)).toBe(0);
+  });
+
+  it("REQ-PLA-004: con el esquema de pg-boss en otra versión no arranca ni lo migra", async () => {
+    const base = await nuevaBase();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { rows: antes } = await base.pool.query<{ version: number }>("select version from pgboss.version");
+    await base.pool.query("update pgboss.version set version = version - 1");
+    const worker = nuevoWorker(base, { configuracion: { produccion: true, databaseUrl: base.urlWorker } });
+
+    await expect(worker.iniciar()).rejects.toBeInstanceOf(PgBossDesactualizado);
+
+    const { rows } = await base.pool.query<{ version: number }>("select version from pgboss.version");
+    expect(rows).toEqual([{ version: (antes[0]?.version ?? 0) - 1 }]);
   });
 });
 

@@ -21,9 +21,37 @@ export class EsquemaDesactualizado extends Error {
   }
 }
 
+/**
+ * El esquema de pg-boss falta o no está en la versión que espera la librería (ADR 0018, opción ii): lo instala y lo
+ * actualiza el migrador con una migración de @crm/eventos, nunca el worker de producción (arranca con
+ * `migrate: false`, que solo comprueba).
+ */
+export class PgBossDesactualizado extends Error {
+  constructor(motivo: string, options?: ErrorOptions) {
+    super(
+      `El esquema de pg-boss no está listo: ${motivo}. En producción el worker no lo instala ni lo migra (ADR 0018): ` +
+        "corré `pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION antes de levantarlo.",
+      options,
+    );
+    this.name = "PgBossDesactualizado";
+  }
+}
+
+// Los dos errores de `check()` de pg-boss 12.38.1 (`dist/contractor.js`) cuando arranca con `migrate: false`.
+const ERRORES_DEL_CHEQUEO_DE_PG_BOSS: Record<string, string> = {
+  "pg-boss is not installed": "no está instalado",
+  "pg-boss database requires migrations": "no está en la versión que espera la librería",
+};
+
+/** Traduce el error de `boss.start()` con `migrate: false` a `PgBossDesactualizado`; cualquier otro sigue igual. */
+export function comoPgBossDesactualizado(error: unknown): unknown {
+  const motivo = error instanceof Error ? ERRORES_DEL_CHEQUEO_DE_PG_BOSS[error.message] : undefined;
+  return motivo ? new PgBossDesactualizado(motivo, { cause: error }) : error;
+}
+
 export type PreparacionDelEsquema = {
   configuracion: Configuracion;
-  /** El pool del worker, con la credencial de la aplicación (DATABASE_URL). */
+  /** El pool del worker, con su credencial (DATABASE_URL_WORKER en producción, ADR 0018). */
   pool: ReturnType<typeof crearPool>;
   /** Raíz del monorepo: de ahí salen las migraciones de cada paquete. */
   raiz: string;

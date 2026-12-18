@@ -3,7 +3,7 @@ id: T1-342
 titulo: Sucesos: los tests de las páginas fijan el inventario de paginasDelModulo y se quita el export paginas
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-159]
 requisitos: [REQ-SUC-008, REQ-SUC-014, REQ-SUC-018, REQ-SUC-019]
 requiere_humano: true
@@ -35,3 +35,5 @@ Seguimiento de la revisión de la PR #351 (T1-159, integrada en `desarrollo`, `c
 - Creada el 2026-12-16 por [T1-339](T1-339-plan-seguimientos-de-las-pr-341-a-353.md).
 - **Humana:** cambia y quita asserts de un test existente. Ninguna automática depende de ella.
 - Los `index.test.ts` de `modulos/ambiente` y `modulos/bienes` también importan un `paginas`, pero ahí es el export que monta `apps/web`: no se tocan.
+- **Hecho (2026-12-18):** en `modulos/sucesos/src/web/index.test.ts` el test de REQ-SUC-018/014/019 afirma que cada ruta está en `paginasDelModulo` con `permiso: "leer"` (antes: `expect(paginas).not.toContain(...)`); el de REQ-SUC-008, que `/$id/expediente` está con `permiso: "leer"` y `ancho: "lectura"`; el import deja de traer `paginas`. Se quitó el test sin requisito «la web monta hoy el aviso nuevo (T1-65)…»: el inventario completo (ruta, miga, ancho y permiso) ya lo fija el de REQ-SUC-001, así que no se lo reemplaza. Se quitó el export `paginas` y su JSDoc de `src/web/index.ts`; `rg "paginas }|paginas," apps modulos` no muestra a nadie que lo importe de `@crm/sucesos/web`. `apps/web` no se tocó. Los requisitos no cambian de estado (los que están `en-curso` dependen de otras tareas).
+- **Test nuevo (sin requisito):** «exporta solo paginasDelModulo, lo que monta apps/web (T1-66); el viejo export paginas de T1-65 ya no existe» (`Object.keys` del módulo web), que fija el criterio «se quita el export `paginas`»: falla con el `index.ts` anterior y pasa sin el export. El pre-commit (tests-que-no-se-aflojan) contaba 4 asserts sacados y 3 puestos; con este son 4 y 4, sin usar `PERMITIR_TESTS`.
