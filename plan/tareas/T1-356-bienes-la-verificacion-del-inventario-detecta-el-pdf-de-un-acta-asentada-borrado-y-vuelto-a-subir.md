@@ -3,7 +3,7 @@ id: T1-356
 titulo: Bienes: la verificación del inventario detecta el PDF de un acta o una comunicación ya asentada que se borró y se volvió a subir
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: bloqueada
 depende: [T1-299]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -33,4 +33,4 @@ El acta del inventario inicial y la comunicación de su huella tienen efecto leg
 ## Notas
 
 - Creada el 2026-12-18 por [T1-355](T1-355-plan-seguimientos-de-las-pr-375-a-389.md). Humana por el efecto legal (ADR 0017), como T1-299 y T1-354.
-- **Tomarla después de integrar T1-354 (PR #386).** Esa PR trae la lectura del historial en la conciliación y el reconocimiento del tope de versiones: conviene reusar ese criterio y no duplicarlo. No está en `depende` porque el archivo de T1-354 todavía no existe en `desarrollo` (lo crea su propia PR) y `herramientas/tareas.mjs` rechaza una dependencia inexistente; por eso depende de T1-299, la tarea de la conciliación ya integrada. Cuando la #386 se integre, sumar T1-354 a `depende`.
+- **Bloqueada hasta integrar T1-354 (PR #386).** Se desbloquea al integrar la #386: el plan siguiente suma T1-354 a `depende` y la pasa a `lista` (recordatorio en `plan/handoff-cierre.md`, sección e). Está `bloqueada` y no solo con esta nota para que `pnpm tareas` y el orquestador no la ofrezcan antes: T1-299 ya está hecha. Esa PR trae la lectura del historial en la conciliación y el reconocimiento del tope de versiones: conviene reusar ese criterio y no duplicarlo. No está en `depende` porque el archivo de T1-354 todavía no existe en `desarrollo` (lo crea su propia PR) y `herramientas/tareas.mjs` rechaza una dependencia inexistente; por eso depende de T1-299, la tarea de la conciliación ya integrada. Cuando la #386 se integre, sumar T1-354 a `depende`.

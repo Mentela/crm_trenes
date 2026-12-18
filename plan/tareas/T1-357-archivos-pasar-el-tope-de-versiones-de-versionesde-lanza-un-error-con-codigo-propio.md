@@ -3,7 +3,7 @@ id: T1-357
 titulo: Archivos: pasar el tope de versiones de versionesDe lanza un error con código propio, distinguible de una falla del almacén
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: bloqueada
 depende: [T1-315]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -33,4 +33,5 @@ Seguimiento de la revisión de la PR #386 (T1-354, 2026-12-18). `versionesDe` (`
 ## Notas
 
 - Creada el 2026-12-18 por [T1-355](T1-355-plan-seguimientos-de-las-pr-375-a-389.md). Humana, como T1-325: afecta una alerta con efecto legal (ADR 0017).
+- **Bloqueada hasta integrar T1-354 (PR #386).** Se desbloquea al integrar la #386: el plan siguiente suma T1-354 a `depende` y la pasa a `lista` (recordatorio en `plan/handoff-cierre.md`, sección e). Al tomarla, verificar en `desarrollo` el nombre `DEMASIADAS_VERSIONES` y dónde lo compara bienes: las citas de `conciliacionDePdfsDelActa.ts` son de la rama `tarea/T1-354` y pueden cambiar antes de integrarse.
 - Depende de [T1-315](T1-315-archivos-versionesde-mide-la-lectura-de-retenciones-y-la-acota.md), que puso el tope. El cambio de plataforma no necesita T1-354 (PR #386, abierta, la que empieza a reconocer el error desde bienes por el texto), pero conviene tomarla después de su integración para que el segundo paso en bienes tenga sobre qué ajustarse. T1-354 no está en `depende` porque su archivo todavía no existe en `desarrollo` y `herramientas/tareas.mjs` rechaza una dependencia inexistente.
