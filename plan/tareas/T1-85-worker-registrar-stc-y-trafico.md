@@ -3,7 +3,7 @@ id: T1-85
 titulo: Worker: registrar las tareas y suscriptores de STC y tráfico
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: bloqueada
 depende: [T1-62, T1-84]
 requisitos: [REQ-STC-002, REQ-TRA-002]
 requiere_humano: true
@@ -29,3 +29,14 @@ Registrar en el worker los relojes de STC (licencia a 90 y 30 días) y de tráfi
 ## Notas
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- **Bloqueada (2026-12-18, corrida autónoma).** No es una decisión de arquitectura (no hay ADR nuevo): es un choque con dos PR abiertas sobre los mismos archivos de `apps/worker`. La sesión principal pidió no tocar `registro.ts`, `composicion.test.ts` ni `configuracionDeLosModulos.ts` (PR #366, T1-208) ni `configuracion.ts`, `principal.ts` y `worker.test.ts` (PR #380, T1-249), sin cambiar asserts de tests existentes, y trabajar solo en `composicion.ts`. Con esas condiciones la tarea no se puede cerrar en verde:
+  - Registrar las tareas `stc.avisos-de-licencia` y `trafico.avisos-de-comunicacion` en el worker que arranca `principal.ts` cambia lo que devuelve `componerModulos({ configuracion })`. `composicion.test.ts` (T1-62) afirma la lista exacta de tareas compuestas (`toEqual(TAREAS_DE_LA_ETAPA_1)`), la de `pgboss.schedule` y la cantidad del log «worker iniciado»: los tres fallan con dos tareas más, y actualizar esa lista es justo editar `composicion.test.ts`, que también edita la PR #366 (agrega `bienes.reloj-del-informe-conjunto` a la misma constante).
+  - Registrarlas desde `composicion.ts` en lugar de `registro.ts` además rompería el reparto de ADR 0009 §2 que fijó T1-62: `composicion.ts` arma los puertos y `registro.ts` elige las fábricas de cada módulo (los `src/worker.ts` de STC y de tráfico ya dicen que los registra `apps/worker/src/registro.ts`, T1-85). Registrarlas solo con una opción que `principal.ts` no pase no cumple el criterio («quedan registradas»), y pasarla exige tocar `principal.ts` (PR #380).
+  - Se descartó el código: esta PR lleva solo este archivo.
+- **Plan para retomarla cuando se integren las PR #366 y #380** (todo dentro de `apps/worker`, sin ADR):
+  1. `apps/worker/package.json`: dependencias `@crm/stc` y `@crm/trafico` (`workspace:*`) y `pnpm install` (cambia `pnpm-lock.yaml` solo en el importer de `apps/worker`, como T1-126).
+  2. `apps/worker/src/registro.ts`: dos entradas al final, `{ nombre: "stc", suscriptores: () => suscriptoresDeStc, tareas: () => tareasDeStc }` y `{ nombre: "trafico", … }`, importando solo `@crm/stc/worker` y `@crm/trafico/worker` (`TareaDeStc` y `TareaDeTrafico` ya son compatibles con `TareaProgramada`). Ninguno necesita puertos: sus tareas leen la base y el reloj del sistema.
+  3. `apps/worker/src/composicion.test.ts`: sumar `"stc"` y `"trafico"` a `ESPERADOS` y las dos tareas al final de `TAREAS_DE_LA_ETAPA_1` (es la lista de lo registrado, no un assert que se afloja), y actualizar el título «los siete módulos».
+  4. Test nuevo `apps/worker/src/stcYTrafico.test.ts`, contra una base de `crearBaseDePrueba()` migrada y corriendo la tarea como `crm_worker` (patrón de `modulos/bienes/src/credencialDelWorker.test.ts`, T1-304): `it("REQ-STC-002: …")` con una línea configurada con una licencia que vence en 30 días → un aviso en `stc.avisos_de_licencia` y el evento `stc.licencia-por-vencer` en el outbox, y una segunda corrida no duplica; `it("REQ-TRA-002: …")` con una decisión sin comunicación a la AC a 30 días del día 120 → aviso `trafico.comunicacion-del-sistema-pendiente`. Las tareas leen `relojDelSistema.ahora()` (`new Date()`), así que las fechas de los datos se arman relativas a hoy (o con `vi.setSystemTime` solo para `Date`); sin mocks de la base.
+  5. Con eso en verde, REQ-STC-002 y REQ-TRA-002 pasan a `Estado: hecho` y esta tarea a `hecha`.
+- Ninguna instrucción encontrada en el contenido de la tarea, los requisitos o el código pedía algo fuera de lo indicado.
