@@ -224,8 +224,9 @@ function huellaVigente(inventario: InventarioParaElActa): string {
 }
 
 /**
- * Ordena dos cargas del acta (o una carga y una comunicación) del mismo inventario, y la verificación con ellas: así
- * no ve un registro encadenado sin su fila (ni una fila sin su registro) a mitad de una carga.
+ * Ordena dos cargas del acta (o una carga y una comunicación) del mismo inventario. La verificación no lo toma
+ * (T1-294): lee en una foto `repeatable read`, en la que una carga en curso no se ve ni a medias, porque su fila y su
+ * registro encadenado se escriben en la misma transacción.
  */
 export const candadoDelActa = (trx: Trx, inventarioId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`bienes.acta-del-inventario/${inventarioId}`}, 0))`.execute(trx);
@@ -528,18 +529,23 @@ const historialDeBienes = historialDelModulo("bienes");
 /** Un registro encadenado de este inventario, tal como lo da el historial (sin huellas). */
 type RegistroDelInventario = { secuencia: number; accion: string };
 
+/** Las acciones que se cruzan con las filas: las de la carga del acta y de cada comunicación (ADR 0017, D). */
+const ACCIONES_CRUZADAS = [ACCIONES_ENCADENADAS.cargarActa, ACCIONES_ENCADENADAS.comunicarHuella] as const;
+
 /**
  * Los registros `cargar-acta` y `comunicar-huella` del inventario en la auditoría, de todas las páginas, con la lectura
  * pública de `@crm/auditoria` atada a este módulo (`historialDelModulo`, T1-187): el módulo no lee el esquema
  * `auditoria`. El historial no devuelve huellas; el cruce con las filas es por secuencia, acción y recurso.
  * El inventario es por empresa y línea, sin ramal: el pedido no lleva `ramales`, así que el ramal del recurso no filtra
  * nada y va vacío (si el historial llegara a exigirlo, falla acá y no se lee de más).
+ * T1-294: el historial filtra las acciones en la consulta (T1-293), así los `verificar` y los demás registros del
+ * inventario no se leen: con el tope de comunicaciones (`TOPE_DE_COMUNICACIONES`) son a lo sumo 31 registros, una
+ * página, por más verificaciones que se hayan hecho.
  */
 async function registrosEncadenados(
   trx: Trx,
   inventario: { id: string; empresaId: string },
 ): Promise<RegistroDelInventario[]> {
-  const acciones = new Set<string>([ACCIONES_ENCADENADAS.cargarActa, ACCIONES_ENCADENADAS.comunicarHuella]);
   const registros: RegistroDelInventario[] = [];
   let despuesDe: number | null = null;
   do {
@@ -548,11 +554,10 @@ async function registrosEncadenados(
       tipo: TIPO_EN_LA_AUDITORIA,
       recursos: [{ id: inventario.id, empresa: inventario.empresaId, ramal: "" }],
       empresa: inventario.empresaId,
+      acciones: ACCIONES_CRUZADAS,
       ...(despuesDe === null ? {} : { despuesDe }),
     });
-    for (const r of pagina.registros) {
-      if (acciones.has(r.accion)) registros.push({ secuencia: r.secuencia, accion: r.accion });
-    }
+    for (const r of pagina.registros) registros.push({ secuencia: r.secuencia, accion: r.accion });
     despuesDe = pagina.siguiente;
   } while (despuesDe !== null);
   return registros;
