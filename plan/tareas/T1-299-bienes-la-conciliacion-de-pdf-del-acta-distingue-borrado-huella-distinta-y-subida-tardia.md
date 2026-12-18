@@ -3,7 +3,7 @@ id: T1-299
 titulo: Bienes: la conciliación de PDF del acta distingue un objeto borrado con su versión retenida, una huella distinta y una subida que llegó tarde
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-217, T1-298]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -37,3 +37,11 @@ Seguimientos de la revisión de la PR #307 (T1-217, sesión de revisión del 202
 - **Humana:** depende de T1-217 y T1-298, humanas, y toca la conciliación de una constancia con efecto legal (instrucción 8 de T0-30).
 - Ajustada el 2026-12-15 por [T1-301](T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md) (revisión de la PR de plan #309): huella recalculada con `leer` en vez del metadato de HEAD (medio) y `fallida` reexaminada sin reportes ni auditorías repetidas (bajo).
 - El registro de la tarea programada en `apps/worker` sigue siendo [T1-218](T1-218-worker-registrar-la-conciliacion-de-los-pdf-huerfanos-del-acta-del-inventario-inicial.md).
+- **Hecha el 2026-12-18 (agente autónomo).** Plan y resultado:
+  1. Migración nueva `0014-conciliacion-de-pdfs-borrados-huella-distinta-y-fallidas.sql` (la 0012 no se edita; sin tablas ni columnas nuevas, así que los grants de la 0012 quedan como están): estados `borrada-con-retencion` y `huella-distinta`, finales; `fallida` puede pasar a `asentada`, `huerfana`, `borrada-con-retencion` o `huella-distinta`; índice parcial de las fallidas. **Número:** la 0013 es de la PR abierta de T1-273 (`0013-limite-de-cargas-de-fotos.sql`); esta usa la 0014 para no chocar. El migrador aplica por nombre y admite el hueco, así que se integran en cualquier orden; si T1-273 cambiara de número, revisar que no quede otra 0014.
+  2. `conciliacionDePdfsDelActa.ts`: la huella que decide es el SHA-256 recalculado del contenido de la versión exacta (la vigente o la retenida debajo de la marca), leído en streaming por `urlFirmada` con `PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS` (2 min); el metadato de HEAD va aparte en la auditoría (`huellaDelMetadato`). La marca de borrado se ve con `versionesDe` (T1-298). Alertas con `log.error` (o `warn` si el log no lo tiene), sin contenido. Las `fallida` se reexaminan después de las pendientes hasta `TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS` (30 días, con su porqué en el código y en `SPEC.md`); si siguen ausentes, ni auditoría ni log ni resultado. El resultado suma `borradasConRetencion` y `huellasDistintas` solo cuando hay alguna, para que los asserts de la #307 (`toEqual` del resultado vacío) pasen sin cambios.
+  3. `worker.ts`: la tarea exige además `versionesDe` al armarse; el `log` del contexto admite `error` opcional (pino lo trae).
+  4. Tests `REQ-BIE-006` nuevos en `conciliacionDePdfsDelActa.test.ts` contra PostgreSQL y MinIO reales; los de la #307 no cambiaron.
+- **Por qué no `leer`:** `leer` de `@crm/archivos` lanza `huella-no-coincide` cuando el contenido no coincide con su metadato (o no hay metadato) y no devuelve la huella recalculada, así que no puede resolver «contenido correcto con metadato de otra huella» ni dar la recalculada de un contenido cambiado. Seguimiento sugerido (otro módulo, no se toca acá): una lectura de `@crm/archivos` que devuelva la huella recalculada y la del metadato sin rechazar (por ejemplo, `leer({ clave, version }, { verificar: false })`), para reemplazar la lectura por URL firmada.
+- **Pendiente por la PR abierta de T1-273:** `EstadoDeIntencionDePdf` de `db/esquema.ts` todavía no nombra los dos estados nuevos (la indicación de la sesión fue no tocar `esquema.ts` mientras esa PR esté abierta). Por eso la marca va con SQL (`sql\`update …\``) y el tipo ampliado vive en `EstadoDeLaConciliacionDePdf`. Cuando se integre T1-273, sumar los dos estados a `EstadoDeIntencionDePdf` y volver a la marca con Kysely.
+- El archivo de la tarea se llama `…-distingue-borrado-huella-distinta-y-subida-tardia.md`, no `…-distingue-un-objeto-borrado-con-su-version.md` como decía la indicación de la corrida: es el mismo T1-299.
