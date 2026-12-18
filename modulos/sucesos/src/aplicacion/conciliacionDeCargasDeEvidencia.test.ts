@@ -845,4 +845,55 @@ describe("el cursor de la conciliación se mueve una vez por corrida y sin corta
     // Sin la falla, la corrida siguiente concilia lo que quedó.
     expect((await conciliar()).huerfanas).toEqual([segunda.id]);
   });
+
+  it("REQ-SUC-010: el aviso de la falla al mover el cursor no lleva el id de la carga donde iba a quedar", async () => {
+    await conciliar();
+    const usuario = concesionarioDe("emp-cur-falla-id");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    const avisos: unknown[][] = [];
+    const resultado = await conFalla(
+      "falla_de_prueba_t1_352_cursor_id",
+      "cursor_de_la_conciliacion_de_cargas",
+      "insert or update",
+      null,
+      () => conciliar(undefined, { lote: 1, log: { warn: (...a) => avisos.push(a) } }),
+    );
+    // El cursor iba a quedar en la primera (lote lleno): el aviso no la nombra.
+    expect(resultado.fallidas).toEqual([primera.id]);
+    expect(avisos).toHaveLength(1);
+    const texto = JSON.stringify(avisos);
+    expect(texto).toContain("cursor");
+    expect(texto).not.toContain(primera.id);
+    expect(texto).not.toContain(primera.clave);
+    expect((await conciliar()).fallidas).toEqual([segunda.id]);
+  });
+
+  it("REQ-SUC-010: una señal abortada antes de mirar la primera carga no consulta ninguna clave y deja el cursor donde estaba", async () => {
+    await conciliar();
+    const usuario = concesionarioDe("emp-cur-abortada");
+    const id = await suceso(usuario);
+    const primera = await cargarCon(usuario, id, "caida", desde(-3 * MINUTO));
+    const segunda = await cargarCon(usuario, id, "caida", desde(-2 * MINUTO));
+    const tercera = await cargarCon(usuario, id, "caida", desde(-MINUTO));
+    await conciliar(undefined, { lote: 1 });
+    expect(await cursor()).toBe(primera.id);
+    // Lote lleno de candidatas (segunda y tercera) y la señal ya abortada al empezar.
+    const control = new AbortController();
+    control.abort();
+    consultadas.length = 0;
+    const cortada = await conciliarCargasDeEvidencia({
+      db: entorno.db,
+      almacen: almacenDeLaConciliacion(),
+      reloj: relojFijo(desde(ANTIGUEDAD_MINIMA_DE_UNA_CARGA_MS + MINUTO)),
+      lote: 2,
+      senal: control.signal,
+    });
+    expect(todas(cortada)).toEqual([]);
+    expect(consultadas).toEqual([]);
+    expect(await cursor()).toBe(primera.id);
+    // La corrida siguiente sigue desde el cursor, no desde el principio.
+    expect((await conciliar()).fallidas).toEqual([segunda.id, tercera.id]);
+  });
 });
