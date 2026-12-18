@@ -3,7 +3,7 @@ id: T1-273
 titulo: Bienes: límite de frecuencia de las cargas de fotos de las observaciones por usuario, con 429 auditado
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-129, T1-204]
 requisitos: [REQ-BIE-005]
 requiere_humano: true
@@ -44,3 +44,17 @@ Las rutas que cargan fotos (`src/http/index.ts`, con `bodyLimit: limiteDeLasFoto
 - Depende de T1-204 porque esa tarea agrega el reintento de la foto pendiente y el tope de observaciones por bien en las mismas funciones (`registrarObservacion` y `agregarFotos`); el reintento también cuenta para el tope.
 - `decisiones.md` no se toca: al integrarse, la fila de «Pendientes de revisar» la actualiza quien lleve las decisiones.
 - **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo (bajo):** el orden en las rutas es primero la autorización (`exigir` con la empresa del usuario) y después el tope, con un test del 403 que no da 429; el rechazo 429 se audita dentro del mismo candado por usuario, en la transacción que cuenta y que se confirma antes de lanzar, no en una transacción aparte.
+- **Plan (2026-12-17, agente autónomo):** 1) dominio puro `src/dominio/limiteDeCargasDeFotos.ts` (constante, ventana deslizante, segundos del `Retry-After`, error 429) con su test; 2) migración `0013-limite-de-cargas-de-fotos.sql` (índice por quién y cuándo registra y marca inalterable de cada rechazo auditado); 3) `src/aplicacion/limiteDeCargasDeFotos.ts`, llamado desde `registrarObservacion` y `agregarFotos` después de autorizar; 4) `Retry-After` y 429 en el OpenAPI de las dos rutas; 5) tests de integración en `src/http/limiteDeCargasDeFotos.test.ts`.
+- **Hecho (2026-12-17):**
+  - `LIMITE_DE_CARGAS_DE_FOTOS = { fotos: 100, ventanaMs: 1 h }` en `src/dominio/limiteDeCargasDeFotos.ts` (junto a los topes del dominio de la observación, con el motivo: almacén COMPLIANCE, ADR 0002), configurable con `limiteDeCargasDeFotos` en `DependenciasDeBienes`. Se exporta también por `aplicacion/index.ts`.
+  - `rechazoPorElLimiteDeCargas` (`src/aplicacion/limiteDeCargasDeFotos.ts`): candado `pg_advisory_xact_lock(hashtextextended('bienes.cargas-de-fotos/<actor>', 0))`, cuenta las filas de `fotos_de_observacion` con `registrada_por = actor` y `registrada_en` en la ventana (cualquier estado) más todas las fotos del pedido (también las que se reintentan, T1-204). Pasado el tope, audita `rechazar-carga-de-fotos` (actor; recurso la observación o el bien; `pedidas`, `contadas`, `limite`, `reintentarEnSegundos`; nunca el contenido) en la misma transacción, la confirma sin registrar intenciones y recién después se lanza el 429 `demasiadas-cargas-de-fotos` (`DemasiadasCargasDeFotos`, subclase de `ErrorDeDominio` con los segundos). Un pedido sin fotos no cuenta.
+  - Orden: en `registrarObservacion` va después de `bienAutorizado`, `exigirEmpresaDelUsuario`, `exigirObservable` y el tope de observaciones por bien; en `agregarFotos`, después de `observacionParaFotos` (y antes del reintento). El 403 del permiso de la ruta y el 404 de fuera del alcance no cuentan ni auditan.
+  - A lo sumo un rechazo auditado por usuario y por ventana: como el módulo no lee el esquema de auditoría, cada rechazo auditado deja una marca en `bienes.rechazos_de_cargas_de_fotos` (inalterable; crm_app solo `select` e `insert`) y el siguiente se audita solo si no hay una marca de la ventana.
+  - Rutas: `conReintento` (`src/http/fotos.ts`) pone `Retry-After`; `erroresDeCargaDeFotos` documenta el 429 en las dos rutas.
+  - Tests: `src/dominio/limiteDeCargasDeFotos.test.ts`, `src/http/limiteDeCargasDeFotos.test.ts` (por debajo y justo en el tope, 429 con problem+json y `Retry-After`, nada se registra ni sube, auditoría una vez por ventana, ventana vencida con el reloj inyectado, reintento, 403/404 antes del tope, carrera con bienes en líneas distintas para que solo los serialice el candado del usuario —sin ese candado el test falla— y OpenAPI) y un caso nuevo en `src/db/migraciones.test.ts`. Ningún test existente cambió.
+  - **Duplicación (T1-129):** el límite de las evidencias quedó en `modulos/sucesos` (no en `plataforma`), así que se siguió el mismo patrón sin importarlo. Si aparece un tercer uso, conviene una tarea para llevarlo a un paquete de `plataforma`.
+  - **Fuera del módulo, sin tocar:** `apps/api` no pasa `limiteDeCargasDeFotos`, así que rige el valor del dominio; si se quiere configurable por entorno, es otra tarea en `apps/api`. `plan/decisiones.md` no se tocó (lo actualiza quien lleve las decisiones).
+  - Un reintento de una pendiente registrada antes de la ventana cuenta solo en su pedido (no hay fila nueva que lo registre); no suma al almacén porque sube a la misma clave.
+
+- **Revisión:** en esta sesión no había herramienta para lanzar subagentes, así que la revisión de `revision/SKILL.md` (roles `revisor-codigo` y `revisor-seguridad`) la hizo el mismo agente sobre el diff: orden autorización → tope, orden de los candados (bien, línea y después usuario: sin ciclos), auditoría sin contenido, nada registrado ni subido en el 429. Sin hallazgos críticos ni altos. Conviene que la revisión humana (la tarea es `requiere_humano`) la repita en contexto limpio.
+- **Verificación:** `pnpm verificar` en verde (472 archivos, 5168 tests). El test de carrera se comprobó en rojo quitando el candado por usuario (dos 201) y en verde con él.
