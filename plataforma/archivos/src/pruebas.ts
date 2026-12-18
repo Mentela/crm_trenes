@@ -5,11 +5,20 @@
 //
 //   const s3DePrueba = await levantarS3DePrueba();
 //   afterAll(() => s3DePrueba.detener());
+//
+// Corridas cortadas (T1-335): si la corrida se corta antes de `detener()`, el MinIO sigue vivo. Cada contenedor lleva
+// las etiquetas `crm.pruebas=archivos`, `crm.pruebas.inicio=<ISO>` y `crm.pruebas.pid=<pid>@<host>`, y una vez por
+// proceso, antes de levantar el primero, `limpiarMiniosHuerfanos` (limpieza.ts) borra los de este host con más de 2 h
+// cuyo proceso dueño ya no existe. Los que no tienen las etiquetas nuevas o son de otro host no se tocan; se borran a
+// mano, cuando ninguna corrida esté usando ese Docker, con
+//
+//   docker rm -f $(docker ps -aq --filter label=crm.pruebas=archivos)
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setTimeout as esperar } from "node:timers/promises";
 import { promisify } from "node:util";
 import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
+import { etiquetasDeCorrida, limpiarUnaVezPorProceso } from "./limpieza.ts";
 
 const ejecutar = promisify(execFile);
 
@@ -95,14 +104,14 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
   // Credenciales de un solo uso: el contenedor solo escucha en 127.0.0.1 y se borra al terminar.
   const accessKeyId = "crm-pruebas";
   const secretAccessKey = randomBytes(16).toString("hex");
+  await limpiarUnaVezPorProceso(docker);
   let contenedor: string;
   try {
     const { stdout } = await ejecutar(docker, [
       "run",
       "--detach",
       "--rm",
-      "--label",
-      "crm.pruebas=archivos",
+      ...etiquetasDeCorrida(),
       "--user",
       "0:0",
       "--publish",
