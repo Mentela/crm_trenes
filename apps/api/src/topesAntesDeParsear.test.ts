@@ -5,17 +5,19 @@
 // retener: responde cuando el test lo suelta, sin `setTimeout` como sincronización. Los casos que necesitan que el cuerpo
 // no se lea escuchan en un puerto y escriben el pedido a mano (`inject` entrega el cuerpo entero).
 import { createHash } from "node:crypto";
+import { Agent, request as pedirHttp } from "node:http";
 import { connect, type Socket } from "node:net";
+import { getDefaultHighWaterMark } from "node:stream";
 import type { Almacen, ArchivoGuardado } from "@crm/archivos";
 import { crearPluginDeBienes } from "@crm/bienes/http";
 import { crearDb, sql } from "@crm/db";
 import type { BaseDePrueba } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
-import { relojFijo } from "@crm/nucleo";
+import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
-import type { FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearApp } from "./app.ts";
 import { montarBajoSuPrefijo } from "./composicion.ts";
@@ -24,7 +26,12 @@ import {
   REINTENTAR_SUBIDA_EN_CURSO_EN_SEGUNDOS,
 } from "./limiteDeSubidasDeLaConstatacion.ts";
 import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
-import { type ContadorEnCurso, crearContadorEnCurso } from "./topesAntesDeParsear.ts";
+import {
+  type ContadorEnCurso,
+  crearContadorEnCurso,
+  instalarTopesAntesDeParsear,
+  topeEnCurso,
+} from "./topesAntesDeParsear.ts";
 
 const CONCESIONARIO = USUARIOS_DE_EJEMPLO.concesionario;
 /** Otro usuario de la misma concesionaria, con el mismo alcance. */
@@ -769,5 +776,166 @@ describe("contador de pedidos en curso", () => {
     const solo = crearContadorEnCurso({ maximo: 1 });
     solo.tomar("x")?.liberar();
     expect(solo.claves()).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// El reloj de recepción del cuerpo al responder (T1-340)
+
+describe("el reloj de recepción del cuerpo al responder sin leerlo (T1-340)", () => {
+  /** Plazos cortos: vencen bien antes de que el test mande el pedido siguiente por la misma conexión. */
+  const PLAZOS = { sinDatosMs: 100, totalMs: 200 };
+  /** Más que los plazos: el momento en que, sin el arreglo, el reloj ya habría cerrado la conexión. */
+  const PASADO_EL_PLAZO_MS = 3 * PLAZOS.totalMs;
+  /** Cota para que una conexión colgada se cierre: holgada respecto de los plazos y muy por debajo del keep-alive. */
+  const COTA_DE_CIERRE_MS = 5_000;
+  /**
+   * Un cuerpo que llega entero (el parser HTTP de Node lo termina) pero no entra en los búferes del flujo vigilado, que
+   * nadie lee porque la API responde 415 sin parsear: así el flujo nunca termina y solo el arreglo evita que el reloj
+   * corte la conexión. Más chico, el flujo termina solo y el reloj se apaga como antes; mucho más grande, Node deja de
+   * leer el socket y el cuerpo no llega entero (es el caso del cuerpo incompleto).
+   */
+  const CUERPO_ENTERO_SIN_LEER = Buffer.alloc(Math.floor(2.5 * getDefaultHighWaterMark(false)), 97);
+
+  /** Una app mínima con el gancho de los topes, un usuario fijo, un tope en curso y el log de `warn` capturado. */
+  async function appDelReloj() {
+    const logs: string[] = [];
+    const app = Fastify({ logger: { level: "warn", stream: { write: (linea: string) => logs.push(linea) } } });
+    abiertas.push(app);
+    app.decorateRequest("usuario", null);
+    app.addHook("onRequest", async (request) => {
+      request.usuario = CONCESIONARIO;
+    });
+    const enCurso = crearContadorEnCurso({ maximo: 5 });
+    instalarTopesAntesDeParsear(
+      app,
+      [
+        {
+          nombre: "con cuerpo",
+          alcanza: (ruta) => ruta.metodo === "POST",
+          topes: [
+            topeEnCurso(enCurso, {
+              error: () => new ErrorDeDominio({ codigo: "en-curso", titulo: "En curso", estado: 429 }),
+              reintentarEnSegundos: 1,
+            }),
+          ],
+        },
+      ],
+      { plazosDelCuerpo: PLAZOS },
+    );
+    // Solo JSON (y texto): un `application/octet-stream` da 415 sin leer el cuerpo.
+    app.post("/x", { bodyLimit: 4 * 1024 * 1024 }, async () => ({ llego: true }));
+    app.get("/y", async () => ({ ok: true }));
+    const puerto = await escuchar(app);
+    const vencio = () => logs.filter((linea) => linea.includes("venció el plazo para recibir el cuerpo")).length;
+    return { app, puerto, enCurso, vencio };
+  }
+
+  type Respuesta = { estado: number; socket: Socket; reusado: boolean };
+
+  /** Un pedido por el agente (con keep-alive y un solo socket), que se resuelve con la respuesta entera. */
+  const pedirConAgente = (
+    agente: Agent,
+    puerto: number,
+    pedido: { metodo: string; ruta: string; cuerpo?: Buffer; tipo?: string },
+  ) =>
+    new Promise<Respuesta>((resolver, rechazar) => {
+      const req = pedirHttp(
+        {
+          host: "127.0.0.1",
+          port: puerto,
+          method: pedido.metodo,
+          path: pedido.ruta,
+          agent: agente,
+          headers: pedido.cuerpo
+            ? { "content-type": pedido.tipo ?? "application/json", "content-length": String(pedido.cuerpo.length) }
+            : {},
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () =>
+            resolver({ estado: res.statusCode ?? 0, socket: req.socket as Socket, reusado: req.reusedSocket }),
+          );
+        },
+      );
+      req.on("error", rechazar);
+      req.end(pedido.cuerpo);
+    });
+
+  const esperar = (ms: number) => new Promise<void>((seguir) => setTimeout(seguir, ms));
+
+  /** Se cumple con `true` si la conexión se cierra antes de la cota, o con `false` si sigue abierta. */
+  const cerradaAntesDe = (cerrada: Promise<void>, ms: number) =>
+    Promise.race([cerrada.then(() => true), esperar(ms).then(() => false)]);
+
+  it("REQ-PLA-010: un 415 con el cuerpo completo sin leer desarma el reloj: pasado el plazo, el pedido siguiente por la misma conexión keep-alive termina bien", async () => {
+    const { puerto, enCurso, vencio } = await appDelReloj();
+    const agente = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const primero = await pedirConAgente(agente, puerto, {
+        metodo: "POST",
+        ruta: "/x",
+        cuerpo: CUERPO_ENTERO_SIN_LEER,
+        tipo: "application/octet-stream",
+      });
+      expect(primero.estado).toBe(415);
+      expect(enCurso.claves()).toBe(0);
+      await esperar(PASADO_EL_PLAZO_MS);
+      const segundo = await pedirConAgente(agente, puerto, { metodo: "GET", ruta: "/y" });
+      expect(segundo.estado).toBe(200);
+      expect(segundo.reusado).toBe(true);
+      expect(segundo.socket).toBe(primero.socket);
+      expect(vencio()).toBe(0);
+    } finally {
+      agente.destroy();
+    }
+  });
+
+  it("REQ-PLA-010: un 415 con el cuerpo a medio mandar no deja la conexión abierta sin plazo: el reloj la cierra al vencer", async () => {
+    const { puerto, enCurso, vencio } = await appDelReloj();
+    const socket = connect(puerto, "127.0.0.1");
+    socket.on("error", () => {});
+    const cerrada = new Promise<void>((avisar) => socket.on("close", () => avisar()));
+    const respuesta = new Promise<string>((resolver) => {
+      let recibido = "";
+      socket.on("data", (parte: Buffer) => {
+        recibido += parte.toString("latin1");
+        if (recibido.includes("\r\n\r\n")) resolver(recibido);
+      });
+    });
+    socket.write(
+      [
+        "POST /x HTTP/1.1",
+        "Host: 127.0.0.1",
+        "Content-Type: application/octet-stream",
+        "Content-Length: 1000",
+        "",
+        "0123456789",
+      ].join("\r\n"),
+    );
+    expect((await respuesta).split("\r\n")[0]).toBe("HTTP/1.1 415 Unsupported Media Type");
+    expect(enCurso.claves()).toBe(0);
+    expect(await cerradaAntesDe(cerrada, COTA_DE_CIERRE_MS)).toBe(true);
+    expect(vencio()).toBe(1);
+  });
+
+  it("REQ-PLA-010: un cuerpo que deja de llegar sin respuesta sigue cortándose al vencer el plazo, y libera su lugar", async () => {
+    const { puerto, enCurso, vencio } = await appDelReloj();
+    const socket = connect(puerto, "127.0.0.1");
+    socket.on("error", () => {});
+    const cerrada = new Promise<void>((avisar) => socket.on("close", () => avisar()));
+    socket.write(
+      [
+        "POST /x HTTP/1.1",
+        "Host: 127.0.0.1",
+        "Content-Type: application/json",
+        "Content-Length: 1000",
+        "",
+        '{"a":',
+      ].join("\r\n"),
+    );
+    expect(await cerradaAntesDe(cerrada, COTA_DE_CIERRE_MS)).toBe(true);
+    expect(enCurso.claves()).toBe(0);
+    expect(vencio()).toBe(1);
   });
 });
