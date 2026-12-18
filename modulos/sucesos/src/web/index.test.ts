@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { migaDePagina, puedeVerPagina } from "@crm/ui";
 import { describe, expect, it } from "vitest";
-import { paginas, paginasDelModulo } from "./index.ts";
+import * as web from "./index.ts";
+import { paginasDelModulo } from "./index.ts";
 
 const pagina = (ruta: string) => {
   const encontrada = paginasDelModulo.find((p) => p.ruta === ruta);
@@ -25,20 +26,21 @@ describe("páginas que exporta el módulo de sucesos (ADR 0010)", () => {
   it("REQ-SUC-018, REQ-SUC-014 y REQ-SUC-019: el parte, el registro y el plan son consultas que la CNRT también ve; los monta apps/web", () => {
     const cnrt = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
     for (const ruta of ["/parte-diario", "/registro-semestral", "/plan-de-respuesta"]) {
+      expect(paginasDelModulo).toContainEqual(expect.objectContaining({ ruta, permiso: "leer" }));
       expect(puedeVerPagina(cnrt, pagina(ruta))).toBe(true);
-      expect(paginas).not.toContain(pagina(ruta));
     }
   });
 
   it("REQ-SUC-008: el expediente es una página de lectura que la CNRT también ve (técnico 10.2)", () => {
     const cnrt = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] as const };
+    expect(paginasDelModulo).toContainEqual(
+      expect.objectContaining({ ruta: "/$id/expediente", permiso: "leer", ancho: "lectura" }),
+    );
     expect(puedeVerPagina(cnrt, pagina("/$id/expediente"))).toBe(true);
-    expect(paginas).not.toContain(pagina("/$id/expediente"));
   });
 
-  it("la web monta hoy el aviso nuevo (T1-65); el detalle queda declarado para que lo monte apps/web", () => {
-    expect(paginas.map((p) => p.ruta)).toEqual(["/nuevo"]);
-    expect(paginas[0]).toBe(pagina("/nuevo"));
+  it("exporta solo paginasDelModulo, lo que monta apps/web (T1-66); el viejo export paginas de T1-65 ya no existe", () => {
+    expect(Object.keys(web)).toEqual(["paginasDelModulo"]);
   });
 
   it("la CNRT no ve el aviso nuevo (técnico 10.2) pero sí el tablero y el detalle; el centro de control ve los dos", () => {

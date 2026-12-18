@@ -3,7 +3,7 @@ id: T1-333
 titulo: Web: el e2e del botón de cierre del aviso flotante en el teléfono mide después de la animación de entrada
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -31,3 +31,9 @@ El e2e «en el teléfono, un aviso flotante se cierra con un botón de 44 × 44 
 
 - Creada el 2026-12-15 por [T1-329](T1-329-plan-seguimientos-de-las-pr-336-a-344.md).
 - **Automática:** cambia la preparación de un e2e, no su assert ni su título. Frena integraciones (CI intermitente), por eso es tarea de la etapa y no fila de la sección e.
+- **Hecho (2026-12-17):** se eligió **esperar las animaciones** y no emular `reducedMotion: "reduce"`, para medir lo que ve quien no pidió menos movimiento (lo dice el comentario del ayudante). `apps/web/e2e/tactil.spec.ts` suma el ayudante `sinAnimaciones(region)`: espera `finished` de las animaciones finitas de la región y su subárbol (`getAnimations({ subtree: true })`; las infinitas, como el giro del botón ocupado o el esqueleto, se excluyen porque no terminan, y una cancelada no se espera). Se llama justo antes de `todosTactiles` en:
+  - «en el teléfono, un aviso flotante se cierra con un botón de 44 × 44 px» (`.flotante` entra con `flotante-entra`).
+  - «en el teléfono, el menú tiene enlaces, cuenta y cierre de 44 × 44 px»: el cajón (`cajon-entra`, `translateX`) y el menú de cuenta (`menu-cuenta-entra`, `translate`) también entran con animación.
+  - Los otros dos tests (sistema de diseño y acceso) miden controles sin animación de entrada: no se tocan.
+  - Sin cambios en asserts, títulos, `MINIMO_TACTIL`, `medir` ni `todosTactiles`.
+- **Verificación:** `playwright test e2e/tactil.spec.ts --project=movil-375 --repeat-each=20`: 80 passed. `pnpm verificar` y `pnpm --filter @crm/web e2e` en verde (detalle en la PR).
