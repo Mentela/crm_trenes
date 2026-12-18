@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MARCA_DE_RESERVADO, reservarTextosLibres, TEXTOS_LIBRES } from "./exportacion.ts";
+import {
+  COLUMNAS_RESERVADAS,
+  HUELLAS_DE_TEXTOS_RESERVADOS,
+  MARCA_DE_RESERVADO,
+  reservarTextosLibres,
+  TEXTOS_LIBRES,
+} from "./exportacion.ts";
 
 const json = (filas: Record<string, string | null>[]) =>
   filas.length === 0
@@ -7,11 +13,33 @@ const json = (filas: Record<string, string | null>[]) =>
     : `[${filas.map((f, i) => `${i === 0 ? "\n" : ",\n"}${JSON.stringify(f)}`).join("")}\n]\n`;
 
 describe("textos libres en la exportación general del módulo", () => {
-  it("REQ-SUC-016: los textos libres de las comunicaciones y los avisos son los que se reservan sin el rol", () => {
+  it("REQ-SUC-016: los textos libres de las comunicaciones, los avisos, las evidencias, el suceso y los daños son los que se reservan sin el rol", () => {
     expect(TEXTOS_LIBRES).toEqual({
       comunicaciones_del_suceso: ["asunto", "texto"],
       avisos_del_suceso: ["destinatario"],
+      evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
+      sucesos: ["otros_datos", "descarte_de_hecho_relevante"],
+      relojes_del_suceso: ["fundamento_del_descarte"],
+      danos_de_terceros: ["descripcion"],
+      bienes_afectados_del_dano: ["descripcion"],
     });
+  });
+
+  it("REQ-SUC-016: las huellas de un texto reservado también se reservan: la de las comunicaciones, la de los avisos y la de la validación de su difusión", () => {
+    expect(HUELLAS_DE_TEXTOS_RESERVADOS).toEqual({
+      comunicaciones_del_suceso: ["huella"],
+      avisos_del_suceso: ["huella"],
+      validaciones_de_difusion: ["huella"],
+    });
+  });
+
+  it("REQ-SUC-016: lo que se reserva de cada tabla junta sus textos libres y sus huellas", () => {
+    expect(COLUMNAS_RESERVADAS.comunicaciones_del_suceso).toEqual(["asunto", "texto", "huella"]);
+    expect(COLUMNAS_RESERVADAS.avisos_del_suceso).toEqual(["destinatario", "huella"]);
+    expect(COLUMNAS_RESERVADAS.validaciones_de_difusion).toEqual(["huella"]);
+    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).toEqual(["descripcion", "nombre_de_archivo"]);
+    // La huella de una evidencia es la de su archivo, no la de un texto: sale para verificarlo (REQ-SUC-016).
+    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).not.toContain("huella");
   });
 
   it("REQ-SUC-016: en JSON, cada texto libre con valor sale como «[reservado]», el nulo queda nulo y lo demás igual", () => {

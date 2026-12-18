@@ -159,6 +159,12 @@ const costo = (cambios: Record<string, unknown> = {}) => ({
   ...cambios,
 });
 
+/**
+ * El mismo usuario, ocupando el cargo de Jefe de UP en la línea Belgrano: la planilla /04 la firma quien ocupa ese cargo
+ * en la línea y el ramal del suceso (T1-240; SO-PE-001 V.3.7; ADR 0013, opción A).
+ */
+const jefeDeUp = (usuario: Usuario): Usuario => ({ ...usuario, cargos: [{ cargo: "jefe_up", linea: "belgrano" }] });
+
 const firma = (version: number) => ({
   inicio: "2027-07-06T11:00:00-03:00",
   fin: "2027-07-07T18:00:00-03:00",
@@ -244,12 +250,13 @@ describe("daños de terceros", () => {
     });
     expect(conCostos.version).toBe(6);
 
-    const firmada = await ok(pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(6)));
+    const firmada = await ok(pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(6)));
     expect(firmada.planilla).toEqual({
       firmada: true,
       inicio: iso("2027-07-06T11:00:00-03:00"),
       fin: iso("2027-07-07T18:00:00-03:00"),
       firmadoPor: `usuario:${usuario.id}`,
+      cargoOcupado: "jefe_up@belgrano",
       firmadoEn: iso(HOY),
       huella: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
@@ -278,7 +285,9 @@ describe("daños de terceros", () => {
     // Firmada no suma costos ni se vuelve a firmar.
     const tarde = await pedir(usuario, "POST", `${ruta}/costos`, costo());
     expect(tarde.statusCode, tarde.body).toBe(409);
-    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(firmada.version))).statusCode).toBe(409);
+    expect((await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(firmada.version))).statusCode).toBe(
+      409,
+    );
     await expect(
       sql`update sucesos.danos_de_terceros set planilla_fin = now() where id = ${registrado.id}`.execute(entorno.db),
     ).rejects.toMatchObject({ code: "42501" });
@@ -346,7 +355,7 @@ describe("daños de terceros", () => {
     expect((await pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Otro" })).statusCode).toBe(409);
     const ruta = `/sucesos/danos/${dano.id}`;
 
-    const vacia = await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1));
+    const vacia = await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(1));
     expect(vacia.statusCode, vacia.body).toBe(422);
     expect(vacia.json().codigo).toBe("planilla-incompleta");
     expect(camposDe(vacia)).toEqual(["costos"]);
@@ -358,8 +367,8 @@ describe("daños de terceros", () => {
     expect(camposDe(enBlanco)).toEqual(["rubro", "cantidad"]);
 
     await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
-    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1))).statusCode).toBe(409);
-    const desordenada = await pedir(usuario, "POST", `${ruta}/planilla/firma`, {
+    expect((await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(1))).statusCode).toBe(409);
+    const desordenada = await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, {
       inicio: "2027-07-07T18:00:00-03:00",
       fin: "2027-07-06T11:00:00-03:00",
       version: 2,
@@ -941,5 +950,198 @@ describe("autorización por recurso", () => {
     // La CNRT lee todo.
     await ok(pedir(CNRT, "GET", `/sucesos/danos/${dano.id}`));
     await ok(pedir(CNRT, "GET", `/sucesos/arrollamientos/${delSuceso.id}`));
+  });
+});
+
+describe("alcance antes que el bloqueo del daño", () => {
+  /**
+   * Toma el daño con FOR UPDATE desde otra conexión (sin confirmar), lanza el pedido y mira, con `pg_blocking_pids`,
+   * cuántas sesiones quedaron esperando a ese bloqueo (hasta `esperados` o 3 s) y si el pedido respondió antes de 2 s.
+   * Después suelta el bloqueo (antes corre `mientras`, si viene) y devuelve todo con la respuesta final.
+   */
+  async function conElDanoBloqueado(
+    danoId: string,
+    pedido: () => Promise<LightMyRequestResponse>,
+    esperados = 0,
+    mientras?: () => Promise<void>,
+  ) {
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("begin");
+      await cliente.query("select id from sucesos.danos_de_terceros where id = $1 for update", [danoId]);
+      const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+      const enCurso = pedido();
+      let enEspera = 0;
+      let antes: LightMyRequestResponse | "esperando";
+      try {
+        if (esperados > 0) {
+          const limite = Date.now() + 3000;
+          while ((await encolados(pid)) < esperados && Date.now() < limite) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          enEspera = await encolados(pid);
+          antes = "esperando";
+        } else {
+          antes = await Promise.race([
+            enCurso,
+            new Promise<"esperando">((r) => setTimeout(() => r("esperando"), 2000)),
+          ]);
+          enEspera = await encolados(pid);
+        }
+        await mientras?.();
+      } finally {
+        await cliente.query("commit");
+      }
+      return { antes, enEspera, respuesta: await enCurso };
+    } finally {
+      cliente.release();
+    }
+  }
+
+  it("REQ-SUC-010: quien no tiene el daño en su alcance recibe 404 sin esperar el bloqueo de otra transacción ni tomar uno; con alcance, espera y escribe", async () => {
+    const usuario = concesionarioDe("emp-dan-alcance-bloqueo");
+    const { id } = await alta(usuario);
+    const dano = await ok(pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    const ruta = `/sucesos/danos/${dano.id}`;
+    await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
+
+    // Otra empresa, y un subcontratista de la misma en un ramal que no es el del suceso (contrato 7.2.10.2): ni la
+    // demora antes del 404 les dice que el daño existe y que alguien lo está editando (ley 25.326 art. 9).
+    const ajenos = [
+      concesionarioDe("emp-dan-alcance-bloqueo-otra"),
+      subcontratistaDe("emp-dan-alcance-bloqueo", ["c14"]),
+    ];
+    const pedidos: [string, (u: Usuario) => Promise<LightMyRequestResponse>][] = [
+      [
+        "cargar un bien",
+        (u) => pedir(u, "POST", `${ruta}/bienes`, { tipo: "cerco", descripcion: "Alambrado", km: 210 }),
+      ],
+      ["cargar un costo", (u) => pedir(u, "POST", `${ruta}/costos`, costo())],
+      ["firmar la planilla", (u) => pedir(u, "POST", `${ruta}/planilla/firma`, firma(2))],
+      [
+        "avanzar la reconstrucción",
+        (u) => pedir(u, "POST", `${ruta}/reconstruccion`, { estado: "en_curso", en: HOY, version: 2 }),
+      ],
+    ];
+    for (const ajeno of ajenos) {
+      for (const [operacion, pedido] of pedidos) {
+        const caso = `${ajeno.id}: ${operacion}`;
+        const { antes, enEspera, respuesta } = await conElDanoBloqueado(dano.id, () => pedido(ajeno));
+        expect(antes === "esperando" ? "esperando" : antes.statusCode, caso).toBe(404);
+        // No quedó en la cola del daño ni tomó su bloqueo.
+        expect(enEspera, caso).toBe(0);
+        expect(respuesta.body, caso).toContain(dano.id);
+      }
+    }
+
+    // Quien lo tiene en su alcance sí queda en la cola del daño y, cuando se suelta, escribe.
+    const { enEspera, respuesta } = await conElDanoBloqueado(
+      dano.id,
+      () => pedir(usuario, "POST", `${ruta}/costos`, costo({ rubro: "Cuadrilla" })),
+      1,
+    );
+    expect(enEspera, "el pedido con alcance no espera al daño bloqueado").toBe(1);
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    expect(respuesta.json().costos).toHaveLength(2);
+    expect(respuesta.json().version).toBe(3);
+  });
+
+  /** Las cuatro escrituras de un daño, para quien la pide sobre `ruta` (el daño ya tiene un costo: versión 2). */
+  const escrituras: [string, (u: Usuario, ruta: string) => Promise<LightMyRequestResponse>][] = [
+    [
+      "cargar un bien",
+      (u, ruta) => pedir(u, "POST", `${ruta}/bienes`, { tipo: "cerco", descripcion: "Alambrado", km: 210 }),
+    ],
+    ["cargar un costo", (u, ruta) => pedir(u, "POST", `${ruta}/costos`, costo({ rubro: "Cuadrilla" }))],
+    ["firmar la planilla", (u, ruta) => pedir(u, "POST", `${ruta}/planilla/firma`, firma(2))],
+    [
+      "avanzar la reconstrucción",
+      (u, ruta) => pedir(u, "POST", `${ruta}/reconstruccion`, { estado: "en_curso", en: HOY, version: 2 }),
+    ],
+  ];
+
+  /** Un suceso en C3 con un daño y un costo cargado, del concesionario de la empresa. */
+  async function danoConCosto(empresa: string) {
+    const editor = concesionarioDe(empresa);
+    const { id } = await alta(editor);
+    const dano = await ok(pedir(editor, "POST", `/sucesos/${id}/dano`, { descripcion: "Robo de cable" }), 201);
+    const ruta = `/sucesos/danos/${dano.id}`;
+    await ok(pedir(editor, "POST", `${ruta}/costos`, costo()), 201);
+    return { editor, id, dano, ruta };
+  }
+
+  /** El daño no cambió: un costo, sin bienes, sin firmar, la reconstrucción pendiente y la versión 2. */
+  async function sinCambios(editor: Usuario, ruta: string, caso: string) {
+    const dano = await ok(pedir(editor, "GET", ruta));
+    expect(dano, caso).toMatchObject({
+      bienes: [],
+      costos: [expect.objectContaining({ rubro: "Cable de señales" })],
+      version: 2,
+      planilla: { firmada: false },
+      reconstruccion: { estado: "pendiente" },
+    });
+    expect(dano.costos, caso).toHaveLength(1);
+  }
+
+  it("REQ-SUC-010: si mientras un pedido espera el daño bloqueado le cambian el ramal del suceso fuera de su alcance, se vuelve a autorizar con el bloqueo y responde 404 sin escribir", async () => {
+    for (const [operacion, escribir] of escrituras) {
+      const { editor, id, dano, ruta } = await danoConCosto(
+        `emp-dan-ramal-espera-${escrituras.findIndex(([o]) => o === operacion)}`,
+      );
+      // Un subcontratista con alcance solo en C3 (contrato 7.2.10.2) pasa la primera autorización y queda en la cola del daño.
+      const sub = subcontratistaDe(editor.empresa, ["c3"]);
+      const { enEspera, respuesta } = await conElDanoBloqueado(
+        dano.id,
+        () => escribir(sub, ruta),
+        1,
+        async () => {
+          // Mientras espera, el concesionario pasa el suceso a C14 y confirma.
+          const { version } = await ok(pedir(editor, "GET", `/sucesos/${id}`));
+          await ok(pedir(editor, "PATCH", `/sucesos/${id}`, { ramal: "c14", km: 30, version }));
+        },
+      );
+      expect(enEspera, `${operacion}: el pedido no espera al daño bloqueado`).toBe(1);
+      expect(respuesta.statusCode, `${operacion}: ${respuesta.body}`).toBe(404);
+      expect(respuesta.body, operacion).toContain(dano.id);
+      await sinCambios(editor, ruta, operacion);
+    }
+  });
+
+  it("REQ-SUC-010: una escritura del daño que llega mientras se edita el ramal del suceso espera la edición y se autoriza con el ramal nuevo (404 si quedó fuera de su alcance, sin escribir)", async () => {
+    for (const [operacion, escribir] of escrituras) {
+      const { editor, id, ruta } = await danoConCosto(
+        `emp-dan-ramal-edicion-${escrituras.findIndex(([o]) => o === operacion)}`,
+      );
+      const sub = subcontratistaDe(editor.empresa, ["c3"]);
+      // Otra conexión edita el suceso como `editarSuceso` (FOR UPDATE) y lo pasa a C14, sin confirmar todavía.
+      const cliente = await entorno.base.pool.connect();
+      let respuesta: LightMyRequestResponse;
+      try {
+        await cliente.query("begin");
+        await cliente.query("select id from sucesos.sucesos where id = $1 for update", [id]);
+        await cliente.query("update sucesos.sucesos set ramal = 'c14', km = 30 where id = $1", [id]);
+        const pid = (await cliente.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+        const enCurso = escribir(sub, ruta);
+        const antes = await Promise.race([
+          enCurso.then(() => "respondió" as const),
+          (async () => {
+            const limite = Date.now() + 3000;
+            while ((await encolados(pid)) < 1 && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
+            return (await encolados(pid)) >= 1 ? ("esperando" as const) : ("respondió" as const);
+          })(),
+        ]);
+        // El pedido espera a la edición: no autoriza con el ramal que estaba antes de confirmarse.
+        expect(antes, operacion).toBe("esperando");
+        await cliente.query("commit");
+        respuesta = await enCurso;
+      } catch (error) {
+        await cliente.query("rollback");
+        throw error;
+      } finally {
+        cliente.release();
+      }
+      expect(respuesta.statusCode, `${operacion}: ${respuesta.body}`).toBe(404);
+      await sinCambios(editor, ruta, operacion);
+    }
   });
 });

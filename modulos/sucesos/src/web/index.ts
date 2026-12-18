@@ -77,10 +77,3 @@ export const paginasDelModulo = definirPaginas([
   registroSemestral,
   planDeRespuesta,
 ]);
-
-/**
- * Solo el aviso nuevo, lo que montó T1-65. Fuera del módulo ya no lo importa nadie (`apps/web` monta
- * `paginasDelModulo` desde T1-66); queda porque los tests de `index.test.ts` lo usan para fijar qué páginas no eran
- * de aquel primer montaje (T1-159).
- */
-export const paginas = definirPaginas([avisoNuevo]);

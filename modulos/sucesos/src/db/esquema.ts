@@ -527,6 +527,15 @@ export type TablasDeSucesos = {
     conciliada_en: Instante;
   };
   /**
+   * El cursor de la conciliación de las cargas, una sola fila (0026, T1-346; REQ-SUC-010): la última carga que miró la
+   * corrida; nulo, la próxima empieza por la primera. Estado técnico de la tarea: se actualiza y no se audita.
+   */
+  "sucesos.cursor_de_la_conciliacion_de_cargas": {
+    unica: ColumnType<boolean, boolean | undefined, never>;
+    carga_id: string | null;
+    conservar_hasta: ColumnType<string, string | undefined, string>;
+  };
+  /**
    * El candado de la verificación del expediente, una fila por suceso (0022, T1-129; REQ-SUC-010): la tiene `verificacion`
    * hasta `vence_en`. Se suelta poniendo `vence_en` en la hora de la base; no se borra.
    */
@@ -564,6 +573,11 @@ export type TablasDeSucesos = {
     firmado_por: Opcional<string>;
     firmado_en: InstanteOpcional;
     huella: Opcional<string>;
+    /**
+     * El cargo con el que se firmó la planilla /04, como lo ocupaba quien firmó (0027, T1-240; ADR 0013): `jefe_up`,
+     * `jefe_up@linea` o `jefe_up@linea/ramal`. Nulo sin firmar o en las planillas firmadas antes de exigirlo.
+     */
+    cargo_ocupado: Opcional<string>;
     version: Generated<number>;
     registrado_por: string;
     registrado_en: Automatico;

@@ -11,8 +11,9 @@ import {
   type UsuarioWeb,
 } from "@crm/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { expect } from "vitest";
 
 export const TODO: AlcancePermitido = { lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION };
 
@@ -80,3 +81,34 @@ export const porRuta =
 
 /** Los parámetros de la consulta de un pedido. */
 export const consultaDe = (p: Pedido) => Object.fromEntries(new URLSearchParams(p.ruta.split("?")[1] ?? ""));
+
+/** Envuelve un `Responder` para que el test rompa rutas después (como la red que se cae): las rotas responden 503. */
+export function conRutasQueFallan(responder: Responder) {
+  const rotas = new Set<string>();
+  const conFallas: Responder = (p) =>
+    rotas.has(p.ruta.split("?")[0] ?? "") ? json({ title: "Error interno" }, 503) : responder(p);
+  return {
+    responder: conFallas,
+    romper: (...rutas: string[]) => {
+      for (const ruta of rutas) rotas.add(ruta);
+    },
+  };
+}
+
+/**
+ * Vuelve a pedir las consultas de `clave` (como al volver a la ventana con la consulta vieja) y espera a que fallen
+ * conservando lo leído antes: el estado que TanStack Query v5 deja con `isError` y `data` a la vez.
+ */
+export async function refetchFallido(consultas: QueryClient, clave: readonly unknown[]) {
+  await act(async () => {
+    await consultas.invalidateQueries({ queryKey: clave });
+    // TanStack Query avisa a los componentes en una tarea aparte (notifyManager): se le da tiempo a que lo haga.
+    await new Promise((listo) => setTimeout(listo, 20));
+  });
+  const estados = consultas
+    .getQueryCache()
+    .findAll({ queryKey: clave })
+    .map((c) => ({ estado: c.state.status, conDatos: c.state.data !== undefined }));
+  expect(estados.length).toBeGreaterThan(0);
+  for (const e of estados) expect(e).toEqual({ estado: "error", conDatos: true });
+}
