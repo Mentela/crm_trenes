@@ -159,6 +159,12 @@ const costo = (cambios: Record<string, unknown> = {}) => ({
   ...cambios,
 });
 
+/**
+ * El mismo usuario, ocupando el cargo de Jefe de UP en la línea Belgrano: la planilla /04 la firma quien ocupa ese cargo
+ * en la línea y el ramal del suceso (T1-240; SO-PE-001 V.3.7; ADR 0013, opción A).
+ */
+const jefeDeUp = (usuario: Usuario): Usuario => ({ ...usuario, cargos: [{ cargo: "jefe_up", linea: "belgrano" }] });
+
 const firma = (version: number) => ({
   inicio: "2027-07-06T11:00:00-03:00",
   fin: "2027-07-07T18:00:00-03:00",
@@ -244,12 +250,13 @@ describe("daños de terceros", () => {
     });
     expect(conCostos.version).toBe(6);
 
-    const firmada = await ok(pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(6)));
+    const firmada = await ok(pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(6)));
     expect(firmada.planilla).toEqual({
       firmada: true,
       inicio: iso("2027-07-06T11:00:00-03:00"),
       fin: iso("2027-07-07T18:00:00-03:00"),
       firmadoPor: `usuario:${usuario.id}`,
+      cargoOcupado: "jefe_up@belgrano",
       firmadoEn: iso(HOY),
       huella: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
@@ -278,7 +285,9 @@ describe("daños de terceros", () => {
     // Firmada no suma costos ni se vuelve a firmar.
     const tarde = await pedir(usuario, "POST", `${ruta}/costos`, costo());
     expect(tarde.statusCode, tarde.body).toBe(409);
-    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(firmada.version))).statusCode).toBe(409);
+    expect((await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(firmada.version))).statusCode).toBe(
+      409,
+    );
     await expect(
       sql`update sucesos.danos_de_terceros set planilla_fin = now() where id = ${registrado.id}`.execute(entorno.db),
     ).rejects.toMatchObject({ code: "42501" });
@@ -346,7 +355,7 @@ describe("daños de terceros", () => {
     expect((await pedir(usuario, "POST", `/sucesos/${id}/dano`, { descripcion: "Otro" })).statusCode).toBe(409);
     const ruta = `/sucesos/danos/${dano.id}`;
 
-    const vacia = await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1));
+    const vacia = await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(1));
     expect(vacia.statusCode, vacia.body).toBe(422);
     expect(vacia.json().codigo).toBe("planilla-incompleta");
     expect(camposDe(vacia)).toEqual(["costos"]);
@@ -358,8 +367,8 @@ describe("daños de terceros", () => {
     expect(camposDe(enBlanco)).toEqual(["rubro", "cantidad"]);
 
     await ok(pedir(usuario, "POST", `${ruta}/costos`, costo()), 201);
-    expect((await pedir(usuario, "POST", `${ruta}/planilla/firma`, firma(1))).statusCode).toBe(409);
-    const desordenada = await pedir(usuario, "POST", `${ruta}/planilla/firma`, {
+    expect((await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, firma(1))).statusCode).toBe(409);
+    const desordenada = await pedir(jefeDeUp(usuario), "POST", `${ruta}/planilla/firma`, {
       inicio: "2027-07-07T18:00:00-03:00",
       fin: "2027-07-06T11:00:00-03:00",
       version: 2,
