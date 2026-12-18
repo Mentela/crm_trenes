@@ -27,7 +27,9 @@ export function Seccion<T>({
   children: (datos: T) => ReactNode;
 }) {
   if (consulta.isPending) return <Cargando etiqueta={carga} lineas={3} />;
-  if (consulta.isError) {
+  // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+  // `isError` y conserva `data`. Mirar `isError` primero desmontaría lo que se ve, lo escrito y el foco (WCAG 2.4.3 y 3.2.2).
+  if (consulta.data === undefined) {
     return (
       <EstadoError
         titulo={error}
@@ -54,7 +56,9 @@ export function Fila({ termino, dato = false, children }: { termino: string; dat
 /** El estado de una `Tabla` de @crm/ui a partir de su consulta: cargando, error con reintento o sus filas. */
 export function estadoDeTabla<T, F>(consulta: UseQueryResult<T>, filas: (datos: T) => readonly F[]): EstadoTabla<F> {
   if (consulta.isPending) return { tipo: "cargando" };
-  if (consulta.isError) {
+  // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+  // `isError` y conserva `data`. Mirar `isError` primero desmontaría lo que se ve, lo escrito y el foco (WCAG 2.4.3 y 3.2.2).
+  if (consulta.data === undefined) {
     return {
       tipo: "error",
       mensaje: mensajeDe(consulta.error),
