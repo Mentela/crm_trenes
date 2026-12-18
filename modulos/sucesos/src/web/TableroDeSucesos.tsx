@@ -279,6 +279,23 @@ function Suceso({ suceso, ahora, cliente }: { suceso: SucesoDelTablero; ahora: D
 }
 
 function Reloj({ reloj, ahora }: { reloj: RelojEvaluado; ahora: Date }) {
+  // Contrato 24.3.1: la hora declarada sin validar no es cumplido ni vencido (T1-172). No se dibuja el reloj que corre
+  // (se pondría en rojo como vencido): un renglón quieto con la norma y la hora declarada.
+  if (reloj.estado === "a_validar" && reloj.aValidarEn) {
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: no es un formulario; role="group" nombra el renglón, como el reloj.
+      <div role="group" aria-label={reloj.nombre} className="sucesos-tablero__a-validar">
+        <p className="sucesos-tablero__a-validar-nombre">
+          {reloj.nombre}
+          <span className="sucesos-tablero__a-validar-norma">{reloj.norma}</span>
+        </p>
+        <p className="sucesos-tablero__a-validar-pie">
+          Envío declarado <time dateTime={reloj.aValidarEn}>{fechaHora(reloj.aValidarEn)}</time>, a validar por otro
+          usuario
+        </p>
+      </div>
+    );
+  }
   return (
     <RelojDePlazo
       compacto
