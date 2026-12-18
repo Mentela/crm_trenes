@@ -3,7 +3,7 @@ id: T1-343
 titulo: Auditoría: el proveedor de anclajes pasa su señal a la lectura y la aborta al vencer el plazo
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-308]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -33,3 +33,7 @@ Seguimiento de la revisión de la PR #341 (T1-308, integrada en `desarrollo`, `0
 
 - Creada el 2026-12-16 por [T1-339](T1-339-plan-seguimientos-de-las-pr-341-a-353.md). La revisión pedía sumar el criterio a T1-257, pero el cambio del proveedor es de `plataforma/auditoria` (un solo módulo por tarea): T1-257 se ajustó para pasar la señal del proveedor en la composición y depende de esta.
 - **Humana:** es `plataforma/auditoria` (la cadena y sus anclajes), como T1-308. T1-257, que depende de ella, también es humana.
+- **Plan (T1-343, 2026-12-17):** 1) tests `REQ-PLA-003` nuevos en `src/anclajes.test.ts` (señal abortada con la falla como motivo al vencer, una sola lectura y una sola señal con dos pedidos, una lectura a tiempo no ve su señal abortada, lo entregado tras abortar se ignora y la caché negativa no cambia); 2) `proveedorDeAnclajes` con `leer: (signal: AbortSignal) => Promise<LecturaDeAnclajes>` y un `AbortController` por lectura; 3) JSDoc y `SPEC.md`.
+- **Hecho (2026-12-17):** el proveedor arma un `AbortController` por lectura en curso (compartida por los pedidos simultáneos) y pasa su `signal` a `leer`; al vencer `plazoMs` rechaza con `AnclajesNoDisponibles("almacen", …)` como antes y además aborta la señal con esa misma falla como `reason`. Una lectura que termina a tiempo limpia el temporizador y nunca ve la señal abortada. `leerAnclajes` mantiene su `signal` **opcional** (no hizo falta cambiar la preparación de ningún test); los tests existentes del proveedor no cambiaron (un `leer` sin parámetros sigue siendo compatible). `SPEC.md` documenta la firma nueva de `leer`, `plazoMs` con `PLAZO_DE_LECTURA_DE_ANCLAJES_MS` (30 s) y el aborto; el JSDoc muestra `(signal) => leerAnclajes(almacen, { signal })`.
+- **Pendiente fuera de alcance:** la fila de la sección e de `plan/handoff-cierre.md` (línea 414, sobre `plazoMs` en la SPEC) queda resuelta por esta tarea pero no se editó, porque el alcance de la tarea es `plataforma/auditoria` y su propio archivo; la corrige quien mantenga el handoff. La composición en `apps/api` (pasar la señal del proveedor a `leerAnclajes`) es de T1-257.
+- **Verificación:** `pnpm verificar` en verde (lint, tipos, límites, trazabilidad y tests con cobertura) contra la base `crm_t1_343`. Revisión con el rol `revisor-codigo` de delta4c-dev, hecha en esta misma sesión porque no había herramienta para lanzar subagentes: sin problemas.
