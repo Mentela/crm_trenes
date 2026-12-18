@@ -511,7 +511,8 @@ describe("PDF del acta borrados, con otra huella o que llegaron tarde (T1-299)",
 
     registros = [];
     const resultado = await conciliarConLog();
-    expect(resultado.huerfanas).toEqual([conOtroMetadato.id, sinMetadato.id]);
+    // Las dos se registran a la misma hora (reloj fijo): el orden entre ellas es el de sus ids.
+    expect([...resultado.huerfanas].sort()).toEqual([conOtroMetadato.id, sinMetadato.id].sort());
     expect(resultado.huellasDistintas ?? []).toEqual([]);
     expect(await deLaConciliacion(conOtroMetadato.id)).toMatchObject([
       {
