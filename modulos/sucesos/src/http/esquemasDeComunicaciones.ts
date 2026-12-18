@@ -64,7 +64,7 @@ export const nuevaComunicacion = {
     enviadaEn: {
       ...instante,
       description:
-        "Cuándo salió, con zona horaria (sin zona, 422). Hasta 15 min después de la hora del servidor; registrada más de 15 min después de esa hora es retroactiva y cumple el reloj a la hora del registro, salvo que cada destino lleve `evidenciaId`",
+        "Cuándo salió, con zona horaria (sin zona, 422). Hasta 15 min después de la hora del servidor; registrada más de 15 min después de esa hora es retroactiva y cumple el reloj a la hora del registro; si cada destino lleva `evidenciaId`, queda a validar por otro usuario",
     },
     envios: {
       type: "array",
@@ -91,7 +91,7 @@ export const nuevaComunicacion = {
           evidenciaId: {
             anyOf: [idDeEvidencia, { type: "null" }],
             description:
-              "Evidencia del suceso ya cargada con su huella que prueba el envío a ese destino (acuse, respuesta o comprobante del canal); 422 si no es del suceso o se cargó antes de enviadaEn",
+              "Evidencia del suceso ya cargada con su huella que prueba el envío a ese destino (acuse, respuesta o comprobante del canal); 422 si no es del suceso, se cargó después del registro o más de 15 min antes de enviadaEn",
           },
         },
       },
@@ -151,9 +151,14 @@ export const comunicacionEnviada = {
     cumplidoEn: {
       ...textoONulo,
       description:
-        "Hora a la que quedó cumplido el reloj: la del envío, o la del registro si es retroactiva sin constancia",
+        "Hora a la que quedó cumplido el reloj: la del envío, o la del registro si es retroactiva sin constancia; null si quedó a validar",
     },
     enPlazo: { type: ["boolean", "null"] },
+    aValidarEn: {
+      ...textoONulo,
+      description:
+        "Retroactiva con la evidencia de cada destino: la hora declarada, a validar por otro usuario (el reloj no está cumplido ni vencido); null en los demás",
+    },
     envios: { type: "array", items: comunicacion },
   },
 } as const;
@@ -165,7 +170,8 @@ export const nuevaConstancia = {
   properties: {
     evidenciaId: {
       ...idDeEvidencia,
-      description: "Evidencia del suceso ya cargada con su huella; 422 si se cargó antes de la hora del envío",
+      description:
+        "Evidencia del suceso ya cargada con su huella; 422 si se cargó más de 15 min antes de la hora del envío",
     },
   },
 } as const;
@@ -181,7 +187,14 @@ export const constanciaAsociada = {
         vence: { type: "string" },
         cumplidoEn: textoONulo,
         enPlazo: { type: ["boolean", "null"] },
-        movido: { type: "boolean", description: "La constancia movió el cumplimiento a la hora del envío" },
+        aValidarEn: {
+          ...textoONulo,
+          description: "La hora declarada del envío si el reloj quedó a validar por otro usuario; null si no",
+        },
+        movido: {
+          type: "boolean",
+          description: "Siempre false: la constancia posterior deja el reloj a validar, no lo mueve sola",
+        },
       },
     },
   },

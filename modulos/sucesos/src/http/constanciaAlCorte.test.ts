@@ -91,7 +91,9 @@ const hechoRelevanteAl = async (usuario: Usuario, numero: string, corte: string)
 };
 
 describe("constancia cargada después de un corte", () => {
-  it("REQ-SUC-006: la evidencia asociada después mueve el cumplimiento sin cambiar el estado de situación a un corte anterior", async () => {
+  // Revisión de la PR #384 (decisión delegada): reemplaza a «la evidencia asociada después mueve el cumplimiento sin
+  // cambiar el estado de situación a un corte anterior». Ahora el reloj queda a validar, y al corte anterior no.
+  it("REQ-SUC-006: la evidencia asociada después deja el reloj a validar sin cambiar el estado de situación a un corte anterior", async () => {
     const usuario = concesionarioDe("emp-cdc-corte");
     const { id, numero } = await ok(usuario, "POST", "/sucesos", suceso(), 201);
     const { comunicaciones } = await ok(usuario, "GET", `/sucesos/${id}/comunicaciones`);
@@ -135,12 +137,13 @@ describe("constancia cargada después de un corte", () => {
       );
     }
 
-    // Al mismo corte, lo mismo; al día, cumplido a la hora del envío.
+    // Al mismo corte, lo mismo; al día, a validar con la hora declarada del envío.
     expect(await hechoRelevanteAl(usuario, numero, corte)).toEqual(alCorte);
     await pasaUnMomento();
     expect(await hechoRelevanteAl(usuario, numero, new Date().toISOString())).toMatchObject({
-      estado: "cumplido",
-      cumplidoEn: new Date(enviadaEn).toISOString(),
+      estado: "a_validar",
+      cumplidoEn: null,
+      aValidarEn: new Date(enviadaEn).toISOString(),
     });
   });
 });

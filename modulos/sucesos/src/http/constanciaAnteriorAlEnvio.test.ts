@@ -101,12 +101,18 @@ async function evidenciaCargadaEn(sucesoId: string, cargadaEn: string): Promise<
   return id;
 }
 
-const enviar = (usuario: Usuario, id: string, huella: string, evidencias: { concedente?: string; cnrt?: string }) =>
+const enviar = (
+  usuario: Usuario,
+  id: string,
+  huella: string,
+  evidencias: { concedente?: string; cnrt?: string },
+  enviadaEn = ENVIADA_EN,
+) =>
   pedir(usuario, "POST", `/sucesos/${id}/comunicaciones`, {
     tipo: "hecho_relevante",
     huella,
     canal: "correo_electronico",
-    enviadaEn: ENVIADA_EN,
+    enviadaEn,
     envios: [
       {
         destino: "concedente",
@@ -152,10 +158,11 @@ describe("la constancia no puede ser anterior al envío", () => {
     expect(await filasDe("constancias_de_comunicacion", id)).toBe(0);
     expect(await cumplidoEn(usuario, id)).toBeNull();
 
-    // Con el acuse cargado después del envío, sí: cumple a la hora del envío.
+    // Con el acuse cargado después del envío, sí se acepta; desde la revisión de la PR #384 queda a validar (antes
+    // esperaba el reloj cumplido a ENVIADA_EN y en plazo).
     const acuse = await evidenciaCargadaEn(id, DESPUES_DEL_ENVIO);
     const enviada = await ok(enviar(usuario, id, huella, { concedente: acuse, cnrt: acuse }), 201);
-    expect(enviada).toMatchObject({ retroactiva: true, cumplidoEn: iso(ENVIADA_EN), enPlazo: true });
+    expect(enviada).toMatchObject({ retroactiva: true, cumplidoEn: null, enPlazo: null, aValidarEn: iso(ENVIADA_EN) });
   });
 
   it("REQ-SUC-006: una evidencia cargada antes de enviadaEn da 422 al asociarla después y el reloj sigue cumplido a la hora del registro", async () => {
@@ -172,5 +179,69 @@ describe("la constancia no puede ser anterior al envío", () => {
     }
     expect(await filasDe("constancias_de_comunicacion", id)).toBe(0);
     expect(await cumplidoEn(usuario, id)).toBe(iso(HOY));
+  });
+});
+
+describe("margen de carga y de reloj de la constancia", () => {
+  it("REQ-SUC-006: una evidencia cargada dentro de los 15 minutos anteriores a enviadaEn es constancia, en el envío y después; más allá del margen, 422", async () => {
+    const usuario = concesionarioDe("emp-cae-margen");
+    // Envío no retroactivo a las 11:50 (el servidor marca las 12:00); el comprobante del correo se cargó a las 11:42.
+    const enviadaEn = "2027-07-08T11:50:00-03:00";
+    const { id } = await alta(usuario);
+    const huella = await huellaDe(usuario, id);
+    const fueraDelMargen = await evidenciaCargadaEn(id, "2027-07-08T11:34:00-03:00");
+    const r = await enviar(usuario, id, huella, { concedente: fueraDelMargen, cnrt: fueraDelMargen }, enviadaEn);
+    expect(r.statusCode, r.body).toBe(422);
+    expect(await filasDe("comunicaciones_del_suceso", id)).toBe(0);
+
+    const comprobante = await evidenciaCargadaEn(id, "2027-07-08T11:42:00-03:00");
+    const enviada = await ok(
+      enviar(usuario, id, huella, { concedente: comprobante, cnrt: comprobante }, enviadaEn),
+      201,
+    );
+    expect(enviada).toMatchObject({ retroactiva: false, cumplidoEn: iso(enviadaEn) });
+    expect(await filasDe("constancias_de_comunicacion", id)).toBe(2);
+
+    // Asociada después, lo mismo: dentro del margen sí, fuera no.
+    const otro = await alta(usuario);
+    const sinConstancia = await ok(enviar(usuario, otro.id, await huellaDe(usuario, otro.id), {}, enviadaEn), 201);
+    const [concedente] = sinConstancia.envios as { id: string }[];
+    if (!concedente) throw new Error("Falta el envío");
+    const lejana = await evidenciaCargadaEn(otro.id, "2027-07-08T11:34:00-03:00");
+    expect((await asociar(usuario, concedente.id, lejana)).statusCode).toBe(422);
+    const cercana = await evidenciaCargadaEn(otro.id, "2027-07-08T11:42:00-03:00");
+    await ok(asociar(usuario, concedente.id, cercana), 201);
+    expect(await filasDe("constancias_de_comunicacion", otro.id)).toBe(1);
+  });
+});
+
+describe("la constancia ya estaba cargada al registrarla", () => {
+  it("REQ-SUC-006: una evidencia cargada después de la hora del registro da 422, en el envío y al asociarla", async () => {
+    const usuario = concesionarioDe("emp-cae-futura");
+    const { id } = await alta(usuario);
+    const huella = await huellaDe(usuario, id);
+    // Cargada un minuto después de la hora del servidor (una carga por migración o relojes desfasados).
+    const posterior = await evidenciaCargadaEn(id, "2027-07-08T12:01:00-03:00");
+    const r = await enviar(
+      usuario,
+      id,
+      huella,
+      { concedente: posterior, cnrt: posterior },
+      "2027-07-08T11:55:00-03:00",
+    );
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().errores).toEqual([
+      expect.objectContaining({ campo: "envios.concedente.evidenciaId" }),
+      expect.objectContaining({ campo: "envios.cnrt.evidenciaId" }),
+    ]);
+    expect(await filasDe("comunicaciones_del_suceso", id)).toBe(0);
+
+    const enviada = await ok(enviar(usuario, id, huella, {}, "2027-07-08T11:55:00-03:00"), 201);
+    for (const envio of enviada.envios as { id: string }[]) {
+      const asociada = await asociar(usuario, envio.id, posterior);
+      expect(asociada.statusCode, asociada.body).toBe(422);
+      expect(asociada.json().errores).toEqual([expect.objectContaining({ campo: "evidenciaId" })]);
+    }
+    expect(await filasDe("constancias_de_comunicacion", id)).toBe(0);
   });
 });

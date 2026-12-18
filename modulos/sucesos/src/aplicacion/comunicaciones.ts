@@ -28,6 +28,7 @@ import { huellaDelTexto } from "../dominio/avisos.ts";
 import {
   type CanalDeComunicacion,
   COMUNICACIONES,
+  cargadaAntesDelEnvio,
   contieneDatosReservadosEnLaComunicacion,
   cumplimientoDelEnvio,
   type DatosDeLaComunicacion,
@@ -140,17 +141,29 @@ export type ComunicacionEnviada = {
   retroactiva: boolean;
   /** Vencimiento del reloj que cumple y si salió a tiempo; null si la comunicación no tiene reloj. */
   vence: string | null;
-  /** A qué hora quedó cumplido el reloj: la del envío, o la del registro si es retroactivo sin constancia. */
+  /**
+   * A qué hora quedó cumplido el reloj: la del envío, o la del registro si es retroactivo sin constancia. Null si no
+   * tiene reloj o si quedó a validar.
+   */
   cumplidoEn: string | null;
   enPlazo: boolean | null;
+  /**
+   * Retroactivo con la evidencia de cada destino (revisión de la PR #384): la hora declarada del envío, a validar por
+   * otro usuario. Mientras tanto el reloj no está cumplido en plazo ni vencido. Null en los demás.
+   */
+  aValidarEn: string | null;
   envios: ComunicacionVisible[];
 };
 
 /** El reloj del hecho relevante después de asociar una constancia: el cumplimiento vigente y si se movió. */
 export type RelojTrasLaConstancia = {
   vence: string;
+  /** Null si el reloj quedó a validar. */
   cumplidoEn: string | null;
   enPlazo: boolean | null;
+  /** La hora declarada del envío, a validar por otro usuario; null si no quedó a validar. */
+  aValidarEn: string | null;
+  /** Siempre false desde la revisión de la PR #384: una constancia posterior deja el reloj a validar, no lo mueve. */
   movido: boolean;
 };
 
@@ -443,7 +456,7 @@ const constanciaAnteriorAlEnvio = (...campos: string[]) =>
     codigo: "constancia-invalida",
     titulo: "La constancia es anterior al envío",
     detalle:
-      "La constancia del envío (el acuse o la respuesta del destinatario, o el comprobante del canal) no puede estar cargada antes de la hora declarada del envío (contrato 24.3.1)",
+      "La constancia del envío (el acuse o la respuesta del destinatario, o el comprobante del canal) no puede estar cargada antes de la hora declarada del envío, salvo el margen de carga y de reloj de 15 minutos (contrato 24.3.1)",
     errores: campos.map((campo) => ({ campo, mensaje: "La evidencia se cargó antes de la hora declarada del envío" })),
   });
 
@@ -462,14 +475,6 @@ async function evidenciasDelSuceso(trx: Trx, sucesoId: string, ids: readonly str
     .execute();
   return new Map(filas.map((f) => [f.id, new Date(f.cargada_en)]));
 }
-
-/**
- * Contrato 24.3.1: la constancia prueba un envío (el acuse o la respuesta del destinatario, o el comprobante del
- * canal), así que no puede haberse cargado antes de la hora declarada de ese envío: la foto o el acta que ya estaban
- * en el expediente no prueban que algo salió después (revisión de la PR #384).
- */
-const anteriorAlEnvio = (cargadaEn: Date, enviadaEn: Date | null) =>
-  enviadaEn !== null && cargadaEn.getTime() < enviadaEn.getTime();
 
 /** Registra un cumplimiento del reloj en el historial (0028): el vigente queda en el reloj. */
 async function registrarCumplimiento(
@@ -506,8 +511,9 @@ async function registrarCumplimiento(
  * su huella (que tiene que ser la que se leyó), canal, hora con zona, destinatario, la nota de recepción y la evidencia
  * del suceso que lo prueba, si se tienen. 403 si no es el concesionario del suceso; 422 si no corresponde al suceso, el
  * envío no es válido o la evidencia no es del suceso; 409 si ya salió o el texto cambió. El hecho relevante cumple su
- * reloj de 24 h a la hora del envío, salvo que sea retroactivo sin constancia: entonces, a la hora del registro
- * (contrato 24.3.1). Publica `sucesos.comunicacion-enviada`.
+ * reloj de 24 h a la hora del envío si no es retroactivo; retroactivo sin constancia, a la hora del registro; retroactivo
+ * con la evidencia de cada destino, queda a validar por otro usuario con la hora del registro como cumplimiento
+ * comprobado (contrato 24.3.1; revisión de la PR #384). Publica `sucesos.comunicacion-enviada`.
  */
 export async function enviarComunicacion(
   deps: DependenciasDelPlan,
@@ -566,7 +572,7 @@ export async function enviarComunicacion(
     if (ajenas.length > 0) throw evidenciaAjena(...ajenas.map((e) => `envios.${e.destino}.evidenciaId`));
     const anteriores = envios.filter((e) => {
       const cargadaEn = delSuceso.get(evidenciaDe.get(e.destino) ?? "");
-      return cargadaEn !== undefined && anteriorAlEnvio(cargadaEn, enviadaEn);
+      return cargadaEn !== undefined && cargadaAntesDelEnvio(cargadaEn, enviadaEn);
     });
     if (anteriores.length > 0) {
       throw constanciaAnteriorAlEnvio(...anteriores.map((e) => `envios.${e.destino}.evidenciaId`));
@@ -630,18 +636,24 @@ export async function enviarComunicacion(
     }
     let vence: Date | null = null;
     let cumplidoEn: Date | null = null;
+    let aValidarEn: Date | null = null;
     if (tipo === "hecho_relevante" && reloj && !reloj.descartado_en) {
       vence = new Date(reloj.vence);
-      // Contrato 24.3.1: la comunicación al Concedente y a la CNRT con hora y constancia cumple el reloj; la hora
-      // declarada de un envío retroactivo cuenta solo si cada destino tiene su evidencia.
-      const cumplimiento = cumplimientoDelEnvio({
+      // Contrato 24.3.1: la comunicación al Concedente y a la CNRT con hora y constancia cumple el reloj. La hora
+      // declarada de un envío retroactivo no la prueba quien registra: con la evidencia de cada destino queda a validar
+      // por otro usuario (`a_validar_en`, 0029) y, mientras tanto, el reloj guarda la hora del registro.
+      const { aValidarEn: declarada, ...cumplimiento } = cumplimientoDelEnvio({
         enviadaEn,
         registradoEn: ahora,
         conConstancia: envios.every((e) => evidenciaDe.has(e.destino)),
       });
       const cumplido = await trx
         .updateTable("sucesos.relojes_del_suceso")
-        .set({ cumplido_en: cumplimiento.cumplidoEn, actualizado_en: sql<Date>`now()` })
+        .set({
+          cumplido_en: cumplimiento.cumplidoEn,
+          a_validar_en: declarada ?? null,
+          actualizado_en: sql<Date>`now()`,
+        })
         .where("id", "=", reloj.id)
         .where("cumplido_en", "is", null)
         .where("descartado_en", "is", null)
@@ -658,6 +670,10 @@ export async function enviarComunicacion(
         });
       }
       cumplidoEn = cumplido?.cumplido_en ?? (reloj.cumplido_en ? new Date(reloj.cumplido_en) : null);
+      if (cumplido && declarada) {
+        aValidarEn = declarada;
+        cumplidoEn = null;
+      }
     }
     const filas = await consultaDeComunicaciones(trx).where("c.id", "in", ids).orderBy("c.id").execute();
     const guardadas = await visibles(trx, filas);
@@ -686,6 +702,7 @@ export async function enviarComunicacion(
       vence: vence ? iso(vence) : null,
       cumplidoEn: cumplidoEn ? iso(cumplidoEn) : null,
       enPlazo: vence && cumplidoEn ? cumplidoEn.getTime() <= vence.getTime() : null,
+      aValidarEn: aValidarEn ? iso(aValidarEn) : null,
       envios: enviadas,
     };
     await publicar(trx, {
@@ -704,6 +721,7 @@ export async function enviarComunicacion(
         vence: enviada.vence,
         cumplidoEn: enviada.cumplidoEn,
         enPlazo: enviada.enPlazo,
+        aValidarEn: enviada.aValidarEn,
       },
     });
     return enviada;
@@ -713,9 +731,10 @@ export async function enviarComunicacion(
 /**
  * Asocia una evidencia del suceso, ya cargada con su huella, como constancia de un envío registrado (contrato 24.3.1):
  * el acuse o la respuesta del destinatario, o el comprobante del canal. Pide lo mismo que el envío (403 si no es el
- * concesionario del suceso); 422 si la evidencia no es de ese suceso; 409 si ya estaba asociada. Si con ella cada
- * destino del hecho relevante tiene su constancia, el reloj pasa a estar cumplido a la hora del envío: el cumplimiento
- * anterior queda en `cumplimientos_de_reloj` y en la auditoría del reloj. Audita y publica
+ * concesionario del suceso); 422 si la evidencia no es de ese suceso, se cargó después de la asociación o antes del
+ * envío (más allá del margen); 409 si ya estaba asociada. Si con ella cada destino de un hecho relevante registrado
+ * retroactivo tiene su constancia, el reloj queda a validar por otro usuario (no se mueve a la hora del envío): la fila
+ * en `cumplimientos_de_reloj` y la auditoría `a-validar` del reloj lo registran. Audita y publica
  * `sucesos.constancia-de-comunicacion-asociada`.
  */
 export async function asociarConstancia(
@@ -740,7 +759,7 @@ export async function asociarConstancia(
     // Contrato 24.3.1: del mismo suceso, cargada antes de (o al) asociarla y no antes de la hora declarada del envío.
     const cargadaEn = (await evidenciasDelSuceso(trx, sucesoId, [evidenciaId], ahora)).get(evidenciaId);
     if (cargadaEn === undefined) throw evidenciaAjena("evidenciaId");
-    if (anteriorAlEnvio(cargadaEn, fila.enviada_en ? new Date(fila.enviada_en) : null)) {
+    if (cargadaAntesDelEnvio(cargadaEn, fila.enviada_en ? new Date(fila.enviada_en) : null)) {
       throw constanciaAnteriorAlEnvio("evidenciaId");
     }
     const actor = actorDe(usuario);
@@ -775,7 +794,7 @@ export async function asociarConstancia(
       tipo === "hecho_relevante"
         ? await trx
             .selectFrom("sucesos.relojes_del_suceso")
-            .select(["id", "vence", "cumplido_en", "descartado_en"])
+            .select(["id", "vence", "cumplido_en", "descartado_en", "a_validar_en"])
             .where("suceso_id", "=", sucesoId)
             .where("clave", "=", "hecho_relevante")
             .forUpdate()
@@ -783,9 +802,15 @@ export async function asociarConstancia(
         : undefined;
     if (guardado && !guardado.descartado_en) {
       const vence = new Date(guardado.vence);
-      let cumplidoEn = guardado.cumplido_en ? new Date(guardado.cumplido_en) : null;
-      let movido = false;
-      if (enviadaEn && cumplidoEn && fila.destino !== null && cumplidoEn.getTime() > enviadaEn.getTime()) {
+      const cumplidoEn = guardado.cumplido_en ? new Date(guardado.cumplido_en) : null;
+      let aValidarEn = guardado.a_validar_en ? new Date(guardado.a_validar_en) : null;
+      if (
+        !aValidarEn &&
+        enviadaEn &&
+        cumplidoEn &&
+        fila.destino !== null &&
+        cumplidoEn.getTime() > enviadaEn.getTime()
+      ) {
         // Contrato 24.3.1: al Concedente y a la CNRT; cada destino con su constancia.
         const { rows } = await sql<{ sin: number }>`
           select count(*)::int as sin from sucesos.comunicaciones_del_suceso c
@@ -794,43 +819,46 @@ export async function asociarConstancia(
           trx,
         );
         if ((rows[0]?.sin ?? 1) === 0) {
+          // Revisión de la PR #384: una evidencia cargada ahora no prueba que el envío salió a la hora declarada. El
+          // reloj no se mueve: queda a validar por otro usuario (0029), con el cumplimiento comprobado (el registro).
           await trx
             .updateTable("sucesos.relojes_del_suceso")
-            .set({ cumplido_en: enviadaEn, actualizado_en: sql<Date>`now()` })
+            .set({ a_validar_en: enviadaEn, actualizado_en: sql<Date>`now()` })
             .where("id", "=", guardado.id)
             .execute();
           await registrarCumplimiento(trx, deps, {
             sucesoId,
             relojId: guardado.id,
-            cumplidoEn: enviadaEn,
-            motivo: "constancia_asociada",
+            cumplidoEn,
+            motivo: "constancia_asociada_a_validar",
             tipo,
             actor,
             ahora,
           });
           await auditar<TablasDeSucesos>(trx, {
             actor,
-            accion: "cumplir",
+            accion: "a-validar",
             recurso: recursoDelReloj(guardado.id),
-            antes: { sucesoId, clave: "hecho_relevante", cumplidoEn: iso(cumplidoEn) },
+            antes: { sucesoId, clave: "hecho_relevante", cumplidoEn: iso(cumplidoEn), aValidarEn: null },
             despues: {
               sucesoId,
               clave: "hecho_relevante",
-              cumplidoEn: iso(enviadaEn),
-              motivo: "constancia_asociada",
+              cumplidoEn: iso(cumplidoEn),
+              aValidarEn: iso(enviadaEn),
+              motivo: "constancia_asociada_a_validar",
               comunicacionId,
               evidenciaId,
             },
           });
-          cumplidoEn = enviadaEn;
-          movido = true;
+          aValidarEn = enviadaEn;
         }
       }
       reloj = {
         vence: iso(vence),
-        cumplidoEn: cumplidoEn ? iso(cumplidoEn) : null,
-        enPlazo: cumplidoEn ? cumplidoEn.getTime() <= vence.getTime() : null,
-        movido,
+        cumplidoEn: cumplidoEn && !aValidarEn ? iso(cumplidoEn) : null,
+        enPlazo: cumplidoEn && !aValidarEn ? cumplidoEn.getTime() <= vence.getTime() : null,
+        aValidarEn: aValidarEn ? iso(aValidarEn) : null,
+        movido: false,
       };
     }
     const [asociada] = await visibles(trx, [fila]);
@@ -846,6 +874,7 @@ export async function asociarConstancia(
         cumplidoEn: reloj?.cumplidoEn ?? null,
         enPlazo: reloj?.enPlazo ?? null,
         cumplimientoMovido: reloj?.movido ?? false,
+        aValidarEn: reloj?.aValidarEn ?? null,
       },
     });
     return { comunicacion: asociada.visible, reloj };

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   COMUNICACIONES,
+  cargadaAntesDelEnvio,
   contieneDatosReservadosEnLaComunicacion,
   cumplimientoDelEnvio,
   type DatosDeLaComunicacion,
@@ -13,6 +14,8 @@ import {
   redactarComunicacion,
   validarEnvioDeComunicacion,
 } from "./comunicaciones.ts";
+import { estadoDeSituacionV1 } from "./plantillaDeEstadoDeSituacion.ts";
+import { estadoDelRelojGuardado, estadoDeSituacion, type RelojGuardado } from "./tablero.ts";
 
 const REGISTRO = new Date("2027-07-08T12:00:00-03:00");
 const minutos = (n: number) => n * 60_000;
@@ -61,20 +64,100 @@ describe("envío retroactivo", () => {
     expect(esEnvioRetroactivo(antes(60), REGISTRO)).toBe(true);
   });
 
-  it("REQ-SUC-006: un envío no retroactivo cumple el reloj a su hora; uno retroactivo, solo con constancia", () => {
+  it("REQ-SUC-006: un envío no retroactivo cumple el reloj a su hora; uno retroactivo con constancia queda a validar con la hora del registro", () => {
     expect(cumplimientoDelEnvio({ enviadaEn: antes(10), registradoEn: REGISTRO, conConstancia: false })).toEqual({
       cumplidoEn: antes(10),
       motivo: "envio",
     });
+    // Revisión de la PR #384: la evidencia no prueba la hora declarada; la valida otro usuario.
     expect(cumplimientoDelEnvio({ enviadaEn: antes(90), registradoEn: REGISTRO, conConstancia: true })).toEqual({
-      cumplidoEn: antes(90),
-      motivo: "envio",
+      cumplidoEn: REGISTRO,
+      motivo: "envio_retroactivo_a_validar",
+      aValidarEn: antes(90),
     });
     // Sin constancia, lo que se declara no prueba nada: cumple cuando se registró.
     expect(cumplimientoDelEnvio({ enviadaEn: antes(90), registradoEn: REGISTRO, conConstancia: false })).toEqual({
       cumplidoEn: REGISTRO,
       motivo: "envio_retroactivo_sin_constancia",
     });
+  });
+
+  it("REQ-SUC-006: la evidencia es anterior al envío solo si se cargó más de 15 minutos antes de enviadaEn", () => {
+    const enviadaEn = antes(10);
+    const cargadaAntes = (min: number) => new Date(enviadaEn.getTime() - minutos(min));
+    expect(cargadaAntesDelEnvio(enviadaEn, enviadaEn)).toBe(false);
+    // Dentro del margen de carga y de reloj: vale (el comprobante del correo con el reloj del cliente adelantado).
+    expect(cargadaAntesDelEnvio(cargadaAntes(3), enviadaEn)).toBe(false);
+    expect(cargadaAntesDelEnvio(cargadaAntes(15), enviadaEn)).toBe(false);
+    expect(cargadaAntesDelEnvio(new Date(cargadaAntes(15).getTime() - 1), enviadaEn)).toBe(true);
+    expect(cargadaAntesDelEnvio(cargadaAntes(60), enviadaEn)).toBe(true);
+    expect(cargadaAntesDelEnvio(cargadaAntes(60), null)).toBe(false);
+  });
+
+  it("REQ-SUC-006: un reloj a validar no está cumplido ni vencido en el tablero y va aparte en el estado de situación", () => {
+    const reloj: RelojGuardado = {
+      clave: "hecho_relevante",
+      tipo: "hecho_relevante",
+      inicio: new Date("2027-07-07T06:10:00-03:00"),
+      vence: new Date("2027-07-08T06:10:00-03:00"),
+      cumplidoEn: REGISTRO,
+      descartadoEn: null,
+      aValidarEn: new Date("2027-07-07T20:00:00-03:00"),
+    };
+    expect(estadoDelRelojGuardado(reloj, REGISTRO)).toEqual({
+      estado: "a_validar",
+      avisoDesde: expect.any(Date),
+      retrasoMs: null,
+    });
+    // Sin la marca, el mismo reloj está cumplido tarde (a la hora del registro).
+    expect(estadoDelRelojGuardado({ ...reloj, aValidarEn: null }, REGISTRO)?.estado).toBe("cumplido_tarde");
+
+    const datos = estadoDeSituacion({
+      empresa: "emp",
+      linea: "belgrano",
+      corte: REGISTRO,
+      sucesos: [
+        {
+          numero: "BEL-2027-0042",
+          horaSuceso: new Date("2027-07-07T06:00:00-03:00"),
+          ramal: "c3",
+          km: 210.5,
+          clase: "accidente",
+          categoria: "otros",
+          subtipo: "vandalismo_hurto",
+          gravedad: "accidente_leve",
+          relojes: [reloj],
+        },
+      ],
+    });
+    expect(datos.resumen.relojes).toEqual({
+      en_curso: 0,
+      por_vencer: 0,
+      vencido: 0,
+      cumplido: 0,
+      cumplido_tarde: 0,
+      a_validar: 1,
+    });
+    expect(datos.sucesos[0]?.relojes[0]).toMatchObject({
+      estado: "a_validar",
+      cumplidoEn: null,
+      aValidarEn: "2027-07-07T23:00:00.000Z",
+    });
+    // Sin relojes a validar, el resumen no lleva la clave: los datos (y la huella) de antes no cambian.
+    const sinAValidar = estadoDeSituacion({
+      empresa: "emp",
+      linea: "belgrano",
+      corte: REGISTRO,
+      sucesos: [],
+    });
+    expect(Object.keys(sinAValidar.resumen.relojes)).not.toContain("a_validar");
+
+    // El informe lo valida y lo dice aparte; los datos sin la clave (informes anteriores) siguen válidos.
+    expect(estadoDeSituacionV1.validar(datos)).toEqual(datos);
+    expect(estadoDeSituacionV1.validar(sinAValidar)).toEqual(sinAValidar);
+    const texto = JSON.stringify(estadoDeSituacionV1.componer(datos, { corte: REGISTRO }).bloques);
+    expect(texto).toContain("Aparte, 1 a validar");
+    expect(texto).toContain("Declarado 07/07/2027");
   });
 
   it("REQ-SUC-006: un envío posterior a la hora del servidor más el margen da 422; dentro del margen, no", () => {

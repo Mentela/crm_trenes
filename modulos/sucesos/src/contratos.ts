@@ -662,14 +662,20 @@ export type DatosComunicacionEnviada = Recurso & {
    */
   cumplidoEn: string | null;
   enPlazo: boolean | null;
+  /**
+   * Retroactivo con la evidencia de cada destino (T1-172, revisión de la PR #384): la hora declarada, a validar por otro
+   * usuario; `cumplidoEn` y `enPlazo` van null. Null en los demás.
+   */
+  aValidarEn: string | null;
 };
 
 export type EventoComunicacionEnviada = Evento<"sucesos.comunicacion-enviada", DatosComunicacionEnviada>;
 
 /**
  * `sucesos.constancia-de-comunicacion-asociada` (T1-172; REQ-SUC-006; contrato 24.3.1): se asoció después una evidencia
- * del suceso como constancia de un envío. Si con ella cada destino del hecho relevante tiene su constancia, el reloj
- * pasó a estar cumplido a la hora del envío (`cumplimientoMovido`). Sin destinatarios ni texto.
+ * del suceso como constancia de un envío. Si con ella cada destino de un hecho relevante registrado retroactivo tiene
+ * su constancia, el reloj queda a validar por otro usuario (`aValidarEn`); `cumplimientoMovido` queda en false desde la
+ * revisión de la PR #384 (la constancia ya no mueve sola el cumplimiento). Sin destinatarios ni texto.
  */
 export type DatosConstanciaDeComunicacionAsociada = Recurso & {
   comunicacionId: string;
@@ -680,6 +686,8 @@ export type DatosConstanciaDeComunicacionAsociada = Recurso & {
   cumplidoEn: string | null;
   enPlazo: boolean | null;
   cumplimientoMovido: boolean;
+  /** La hora declarada del envío si el reloj quedó a validar por otro usuario; `cumplidoEn` y `enPlazo` van null. */
+  aValidarEn: string | null;
 };
 
 export type EventoConstanciaDeComunicacionAsociada = Evento<

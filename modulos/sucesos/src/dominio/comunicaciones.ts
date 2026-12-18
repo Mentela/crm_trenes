@@ -309,23 +309,48 @@ export function exigirInstanteConZona(valor: unknown, campo: string): Date {
 export const esEnvioRetroactivo = (enviadaEn: Date, registradoEn: Date) =>
   registradoEn.getTime() - enviadaEn.getTime() > MARGEN_DE_REGISTRO_MS;
 
-/** Por qué el reloj quedó cumplido a esa hora: lo guarda el historial de cumplimientos (0028). */
-export type MotivoDelCumplimiento = "envio" | "envio_retroactivo_sin_constancia" | "constancia_asociada";
+/**
+ * Por qué el reloj quedó cumplido a esa hora: lo guarda el historial de cumplimientos (0028). Los `_a_validar` (0029)
+ * son un envío retroactivo con la evidencia de cada destino: la hora declarada queda a validar por una persona.
+ */
+export type MotivoDelCumplimiento =
+  | "envio"
+  | "envio_retroactivo_sin_constancia"
+  | "constancia_asociada"
+  | "envio_retroactivo_a_validar"
+  | "constancia_asociada_a_validar";
+
+/** Si el motivo deja el cumplimiento «a validar»: ni cumplido ni vencido hasta que lo valide una persona (0029). */
+export const esMotivoAValidar = (motivo: string) =>
+  motivo === "envio_retroactivo_a_validar" || motivo === "constancia_asociada_a_validar";
 
 /**
  * A qué hora cumple el reloj del hecho relevante un envío (contrato 24.3.1: lo prueba la constancia, no lo que declara
- * quien registra). No retroactivo, o retroactivo con constancia (una evidencia del suceso con huella por cada destino),
- * a su hora; retroactivo sin constancia, a la hora del registro, aunque para entonces el reloj ya hubiera vencido.
+ * quien registra). No retroactivo, a su hora. Retroactivo sin constancia, a la hora del registro, aunque para entonces
+ * el reloj ya hubiera vencido. Retroactivo con constancia (una evidencia del suceso con huella por cada destino), queda
+ * «a validar» (`aValidarEn`, la hora declarada): el sistema no sabe qué prueba la evidencia (un archivo subido hoy no
+ * prueba un envío de ayer), así que el reloj no se da por cumplido en plazo ni por vencido hasta que otro usuario lo
+ * valide; mientras tanto guarda, como cumplimiento comprobado, la hora del registro (revisión de la PR #384).
  */
 export function cumplimientoDelEnvio(e: { enviadaEn: Date; registradoEn: Date; conConstancia: boolean }): {
   cumplidoEn: Date;
   motivo: MotivoDelCumplimiento;
+  aValidarEn?: Date;
 } {
-  if (!esEnvioRetroactivo(e.enviadaEn, e.registradoEn) || e.conConstancia) {
-    return { cumplidoEn: e.enviadaEn, motivo: "envio" };
+  if (!esEnvioRetroactivo(e.enviadaEn, e.registradoEn)) return { cumplidoEn: e.enviadaEn, motivo: "envio" };
+  if (e.conConstancia) {
+    return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_a_validar", aValidarEn: e.enviadaEn };
   }
   return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_sin_constancia" };
 }
+
+/**
+ * La evidencia se cargó antes de la hora declarada del envío, más allá del margen de carga y de reloj
+ * (`MARGEN_DE_REGISTRO_MS`): no puede ser el acuse ni el comprobante de ese envío (contrato 24.3.1). Dentro del margen
+ * es la diferencia de relojes entre el cliente de correo y el servidor, y vale.
+ */
+export const cargadaAntesDelEnvio = (cargadaEn: Date, enviadaEn: Date | null) =>
+  enviadaEn !== null && cargadaEn.getTime() < enviadaEn.getTime() - MARGEN_DE_REGISTRO_MS;
 
 // --- Datos reservados como tokens (T1-172) ---------------------------------------------------------------------------
 
