@@ -52,6 +52,31 @@ export type OpcionesDeLimpieza = {
 const BASE_INEXISTENTE = "3D000";
 
 /**
+ * Desmarca una plantilla propia en una conexión aparte. Si entre el listado y este paso otra corrida empezó a borrarla,
+ * la base quedó inválida y PostgreSQL contesta `cannot alter invalid database` con un FATAL (55000) que cierra la
+ * conexión: en la conexión del listado cortaría la limpieza de todas las demás. Ese caso no es un error: la base ya
+ * no es plantilla (la otra corrida la desmarcó antes de su DROP) y el DROP de esta llamada espera al de ella. Tampoco
+ * lo es `tuple concurrently updated`: dos limpiezas la desmarcaron a la vez.
+ */
+async function desmarcarPlantilla(urlBase: string, datname: string): Promise<void> {
+  const cliente = new pg.Client({ connectionString: urlBase });
+  // El FATAL llega también como evento `error` del cliente; sin este manejador sería una excepción no capturada.
+  cliente.on("error", () => {});
+  await cliente.connect();
+  try {
+    await cliente.query(`alter database "${datname}" is_template false`);
+  } catch (error) {
+    const { code, severity, message } = error as { code?: unknown; severity?: unknown; message?: unknown };
+    if (code === "55000" && severity === "FATAL") return;
+    // Otra limpieza la desmarcó a la vez: este `alter` esperó al suyo y falla con XX000. Ya no es plantilla.
+    if (code === "XX000" && message === "tuple concurrently updated") return;
+    throw error;
+  } finally {
+    await cliente.end().catch(() => {});
+  }
+}
+
+/**
  * Borra las bases de prueba con hora de hace más de ANTIGUEDAD_PARA_LIMPIAR y sin conexiones. Una plantilla propia se
  * desmarca antes (`is_template false`). Un error con una base se avisa y sigue con las demás: otra corrida puede
  * estar borrándola a la vez. Una base que desapareció entre el listado y el borrado (3D000: la borró su dueño u otra
@@ -62,6 +87,9 @@ export async function limpiarBasesHuerfanas(urlBase: string, opciones: OpcionesD
   const ahora = opciones.ahora ?? Date.now();
   const avisar = opciones.avisar ?? console.warn;
   const admin = new pg.Client({ connectionString: urlBase });
+  // Un corte de la conexión ya rechaza la consulta en curso; sin este manejador, además, sería una excepción no
+  // capturada que corta la corrida.
+  admin.on("error", () => {});
   await admin.connect();
   try {
     // `datconnlimit = -2`: la base quedó inválida porque otra corrida la está borrando (o un DROP se cortó). No se
@@ -78,7 +106,7 @@ export async function limpiarBasesHuerfanas(urlBase: string, opciones: OpcionesD
       if (hora === undefined || ahora - Number(hora) * 1000 <= ANTIGUEDAD_PARA_LIMPIAR) continue;
       try {
         await opciones.antesDeBorrar?.(datname);
-        if (datistemplate && !invalida) await admin.query(`alter database "${datname}" is_template false`);
+        if (datistemplate && !invalida) await desmarcarPlantilla(urlBase, datname);
         await admin.query(`drop database "${datname}"`);
         borradas.push(datname);
       } catch (error) {
