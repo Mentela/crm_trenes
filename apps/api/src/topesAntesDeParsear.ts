@@ -180,7 +180,15 @@ export function limitarElTamano(
  * una subida que se cuelga a mitad del cuerpo (el celular pierde la señal sin que llegue FIN ni RST, o el cuerpo gotea)
  * retendría su lugar sin límite y, con el tope común lleno, dejaría al usuario con 429 hasta reiniciar el proceso.
  * `sinDatosMs`: cuánto puede pasar sin recibir nada del cuerpo; `totalMs`: cuánto puede tardar el cuerpo entero desde
- * que el pedido pasa los topes. Al vencer cualquiera, el lugar se libera y se cierra la conexión.
+ * que el pedido pasa los topes. Al vencer cualquiera con el cuerpo sin terminar, el lugar se libera y se cierra la
+ * conexión.
+ *
+ * Los relojes miden la recepción, no la lectura (T1-340): una respuesta que no lee el cuerpo (un 415, por ejemplo) deja
+ * el flujo vigilado sin consumir, así que su fin no llega aunque el cuerpo ya haya llegado entero. Por eso, al responder
+ * (`onResponse` u `onRequestAbort`) con el cuerpo ya completo, los relojes se desarman; y al vencer con el cuerpo ya
+ * completo no se cierra nada, porque la conexión keep-alive ya puede estar atendiendo el pedido siguiente. Con el cuerpo
+ * a medio mandar al responder, los relojes quedan armados y la cierran al vencer: no se cierra al responder ni se drena,
+ * como en `cerrarLaConexion`, y la conexión no queda abierta sin plazo.
  */
 export type PlazosDelCuerpo = { sinDatosMs: number; totalMs: number };
 
@@ -191,15 +199,22 @@ export type PlazosDelCuerpo = { sinDatosMs: number; totalMs: number };
 export const PLAZOS_DEL_CUERPO: PlazosDelCuerpo = { sinDatosMs: 60_000, totalMs: 30 * 60_000 };
 
 /**
+ * El cuerpo del pedido ya llegó entero: el parser HTTP de Node vio su final, aunque nadie lo haya leído todavía (queda
+ * en los búferes del flujo).
+ */
+const cuerpoCompleto = (request: FastifyRequest) => request.raw.complete;
+
+/**
  * Pasa el cuerpo tal cual y llama a `alVencer` (una vez) si deja de llegar por más de `sinDatosMs` o si no termina antes
- * de `totalMs`. Los relojes se apagan cuando el cuerpo termina, falla o la conexión se cierra.
+ * de `totalMs`. Los relojes se apagan cuando el cuerpo termina, falla o la conexión se cierra, o con `apagar` (lo llama
+ * el gancho al responder con el cuerpo ya completo).
  */
 function vigilarLaRecepcion(
   request: FastifyRequest,
   cuerpo: NodeJS.ReadableStream,
   plazos: PlazosDelCuerpo,
   alVencer: (plazo: "sin-datos" | "total") => void,
-): NodeJS.ReadableStream {
+): { vigilado: NodeJS.ReadableStream; apagar: () => void } {
   let sinDatos: NodeJS.Timeout | undefined;
   let total: NodeJS.Timeout | undefined;
   const apagar = () => {
@@ -233,7 +248,7 @@ function vigilarLaRecepcion(
   // `pipe` y no `pipeline`, como en `limitarElTamano`: el error del cuerpo pasa al flujo vigilado sin destruir el pedido.
   cuerpo.on("error", (error) => vigilado.destroy(error));
   cuerpo.pipe(vigilado);
-  return vigilado;
+  return { vigilado, apagar };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -254,8 +269,9 @@ const conexionCerradaPorElCliente = () =>
 
 /**
  * Instala el gancho `preParsing` de la raíz con las reglas, y la liberación única de los lugares en `onResponse` u
- * `onRequestAbort` (lo que pase primero), o al vencer un plazo para recibir el cuerpo (`PlazosDelCuerpo`). Va antes de registrar los módulos (los hooks de la raíz alcanzan a sus rutas) y
- * después de la identidad. Cuenta por `request.usuario.id`, nunca por IP ni por un dato del cuerpo.
+ * `onRequestAbort` (lo que pase primero), o al vencer un plazo para recibir el cuerpo (`PlazosDelCuerpo`; al responder
+ * con el cuerpo ya completo, sus relojes se desarman). Va antes de registrar los módulos (los hooks de la raíz alcanzan
+ * a sus rutas) y después de la identidad. Cuenta por `request.usuario.id`, nunca por IP ni por un dato del cuerpo.
  *
  * Un caso que ninguno de los dos cubre: si el cliente corta cuando el cuerpo ya llegó entero y el manejador sigue
  * corriendo, Fastify no llama a `onRequestAbort` (el pedido está completo) ni a `onResponse` (la respuesta nunca termina
@@ -287,6 +303,23 @@ export function instalarTopesAntesDeParsear(
     if (!pendiente) return;
     pendientes.delete(request);
     for (const liberarLugar of pendiente.alTerminar) liberarLugar();
+  };
+  /** Cómo apagar los relojes de recepción de cada pedido vigilado (`PlazosDelCuerpo`). */
+  const relojes = new WeakMap<FastifyRequest, () => void>();
+  /**
+   * Al responder: con el cuerpo ya completo, los relojes se desarman y la conexión keep-alive queda para el pedido
+   * siguiente; con el cuerpo a medio mandar, quedan armados para cerrarla al vencer (si no, un 415 con el cuerpo a medio
+   * mandar retendría el socket sin plazo).
+   */
+  const desarmarSiLlegoEntero = (request: FastifyRequest) => {
+    const apagar = relojes.get(request);
+    if (!apagar || !cuerpoCompleto(request)) return;
+    relojes.delete(request);
+    apagar();
+  };
+  const alTerminarElPedido = async (request: FastifyRequest) => {
+    liberar(request);
+    desarmarSiLlegoEntero(request);
   };
 
   app.addHook("preParsing", async (request, reply, cuerpo) => {
@@ -346,13 +379,18 @@ export function instalarTopesAntesDeParsear(
     const limitado = limitarElTamano(request, reply, cuerpo, ruta.bodyLimit);
     if (!tomoLugar) return limitado;
     // Con un lugar tomado, el cuerpo tiene plazo: si se cuelga, se libera el lugar y se cierra la conexión (el cuerpo
-    // no terminó, así que no hay manejador corriendo ni respuesta posible).
-    return vigilarLaRecepcion(request, limitado, plazos, (plazo) => {
+    // no terminó, así que no hay manejador corriendo, o ya se respondió sin leerlo). Si al vencer el cuerpo ya llegó
+    // entero (una respuesta que no lo leyó), no se cierra nada: la conexión puede estar atendiendo otro pedido.
+    const { vigilado, apagar } = vigilarLaRecepcion(request, limitado, plazos, (plazo) => {
+      relojes.delete(request);
+      if (cuerpoCompleto(request)) return;
       request.log.warn({ usuario: usuario?.id, plazo }, "venció el plazo para recibir el cuerpo");
       liberar(request);
       request.raw.socket?.destroy();
       request.raw.destroy();
     });
+    relojes.set(request, apagar);
+    return vigilado;
   });
 
   app.addHook("onSend", async (request, _reply, respuesta) => {
@@ -363,6 +401,6 @@ export function instalarTopesAntesDeParsear(
     }
     return respuesta;
   });
-  app.addHook("onResponse", async (request) => liberar(request));
-  app.addHook("onRequestAbort", async (request) => liberar(request));
+  app.addHook("onResponse", alTerminarElPedido);
+  app.addHook("onRequestAbort", alTerminarElPedido);
 }
