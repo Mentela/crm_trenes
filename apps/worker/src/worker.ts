@@ -1,7 +1,8 @@
-// El worker (ADR 0003 y 0008): un proceso aparte de la API, del mismo código y sobre la misma base, que
+// El worker (ADR 0003 y 0008): un proceso aparte de la API, del mismo código y sobre la misma base, con su propio rol
+// (crm_worker, DATABASE_URL_WORKER, ADR 0018), que
 //  - deja la base lista al arrancar (esquema.ts, ADR 0011): en producción solo comprueba que el despliegue ya
 //    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
-//  - levanta pg-boss con su cron y su mantenimiento,
+//  - levanta pg-boss con su cron y su mantenimiento (en producción sin instalar ni migrar su esquema, ADR 0018),
 //  - corre el despachador del outbox de @crm/eventos con los handlers (`Suscriptor`) de cada módulo,
 //  - las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts),
 //  - y los trabajos a demanda con payload, con la política de cola de cada uno (ver trabajos.ts).
@@ -11,7 +12,7 @@ import { crearDb, crearPool } from "@crm/db";
 import { crearDespachador, type Despachador, type Suscriptor } from "@crm/eventos";
 import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
-import { prepararEsquema } from "./esquema.ts";
+import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
 import { registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 import {
@@ -95,9 +96,17 @@ export function crearWorker({
       supervise: true,
       cronMonitorIntervalSeconds: cronSegundos,
       cronWorkerIntervalSeconds: Math.min(cronSegundos, 5),
+      // ADR 0018 (opción ii): en producción el esquema `pgboss` lo instala y lo actualiza el migrador (migración de
+      // @crm/eventos); el worker atiende como crm_worker, sin CREATE, y solo comprueba que esté en la versión que
+      // espera la librería. Fuera de producción lo instala la migración de desarrollo (T0-41 y T1-248).
+      migrate: !configuracion.produccion,
     });
     boss.on("error", (error) => log.error({ err: error }, "error de pg-boss"));
-    await boss.start();
+    try {
+      await boss.start();
+    } catch (error) {
+      throw configuracion.produccion ? comoPgBossDesactualizado(error) : error;
+    }
 
     // Las colas de los trabajos existen antes de que el despachador entregue un evento que los encola.
     await registrarTrabajos(trabajos, {
