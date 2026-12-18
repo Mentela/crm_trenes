@@ -182,8 +182,9 @@ async function buscarEnElAlmacen(
       const huella = await huellaDelContenido(almacen, clave, encima.version, senal);
       return { tipo: "esta", version: encima.version, huella, huellaDelMetadato: null };
     }
-    if (!encima) return { tipo: "ausente" };
-    if (!encima.marcaDeBorrado) throw new Error(`La clave ${clave} cambió mientras se conciliaba`);
+    if (versiones.length === 0) return { tipo: "ausente" };
+    // Con versiones, alguna está encima; si no es una marca, el objeto apareció entre las dos consultas.
+    if (!encima?.marcaDeBorrado) throw new Error(`La clave ${clave} cambió mientras se conciliaba`);
     // La versión retenida más reciente debajo de la marca (`subir` escribe una sola vez por clave: normalmente, la única).
     const retenida = versiones
       .filter((v) => !v.marcaDeBorrado)
