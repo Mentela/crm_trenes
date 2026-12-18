@@ -3,7 +3,7 @@ id: T1-344
 titulo: Auditoría: el ayudante de los tests del ancla espera a ver la sesión en Lock antes de darla por frenada
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -31,3 +31,6 @@ La causa está en el ayudante `sesionesFrenadasPor` (`:492-505`). Devuelve las f
 
 - Creada el 2026-12-16 por la sesión principal, dentro de [T1-339](T1-339-plan-seguimientos-de-las-pr-341-a-353.md).
 - Es humana porque `plataforma/auditoria` siempre lo es. Ninguna automática depende de ella.
+- 2026-12-18 (agente, modo autónomo). Plan: tocar solo el ayudante `sesionesFrenadasPor` de `plataforma/auditoria/src/ancla.test.ts`; ni títulos ni asserts. Hecho: devuelve las sesiones frenadas solo cuando todas tienen `espera = 'Lock'`; si alguna todavía no, vuelve a consultar dentro del mismo tope de 2000 vueltas (se eligió `every` en vez de filtrar en el `where` para no devolver una foto parcial si hubiera más de una sesión frenada). El comentario del ayudante explica la carrera.
+- Demostración (se usaron las dos): (1) variante temporal, no commiteada, que en las 3 primeras vueltas en que ve la frenada pisa `espera` con `null` (simula el cambio tardío a `Lock`): con el ayudante viejo falla el test de `:574` igual que en CI (`espera: null` contra `"Lock"`); con el nuevo pasan los 20 de `ancla.test.ts`. (2) 20 corridas seguidas del caso con la CPU cargada (8 procesos `yes` en 4 núcleos): 20 de 20 pasaron.
+- REQ-PLA-003 ya estaba en `Estado: hecho`; no cambia. No se tocaron `anclajes.ts`, `anclajes.test.ts` ni `SPEC.md` (los toca la PR abierta de T1-343).

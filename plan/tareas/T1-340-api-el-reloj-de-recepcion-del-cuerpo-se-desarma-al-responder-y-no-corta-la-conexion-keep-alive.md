@@ -3,7 +3,7 @@ id: T1-340
 titulo: API: el reloj de recepción del cuerpo se desarma al responder y no corta la conexión keep-alive de los pedidos siguientes
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-319]
 requisitos: [REQ-PLA-010]
 requiere_humano: true
@@ -38,3 +38,9 @@ Seguimiento de la sesión de revisión sobre la PR #342 (T1-319, integrada en `d
 - **Humana:** es `apps/api` y toca los topes antes de parsear, que son de seguridad (agotamiento de recursos), como [T1-317](T1-317-api-el-limite-de-subidas-de-la-constatacion-cuenta-antes-de-leer-el-cuerpo-y-acota-los-pedidos-en-curso-por-usuario.md) y [T1-319](T1-319-api-tope-comun-antes-de-parsear-para-las-rutas-con-cuerpo-grande.md). Ninguna automática depende de ella.
 - La fila de la sección e de `plan/handoff-cierre.md` sobre el `warn` de `conexion-cerrada` (#330) toca el mismo archivo: conviene mirarla al tomar esta.
 - Ajustada antes de integrar (2026-12-16, sesión de revisión sobre la PR #355): el criterio original apagaba los relojes al responder siempre, y eso dejaba abierta sin plazo una conexión con el cuerpo a medio mandar (slowloris). Ahora se distingue cuerpo completo de incompleto, con un test de cada caso.
+- **Hecha (2026-12-18, agente autónomo).** Plan: reproducir con un agente HTTP keep-alive de un solo socket, arreglar en `topesAntesDeParsear.ts`, documentar en `docs/arquitectura.md`. Lo que se vio al reproducir: Fastify manda el 415 antes de que el cuerpo termine de llegar (en `onResponse`, `request.raw.complete` todavía es `false`); el cuerpo llega después, pero el flujo vigilado nadie lo lee y, si pasa sus búferes (unas 2,5 veces el `highWaterMark` de omisión), su `flush` no corre y el reloj destruía el socket aunque el cuerpo ya estuviera entero. Por eso no alcanza con mirar al responder: también se mira al vencer.
+  - **Arreglo:** «cuerpo completo» es `request.raw.complete` (el parser HTTP de Node vio el final del cuerpo). `vigilarLaRecepcion` devuelve su `apagar`, que el gancho guarda en un `WeakMap` por pedido; `onResponse` y `onRequestAbort`, además de liberar el lugar, desarman los relojes si el cuerpo ya llegó entero. `alVencer` no cierra nada ni loguea si el cuerpo ya llegó entero.
+  - **Cuerpo incompleto al responder:** se eligió dejar el reloj armado para que cierre la conexión al vencer (no se cierra al responder ni se drena, como dice `cerrarLaConexion`).
+  - **Tests nuevos** en `apps/api/src/topesAntesDeParsear.test.ts` (app mínima con `instalarTopesAntesDeParsear`, plazos de 100/200 ms): 415 con cuerpo completo y segundo pedido por el mismo socket (falla sin el arreglo: el socket no se reusa); 415 con cuerpo a medio mandar que se cierra al vencer (fallaría si se apagara el reloj al responder: el keep-alive de Fastify es de 72 s); cuerpo que deja de llegar sin respuesta, que se sigue cortando y libera el lugar. No cambió ningún test existente.
+  - No se tocaron `composicion.ts`, `registro.ts` ni `registro.test.ts` (PR abierta de T1-136). La fila del `warn` de `conexion-cerrada` (#330) de `plan/handoff-cierre.md` queda fuera de alcance: es el manejador de errores de `app.ts`, otra tarea.
+  - REQ-PLA-010 sigue `en-curso`: su criterio (salud, apagado, contingencia) no lo cierra esta tarea.

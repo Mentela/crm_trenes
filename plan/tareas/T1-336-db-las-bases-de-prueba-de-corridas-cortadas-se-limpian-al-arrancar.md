@@ -3,7 +3,7 @@ id: T1-336
 titulo: DB: las bases de prueba y las plantillas propias que deja una corrida cortada se limpian al arrancar la siguiente
 etapa: 1
 modulo: plataforma/db
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-PLA-002]
 requiere_humano: true
@@ -34,3 +34,11 @@ requiere_humano: true
 - **Humana:** la hora en el nombre cambia el assert exacto de `pruebas.test.ts:38` (ajuste de la revisión de la PR #345); cambiar un assert existente lo aprueba una persona. Ninguna automática depende de ella. Cambiar cómo `plantilla.test.ts` nombra sus plantillas propias no toca asserts.
 - Ajuste de la revisión de la PR #345: la marca va en el nombre y las bases sin marca no se borran, porque en el PostgreSQL compartido corren a la vez ramas de antes de esta tarea (una plantilla o un pool ocioso no tienen conexiones y se borrarían en medio de una corrida viva).
 - Los MinIO de prueba van aparte, en [T1-335](T1-335-archivos-los-minio-de-prueba-de-corridas-cortadas-se-limpian-al-arrancar.md) (`plataforma/archivos`, humana).
+- **Hecha el 2026-12-17** (agente, modo autónomo). Plan: tests `REQ-PLA-002` primero en `limpieza.test.ts`, después `limpieza.ts` y el cableado en `pruebas.ts`.
+  - `plataforma/db/src/limpieza.ts`: `nombreDePrueba(prefijo, bytes)` arma `<prefijo><segundos-unix>_<hex>`; `limpiarBasesHuerfanas(urlBase)` borra solo las `crm_prueba_…` y `crm_plantilla_test_…` con hora en el nombre, de hace más de `ANTIGUEDAD_PARA_LIMPIAR` (2 h, con su motivo) y sin conexiones en `pg_stat_activity`; desmarca la plantilla (`is_template false`) antes del `drop database if exists` (sin `with (force)`); un error con una base se avisa y sigue. El comentario de cabecera dice el formato, la regla y el SQL para borrar a mano las que quedaron sin hora.
+  - `pruebas.ts`: el nombre pasa a `crm_prueba_<segundos-unix>_<16 hex>` y `crearBaseDePrueba` llama a `limpiarUnaVezPorProceso(urlBase)` (clave `limpieza#<url>` en el mismo `unaVez`), que nunca falla: avisa y la corrida sigue. `plantilla.test.ts` nombra sus plantillas propias (y su base suelta) con `nombreDePrueba`.
+  - Assert que cambia (aprobación humana pendiente en la PR), `pruebas.test.ts:38`, mismo título: antes `/^crm_prueba_[0-9a-f]{16}$/`, después `/^crm_prueba_\d{10}_[0-9a-f]{16}$/`.
+  - Los tests corren en el PostgreSQL compartido sin borrar nada ajeno: solo crean bases que la regla deja quietas para los demás (recientes, sin hora, con una conexión, otro prefijo) o viejas que cualquiera puede borrar, y comprueban el estado final. El caso de error usa la credencial de `crm_migrador` (no es dueña de ninguna base, cada borrado falla con 42501) con `ahora` adelantado.
+  - «Una vez por proceso» es por módulo cargado: con el aislamiento de Vitest, eso es una vez por archivo de test (una consulta a `pg_database` por archivo; los borrados concurrentes de la misma base entre procesos se avisan o no hacen nada por el `if exists`).
+  - Riesgo aceptado: si alguien se conecta a una plantilla propia vieja entre la consulta y el `drop`, el `drop` falla y la plantilla queda desmarcada (solo pasa con una base de más de 2 h).
+  - Verificación: `pnpm verificar` en verde (471 archivos, 5165 tests), con `DATABASE_URL` de una base propia.

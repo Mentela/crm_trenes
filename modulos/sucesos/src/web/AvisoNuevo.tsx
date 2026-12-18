@@ -12,6 +12,7 @@ import {
   ErrorDeApi,
   EstadoError,
   EstadoVacio,
+  GiroDeCarga,
   Insignia,
   Panel,
   type Pedir,
@@ -84,11 +85,21 @@ export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }
     queryKey: ["red", "ramales"],
     queryFn: ({ signal }) => obtenerRamales(signal, cliente),
   });
+  // Las últimas líneas con ramales que se vieron y si el aviso ya se envió: un refetch exitoso que vuelve sin líneas
+  // (le quitaron los ramales al usuario mientras cargaba) no desmonta el resultado, que tiene el número del suceso
+  // recién registrado y su «Reintentar» (WCAG 3.2.2 y 2.4.3). Sin aviso enviado, sí se muestra el estado vacío.
+  const [lineasVistas, setLineasVistas] = useState<Lineas>([]);
+  const [conResultado, setConResultado] = useState(false);
+  const lineas = ramales.data?.lineas;
+  if (lineas && lineas.length > 0 && lineas !== lineasVistas) setLineasVistas(lineas);
 
   let cuerpo: ReactNode;
   if (ramales.isPending) {
     cuerpo = <Cargando etiqueta="Cargando los ramales de tu alcance…" lineas={4} />;
-  } else if (ramales.isError) {
+  } else if (ramales.data === undefined) {
+    // Solo sin datos: con TanStack Query v5, un refetch que falla (al volver a la ventana, con la consulta vieja) deja
+    // `isError` y conserva `data`. Mirar `isError` primero desmontaría el formulario y, con él, el resultado del alta,
+    // su «Reintentar» y el foco (WCAG 2.4.3 y 3.2.2). Con los ramales de la lectura anterior se sigue trabajando.
     cuerpo = (
       <EstadoError
         titulo="No pudimos traer los ramales"
@@ -98,7 +109,7 @@ export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }
         {mensajeDe(ramales.error)} Sin la red no se puede ubicar el suceso por ramal y km.
       </EstadoError>
     );
-  } else if (ramales.data.lineas.length === 0) {
+  } else if (ramales.data.lineas.length === 0 && !(conResultado && lineasVistas.length > 0)) {
     cuerpo = (
       <EstadoVacio titulo="No hay ramales en tu alcance" nivel={2}>
         Tu usuario no tiene ningún ramal asignado, así que no puede registrar sucesos. Pedí a quien administra los
@@ -106,7 +117,14 @@ export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }
       </EstadoVacio>
     );
   } else {
-    cuerpo = <FormularioDelAviso lineas={ramales.data.lineas} reloj={reloj} cliente={cliente} />;
+    cuerpo = (
+      <FormularioDelAviso
+        lineas={ramales.data.lineas.length > 0 ? ramales.data.lineas : lineasVistas}
+        reloj={reloj}
+        cliente={cliente}
+        alCambiarResultado={setConResultado}
+      />
+    );
   }
 
   return (
@@ -145,7 +163,18 @@ type Registro = {
 /** A dónde va el foco del formulario después de un envío que no avanzó o de «Cargar otro aviso». */
 type Foco = "" | "problema" | "inicio";
 
-function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj: () => Date; cliente: Pedir }) {
+function FormularioDelAviso({
+  lineas,
+  reloj,
+  cliente,
+  alCambiarResultado,
+}: {
+  lineas: Lineas;
+  reloj: () => Date;
+  cliente: Pedir;
+  /** Avisa si hay un envío en curso o un resultado a la vista, para que un refetch sin líneas no lo desmonte. */
+  alCambiarResultado: (hay: boolean) => void;
+}) {
   const vista = useAlcanceDeLaVista();
   const inicial = () => formularioInicial({ ahora: reloj(), ...ubicacionInicial(lineas, vista) });
   const [datos, setDatos] = useState<Formulario>(inicial);
@@ -166,6 +195,11 @@ function FormularioDelAviso({ lineas, reloj, cliente }: { lineas: Lineas; reloj:
     else formulario.current?.querySelector<HTMLElement>(`#${ID("linea")}`)?.focus();
     setFoco("");
   }, [foco, registro]);
+
+  // También mientras se envía: el alta y el informe pueden tardar, y un refetch sin líneas en ese intervalo desmontaría
+  // el formulario y el número del suceso recién creado no se vería nunca.
+  const hayResultado = registro !== null || enviando !== "";
+  useEffect(() => alCambiarResultado(hayResultado), [hayResultado, alCambiarResultado]);
 
   const cambiar = <K extends keyof Formulario>(campo: K, valor: Formulario[K]) => {
     setDatos((d) => ({ ...d, [campo]: valor }));
@@ -787,18 +821,6 @@ function IconoDeReintentar() {
  * `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
  * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`.
  */
-/**
- * El mismo giro que `Boton cargando` de @crm/ui (el trazo de `LoaderCircle` de lucide-react y su clase `boton__giro`,
- * que se queda quieta con `prefers-reduced-motion`), sin sumar lucide-react como dependencia del módulo.
- */
-function IconoDeCarga() {
-  return (
-    <svg className="sucesos-icono boton__giro" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-    </svg>
-  );
-}
-
 function BotonReintentar({ alReintentar, informando }: { alReintentar: () => void; informando: boolean }) {
   // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
   // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
@@ -812,7 +834,7 @@ function BotonReintentar({ alReintentar, informando }: { alReintentar: () => voi
         if (!informando) alReintentar();
       }}
     >
-      {informando ? <IconoDeCarga /> : <IconoDeReintentar />}
+      {informando ? <GiroDeCarga /> : <IconoDeReintentar />}
       Reintentar
     </button>
   );

@@ -11,7 +11,17 @@ import type {
   VersionDelPre,
 } from "./informes.ts";
 import PlanDeRespuesta from "./PlanDeRespuesta.tsx";
-import { consultaDe, json, montar, nunca, type Pedido, porRuta, type Responder } from "./pruebas.test-utils.tsx";
+import {
+  conRutasQueFallan,
+  consultaDe,
+  json,
+  montar,
+  nunca,
+  type Pedido,
+  porRuta,
+  type Responder,
+  refetchFallido,
+} from "./pruebas.test-utils.tsx";
 
 /** 12:00 del 10/9/2027 en la hora oficial. */
 const AHORA = new Date("2027-09-10T15:00:00Z");
@@ -357,5 +367,30 @@ describe("plan de respuesta: teclado y ARIA", () => {
     for (const nombre of ["PRE vigente", "Relojes anuales", "Simulacros", "Capacitación del personal", "Versiones"]) {
       expect(screen.getByRole("region", { name: nombre })).toBeTruthy();
     }
+  });
+});
+
+describe("plan de respuesta: un refetch fallido no desmonta lo que se ve (T1-341)", () => {
+  it("REQ-SUC-019: con el plan a la vista, si falla volver a pedir la situación, el plan sigue y no aparece el error", async () => {
+    const red = conRutasQueFallan(todo());
+    const { consultas } = abrir(red.responder);
+    const region = await vigente();
+    red.romper(SITUACION);
+    await refetchFallido(consultas, ["sucesos", "plan-de-respuesta", "situacion"]);
+    expect(screen.queryByText("No pudimos traer el plan de respuesta")).toBeNull();
+    expect(screen.getByRole("region", { name: "PRE vigente" })).toBe(region);
+  });
+
+  it("REQ-SUC-021: con los simulacros a la vista, si falla volver a pedirlos, la tabla sigue con sus filas", async () => {
+    const red = conRutasQueFallan(todo());
+    const { consultas } = abrir(red.responder);
+    const tabla = await screen.findByRole("table", { name: "Simulacros de la línea" });
+    await within(tabla).findByText("Descarrilamiento con derrame en zona urbana");
+    red.romper(SIMULACROS);
+    await refetchFallido(consultas, ["sucesos", "plan-de-respuesta", "simulacros"]);
+    const simulacros = screen.getByRole("region", { name: "Simulacros" });
+    expect(within(simulacros).queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("table", { name: "Simulacros de la línea" })).toBe(tabla);
+    expect(tabla.textContent).toContain("Descarrilamiento con derrame en zona urbana");
   });
 });
