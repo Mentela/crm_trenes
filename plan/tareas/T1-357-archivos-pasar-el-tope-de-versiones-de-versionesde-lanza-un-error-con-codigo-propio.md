@@ -3,8 +3,8 @@ id: T1-357
 titulo: Archivos: pasar el tope de versiones de versionesDe lanza un error con código propio, distinguible de una falla del almacén
 etapa: 1
 modulo: plataforma/archivos
-estado: bloqueada
-depende: [T1-315]
+estado: lista
+depende: [T1-315, T1-354]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---

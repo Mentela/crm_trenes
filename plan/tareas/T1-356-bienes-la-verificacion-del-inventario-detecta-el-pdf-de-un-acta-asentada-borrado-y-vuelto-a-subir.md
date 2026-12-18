@@ -3,8 +3,8 @@ id: T1-356
 titulo: Bienes: la verificación del inventario detecta el PDF de un acta o una comunicación ya asentada que se borró y se volvió a subir
 etapa: 1
 modulo: modulos/bienes
-estado: bloqueada
-depende: [T1-299]
+estado: lista
+depende: [T1-299, T1-354]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---
