@@ -125,6 +125,9 @@ function leerCursor(cursor: string): { orden: string; id: string } {
 }
 
 /** Vencimiento más próximo de los relojes que siguen corriendo (ni cumplidos ni descartados). */
+/** Sin corte, todo lo cargado: un instante que ninguna carga alcanza. */
+const SIN_CORTE = new Date("9999-12-31T00:00:00Z");
+
 const proximoVencimiento = sql<Date | null>`(
   select min(r.vence) from sucesos.relojes_del_suceso r
   where r.suceso_id = s.id and r.cumplido_en is null and r.descartado_en is null)`;
@@ -132,7 +135,9 @@ const proximoVencimiento = sql<Date | null>`(
 /**
  * Los relojes guardados de los sucesos. Con `cargadoHasta` (el corte del estado de situación; REQ-SUC-034), solo lo
  * cargado hasta ese instante: el reloj registrado hasta entonces, y su cumplimiento o su descarte si también se cargó
- * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga).
+ * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga). Un reloj
+ * con historial de cumplimientos (0028, T1-172: una constancia cargada después lo mueve a la hora del envío) toma el
+ * último cumplimiento registrado hasta el corte, así el estado a un corte anterior al cambio no cambia.
  */
 async function relojesGuardados(
   db: Db,
@@ -153,6 +158,14 @@ async function relojesGuardados(
       "descartado_en",
       "cumplimiento_registrado_en",
       "descarte_registrado_en",
+      sql<boolean>`exists (
+        select 1 from sucesos.cumplimientos_de_reloj as h where h.reloj_id = sucesos.relojes_del_suceso.id)`.as(
+        "con_historial",
+      ),
+      sql<Date | null>`(
+        select h.cumplido_en from sucesos.cumplimientos_de_reloj as h
+         where h.reloj_id = sucesos.relojes_del_suceso.id and h.registrado_en <= ${cargadoHasta ?? SIN_CORTE}
+         order by h.secuencia desc limit 1)`.as("cumplido_al_corte"),
     ])
     .where("suceso_id", "in", ids)
     // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
@@ -171,7 +184,10 @@ async function relojesGuardados(
       tipo: f.tipo,
       inicio: new Date(f.inicio),
       vence: new Date(f.vence),
-      cumplidoEn: cargado(f.cumplido_en, f.cumplimiento_registrado_en),
+      cumplidoEn:
+        cargadoHasta && f.con_historial && f.cumplido_al_corte
+          ? new Date(f.cumplido_al_corte)
+          : cargado(f.cumplido_en, f.cumplimiento_registrado_en),
       descartadoEn: cargado(f.descartado_en, f.descarte_registrado_en),
     });
     porSuceso.set(f.suceso_id, lista);

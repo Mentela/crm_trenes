@@ -759,7 +759,7 @@ export async function asociarConstancia(
       const vence = new Date(guardado.vence);
       let cumplidoEn = guardado.cumplido_en ? new Date(guardado.cumplido_en) : null;
       let movido = false;
-      if (enviadaEn && cumplidoEn && fila.destino !== null && cumplidoEn.getTime() !== enviadaEn.getTime()) {
+      if (enviadaEn && cumplidoEn && fila.destino !== null && cumplidoEn.getTime() > enviadaEn.getTime()) {
         // Contrato 24.3.1: al Concedente y a la CNRT; cada destino con su constancia.
         const { rows } = await sql<{ sin: number }>`
           select count(*)::int as sin from sucesos.comunicaciones_del_suceso c
