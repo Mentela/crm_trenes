@@ -257,6 +257,8 @@ export type TablasDeBienes = {
     registrada_por: Fija<string>;
     registrada_en: Fija<Date | string>;
     estado: ColumnType<EstadoDeIntencionDePdf, EstadoDeIntencionDePdf | undefined, EstadoDeIntencionDePdf>;
+    /** T1-354 (0015): corridas seguidas en que venció la lectura del contenido. Nace en 0; la conciliación suma de a 1. */
+    lecturas_vencidas: ColumnType<number, never, number>;
   };
   /** REQ-BIE-007: un reclamo de la AC sobre un bien. La empresa no cambia; no se borra. */
   "bienes.reclamos_de_la_ac": {
