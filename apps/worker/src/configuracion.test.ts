@@ -39,7 +39,7 @@ describe("configuración del worker", () => {
     });
   });
 
-  it("arranca con un error claro si falta DATABASE_URL en producción", () => {
+  it("arranca con un error claro si falta DATABASE_URL_WORKER en producción", () => {
     expect(() => leerConfiguracion({ NODE_ENV: "production" })).toThrow(ErrorDeConfiguracion);
     expect(() => leerConfiguracion({ NODE_ENV: "production" })).toThrow(/DATABASE_URL/);
   });

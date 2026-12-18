@@ -78,7 +78,7 @@ describe("proceso del worker", () => {
     expect(rows.map((r) => r.esquema)).toEqual(["eventos", "pgboss"]);
   }, 60_000);
 
-  it("en producción, sin DATABASE_URL, sale con 1 y un mensaje claro", async () => {
+  it("en producción, sin DATABASE_URL_WORKER, sale con 1 y un mensaje claro", async () => {
     const { proceso, salida } = lanzar({ NODE_ENV: "production" });
     const [codigo] = await once(proceso, "exit");
     expect(codigo).toBe(1);
