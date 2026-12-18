@@ -6,7 +6,7 @@
 // La plataforma no autoriza: el módulo que emite decide quién puede (con @crm/identidad) y pasa la empresa del
 // recurso. Acá cada lectura filtra por esa empresa y un informe de otra responde 404 (contrato 7.2.10.2).
 import type { Almacen } from "@crm/archivos";
-import type { Kysely, Selectable } from "@crm/db";
+import { enTransaccion, type Kysely, type Selectable, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { generarInforme } from "./generar.ts";
 import type { RegistroDePlantillas } from "./plantillas.ts";
@@ -37,21 +37,45 @@ export type Verificacion = {
   huellaRegenerada: string;
 };
 
+/** Lo que identifica y alimenta a un informe: la entrada de `emitir` sin `alRegistrar`. */
+export type EntradaDeInforme = {
+  empresa: string;
+  linea?: string | null;
+  plantilla: string;
+  /** Sin versión, la última registrada. */
+  version?: number;
+  corte: Date;
+  /** JSON plano: las fechas van como texto ISO 8601. */
+  datos: unknown;
+};
+
+/**
+ * Lo que el llamador hace con el informe recién registrado (auditar la emisión y publicar su evento), dentro de la
+ * transacción que lo registra en `informes.emitidos`. La `trx` es de la misma base que la del llamador: el módulo la
+ * usa con sus tablas (T1-144 la tipa como `Transaction<TablasDeSucesos>`).
+ */
+// biome-ignore lint/suspicious/noExplicitAny: la transacción es de la base entera; el llamador la tipa con su esquema.
+export type AlRegistrarInforme = (trx: Transaction<any>, informe: InformeEmitido) => Promise<void>;
+
+export type ResultadoDeEmision = InformeEmitido & {
+  nuevo: boolean;
+  /** Con `alRegistrar`: el informe se registró y `alRegistrar` corrió en la misma transacción (o ya estaba emitido). */
+  registradoEnTransaccion?: true;
+};
+
 export type Informes = {
   /**
    * Genera el PDF, lo guarda en el almacén y registra el informe. Emitir otra vez la misma plantilla, versión,
    * corte y datos para la misma empresa devuelve el ya emitido (`nuevo: false`).
+   *
+   * Emisión en la transacción del llamador (T1-143; contrato fijado por modulos/sucesos en T1-144, su SPEC.md
+   * «Emisión transaccional de informes»; ADR 0012 §1 por analogía): con `alRegistrar`, el PDF se sube antes y fuera
+   * de la transacción, y después, solo si el informe es nuevo, el insert en `informes.emitidos` y `alRegistrar(trx,
+   * informe)` van en una misma transacción. Si `alRegistrar` falla, no queda fila (el PDF subido queda huérfano) y
+   * el error se propaga tal cual. Una emisión repetida, incluida la que pierde la carrera con otra idéntica, devuelve
+   * `nuevo: false` sin llamar a `alRegistrar`. Con `alRegistrar`, el resultado trae `registradoEnTransaccion: true`.
    */
-  emitir(entrada: {
-    empresa: string;
-    linea?: string | null;
-    plantilla: string;
-    /** Sin versión, la última registrada. */
-    version?: number;
-    corte: Date;
-    /** JSON plano: las fechas van como texto ISO 8601. */
-    datos: unknown;
-  }): Promise<InformeEmitido & { nuevo: boolean }>;
+  emitir(entrada: EntradaDeInforme & { alRegistrar?: AlRegistrarInforme }): Promise<ResultadoDeEmision>;
   obtener(referencia: { empresa: string; id: string }): Promise<InformeEmitido>;
   /** Regenera el informe con su plantilla, versión, datos y corte y compara con lo registrado y lo guardado. */
   verificar(referencia: { empresa: string; id: string }): Promise<Verificacion>;
@@ -114,7 +138,7 @@ export function crearInformes<Esquema>(dependencias: {
   }
 
   return {
-    async emitir({ empresa, linea = null, plantilla: idPlantilla, version, corte, datos }) {
+    async emitir({ empresa, linea = null, plantilla: idPlantilla, version, corte, datos, alRegistrar }) {
       const plantilla = plantillas.obtener(idPlantilla, version);
       const generado = await generarInforme(plantilla, { datos, corte });
       const clave = {
@@ -124,42 +148,54 @@ export function crearInformes<Esquema>(dependencias: {
         corte,
         huellaDatos: generado.huellaDatos,
       };
+      // Solo quien pasó `alRegistrar` recibe la marca: es la respuesta a lo que pidió (contrato de T1-144, punto 5).
+      const resultado = (fila: Fila, nuevo: boolean): ResultadoDeEmision =>
+        alRegistrar ? { ...aInforme(fila), nuevo, registradoEnTransaccion: true } : { ...aInforme(fila), nuevo };
       const existente = await yaEmitido(clave);
-      if (existente) return { ...aInforme(existente), nuevo: false };
+      if (existente) return resultado(existente, false);
 
       // El archivo se sube antes de registrar y fuera de una transacción (no se llama a S3 con una transacción
-      // abierta). Si el registro falla, queda un PDF bloqueado sin fila: ocupa lugar, pero no es un informe.
+      // abierta). Si el registro o `alRegistrar` fallan, queda un PDF bloqueado sin fila: ocupa lugar, pero no es un
+      // informe.
       const id = nuevoId("inf");
       const archivo = await almacen.subir({
         clave: `informes/${plantilla.id}/v${plantilla.version}/${id}.pdf`,
         tipo: "application/pdf",
         contenido: generado.pdf,
       });
-      const insertada = await db
-        .insertInto("informes.emitidos")
-        .values({
-          id,
-          empresa,
-          linea,
-          plantilla: plantilla.id,
-          version_plantilla: plantilla.version,
-          corte,
-          datos: generado.datos,
-          huella_datos: generado.huellaDatos,
-          archivo_clave: archivo.clave,
-          archivo_version: archivo.version,
-          huella: generado.huella,
-          tamano: archivo.tamano,
-          emitido_en: reloj.ahora(),
-        })
-        .onConflict((c) =>
-          c.columns(["empresa", "plantilla", "version_plantilla", "corte", "huella_datos"]).doNothing(),
-        )
-        .returningAll()
-        .executeTakeFirst();
-      if (insertada) return { ...aInforme(insertada), nuevo: true };
-      // Otra emisión idéntica ganó la carrera entre la búsqueda y el insert: vale la suya.
-      return { ...aInforme((await yaEmitido(clave)) as Fila), nuevo: false };
+      // El registro y lo que el llamador hace con él (auditar, publicar en el outbox) confirman juntos o no queda
+      // nada (arquitectura: toda escritura en una transacción que audita y publica).
+      const insertada = await enTransaccion(db, async (trx) => {
+        const fila = await trx
+          .insertInto("informes.emitidos")
+          .values({
+            id,
+            empresa,
+            linea,
+            plantilla: plantilla.id,
+            version_plantilla: plantilla.version,
+            corte,
+            datos: generado.datos,
+            huella_datos: generado.huellaDatos,
+            archivo_clave: archivo.clave,
+            archivo_version: archivo.version,
+            huella: generado.huella,
+            tamano: archivo.tamano,
+            emitido_en: reloj.ahora(),
+          })
+          // Con otra emisión idéntica en curso, este insert espera el índice único: si la otra confirma, no inserta;
+          // si se deshace (su `alRegistrar` falló), inserta y esta es la nueva.
+          .onConflict((c) =>
+            c.columns(["empresa", "plantilla", "version_plantilla", "corte", "huella_datos"]).doNothing(),
+          )
+          .returningAll()
+          .executeTakeFirst();
+        if (fila) await alRegistrar?.(trx, aInforme(fila));
+        return fila;
+      });
+      if (insertada) return resultado(insertada, true);
+      // Otra emisión idéntica ganó la carrera entre la búsqueda y el insert: vale la suya, sin llamar a `alRegistrar`.
+      return resultado((await yaEmitido(clave)) as Fila, false);
     },
 
     async obtener({ empresa, id }) {
