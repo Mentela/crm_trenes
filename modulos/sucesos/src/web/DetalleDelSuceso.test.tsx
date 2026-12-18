@@ -782,6 +782,80 @@ describe("detalle del suceso: lectura de los datos reservados", () => {
       expect(reservados.textContent).not.toContain("María Testigo");
       expect(reservados.textContent).not.toContain("Datos reservados leídos");
     });
+
+    // T1-244: el resto del estado de la lectura (el motivo escrito, la falta de motivo y el error de una lectura
+    // rechazada) tampoco pasa al otro suceso. Cada uno falla si se saca la `key={ruta}` del detalle.
+    const campoDelMotivo = () =>
+      within(region("Datos reservados")).queryByRole("textbox", { name: "Motivo de la consulta" });
+
+    /** Abre el suceso 1 (con el 2 ya en la caché) y deja abierto el campo del motivo. */
+    async function abrirElMotivoDelPrimero(r: Responder) {
+      abrirNavegable(r);
+      const usuario = userEvent.setup();
+      await screen.findByRole("heading", { level: 1, name: "Suceso LB-2026-0008" });
+      await cambiar(usuario);
+      await titulo();
+      await usuario.click(
+        await within(region("Datos reservados")).findByRole("button", { name: "Ver datos reservados" }),
+      );
+      return usuario;
+    }
+
+    it("REQ-SUC-024: el motivo escrito sin enviar no pasa al otro suceso: vuelve el botón y el campo se abre vacío", async () => {
+      const usuario = await abrirElMotivoDelPrimero(dosSucesos());
+      const campo = campoDelMotivo();
+      if (!campo) throw new Error("Falta el campo del motivo");
+      await usuario.type(campo, MOTIVO);
+      expect((campo as HTMLTextAreaElement).value).toBe(MOTIVO);
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      const reservados = region("Datos reservados");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+      expect(campoDelMotivo()).toBeNull();
+      expect(reservados.textContent).not.toContain(MOTIVO);
+
+      await usuario.click(within(reservados).getByRole("button", { name: "Ver datos reservados" }));
+      expect((campoDelMotivo() as HTMLTextAreaElement | null)?.value).toBe("");
+    });
+
+    it("REQ-SUC-024: la falta de motivo de un suceso no deja inválido el campo del otro", async () => {
+      const usuario = await abrirElMotivoDelPrimero(dosSucesos());
+      await usuario.click(within(region("Datos reservados")).getByRole("button", { name: "Ver los datos" }));
+      expect(campoDelMotivo()?.getAttribute("aria-invalid")).toBe("true");
+      expect(region("Datos reservados").textContent).toContain("Escribí para qué necesitás verlos");
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      const reservados = region("Datos reservados");
+      await usuario.click(await within(reservados).findByRole("button", { name: "Ver datos reservados" }));
+      const campo = campoDelMotivo();
+      expect(campo).not.toBeNull();
+      expect(campo?.getAttribute("aria-invalid")).not.toBe("true");
+      expect(reservados.textContent).not.toContain("Escribí para qué necesitás verlos");
+    });
+
+    it("REQ-SUC-024: la alerta de una lectura rechazada no aparece bajo el otro suceso", async () => {
+      const usuario = await abrirElMotivoDelPrimero(dosSucesos(() => json({ title: "Prohibido", status: 403 }, 403)));
+      const campo = campoDelMotivo();
+      if (!campo) throw new Error("Falta el campo del motivo");
+      await usuario.type(campo, MOTIVO);
+      await usuario.click(within(region("Datos reservados")).getByRole("button", { name: "Ver los datos" }));
+      const alerta = await within(region("Datos reservados")).findByRole("alert");
+      expect(alerta.textContent).toContain("No pudimos traer los datos reservados");
+
+      await cambiar(usuario);
+      expect(screen.getByRole("heading", { level: 1, name: "Suceso LB-2026-0008" })).toBeTruthy();
+      const reservados = region("Datos reservados");
+      expect(await within(reservados).findByRole("button", { name: "Ver datos reservados" })).toBeTruthy();
+      expect(within(reservados).queryByRole("alert")).toBeNull();
+      expect(reservados.textContent).not.toContain("No pudimos traer los datos reservados");
+      // Tampoco al volver a abrir el campo: la alerta vive dentro del formulario del motivo.
+      await usuario.click(within(reservados).getByRole("button", { name: "Ver datos reservados" }));
+      expect(campoDelMotivo()).not.toBeNull();
+      expect(within(reservados).queryByRole("alert")).toBeNull();
+      expect(reservados.textContent).not.toContain("No pudimos traer los datos reservados");
+    });
   });
 });
 
