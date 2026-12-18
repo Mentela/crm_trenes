@@ -1,0 +1,40 @@
+---
+id: T1-358
+titulo: Sucesos: un envío retroactivo «a validar» lo aprueba o lo rechaza otro usuario con cargo validador, y solo entonces cumple el reloj a la hora declarada
+etapa: 1
+modulo: modulos/sucesos
+estado: bloqueada
+depende: [T1-172]
+requisitos: [REQ-SUC-006]
+requiere_humano: true
+---
+
+## Objetivo
+
+Seguimiento de la decisión por delegación de la sesión de revisión sobre la PR #384 (T1-172), 2026-12-18 ([`plan/decisiones.md`](../decisiones.md), «Aceptadas por delegación»): un envío retroactivo (cargado más de 15 minutos después de la hora declarada) con evidencia asociada no cuenta como cumplido automáticamente; queda «a validar», ni cumplido ni vencido, y el tablero, el estado de situación a un corte y la exportación lo muestran aparte. Sin evidencia, no cumple a la hora declarada: cuenta a la hora del registro (o queda vencido si ya lo estaba). Motivo: un archivo subido hoy no prueba cuándo se envió.
+
+Falta quién y cómo lo valida. El hecho relevante se comunica al Concedente y a la CNRT dentro de las 24 h (contrato 24.3.1), con 100 UP por día de demora y 1.000 UP por día sin presentar (anexo IV 5.5): dar por cumplido un envío a una hora que nadie comprobó tiene efecto legal.
+
+## Criterio de aceptación
+
+- **Cargo validador** (decidido por delegación, 2026-12-18, [`plan/decisiones.md`](../decisiones.md), «Aceptadas por delegación»): valida quien ocupa el cargo `jefe_up` en la línea y el ramal del suceso, el mismo que firma la planilla SO-PE-001/04 (T1-240), comprobado con `validarQuienFirma("jefe_up", …)` de `modulos/sucesos/src/dominio/expediente.ts` (ADR 0013, opción A; contrato 24.3.1). No hace falta un cargo nuevo en `plataforma/identidad`.
+- **Validar: aprobar o rechazar, con fundamento.** Operación nueva sobre un envío «a validar»: la hace un usuario `concesionario` de la empresa del suceso que ocupa el cargo validador; si no, 403 sin escritura ni auditoría de éxito. Exige un fundamento escrito. Queda auditada (quién, cuándo, decisión, fundamento) y publica un evento (outbox), en la misma transacción. Si el envío es de otra empresa, 404 (no 403), para no revelar que existe.
+- **Separación de funciones** (decisión por delegación del 2026-12-18, [`plan/decisiones.md`](../decisiones.md), «Aceptadas por delegación», «Quién valida un envío retroactivo «a validar» y cuándo cumple el reloj»; la motiva el efecto legal del plazo del hecho relevante, contrato 24.3.1, con multa del anexo IV 5.5): el validador no puede ser quien registró el envío (`registrado_por`), ni quien cargó la evidencia (`cargada_por`), ni ningún `asociada_por` de las evidencias asociadas al envío; si lo es, 403 sin escritura. **Concurrencia:** dos validaciones a la vez del mismo envío dan una sola decisión (la otra, 409), con test que las lanza en paralelo.
+- **Efecto en el reloj** (contrato 24.3.1): el suceso cumple el reloj `hecho_relevante` recién cuando **cada** destino exigido (Concedente y CNRT) tiene un envío válido, y a la hora del último de ellos. Válido es un envío no retroactivo, o uno retroactivo ya aprobado; un solo envío aprobado no alcanza si falta otro destino. Un retroactivo aprobado cuenta a su `enviadaEn` declarada; rechazado, cuenta a la hora en que se registró (o queda vencido si para entonces ya lo estaba), como un retroactivo sin evidencia. Lo validado no cambia después (trigger o migración nueva, con test de SQL directo como los de la 0016). El historial queda: el estado «a validar» anterior no se borra.
+- **Sin plazo para validar:** no se fija uno (el pliego no lo da). Mientras nadie decide, el envío queda «a validar» y se muestra aparte; queda como pendiente para la persona al cierre ([`plan/handoff-cierre.md`](../handoff-cierre.md), sección e).
+- **Lo que no se puede validar:** un envío no retroactivo, uno ya validado o uno sin evidencia asociada dan 409 o 422 del catálogo de errores, con test.
+- **Se ve en todos lados igual:** el tablero, el estado de situación a un corte y la exportación pasan del «a validar» al estado validado; a un corte anterior a la validación, el envío sigue «a validar».
+- **Tests `REQ-SUC-006`:** aprobar mueve el cumplimiento a `enviadaEn`; rechazar lo deja a la hora del registro (y vencido si ya lo estaba); quien registró el envío, quien cargó la evidencia y quien la asoció reciben 403; sin el cargo `jefe_up` en la línea y el ramal, 403; otra empresa, 404; doble validación, 409, y dos a la vez, una sola decisión; con un destino aprobado y otro sin envío válido, el reloj no cumple; corte anterior a la validación; auditoría y evento.
+- Migración nueva si cambia el esquema. OpenAPI y `modulos/sucesos/SPEC.md` al día. Ningún test existente se afloja. `pnpm verificar` en verde.
+
+## Fuentes
+
+- Decisión por delegación de la sesión de revisión sobre la PR #384 (T1-172), 2026-12-18.
+- Contrato 24.3.1; anexo IV 5.5; [ADR 0013](../../docs/adr/0013-cargos-firmantes-como-roles-funcionales.md); [plan/requisitos/SUC.md](../requisitos/SUC.md) (REQ-SUC-006).
+- Código: `modulos/sucesos/src/aplicacion/comunicaciones.ts` y `src/dominio/comunicaciones.ts` (en `origin/tarea/T1-172` para el estado «a validar»).
+
+## Notas
+
+- Creada el 2026-12-18 por [T1-355](T1-355-plan-seguimientos-de-las-pr-375-a-389.md). Humana: cambia qué da por cumplido un plazo con multa (contrato 24.3.1), como T1-73 y T1-172.
+- **Bloqueada** hasta que se integre T1-172 (PR #384, abierta). La rama `origin/tarea/T1-172` (94e9993) todavía no trae el estado «a validar»: lleva el cumplimiento a `enviadaEn` con `constancia_asociada`. La #384 no se integra sin ese estado (decisión del 2026-12-18); al integrarse, el plan siguiente pasa esta tarea a `lista` (recordatorio en la sección e del handoff). Si llega con otro nombre de estado o de columna, se usa el de ella.
+- **Revisión de la #390 (2026-12-18), resuelta por delegación:** cargo validador `jefe_up` (el de la /04), separación de funciones con `cargada_por` y `asociada_por`, reloj por cada destino exigido, 404 para otra empresa y sin plazo para validar.
