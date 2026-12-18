@@ -342,6 +342,58 @@ export function exigirSobreElReclamo(usuario: Usuario, accion: "leer" | "escribi
   }
 }
 
+/** T1-252: cuánto espera un pedido la fila del reclamo o el candado de la huella, si la composición no dice otra cosa. */
+export const ESPERA_DEL_CANDADO_MS = 5_000;
+
+/** Cuánto espera la fila del reclamo: `plazosDeLasCargas.esperaDelCandadoMs` o, si no viene, `ESPERA_DEL_CANDADO_MS`. */
+export const esperaDelCandado = (deps: DependenciasDeBienes): number =>
+  Math.max(1, Math.trunc(deps.plazosDeLasCargas?.esperaDelCandadoMs ?? ESPERA_DEL_CANDADO_MS));
+
+/** 55P03 (`lock_not_available`): venció el `lock_timeout` esperando un candado. */
+export const esCandadoVencido = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && (error as { code?: string }).code === "55P03";
+
+/** T1-252: 409 `reclamo-ocupado`, para quien esperó la fila del reclamo (o el candado de la huella) más que el tope. */
+export function reclamoOcupado(esperaMs: number, causa: unknown, que = "el reclamo"): ErrorDeDominio {
+  const ocupado = new ErrorDeDominio({
+    codigo: "reclamo-ocupado",
+    titulo: "Otro pedido está cargando en este reclamo",
+    estado: 409,
+    detalle: `Otro pedido tiene tomado ${que} desde hace más de ${esperaMs} ms: volvé a intentarlo`,
+  });
+  ocupado.cause = causa;
+  return ocupado;
+}
+
+/**
+ * T1-307: toma la fila del reclamo (`FOR UPDATE`, con la empresa del usuario) esperando a lo sumo `esperaDelCandado`
+ * (`lock_timeout` local, solo para esta toma: después vuelve al valor que tenía la transacción) y, con la fila tomada,
+ * vuelve a exigir escribir sobre su empresa, línea y ramal: el reclamo pudo cambiar de ramal mientras se esperaba. Si la
+ * espera vence, 409 `reclamo-ocupado`; si el reclamo ya no está o salió del alcance, 404; sin permiso, 403. Quien llama
+ * autoriza antes, sin candado: un pedido sin permiso no espera ni bloquea a nadie.
+ */
+export async function tomarReclamoParaEscribir(
+  trx: Trx,
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+): Promise<Reclamo> {
+  const espera = esperaDelCandado(deps);
+  const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
+  await sql`select set_config('lock_timeout', ${`${espera}ms`}, true)`.execute(trx);
+  let reclamo: Reclamo | null;
+  try {
+    reclamo = await reclamoPorId(trx, id, { empresa: usuario.empresa, bloquear: true });
+  } catch (error) {
+    if (esCandadoVencido(error)) throw reclamoOcupado(espera, error);
+    throw error;
+  }
+  await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
+  if (!reclamo) throw noEncontrado(TIPO, id);
+  exigirSobreElReclamo(usuario, "escribir", reclamo);
+  return reclamo;
+}
+
 /** Los datos de un reclamo como se publican en los eventos. */
 export const reclamoPublicado = (reclamo: Reclamo, autor: string): DatosReclamo => publicado(reclamo, autor);
 
@@ -437,13 +489,18 @@ export async function editarReclamo(
 ): Promise<Reclamo> {
   const ahora = ahoraDe(deps);
   const hoy = fechaArgentina(ahora);
+  // T1-307: se autoriza antes de tomar la fila, con la empresa del usuario y sin candado, como al adjuntar el acta: un
+  // pedido de otra empresa, fuera del alcance o sin permiso responde 404 o 403 sin esperar a quien la tiene tomada (la
+  // demora diría que el reclamo existe) y sin ocupar una conexión mientras tanto.
+  const visto = await reclamoPorId(deps.db, id, { empresa: usuario.empresa });
+  if (!visto) throw noEncontrado(TIPO, id);
+  exigirSobreElReclamo(usuario, "escribir", visto);
   return enTransaccion(deps.db, async (trx) => {
     // T1-252: la fila se toma y el reclamo se lee en sentencias aparte (`reclamoPorId` con `bloquear`). En una sola, si
     // `FOR UPDATE` esperó a quien adjuntaba el acta, se vería la constatación (otra tabla) como antes de la espera y se
-    // dejaría cambiar el bien de un reclamo con el acta ya adjunta (contrato 9.6.7).
-    const anterior = await reclamoPorId(trx, id, { bloquear: true });
-    if (!anterior) throw noEncontrado(TIPO, id);
-    exigirSobreElReclamo(usuario, "escribir", anterior);
+    // dejaría cambiar el bien de un reclamo con el acta ya adjunta (contrato 9.6.7). T1-307: con tope de espera (409
+    // `reclamo-ocupado`) y autorizando otra vez sobre la fila tomada; la `version` y lo inmutable se comprueban después.
+    const anterior = await tomarReclamoParaEscribir(trx, deps, usuario, id);
     if (cambios.version !== anterior.version) throw registroCambiado("el reclamo");
     const inmutables = [
       // T1-168: la misma fecha argentina escrita con hora no es un cambio.

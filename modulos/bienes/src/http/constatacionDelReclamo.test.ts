@@ -913,6 +913,184 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect(await leer(id)).toMatchObject({ bienId: estacion, constatacion: { estadoConstatado: "regular" } });
   });
 
+  describe("la edición y la confirmación con la fila del reclamo tomada por otra transacción (T1-307)", () => {
+    /**
+     * Cuánto retiene la fila la transacción de los tests si el pedido nunca responde. No es un plazo que el pedido tenga
+     * que cumplir: es el que pierde la carrera si el pedido se queda esperando la fila.
+     */
+    const RETENCION_MAXIMA_MS = 10_000;
+
+    /** Cuántas sesiones esperan un candado que retiene la sesión `pid`. */
+    async function esperandoA(pid: number): Promise<number> {
+      const { rows } = await sql<{ n: number }>`
+        select count(*)::int as n
+        from pg_stat_activity
+        where ${pid} = any(pg_blocking_pids(pid))
+          and wait_event_type = 'Lock'`.execute(entorno.dbAdmin);
+      return rows[0]?.n ?? 0;
+    }
+
+    /** La barrera: consulta la base (sin temporizadores) hasta que alguna sesión espera un candado de `pid`. */
+    async function esperarBloqueadoPor(pid: number, topeMs = 10_000) {
+      const desde = Date.now();
+      while ((await esperandoA(pid)) === 0) {
+        if (Date.now() - desde > topeMs) {
+          throw new Error(`Ningún pedido quedó esperando la fila del reclamo tomada por la sesión ${pid}`);
+        }
+      }
+    }
+
+    type Respuesta = Awaited<ReturnType<typeof pedir>>;
+
+    /**
+     * Otra transacción toma la fila del reclamo `FOR UPDATE` y la retiene hasta que `pedido` responde o, si nunca
+     * responde, hasta `RETENCION_MAXIMA_MS`. Devuelve qué terminó primero (la carrera contra la transacción que retiene),
+     * la respuesta y si alguna sesión llegó a esperar un candado de esa transacción mientras el pedido corría. Con
+     * `mientras`, corre en la transacción que retiene apenas el pedido espera la fila (la barrera) y después la suelta.
+     */
+    async function conLaFilaTomada(
+      id: string,
+      pedido: () => Promise<Respuesta>,
+      mientras?: (trx: Trx) => Promise<void>,
+    ): Promise<{ primero: "respondio" | "solto"; respuesta: Respuesta; esperoAlguien: boolean }> {
+      let soltar = () => {};
+      const suelta = new Promise<void>((listo) => {
+        soltar = listo;
+      });
+      let tomada = (_pid: number) => {};
+      const fueTomada = new Promise<number>((listo) => {
+        tomada = listo;
+      });
+      const retenedora = entorno.dbAdmin.transaction().execute(async (trx) => {
+        await sql`select id from bienes.reclamos_de_la_ac where id = ${id} for update`.execute(trx);
+        const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
+        tomada(rows[0]?.pid as number);
+        let plazo: ReturnType<typeof setTimeout> | undefined;
+        const vencida = new Promise<void>((listo) => {
+          plazo = setTimeout(listo, RETENCION_MAXIMA_MS);
+        });
+        if (mientras) {
+          await esperarBloqueadoPor(rows[0]?.pid as number);
+          await mientras(trx);
+        } else {
+          await Promise.race([suelta, vencida]);
+        }
+        clearTimeout(plazo);
+        return "solto" as const;
+      });
+      const pid = await fueTomada;
+      let respondio = false;
+      let esperoAlguien = false;
+      const enCurso = pedido().finally(() => {
+        respondio = true;
+      });
+      const vigilancia = (async () => {
+        while (!respondio) if ((await esperandoA(pid)) > 0) esperoAlguien = true;
+      })();
+      const primero = await Promise.race([enCurso.then(() => "respondio" as const), retenedora]);
+      soltar();
+      await retenedora;
+      const respuesta = await enCurso;
+      await vigilancia;
+      return { primero, respuesta, esperoAlguien };
+    }
+
+    const conEspera = async <R>(esperaDelCandadoMs: number, trabajo: () => Promise<R>): Promise<R> => {
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs };
+      try {
+        return await trabajo();
+      } finally {
+        entorno.dependencias.plazosDeLasCargas = undefined;
+      }
+    };
+
+    it("REQ-BIE-007: con la fila de un reclamo tomada, un `PATCH` de un usuario de otra empresa o fuera del alcance responde 404 sin esperar la fila, y uno sin permiso de escritura, 403 sin esperar (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario, { bienId: galpon, estadoConstatado: null });
+      const cambio = { version: 1, descripcion: "Otra descripción" };
+      // Con holgura: si el pedido esperara la fila, la espera no vence antes de que la transacción la suelte.
+      await conEspera(30_000, async () => {
+        for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.subcontratistaC3]) {
+          const { primero, respuesta, esperoAlguien } = await conLaFilaTomada(id, () =>
+            pedir(usuario, "PATCH", `${RECLAMOS}/${id}`, cambio),
+          );
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(respuesta.statusCode, respuesta.body).toBe(404);
+        }
+        for (const usuario of [USUARIOS.soloReservado, USUARIOS.cnrt]) {
+          const { primero, respuesta, esperoAlguien } = await conLaFilaTomada(id, () =>
+            pedir(usuario, "PATCH", `${RECLAMOS}/${id}`, cambio),
+          );
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(respuesta.statusCode, respuesta.body).toBe(403);
+        }
+        // El caso de uso mismo, sin la ruta: autoriza antes de tomar la fila.
+        for (const [usuario, estado] of [
+          [USUARIOS.soloReservado, 403],
+          [USUARIOS.otraEmpresa, 404],
+        ] as const) {
+          let error: unknown;
+          const { primero, esperoAlguien } = await conLaFilaTomada(id, async () => {
+            error = await editarReclamo(entorno.dependencias, usuario, id, cambio).catch((e: unknown) => e);
+            return { statusCode: estado } as Respuesta;
+          });
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(error, usuario.id).toMatchObject({ estado });
+        }
+      });
+      expect(await leer(id)).toMatchObject({ version: 1, descripcion: "Durmientes en mal estado en el andén" });
+    });
+
+    it("REQ-BIE-007: si el reclamo pasa a un ramal sin permiso mientras el `PATCH` espera la fila, la edición vuelve a autorizar con la fila tomada y responde 404 sin cambiar el reclamo (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.subcontratistaC3, { estadoConstatado: null });
+      const { respuesta } = await conEspera(30_000, () =>
+        conLaFilaTomada(
+          id,
+          () => pedir(USUARIOS.subcontratistaC3, "PATCH", `${RECLAMOS}/${id}`, { version: 1, descripcion: "Otra" }),
+          // Con el pedido esperando la fila (ya autorizado sin candado), el reclamo pasa al ramal C-14, fuera del alcance
+          // del subcontratista del C-3; la versión no cambia, así que solo la segunda autorización lo frena.
+          async (trx) => {
+            await sql`update bienes.reclamos_de_la_ac set bien_id = ${galpon}, ramal = 'c14' where id = ${id}`.execute(
+              trx,
+            );
+          },
+        ),
+      );
+      expect(respuesta.statusCode, respuesta.body).toBe(404);
+      expect(await leer(id)).toMatchObject({
+        version: 1,
+        ramal: "c14",
+        descripcion: "Durmientes en mal estado en el andén",
+      });
+    });
+
+    it("REQ-BIE-007: con la fila del reclamo tomada más que el tope, un `PATCH` y una confirmación de usuarios autorizados de la misma empresa responden 409 `reclamo-ocupado` sin cambiar nada (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: null });
+      expect((await adjuntar(USUARIOS.concesionario, id)).statusCode).toBe(201);
+      await conEspera(300, async () => {
+        const edicion = await conLaFilaTomada(id, () =>
+          pedir(USUARIOS.colega, "PATCH", `${RECLAMOS}/${id}`, { version: 1, descripcion: "Otra" }),
+        );
+        expect(edicion.primero).toBe("respondio");
+        expect(edicion.respuesta.statusCode, edicion.respuesta.body).toBe(409);
+        expect(edicion.respuesta.json()).toMatchObject({ codigo: "reclamo-ocupado" });
+        const confirmacion = await conLaFilaTomada(id, () => confirmar(USUARIOS.colega, id));
+        expect(confirmacion.primero).toBe("respondio");
+        expect(confirmacion.respuesta.statusCode, confirmacion.respuesta.body).toBe(409);
+        expect(confirmacion.respuesta.json()).toMatchObject({ codigo: "reclamo-ocupado" });
+      });
+      expect(await leer(id)).toMatchObject({
+        version: 1,
+        descripcion: "Durmientes en mal estado en el andén",
+        constatacion: { confirmacion: null },
+      });
+      // Con la fila libre, la misma confirmación pasa.
+      expect((await confirmar(USUARIOS.colega, id)).statusCode).toBe(201);
+    });
+  });
+
   describe("la fecha del acta sin Acta de TdP y con el límite movido mientras se espera la fila del reclamo (T1-313)", () => {
     /** Dos bienes del ramal U-1 de Urquiza, una línea sin inventario inicial congelado hasta el último test. */
     let anden: string;
