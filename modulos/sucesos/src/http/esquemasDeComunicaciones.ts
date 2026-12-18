@@ -91,7 +91,7 @@ export const nuevaComunicacion = {
           evidenciaId: {
             anyOf: [idDeEvidencia, { type: "null" }],
             description:
-              "Evidencia del suceso ya cargada con su huella que prueba el envío a ese destino (acuse, respuesta o comprobante del canal); 422 si no es del suceso",
+              "Evidencia del suceso ya cargada con su huella que prueba el envío a ese destino (acuse, respuesta o comprobante del canal); 422 si no es del suceso o se cargó antes de enviadaEn",
           },
         },
       },
@@ -162,7 +162,12 @@ export const nuevaConstancia = {
   type: "object",
   required: ["evidenciaId"],
   additionalProperties: false,
-  properties: { evidenciaId: { ...idDeEvidencia, description: "Evidencia del suceso ya cargada con su huella" } },
+  properties: {
+    evidenciaId: {
+      ...idDeEvidencia,
+      description: "Evidencia del suceso ya cargada con su huella; 422 si se cargó antes de la hora del envío",
+    },
+  },
 } as const;
 
 export const constanciaAsociada = {

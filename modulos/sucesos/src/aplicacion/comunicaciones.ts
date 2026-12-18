@@ -438,21 +438,38 @@ const evidenciaAjena = (...campos: string[]) =>
     errores: campos.map((campo) => ({ campo, mensaje: "No es una evidencia cargada de este suceso" })),
   });
 
+const constanciaAnteriorAlEnvio = (...campos: string[]) =>
+  new ErrorDeDominio({
+    codigo: "constancia-invalida",
+    titulo: "La constancia es anterior al envío",
+    detalle:
+      "La constancia del envío (el acuse o la respuesta del destinatario, o el comprobante del canal) no puede estar cargada antes de la hora declarada del envío (contrato 24.3.1)",
+    errores: campos.map((campo) => ({ campo, mensaje: "La evidencia se cargó antes de la hora declarada del envío" })),
+  });
+
 /**
- * Las evidencias pedidas que son del suceso y ya estaban cargadas a `hasta` (la hora de la asociación). Lo que no se
- * encuentra no dice por qué: ni si existe en otro suceso (contrato 7.2.10.2).
+ * Las evidencias pedidas que son del suceso y ya estaban cargadas a `hasta` (la hora de la asociación), con su hora de
+ * carga. Lo que no se encuentra no dice por qué: ni si existe en otro suceso (contrato 7.2.10.2).
  */
 async function evidenciasDelSuceso(trx: Trx, sucesoId: string, ids: readonly string[], hasta: Date) {
-  if (ids.length === 0) return new Set<string>();
+  if (ids.length === 0) return new Map<string, Date>();
   const filas = await trx
     .selectFrom("sucesos.evidencias_del_suceso")
-    .select("id")
+    .select(["id", "cargada_en"])
     .where("suceso_id", "=", sucesoId)
     .where("id", "in", [...ids])
     .where("cargada_en", "<=", hasta)
     .execute();
-  return new Set(filas.map((f) => f.id));
+  return new Map(filas.map((f) => [f.id, new Date(f.cargada_en)]));
 }
+
+/**
+ * Contrato 24.3.1: la constancia prueba un envío (el acuse o la respuesta del destinatario, o el comprobante del
+ * canal), así que no puede haberse cargado antes de la hora declarada de ese envío: la foto o el acta que ya estaban
+ * en el expediente no prueban que algo salió después (revisión de la PR #384).
+ */
+const anteriorAlEnvio = (cargadaEn: Date, enviadaEn: Date | null) =>
+  enviadaEn !== null && cargadaEn.getTime() < enviadaEn.getTime();
 
 /** Registra un cumplimiento del reloj en el historial (0028): el vigente queda en el reloj. */
 async function registrarCumplimiento(
@@ -547,6 +564,13 @@ export async function enviarComunicacion(
       return evidenciaId !== undefined && !delSuceso.has(evidenciaId);
     });
     if (ajenas.length > 0) throw evidenciaAjena(...ajenas.map((e) => `envios.${e.destino}.evidenciaId`));
+    const anteriores = envios.filter((e) => {
+      const cargadaEn = delSuceso.get(evidenciaDe.get(e.destino) ?? "");
+      return cargadaEn !== undefined && anteriorAlEnvio(cargadaEn, enviadaEn);
+    });
+    if (anteriores.length > 0) {
+      throw constanciaAnteriorAlEnvio(...anteriores.map((e) => `envios.${e.destino}.evidenciaId`));
+    }
     // SO-001 IV.3.1.4 y Ley 25.326: ningún texto enviado lleva los datos personales reservados del suceso. Se comparan
     // palabras completas, sin los números que el texto cita por el suceso o por la norma (T1-172).
     if (
@@ -713,9 +737,11 @@ export async function asociarConstancia(
     await trx.selectFrom("sucesos.sucesos").select("id").where("id", "=", sucesoId).forUpdate().execute();
     const ahora = ahoraDe(deps);
     const evidenciaId = entrada.evidenciaId;
-    // Contrato 24.3.1: del mismo suceso y cargada antes de (o al) asociarla.
-    if (!(await evidenciasDelSuceso(trx, sucesoId, [evidenciaId], ahora)).has(evidenciaId)) {
-      throw evidenciaAjena("evidenciaId");
+    // Contrato 24.3.1: del mismo suceso, cargada antes de (o al) asociarla y no antes de la hora declarada del envío.
+    const cargadaEn = (await evidenciasDelSuceso(trx, sucesoId, [evidenciaId], ahora)).get(evidenciaId);
+    if (cargadaEn === undefined) throw evidenciaAjena("evidenciaId");
+    if (anteriorAlEnvio(cargadaEn, fila.enviada_en ? new Date(fila.enviada_en) : null)) {
+      throw constanciaAnteriorAlEnvio("evidenciaId");
     }
     const actor = actorDe(usuario);
     const constanciaId = nuevoId("cdc");
