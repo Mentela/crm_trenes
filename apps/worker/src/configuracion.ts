@@ -1,9 +1,13 @@
 // Configuración del worker, solo desde el entorno (ADR 0008: configuración por entorno, sin estado en memoria).
-// Falla al arrancar con todas las variables inválidas juntas y sin mostrar sus valores (DATABASE_URL y
-// DATABASE_URL_MIGRACION llevan la clave de la base).
+// Falla al arrancar con todas las variables inválidas juntas y sin mostrar sus valores (DATABASE_URL_WORKER,
+// DATABASE_URL y DATABASE_URL_MIGRACION llevan la clave de la base).
 
 export type Configuracion = {
   produccion: boolean;
+  /**
+   * La credencial con la que el worker arma su pool y pg-boss: la de crm_worker (DATABASE_URL_WORKER, ADR 0018),
+   * obligatoria en producción. Fuera de producción, si falta, DATABASE_URL o la base de desarrollo.
+   */
   databaseUrl: string;
   /**
    * Credencial del migrador (DATABASE_URL_MIGRACION, ADR 0011). Solo la usa el worker de desarrollo para migrar
@@ -55,12 +59,27 @@ export function leerConfiguracion(entorno: Entorno): Configuracion {
     return valor;
   };
 
-  let databaseUrl = entorno.DATABASE_URL || undefined;
-  if (!databaseUrl) {
-    if (produccion) problemas.push("DATABASE_URL: obligatoria en producción");
+  // ADR 0018 (opción B): el worker atiende con su propio rol, crm_worker (DATABASE_URL_WORKER), y no con el de la
+  // API (crm_app, DATABASE_URL). En producción es obligatoria y el worker no cae en DATABASE_URL: sin ella no
+  // arranca, en lugar de seguir en silencio con la credencial de la API. Fuera de producción, si falta, sigue con
+  // DATABASE_URL como antes (T0-41) y, si tampoco está, con la base de `pnpm infra`.
+  let databaseUrl: string;
+  const databaseUrlWorker = entorno.DATABASE_URL_WORKER || undefined;
+  if (databaseUrlWorker) {
+    databaseUrl = databaseUrlWorker;
+    if (!URL_POSTGRES.test(databaseUrlWorker)) {
+      problemas.push("DATABASE_URL_WORKER: tiene que ser una URL postgres:// o postgresql://");
+    }
+  } else if (produccion) {
+    problemas.push("DATABASE_URL_WORKER: obligatoria en producción");
     databaseUrl = BASE_DE_DESARROLLO;
-  } else if (!URL_POSTGRES.test(databaseUrl)) {
-    problemas.push("DATABASE_URL: tiene que ser una URL postgres:// o postgresql://");
+  } else if (entorno.DATABASE_URL) {
+    databaseUrl = entorno.DATABASE_URL;
+    if (!URL_POSTGRES.test(databaseUrl)) {
+      problemas.push("DATABASE_URL: tiene que ser una URL postgres:// o postgresql://");
+    }
+  } else {
+    databaseUrl = BASE_DE_DESARROLLO;
   }
 
   const databaseUrlMigracion = entorno.DATABASE_URL_MIGRACION || undefined;

@@ -38,6 +38,7 @@ function lanzar(entorno: Record<string, string | undefined>) {
   // Sin las credenciales ni el modo del entorno de quien corre los tests: cada caso pone los suyos.
   const {
     DATABASE_URL: _,
+    DATABASE_URL_WORKER: ______,
     DATABASE_URL_MIGRACION: ___,
     DATABASE_URL_EXPORTACION: ____,
     ARCHIVOS_S3_BUCKET: _____,
@@ -93,12 +94,26 @@ describe("proceso del worker", () => {
     }
   }, 30_000);
 
+  it("REQ-PLA-004: en producción, sin DATABASE_URL_WORKER, no arranca con la de crm_app y la nombra sin mostrarla", async () => {
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      ...EXPORTACION_DE_PRODUCCION,
+      DATABASE_URL: "postgres://crm_app:secreta@localhost:5432/crm",
+      NODE_ENV: "production",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("DATABASE_URL_WORKER: obligatoria en producción");
+    expect(salida.stderr).not.toContain("secreta");
+  }, 30_000);
+
   it("REQ-PLA-011: en producción, sin DATABASE_URL_EXPORTACION, el worker no arranca y la nombra", async () => {
     const { DATABASE_URL_EXPORTACION: _, ...sinCredencial } = EXPORTACION_DE_PRODUCCION;
     const { proceso, salida } = lanzar({
       ...CONCESION_DE_PRODUCCION,
       ...sinCredencial,
-      DATABASE_URL: "postgres://crm_app:clave@localhost:5432/crm",
+      // La credencial del worker en producción desde T1-249 (ADR 0018), para que solo falte la de la exportación.
+      DATABASE_URL_WORKER: "postgres://crm_worker:clave@localhost:5432/crm",
       NODE_ENV: "production",
     });
     const [codigo] = await once(proceso, "exit");
@@ -113,7 +128,8 @@ describe("proceso del worker", () => {
       ...CONCESION_DE_PRODUCCION,
       // Obligatorias en producción desde T1-126: sin ellas no se llega a comprobar el esquema.
       ...EXPORTACION_DE_PRODUCCION,
-      DATABASE_URL: base.urlApp,
+      // Desde T1-249 el worker de producción atiende como crm_worker (DATABASE_URL_WORKER, ADR 0018), no como crm_app.
+      DATABASE_URL_WORKER: base.urlWorker,
       NODE_ENV: "production",
       LOG_LEVEL: "info",
     });

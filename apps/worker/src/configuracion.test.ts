@@ -20,6 +20,8 @@ describe("configuración del worker", () => {
     const configuracion = leerConfiguracion({
       NODE_ENV: "production",
       DATABASE_URL: "postgres://usuario:clave@base:5432/crm",
+      // ADR 0018: en producción el worker atiende con la credencial de crm_worker, no con la de DATABASE_URL.
+      DATABASE_URL_WORKER: "postgres://crm_worker:clave@base:5432/crm",
       WORKER_DESPACHO_MS: "500",
       WORKER_SONDEO_S: "0.5",
       WORKER_CRON_S: "10",
@@ -28,7 +30,7 @@ describe("configuración del worker", () => {
     });
     expect(configuracion).toEqual({
       produccion: true,
-      databaseUrl: "postgres://usuario:clave@base:5432/crm",
+      databaseUrl: "postgres://crm_worker:clave@base:5432/crm",
       despachoCadaMs: 500,
       sondeoSegundos: 0.5,
       cronSegundos: 10,
@@ -79,5 +81,65 @@ describe("configuración del worker", () => {
     expect(() => leerConfiguracion({ DATABASE_URL_MIGRACION: "mysql://u:secreta@base/crm" })).toThrow(
       "Configuración inválida del worker:\n  - DATABASE_URL_MIGRACION: tiene que ser una URL postgres:// o postgresql://",
     );
+  });
+
+  // ADR 0018 (opción B): el worker atiende con su propio rol, crm_worker, con la credencial de DATABASE_URL_WORKER.
+  it("REQ-PLA-004: en producción DATABASE_URL_WORKER es obligatoria aunque esté DATABASE_URL", () => {
+    let error: unknown;
+    try {
+      leerConfiguracion({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgres://crm_app:secreta@base:5432/crm",
+        LOG_LEVEL: "charla",
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(ErrorDeConfiguracion);
+    // Junto con los demás problemas y sin mostrar valores.
+    expect((error as ErrorDeConfiguracion).problemas).toEqual([
+      "DATABASE_URL_WORKER: obligatoria en producción",
+      "LOG_LEVEL: tiene que ser uno de fatal, error, warn, info, debug, trace, silent",
+    ]);
+    expect((error as Error).message).not.toContain("secreta");
+  });
+
+  it("REQ-PLA-004: en producción usa DATABASE_URL_WORKER y no cae en DATABASE_URL", () => {
+    const configuracion = leerConfiguracion({
+      NODE_ENV: "production",
+      DATABASE_URL: "postgres://crm_app:clave@base:5432/crm",
+      DATABASE_URL_WORKER: "postgresql://crm_worker:clave@base:5432/crm",
+    });
+    expect(configuracion.databaseUrl).toBe("postgresql://crm_worker:clave@base:5432/crm");
+    // En producción el worker ni siquiera valida DATABASE_URL: no la usa.
+    expect(
+      leerConfiguracion({
+        NODE_ENV: "production",
+        DATABASE_URL: "no es una url",
+        DATABASE_URL_WORKER: "postgres://crm_worker:clave@base:5432/crm",
+      }).databaseUrl,
+    ).toBe("postgres://crm_worker:clave@base:5432/crm");
+  });
+
+  it("REQ-PLA-004: fuera de producción usa DATABASE_URL_WORKER si está y, si no, DATABASE_URL o la de desarrollo", () => {
+    expect(
+      leerConfiguracion({
+        DATABASE_URL: "postgres://crm_app:clave@base:5432/crm",
+        DATABASE_URL_WORKER: "postgres://crm_worker:clave@base:5432/crm",
+      }).databaseUrl,
+    ).toBe("postgres://crm_worker:clave@base:5432/crm");
+    expect(leerConfiguracion({ DATABASE_URL: "postgres://crm_app:clave@base:5432/crm" }).databaseUrl).toBe(
+      "postgres://crm_app:clave@base:5432/crm",
+    );
+    expect(leerConfiguracion({ NODE_ENV: "development" }).databaseUrl).toBe(BASE_DE_DESARROLLO);
+  });
+
+  it("REQ-PLA-004: rechaza una DATABASE_URL_WORKER que no es postgres sin mostrar su valor", () => {
+    const mensaje =
+      "Configuración inválida del worker:\n  - DATABASE_URL_WORKER: tiene que ser una URL postgres:// o postgresql://";
+    expect(() => leerConfiguracion({ DATABASE_URL_WORKER: "mysql://u:secreta@base/crm" })).toThrow(mensaje);
+    expect(() =>
+      leerConfiguracion({ NODE_ENV: "production", DATABASE_URL_WORKER: "mysql://u:secreta@base/crm" }),
+    ).toThrow(mensaje);
   });
 });
