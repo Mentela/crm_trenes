@@ -8,6 +8,8 @@ import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
+  type AltaPorVerificar,
+  buscarAltaPropia,
   type CambiosDeCapacitacion,
   type CambiosDePersonal,
   type CambiosDeSimulacro,
@@ -99,8 +101,11 @@ import {
   versionDelPre,
 } from "./esquemas.ts";
 import {
+  altaPorVerificar,
+  altasPropias,
   cambiosDeSuceso,
   erroresDeEscrituraDeSucesos,
+  erroresDeLaVerificacion,
   erroresDeLecturaDeSucesos,
   filtroDeSucesos,
   nuevoSuceso,
@@ -171,6 +176,25 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         },
       },
       (request) => listarSucesos(dependencias, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: AltaPorVerificar }>(
+      `${SUCESOS}/altas-propias`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Verifica si un alta propia que no se pudo confirmar quedó registrada (T1-327)",
+          description:
+            "Para la pantalla del aviso nuevo, cuando el alta falló sin respuesta (5xx o sin red): antes de reenviarla, " +
+            "busca los sucesos que registró el mismo usuario en las últimas 24 h, en su empresa y su alcance de alta, " +
+            "con el mismo ramal, km, hora del suceso y hora de conocimiento; el más reciente primero. Nunca devuelve " +
+            "el alta de otro usuario, de otra empresa ni de un ramal fuera del alcance.",
+          tags: TAGS_DEL_SUCESO,
+          querystring: altaPorVerificar,
+          response: { 200: altasPropias, ...erroresDeLaVerificacion },
+        },
+      },
+      (request) => buscarAltaPropia(dependencias, usuarioDe(request), request.query),
     );
 
     app.post<{ Body: DatosDeSuceso }>(

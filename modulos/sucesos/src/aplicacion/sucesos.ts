@@ -731,6 +731,41 @@ export async function listarSucesos(
   };
 }
 
+/** Lo que identifica un alta que se mandó y no se pudo confirmar (T1-327): el ramal, el km y las dos horas. */
+export type AltaPorVerificar = { ramal: string; km: number; horaSuceso: string; horaConocimiento: string };
+
+/** Cuánto atrás se busca el alta propia: la pantalla verifica al reintentar, no días después. */
+const VENTANA_DE_LA_VERIFICACION = "24 hours";
+
+/**
+ * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada, antes de que la pantalla la reenvíe
+ * (T1-327; REQ-SUC-001): los sucesos que registró este mismo usuario, en su empresa y dentro de su alcance de alta,
+ * con el mismo ramal, km, hora del suceso y hora de conocimiento, en las últimas 24 h; el más reciente primero. Nunca
+ * devuelve el alta de otro usuario, de otra empresa ni de un ramal que ya no está en su alcance. Las horas se comparan
+ * como instantes (la misma hora escrita con otra zona es la misma).
+ */
+export async function buscarAltaPropia(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  alta: AltaPorVerificar,
+): Promise<{ sucesos: Suceso[] }> {
+  const filas = await consultaDeSucesos(deps.db)
+    .where(condicionDe(usuario, "escribir", "s", { ramal: true }))
+    .where("s.empresa_id", "=", usuario.empresa)
+    .where("s.registrado_por", "=", actorDe(usuario))
+    .where("s.ramal", "=", alta.ramal)
+    .where(sql<boolean>`s.km = ${alta.km}::numeric`)
+    .where(sql<boolean>`s.hora_suceso = ${alta.horaSuceso}::timestamptz`)
+    .where(sql<boolean>`s.hora_conocimiento = ${alta.horaConocimiento}::timestamptz`)
+    // `registrado_en` lo pone la base al insertar: la ventana se mide con su reloj, no con el de la app.
+    .where(sql<boolean>`s.registrado_en >= now() - ${VENTANA_DE_LA_VERIFICACION}::interval`)
+    .orderBy("s.registrado_en", "desc")
+    .orderBy("s.id")
+    .limit(5)
+    .execute();
+  return { sucesos: filas.map(sucesoDe) };
+}
+
 /** Los datos de entrada que representan a un suceso guardado, para fusionarlos con lo que pide la edición. */
 const datosDe = (s: Suceso): DatosDeSuceso => ({
   linea: s.linea,
