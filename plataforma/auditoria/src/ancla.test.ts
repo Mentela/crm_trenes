@@ -488,6 +488,10 @@ type Bloqueada = { pid: number; inicio: string; usuario: string; espera: string 
 /**
  * Espera, consultando el catálogo y sin dormir un tiempo fijo, a que alguna sesión quede frenada por `pid` (la
  * transacción que retiene la cabeza) o a que el ancla termine. Devuelve las sesiones frenadas, o `[]` si terminó.
+ *
+ * Una sesión aparece en `pg_blocking_pids(pid)` apenas pide el lock, pero `wait_event_type` pasa a `'Lock'` un instante
+ * después: con la máquina cargada, la foto salía con `espera: null` (CI de la PR #357, T1-344). Por eso solo se
+ * devuelven cuando todas las frenadas ya esperan en `Lock`; mientras tanto se vuelve a consultar, en el mismo tope.
  */
 async function sesionesFrenadasPor(base: BaseDePrueba, pid: number, termino: () => boolean): Promise<Bloqueada[]> {
   for (let vuelta = 0; vuelta < 2000; vuelta++) {
@@ -497,7 +501,7 @@ async function sesionesFrenadasPor(base: BaseDePrueba, pid: number, termino: () 
         where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
       [pid],
     );
-    if (rows.length > 0) return rows;
+    if (rows.length > 0 && rows.every((fila) => fila.espera === "Lock")) return rows;
     if (termino()) return [];
     await new Promise((listo) => setTimeout(listo, 5));
   }
