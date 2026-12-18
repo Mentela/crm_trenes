@@ -43,3 +43,4 @@ La etiqueta ya existe pero no dice de qué corrida es ni cuándo arrancó, y nad
   - Sin requisito en el título de los tests: la tarea no tiene `requisitos` y no se cambió ningún `Estado:`.
   - Riesgos aceptados: un pid reusado después de 2 h hace que un huérfano no se borre (conservador); dos máquinas con el mismo hostname y distinto espacio de pids que compartan el Docker podrían borrarse entre sí uno de más de 2 h. El falso es un script con shebang: los tests de la limpieza corren en Linux y macOS, no en Windows.
   - Revisión: no hubo herramienta de subagentes en la sesión; la revisión con el rol `revisor-codigo` la hizo el mismo agente sobre el diff.
+  - Verificación: `pnpm verificar` en verde (473 archivos, 5200 tests), con `DATABASE_URL` de una base propia.
