@@ -180,6 +180,45 @@ describe("verificación del alta propia (T1-327)", () => {
     });
   }
 
+  it("REQ-SUC-001: si otro usuario corrige el conductor después del alta, su nombre nuevo no confirma nada que no confirme el del alta (Ley 25.326)", async () => {
+    const usuario = concesionarioDe("emp-verif-personas");
+    const otro: Usuario = { ...concesionarioDe("emp-verif-personas"), id: "u-otro-emp-verif-personas" };
+    const conductorDelAlta = { nombre: "Juan Pérez", legajo: "L-1234" };
+    const creado = await alta(usuario, avisoCompleto({ conductor: conductorDelAlta }));
+    const correccion = await pedir(otro, "PATCH", `/sucesos/${creado.id}`, {
+      conductor: { nombre: "Ana Gómez", legajo: "L-7777" },
+      version: 1,
+    });
+    expect(correccion.statusCode, correccion.body).toBe(200);
+    // Con lo que mandó el alta, quien la registró la sigue encontrando: no se reenvía ni se duplica.
+    const conElDelAlta = await idsDe(usuario, avisoCompleto({ conductor: conductorDelAlta }));
+    expect(conElDelAlta).toEqual([creado.id]);
+    // Con el nombre y el legajo que cargó otro usuario después, o con uno cualquiera, la respuesta es la misma: no es un
+    // oráculo para confirmar los datos reservados actuales sin pasar por `datos_reservados`.
+    expect(await idsDe(usuario, avisoCompleto({ conductor: { nombre: "Ana Gómez", legajo: "L-7777" } }))).toEqual(
+      conElDelAlta,
+    );
+    expect(await idsDe(usuario, avisoCompleto({ conductor: { nombre: "Ana Gómez" } }))).toEqual(conElDelAlta);
+    expect(await idsDe(usuario, avisoCompleto({ conductor: { nombre: "Otro Nombre", legajo: "L-0001" } }))).toEqual(
+      conElDelAlta,
+    );
+  });
+
+  it("REQ-SUC-001: un jefe de tren que otro usuario suma después de un alta sin él no se compara ni se confirma (Ley 25.326)", async () => {
+    const usuario = concesionarioDe("emp-verif-personas-2");
+    const otro: Usuario = { ...concesionarioDe("emp-verif-personas-2"), id: "u-otro-emp-verif-personas-2" };
+    const creado = await alta(usuario, avisoCompleto({ jefeTren: null }));
+    const suma = await pedir(otro, "PATCH", `/sucesos/${creado.id}`, {
+      jefeTren: { nombre: "Ana Gómez", legajo: "L-7777" },
+      version: 1,
+    });
+    expect(suma.statusCode, suma.body).toBe(200);
+    // El alta no tenía jefe de tren: coincide sin él, y el que se sumó después no confirma nada.
+    expect(await idsDe(usuario, avisoCompleto({ jefeTren: null }))).toEqual([creado.id]);
+    expect(await idsDe(usuario, avisoCompleto({ jefeTren: { nombre: "Ana Gómez", legajo: "L-7777" } }))).toEqual([]);
+    expect(await idsDe(usuario, avisoCompleto({ jefeTren: { nombre: "Otro Nombre" } }))).toEqual([]);
+  });
+
   it("REQ-SUC-001: un alta previa del mismo usuario, en el mismo lugar y a las mismas horas, registrada antes del primer envío, no coincide", async () => {
     const usuario = concesionarioDe("emp-verif-previa");
     const previa = await alta(usuario, aviso());

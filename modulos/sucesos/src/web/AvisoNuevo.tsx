@@ -63,6 +63,7 @@ import {
   noAplicaDe,
   nombreDelRamal,
   ORDEN_DE_CAMPOS,
+  type Problema,
   type RamalesPorLinea,
   subtiposDe,
   validarAviso,
@@ -226,6 +227,13 @@ const TEXTO_DE_LA_FASE: Record<Fase, string> = {
  */
 type Foco = "" | "problema" | "inicio" | "estado";
 
+/**
+ * Un 4xx de la verificación que es una respuesta sobre el cuerpo (la validación del alta: 400, 422, 413…): el alta con
+ * ese cuerpo no pudo registrarse. No lo son el 401 y el 403 (la sesión o el rol: el alta pudo haber llegado antes) ni
+ * el 408 y el 429 (pasajeros): con esos se sigue sin confirmar y se puede volver a verificar (T1-327).
+ */
+const esRechazoDefinitivo = (estado: number) => estado >= 400 && estado < 500 && ![401, 403, 408, 429].includes(estado);
+
 /** Mismo contenido: `cuerpoDelAviso` arma siempre las claves en el mismo orden. */
 const mismoCuerpo = (a: CuerpoDelAviso, b: CuerpoDelAviso) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -314,6 +322,15 @@ function FormularioDelAviso({
     if (enfocar) setFoco("problema");
   };
 
+  /** Un alta que la API rechazó (4xx): «No se registró», con los errores junto a su campo y el foco en el primero. */
+  const mostrarRechazo = (problemaDeLaApi: Problema) => {
+    const deLaApi = faltasDeProblema(problemaDeLaApi, noAplicaDe(datos));
+    setFaltas(deLaApi.faltas);
+    const conFaltas = Object.keys(deLaApi.faltas).length > 0;
+    decir(`No se registró. ${deLaApi.mensaje}`, { enfocar: !conFaltas });
+    if (conFaltas) enfocarPrimeraFalta(deLaApi.faltas);
+  };
+
   /**
    * El suceso ya registrado pasa al resultado y, si se pidió, a «informado». El mensaje del formulario y el de estado
    * se quitan recién acá, junto con el resultado: hasta entonces tienen el foco (WCAG 2.4.3).
@@ -368,6 +385,14 @@ function FormularioDelAviso({
       if (!v.ok) {
         setFase("");
         setEnviando("");
+        if (esRechazoDefinitivo(v.estado)) {
+          // Un 4xx de validación es una respuesta: el cuerpo que se envió no pasa la validación del alta (el mismo
+          // esquema), así que no pudo registrarse. Se deja de verificarlo, se muestra el error como el de un alta
+          // rechazada y se puede corregir y reenviar: si no, la pantalla verificaría para siempre el cuerpo viejo.
+          setSinConfirmar(null);
+          mostrarRechazo(v.problema);
+          return;
+        }
         decir(
           `No se pudo verificar si se registró. ${v.mensaje} No se reenvió, para no registrarlo dos veces: probá ` +
             "verificar de nuevo en un momento. Tus datos siguen acá.",
@@ -413,11 +438,7 @@ function FormularioDelAviso({
       // Un 4xx es una respuesta: el alta no se registró.
       setSinConfirmar(null);
       if (r.estado !== 401 && r.estado !== 403) {
-        const deLaApi = faltasDeProblema(r.problema, noAplicaDe(datos));
-        setFaltas(deLaApi.faltas);
-        const conFaltas = Object.keys(deLaApi.faltas).length > 0;
-        decir(`No se registró. ${deLaApi.mensaje}`, { enfocar: !conFaltas });
-        if (conFaltas) enfocarPrimeraFalta(deLaApi.faltas);
+        mostrarRechazo(r.problema);
       } else {
         decir(`No se registró. ${r.mensaje} Tus datos siguen acá.`, { enfocar: true });
       }

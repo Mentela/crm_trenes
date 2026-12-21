@@ -1328,6 +1328,87 @@ describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-3
       "Verificar y reenviar",
     );
   });
+
+  it("REQ-SUC-001: si la verificación responde un 422, muestra el error junto al campo, deja corregir y el reenvío manda el cuerpo nuevo sin volver a verificar el viejo", async () => {
+    const usuario = userEvent.setup();
+    const rechazo = {
+      title: "La API rechazó el aviso",
+      errores: [{ campo: "/alta/km", mensaje: "El km no está en el ramal" }],
+    };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 422)));
+    await usuario.click(await altaSinConfirmar(usuario));
+    // Un 4xx definitivo: el cuerpo enviado no pasa la validación del alta, así que no pudo registrarse.
+    expect((await screen.findByRole("alert")).textContent).toBe("No se registró. La API rechazó el aviso.");
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    expect(km.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("El km no está en el ramal")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(km));
+    expect(screen.queryByRole("button", { name: "Verificar y reenviar" })).toBeNull();
+    await usuario.clear(km);
+    await usuario.type(km, "13");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), km: 13 });
+  });
+
+  it("REQ-SUC-001: si la verificación responde un 400 sin errores de campo, el mensaje recibe el foco y el próximo envío no vuelve a verificar", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      conAltas([() => json({}, 503), () => json(suceso(), 201)], () => json({ title: "Cuerpo inválido" }, 400)),
+    );
+    await usuario.click(await altaSinConfirmar(usuario));
+    const mensaje = await screen.findByText("No se registró. Cuerpo inválido.");
+    const aviso = mensaje.closest<HTMLElement>("[tabindex='-1']");
+    await waitFor(() => expect(document.activeElement).toBe(aviso));
+    expect(screen.queryByRole("button", { name: "Verificar y reenviar" })).toBeNull();
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    expect(altas(pedidos)).toHaveLength(2);
+  });
+});
+
+describe("aviso nuevo: la validación de la pantalla lleva los topes del esquema del alta (T1-327)", () => {
+  /** Registra sin informar y devuelve las altas que llegaron a la API. */
+  async function registrar(usuario: ReturnType<typeof userEvent.setup>, pedidos: Pedido[]) {
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    return pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/api/sucesos");
+  }
+
+  for (const [caso, campo, valor] of [
+    ["un km por encima de 999 999,999", "Km", "999999,9995"],
+    ["unos metros de vía por encima de 99 999 999,9", "Metros de vía dañada", "100000000"],
+  ] as const) {
+    it(`REQ-SUC-001: validarAviso rechaza ${caso}, como el esquema del alta, sin mandarlo a la API`, async () => {
+      const usuario = userEvent.setup();
+      const { pedidos } = abrir();
+      await completarLoMinimo(usuario);
+      const control = screen.getByRole("textbox", { name: campo }) as HTMLInputElement;
+      await usuario.clear(control);
+      await usuario.type(control, valor);
+      expect(await registrar(usuario, pedidos)).toHaveLength(0);
+      expect(control.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(control);
+    });
+  }
+
+  it("REQ-SUC-001: en el borde de los topes del esquema, validarAviso deja registrar", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir();
+    await completarLoMinimo(usuario);
+    const km = screen.getByRole("textbox", { name: "Km" });
+    await usuario.clear(km);
+    await usuario.type(km, "999999,999");
+    await usuario.type(screen.getByRole("textbox", { name: "Metros de vía dañada" }), "99999999,9");
+    const enviadas = await registrar(usuario, pedidos);
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(enviadas).toHaveLength(1);
+    const cuerpo = enviadas[0]?.cuerpo as { km: number; danosViaM: number };
+    expect([cuerpo.km, cuerpo.danosViaM]).toEqual([999_999.999, 99_999_999.9]);
+  });
 });
 
 describe("aviso nuevo: los «Ahora» por su campo, el 409 y un solo anuncio (T1-327)", () => {

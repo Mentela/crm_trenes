@@ -144,7 +144,18 @@ export async function releerSuceso(id: string, cliente: Pedir = pedir): Promise<
 /** Lo que dice la verificación de un alta sin confirmar: el suceso si quedó registrado, `null` si no está. */
 export type Verificacion =
   | { ok: true; suceso: SucesoRegistrado | null }
-  | { ok: false; estado: number; mensaje: string };
+  | { ok: false; estado: number; problema: Problema; mensaje: string };
+
+/**
+ * Los errores de campo de la verificación vienen bajo `alta` (`/alta/km`): se llevan a la raíz (`/km`), como los del
+ * alta, para mostrarlos junto a su campo del formulario.
+ */
+const problemaDelAlta = (problema: Problema): Problema => ({
+  ...problema,
+  ...(problema.errores
+    ? { errores: problema.errores.map((e) => ({ ...e, campo: e.campo.replace(/^\/?alta(?:[./]|$)/, "") })) }
+    : {}),
+});
 
 /** Tope del tiempo desde el primer envío que acepta la verificación: 24 h (lo valida la API). */
 export const TRANSCURRIDO_MAXIMO_MS = 24 * 60 * 60_000;
@@ -163,18 +174,35 @@ export async function verificarAlta(
 ): Promise<Verificacion> {
   // Entero entre 0 y 24 h: lo que acepta la API. Más de 24 h no se busca más atrás (el tope de la verificación).
   const transcurrido = Math.min(Math.max(0, Math.round(transcurridoMs)), TRANSCURRIDO_MAXIMO_MS);
+  let respuesta: Response;
   try {
-    const { sucesos } = await leer<{ sucesos: SucesoRegistrado[] }>(`${RUTA_DE_SUCESOS}/altas-propias/verificacion`, {
-      cliente,
-      metodo: "POST",
-      cuerpo: { alta: cuerpo, transcurridoMs: transcurrido },
+    respuesta = await cliente(`${RUTA_DE_SUCESOS}/altas-propias/verificacion`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ alta: cuerpo, transcurridoMs: transcurrido }),
     });
-    const s = sucesos[0];
-    if (!s) return { ok: true, suceso: null };
-    const { numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } = s;
-    return { ok: true, suceso: { id: s.id, numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } };
-  } catch (error) {
-    if (error instanceof ErrorDeApi) return { ok: false, estado: error.estado, mensaje: error.message };
-    return { ok: false, estado: 0, mensaje: mensajeDeError(0) };
+  } catch {
+    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0) };
   }
+  if (!respuesta.ok) {
+    // El problem+json se conserva: un 400 o un 422 trae los errores de campo del cuerpo que se envió.
+    const problema = problemaDelAlta(await problemaDe(respuesta));
+    return {
+      ok: false,
+      estado: respuesta.status,
+      problema,
+      mensaje: mensajeDeError(respuesta.status, problema.detail ?? problema.title),
+    };
+  }
+  let sucesos: SucesoRegistrado[];
+  try {
+    ({ sucesos } = (await respuesta.json()) as { sucesos: SucesoRegistrado[] });
+  } catch {
+    // Una respuesta que no se puede leer no dice si el alta está: como sin respuesta, no se reenvía.
+    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0) };
+  }
+  const s = sucesos[0];
+  if (!s) return { ok: true, suceso: null };
+  const { numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } = s;
+  return { ok: true, suceso: { id: s.id, numero, estado, version, ramal, km, fueraDeLaConcesion, datosFaltantes } };
 }

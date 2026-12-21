@@ -759,20 +759,34 @@ export const MARGEN_DE_LA_VERIFICACION_MS = 2 * 60_000;
 /** Tope del transcurrido: la pantalla verifica al reintentar, no días después (lo valida también el esquema). */
 export const TRANSCURRIDO_MAXIMO_MS = 24 * 60 * 60_000;
 
-/** Una persona del aviso (conductor o jefe de tren) que se guardó, o que no se guardó, como la guardaría el alta. */
+/**
+ * Una persona del aviso (conductor o jefe de tren) comparada con lo que guardó EL ALTA, nunca con el estado actual
+ * (Ley 25.326, arts. 4, 5 y 9: los datos reservados no se confirman fuera de su lectura auditada, `datos_reservados`).
+ * La fila del alta es la que se insertó en su misma transacción (`p.registrado_en = s.registrado_en`, el `now()` de
+ * esa transacción). Si después se modificó (`actualizado_en` distinto de `registrado_en`: la tabla no guarda quién ni
+ * qué tenía antes), lo que guardó el alta ya no está y la persona queda FUERA de la coincidencia: no se compara ni su
+ * presencia ni su nombre ni su legajo. Una fila sumada después del alta (otra transacción) no es del alta y no cuenta.
+ * Así la respuesta depende solo de lo que mandó quien registró el alta, nunca de lo que cargó otro usuario después.
+ */
 const personaIgual = (rol: "conductor" | "jefe_tren", persona: PersonaDelAviso | null) => {
-  const fila = sql`select 1 from sucesos.personas_del_suceso p where p.suceso_id = s.id and p.rol = ${rol}`;
-  return persona
-    ? sql<boolean>`exists (${fila} and p.nombre is not distinct from ${persona.nombre ?? null}::text
+  const delAlta = sql`select 1 from sucesos.personas_del_suceso p
+    where p.suceso_id = s.id and p.rol = ${rol} and p.registrado_en = s.registrado_en`;
+  const modificada = sql<boolean>`exists (${delAlta} and p.actualizado_en <> p.registrado_en)`;
+  const comoLaGuardo = persona
+    ? sql<boolean>`exists (${delAlta} and p.actualizado_en = p.registrado_en
+        and p.nombre is not distinct from ${persona.nombre ?? null}::text
         and p.legajo is not distinct from ${persona.legajo ?? null}::text)`
-    : sql<boolean>`not exists (${fila})`;
+    : sql<boolean>`not exists (${delAlta})`;
+  return sql<boolean>`(${modificada} or ${comoLaGuardo})`;
 };
 
 /**
  * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada, antes de que la pantalla la reenvíe
  * (T1-327; REQ-SUC-001). Coincide solo un suceso que registró este mismo usuario, en su empresa y dentro de su alcance
  * de alta, con TODO el contenido que guarda el alta (el aviso inicial, su clasificación y el conductor y el jefe de
- * tren), normalizado igual que al guardarlo (los textos sin espacios, el km a la milésima de `numeric(9, 3)`
+ * tren tal como los guardó el alta: si otro usuario, o cualquiera, los modificó después, quedan fuera de la coincidencia;
+ * ver `personaIgual`. Decisión por delegación de la sesión de revisión, 2026-12-21; Ley 25.326, arts. 4, 5 y 9),
+ * normalizado igual que al guardarlo (los textos sin espacios, el km a la milésima de `numeric(9, 3)`
  * por el puerto de la red, los metros de vía a `numeric(9, 1)`, las horas como instantes), y registrado después del
  * primer envío: `registrado_en >= now() - (transcurrido + margen)` con el reloj de la base. Contrato 24.3.1: el mismo
  * suceso puede cargarse dos veces y cada alta abre sus plazos; un alta igual anterior al primer envío no es esta. Un
