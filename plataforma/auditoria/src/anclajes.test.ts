@@ -259,6 +259,56 @@ describe("leerAnclajes: la lectura por versiones (ADR 0021, punto 1)", () => {
   });
 });
 
+// T1-326 (ADR 0021, punto 1): el listado de `@crm/archivos` marca el tope de páginas con `codigo = "anclas-excedidas"`
+// en un `Error` común (T1-325). Un prefijo inundado de versiones, o un servidor que inventa marcadores, es
+// manipulación del bucket, no una caída del almacén. Se reconoce por la marca, no por la clase.
+describe("leerAnclajes: el tope de páginas del listado es manipulación (T1-326)", () => {
+  const conCodigo = (codigo: unknown, base: Error = new Error("tope de páginas del listado de anclas")) =>
+    Object.assign(base, { codigo });
+
+  it("REQ-PLA-003: un listar que lanza el error con código anclas-excedidas da anclajes no disponibles por manipulación, con el error original en cause", async () => {
+    const { fuente, estado } = fuenteDe([objeto(1, HUELLA_A)]);
+    const original = conCodigo("anclas-excedidas");
+    estado.fallarAlListar = original;
+    const error = await rechazo(leerAnclajes(fuente));
+    expect(error).toBeInstanceOf(AnclajesNoDisponibles);
+    expect((error as AnclajesNoDisponibles).causa).toBe("manipulacion");
+    expect((error as AnclajesNoDisponibles).cause).toBe(original);
+    expect(estado.leidos).toEqual([]);
+  });
+
+  it("REQ-PLA-003: el código se reconoce por la marca y no por la clase: una subclase de Error con esa marca también es manipulación", async () => {
+    class OtroError extends Error {}
+    const { fuente, estado } = fuenteDe([objeto(1, HUELLA_A)]);
+    estado.fallarAlListar = conCodigo("anclas-excedidas", new OtroError("tope"));
+    expect(await rechazo(leerAnclajes(fuente))).toMatchObject({ causa: "manipulacion" });
+  });
+
+  it("REQ-PLA-003: un error cualquiera al listar, o uno con otro código, sigue siendo una falla del almacén", async () => {
+    const otros: [string, Error][] = [
+      ["sin código", new Error("S3 no responde")],
+      ["otro código", conCodigo("almacen-caido")],
+      ["el código en el mensaje", new Error("anclas-excedidas")],
+      ["código en mayúsculas", conCodigo("ANCLAS-EXCEDIDAS")],
+      ["código no texto", conCodigo(1)],
+    ];
+    for (const [caso, original] of otros) {
+      const { fuente, estado } = fuenteDe([objeto(1, HUELLA_A)]);
+      estado.fallarAlListar = original;
+      const error = await rechazo(leerAnclajes(fuente));
+      expect(error, caso).toBeInstanceOf(AnclajesNoDisponibles);
+      expect((error as AnclajesNoDisponibles).causa, caso).toBe("almacen");
+      expect((error as AnclajesNoDisponibles).cause, caso).toBe(original);
+    }
+  });
+
+  it("REQ-PLA-003: un leer que lanza el error con código anclas-excedidas sigue siendo una falla del almacén (el tope es del listado)", async () => {
+    const { fuente, estado } = fuenteDe([objeto(1, HUELLA_A)]);
+    estado.fallarAlLeer = conCodigo("anclas-excedidas");
+    expect(await rechazo(leerAnclajes(fuente))).toMatchObject({ causa: "almacen" });
+  });
+});
+
 describe("anclajesAlDia: después del recorrido (ADR 0021, punto 3)", () => {
   const lectura = (ultimaModificacion: Date | null, anclajes: Anclaje[] = [{ secuencia: 1, huella: HUELLA_A }]) => ({
     anclajes,
