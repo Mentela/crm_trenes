@@ -17,6 +17,8 @@ import {
   ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
   ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS,
   conciliarFotosPendientes,
+  ESPERA_DEL_CANDADO_DE_LA_LINEA_MS,
+  REINTENTOS_DE_UNA_FOTO_OCUPADA,
 } from "./conciliacionDeFotos.ts";
 
 const INICIO = "2027-03-10T12:00:00-03:00";
@@ -815,6 +817,160 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     expect(resultado.pendientes).not.toContain(antes.id);
     expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
     expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+  });
+
+  /** Toma el candado de Belgrano de la otra empresa en una transacción aparte; `soltar` la cierra. */
+  async function tomarElCandadoDeBelgrano() {
+    let soltar: () => void = () => {};
+    const suelto = new Promise<void>((resolver) => {
+      soltar = resolver;
+    });
+    let tomado: () => void = () => {};
+    const candadoTomado = new Promise<void>((resolver) => {
+      tomado = resolver;
+    });
+    const transaccion = entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      tomado();
+      await suelto;
+    });
+    await candadoTomado;
+    return {
+      soltar: async () => {
+        soltar();
+        await transaccion;
+      },
+    };
+  }
+
+  it("REQ-BIE-005 (T1-300): con el candado de la línea tomado por otra transacción que lo suelta pasado un segundo, la corrida espera el candado en el reintento y deja la foto guardada, no en pendientes", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-un-segundo", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 244 },
+    });
+    const candado = await tomarElCandadoDeBelgrano();
+    const corrida = conciliar();
+    // Se suelta pasado un segundo desde que la corrida consultó el almacén por la foto: más que cualquier espera corta
+    // entre rondas, menos que `ESPERA_DEL_CANDADO_DE_LA_LINEA_MS`.
+    while (!consultadas.includes(antes.clave)) await new Promise((r) => setTimeout(r, 5));
+    expect(ESPERA_DEL_CANDADO_DE_LA_LINEA_MS).toBeGreaterThan(1_500);
+    await new Promise((r) => setTimeout(r, 1_000));
+    await candado.soltar();
+    const resultado = await corrida;
+    expect(resultado.guardadas).toContain(antes.id);
+    expect(resultado.pendientes).not.toContain(antes.id);
+    const consultado = await delReal().consultar(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+    expect(await ampliaciones(observacionId)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005 (T1-300): con el candado de la línea retenido más que el lock_timeout, la foto se reintenta una sola vez, queda en pendientes y la corrida sigue con las demás y termina sin error", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-retenido", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 246 },
+    });
+    // De la concesionaria: otro candado, que nadie tiene.
+    const otraLinea = await pendiente("candado-de-otra-empresa", "cortada");
+    expect(REINTENTOS_DE_UNA_FOTO_OCUPADA).toBe(1);
+    const candado = await tomarElCandadoDeBelgrano();
+    const avisos: unknown[][] = [];
+    const desde = Date.now();
+    let resultado: Awaited<ReturnType<typeof conciliar>>;
+    try {
+      resultado = await conciliar(undefined, { warn: (...a) => avisos.push(a) });
+    } finally {
+      await candado.soltar();
+    }
+    // Esperó el candado (no se rindió en una espera corta) y el reintento vencido es uno solo.
+    expect(Date.now() - desde).toBeGreaterThanOrEqual(ESPERA_DEL_CANDADO_DE_LA_LINEA_MS);
+    const deLaFoto = avisos.filter((a) => JSON.stringify(a).includes(antes.id));
+    expect(deLaFoto).toHaveLength(1);
+    expect(JSON.stringify(deLaFoto[0])).toContain('"reintentos":1');
+    expect(resultado.pendientes).toContain(antes.id);
+    expect([...resultado.guardadas, ...resultado.fallidas]).not.toContain(antes.id);
+    expect(resultado.guardadas).toContain(otraLinea.foto.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005 (T1-300): con un almacén que no responde, el candado de la línea queda libre mientras se espera (otra transacción lo consigue) y la foto sigue pendiente", async () => {
+    const { observacionId, foto: antes } = await pendiente("almacen-colgado", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 248 },
+    });
+    let responder: () => void = () => {};
+    const respuesta = new Promise<void>((resolver) => {
+      responder = resolver;
+    });
+    let colgado: () => void = () => {};
+    const consultando = new Promise<void>((resolver) => {
+      colgado = resolver;
+    });
+    const corrida = conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacenDeLaConciliacion(),
+        async consultar(clave) {
+          if (clave === antes.clave) {
+            colgado();
+            await respuesta;
+            throw new Error("El S3 no respondió");
+          }
+          return delReal().consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+    });
+    try {
+      await consultando;
+      // Con la consulta al almacén colgada, el candado de la línea de la foto se consigue enseguida.
+      await entorno.dbAdmin.transaction().execute(async (trx) => {
+        await sql`select set_config('lock_timeout', '200ms', true)`.execute(trx);
+        await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+          trx,
+        );
+      });
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    } finally {
+      responder();
+    }
+    const resultado = await corrida;
+    expect(resultado.pendientes).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005 (T1-300): un error inesperado en una foto (no del almacén) no corta la corrida: la foto sigue pendiente, va al log y la corrida sigue con las demás y termina", async () => {
+    const rota = await pendiente("error-inesperado", "cortada");
+    const sana = await pendiente("despues-del-error", "cortada");
+    const avisos: unknown[][] = [];
+    const almacen = almacenDeLaConciliacion();
+    const resultado = await conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        consultar: async (clave) => {
+          const consultado = await almacen.consultar(clave);
+          // Un objeto que rompe el cálculo de la retención: el error no es del almacén ni `ErrorDeDominio`.
+          return clave === rota.foto.clave && consultado
+            ? { ...consultado, modificadoEn: new Date(Number.NaN) }
+            : consultado;
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => avisos.push(a) },
+    });
+    expect(resultado.pendientes).toContain(rota.foto.id);
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(rota.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(rota.observacionId)).toEqual([]);
+    const aviso = avisos.find((a) => JSON.stringify(a).includes(rota.foto.id));
+    expect(aviso).toBeDefined();
+    expect(JSON.stringify(avisos)).not.toContain(Buffer.from(rota.contenido).toString("base64"));
   });
 });
 
