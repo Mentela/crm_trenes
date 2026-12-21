@@ -3,7 +3,7 @@ id: T1-357
 titulo: Archivos: pasar el tope de versiones de versionesDe lanza un error con código propio, distinguible de una falla del almacén
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-315, T1-354]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -35,3 +35,9 @@ Seguimiento de la revisión de la PR #386 (T1-354, 2026-12-18). `versionesDe` (`
 - Creada el 2026-12-18 por [T1-355](T1-355-plan-seguimientos-de-las-pr-375-a-389.md). Humana, como T1-325: afecta una alerta con efecto legal (ADR 0017).
 - **Bloqueada hasta integrar T1-354 (PR #386).** Se desbloquea al integrar la #386: el plan siguiente suma T1-354 a `depende` y la pasa a `lista` (recordatorio en `plan/handoff-cierre.md`, sección e). Al tomarla, verificar en `desarrollo` el nombre `DEMASIADAS_VERSIONES` y dónde lo compara bienes: las citas de `conciliacionDePdfsDelActa.ts` son de la rama `tarea/T1-354` y pueden cambiar antes de integrarse.
 - Depende de [T1-315](T1-315-archivos-versionesde-mide-la-lectura-de-retenciones-y-la-acota.md), que puso el tope. El cambio de plataforma no necesita T1-354 (PR #386, abierta, la que empieza a reconocer el error desde bienes por el texto), pero conviene tomarla después de su integración para que el segundo paso en bienes tenga sobre qué ajustarse. T1-354 no está en `depende` porque su archivo todavía no existe en `desarrollo` y `herramientas/tareas.mjs` rechaza una dependencia inexistente.
+- **Hecha el 2026-12-21.** Plan: test rojo en `src/almacen.test.ts` → error marcado en `src/almacen.ts` → SPEC.md.
+  - `versionesDe` lanza al pasar el tope un `Error` común con `codigo: CODIGO_DE_VERSIONES_EXCEDIDAS` (`"versiones-excedidas"`), y `esErrorDeVersionesExcedidas` lo reconoce (rechaza un `ErrorDeDominio` con el mismo código). Ambos salen por `@crm/archivos` (`src/index.ts` reexporta `almacen.ts`). Tipo `ErrorDeVersionesExcedidas`.
+  - **Patrón de T1-325** (integrada): mismo campo `codigo`, misma forma de la función (`esErrorDe…`, `Error` y no `ErrorDeDominio`), constante `CODIGO_DE_…_EXCEDIDAS`. No se mezcla con `TopeDePaginasExcedido`/`anclas-excedidas`: `versionesDe` no pasa `maximoDePaginas` a `paginasDeVersiones`, y un test fija que un error con `anclas-excedidas` no se reconoce como de versiones.
+  - El tope, el corte sin pedir la página siguiente y el texto del mensaje (clave, bucket y tope) no cambian; ningún assert existente se tocó. Tests nuevos `REQ-BIE-006 … (T1-357)`: código y reconocimiento al pasar el tope; un 503 de S3 y un bucket inexistente salen sin el código; la función reconoce la marca y nada más.
+  - Verificación: `pnpm verificar` en verde (479 archivos, 5306 tests; límites y trazabilidad ok). REQ-BIE-006 ya estaba en `Estado: hecho`. No se agrega ejemplo a `docs/arquitectura.md`: el patrón ya lo introdujo T1-325.
+  - **Para otra tarea de `modulos/bienes`** (no tocado acá): en `desarrollo`, `modulos/bienes/src/aplicacion/conciliacionDePdfsDelActa.ts` define `DEMASIADAS_VERSIONES = /tiene más de \d+ versiones y marcas de borrado/` (`:178`) y lo compara con `error.message` (`:295`). Sigue funcionando porque el texto no cambió, pero debe pasar a `esErrorDeVersionesExcedidas` de `@crm/archivos` (y actualizar el comentario de `:174`, que dice «un `Error` sin código»). Puede ir en T1-356 si se toma después.
