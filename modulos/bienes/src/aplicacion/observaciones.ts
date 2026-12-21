@@ -58,6 +58,7 @@ import {
   prepararFotos,
   subirFotos,
 } from "./fotos.ts";
+import { rechazoPorElLimiteDeCargas } from "./limiteDeCargasDeFotos.ts";
 
 /** Una foto de la observación, con quién la cargó y cuándo. */
 export type FotoGuardada = FotoDeObservacion & { id: string; registradaPor: string; registradaEn: string };
@@ -378,7 +379,7 @@ export async function registrarObservacion(
   const fotosPedidas = pedidas ?? [];
   const almacen = fotosPedidas.length > 0 ? almacenDeFotos(deps) : undefined;
   const preparadas = prepararFotos(deps, fotosPedidas, MAXIMO_DE_FOTOS_POR_PEDIDO);
-  const { observacion, cargas } = await enTransaccion(deps.db, async (trx) => {
+  const resultado = await enTransaccion(deps.db, async (trx) => {
     const bien = await bienAutorizado(trx, usuario, "escribir", bienId, { bloquear: true });
     const empresa = exigirEmpresaDelUsuario(usuario, bien);
     await exigirObservable(trx, bien);
@@ -387,6 +388,10 @@ export async function registrarObservacion(
       await observacionesDelBien(trx, empresa, bien.id),
       deps.maximoDeObservacionesPorBien ?? MAXIMO_DE_OBSERVACIONES_POR_BIEN,
     );
+    // T1-273: ya autorizado, el límite de cargas de fotos del usuario. Pasado el tope no se registra nada: la
+    // transacción se confirma solo con la auditoría del rechazo y el 429 se lanza después.
+    const rechazo = await rechazoPorElLimiteDeCargas(trx, deps, usuario, fotosPedidas.length, ahora, { bienId });
+    if (rechazo) return { rechazo };
     const datos = validarObservacion({ ...pedido, fotos: preparadas.entradas }, ahora, preparadas.errores);
     exigirHuellasDelCliente(preparadas.noCoinciden);
     const id = nuevoId("obs");
@@ -419,6 +424,8 @@ export async function registrarObservacion(
     });
     return { observacion, cargas };
   });
+  if ("rechazo" in resultado) throw resultado.rechazo;
+  const { observacion, cargas } = resultado;
   if (!almacen || cargas.length === 0) return observacion;
   let subidas: Awaited<ReturnType<typeof subirFotos>>;
   try {
@@ -547,8 +554,13 @@ export async function agregarFotos(
   const almacen = almacenDeFotos(deps);
   const ahora = ahoraDe(deps);
   const preparadas = prepararFotos(deps, entrada.fotos, MAXIMO_DE_FOTOS_POR_PEDIDO);
-  const cargas = await enTransaccion(deps.db, async (trx) => {
+  const resultado = await enTransaccion(deps.db, async (trx) => {
     const anterior = await observacionParaFotos(trx, usuario, id);
+    // T1-273: ya autorizado, el límite de cargas de fotos del usuario; cuentan también las que se reintentan (T1-204).
+    const rechazo = await rechazoPorElLimiteDeCargas(trx, deps, usuario, entrada.fotos.length, ahora, {
+      observacionId: id,
+    });
+    if (rechazo) return { rechazo };
     const pendientes = await pendientesConHuella(
       trx,
       id,
@@ -584,10 +596,14 @@ export async function agregarFotos(
     }
     const reusadas = await reintentarIntenciones(trx, usuario, id, preparadas.archivos, reintentos, ahora);
     // En el orden del pedido.
-    return preparadas.archivos.flatMap((archivo) =>
-      [...nuevas, ...reusadas].filter((c) => archivo !== null && c.huella === archivo.huella),
-    );
+    return {
+      cargas: preparadas.archivos.flatMap((archivo) =>
+        [...nuevas, ...reusadas].filter((c) => archivo !== null && c.huella === archivo.huella),
+      ),
+    };
   });
+  if ("rechazo" in resultado) throw resultado.rechazo;
+  const { cargas } = resultado;
   return completarCarga(deps, usuario, id, cargas, await subirFotos(almacen, cargas));
 }
 
