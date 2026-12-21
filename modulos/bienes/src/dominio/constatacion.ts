@@ -37,7 +37,8 @@ export type EntradaDeConstatacion = {
 
 /**
  * Las fechas contra las que se mide la del acta de constatación: la del reclamo que respalda y la del Acta de TdP de la
- * línea de base (`fechaDelActa` del inventario inicial congelado), `null` si todavía no hay inventario inicial.
+ * línea del reclamo (`fechaDelActa` del inventario inicial congelado de esa línea, esté o no el bien en él; T1-318),
+ * `null` si la línea todavía no tiene inventario inicial.
  */
 export type LimitesDeLaConstatacion = { fechaDelReclamo: string; fechaDeLaTdp: string | null };
 

@@ -61,6 +61,7 @@ import {
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
+import { fechaDeLaTdpDeLaLinea } from "./inventarioInicial.ts";
 import {
   type ComunicacionDeLaConstatacion,
   esCandadoVencido,
@@ -108,10 +109,14 @@ async function reclamoParaEscribir(db: Db | Trx, usuario: Usuario, id: string, b
 
 const FALTA_EN_EL_ACTA = "Falta lo que figura en el acta de constatación o su PDF (contrato 9.6.7)";
 
-/** Contra qué fechas se mide la del acta (T1-253): la del reclamo y la del Acta de TdP de su línea de base, si la hay. */
-const limitesDe = (reclamo: Reclamo): LimitesDeLaConstatacion => ({
+/**
+ * Contra qué fechas se mide la del acta (T1-253): la del reclamo y la del Acta de TdP de la línea del reclamo, si la hay.
+ * Contrato 9.6.7 y 5.4.2 (T1-318): el límite es el Acta de TdP de la línea del reclamo, esté o no el bien en el
+ * inventario inicial; la línea de base del bien (`evaluacion`) sigue decidiendo solo la calificación del escudo.
+ */
+const limitesDe = async (db: Db | Trx, reclamo: Reclamo): Promise<LimitesDeLaConstatacion> => ({
   fechaDelReclamo: reclamo.fecha,
-  fechaDeLaTdp: reclamo.evaluacion.fechaDelActa,
+  fechaDeLaTdp: await fechaDeLaTdpDeLaLinea(db, reclamo.empresaId, reclamo.linea),
 });
 
 /** Contrato 9.6.7: la constatación y su acta no se editan ni se borran, como el estado constatado del alta. */
@@ -285,8 +290,9 @@ export async function adjuntarActaDeConstatacion(
   // Los candados se toman recién después de la empresa y el permiso: un pedido sin permiso no espera ni bloquea a nadie.
   const reclamo = await reclamoParaEscribir(deps.db, usuario, reclamoId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.archivo, "archivo");
-  // Contrato 9.6.7 y 5.4.2 (T1-253): el acta no es anterior al reclamo ni al Acta de TdP de su línea de base, si la hay.
-  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)), limitesDe(reclamo));
+  // Contrato 9.6.7 y 5.4.2 (T1-253 y T1-318): el acta no es anterior al reclamo ni al Acta de TdP de su línea, si la hay.
+  const limites = await limitesDe(deps.db, reclamo);
+  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)), limites);
   const faltas = [...errores, ...erroresDelPdf];
   if (faltas.length > 0 || !pdf || !datos) {
     throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, faltas);
@@ -305,8 +311,9 @@ export async function adjuntarActaDeConstatacion(
       // Contrato 9.6.7: una sola acta por reclamo, comprobada con la fila tomada hasta guardar (T1-252).
       const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
       if (actual.constatacion) throw yaAdjunta(reclamoId);
-      // T1-253: de nuevo con la fila tomada, por si cambió el bien (y con él la TdP) o se congeló el inventario inicial.
-      const falta = faltaPorFechaAnterior(datos.fechaDeConstatacion, limitesDe(actual));
+      // Contrato 9.6.7 y 5.4.2 (T1-253 y T1-318): de nuevo con la fila tomada, por si cambió el bien (y con él la línea
+      // del reclamo y su TdP) o se congeló el inventario inicial de la línea.
+      const falta = faltaPorFechaAnterior(datos.fechaDeConstatacion, await limitesDe(trx, actual));
       if (falta) throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, [falta]);
       await candadoDeLaHuella(trx, actual.empresaId, pdf.huella);
       await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
