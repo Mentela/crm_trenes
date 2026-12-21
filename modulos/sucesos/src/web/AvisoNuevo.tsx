@@ -359,8 +359,6 @@ function FormularioDelAviso({
     }
     setEnviando(informar ? "informar" : "registrar");
     const cuerpo = cuerpoDelAviso(datos);
-    // El primer envío de esta alta: si ya falló antes, se sigue midiendo desde aquel.
-    const inicio = sinConfirmar?.inicio ?? monotonico();
     // T1-327: un alta anterior falló sin respuesta y puede haber llegado. Antes de reenviar, se busca: si está, se
     // muestra sin reenviarla; si la búsqueda también falla, no se reenvía (se duplicaría el suceso y su número).
     if (sinConfirmar) {
@@ -394,6 +392,10 @@ function FormularioDelAviso({
     } else {
       setProblema(null);
     }
+    // El primer envío de ESTE cuerpo: si es el mismo que ya falló, se sigue midiendo desde aquel; si el formulario
+    // cambió, el cuerpo nuevo se envía recién ahora y su ventana de verificación arranca acá (no antes, o coincidiría
+    // un alta idéntica registrada entre los dos envíos).
+    const inicio = sinConfirmar && mismoCuerpo(cuerpo, sinConfirmar.cuerpo) ? sinConfirmar.inicio : monotonico();
     const r = await registrarAviso(cuerpo, cliente);
     if (!r.ok) {
       setFase("");

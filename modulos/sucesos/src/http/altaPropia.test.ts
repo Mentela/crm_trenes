@@ -204,6 +204,35 @@ describe("verificación del alta propia (T1-327)", () => {
     expect((await verificar(usuario, aviso(), 24 * 60 * UN_MINUTO)).statusCode).toBe(200);
   });
 
+  it("REQ-SUC-001: un km, una cantidad de víctimas o unos metros de vía que no entran en su columna son un 400 y no un 500, en el alta y en la verificación", async () => {
+    const usuario = concesionarioDe("emp-verif-topes");
+    const victimas = { fatales: 0, heridosGraves: 0, heridosLeves: 0 };
+    const fueraDeRango: [string, Record<string, unknown>][] = [
+      ["km", { km: 1e7 }],
+      ["km apenas por encima de numeric(9, 3)", { km: 999_999.9995 }],
+      ["fatales", { victimas: { ...victimas, fatales: 3e9 } }],
+      ["heridosGraves", { victimas: { ...victimas, heridosGraves: 3e9 } }],
+      ["heridosLeves", { victimas: { ...victimas, heridosLeves: 3e9 } }],
+      ["danosViaM", { danosViaM: 1e9 }],
+      ["danosViaM negativo", { danosViaM: -1 }],
+    ];
+    for (const [caso, cambios] of fueraDeRango) {
+      const verificacion = await verificar(usuario, aviso(cambios));
+      expect(verificacion.statusCode, `verificación con ${caso}: ${verificacion.body}`).toBe(400);
+      const nueva = await pedir(usuario, "POST", "/sucesos", aviso(cambios));
+      expect(nueva.statusCode, `alta con ${caso}: ${nueva.body}`).toBe(400);
+    }
+    // En el borde, entra: se registra y la verificación lo encuentra.
+    const enElBorde = avisoCompleto({
+      km: 999_999.999,
+      gravedad: "accidente_grave",
+      victimas: { fatales: 2_147_483_647, heridosGraves: 0, heridosLeves: 0 },
+      danosViaM: 99_999_999.9,
+    });
+    const creado = await alta(usuario, enElBorde);
+    expect(await idsDe(usuario, enElBorde)).toEqual([creado.id]);
+  });
+
   it("REQ-SUC-001: un alta que el alta rechazaría (sin clasificación válida) no se encuentra: nunca pudo registrarse", async () => {
     const usuario = concesionarioDe("emp-verif-invalida");
     const respuesta = await verificar(usuario, aviso({ clase: "accidente", gravedad: "incidente" }));

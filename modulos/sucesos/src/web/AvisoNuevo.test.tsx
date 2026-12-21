@@ -1182,6 +1182,35 @@ describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-3
     ]);
   });
 
+  it("REQ-SUC-001: si el reenvío de un formulario cambiado también falla, la próxima verificación mide desde ese reenvío y no desde el primer envío del cuerpo viejo", async () => {
+    const usuario = userEvent.setup();
+    let ahora = 1_000;
+    let verificaciones = 0;
+    const { pedidos } = abrirConMonotonico(
+      conAltas([() => json({}, 503)], () => {
+        // La primera verificación tarda: el reenvío del cuerpo cambiado sale recién a los 70 s.
+        if (++verificaciones === 1) ahora = 70_000;
+        return json({ sucesos: [] });
+      }),
+      () => ahora,
+    );
+    await altaSinConfirmar(usuario);
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2410");
+    ahora = 61_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const verificar = await screen.findByRole("button", { name: "Verificar y reenviar" });
+    await waitFor(() => expect(verificar.getAttribute("aria-busy")).toBeNull());
+    ahora = 121_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+    const [primera, segunda] = pedidos.filter(esVerificacion).map(cuerpoDe);
+    expect(primera?.transcurridoMs).toBe(60_000);
+    // La segunda busca el cuerpo nuevo y su ventana arranca en el reenvío (70 s), no en el primer envío (1 s).
+    expect(((segunda?.alta ?? {}) as { tren?: string }).tren).toBe("2410");
+    expect(segunda?.transcurridoMs).toBe(51_000);
+  });
+
   it("REQ-SUC-001: si el alta estaba y el formulario cambió después de la falla, muestra la encontrada y avisa que esos cambios no se guardaron, con enlace para editarla", async () => {
     const usuario = userEvent.setup();
     const { pedidos } = abrir(

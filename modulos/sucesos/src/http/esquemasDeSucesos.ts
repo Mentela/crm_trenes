@@ -34,15 +34,23 @@ const booleanoONulo = { type: ["boolean", "null"] } as const;
 const DATOS = DATOS_MINIMOS.map((d) => d.id);
 const ESTADOS = ["registrado", "informado", "normalizado", "en_investigacion", "cerrado"] as const;
 
+/**
+ * Topes de las columnas de `sucesos.sucesos` (0002-suceso.sql): un valor que no entra tiene que ser un 400 del esquema y
+ * no un 500 de PostgreSQL («numeric field overflow», «integer out of range») al guardarlo o al compararlo.
+ */
+const KM_MAXIMO = 999_999.999; // numeric(9, 3)
+const CANTIDAD_MAXIMA = 2_147_483_647; // integer
+const DANOS_VIA_M_MAXIMO = 99_999_999.9; // numeric(9, 1)
+
 const victimas = {
   type: "object",
   required: ["fatales", "heridosGraves", "heridosLeves"],
   additionalProperties: false,
   description: "Cantidades, nunca identidades (SO-001 III.1.3)",
   properties: {
-    fatales: { type: "integer", minimum: 0 },
-    heridosGraves: { type: "integer", minimum: 0 },
-    heridosLeves: { type: "integer", minimum: 0 },
+    fatales: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
+    heridosGraves: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
+    heridosLeves: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
   },
 } as const;
 
@@ -118,7 +126,7 @@ const noAplica = {
 const datosDeSuceso = {
   linea: codigo,
   ramal: { type: ["string", "null"], pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 },
-  km: { type: ["number", "null"] },
+  km: { type: ["number", "null"], maximum: KM_MAXIMO },
   horaSuceso: { ...instante, type: ["string", "null"] },
   horaConocimiento: { ...instante, type: ["string", "null"], description: "Cuándo lo supo el centro de control" },
   clase: { type: "string", enum: ["accidente", "incidente"] },
@@ -138,7 +146,12 @@ const datosDeSuceso = {
   origen: textoONulo(200),
   destino: textoONulo(200),
   magnitud,
-  danosViaM: { type: ["number", "null"], minimum: 0, description: "Metros de vía dañada (dato 8)" },
+  danosViaM: {
+    type: ["number", "null"],
+    minimum: 0,
+    maximum: DANOS_VIA_M_MAXIMO,
+    description: "Metros de vía dañada (dato 8)",
+  },
   clima: textoONulo(200),
   accesoVehicular: booleanoONulo,
   otrosDatos: textoONulo(4000),
@@ -298,7 +311,7 @@ export const altaPorVerificar = {
       properties: {
         ...datosDeSuceso,
         ramal: codigo,
-        km: { type: "number", minimum: 0 },
+        km: { type: "number", minimum: 0, maximum: KM_MAXIMO },
         // Con formato: la consulta compara instantes en la base y un texto que no lo es tiene que ser un 400, no un 500.
         horaSuceso: { ...instante, format: "date-time" },
         horaConocimiento: { ...instante, format: "date-time" },
