@@ -343,7 +343,8 @@ export async function listarAvisos(
  * Los datos personales reservados del suceso (Ley 25.326): nombre, documento y legajo de las personas del suceso y de
  * los agentes con pedido de informe. Solo para comparar con el texto que sale: nunca se devuelven ni se auditan.
  */
-async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | null)[]> {
+/** Los datos personales reservados del suceso que ningún texto saliente lleva (Ley 25.326; también T1-172). */
+export async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | null)[]> {
   const personas = await trx
     .selectFrom("sucesos.personas_del_suceso")
     .select(["nombre", "documento", "legajo", "contacto", "domicilio"])
@@ -362,16 +363,18 @@ async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | nu
 
 /** SO-001 IV.3.1.4: los datos de terceros y empleados lesionados no salen a quien no es autoridad. */
 export async function exigirSinDatosReservados(trx: Trx, sucesoId: string, texto: string) {
-  if (contieneDatosReservados(texto, await datosReservados(trx, sucesoId))) {
-    throw new ErrorDeDominio({
-      codigo: "datos-reservados",
-      titulo: "El texto lleva datos personales reservados",
-      detalle:
-        "Los datos de terceros, víctimas y personal (Ley 25.326) solo se dan a funcionarios públicos o representantes autorizados: sacalos del texto",
-      errores: [{ campo: "texto", mensaje: "Contiene un nombre, documento, legajo o contacto reservado del suceso" }],
-    });
-  }
+  if (contieneDatosReservados(texto, await datosReservados(trx, sucesoId))) throw textoConDatosReservados();
 }
+
+/** 422: el texto lleva un dato personal reservado del suceso (Ley 25.326; SO-001 IV.3.1.4). */
+export const textoConDatosReservados = () =>
+  new ErrorDeDominio({
+    codigo: "datos-reservados",
+    titulo: "El texto lleva datos personales reservados",
+    detalle:
+      "Los datos de terceros, víctimas y personal (Ley 25.326) solo se dan a funcionarios públicos o representantes autorizados: sacalos del texto",
+    errores: [{ campo: "texto", mensaje: "Contiene un nombre, documento, legajo o contacto reservado del suceso" }],
+  });
 
 const destinoDesconocido = (destino: string) =>
   new ErrorDeDominio({

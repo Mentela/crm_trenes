@@ -107,6 +107,11 @@ const relojDelTablero = {
     avisoDesde: { ...instante, description: "Desde cuándo está «por vencer»" },
     cumplidoEn: textoONulo,
     estado: { type: "string", enum: ESTADOS },
+    aValidarEn: {
+      ...textoONulo,
+      description:
+        "Estado `a_validar` (T1-172): la hora declarada de un envío retroactivo con constancia, a validar por otro usuario; ni cumplido ni vencido",
+    },
     exposicion,
   },
 } as const;
@@ -205,6 +210,11 @@ const relojAlCorte = {
     vence: instante,
     cumplidoEn: textoONulo,
     estado: { type: "string", enum: ESTADOS },
+    aValidarEn: {
+      ...textoONulo,
+      description:
+        "Estado `a_validar` (T1-172): la hora declarada de un envío retroactivo con constancia, a validar por otro usuario; ni cumplido ni vencido",
+    },
   },
 } as const;
 

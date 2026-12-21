@@ -18,6 +18,12 @@ export type RelojDelDetalle = {
   vence: string;
   cumplidoEn: string | null;
   descartadoEn: string | null;
+  /**
+   * T1-172 (contrato 24.3.1): la hora declarada de un envío retroactivo del hecho relevante, a validar por otro usuario.
+   * Con ella el reloj está «a validar», ni cumplido ni vencido, aunque traiga `cumplidoEn` (la hora del registro).
+   * Opcional: una API anterior no la manda.
+   */
+  aValidarEn?: string | null;
 };
 
 /** El suceso con sus relojes (`GET /api/sucesos/:id`). Nunca trae el conductor ni el jefe de tren (Ley 25.326). */
@@ -136,15 +142,19 @@ export const RELOJES: Record<string, { nombre: string; norma: string }> = {
 /** Nombre y norma de un tipo de reloj; uno que la pantalla no conoce se muestra con su clave. */
 export const textoDeReloj = (tipo: string) => RELOJES[tipo] ?? { nombre: tipo, norma: "Norma sin catalogar" };
 
-export type RelojOrdenado = RelojDelDetalle & { nombre: string; norma: string; estado: EstadoPlazo };
+/** El estado de @crm/ui más el «a validar» del hecho relevante (T1-172; contrato 24.3.1), que no corre con la hora. */
+export type EstadoDelRelojDelDetalle = EstadoPlazo | "a-validar";
 
-/** Lo más comprometido primero (DESIGN.md): vencido, por vencer, corriendo, cumplido tarde y cumplido. */
-const PRIORIDAD: Record<EstadoPlazo, number> = {
+export type RelojOrdenado = RelojDelDetalle & { nombre: string; norma: string; estado: EstadoDelRelojDelDetalle };
+
+/** Lo más comprometido primero (DESIGN.md): vencido, por vencer, corriendo, cumplido tarde, a validar y cumplido. */
+const PRIORIDAD: Record<EstadoDelRelojDelDetalle, number> = {
   vencido: 0,
   "por-vencer": 1,
   corriendo: 2,
   "cumplido-tarde": 3,
-  cumplido: 4,
+  "a-validar": 4,
+  cumplido: 5,
 };
 
 /** Los relojes vigentes en orden de urgencia (a igual estado, el que vence antes) y los descartados aparte. */
@@ -155,10 +165,17 @@ export function ordenarRelojes(
   const conEstado = relojes.map((r) => ({
     ...r,
     ...textoDeReloj(r.tipo),
-    estado: estadoDePlazo(
-      { inicio: new Date(r.inicio), vence: new Date(r.vence), cumplido: r.cumplidoEn ? new Date(r.cumplidoEn) : null },
-      ahora,
-    ).estado,
+    // Contrato 24.3.1: la hora declarada sin validar no es cumplido ni vencido (T1-172), aunque traiga `cumplidoEn`.
+    estado: r.aValidarEn
+      ? ("a-validar" as const)
+      : estadoDePlazo(
+          {
+            inicio: new Date(r.inicio),
+            vence: new Date(r.vence),
+            cumplido: r.cumplidoEn ? new Date(r.cumplidoEn) : null,
+          },
+          ahora,
+        ).estado,
   }));
   const vigentes = conEstado
     .filter((r) => !r.descartadoEn)

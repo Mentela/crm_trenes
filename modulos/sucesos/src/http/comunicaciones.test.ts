@@ -15,7 +15,10 @@ let entorno: Entorno;
 const HOY = "2027-07-08T12:00:00-03:00";
 const HORA_DEL_SUCESO = "2027-07-08T06:00:00-03:00";
 const CONOCIMIENTO = "2027-07-08T06:10:00-03:00";
-const ENVIO = "2027-07-08T11:30:00-03:00";
+// Dentro del margen de registro de 15 min (T1-172): un envío declarado 30 min antes de registrarlo es retroactivo y,
+// sin evidencia, ya no cumple el reloj a su hora (contrato 24.3.1). Los retroactivos los cubre
+// `constanciasDeComunicacion.test.ts`.
+const ENVIO = "2027-07-08T11:50:00-03:00";
 
 beforeAll(async () => {
   entorno = await prepararEntorno({ reloj: relojFijo(HOY) });

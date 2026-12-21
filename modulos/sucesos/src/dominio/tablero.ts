@@ -35,6 +35,11 @@ export type RelojGuardado = {
   vence: Date;
   cumplidoEn: Date | null;
   descartadoEn: Date | null;
+  /**
+   * La hora declarada de un envío retroactivo con la evidencia de cada destino, a validar por otro usuario (0029,
+   * T1-172; contrato 24.3.1); al corte, si ya lo estaba. Con ella el reloj no está cumplido ni vencido: «a validar».
+   */
+  aValidarEn?: Date | null;
 };
 
 export type RelojEvaluado = {
@@ -68,6 +73,8 @@ export function estadoDelRelojGuardado(r: RelojGuardado, en: Date): RelojEvaluad
   const aviso = avisoDesde(r);
   const vence = r.vence.getTime();
   const cumplido = r.cumplidoEn && r.cumplidoEn.getTime() <= t ? r.cumplidoEn.getTime() : null;
+  // Contrato 24.3.1: la hora declarada sin validar no da el reloj por cumplido en plazo ni por vencido; va aparte.
+  if (cumplido !== null && r.aValidarEn) return { estado: "a_validar", avisoDesde: aviso, retrasoMs: null };
   if (cumplido !== null) {
     return cumplido <= vence
       ? { estado: "cumplido", avisoDesde: aviso, retrasoMs: null }
@@ -95,11 +102,17 @@ export type SucesoAlCorte = {
 };
 
 /** Datos del informe de estado de situación: JSON plano, con los instantes como texto ISO 8601. */
+/**
+ * Cuántos relojes en cada estado. `a_validar` (T1-172) va solo si hay alguno: así un corte sin relojes a validar da
+ * los mismos datos (y la misma huella) que antes de existir ese estado.
+ */
+export type RelojesDelResumen = Record<Exclude<EstadoDelReloj, "a_validar">, number> & { a_validar?: number };
+
 export type DatosDelEstadoDeSituacion = {
   empresa: string;
   linea: string;
   corte: string;
-  resumen: { sucesos: number; relojes: Record<EstadoDelReloj, number> };
+  resumen: { sucesos: number; relojes: RelojesDelResumen };
   sucesos: {
     numero: string;
     horaSuceso: string;
@@ -116,9 +129,11 @@ export type DatosDelEstadoDeSituacion = {
       nombre: string;
       inicio: string;
       vence: string;
-      /** Solo si se cumplió hasta el corte. */
+      /** Solo si se cumplió hasta el corte; null también si está a validar. */
       cumplidoEn: string | null;
       estado: EstadoDelReloj;
+      /** La hora declarada del envío si está a validar (T1-172); ausente en los demás y en los informes anteriores. */
+      aValidarEn?: string | null;
     }[];
   }[];
 };
@@ -129,7 +144,13 @@ const SIN_RELOJES: Record<EstadoDelReloj, number> = {
   vencido: 0,
   cumplido: 0,
   cumplido_tarde: 0,
+  a_validar: 0,
 };
+
+function resumenSinCeroAValidar(r: Record<EstadoDelReloj, number>): RelojesDelResumen {
+  const { a_validar, ...demas } = r;
+  return a_validar > 0 ? { ...demas, a_validar } : demas;
+}
 
 /** Por código de carácter, sin la colación del entorno (Intl): el informe sale igual en cualquier máquina. */
 const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -166,6 +187,7 @@ export function estadoDeSituacion(entrada: {
             vence: r.vence.toISOString(),
             cumplidoEn: cumplido && r.cumplidoEn ? r.cumplidoEn.toISOString() : null,
             estado: evaluado.estado,
+            ...(evaluado.estado === "a_validar" && r.aValidarEn ? { aValidarEn: r.aValidarEn.toISOString() } : {}),
           },
         ];
       })
@@ -196,7 +218,7 @@ export function estadoDeSituacion(entrada: {
     empresa: entrada.empresa,
     linea: entrada.linea,
     corte: corte.toISOString(),
-    resumen: { sucesos: sucesos.length, relojes: resumen },
+    resumen: { sucesos: sucesos.length, relojes: resumenSinCeroAValidar(resumen) },
     sucesos,
   };
 }

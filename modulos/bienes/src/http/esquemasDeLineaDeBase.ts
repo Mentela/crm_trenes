@@ -694,7 +694,11 @@ const erroresDeLosPasosDeLaConstatacion = {
 export const erroresDeLaConstatacion = {
   ...erroresDeCargaDePdf,
   ...erroresDeLosPasosDeLaConstatacion,
-  409: problema("Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo: no se sube nada"),
+  409: problema(
+    "Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo (`conflicto`), u otro pedido tiene tomado el " +
+      "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252): no se " +
+      "sube nada; volvé a intentarlo",
+  ),
   422: problema(
     "Falta el estado que figura en el acta, quién constató, la fecha o el PDF (`constatacion-incompleta`, todas en " +
       "`errores`), o el reclamo ya tiene su acta (`reclamo-inmutable`)",
@@ -706,6 +710,10 @@ export const erroresDeLaConfirmacion = {
   403: problema(
     "Ningún rol permite escribir (la CNRT es de solo lectura), o confirma quien cargó el acta " +
       "(`separacion-de-funciones`): no cambia nada",
+  ),
+  409: problema(
+    "Otro pedido tiene tomado el reclamo desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, " +
+      "T1-307): no cambia nada; volvé a intentarlo",
   ),
   422: problema("El reclamo no tiene acta (`constatacion-sin-acta`) o ya está confirmada (`reclamo-inmutable`)"),
 } as const;
@@ -720,6 +728,10 @@ export const erroresDelCambioDeLaConstatacion = {
 export const erroresDeLaComunicacionDeLaConstatacion = {
   ...erroresDeCargaDePdf,
   ...erroresDeLosPasosDeLaConstatacion,
+  409: problema(
+    "Otro pedido tiene tomado el reclamo desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, " +
+      "T1-252): no se sube nada; volvé a intentarlo",
+  ),
   422: problema(
     "Falta el medio, los destinatarios, la fecha o la constancia de envío (`comunicacion-incompleta`), o el reclamo no " +
       "tiene el acta de constatación (`constatacion-sin-acta`)",
@@ -731,7 +743,10 @@ export const erroresDeEscrituraDeReclamos = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite escribir"),
   404: problema("El reclamo, su bien o el bien nuevo están fuera del alcance del usuario"),
-  409: problema("Otra persona cambió el reclamo: volvé a cargarlo"),
+  409: problema(
+    "Otra persona cambió el reclamo: volvé a cargarlo; o, en un cambio, otro pedido tiene tomado el reclamo desde hace " +
+      "más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-307): no cambia nada; volvé a intentarlo",
+  ),
   422: problema(
     "Falta la fecha (no futura), la referencia de la AC o qué reclama, o el estado constatado no es de la escala " +
       "(`reclamo-invalido`, todas en `errores`); en un cambio, la fecha, la referencia o el estado constatado, o el " +

@@ -20,6 +20,7 @@ import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 import { type DatosEstadoDeSituacionEmitido, type EstadoDelSuceso, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
+import { esMotivoAValidar } from "../dominio/comunicaciones.ts";
 import {
   ADVERTENCIA_DE_EXPOSICION,
   type ExposicionDeReferencia,
@@ -53,8 +54,14 @@ export type RelojDelTablero = {
   vence: string;
   /** Desde cuándo está «por vencer». */
   avisoDesde: string;
+  /** Null si no se cumplió o si está a validar. */
   cumplidoEn: string | null;
   estado: EstadoDelReloj;
+  /**
+   * La hora declarada de un envío retroactivo con constancia, a validar por otro usuario (T1-172; contrato 24.3.1):
+   * con ella el estado es `a_validar`, ni cumplido ni vencido. Null en los demás.
+   */
+  aValidarEn: string | null;
   /**
    * Si está vencido o se cumplió tarde y tiene multa propia: la multa de referencia en UP y en US$ con el escenario de
    * peaje (REQ-SUC-036). Nunca exigible; null en los demás.
@@ -125,6 +132,9 @@ function leerCursor(cursor: string): { orden: string; id: string } {
 }
 
 /** Vencimiento más próximo de los relojes que siguen corriendo (ni cumplidos ni descartados). */
+/** Sin corte, todo lo cargado: un instante que ninguna carga alcanza. */
+const SIN_CORTE = new Date("9999-12-31T00:00:00Z");
+
 const proximoVencimiento = sql<Date | null>`(
   select min(r.vence) from sucesos.relojes_del_suceso r
   where r.suceso_id = s.id and r.cumplido_en is null and r.descartado_en is null)`;
@@ -132,7 +142,11 @@ const proximoVencimiento = sql<Date | null>`(
 /**
  * Los relojes guardados de los sucesos. Con `cargadoHasta` (el corte del estado de situación; REQ-SUC-034), solo lo
  * cargado hasta ese instante: el reloj registrado hasta entonces, y su cumplimiento o su descarte si también se cargó
- * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga).
+ * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga). Un reloj
+ * con historial de cumplimientos (0028 y 0029, T1-172: una constancia cargada después no mueve el cumplimiento, pero puede dejarlo «a validar» si la hora
+ * declarada cae en plazo y la del registro no) toma el
+ * último cumplimiento registrado hasta el corte, así el estado a un corte anterior al cambio no cambia; está «a
+ * validar» al corte si ese último cumplimiento lo dejó a validar (0029).
  */
 async function relojesGuardados(
   db: Db,
@@ -153,6 +167,19 @@ async function relojesGuardados(
       "descartado_en",
       "cumplimiento_registrado_en",
       "descarte_registrado_en",
+      sql<boolean>`exists (
+        select 1 from sucesos.cumplimientos_de_reloj as h where h.reloj_id = sucesos.relojes_del_suceso.id)`.as(
+        "con_historial",
+      ),
+      sql<Date | null>`(
+        select h.cumplido_en from sucesos.cumplimientos_de_reloj as h
+         where h.reloj_id = sucesos.relojes_del_suceso.id and h.registrado_en <= ${cargadoHasta ?? SIN_CORTE}
+         order by h.secuencia desc limit 1)`.as("cumplido_al_corte"),
+      sql<string | null>`(
+        select h.motivo from sucesos.cumplimientos_de_reloj as h
+         where h.reloj_id = sucesos.relojes_del_suceso.id and h.registrado_en <= ${cargadoHasta ?? SIN_CORTE}
+         order by h.secuencia desc limit 1)`.as("motivo_al_corte"),
+      "a_validar_en",
     ])
     .where("suceso_id", "in", ids)
     // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
@@ -171,8 +198,15 @@ async function relojesGuardados(
       tipo: f.tipo,
       inicio: new Date(f.inicio),
       vence: new Date(f.vence),
-      cumplidoEn: cargado(f.cumplido_en, f.cumplimiento_registrado_en),
+      cumplidoEn:
+        cargadoHasta && f.con_historial && f.cumplido_al_corte
+          ? new Date(f.cumplido_al_corte)
+          : cargado(f.cumplido_en, f.cumplimiento_registrado_en),
       descartadoEn: cargado(f.descartado_en, f.descarte_registrado_en),
+      aValidarEn:
+        f.a_validar_en && (!cargadoHasta || (f.motivo_al_corte !== null && esMotivoAValidar(f.motivo_al_corte)))
+          ? new Date(f.a_validar_en)
+          : null,
     });
     porSuceso.set(f.suceso_id, lista);
   }
@@ -253,8 +287,9 @@ export async function tableroDeSucesos(
             inicio: iso(r.inicio),
             vence: iso(r.vence),
             avisoDesde: iso(evaluado.avisoDesde),
-            cumplidoEn: r.cumplidoEn ? iso(r.cumplidoEn) : null,
+            cumplidoEn: r.cumplidoEn && evaluado.estado !== "a_validar" ? iso(r.cumplidoEn) : null,
             estado: evaluado.estado,
+            aValidarEn: evaluado.estado === "a_validar" && r.aValidarEn ? iso(r.aValidarEn) : null,
             // Anexo IV 3: cambiar el escenario cambia los US$, nunca las UP.
             exposicion: exposicionDelRelojGuardado(r, ahora, elegido ?? escenarioPorOmision(f.linea)),
           },
