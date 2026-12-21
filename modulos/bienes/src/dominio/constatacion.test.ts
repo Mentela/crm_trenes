@@ -2,7 +2,7 @@
 // solo con el acta de constatación adjunta con su huella y confirmada por otra persona; el estado constatado que cuenta
 // es el que figura en el acta, cargado con ella.
 import { describe, expect, it } from "vitest";
-import { apoyoDeLaConstatacion, faltaPorFechaAnterior, validarConstatacion } from "./constatacion.ts";
+import { apoyoDeLaConstatacion, faltaPorFechaAnterior, tdpQueRige, validarConstatacion } from "./constatacion.ts";
 import { CITA_DEL_9_6_7, calificarReclamo } from "./lineaDeBase.ts";
 
 const lineaDeBase = {
@@ -189,5 +189,14 @@ describe("la fecha del acta de constatación frente al reclamo y al Acta de TdP 
     expect(
       faltaPorFechaAnterior("2027-05-31", { fechaDelReclamo: "2027-06-02T02:00:00Z", fechaDeLaTdp: "2027-03-10" }),
     ).not.toBeNull();
+  });
+
+  it("REQ-BIE-007: rige la TdP más tardía entre la de la línea del reclamo y la de la línea de base del bien; con una sola, esa; sin ninguna, ninguna (T1-318)", () => {
+    // Contrato 9.6.7 y 5.4.2: nunca se acepta un acta anterior a una TdP que aplique al bien.
+    expect(tdpQueRige("2027-03-07", "2027-03-10")).toBe("2027-03-10");
+    expect(tdpQueRige("2027-03-15", "2027-03-10")).toBe("2027-03-15");
+    expect(tdpQueRige(null, "2027-03-10")).toBe("2027-03-10");
+    expect(tdpQueRige("2027-03-07", null)).toBe("2027-03-07");
+    expect(tdpQueRige(null, null)).toBeNull();
   });
 });
