@@ -63,11 +63,15 @@ import {
 } from "./evidencias.ts";
 import {
   type ComunicacionDeLaConstatacion,
+  esCandadoVencido,
+  esperaDelCandado,
   exigirSobreElReclamo,
   type Reclamo,
+  reclamoOcupado,
   reclamoPorId,
   recursoDeReclamo,
   TIPO_DEL_RECLAMO,
+  tomarReclamoParaEscribir,
 } from "./reclamos.ts";
 
 /** Acciones con que se encadenan en la auditoría los pasos de la constatación. */
@@ -166,12 +170,6 @@ async function candadoDeLaHuella(trx: Trx, empresaId: string, huella: string): P
   );
 }
 
-/** T1-252: cuánto espera un pedido la fila del reclamo o el candado de la huella, si la composición no dice otra cosa. */
-export const ESPERA_DEL_CANDADO_MS = 5_000;
-
-const esCandadoVencido = (error: unknown) =>
-  typeof error === "object" && error !== null && (error as { code?: string }).code === "55P03";
-
 /**
  * T1-252: la transacción que sube dentro de los candados, con topes. Quien espera la fila del reclamo o el candado de
  * la huella lo hace hasta `esperaDelCandadoMs` (`lock_timeout` local de la transacción) y después responde 409
@@ -179,22 +177,15 @@ const esCandadoVencido = (error: unknown) =>
  * subida, a su vez, espera la respuesta del almacén hasta `subidaMs` (`subirPdf`).
  */
 async function enTransaccionConTopes<R>(deps: DependenciasDeBienes, trabajo: (trx: Trx) => Promise<R>): Promise<R> {
-  const espera = deps.plazosDeLasCargas?.esperaDelCandadoMs ?? ESPERA_DEL_CANDADO_MS;
+  const espera = esperaDelCandado(deps);
   try {
     return await enTransaccion(deps.db, async (trx) => {
-      await sql`select set_config('lock_timeout', ${`${Math.max(1, Math.trunc(espera))}ms`}, true)`.execute(trx);
+      await sql`select set_config('lock_timeout', ${`${espera}ms`}, true)`.execute(trx);
       return trabajo(trx);
     });
   } catch (error) {
     if (!esCandadoVencido(error)) throw error;
-    const ocupado = new ErrorDeDominio({
-      codigo: "reclamo-ocupado",
-      titulo: "Otro pedido está cargando en este reclamo",
-      estado: 409,
-      detalle: `Otro pedido tiene tomado el reclamo o la misma acta desde hace más de ${espera} ms: volvé a intentarlo`,
-    });
-    ocupado.cause = error;
-    throw ocupado;
+    throw reclamoOcupado(espera, error, "el reclamo o la misma acta");
   }
 }
 
@@ -401,16 +392,20 @@ async function guardarActa(
 /**
  * Confirma el escudo, en un paso propio, una persona distinta de quien cargó el acta de constatación (separación de
  * funciones; revisión de la PR #200): si confirma quien la cargó, 403 y no cambia nada. El reclamo de la empresa del
- * usuario y `exigir` escribir (404/403); sin acta, 422 `constatacion-sin-acta`; ya confirmada, 422 `reclamo-inmutable`.
- * La confirmación se encadena en la auditoría con la huella del acta.
+ * usuario y `exigir` escribir (404/403), antes de tomar la fila y otra vez con ella tomada; si la fila está tomada más que
+ * `esperaDelCandadoMs`, 409 `reclamo-ocupado` (T1-307); sin acta, 422 `constatacion-sin-acta`; ya confirmada, 422
+ * `reclamo-inmutable`. La confirmación se encadena en la auditoría con la huella del acta.
  */
 export async function confirmarConstatacion(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   reclamoId: string,
 ): Promise<Reclamo> {
+  // T1-307: se autoriza antes de tomar la fila, sin candado (404/403 sin esperar a nadie), y la fila se toma con el tope
+  // de espera (409 `reclamo-ocupado`) y autorizando otra vez sobre ella.
+  await reclamoParaEscribir(deps.db, usuario, reclamoId);
   return enTransaccion(deps.db, async (trx) => {
-    const reclamo = await reclamoParaEscribir(trx, usuario, reclamoId, true);
+    const reclamo = await tomarReclamoParaEscribir(trx, deps, usuario, reclamoId);
     const constatacion = reclamo.constatacion;
     if (!constatacion) throw sinActa(reclamoId);
     if (constatacion.confirmacion) {
