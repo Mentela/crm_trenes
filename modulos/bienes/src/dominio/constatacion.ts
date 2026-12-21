@@ -53,10 +53,12 @@ export type LimitesDeLaConstatacion = { fechaDelReclamo: string; fechaDeLaTdp: s
  * bien pasa a una línea con TdP posterior (aceptado por delegación el 2026-12-21; validar con el asesor).
  */
 export function tdpQueRige(deLaLineaDelReclamo: string | null, deLaLineaDeBase: string | null): string | null {
+  // AAAA-MM-DD ordena como fecha: la última del orden es la más tardía.
   const presentes = [deLaLineaDelReclamo, deLaLineaDeBase]
     .filter((fecha): fecha is string => fecha !== null)
-    .map((fecha) => aFechaArgentina(fecha) ?? fecha);
-  return presentes.length === 0 ? null : presentes.reduce((a, b) => (b > a ? b : a));
+    .map((fecha) => aFechaArgentina(fecha) ?? fecha)
+    .sort();
+  return presentes.at(-1) ?? null;
 }
 
 /**
