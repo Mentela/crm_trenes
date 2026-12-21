@@ -17,7 +17,7 @@ Cargar en el plan lo que dejaron las revisiones del 2026-12-21 de la #384 (T1-17
 
 - [`plan/handoff-cierre.md`](../handoff-cierre.md):
   - sección c, una subsección «Hooks de pre-commit»: `tests-que-no-se-aflojan` compara contra `HEAD` al cerrar un merge y traba el de `desarrollo` en la #234;
-  - sección e, los cuatro bajos de la #384 (incluida la cabecera de la migración 0029, que no se edita) y los seis de la #391.
+  - sección e, los cuatro bajos de la #384 (incluida la cabecera de la migración 0029, que no se edita), los seis de la #391 y el de la #399; la fila de `conciliacionDeFotos.ts:286-305` dice que la resuelve la #402 (T1-300), y el recordatorio de T1-358 queda resuelto.
 - [T1-365](T1-365-bienes-la-conciliacion-de-pdfs-reconoce-el-tope-de-versiones-por-su-codigo.md) nueva (`modulos/bienes`, humana, lista, depende de T1-357): la conciliación reconoce el tope de versiones por su código.
 - [T1-366](T1-366-web-e2e-la-api-falsa-atiende-la-verificacion-del-alta-propia.md) nueva (`apps/web`, automática, lista, depende de T1-327): la API falsa de los e2e atiende la verificación del alta propia.
 - [T1-358](T1-358-sucesos-un-envio-retroactivo-a-validar-lo-aprueba-o-rechaza-otro-usuario-con-cargo-validador.md) pasa de `bloqueada` a `lista`: la #384 se integró.
