@@ -156,7 +156,8 @@ export type AlmacenS3 = Almacen & {
    * Distingue una clave que nunca llegó (lista vacía) de una con una marca de borrado encima de la versión retenida
    * (contrato 5.4.2 y 34.3: la evidencia sigue y el borrado es un indicio de manipulación). Solo claves del almacén
    * común. Un bucket inexistente lanza un error que lo nombra; cualquier otra falla de S3 se propaga. Más de
-   * `MAXIMO_DE_VERSIONES_POR_CLAVE` entradas (versiones más marcas) lanzan antes de leer retenciones: nunca trunca.
+   * `MAXIMO_DE_VERSIONES_POR_CLAVE` entradas (versiones más marcas) lanzan antes de leer retenciones un `Error` de código
+   * `CODIGO_DE_VERSIONES_EXCEDIDAS` (T1-357; se reconoce con `esErrorDeVersionesExcedidas`): nunca trunca.
    */
   versionesDe(clave: string, opciones?: OpcionesDeLectura): Promise<VersionDeClave[]>;
 };
@@ -169,6 +170,36 @@ export type AlmacenS3 = Almacen & {
  * paginación. Pasarlo lanza: una lista truncada haría creer a quien concilia que la clave tiene menos versiones.
  */
 export const MAXIMO_DE_VERSIONES_POR_CLAVE = 100;
+
+/**
+ * Código del error de `versionesDe` al pasar `MAXIMO_DE_VERSIONES_POR_CLAVE` (T1-357; mismo patrón que
+ * `CODIGO_DE_ANCLAS_EXCEDIDAS`, T1-325). Es un `Error` común con la propiedad `codigo`, no un `ErrorDeDominio`: un
+ * `ErrorDeDominio` llega a la respuesta HTTP y este mensaje nombra el bucket (los errores del bucket no salen al
+ * cliente, `@crm/nucleo` errores.ts). Distingue una clave manipulada de una caída del almacén: quien concilia (bienes,
+ * ADR 0017) lo reconoce con `esErrorDeVersionesExcedidas`, no por el texto del mensaje.
+ */
+export const CODIGO_DE_VERSIONES_EXCEDIDAS = "versiones-excedidas";
+
+/** El error de `versionesDe` al pasar el tope: un `Error` común marcado con `CODIGO_DE_VERSIONES_EXCEDIDAS`. */
+export type ErrorDeVersionesExcedidas = Error & { readonly codigo: typeof CODIGO_DE_VERSIONES_EXCEDIDAS };
+
+/** Reconoce el error de `versionesDe` al pasar el tope por su marca (un `ErrorDeDominio` nunca lo es). */
+export function esErrorDeVersionesExcedidas(error: unknown): error is ErrorDeVersionesExcedidas {
+  return (
+    error instanceof Error &&
+    !(error instanceof ErrorDeDominio) &&
+    (error as { codigo?: unknown }).codigo === CODIGO_DE_VERSIONES_EXCEDIDAS
+  );
+}
+
+function versionesExcedidas(clave: string, bucket: string): ErrorDeVersionesExcedidas {
+  return Object.assign(
+    new Error(
+      `La clave ${clave} del bucket ${bucket} tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado: subir escribe una sola vez por clave, así que no se lista truncada`,
+    ),
+    { codigo: CODIGO_DE_VERSIONES_EXCEDIDAS } as const,
+  );
+}
 
 /**
  * Mediana de `versionesDe` con 10 versiones por encima de la cual las retenciones se leerían con concurrencia acotada
@@ -369,11 +400,7 @@ export function crearAlmacen(
             }
             // Antes de sumarla y antes de leer retenciones: se corta el listado (no se pide la página siguiente) y nunca
             // se devuelve una lista truncada.
-            if (listadas.length >= MAXIMO_DE_VERSIONES_POR_CLAVE) {
-              throw new Error(
-                `La clave ${clave} del bucket ${Bucket} tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado: subir escribe una sola vez por clave, así que no se lista truncada`,
-              );
-            }
+            if (listadas.length >= MAXIMO_DE_VERSIONES_POR_CLAVE) throw versionesExcedidas(clave, Bucket);
             listadas.push({
               clave,
               version: VersionId,

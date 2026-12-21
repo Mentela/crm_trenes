@@ -20,7 +20,14 @@ import {
 } from "@aws-sdk/client-s3";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearAlmacen, crearClienteS3, MAXIMO_DE_VERSIONES_POR_CLAVE } from "./almacen.ts";
+import {
+  CODIGO_DE_VERSIONES_EXCEDIDAS,
+  crearAlmacen,
+  crearClienteS3,
+  esErrorDeVersionesExcedidas,
+  MAXIMO_DE_VERSIONES_POR_CLAVE,
+} from "./almacen.ts";
+import { CODIGO_DE_ANCLAS_EXCEDIDAS } from "./anclas.ts";
 import { configuracionDesdeEntorno } from "./configuracion.ts";
 import { levantarS3DePrueba } from "./pruebas.ts";
 import { huellaSha256 } from "./validacion.ts";
@@ -992,6 +999,79 @@ describe("tope de versiones por clave (T1-315)", () => {
     expect(versiones).toHaveLength(100);
     expect(versiones.every((v) => v.clave === Key)).toBe(true);
     expect(pedidos.retenciones).toBe(100);
+  });
+
+  it("REQ-BIE-006: al pasar el tope lanza un Error común con el código versiones-excedidas, que esErrorDeVersionesExcedidas reconoce (T1-357)", async () => {
+    const Key = clave("tope/codigo.pdf");
+    const { cliente } = s3QueLista(Key, 101, 0);
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(Key));
+
+    expect(CODIGO_DE_VERSIONES_EXCEDIDAS).toBe("versiones-excedidas");
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ErrorDeDominio);
+    expect((error as { codigo?: unknown }).codigo).toBe(CODIGO_DE_VERSIONES_EXCEDIDAS);
+    expect(esErrorDeVersionesExcedidas(error)).toBe(true);
+    expect((error as Error).message).toContain(Key);
+    expect((error as Error).message).toContain(config.bucket);
+    expect((error as Error).message).toContain(String(MAXIMO_DE_VERSIONES_POR_CLAVE));
+  });
+
+  it("REQ-BIE-006: un error cualquiera de S3 al listar (503) sale sin el código versiones-excedidas (T1-357)", async () => {
+    const caido = new S3ServiceException({
+      name: "ServiceUnavailable",
+      $fault: "server",
+      $metadata: { httpStatusCode: 503 },
+      message: "Service Unavailable",
+    });
+    const cliente = {
+      send: async () => {
+        throw caido;
+      },
+    } as unknown as S3Client;
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(clave("tope/caido.pdf")));
+
+    expect(error).toBe(caido);
+    expect((error as { codigo?: unknown }).codigo).toBeUndefined();
+    expect(esErrorDeVersionesExcedidas(error)).toBe(false);
+  });
+
+  it("REQ-BIE-006: el error de un bucket inexistente sale sin el código versiones-excedidas (T1-357)", async () => {
+    const sinBucket = new S3ServiceException({
+      name: "NoSuchBucket",
+      $fault: "client",
+      $metadata: { httpStatusCode: 404 },
+      message: "The specified bucket does not exist",
+    });
+    const cliente = {
+      send: async () => {
+        throw sinBucket;
+      },
+    } as unknown as S3Client;
+
+    const error = await errorDe(crearAlmacen(config, undefined, cliente).versionesDe(clave("tope/sin-bucket.pdf")));
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("no existe");
+    expect((error as { codigo?: unknown }).codigo).toBeUndefined();
+    expect(esErrorDeVersionesExcedidas(error)).toBe(false);
+  });
+
+  it("REQ-BIE-006: esErrorDeVersionesExcedidas reconoce la marca y nada más; no se confunde con anclas-excedidas (T1-357)", () => {
+    expect(esErrorDeVersionesExcedidas(Object.assign(new Error("x"), { codigo: CODIGO_DE_VERSIONES_EXCEDIDAS }))).toBe(
+      true,
+    );
+    expect(esErrorDeVersionesExcedidas(new Error("tiene más de 100 versiones y marcas de borrado"))).toBe(false);
+    expect(esErrorDeVersionesExcedidas({ codigo: CODIGO_DE_VERSIONES_EXCEDIDAS })).toBe(false);
+    expect(esErrorDeVersionesExcedidas(undefined)).toBe(false);
+    expect(
+      esErrorDeVersionesExcedidas(new ErrorDeDominio({ codigo: CODIGO_DE_VERSIONES_EXCEDIDAS, titulo: "x" })),
+    ).toBe(false);
+    expect(esErrorDeVersionesExcedidas(Object.assign(new Error("x"), { codigo: CODIGO_DE_ANCLAS_EXCEDIDAS }))).toBe(
+      false,
+    );
+    expect(CODIGO_DE_VERSIONES_EXCEDIDAS).not.toBe(CODIGO_DE_ANCLAS_EXCEDIDAS);
   });
 });
 
