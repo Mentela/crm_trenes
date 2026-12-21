@@ -1,7 +1,8 @@
 // El archivo de las fotos en las rutas de las observaciones (T1-135; REQ-BIE-005): viaja en base64 dentro del JSON,
 // como las evidencias de sucesos. Acá solo se decodifica y se acota el cuerpo; la validación del archivo, la huella y
 // la carga al almacén son de `../aplicacion/fotos.ts`.
-import type { FotoNueva, NuevaObservacion } from "../aplicacion/index.ts";
+import type { FastifyReply } from "fastify";
+import { DemasiadasCargasDeFotos, type FotoNueva, type NuevaObservacion } from "../aplicacion/index.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 /** Una foto tal como llega en el cuerpo: el contenido en base64. */
@@ -58,5 +59,18 @@ export const erroresDeCargaDeFotos = {
       "intento anterior (`foto-pendiente-de-conciliar`). En el alta, la observación ya quedó registrada: el header " +
       "`Location` y el detalle la nombran, para sumarle las fotos ahí.",
   ),
+  429: problema(
+    "El usuario pasó el tope de fotos que puede cargar en la ventana, contando las de este pedido y las que reintenta " +
+      "(`demasiadas-cargas-de-fotos`, T1-273): no se registró ni se subió nada. El header `Retry-After` dice en " +
+      "cuántos segundos se libera la ventana.",
+  ),
   503: problema("La API no tiene configurado el almacén de las fotos (`almacen-no-configurado`)"),
 } as const;
+
+/**
+ * T1-273: si el pedido pasó el límite de cargas de fotos del usuario, pone el header `Retry-After` con los segundos
+ * hasta que se libera la ventana; el 429 problem+json lo arma después el manejador de errores.
+ */
+export function conReintento(reply: FastifyReply, error: unknown): void {
+  if (error instanceof DemasiadasCargasDeFotos) reply.header("retry-after", String(error.reintentarEnSegundos));
+}

@@ -18,7 +18,8 @@
 // transacción de esa carga: queda sin marca, va al log con su id y la corrida sigue con la siguiente. Para que las
 // cargas que quedan pendientes o con error no ocupen el lote en todas las corridas, la conciliación recorre las
 // candidatas por (iniciada_en, id) con un cursor que guarda entre corridas (`cursor_de_la_conciliacion_de_cargas`,
-// 0026): avanza con cada carga que mira y vuelve al principio cuando una corrida llega al final sin llenar el lote.
+// 0026): al terminar la corrida queda en la última carga que miró, o vuelve al principio cuando la corrida llega al final
+// sin llenar el lote. Se mueve una sola vez por corrida, y una falla al moverlo va al log sin cortarla (T1-352).
 //
 // Cada carga va en su propia transacción, que la bloquea (`for update skip locked`): no pisa otra corrida ni la
 // transacción de la evidencia, que bloquea la carga antes de insertar y rechaza la evidencia de una carga ya marcada
@@ -226,6 +227,12 @@ const tieneEvidencia = async (trx: Trx, id: string) =>
 const codigoDe = (error: Error): { codigo?: string } =>
   "code" in error && typeof error.code === "string" ? { codigo: error.code } : {};
 
+/** El error para el log: nombre, mensaje y código SQLSTATE, sin `detail` (puede llevar valores de la fila). */
+const errorParaElLog = (error: unknown) =>
+  error instanceof Error
+    ? { nombre: error.name, mensaje: error.message, ...codigoDe(error) }
+    : { nombre: typeof error };
+
 type Desenlace = EstadoDeConciliacionDeCarga | "pendiente" | "ya-resuelta";
 
 /** Concilia una carga con la fila ya bloqueada. Devuelve cómo quedó. */
@@ -300,34 +307,50 @@ export async function conciliarCargasDeEvidencia(
     pendiente: resultado.pendientes,
   } as const;
   const ids = await candidatas(deps.db, limite, lote, await leerElCursor(deps.db));
-  for (const id of ids) {
-    if (deps.senal?.aborted) return resultado;
-    try {
-      const desenlace = await deps.db.transaction().execute(async (trx) => {
-        const carga = await tomar(trx, id);
-        return carga ? conciliarUna(trx, deps, carga, ahora) : "ya-resuelta";
-      });
-      if (desenlace !== "ya-resuelta") destino[desenlace].push(id);
-    } catch (error) {
-      // La transacción de esta carga volvió atrás: sigue sin marca y se vuelve a mirar en la próxima vuelta. En el log,
-      // el id de la carga y el error, sin la clave ni el contenido.
-      resultado.conError.push(id);
-      deps.log?.warn(
-        {
-          cargaId: id,
-          error:
-            error instanceof Error
-              ? { nombre: error.name, mensaje: error.message, ...codigoDe(error) }
-              : { nombre: typeof error },
-        },
-        "Falló la conciliación de la carga de evidencia: sigue sin marca y la corrida sigue con la siguiente",
-      );
+  // La última carga mirada, sea cual sea su desenlace: las pendientes y las con error no ocupan el lote de las de atrás.
+  let ultima: string | null = null;
+  try {
+    for (const id of ids) {
+      if (deps.senal?.aborted) break;
+      ultima = id;
+      try {
+        const desenlace = await deps.db.transaction().execute(async (trx) => {
+          const carga = await tomar(trx, id);
+          return carga ? conciliarUna(trx, deps, carga, ahora) : "ya-resuelta";
+        });
+        if (desenlace !== "ya-resuelta") destino[desenlace].push(id);
+      } catch (error) {
+        // La transacción de esta carga volvió atrás: sigue sin marca y se vuelve a mirar en la próxima vuelta. En el
+        // log, el id de la carga y el error, sin la clave ni el contenido.
+        resultado.conError.push(id);
+        deps.log?.warn(
+          { cargaId: id, error: errorParaElLog(error) },
+          "Falló la conciliación de la carga de evidencia: sigue sin marca y la corrida sigue con la siguiente",
+        );
+      }
     }
-    // Avanza con cada carga que mira, sea cual sea su desenlace: las pendientes y las con error no ocupan el lote de las
-    // de atrás.
-    await moverElCursor(deps.db, id);
+  } finally {
+    // El cursor se mueve una sola vez por corrida (T1-352): a la última carga mirada o, si la corrida llegó al final sin
+    // llenar el lote y no la cortó la señal, al principio. Si la señal la cortó antes de mirar ninguna, queda donde
+    // estaba.
+    const alFinal = ids.length < lote && !deps.senal?.aborted;
+    if (alFinal || ultima !== null) await moverElCursorSinCortar(deps, alFinal ? null : ultima);
   }
-  // Llegó al final sin llenar el lote: la próxima corrida empieza otra vez por la primera.
-  if (ids.length < lote && !deps.senal?.aborted) await moverElCursor(deps.db, null);
   return resultado;
+}
+
+/**
+ * Mueve el cursor sin cortar la corrida (T1-352): si falla, la corrida igual devuelve su resultado y el cursor queda
+ * donde estaba: la próxima corrida sigue desde ahí, y las cargas que esta marcó ya quedan fuera de la lista. Va al log
+ * del worker sin datos de la carga.
+ */
+async function moverElCursorSinCortar(deps: DependenciasDeLaConciliacionDeCargas, id: string | null): Promise<void> {
+  try {
+    await moverElCursor(deps.db, id);
+  } catch (error) {
+    deps.log?.warn(
+      { error: errorParaElLog(error) },
+      "No se pudo mover el cursor de la conciliación de cargas de evidencia: la próxima corrida sigue desde donde estaba",
+    );
+  }
 }

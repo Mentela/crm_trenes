@@ -149,8 +149,15 @@ describe("tablero de sucesos: la exposición y la recurrencia", () => {
   });
 
   it("REQ-SUC-035: un suceso recurrente dice cuántos antecedentes tiene y dónde; uno que no, nada", () => {
-    const base = { recurrente: true, kilometro: 12, pasoANivel: null, antecedentes: [{ id: "a" }, { id: "b" }] };
-    expect(textoDeRecurrencia(base)).toBe("Recurrente: 2 antecedentes en 12 meses en el km 12");
+    const base = {
+      recurrente: true,
+      km: 12.4,
+      toleranciaKm: 0.1,
+      pasoANivel: null,
+      antecedentes: [{ id: "a" }, { id: "b" }],
+    };
+    // SO-PE-001 V.2.1: el mismo km es la distancia real al suceso, no el km entero de la progresiva.
+    expect(textoDeRecurrencia(base)).toBe("Recurrente: 2 antecedentes en 12 meses a 100 m o menos del km 12,400");
     expect(
       textoDeRecurrencia({
         ...base,

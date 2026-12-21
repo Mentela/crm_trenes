@@ -9,9 +9,10 @@ export const erroresDeExportacion = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer, o pide datos reservados sin el rol de datos reservados"),
   404: problema("No existe o es de otra empresa, línea o ramal"),
-  409: problema("Una evidencia del expediente no coincide con su huella"),
+  409: problema("Una evidencia del expediente no coincide con su huella (queda auditado el intento)"),
+  413: problema("Las evidencias del expediente superan lo que entrega una exportación"),
   422: problema("Falta registrar la autoridad o el motivo del pedido"),
-  429: problema("Ya hay una exportación del módulo en curso"),
+  429: problema("Ya hay una exportación del módulo en curso, o el máximo de expedientes en curso"),
   503: problema("Hay evidencias que exportar y el almacén de archivos no está configurado"),
 } as const;
 
@@ -127,7 +128,7 @@ export const exportacionDelModulo = {
       type: "string",
       enum: ["completos", "reservados"],
       description:
-        "Los textos libres de comunicaciones y avisos: completos con el rol `datos_reservados`; si no, «[reservado]»",
+        "Los textos libres y las huellas de los textos reservados: completos con el rol `datos_reservados`; si no, «[reservado]»",
     },
     archivos,
   },

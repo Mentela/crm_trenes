@@ -326,4 +326,13 @@ export type TablasDeBienes = {
     auditoria_secuencia: ColumnType<string, number, never>;
     auditoria_huella: Fija<string>;
   };
+  /**
+   * T1-273: la marca de cada rechazo por el límite de cargas de fotos que se auditó (a lo sumo uno por usuario y por
+   * ventana). No cambia ni se borra.
+   */
+  "bienes.rechazos_de_cargas_de_fotos": {
+    id: ColumnType<string, never, never>;
+    actor: Fija<string>;
+    rechazado_en: Fija<Date | string>;
+  };
 };

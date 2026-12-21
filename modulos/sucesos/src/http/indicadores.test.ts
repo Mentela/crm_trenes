@@ -91,7 +91,9 @@ async function indicadores(usuario: Usuario, consulta: string) {
 
 type Recurrencia = {
   recurrente: boolean;
-  kilometro: number;
+  km: number;
+  toleranciaKm: number;
+  truncado: boolean;
   pasoANivel: { pasoANivelId: string; denominacion: string } | null;
   ventana: { desde: string; hasta: string };
   antecedentes: { id: string; numero: string; motivos: string[] }[];
@@ -197,12 +199,16 @@ describe("recurrencia por km y paso a nivel", () => {
   };
 
   beforeAll(async () => {
-    ids.mismoKm = (await alta(usuario, incidente({ ...el("2027-05-04"), km: 210.1 }))).id;
-    ids.otroKm = (await alta(usuario, incidente({ ...el("2027-06-04"), km: 211.2 }))).id;
+    // A 50 m del suceso: el mismo km por distancia real (SO-PE-001 V.2.1).
+    ids.mismoKm = (await alta(usuario, incidente({ ...el("2027-05-04"), km: 210.45 }))).id;
+    // En el mismo km entero de la progresiva, pero a 400 m: no es el mismo km.
+    ids.otroKm = (await alta(usuario, incidente({ ...el("2027-06-04"), km: 210.1 }))).id;
     ids.suceso = (await alta(usuario, incidente({ ...el("2027-08-05"), km: 210.5 }))).id;
     ids.posterior = (await alta(usuario, incidente({ ...el("2027-08-06"), km: 210.6 }))).id;
     // Otra empresa en el mismo km: el concesionario no la ve; la CNRT sí.
-    ids.ajeno = (await alta(concesionarioDe("emp-recurrencia-otra"), incidente({ ...el("2027-07-04"), km: 210.3 }))).id;
+    ids.ajeno = (
+      await alta(concesionarioDe("emp-recurrencia-otra"), incidente({ ...el("2027-07-04"), km: 210.55 }))
+    ).id;
 
     ids.mismoPaso = (await alta(usuario, colisionEnPaso({ ...el("2027-04-12"), km: 300.1 }))).id;
     // Más cerca del otro paso (300,40) y en otro km que el suceso.
@@ -213,7 +219,7 @@ describe("recurrencia por km y paso a nivel", () => {
   it("REQ-SUC-035: un suceso con sucesos en el mismo km en los 12 meses anteriores queda recurrente con sus antecedentes", async () => {
     const r = await recurrencia(usuario, ids.suceso);
     expect(r.recurrente).toBe(true);
-    expect(r.kilometro).toBe(210);
+    expect(r).toMatchObject({ km: 210.5, toleranciaKm: 0.1, truncado: false });
     expect(r.pasoANivel).toBeNull();
     expect(r.ventana).toEqual({ desde: iso("2026-08-05T10:00:00-03:00"), hasta: iso("2027-08-05T10:00:00-03:00") });
     // Ni el de otro km, ni el posterior, ni el de otra empresa.
@@ -245,6 +251,110 @@ describe("recurrencia por km y paso a nivel", () => {
     const delRamal = await recurrencia(subcontratistaDe(empresa, ["c3"]), ids.suceso);
     expect(delRamal.antecedentes.map((a) => a.id)).toEqual([ids.mismoKm]);
     expect((await pedir(usuario, "GET", "/sucesos/suc_no-existe/recurrencia")).statusCode).toBe(404);
+  });
+});
+
+describe("recurrencia con el tope de antecedentes", () => {
+  // El tope bajo para probar el corte: tres antecedentes como mucho (T1-142).
+  const TOPE = 3;
+  const empresa = "emp-recurrencia-tope";
+  const usuario = concesionarioDe(empresa);
+  const otra = concesionarioDe("emp-recurrencia-tope-otra");
+  const enC14 = (cambios: Record<string, unknown>) => incidente({ ramal: "c14", ...cambios });
+
+  beforeAll(() => {
+    entorno.dependencias.limitesDeLectura = { antecedentesDeRecurrencia: TOPE };
+  });
+  afterAll(() => {
+    delete entorno.dependencias.limitesDeLectura;
+  });
+
+  /** Altas de sucesos en c14 con los km dados, uno por día desde `dia` (`AAAA-MM-`), del más viejo al más nuevo. */
+  async function altas(u: Usuario, mes: string, kms: number[]) {
+    const ids: string[] = [];
+    for (const [i, km] of kms.entries()) {
+      ids.push((await alta(u, enC14({ ...el(`${mes}${String(10 + i).padStart(2, "0")}`), km }))).id);
+    }
+    return ids;
+  }
+
+  it("REQ-SUC-035: con más antecedentes que el tope devuelve los más recientes y lo marca truncado; con exactamente el tope, no", async () => {
+    // Exactamente el tope: tres antecedentes a 100 m o menos del km 600.
+    const tres = await altas(usuario, "2027-03-", [600.05, 599.95, 600.1]);
+    const conTres = (await alta(usuario, enC14({ ...el("2027-08-01"), km: 600 }))).id;
+    const r = await recurrencia(usuario, conTres);
+    expect(r).toMatchObject({ recurrente: true, truncado: false });
+    expect(r.antecedentes.map((a) => a.id)).toEqual([...tres].reverse());
+
+    // Uno más: el tope más uno da los tres más recientes y `truncado`.
+    const cuatro = await altas(usuario, "2027-02-", [650, 650.01, 650.02, 650.03]);
+    const conCuatro = (await alta(usuario, enC14({ ...el("2027-08-01"), km: 650.04 }))).id;
+    const t = await recurrencia(usuario, conCuatro);
+    expect(t).toMatchObject({ recurrente: true, truncado: true });
+    expect(t.antecedentes.map((a) => a.id)).toEqual(cuatro.slice(1).reverse());
+  });
+
+  it("REQ-SUC-035: los candidatos que no cuentan se descartan en la consulta y no ocupan el tope", async () => {
+    // Tres antecedentes viejos a 100 m o menos, y tres más recientes a entre 100 y 200 m, que no cuentan.
+    const validos = await altas(usuario, "2027-01-", [700.05, 699.95, 700.1]);
+    await altas(usuario, "2027-06-", [700.15, 699.85, 700.2]);
+    const id = (await alta(usuario, enC14({ ...el("2027-08-01"), km: 700 }))).id;
+    const r = await recurrencia(usuario, id);
+    expect(r).toMatchObject({ recurrente: true, truncado: false });
+    expect(r.antecedentes.map((a) => a.id)).toEqual([...validos].reverse());
+    expect(r.antecedentes.every((a) => a.motivos.join() === "km")).toBe(true);
+  });
+
+  it("REQ-SUC-035: los antecedentes fuera del alcance no aparecen, no cuentan para recurrente ni ocupan el tope", async () => {
+    // Del usuario, tres viejos; de otra empresa, en el mismo lugar, tres más recientes.
+    const propios = await altas(usuario, "2027-01-", [800.01, 800.02, 800.03]);
+    const ajenos = await altas(otra, "2027-06-", [800.04, 800.05, 800.06]);
+    const id = (await alta(usuario, enC14({ ...el("2027-08-01"), km: 800 }))).id;
+    // Un subcontratista de la empresa restringido a Belgrano y al ramal C14.
+    const sub = subcontratistaDe(empresa, ["c14"]);
+    for (const u of [usuario, sub]) {
+      const r = await recurrencia(u, id);
+      expect(r).toMatchObject({ recurrente: true, truncado: false });
+      expect(r.antecedentes.map((a) => a.id)).toEqual([...propios].reverse());
+    }
+    // La CNRT ve todos: los tres más recientes (los de la otra empresa), truncado.
+    const cnrt = await recurrencia(CNRT, id);
+    expect(cnrt).toMatchObject({ truncado: true });
+    expect(cnrt.antecedentes.map((a) => a.id)).toEqual([...ajenos].reverse());
+    // La otra empresa no ve el suceso.
+    expect((await pedir(otra, "GET", `/sucesos/${id}/recurrencia`)).statusCode).toBe(404);
+
+    // Con solo antecedentes ajenos, para el usuario no es recurrente.
+    await altas(otra, "2027-05-", [900, 900.01]);
+    const solo = (await alta(usuario, enC14({ ...el("2027-08-01"), km: 900.02 }))).id;
+    expect(await recurrencia(sub, solo)).toMatchObject({ recurrente: false, antecedentes: [], truncado: false });
+  });
+
+  it("REQ-SUC-035: un suceso en un paso a nivel no cuenta por el paso un antecedente cercano que no fue en un paso", async () => {
+    // El paso «Calle San Martín» está en el 300,05 de C3; el suceso en el 299,98.
+    const descarrilamiento = (
+      await alta(
+        usuario,
+        incidente({
+          ...el("2027-07-20"),
+          km: 300.12,
+          clase: "accidente",
+          categoria: "descarrilamiento",
+          subtipo: "falla_tecnica",
+          gravedad: "accidente_leve",
+        }),
+      )
+    ).id;
+    const enPaso = (await alta(usuario, colisionEnPaso({ ...el("2027-08-08"), km: 299.98 }))).id;
+    const r = await recurrencia(usuario, enPaso);
+    expect(r.pasoANivel).toMatchObject({ pasoANivelId: "pan-c3-300" });
+    // A 140 m del suceso y a 70 m del paso, pero un descarrilamiento: no es un antecedente del paso.
+    expect(r).toMatchObject({ recurrente: false, antecedentes: [] });
+    // El mismo descarrilamiento sí es antecedente de un suceso a 50 m, por el km.
+    const cerca = (await alta(usuario, incidente({ ...el("2027-08-09"), km: 300.17 }))).id;
+    expect((await recurrencia(usuario, cerca)).antecedentes.map((a) => [a.id, a.motivos])).toEqual([
+      [descarrilamiento, ["km"]],
+    ]);
   });
 });
 

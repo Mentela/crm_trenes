@@ -5,7 +5,7 @@
 // arrastra `@crm/nucleo`; `tablero.test.ts` verifica que coincidan.
 import type { TonoInsignia } from "@crm/ui";
 import { textoDeReloj } from "./detalle.ts";
-import { horaLocalOficial, RUTA_DE_SUCESOS } from "./modelo.ts";
+import { formatearKm, horaLocalOficial, RUTA_DE_SUCESOS } from "./modelo.ts";
 
 // --- Lo que devuelven las rutas ---------------------------------------------------------------------------------
 
@@ -88,7 +88,9 @@ export type IndicadoresDelPeriodo = {
 /** Lo que usa la pantalla de `GET /api/sucesos/:id/recurrencia` (REQ-SUC-035; SO-PE-001 V.2.1 y V.3.3.7). */
 export type RecurrenciaDelSuceso = {
   recurrente: boolean;
-  kilometro: number;
+  km: number;
+  /** El «mismo km»: la distancia máxima, en el mismo ramal, desde `km`. */
+  toleranciaKm: number;
   pasoANivel: { denominacion: string } | null;
   antecedentes: { id: string }[];
 };
@@ -227,6 +229,8 @@ export function textoDeExposicion(e: ExposicionDelReloj): string {
 export function textoDeRecurrencia(r: RecurrenciaDelSuceso): string | null {
   if (!r.recurrente) return null;
   const n = r.antecedentes.length;
-  const donde = r.pasoANivel ? r.pasoANivel.denominacion : `el km ${r.kilometro}`;
-  return `Recurrente: ${n} ${n === 1 ? "antecedente" : "antecedentes"} en 12 meses en ${donde}`;
+  const donde = r.pasoANivel
+    ? `en ${r.pasoANivel.denominacion}`
+    : `a ${Math.round(r.toleranciaKm * 1000)} m o menos del km ${formatearKm(r.km)}`;
+  return `Recurrente: ${n} ${n === 1 ? "antecedente" : "antecedentes"} en 12 meses ${donde}`;
 }

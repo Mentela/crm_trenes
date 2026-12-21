@@ -93,6 +93,11 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
   tamanoMaximoDeArchivo?: number;
   /** Límites de carga y de verificación de evidencias (T1-129); por omisión, `LIMITES_DE_EVIDENCIAS`. */
   limitesDeEvidencias?: Partial<import("./evidencias.ts").LimitesDeEvidencias>;
+  /**
+   * Topes de las lecturas que se cortan (T1-142): los antecedentes de la recurrencia (`ANTECEDENTES_MAXIMOS`) y los
+   * sucesos de una página del parte diario (`SUCESOS_POR_PAGINA_DEL_PARTE`). Los tests los bajan para probar el corte.
+   */
+  limitesDeLectura?: { antecedentesDeRecurrencia?: number; sucesosPorPaginaDelParte?: number };
 };
 
 /** Conductor o jefe de tren: dato reservado, con nombre o legajo. */

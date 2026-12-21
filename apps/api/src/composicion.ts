@@ -93,6 +93,8 @@ export function componerModulos({ pool, configuracion }: RecursosDeLaComposicion
     db: <Tablas>() => crearDb<Tablas>(pool),
     // No se conecta al crearlo: el bucket lo prepara el despliegue, y la API arranca aunque S3 no responda.
     almacen: crearAlmacen(configuracion.archivos),
+    // El mismo tope que aplica ese almacén: bienes y sucesos acotan con él el cuerpo de sus rutas de carga (T1-136).
+    tamanoMaximoDeArchivo: configuracion.archivos.tamanoMaximo,
     almacenDeExportaciones: adaptarAlmacenDeExportaciones(configuracion),
     concesion: configuracion.concesion,
     reloj: relojDelSistema,
