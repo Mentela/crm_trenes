@@ -104,12 +104,27 @@ export async function firmarUrl(
 }
 
 /**
+ * Lo que lanza `paginasDeVersiones` al llegar al tope de páginas con la última truncada (T1-309). Es interno del paquete
+ * (no sale por `src/index.ts`): solo lo recibe quien pasa `maximoDePaginas`, hoy el listado de anclas, que lo traduce a
+ * su error con código `anclas-excedidas` (T1-325). `versionesDe` no pasa tope y nunca lo ve.
+ */
+export class TopeDePaginasExcedido extends Error {
+  constructor(
+    readonly bucket: string,
+    readonly maximoDePaginas: number,
+  ) {
+    super(`El bucket ${bucket} pasó el tope de ${maximoDePaginas} páginas del listado sin terminar`);
+    this.name = "TopeDePaginasExcedido";
+  }
+}
+
+/**
  * Las páginas de ListObjectVersions bajo `Prefix`, de la primera a la última. Lo comparten el listado de anclas
  * (T1-287) y las versiones de una clave del almacén común (T1-298), con la misma regla de terminación (T1-297): se
  * guardan todos los pares `KeyMarker` + `VersionIdMarker` ya pedidos, no solo el anterior, porque un servidor o un
  * proxy que alterna entre dos (A, B, A…) dejaría el listado en un bucle sin fin, y sin plazo si quien llama no pasó
  * `signal`. Un marcador repetido o una página cortada sin marcador lanzan. Con `maximoDePaginas`, además, una página
- * truncada que llega al tope lanza sin pedir la siguiente (T1-309): un servidor que inventa un marcador distinto en cada
+ * truncada que llega al tope lanza `TopeDePaginasExcedido` sin pedir la siguiente (T1-309): un servidor que inventa un marcador distinto en cada
  * página no se detecta con los marcadores vistos. Con el plazo vencido, no manda el pedido siguiente y lanza. Los
  * errores de S3 salen tal cual: cada almacén los traduce.
  */
@@ -134,7 +149,7 @@ export async function* paginasDeVersiones(
     yield pagina;
     if (!pagina.IsTruncated) return;
     if (maximoDePaginas !== undefined && paginas >= maximoDePaginas) {
-      throw new Error(`El bucket ${Bucket} pasó el tope de ${maximoDePaginas} páginas del listado sin terminar`);
+      throw new TopeDePaginasExcedido(Bucket, maximoDePaginas);
     }
     if (!pagina.NextKeyMarker && !pagina.NextVersionIdMarker) {
       throw new Error(`El bucket ${Bucket} cortó el listado sin decir dónde seguir`);

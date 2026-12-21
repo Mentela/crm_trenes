@@ -3,7 +3,7 @@ id: T1-325
 titulo: Archivos: pasar el tope de páginas del listado de anclas lanza un error con código propio, distinguible de una falla del almacén
 etapa: 1
 modulo: plataforma/archivos
-estado: lista
+estado: hecha
 depende: [T1-309]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -37,3 +37,11 @@ T1-309 le puso tope de páginas al listado de anclas: `listar` (`plataforma/arch
 - **Humana:** `plataforma/archivos` es zona marcada (como [T1-309](T1-309-archivos-cota-de-paginas-de-las-anclas-nosuchbucket-al-publicar-y-senal-por-llamada-en-subir.md) y T1-315) y depende de T1-309, humana (ninguna automática depende de una humana, ADR 0012 §1). Las citas son de `tarea/T1-309`: se toma cuando la #331 esté integrada.
 - Toca `src/s3.ts` y `src/anclas.ts`, igual que T1-315 (`versionesDe` usa `paginasDeVersiones`): conviene tomarlas en serie.
 - El código lo lee `plataforma/auditoria` sin depender de `@crm/archivos` (`@crm/auditoria` depende solo de `@crm/db` y `@crm/nucleo`; `FuenteDeAnclajes` es un puerto suyo): por eso una marca estable en el error (`codigo = "anclas-excedidas"`), que auditoría reconoce por la marca sin importar la clase ni `instanceof`, y no un `ErrorDeDominio` (llegaría al cliente con el nombre del bucket). Decidido el 2026-12-15 por la sesión de revisión, por delegación de Lorenzo, en la revisión de la PR #338.
+- **Hecho (2026-12-17):**
+  - Plan: test rojo primero en `src/anclas.test.ts` (código exportado con las páginas de S3 y con `versionesPorPagina` chico, 503 sin código, los otros cortes sin código, reconocedor), después el código mínimo, después la SPEC.
+  - Decisión pedida por el criterio «Solo el listado de anclas»: `paginasDeVersiones` (`src/s3.ts`) lanza un error tipado interno, `TopeDePaginasExcedido` (no sale por `src/index.ts`), y `listar` lo traduce en `errorDelBucket` a un `Error` común con `codigo = "anclas-excedidas"` que nombra el bucket y el tope, con el interno en `cause`. `versionesDe` no pasa `maximoDePaginas`, así que lo que lanza no cambia (su tope de T1-315 es otro, por clave).
+  - Exportados desde `src/anclas.ts`: `CODIGO_DE_ANCLAS_EXCEDIDAS`, el tipo `ErrorDeAnclasExcedidas` y `esErrorDeAnclasExcedidas(error)` (reconoce un `Error` con la marca; un `ErrorDeDominio` nunca lo es).
+  - Los asserts de los tests existentes no cambiaron; los otros cortes del listado siguen sin código. `SPEC.md` dice qué lanza `listar` al pasar el tope.
+  - REQ-PLA-003 ya estaba `Estado: hecho`: no se tocó `plan/requisitos/`.
+  - Revisión: en esta sesión no había herramienta de subagentes; la revisión de `revisor-codigo` se hizo en el mismo contexto leyendo el rol. Único cambio que salió: el campo del error interno pasó de `Bucket` a `bucket` (identificadores en minúscula). Sin problemas de correctitud.
+  - Verificación: `pnpm verificar` en verde (ver la PR).

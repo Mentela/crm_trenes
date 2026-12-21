@@ -19,9 +19,11 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearClienteS3 } from "./almacen.ts";
 import {
+  CODIGO_DE_ANCLAS_EXCEDIDAS,
   claveDeAncla,
   configuracionDeAnclasDesdeEntorno,
   crearAlmacenDeAnclas,
+  esErrorDeAnclasExcedidas,
   MAXIMO_DE_PAGINAS_DE_ANCLAS,
   maximoDePaginasDeAnclas,
   RETENCION_DE_ANCLAS_DIAS,
@@ -447,6 +449,89 @@ describe("operaciones de S3", () => {
       expect(pedidos).toBe(tope);
     },
   );
+
+  it.each([
+    ["con las páginas de S3", undefined, MAXIMO_DE_PAGINAS_DE_ANCLAS],
+    ["con versionesPorPagina chico", 500, maximoDePaginasDeAnclas(500)],
+  ])(
+    "REQ-PLA-003: listar %s, al pasar el tope de páginas, lanza un Error común con el código anclas-excedidas (T1-325)",
+    async (_caso, versionesPorPagina, tope) => {
+      let pedidos = 0;
+      const cliente = {
+        send: async () => {
+          pedidos += 1;
+          if (pedidos > tope) throw new Error("el listado pidió una página después del tope");
+          // Un marcador distinto en cada página: lo único que corta el listado es el tope.
+          return {
+            IsTruncated: true,
+            NextKeyMarker: claveDeAncla(pedidos),
+            NextVersionIdMarker: `v${pedidos}`,
+            Versions: [{ Key: claveDeAncla(pedidos), VersionId: `v${pedidos}`, LastModified: new Date() }],
+          };
+        },
+      } as unknown as S3Client;
+
+      const error = await errorDe(crearAlmacenDeAnclas(config, { cliente, versionesPorPagina }).listar());
+
+      expect(CODIGO_DE_ANCLAS_EXCEDIDAS).toBe("anclas-excedidas");
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect((error as { codigo?: unknown }).codigo).toBe(CODIGO_DE_ANCLAS_EXCEDIDAS);
+      expect(esErrorDeAnclasExcedidas(error)).toBe(true);
+      expect((error as Error).message).toContain(Bucket);
+      expect((error as Error).message).toMatch(new RegExp(`tope de ${tope} páginas`));
+      // Fail-closed: ni una página más que el tope.
+      expect(pedidos).toBe(tope);
+    },
+  );
+
+  it("REQ-PLA-003: un error cualquiera de S3 al listar (503) sale sin el código anclas-excedidas (T1-325)", async () => {
+    const caido = new S3ServiceException({
+      name: "ServiceUnavailable",
+      $fault: "server",
+      $metadata: { httpStatusCode: 503 },
+      message: "Service Unavailable",
+    });
+    const cliente = {
+      send: async () => {
+        throw caido;
+      },
+    } as unknown as S3Client;
+
+    const error = await errorDe(crearAlmacenDeAnclas(config, { cliente }).listar());
+
+    expect(error).toBe(caido);
+    expect((error as { codigo?: unknown }).codigo).toBeUndefined();
+    expect(esErrorDeAnclasExcedidas(error)).toBe(false);
+  });
+
+  it("REQ-PLA-003: los otros cortes del listado (marcador repetido, página cortada sin marcador) no llevan el código anclas-excedidas (T1-325)", async () => {
+    const repetido = {
+      send: async () => ({
+        IsTruncated: true,
+        NextKeyMarker: claveDeAncla(1),
+        NextVersionIdMarker: "v1",
+        Versions: [],
+      }),
+    } as unknown as S3Client;
+    const sinMarcador = { send: async () => ({ IsTruncated: true, Versions: [] }) } as unknown as S3Client;
+
+    for (const cliente of [repetido, sinMarcador]) {
+      const error = await errorDe(crearAlmacenDeAnclas(config, { cliente }).listar());
+      expect(error).toBeInstanceOf(Error);
+      expect(esErrorDeAnclasExcedidas(error)).toBe(false);
+    }
+  });
+
+  it("REQ-PLA-003: esErrorDeAnclasExcedidas reconoce la marca y nada más (T1-325)", () => {
+    expect(esErrorDeAnclasExcedidas(Object.assign(new Error("x"), { codigo: CODIGO_DE_ANCLAS_EXCEDIDAS }))).toBe(true);
+    expect(esErrorDeAnclasExcedidas(new Error("tope de 88 páginas"))).toBe(false);
+    expect(esErrorDeAnclasExcedidas({ codigo: CODIGO_DE_ANCLAS_EXCEDIDAS })).toBe(false);
+    expect(esErrorDeAnclasExcedidas(undefined)).toBe(false);
+    expect(esErrorDeAnclasExcedidas(new ErrorDeDominio({ codigo: CODIGO_DE_ANCLAS_EXCEDIDAS, titulo: "x" }))).toBe(
+      false,
+    );
+  });
 
   it.each([
     ["con las páginas de S3", undefined, MAXIMO_DE_PAGINAS_DE_ANCLAS],
