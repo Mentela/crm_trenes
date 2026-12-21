@@ -211,6 +211,146 @@ describe("contenido del parte diario", () => {
   });
 });
 
+describe("parte diario por páginas", () => {
+  // Una página de dos sucesos, para probar con pocos lo que en producción pasa con más de mil (T1-142).
+  const POR_PAGINA = 2;
+  const empresa = "emp-parte-paginas";
+  const usuario = concesionarioDe(empresa);
+  const dia = "2027-09-08";
+
+  type Parte = {
+    corte: string;
+    completo: boolean;
+    novedadesDelDia: { sucesoId: string }[];
+    novedadesAnteriores: { sucesoId: string }[];
+    ampliaciones: { sucesoId: string; tipo: string; en: string }[];
+    cortesDeVia: { sucesoId: string }[];
+    siguiente: string | null;
+  };
+
+  const parte = (u: Usuario, consulta: string) =>
+    ok(pedir(u, "GET", `/sucesos/parte-diario?${consulta}`)) as Promise<Parte>;
+
+  /** Las páginas del parte desde `desde` (o desde el principio) hasta la última, siguiendo `siguiente`. */
+  async function paginas(u: Usuario, consulta: string, desde: string | null = null) {
+    const lista: Parte[] = [];
+    let cursor = desde;
+    do {
+      const p = await parte(u, cursor ? `${consulta}&despuesDe=${encodeURIComponent(cursor)}` : consulta);
+      lista.push(p);
+      cursor = p.siguiente;
+    } while (cursor);
+    return lista;
+  }
+
+  const unir = (lista: Parte[]) => ({
+    novedadesDelDia: lista.flatMap((p) => ids(p.novedadesDelDia)),
+    novedadesAnteriores: lista.flatMap((p) => ids(p.novedadesAnteriores)),
+    ampliaciones: lista
+      .flatMap((p) => p.ampliaciones)
+      .map((a) => [a.sucesoId, a.tipo])
+      .sort(),
+    cortesDeVia: lista.flatMap((p) => ids(p.cortesDeVia)),
+  });
+
+  const conPaginas =
+    <T>(f: () => Promise<T>) =>
+    async () => {
+      entorno.dependencias.limitesDeLectura = { sucesosPorPaginaDelParte: POR_PAGINA };
+      try {
+        return await f();
+      } finally {
+        delete entorno.dependencias.limitesDeLectura;
+      }
+    };
+
+  beforeAll(async () => {
+    // Tres abiertos de días anteriores (uno corta la vía y empieza los trabajos en D) y tres del día.
+    const cortado = await informado(usuario, descarrilamiento("2027-09-03"));
+    await ok(
+      pedir(usuario, "POST", `/sucesos/${cortado.id}/inicio-de-trabajos`, {
+        inicioTrabajos: `${dia}T07:00:00-03:00`,
+        version: cortado.version,
+      }),
+    );
+    await alta(usuario, incidente("2027-09-04"));
+    const cerradoEnD = (await alta(usuario, incidente("2027-09-05"))).id;
+    await cerrar(cerradoEnD, `${dia}T09:00:00-03:00`);
+    for (const hora of ["08:00", "09:00", "10:00"]) {
+      await alta(usuario, incidente(dia, { horaSuceso: `${dia}T${hora}:00-03:00` }));
+    }
+  });
+
+  it(
+    "REQ-SUC-018: con más sucesos abiertos que el tope de una página, el parte se pide por páginas y llega completo",
+    conPaginas(async () => {
+      const lista = await paginas(usuario, `dia=${dia}`);
+      expect(lista.map((p) => p.novedadesDelDia.length + p.novedadesAnteriores.length)).toEqual([2, 2, 2]);
+      expect(lista.at(-1)?.siguiente).toBeNull();
+      expect(new Set(lista.map((p) => p.corte))).toEqual(new Set([iso(`${dia}T23:59:59.999-03:00`)]));
+      expect(lista.every((p) => p.completo)).toBe(true);
+
+      // Unidas, las páginas son el parte entero: el mismo que sin tope.
+      delete entorno.dependencias.limitesDeLectura;
+      const entero = await parte(usuario, `dia=${dia}`);
+      expect(entero.siguiente).toBeNull();
+      expect(unir(lista)).toEqual(unir([entero]));
+      expect(entero.novedadesAnteriores).toHaveLength(3);
+      expect(entero.novedadesDelDia).toHaveLength(3);
+      expect(entero.ampliaciones.map((a) => a.tipo).sort()).toEqual(["cierre", "inicio_de_trabajos"]);
+      expect(entero.cortesDeVia).toHaveLength(1);
+    }),
+  );
+
+  it(
+    "REQ-SUC-018: el parte de hoy por páginas sigue con el corte de la primera, aunque después se cargue otro suceso",
+    conPaginas(async () => {
+      const hoy = "2027-09-10";
+      const primera = await parte(usuario, `dia=${hoy}`);
+      expect(primera).toMatchObject({ corte: iso(HOY), completo: false });
+      expect(primera.siguiente).not.toBeNull();
+
+      // Una hora después se carga un suceso de las 12.30: no entra en las páginas siguientes del mismo parte.
+      const reloj = entorno.dependencias.reloj;
+      entorno.dependencias.reloj = relojFijo("2027-09-10T13:00:00-03:00");
+      try {
+        const nuevo = (
+          await alta(
+            usuario,
+            incidente(hoy, { horaSuceso: `${hoy}T12:30:00-03:00`, horaConocimiento: `${hoy}T12:40:00-03:00` }),
+          )
+        ).id;
+        const resto = await paginas(usuario, `dia=${hoy}`, primera.siguiente);
+        expect(resto.every((p) => p.corte === iso(HOY))).toBe(true);
+        expect(unir([primera, ...resto]).novedadesDelDia).toEqual([]);
+        // Los cinco abiertos de antes (el cerrado el 8 ya no está).
+        expect(unir([primera, ...resto]).novedadesAnteriores).toHaveLength(5);
+        // Pedido de nuevo, sin cursor, el parte de hoy ya lo trae.
+        expect(unir(await paginas(usuario, `dia=${hoy}`)).novedadesDelDia).toEqual([nuevo]);
+      } finally {
+        entorno.dependencias.reloj = reloj;
+      }
+    }),
+  );
+
+  it(
+    "REQ-SUC-018: un cursor mal formado o de otro día se rechaza",
+    conPaginas(async () => {
+      const primera = await parte(usuario, `dia=${dia}`);
+      const otroDia = await pedir(
+        usuario,
+        "GET",
+        `/sucesos/parte-diario?dia=2027-09-07&despuesDe=${encodeURIComponent(primera.siguiente ?? "")}`,
+      );
+      expect(otroDia.statusCode).toBe(400);
+      expect(otroDia.json().codigo).toBe("cursor-invalido");
+      const roto = await pedir(usuario, "GET", `/sucesos/parte-diario?dia=${dia}&despuesDe=no-es-un-cursor`);
+      expect(roto.statusCode).toBe(400);
+      expect(roto.json().codigo).toBe("cursor-invalido");
+    }),
+  );
+});
+
 describe("contenido del registro semestral", () => {
   const empresa = "emp-registro";
   const usuario = concesionarioDe(empresa);
@@ -364,6 +504,22 @@ describe("contenido del registro semestral", () => {
       `/sucesos/${escenario.sgso}/registro-semestral?corte=${encodeURIComponent(corte)}`,
     );
     expect(sgso.statusCode).toBe(422);
+  });
+
+  it("REQ-SUC-014: la fila de un suceso cargado después del corte no está en el registro a esa fecha", async () => {
+    // Ocurrido en el semestre, pero cargado al mediodía de hoy, después del corte de las 11.
+    const tardio = (await alta(usuario, incidente("2027-07-15"))).id;
+    await sql`update sucesos.sucesos set registrado_en = ${new Date(HOY)} where id = ${tardio}`.execute(entorno.db);
+    const ruta = (c: string) => `/sucesos/${tardio}/registro-semestral?corte=${encodeURIComponent(c)}`;
+
+    const antes = await pedir(usuario, "GET", ruta(corte));
+    expect(antes.statusCode).toBe(422);
+    expect(antes.json().codigo).toBe("fuera-del-registro-al-corte");
+    // Como en el contenido del registro con ese corte.
+    expect(ids((await registro(usuario)).filas)).toEqual([escenario.accidente, escenario.incidencia]);
+
+    // Con un corte posterior a la carga, está.
+    expect(await ok(pedir(usuario, "GET", ruta(HOY)))).toMatchObject({ semestre: 1, fila: { sucesoId: tardio } });
   });
 
   it("REQ-SUC-014: un corte futuro, sin zona o anterior al semestre, o un semestre inválido, se rechazan", async () => {

@@ -16,6 +16,8 @@ import {
   masRecientesPrimero,
   type NovedadDelParte,
   PARTICIPANTES,
+  type ParteDelDia,
+  parteEntero,
   relojDelParte,
   relojDeRemision,
   resumenDelParte,
@@ -70,6 +72,67 @@ describe("parte diario: el día y su reloj", () => {
     expect(rutaDelParte({ dia: "2027-09-10", linea: "belgrano" })).toBe(
       "/api/sucesos/parte-diario?dia=2027-09-10&linea=belgrano",
     );
+  });
+
+  it("REQ-SUC-018: pide la página siguiente del parte con el cursor de la anterior", () => {
+    expect(rutaDelParte({ dia: "2027-09-10", linea: null, despuesDe: "abc" })).toBe(
+      "/api/sucesos/parte-diario?dia=2027-09-10&despuesDe=abc",
+    );
+  });
+
+  it("REQ-SUC-018: une las páginas del parte en uno, con las ampliaciones en orden de hora", async () => {
+    const vacia = {
+      dia: "2027-09-10",
+      corte: "2027-09-10T15:00:00.000Z",
+      completo: false,
+      filtro: { linea: null },
+      novedadesDelDia: [],
+      novedadesAnteriores: [],
+      ampliaciones: [],
+      cortesDeVia: [],
+    };
+    const corte = (sucesoId: string) => ({
+      sucesoId,
+      numero: sucesoId,
+      linea: "belgrano",
+      ramal: "c3",
+      km: 1,
+      desde: "x",
+      minutos: 1,
+    });
+    const paginas: Record<string, ParteDelDia> = {
+      inicio: {
+        ...vacia,
+        novedadesAnteriores: [novedad({ sucesoId: "a" })],
+        ampliaciones: [{ sucesoId: "a", numero: "A", tipo: "cierre", en: "2027-09-10T14:00:00.000Z" }],
+        cortesDeVia: [corte("a")],
+        siguiente: "c2",
+      },
+      c2: {
+        ...vacia,
+        novedadesDelDia: [novedad({ sucesoId: "b" })],
+        ampliaciones: [{ sucesoId: "b", numero: "B", tipo: "normalizacion", en: "2027-09-10T13:00:00.000Z" }],
+        cortesDeVia: [corte("b")],
+        siguiente: null,
+      },
+    };
+    const pedidos: (string | null)[] = [];
+    const entero = await parteEntero(async (despuesDe) => {
+      pedidos.push(despuesDe);
+      return paginas[despuesDe ?? "inicio"] as ParteDelDia;
+    });
+    expect(pedidos).toEqual([null, "c2"]);
+    expect(entero).toEqual({
+      ...vacia,
+      novedadesDelDia: [novedad({ sucesoId: "b" })],
+      novedadesAnteriores: [novedad({ sucesoId: "a" })],
+      ampliaciones: [
+        { sucesoId: "b", numero: "B", tipo: "normalizacion", en: "2027-09-10T13:00:00.000Z" },
+        { sucesoId: "a", numero: "A", tipo: "cierre", en: "2027-09-10T14:00:00.000Z" },
+      ],
+      cortesDeVia: [corte("a"), corte("b")],
+      siguiente: null,
+    });
   });
 
   it("REQ-SUC-018: el resumen cuenta las novedades, las que interrumpen y las víctimas fatales", () => {

@@ -735,6 +735,13 @@ importers:
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
+    devDependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../auditoria
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../eventos
 
   plataforma/nucleo: {}
 

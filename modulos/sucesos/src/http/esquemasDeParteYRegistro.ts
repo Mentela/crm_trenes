@@ -5,10 +5,10 @@ import { esquemaDeProblema } from "./esquemas.ts";
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
 export const erroresDelParte = {
-  400: problema("Consulta mal formada"),
+  400: problema("Consulta mal formada o cursor (`despuesDe`) que no es de este parte"),
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer"),
-  422: problema("Día inválido o futuro, o demasiados sucesos sin filtrar por línea"),
+  422: problema("Día inválido o futuro"),
 } as const;
 
 export const erroresDelRegistro = {
@@ -59,7 +59,11 @@ export const pedidoDelParte = {
   type: "object",
   required: ["dia"],
   additionalProperties: false,
-  properties: { dia: fecha, linea: codigo },
+  properties: {
+    dia: fecha,
+    linea: codigo,
+    despuesDe: { type: "string", maxLength: 200, description: "El `siguiente` de la página anterior del mismo parte" },
+  },
 } as const;
 
 export const pedidoDelRegistro = {
@@ -146,6 +150,12 @@ export const contenidoDelParte = {
           minutos: entero,
         },
       },
+    },
+    siguiente: {
+      ...textoONulo,
+      description:
+        "Cursor de la página siguiente del mismo parte (mismo día y mismo corte; 1.000 sucesos por página), o null si " +
+        "es la última: unidas, las páginas son el parte entero",
     },
   },
 } as const;

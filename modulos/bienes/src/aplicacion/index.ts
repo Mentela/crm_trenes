@@ -14,6 +14,7 @@ export * from "./informeConjunto.ts";
 export * from "./informesConjuntos.ts";
 export * from "./intencionesDePdfDelActa.ts";
 export * from "./inventarioInicial.ts";
+export * from "./limiteDeCargasDeFotos.ts";
 export * from "./observaciones.ts";
 export * from "./ocupaciones.ts";
 export * from "./reclamos.ts";
