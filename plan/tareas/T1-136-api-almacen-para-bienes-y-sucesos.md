@@ -3,7 +3,7 @@ id: T1-136
 titulo: API: pasar el almacén de archivos a los plugins de bienes y de sucesos
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-129, T1-135]
 requisitos: []
 requiere_humano: true
@@ -29,3 +29,8 @@ requiere_humano: true
 
 - Creada por T1-128 (2026-11-30). Depende de T1-135 porque `crearPluginDeBienes` tiene que aceptar `almacen` antes de que la API se lo pase (si no, no compila).
 - Ajustada por T1-150 (2026-12-01): depende también de T1-129, que agrega `tamanoMaximoDeArchivo` a `crearPluginDeSucesos` (T1-129 es automática y esta humana: la dependencia va en el sentido permitido por T0-30 inst. 9). `composicion.ts` cambia para pasar el tamaño máximo de la configuración de archivos.
+- Hecha (2026-12-17). Plan: (1) tests en `apps/api/src/registro.test.ts` que envuelven con espías las fábricas de bienes, sucesos y ambiente y `crearAlmacen` (que sigue siendo el real, sin conectarse: sin MinIO); (2) `tamanoMaximoDeArchivo` en `Puertos`, tomado de `configuracion.archivos.tamanoMaximo` en `componerModulos`; (3) bienes y sucesos reciben `almacen` y `tamanoMaximoDeArchivo` en `registro.ts`.
+- Tests nuevos (REQ-BIE-005 y REQ-SUC-010, que ya estaban `hecho`): con puertos de prueba, bienes, sucesos y ambiente reciben el mismo almacén y bienes y sucesos el tamaño; `componerModulos` llama una sola vez a `crearAlmacen` con `configuracion.archivos` y pasa ese almacén a los cuatro módulos que lo usan con el tamaño de `ARCHIVOS_TAMANO_MAXIMO_MB`; con `ARCHIVOS_TAMANO_MAXIMO_MB=1`, un POST de evidencia de sucesos de unos 2,7 MiB responde 413 (antes del cambio respondía 503 `almacen-no-configurado`, y con el tope por omisión de 50 MiB no daría 413).
+- El test de red ferroviaria que arma `Puertos` a mano suma `tamanoMaximoDeArchivo` (el tipo lo exige); no cambia lo que verifica.
+- Pendiente fuera de alcance: red ferroviaria sigue con su tamaño predeterminado porque `DependenciasDeRedFerroviaria` (http) no recibe `tamanoMaximoDeArchivo`; pasárselo requiere tocar `modulos/red-ferroviaria` (otra tarea). El comentario de `registro.ts` lo dice.
+
