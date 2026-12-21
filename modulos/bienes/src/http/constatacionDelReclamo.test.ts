@@ -1377,11 +1377,14 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
 
     describe("rige la más tardía entre la TdP de la línea del reclamo y la de la línea de base del bien (revisión de la PR #404, T1-318)", () => {
       // En otra empresa, para no tocar los inventarios iniciales de la concesionaria: Belgrano se congela con Acta de
-      // TdP del 2027-03-10 y deja a dos bienes con esa línea de base; Urquiza sigue sin TdP hasta el segundo test.
+      // TdP del 2027-03-10 y deja a dos bienes con esa línea de base; Urquiza sigue sin TdP hasta el segundo test, que
+      // la congela con Acta del 2027-03-07 y deja al tercer bien con esa línea de base (el tercer test lo usa).
       const otra = USUARIOS.otraEmpresa;
       /** Dos bienes de la otra empresa en el inventario inicial de su Belgrano (línea de base del 2027-03-10). */
       let primero: string;
       let segundo: string;
+      /** Un bien de la otra empresa en el ramal U-1 de Urquiza: queda en su inventario inicial (2027-03-07). */
+      let tercero: string;
 
       const bienDeLaOtra = async (cambios: Record<string, unknown>) => {
         const id = (
@@ -1443,6 +1446,11 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       beforeAll(async () => {
         primero = await bienDeLaOtra({});
         segundo = await bienDeLaOtra({ descripcion: "Caseta de la otra concesionaria", km: 45 });
+        tercero = await bienDeLaOtra({
+          descripcion: "Refugio de la otra concesionaria",
+          linea: "urquiza",
+          ramal: "u1",
+        });
         await congelar("belgrano", "2027-03-10");
       });
 
@@ -1462,6 +1470,28 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
         await pasarAUrquiza(segundo);
         const id = await reclamoNuevo(otra, { bienId: segundo, fecha: "2027-03-05", estadoConstatado: null });
         expect(await leer(id)).toMatchObject({ linea: "urquiza", evaluacion: { fechaDelActa: "2027-03-10" } });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const anterior = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-09" }));
+        await rechazadaPorLaTdp(id, anterior, antes);
+
+        const enElBorde = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-10" }));
+        expect(enElBorde.statusCode, enElBorde.body).toBe(201);
+        expect(subidas).toHaveLength(antes.subidas + 1);
+        expect((await leer(id)).constatacion).toMatchObject({ fechaDeConstatacion: "2027-03-10" });
+      });
+
+      it("REQ-BIE-007: un bien con línea de base en Urquiza (Acta de TdP del 2027-03-07) que pasa a Belgrano, con TdP posterior (2027-03-10): rige la de la línea del reclamo; un acta del día anterior da 422 `constatacion-incompleta` que la nombra, sin subir nada; una del mismo día se adjunta (revisión de la PR #404, T1-318)", async () => {
+        // Contrato 9.6.7 y 5.4.2: el caso 2 (costo aceptado). Las dos TdP existen y la de la línea del reclamo es la más
+        // tardía; medir solo contra la línea de base (2027-03-07) aceptaría el acta del 2027-03-09.
+        const respuesta = await pedir(otra, "PATCH", `/bienes/inventario/${tercero}`, {
+          version: 1,
+          linea: "belgrano",
+          ramal: "c3",
+          km: 40,
+        });
+        expect(respuesta.statusCode, respuesta.body).toBe(200);
+        const id = await reclamoNuevo(otra, { bienId: tercero, fecha: "2027-03-05", estadoConstatado: null });
+        expect(await leer(id)).toMatchObject({ linea: "belgrano", evaluacion: { fechaDelActa: "2027-03-07" } });
         const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
         const anterior = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-09" }));
         await rechazadaPorLaTdp(id, anterior, antes);
