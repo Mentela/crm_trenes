@@ -496,6 +496,34 @@ describe("informe conjunto y observaciones (T1-76)", () => {
     expect(rows[0]?.indexdef).toContain("(empresa_id, intentada_en)");
     expect(rows[0]?.indexdef).toContain("WHERE (estado = 'pendiente'::text)");
   });
+
+  it("REQ-BIE-005: las fotos se cuentan por quién y cuándo las registró, y la marca de un rechazo auditado por el tope no cambia ni se borra (T1-273)", async () => {
+    const { rows } = await base.pool.query(
+      "select indexdef from pg_indexes where schemaname = 'bienes' and indexname = 'fotos_de_observacion_por_quien_registra'",
+    );
+    expect(rows[0]?.indexdef).toContain("(registrada_por, registrada_en)");
+
+    await base.poolApp.query(
+      "insert into bienes.rechazos_de_cargas_de_fotos (actor, rechazado_en) values ('usuario:u', now())",
+    );
+    await expect(
+      base.poolApp.query("insert into bienes.rechazos_de_cargas_de_fotos (actor, rechazado_en) values ('', now())"),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      base.pool.query("update bienes.rechazos_de_cargas_de_fotos set rechazado_en = now()"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query("delete from bienes.rechazos_de_cargas_de_fotos")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.pool.query("truncate bienes.rechazos_de_cargas_de_fotos")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(base.poolApp.query("delete from bienes.rechazos_de_cargas_de_fotos")).rejects.toMatchObject({
+      code: "42501",
+    });
+    const contadas = await base.poolApp.query("select count(*)::int as n from bienes.rechazos_de_cargas_de_fotos");
+    expect(contadas.rows).toEqual([{ n: 1 }]);
+  });
 });
 
 describe("inventario inicial y reclamos de la AC (T1-77)", () => {

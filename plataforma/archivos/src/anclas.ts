@@ -11,7 +11,7 @@ import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/clie
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearClienteS3 } from "./almacen.ts";
 import { type ConfiguracionArchivos, RETENCION_PREDETERMINADA_DIAS } from "./configuracion.ts";
-import { estadoHttp, paginasDeVersiones } from "./s3.ts";
+import { estadoHttp, paginasDeVersiones, TopeDePaginasExcedido } from "./s3.ts";
 import { PREFIJO_ANCLAS, validarVersion } from "./validacion.ts";
 
 // Contrato 24.3.3: conservar todo durante la concesión y 10 años desde la terminación.
@@ -55,6 +55,38 @@ export function maximoDePaginasDeAnclas(versionesPorPagina: number = VERSIONES_P
  * ni cota de memoria. Con las páginas de S3 (1000 versiones) son 88.
  */
 export const MAXIMO_DE_PAGINAS_DE_ANCLAS = maximoDePaginasDeAnclas();
+
+/**
+ * Código del error de `listar` al pasar el tope de páginas (T1-325). Es un `Error` común con la propiedad `codigo`, no
+ * un `ErrorDeDominio`: un `ErrorDeDominio` llega a la respuesta HTTP y este mensaje nombra el bucket (los errores del
+ * bucket no salen al cliente, `@crm/nucleo` errores.ts). Distingue el tope de una caída del almacén: un prefijo de
+ * anclas inundado de versiones, o un servidor que inventa un marcador en cada página, es señal de manipulación del
+ * bucket (ADR 0021, punto 1; técnico 9.1.4), no de indisponibilidad. `@crm/auditoria` no depende de este paquete y lo
+ * reconoce por esta marca, sin importar la clase (T1-326).
+ */
+export const CODIGO_DE_ANCLAS_EXCEDIDAS = "anclas-excedidas";
+
+/** El error de `listar` al pasar el tope de páginas: un `Error` común marcado con `CODIGO_DE_ANCLAS_EXCEDIDAS`. */
+export type ErrorDeAnclasExcedidas = Error & { readonly codigo: typeof CODIGO_DE_ANCLAS_EXCEDIDAS };
+
+/** Reconoce el error de `listar` al pasar el tope de páginas por su marca (un `ErrorDeDominio` nunca lo es). */
+export function esErrorDeAnclasExcedidas(error: unknown): error is ErrorDeAnclasExcedidas {
+  return (
+    error instanceof Error &&
+    !(error instanceof ErrorDeDominio) &&
+    (error as { codigo?: unknown }).codigo === CODIGO_DE_ANCLAS_EXCEDIDAS
+  );
+}
+
+function anclasExcedidas(tope: TopeDePaginasExcedido): ErrorDeAnclasExcedidas {
+  return Object.assign(
+    new Error(
+      `El bucket de anclas ${tope.bucket} pasó el tope de ${tope.maximoDePaginas} páginas del listado sin terminar: más versiones de las que puede tener, o un servidor que no termina el listado`,
+      { cause: tope },
+    ),
+    { codigo: CODIGO_DE_ANCLAS_EXCEDIDAS } as const,
+  );
+}
 
 /** ADR 0021, punto 1: la única forma canónica de la clave de un anclaje. */
 const CLAVE_CANONICA = /^auditoria\/anclas\/(0|[1-9][0-9]*)\.json$/;
@@ -125,7 +157,8 @@ export type OpcionesDePedido = { signal?: AbortSignal };
 export type AlmacenDeAnclas = {
   /**
    * Todas las versiones y marcas de borrado del prefijo, paginando hasta el final, sin filtrar. Lanza al pasar
-   * `MAXIMO_DE_PAGINAS_DE_ANCLAS` (o el tope de `maximoDePaginasDeAnclas(versionesPorPagina)`).
+   * `MAXIMO_DE_PAGINAS_DE_ANCLAS` (o el tope de `maximoDePaginasDeAnclas(versionesPorPagina)`), con un `Error` común
+   * de código `CODIGO_DE_ANCLAS_EXCEDIDAS` (T1-325; se reconoce con `esErrorDeAnclasExcedidas`).
    */
   listar(opciones?: OpcionesDePedido): Promise<VersionDeAncla[]>;
   /** Una versión exacta por su `VersionId`, nunca la última de la clave. Solo claves canónicas. */
@@ -207,8 +240,12 @@ const anclaDemasiadoGrande = (clave: string) =>
  */
 const ANCLA_INEXISTENTE = new Set(["NoSuchKey", "NoSuchVersion"]);
 
-/** Envuelve un `NoSuchBucket` en un error que nombra el bucket y la variable; cualquier otro error sale tal cual. */
+/**
+ * Envuelve un `NoSuchBucket` en un error que nombra el bucket y la variable, y el tope de páginas del listado en el
+ * error con código `anclas-excedidas` (T1-325); cualquier otro error sale tal cual.
+ */
 function errorDelBucket(error: unknown, Bucket: string): unknown {
+  if (error instanceof TopeDePaginasExcedido) return anclasExcedidas(error);
   if (error instanceof Error && error.name === "NoSuchBucket") {
     return new Error(
       `El bucket de anclas ${Bucket} no existe: revisá ARCHIVOS_ANCLAS_S3_BUCKET (lo crea su administrador)`,
