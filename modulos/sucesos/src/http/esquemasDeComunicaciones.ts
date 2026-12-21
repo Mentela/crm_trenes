@@ -64,7 +64,7 @@ export const nuevaComunicacion = {
     enviadaEn: {
       ...instante,
       description:
-        "Cuándo salió, con zona horaria (sin zona, 422). Hasta 15 min después de la hora del servidor; registrada más de 15 min después de esa hora es retroactiva y cumple el reloj a la hora del registro; si cada destino lleva `evidenciaId`, queda a validar por otro usuario",
+        "Cuándo salió, con zona horaria (sin zona, 422). Hasta 15 min después de la hora del servidor; registrada más de 15 min después de esa hora es retroactiva y cumple el reloj a la hora del registro. Con `evidenciaId` en cada destino queda a validar por otro usuario solo si esta hora cae en plazo y la del registro no (vencimiento inclusivo; contrato 24.3.1); si no, también cumple a la hora del registro",
     },
     envios: {
       type: "array",
@@ -151,13 +151,13 @@ export const comunicacionEnviada = {
     cumplidoEn: {
       ...textoONulo,
       description:
-        "Hora a la que quedó cumplido el reloj: la del envío, o la del registro si es retroactiva sin constancia; null si quedó a validar",
+        "Hora a la que quedó cumplido el reloj: la del envío, o la del registro si es retroactiva (con o sin la evidencia de cada destino); null si quedó a validar",
     },
     enPlazo: { type: ["boolean", "null"] },
     aValidarEn: {
       ...textoONulo,
       description:
-        "Retroactiva con la evidencia de cada destino: la hora declarada, a validar por otro usuario (el reloj no está cumplido ni vencido); null en los demás",
+        "Retroactiva con la evidencia de cada destino, si la hora declarada cae en plazo y la del registro no (vencimiento inclusivo; contrato 24.3.1): la hora declarada, a validar por otro usuario (el reloj no está cumplido ni vencido); null en los demás",
     },
     envios: { type: "array", items: comunicacion },
   },

@@ -141,9 +141,12 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
   const { vigentes, descartados } = ordenarRelojes(suceso.relojes, instante);
   const vencidos = vigentes.filter((r) => r.estado === "vencido").length;
   const porVencer = vigentes.filter((r) => r.estado === "por-vencer").length;
+  // Contrato 24.3.1: un reloj a validar no está al día (ni cumplido ni vencido); el resumen lo cuenta aparte.
+  const aValidar = vigentes.filter((r) => r.estado === "a-validar").length;
   const resumen = [
     vencidos && `${vencidos} vencido${vencidos === 1 ? "" : "s"}`,
     porVencer && `${porVencer} por vencer`,
+    aValidar && `${aValidar} a validar`,
   ]
     .filter(Boolean)
     .join(" · ");

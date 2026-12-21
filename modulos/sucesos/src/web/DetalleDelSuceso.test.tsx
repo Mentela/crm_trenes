@@ -293,6 +293,9 @@ describe("detalle del suceso: éxito", () => {
       expect(grupo.querySelector(".reloj__cinta")).toBeNull();
       // El resumen del panel no lo cuenta como vencido.
       expect(within(relojes).queryByText(/vencido/)).toBeNull();
+      // Ni al día: lo cuenta como a validar.
+      expect(within(relojes).getByText(/1 a validar/)).toBeTruthy();
+      expect(within(relojes).queryByText("Al día")).toBeNull();
       cleanup();
     }
   });
