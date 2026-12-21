@@ -5,6 +5,7 @@
 import { usuarioDe } from "@crm/identidad";
 import type { FastifyInstance } from "fastify";
 import {
+  asociarConstancia,
   comunicacionesDelSuceso,
   type DependenciasDeSucesos,
   enviarComunicacion,
@@ -12,15 +13,19 @@ import {
   leerComunicacion,
   listarComunicaciones,
   type NuevaComunicacion,
+  type NuevaConstancia,
 } from "../aplicacion/index.ts";
 import { parametroId } from "./esquemas.ts";
 import {
   comunicacionConTexto,
   comunicacionEnviada,
+  constanciaAsociada,
   erroresDeEscrituraDeComunicaciones,
+  erroresDeLaConstancia,
   erroresDeLecturaDeComunicaciones,
   filtroDeComunicaciones,
   nuevaComunicacion,
+  nuevaConstancia,
   paginaDeComunicaciones,
   parametroDeComunicacion,
   comunicacionesDelSuceso as respuestaDelSuceso,
@@ -75,9 +80,14 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
       schema: {
         summary: "Registra el envío de una comunicación con constancia a todos sus destinos",
         description:
-          "Sale el texto redactado del suceso, con la huella leída (409 si cambió), por un canal escrito y a cada " +
-          "destino una vez (409 si ya salió). El hecho relevante cumple su reloj de 24 h a la hora del envío. 422 si no " +
-          "corresponde al suceso o el texto lleva datos reservados. Publica `sucesos.comunicacion-enviada`.",
+          "Solo un usuario del concesionario de la empresa del suceso (403). Sale el texto redactado del suceso, con " +
+          "la huella leída (409 si cambió), por un canal escrito y a cada destino una vez (409 si ya salió), con " +
+          "`enviadaEn` con zona horaria. El hecho relevante cumple su reloj de 24 h a la hora del envío; si se registra " +
+          "más de 15 min después (retroactivo), a la hora del registro. Retroactivo con una evidencia del suceso por " +
+          "destino, si la hora declarada cae en plazo (vencimiento inclusivo) y la del registro no, el reloj queda a " +
+          "validar por otro usuario (`aValidarEn`), ni cumplido ni vencido; si el registro ya está en plazo, cumple a " +
+          "esa hora sin validar nada (contrato 24.3.1). 422 si no corresponde al suceso, la hora no tiene zona o es a futuro, la evidencia no es " +
+          "del suceso o el texto lleva datos reservados. Publica `sucesos.comunicacion-enviada`.",
         tags: TAGS,
         params: parametroId,
         body: nuevaComunicacion,
@@ -87,6 +97,31 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
     async (request, reply) => {
       const enviada = await enviarComunicacion(dependencias, usuarioDe(request), request.params.id, request.body);
       return reply.status(201).send(enviada);
+    },
+  );
+
+  app.post<ConId & { Body: NuevaConstancia }>(
+    `${COMUNICACIONES}/:id/constancias`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Asocia una evidencia del suceso como constancia de un envío ya registrado",
+        description:
+          "Solo un usuario del concesionario de la empresa del suceso (403). La evidencia tiene que estar cargada en el " +
+          "mismo suceso, con su huella (422 si no). No mueve el cumplimiento: si con ella cada destino del hecho " +
+          "relevante tiene su constancia, y la hora declarada del envío cae en plazo pero el cumplimiento comprobado " +
+          "(el registro) no, el reloj queda a validar por otro usuario, con su fila en el historial y su auditoría; si " +
+          "el registro ya estaba en plazo, o si tampoco la hora declarada cae en plazo, no cambia (vencimiento inclusivo; " +
+          "contrato 24.3.1). Publica `sucesos.constancia-de-comunicacion-asociada`.",
+        tags: TAGS,
+        params: parametroDeComunicacion,
+        body: nuevaConstancia,
+        response: { 201: constanciaAsociada, ...erroresDeLaConstancia },
+      },
+    },
+    async (request, reply) => {
+      const asociada = await asociarConstancia(dependencias, usuarioDe(request), request.params.id, request.body);
+      return reply.status(201).send(asociada);
     },
   );
 

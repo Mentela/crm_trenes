@@ -19,3 +19,4 @@ export * from "./observaciones.ts";
 export * from "./ocupaciones.ts";
 export * from "./reclamos.ts";
 export * from "./relevamientos.ts";
+export * from "./topeDeVerificacion.ts";

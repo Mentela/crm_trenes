@@ -143,6 +143,12 @@ export type RelojRegistrado = {
   vence: string;
   cumplidoEn: string | null;
   descartadoEn: string | null;
+  /**
+   * Contrato 24.3.1 (T1-172): la hora declarada de un envío retroactivo del hecho relevante con constancia, a validar
+   * por otro usuario; ausente en los demás (campo nuevo y compatible: la forma de los demás relojes no cambia). Con
+   * ella el reloj no está cumplido ni vencido: `cumplidoEn` es el cumplimiento comprobado (la hora del registro).
+   */
+  aValidarEn?: string;
 };
 
 export type Suceso = {
@@ -627,7 +633,7 @@ async function sincronizarRelojes(deps: DependenciasDeSucesos, trx: Trx, f: Fila
 async function relojesDe(db: Db | Trx, sucesoId: string): Promise<RelojRegistrado[]> {
   const filas = await db
     .selectFrom("sucesos.relojes_del_suceso")
-    .select(["clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en"])
+    .select(["clave", "tipo", "inicio", "vence", "cumplido_en", "descartado_en", "a_validar_en"])
     .where("suceso_id", "=", sucesoId)
     // Por vencimiento y, a igual vencimiento, por clave: un orden estable.
     .orderBy("vence")
@@ -640,6 +646,7 @@ async function relojesDe(db: Db | Trx, sucesoId: string): Promise<RelojRegistrad
     vence: iso(r.vence),
     cumplidoEn: r.cumplido_en ? iso(r.cumplido_en) : null,
     descartadoEn: r.descartado_en ? iso(r.descartado_en) : null,
+    ...(r.a_validar_en ? { aValidarEn: iso(r.a_validar_en) } : {}),
   }));
 }
 

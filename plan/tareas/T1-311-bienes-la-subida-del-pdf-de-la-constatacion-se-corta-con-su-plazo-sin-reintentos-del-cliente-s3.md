@@ -4,7 +4,7 @@ titulo: Bienes: la subida del PDF de la constatación se corta con su plazo, sin
 etapa: 1
 modulo: modulos/bienes
 estado: lista
-depende: [T1-252, T1-307, T1-309]
+depende: [T1-252, T1-307, T1-309, T1-363]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
 ---
@@ -31,3 +31,5 @@ requiere_humano: true
 - Creada el 2026-12-15 por [T1-306](T1-306-plan-seguimientos-de-las-pr-314-a-316.md).
 - **Humana:** toca lo que entra en COMPLIANCE de un acta con efecto legal (contrato 9.6.7) y depende de T1-252, T1-307 y T1-309, humanas.
 - Depende de [T1-307](T1-307-bienes-la-edicion-del-reclamo-autoriza-antes-del-candado-y-las-esperas-de-la-constatacion-tienen-tope.md) porque las dos cambian `subirPdf` y `ArchivoAnotado` (la huella del almacén en el intento); va después para no pisarse.
+
+- **Dependencia (2026-12-18):** suma T1-363, la tarea que se quedó con el bajo 4 de T1-307 (`subirPdf` y `ArchivoAnotado`), al partirse T1-307 en la PR #395. Cargado por [T1-361](T1-361-plan-decisiones-de-la-384-y-la-391-y-adr-de-la-clave-de-idempotencia.md).

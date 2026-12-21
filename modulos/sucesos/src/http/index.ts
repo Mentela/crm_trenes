@@ -228,6 +228,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerSucesos },
         schema: {
           summary: "Un suceso, con sus relojes",
+          description:
+            "Cada reloj con su vencimiento, su cumplimiento comprobado y su descarte. El del hecho relevante trae " +
+            "`aValidarEn` cuando un envío retroactivo con constancia declara una hora en plazo y el registro llegó " +
+            "vencido: queda a validar por otro usuario, ni cumplido ni vencido (contrato 24.3.1).",
           tags: TAGS_DEL_SUCESO,
           params: parametroId,
           response: { 200: sucesoConRelojes, ...erroresDeLecturaDeSucesos },

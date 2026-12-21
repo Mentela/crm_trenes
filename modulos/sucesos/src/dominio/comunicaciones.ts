@@ -185,7 +185,14 @@ export function redactarComunicacion(
   }
 }
 
-export type EnvioADestino = { destino: string; destinatario: string; constancia?: string | null };
+export type EnvioADestino = {
+  destino: string;
+  destinatario: string;
+  /** Nota libre sobre la recepción (T1-73): se guarda, pero no prueba nada (T1-172). */
+  constancia?: string | null;
+  /** Evidencia del suceso con su huella que prueba el envío a ese destino (T1-172): el acuse o el comprobante. */
+  evidenciaId?: string | null;
+};
 
 export type EnvioDeComunicacion = {
   canal: string;
@@ -217,7 +224,9 @@ export function validarEnvioDeComunicacion(
   if (Number.isNaN(t)) errores.push({ campo: "enviadaEn", mensaje: "La hora del envío no es válida" });
   else if (t < contexto.horaSuceso.getTime()) {
     errores.push({ campo: "enviadaEn", mensaje: "No puede ser anterior al suceso" });
-  } else if (t > contexto.ahora.getTime()) errores.push({ campo: "enviadaEn", mensaje: "No puede ser a futuro" });
+  } else if (t > contexto.ahora.getTime() + MARGEN_DE_REGISTRO_MS) {
+    errores.push({ campo: "enviadaEn", mensaje: "No puede ser a futuro" });
+  }
   const esperados = def.destinos.map((d) => d.destino as string);
   const pedidos = e.envios.map((x) => x.destino);
   const mismos =
@@ -244,4 +253,177 @@ export function validarEnvioDeComunicacion(
     throw new ErrorDeDominio({ codigo: "comunicacion-invalida", titulo: "El envío no es válido", errores });
   }
   return validados;
+}
+
+// --- Cumplimiento del reloj por el envío (T1-172) ------------------------------------------------------------------
+
+/**
+ * Margen entre la hora declarada del envío y su registro: la carga y la diferencia de relojes. Más que eso, el envío es
+ * retroactivo. Sin artículo del pliego (contrato 24.3.1 fija las 24 h, no un margen de carga): plan/decisiones.md,
+ * 2026-12-01 (T1-172), pendiente de validar con el asesor. También acota cuánto puede adelantarse a la hora del
+ * servidor.
+ */
+export const MARGEN_DE_REGISTRO_MS = 15 * 60 * 1000;
+
+const INSTANTE_CON_ZONA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Un instante ISO 8601 con zona (`Z` u offset), o null. Sin zona la hora depende del reloj de quien la lee, y la hora
+ * del envío decide si el hecho relevante salió en plazo (contrato 24.3.1). Rechaza las fechas que no existen.
+ */
+export function instanteConZona(valor: unknown): Date | null {
+  if (typeof valor !== "string") return null;
+  const partes = INSTANTE_CON_ZONA.exec(valor);
+  if (!partes) return null;
+  const [, anio, mes, dia, hora, minuto, segundo] = partes.map(Number);
+  const civil = new Date(Date.UTC(anio as number, (mes as number) - 1, dia as number));
+  const existe =
+    civil.getUTCFullYear() === anio &&
+    civil.getUTCMonth() === (mes as number) - 1 &&
+    civil.getUTCDate() === dia &&
+    (hora as number) < 24 &&
+    (minuto as number) < 60 &&
+    (Number.isNaN(segundo) || (segundo as number) < 60);
+  const instante = new Date(valor);
+  return existe && !Number.isNaN(instante.getTime()) ? instante : null;
+}
+
+/** El instante con zona, o 422 con el campo y un mensaje que pide la zona horaria. */
+export function exigirInstanteConZona(valor: unknown, campo: string): Date {
+  const instante = instanteConZona(valor);
+  if (instante) return instante;
+  throw new ErrorDeDominio({
+    codigo: "comunicacion-invalida",
+    titulo: "El envío no es válido",
+    errores: [
+      {
+        campo,
+        mensaje:
+          "Tiene que ser un instante ISO 8601 con zona horaria: Z o un offset como -03:00 (2027-07-08T11:30:00-03:00)",
+      },
+    ],
+  });
+}
+
+/** El envío se registró más de `MARGEN_DE_REGISTRO_MS` después de la hora que declara (contrato 24.3.1). */
+export const esEnvioRetroactivo = (enviadaEn: Date, registradoEn: Date) =>
+  registradoEn.getTime() - enviadaEn.getTime() > MARGEN_DE_REGISTRO_MS;
+
+/**
+ * Por qué el reloj quedó cumplido a esa hora: lo guarda el historial de cumplimientos (0028). Los `_a_validar` (0029)
+ * son un envío retroactivo con la evidencia de cada destino: la hora declarada queda a validar por una persona.
+ */
+export type MotivoDelCumplimiento =
+  | "envio"
+  | "envio_retroactivo_sin_constancia"
+  | "constancia_asociada"
+  | "envio_retroactivo_a_validar"
+  | "constancia_asociada_a_validar";
+
+/** Si el motivo deja el cumplimiento «a validar»: ni cumplido ni vencido hasta que lo valide una persona (0029). */
+export const esMotivoAValidar = (motivo: string) =>
+  motivo === "envio_retroactivo_a_validar" || motivo === "constancia_asociada_a_validar";
+
+/**
+ * Si validar la hora declarada de un envío retroactivo cambiaría algo (contrato 24.3.1: comunicado dentro de las 24 h):
+ * solo cuando la hora declarada cae en plazo y el cumplimiento comprobado (el registro) no. Si el registro ya cumple,
+ * es verdad sin validar nada; si la declarada tampoco cae en plazo, validarla no lo pone en plazo. El vencimiento es
+ * inclusivo, como `enPlazo` (`cumplido <= vence`) y el estado del tablero (`estadoDelRelojGuardado`).
+ */
+export const validarCambiaElPlazo = (e: { enviadaEn: Date; cumplidoEn: Date; vence: Date }) =>
+  e.enviadaEn.getTime() <= e.vence.getTime() && e.cumplidoEn.getTime() > e.vence.getTime();
+
+/**
+ * A qué hora cumple el reloj del hecho relevante un envío (contrato 24.3.1: lo prueba la constancia, no lo que declara
+ * quien registra). No retroactivo, a su hora. Retroactivo sin constancia, a la hora del registro, aunque para entonces
+ * el reloj ya hubiera vencido. Retroactivo con constancia (una evidencia del suceso con huella por cada destino):
+ * - si la hora del registro ya está dentro del plazo (`vence`, inclusivo), cumple a esa hora con el motivo normal
+ *   (`envio`): es verdad sin validar nada (segunda revisión de la PR #384);
+ * - si la hora declarada daría en plazo y la del registro no, queda «a validar» (`aValidarEn`, la hora declarada): el
+ *   sistema no sabe qué prueba la evidencia (un archivo subido hoy no prueba un envío de ayer), así que el reloj no se
+ *   da por cumplido en plazo ni por vencido hasta que otro usuario lo valide; mientras tanto guarda, como cumplimiento
+ *   comprobado, la hora del registro (revisión de la PR #384);
+ * - si tampoco la declarada daría en plazo, cumple tarde a la hora del registro, con el motivo normal.
+ * Sin `vence` (no se conoce el plazo) no se puede saber si el registro cumple: con constancia queda a validar.
+ */
+export function cumplimientoDelEnvio(e: {
+  enviadaEn: Date;
+  registradoEn: Date;
+  conConstancia: boolean;
+  vence?: Date;
+}): {
+  cumplidoEn: Date;
+  motivo: MotivoDelCumplimiento;
+  aValidarEn?: Date;
+} {
+  if (!esEnvioRetroactivo(e.enviadaEn, e.registradoEn)) return { cumplidoEn: e.enviadaEn, motivo: "envio" };
+  if (!e.conConstancia) return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_sin_constancia" };
+  if (e.vence && !validarCambiaElPlazo({ enviadaEn: e.enviadaEn, cumplidoEn: e.registradoEn, vence: e.vence })) {
+    return { cumplidoEn: e.registradoEn, motivo: "envio" };
+  }
+  return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_a_validar", aValidarEn: e.enviadaEn };
+}
+
+/**
+ * La evidencia se cargó antes de la hora declarada del envío, más allá del margen de carga y de reloj
+ * (`MARGEN_DE_REGISTRO_MS`): no puede ser el acuse ni el comprobante de ese envío (contrato 24.3.1). Dentro del margen
+ * es la diferencia de relojes entre el cliente de correo y el servidor, y vale.
+ */
+export const cargadaAntesDelEnvio = (cargadaEn: Date, enviadaEn: Date | null) =>
+  enviadaEn !== null && cargadaEn.getTime() < enviadaEn.getTime() - MARGEN_DE_REGISTRO_MS;
+
+// --- Datos reservados como tokens (T1-172) ---------------------------------------------------------------------------
+
+/** Una palabra: letras y dígitos, con puntuación interna que no la corta (`L-1234`, `24.3.1`, `210,500`, `a@b.ar`). */
+const TOKEN = /[\p{L}\p{N}]+(?:[.,\-/_@+'][\p{L}\p{N}]+)*/gu;
+
+const tokens = (texto: string): string[] =>
+  texto
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLocaleLowerCase("es")
+    .match(TOKEN) ?? [];
+
+/** La secuencia de tokens `buscada` aparece entera y seguida dentro de `en`. */
+function contiene(en: readonly string[], buscada: readonly string[]): boolean {
+  if (buscada.length === 0) return false;
+  for (let i = 0; i + buscada.length <= en.length; i++) {
+    if (buscada.every((t, j) => en[i + j] === t)) return true;
+  }
+  return false;
+}
+
+/**
+ * Los datos no personales que la comunicación cita por sí misma: el número del suceso, el km y la norma. Un legajo o
+ * un documento que coincide con uno de ellos no es lo que el texto dice (Ley 25.326 protege a la persona, no al número).
+ */
+export function datosPublicosDeLaComunicacion(
+  tipo: TipoDeComunicacionConConstancia,
+  d: Pick<DatosDeLaComunicacion, "numero" | "km">,
+): string[] {
+  return [d.numero, km(d.km), COMUNICACIONES[tipo].norma];
+}
+
+/**
+ * Si el texto lleva alguno de los datos personales reservados del suceso (Ley 25.326; SO-001 IV.3.1.4), comparado por
+ * palabras completas sin distinguir mayúsculas, acentos ni espacios: «2027» no está en «BEL-2027-0042» ni «500» en
+ * «210,500». Un dato con dígitos (legajo, documento) que coincide con un dato público de la comunicación (número, km,
+ * norma) no cuenta: si no, el legajo «2014» bloquearía para siempre el informe del Acuerdo Marco 2014. Los datos de
+ * menos de 3 caracteres no se buscan.
+ */
+export function contieneDatosReservadosEnLaComunicacion(
+  texto: string,
+  reservados: readonly (string | null)[],
+  publicos: readonly string[],
+): boolean {
+  const delTexto = tokens(texto);
+  const deLosPublicos = publicos.map(tokens);
+  return reservados.some((dato) => {
+    if (!dato) return false;
+    const buscado = tokens(dato);
+    if (buscado.join(" ").length < 3) return false;
+    const esNumerico = /\p{N}/u.test(dato);
+    if (esNumerico && deLosPublicos.some((p) => contiene(p, buscado))) return false;
+    return contiene(delTexto, buscado);
+  });
 }

@@ -267,6 +267,39 @@ describe("detalle del suceso: éxito", () => {
     expect(descartados.textContent).toContain("Descartado el 27/11/2026 12:00");
   });
 
+  it("REQ-SUC-006: el reloj del hecho relevante a validar dice «A validar» con la hora declarada, nunca cumplido ni vencido (Contrato 24.3.1)", async () => {
+    // Como lo manda GET /sucesos/:id: cumplidoEn es el registro (en plazo o tarde) y aValidarEn la hora declarada.
+    for (const cumplidoEn of ["2026-11-28T05:00:00.000Z", "2026-11-28T09:00:00.000Z"]) {
+      const suceso = sucesoDeEjemplo({
+        relojes: [
+          reloj("hecho_relevante", "2026-11-27T06:00:00.000Z", "2026-11-28T06:00:00.000Z", {
+            cumplidoEn,
+            aValidarEn: "2026-11-27T20:00:00.000Z",
+          }),
+          reloj("expediente", "2026-11-27T13:05:00Z", "2026-12-04T13:05:00Z"),
+        ],
+      });
+      abrir(responder({ [BASE]: () => json(suceso) }));
+      await titulo();
+      const relojes = region("Relojes");
+      const grupo = within(relojes).getByRole("group", { name: "Informar el hecho relevante" });
+      expect(grupo.textContent).toContain("A validar");
+      expect(grupo.textContent).toContain("Contrato 24.3.1");
+      expect(grupo.textContent).toContain("Envío declarado");
+      expect(grupo.querySelector("time")?.getAttribute("dateTime")).toBe("2026-11-27T20:00:00.000Z");
+      expect(grupo.textContent).toContain("27/11/2026 17:00");
+      expect(grupo.textContent).toContain("a validar por otro usuario");
+      expect(grupo.textContent).not.toMatch(/cumplido|vencid|restan/i);
+      expect(grupo.querySelector(".reloj__cinta")).toBeNull();
+      // El resumen del panel no lo cuenta como vencido.
+      expect(within(relojes).queryByText(/vencido/)).toBeNull();
+      // Ni al día: lo cuenta como a validar.
+      expect(within(relojes).getByText(/1 a validar/)).toBeTruthy();
+      expect(within(relojes).queryByText("Al día")).toBeNull();
+      cleanup();
+    }
+  });
+
   it("REQ-SUC-001: los datos del suceso con lo que falta de los once", async () => {
     abrir();
     await titulo();
