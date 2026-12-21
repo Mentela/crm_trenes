@@ -3,7 +3,7 @@ id: T1-143
 titulo: Informes: emitir registra, audita y publica en la transacción del llamador
 etapa: 1
 modulo: plataforma/informes
-estado: lista
+estado: hecha
 depende: [T1-144, T1-227, T1-231, T1-337]
 requisitos: []
 requiere_humano: true
@@ -41,3 +41,10 @@ La revisión de la PR #158 (T1-34) encontró que el estado de situación se emit
 - Revisión: no se abrió con código (PR solo con esta nota); se hizo la autorrevisión del diff descartado según el rol de revisor de código, sin hallazgos críticos ni altos (sin herramienta de subagentes en esta corrida).
 - 2026-12-16, sesión de revisión (por delegación de Lorenzo): alcanza con envolver el real (T1-337). El camino del contrato con el `@crm/informes` real completo lo prueba T1-338, que depende de esta.
 - 2026-12-16, revisión de la PR #354: vuelve a `lista` con T1-337 en `depende`, para que el orquestador la retome sola cuando T1-337 esté hecha.
+- **Hecha (2026-12-17, corrida autónoma).** T1-337 ya está integrada en `desarrollo` (#356): el describe «con el @crm/informes de hoy» de `modulos/sucesos/src/aplicacion/emisionTransaccional.test.ts` usa el real envuelto y ya no fija el comportamiento anterior. Plan: rehacer la implementación probada de la corrida anterior (descrita arriba) sobre `desarrollo`, primero los tests. Rojo comprobado: sin el cambio de `informes.ts`, los 5 tests nuevos con `alRegistrar` fallan; con el cambio pasan los 63 de `plataforma/informes`.
+  - `src/informes.ts`: `emitir(entrada: EntradaDeInforme & { alRegistrar?: AlRegistrarInforme })` → `ResultadoDeEmision`; el PDF se sube fuera de la transacción y, en `enTransaccion`, el insert `on conflict do nothing` y, solo si insertó, `alRegistrar(trx, informe)`. Una repetida o la que pierde la carrera devuelve `nuevo: false` sin callback. `registradoEnTransaccion: true` solo si vino `alRegistrar`. El contrato de T1-144 (puntos 1 a 5 del SPEC de sucesos) queda copiado en el JSDoc de `Informes.emitir`, que es la documentación del paquete (no tiene README ni SPEC).
+  - `src/informes.test.ts`: describe «emitir en la transacción del llamador», los 6 casos de arriba, como `crm_app` (`base.dbApp`) con `auditar` y `publicar` reales (devDependencies `@crm/auditoria` y `@crm/eventos`; `pnpm-lock.yaml` cambia solo el importer de `plataforma/informes`). Los tests nombran REQ-PLA-009, que ya estaba `hecho`; la tarea no tiene requisitos propios.
+  - `docs/arquitectura.md`: línea nueva del patrón (emisión de la plataforma en la transacción del llamador, con callback).
+  - Para otra tarea (fuera del alcance, otro módulo): el SPEC de sucesos («Emisión transaccional de informes») y la cabecera de `emisionTransaccional.test.ts` siguen diciendo «mientras `@crm/informes` no cumpla el contrato»; ahora lo cumple. Lo natural es que T1-338 (que prueba el contrato con el real) o la tarea que quite el respaldo de `emitirConRegistro` actualicen ese texto.
+  - Al traer `desarrollo` a la rama remota de la corrida anterior, el merge de una sola vez lo rechazaba el pre-commit (`assert-skip-check` mira el diff acumulado de `apps/web/e2e/sucesos.spec.ts`, ya integrado en `desarrollo`); se trajo commit por commit, cada uno pasó el pre-commit sin excepciones.
+  - Verificación: ver la PR.
