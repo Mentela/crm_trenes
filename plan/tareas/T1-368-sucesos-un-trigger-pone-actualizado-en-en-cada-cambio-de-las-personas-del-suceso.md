@@ -34,7 +34,7 @@ Así la verificación no confirma los datos reservados que cargó otro usuario d
   - un `INSERT` directo de un conductor, en una transacción posterior al alta, con `registrado_en` y `actualizado_en` explícitos e iguales al `registrado_en` del suceso, queda con `actualizado_en = registrado_en = now()` de su transacción y no entra en la coincidencia: la verificación con su nombre responde lo mismo que con uno cualquiera;
   - un `INSERT` con `actualizado_en` distinto de `registrado_en` queda con los dos iguales.
 - Ningún test existente cambia de título ni de asserts. En particular siguen igual los de `altaPropia.test.ts` (líneas 183 y 207 en la #391) y los del `PATCH` de personas. Si alguno fijaba un `actualizado_en` que el trigger ahora pisa, la PR lo explica y no lo afloja.
-- `modulos/sucesos/SPEC.md`, en la verificación del alta propia, dice que la base mantiene `actualizado_en` en cada cambio de `personas_del_suceso`. También dice que por eso cualquier `UPDATE` posterior al alta, incluso uno de conservación o de depuración, deja la persona fuera de la coincidencia (lo conservador).
+- `modulos/sucesos/SPEC.md`, en la verificación del alta propia, dice que la base mantiene `actualizado_en` en cada cambio de `personas_del_suceso`. También dice que por eso cualquier `UPDATE` posterior al alta, incluso uno de conservación o de depuración, deja la persona fuera de la coincidencia (lo conservador). Dice también que el trigger cubre el `INSERT` (fuerza `registrado_en` y `actualizado_en`), y que una carga o migración con `registrado_en` histórico lo pierde: esa carga deshabilita el trigger en su propia transacción o queda fuera de alcance de esta tarea, y se anota en Notas.
 - `pnpm verificar` en verde.
 
 ## Fuentes
