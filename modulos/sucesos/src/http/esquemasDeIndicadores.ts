@@ -76,7 +76,11 @@ export const recurrenciaDelSuceso = {
     linea: { type: "string" },
     ramal: { type: "string" },
     km: { type: "number" },
-    kilometro: { type: "integer", description: "El km entero de la progresiva: el «mismo km» de la recurrencia" },
+    toleranciaKm: {
+      type: "number",
+      description:
+        "El «mismo km» de la recurrencia: la distancia máxima, en el mismo ramal, desde `km` (0,100; SO-PE-001 V.2.1 y V.2.6)",
+    },
     pasoANivel: pasoCercano,
     ventana: {
       type: "object",
@@ -101,6 +105,10 @@ export const recurrenciaDelSuceso = {
           motivos: { type: "array", items: { type: "string", enum: ["km", "paso_a_nivel"] } },
         },
       },
+    },
+    truncado: {
+      type: "boolean",
+      description: "Hubo más antecedentes que el tope (500): van los más recientes",
     },
   },
 } as const;

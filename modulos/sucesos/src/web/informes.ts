@@ -88,6 +88,8 @@ export type ParteDelDia = {
   novedadesAnteriores: NovedadDelParte[];
   ampliaciones: AmpliacionDelParte[];
   cortesDeVia: CorteDeVia[];
+  /** Cursor de la página siguiente del mismo parte (T1-142), o null en la última. */
+  siguiente?: string | null;
 };
 
 /** Las ampliaciones del parte en palabras (SO-PE-001 V.1.12). */
@@ -103,8 +105,45 @@ export const AMPLIACIONES: Record<TipoDeAmpliacion, string> = {
 
 export const ampliacionDe = (tipo: string) => AMPLIACIONES[tipo as TipoDeAmpliacion] ?? tipo;
 
-export const rutaDelParte = ({ dia, linea }: { dia: string; linea: string | null }) =>
-  conConsulta(`${RUTA_DE_SUCESOS}/parte-diario`, { dia, linea });
+export const rutaDelParte = ({ dia, linea, despuesDe }: { dia: string; linea: string | null; despuesDe?: string }) =>
+  conConsulta(`${RUTA_DE_SUCESOS}/parte-diario`, { dia, linea, despuesDe });
+
+/** El orden de las ampliaciones de un mismo suceso a la misma hora, como el dominio. */
+const ORDEN_DE_AMPLIACION = Object.keys(AMPLIACIONES);
+
+/**
+ * El parte entero (REQ-SUC-018): la API lo da por páginas de sucesos con el mismo corte (`siguiente`); se piden todas
+ * y se unen. Las novedades y los cortes ya vienen en el orden del parte; las ampliaciones se vuelven a ordenar por hora.
+ */
+export async function parteEntero(
+  leerPagina: (despuesDe: string | null) => Promise<ParteDelDia>,
+): Promise<ParteDelDia> {
+  const primera = await leerPagina(null);
+  const paginas = [primera];
+  const vistos = new Set<string>();
+  for (let cursor = primera.siguiente ?? null; cursor && !vistos.has(cursor); ) {
+    vistos.add(cursor);
+    const pagina = await leerPagina(cursor);
+    paginas.push(pagina);
+    cursor = pagina.siguiente ?? null;
+  }
+  const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return {
+    ...primera,
+    novedadesDelDia: paginas.flatMap((p) => p.novedadesDelDia),
+    novedadesAnteriores: paginas.flatMap((p) => p.novedadesAnteriores),
+    ampliaciones: paginas
+      .flatMap((p) => p.ampliaciones)
+      .sort(
+        (a, b) =>
+          comparar(a.en, b.en) ||
+          comparar(a.numero, b.numero) ||
+          ORDEN_DE_AMPLIACION.indexOf(a.tipo) - ORDEN_DE_AMPLIACION.indexOf(b.tipo),
+      ),
+    cortesDeVia: paginas.flatMap((p) => p.cortesDeVia),
+    siguiente: null,
+  };
+}
 
 /**
  * El reloj del parte del día D: el formulario SO-PE-001/01 se emite el día siguiente, así que corre durante D+1 y

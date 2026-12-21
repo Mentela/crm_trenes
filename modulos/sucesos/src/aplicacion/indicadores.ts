@@ -5,8 +5,9 @@
 // de un ramal no cuenta los de otro. La consulta agrupa y la suma por dimensión la hace `dominio/indicadores.ts`.
 //
 // La recurrencia de un suceso busca, entre los sucesos que el usuario puede ver, los del mismo ramal en los 12 meses
-// anteriores en el mismo km o, si fue en un paso a nivel, en el mismo paso; los pasos los da red ferroviaria por
-// `ConsultasDeRed.pasosANivelCercanos` a la fecha del suceso (ADR 0009 §2). La regla está en `dominio/recurrencia.ts`.
+// anteriores a 100 m o menos o, si fue en un paso a nivel, en el mismo paso; los pasos los da red ferroviaria por
+// `ConsultasDeRed.pasosANivelCercanos` a la fecha del suceso (ADR 0009 §2). La regla está en `dominio/recurrencia.ts`;
+// la consulta ya filtra por distancia y alcance antes del tope, así lo que no cuenta no desplaza a lo que sí (T1-142).
 // Son lecturas: no auditan ni publican eventos.
 
 import { sql } from "@crm/db";
@@ -26,10 +27,11 @@ import {
   DISTANCIA_DE_BUSQUEDA_KM,
   enUnPasoANivel,
   inicioDeLaVentana,
-  kilometroDe,
   type MotivoDeRecurrencia,
   type PasoCercano,
+  pasoDelSuceso,
   recurrencia,
+  TOLERANCIA_DEL_KM,
   TOLERANCIA_DEL_PASO_KM,
 } from "../dominio/recurrencia.ts";
 import { ahoraDe, condicionDe, iso } from "./comun.ts";
@@ -124,17 +126,19 @@ export type RecurrenciaDelSuceso = {
   linea: string;
   ramal: string;
   km: number;
-  /** El kilómetro entero de la progresiva, el «mismo km» de la recurrencia. */
-  kilometro: number;
+  /** La distancia máxima, en el mismo ramal, desde `km` para el «mismo km» de la recurrencia (0,100). */
+  toleranciaKm: number;
   /** El paso a nivel de la red del suceso, si fue en uno y hay uno a 100 m o menos. */
   pasoANivel: PasoCercano | null;
   ventana: { desde: string; hasta: string };
   recurrente: boolean;
   antecedentes: AntecedenteDelSuceso[];
+  /** Hubo más antecedentes que el tope: van los más recientes. */
+  truncado: boolean;
 };
 
-/** Los candidatos son de un año y un lugar: a lo sumo se traen los 500 más recientes. */
-const ANTECEDENTES_MAXIMOS = 500;
+/** Los candidatos son de un año y un lugar: a lo sumo se devuelven los 500 más recientes. */
+export const ANTECEDENTES_MAXIMOS = 500;
 
 const denominacionDe = (d: unknown): string =>
   typeof d === "string"
@@ -183,6 +187,8 @@ export async function recurrenciaDelSuceso(
   const km = Number(autorizado.km);
   const horaSuceso = new Date(s.hora_suceso);
   const suceso = {
+    linea: autorizado.linea,
+    ramal: autorizado.ramal,
     km,
     horaSuceso,
     pasoANivel: s.paso_a_nivel ?? null,
@@ -191,18 +197,23 @@ export async function recurrenciaDelSuceso(
   };
   const pasos = enUnPasoANivel(suceso) ? await pasosCercanos(deps, { ramal: autorizado.ramal, km, horaSuceso }) : [];
 
-  // Candidatos: el mismo ramal en la ventana, entre el km entero y la zona del paso (dos tolerancias del suceso).
-  const kilometro = kilometroDe(km);
-  const margen = 2 * TOLERANCIA_DEL_PASO_KM + 0.001;
-  const kmDesde = Math.min(kilometro, km - margen);
-  const kmHasta = Math.max(kilometro + 1, km + margen);
+  // Candidatos: el mismo ramal en la ventana, a la distancia del «mismo km» o, si fue en un paso, cerca de ese paso. El
+  // dominio decide después el paso más cercano a cada uno y que también haya sido en un paso a nivel.
+  const paso = pasoDelSuceso(suceso, pasos);
+  const cerca = (desde: number, tolerancia: number) =>
+    sql<boolean>`abs(s.km - ${desde.toFixed(3)}::numeric) <= ${tolerancia.toFixed(3)}::numeric`;
+  const maximo = deps.limitesDeLectura?.antecedentesDeRecurrencia ?? ANTECEDENTES_MAXIMOS;
   const filas = await deps.db
     .selectFrom("sucesos.sucesos as s")
+    .leftJoin("sucesos.expedientes_del_suceso as e", "e.suceso_id", "s.id")
     .select([
       "s.id",
       "s.numero",
       "s.hora_suceso",
+      "s.linea",
+      "s.ramal",
       "s.km",
+      "e.paso_a_nivel",
       "s.clase",
       "s.categoria",
       "s.subtipo",
@@ -215,17 +226,20 @@ export async function recurrenciaDelSuceso(
     .where("s.id", "<>", autorizado.id)
     .where("s.hora_suceso", ">=", inicioDeLaVentana(horaSuceso))
     .where("s.hora_suceso", "<", horaSuceso)
-    .where("s.km", ">=", kmDesde.toFixed(3))
-    .where("s.km", "<=", kmHasta.toFixed(3))
+    .where((eb) => eb.or([cerca(km, TOLERANCIA_DEL_KM), ...(paso ? [cerca(paso.km, TOLERANCIA_DEL_PASO_KM)] : [])]))
     .orderBy("s.hora_suceso", "desc")
     .orderBy("s.id")
-    .limit(ANTECEDENTES_MAXIMOS)
+    .limit(maximo + 1)
     .execute();
-  const candidatos: CandidatoARecurrencia[] = filas.map((f) => ({
+  const truncado = filas.length > maximo;
+  const candidatos: CandidatoARecurrencia[] = filas.slice(0, maximo).map((f) => ({
     id: f.id,
     numero: f.numero,
     horaSuceso: new Date(f.hora_suceso),
+    linea: f.linea,
+    ramal: f.ramal,
     km: Number(f.km),
+    pasoANivel: f.paso_a_nivel ?? null,
     clase: f.clase,
     categoria: f.categoria,
     subtipo: f.subtipo,
@@ -239,10 +253,11 @@ export async function recurrenciaDelSuceso(
     linea: autorizado.linea,
     ramal: autorizado.ramal,
     km,
-    kilometro: r.kilometro,
+    toleranciaKm: r.toleranciaKm,
     pasoANivel: r.pasoANivel,
     ventana: { desde: iso(r.ventana.desde), hasta: iso(r.ventana.hasta) },
     recurrente: r.recurrente,
     antecedentes: r.antecedentes.map((a) => ({ ...a, horaSuceso: iso(a.horaSuceso) })),
+    truncado,
   };
 }
