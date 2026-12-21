@@ -3,7 +3,7 @@ id: T1-358
 titulo: Sucesos: un envío retroactivo «a validar» lo aprueba o lo rechaza otro usuario con cargo validador, y solo entonces cumple el reloj a la hora declarada
 etapa: 1
 modulo: modulos/sucesos
-estado: bloqueada
+estado: lista
 depende: [T1-172]
 requisitos: [REQ-SUC-006]
 requiere_humano: true
@@ -40,3 +40,4 @@ Falta quién y cómo lo valida. El hecho relevante se comunica al Concedente y a
 - **Revisión de la #390 (2026-12-18), resuelta por delegación:** cargo validador `jefe_up` (el de la /04), separación de funciones con `cargada_por` y `asociada_por`, reloj por cada destino exigido, 404 para otra empresa y sin plazo para validar.
 
 - **Precisión del 2026-12-18 (revisión de e35f220 de la PR #384, por delegación; [`plan/decisiones.md`](../decisiones.md), «Envío retroactivo registrado dentro del plazo»):** un envío retroactivo cuya hora de **registro** ya está dentro del plazo de 24 h no queda «a validar»: cumple a la hora del registro. Esta tarea solo valida los que quedan «a validar» (la hora declarada daría en plazo y la del registro no). Cargado por [T1-361](T1-361-plan-decisiones-de-la-384-y-la-391-y-adr-de-la-clave-de-idempotencia.md).
+- **Desbloqueada el 2026-12-21** por [T1-364](T1-364-plan-seguimientos-de-la-384-la-391-la-398-y-el-hook-de-merge.md): la #384 (T1-172) se integró con el estado «a validar» (`a_validar_en`, migración 0029, `validarCambiaElPlazo`). Partir de cómo quedó en `desarrollo`: «a validar» queda solo cuando la hora declarada cae en plazo y la del registro no (decisión del 2026-12-18, «Envío retroactivo registrado dentro del plazo»).
