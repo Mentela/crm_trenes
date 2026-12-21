@@ -414,11 +414,12 @@ async function reintentarOcupada(
 ): Promise<Conciliada> {
   try {
     return await deps.db.transaction().execute(async (trx) => {
+      const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
       await sql`select set_config('lock_timeout', ${`${ESPERA_DEL_CANDADO_DE_LA_LINEA_MS}ms`}, true)`.execute(trx);
       const bien = await bienDeLaObservacion(trx, foto.observacionId, foto.empresaId);
       await candadoDelInforme(trx, bien.empresaId, bien.linea);
-      // Con el candado tomado, el resto de la transacción como la primera vez (sin tope a los otros candados).
-      await sql`select set_config('lock_timeout', '0', true)`.execute(trx);
+      // Con el candado tomado, el resto de la transacción como la primera vez: vuelve el tope que tenía.
+      await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
       if (!(await laMismaPendiente(trx, foto, limite))) return "pendiente";
       return asentar(trx, foto, version);
     });
