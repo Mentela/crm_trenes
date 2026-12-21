@@ -20,7 +20,7 @@ import {
   pedir,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import type { Clase } from "../dominio/catalogos.ts";
 import { DATOS_MINIMOS, type DatoMinimoId } from "../dominio/onceDatos.ts";
 import {
@@ -73,6 +73,11 @@ type Props = PropsDePagina & {
   reloj?: () => Date;
   /** El cliente HTTP (los tests lo reemplazan). */
   cliente?: Pedir;
+  /**
+   * El reloj monotónico en milisegundos (por omisión, `performance.now()`; los tests lo fijan): mide cuánto pasó desde
+   * el primer envío de un alta sin confirmar, sin depender de la hora del sistema (T1-327).
+   */
+  monotonico?: () => number;
 };
 
 const TITULO = "Aviso nuevo";
@@ -88,7 +93,11 @@ const BAJADA = (
   </>
 );
 
-export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }: Props) {
+export default function AvisoNuevo({
+  reloj = () => new Date(),
+  cliente = pedir,
+  monotonico = () => performance.now(),
+}: Props) {
   const ramales = useQuery({
     queryKey: ["red", "ramales"],
     queryFn: ({ signal }) => obtenerRamales(signal, cliente),
@@ -130,6 +139,7 @@ export default function AvisoNuevo({ reloj = () => new Date(), cliente = pedir }
         lineas={ramales.data.lineas.length > 0 ? ramales.data.lineas : lineasVistas}
         reloj={reloj}
         cliente={cliente}
+        monotonico={monotonico}
         alCambiarResultado={setConResultado}
       />
     );
@@ -174,7 +184,18 @@ type Registro = {
   intento: number;
   /** El alta no se pudo confirmar y la verificación la encontró: no se reenvió (T1-327). */
   yaRegistrado: boolean;
+  /**
+   * La verificación encontró el alta, pero el formulario había cambiado después de la falla: esos cambios no se
+   * guardaron y se avisa, con el enlace para editar el suceso (T1-327). Entonces tampoco se informa (`informeOmitido`
+   * si se había pedido): el contenido que quedó no es el que la persona tenía a la vista.
+   */
+  cambiosPerdidos: boolean;
+  informeOmitido: boolean;
 };
+
+/** Cómo llegó el suceso al resultado: de un alta respondida o de la verificación de un alta sin confirmar. */
+type Llegada = Pick<Registro, "yaRegistrado" | "cambiosPerdidos" | "informeOmitido">;
+const ALTA_RESPONDIDA: Llegada = { yaRegistrado: false, cambiosPerdidos: false, informeOmitido: false };
 
 /**
  * El mensaje del formulario tras un envío que no avanzó. Un solo anuncio por falla (T1-327, WCAG 4.1.3): si recibe el
@@ -183,21 +204,42 @@ type Registro = {
  */
 type Mensaje = { texto: string; enfocar: boolean; verificar: boolean; n: number };
 
-/** El alta que falló sin respuesta (5xx o sin red): puede haber llegado, así que se verifica antes de reenviarla. */
-type AltaSinConfirmar = { cuerpo: CuerpoDelAviso; informar: boolean };
+/**
+ * El alta que falló sin respuesta (5xx o sin red): puede haber llegado, así que se verifica antes de reenviarla. Guarda
+ * el cuerpo que se envió (la verificación busca ese, no el formulario de ahora) e `inicio`, el reloj monotónico del
+ * PRIMER envío de esa alta: la API solo acepta un alta registrada desde entonces.
+ */
+type AltaSinConfirmar = { cuerpo: CuerpoDelAviso; informar: boolean; inicio: number };
 
-/** A dónde va el foco del formulario después de un envío que no avanzó o de «Cargar otro aviso». */
-type Foco = "" | "problema" | "inicio";
+/** Qué hace el reenvío de un alta sin confirmar: primero verifica y, si no estaba, la reenvía. */
+type Fase = "" | "verificando" | "reenviando";
+
+const TEXTO_DE_LA_FASE: Record<Fase, string> = {
+  "": "",
+  verificando: "Verificando si se registró…",
+  reenviando: "Reenviando el alta…",
+};
+
+/**
+ * A dónde va el foco del formulario después de un envío que no avanzó, de «Cargar otro aviso» o, durante el reenvío
+ * de un alta sin confirmar pedido desde el formulario, al mensaje de estado (`estado`).
+ */
+type Foco = "" | "problema" | "inicio" | "estado";
+
+/** Mismo contenido: `cuerpoDelAviso` arma siempre las claves en el mismo orden. */
+const mismoCuerpo = (a: CuerpoDelAviso, b: CuerpoDelAviso) => JSON.stringify(a) === JSON.stringify(b);
 
 function FormularioDelAviso({
   lineas,
   reloj,
   cliente,
+  monotonico,
   alCambiarResultado,
 }: {
   lineas: Lineas;
   reloj: () => Date;
   cliente: Pedir;
+  monotonico: () => number;
   /** Avisa si hay un envío en curso o un resultado a la vista, para que un refetch sin líneas no lo desmonte. */
   alCambiarResultado: (hay: boolean) => void;
 }) {
@@ -208,18 +250,22 @@ function FormularioDelAviso({
   const [problema, setProblema] = useState<Mensaje | null>(null);
   const [sinConfirmar, setSinConfirmar] = useState<AltaSinConfirmar | null>(null);
   const [enviando, setEnviando] = useState<"" | "registrar" | "informar">("");
+  const [fase, setFase] = useState<Fase>("");
   const [registro, setRegistro] = useState<Registro | null>(null);
   const [foco, setFoco] = useState<Foco>("");
   const formulario = useRef<HTMLFormElement>(null);
-  const avisoDelProblema = useRef<HTMLDivElement>(null);
+  const avisoDelProblema = useRef<HTMLElement>(null);
+  const mensajeDeEstado = useRef<HTMLParagraphElement>(null);
   const mensajes = useRef(0);
   const idProblema = useId();
 
   // WCAG 2.4.3: el foco nunca queda en el body. Tras un alta que falló sin faltas de campo, al mensaje; tras «Cargar
-  // otro aviso», al primer campo del formulario nuevo.
+  // otro aviso», al primer campo del formulario nuevo; durante el reenvío pedido desde el formulario (sus botones
+  // quedan deshabilitados), al mensaje de estado.
   useEffect(() => {
     if (!foco || registro) return;
     if (foco === "problema") avisoDelProblema.current?.focus();
+    else if (foco === "estado") mensajeDeEstado.current?.focus();
     else formulario.current?.querySelector<HTMLElement>(`#${ID("linea")}`)?.focus();
     setFoco("");
   }, [foco, registro]);
@@ -268,8 +314,11 @@ function FormularioDelAviso({
     if (enfocar) setFoco("problema");
   };
 
-  /** El suceso ya registrado pasa al resultado y, si se pidió, a «informado». */
-  const mostrarRegistrado = async (suceso: SucesoRegistrado, informar: boolean, yaRegistrado: boolean) => {
+  /**
+   * El suceso ya registrado pasa al resultado y, si se pidió, a «informado». El mensaje del formulario y el de estado
+   * se quitan recién acá, junto con el resultado: hasta entonces tienen el foco (WCAG 2.4.3).
+   */
+  const mostrarRegistrado = async (suceso: SucesoRegistrado, informar: boolean, llegada: Llegada) => {
     const nuevo: Registro = {
       suceso,
       quiereInformar: informar,
@@ -277,13 +326,22 @@ function FormularioDelAviso({
       conflicto: null,
       informando: false,
       intento: 0,
-      yaRegistrado,
+      ...llegada,
     };
-    setRegistro(informar ? await informarRegistrado(nuevo) : nuevo);
+    const final = informar ? await informarRegistrado(nuevo) : nuevo;
+    setProblema(null);
+    setFase("");
+    setRegistro(final);
     setEnviando("");
   };
 
-  const enviar = async (informar: boolean) => {
+  /**
+   * Registra el aviso. Con un alta sin confirmar (T1-327), primero la verifica con el cuerpo que se envió: si estaba,
+   * pasa al resultado sin reenviar (y avisa si el formulario cambió después de la falla); si no, reenvía una sola vez
+   * el cuerpo ACTUAL; si la verificación falla, no reenvía. `desdeElAviso`: lo pidió «Verificar y reenviar», que
+   * conserva el foco mientras trabaja; desde los botones del formulario, el foco va al mensaje de estado.
+   */
+  const enviar = async (informar: boolean, { desdeElAviso = false } = {}) => {
     const nuevas = validarAviso(datos, { informar });
     setFaltas(nuevas);
     const cuantas = Object.keys(nuevas).length;
@@ -300,11 +358,17 @@ function FormularioDelAviso({
       return;
     }
     setEnviando(informar ? "informar" : "registrar");
+    const cuerpo = cuerpoDelAviso(datos);
+    // El primer envío de esta alta: si ya falló antes, se sigue midiendo desde aquel.
+    const inicio = sinConfirmar?.inicio ?? monotonico();
     // T1-327: un alta anterior falló sin respuesta y puede haber llegado. Antes de reenviar, se busca: si está, se
     // muestra sin reenviarla; si la búsqueda también falla, no se reenvía (se duplicaría el suceso y su número).
     if (sinConfirmar) {
-      const v = await verificarAlta(sinConfirmar.cuerpo, cliente);
+      setFase("verificando");
+      if (!desdeElAviso) setFoco("estado");
+      const v = await verificarAlta(sinConfirmar.cuerpo, monotonico() - sinConfirmar.inicio, cliente);
       if (!v.ok) {
+        setFase("");
         setEnviando("");
         decir(
           `No se pudo verificar si se registró. ${v.mensaje} No se reenvió, para no registrarlo dos veces: probá ` +
@@ -314,20 +378,29 @@ function FormularioDelAviso({
         return;
       }
       if (v.suceso) {
+        // Lo que se cambió en el formulario después de la falla no está en el alta que quedó: se avisa y no se informa.
+        const cambiosPerdidos = !mismoCuerpo(cuerpo, sinConfirmar.cuerpo);
         setSinConfirmar(null);
-        setProblema(null);
-        await mostrarRegistrado(v.suceso, informar, true);
+        await mostrarRegistrado(v.suceso, informar && !cambiosPerdidos, {
+          yaRegistrado: true,
+          cambiosPerdidos,
+          informeOmitido: informar && cambiosPerdidos,
+        });
         return;
       }
+      // No estaba: se reenvía una sola vez, con lo que el formulario tiene ahora. El mensaje y su botón siguen a la
+      // vista (y con el foco, si vino de ahí) hasta que el reenvío responda.
+      setFase("reenviando");
+    } else {
+      setProblema(null);
     }
-    setProblema(null);
-    const cuerpo = cuerpoDelAviso(datos);
     const r = await registrarAviso(cuerpo, cliente);
     if (!r.ok) {
+      setFase("");
       setEnviando("");
       if (r.estado === 0 || r.estado >= 500) {
         // Sin respuesta no se sabe si llegó: no se afirma que no se registró (T1-327).
-        setSinConfirmar({ cuerpo, informar });
+        setSinConfirmar({ cuerpo, informar, inicio });
         decir(
           `No se pudo confirmar si se registró. ${r.mensaje} Tus datos siguen acá. «Verificar y reenviar» primero ` +
             "busca si quedó registrado y solo lo reenvía si no está.",
@@ -349,7 +422,7 @@ function FormularioDelAviso({
       return;
     }
     setSinConfirmar(null);
-    await mostrarRegistrado(r.suceso, informar, false);
+    await mostrarRegistrado(r.suceso, informar, ALTA_RESPONDIDA);
   };
 
   /** El paso a «informado» del suceso ya registrado; si falla, queda registrado y se dice por qué. */
@@ -389,6 +462,7 @@ function FormularioDelAviso({
     setFaltas({});
     setProblema(null);
     setSinConfirmar(null);
+    setFase("");
     setRegistro(null);
     setFoco("inicio");
   };
@@ -492,29 +566,24 @@ function FormularioDelAviso({
       }}
     >
       {problema && (
-        <div
+        <MensajeDelFormulario
           key={problema.n}
-          className="sucesos-aviso__problema"
           id={idProblema}
-          role={problema.enfocar ? undefined : "alert"}
+          enfocar={problema.enfocar}
+          texto={problema.texto}
           ref={avisoDelProblema}
-          tabIndex={-1}
         >
-          <p>{problema.texto}</p>
           {problema.verificar && sinConfirmar && (
             <BotonOcupable
               ocupado={enviando !== ""}
               icono={<IconoDeReintentar />}
-              alPulsar={() => void enviar(sinConfirmar.informar)}
+              alPulsar={() => void enviar(sinConfirmar.informar, { desdeElAviso: true })}
             >
               Verificar y reenviar
             </BotonOcupable>
           )}
-        </div>
+        </MensajeDelFormulario>
       )}
-      <p className="oculto-visual" role="status">
-        {enviando !== "" && sinConfirmar ? "Verificando si se registró…" : ""}
-      </p>
       <div className="sucesos-aviso__campos">
         <Panel titulo="Lugar y hora" detalle="Datos 1 y 5: sin ellos no hay alta">
           <div className="sucesos-pila">
@@ -783,6 +852,18 @@ function FormularioDelAviso({
       </aside>
 
       <div className="sucesos-aviso__acciones">
+        {/* El estado del reenvío de un alta sin confirmar (T1-327). Se anuncia como región viva y, si el reenvío se pidió
+            desde estos botones (que quedan deshabilitados), recibe el foco: por eso se ve y se nombra por su texto. */}
+        <p
+          className={fase ? "sucesos-aviso__estado" : "oculto-visual"}
+          role="status"
+          id={`${idProblema}-estado`}
+          aria-labelledby={`${idProblema}-estado`}
+          ref={mensajeDeEstado}
+          tabIndex={-1}
+        >
+          {TEXTO_DE_LA_FASE[fase]}
+        </p>
         <Boton
           variante="primario"
           cargando={enviando === "informar"}
@@ -796,6 +877,42 @@ function FormularioDelAviso({
         </Boton>
       </div>
     </form>
+  );
+}
+
+/**
+ * El mensaje del formulario tras un envío que no avanzó (T1-327, WCAG 4.1.3 y 2.4.3). Si recibe el foco (`enfocar`),
+ * es una sección nombrada por su texto (`aria-labelledby`): el lector la lee por el foco, con nombre, y no es
+ * `role="alert"` (un solo anuncio). Si el foco va a un campo, es `role="alert"`.
+ */
+function MensajeDelFormulario({
+  id,
+  enfocar,
+  texto,
+  ref,
+  children,
+}: {
+  id: string;
+  enfocar: boolean;
+  texto: string;
+  ref: Ref<HTMLElement>;
+  children: ReactNode;
+}) {
+  const idDelTexto = `${id}-texto`;
+  const contenido = (
+    <>
+      <p id={idDelTexto}>{texto}</p>
+      {children}
+    </>
+  );
+  return enfocar ? (
+    <section className="sucesos-aviso__problema" id={id} aria-labelledby={idDelTexto} ref={ref} tabIndex={-1}>
+      {contenido}
+    </section>
+  ) : (
+    <div className="sucesos-aviso__problema" id={id} role="alert" ref={ref as Ref<HTMLDivElement>} tabIndex={-1}>
+      {contenido}
+    </div>
   );
 }
 
@@ -825,8 +942,26 @@ function Resultado({
   alReintentar: () => void;
   alCargarOtro: () => void;
 }) {
-  const { suceso, quiereInformar, falla, conflicto, informando, intento, yaRegistrado } = registro;
+  const {
+    suceso,
+    quiereInformar,
+    falla,
+    conflicto,
+    informando,
+    intento,
+    yaRegistrado,
+    cambiosPerdidos,
+    informeOmitido,
+  } = registro;
   const titulo = useRef<HTMLHeadingElement>(null);
+  const id = useId();
+  const ids = {
+    numero: `${id}-numero`,
+    valor: `${id}-valor`,
+    fuera: `${id}-fuera`,
+    yaRegistrado: `${id}-ya-registrado`,
+    cambios: `${id}-cambios`,
+  };
   const aviso = useRef<HTMLElement>(null);
   const informado = suceso.estado === "informado";
   const conAviso = quiereInformar && !informado && (falla !== null || conflicto !== null);
@@ -839,18 +974,37 @@ function Resultado({
     (conAviso ? aviso : titulo).current?.focus();
   }, [intento, informado]);
   const faltantes = suceso.datosFaltantes
-    .map((id) => DATOS_MINIMOS.find((d) => d.id === id)?.nombre)
+    .map((dato) => DATOS_MINIMOS.find((d) => d.id === dato)?.nombre)
     .filter((n): n is string => Boolean(n));
+  // T1-327: la región y su título (que recibe el foco) se describen con el número y el motivo de lo que se muestra
+  // (fuera de la concesión, el alta que sí había llegado, los cambios que no se guardaron), así el lector los lee.
+  const describe = [
+    ids.numero,
+    ids.valor,
+    suceso.fueraDeLaConcesion && ids.fuera,
+    yaRegistrado && ids.yaRegistrado,
+    cambiosPerdidos && ids.cambios,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <section className="sucesos-resultado" aria-labelledby="sucesos-resultado-titulo">
-      <h2 className="sucesos-resultado__titulo" id="sucesos-resultado-titulo" ref={titulo} tabIndex={-1}>
+    <section className="sucesos-resultado" aria-labelledby="sucesos-resultado-titulo" aria-describedby={describe}>
+      <h2
+        className="sucesos-resultado__titulo"
+        id="sucesos-resultado-titulo"
+        ref={titulo}
+        tabIndex={-1}
+        aria-describedby={describe}
+      >
         {informado ? "Suceso registrado e informado" : "Suceso registrado"}
       </h2>
       <dl className="sucesos-resultado__datos">
         <div>
-          <dt>Número</dt>
-          <dd className="mono">{suceso.numero}</dd>
+          <dt id={ids.numero}>Número</dt>
+          <dd className="mono" id={ids.valor}>
+            {suceso.numero}
+          </dd>
         </div>
         <div>
           <dt>Ubicación</dt>
@@ -868,13 +1022,22 @@ function Resultado({
         </div>
       </dl>
       {suceso.fueraDeLaConcesion && (
-        <p className="sucesos-resultado__nota">
+        <p className="sucesos-resultado__nota" id={ids.fuera}>
           La ubicación cae fuera de la concesión: quedó registrado y marcado para revisarlo.
         </p>
       )}
       {yaRegistrado && (
-        <p className="sucesos-resultado__nota">
+        <p className="sucesos-resultado__nota" id={ids.yaRegistrado}>
           El alta anterior sí había llegado: no se volvió a enviar. Este es el suceso que quedó registrado.
+        </p>
+      )}
+      {cambiosPerdidos && (
+        <p className="sucesos-resultado__nota sucesos-resultado__nota--perdidos" id={ids.cambios}>
+          Los cambios que hiciste después de la falla no se guardaron: el suceso quedó como se envió la primera vez
+          {informeOmitido ? " y no se pidió informarlo" : ""}. Revisalo y cargalos de nuevo.{" "}
+          <a className="sucesos-enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}`}>
+            Editar el suceso {suceso.numero}
+          </a>
         </p>
       )}
       {conAviso && (

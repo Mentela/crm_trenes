@@ -1005,8 +1005,8 @@ describe("aviso nuevo: un refetch sin líneas durante el envío no desmonta el f
 });
 
 describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-327)", () => {
-  const VERIFICACION = "/api/sucesos/altas-propias";
-  const esVerificacion = (p: Pedido) => p.metodo === "GET" && p.ruta.startsWith(`${VERIFICACION}?`);
+  const VERIFICACION = "/api/sucesos/altas-propias/verificacion";
+  const esVerificacion = (p: Pedido) => p.metodo === "POST" && p.ruta === VERIFICACION;
   const altas = (pedidos: Pedido[]) => pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/api/sucesos");
 
   /**
@@ -1066,13 +1066,20 @@ describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-3
     );
     expect(altas(pedidos)).toHaveLength(1);
     const verificacion = pedidos.find(esVerificacion);
-    const consulta = new URLSearchParams(verificacion?.ruta.split("?")[1]);
-    expect(Object.fromEntries(consulta)).toEqual({
+    const { alta, transcurridoMs, ...resto } = (verificacion?.cuerpo ?? {}) as {
+      alta: Record<string, unknown>;
+      transcurridoMs: number;
+    };
+    expect(resto).toEqual({});
+    expect(alta).toEqual(altas(pedidos)[0]?.cuerpo);
+    const { ramal, km, horaSuceso, horaConocimiento } = alta;
+    expect({ ramal, km, horaSuceso, horaConocimiento }).toEqual({
       ramal: "c3",
-      km: "12.4",
+      km: 12.4,
       horaSuceso: "2026-11-27T10:05:00-03:00",
       horaConocimiento: "2026-11-27T10:30:00-03:00",
     });
+    expect(Number.isInteger(transcurridoMs) && transcurridoMs >= 0).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(titulo));
   });
 
@@ -1137,6 +1144,160 @@ describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-3
     expect(screen.getByText("Verificando si se registró…").getAttribute("role")).toBe("status");
     await usuario.click(boton);
     expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+  });
+
+  /** Como `abrir`, con el reloj monotónico de la pantalla (`performance.now()`) en manos del test. */
+  const abrirConMonotonico = (responder: Responder, monotonico: () => number) =>
+    montar((cliente) => <AvisoNuevo params={{}} reloj={reloj} cliente={cliente} monotonico={monotonico} />, responder);
+
+  /** El cuerpo JSON de un pedido anotado. */
+  const cuerpoDe = (pedido: Pedido | undefined) => (pedido?.cuerpo ?? {}) as Record<string, unknown>;
+
+  /** Los textos que nombra el `aria-describedby` de un elemento, unidos con espacios. */
+  const descripcionDe = (elemento: HTMLElement) =>
+    (elemento.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+
+  it("REQ-SUC-001: la verificación mide con el reloj monotónico el tiempo desde el PRIMER envío de esa alta", async () => {
+    const usuario = userEvent.setup();
+    let ahora = 1_000;
+    const { pedidos } = abrirConMonotonico(
+      conAltas([() => json({}, 503)], () => json({ sucesos: [] })),
+      () => ahora,
+    );
+    await altaSinConfirmar(usuario);
+    ahora = 61_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const verificar = await screen.findByRole("button", { name: "Verificar y reenviar" });
+    await waitFor(() => expect(verificar.getAttribute("aria-busy")).toBeNull());
+    ahora = 121_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+    expect(pedidos.filter(esVerificacion).map((p) => (p.cuerpo as { transcurridoMs: number }).transcurridoMs)).toEqual([
+      60_000, 120_000,
+    ]);
+  });
+
+  it("REQ-SUC-001: si el alta estaba y el formulario cambió después de la falla, muestra la encontrada y avisa que esos cambios no se guardaron, con enlace para editarla", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      conAltas([() => json({}, 503)], () => json({ sucesos: [suceso({ id: "suc-8", numero: "LB-2026-0008" })] })),
+    );
+    await altaSinConfirmar(usuario, true);
+    await usuario.clear(screen.getByRole("textbox", { name: "Tren" }));
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2411");
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(screen.getByText("Número").nextElementSibling?.textContent).toBe("LB-2026-0008");
+    // La verificación busca con el cuerpo que se envió, no con el formulario de ahora.
+    const [enviada] = altas(pedidos);
+    expect(cuerpoDe(enviada).tren).toBe("2410");
+    expect(cuerpoDe(pedidos.find(esVerificacion)).alta).toEqual(enviada?.cuerpo);
+    const aviso = within(resultado).getByText(/Los cambios que hiciste después de la falla no se guardaron/);
+    const editar = within(aviso.closest("p") as HTMLElement).getByRole("link", {
+      name: "Editar el suceso LB-2026-0008",
+    });
+    expect(editar.getAttribute("href")).toBe("/modulos/sucesos/suc-8");
+    // No se reenvía el alta ni se informa un contenido que no es el que quedó en el formulario.
+    expect(altas(pedidos)).toHaveLength(1);
+    expect(pedidos.filter((p) => p.ruta.endsWith("/informar"))).toEqual([]);
+  });
+
+  it("REQ-SUC-001: si el formulario no cambió, el alta encontrada no avisa de cambios perdidos", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso()] })));
+    await usuario.click(await altaSinConfirmar(usuario));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(screen.queryByText(/Los cambios que hiciste después de la falla/)).toBeNull();
+  });
+
+  it("REQ-SUC-001: si el alta no estaba, reenvía una sola vez el cuerpo ACTUAL del formulario", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json({ sucesos: [] })));
+    await altaSinConfirmar(usuario);
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2410");
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(cuerpoDe(pedidos.find(esVerificacion)).alta).toEqual(primera?.cuerpo);
+    expect(cuerpoDe(primera).tren).toBeNull();
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), tren: "2410" });
+    expect(screen.queryByText(/Los cambios que hiciste después de la falla/)).toBeNull();
+  });
+
+  it("REQ-SUC-001: la región del resultado y su título enfocado describen el número y el motivo (aria-describedby)", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso({ numero: "LB-2026-0008" })] })));
+    await usuario.type(await screen.findByRole("textbox", { name: "Tren" }), "2410");
+    await usuario.click(await altaSinConfirmar(usuario));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    const titulo = within(resultado).getByRole("heading", { level: 2, name: "Suceso registrado" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+    for (const elemento of [resultado, titulo]) {
+      const descripcion = descripcionDe(elemento);
+      expect(descripcion).toContain("Número LB-2026-0008");
+      expect(descripcion).toContain("El alta anterior sí había llegado: no se volvió a enviar.");
+    }
+  });
+
+  it("REQ-SUC-001: un alta normal también describe su número en la región del resultado", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(descripcionDe(resultado)).toContain("Número LB-2026-0007");
+  });
+
+  it("REQ-SUC-001: durante el reenvío desde «Verificar y reenviar», el foco queda en el botón y no cae en el body", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 503), nunca], () => json({ sucesos: [] })));
+    const boton = await altaSinConfirmar(usuario);
+    await usuario.click(boton);
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    expect(boton.isConnected).toBe(true);
+    expect(document.activeElement).toBe(boton);
+    expect(boton.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("status", { name: "Reenviando el alta…" }).textContent).toBe("Reenviando el alta…");
+  });
+
+  it("REQ-SUC-001: durante la verificación y el reenvío desde el formulario, el foco va al mensaje de estado, con nombre accesible", async () => {
+    const usuario = userEvent.setup();
+    let responderVerificacion: (r: Response) => void = () => {};
+    const { pedidos } = abrir(
+      conAltas(
+        [() => json({}, 503), nunca],
+        () =>
+          new Promise<Response>((resolver) => {
+            responderVerificacion = resolver;
+          }),
+      ),
+    );
+    await altaSinConfirmar(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const verificando = await screen.findByRole("status", { name: "Verificando si se registró…" });
+    await waitFor(() => expect(document.activeElement).toBe(verificando));
+    expect(verificando.getAttribute("tabindex")).toBe("-1");
+    await act(async () => responderVerificacion(json({ sucesos: [] })));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const reenviando = screen.getByRole("status", { name: "Reenviando el alta…" });
+    expect(document.activeElement).toBe(reenviando);
+  });
+
+  it("REQ-SUC-001: el mensaje del alta sin confirmar que recibe el foco tiene nombre accesible", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [] })));
+    await altaSinConfirmar(usuario);
+    const mensaje = screen.getByRole("region", { name: /^No se pudo confirmar si se registró\./ });
+    await waitFor(() => expect(document.activeElement).toBe(mensaje));
+    expect(within(mensaje).getByRole("button", { name: "Verificar y reenviar" }).textContent).toBe(
+      "Verificar y reenviar",
+    );
   });
 });
 

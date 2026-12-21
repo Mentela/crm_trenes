@@ -28,16 +28,22 @@ export type OpcionesDeLectura = {
   prohibido?: string;
   /** POST para una consulta que no cambia datos pero se pide así (la verificación de huellas, REQ-SUC-010). */
   metodo?: "POST";
+  /** El cuerpo JSON de una consulta por POST (la verificación del alta sin confirmar, T1-327). */
+  cuerpo?: unknown;
 };
 
 async function pedirLectura(
   ruta: string,
-  { senal, cliente = pedir, prohibido, metodo }: OpcionesDeLectura,
+  { senal, cliente = pedir, prohibido, metodo, cuerpo }: OpcionesDeLectura,
   ausente: boolean,
 ) {
   let respuesta: Response;
   try {
-    respuesta = await cliente(ruta, { signal: senal ?? null, ...(metodo && { method: metodo }) });
+    respuesta = await cliente(ruta, {
+      signal: senal ?? null,
+      ...(metodo && { method: metodo }),
+      ...(cuerpo !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }),
+    });
   } catch (error) {
     if ((error as { name?: string }).name === "AbortError") throw error;
     throw new ErrorDeApi(0, mensajeDeError(0));
@@ -140,21 +146,28 @@ export type Verificacion =
   | { ok: true; suceso: SucesoRegistrado | null }
   | { ok: false; estado: number; mensaje: string };
 
+/** Tope del tiempo desde el primer envío que acepta la verificación: 24 h (lo valida la API). */
+export const TRANSCURRIDO_MAXIMO_MS = 24 * 60 * 60_000;
+
 /**
- * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada (T1-327): busca, entre las altas del
- * mismo usuario de las últimas horas, la del mismo ramal, km, hora del suceso y hora de conocimiento. Así la pantalla
- * no reenvía a ciegas un alta que pudo haber llegado. La API autoriza por usuario, empresa y alcance.
+ * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada (T1-327): manda el cuerpo que se envió
+ * y cuántos milisegundos pasaron desde su PRIMER envío según el reloj monotónico de la pantalla; la API busca un alta
+ * del mismo usuario con todo ese contenido, registrada desde entonces (con un margen chico y el reloj de la base). Así
+ * la pantalla no reenvía a ciegas un alta que pudo haber llegado. La API autoriza por usuario, empresa y alcance. Es
+ * una consulta (no cambia datos) que va por POST porque lleva el cuerpo entero del alta.
  */
-export async function verificarAlta(cuerpo: CuerpoDelAviso, cliente: Pedir = pedir): Promise<Verificacion> {
-  const consulta = new URLSearchParams({
-    ramal: cuerpo.ramal ?? "",
-    km: String(cuerpo.km),
-    horaSuceso: cuerpo.horaSuceso ?? "",
-    horaConocimiento: cuerpo.horaConocimiento ?? "",
-  });
+export async function verificarAlta(
+  cuerpo: CuerpoDelAviso,
+  transcurridoMs: number,
+  cliente: Pedir = pedir,
+): Promise<Verificacion> {
+  // Entero entre 0 y 24 h: lo que acepta la API. Más de 24 h no se busca más atrás (el tope de la verificación).
+  const transcurrido = Math.min(Math.max(0, Math.round(transcurridoMs)), TRANSCURRIDO_MAXIMO_MS);
   try {
-    const { sucesos } = await leer<{ sucesos: SucesoRegistrado[] }>(`${RUTA_DE_SUCESOS}/altas-propias?${consulta}`, {
+    const { sucesos } = await leer<{ sucesos: SucesoRegistrado[] }>(`${RUTA_DE_SUCESOS}/altas-propias/verificacion`, {
       cliente,
+      metodo: "POST",
+      cuerpo: { alta: cuerpo, transcurridoMs: transcurrido },
     });
     const s = sucesos[0];
     if (!s) return { ok: true, suceso: null };

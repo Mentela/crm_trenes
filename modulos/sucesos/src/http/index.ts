@@ -178,23 +178,26 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       (request) => listarSucesos(dependencias, usuarioDe(request), request.query),
     );
 
-    app.get<{ Querystring: AltaPorVerificar }>(
-      `${SUCESOS}/altas-propias`,
+    // Una consulta que no cambia datos pero se pide con POST: lleva el cuerpo entero del alta que se envió.
+    app.post<{ Body: AltaPorVerificar }>(
+      `${SUCESOS}/altas-propias/verificacion`,
       {
         config: { permiso: escribirSucesos },
         schema: {
           summary: "Verifica si un alta propia que no se pudo confirmar quedó registrada (T1-327)",
           description:
             "Para la pantalla del aviso nuevo, cuando el alta falló sin respuesta (5xx o sin red): antes de reenviarla, " +
-            "busca los sucesos que registró el mismo usuario en las últimas 24 h, en su empresa y su alcance de alta, " +
-            "con el mismo ramal, km, hora del suceso y hora de conocimiento; el más reciente primero. Nunca devuelve " +
-            "el alta de otro usuario, de otra empresa ni de un ramal fuera del alcance.",
+            "busca los sucesos que registró el mismo usuario, en su empresa y su alcance de alta, con todo el " +
+            "contenido que guarda el alta (normalizado como al guardarlo: el km a la milésima) y registrados desde el " +
+            "primer envío (`transcurridoMs`, hasta 24 h, más un margen de 2 minutos, con el reloj de la base); el más " +
+            "reciente primero. No cambia datos. Nunca devuelve el alta de otro usuario, de otra empresa ni de un " +
+            "ramal fuera del alcance.",
           tags: TAGS_DEL_SUCESO,
-          querystring: altaPorVerificar,
+          body: altaPorVerificar,
           response: { 200: altasPropias, ...erroresDeLaVerificacion },
         },
       },
-      (request) => buscarAltaPropia(dependencias, usuarioDe(request), request.query),
+      (request) => buscarAltaPropia(dependencias, usuarioDe(request), request.body),
     );
 
     app.post<{ Body: DatosDeSuceso }>(

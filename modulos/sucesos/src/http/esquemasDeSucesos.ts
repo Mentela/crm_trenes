@@ -283,17 +283,33 @@ export const filtroDeSucesos = {
   },
 } as const;
 
-/** La verificación del alta que no se pudo confirmar (T1-327): el ramal, el km y las dos horas del aviso que se mandó. */
+/**
+ * La verificación del alta que no se pudo confirmar (T1-327): el cuerpo del alta que se envió, con el lugar y las horas
+ * obligatorios, y cuántos milisegundos pasaron desde su primer envío según el reloj monotónico de la pantalla.
+ */
 export const altaPorVerificar = {
   type: "object",
   additionalProperties: false,
-  required: ["ramal", "km", "horaSuceso", "horaConocimiento"],
+  required: ["alta", "transcurridoMs"],
   properties: {
-    ramal: codigo,
-    km: { type: "number", minimum: 0 },
-    // Con formato: la consulta compara instantes en la base y un texto que no lo es tiene que ser un 400, no un 500.
-    horaSuceso: { ...instante, format: "date-time" },
-    horaConocimiento: { ...instante, format: "date-time" },
+    alta: {
+      ...nuevoSuceso,
+      required: [...nuevoSuceso.required, "ramal", "km", "horaSuceso", "horaConocimiento"],
+      properties: {
+        ...datosDeSuceso,
+        ramal: codigo,
+        km: { type: "number", minimum: 0 },
+        // Con formato: la consulta compara instantes en la base y un texto que no lo es tiene que ser un 400, no un 500.
+        horaSuceso: { ...instante, format: "date-time" },
+        horaConocimiento: { ...instante, format: "date-time" },
+      },
+    },
+    transcurridoMs: {
+      type: "integer",
+      minimum: 0,
+      maximum: 24 * 60 * 60_000,
+      description: "Milisegundos desde el primer envío de esta alta (`performance.now()` de la pantalla), hasta 24 h",
+    },
   },
 } as const;
 

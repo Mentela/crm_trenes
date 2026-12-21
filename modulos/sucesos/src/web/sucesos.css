@@ -61,6 +61,13 @@
   background: var(--fondo);
 }
 
+/* El estado del reenvío de un alta sin confirmar: puede recibir el foco, así que se ve (T1-327; WCAG 2.4.3 y 2.4.7). */
+.sucesos-aviso__estado {
+  flex: 1 1 100%;
+  margin: 0;
+  font-weight: var(--peso-medio);
+}
+
 .sucesos-aviso__acciones > .boton {
   flex: 1 1 auto;
 }
@@ -318,6 +325,13 @@
   border-radius: var(--r);
   background: var(--trigo-suave);
   color: var(--trigo-tinta);
+}
+
+/* Los cambios hechos después de un alta sin confirmar que no se guardaron (T1-327): un aviso, no una nota. */
+.sucesos-resultado__nota--perdidos {
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-weight: var(--peso-medio);
 }
 
 /* Recibe el foco después de un reintento que no pasó a informado (WCAG 2.4.3). */

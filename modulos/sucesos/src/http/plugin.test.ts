@@ -50,7 +50,7 @@ describe("montaje del módulo", () => {
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
       // T1-327: la verificación del alta que no se pudo confirmar pide el permiso de alta.
-      `GET /sucesos/altas-propias ${permiso("escribir", suceso)}`,
+      `POST /sucesos/altas-propias/verificacion ${permiso("escribir", suceso)}`,
       `POST /sucesos ${permiso("escribir", suceso)}`,
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
