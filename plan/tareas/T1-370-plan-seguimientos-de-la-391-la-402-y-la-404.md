@@ -20,6 +20,7 @@ Cargar en el plan lo que dejaron la revisión de la #391 (T1-327, 4f7a119), la i
   - un trigger en una migración nueva (hoy la 0030) pone `actualizado_en = now()` en cada `UPDATE` de `sucesos.personas_del_suceso`, así la exclusión de `personaIgual` no depende de cada vía de edición;
   - el trigger también cubre `INSERT`: `before insert` fuerza `actualizado_en = registrado_en`, con `registrado_en := now()` para que un `INSERT` posterior con los dos valores explícitos no pase por la fila del alta (revisión de la #405);
   - tests `REQ-SUC-001` de un `UPDATE` directo que no toca `actualizado_en` y de un `INSERT` con los dos valores explícitos.
+  - el alta y su persona comparten el `now()` de la transacción; test `REQ-SUC-001` con un reloj inyectado distinto de `now()` en el que el reintento igual encuentra el alta.
 - [T1-369](T1-369-bienes-el-congelamiento-del-inventario-inicial-marca-las-constataciones-anteriores-a-la-tdp.md) nueva:
   - módulo `modulos/bienes`, humana por efecto legal (contrato 9.6.7 y 5.4.2, ADR 0017), `lista`, depende de T1-318;
   - el congelamiento del inventario inicial no se rechaza: marca «anterior a la TdP», sin escudo y para revisión, las constataciones ya adjuntas con fecha anterior a la TdP que pasa a regir, con la marca auditada y listada en la respuesta;
