@@ -1257,6 +1257,93 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       expect(await leer(id)).toMatchObject({ bienId: estacion, linea: "belgrano" });
     });
 
+    describe("el límite es el Acta de TdP de la línea del reclamo, también para un bien dado de alta después del congelamiento (T1-318)", () => {
+      /** Un bien de Belgrano dado de alta después de congelar su inventario inicial (Acta de TdP del 2027-03-10). */
+      let nuevo: string;
+
+      beforeAll(async () => {
+        nuevo = (
+          await crear("/bienes/inventario", {
+            clase: "transferido",
+            linea: "belgrano",
+            tipo: "instalacion",
+            descripcion: "Garita dada de alta después del Acta de TdP",
+            ramal: "c3",
+            km: 25,
+            estado: "regular",
+          })
+        ).id as string;
+        // Fuera del contenido del inventario inicial: no tiene línea de base propia y la calificación no cambia.
+        const { rows } = await sql<{ n: number }>`
+          select count(*)::int as n
+          from bienes.inventarios_iniciales
+          where linea = 'belgrano' and contenido -> 'bienes' @> jsonb_build_array(jsonb_build_object('bienId', ${nuevo}::text))`.execute(
+          entorno.dbAdmin,
+        );
+        expect(rows[0]?.n).toBe(0);
+      });
+
+      it("REQ-BIE-007: sobre un bien dado de alta después de congelar el inventario inicial de su línea, un acta fechada entre el reclamo y el Acta de TdP de la línea da 422 `constatacion-incompleta` que nombra la TdP, sin subir nada; una fechada en la TdP se adjunta (T1-318)", async () => {
+        // Contrato 9.6.7 y 5.4.2: un reclamo del 2027-03-05 sobre la garita de Belgrano, con Acta de TdP del 2027-03-10.
+        const id = await reclamoNuevo(USUARIOS.concesionario, {
+          bienId: nuevo,
+          fecha: "2027-03-05",
+          estadoConstatado: null,
+        });
+        const reclamo = await leer(id);
+        expect(reclamo).toMatchObject({
+          linea: "belgrano",
+          evaluacion: { fechaDelActa: null, inventarioInicialId: null },
+        });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const anterior = await adjuntar(
+          USUARIOS.concesionario,
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
+        );
+        await rechazadaPorLaTdp(id, anterior, antes);
+
+        const enLaTdp = await adjuntar(
+          USUARIOS.concesionario,
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-10" }),
+        );
+        expect(enLaTdp.statusCode, enLaTdp.body).toBe(201);
+        expect(subidas).toHaveLength(antes.subidas + 1);
+        // La calificación sigue siendo la del bien: sin línea de base propia, sin escudo (solo cambió el límite del acta).
+        expect((await leer(id)).evaluacion).toMatchObject({
+          calificacion: reclamo.evaluacion.calificacion,
+          noSancionable: false,
+          fechaDelActa: null,
+          inventarioInicialId: null,
+        });
+      });
+
+      it("REQ-BIE-007: si el bien del reclamo cambia a uno dado de alta después de congelar el inventario inicial de su línea mientras el pedido espera la fila, la segunda comprobación con la fila tomada da 422 `constatacion-incompleta` que nombra la TdP de esa línea, sin subir nada (T1-318)", async () => {
+        // Un reclamo del 2027-03-05 sobre el andén de Urquiza (todavía sin TdP) y un acta del 2027-03-08: la primera
+        // comprobación la acepta. El reclamo pasa a la garita de Belgrano, fuera del inventario inicial de esa línea.
+        const id = await reclamoNuevo(USUARIOS.concesionario, {
+          bienId: anden,
+          fecha: "2027-03-05",
+          estadoConstatado: null,
+        });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const respuesta = await adjuntarMoviendoElLimite(
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
+          async (trx) => {
+            const movido = await editarReclamo({ ...entorno.dependencias, db: trx }, USUARIOS.concesionario, id, {
+              version: 1,
+              bienId: nuevo,
+            });
+            expect(movido).toMatchObject({ bienId: nuevo, linea: "belgrano", evaluacion: { fechaDelActa: null } });
+          },
+        );
+        await rechazadaPorLaTdp(id, respuesta, antes);
+        expect(await leer(id)).toMatchObject({ bienId: nuevo, linea: "belgrano" });
+      });
+    });
+
     it("REQ-BIE-007: si se congela el inventario inicial de la línea del bien con un Acta de TdP posterior al acta mientras el pedido espera la fila, la segunda comprobación con la fila tomada da 422 `constatacion-incompleta` que nombra la TdP, sin subir nada (T1-313)", async () => {
       // Un reclamo del 2027-03-05 sobre el paso a nivel de Urquiza, todavía sin inventario inicial, y un acta del
       // 2027-03-08: la primera comprobación la acepta. Urquiza se congela con Acta de TdP del 2027-03-10.
