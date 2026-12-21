@@ -15,7 +15,13 @@
 //     no lo subió `subir`), sin retención COMPLIANCE suficiente (`sin-retencion-compliance`: escrito directo en S3, se
 //     podría borrar) o con otro tipo (`otro-tipo`: se serviría con un tipo que la carga no validó), o no está (incluida
 //     una marca de borrado): `fallida`. El archivo queda en el almacén como esté;
-//   - cualquier otro error del almacén: sigue `pendiente` para la próxima corrida.
+//   - cualquier otro error del almacén: sigue `pendiente` para la próxima corrida, y la corrida termina sin error. Es
+//     una excepción explícita a la regla de los errores no transitorios de más abajo (revisión de la PR #402): un
+//     almacén caído o mal configurado afecta a todas las fotos y la corrida siguiente lo vuelve a probar sin que nadie
+//     tenga que reintentar el trabajo. Para que no pase inadvertido, el que no es de red ni de timeout
+//     (`esErrorTransitorioDelAlmacen`: credenciales, AccessDenied, bucket inexistente, un objeto incompleto) va a
+//     `error`, con el id de la foto, el código y el mensaje de S3 (no trae datos de la fila); el de red, de timeout, un
+//     5xx o un 429 va a `warn`.
 //
 // Cada foto va en su propia transacción, que la elige y la bloquea en la misma consulta (`for update skip locked`): no
 // pisa un reintento en curso de T1-204 ni otra corrida, y una pendiente cuyo reintento acaba de empezar no tiene la
@@ -45,12 +51,15 @@
 // con las demás (si no, la corrida siguiente la volvía a tomar primero y la conciliación quedaba trabada en ella). Pero
 // no se lo traga (revisión de la PR #402): si es transitorio, `warn` y la foto queda para la próxima corrida, como un
 // candado vencido del reintento; si no, `error` con el id de la foto y el código, y al terminar la corrida se lanza
-// `ConciliacionConErrores` (un `AggregateError` con esos errores y el resultado), para que pg-boss marque el trabajo
-// fallido en vez de dejarlo en verde cada hora con una falla sistémica (REQ-BIE-005; contrato 6.3.5: una foto que nadie
+// `ConciliacionConErrores` (un `AggregateError` con un resumen de esos errores y el resultado), para que pg-boss marque
+// el trabajo fallido en vez de dejarlo en verde cada hora con una falla sistémica (REQ-BIE-005; contrato 6.3.5: una foto que nadie
 // concilia ocupa su lugar sin asentarse). Transitorios (`esErrorTransitorio`), los que se resuelven solos reintentando
 // la misma transacción: 55P03 (`lock_timeout`), 40001 (serialización), 40P01 (bloqueo mutuo), la clase 08 (conexión)
 // y los cortes de red del driver `pg` (`ECONNRESET`, `ECONNREFUSED`, «Connection terminated»). Todo lo demás no lo es:
 // 42501 (permiso), 42P01 (tabla inexistente), la clase 23 (integridad), la XX (interna) y cualquier error de código.
+// El agregado no lleva los errores crudos: pg-boss guarda el error del trabajo en `pgboss.job.output` (`serialize-error`
+// copia todas las propiedades, y el `detail` de un error de `pg` de la clase 23 trae los valores de la fila). Lleva, por
+// foto, un `Error` nuevo con el id de la foto, el código y el nombre, y a lo sumo `TOPE_DE_ERRORES_EN_EL_AGREGADO`.
 import type { Almacen, AlmacenS3, ArchivoConsultado } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
@@ -130,17 +139,26 @@ export type DependenciasDeLaConciliacion = {
 /** Los ids de las fotos que la corrida dejó en cada estado. */
 export type ResultadoDeLaConciliacion = { guardadas: string[]; fallidas: string[]; pendientes: string[] };
 
+/** Cuántos errores lleva como mucho `ConciliacionConErrores` en `errors` (el total va en `total`). */
+export const TOPE_DE_ERRORES_EN_EL_AGREGADO = 20;
+
+/** El resumen de un error no transitorio de una foto: sin el mensaje ni las demás propiedades del error original. */
+export type ErrorDeUnaFoto = Error & { fotoId: string; code: string | null };
+
 /**
- * La corrida terminó, pero alguna foto falló con un error que no es transitorio (ver la cabecera): `errors`, esos
- * errores; `resultado`, cómo quedó cada foto (las que fallaron, en `pendientes`). La lanza al final, no en la foto.
+ * La corrida terminó, pero alguna foto falló con un error que no es transitorio (ver la cabecera): `errors`, el resumen
+ * de los primeros `TOPE_DE_ERRORES_EN_EL_AGREGADO` (id de la foto, código y nombre, nunca el error crudo: pg-boss lo
+ * guarda); `total`, cuántas fotos fallaron; `resultado`, cómo quedó cada foto (las que fallaron, en `pendientes`). La
+ * lanza al final, no en la foto.
  */
 export class ConciliacionConErrores extends AggregateError {
   override name = "ConciliacionConErrores";
   constructor(
-    errores: unknown[],
+    errores: ErrorDeUnaFoto[],
+    readonly total: number,
     readonly resultado: ResultadoDeLaConciliacion,
   ) {
-    super(errores, `La conciliación de fotos terminó con ${errores.length} foto(s) con un error no transitorio`);
+    super(errores, `La conciliación de fotos terminó con ${total} foto(s) con un error no transitorio`);
   }
 }
 
@@ -165,6 +183,27 @@ export function esErrorTransitorio(error: unknown): boolean {
     return true;
   }
   return error instanceof Error && error.message.includes("Connection terminated");
+}
+
+/** Nombres con que el cliente S3 dice que venció el tiempo o que lo frenaron (se resuelven solos). */
+const DEMORAS_DEL_ALMACEN = new Set(["TimeoutError", "RequestTimeout", "RequestTimeoutException", "SlowDown"]);
+
+/** Cortes de red que el cliente S3 deja pasar, además de los de `esErrorTransitorio`. */
+const CORTES_DE_RED_DEL_ALMACEN = new Set(["ETIMEDOUT", "EPIPE", "EAI_AGAIN"]);
+
+/**
+ * Si un error del almacén (`consultar` o `leer`) es de red o de timeout: un corte de red, un timeout, un 5xx o un 429
+ * de S3. Lo demás (credenciales, AccessDenied, bucket inexistente, un objeto incompleto) no se arregla solo y va a
+ * `error` (ver la cabecera).
+ */
+export function esErrorTransitorioDelAlmacen(error: unknown): boolean {
+  if (esErrorTransitorio(error)) return true;
+  if (!(error instanceof Error)) return false;
+  const codigo = codigoDelError(error);
+  if (codigo !== null && CORTES_DE_RED_DEL_ALMACEN.has(codigo)) return true;
+  if (DEMORAS_DEL_ALMACEN.has(error.name)) return true;
+  const estado = (error as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode;
+  return typeof estado === "number" && (estado >= 500 || estado === 429);
 }
 
 type Pendiente = {
@@ -393,12 +432,22 @@ async function conciliarUna(trx: Trx, deps: DependenciasDeLaConciliacion, foto: 
   const hallazgo = await buscarEnElAlmacen(deps.almacen, foto);
   switch (hallazgo.tipo) {
     case "error": {
-      // Red, credenciales, bucket: queda para la próxima corrida. En el log, nunca el contenido.
+      // Red, credenciales, bucket: queda para la próxima corrida, sin error en la corrida (excepción explícita, ver la
+      // cabecera). En el log, nunca el contenido; lo que no es de red ni de timeout, a `error`.
       const { error } = hallazgo;
-      deps.log?.warn(
-        { fotoId: foto.id, clave: foto.clave, error: detalleDelError(error) },
-        "No se pudo conciliar la foto con el almacén: sigue pendiente",
-      );
+      const objeto = {
+        fotoId: foto.id,
+        clave: foto.clave,
+        codigo: codigoDelError(error) ?? (error instanceof Error ? error.name : null),
+        error: detalleDelError(error),
+      };
+      if (esErrorTransitorioDelAlmacen(error)) {
+        deps.log?.warn(objeto, "No se pudo conciliar la foto con el almacén: sigue pendiente");
+      } else {
+        const mensaje = "El almacén rechazó la consulta de la foto (no es de red ni de timeout): sigue pendiente";
+        if (deps.log?.error) deps.log.error(objeto, mensaje);
+        else deps.log?.warn(objeto, mensaje);
+      }
       return "pendiente";
     }
     case "ausente":
@@ -511,8 +560,8 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const resultado: ResultadoDeLaConciliacion = { guardadas: [], fallidas: [], pendientes: [] };
   /** Las que ya tienen resultado en esta corrida. */
   const vistas = new Set<string>();
-  /** Los errores no transitorios: se lanzan al terminar, después de seguir con las demás fotos. */
-  const errores: unknown[] = [];
+  /** Los errores no transitorios (su resumen): se lanzan al terminar, después de seguir con las demás fotos. */
+  const errores: { primeros: ErrorDeUnaFoto[]; total: number } = { primeros: [], total: 0 };
   while (vistas.size < lote && !deps.senal?.aborted) {
     /** La foto que eligió la transacción, para no perderla si después sale un error. */
     const tomada: { foto: Pendiente | null } = { foto: null };
@@ -537,21 +586,31 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
     else if (estado === "fallida") resultado.fallidas.push(foto.id);
     else resultado.pendientes.push(foto.id);
   }
-  if (errores.length > 0) throw new ConciliacionConErrores(errores, resultado);
+  if (errores.total > 0) throw new ConciliacionConErrores(errores.primeros, errores.total, resultado);
   return resultado;
 }
 
 /**
  * Al log el error de una foto, sin el contenido ni el mensaje (puede traer datos): el id de la foto, el nombre y el
- * código. Transitorio, `warn`; si no, `error` y a `errores`, para lanzarlo al terminar la corrida.
+ * código. Transitorio, `warn`; si no, `error` y su resumen a `errores` (nunca el error crudo: ver la cabecera), para
+ * lanzarlo al terminar la corrida.
  */
-function registrarError(log: LogDeLaConciliacion | undefined, fotoId: string, error: unknown, errores: unknown[]) {
+function registrarError(
+  log: LogDeLaConciliacion | undefined,
+  fotoId: string,
+  error: unknown,
+  errores: { primeros: ErrorDeUnaFoto[]; total: number },
+) {
   const objeto = { fotoId, codigo: codigoDelError(error), nombre: error instanceof Error ? error.name : typeof error };
   if (esErrorTransitorio(error)) {
     log?.warn(objeto, "Error transitorio al conciliar la foto: sigue pendiente para la próxima corrida");
     return;
   }
-  errores.push(error);
+  errores.total++;
+  if (errores.primeros.length < TOPE_DE_ERRORES_EN_EL_AGREGADO) {
+    const resumen = new Error(`foto ${fotoId}: ${objeto.codigo ?? objeto.nombre}`);
+    errores.primeros.push(Object.assign(resumen, { name: objeto.nombre, code: objeto.codigo, fotoId }));
+  }
   const mensaje = "Error inesperado al conciliar la foto: sigue pendiente y la corrida termina con error";
   if (log?.error) log.error(objeto, mensaje);
   else log?.warn(objeto, mensaje);

@@ -1049,6 +1049,89 @@ describe("los errores por foto: transitorios y no transitorios (revisión de la 
       codigo: "55P03",
     });
   });
+
+  /**
+   * Lo que guarda pg-boss del error de un trabajo fallido (`serialize-error`): las propiedades propias del agregado y
+   * de cada error de `errors`, con `name`, `message` y `stack`.
+   */
+  const serializado = (error: unknown): string => {
+    const propias = (e: unknown): Record<string, unknown> =>
+      e instanceof Error
+        ? Object.fromEntries(Object.getOwnPropertyNames(e).map((k) => [k, (e as never)[k]]))
+        : { valor: e };
+    const agregado = error as AggregateError;
+    return JSON.stringify({ ...propias(agregado), errors: agregado.errors.map(propias) });
+  };
+
+  it("REQ-BIE-005: el error con que termina la corrida no lleva el mensaje ni el detalle del error de la base (pg-boss lo guarda en pgboss.job.output): solo el id de la foto, el código y el nombre", async () => {
+    const rota = await pendiente("integridad", "cortada");
+    // Un 23502 de `pg` trae en `detail` la fila con sus valores; `where` y `table`, lo interno de la base.
+    const integridad = Object.assign(new Error("error simulado 23502"), {
+      name: "DatabaseError",
+      code: "23502",
+      detail: "Failing row contains (autor-con-nombre, foto-privada.jpg)",
+      where: "función interna",
+      table: "fotos_de_observacion",
+    });
+    const { corrida } = corridaConUnaFotoRota(rota.foto, integridad);
+    const error = await corrida.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    const conErrores = error as ConciliacionConErrores;
+    expect(conErrores.errors).toHaveLength(1);
+    expect(conErrores.errors[0]).toMatchObject({ code: "23502", fotoId: rota.foto.id, name: "DatabaseError" });
+    const guardado = serializado(conErrores);
+    for (const interno of [
+      "error simulado 23502",
+      "Failing row",
+      "autor-con-nombre",
+      "función interna",
+      "fotos_de_observacion",
+    ]) {
+      expect(guardado).not.toContain(interno);
+    }
+  });
+
+  it("REQ-BIE-005: un error del almacén que no es de red ni de timeout (AccessDenied 403) va al log de error con el id de la foto y el código; uno de red o un 503 va a warn. En los dos la foto sigue pendiente y la corrida termina sin error", async () => {
+    const denegada = await pendiente("almacen-denegado", "cortada");
+    const caida = await pendiente("almacen-caido", "cortada");
+    const sana = await pendiente("almacen-sano", "cortada");
+    const almacen = almacenDeLaConciliacion();
+    const log = { warn: [] as unknown[][], error: [] as unknown[][] };
+    const resultado = await conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        async consultar(clave) {
+          if (clave === denegada.foto.clave) {
+            throw Object.assign(new Error("Access Denied"), {
+              name: "AccessDenied",
+              $metadata: { httpStatusCode: 403 },
+            });
+          }
+          if (clave === caida.foto.clave) {
+            throw Object.assign(new Error("Service Unavailable"), {
+              name: "ServiceUnavailable",
+              $metadata: { httpStatusCode: 503 },
+            });
+          }
+          return almacen.consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => log.warn.push(a), error: (...a: unknown[]) => log.error.push(a) },
+    });
+    expect(resultado.pendientes).toEqual(expect.arrayContaining([denegada.foto.id, caida.foto.id]));
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(denegada.foto.id)).toMatchObject({ estado: "pendiente" });
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject({ fotoId: denegada.foto.id, codigo: "AccessDenied" });
+    expect(JSON.stringify(log.error)).not.toContain(caida.foto.id);
+    expect(log.warn.find((a) => JSON.stringify(a).includes(caida.foto.id))).toBeDefined();
+    expect(JSON.stringify(log)).not.toContain(Buffer.from(denegada.contenido).toString("base64"));
+  });
 });
 
 describe("la tarea programada bienes.conciliar-fotos (T1-206)", () => {
