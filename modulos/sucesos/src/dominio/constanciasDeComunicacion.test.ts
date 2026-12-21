@@ -82,6 +82,32 @@ describe("envío retroactivo", () => {
     });
   });
 
+  it("REQ-SUC-006: un envío retroactivo con constancia registrado dentro del plazo cumple a la hora del registro; a validar solo si la hora declarada cae en plazo y la del registro no", () => {
+    const conConstancia = (enviadaEn: Date, vence: Date) =>
+      cumplimientoDelEnvio({ enviadaEn, registradoEn: REGISTRO, conConstancia: true, vence });
+    // El registro ya cumple el plazo: es verdad sin validar nada.
+    expect(conConstancia(antes(90), antes(-60))).toEqual({ cumplidoEn: REGISTRO, motivo: "envio" });
+    // Al límite: vencimiento inclusivo, como `enPlazo` (cumplido <= vence) y `estadoDelRelojGuardado`.
+    expect(conConstancia(antes(90), REGISTRO)).toEqual({ cumplidoEn: REGISTRO, motivo: "envio" });
+    expect(conConstancia(antes(90), new Date(REGISTRO.getTime() - 1))).toEqual({
+      cumplidoEn: REGISTRO,
+      motivo: "envio_retroactivo_a_validar",
+      aValidarEn: antes(90),
+    });
+    // La hora declarada tampoco daría en plazo: validarla no cambia nada.
+    expect(conConstancia(antes(90), antes(120))).toEqual({ cumplidoEn: REGISTRO, motivo: "envio" });
+    // Declarada justo al vencimiento: en plazo (inclusivo), queda a validar.
+    expect(conConstancia(antes(90), antes(90))).toEqual({
+      cumplidoEn: REGISTRO,
+      motivo: "envio_retroactivo_a_validar",
+      aValidarEn: antes(90),
+    });
+    // Sin constancia no cambia: a la hora del registro, con su motivo.
+    expect(
+      cumplimientoDelEnvio({ enviadaEn: antes(90), registradoEn: REGISTRO, conConstancia: false, vence: antes(-60) }),
+    ).toEqual({ cumplidoEn: REGISTRO, motivo: "envio_retroactivo_sin_constancia" });
+  });
+
   it("REQ-SUC-006: la evidencia es anterior al envío solo si se cargó más de 15 minutos antes de enviadaEn", () => {
     const enviadaEn = antes(10);
     const cargadaAntes = (min: number) => new Date(enviadaEn.getTime() - minutos(min));

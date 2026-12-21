@@ -318,7 +318,8 @@ describe("sin cumplimiento retroactivo sin prueba", () => {
 
   // Revisión de la PR #384 (decisión delegada): reemplaza a «un envío retroactivo con la evidencia de cada destino
   // cumple el reloj a la hora del envío». Una evidencia subida hoy no prueba un envío de ayer: el reloj queda a validar.
-  it("REQ-SUC-006: un envío retroactivo con la evidencia de cada destino queda a validar, ni cumplido ni vencido, y se muestra aparte", async () => {
+  // Segunda revisión: solo si el registro ya no cumple el plazo; registrado dentro del plazo, cumple a esa hora.
+  it("REQ-SUC-006: un envío retroactivo con la evidencia de cada destino, registrado con el plazo vencido, queda a validar, ni cumplido ni vencido, y se muestra aparte; registrado dentro del plazo, cumple a la hora del registro", async () => {
     const usuario = concesionarioDe("emp-cdc-con");
     const { id, numero } = await alta(usuario, suceso(AYER));
     const acuseConcedente = await evidencia(usuario, id);
@@ -368,7 +369,7 @@ describe("sin cumplimiento retroactivo sin prueba", () => {
     const [evento] = await entorno.eventos("sucesos.comunicacion-enviada", "sucesoId", id);
     expect(evento).toMatchObject({ cumplidoEn: null, enPlazo: null, aValidarEn: iso(enviadaEn) });
 
-    // Con el plazo todavía abierto, tampoco se da por cumplido en plazo: queda a validar.
+    // Con el plazo todavía abierto, el registro ya cumple (contrato 24.3.1): a su hora, en plazo y sin validar nada.
     const abierto = await alta(usuario);
     const acuse = await evidencia(usuario, abierto.id);
     const enPlazo = await ok(
@@ -378,7 +379,10 @@ describe("sin cumplimiento retroactivo sin prueba", () => {
       }),
       201,
     );
-    expect(enPlazo).toMatchObject({ retroactiva: true, cumplidoEn: null, enPlazo: null });
+    expect(enPlazo).toMatchObject({ retroactiva: true, cumplidoEn: iso(HOY), enPlazo: true, aValidarEn: null });
+    expect(await cumplimientos(abierto.id)).toEqual([
+      { cumplidoEn: iso(HOY), motivo: "envio", por: "usuario:u-emp-cdc-con" },
+    ]);
 
     // Con la evidencia de un solo destino no alcanza: el Concedente y la CNRT (contrato 24.3.1).
     const otro = await alta(usuario, suceso(AYER));
@@ -481,6 +485,67 @@ describe("sin cumplimiento retroactivo sin prueba", () => {
     // Se lee con la comunicación.
     const leida = await ok(pedir(usuario, "GET", `/sucesos/comunicaciones/${cnrt.id}`));
     expect(leida.constancias).toHaveLength(1);
+  });
+
+  it("REQ-SUC-006: registrado justo al vencimiento (inclusivo), el envío retroactivo con constancia cumple en plazo a la hora del registro, y la constancia asociada después no lo deja a validar", async () => {
+    const usuario = concesionarioDe("emp-cdc-limite");
+    // Conocido ayer al mediodía: el reloj de 24 h vence hoy a las 12:00, la hora exacta del registro.
+    const alLimite = { horaSuceso: "2027-07-07T11:50:00-03:00", horaConocimiento: "2027-07-07T12:00:00-03:00" };
+    const enviadaEn = "2027-07-07T20:00:00-03:00";
+    const { id } = await alta(usuario, suceso(alLimite));
+    const acuse = await evidencia(usuario, id);
+    const enviada = await ok(
+      enviar(usuario, id, await huellaDe(usuario, id), enviadaEn, { concedente: acuse, cnrt: acuse }),
+      201,
+    );
+    expect(enviada).toMatchObject({
+      retroactiva: true,
+      vence: iso(HOY),
+      cumplidoEn: iso(HOY),
+      enPlazo: true,
+      aValidarEn: null,
+    });
+    expect(await cumplimientos(id)).toEqual([
+      { cumplidoEn: iso(HOY), motivo: "envio", por: "usuario:u-emp-cdc-limite" },
+    ]);
+    expect(await estadoEnElTablero(usuario, id)).toMatchObject({ estado: "cumplido", cumplidoEn: iso(HOY) });
+
+    // Sin constancia al registrarlo, la que llega después tampoco lo pasa a validar: ya está cumplido en plazo.
+    const otro = await alta(usuario, suceso(alLimite));
+    const sinConstancia = await ok(enviar(usuario, otro.id, await huellaDe(usuario, otro.id), enviadaEn), 201);
+    expect(sinConstancia).toMatchObject({ cumplidoEn: iso(HOY), enPlazo: true, aValidarEn: null });
+    const acuseDespues = await evidencia(usuario, otro.id);
+    for (const envio of sinConstancia.envios as { id: string }[]) {
+      const asociada = await ok(asociar(usuario, envio.id, acuseDespues), 201);
+      expect(asociada.reloj).toEqual({
+        vence: iso(HOY),
+        cumplidoEn: iso(HOY),
+        enPlazo: true,
+        aValidarEn: null,
+        movido: false,
+      });
+    }
+    expect(await cumplimientos(otro.id)).toEqual([
+      { cumplidoEn: iso(HOY), motivo: "envio_retroactivo_sin_constancia", por: "usuario:u-emp-cdc-limite" },
+    ]);
+  });
+
+  it("REQ-SUC-006: GET /sucesos/:id trae la hora declarada a validar del reloj del hecho relevante, y no en los demás", async () => {
+    const usuario = concesionarioDe("emp-cdc-detalle");
+    const { id } = await alta(usuario, suceso(AYER));
+    const acuse = await evidencia(usuario, id);
+    const enviadaEn = "2027-07-07T20:00:00-03:00";
+    await ok(enviar(usuario, id, await huellaDe(usuario, id), enviadaEn, { concedente: acuse, cnrt: acuse }), 201);
+    const { relojes } = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
+    // El cumplimiento comprobado (el registro) y aparte la hora declarada, a validar (contrato 24.3.1).
+    expect(relojes.find((r: { clave: string }) => r.clave === "hecho_relevante")).toMatchObject({
+      vence: VENCE_AYER,
+      cumplidoEn: iso(HOY),
+      aValidarEn: iso(enviadaEn),
+    });
+    const otros = relojes.filter((r: { clave: string }) => r.clave !== "hecho_relevante");
+    expect(otros.length).toBeGreaterThan(0);
+    for (const r of otros) expect(r).not.toHaveProperty("aValidarEn");
   });
 
   it("REQ-SUC-006: la evidencia de otro suceso da 422, en el envío y después", async () => {

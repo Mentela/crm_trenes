@@ -9,11 +9,13 @@
 //
 // T1-172 (contrato 24.3.1: lo que prueba el envío es la constancia, no lo que declara quien registra): el envío lo
 // registra solo el concesionario de la empresa del suceso (403 para el resto); `enviadaEn` va con zona horaria; un
-// envío retroactivo (más de 15 min antes del registro) cumple el reloj a su hora solo si cada destino tiene una
-// evidencia del suceso con huella asociada (`constancias_de_comunicacion`, 0028), y si no, a la hora del registro;
-// asociar la evidencia después mueve el cumplimiento a la hora del envío, con su fila en `cumplimientos_de_reloj`, su
-// auditoría y su evento. Los datos reservados se buscan como palabras completas, sin contar los números que el texto
-// cita por el suceso o la norma.
+// envío retroactivo (más de 15 min antes del registro) nunca cumple el reloj a la hora declarada: lo cumple a la hora
+// del registro. Si cada destino tiene una evidencia del suceso con huella asociada (`constancias_de_comunicacion`,
+// 0028), en el envío o después, y la hora declarada cae en plazo pero la del registro no (vencimiento inclusivo), el
+// reloj queda «a validar» por otro usuario (`a_validar_en`, 0029; la validación es T1-358), ni cumplido ni vencido,
+// con su fila en `cumplimientos_de_reloj`, su auditoría y su evento; si el registro ya está en plazo, cumple a esa hora
+// sin validar nada (revisión de la PR #384). Los datos reservados se buscan como palabras completas, sin contar los
+// números que el texto cita por el suceso o la norma.
 //
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso (por su id, o el de la comunicación) y
 // llama `exigir`; el listado filtra el alcance en la consulta con `filtroDeAlcance`. Lo que no se ve responde 404.
@@ -42,6 +44,7 @@ import {
   redactarComunicacion,
   TIPOS_DE_COMUNICACION,
   type TipoDeComunicacionConConstancia,
+  validarCambiaElPlazo,
   validarEnvioDeComunicacion,
 } from "../dominio/comunicaciones.ts";
 import { convenioDe } from "../dominio/convenios.ts";
@@ -641,11 +644,13 @@ export async function enviarComunicacion(
       vence = new Date(reloj.vence);
       // Contrato 24.3.1: la comunicación al Concedente y a la CNRT con hora y constancia cumple el reloj. La hora
       // declarada de un envío retroactivo no la prueba quien registra: con la evidencia de cada destino queda a validar
-      // por otro usuario (`a_validar_en`, 0029) y, mientras tanto, el reloj guarda la hora del registro.
+      // por otro usuario (`a_validar_en`, 0029) solo si cae en plazo y el registro no; mientras tanto, el reloj guarda la
+      // hora del registro. Si el registro ya está en plazo, cumple a esa hora sin validar nada.
       const { aValidarEn: declarada, ...cumplimiento } = cumplimientoDelEnvio({
         enviadaEn,
         registradoEn: ahora,
         conConstancia: envios.every((e) => evidenciaDe.has(e.destino)),
+        vence,
       });
       const cumplido = await trx
         .updateTable("sucesos.relojes_del_suceso")
@@ -809,7 +814,8 @@ export async function asociarConstancia(
         enviadaEn &&
         cumplidoEn &&
         fila.destino !== null &&
-        cumplidoEn.getTime() > enviadaEn.getTime()
+        // Contrato 24.3.1: solo si la hora declarada cae en plazo y el cumplimiento comprobado no (inclusivo).
+        validarCambiaElPlazo({ enviadaEn, cumplidoEn, vence })
       ) {
         // Contrato 24.3.1: al Concedente y a la CNRT; cada destino con su constancia.
         const { rows } = await sql<{ sin: number }>`

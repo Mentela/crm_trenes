@@ -325,23 +325,43 @@ export const esMotivoAValidar = (motivo: string) =>
   motivo === "envio_retroactivo_a_validar" || motivo === "constancia_asociada_a_validar";
 
 /**
+ * Si validar la hora declarada de un envío retroactivo cambiaría algo (contrato 24.3.1: comunicado dentro de las 24 h):
+ * solo cuando la hora declarada cae en plazo y el cumplimiento comprobado (el registro) no. Si el registro ya cumple,
+ * es verdad sin validar nada; si la declarada tampoco cae en plazo, validarla no lo pone en plazo. El vencimiento es
+ * inclusivo, como `enPlazo` (`cumplido <= vence`) y el estado del tablero (`estadoDelRelojGuardado`).
+ */
+export const validarCambiaElPlazo = (e: { enviadaEn: Date; cumplidoEn: Date; vence: Date }) =>
+  e.enviadaEn.getTime() <= e.vence.getTime() && e.cumplidoEn.getTime() > e.vence.getTime();
+
+/**
  * A qué hora cumple el reloj del hecho relevante un envío (contrato 24.3.1: lo prueba la constancia, no lo que declara
  * quien registra). No retroactivo, a su hora. Retroactivo sin constancia, a la hora del registro, aunque para entonces
- * el reloj ya hubiera vencido. Retroactivo con constancia (una evidencia del suceso con huella por cada destino), queda
- * «a validar» (`aValidarEn`, la hora declarada): el sistema no sabe qué prueba la evidencia (un archivo subido hoy no
- * prueba un envío de ayer), así que el reloj no se da por cumplido en plazo ni por vencido hasta que otro usuario lo
- * valide; mientras tanto guarda, como cumplimiento comprobado, la hora del registro (revisión de la PR #384).
+ * el reloj ya hubiera vencido. Retroactivo con constancia (una evidencia del suceso con huella por cada destino):
+ * - si la hora del registro ya está dentro del plazo (`vence`, inclusivo), cumple a esa hora con el motivo normal
+ *   (`envio`): es verdad sin validar nada (segunda revisión de la PR #384);
+ * - si la hora declarada daría en plazo y la del registro no, queda «a validar» (`aValidarEn`, la hora declarada): el
+ *   sistema no sabe qué prueba la evidencia (un archivo subido hoy no prueba un envío de ayer), así que el reloj no se
+ *   da por cumplido en plazo ni por vencido hasta que otro usuario lo valide; mientras tanto guarda, como cumplimiento
+ *   comprobado, la hora del registro (revisión de la PR #384);
+ * - si tampoco la declarada daría en plazo, cumple tarde a la hora del registro, con el motivo normal.
+ * Sin `vence` (no se conoce el plazo) no se puede saber si el registro cumple: con constancia queda a validar.
  */
-export function cumplimientoDelEnvio(e: { enviadaEn: Date; registradoEn: Date; conConstancia: boolean }): {
+export function cumplimientoDelEnvio(e: {
+  enviadaEn: Date;
+  registradoEn: Date;
+  conConstancia: boolean;
+  vence?: Date;
+}): {
   cumplidoEn: Date;
   motivo: MotivoDelCumplimiento;
   aValidarEn?: Date;
 } {
   if (!esEnvioRetroactivo(e.enviadaEn, e.registradoEn)) return { cumplidoEn: e.enviadaEn, motivo: "envio" };
-  if (e.conConstancia) {
-    return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_a_validar", aValidarEn: e.enviadaEn };
+  if (!e.conConstancia) return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_sin_constancia" };
+  if (e.vence && !validarCambiaElPlazo({ enviadaEn: e.enviadaEn, cumplidoEn: e.registradoEn, vence: e.vence })) {
+    return { cumplidoEn: e.registradoEn, motivo: "envio" };
   }
-  return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_sin_constancia" };
+  return { cumplidoEn: e.registradoEn, motivo: "envio_retroactivo_a_validar", aValidarEn: e.enviadaEn };
 }
 
 /**

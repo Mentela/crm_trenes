@@ -445,6 +445,26 @@
   text-decoration: line-through;
 }
 
+/* Reloj a validar del detalle (Contrato 24.3.1): sin cinta ni cifra, porque no corre; ni cumplido ni vencido. */
+.sucesos-relojes__a-validar-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-2);
+  margin: 0;
+}
+
+.sucesos-relojes__a-validar-nombre {
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.sucesos-relojes__a-validar-pie {
+  margin: var(--esp-1) 0 0;
+  font-size: var(--texto-leyenda);
+  color: var(--tinta-2);
+}
+
 /* Avisos derivados: renglones con filete, el estado a la derecha y los teléfonos de la jurisdicción debajo. */
 .sucesos-avisos {
   display: grid;

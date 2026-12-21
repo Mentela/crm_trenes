@@ -83,8 +83,10 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
           "Solo un usuario del concesionario de la empresa del suceso (403). Sale el texto redactado del suceso, con " +
           "la huella leída (409 si cambió), por un canal escrito y a cada destino una vez (409 si ya salió), con " +
           "`enviadaEn` con zona horaria. El hecho relevante cumple su reloj de 24 h a la hora del envío; si se registra " +
-          "más de 15 min después (retroactivo) sin una evidencia del suceso por destino, a la hora del registro " +
-          "(contrato 24.3.1). 422 si no corresponde al suceso, la hora no tiene zona o es a futuro, la evidencia no es " +
+          "más de 15 min después (retroactivo), a la hora del registro. Retroactivo con una evidencia del suceso por " +
+          "destino, si la hora declarada cae en plazo (vencimiento inclusivo) y la del registro no, el reloj queda a " +
+          "validar por otro usuario (`aValidarEn`), ni cumplido ni vencido; si el registro ya está en plazo, cumple a " +
+          "esa hora sin validar nada (contrato 24.3.1). 422 si no corresponde al suceso, la hora no tiene zona o es a futuro, la evidencia no es " +
           "del suceso o el texto lleva datos reservados. Publica `sucesos.comunicacion-enviada`.",
         tags: TAGS,
         params: parametroId,
@@ -106,9 +108,10 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
         summary: "Asocia una evidencia del suceso como constancia de un envío ya registrado",
         description:
           "Solo un usuario del concesionario de la empresa del suceso (403). La evidencia tiene que estar cargada en el " +
-          "mismo suceso, con su huella (422 si no). Si con ella cada destino del hecho relevante tiene su constancia, " +
-          "el reloj pasa a estar cumplido a la hora del envío; el cumplimiento anterior queda en el historial y en la " +
-          "auditoría (contrato 24.3.1). Publica `sucesos.constancia-de-comunicacion-asociada`.",
+          "mismo suceso, con su huella (422 si no). No mueve el cumplimiento: si con ella cada destino del hecho " +
+          "relevante tiene su constancia, y la hora declarada del envío cae en plazo pero el cumplimiento comprobado " +
+          "(el registro) no, el reloj queda a validar por otro usuario, con su fila en el historial y su auditoría; si " +
+          "el registro ya estaba en plazo, no cambia (contrato 24.3.1). Publica `sucesos.constancia-de-comunicacion-asociada`.",
         tags: TAGS,
         params: parametroDeComunicacion,
         body: nuevaConstancia,

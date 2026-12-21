@@ -263,8 +263,17 @@ export const sucesoConRelojes = {
           tipo: { type: "string" },
           inicio: { type: "string" },
           vence: { type: "string" },
-          cumplidoEn: tiposDeRespuesta.textoONulo,
+          cumplidoEn: {
+            ...tiposDeRespuesta.textoONulo,
+            description:
+              "Cumplimiento comprobado. Con `aValidarEn`, es la hora del registro del envío, no la de la comunicación",
+          },
           descartadoEn: tiposDeRespuesta.textoONulo,
+          aValidarEn: {
+            type: "string",
+            description:
+              "Hecho relevante (contrato 24.3.1): la hora declarada de un envío retroactivo con constancia, a validar por otro usuario. Con ella el reloj no está cumplido ni vencido; ausente en los demás",
+          },
         },
       },
     },
