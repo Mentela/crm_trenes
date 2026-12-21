@@ -39,8 +39,12 @@ import type { DependenciasDeSucesos } from "./sucesos.ts";
 /** Lo que va al parte y al registro: los accidentes y las incidencias, nunca lo del SGSO (REQ-SUC-002). */
 const REGISTROS = ["accidentes", "incidencias"] as const;
 
-/** Un parte o un registro con más sucesos que esto se pide por línea: la respuesta tiene que caber en una página. */
-export const SUCESOS_MAXIMOS_DEL_PARTE = 1000;
+/**
+ * Sucesos de una página del parte diario: con más, el parte se pide por páginas (`siguiente`), nunca se rechaza (un
+ * día con muchos sucesos abiertos no puede dejar a la concesión sin parte; SO-PE-001 V.1.12).
+ */
+export const SUCESOS_POR_PAGINA_DEL_PARTE = 1000;
+/** Un registro con más sucesos que esto se pide por línea: la respuesta tiene que caber en una página. */
 export const SUCESOS_MAXIMOS_DEL_REGISTRO = 5000;
 
 /** Días para remitir el registro y anticipación del aviso, de la configuración de la concesión. */
@@ -141,8 +145,45 @@ const delParte = (f: FilaDeSuceso): SucesoDelParte => ({
 
 // --- Parte diario (REQ-SUC-018) ------------------------------------------------------------------------------------
 
-export type PedidoDeParte = { dia: string; linea?: string };
-export type ContenidoDelParte = ParteDiario & { filtro: { linea: string | null } };
+export type PedidoDeParte = { dia: string; linea?: string; despuesDe?: string };
+export type ContenidoDelParte = ParteDiario & {
+  filtro: { linea: string | null };
+  /** Cursor de la página siguiente del mismo parte (el mismo día y el mismo corte), o null si es la última. */
+  siguiente: string | null;
+};
+
+/** Solo la forma de `toISOString`: otra cadena podría no ser un `timestamptz` válido para la base. */
+const INSTANTE_DEL_CURSOR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * El cursor del parte lleva el corte de la primera página y el último suceso de la anterior: las páginas siguientes
+ * del parte de hoy miran hasta el mismo instante, así unidas son un solo parte aunque después se cargue otro suceso.
+ */
+const cursorDelParte = (corte: Date, sucesoId: string) =>
+  Buffer.from(`${corte.toISOString()}|${sucesoId}`).toString("base64url");
+
+function leerCursorDelParte(cursor: string, dia: string, ahora: Date): { corte: Date; sucesoId: string } {
+  const [instante, sucesoId, ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const corte = new Date(instante ?? "");
+  const valido =
+    resto.length === 0 &&
+    typeof sucesoId === "string" &&
+    /^suc_[0-9a-f-]{36}$/.test(sucesoId) &&
+    INSTANTE_DEL_CURSOR.test(instante ?? "") &&
+    // De este día y ya pasado: un cursor de otro día no es de este parte.
+    corte.getTime() >= inicioDelDiaAR(dia).getTime() &&
+    corte.getTime() <= finDelDiaAR(dia).getTime() &&
+    corte.getTime() <= ahora.getTime();
+  if (!valido) {
+    throw new ErrorDeDominio({
+      codigo: "cursor-invalido",
+      titulo: "Cursor inválido",
+      estado: 400,
+      errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior del parte del mismo día" }],
+    });
+  }
+  return { corte, sucesoId: sucesoId as string };
+}
 
 function diaDelParte(deps: DependenciasDeSucesos, dia: string) {
   try {
@@ -176,7 +217,9 @@ async function hitosDelDia(db: Db, ids: string[], desde: Date, hasta: Date): Pro
 
 /**
  * El contenido del parte del día (REQ-SUC-018): los sucesos del día, los anteriores todavía abiertos, sus
- * ampliaciones y los cortes de vía vigentes, entre los que el usuario puede ver. Un día futuro responde 422.
+ * ampliaciones y los cortes de vía vigentes, entre los que el usuario puede ver. Un día futuro responde 422. Va por
+ * páginas de `SUCESOS_POR_PAGINA_DEL_PARTE` sucesos, en el orden del parte (hora y número): cada página trae las
+ * novedades, ampliaciones y cortes de sus sucesos, y unidas son el parte entero.
  */
 export async function contenidoDelParte(
   deps: DependenciasDeSucesos,
@@ -185,27 +228,43 @@ export async function contenidoDelParte(
 ): Promise<ContenidoDelParte> {
   const dia = diaDelParte(deps, pedido.dia);
   const ahora = ahoraDe(deps);
+  const cursor = pedido.despuesDe ? leerCursorDelParte(pedido.despuesDe, dia, ahora) : null;
   const inicio = inicioDelDiaAR(dia);
   const finDelDia = finDelDiaAR(dia);
-  const corte = ahora.getTime() < finDelDia.getTime() ? ahora : finDelDia;
+  const corte = cursor ? cursor.corte : ahora.getTime() < finDelDia.getTime() ? ahora : finDelDia;
+  const porPagina = deps.limitesDeLectura?.sucesosPorPaginaDelParte ?? SUCESOS_POR_PAGINA_DEL_PARTE;
+  // El número en orden binario, como lo compara el dominio (`porHora`): así el orden de las páginas es el del parte.
+  const numero = sql`s.numero collate "C"`;
   let consulta = consultaDeSucesos(deps.db)
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .where("s.hora_suceso", "<=", corte)
     .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">=", inicio)]))
     .orderBy("s.hora_suceso")
+    .orderBy(numero)
     .orderBy("s.id")
-    .limit(SUCESOS_MAXIMOS_DEL_PARTE + 1);
+    .limit(porPagina + 1);
   if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
+  if (cursor) {
+    consulta = consulta.where(
+      sql<boolean>`(s.hora_suceso, ${numero}, s.id) > (
+        select x.hora_suceso, x.numero collate "C", x.id from sucesos.sucesos x where x.id = ${cursor.sucesoId})`,
+    );
+  }
   const filas: FilaDeSuceso[] = await consulta.execute();
-  if (filas.length > SUCESOS_MAXIMOS_DEL_PARTE) throw demasiados(SUCESOS_MAXIMOS_DEL_PARTE);
-  const sucesos = filas.map(delParte);
+  const pagina = filas.slice(0, porPagina);
+  const sucesos = pagina.map(delParte);
   const hitos = await hitosDelDia(
     deps.db,
     sucesos.map((s) => s.id),
     inicio,
     corte,
   );
-  return { ...parteDiario({ dia, ahora, sucesos, hitos }), filtro: { linea: pedido.linea ?? null } };
+  const ultimo = pagina.at(-1);
+  return {
+    ...parteDiario({ dia, ahora: corte, sucesos, hitos }),
+    filtro: { linea: pedido.linea ?? null },
+    siguiente: filas.length > porPagina && ultimo ? cursorDelParte(corte, ultimo.id) : null,
+  };
 }
 
 // --- Registro semestral (REQ-SUC-014) ------------------------------------------------------------------------------
@@ -398,7 +457,8 @@ export type FilaDelSucesoEnElRegistro = {
 
 /**
  * La fila de un suceso en el registro a una fecha de corte (REQ-SUC-014). Pasa por `exigir` sobre el suceso: uno que
- * el usuario no ve responde 404. Uno del SGSO, que no va al registro, o posterior al corte, responde 422.
+ * el usuario no ve responde 404. Uno del SGSO, que no va al registro, posterior al corte o cargado después del corte
+ * (no estaba en el registro a esa fecha, como en `contenidoDelRegistro`), responde 422.
  */
 export async function filaDelSucesoEnElRegistro(
   deps: DependenciasDeSucesos,
@@ -408,7 +468,7 @@ export async function filaDelSucesoEnElRegistro(
 ): Promise<FilaDelSucesoEnElRegistro> {
   const corte = corteDelRegistro(deps, pedido.corte);
   await sucesoAutorizado(deps.db, usuario, "leer", sucesoId);
-  const fila = (await consultaDeSucesos(deps.db).where("s.id", "=", sucesoId).execute())[0];
+  const fila = (await consultaDeSucesos(deps.db).select("s.registrado_en").where("s.id", "=", sucesoId).execute())[0];
   if (!fila) {
     throw invalido("fuera-del-registro", "El suceso no va al registro", "id", "Una no conformidad va al SGSO");
   }
@@ -418,6 +478,15 @@ export async function filaDelSucesoEnElRegistro(
       "La fecha de corte es anterior al suceso",
       "corte",
       "Usá un corte posterior",
+    );
+  }
+  // Técnico 8.4.1: el registro a una fecha de corte es lo que estaba cargado a esa fecha; así el mismo corte da la misma fila.
+  if (fecha(fila.registrado_en).getTime() > corte.getTime()) {
+    throw invalido(
+      "fuera-del-registro-al-corte",
+      "El suceso se cargó después de la fecha de corte",
+      "corte",
+      `Se cargó el ${iso(fecha(fila.registrado_en))}: usá un corte posterior`,
     );
   }
   const [datos] = await datosDeLasFilas(deps.db, [fila]);
