@@ -143,7 +143,8 @@ const proximoVencimiento = sql<Date | null>`(
  * Los relojes guardados de los sucesos. Con `cargadoHasta` (el corte del estado de situación; REQ-SUC-034), solo lo
  * cargado hasta ese instante: el reloj registrado hasta entonces, y su cumplimiento o su descarte si también se cargó
  * hasta entonces (`cumplido_en` y `descartado_en` son la hora del hecho, que puede ser anterior a la carga). Un reloj
- * con historial de cumplimientos (0028, T1-172: una constancia cargada después lo mueve a la hora del envío) toma el
+ * con historial de cumplimientos (0028 y 0029, T1-172: una constancia cargada después no mueve el cumplimiento, pero puede dejarlo «a validar» si la hora
+ * declarada cae en plazo y la del registro no) toma el
  * último cumplimiento registrado hasta el corte, así el estado a un corte anterior al cambio no cambia; está «a
  * validar» al corte si ese último cumplimiento lo dejó a validar (0029).
  */

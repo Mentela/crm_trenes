@@ -111,7 +111,8 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
           "mismo suceso, con su huella (422 si no). No mueve el cumplimiento: si con ella cada destino del hecho " +
           "relevante tiene su constancia, y la hora declarada del envío cae en plazo pero el cumplimiento comprobado " +
           "(el registro) no, el reloj queda a validar por otro usuario, con su fila en el historial y su auditoría; si " +
-          "el registro ya estaba en plazo, no cambia (contrato 24.3.1). Publica `sucesos.constancia-de-comunicacion-asociada`.",
+          "el registro ya estaba en plazo, o si tampoco la hora declarada cae en plazo, no cambia (vencimiento inclusivo; " +
+          "contrato 24.3.1). Publica `sucesos.constancia-de-comunicacion-asociada`.",
         tags: TAGS,
         params: parametroDeComunicacion,
         body: nuevaConstancia,
