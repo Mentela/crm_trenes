@@ -40,9 +40,17 @@
 // (las versiones de S3 no cambian y quedan retenidas en COMPLIANCE). Un almacén que no responde retiene la fila de la
 // foto, pero no frena el cierre del informe ni las cargas de fotos de esa línea.
 //
-// Un error inesperado en una foto (no del almacén ni del dominio) no corta la corrida: la foto sigue `pendiente`, va al
-// log sin el contenido y la corrida sigue con las demás (si no, la corrida siguiente la volvía a tomar primero y la
-// conciliación quedaba trabada en ella).
+// Un error inesperado en una foto (no del almacén ni del dominio) no corta la corrida: la foto sigue `pendiente` (su
+// transacción se deshace entera, con la auditoría y el evento: ADR 0003), va al log sin el contenido y la corrida sigue
+// con las demás (si no, la corrida siguiente la volvía a tomar primero y la conciliación quedaba trabada en ella). Pero
+// no se lo traga (revisión de la PR #402): si es transitorio, `warn` y la foto queda para la próxima corrida, como un
+// candado vencido del reintento; si no, `error` con el id de la foto y el código, y al terminar la corrida se lanza
+// `ConciliacionConErrores` (un `AggregateError` con esos errores y el resultado), para que pg-boss marque el trabajo
+// fallido en vez de dejarlo en verde cada hora con una falla sistémica (REQ-BIE-005; contrato 6.3.5: una foto que nadie
+// concilia ocupa su lugar sin asentarse). Transitorios (`esErrorTransitorio`), los que se resuelven solos reintentando
+// la misma transacción: 55P03 (`lock_timeout`), 40001 (serialización), 40P01 (bloqueo mutuo), la clase 08 (conexión)
+// y los cortes de red del driver `pg` (`ECONNRESET`, `ECONNREFUSED`, «Connection terminated»). Todo lo demás no lo es:
+// 42501 (permiso), 42P01 (tabla inexistente), la clase 23 (integridad), la XX (interna) y cualquier error de código.
 import type { Almacen, AlmacenS3, ArchivoConsultado } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
@@ -102,8 +110,11 @@ export type AlmacenConConsulta = Almacen & Pick<AlmacenS3, "consultar">;
  */
 export type AlmacenDeLaConciliacionDeFotos = AlmacenConConsulta & Pick<AlmacenS3, "retencionMinimaDesde">;
 
-/** El log de la corrida (el `log` del contexto del worker, pino). */
-export type LogDeLaConciliacion = { warn(objeto: object, mensaje?: string): void };
+/** El log de la corrida (el `log` del contexto del worker, pino). Sin `error`, los errores van a `warn`. */
+export type LogDeLaConciliacion = {
+  warn(objeto: object, mensaje?: string): void;
+  error?(objeto: object, mensaje?: string): void;
+};
 
 export type DependenciasDeLaConciliacion = {
   db: Db;
@@ -118,6 +129,43 @@ export type DependenciasDeLaConciliacion = {
 
 /** Los ids de las fotos que la corrida dejó en cada estado. */
 export type ResultadoDeLaConciliacion = { guardadas: string[]; fallidas: string[]; pendientes: string[] };
+
+/**
+ * La corrida terminó, pero alguna foto falló con un error que no es transitorio (ver la cabecera): `errors`, esos
+ * errores; `resultado`, cómo quedó cada foto (las que fallaron, en `pendientes`). La lanza al final, no en la foto.
+ */
+export class ConciliacionConErrores extends AggregateError {
+  override name = "ConciliacionConErrores";
+  constructor(
+    errores: unknown[],
+    readonly resultado: ResultadoDeLaConciliacion,
+  ) {
+    super(errores, `La conciliación de fotos terminó con ${errores.length} foto(s) con un error no transitorio`);
+  }
+}
+
+/** Los cortes de red del driver `pg`, que no traen SQLSTATE. */
+const CORTES_DE_RED = new Set(["ECONNRESET", "ECONNREFUSED"]);
+
+/** SQLSTATE que se resuelven solos reintentando (ver la cabecera). */
+const SQLSTATE_TRANSITORIOS = new Set(["55P03", "40001", "40P01"]);
+
+/** El código del error: el SQLSTATE de PostgreSQL, el de Node (`ECONNRESET`) o el de un `ErrorDeDominio`. */
+const codigoDelError = (error: unknown): string | null => {
+  const codigo = typeof error === "object" && error !== null ? (error as { code?: unknown; codigo?: unknown }) : {};
+  if (typeof codigo.code === "string") return codigo.code;
+  if (typeof codigo.codigo === "string") return codigo.codigo;
+  return null;
+};
+
+/** Si el error de una foto se resuelve solo en la próxima corrida (ver la cabecera). */
+export function esErrorTransitorio(error: unknown): boolean {
+  const codigo = codigoDelError(error);
+  if (codigo !== null && (SQLSTATE_TRANSITORIOS.has(codigo) || codigo.startsWith("08") || CORTES_DE_RED.has(codigo))) {
+    return true;
+  }
+  return error instanceof Error && error.message.includes("Connection terminated");
+}
 
 type Pendiente = {
   id: string;
@@ -463,6 +511,8 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const resultado: ResultadoDeLaConciliacion = { guardadas: [], fallidas: [], pendientes: [] };
   /** Las que ya tienen resultado en esta corrida. */
   const vistas = new Set<string>();
+  /** Los errores no transitorios: se lanzan al terminar, después de seguir con las demás fotos. */
+  const errores: unknown[] = [];
   while (vistas.size < lote && !deps.senal?.aborted) {
     /** La foto que eligió la transacción, para no perderla si después sale un error. */
     const tomada: { foto: Pendiente | null } = { foto: null };
@@ -477,10 +527,7 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
     } catch (error) {
       // Sin foto elegida, el error es de la base: no hay con qué seguir.
       if (tomada.foto === null) throw error;
-      deps.log?.warn(
-        { fotoId: tomada.foto.id, clave: tomada.foto.clave, error: detalleDelError(error) },
-        "Error inesperado al conciliar la foto: sigue pendiente",
-      );
+      registrarError(deps.log, tomada.foto.id, error, errores);
       conciliada = { foto: tomada.foto, estado: "pendiente" };
     }
     if (!conciliada) break;
@@ -490,5 +537,22 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
     else if (estado === "fallida") resultado.fallidas.push(foto.id);
     else resultado.pendientes.push(foto.id);
   }
+  if (errores.length > 0) throw new ConciliacionConErrores(errores, resultado);
   return resultado;
+}
+
+/**
+ * Al log el error de una foto, sin el contenido ni el mensaje (puede traer datos): el id de la foto, el nombre y el
+ * código. Transitorio, `warn`; si no, `error` y a `errores`, para lanzarlo al terminar la corrida.
+ */
+function registrarError(log: LogDeLaConciliacion | undefined, fotoId: string, error: unknown, errores: unknown[]) {
+  const objeto = { fotoId, codigo: codigoDelError(error), nombre: error instanceof Error ? error.name : typeof error };
+  if (esErrorTransitorio(error)) {
+    log?.warn(objeto, "Error transitorio al conciliar la foto: sigue pendiente para la próxima corrida");
+    return;
+  }
+  errores.push(error);
+  const mensaje = "Error inesperado al conciliar la foto: sigue pendiente y la corrida termina con error";
+  if (log?.error) log.error(objeto, mensaje);
+  else log?.warn(objeto, mensaje);
 }

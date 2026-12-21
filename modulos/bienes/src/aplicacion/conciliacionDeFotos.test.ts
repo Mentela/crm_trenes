@@ -16,6 +16,7 @@ import { CONCILIAR_FOTOS, ConfiguracionInvalida, crearTareaDeConciliarFotos } fr
 import {
   ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
   ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS,
+  ConciliacionConErrores,
   conciliarFotosPendientes,
   ESPERA_DEL_CANDADO_DE_LA_LINEA_MS,
   REINTENTOS_DE_UNA_FOTO_OCUPADA,
@@ -944,12 +945,12 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     expect(await deLaConciliacion(observacionId)).toEqual([]);
   });
 
-  it("REQ-BIE-005 (T1-300): un error inesperado en una foto (no del almacén) no corta la corrida: la foto sigue pendiente, va al log y la corrida sigue con las demás y termina", async () => {
+  it("REQ-BIE-005 (T1-300): un error inesperado en una foto (no del almacén) no corta la corrida: la foto sigue pendiente, va al log y la corrida sigue con las demás y termina con error (no transitorio)", async () => {
     const rota = await pendiente("error-inesperado", "cortada");
     const sana = await pendiente("despues-del-error", "cortada");
     const avisos: unknown[][] = [];
     const almacen = almacenDeLaConciliacion();
-    const resultado = await conciliarFotosPendientes({
+    const error = await conciliarFotosPendientes({
       db: entorno.db,
       almacen: {
         ...almacen,
@@ -963,7 +964,13 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
       },
       reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
       log: { warn: (...a: unknown[]) => avisos.push(a) },
-    });
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // Un `RangeError` no es transitorio: la corrida termina, pero con error (revisión de la PR #402).
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    const { resultado } = error as ConciliacionConErrores;
     expect(resultado.pendientes).toContain(rota.foto.id);
     expect(resultado.guardadas).toContain(sana.foto.id);
     expect(await filaDeFoto(rota.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
@@ -971,6 +978,76 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     const aviso = avisos.find((a) => JSON.stringify(a).includes(rota.foto.id));
     expect(aviso).toBeDefined();
     expect(JSON.stringify(avisos)).not.toContain(Buffer.from(rota.contenido).toString("base64"));
+  });
+});
+
+describe("los errores por foto: transitorios y no transitorios (revisión de la PR #402)", () => {
+  /** Un error como los de `pg` (`DatabaseError`): lo que cuenta es su `code` (SQLSTATE). */
+  const errorDePostgres = (code: string) => Object.assign(new Error(`error simulado ${code}`), { code });
+
+  /**
+   * Una corrida en la que la transacción de la foto `rota` falla con `error` (un error que no es del almacén ni del
+   * dominio: sale del cálculo de la retención, después de consultar esa clave), con un log que guarda cada nivel.
+   */
+  function corridaConUnaFotoRota(rota: { clave: string }, error: Error) {
+    const almacen = almacenDeLaConciliacion();
+    let laRota = false;
+    const log = { warn: [] as unknown[][], error: [] as unknown[][] };
+    const corrida = conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        consultar: async (clave) => {
+          laRota = clave === rota.clave;
+          return almacen.consultar(clave);
+        },
+        retencionMinimaDesde: (desde) => {
+          if (laRota) throw error;
+          return almacen.retencionMinimaDesde(desde);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => log.warn.push(a), error: (...a: unknown[]) => log.error.push(a) },
+    });
+    return { corrida, log };
+  }
+
+  it("REQ-BIE-005: con un 42501 (permiso) simulado en una foto, la corrida concilia las demás, termina con error y deja en el log de error el id de la foto y el código, sin el contenido", async () => {
+    const rota = await pendiente("permiso-denegado", "cortada");
+    const sana = await pendiente("despues-del-permiso", "cortada");
+    const { corrida, log } = corridaConUnaFotoRota(rota.foto, errorDePostgres("42501"));
+    const error = await corrida.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    expect(error).toBeInstanceOf(AggregateError);
+    const conErrores = error as ConciliacionConErrores;
+    expect(conErrores.errors).toHaveLength(1);
+    expect(conErrores.errors[0]).toMatchObject({ code: "42501" });
+    expect(conErrores.resultado.pendientes).toContain(rota.foto.id);
+    expect(conErrores.resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(sana.foto.id)).toMatchObject({ estado: "guardada" });
+    expect(await filaDeFoto(rota.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(rota.observacionId)).toEqual([]);
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject({ fotoId: rota.foto.id, codigo: "42501" });
+    expect(JSON.stringify(log)).not.toContain(Buffer.from(rota.contenido).toString("base64"));
+  });
+
+  it("REQ-BIE-005: con un 55P03 (lock_timeout) simulado en una foto, la corrida termina sin error, esa foto queda pendiente y las demás conciliadas", async () => {
+    const ocupada = await pendiente("lock-timeout", "cortada");
+    const sana = await pendiente("despues-del-lock-timeout", "cortada");
+    const { corrida, log } = corridaConUnaFotoRota(ocupada.foto, errorDePostgres("55P03"));
+    const resultado = await corrida;
+    expect(resultado.pendientes).toContain(ocupada.foto.id);
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(ocupada.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(log.error).toEqual([]);
+    expect(log.warn.find((a) => JSON.stringify(a).includes(ocupada.foto.id))?.[0]).toMatchObject({
+      fotoId: ocupada.foto.id,
+      codigo: "55P03",
+    });
   });
 });
 
