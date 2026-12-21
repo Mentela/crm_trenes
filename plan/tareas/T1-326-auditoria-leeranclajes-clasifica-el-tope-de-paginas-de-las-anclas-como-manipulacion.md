@@ -3,7 +3,7 @@ id: T1-326
 titulo: Auditoría: leerAnclajes clasifica el tope de páginas de las anclas como manipulación y no como falla del almacén
 etapa: 1
 modulo: plataforma/auditoria
-estado: lista
+estado: hecha
 depende: [T1-325]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
@@ -34,3 +34,15 @@ Seguimiento de la PR #331 (T1-309, todavía sin integrar), que lo deja anotado e
 - Creada el 2026-12-15 por [T1-322](T1-322-plan-seguimientos-de-las-pr-326-a-335.md).
 - **Humana:** `plataforma/auditoria` es zona marcada (la verificación para terceros responde a la CNRT, con efecto legal) y depende de T1-325, humana (ADR 0012 §1).
 - Va aparte de T1-325 por la regla de un módulo por tarea.
+
+### Plan y lo que se hizo (2026-12-21)
+
+- Partí de `origin/desarrollo` con T1-325 (PR #368) integrada: `plataforma/archivos/src/anclas.ts` exporta `CODIGO_DE_ANCLAS_EXCEDIDAS = "anclas-excedidas"` y marca con él un `Error` común al pasar el tope de páginas.
+- TDD: primero los tests (en rojo), después el código.
+  - `anclajes.test.ts`, describe nuevo «leerAnclajes: el tope de páginas del listado es manipulación (T1-326)»: `listar` con la marca da `causa: "manipulacion"` con el original en `cause` y sin leer contenidos; una subclase de `Error` con la marca también (se reconoce por la propiedad, no por la clase); sin código, con otro código, con el código solo en el mensaje, en mayúsculas o no texto sigue `almacen`; un `leer` con la marca sigue `almacen` (el tope es del listado).
+  - `terceros.test.ts`, describe nuevo «verificarParaTerceros: el tope de páginas de las anclas (T1-326)»: con esa fuente, el mismo 503 `anclajes-no-disponibles`, sin la causa en el mensaje ni en el cuerpo, sin registro, y su `cause` es `AnclajesNoDisponibles` con `causa: "manipulacion"` (y el original adentro); con el almacén caído, `cause` con `causa: "almacen"`.
+- `anclajes.ts`: el `catch` de `fuente.listar` reconoce la marca con `esTopeDePaginasDeAnclas` (propiedad `codigo`, sin `instanceof`) y lanza `AnclajesNoDisponibles("manipulacion", …, { cause })`. La constante `CODIGO_DE_ANCLAS_EXCEDIDAS` se repite, sin exportar, en `anclajes.ts`: no se suma la dependencia de `@crm/archivos`. Documentado en el puerto `FuenteDeAnclajes` y en la lista de causas de `leerAnclajes`.
+- `SPEC.md`: el tope de páginas entra en `manipulacion` (y sale de `almacen`).
+- No se cambió ningún título ni assert de los tests existentes; solo se sumaron imports (`AnclajesNoDisponibles`, `FuenteDeAnclajes`, `leerAnclajes`) en `terceros.test.ts`.
+- No hay patrón nuevo para `docs/arquitectura.md`. REQ-PLA-003 ya estaba `hecho`.
+- Revisión: la herramienta de subagentes no está disponible en esta sesión; hice la revisión con el rol de `revisor-codigo` sobre el diff, sin hallazgos de correctitud. Queda para la revisión humana (zona marcada).
