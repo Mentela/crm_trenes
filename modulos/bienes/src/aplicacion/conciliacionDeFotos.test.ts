@@ -16,7 +16,10 @@ import { CONCILIAR_FOTOS, ConfiguracionInvalida, crearTareaDeConciliarFotos } fr
 import {
   ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
   ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS,
+  ConciliacionConErrores,
   conciliarFotosPendientes,
+  ESPERA_DEL_CANDADO_DE_LA_LINEA_MS,
+  REINTENTOS_DE_UNA_FOTO_OCUPADA,
 } from "./conciliacionDeFotos.ts";
 
 const INICIO = "2027-03-10T12:00:00-03:00";
@@ -815,6 +818,319 @@ describe("controles de la observación antes de asentar la foto (T1-206)", () =>
     expect(resultado.pendientes).not.toContain(antes.id);
     expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada" });
     expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+  });
+
+  /** Toma el candado de Belgrano de la otra empresa en una transacción aparte; `soltar` la cierra. */
+  async function tomarElCandadoDeBelgrano() {
+    let soltar: () => void = () => {};
+    const suelto = new Promise<void>((resolver) => {
+      soltar = resolver;
+    });
+    let tomado: () => void = () => {};
+    const candadoTomado = new Promise<void>((resolver) => {
+      tomado = resolver;
+    });
+    const transaccion = entorno.dbAdmin.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+        trx,
+      );
+      tomado();
+      await suelto;
+    });
+    await candadoTomado;
+    return {
+      soltar: async () => {
+        soltar();
+        await transaccion;
+      },
+    };
+  }
+
+  it("REQ-BIE-005 (T1-300): con el candado de la línea tomado por otra transacción que lo suelta pasado un segundo, la corrida espera el candado en el reintento y deja la foto guardada, no en pendientes", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-un-segundo", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 244 },
+    });
+    const candado = await tomarElCandadoDeBelgrano();
+    const corrida = conciliar();
+    // Se suelta pasado un segundo desde que la corrida consultó el almacén por la foto: más que cualquier espera corta
+    // entre rondas, menos que `ESPERA_DEL_CANDADO_DE_LA_LINEA_MS`.
+    while (!consultadas.includes(antes.clave)) await new Promise((r) => setTimeout(r, 5));
+    expect(ESPERA_DEL_CANDADO_DE_LA_LINEA_MS).toBeGreaterThan(1_500);
+    await new Promise((r) => setTimeout(r, 1_000));
+    await candado.soltar();
+    const resultado = await corrida;
+    expect(resultado.guardadas).toContain(antes.id);
+    expect(resultado.pendientes).not.toContain(antes.id);
+    const consultado = await delReal().consultar(antes.clave);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "guardada", archivo_version: consultado?.version });
+    expect((await deLaConciliacion(observacionId)).map((r) => r.accion)).toEqual(["guardar-fotos"]);
+    expect(await ampliaciones(observacionId)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005 (T1-300): con el candado de la línea retenido más que el lock_timeout, la foto se reintenta una sola vez, queda en pendientes y la corrida sigue con las demás y termina sin error", async () => {
+    const { observacionId, foto: antes } = await pendiente("candado-retenido", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 246 },
+    });
+    // De la concesionaria: otro candado, que nadie tiene.
+    const otraLinea = await pendiente("candado-de-otra-empresa", "cortada");
+    expect(REINTENTOS_DE_UNA_FOTO_OCUPADA).toBe(1);
+    const candado = await tomarElCandadoDeBelgrano();
+    const avisos: unknown[][] = [];
+    const desde = Date.now();
+    let resultado: Awaited<ReturnType<typeof conciliar>>;
+    try {
+      resultado = await conciliar(undefined, { warn: (...a) => avisos.push(a) });
+    } finally {
+      await candado.soltar();
+    }
+    // Esperó el candado (no se rindió en una espera corta) y el reintento vencido es uno solo.
+    expect(Date.now() - desde).toBeGreaterThanOrEqual(ESPERA_DEL_CANDADO_DE_LA_LINEA_MS);
+    const deLaFoto = avisos.filter((a) => JSON.stringify(a).includes(antes.id));
+    expect(deLaFoto).toHaveLength(1);
+    expect(JSON.stringify(deLaFoto[0])).toContain('"reintentos":1');
+    expect(resultado.pendientes).toContain(antes.id);
+    expect([...resultado.guardadas, ...resultado.fallidas]).not.toContain(antes.id);
+    expect(resultado.guardadas).toContain(otraLinea.foto.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+    expect(await ampliaciones(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005 (T1-300): con un almacén que no responde, el candado de la línea queda libre mientras se espera (otra transacción lo consigue) y la foto sigue pendiente", async () => {
+    const { observacionId, foto: antes } = await pendiente("almacen-colgado", "cortada", {
+      usuario: USUARIOS.otraEmpresa,
+      bien: { ramal: "c14", km: 248 },
+    });
+    let responder: () => void = () => {};
+    const respuesta = new Promise<void>((resolver) => {
+      responder = resolver;
+    });
+    let colgado: () => void = () => {};
+    const consultando = new Promise<void>((resolver) => {
+      colgado = resolver;
+    });
+    const corrida = conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacenDeLaConciliacion(),
+        async consultar(clave) {
+          if (clave === antes.clave) {
+            colgado();
+            await respuesta;
+            throw new Error("El S3 no respondió");
+          }
+          return delReal().consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+    });
+    try {
+      await consultando;
+      // Con la consulta al almacén colgada, el candado de la línea de la foto se consigue enseguida.
+      await entorno.dbAdmin.transaction().execute(async (trx) => {
+        await sql`select set_config('lock_timeout', '200ms', true)`.execute(trx);
+        await sql`select pg_advisory_xact_lock(hashtextextended(${"bienes.informe-conjunto/otra-concesionaria/belgrano"}, 0))`.execute(
+          trx,
+        );
+      });
+      expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    } finally {
+      responder();
+    }
+    const resultado = await corrida;
+    expect(resultado.pendientes).toContain(antes.id);
+    expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(observacionId)).toEqual([]);
+  });
+
+  it("REQ-BIE-005 (T1-300): un error inesperado en una foto (no del almacén) no corta la corrida: la foto sigue pendiente, va al log y la corrida sigue con las demás y termina con error (no transitorio)", async () => {
+    const rota = await pendiente("error-inesperado", "cortada");
+    const sana = await pendiente("despues-del-error", "cortada");
+    const avisos: unknown[][] = [];
+    const almacen = almacenDeLaConciliacion();
+    const error = await conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        consultar: async (clave) => {
+          const consultado = await almacen.consultar(clave);
+          // Un objeto que rompe el cálculo de la retención: el error no es del almacén ni `ErrorDeDominio`.
+          return clave === rota.foto.clave && consultado
+            ? { ...consultado, modificadoEn: new Date(Number.NaN) }
+            : consultado;
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => avisos.push(a) },
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // Un `RangeError` no es transitorio: la corrida termina, pero con error (revisión de la PR #402).
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    const { resultado } = error as ConciliacionConErrores;
+    expect(resultado.pendientes).toContain(rota.foto.id);
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(rota.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(rota.observacionId)).toEqual([]);
+    const aviso = avisos.find((a) => JSON.stringify(a).includes(rota.foto.id));
+    expect(aviso).toBeDefined();
+    expect(JSON.stringify(avisos)).not.toContain(Buffer.from(rota.contenido).toString("base64"));
+  });
+});
+
+describe("los errores por foto: transitorios y no transitorios (revisión de la PR #402)", () => {
+  /** Un error como los de `pg` (`DatabaseError`): lo que cuenta es su `code` (SQLSTATE). */
+  const errorDePostgres = (code: string) => Object.assign(new Error(`error simulado ${code}`), { code });
+
+  /**
+   * Una corrida en la que la transacción de la foto `rota` falla con `error` (un error que no es del almacén ni del
+   * dominio: sale del cálculo de la retención, después de consultar esa clave), con un log que guarda cada nivel.
+   */
+  function corridaConUnaFotoRota(rota: { clave: string }, error: Error) {
+    const almacen = almacenDeLaConciliacion();
+    let laRota = false;
+    const log = { warn: [] as unknown[][], error: [] as unknown[][] };
+    const corrida = conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        consultar: async (clave) => {
+          laRota = clave === rota.clave;
+          return almacen.consultar(clave);
+        },
+        retencionMinimaDesde: (desde) => {
+          if (laRota) throw error;
+          return almacen.retencionMinimaDesde(desde);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => log.warn.push(a), error: (...a: unknown[]) => log.error.push(a) },
+    });
+    return { corrida, log };
+  }
+
+  it("REQ-BIE-005: con un 42501 (permiso) simulado en una foto, la corrida concilia las demás, termina con error y deja en el log de error el id de la foto y el código, sin el contenido", async () => {
+    const rota = await pendiente("permiso-denegado", "cortada");
+    const sana = await pendiente("despues-del-permiso", "cortada");
+    const { corrida, log } = corridaConUnaFotoRota(rota.foto, errorDePostgres("42501"));
+    const error = await corrida.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    expect(error).toBeInstanceOf(AggregateError);
+    const conErrores = error as ConciliacionConErrores;
+    expect(conErrores.errors).toHaveLength(1);
+    expect(conErrores.errors[0]).toMatchObject({ code: "42501" });
+    expect(conErrores.resultado.pendientes).toContain(rota.foto.id);
+    expect(conErrores.resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(sana.foto.id)).toMatchObject({ estado: "guardada" });
+    expect(await filaDeFoto(rota.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(await deLaConciliacion(rota.observacionId)).toEqual([]);
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject({ fotoId: rota.foto.id, codigo: "42501" });
+    expect(JSON.stringify(log)).not.toContain(Buffer.from(rota.contenido).toString("base64"));
+  });
+
+  it("REQ-BIE-005: con un 55P03 (lock_timeout) simulado en una foto, la corrida termina sin error, esa foto queda pendiente y las demás conciliadas", async () => {
+    const ocupada = await pendiente("lock-timeout", "cortada");
+    const sana = await pendiente("despues-del-lock-timeout", "cortada");
+    const { corrida, log } = corridaConUnaFotoRota(ocupada.foto, errorDePostgres("55P03"));
+    const resultado = await corrida;
+    expect(resultado.pendientes).toContain(ocupada.foto.id);
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(ocupada.foto.id)).toMatchObject({ estado: "pendiente", archivo_version: null });
+    expect(log.error).toEqual([]);
+    expect(log.warn.find((a) => JSON.stringify(a).includes(ocupada.foto.id))?.[0]).toMatchObject({
+      fotoId: ocupada.foto.id,
+      codigo: "55P03",
+    });
+  });
+
+  /**
+   * Lo que guarda pg-boss del error de un trabajo fallido (`serialize-error`): las propiedades propias del agregado y
+   * de cada error de `errors`, con `name`, `message` y `stack`.
+   */
+  const serializado = (error: unknown): string => {
+    const propias = (e: unknown): Record<string, unknown> =>
+      e instanceof Error
+        ? Object.fromEntries(Object.getOwnPropertyNames(e).map((k) => [k, (e as never)[k]]))
+        : { valor: e };
+    const agregado = error as AggregateError;
+    return JSON.stringify({ ...propias(agregado), errors: agregado.errors.map(propias) });
+  };
+
+  it("REQ-BIE-005: el error con que termina la corrida no lleva el mensaje ni el detalle del error de la base (pg-boss lo guarda en pgboss.job.output): solo el id de la foto, el código y el nombre", async () => {
+    const rota = await pendiente("integridad", "cortada");
+    // Un 23502 de `pg` trae en `detail` la fila con sus valores; `where` y `table`, lo interno de la base.
+    const integridad = Object.assign(new Error("error simulado 23502"), {
+      name: "DatabaseError",
+      code: "23502",
+      detail: "Failing row contains (autor-con-nombre, foto-privada.jpg)",
+      where: "función interna",
+      table: "fotos_de_observacion",
+    });
+    const { corrida } = corridaConUnaFotoRota(rota.foto, integridad);
+    const error = await corrida.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConciliacionConErrores);
+    const conErrores = error as ConciliacionConErrores;
+    expect(conErrores.errors).toHaveLength(1);
+    expect(conErrores.errors[0]).toMatchObject({ code: "23502", fotoId: rota.foto.id, name: "DatabaseError" });
+    const guardado = serializado(conErrores);
+    for (const interno of [
+      "error simulado 23502",
+      "Failing row",
+      "autor-con-nombre",
+      "función interna",
+      "fotos_de_observacion",
+    ]) {
+      expect(guardado).not.toContain(interno);
+    }
+  });
+
+  it("REQ-BIE-005: un error del almacén que no es de red ni de timeout (AccessDenied 403) va al log de error con el id de la foto y el código; uno de red o un 503 va a warn. En los dos la foto sigue pendiente y la corrida termina sin error", async () => {
+    const denegada = await pendiente("almacen-denegado", "cortada");
+    const caida = await pendiente("almacen-caido", "cortada");
+    const sana = await pendiente("almacen-sano", "cortada");
+    const almacen = almacenDeLaConciliacion();
+    const log = { warn: [] as unknown[][], error: [] as unknown[][] };
+    const resultado = await conciliarFotosPendientes({
+      db: entorno.db,
+      almacen: {
+        ...almacen,
+        async consultar(clave) {
+          if (clave === denegada.foto.clave) {
+            throw Object.assign(new Error("Access Denied"), {
+              name: "AccessDenied",
+              $metadata: { httpStatusCode: 403 },
+            });
+          }
+          if (clave === caida.foto.clave) {
+            throw Object.assign(new Error("Service Unavailable"), {
+              name: "ServiceUnavailable",
+              $metadata: { httpStatusCode: 503 },
+            });
+          }
+          return almacen.consultar(clave);
+        },
+      },
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + MINUTO)),
+      log: { warn: (...a: unknown[]) => log.warn.push(a), error: (...a: unknown[]) => log.error.push(a) },
+    });
+    expect(resultado.pendientes).toEqual(expect.arrayContaining([denegada.foto.id, caida.foto.id]));
+    expect(resultado.guardadas).toContain(sana.foto.id);
+    expect(await filaDeFoto(denegada.foto.id)).toMatchObject({ estado: "pendiente" });
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject({ fotoId: denegada.foto.id, codigo: "AccessDenied" });
+    expect(JSON.stringify(log.error)).not.toContain(caida.foto.id);
+    expect(log.warn.find((a) => JSON.stringify(a).includes(caida.foto.id))).toBeDefined();
+    expect(JSON.stringify(log)).not.toContain(Buffer.from(denegada.contenido).toString("base64"));
   });
 });
 
