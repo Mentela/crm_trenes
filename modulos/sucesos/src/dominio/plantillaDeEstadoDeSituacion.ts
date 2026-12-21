@@ -29,6 +29,8 @@ function uno<T extends string>(valor: unknown, campo: string, opciones: readonly
 }
 
 const ESTADOS = Object.keys(ESTADOS_DEL_RELOJ) as EstadoDelReloj[];
+/** Los que siempre trae el resumen; `a_validar` (T1-172) solo si hay alguno, y los datos anteriores no lo tienen. */
+const ESTADOS_DEL_RESUMEN = ESTADOS.filter((e) => e !== "a_validar");
 const TIPOS = Object.keys(NOMBRES_DE_RELOJ) as TipoDeReloj[];
 const CLASES: readonly Clase[] = ["accidente", "incidente"];
 
@@ -47,9 +49,14 @@ function validar(valor: unknown): DatosDelEstadoDeSituacion {
     corte: instante(d.corte, "corte"),
     resumen: {
       sucesos: numero(resumen.sucesos, "resumen.sucesos", { minimo: 0 }),
-      relojes: Object.fromEntries(
-        ESTADOS.map((e) => [e, numero(relojesDelResumen[e], `resumen.relojes.${e}`, { minimo: 0 })]),
-      ) as Record<EstadoDelReloj, number>,
+      relojes: {
+        ...(Object.fromEntries(
+          ESTADOS_DEL_RESUMEN.map((e) => [e, numero(relojesDelResumen[e], `resumen.relojes.${e}`, { minimo: 0 })]),
+        ) as Record<Exclude<EstadoDelReloj, "a_validar">, number>),
+        ...(relojesDelResumen.a_validar === undefined
+          ? {}
+          : { a_validar: numero(relojesDelResumen.a_validar, "resumen.relojes.a_validar", { minimo: 0 }) }),
+      },
     },
     sucesos: lista(d.sucesos, "sucesos", (v, campo) => {
       const s = objeto(v, campo);
@@ -72,6 +79,7 @@ function validar(valor: unknown): DatosDelEstadoDeSituacion {
             vence: instante(r.vence, `${c}.vence`),
             cumplidoEn: instanteONulo(r.cumplidoEn, `${c}.cumplidoEn`),
             estado: uno(r.estado, `${c}.estado`, ESTADOS),
+            ...(r.aValidarEn === undefined ? {} : { aValidarEn: instanteONulo(r.aValidarEn, `${c}.aValidarEn`) }),
           };
         }),
       };
@@ -87,7 +95,9 @@ function resumen({ sucesos, relojes }: DatosDelEstadoDeSituacion["resumen"]): st
     `${plural(sucesos, "suceso abierto", "sucesos abiertos")}. Relojes: ${relojes.en_curso} en curso, ` +
     `${relojes.por_vencer} por vencer, ${plural(relojes.vencido, "vencido", "vencidos")}, ` +
     `${plural(relojes.cumplido, "cumplido", "cumplidos")} y ` +
-    `${plural(relojes.cumplido_tarde, "cumplido tarde", "cumplidos tarde")}.`
+    `${plural(relojes.cumplido_tarde, "cumplido tarde", "cumplidos tarde")}.` +
+    // T1-172: aparte, ni cumplidos ni vencidos; sin ninguno, el texto no cambia.
+    (relojes.a_validar ? ` Aparte, ${relojes.a_validar} a validar (envío retroactivo con constancia).` : "")
   );
 }
 
@@ -137,7 +147,11 @@ export const estadoDeSituacionV1 = definirPlantilla<DatosDelEstadoDeSituacion>({
             r.nombre,
             fechaHoraArgentina(r.vence),
             ESTADOS_DEL_RELOJ[r.estado],
-            r.cumplidoEn === null ? "—" : fechaHoraArgentina(r.cumplidoEn),
+            r.cumplidoEn !== null
+              ? fechaHoraArgentina(r.cumplidoEn)
+              : r.aValidarEn
+                ? `Declarado ${fechaHoraArgentina(r.aValidarEn)}, a validar`
+                : "—",
           ]),
         ),
         siVacia: "Sin relojes al corte.",

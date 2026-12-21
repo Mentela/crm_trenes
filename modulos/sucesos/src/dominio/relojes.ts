@@ -416,8 +416,12 @@ export function relojesDelSuceso(e: EntradaDeRelojes, calendario: Calendario): R
   return relojes;
 }
 
-/** El estado de @crm/plazos, con el cumplimiento fuera de plazo separado («cumplido tarde»). */
-export type EstadoDelReloj = "en_curso" | "por_vencer" | "vencido" | "cumplido" | "cumplido_tarde";
+/**
+ * El estado de @crm/plazos, con el cumplimiento fuera de plazo separado («cumplido tarde») y el cumplimiento «a
+ * validar»: un envío retroactivo del hecho relevante con la evidencia de cada destino, que no está cumplido ni vencido
+ * hasta que lo valide otro usuario (T1-172, revisión de la PR #384; contrato 24.3.1). Solo lo da el tablero.
+ */
+export type EstadoDelReloj = "en_curso" | "por_vencer" | "vencido" | "cumplido" | "cumplido_tarde" | "a_validar";
 
 export const ESTADOS_DEL_RELOJ: Record<EstadoDelReloj, string> = {
   en_curso: "En curso",
@@ -425,6 +429,7 @@ export const ESTADOS_DEL_RELOJ: Record<EstadoDelReloj, string> = {
   vencido: "Vencido",
   cumplido: "Cumplido",
   cumplido_tarde: "Cumplido tarde",
+  a_validar: "A validar",
 };
 
 export type EvaluacionDelReloj = Omit<EvaluacionReloj, "estado"> & {

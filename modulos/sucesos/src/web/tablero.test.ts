@@ -39,6 +39,17 @@ describe("tablero de sucesos: el estado de cada reloj", () => {
     expect(iconos.size).toBe(Object.keys(ESTADOS_DEL_RELOJ).length);
   });
 
+  it("REQ-SUC-006: un envío retroactivo con constancia está a validar, ni cumplido ni vencido, aunque pase la hora", () => {
+    const aValidar = reloj({ tipo: "hecho_relevante", aValidarEn: "2026-11-27T20:00:00Z" });
+    expect(estadoDelReloj(aValidar, new Date("2026-11-28T05:00:00Z"))).toBe("a_validar");
+    expect(estadoDelReloj(aValidar, new Date("2026-11-29T00:00:00Z"))).toBe("a_validar");
+    expect(ESTADOS_DE_RELOJ.a_validar).toMatchObject({ texto: "A validar", tono: "neutro" });
+    expect(resumenDelTablero([{ relojes: [aValidar] }], new Date("2026-11-29T00:00:00Z"))).toMatchObject({
+      vencidos: 0,
+      porVencer: 0,
+    });
+  });
+
   it("REQ-SUC-034: cada tipo de reloj del tablero tiene su norma en la pantalla", () => {
     for (const tipo of Object.keys(NOMBRES_DE_RELOJ))
       expect(RELOJES[tipo]?.nombre).toBe(NOMBRES_DE_RELOJ[tipo as never]);
