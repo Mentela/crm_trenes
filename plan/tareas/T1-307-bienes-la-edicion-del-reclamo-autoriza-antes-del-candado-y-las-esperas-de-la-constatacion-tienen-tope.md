@@ -1,6 +1,6 @@
 ---
 id: T1-307
-titulo: Bienes: la edición del reclamo autoriza antes del candado, las esperas de la constatación tienen tope y el intento rechazado se audita con lo que pasó
+titulo: Bienes: la edición del reclamo autoriza antes del candado y las esperas de la constatación tienen tope
 etapa: 1
 modulo: modulos/bienes
 estado: hecha
@@ -10,6 +10,8 @@ requiere_humano: true
 ---
 
 ## Objetivo
+
+> **Partida (2026-12-21):** esta tarea se quedó con la autorización de la edición antes del candado, los topes de espera (bajo 2) y el 409 `reclamo-ocupado` escrito. Los bajos 3 (el 503 `auditoria-ocupada`), 4, 5 y 6 pasaron a [T1-363](T1-363-bienes-la-espera-de-la-cabeza-de-auditoria-da-503-la-huella-del-almacen-en-el-intento-y-tests-con-barrera.md); los criterios de abajo que los nombran se cumplen allá.
 
 Seguimientos de la revisión de la PR #314 (T1-252, `origin/tarea/T1-252`, `17cac1c`), sesión de revisión del 2026-12-15, y de su revisión independiente. T1-252 puso la subida del PDF de la constatación dentro de los candados del reclamo (`enTransaccionConTopes`, `conElIntentoAuditado` y `subirPdf` en `modulos/bienes/src/aplicacion/constatacionDelReclamo.ts` y `evidencias.ts`) y cambió `editarReclamo` (`src/aplicacion/reclamos.ts`) para tomar la fila con `reclamoPorId(trx, id, { bloquear: true })`. Quedaron un medio de seguridad y cinco bajos, todos de `modulos/bienes`:
 

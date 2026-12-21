@@ -9,7 +9,9 @@
 //
 // Autorización por recurso (contrato 7.2.10.2): el reclamo lleva la empresa, la línea y el ramal de su bien (al
 // cargarlo o al cambiarle el bien). El alta toma la empresa del usuario, que tiene que ser la del bien, y exige escribir
-// sobre el bien; leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404 si es de otro alcance);
+// sobre el bien; leer o editar por id carga el reclamo y llama `exigir` sobre su ubicación (404 si es de otro alcance).
+// La edición lo busca con la empresa del usuario y autoriza antes de tomar la fila (T1-307): otra empresa, como un
+// contratista, recibe 404 sin esperar el candado; con la fila tomada se vuelve a autorizar;
 // en una edición la empresa no cambia nunca y, si cambian la línea o el ramal, se exige escribir también en la nueva.
 // El listado filtra el alcance en SQL.
 //
