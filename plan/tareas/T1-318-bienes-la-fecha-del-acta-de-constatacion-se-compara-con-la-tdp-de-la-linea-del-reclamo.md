@@ -3,7 +3,7 @@ id: T1-318
 titulo: Bienes: la fecha del acta de constatación se compara con el Acta de TdP de la línea del reclamo, también para un bien dado de alta después del congelamiento
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-253, T1-313]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
@@ -38,3 +38,13 @@ Decidido por la sesión de revisión, por delegación de Lorenzo (2026-12-15): e
 - **Humana:** cambia la regla de una constatación con efecto legal (contrato 9.6.7, ADR 0017) y depende de T1-253, humana (ninguna automática depende de una humana, ADR 0012 §1).
 - **Depende de [T1-313](T1-313-bienes-la-segunda-comprobacion-de-la-fecha-del-acta-con-la-fila-tomada-y-el-camino-sin-tdp-probados.md)** para no chocar: las dos tocan `src/http/constatacionDelReclamo.test.ts` y la segunda comprobación de `adjuntarActaDeConstatacion`. Con T1-313 integrada, sus tests de la fila tomada (congelar el inventario o cambiar el bien en paralelo) tienen que seguir pasando con la TdP de la línea: si alguno deja de pasar, la PR lo explica (no se aflojan).
 - [T1-307](T1-307-bienes-la-edicion-del-reclamo-autoriza-antes-del-candado-y-las-esperas-de-la-constatacion-tienen-tope.md) y [T1-311](T1-311-bienes-la-subida-del-pdf-de-la-constatacion-se-corta-con-su-plazo-sin-reintentos-del-cliente-s3.md) también tocan `constatacionDelReclamo.ts`, en otras funciones: si alguna entra antes, se rebasa.
+- **Hecha el 2026-12-21** (partiendo de `desarrollo` con T1-253, T1-313, T1-307 y T1-300).
+  - Plan: test que falla por HTTP (un bien dado de alta después del congelamiento, fuera del contenido) → `limitesDe` lee la TdP de la línea del reclamo → SPEC.
+  - `src/aplicacion/inventarioInicial.ts`: `fechaDeLaTdpDeLaLinea(db, empresa, linea)`, la fecha del Acta de TdP del inventario inicial congelado de la empresa y la línea (índice `inventarios_iniciales_por_linea`; desempata por `fecha_del_acta` e `id` como `lineaDeBaseEnSql`), esté o no el bien en él.
+  - `src/aplicacion/constatacionDelReclamo.ts`: `limitesDe(db, reclamo)` toma `fechaDeLaTdp` de la línea del reclamo (`reclamo.empresaId`, `reclamo.linea`). La usan las dos comprobaciones de `adjuntarActaDeConstatacion`: la de antes de los candados (con `deps.db`) y la de la fila tomada (con la `trx`, así ve la línea nueva si cambió el bien y el inventario recién congelado). Cada una cita el contrato 9.6.7 y 5.4.2.
+  - La calificación no cambia: `evaluacion` sigue saliendo de `lineaDeBaseEnSql` (la del bien). La respuesta HTTP no agrega la fecha nueva, así que el OpenAPI no cambia.
+  - El alta del reclamo admite una fecha anterior a la TdP para un bien dado de alta después del congelamiento (solo exige fecha no futura), así que el caso se prueba por HTTP.
+  - Tests (`src/http/constatacionDelReclamo.test.ts`, describe anidado «(T1-318)» dentro del de T1-313, antes de que se congele Urquiza): (1) reclamo del 2027-03-05 sobre una garita de Belgrano dada de alta después del Acta de TdP del 2027-03-10: acta del 2027-03-08 → 422 `constatacion-incompleta` en `fechaDeConstatacion` que nombra la TdP y su fecha, sin subir nada y sin constatación; acta del 2027-03-10 → 201, con la calificación igual (`fechaDelActa: null`). (2) Segunda comprobación: reclamo sobre el andén de Urquiza (sin TdP) que pasa a la garita mientras el pedido espera la fila → 422 que nombra la TdP. Los dos fallaban sin el cambio (201). Los tests existentes no cambiaron.
+  - `modulos/bienes/SPEC.md` dice que el límite es la TdP de la línea del reclamo y por qué. REQ-BIE-007 ya estaba `hecho`.
+  - Cambio de comportamiento a revisar: un bien que está en el inventario inicial de otra línea (porque el reclamo o el bien cambiaron de línea) ahora se mide contra la TdP de la línea del reclamo, no la del inventario que lo contiene. Es lo que decidió la sesión de revisión.
+  - Verificación: `pnpm verificar` en verde (484 archivos, 5368 tests). Revisión hecha por el mismo agente con los criterios de `revisor-codigo` y `revisor-seguridad` (en esta corrida no había herramienta de subagentes): sin hallazgos.
