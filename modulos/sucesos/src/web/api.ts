@@ -144,7 +144,28 @@ export async function releerSuceso(id: string, cliente: Pedir = pedir): Promise<
 /** Lo que dice la verificación de un alta sin confirmar: el suceso si quedó registrado, `null` si no está. */
 export type Verificacion =
   | { ok: true; suceso: SucesoRegistrado | null }
-  | { ok: false; estado: number; problema: Problema; mensaje: string };
+  | {
+      ok: false;
+      estado: number;
+      problema: Problema;
+      mensaje: string;
+      /**
+       * La respuesta prueba que el cuerpo del alta no pasa su validación (el alta usa el mismo esquema), así que no pudo
+       * registrarse: un 413 o un 422, o un 400 con errores de campo bajo `/alta/`. Cualquier otra falla (404, 405, 415,
+       * un 400 sobre `transcurridoMs` o sin campos…) no dice nada del alta original y no habilita reenviarla, para no
+       * duplicar el suceso con su número y sus plazos (contrato 24.3.1).
+       */
+      rechazaElAlta: boolean;
+    };
+
+/** Un campo del cuerpo del alta dentro del de la verificación (`/alta/km`, `alta.km`). */
+const CAMPO_DEL_ALTA = /^\/?alta(?:[./]|$)/;
+
+/** Ver `rechazaElAlta`. */
+const rechazaElAlta = (estado: number, problema: Problema) =>
+  estado === 413 ||
+  estado === 422 ||
+  (estado === 400 && (problema.errores ?? []).some((e) => CAMPO_DEL_ALTA.test(e.campo)));
 
 /**
  * Los errores de campo de la verificación vienen bajo `alta` (`/alta/km`): se llevan a la raíz (`/km`), como los del
@@ -153,7 +174,7 @@ export type Verificacion =
 const problemaDelAlta = (problema: Problema): Problema => ({
   ...problema,
   ...(problema.errores
-    ? { errores: problema.errores.map((e) => ({ ...e, campo: e.campo.replace(/^\/?alta(?:[./]|$)/, "") })) }
+    ? { errores: problema.errores.map((e) => ({ ...e, campo: e.campo.replace(CAMPO_DEL_ALTA, "") })) }
     : {}),
 });
 
@@ -182,16 +203,18 @@ export async function verificarAlta(
       body: JSON.stringify({ alta: cuerpo, transcurridoMs: transcurrido }),
     });
   } catch {
-    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0) };
+    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0), rechazaElAlta: false };
   }
   if (!respuesta.ok) {
     // El problem+json se conserva: un 400 o un 422 trae los errores de campo del cuerpo que se envió.
-    const problema = problemaDelAlta(await problemaDe(respuesta));
+    const original = await problemaDe(respuesta);
+    const problema = problemaDelAlta(original);
     return {
       ok: false,
       estado: respuesta.status,
       problema,
       mensaje: mensajeDeError(respuesta.status, problema.detail ?? problema.title),
+      rechazaElAlta: rechazaElAlta(respuesta.status, original),
     };
   }
   let sucesos: SucesoRegistrado[];
@@ -199,7 +222,7 @@ export async function verificarAlta(
     ({ sucesos } = (await respuesta.json()) as { sucesos: SucesoRegistrado[] });
   } catch {
     // Una respuesta que no se puede leer no dice si el alta está: como sin respuesta, no se reenvía.
-    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0) };
+    return { ok: false, estado: 0, problema: {}, mensaje: mensajeDeError(0), rechazaElAlta: false };
   }
   const s = sucesos[0];
   if (!s) return { ok: true, suceso: null };

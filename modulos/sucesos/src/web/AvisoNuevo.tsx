@@ -227,13 +227,6 @@ const TEXTO_DE_LA_FASE: Record<Fase, string> = {
  */
 type Foco = "" | "problema" | "inicio" | "estado";
 
-/**
- * Un 4xx de la verificación que es una respuesta sobre el cuerpo (la validación del alta: 400, 422, 413…): el alta con
- * ese cuerpo no pudo registrarse. No lo son el 401 y el 403 (la sesión o el rol: el alta pudo haber llegado antes) ni
- * el 408 y el 429 (pasajeros): con esos se sigue sin confirmar y se puede volver a verificar (T1-327).
- */
-const esRechazoDefinitivo = (estado: number) => estado >= 400 && estado < 500 && ![401, 403, 408, 429].includes(estado);
-
 /** Mismo contenido: `cuerpoDelAviso` arma siempre las claves en el mismo orden. */
 const mismoCuerpo = (a: CuerpoDelAviso, b: CuerpoDelAviso) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -382,17 +375,21 @@ function FormularioDelAviso({
       setFase("verificando");
       if (!desdeElAviso) setFoco("estado");
       const v = await verificarAlta(sinConfirmar.cuerpo, monotonico() - sinConfirmar.inicio, cliente);
-      if (!v.ok) {
+      if (!v.ok && v.rechazaElAlta && mismoCuerpo(cuerpo, sinConfirmar.cuerpo)) {
+        // La respuesta prueba que el cuerpo que se envió no pasa la validación del alta (el mismo esquema): no pudo
+        // registrarse. Se deja de verificarlo y se muestra el error junto a su campo, que es el que está en pantalla;
+        // si no, la pantalla verificaría para siempre el cuerpo viejo.
         setFase("");
         setEnviando("");
-        if (esRechazoDefinitivo(v.estado)) {
-          // Un 4xx de validación es una respuesta: el cuerpo que se envió no pasa la validación del alta (el mismo
-          // esquema), así que no pudo registrarse. Se deja de verificarlo, se muestra el error como el de un alta
-          // rechazada y se puede corregir y reenviar: si no, la pantalla verificaría para siempre el cuerpo viejo.
-          setSinConfirmar(null);
-          mostrarRechazo(v.problema);
-          return;
-        }
+        setSinConfirmar(null);
+        mostrarRechazo(v.problema);
+        return;
+      }
+      if (!v.ok && !v.rechazaElAlta) {
+        // 401, 403, 404, 405, 415, un 400 que no señala campos del alta…: no dice si el alta original llegó. No se
+        // reenvía, para no duplicar el suceso con su número y sus plazos (contrato 24.3.1).
+        setFase("");
+        setEnviando("");
         decir(
           `No se pudo verificar si se registró. ${v.mensaje} No se reenvió, para no registrarlo dos veces: probá ` +
             "verificar de nuevo en un momento. Tus datos siguen acá.",
@@ -400,7 +397,9 @@ function FormularioDelAviso({
         );
         return;
       }
-      if (v.suceso) {
+      // Con `!v.ok` acá, el cuerpo viejo no pudo registrarse y la persona ya cambió el formulario: los errores de aquel
+      // apuntarían a valores que ya no están en pantalla. Como si no estuviera: se envía una vez lo que hay ahora.
+      if (v.ok && v.suceso) {
         // Lo que se cambió en el formulario después de la falla no está en el alta que quedó: se avisa y no se informa.
         const cambiosPerdidos = !mismoCuerpo(cuerpo, sinConfirmar.cuerpo);
         setSinConfirmar(null);

@@ -1354,20 +1354,72 @@ describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-3
     expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), km: 13 });
   });
 
-  it("REQ-SUC-001: si la verificación responde un 400 sin errores de campo, el mensaje recibe el foco y el próximo envío no vuelve a verificar", async () => {
+  for (const [caso, respuesta] of [
+    ["un 404 (la ruta no está: un proxy o un despliegue a medias)", () => json({ title: "No encontrado" }, 404)],
+    ["un 405", () => json({ title: "Método no permitido" }, 405)],
+    ["un 410", () => json({ title: "Ya no está" }, 410)],
+    ["un 415", () => json({ title: "Tipo de contenido no soportado" }, 415)],
+    ["un 400 sin errores de campo", () => json({ title: "Cuerpo inválido" }, 400)],
+    [
+      "un 400 sobre transcurridoMs y no sobre el alta",
+      () => json({ title: "Cuerpo inválido", errores: [{ campo: "/transcurridoMs", mensaje: "Fuera de rango" }] }, 400),
+    ],
+  ] as const) {
+    it(`REQ-SUC-001: si la verificación responde ${caso}, no dice que no se registró: sigue sin confirmar y no reenvía`, async () => {
+      const usuario = userEvent.setup();
+      const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], respuesta));
+      await usuario.click(await altaSinConfirmar(usuario));
+      const verificar = await screen.findByRole("region", { name: /^No se pudo verificar si se registró\./ });
+      expect(verificar.textContent).toMatch(
+        /^No se pudo verificar si se registró\. .+ No se reenvió, para no registrarlo dos veces: probá verificar de nuevo en un momento\. Tus datos siguen acá\./,
+      );
+      expect(within(verificar).getByRole("button", { name: "Verificar y reenviar" }).textContent).toBe(
+        "Verificar y reenviar",
+      );
+      // Ningún error junto al campo: el atributo no está (aria-invalid solo se pone con error).
+      expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).getAttribute("aria-invalid")).toBe(null);
+      // El próximo intento vuelve a verificar el alta anterior: no la reenvía a ciegas (contrato 24.3.1).
+      await usuario.click(within(verificar).getByRole("button", { name: "Verificar y reenviar" }));
+      await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+      expect(altas(pedidos)).toHaveLength(1);
+    });
+  }
+
+  it("REQ-SUC-001: si la verificación responde un 400 con errores de campo del alta, no pudo registrarse: muestra el error junto al campo y el próximo envío no vuelve a verificar", async () => {
     const usuario = userEvent.setup();
-    const { pedidos } = abrir(
-      conAltas([() => json({}, 503), () => json(suceso(), 201)], () => json({ title: "Cuerpo inválido" }, 400)),
-    );
+    const rechazo = { title: "Cuerpo inválido", errores: [{ campo: "/alta/km", mensaje: "El km pasa el tope" }] };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 400)));
     await usuario.click(await altaSinConfirmar(usuario));
-    const mensaje = await screen.findByText("No se registró. Cuerpo inválido.");
-    const aviso = mensaje.closest<HTMLElement>("[tabindex='-1']");
-    await waitFor(() => expect(document.activeElement).toBe(aviso));
+    expect((await screen.findByRole("alert")).textContent).toBe("No se registró. Cuerpo inválido.");
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    expect(km.getAttribute("aria-invalid")).toBe("true");
     expect(screen.queryByRole("button", { name: "Verificar y reenviar" })).toBeNull();
+    await usuario.clear(km);
+    await usuario.type(km, "13");
     await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
     await screen.findByRole("region", { name: "Suceso registrado" });
     expect(pedidos.filter(esVerificacion)).toHaveLength(1);
     expect(altas(pedidos)).toHaveLength(2);
+  });
+
+  it("REQ-SUC-001: si la persona ya corrigió el formulario y la verificación rechaza el cuerpo viejo, no marca errores del valor que ya no está: reenvía el cuerpo nuevo", async () => {
+    const usuario = userEvent.setup();
+    const rechazo = {
+      title: "La API rechazó el aviso",
+      errores: [{ campo: "/alta/km", mensaje: "El km no está en el ramal" }],
+    };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 422)));
+    await altaSinConfirmar(usuario);
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    await usuario.clear(km);
+    await usuario.type(km, "13");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    // Con un solo clic llega al resultado: no se frenó a marcar el km viejo, reenvió el nuevo.
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), km: 13 });
   });
 });
 
