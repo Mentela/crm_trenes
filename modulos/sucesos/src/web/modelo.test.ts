@@ -105,6 +105,18 @@ describe("validación antes de enviar", () => {
     expect(validarAviso(completo({ danosViaM: "-3" }), { informar: false }).danosViaM).toMatch(/desde cero/);
   });
 
+  it("REQ-SUC-001: validarAviso lleva los topes del esquema del alta: km, metros de vía y víctimas que entran en su columna (T1-327)", () => {
+    const sinFaltas = (cambios: Partial<Formulario>) => validarAviso(completo(cambios), { informar: false });
+    expect(sinFaltas({ km: "999999,9995" }).km).toMatch(/999\.999,999/);
+    expect(sinFaltas({ km: "999999,999" }).km).toBeUndefined();
+    expect(sinFaltas({ danosViaM: "100000000" }).danosViaM).toMatch(/99\.999\.999,9/);
+    expect(sinFaltas({ danosViaM: "99999999,9" }).danosViaM).toBeUndefined();
+    const grave = { gravedad: "accidente_grave" } as const;
+    expect(sinFaltas({ ...grave, heridosLeves: "2147483648" }).heridosLeves).toMatch(/2\.147\.483\.647/);
+    expect(sinFaltas({ ...grave, fatales: "2147483648" }).fatales).toMatch(/2\.147\.483\.647/);
+    expect(sinFaltas({ ...grave, fatales: "2147483647" }).fatales).toBeUndefined();
+  });
+
   it("REQ-SUC-002: la clasificación sigue las reglas del dominio (técnico 2.1.1.1; SO-001 III.1.3)", () => {
     expect(validarAviso(completo({ categoria: "" }), { informar: false }).categoria).toMatch(/siete tipos/);
     expect(validarAviso(completo({ fatales: "1" }), { informar: false }).gravedad).toBe(

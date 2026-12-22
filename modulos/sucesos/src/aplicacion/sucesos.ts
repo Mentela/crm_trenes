@@ -465,7 +465,7 @@ const columnas = (d: DatosDeSuceso, v: Validado) => ({
  * Ubicación en la concesión a la fecha del suceso, dentro de la transacción (ADR 0009 §2; REQ-RED-001). Fuera de la
  * concesión no se rechaza: el suceso ocurrió igual y queda marcado.
  */
-async function ubicar(deps: DependenciasDeSucesos, trx: Trx, d: DatosDeSuceso) {
+async function ubicar(deps: DependenciasDeSucesos, trx: Db | Trx, d: DatosDeSuceso) {
   const ubicacion = await deps.consultasDeRed.tramo(trx, {
     ramal: d.ramal as string,
     km: d.km as number,
@@ -741,6 +741,125 @@ export async function listarSucesos(
     sucesos: pagina.map(sucesoDe),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
+}
+
+/**
+ * Un alta que se mandó y no se pudo confirmar (T1-327): el cuerpo que se envió y cuánto pasó desde su PRIMER envío,
+ * medido por la pantalla con su reloj monotónico (`performance.now()`), en milisegundos enteros de 0 a 24 h.
+ */
+export type AltaPorVerificar = { alta: DatosDeSuceso; transcurridoMs: number };
+
+/**
+ * Margen que se suma al transcurrido que manda la pantalla: cubre lo que tarda el pedido en llegar y la diferencia
+ * entre el reloj de la base (el que pone `registrado_en`) y el monotónico de la pantalla. Chico a propósito: una alta
+ * igual registrada antes del primer envío no tiene que confundirse con la que se está verificando.
+ */
+export const MARGEN_DE_LA_VERIFICACION_MS = 2 * 60_000;
+
+/** Tope del transcurrido: la pantalla verifica al reintentar, no días después (lo valida también el esquema). */
+export const TRANSCURRIDO_MAXIMO_MS = 24 * 60 * 60_000;
+
+/**
+ * Una persona del aviso (conductor o jefe de tren) comparada con lo que guardó EL ALTA, nunca con el estado actual
+ * (Ley 25.326, arts. 4, 5 y 9: los datos reservados no se confirman fuera de su lectura auditada, `datos_reservados`).
+ * La fila del alta es la que se insertó en su misma transacción (`p.registrado_en = s.registrado_en`, el `now()` de
+ * esa transacción). Si después se modificó (`actualizado_en` distinto de `registrado_en`: la tabla no guarda quién ni
+ * qué tenía antes), lo que guardó el alta ya no está y la persona queda FUERA de la coincidencia: no se compara ni su
+ * presencia ni su nombre ni su legajo. Una fila sumada después del alta (otra transacción) no es del alta y no cuenta.
+ * Así la respuesta depende solo de lo que mandó quien registró el alta, nunca de lo que cargó otro usuario después.
+ */
+const personaIgual = (rol: "conductor" | "jefe_tren", persona: PersonaDelAviso | null) => {
+  const delAlta = sql`select 1 from sucesos.personas_del_suceso p
+    where p.suceso_id = s.id and p.rol = ${rol} and p.registrado_en = s.registrado_en`;
+  const modificada = sql<boolean>`exists (${delAlta} and p.actualizado_en <> p.registrado_en)`;
+  const comoLaGuardo = persona
+    ? sql<boolean>`exists (${delAlta} and p.actualizado_en = p.registrado_en
+        and p.nombre is not distinct from ${persona.nombre ?? null}::text
+        and p.legajo is not distinct from ${persona.legajo ?? null}::text)`
+    : sql<boolean>`not exists (${delAlta})`;
+  return sql<boolean>`(${modificada} or ${comoLaGuardo})`;
+};
+
+/**
+ * Verifica si un alta que falló sin respuesta (5xx o sin red) quedó registrada, antes de que la pantalla la reenvíe
+ * (T1-327; REQ-SUC-001). Coincide solo un suceso que registró este mismo usuario, en su empresa y dentro de su alcance
+ * de alta, con TODO el contenido que guarda el alta (el aviso inicial, su clasificación y el conductor y el jefe de
+ * tren tal como los guardó el alta: si otro usuario, o cualquiera, los modificó después, quedan fuera de la coincidencia;
+ * ver `personaIgual`. Decisión por delegación de la sesión de revisión, 2026-12-21; Ley 25.326, arts. 4, 5 y 9),
+ * normalizado igual que al guardarlo (los textos sin espacios, el km a la milésima de `numeric(9, 3)`
+ * por el puerto de la red, los metros de vía a `numeric(9, 1)`, las horas como instantes), y registrado después del
+ * primer envío: `registrado_en >= now() - (transcurrido + margen)` con el reloj de la base. Contrato 24.3.1: el mismo
+ * suceso puede cargarse dos veces y cada alta abre sus plazos; un alta igual anterior al primer envío no es esta. Un
+ * cuerpo que el alta rechazaría (422) no pudo registrarse: no hay coincidencia. El más reciente primero.
+ */
+export async function buscarAltaPropia(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  { alta, transcurridoMs }: AltaPorVerificar,
+): Promise<{ sucesos: Suceso[] }> {
+  const datos = normalizar(alta);
+  const conductor = personaONula(alta.conductor);
+  const jefeTren = personaONula(alta.jefeTren);
+  let contenido: ReturnType<typeof columnas>;
+  let km: number;
+  try {
+    // La misma validación y la misma ubicación que el alta: lo que se compara es lo que el alta habría guardado.
+    contenido = columnas(datos, validarSuceso(datos, { conductor: conductor !== null, jefeTren: jefeTren !== null }));
+    km = (await ubicar(deps, deps.db, datos)).km;
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && error.estado === 422) return { sucesos: [] };
+    throw error;
+  }
+  const ventanaMs = Math.min(transcurridoMs, TRANSCURRIDO_MAXIMO_MS) + MARGEN_DE_LA_VERIFICACION_MS;
+  const c = contenido;
+  const igual = (columna: string, valor: unknown, tipo: string) =>
+    sql<boolean>`${sql.ref(`s.${columna}`)} is not distinct from cast(${valor} as ${sql.raw(tipo)})`;
+  const filas = await consultaDeSucesos(deps.db)
+    .where(condicionDe(usuario, "escribir", "s", { ramal: true }))
+    .where("s.empresa_id", "=", usuario.empresa)
+    .where("s.registrado_por", "=", actorDe(usuario))
+    .where((eb) =>
+      eb.and([
+        igual("linea", c.linea, "text"),
+        igual("ramal", c.ramal, "text"),
+        igual("km", km, "numeric(9, 3)"),
+        igual("hora_suceso", c.hora_suceso, "timestamptz"),
+        igual("hora_conocimiento", c.hora_conocimiento, "timestamptz"),
+        igual("clase", c.clase, "text"),
+        igual("categoria", c.categoria, "text"),
+        igual("subtipo", c.subtipo, "text"),
+        igual("gravedad", c.gravedad, "text"),
+        igual("no_conformidad", c.no_conformidad, "text"),
+        igual("con_terceros", c.con_terceros, "boolean"),
+        igual("victimas_fatales", c.victimas_fatales, "integer"),
+        igual("heridos_graves", c.heridos_graves, "integer"),
+        igual("heridos_leves", c.heridos_leves, "integer"),
+        igual("interrumpe", c.interrumpe, "boolean"),
+        igual("afecta_via_principal", c.afecta_via_principal, "boolean"),
+        igual("incendio", c.incendio, "boolean"),
+        igual("derrame", c.derrame, "boolean"),
+        igual("dano_ambiental", c.dano_ambiental, "boolean"),
+        igual("tren", c.tren, "text"),
+        igual("locomotora", c.locomotora, "text"),
+        igual("origen", c.origen, "text"),
+        igual("destino", c.destino, "text"),
+        igual("magnitud", c.magnitud, "jsonb"),
+        igual("danos_via_m", c.danos_via_m, "numeric(9, 1)"),
+        igual("clima", c.clima, "text"),
+        igual("acceso_vehicular", c.acceso_vehicular, "boolean"),
+        igual("otros_datos", c.otros_datos, "text"),
+        igual("no_aplica", c.no_aplica, "jsonb"),
+        personaIgual("conductor", conductor),
+        personaIgual("jefe_tren", jefeTren),
+      ]),
+    )
+    // `registrado_en` lo pone la base al insertar: la ventana se mide con su reloj, no con el de la app.
+    .where(sql<boolean>`s.registrado_en >= now() - make_interval(secs => ${ventanaMs}::double precision / 1000)`)
+    .orderBy("s.registrado_en", "desc")
+    .orderBy("s.id")
+    .limit(5)
+    .execute();
+  return { sucesos: filas.map(sucesoDe) };
 }
 
 /** Los datos de entrada que representan a un suceso guardado, para fusionarlos con lo que pide la edición. */

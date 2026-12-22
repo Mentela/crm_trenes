@@ -156,8 +156,7 @@ describe("aviso nuevo: estructura, teclado y teléfono", () => {
     expect((screen.getByLabelText("Hora de conocimiento") as HTMLInputElement).value).toBe("2026-11-27T10:30");
     const suceso = screen.getByLabelText("Fecha y hora del suceso") as HTMLInputElement;
     expect(suceso.value).toBe("");
-    const [ahoraDelSuceso] = screen.getAllByRole("button", { name: "Ahora" });
-    await usuario.click(ahoraDelSuceso as HTMLElement);
+    await usuario.click(screen.getByRole("button", { name: "Ahora en la hora del suceso" }));
     expect(suceso.value).toBe("2026-11-27T10:30");
   });
 
@@ -288,6 +287,7 @@ describe("aviso nuevo: registrar e informar", () => {
     let informes = 0;
     abrir(
       conRed((pedido) => {
+        if (pedido.metodo === "GET") return json(suceso());
         if (!pedido.ruta.endsWith("/informar")) return json(suceso(), 201);
         informes++;
         return informes === 1
@@ -298,11 +298,18 @@ describe("aviso nuevo: registrar e informar", () => {
     await completarLoMinimo(usuario);
     await completarLosOnce(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
-    const alerta = await screen.findByRole("alert");
+    const alerta = await screen.findByRole("region", { name: "No pasó a informado" });
     expect(alerta.textContent).toContain("Quedó registrado con el número LB-2026-0007");
     expect(alerta.textContent).toContain("Otra persona lo cambió");
     await usuario.click(within(alerta).getByRole("button", { name: "Reintentar" }));
-    expect(await screen.findByRole("heading", { name: "Suceso registrado e informado" })).toBeTruthy();
+    // T1-327: la relectura trae la misma versión que la API rechazó con el 409: no se vuelve a pedir el informe.
+    const conflicto = await screen.findByText(/La API rechazó la versión 1 del suceso LB-2026-0007/);
+    expect(informes).toBe(1);
+    const aviso = screen.getByRole("region", { name: "No pasó a informado" });
+    expect(aviso.contains(conflicto)).toBe(true);
+    expect(within(aviso).getByRole("link", { name: "Ver el suceso" }).getAttribute("href")).toBe(
+      "/modulos/sucesos/suc-1",
+    );
   });
 
   it("REQ-SUC-001: los errores de la API van junto al campo, sin perder lo escrito", async () => {
@@ -339,10 +346,10 @@ describe("aviso nuevo: registrar e informar", () => {
     abrir(conRed(() => json({}, 502)));
     await completarLoMinimo(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "No se registró. El servidor no respondió. Probá de nuevo en un momento. Tus datos siguen acá.",
-      ),
+    const mensaje = await screen.findByText(/^No se pudo confirmar si se registró\./);
+    expect(mensaje.textContent).toBe(
+      "No se pudo confirmar si se registró. El servidor no respondió. Probá de nuevo en un momento. Tus datos " +
+        "siguen acá. «Verificar y reenviar» primero busca si quedó registrado y solo lo reenvía si no está.",
     );
     expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).value).toBe("12,4");
   });
@@ -350,17 +357,25 @@ describe("aviso nuevo: registrar e informar", () => {
 
 describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", () => {
   const fallas: { caso: string; responder: Responder; mensaje: string }[] = [
-    { caso: "401", responder: () => json({ title: "Sin sesión" }, 401), mensaje: "Tu sesión venció." },
+    {
+      caso: "401",
+      responder: () => json({ title: "Sin sesión" }, 401),
+      mensaje: "No se registró. Tu sesión venció.",
+    },
     {
       caso: "403",
       responder: () => json({ title: "Prohibido" }, 403),
-      mensaje: "Tu rol no permite registrar sucesos.",
+      mensaje: "No se registró. Tu rol no permite registrar sucesos.",
     },
-    { caso: "503", responder: () => json({}, 503), mensaje: "El servidor no respondió." },
+    {
+      caso: "503",
+      responder: () => json({}, 503),
+      mensaje: "No se pudo confirmar si se registró. El servidor no respondió.",
+    },
     {
       caso: "sin red",
       responder: () => Promise.reject(new TypeError("Failed to fetch")),
-      mensaje: "El servidor no respondió.",
+      mensaje: "No se pudo confirmar si se registró. El servidor no respondió.",
     },
   ];
   for (const { caso, responder, mensaje } of fallas) {
@@ -369,9 +384,14 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
       abrir(conRed(responder));
       await completarLoMinimo(usuario);
       await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
-      const alerta = await screen.findByRole("alert");
-      expect(alerta.textContent).toContain(mensaje);
-      await waitFor(() => expect(document.activeElement).toBe(alerta));
+      // T1-327: se lee por el foco, sin ser también role=alert (un solo anuncio).
+      const texto = await screen.findByText((_, elemento) => elemento?.textContent?.startsWith(mensaje) ?? false, {
+        selector: "p",
+      });
+      const aviso = texto.closest<HTMLElement>("[tabindex='-1']");
+      await waitFor(() => expect(document.activeElement).toBe(aviso));
+      expect(aviso?.getAttribute("role")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
     });
   }
 
@@ -418,7 +438,7 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
     const botones = screen.getAllByRole("button", { name: /^Ahora/ });
     expect(botones).toHaveLength(2);
     const conocimiento = screen.getByRole("button", { name: "Ahora en la hora de conocimiento" });
-    expect(screen.getAllByRole("button", { name: "Ahora" })).toHaveLength(1);
+    expect(screen.queryAllByRole("button", { name: "Ahora" })).toHaveLength(0);
     fireEvent.change(screen.getByLabelText("Hora de conocimiento"), { target: { value: "2026-11-27T09:00" } });
     await usuario.click(conocimiento);
     expect((screen.getByLabelText("Hora de conocimiento") as HTMLInputElement).value).toBe("2026-11-27T10:30");
@@ -493,7 +513,7 @@ describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {
     await completarLoMinimo(usuario);
     await completarLosOnce(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
-    return screen.findByRole("alert");
+    return screen.findByRole("region", { name: /pasó a informado/ });
   }
 
   const informes = (pedidos: Pedido[]) => pedidos.filter((p) => p.ruta.endsWith("/informar"));
@@ -508,7 +528,7 @@ describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {
     const conflicto = await screen.findByText(/Otra persona cambió el suceso LB-2026-0007/);
     expect(pedidos.some((p) => p.metodo === "GET" && p.ruta === "/api/sucesos/suc-1")).toBe(true);
     expect(informes(pedidos)).toHaveLength(1);
-    const nueva = screen.getByRole("alert");
+    const nueva = screen.getByRole("region", { name: "No pasó a informado" });
     expect(nueva.contains(conflicto)).toBe(true);
     expect(within(nueva).queryByRole("button", { name: "Reintentar" })).toBeNull();
     expect(within(nueva).getByRole("link", { name: "Ver el suceso" }).getAttribute("href")).toBe(
@@ -589,7 +609,7 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
     await completarLoMinimo(usuario);
     await completarLosOnce(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
-    return screen.findByRole("alert");
+    return screen.findByRole("region", { name: /pasó a informado/ });
   }
 
   it("REQ-SUC-001: mientras corre «Reintentar», el foco no se va al body y se anuncia «Reintentando…» (WCAG 2.4.3)", async () => {
@@ -666,7 +686,7 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
     expect(alerta.textContent).toContain("Otra persona lo cambió. «Reintentar» vuelve a leer el suceso");
   });
 
-  it("REQ-SUC-001: tras un reintento, el aviso enfocado tiene nombre accesible y hay un solo role=alert, que no es el destino del foco", async () => {
+  it("REQ-SUC-001: tras un reintento, el aviso enfocado tiene nombre accesible y no es ni contiene un role=alert (un solo anuncio, T1-327)", async () => {
     const usuario = userEvent.setup();
     abrir(
       conPasos(
@@ -679,7 +699,7 @@ describe("aviso nuevo: reintento accesible y un solo anuncio (T1-105, revisión 
     await screen.findByText(/Otra persona cambió el suceso LB-2026-0007/);
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     const enfocado = document.activeElement as HTMLElement;
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
     expect(enfocado.getAttribute("role")).not.toBe("alert");
     expect(enfocado.getAttribute("aria-label")).toBe("No pasó a informado");
     expect(screen.getByRole("region", { name: "No pasó a informado" })).toBe(enfocado);
@@ -798,13 +818,13 @@ describe("aviso nuevo: un refetch fallido de los ramales no desmonta lo que hay 
     await completarLoMinimo(usuario);
     await completarLosOnce(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
-    const alerta = await screen.findByRole("alert");
+    const alerta = await screen.findByRole("region", { name: "No pasó a informado" });
     const boton = within(alerta).getByRole("button", { name: "Reintentar" });
     boton.focus();
     red.romper();
     await refetchFallido(consultas, pedidos);
     expect(screen.queryByText("No pudimos traer los ramales")).toBeNull();
-    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(screen.getByRole("region", { name: "No pasó a informado" })).toBe(alerta);
     expect(alerta.textContent).toContain("Quedó registrado con el número LB-2026-0007");
     expect(within(alerta).getByRole("button", { name: "Reintentar" })).toBe(boton);
     expect(document.activeElement).toBe(boton);
@@ -877,13 +897,13 @@ describe("aviso nuevo: un refetch de los ramales que vuelve sin líneas no desmo
     await completarLoMinimo(usuario);
     await completarLosOnce(usuario);
     await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
-    const alerta = await screen.findByRole("alert");
+    const alerta = await screen.findByRole("region", { name: "No pasó a informado" });
     const boton = within(alerta).getByRole("button", { name: "Reintentar" });
     boton.focus();
     red.vaciar();
     await refetchSinLineas(consultas, pedidos);
     expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
-    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(screen.getByRole("region", { name: "No pasó a informado" })).toBe(alerta);
     expect(within(alerta).getByRole("button", { name: "Reintentar" })).toBe(boton);
     expect(document.activeElement).toBe(boton);
   });
@@ -981,5 +1001,537 @@ describe("aviso nuevo: un refetch sin líneas durante el envío no desmonta el f
     const resultado = await screen.findByRole("region", { name: /Suceso/ });
     expect(within(resultado).getByText("LB-2026-0007")).toBeTruthy();
     expect(screen.queryByText("No hay ramales en tu alcance")).toBeNull();
+  });
+});
+
+describe("aviso nuevo: el alta sin confirmar se verifica antes de reenviar (T1-327)", () => {
+  const VERIFICACION = "/api/sucesos/altas-propias/verificacion";
+  const esVerificacion = (p: Pedido) => p.metodo === "POST" && p.ruta === VERIFICACION;
+  const altas = (pedidos: Pedido[]) => pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/api/sucesos");
+
+  /**
+   * El alta responde, en orden, lo que digan `altas` (la última se repite); la verificación, lo que diga `verificar`;
+   * el paso a informado, informado.
+   */
+  function conAltas(respuestas: (() => Response | Promise<Response>)[], verificar: () => Response | Promise<Response>) {
+    let n = 0;
+    return conRed((pedido) => {
+      if (esVerificacion(pedido)) return verificar();
+      if (pedido.ruta.endsWith("/informar")) return json(suceso({ estado: "informado", version: 2 }));
+      const responder = respuestas[Math.min(n, respuestas.length - 1)] as () => Response | Promise<Response>;
+      n++;
+      return responder();
+    });
+  }
+
+  const sinRed = () => Promise.reject(new TypeError("Failed to fetch"));
+
+  async function altaSinConfirmar(usuario: ReturnType<typeof userEvent.setup>, informar = false) {
+    await completarLoMinimo(usuario);
+    if (informar) await completarLosOnce(usuario);
+    await usuario.click(
+      screen.getByRole("button", { name: informar ? "Registrar e informar" : "Registrar sin informar" }),
+    );
+    return screen.findByRole("button", { name: "Verificar y reenviar" });
+  }
+
+  for (const [caso, falla] of [
+    ["503", () => json({}, 503)],
+    ["sin red", sinRed],
+  ] as const) {
+    it(`REQ-SUC-001: si el alta falla (${caso}), dice que no se pudo confirmar si se registró y conserva los datos`, async () => {
+      const usuario = userEvent.setup();
+      const { pedidos } = abrir(conAltas([falla], () => json({ sucesos: [] })));
+      const verificar = await altaSinConfirmar(usuario);
+      const mensaje = verificar.closest<HTMLElement>("[tabindex='-1']");
+      expect(mensaje?.textContent).toContain("No se pudo confirmar si se registró.");
+      expect(mensaje?.textContent).not.toContain("No se registró");
+      expect(mensaje?.textContent).toContain("Tus datos siguen acá.");
+      expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).value).toBe("12,4");
+      expect(altas(pedidos)).toHaveLength(1);
+      expect(pedidos.some(esVerificacion)).toBe(false);
+    });
+  }
+
+  it("REQ-SUC-001: si la verificación encuentra el alta, pasa al resultado con su número sin reenviarla", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      conAltas([() => json({}, 503)], () => json({ sucesos: [suceso({ numero: "LB-2026-0008" })] })),
+    );
+    await usuario.click(await altaSinConfirmar(usuario));
+    const titulo = await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    expect(screen.getByText("Número").nextElementSibling?.textContent).toBe("LB-2026-0008");
+    expect(screen.getByText(/El alta anterior sí había llegado/).textContent).toBe(
+      "El alta anterior sí había llegado: no se volvió a enviar. Este es el suceso que quedó registrado.",
+    );
+    expect(altas(pedidos)).toHaveLength(1);
+    const verificacion = pedidos.find(esVerificacion);
+    const { alta, transcurridoMs, ...resto } = (verificacion?.cuerpo ?? {}) as {
+      alta: Record<string, unknown>;
+      transcurridoMs: number;
+    };
+    expect(resto).toEqual({});
+    expect(alta).toEqual(altas(pedidos)[0]?.cuerpo);
+    const { ramal, km, horaSuceso, horaConocimiento } = alta;
+    expect({ ramal, km, horaSuceso, horaConocimiento }).toEqual({
+      ramal: "c3",
+      km: 12.4,
+      horaSuceso: "2026-11-27T10:05:00-03:00",
+      horaConocimiento: "2026-11-27T10:30:00-03:00",
+    });
+    expect(Number.isInteger(transcurridoMs) && transcurridoMs >= 0).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+  });
+
+  it("REQ-SUC-001: si la verificación no encuentra el alta, la reenvía una sola vez", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json({ sucesos: [] })));
+    await usuario.click(await altaSinConfirmar(usuario));
+    const titulo = await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    const [primera, segunda] = altas(pedidos);
+    expect(segunda?.cuerpo).toEqual(primera?.cuerpo);
+    expect(pedidos.indexOf(pedidos.find(esVerificacion) as Pedido)).toBeLessThan(pedidos.indexOf(segunda as Pedido));
+    expect(screen.queryByText(/El alta anterior sí había llegado/)).toBeNull();
+  });
+
+  it("REQ-SUC-001: si la verificación también falla, lo dice y no reenvía", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 502)], () => json({}, 503)));
+    await usuario.click(await altaSinConfirmar(usuario));
+    const mensaje = await screen.findByText(/^No se pudo verificar si se registró\./);
+    expect(mensaje.textContent).toContain("No se reenvió");
+    expect(altas(pedidos)).toHaveLength(1);
+    const aviso = mensaje.closest<HTMLElement>("[tabindex='-1']");
+    await waitFor(() => expect(document.activeElement).toBe(aviso));
+    const verificar = within(aviso as HTMLElement).getByRole("button", { name: "Verificar y reenviar" });
+    expect(verificar.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("REQ-SUC-001: con el alta sin confirmar, «Registrar sin informar» también verifica antes de reenviar", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso()] })));
+    await altaSinConfirmar(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const titulo = await screen.findByRole("heading", { level: 2, name: "Suceso registrado" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+    expect(altas(pedidos)).toHaveLength(1);
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+  });
+
+  it("REQ-SUC-001: si el alta sin confirmar era para informar y la verificación la encuentra, la informa sin reenviar el alta", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso()] })));
+    await usuario.click(await altaSinConfirmar(usuario, true));
+    const titulo = await screen.findByRole("heading", { name: "Suceso registrado e informado" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+    expect(altas(pedidos)).toHaveLength(1);
+    expect(pedidos.filter((p) => p.ruta.endsWith("/informar"))).toEqual([
+      { metodo: "POST", ruta: "/api/sucesos/suc-1/informar", cuerpo: { version: 1 } },
+    ]);
+  });
+
+  it("REQ-SUC-001: mientras verifica, «Verificar y reenviar» conserva el foco, se marca ocupado y lo anuncia", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 503)], nunca));
+    const boton = await altaSinConfirmar(usuario);
+    await usuario.click(boton);
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(document.activeElement).toBe(boton);
+    expect(boton.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Verificando si se registró…").getAttribute("role")).toBe("status");
+    await usuario.click(boton);
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+  });
+
+  /** Como `abrir`, con el reloj monotónico de la pantalla (`performance.now()`) en manos del test. */
+  const abrirConMonotonico = (responder: Responder, monotonico: () => number) =>
+    montar((cliente) => <AvisoNuevo params={{}} reloj={reloj} cliente={cliente} monotonico={monotonico} />, responder);
+
+  /** El cuerpo JSON de un pedido anotado. */
+  const cuerpoDe = (pedido: Pedido | undefined) => (pedido?.cuerpo ?? {}) as Record<string, unknown>;
+
+  /** Los textos que nombra el `aria-describedby` de un elemento, unidos con espacios. */
+  const descripcionDe = (elemento: HTMLElement) =>
+    (elemento.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+
+  it("REQ-SUC-001: la verificación mide con el reloj monotónico el tiempo desde el PRIMER envío de esa alta", async () => {
+    const usuario = userEvent.setup();
+    let ahora = 1_000;
+    const { pedidos } = abrirConMonotonico(
+      conAltas([() => json({}, 503)], () => json({ sucesos: [] })),
+      () => ahora,
+    );
+    await altaSinConfirmar(usuario);
+    ahora = 61_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const verificar = await screen.findByRole("button", { name: "Verificar y reenviar" });
+    await waitFor(() => expect(verificar.getAttribute("aria-busy")).toBeNull());
+    ahora = 121_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+    expect(pedidos.filter(esVerificacion).map((p) => (p.cuerpo as { transcurridoMs: number }).transcurridoMs)).toEqual([
+      60_000, 120_000,
+    ]);
+  });
+
+  it("REQ-SUC-001: si el reenvío de un formulario cambiado también falla, la próxima verificación mide desde ese reenvío y no desde el primer envío del cuerpo viejo", async () => {
+    const usuario = userEvent.setup();
+    let ahora = 1_000;
+    let verificaciones = 0;
+    const { pedidos } = abrirConMonotonico(
+      conAltas([() => json({}, 503)], () => {
+        // La primera verificación tarda: el reenvío del cuerpo cambiado sale recién a los 70 s.
+        if (++verificaciones === 1) ahora = 70_000;
+        return json({ sucesos: [] });
+      }),
+      () => ahora,
+    );
+    await altaSinConfirmar(usuario);
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2410");
+    ahora = 61_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const verificar = await screen.findByRole("button", { name: "Verificar y reenviar" });
+    await waitFor(() => expect(verificar.getAttribute("aria-busy")).toBeNull());
+    ahora = 121_000;
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+    const [primera, segunda] = pedidos.filter(esVerificacion).map(cuerpoDe);
+    expect(primera?.transcurridoMs).toBe(60_000);
+    // La segunda busca el cuerpo nuevo y su ventana arranca en el reenvío (70 s), no en el primer envío (1 s).
+    expect(((segunda?.alta ?? {}) as { tren?: string }).tren).toBe("2410");
+    expect(segunda?.transcurridoMs).toBe(51_000);
+  });
+
+  it("REQ-SUC-001: si el alta estaba y el formulario cambió después de la falla, muestra la encontrada y avisa que esos cambios no se guardaron, con enlace para editarla", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      conAltas([() => json({}, 503)], () => json({ sucesos: [suceso({ id: "suc-8", numero: "LB-2026-0008" })] })),
+    );
+    await altaSinConfirmar(usuario, true);
+    await usuario.clear(screen.getByRole("textbox", { name: "Tren" }));
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2411");
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(screen.getByText("Número").nextElementSibling?.textContent).toBe("LB-2026-0008");
+    // La verificación busca con el cuerpo que se envió, no con el formulario de ahora.
+    const [enviada] = altas(pedidos);
+    expect(cuerpoDe(enviada).tren).toBe("2410");
+    expect(cuerpoDe(pedidos.find(esVerificacion)).alta).toEqual(enviada?.cuerpo);
+    const aviso = within(resultado).getByText(/Los cambios que hiciste después de la falla no se guardaron/);
+    const editar = within(aviso.closest("p") as HTMLElement).getByRole("link", {
+      name: "Editar el suceso LB-2026-0008",
+    });
+    expect(editar.getAttribute("href")).toBe("/modulos/sucesos/suc-8");
+    // No se reenvía el alta ni se informa un contenido que no es el que quedó en el formulario.
+    expect(altas(pedidos)).toHaveLength(1);
+    expect(pedidos.filter((p) => p.ruta.endsWith("/informar"))).toEqual([]);
+  });
+
+  it("REQ-SUC-001: si el formulario no cambió, el alta encontrada no avisa de cambios perdidos", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso()] })));
+    await usuario.click(await altaSinConfirmar(usuario));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(screen.queryByText(/Los cambios que hiciste después de la falla/)).toBeNull();
+  });
+
+  it("REQ-SUC-001: si el alta no estaba, reenvía una sola vez el cuerpo ACTUAL del formulario", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json({ sucesos: [] })));
+    await altaSinConfirmar(usuario);
+    await usuario.type(screen.getByRole("textbox", { name: "Tren" }), "2410");
+    await usuario.click(screen.getByRole("button", { name: "Verificar y reenviar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(cuerpoDe(pedidos.find(esVerificacion)).alta).toEqual(primera?.cuerpo);
+    expect(cuerpoDe(primera).tren).toBeNull();
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), tren: "2410" });
+    expect(screen.queryByText(/Los cambios que hiciste después de la falla/)).toBeNull();
+  });
+
+  it("REQ-SUC-001: la región del resultado y su título enfocado describen el número y el motivo (aria-describedby)", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [suceso({ numero: "LB-2026-0008" })] })));
+    await usuario.type(await screen.findByRole("textbox", { name: "Tren" }), "2410");
+    await usuario.click(await altaSinConfirmar(usuario));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    const titulo = within(resultado).getByRole("heading", { level: 2, name: "Suceso registrado" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+    for (const elemento of [resultado, titulo]) {
+      const descripcion = descripcionDe(elemento);
+      expect(descripcion).toContain("Número LB-2026-0008");
+      expect(descripcion).toContain("El alta anterior sí había llegado: no se volvió a enviar.");
+    }
+  });
+
+  it("REQ-SUC-001: un alta normal también describe su número en la región del resultado", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const resultado = await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(descripcionDe(resultado)).toContain("Número LB-2026-0007");
+  });
+
+  it("REQ-SUC-001: durante el reenvío desde «Verificar y reenviar», el foco queda en el botón y no cae en el body", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(conAltas([() => json({}, 503), nunca], () => json({ sucesos: [] })));
+    const boton = await altaSinConfirmar(usuario);
+    await usuario.click(boton);
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    expect(boton.isConnected).toBe(true);
+    expect(document.activeElement).toBe(boton);
+    expect(boton.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("status", { name: "Reenviando el alta…" }).textContent).toBe("Reenviando el alta…");
+  });
+
+  it("REQ-SUC-001: durante la verificación y el reenvío desde el formulario, el foco va al mensaje de estado, con nombre accesible", async () => {
+    const usuario = userEvent.setup();
+    let responderVerificacion: (r: Response) => void = () => {};
+    const { pedidos } = abrir(
+      conAltas(
+        [() => json({}, 503), nunca],
+        () =>
+          new Promise<Response>((resolver) => {
+            responderVerificacion = resolver;
+          }),
+      ),
+    );
+    await altaSinConfirmar(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const verificando = await screen.findByRole("status", { name: "Verificando si se registró…" });
+    await waitFor(() => expect(document.activeElement).toBe(verificando));
+    expect(verificando.getAttribute("tabindex")).toBe("-1");
+    await act(async () => responderVerificacion(json({ sucesos: [] })));
+    await waitFor(() => expect(altas(pedidos)).toHaveLength(2));
+    const reenviando = screen.getByRole("status", { name: "Reenviando el alta…" });
+    expect(document.activeElement).toBe(reenviando);
+  });
+
+  it("REQ-SUC-001: el mensaje del alta sin confirmar que recibe el foco tiene nombre accesible", async () => {
+    const usuario = userEvent.setup();
+    abrir(conAltas([() => json({}, 503)], () => json({ sucesos: [] })));
+    await altaSinConfirmar(usuario);
+    const mensaje = screen.getByRole("region", { name: /^No se pudo confirmar si se registró\./ });
+    await waitFor(() => expect(document.activeElement).toBe(mensaje));
+    expect(within(mensaje).getByRole("button", { name: "Verificar y reenviar" }).textContent).toBe(
+      "Verificar y reenviar",
+    );
+  });
+
+  it("REQ-SUC-001: si la verificación responde un 422, muestra el error junto al campo, deja corregir y el reenvío manda el cuerpo nuevo sin volver a verificar el viejo", async () => {
+    const usuario = userEvent.setup();
+    const rechazo = {
+      title: "La API rechazó el aviso",
+      errores: [{ campo: "/alta/km", mensaje: "El km no está en el ramal" }],
+    };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 422)));
+    await usuario.click(await altaSinConfirmar(usuario));
+    // Un 4xx definitivo: el cuerpo enviado no pasa la validación del alta, así que no pudo registrarse.
+    expect((await screen.findByRole("alert")).textContent).toBe("No se registró. La API rechazó el aviso.");
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    expect(km.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("El km no está en el ramal")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(km));
+    expect(screen.queryByRole("button", { name: "Verificar y reenviar" })).toBeNull();
+    await usuario.clear(km);
+    await usuario.type(km, "13");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), km: 13 });
+  });
+
+  for (const [caso, respuesta] of [
+    ["un 404 (la ruta no está: un proxy o un despliegue a medias)", () => json({ title: "No encontrado" }, 404)],
+    ["un 405", () => json({ title: "Método no permitido" }, 405)],
+    ["un 410", () => json({ title: "Ya no está" }, 410)],
+    ["un 415", () => json({ title: "Tipo de contenido no soportado" }, 415)],
+    ["un 400 sin errores de campo", () => json({ title: "Cuerpo inválido" }, 400)],
+    [
+      "un 400 sobre transcurridoMs y no sobre el alta",
+      () => json({ title: "Cuerpo inválido", errores: [{ campo: "/transcurridoMs", mensaje: "Fuera de rango" }] }, 400),
+    ],
+  ] as const) {
+    it(`REQ-SUC-001: si la verificación responde ${caso}, no dice que no se registró: sigue sin confirmar y no reenvía`, async () => {
+      const usuario = userEvent.setup();
+      const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], respuesta));
+      await usuario.click(await altaSinConfirmar(usuario));
+      const verificar = await screen.findByRole("region", { name: /^No se pudo verificar si se registró\./ });
+      expect(verificar.textContent).toMatch(
+        /^No se pudo verificar si se registró\. .+ No se reenvió, para no registrarlo dos veces: probá verificar de nuevo en un momento\. Tus datos siguen acá\./,
+      );
+      expect(within(verificar).getByRole("button", { name: "Verificar y reenviar" }).textContent).toBe(
+        "Verificar y reenviar",
+      );
+      // Ningún error junto al campo: el atributo no está (aria-invalid solo se pone con error).
+      expect((screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement).getAttribute("aria-invalid")).toBe(null);
+      // El próximo intento vuelve a verificar el alta anterior: no la reenvía a ciegas (contrato 24.3.1).
+      await usuario.click(within(verificar).getByRole("button", { name: "Verificar y reenviar" }));
+      await waitFor(() => expect(pedidos.filter(esVerificacion)).toHaveLength(2));
+      expect(altas(pedidos)).toHaveLength(1);
+    });
+  }
+
+  it("REQ-SUC-001: si la verificación responde un 400 con errores de campo del alta, no pudo registrarse: muestra el error junto al campo y el próximo envío no vuelve a verificar", async () => {
+    const usuario = userEvent.setup();
+    const rechazo = { title: "Cuerpo inválido", errores: [{ campo: "/alta/km", mensaje: "El km pasa el tope" }] };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 400)));
+    await usuario.click(await altaSinConfirmar(usuario));
+    expect((await screen.findByRole("alert")).textContent).toBe("No se registró. Cuerpo inválido.");
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    expect(km.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Verificar y reenviar" })).toBeNull();
+    await usuario.clear(km);
+    await usuario.type(km, "13");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    expect(altas(pedidos)).toHaveLength(2);
+  });
+
+  it("REQ-SUC-001: si la persona ya corrigió el formulario y la verificación rechaza el cuerpo viejo, no marca errores del valor que ya no está: reenvía el cuerpo nuevo", async () => {
+    const usuario = userEvent.setup();
+    const rechazo = {
+      title: "La API rechazó el aviso",
+      errores: [{ campo: "/alta/km", mensaje: "El km no está en el ramal" }],
+    };
+    const { pedidos } = abrir(conAltas([sinRed, () => json(suceso(), 201)], () => json(rechazo, 422)));
+    await altaSinConfirmar(usuario);
+    const km = screen.getByRole("textbox", { name: "Km" }) as HTMLInputElement;
+    await usuario.clear(km);
+    await usuario.type(km, "13");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    // Con un solo clic llega al resultado: no se frenó a marcar el km viejo, reenvió el nuevo.
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(pedidos.filter(esVerificacion)).toHaveLength(1);
+    const [primera, segunda] = altas(pedidos);
+    expect(altas(pedidos)).toHaveLength(2);
+    expect(segunda?.cuerpo).toEqual({ ...cuerpoDe(primera), km: 13 });
+  });
+});
+
+describe("aviso nuevo: la validación de la pantalla lleva los topes del esquema del alta (T1-327)", () => {
+  /** Registra sin informar y devuelve las altas que llegaron a la API. */
+  async function registrar(usuario: ReturnType<typeof userEvent.setup>, pedidos: Pedido[]) {
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    return pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/api/sucesos");
+  }
+
+  for (const [caso, campo, valor] of [
+    ["un km por encima de 999 999,999", "Km", "999999,9995"],
+    ["unos metros de vía por encima de 99 999 999,9", "Metros de vía dañada", "100000000"],
+  ] as const) {
+    it(`REQ-SUC-001: validarAviso rechaza ${caso}, como el esquema del alta, sin mandarlo a la API`, async () => {
+      const usuario = userEvent.setup();
+      const { pedidos } = abrir();
+      await completarLoMinimo(usuario);
+      const control = screen.getByRole("textbox", { name: campo }) as HTMLInputElement;
+      await usuario.clear(control);
+      await usuario.type(control, valor);
+      expect(await registrar(usuario, pedidos)).toHaveLength(0);
+      expect(control.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(control);
+    });
+  }
+
+  it("REQ-SUC-001: en el borde de los topes del esquema, validarAviso deja registrar", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir();
+    await completarLoMinimo(usuario);
+    const km = screen.getByRole("textbox", { name: "Km" });
+    await usuario.clear(km);
+    await usuario.type(km, "999999,999");
+    await usuario.type(screen.getByRole("textbox", { name: "Metros de vía dañada" }), "99999999,9");
+    const enviadas = await registrar(usuario, pedidos);
+    await screen.findByRole("region", { name: "Suceso registrado" });
+    expect(enviadas).toHaveLength(1);
+    const cuerpo = enviadas[0]?.cuerpo as { km: number; danosViaM: number };
+    expect([cuerpo.km, cuerpo.danosViaM]).toEqual([999_999.999, 99_999_999.9]);
+  });
+});
+
+describe("aviso nuevo: los «Ahora» por su campo, el 409 y un solo anuncio (T1-327)", () => {
+  it("REQ-SUC-001: el primer «Ahora» se nombra por su campo y su nombre empieza por el texto visible (WCAG 2.5.3)", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await formulario();
+    const boton = screen.getByRole("button", { name: "Ahora en la hora del suceso" });
+    expect(boton.textContent).toBe("Ahora");
+    expect(boton.getAttribute("aria-label")?.startsWith(boton.textContent ?? "")).toBe(true);
+    const conocimiento = screen.getByRole("button", { name: "Ahora en la hora de conocimiento" });
+    expect(conocimiento.getAttribute("aria-label")?.startsWith(conocimiento.textContent ?? "")).toBe(true);
+    await usuario.click(boton);
+    expect((screen.getByLabelText("Fecha y hora del suceso") as HTMLInputElement).value).toBe("2026-11-27T10:30");
+  });
+
+  it("REQ-SUC-001: tras un 409, si la relectura trae la misma versión, «Reintentar» no vuelve a informar y muestra el conflicto", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      conRed((pedido) => {
+        if (pedido.ruta.endsWith("/informar")) return json({ title: "Otra persona lo cambió" }, 409);
+        if (pedido.metodo === "GET") return json(suceso());
+        return json(suceso(), 201);
+      }),
+    );
+    await completarLoMinimo(usuario);
+    await completarLosOnce(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    const aviso = await screen.findByRole("region", { name: "No pasó a informado" });
+    await usuario.click(within(aviso).getByRole("button", { name: "Reintentar" }));
+    const conflicto = await screen.findByText(/La API rechazó la versión 1 del suceso LB-2026-0007/);
+    expect(pedidos.filter((p) => p.ruta.endsWith("/informar"))).toHaveLength(1);
+    expect(pedidos.filter((p) => p.metodo === "GET" && p.ruta === "/api/sucesos/suc-1")).toHaveLength(1);
+    const region = screen.getByRole("region", { name: "No pasó a informado" });
+    expect(region.contains(conflicto)).toBe(true);
+    expect(within(region).queryByRole("button", { name: "Reintentar" })).toBeNull();
+    expect(within(region).getByRole("link", { name: "Ver el suceso" }).getAttribute("href")).toBe(
+      "/modulos/sucesos/suc-1",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(region));
+  });
+
+  for (const [caso, respuesta, nombre] of [
+    ["409", () => json({ title: "Otra persona lo cambió" }, 409), "No pasó a informado"],
+    ["503", () => json({}, 503), "No se pudo confirmar si pasó a informado"],
+  ] as const) {
+    it(`REQ-SUC-001: cuando el informe falla (${caso}), el aviso recibe el foco y se lee por él, sin role=alert`, async () => {
+      const usuario = userEvent.setup();
+      abrir(conRed((pedido) => (pedido.ruta.endsWith("/informar") ? respuesta() : json(suceso(), 201))));
+      await completarLoMinimo(usuario);
+      await completarLosOnce(usuario);
+      await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+      const aviso = await screen.findByRole("region", { name: nombre });
+      await waitFor(() => expect(document.activeElement).toBe(aviso));
+      expect(aviso.textContent).toContain("Quedó registrado con el número LB-2026-0007");
+      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    });
+  }
+
+  it("REQ-SUC-001: el mensaje del alta que recibe el foco no es role=alert, y el que no lo recibe sí", async () => {
+    const usuario = userEvent.setup();
+    abrir(conRed(() => json({ title: "La API no aceptó el aviso" }, 422)));
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    const mensaje = await screen.findByText("No se registró. La API no aceptó el aviso.");
+    const aviso = mensaje.closest<HTMLElement>("[tabindex='-1']");
+    await waitFor(() => expect(document.activeElement).toBe(aviso));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await usuario.clear(screen.getByRole("textbox", { name: "Km" }));
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    expect(screen.getByRole("alert").textContent).toBe("Falta corregir 1 dato antes de registrar.");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Km" }));
   });
 });
