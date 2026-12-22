@@ -665,6 +665,8 @@ function frenosParaDecidirADR(ruta, { base, cabeza } = {}) {
   const motivos = [];
   if (ADR_SIN_DELEGAR.test(ruta)) motivos.push(`decide ${ruta}, que está fuera de la delegación`);
   if (RE_REEMPLAZA.test(textoLegible(base + cabeza))) motivos.push(`decide ${ruta}, que dice que reemplaza a otro`);
+  // Mientras sigue en Propuesta es un aviso; aceptarlo o rechazarlo es de Lorenzo.
+  if (RE_CONTROLES.test(textoLegible(`${base}\n${cabeza}`))) motivos.push(`decide ${ruta}, que habla de los controles`);
   const sinEstado = (texto) => texto.replace(/^Estado:.*$/m, "Estado:");
   if (sinEstado(base) !== sinEstado(cabeza)) motivos.push(`cambia en ${ruta} algo más que la línea «Estado:»`);
   return motivos;

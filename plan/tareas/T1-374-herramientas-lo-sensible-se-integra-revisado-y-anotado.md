@@ -30,7 +30,7 @@ Lorenzo autorizó el 2026-12-22 editar `herramientas/pr.mjs` y `herramientas/lib
   - los archivos de control (también `playwright.config.*` y cambiar o sacar los scripts `e2e`, `test` y `typecheck` de un paquete), `docs/fuentes/`, `plan/PLAN.md` y `docs/automatizacion.md`;
   - los archivos de datos, por su extensión, salvo en `apps/datos-de-prueba/` y en `fixtures/` de un módulo (ahí son sensibles); un nombre con caracteres que no se ven; y `NODE_ENV=production` delante de un comando en algo que se ejecuta (no en un comentario ni en un `ENV` de Dockerfile);
   - borrar un archivo de test; y en uno, menos asserts que antes o un `skip`, `only`, `todo`, `fixme`, `xit`… agregado. Se mira el texto del diff, con las expresiones de `scripts/assert-skip-check.sh`;
-  - los ADR 0002, 0006, 0007 y 0008, y el que diga que reemplaza a otro, también si es nuevo; un ADR nuevo sin una sola línea «Estado:» en Propuesta; decidir un ADR cambiando algo más que esa línea, sin registrarlo en `plan/decisiones.md` o `plan/handoff-cierre.md`, o con una tarea que nace en la misma PR; y cambiar uno ya decidido;
+  - los ADR 0002, 0006, 0007 y 0008, y el que diga que reemplaza a otro, también si es nuevo; decidir uno que habla de los controles (mientras sigue en Propuesta es un aviso); un ADR nuevo sin una sola línea «Estado:» en Propuesta; decidir un ADR cambiando algo más que esa línea, sin registrarlo en `plan/decisiones.md` o `plan/handoff-cierre.md`, o con una tarea que nace en la misma PR; y cambiar uno ya decidido;
   - en los registros del plan: tocarlos desde otro módulo, borrarlos, un enlace simbólico, un nombre que se confunde con el de uno, y en `plan/revision-final.md` cualquier cosa que no sea agregar filas con «Revisado» vacío;
   - en otra tarea: borrarla, reabrirla, darla por hecha, cambiarle el id, el módulo, los requisitos o su nota, y sacarle una dependencia o la marca `requiere_humano`;
   - una tarea nueva ya hecha, con un id repetido o de un módulo que no es un paquete, no está en la tabla de `plan/PLAN.md` ni lo usa una tarea de `desarrollo`;
@@ -40,7 +40,7 @@ Lorenzo autorizó el 2026-12-22 editar `herramientas/pr.mjs` y `herramientas/lib
 - **Tarea bloqueada:** si la PR trae solo la tarea, con un ADR nuevo en Propuesta o sin ninguno, no se le exige la nota. Con dos ADR sí. Con cualquier otro archivo, además, frena.
 - **Qué avisa:** tests o ayudantes de test que ya estaban, archivos que crecen más de 30 KB, líneas o rutas de código que nombran el STC, los boletines o el modo degradado, un ADR que habla de los controles, y archivos nuevos de tipo desconocido.
 - **Lo que el script no puede ver** queda en manos de los revisores y del «apta»:
-  - quién dio el «apta»: solo comprueba que el sha sea el de la cabeza;
+  - quién dio el «apta»: solo comprueba que el sha sea el de la cabeza. El control es el canal: el «apta» vale solo si llega de la sesión de revisión, por mensaje y sobre ese commit. Quien integra no lo escribe por su cuenta;
   - si un test cambiado sigue probando lo mismo: un assert más débil, dentro de un `if` que nunca se cumple o sobre un doble; un salteo escrito de otra forma (`it["skip"]`, `ctx.skip()`, una opción que no va primera);
   - datos reales en un archivo de código, un `.json`, un `.sql`, un `.md` o una imagen;
   - credenciales, un host de producción, los permisos de la base y lo destructivo en los `.sql`;

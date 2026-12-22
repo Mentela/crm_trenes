@@ -1027,7 +1027,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(agrega(fila).length, fila).toBeGreaterThan(0);
     });
 
-    it("uno con «reemplazos» se decide por delegación; uno que habla de los controles da un aviso", () => {
+    it("uno con «reemplazos» se decide por delegación; uno que habla de los controles frena", () => {
       const ruta = "docs/adr/0025-x.md";
       const decidir = (frase) => {
         const base = `# X\n\nEstado: Propuesta\n\n${frase}\n`;
@@ -1037,7 +1037,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         });
       };
       for (const frase of ["Se corre `herramientas/limites.mjs`.", "Un agente integra sin la compuerta."]) {
-        expect(decidir(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
+        expect(decidir(frase).integrable, frase).toBe(false);
+        expect(decidir(frase).requiereHumano.join(), frase).toMatch(/decide .*0025.*habla de los controles/);
         expect(decidir(frase).avisos.join(), frase).toMatch(/habla de los controles.*0025/);
       }
       for (const frase of ["Los reemplazos de rieles van aparte.", "Reemplaza el formulario en papel."])
