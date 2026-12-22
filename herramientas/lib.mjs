@@ -428,12 +428,16 @@ const FUENTES = "docs/fuentes";
 const SECCION_REVISION_FINAL = "Para la revisión final";
 /** Palabras que no dicen nada: no cuentan para el contenido mínimo de un campo. */
 const RELLENO = new Set(
-  "todo tbd fixme na pendiente pendientes por a completar definir confirmar ninguno ninguna nada".split(" "),
+  (
+    "todo tbd fixme na pendiente pendientes por a completar definir confirmar ninguno ninguna nada " +
+    "no se corresponde aplica completa completará más adelante ahora luego después"
+  ).split(" "),
 );
 const MINIMO_DE_LETRAS = 10;
-/** Un campo dice algo si tiene al menos dos palabras distintas y diez letras, sin contar el relleno. */
+/** Un campo dice algo si tiene al menos dos palabras distintas y diez letras, sin contar el relleno ni entidades HTML. */
 const tieneContenido = (valor) => {
-  const palabras = new Set((valor.toLowerCase().match(/\p{L}+/gu) ?? []).filter((p) => !RELLENO.has(p)));
+  const sinEntidades = valor.replace(/&#?\w+;/g, " ");
+  const palabras = new Set((sinEntidades.toLowerCase().match(/\p{L}+/gu) ?? []).filter((p) => !RELLENO.has(p)));
   return palabras.size >= 2 && [...palabras].join("").length >= MINIMO_DE_LETRAS;
 };
 const CAMPOS_REVISION_FINAL = {
@@ -495,6 +499,18 @@ function seccionRevisionFinal(texto = "") {
   return lineas.slice(inicio, fin < 0 ? undefined : fin);
 }
 
+/** Una etiqueta (<details>), una instrucción (<?) o una declaración (<!). «< 24 h» y <https://…> no lo son. */
+const RE_HTML = /<(?:[?!]|\/?[a-z][a-z0-9-]*(?=[\s/>]|$))/i;
+
+/** Hay HTML crudo, fuera del código, antes o dentro de la sección: podría ocultarla. */
+function hayHtmlHastaLaRevisionFinal(texto) {
+  const lineas = lineasVisibles(texto);
+  const inicio = lineas.findIndex((l) => l.trimEnd() === `## ${SECCION_REVISION_FINAL}`);
+  return lineas
+    .slice(0, inicio + seccionRevisionFinal(texto).length)
+    .some((l) => RE_HTML.test(l.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "")));
+}
+
 /** La misma nota aunque cambien espacios, énfasis o caracteres invisibles. */
 const mismaNota = (a, b) =>
   textoLegible((seccionRevisionFinal(a) ?? []).join("\n")) === textoLegible((seccionRevisionFinal(b) ?? []).join("\n"));
@@ -506,6 +522,8 @@ const mismaNota = (a, b) =>
 export function faltaEnRevisionFinal(texto, { siempreAlta = false } = {}) {
   const seccion = seccionRevisionFinal(texto);
   if (!seccion) return [`la sección «${SECCION_REVISION_FINAL}»`];
+  if (hayHtmlHastaLaRevisionFinal(texto))
+    return [`la sección «${SECCION_REVISION_FINAL}» a la vista: sin HTML antes ni adentro (o entre backticks)`];
   const campos = siempreAlta
     ? { ...CAMPOS_REVISION_FINAL, Prioridad: (v) => /^alta\b/i.test(v) }
     : CAMPOS_REVISION_FINAL;
@@ -525,23 +543,49 @@ export function faltaEnRevisionFinal(texto, { siempreAlta = false } = {}) {
     .map(([campo]) => (campo === "Prioridad" && siempreAlta ? "Prioridad alta (es de operación)" : campo));
 }
 
+/** Las celdas de una fila de tabla como las separa GFM: un "\|" es texto. Null si no es una fila con sus dos bordes. */
+const celdas = (linea = "") => {
+  const partes = linea.trimEnd().split(/(?<!\\)\|/);
+  return partes.length > 2 && partes[0] === "" && partes.at(-1) === ""
+    ? partes.slice(1, -1).map((c) => c.trim())
+    : null;
+};
+const esSeparador = (linea) => celdas(linea)?.every((c) => /^:?-+:?$/.test(c)) ?? false;
+
+/** La línea i es una fila de una tabla con «Revisado», con una celda por columna y esa vacía. */
+function esFilaSinRevisar(lineas, i) {
+  let inicio = i;
+  while (lineas[inicio - 1]?.startsWith("|")) inicio--;
+  const encabezado = celdas(lineas[inicio]);
+  const fila = celdas(lineas[i]);
+  if (!encabezado?.includes("Revisado") || !fila || i < inicio + 2 || !esSeparador(lineas[inicio + 1])) return false;
+  // HTML o "\\|" en una celda pueden correr las columnas al mostrarse.
+  if (RE_HTML.test(lineas[i]) || lineas[i].includes("\\\\|")) return false;
+  return fila.length === encabezado.length && fila.every((c, n) => encabezado[n] !== "Revisado" || c === "");
+}
+
 /**
- * Qué cambia plan/revision-final.md que solo puede hacer una persona: sacar o editar una fila, o completar la
- * columna «Revisado» (la última). Agregar filas sin revisar es lo que hace una PR de plan.
+ * Qué cambia plan/revision-final.md que solo puede hacer una persona. Una PR de plan solo agrega filas sin «Revisado»
+ * a una tabla que ya está: todo lo demás, también el texto, sigue igual y en el mismo orden. Si el archivo es nuevo,
+ * se miran solo las filas.
  */
 export function cambiosDeRevisionFinal(base = "", cabeza = "") {
-  const filas = (texto) =>
-    texto
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.includes("|"));
-  const antes = filas(base);
-  const despues = filas(cabeza);
+  if (cabeza.includes("\r")) return [`${REVISION_FINAL} tiene retornos de carro`];
+  const lineasDe = (texto) => (texto.trim() ? texto.replace(/\n+$/, "").split("\n") : []);
+  const antes = lineasDe(base);
+  const despues = lineasDe(cabeza);
+  let vistas = 0;
+  const agregadas = [];
+  despues.forEach((linea, i) => {
+    if (vistas < antes.length && linea === antes[vistas]) vistas++;
+    else agregadas.push(i);
+  });
   const motivos = [];
-  if (antes.some((f) => !despues.includes(f))) motivos.push("quita o cambia filas de plan/revision-final.md");
-  const nuevas = despues.filter((f) => !antes.includes(f));
-  if (nuevas.some((f) => !/\|\s*(Revisado|:?-{3,}:?)?\s*\|$/.test(f)))
-    motivos.push("agrega filas ya revisadas a plan/revision-final.md: esa columna la completa una persona");
+  if (vistas < antes.length || !despues.length) motivos.push(`quita, cambia o reordena líneas de ${REVISION_FINAL}`);
+  const esEncabezado = (i) => esSeparador(despues[i]) || esSeparador(despues[i + 1]);
+  const aRevisar = antes.length ? agregadas : agregadas.filter((i) => despues[i].includes("|") && !esEncabezado(i));
+  if (!aRevisar.every((i) => esFilaSinRevisar(despues, i)))
+    motivos.push(`agrega a ${REVISION_FINAL} algo que no es una fila sin revisar: «Revisado» lo completa una persona`);
   return motivos;
 }
 
@@ -593,15 +637,33 @@ const leerTarea = (texto) => {
   }
 };
 
+/** Los archivos de una tarea entre estas rutas: tiene que haber uno solo. */
+export const archivosDeTarea = (rutas, id) => rutas.filter((r) => min(r).startsWith(min(`${MODULO_DE_PLAN}/${id}-`)));
+
+/** Por qué una PR de plan no puede agregar esta tarea; [] si puede. `otras`: las demás rutas, de desarrollo y de la PR. */
+function frenosEnTareaNueva(ruta, texto, otras, modulos) {
+  const nueva = leerTarea(texto);
+  if (!nueva || !otras) return [`agrega ${ruta}, que no es una tarea válida o no se pudo leer`];
+  const motivos = [];
+  if (!modulos?.has(nueva.modulo))
+    motivos.push(`agrega ${ruta} con un módulo que el plan no conoce: "${nueva.modulo}"`);
+  if (ruta.match(/^plan\/tareas\/(T\d+-\d{2,3})-[^/]+\.md$/)?.[1] !== nueva.id)
+    motivos.push(`agrega ${ruta} con un id que no es el del nombre del archivo: "${nueva.id}"`);
+  const repetidas = archivosDeTarea(otras, nueva.id);
+  if (repetidas.length) motivos.push(`agrega ${ruta} con un id que ya usa ${repetidas.join(", ")}`);
+  return motivos;
+}
+
 /** Qué cambia una PR de plan en otra tarea que solo puede cambiar una persona; [] si nada. */
 function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
   const [antes, despues] = [leerTarea(base), leerTarea(cabeza)];
   if (!antes || !despues) return [`borra ${ruta}, o no se pudo leer`];
-  const motivos = ["modulo", "requisitos"]
+  const motivos = ["id", "modulo", "requisitos"]
     .filter((k) => !igual(antes[k], despues[k]))
     .map((k) => `cambia ${k} en ${ruta}`);
   const quitadas = antes.depende.filter((d) => !despues.depende.includes(d));
   if (quitadas.length) motivos.push(`le saca dependencias a ${ruta}: ${quitadas.join(", ")}`);
+  if (antes.estado === "hecha" && despues.estado !== "hecha") motivos.push(`reabre ${ruta}, que ya estaba hecha`);
   if (antes.requiere_humano && !despues.requiere_humano) motivos.push(`le saca la marca de sensible a ${ruta}`);
   return motivos;
 }
@@ -827,6 +889,7 @@ function frontmatterCrudo(texto) {
  * @param {string} [textos.textoPartida]   archivo de la tarea en el commit del que salió la rama
  * @param {boolean} [textos.hayRevisionFinal]  plan/revision-final.md existe en desarrollo
  * @param {Set<string>} [textos.modulos]   modulosConocidos() de desarrollo
+ * @param {string[]} [textos.tareas]       archivos de plan/tareas en desarrollo
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.requisitos]  archivos de requisitos tocados
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.paquetes]    package.json de módulos tocados
  * @param {{base?: object, cabeza?: object, conRetornoDeCarro?: boolean}} [textos.lockfile]  pnpm-lock.yaml parseado
@@ -914,10 +977,12 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   // columna «Revisado» los decide una persona: si no, el control se podría desarmar en dos pasos.
   const registros = rutas.filter((r) => REGISTROS_DE_PLAN.includes(min(r)));
   if (registros.length && !esDePlan) humano.push(`toca registros del plan: ${registros.join(", ")}`);
-  const otrasTareas = rutas.filter((r) => min(r).startsWith(`${MODULO_DE_PLAN}/`) && r !== tarea.archivo);
+  // plan/tareas/README.md no es una tarea.
+  const enTareas = rutas.filter((r) => min(r).startsWith(`${MODULO_DE_PLAN}/`));
+  const otrasTareas = enTareas.filter((r) => r !== tarea.archivo && /\/t\d+-[^/]*$/i.test(r));
   const raros = pr.archivos.filter(
     (a) =>
-      [...registros, ...otrasTareas, tarea.archivo].includes(a.ruta) &&
+      [...registros, ...enTareas, tarea.archivo].includes(a.ruta) &&
       !(["A", "M", "D"].includes(a.estado) && /^100(644|755)$/.test(a.modo)),
   );
   if (raros.length)
@@ -933,14 +998,10 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
       humano.push(`agrega ${REVISION_FINAL}, que ya existía`);
   }
   for (const r of otrasTareas) {
-    if (estadoDe[r] !== "A") {
-      humano.push(...frenosEnOtraTarea(r, textos.plan?.[r]));
-      continue;
-    }
-    const nueva = leerTarea(textos.plan?.[r]?.cabeza);
-    if (!nueva) humano.push(`agrega ${r}, que no es una tarea válida o no se pudo leer`);
-    else if (!textos.modulos?.has(nueva.modulo))
-      humano.push(`agrega ${r} con un módulo que el plan no conoce: "${nueva.modulo}"`);
+    const t = textos.plan?.[r];
+    const otras = textos.tareas && [...new Set([...textos.tareas, ...rutas, tarea.archivo])].filter((x) => x !== r);
+    if (estadoDe[r] === "A") humano.push(...frenosEnTareaNueva(r, t?.cabeza, otras, textos.modulos));
+    else humano.push(...frenosEnOtraTarea(r, t));
   }
 
   // Requisitos de otro módulo: solo cambia el estado de los requisitos que lista la tarea.
@@ -1042,6 +1103,8 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     bloqueante,
     requiereHumano: [...new Set(humano)],
     sensible,
+    // Se integra revisada y anotada: la etiqueta de GitHub. Una bloqueada no pasó por ninguna de las dos cosas.
+    llevaEtiquetaSensible: sensible.length > 0 && !bloqueada,
     tocaUI,
     tocaSeguridad,
     bloqueada,

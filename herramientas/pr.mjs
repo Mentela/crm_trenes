@@ -18,6 +18,7 @@ import { parseDocument, visit } from "yaml";
 import { crearCliente, numeroDePR } from "./github.mjs";
 import {
   archivosDelDiff,
+  archivosDeTarea,
   esArchivoDeRequisitos,
   esDeControl,
   evaluarPR,
@@ -138,12 +139,19 @@ try {
       return undefined;
     }
   };
-  const buscarTarea = (ref) =>
-    git("ls-tree", "--name-only", ref, "plan/tareas/")
-      .split("\n")
-      .find((a) => a.startsWith(`plan/tareas/${id}-`));
-  const enDesarrollo = buscarTarea("origin/desarrollo");
-  const archivoTarea = enDesarrollo ?? buscarTarea(cabeza);
+  const listarTareas = (ref) => git("ls-tree", "-r", "--name-only", ref, "plan/tareas/").split("\n").filter(Boolean);
+  const tareas = listarTareas("origin/desarrollo");
+  const deLaTarea = [tareas, listarTareas(cabeza)].map((rutas) => archivosDeTarea(rutas, id));
+  const repetida = deLaTarea.find((rutas) => rutas.length > 1);
+  if (repetida)
+    salir({
+      ok: true,
+      pr: datos.url,
+      integrable: false,
+      bloqueante: [`la tarea ${id} tiene más de un archivo: ${repetida.join(", ")}`],
+    });
+  const enDesarrollo = deLaTarea[0][0];
+  const archivoTarea = enDesarrollo ?? deLaTarea[1][0];
   const textoCabeza = archivoTarea && mostrar(cabeza, archivoTarea);
   const textoBase = enDesarrollo && mostrar("origin/desarrollo", enDesarrollo);
   // Si la tarea no está en desarrollo, solo vale la de una PR de plan, que nace con ella.
@@ -238,6 +246,7 @@ try {
       plan,
       hayRevisionFinal,
       modulos,
+      tareas,
     },
     { sinRevision },
   );
@@ -310,7 +319,7 @@ try {
   if (faltan.length)
     salir({ ...resumen, integrada: false, esperandoCI: true, motivo: `CI todavía no terminó: ${faltan.join(", ")}` });
 
-  if (evaluacion.sensible.length) {
+  if (evaluacion.llevaEtiquetaSensible) {
     github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
     github.etiquetar(datos.number, "sensible");
   }

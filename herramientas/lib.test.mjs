@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   archivosDelDiff,
+  archivosDeTarea,
   cambiosDeRequisitos,
   cambiosDeRevisionFinal,
   ciclosEntrePaquetes,
@@ -355,6 +356,24 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(faltaEnRevisionFinal(`\`\`\`\n\`\`\`js\n${NOTA}\`\`\`\n`)).toEqual(["la sección «Para la revisión final»"]);
   });
 
+  it("la sección no vale si hay HTML crudo que la pueda ocultar", () => {
+    for (const texto of [
+      `<?\n${NOTA}?>\n`,
+      `<!X\n${NOTA}>\n`,
+      `<![CDATA[\n${NOTA}]]>\n`,
+      `<details>\n${NOTA}</details>\n`,
+      `Texto <div\nhidden>\n${NOTA}`,
+      NOTA.replace("- **Qué mirar:**", "<details>\n\n- **Qué mirar:**"),
+    ])
+      expect(faltaEnRevisionFinal(texto).join(), texto).toMatch(/sin HTML/);
+    for (const texto of [
+      `Una \`<table>\`, < 24 h, a<b, <https://x.ar>.\n${NOTA}`,
+      `\`\`\`html\n<details>\n\`\`\`\n${NOTA}`,
+      `${NOTA}\n## Notas\n\n<br>\n`,
+    ])
+      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+  });
+
   it("acepta una nota completa aunque la tarea hable de comentarios o de código, o un campo siga abajo", () => {
     for (const texto of [
       `Se quitan los \`<!--\` del html.\n${NOTA}`,
@@ -436,6 +455,13 @@ describe("evaluación de una PR antes de integrarla", () => {
       "T\u200bO\u200bD\u200bO",
     );
     relleno.push("pendiente pendiente pendiente");
+    relleno.push(
+      "&nbsp;&zwnj;&ensp;&emsp;",
+      "&#8203;&#x200b;",
+      "No corresponde",
+      "Se completa más adelante",
+      "No aplica",
+    );
     for (const campo of ["Tema", "Prioridad", "Qué cambió", "Por qué es sensible", "Qué mirar", "Si está mal"]) {
       const linea = new RegExp(`^- \\*\\*${campo}:\\*\\*.*$`, "m");
       for (const valor of relleno)
@@ -519,6 +545,7 @@ describe("evaluación de una PR antes de integrarla", () => {
           "plan/tareas/T1-91-x.md": { cabeza: fm({ id: "T1-91" }) },
         },
         modulos: new Set(["plataforma/db", "plan/tareas"]),
+        tareas: ["plan/tareas/README.md", "plan/tareas/T1-248-real.md"],
         hayRevisionFinal: true,
         ...extra,
       });
@@ -563,6 +590,54 @@ describe("evaluación de una PR antes de integrarla", () => {
       const marcado = { plan: { [ruta]: { base: REGISTRO, cabeza: REGISTRO.replace("¿Rige? | |", "¿Rige? | ok |") } } };
       expect(evaluarPlan([M(ruta)], marcado).integrable).toBe(false);
       expect(evaluarPlan([M(ruta)], { plan: {} }).integrable, "sin texto").toBe(false);
+    });
+
+    describe("plan/revision-final.md: solo suma filas que se ven sin revisar", () => {
+      const agrega = (fila) => cambiosDeRevisionFinal(REGISTRO, `${REGISTRO}${fila}\n`);
+
+      it("acepta filas nuevas en el medio, varias a la vez y con una barra escapada", () => {
+        const enElMedio = REGISTRO.replace("| Plazos", `${FILA}\n| Plazos`);
+        expect(cambiosDeRevisionFinal(REGISTRO, enElMedio)).toEqual([]);
+        expect(agrega(`${FILA}\n| Red | ¿Pide \`a \\| b\` en < 24 h? | |`)).toEqual([]);
+        expect(cambiosDeRevisionFinal(REGISTRO, `${REGISTRO}${FILA}`), "sin fin de línea").toEqual([]);
+      });
+
+      it("rechaza una fila que se vería revisada, aunque la última celda esté vacía", () => {
+        for (const fila of [
+          "| STC | ¿Opera? | ok, Lorenzo 2026-12-22 | |",
+          "| STC | ¿Opera? | |  |",
+          "| STC | ¿Opera? | ok, Lorenzo \\||",
+          "| STC | ¿Opera? \\\\| | |",
+          "| STC | ¿Opera? | ok, Lorenzo |\r| STC | ¿Opera? | |",
+          "| STC | ¿Opera?</td><td>ok, Lorenzo | |",
+          "| STC | |",
+          "| Plazos | ¿Vence? | ok, Lorenzo |",
+        ])
+          expect(agrega(fila).length, fila).toBeGreaterThan(0);
+      });
+
+      it("rechaza ocultar, borrar, reordenar o agregar texto alrededor de las filas", () => {
+        const filas = REGISTRO.split("\n").filter((l) => l.includes("|"));
+        for (const cabeza of [
+          `<!--\n${REGISTRO}-->\n`,
+          REGISTRO.replace("| Tema", "<!--\n| Tema"),
+          `\`\`\`\n${REGISTRO}\`\`\`\n`,
+          filas.join("\n"),
+          `${REGISTRO}\nTodo lo de arriba: ok, Lorenzo 2026-12-22\n`,
+          `${REGISTRO}\n${FILA}\n`,
+          `${REGISTRO}\n| Tema | Qué mirar | Revisado |\n| --- | --- | --- |\n${FILA}\n`,
+          REGISTRO.replace("| --- |", `${FILA}\n| --- |`),
+          [...filas.slice(0, 2), filas[3], filas[2]].join("\n"),
+        ])
+          expect(cambiosDeRevisionFinal(REGISTRO, cabeza).length, cabeza).toBeGreaterThan(0);
+      });
+
+      it("un registro nuevo no trae filas revisadas", () => {
+        expect(cambiosDeRevisionFinal(undefined, REGISTRO).length).toBeGreaterThan(0);
+        expect(cambiosDeRevisionFinal(undefined, REGISTRO.replace("| Plazos | ¿Vence? | ok, Lorenzo |\n", ""))).toEqual(
+          [],
+        );
+      });
     });
 
     it("no le saca la marca de sensible a otra tarea ni la borra", () => {
@@ -695,11 +770,51 @@ describe("evaluación de una PR antes de integrarla", () => {
     it("una tarea nueva es de un módulo conocido por el plan", () => {
       const nueva = "plan/tareas/T1-91-x.md";
       const nace = (cabeza, extra) => evaluarPlan([A(nueva)], { plan: { [nueva]: { cabeza } }, ...extra });
-      expect(nace(fm()).integrable).toBe(true);
+      const t91 = (extra) => fm({ id: "T1-91", ...extra });
+      expect(nace(t91()).integrable).toBe(true);
       for (const modulo of ["modulos", "plan", ".", "modulos/peajes"])
-        expect(nace(fm({ modulo })).requiereHumano.join(), modulo).toMatch(/módulo/);
+        expect(nace(t91({ modulo })).requiereHumano.join(), modulo).toMatch(/módulo/);
       expect(nace(undefined).integrable, "ilegible").toBe(false);
-      expect(nace(fm(), { modulos: undefined }).integrable, "sin módulos").toBe(false);
+      expect(nace(t91(), { modulos: undefined }).integrable, "sin módulos").toBe(false);
+      expect(nace(t91(), { tareas: undefined }).integrable, "sin la lista de tareas").toBe(false);
+    });
+
+    it("una tarea nueva no usa el id de otra, ni uno distinto del de su archivo", () => {
+      const agrega = (id, ...rutas) =>
+        evaluarPlan(rutas.map(A), { plan: Object.fromEntries(rutas.map((x) => [x, { cabeza: fm({ id }) }])) });
+      expect(agrega("T1-249", "plan/tareas/T1-249-a.md")).toMatchObject({ integrable: true, requiereHumano: [] });
+      expect(agrega("T1-24", "plan/tareas/T1-24-a.md").integrable, "prefijo de otro id").toBe(true);
+      // Ya está en desarrollo, repetido dentro de la PR, o el de la propia tarea de la PR.
+      for (const [id, ...rutas] of [
+        ["T1-248", "plan/tareas/T1-248-a.md"],
+        ["T1-249", "plan/tareas/T1-249-a.md", "plan/tareas/T1-249-b.md"],
+        ["T1-90", "plan/tareas/T1-90-a.md"],
+      ])
+        expect(agrega(id, ...rutas).requiereHumano.join(), id).toMatch(/que ya usa/);
+      // El id del frontmatter no es el del archivo, o el archivo no está donde van las tareas.
+      for (const ruta of [
+        "plan/tareas/T1-250-a.md",
+        "plan/tareas/t1-249-a.md",
+        "plan/tareas/x/T1-249-a.md",
+        "plan/tareas/T1-249-a.txt",
+      ])
+        expect(agrega("T1-249", ruta).requiereHumano.join(), ruta).toMatch(/nombre del archivo/);
+    });
+
+    it("otra tarea no se reabre ni cambia de id", () => {
+      const otra = "plan/tareas/T1-91-x.md";
+      const cambia = (antes, despues) =>
+        evaluarPlan([M(otra)], { plan: { [otra]: { base: fm(antes), cabeza: fm(despues) } } });
+      for (const estado of ["lista", "bloqueada"])
+        expect(cambia({ estado: "hecha" }, { estado }).requiereHumano.join(), estado).toMatch(/reabre/);
+      expect(cambia({ estado: "hecha" }, { estado: "hecha", titulo: "Otro" }).integrable).toBe(true);
+      expect(cambia({ id: "T1-91" }, { id: "T1-92" }).requiereHumano.join()).toMatch(/cambia id/);
+    });
+
+    it("plan/tareas/README.md no es una tarea, pero tiene que ser un archivo común", () => {
+      const ruta = "plan/tareas/README.md";
+      expect(evaluarPlan([M(ruta)])).toMatchObject({ integrable: true, requiereHumano: [] });
+      expect(evaluarPlan([{ ...M(ruta), modo: "120000" }]).integrable).toBe(false);
     });
 
     it("los registros y las tareas son archivos de texto comunes, no enlaces ni otra cosa", () => {
@@ -744,6 +859,13 @@ describe("evaluación de una PR antes de integrarla", () => {
       expect(alta(undefined, true).requiereHumano.join()).toMatch(/ya existía/);
       expect(alta(REGISTRO.replace("ok, Lorenzo", ""), false).requiereHumano.join()).toMatch(/ya existía/);
     });
+  });
+
+  it("encuentra todos los archivos que dicen ser de una tarea", () => {
+    const rutas = ["plan/tareas/T1-24-a.md", "plan/tareas/T1-248-a.md", "plan/tareas/T1-248-b.md", "plan/T1-24-c.md"];
+    expect(archivosDeTarea(rutas, "T1-24")).toEqual(["plan/tareas/T1-24-a.md"]);
+    expect(archivosDeTarea(rutas, "T1-248")).toHaveLength(2);
+    expect(archivosDeTarea(rutas, "T1-2")).toEqual([]);
   });
 
   describe("la tarea de una PR de plan nace en su propia PR", () => {
@@ -1100,6 +1222,13 @@ describe("evaluación de una PR antes de integrarla", () => {
       parches: { [adr]: "@@ -0,0 +1 @@\n+Estado: Propuesta · Fecha: 2026-12-01\n" },
     });
     expect(evaluarPR(ok, db, bloq, { sinRevision: true })).toMatchObject({ integrable: true, bloqueada: true });
+    // No pasó por la revisión ni trae nota: no lleva la etiqueta «sensible», aunque su tarea esté marcada.
+    const marcada = { textoBase: fmSensible(), textoCabeza: fmSensible({ estado: "bloqueada" }) };
+    const r = evaluarPR(ok, sensible, marcada, { sinRevision: true });
+    expect(r).toMatchObject({ integrable: true, llevaEtiquetaSensible: false });
+    expect(r.sensible).toHaveLength(1);
+    expect(evaluarPR(pr(), sensible, conNota(NOTA)).llevaEtiquetaSensible).toBe(true);
+    expect(evaluarPR(pr(), db, textos).llevaEtiquetaSensible).toBe(false);
     const conCodigo = pr({ archivos: [M("plan/tareas/T0-02-db.md"), A("plataforma/db/src/a.ts")] });
     expect(evaluarPR(conCodigo, db, bloq).integrable).toBe(false);
     // "estado: bloqueada" en otro archivo no convierte la PR en un bloqueo
