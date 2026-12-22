@@ -52,3 +52,12 @@ Falta quién y cómo lo valida. El hecho relevante se comunica al Concedente y a
 - **Test existente tocado:** `src/http/plugin.test.ts` fija la lista exacta de rutas; se le agregó la línea de la ruta nueva, sin cambiar título ni quitar nada.
 - **Sin pantalla:** el criterio no la pide y el envío de la comunicación tampoco tiene; la validación se hace por la API. Las pantallas ya muestran el estado que resulta.
 - **Revisión:** la sesión que implementó no tenía herramienta para lanzar subagentes, así que no hubo revisión independiente: la hizo el mismo agente sobre su diff con los criterios de `revisor-codigo` y `revisor-seguridad`. Falta una en contexto limpio antes de integrar.
+
+## Para la revisión final
+
+- **Tema:** plazos con multa
+- **Prioridad:** alta
+- **Qué cambió:** un envío a la autoridad cargado después del plazo, con una hora declarada en plazo, cuenta recién cuando otra persona con cargo de Jefe de UP aprueba cada destino. Si se rechaza uno, el aviso queda fuera de plazo.
+- **Por qué es sensible:** define si se cumplió el plazo de 24 h de los hechos relevantes (contrato 24.3.1; multa de 100 UP por día del anexo IV 5.5).
+- **Qué mirar:** si corresponde que valide el Jefe de UP y si alcanza un destino rechazado para dar el aviso por fuera de plazo. Se ve en el detalle del suceso, reloj «hecho relevante».
+- **Si está mal:** se cambia el cargo o la regla en `src/dominio/validacionDeEnvio.ts` y en los controles de la migración 0030. Lo ya validado no se modifica: queda en el historial y en la auditoría.
