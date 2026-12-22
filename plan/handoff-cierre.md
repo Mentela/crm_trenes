@@ -284,6 +284,19 @@ Los requisitos están en `plan/requisitos/<MÓDULO>.md`.
 
 Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verificado en `origin/desarrollo` (`7c22fb7`).
 
+### Regla de lo sensible (`docs/automatizacion.md`, «Vigencia»)
+
+La regla nueva no rige hasta que estén las dos primeras filas. Las demás las pide la regla y T1-374 todavía no las aplica.
+
+| Qué | Dónde | Origen |
+| --- | --- | --- |
+| `evaluarPR`: `requiere_humano` y las rutas de `SIEMPRE_HUMANO` pasan de pedir una persona a sensible; lo sensible se integra si trae la sección «Para la revisión final»; `pr.mjs` le pone la etiqueta `sensible`. Está en la rama `tarea/T1-374`, que integra Lorenzo | `herramientas/lib.mjs`, `herramientas/lib.test.mjs`, `herramientas/pr.mjs` | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), rama `tarea/T1-374` |
+| Cambiar la regla «**Nunca** pushear a `master`…»: hoy dice que STC, boletines de vía, migración de datos reales y textos con efecto legal los aprueba una persona. Texto nuevo en las Notas de la tarea T1-374 | `CLAUDE.md`, «Reglas de la casa» | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md) |
+| Sensible por ruta para `modulos/stc/` y el módulo de boletines de vía, además de la marca | `herramientas/lib.mjs` (`SIEMPRE_SENSIBLE`) | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), revisión de la PR #407 |
+| Prioridad alta obligatoria para STC, boletines de vía, efecto legal y permisos de la base | `herramientas/lib.mjs` (`CAMPOS_REVISION_FINAL`) | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), revisión de la PR #407 |
+| Frenar una PR de plan que saque `requiere_humano: true` de otra tarea, o que en `plan/revision-final.md` borre o cambie filas existentes o escriba en «Revisado» | `herramientas/lib.mjs` (`evaluarPR`) | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), revisión de la PR #407 |
+| Detectar en los `.sql` de migración permisos de la base (GRANT o REVOKE, roles, owners, `SECURITY DEFINER`, triggers de inmutabilidad: sensible) y lo destructivo (`DROP`, `TRUNCATE`, `DELETE` o `UPDATE` masivo: frena) | `herramientas/lib.mjs` (`evaluarPR`) | [T1-373](tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), revisión de la PR #407 |
+
 ### CI y Playwright
 
 | Qué | Dónde | Origen |
