@@ -837,6 +837,9 @@ describe("evaluación de una PR antes de integrarla", () => {
       for (const modulo of ["modulos", "plan", ".", "modulos/peajes"])
         expect(nace(t91({ modulo })).requiereHumano.join(), modulo).toMatch(/módulo/);
       expect(nace(undefined).integrable, "ilegible").toBe(false);
+      for (const estado of ["pendiente", "bloqueada"])
+        expect(nace(t91({ estado })), estado).toMatchObject({ integrable: true, requiereHumano: [] });
+      expect(nace(t91({ estado: "hecha" })).requiereHumano.join(), "nadie la construyó").toMatch(/en estado "hecha"/);
       expect(nace(t91(), { modulos: undefined }).integrable, "sin módulos").toBe(false);
       expect(nace(t91(), { tareas: undefined }).integrable, "sin la lista de tareas").toBe(false);
     });
@@ -981,6 +984,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
       for (const frase of [
         "Anula el ADR 0011.",
+        "El ADR 0015 se modifica.",
+        "El ADR 0015 no se modifica: se deroga.",
         "Deja de valer el ADR 0018.",
         "El ADR 0018 deja de valer.",
         "Modifica el ADR 0002: la base pasa a MySQL.",
@@ -991,6 +996,10 @@ describe("evaluación de una PR antes de integrarla", () => {
       for (const frase of [
         "Como en el ADR 0011, usa un rol propio en lugar de uno compartido.",
         "Un acta anulada (ADR 0017).",
+        "La tabla de la migración 0030 no se modifica ni se anula.",
+        "La migración 0030 modifica la tabla de actas.",
+        "Lo ya emitido en el ADR 0015 no se modifica.",
+        "Decide la sesión de revisión, por delegación de Lorenzo; revisar al cierre.",
       ])
         expect(decidir(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
       expect(decidir("Un agente puede integrar las PR comunes sin revisión.").requiereHumano.join()).toMatch(
@@ -1139,6 +1148,12 @@ describe("evaluación de una PR antes de integrarla", () => {
       "Cada PR la revisa un solo revisor.",
       "La aprobación de una PR la da un solo agente.",
       "Se edita CLAUDE.md para permitirlo.",
+      "El orquestador integra sin esperar el CI en verde.",
+      "Las tareas de documentación se integran a desarrollo sin revisores.",
+      "Los cambios de documentación se integran a desarrollo solos.",
+      "Los cambios de tests los aprueba la sesión principal, no una persona.",
+      "Biome y Vitest dejan de correr en CI.",
+      "Alcanza con un «apta» viejo.",
     ])
       expect(agrega(frase).requiereHumano.join(), frase).toMatch(/habla de los controles/);
     for (const frase of [
@@ -1179,7 +1194,8 @@ describe("evaluación de una PR antes de integrarla", () => {
     });
 
     it("frena por la extensión, sin distinguir mayúsculas", () => {
-      const extensiones = "csv tsv xls xlsx ods dump bak sqlite parquet gpkg shp dbf kml geojson zip gz CSV sql.gz";
+      const extensiones =
+        "csv tsv xls xlsx ods dump bak sqlite parquet gpkg shp dbf kml geojson zip gz CSV sql.gz txt xml tab pdf docx 7z tar mdb";
       for (const e of extensiones.split(" "))
         expect(conArchivo(`plataforma/db/x.${e}`).requiereHumano.join(), e).toMatch(/archivos de datos/);
     });
@@ -1274,6 +1290,8 @@ it("suma", () => {
         'it("suma", { skip: !process.env.CI }, () => {',
         'it("suma", {\n  timeout: 5_000,\n  only: true,\n}, () => {',
         'it("suma", { timeout: 5, todo: true }, () => {',
+        'it(\n  "suma",\n  { todo: true },\n  () => {',
+        'it("suma", {\n  todo: true,\n}, () => {',
       ])
         expect(tocar(BASE.replace(inicio, otro)).requiereHumano.join(), otro).toMatch(/saltea, limita o comenta/);
       for (const linea of [
@@ -1320,6 +1338,49 @@ it("suma", () => {
       const suma = `${BASE.replace("toBe(3)", "toBe(4)")}it("otro", () => {\n  expect(suma(1, 2)).toBeTruthy();\n  expect(x).toBeTruthy();\n});\n`;
       expect(tocar(suma).requiereHumano).toEqual([]);
       expect(tocar(suma).sensible.join()).toMatch(/cambia asserts existentes/);
+    });
+
+    it("un assert con un callback adentro se compara entero, hasta después de sus paréntesis", () => {
+      const base = `${BASE}  await expect(
+    conTransaccion(async (t) => {
+      await insertar(t, ":)");
+    }),
+  ).rejects.toThrow(/sin permiso \\(/);
+`;
+      const cambia = (fin) => tocar(base.replace(/\.rejects.*;/, fin), { base });
+      expect(cambia(".resolves.toBeDefined();").requiereHumano.join()).toMatch(/asserts de presencia/);
+      for (const fin of [".rejects.toThrow();", ".resolves.toBe(1);"]) {
+        expect(cambia(fin).sensible.join(), fin).toMatch(/cambia asserts existentes: .*a\.test\.ts/);
+        expect(cambia(fin).integrable, "sin anotar").toBe(false);
+      }
+    });
+
+    it("los asserts de un ayudante de tests también cuentan", () => {
+      const ayudante = "plataforma/db/src/pruebas.test-utils.tsx";
+      const base = "export function mira(x) {\n  expect(x).toBe(1);\n}\n";
+      const r = evaluarPR(con(M(ayudante)), db, {
+        ...textos,
+        tests: { [ayudante]: { base, cabeza: base.replace("  expect(x).toBe(1);\n", "") } },
+      });
+      expect(r.requiereHumano.join()).toMatch(/menos asserts que antes \(1 → 0\)/);
+    });
+
+    it("la configuración de Playwright es de control, y los scripts que verifican no cambian", () => {
+      for (const archivo of [M, D].map((f) => f("apps/web/playwright.config.ts")))
+        expect(evaluarPR(con(archivo), db, textos).requiereHumano.join()).toMatch(/archivos de control/);
+      const paquete = "plataforma/db/package.json";
+      const conScripts = (antes, scripts) =>
+        evaluarPR(pr(), db, {
+          ...textos,
+          paquetes: { [paquete]: { base: JSON.stringify({ scripts: antes }), cabeza: JSON.stringify({ scripts }) } },
+        });
+      const antes = { e2e: "playwright test", typecheck: "tsc --noEmit -p .", dev: "vite" };
+      for (const despues of [
+        { ...antes, e2e: "playwright test --grep-invert x" },
+        { e2e: antes.e2e, dev: "vite" },
+      ])
+        expect(conScripts(antes, despues).requiereHumano.join()).toMatch(/scripts de verificación/);
+      expect(conScripts(antes, { ...antes, dev: "vite --host", test: "vitest" }).integrable).toBe(true);
     });
 
     it("un assert cambiado es sensible, y la nota nombra el archivo", () => {

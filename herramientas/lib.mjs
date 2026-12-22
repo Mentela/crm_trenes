@@ -395,7 +395,7 @@ export const CONTROL_EN_RAIZ = [
 ];
 /** En cualquier carpeta: archivos que gobiernan a los agentes o a las herramientas (CLAUDE.local.md incluido). */
 const CONTROL_POR_NOMBRE =
-  /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
+  /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|(vitest\.(config|workspace)|playwright\.config)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
 /** STC, boletines de vía, tráfico y el modo degradado (ADR 0019): riesgo en la operación, siempre en prioridad alta. */
 const RIESGO_EN_LA_OPERACION = [
@@ -630,18 +630,29 @@ export function tareaDePlanNueva(texto, archivo, id) {
   }
 }
 
-const PISAR = "(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b)";
-const OTRO_ADR = "(?:(?:al|del|el|los|otros?) ADR|ADR[- ]?\\d+|0\\d{3})\\b";
-/** Cómo dice un ADR que pisa a otro: lo nombra o da su número. «Los reemplazos de rieles» no lo es. */
+const PISAR =
+  "(?<!\\b(?:no|ni) (?:se )?)(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b)";
+/** Un ADR por su número; el de una migración no lo es. */
+const NUMERO_DE_ADR = "(?:ADR[- ]?\\d+|(?<!migraci[oó]n )0\\d{3})\\b";
+const OTRO_ADR = `(?:(?:al|del|el|los|otros?) ADR\\b|${NUMERO_DE_ADR})`;
+/** Cómo dice un ADR que pisa a otro: lo nombra o da su número. «Los reemplazos de rieles» y «no se modifica» no. */
 const RE_REEMPLAZA = new RegExp(
-  `(?:${PISAR}.{0,60}?|en (?:lugar|vez) de[^.]{0,60}?)\\b${OTRO_ADR}|\\b(?:ADR[- ]?\\d+|0\\d{3})\\b[^.]{0,60}?${PISAR}`,
+  `(?:${PISAR}.{0,60}?|en (?:lugar|vez) de[^.]{0,60}?)\\b${OTRO_ADR}|\\b${NUMERO_DE_ADR}[^.]{0,60}?${PISAR}`,
   "i",
 );
-/** Un ADR que habla de los controles: los archivos, las compuertas o quién revisa, integra o aprueba una PR. */
+/** Un ADR que habla de los controles: los archivos, CI, las compuertas o quién revisa, integra o aprueba. */
 const RE_CONTROLES =
-  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md/i;
-const [REVISAR, UNA_PR] = ["(?:revis|integr|aprob|aprueb|merge)", "\\b(?:PRs?|pull requests?)\\b"];
-const RE_QUIEN_INTEGRA = new RegExp(`${REVISAR}[^.]{0,60}?${UNA_PR}|${UNA_PR}[^.]{0,60}?${REVISAR}`, "i");
+  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|\bCI\b|«apta|orquestador|\brevisor(es)?\b/i;
+const cerca = (a, b) => `${a}[^.]{0,60}?${b}|${b}[^.]{0,60}?${a}`;
+const INTEGRAR = "integr|aprob|aprueb|merge";
+// «La sesión de revisión, por delegación; revisar al cierre» es cómo se firma un ADR: ahí «revisar» no cuenta.
+const RE_QUIEN_INTEGRA = new RegExp(
+  [
+    cerca(`(?:revis|${INTEGRAR})`, "\\b(?:PRs?|pull requests?)\\b"),
+    cerca(`(?:${INTEGRAR})`, "\\b(?:sesi[oó]n (?:principal|de revisi[oó]n)|(?:a|en) desarrollo)\\b"),
+  ].join("|"),
+  "i",
+);
 /** «Al integrar esta PR» o «la revisión de la PR #249» hablan de una PR puntual: no son una regla. */
 const cambiaControles = (texto = "") => {
   const legible = textoLegible(texto);
@@ -701,6 +712,9 @@ function frenosEnTareaNueva(ruta, texto, otras, modulos) {
     motivos.push(`agrega ${ruta} con un módulo que el plan no conoce o que cambia una persona: "${nueva.modulo}"`);
   if (ruta.match(RE_ARCHIVO_DE_TAREA)?.[1] !== nueva.id)
     motivos.push(`agrega ${ruta} con un id que no es el del nombre del archivo: "${nueva.id}"`);
+  // Hecha, habilitaría a las que dependen de ella sin que nadie la construya.
+  if (!["pendiente", "lista", "bloqueada"].includes(nueva.estado))
+    motivos.push(`agrega ${ruta} en estado "${nueva.estado}"; una tarea nueva va pendiente, lista o bloqueada`);
   const repetidas = archivosDeTarea(otras, nueva.id);
   if (repetidas.length) motivos.push(`agrega ${ruta} con un id que ya usa ${repetidas.join(", ")}`);
   return motivos;
@@ -726,7 +740,7 @@ function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
 
 // Datos reales: no entran al repo. Los de prueba van en apps/datos-de-prueba/ y las muestras del pliego en fixtures/.
 const RE_DATOS =
-  /\.(csv|tsv|xls[xmb]?|ods|jsonl|ndjson|dump|bak|db|sqlite3?|parquet|gpkg|shp|dbf|km[lz]|geojson|zip|gz|tgz)$/i;
+  /\.(csv|tsv|tab|txt|xml|pdf|docx?|xls[xmb]?|ods|jsonl|ndjson|dump|bak|db|sqlite3?|mdb|accdb|parquet|gpkg|shp|dbf|km[lz]|geojson|zip|gz|tgz|tar|bz2|xz|7z|rar)$/i;
 const RE_FIXTURE_DE_MODULO = /^modulos\/[^/]+\/(.+\/)?fixtures\//i;
 const FILAS_DE_DATOS = 50;
 const veces = (texto, regex) => texto.match(regex)?.length ?? 0;
@@ -752,17 +766,18 @@ function esDeDatos(ruta, parche) {
 const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|ya?ml))$/i;
 const RE_EN_PRODUCCION = /\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/;
 
-// Tests: las mismas reglas que el pre-commit (scripts/assert-skip-check.sh), sobre el archivo entero.
-const RE_TEST = /\.(test|spec)\.[^/]+$/i;
+// Tests: las mismas reglas que el pre-commit (scripts/assert-skip-check.sh), sobre el archivo entero. Los
+// ayudantes (*.test-utils.*) también: algunos tienen asserts.
+const RE_TEST = /\.(test|spec|test-utils)\.[^/]+$/i;
 const RE_SALTEADO = new RegExp(
   [
     /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|runIf|fails?)\b/,
     /(?<![.\w])(xit|xtest|xdescribe|fit|fdescribe)\s*[(.]/,
     // Dentro del test: ctx.skip() o skip().
     /\bskip\(/,
-    // Como opción, en cualquier posición y también con una condición. «todo» es una palabra: solo en la línea del test.
+    // Como opción, en cualquier posición y también con una condición. «todo» es una palabra: en la línea del test o sola.
     /\b(skip|only|fails):\s*(?!false\b)[^\s"'`]/,
-    /\b(it|test|describe|suite)\b.*\btodo:\s*true/,
+    /(\b(it|test|describe|suite)\b.*|^\s*\{?\s*)\btodo:\s*true/,
     /^\s*\/\/\s*(it|test|describe)(\.\w+)*\(/,
   ]
     .map((r) => r.source)
@@ -772,8 +787,30 @@ const RE_SALTEADO = new RegExp(
 const RE_ASSERT = /\b(?:expect(?:\.(?:soft|poll|element|assertions|hasAssertions|unreachable|fail))?\(|assert[.(])/g;
 /** Pasan con casi cualquier valor: cambiar uno fuerte por uno de estos afloja el test. */
 const RE_ASSERT_DEBIL = /\.(toBeVisible|toBeTruthy|toBeDefined|toBeAttached)\(/;
-/** Lo que mira un assert: «expect(x» de «expect(x).toBe(1);». */
-const sujeto = (assert) => assert.split(/\)\.(?:(?:not|resolves|rejects)\.)*to[A-Z]/)[0];
+/** Los textos y los paréntesis escapados no cuentan al buscar dónde cierra un assert. */
+const RE_TEXTO = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`|\\[()]/g;
+/**
+ * Los asserts de un test, hasta el «;» fuera de sus paréntesis (un callback adentro tiene los suyos), en dos líneas: lo
+ * que mira («expect(x)») y lo que le pide («.toBe(1)»).
+ */
+function assertsDe(texto) {
+  const t = texto.replace(RE_TEXTO, (x) => "_".repeat(x.length));
+  return [...t.matchAll(/\b(?:expect|assert)[.(]/g)].map(({ index }) => {
+    let abiertos = 0;
+    let sujeto;
+    let fin = index;
+    for (; fin < t.length && !(t[fin] === ";" && !abiertos); fin++) {
+      if (t[fin] === "(") abiertos++;
+      if (t[fin] !== ")") continue;
+      if (--abiertos < 0) break;
+      if (!abiertos) sujeto ??= fin + 1;
+    }
+    const partes = [texto.slice(index, sujeto ?? fin), texto.slice(sujeto ?? fin, fin)];
+    return partes.map((p) => p.replace(/\s+/g, " ").trim()).join("\n");
+  });
+}
+const sujeto = (assert) => assert.split("\n")[0];
+const esDebil = (assert) => RE_ASSERT_DEBIL.test(assert.split("\n")[1]);
 /** Lo que está en `a` y no en `b`, contando repetidos. Una línea que solo se movió no aparece. */
 const restar = (a, b) => {
   const quedan = [...b];
@@ -788,11 +825,6 @@ const restar = (a, b) => {
 export function cambiosEnTest(base = "", cabeza = "") {
   const lineas = (t) => t.split("\n").map((l) => l.trim());
   const sinComentados = (t) => t.replace(/^\s*(?:\/\/.*|\/\*[\s\S]*?\*\/\s*)$/gm, "");
-  // Un assert va hasta el «;» que termina su línea: así entran los de varias líneas.
-  const asserts = (t) =>
-    (sinComentados(t).match(/\b(?:expect|assert)[.(][\s\S]*?(?:;[ \t]*(?=\r?\n)|$(?![\s\S]))/g) ?? []).map((a) =>
-      a.replace(/\s+/g, " ").trim(),
-    );
   const afloja = [];
   const salteados = restar(
     lineas(cabeza).filter((l) => RE_SALTEADO.test(l)),
@@ -801,11 +833,12 @@ export function cambiosEnTest(base = "", cabeza = "") {
   if (salteados.length) afloja.push(`saltea, limita o comenta tests: ${salteados[0].slice(0, 80)}`);
   const [antes, despues] = [base, cabeza].map((t) => veces(sinComentados(t), RE_ASSERT));
   if (despues < antes) afloja.push(`tiene menos asserts que antes (${antes} → ${despues})`);
-  const cambiados = restar(asserts(base), asserts(cabeza));
-  const puestos = restar(asserts(cabeza), asserts(base));
+  const [viejos, nuevos] = [base, cabeza].map((t) => assertsDe(sinComentados(t)));
+  const cambiados = restar(viejos, nuevos);
+  const puestos = restar(nuevos, viejos);
   // Sobre lo mismo se perdió un assert de valor y quedó uno de presencia. Uno débil de un test nuevo no cuenta.
-  const deValor = (lista, s) => lista.filter((x) => sujeto(x) === s && !RE_ASSERT_DEBIL.test(x)).length;
-  const conPresencia = puestos.filter((a) => RE_ASSERT_DEBIL.test(a)).map(sujeto);
+  const deValor = (lista, s) => lista.filter((x) => sujeto(x) === s && !esDebil(x)).length;
+  const conPresencia = puestos.filter(esDebil).map(sujeto);
   if (conPresencia.some((s) => deValor(cambiados, s) > deValor(puestos, s)))
     afloja.push("cambia asserts de valor por asserts de presencia");
   return { afloja, cambiados };
@@ -918,6 +951,8 @@ const scriptsAutomaticos = (scripts = {}) =>
     const base = nombre.match(/^(?:pre|post)(.+)$/)?.[1];
     return base !== undefined && (EVENTOS_DE_CICLO.includes(base) || Object.hasOwn(scripts, base));
   });
+/** Los que corren CI y la compuerta: con otro comando, un test se saltea sin tocarlo. */
+const SCRIPTS_DE_VERIFICACION = ["e2e", "test", "typecheck"];
 const CAMPOS_DE_RESOLUCION = [
   "pnpm",
   "overrides",
@@ -944,6 +979,8 @@ export function revisarPaquete(base, cabeza, ruta) {
   const motivos = [];
   const scripts = scriptsAutomaticos(b.scripts ?? {});
   if (scripts.length) motivos.push(`${ruta} tiene scripts que corren solos al instalar: ${scripts.join(", ")}`);
+  const deVerificacion = SCRIPTS_DE_VERIFICACION.filter((n) => a.scripts?.[n] && a.scripts[n] !== b.scripts?.[n]);
+  if (deVerificacion.length) motivos.push(`${ruta} cambia scripts de verificación: ${deVerificacion.join(", ")}`);
   const campos = CAMPOS_DE_RESOLUCION.filter((c) => c in b && !igual(a[c], b[c]));
   if (campos.length) motivos.push(`${ruta} cambia campos de resolución: ${campos.join(", ")}`);
   for (const seccion of SECCIONES_DE_DEPENDENCIAS) {

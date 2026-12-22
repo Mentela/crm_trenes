@@ -41,7 +41,7 @@ Aplicar en los controles la regla de T1-373 (`docs/automatizacion.md`, «Qué se
   - **Decisiones de arquitectura:** no se toman solas. Se escribe un ADR `Propuesta` en `docs/adr/` y la tarea pasa a `bloqueada`. Los decide la sesión de revisión por delegación, salvo los que cambian los controles, los ADR 0002, 0006, 0007 y 0008 y los que reemplazan a otro: esos los decide Lorenzo.
   ```
 
-- **Lo que el script no puede ver** queda en manos de los revisores: credenciales; datos reales escritos en el código, en un `.md` o repartidos en archivos chicos; un host de producción (no hay una lista de hosts); los permisos de la base y lo destructivo en los `.sql`; un test aflojado sin tocar el assert (los casos de un `it.each`, un doble que devuelve lo que se espera); y que lo anotado sea verdad.
+- **Lo que el script no puede ver** queda en manos de los revisores: credenciales; datos reales escritos en el código, en un `.md`, en una imagen o repartidos en archivos chicos; un host de producción (no hay una lista de hosts); los permisos de la base y lo destructivo en los `.sql`; un test aflojado sin tocar el assert (los casos de un `it.each`, un doble que devuelve lo que se espera, un `tsconfig.json` que excluye archivos); y que lo anotado sea verdad.
 - **Falta en `.claude/workflows/construir-etapa.js`** (no autorizado acá): el prompt de quien implementa no pide la sección, y el de los revisores no pide controlarla. Sin ella la PR no se integra, así que falla del lado seguro.
 - **PR abiertas con la etiqueta `requiere-humano` de antes:** la etiqueta sigue frenando. La saca Lorenzo o la integra él.
 - `.github/CODEOWNERS` todavía lista identidad, auditoría y archivos. Hoy no tiene efecto, porque el repo no tiene rulesets; si se activan, hay que sacarlos de ahí.
@@ -70,3 +70,10 @@ Aplicar en los controles la regla de T1-373 (`docs/automatizacion.md`, «Qué se
   - **H. Tests** (`*.test.*` y `*.spec.*`, como el pre-commit): frenan un skip (también `ctx.skip()` y la opción `skip`), only, todo, fixme, fail o test comentado agregado, menos asserts en un archivo (los comparadores como `expect.any()` no cuentan), un assert de valor cambiado por uno de presencia sobre lo mismo, y borrar o renombrar un test. Un assert cambiado es sensible y la nota tiene que nombrar el archivo.
   - **I. Registros:** frenan los enlaces simbólicos y los nombres que se confunden con un registro.
   - **J.** Una fila nueva de `plan/revision-final.md` puede llevar `<algo>` entre backticks.
+- **Sexta ronda (2026-12-22).** Con test cada punto:
+  - Una tarea nueva de una PR de plan nace `pendiente`, `lista` o `bloqueada`: `hecha` habilitaría a las que dependen de ella sin construirla.
+  - `playwright.config.*` es de control, y frena cambiar o sacar los scripts `e2e`, `test` y `typecheck` que un paquete ya tenía.
+  - Un ADR habla de los controles también si nombra CI, el orquestador, los revisores o el «apta», o si dice que la sesión principal o la de revisión integra o aprueba, o que algo se integra a `desarrollo`. Por eso frena un ADR que solo suma un servicio a CI: también cambia un archivo de control.
+  - Un ADR reemplaza a otro solo si lo afirma: «no se modifica» no cuenta, ni el número de una migración.
+  - Datos: se suman `.txt`, `.xml`, `.tab`, `.pdf`, `.doc(x)`, `.mdb`, `.accdb` y los demás comprimidos. Una licencia o un `robots.txt` nuevos también frenan.
+  - Tests: `todo: true` frena también en su propia línea; los asserts se comparan enteros aunque tengan un callback adentro; y las mismas reglas valen para los ayudantes `*.test-utils.*`, también al borrarlos.
