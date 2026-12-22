@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { sinAnimaciones } from "./animaciones.ts";
 import { ApiDeRedFalsa } from "./api-red-falsa.ts";
 import { type AltaDeSuceso, ApiDeSucesosFalsa, type DatosReservadosFalsos } from "./api-sucesos-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
@@ -176,6 +177,78 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   await resultado.getByRole("button", { name: "Cargar otro aviso" }).click();
   await expect(form.getByRole("combobox", { name: "Ramal" })).toHaveValue("c3");
   await expect(form.getByRole("textbox", { name: "Km" })).toHaveValue("");
+});
+
+const VERIFICACION = "/sucesos/altas-propias/verificacion";
+
+/**
+ * Carga el aviso mínimo y lo registra sin que haya respuesta (503): la pantalla no afirma que no se registró, ofrece
+ * «Verificar y reenviar» y el foco va al mensaje, que se lee por él y no se anuncia dos veces (T1-327; WCAG 2.4.3 y
+ * 4.1.3). Devuelve el botón.
+ */
+async function registrarSinRespuesta(page: Page) {
+  await page.goto("/modulos/sucesos/nuevo");
+  await cargarLoMinimo(page, "2026-11-30T08:15");
+  const form = formulario(page);
+  await form.getByRole("button", { name: "Registrar sin informar" }).click();
+  const mensaje = form.getByRole("region", { name: /^No se pudo confirmar si se registró\./ });
+  await expect(mensaje).toBeFocused();
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await accesibleYSinDesborde(page);
+  return mensaje.getByRole("button", { name: "Verificar y reenviar" });
+}
+
+/** El resultado, con el foco en su título, que lee el número del suceso (y lo demás de `describe`). */
+async function resultadoAnunciado(page: Page, descripcion: string) {
+  const resultado = page.getByRole("region", { name: "Suceso registrado" });
+  const encabezado = resultado.getByRole("heading", { name: "Suceso registrado" });
+  await expect(encabezado).toBeFocused();
+  await expect(encabezado).toHaveAccessibleDescription(descripcion);
+  await accesibleYSinDesborde(page);
+}
+
+test("REQ-SUC-001: el alta da 503 pero quedó guardada: «Verificar y reenviar» muestra el resultado sin registrar otra", async ({
+  page,
+}) => {
+  const { api } = await ingresarComo(page, "concesionario");
+  api.fallarLaProximaAlta("guardada");
+  const verificar = await registrarSinRespuesta(page);
+  expect(api.sucesos.size).toBe(1);
+
+  await verificar.click();
+  await resultadoAnunciado(
+    page,
+    "Número BEL-2026-0001 El alta anterior sí había llegado: no se volvió a enviar. Este es el suceso que quedó registrado.",
+  );
+
+  // Se verificó el mismo cuerpo que se envió y no hubo otro `POST /sucesos`.
+  expect(api.sucesos.size).toBe(1);
+  expect(api.escrituras.map((p) => p.ruta)).toEqual(["/sucesos"]);
+  const verificaciones = api.pedidos.filter((p) => p.ruta === VERIFICACION);
+  expect(verificaciones).toHaveLength(1);
+  expect(verificaciones[0]?.cuerpo).toMatchObject({ alta: api.escrituras[0]?.cuerpo });
+});
+
+test("REQ-SUC-001: el alta da 503 y no se guardó: «Verificar y reenviar» la registra una sola vez", async ({
+  page,
+}) => {
+  const { api } = await ingresarComo(page, "concesionario");
+  api.fallarLaProximaAlta("sin-guardar");
+  const verificar = await registrarSinRespuesta(page);
+  expect(api.sucesos.size).toBe(0);
+
+  await verificar.click();
+  // Sin la nota del alta anterior: esta es la que se reenvió.
+  await resultadoAnunciado(page, "Número BEL-2026-0001");
+
+  // Primero verificó y recién después reenvió, una vez y con el mismo cuerpo.
+  expect(api.sucesos.size).toBe(1);
+  expect(api.pedidos.filter((p) => p.metodo === "POST").map((p) => p.ruta)).toEqual([
+    "/sucesos",
+    VERIFICACION,
+    "/sucesos",
+  ]);
+  expect(api.escrituras[1]?.cuerpo).toEqual(api.escrituras[0]?.cuerpo);
 });
 
 /** Las 12:00 del 30/11/2026 en la hora oficial: la hora del navegador y la del servidor durante el journey. */
@@ -554,9 +627,12 @@ const RESERVADOS_DEL_SEGUNDO: DatosReservadosFalsos = {
 async function accesibleEnLosDosTemas(page: Page) {
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
+  // El cambio de tema pasa los colores con una transición: a mitad de camino axe mide un contraste que no es de ninguno.
+  await sinAnimaciones(page.locator("html"));
   await accesibleYSinDesborde(page);
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).not.toHaveAttribute("data-tema", "oscuro");
+  await sinAnimaciones(page.locator("html"));
   await accesibleYSinDesborde(page);
 }
 

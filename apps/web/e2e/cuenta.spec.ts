@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { sinAnimaciones } from "./animaciones.ts";
 import { conSesionIniciada } from "./oidc-falso.ts";
 
 // Menú de cuenta, tema de tres estados, avisos flotantes, barra de progreso y esqueletos (T0-35,
@@ -106,9 +107,13 @@ test.describe("menú de cuenta", () => {
       expect((cajaMenu?.y ?? 0) + (cajaMenu?.height ?? 0)).toBeLessThanOrEqual(cajaBoton?.y ?? 0);
       return;
     }
-    await page.keyboard.press("Control+b");
     const barra = page.getByRole("complementary", { name: "Barra lateral" });
     const boton = barra.getByRole("button", { name: /^Cuenta:/ });
+    // El atajo lo escucha el shell: recién con la barra montada. Y se mide con la barra ya quieta.
+    await expect(boton).toBeVisible();
+    await page.keyboard.press("Control+b");
+    await expect(barra.getByRole("button", { name: "Expandir barra lateral" })).toBeVisible();
+    await sinAnimaciones(barra);
     await boton.click();
     const caja = await page.locator(".menu-cuenta").boundingBox();
     const ancho = (await barra.boundingBox())?.width ?? 0;
@@ -129,6 +134,8 @@ test.describe("tema claro, oscuro o sistema", () => {
     await expect(html(page)).toHaveAttribute("data-tema", "oscuro");
     // Elegir un tema no cierra el menú: se ve el cambio.
     await expect(menu.getByRole("menuitemradio", { name: "Oscuro" })).toHaveAttribute("aria-checked", "true");
+    // El tema nuevo pasa los colores con una transición: axe mide recién al terminar.
+    await sinAnimaciones(html(page));
     await sinViolacionesDeAxe(page);
 
     await page.reload();
@@ -154,6 +161,8 @@ test.describe("tema claro, oscuro o sistema", () => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.reload();
     await expect(html(page)).toHaveAttribute("data-tema", "oscuro");
+    // El tema nuevo pasa los colores con una transición: axe mide recién al terminar.
+    await sinAnimaciones(html(page));
     await sinViolacionesDeAxe(page);
   });
 });
