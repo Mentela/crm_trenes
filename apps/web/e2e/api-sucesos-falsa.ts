@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Page, Route } from "@playwright/test";
-import { TITULO_DEL_400, validarAlta, validarLectura } from "./esquema-del-aviso-de-prueba.ts";
+import { TITULO_DEL_400, validarAlta, validarLectura, validarVerificacion } from "./esquema-del-aviso-de-prueba.ts";
 import { type PersonaDelAviso, revisarAlta } from "./once-datos-de-prueba.ts";
 
 // API de sucesos de prueba para los e2e: atiende `/api/sucesos*` dentro del navegador de Playwright (page.route), como
@@ -45,7 +46,19 @@ export type AltaDeSuceso = {
   accesoVehicular: boolean | null;
   otrosDatos: string | null;
   noAplica: { dato: string; fundamento: string }[];
+  // Lo que la API de prueba guarda sin mostrarlo: solo cuenta para reconocer un alta igual (`contenidoGuardado`).
+  subtipo?: string | null;
+  noConformidad?: string | null;
+  conTerceros?: boolean;
+  victimas?: { fatales: number; heridosGraves: number; heridosLeves: number };
+  marcas?: { incendio: boolean; derrame: boolean; danoAmbiental: boolean };
 };
+
+/**
+ * Cómo falla sin respuesta la próxima alta (`fallarLaProximaAlta`): un 503 después de guardarla (llegó y se perdió la
+ * respuesta) o sin guardarla.
+ */
+export type FallaDelAlta = "guardada" | "sin-guardar";
 
 export type SucesoFalso = {
   id: string;
@@ -124,6 +137,10 @@ type Normalizacion = { en: string; boletinDePrecaucion: string | null; fundament
 
 type Estado = SucesoFalso & {
   alta: AltaDeSuceso;
+  /** Cuándo se registró, con la hora del servidor (`ahora`). */
+  registradoEn: number;
+  /** Si la registró la persona de la sesión (`POST /sucesos`); lo que carga el test (`cargarSuceso`) es de otra. */
+  propia: boolean;
   /** La hora del suceso y la de conocimiento, en ISO UTC (como las devuelve la API). */
   horaSuceso: string;
   horaConocimiento: string;
@@ -138,6 +155,52 @@ const HORA_MS = 60 * 60 * 1000;
 const MINUTO_MS = 60 * 1000;
 const enIso = (ms: number) => new Date(ms).toISOString();
 const huellaDe = (texto: string) => createHash("sha256").update(texto).digest("hex");
+
+/** Lo que suma la API real al transcurrido de la verificación (`MARGEN_DE_LA_VERIFICACION_MS` de la aplicación). */
+const MARGEN_DE_LA_VERIFICACION_MS = 2 * MINUTO_MS;
+
+const textoONulo = (v: string | null | undefined) => v?.trim() || null;
+const redondeado = (v: number | null | undefined, decimales: number) =>
+  typeof v === "number" ? Number(v.toFixed(decimales)) : null;
+const personaGuardada = (p: PersonaDelAviso | undefined) => ({
+  nombre: textoONulo(p?.nombre),
+  legajo: textoONulo(p?.legajo),
+});
+
+/**
+ * El contenido del alta como lo guarda la API real (`normalizar` y las columnas de `sucesos.sucesos`): los textos sin
+ * espacios de los bordes, el km a la milésima, los metros de vía al decímetro, las horas como instantes y los valores
+ * por omisión. Es lo que compara la verificación del alta propia (`buscarAltaPropia`).
+ */
+const contenidoGuardado = (a: AltaDeSuceso) => ({
+  linea: a.linea,
+  ramal: a.ramal,
+  km: redondeado(a.km, 3),
+  horaSuceso: Date.parse(a.horaSuceso ?? ""),
+  horaConocimiento: Date.parse(a.horaConocimiento ?? ""),
+  clase: a.clase,
+  categoria: a.categoria ?? null,
+  subtipo: textoONulo(a.subtipo),
+  gravedad: a.gravedad,
+  victimas: a.victimas ?? { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+  conTerceros: a.conTerceros ?? false,
+  noConformidad: a.noConformidad ?? null,
+  interrumpe: a.interrumpe,
+  afectaViaPrincipal: a.afectaViaPrincipal ?? null,
+  marcas: a.marcas ?? { incendio: false, derrame: false, danoAmbiental: false },
+  tren: textoONulo(a.tren),
+  locomotora: textoONulo(a.locomotora),
+  conductor: personaGuardada(a.conductor),
+  jefeTren: personaGuardada(a.jefeTren),
+  origen: textoONulo(a.origen),
+  destino: textoONulo(a.destino),
+  magnitud: a.magnitud ?? null,
+  danosViaM: redondeado(a.danosViaM, 1),
+  clima: textoONulo(a.clima),
+  accesoVehicular: a.accesoVehicular ?? null,
+  otrosDatos: textoONulo(a.otrosDatos),
+  noAplica: (a.noAplica ?? []).map((m) => ({ dato: m.dato, fundamento: m.fundamento.trim() })),
+});
 
 /** Los roles de realm del token (sin verificar la firma: eso lo hace la API real). */
 function rolesDe(autorizacion: string | null): string[] {
@@ -267,16 +330,27 @@ export class ApiDeSucesosFalsa {
   readonly lecturas: LecturaReservadaFalsa[] = [];
 
   /**
-   * Los pedidos que cambian datos (las altas y los pasos a informado); verificar las huellas y leer los datos
-   * reservados no cambian nada.
+   * Los pedidos que cambian datos (las altas y los pasos a informado); verificar las huellas o un alta propia y leer
+   * los datos reservados no cambian nada.
    */
   get escrituras() {
     return this.pedidos.filter(
       (p) =>
         p.metodo === "POST" &&
         !p.ruta.endsWith("/expediente/verificacion") &&
+        p.ruta !== "/sucesos/altas-propias/verificacion" &&
         !p.ruta.endsWith("/datos-reservados/lecturas"),
     );
+  }
+
+  private falla: FallaDelAlta | null = null;
+
+  /**
+   * La próxima alta (`POST /sucesos`) responde 503, como cuando se cae la API o la red en el medio: guardada (llegó,
+   * pero la respuesta se perdió) o sin guardar (T1-327). Vale para una sola; la siguiente responde como siempre.
+   */
+  fallarLaProximaAlta(falla: FallaDelAlta) {
+    this.falla = falla;
   }
 
   // --- Lo que carga el test (otras pantallas o la app de campo, que la web todavía no monta) ---------------------
@@ -334,7 +408,7 @@ export class ApiDeSucesosFalsa {
     const alta = validado.cuerpo as AltaDeSuceso;
     const revision = revisarAlta(alta);
     if (revision.estado !== 201) throw new Error(`La API real rechazaría el alta: ${revision.titulo}`);
-    return this.registrado(this.crear(alta, revision.datosFaltantes));
+    return this.registrado(this.crear(alta, revision.datosFaltantes, false));
   }
 
   /**
@@ -373,10 +447,13 @@ export class ApiDeSucesosFalsa {
     if (metodo === "POST" && verificacion) return this.verificar(route, decodeURIComponent(verificacion[1] ?? ""));
     // Técnico 10.2: la CNRT controla, no carga. Ningún rol de solo lectura escribe.
     if (metodo === "POST" && rolesDe(autorizacion).includes("cnrt")) {
-      return problema(route, 403, "Ningún rol permite escribir");
+      return problema(route, 403, "Acción no permitida");
     }
 
     if (metodo === "POST" && ruta === "/sucesos") return this.registrar(route, cuerpo);
+    if (metodo === "POST" && ruta === "/sucesos/altas-propias/verificacion") {
+      return this.verificarAltaPropia(route, cuerpo);
+    }
     const informar = ruta.match(/^\/sucesos\/([^/]+)\/informar$/);
     if (metodo === "POST" && informar) return this.informar(route, decodeURIComponent(informar[1] ?? ""));
     if (metodo !== "GET") return problema(route, 404, "No existe en la API de sucesos de prueba");
@@ -436,18 +513,42 @@ export class ApiDeSucesosFalsa {
    * lo no declarado son los de Fastify, y lo que la real rechaza es 400 con el mismo error.
    */
   private async registrar(route: Route, cuerpo: unknown) {
+    const falla = this.falla;
+    this.falla = null;
+    if (falla === "sin-guardar") return problema(route, 503, "Servicio no disponible");
     const validado = await validarAlta(cuerpo);
     if ("errores" in validado) return problema(route, 400, TITULO_DEL_400, { errores: validado.errores });
     const alta = validado.cuerpo as AltaDeSuceso;
     const revision = revisarAlta(alta);
     if (revision.estado !== 201)
       return problema(route, revision.estado, revision.titulo, { errores: revision.errores });
-    const suceso = this.crear(alta, revision.datosFaltantes);
+    const suceso = this.crear(alta, revision.datosFaltantes, true);
+    if (falla === "guardada") return problema(route, 503, "Servicio no disponible");
     return route.fulfill({ status: 201, json: this.registrado(suceso) });
   }
 
+  /**
+   * `POST /sucesos/altas-propias/verificacion` (T1-327; REQ-SUC-001; contrato 24.3.1): si un alta que falló sin
+   * respuesta quedó registrada, con la regla de `buscarAltaPropia`. Coinciden las que registró la persona de la sesión
+   * con todo el contenido (normalizado como al guardarlo) desde el primer envío, con el margen de la real; la más
+   * reciente primero, hasta cinco. Un cuerpo que el alta rechazaría (422) no pudo registrarse: lista vacía.
+   */
+  private async verificarAltaPropia(route: Route, cuerpo: unknown) {
+    const validado = await validarVerificacion(cuerpo);
+    if ("errores" in validado) return problema(route, 400, TITULO_DEL_400, { errores: validado.errores });
+    const alta = validado.cuerpo.alta as AltaDeSuceso;
+    if (revisarAlta(alta).estado !== 201) return route.fulfill({ json: { sucesos: [] } });
+    const contenido = contenidoGuardado(alta);
+    const desde = this.ahora() - validado.cuerpo.transcurridoMs - MARGEN_DE_LA_VERIFICACION_MS;
+    const sucesos = [...this.sucesos.values()]
+      .filter((s) => s.propia && s.registradoEn >= desde && isDeepStrictEqual(contenidoGuardado(s.alta), contenido))
+      .sort((a, b) => b.registradoEn - a.registradoEn)
+      .slice(0, 5);
+    return route.fulfill({ json: { sucesos: sucesos.map((s) => this.registrado(s)) } });
+  }
+
   /** El suceso nuevo, «registrado», con el número correlativo de su línea y el año del suceso. */
-  private crear(alta: AltaDeSuceso, datosFaltantes: string[]): Estado {
+  private crear(alta: AltaDeSuceso, datosFaltantes: string[], propia: boolean): Estado {
     const correlativo = this.sucesos.size + 1;
     const anio = (alta.horaSuceso ?? "").slice(0, 4);
     const horaSuceso = new Date(alta.horaSuceso ?? "").toISOString();
@@ -462,6 +563,8 @@ export class ApiDeSucesosFalsa {
       fueraDeLaConcesion: false,
       datosFaltantes,
       alta,
+      registradoEn: this.ahora(),
+      propia,
       horaSuceso,
       horaConocimiento: new Date(alta.horaConocimiento ?? "").toISOString(),
       inicioTrabajos: null,

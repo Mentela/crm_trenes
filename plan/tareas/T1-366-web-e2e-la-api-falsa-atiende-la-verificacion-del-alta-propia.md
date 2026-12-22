@@ -3,7 +3,7 @@ id: T1-366
 titulo: Web: la API falsa de los e2e atiende la verificación del alta propia y el journey del alta que falló sin respuesta
 etapa: 1
 modulo: apps/web
-estado: lista
+estado: hecha
 depende: [T1-327]
 requisitos: [REQ-SUC-001]
 requiere_humano: false
@@ -32,3 +32,9 @@ Seguimiento de la PR #391 ([T1-327](T1-327-sucesos-aviso-nuevo-alta-sin-confirma
 
 - Creada el 2026-12-21 por [T1-364](T1-364-plan-seguimientos-de-la-384-la-391-la-398-y-el-hook-de-merge.md).
 - Automática: solo agrega cobertura en `apps/web/e2e`, sin cambiar el producto. Si al tomarla la ruta tiene otro nombre en `desarrollo`, vale la que haya.
+- **Hecha el 2026-12-22 (agente, rama `tarea/T1-366`).** Plan seguido: (a) los casos de comparación con la ruta real y los dos e2e, en rojo; (b) la copia del esquema y la ruta en la API falsa; (c) `pnpm verificar` y los e2e.
+  - **API falsa.** `POST /sucesos/altas-propias/verificacion` aplica la regla de `buscarAltaPropia`: solo las altas que hizo la persona de la sesión (no las que carga el test con `cargarSuceso`), con todo el contenido normalizado como al guardarlo, dentro del transcurrido más el margen de 2 minutos. `fallarLaProximaAlta("guardada" | "sin-guardar")` simula el 503 de una sola alta. La verificación no cuenta en `escrituras`. El título del 403 de la CNRT pasa a ser el de la real («Acción no permitida»); ningún test lo miraba.
+  - **Comparación con la real** (`onceDatosDePrueba.test.ts`): además de los esquemas y los mismos 400, compara contra PostgreSQL qué altas encuentra cada una (contenido equivalente, un dato distinto, la ventana de tiempo, el 422 y el 403).
+  - **No replica** la validación de la clasificación (tampoco lo hacía el alta falsa) ni las correcciones posteriores de las personas del suceso: la web no tiene cómo hacerlas en los e2e.
+  - **Carreras de e2e que ya estaban.** Con la máquina cargada, `pnpm --filter @crm/web e2e` fallaba en `comandos`, `cuenta`, `shell` y en el REQ-SUC-024 de `sucesos`; los de `comandos`, `cuenta` y `sucesos` se reprodujeron en `desarrollo` sin este cambio. Causas: el atajo de teclado se apretaba antes de que el shell estuviera montado, y axe medía el contraste a mitad de la transición del tema. Se agregaron esperas por estado en la preparación (`abrir` y `pantallaLista` en `comandos.spec.ts`; `sinAnimaciones`, que pasa de `tactil.spec.ts` a `e2e/animaciones.ts`), sin cambiar títulos ni asserts existentes y sin esperas por tiempo.
+  - **Revisión:** la sesión no tenía subagentes, así que la revisión del diff la hizo el mismo agente con el rol de `revisor-codigo`; no hubo revisión independiente.

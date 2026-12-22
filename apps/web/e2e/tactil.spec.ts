@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { sinAnimaciones } from "./animaciones.ts";
 import { conSesionIniciada } from "./oidc-falso.ts";
 
 // Áreas táctiles (T0-19): en el teléfono, cada control base mide al menos 44 × 44 px (WCAG 2.2, 2.5.5 AAA; lo piden
@@ -50,26 +51,6 @@ async function todosTactiles(region: Locator, esperados: number) {
     .filter((m) => m.ancho < MINIMO_TACTIL || m.alto < MINIMO_TACTIL)
     .map((m) => `${m.control}: ${m.ancho.toFixed(2)} × ${m.alto.toFixed(2)}`);
   expect(chicos).toEqual([]);
-}
-
-/**
- * Espera a que terminen las animaciones de entrada de `region` y de lo que contiene antes de medir (T1-333): el aviso
- * flotante, el cajón del menú y el menú de cuenta entran desplazándose (`translate`), y una medida tomada a mitad de
- * camino dio 43,99 px en CI. Se elige esperar y no emular `reducedMotion: "reduce"` para medir lo que ve quien no
- * pidió menos movimiento. Las animaciones infinitas (giro del botón ocupado, esqueleto) no terminan: no se esperan.
- */
-async function sinAnimaciones(region: Locator) {
-  await region.evaluate((el) =>
-    Promise.all(
-      el
-        .getAnimations({ subtree: true })
-        .filter((animacion) =>
-          Number.isFinite(animacion.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY),
-        )
-        // Una animación cancelada (el elemento se fue) rechaza `finished`: ya no hay nada que esperar.
-        .map((animacion) => animacion.finished.catch(() => undefined)),
-    ),
-  );
 }
 
 /** Altos distintos que miden los elementos de un selector (uno solo si todos son iguales). */
