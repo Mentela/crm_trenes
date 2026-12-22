@@ -250,11 +250,15 @@ describe("efecto en el reloj", () => {
           sucesoId: id,
           destino: "cnrt",
           enviadaEn,
-          validacion: expect.objectContaining({
+          // El texto no va (contrato 24.3.1): solo que hay un fundamento reservado y dónde está.
+          validacion: {
+            id: expect.stringMatching(/^vdc_/),
             decision: "aprobada",
-            fundamento: FUNDAMENTO,
+            fundamento: { reservado: true, tabla: "sucesos.validaciones_de_comunicacion" },
+            cargoOcupado: "jefe_up@belgrano",
+            decididaPor: jefeActor,
             decididaEn: expect.any(String),
-          }),
+          },
         }),
       },
     ]);
@@ -732,6 +736,56 @@ describe("quién ve el fundamento de la validación", () => {
     await loVe(CNRT);
   });
 
+  it("REQ-SUC-006: la respuesta exacta por rol: quien no ve el fundamento recibe solo la decisión y la fecha, sin quién validó ni con qué cargo", async () => {
+    const decididaEn = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+    const completa = {
+      decision: "rechazada",
+      fundamento: FUNDAMENTO,
+      fundamentoReservado: false,
+      cargoOcupado: "jefe_up@belgrano",
+      decididaPor: `usuario:${caso.jefe.id}`,
+      decididaEn,
+    };
+    const reservada = {
+      decision: "rechazada",
+      fundamento: null,
+      fundamentoReservado: true,
+      cargoOcupado: null,
+      decididaPor: null,
+      decididaEn,
+    };
+    const delContratista: Usuario["alcance"] = {
+      empresas: ["emp-vde-contratista", EMPRESA],
+      lineas: ["belgrano"],
+      ramales: ["c3"],
+    };
+    const delOperador: Usuario["alcance"] = { empresas: [EMPRESA], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION };
+    const casos: [string, Usuario, object][] = [
+      ["quien validó", caso.jefe, completa],
+      [
+        "cargo en el ramal",
+        usuarioDe(EMPRESA, "u-1", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c3" }]),
+        completa,
+      ],
+      ["CNRT", CNRT, completa],
+      [
+        "cargo en otro ramal",
+        usuarioDe(EMPRESA, "u-2", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c14" }]),
+        reservada,
+      ],
+      ["cargo en otra línea", usuarioDe(EMPRESA, "u-3", [{ cargo: JEFE_DE_VIA, linea: "san-martin" }]), reservada],
+      ["sin cargo", usuarioDe(EMPRESA, "u-4"), reservada],
+      ["subcontratista", { ...subcontratistaDe("emp-vde-contratista", ["c3"]), alcance: delContratista }, reservada],
+      ["operador", { ...operadorDe("emp-vde-operador"), alcance: delOperador }, reservada],
+    ];
+    for (const [rol, usuario, esperada] of casos) {
+      const { validaciones, cuerpo } = await enCadaLectura(usuario);
+      for (const validacion of validaciones) expect(validacion, rol).toEqual(esperada);
+      if (esperada === reservada) expect(cuerpo, rol).not.toContain(caso.jefe.id);
+    }
+    expect(respuestaDeLaValidacion.comunicacion.validacion).toEqual(completa);
+  });
+
   it("REQ-SUC-006: fuera de alcance el suceso sigue sin verse, aunque el usuario ocupe un cargo o sea la CNRT", async () => {
     const deOtraEmpresa = usuarioDe("emp-vde-lectura-ajena", "u-vde-lectura-ajeno", [JEFE_UP_DE_BELGRANO]);
     const cnrtDeOtraLinea: Usuario = { ...CNRT, id: "u-cnrt-sm", alcance: { ...CNRT.alcance, lineas: ["san-martin"] } };
@@ -744,5 +798,59 @@ describe("quién ve el fundamento de la validación", () => {
       const { comunicaciones } = await ok(pedir(usuario, "GET", "/sucesos/comunicaciones?limite=200"));
       expect(comunicaciones.map((c: Leida) => c.id)).not.toContain(caso.cnrt.id);
     }
+  });
+});
+
+describe("el fundamento fuera de la auditoría y de los eventos", () => {
+  // La exportación completa sin reservados (ADR 0015) lleva `auditoria.registro` entera: ahí no puede estar el texto.
+  it("REQ-SUC-006: tras validar y exportar, el fundamento no está en ninguna columna de ningún registro de auditoría ni del outbox; está en la tabla de validaciones", async () => {
+    // Un texto propio de este test, sin nada que JSON escape: se busca tal cual en cada fila.
+    const fundamento = "Texto reservado de prueba xq7719 sobre el acuse del servidor del destinatario";
+    const caso = await aValidar(EMPRESA_CONCESIONARIA);
+    for (const envio of [caso.concedente, caso.cnrt]) {
+      await ok(validar(caso.jefe, envio.id, "aprobada", fundamento), 201);
+    }
+    // Repetida (409), y los dos expedientes con reservados: el que lo lleva entero y el que lo reserva.
+    await ok(validar(caso.jefe, caso.cnrt.id, "aprobada", fundamento), 409);
+    for (const usuario of [caso.jefe, caso.registra]) {
+      const conRol: Usuario = { ...usuario, roles: ["concesionario", "datos_reservados"] };
+      await ok(
+        pedir(conRol, "POST", `/sucesos/${caso.id}/exportacion`, {
+          autoridad: "JST",
+          motivo: "Nota NO-2026-3",
+          incluirReservados: true,
+          formato: "json",
+        }),
+      );
+    }
+
+    // `entorno.db` es la credencial dueña: ve todas las filas y columnas, sin filtro.
+    const { rows: registros } = await sql<{ recurso: string; accion: string; fila: string }>`
+      select recurso, accion, to_jsonb(r)::text as fila from auditoria.registro r order by secuencia`.execute(
+      entorno.db,
+    );
+    const { rows: publicados } = await sql<{ fila: string }>`
+      select to_jsonb(o)::text as fila from eventos.outbox o where datos->>'sucesoId' = ${caso.id}`.execute(entorno.db);
+    const acciones = (recurso: string) => registros.filter((r) => r.recurso === recurso).map((r) => r.accion);
+    // Están los registros que se revisan: la decisión de cada envío, la del reloj y las dos exportaciones.
+    for (const { id } of [caso.concedente, caso.cnrt]) {
+      expect(acciones(`sucesos.comunicacion/${id}`)).toEqual(["enviar", "validar"]);
+    }
+    expect((await auditoriaDelReloj(caso.id)).map((a) => a.accion)).toEqual(["validar"]);
+    expect(acciones(`sucesos.suceso/${caso.id}`).filter((a) => a === "exportar")).toHaveLength(2);
+    expect(publicados.length).toBeGreaterThan(0);
+    // Ni el texto ni su huella simple, como en `aplicacion/personas.ts`.
+    const huella = createHash("sha256").update(fundamento).digest("hex");
+    for (const { fila } of [...registros, ...publicados]) {
+      expect(fila).not.toContain("xq7719");
+      expect(fila).not.toContain(huella);
+    }
+
+    // El registro alcanza para encontrarlo donde está.
+    const { rows } = await sql<{ fundamento: string }>`
+      select v.fundamento from sucesos.validaciones_de_comunicacion v
+        join auditoria.registro r on r.despues->'validacion'->>'id' = v.id
+       where r.recurso = ${`sucesos.comunicacion/${caso.cnrt.id}`} and r.accion = 'validar'`.execute(entorno.db);
+    expect(rows).toEqual([{ fundamento }]);
   });
 });

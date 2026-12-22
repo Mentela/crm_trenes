@@ -114,14 +114,21 @@ export type ValidacionDeEnvioVisible = {
   fundamento: string | null;
   /** Hay un fundamento escrito y no se muestra. Toda decisión lo tiene: null nunca quiere decir que falte. */
   fundamentoReservado: boolean;
-  /** El cargo de Jefe de UP con el que decidió, como lo ocupaba (ADR 0013). */
-  cargoOcupado: string;
-  decididaPor: string;
+  /** El cargo de Jefe de UP con el que decidió, como lo ocupaba (ADR 0013). Null si no se le muestra el fundamento. */
+  cargoOcupado: string | null;
+  /** Null si no se le muestra el fundamento: la regla solo habilita la decisión y la fecha. */
+  decididaPor: string | null;
   decididaEn: string;
 };
 
 /** La decisión como está guardada, con su fundamento: no sale del caso de uso sin pasar por `validacionVisible`. */
-type ValidacionGuardada = Omit<ValidacionDeEnvioVisible, "fundamento" | "fundamentoReservado"> & { fundamento: string };
+type ValidacionGuardada = {
+  decision: DecisionSobreElEnvio;
+  fundamento: string;
+  cargoOcupado: string;
+  decididaPor: string;
+  decididaEn: string;
+};
 
 /** Aprobar o rechazar un envío a validar, con su fundamento. */
 export type NuevaValidacionDeEnvio = { decision: DecisionSobreElEnvio; fundamento: string };
@@ -336,7 +343,10 @@ async function algunEnvioRechazado(trx: Trx, sucesoId: string): Promise<boolean>
   return rechazo !== undefined;
 }
 
-/** La decisión como la ve el usuario: el fundamento, solo si le corresponde (contrato 24.3.1; `veElFundamento`). */
+/**
+ * La decisión como la ve el usuario (contrato 24.3.1; `veElFundamento`): entera, o solo la decisión y la fecha, sin el
+ * fundamento, ni quién decidió, ni con qué cargo.
+ */
 function validacionVisible(
   usuario: Usuario,
   f: FilaDeComunicacion,
@@ -344,8 +354,15 @@ function validacionVisible(
 ): ValidacionDeEnvioVisible | null {
   if (!guardada) return null;
   const suceso = { empresa: f.empresa_id, linea: f.linea, ramal: f.ramal };
-  const loVe = veElFundamento(actorDe(usuario), usuario, guardada, suceso);
-  return { ...guardada, fundamento: loVe ? guardada.fundamento : null, fundamentoReservado: !loVe };
+  if (veElFundamento(actorDe(usuario), usuario, guardada, suceso)) return { ...guardada, fundamentoReservado: false };
+  return {
+    decision: guardada.decision,
+    fundamento: null,
+    fundamentoReservado: true,
+    cargoOcupado: null,
+    decididaPor: null,
+    decididaEn: guardada.decididaEn,
+  };
 }
 
 /** Las filas como las ve el usuario, cada una con sus constancias y su validación. */
@@ -1092,11 +1109,12 @@ export async function validarEnvio(
     }
 
     const ahora = ahoraDe(deps);
+    const validacionId = nuevoId("vdc");
     await sinDuplicado(
       trx
         .insertInto("sucesos.validaciones_de_comunicacion")
         .values({
-          id: nuevoId("vdc"),
+          id: validacionId,
           suceso_id: sucesoId,
           comunicacion_id: comunicacionId,
           decision: entrada.decision,
@@ -1122,8 +1140,6 @@ export async function validarEnvio(
     const decidida = envios.find((e) => e.visible.id === comunicacionId)?.visible;
     if (!decidida?.validacion || !decidida.destino) throw noEncontrado(COMUNICACION, comunicacionId);
     const { validacion, destino } = decidida;
-    // La auditoría guarda la decisión entera, con su fundamento; qué vio quien decidió no es parte de ella.
-    const { fundamentoReservado: _, ...auditada } = { ...validacion, fundamento };
     const resultado = cumplimientoTrasLaValidacion(
       envios.flatMap(({ visible: e }) =>
         e.destino && e.enviadaEn
@@ -1146,7 +1162,22 @@ export async function validarEnvio(
       accion: "validar",
       recurso: recursoDeLaComunicacion(comunicacionId),
       antes: { comunicacionId, sucesoId, validacion: null },
-      despues: { comunicacionId, sucesoId, destino, enviadaEn: decidida.enviadaEn, validacion: auditada },
+      despues: {
+        comunicacionId,
+        sucesoId,
+        destino,
+        enviadaEn: decidida.enviadaEn,
+        // Contrato 24.3.1: ni el texto del fundamento ni su huella (como en `personas.ts`), porque la exportación
+        // completa lleva la auditoría también sin los reservados (ADR 0015). Está en la tabla, que es inalterable.
+        validacion: {
+          id: validacionId,
+          decision: entrada.decision,
+          fundamento: { reservado: true, tabla: "sucesos.validaciones_de_comunicacion" },
+          cargoOcupado,
+          decididaPor: actor,
+          decididaEn: iso(ahora),
+        },
+      },
     });
     if (cumplimiento && reloj.a_validar_en) {
       await trx

@@ -703,7 +703,8 @@ export type EventoConstanciaDeComunicacionAsociada = Evento<
  * `sucesos.comunicacion-validada` (T1-358; REQ-SUC-006; contrato 24.3.1): otro usuario, con el cargo de Jefe de UP,
  * aprobó o rechazó la hora declarada de un envío retroactivo «a validar» a un destino. Aprobado cada
  * destino, el reloj cumple (`cumplidoEn`) a la hora declarada; con uno rechazado, a la del registro y fuera de plazo,
- * sin esperar al otro; si no, sigue a validar (`aValidarEn`). Sin el fundamento (texto libre) ni quién decidió: están en la auditoría.
+ * sin esperar al otro; si no, sigue a validar (`aValidarEn`). Sin el fundamento
+ * (reservado: está solo en `validaciones_de_comunicacion`) ni quién decidió (en esa tabla y en la auditoría).
  */
 export type DatosComunicacionValidada = Recurso & {
   comunicacionId: string;

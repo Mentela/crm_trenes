@@ -154,8 +154,11 @@ const propiedadesDeLaComunicacion = {
         type: "boolean",
         description: "True si hay un fundamento y no se muestra a quien lee: toda decisión tiene el suyo",
       },
-      cargoOcupado: { type: "string", description: "El cargo con el que decidió, como lo ocupaba" },
-      decididaPor: { type: "string" },
+      cargoOcupado: {
+        ...textoONulo,
+        description: "El cargo con el que decidió, como lo ocupaba; null con `fundamentoReservado` en true",
+      },
+      decididaPor: { ...textoONulo, description: "Quién decidió; null con `fundamentoReservado` en true" },
       decididaEn: { type: "string" },
     },
   },
