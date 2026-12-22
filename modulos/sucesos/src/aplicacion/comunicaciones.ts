@@ -1168,15 +1168,9 @@ export async function validarEnvio(
         destino,
         enviadaEn: decidida.enviadaEn,
         // Contrato 24.3.1: ni el texto del fundamento ni su huella (como en `personas.ts`), porque la exportación
-        // completa lleva la auditoría también sin los reservados (ADR 0015). Está en la tabla, que es inalterable.
-        validacion: {
-          id: validacionId,
-          decision: entrada.decision,
-          fundamento: { reservado: true, tabla: "sucesos.validaciones_de_comunicacion" },
-          cargoOcupado,
-          decididaPor: actor,
-          decididaEn: iso(ahora),
-        },
+        // completa lleva la auditoría también sin los reservados (ADR 0015). Tampoco el cargo ni quién decidió (Ley
+        // 25.326, art. 4). Están en `validaciones_de_comunicacion`, por el id. El `actor` del registro es de la cadena.
+        validacion: { id: validacionId, decision: entrada.decision },
       },
     });
     if (cumplimiento && reloj.a_validar_en) {

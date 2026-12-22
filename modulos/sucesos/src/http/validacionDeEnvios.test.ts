@@ -250,16 +250,22 @@ describe("efecto en el reloj", () => {
           sucesoId: id,
           destino: "cnrt",
           enviadaEn,
-          // El texto no va (contrato 24.3.1): solo que hay un fundamento reservado y dónde está.
-          validacion: {
-            id: expect.stringMatching(/^vdc_/),
-            decision: "aprobada",
-            fundamento: { reservado: true, tabla: "sucesos.validaciones_de_comunicacion" },
-            cargoOcupado: "jefe_up@belgrano",
-            decididaPor: jefeActor,
-            decididaEn: expect.any(String),
-          },
+          // Ni el texto, ni quién decidió, ni su cargo: el id lleva a la tabla (Ley 25.326, art. 4).
+          validacion: { id: expect.stringMatching(/^vdc_/), decision: "aprobada" },
         }),
+      },
+    ]);
+    // Lo que la auditoría ya no repite está en la tabla, por el id que guarda.
+    const auditada = rows[0]?.despues as { validacion: { id: string } };
+    const { rows: enLaTabla } = await sql`
+      select fundamento, cargo_ocupado, decidida_por, decidida_en from sucesos.validaciones_de_comunicacion
+       where id = ${auditada.validacion.id}`.execute(entorno.db);
+    expect(enLaTabla).toEqual([
+      {
+        fundamento: FUNDAMENTO,
+        cargo_ocupado: "jefe_up@belgrano",
+        decidida_por: jefeActor,
+        decidida_en: expect.any(Date),
       },
     ]);
     expect(await auditoriaDelReloj(id)).toEqual([
