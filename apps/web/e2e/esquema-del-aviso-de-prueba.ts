@@ -59,9 +59,9 @@ const victimas = {
   additionalProperties: false,
   description: "Cantidades, nunca identidades (SO-001 III.1.3)",
   properties: {
-    fatales: { type: "integer", minimum: 0 },
-    heridosGraves: { type: "integer", minimum: 0 },
-    heridosLeves: { type: "integer", minimum: 0 },
+    fatales: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+    heridosGraves: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+    heridosLeves: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
   },
 } as const;
 
@@ -131,7 +131,7 @@ export const ESQUEMA_DEL_ALTA = {
   properties: {
     linea: codigo,
     ramal: { type: ["string", "null"], pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 },
-    km: { type: ["number", "null"] },
+    km: { type: ["number", "null"], maximum: 999_999.999 },
     horaSuceso: { ...instante, type: ["string", "null"] },
     horaConocimiento: { ...instante, type: ["string", "null"], description: "Cuándo lo supo el centro de control" },
     clase: { type: "string", enum: ["accidente", "incidente"] },
@@ -151,7 +151,12 @@ export const ESQUEMA_DEL_ALTA = {
     origen: textoONulo(200),
     destino: textoONulo(200),
     magnitud,
-    danosViaM: { type: ["number", "null"], minimum: 0, description: "Metros de vía dañada (dato 8)" },
+    danosViaM: {
+      type: ["number", "null"],
+      minimum: 0,
+      maximum: 99_999_999.9,
+      description: "Metros de vía dañada (dato 8)",
+    },
     clima: textoONulo(200),
     accesoVehicular: booleanoONulo,
     otrosDatos: textoONulo(4000),

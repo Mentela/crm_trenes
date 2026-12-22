@@ -268,7 +268,15 @@ function faltasDelDominio(errores: readonly ErrorDeCampo[], faltas: Faltas, aCam
   }
 }
 
-const KM_VALIDO = (km: number) => Number.isFinite(km) && km >= 0 && km < 1e6;
+/**
+ * Los topes del esquema `datosDeSuceso` (`http/esquemasDeSucesos.ts`), que son lo que entra en las columnas de
+ * `0002-suceso.sql`: la pantalla rechaza antes de enviar lo que la API rechazaría con un 400 (T1-327).
+ */
+const KM_MAXIMO = 999_999.999; // numeric(9, 3)
+const DANOS_VIA_M_MAXIMO = 99_999_999.9; // numeric(9, 1)
+const CANTIDAD_MAXIMA = 2_147_483_647; // integer
+
+const KM_VALIDO = (km: number) => Number.isFinite(km) && km >= 0 && km <= KM_MAXIMO;
 
 /**
  * Las faltas del formulario antes de enviar: la hora, el ramal y el km que exige el alta (REQ-SUC-001), la
@@ -280,7 +288,7 @@ export function validarAviso(f: Formulario, { informar }: { informar: boolean })
   if (!f.linea) faltas.linea = "Elegí la línea.";
   if (!f.ramal) faltas.ramal = "Elegí el ramal.";
   if (f.km.trim() !== "" && !KM_VALIDO(leerNumero(f.km))) {
-    faltas.km = "El km es un número desde cero, con coma decimal, como 12,400.";
+    faltas.km = "El km es un número desde cero y hasta 999.999,999, con coma decimal, como 12,400.";
   }
   if (f.horaSuceso.trim() === "") faltas.horaSuceso = "Indicá la fecha y hora del suceso.";
   if (f.horaConocimiento.trim() === "") {
@@ -301,7 +309,9 @@ export function validarAviso(f: Formulario, { informar }: { informar: boolean })
   if (!f.clase) faltas.clase = "Elegí si es un accidente o un incidente.";
   if (!f.gravedad) faltas.gravedad = "Elegí la gravedad.";
   for (const campo of ["fatales", "heridosGraves", "heridosLeves"] as const) {
-    if (Number.isNaN(leerCantidad(f[campo]))) faltas[campo] = "Una cantidad de personas: un entero desde cero.";
+    const n = leerCantidad(f[campo]);
+    if (Number.isNaN(n)) faltas[campo] = "Una cantidad de personas: un entero desde cero.";
+    else if (n > CANTIDAD_MAXIMA) faltas[campo] = "Una cantidad de personas: hasta 2.147.483.647.";
   }
   if (f.clase && f.gravedad) {
     faltasDelDominio(
@@ -318,8 +328,10 @@ export function validarAviso(f: Formulario, { informar }: { informar: boolean })
   } else if (f.clase === "accidente" && !f.categoria) {
     faltas.categoria = "Elegí el tipo de accidente (técnico 2.1.1.1).";
   }
-  if (f.danosViaM.trim() !== "" && !(leerNumero(f.danosViaM) >= 0)) {
-    faltas.danosViaM = "Metros de vía dañada: un número desde cero.";
+  if (f.danosViaM.trim() !== "") {
+    const metros = leerNumero(f.danosViaM);
+    if (!(metros >= 0)) faltas.danosViaM = "Metros de vía dañada: un número desde cero.";
+    else if (metros > DANOS_VIA_M_MAXIMO) faltas.danosViaM = "Metros de vía dañada: hasta 99.999.999,9.";
   }
 
   for (const marca of noAplicaDe(f)) {
