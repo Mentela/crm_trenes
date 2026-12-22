@@ -8,7 +8,14 @@ import { type CargoOcupado, SIN_RESTRICCION, type Usuario } from "@crm/identidad
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { validarEnvio } from "../aplicacion/comunicaciones.ts";
-import { CNRT, concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  operadorDe,
+  prepararEntorno,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
 import { crearRedEnMemoria, tramo } from "../redEnMemoria.test-utils.ts";
 
 let entorno: Entorno;
@@ -537,5 +544,143 @@ describe("una sola decisión, sobre lo que se puede validar", () => {
       400,
     );
     await sinDecidir(caso);
+  });
+});
+
+// Decisión de la sesión de revisión del 2026-12-22 (contrato 24.3.1).
+describe("quién ve el fundamento de la validación", () => {
+  const EMPRESA = "emp-vde-lectura";
+  let caso: Awaited<ReturnType<typeof aValidar>>;
+  let respuestaDeLaValidacion: { comunicacion: { validacion: unknown } };
+
+  beforeAll(async () => {
+    caso = await aValidar(EMPRESA);
+    respuestaDeLaValidacion = await ok(validar(caso.jefe, caso.cnrt.id, "rechazada"), 201);
+  });
+
+  type Leida = { id: string; validacion: Record<string, unknown> | null };
+
+  /** La validación del envío a la CNRT en las tres lecturas de la API, y el cuerpo entero de cada una. */
+  async function enCadaLectura(usuario: Usuario) {
+    const una = await ok(pedir(usuario, "GET", `/sucesos/comunicaciones/${caso.cnrt.id}`));
+    const delSuceso = await ok(pedir(usuario, "GET", `/sucesos/${caso.id}/comunicaciones`));
+    const listado = await ok(pedir(usuario, "GET", "/sucesos/comunicaciones?limite=200"));
+    const de = (lista: Leida[]) => lista.find((c) => c.id === caso.cnrt.id)?.validacion;
+    // El envío al Concedente no se decidió: sin validación no hay fundamento que reservar.
+    expect(delSuceso.enviadas.find((c: Leida) => c.id === caso.concedente.id)?.validacion).toBeNull();
+    return {
+      validaciones: [una.validacion, de(delSuceso.enviadas), de(listado.comunicaciones)],
+      cuerpo: JSON.stringify([una, delSuceso, listado]),
+    };
+  }
+
+  async function loVe(usuario: Usuario) {
+    const { validaciones } = await enCadaLectura(usuario);
+    for (const validacion of validaciones) {
+      expect(validacion).toMatchObject({
+        decision: "rechazada",
+        fundamento: FUNDAMENTO,
+        fundamentoReservado: false,
+        decididaEn: expect.any(String),
+      });
+    }
+  }
+
+  /** Ve la decisión y la fecha, y que hay un fundamento que no se le muestra; el texto no sale por ninguna ruta. */
+  async function noLoVe(usuario: Usuario) {
+    const { validaciones, cuerpo } = await enCadaLectura(usuario);
+    for (const validacion of validaciones) {
+      expect(validacion).toMatchObject({
+        decision: "rechazada",
+        fundamento: null,
+        fundamentoReservado: true,
+        decididaEn: expect.any(String),
+      });
+    }
+    expect(cuerpo).not.toContain(FUNDAMENTO);
+    for (const url of [`/sucesos/${caso.id}`, "/sucesos", "/sucesos/tablero", "/sucesos/exportacion?formato=json"]) {
+      const r = await pedir(usuario, "GET", url);
+      expect(r.statusCode, `${url}: ${r.body}`).toBe(200);
+      expect(r.body, url).not.toContain(FUNDAMENTO);
+    }
+    // El estado de situación es de la línea entera: quien ve un solo ramal, o es de otra empresa, recibe 404.
+    const corte = encodeURIComponent(new Date().toISOString());
+    const situacion = await pedir(usuario, "GET", `/sucesos/estado-de-situacion?linea=belgrano&corte=${corte}`);
+    expect(situacion.statusCode, situacion.body).toBe(usuario.empresa === EMPRESA ? 200 : 404);
+    expect(situacion.body).not.toContain(FUNDAMENTO);
+  }
+
+  const JEFE_DE_VIA = "jefe_via_y_obras" as const;
+
+  it("REQ-SUC-006: lo ve quien validó, en la respuesta de la validación y después, aunque ya no ocupe el cargo", async () => {
+    expect(respuestaDeLaValidacion.comunicacion.validacion).toMatchObject({
+      fundamento: FUNDAMENTO,
+      fundamentoReservado: false,
+    });
+    await loVe(caso.jefe);
+    await loVe({ ...caso.jefe, cargos: [] });
+  });
+
+  it("REQ-SUC-006: lo ve un usuario del concesionario con un cargo en la línea y el ramal del suceso", async () => {
+    await loVe(usuarioDe(EMPRESA, "u-vde-via-c3", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c3" }]));
+    await loVe(usuarioDe(EMPRESA, "u-vde-via-belgrano", [{ cargo: JEFE_DE_VIA, linea: "belgrano" }]));
+  });
+
+  it("REQ-SUC-006: no lo ve un usuario del concesionario con cargo en otro ramal", async () => {
+    await noLoVe(usuarioDe(EMPRESA, "u-vde-via-c14", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c14" }]));
+  });
+
+  it("REQ-SUC-006: no lo ve un usuario del concesionario con cargo en otra línea", async () => {
+    await noLoVe(usuarioDe(EMPRESA, "u-vde-via-sm", [{ cargo: JEFE_DE_VIA, linea: "san-martin" }]));
+  });
+
+  it("REQ-SUC-006: no lo ve un usuario del concesionario sin cargo, ni quien registró el envío", async () => {
+    await noLoVe(usuarioDe(EMPRESA, "u-vde-sin-cargo-lee"));
+    await noLoVe(caso.registra);
+    // El expediente para la autoridad sin los reservados tampoco lo lleva, y el manifiesto dice que se excluyó.
+    const expediente = await ok(
+      pedir(caso.registra, "POST", `/sucesos/${caso.id}/exportacion`, {
+        autoridad: "JST",
+        motivo: "Nota NO-2026-1",
+        formato: "json",
+      }),
+    );
+    expect(JSON.stringify(expediente.archivos)).not.toContain(FUNDAMENTO);
+    expect(expediente.manifiesto.excluidos.columnas).toContain("validaciones_de_comunicacion.fundamento");
+  });
+
+  it("REQ-SUC-006: no lo ve un subcontratista con el suceso en su alcance, ni aunque su token traiga un cargo", async () => {
+    const contratista: Usuario = {
+      ...subcontratistaDe("emp-vde-contratista", ["c3"]),
+      alcance: { empresas: ["emp-vde-contratista", EMPRESA], lineas: ["belgrano"], ramales: ["c3"] },
+    };
+    await noLoVe(contratista);
+    await noLoVe({ ...contratista, cargos: [JEFE_UP_DE_BELGRANO] });
+  });
+
+  it("REQ-SUC-006: no lo ve un operador con el suceso en su alcance", async () => {
+    await noLoVe({
+      ...operadorDe("emp-vde-operador"),
+      alcance: { empresas: [EMPRESA], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+      cargos: [{ cargo: "responsable_operador" }],
+    });
+  });
+
+  it("REQ-SUC-006: lo ve la CNRT, la autoridad a la que se informa el hecho relevante (rol cnrt)", async () => {
+    await loVe(CNRT);
+  });
+
+  it("REQ-SUC-006: fuera de alcance el suceso sigue sin verse, aunque el usuario ocupe un cargo o sea la CNRT", async () => {
+    const deOtraEmpresa = usuarioDe("emp-vde-lectura-ajena", "u-vde-lectura-ajeno", [JEFE_UP_DE_BELGRANO]);
+    const cnrtDeOtraLinea: Usuario = { ...CNRT, id: "u-cnrt-sm", alcance: { ...CNRT.alcance, lineas: ["san-martin"] } };
+    for (const usuario of [deOtraEmpresa, cnrtDeOtraLinea]) {
+      for (const url of [`/sucesos/comunicaciones/${caso.cnrt.id}`, `/sucesos/${caso.id}/comunicaciones`]) {
+        const r = await pedir(usuario, "GET", url);
+        expect(r.statusCode, r.body).toBe(404);
+        expect(r.body).not.toContain(FUNDAMENTO);
+      }
+      const { comunicaciones } = await ok(pedir(usuario, "GET", "/sucesos/comunicaciones?limite=200"));
+      expect(comunicaciones.map((c: Leida) => c.id)).not.toContain(caso.cnrt.id);
+    }
   });
 });

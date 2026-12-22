@@ -1,4 +1,5 @@
 // Reglas de la validación de un envío retroactivo «a validar» (T1-358; REQ-SUC-006; contrato 24.3.1).
+import type { CargoOcupado, Rol, Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,7 @@ import {
   exigirOtroValidador,
   horaValidaDelEnvio,
   validarFundamentoDeLaDecision,
+  veElFundamento,
 } from "./validacionDeEnvio.ts";
 
 const VENCE = new Date("2027-07-08T06:10:00-03:00");
@@ -125,5 +127,64 @@ describe("qué se valida y quién", () => {
     expect(validarFundamentoDeLaDecision("  El acuse trae la hora del servidor de correo.  ")).toBe(
       "El acuse trae la hora del servidor de correo.",
     );
+  });
+});
+
+describe("quién ve el fundamento de la decisión (contrato 24.3.1; decisión del 2026-12-22)", () => {
+  const SUCESO = { empresa: "concesionaria", linea: "belgrano", ramal: "c3" };
+  const VALIDACION = { decididaPor: "usuario:u-jefe" };
+  const quien = (rol: Rol, cargos: CargoOcupado[] = [], cambios: Partial<Usuario> = {}): Usuario => ({
+    id: "u-otro",
+    nombre: "Otro",
+    empresa: "concesionaria",
+    roles: [rol],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: ["c3"] },
+    cargos,
+    ...cambios,
+  });
+  const ve = (usuario: Usuario) => veElFundamento(`usuario:${usuario.id}`, usuario, VALIDACION, SUCESO);
+
+  it.each<[string, Usuario]>([
+    ["quien validó, aunque ya no ocupe el cargo", quien("concesionario", [], { id: "u-jefe" })],
+    [
+      "el concesionario con un cargo en el ramal",
+      quien("concesionario", [{ cargo: "referente_so", linea: "belgrano", ramal: "c3" }]),
+    ],
+    [
+      "el concesionario con un cargo en toda la línea",
+      quien("concesionario", [{ cargo: "jefe_via_y_obras", linea: "belgrano" }]),
+    ],
+    [
+      "el concesionario con un cargo en toda la concesión",
+      quien("concesionario", [{ cargo: "responsable_concesionario" }]),
+    ],
+    ["la CNRT", quien("cnrt", [], { empresa: "cnrt" })],
+  ])("REQ-SUC-006: lo ve %s", (_, usuario) => {
+    expect(ve(usuario)).toBe(true);
+  });
+
+  const JEFE_UP: CargoOcupado = { cargo: "jefe_up", linea: "belgrano" };
+  it.each<[string, Usuario]>([
+    ["el concesionario sin cargo", quien("concesionario")],
+    [
+      "el concesionario con cargo en otro ramal",
+      quien("concesionario", [{ ...JEFE_UP, linea: "belgrano", ramal: "c14" }]),
+    ],
+    ["el concesionario con cargo en otra línea", quien("concesionario", [{ cargo: "jefe_up", linea: "san-martin" }])],
+    ["el concesionario con el cargo del operador", quien("concesionario", [{ cargo: "responsable_operador" }])],
+    ["el concesionario de otra empresa", quien("concesionario", [JEFE_UP], { empresa: "otra" })],
+    [
+      "el concesionario que combina otro rol",
+      quien("concesionario", [JEFE_UP], { roles: ["concesionario", "operador"] }),
+    ],
+    [
+      "el rol de datos reservados sin cargo",
+      quien("concesionario", [], { roles: ["concesionario", "datos_reservados"] }),
+    ],
+    ["un subcontratista, aunque traiga un cargo", quien("subcontratista", [JEFE_UP])],
+    ["un operador, aunque traiga su cargo", quien("operador", [{ cargo: "responsable_operador" }, JEFE_UP])],
+    ["la CNRT combinada con un subcontratista", quien("cnrt", [], { roles: ["cnrt", "subcontratista"] })],
+  ])("REQ-SUC-006: no lo ve %s", (_, usuario) => {
+    expect(ve(usuario)).toBe(false);
   });
 });

@@ -20,7 +20,8 @@
 // T1-358 (contrato 24.3.1; anexo IV 5.5): el envío «a validar» lo aprueba o lo rechaza otro usuario con el cargo de
 // Jefe de UP (`validarEnvio`; reglas en `dominio/validacionDeEnvio.ts`, tabla en 0030). El reloj cumple recién con la
 // aprobación de cada destino, a la hora declarada; con uno rechazado queda fuera de plazo, a la del registro, sin esperar
-// al otro. Lo validado no cambia.
+// al otro. Lo validado no cambia. El fundamento de la decisión no lo ve todo el que ve el suceso: `visibles`, por donde
+// pasa toda comunicación que sale, lo reserva según `veElFundamento` (decisión del 2026-12-22).
 //
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso (por su id, o el de la comunicación) y
 // llama `exigir`; el listado filtra el alcance en la consulta con `filtroDeAlcance`. Lo que no se ve responde 404.
@@ -61,6 +62,7 @@ import {
   exigirEnvioValidable,
   exigirOtroValidador,
   validarFundamentoDeLaDecision,
+  veElFundamento,
 } from "../dominio/validacionDeEnvio.ts";
 import { datosReservados, textoConDatosReservados } from "./avisos.ts";
 import {
@@ -108,12 +110,18 @@ export type ConstanciaVisible = {
 /** Lo que otro usuario decidió sobre la hora declarada de un envío retroactivo a validar (0030, T1-358). */
 export type ValidacionDeEnvioVisible = {
   decision: DecisionSobreElEnvio;
-  fundamento: string;
+  /** Null si no se le muestra a quien lee: lo dice `fundamentoReservado` (contrato 24.3.1; `veElFundamento`). */
+  fundamento: string | null;
+  /** Hay un fundamento escrito y no se muestra. Toda decisión lo tiene: null nunca quiere decir que falte. */
+  fundamentoReservado: boolean;
   /** El cargo de Jefe de UP con el que decidió, como lo ocupaba (ADR 0013). */
   cargoOcupado: string;
   decididaPor: string;
   decididaEn: string;
 };
+
+/** La decisión como está guardada, con su fundamento: no sale del caso de uso sin pasar por `validacionVisible`. */
+type ValidacionGuardada = Omit<ValidacionDeEnvioVisible, "fundamento" | "fundamentoReservado"> & { fundamento: string };
 
 /** Aprobar o rechazar un envío a validar, con su fundamento. */
 export type NuevaValidacionDeEnvio = { decision: DecisionSobreElEnvio; fundamento: string };
@@ -218,7 +226,12 @@ export type FiltroDeComunicaciones = {
 const consultaDeComunicaciones = (db: Db | Trx) =>
   db
     .selectFrom("sucesos.comunicaciones_del_suceso as c")
+    // La empresa, la línea y el ramal del suceso deciden quién ve el fundamento de una validación.
+    .innerJoin("sucesos.sucesos as s", "s.id", "c.suceso_id")
     .select([
+      "s.empresa_id",
+      "s.linea",
+      "s.ramal",
       "c.id",
       "c.suceso_id",
       "c.tipo",
@@ -290,7 +303,7 @@ async function constanciasDe(
 async function validacionesDe(
   db: Db | Trx,
   comunicaciones: readonly string[],
-): Promise<Map<string, ValidacionDeEnvioVisible>> {
+): Promise<Map<string, ValidacionGuardada>> {
   if (comunicaciones.length === 0) return new Map();
   const filas = await db
     .selectFrom("sucesos.validaciones_de_comunicacion")
@@ -323,14 +336,26 @@ async function algunEnvioRechazado(trx: Trx, sucesoId: string): Promise<boolean>
   return rechazo !== undefined;
 }
 
-/** Las filas como se ven, cada una con sus constancias y su validación. */
-async function visibles<F extends FilaDeComunicacion>(db: Db | Trx, filas: readonly F[]) {
+/** La decisión como la ve el usuario: el fundamento, solo si le corresponde (contrato 24.3.1; `veElFundamento`). */
+function validacionVisible(
+  usuario: Usuario,
+  f: FilaDeComunicacion,
+  guardada: ValidacionGuardada | undefined,
+): ValidacionDeEnvioVisible | null {
+  if (!guardada) return null;
+  const suceso = { empresa: f.empresa_id, linea: f.linea, ramal: f.ramal };
+  const loVe = veElFundamento(actorDe(usuario), usuario, guardada, suceso);
+  return { ...guardada, fundamento: loVe ? guardada.fundamento : null, fundamentoReservado: !loVe };
+}
+
+/** Las filas como las ve el usuario, cada una con sus constancias y su validación. */
+async function visibles<F extends FilaDeComunicacion>(db: Db | Trx, usuario: Usuario, filas: readonly F[]) {
   const ids = filas.map((f) => f.id);
   const constancias = await constanciasDe(db, ids);
   const validaciones = await validacionesDe(db, ids);
   return filas.map((f) => ({
     fila: f,
-    visible: comunicacionDe(f, constancias.get(f.id) ?? [], validaciones.get(f.id) ?? null),
+    visible: comunicacionDe(f, constancias.get(f.id) ?? [], validacionVisible(usuario, f, validaciones.get(f.id))),
   }));
 }
 
@@ -428,6 +453,7 @@ export async function comunicacionesDelSuceso(
   const enviadas = (
     await visibles(
       deps.db,
+      usuario,
       await consultaDeComunicaciones(deps.db)
         .where("c.suceso_id", "=", sucesoId)
         .orderBy("c.registrado_en")
@@ -465,7 +491,7 @@ export async function leerComunicacion(
     .executeTakeFirst();
   if (!fila) throw noEncontrado(COMUNICACION, comunicacionId);
   await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: COMUNICACION, id: comunicacionId });
-  const [leida] = await visibles(deps.db, [fila]);
+  const [leida] = await visibles(deps.db, usuario, [fila]);
   if (!leida) throw noEncontrado(COMUNICACION, comunicacionId);
   return { ...leida.visible, texto: fila.texto };
 }
@@ -478,8 +504,7 @@ export async function listarComunicaciones(
 ): Promise<{ comunicaciones: ComunicacionListada[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeComunicaciones(deps.db)
-    .innerJoin("sucesos.sucesos as s", "s.id", "c.suceso_id")
-    .select(["s.numero", "s.linea", "s.ramal"])
+    .select("s.numero")
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .orderBy("c.id")
     .limit(limite + 1);
@@ -490,7 +515,7 @@ export async function listarComunicaciones(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    comunicaciones: (await visibles(deps.db, pagina)).map(({ fila: f, visible }) => ({
+    comunicaciones: (await visibles(deps.db, usuario, pagina)).map(({ fila: f, visible }) => ({
       ...visible,
       numero: f.numero,
       linea: f.linea,
@@ -758,7 +783,7 @@ export async function enviarComunicacion(
       }
     }
     const filas = await consultaDeComunicaciones(trx).where("c.id", "in", ids).orderBy("c.id").execute();
-    const guardadas = await visibles(trx, filas);
+    const guardadas = await visibles(trx, usuario, filas);
     const enviadas = envios.map((e) => {
       const guardada = guardadas.find((g) => g.fila.destino === e.destino);
       if (!guardada) throw new Error(`Falta la comunicación guardada a ${e.destino}`);
@@ -950,7 +975,7 @@ export async function asociarConstancia(
         movido: false,
       };
     }
-    const [asociada] = await visibles(trx, [fila]);
+    const [asociada] = await visibles(trx, usuario, [fila]);
     if (!asociada) throw noEncontrado(COMUNICACION, comunicacionId);
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.constanciaDeComunicacionAsociada,
@@ -1047,7 +1072,8 @@ export async function validarEnvio(
       );
     }
     const fundamento = validarFundamentoDeLaDecision(entrada.fundamento);
-    // Ley 25.326 y SO-001 IV.3.1.4: el fundamento lo lee todo el que ve el suceso, así que no lleva sus datos reservados.
+    // Ley 25.326 y SO-001 IV.3.1.4: el fundamento lo leen usuarios sin el rol de datos reservados (los cargos del
+    // concesionario y la CNRT, `veElFundamento`), así que no lleva los datos reservados del suceso.
     if (
       contieneDatosReservadosEnLaComunicacion(
         fundamento,
@@ -1087,6 +1113,7 @@ export async function validarEnvio(
     const vence = new Date(reloj.vence);
     const envios = await visibles(
       trx,
+      usuario,
       await consultaDeComunicaciones(trx)
         .where("c.suceso_id", "=", sucesoId)
         .where("c.tipo", "=", "hecho_relevante")
@@ -1095,6 +1122,8 @@ export async function validarEnvio(
     const decidida = envios.find((e) => e.visible.id === comunicacionId)?.visible;
     if (!decidida?.validacion || !decidida.destino) throw noEncontrado(COMUNICACION, comunicacionId);
     const { validacion, destino } = decidida;
+    // La auditoría guarda la decisión entera, con su fundamento; qué vio quien decidió no es parte de ella.
+    const { fundamentoReservado: _, ...auditada } = { ...validacion, fundamento };
     const resultado = cumplimientoTrasLaValidacion(
       envios.flatMap(({ visible: e }) =>
         e.destino && e.enviadaEn
@@ -1117,7 +1146,7 @@ export async function validarEnvio(
       accion: "validar",
       recurso: recursoDeLaComunicacion(comunicacionId),
       antes: { comunicacionId, sucesoId, validacion: null },
-      despues: { comunicacionId, sucesoId, destino, enviadaEn: decidida.enviadaEn, validacion },
+      despues: { comunicacionId, sucesoId, destino, enviadaEn: decidida.enviadaEn, validacion: auditada },
     });
     if (cumplimiento && reloj.a_validar_en) {
       await trx

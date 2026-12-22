@@ -145,7 +145,15 @@ const propiedadesDeLaComunicacion = {
       "La decisión de otro usuario sobre la hora declarada de un envío retroactivo a validar (contrato 24.3.1); null si no la tiene",
     properties: {
       decision: { type: "string", enum: DECISIONES_SOBRE_EL_ENVIO },
-      fundamento: { type: "string" },
+      fundamento: {
+        ...textoONulo,
+        description:
+          "Lo ven quien validó, un `concesionario` de la empresa del suceso con un cargo en su línea y su ramal, y la CNRT (contrato 24.3.1); para los demás, null con `fundamentoReservado` en true",
+      },
+      fundamentoReservado: {
+        type: "boolean",
+        description: "True si hay un fundamento y no se muestra a quien lee: toda decisión tiene el suyo",
+      },
       cargoOcupado: { type: "string", description: "El cargo con el que decidió, como lo ocupaba" },
       decididaPor: { type: "string" },
       decididaEn: { type: "string" },

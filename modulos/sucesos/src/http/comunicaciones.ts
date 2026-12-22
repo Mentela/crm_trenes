@@ -141,7 +141,8 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
           "registró el envío ni cargó o asoció su evidencia (403); de otra empresa, 404. Una sola decisión por envío, " +
           "con fundamento (409 si ya la tiene). El reloj del hecho relevante cumple recién con la decisión del envío al " +
           "Concedente y a la CNRT, a la hora del último: la declarada si se aprobó, la del registro si se rechazó " +
-          "(contrato 24.3.1). Publica `sucesos.comunicacion-validada`.",
+          "(contrato 24.3.1). El fundamento lo ven después quien validó, los cargos del concesionario en esa línea y ese " +
+          "ramal y la CNRT; los demás, solo la decisión y la fecha. Publica `sucesos.comunicacion-validada`.",
         tags: TAGS,
         params: parametroDeComunicacion,
         body: nuevaValidacion,

@@ -1,8 +1,10 @@
 // Validación de un envío retroactivo «a validar» (T1-358; REQ-SUC-006; contrato 24.3.1; anexo IV 5.5): qué se puede
 // validar, quién no puede y a qué hora cumple el reloj con lo decidido. Reglas puras; el caso de uso es `validarEnvio`
 // de `aplicacion/comunicaciones.ts`. Decisiones por delegación del 2026-12-18 en `plan/decisiones.md`.
+import { ocupaCargo, rolesDelConcesionarioValidos, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { COMUNICACIONES, esEnvioRetroactivo, type MotivoDelCumplimiento } from "./comunicaciones.ts";
+import { CARGO_DEL_FIRMANTE, CARGOS_DEL_OPERADOR, FIRMANTES, type Firmante } from "./expediente.ts";
 import { LARGO_MINIMO_DEL_FUNDAMENTO } from "./hechoRelevante.ts";
 
 export type DecisionSobreElEnvio = "aprobada" | "rechazada";
@@ -42,6 +44,34 @@ export function exigirOtroValidador(
       "El envío lo valida otra persona: ni quien lo registró ni quien cargó o asoció su evidencia (contrato 24.3.1)",
     );
   }
+}
+
+/** Los cargos del concesionario (ADR 0013): los que firman el expediente, menos el responsable del operador. */
+const CARGOS_DEL_CONCESIONARIO = (Object.keys(FIRMANTES) as Firmante[])
+  .filter((firmante) => !CARGOS_DEL_OPERADOR.includes(firmante))
+  .map((firmante) => CARGO_DEL_FIRMANTE[firmante]);
+
+/**
+ * Quién ve el fundamento de la decisión (contrato 24.3.1; decisión de la sesión de revisión del 2026-12-22): quien
+ * validó; un usuario del concesionario del suceso, sin otro rol que lo vede, que ocupa alguno de sus cargos en esa línea
+ * y ese ramal; y la autoridad de control (rol `cnrt`), porque la obligación es informarle y el rechazo funda la
+ * penalidad (anexo IV 5.5). Los demás (subcontratistas, operadores y quien no tiene cargo) ven la decisión y la fecha.
+ * No autoriza a leer el suceso: eso va antes, con `exigir` o el filtro de alcance (contrato 7.2.10.2).
+ */
+export function veElFundamento(
+  actor: string,
+  usuario: Usuario,
+  validacion: { decididaPor: string },
+  suceso: { empresa: string; linea: string; ramal: string },
+): boolean {
+  if (validacion.decididaPor === actor) return true;
+  if (tieneRol(usuario, "cnrt")) return usuario.roles.every((rol) => rol === "cnrt");
+  return (
+    tieneRol(usuario, "concesionario") &&
+    rolesDelConcesionarioValidos(usuario) &&
+    usuario.empresa === suceso.empresa &&
+    CARGOS_DEL_CONCESIONARIO.some((cargo) => ocupaCargo(usuario, cargo, suceso))
+  );
 }
 
 const noValidable = (detalle: string) =>
