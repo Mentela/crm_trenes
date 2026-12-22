@@ -4,7 +4,13 @@
 import { MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
 import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { describe, expect, it } from "vitest";
-import { TOPE_DE_COMUNICACIONES } from "./actaDelInventario.ts";
+import {
+  type ArchivosLeidos,
+  type ComunicacionDeLaHuella,
+  type LecturaDeUnPdf,
+  pdfsParaAuditar,
+  TOPE_DE_COMUNICACIONES,
+} from "./actaDelInventario.ts";
 import type { OtraEntrada } from "./conciliacionDePdfsDelActa.ts";
 import {
   historialesParaAuditar,
@@ -46,6 +52,36 @@ describe("historialesParaAuditar", () => {
     expect(auditados.every((a) => (a.historial?.length ?? 0) > 0)).toBe(true);
     // Queda lugar para las comprobaciones de la verificación (dos por PDF, con su detalle).
     expect(JSON.stringify(auditados).length).toBeLessThan(LIMITES_DE_AUDITORIA.bytes * 0.8);
+  });
+
+  it("REQ-BIE-006: el registro `verificar` entero, con los historiales al tope y la clave y los motivos de cada PDF, entra en la auditoría", () => {
+    const todos = Array.from({ length: TOPE_DE_COMUNICACIONES + 1 }, () => manipulada(MAXIMO_DE_VERSIONES_POR_CLAVE));
+    const comunicaciones = todos.map(
+      ({ documentoId, registrada }) =>
+        ({
+          id: documentoId,
+          constanciaDeEnvio: { clave, version: registrada.version, huella: "a".repeat(64), tamano: 1 },
+        }) as ComunicacionDeLaHuella,
+    );
+    const lectura: LecturaDeUnPdf = {
+      problema: "",
+      motivos: ["huella-no-coincide", "re-subida-despues-de-un-borrado"],
+      manipulacion: null,
+      sinVerificar: null,
+      soloSinVerificar: false,
+    };
+    const leidos: ArchivosLeidos = { porVersion: new Map([[JSON.stringify([clave, uuid]), lectura]]), alterados: [] };
+    const archivos = pdfsParaAuditar({ acta: null, comunicaciones }, leidos);
+    expect(archivos.every((a) => a.clave === clave && a.version === uuid && a.motivos.length === 2)).toBe(true);
+    // Dos comprobaciones por PDF, con un detalle largo.
+    const comprobaciones = Array.from({ length: todos.length * 2 }, () => ({
+      comprobado: "constancia-de-envio",
+      contra: "registro-de-la-comunicacion",
+      coincide: false,
+      detalle: "x".repeat(200),
+    }));
+    const registro = { comprobaciones, archivos, historiales: historialesParaAuditar(todos) };
+    expect(Buffer.byteLength(JSON.stringify(registro))).toBeLessThan(LIMITES_DE_AUDITORIA.bytes * 0.9);
   });
 
   it("REQ-BIE-006: si no entran todas las entradas, queda igual la primera marca de borrado, que dice cuándo se borró el PDF", () => {

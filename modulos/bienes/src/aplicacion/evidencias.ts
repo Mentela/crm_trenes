@@ -226,8 +226,35 @@ export type MotivoDelContenido =
   /** `leer` da el mismo 404 si falta la versión y si falta el bucket: por sí solo no prueba una alteración. */
   | "no-encontrado";
 
-/** Lo que no coincidió del contenido: el motivo, para la alerta y la auditoría, y en palabras, para el detalle. */
+/**
+ * Lo que no coincidió del contenido: el motivo, para la alerta y la auditoría, y en palabras, para el detalle de la
+ * respuesta. El detalle lo lee cualquier rol con lectura, así que nunca nombra la clave ni la versión del almacén (T1-356):
+ * van completas en la auditoría y en el log, que las arma quien verifica.
+ */
 export type ProblemaDelContenido = { motivo: MotivoDelContenido; problema: string };
+
+/** Cada motivo en palabras propias: los mensajes de `@crm/archivos` nombran la clave y no se copian. */
+const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
+  "huella-no-coincide": "el contenido del PDF no coincide con su huella SHA-256 registrada",
+  "clave-invalida": "la clave que guarda la fila no es válida",
+  "clave-de-otro-almacen": "la clave que guarda la fila es de otro almacén",
+  "version-invalida": "la versión que guarda la fila está en blanco",
+  "otro-archivo": "el almacén tiene otro archivo, con otra huella que la registrada",
+  "no-encontrado": "el almacén no encuentra el PDF registrado",
+};
+
+const problemaDe = (motivo: MotivoDelContenido): ProblemaDelContenido => ({ motivo, problema: EN_PALABRAS[motivo] });
+
+/**
+ * Un error de `@crm/archivos` que sale como respuesta (`archivo-sin-huella`), con su código y su estado pero sin su
+ * mensaje, que nombra la clave; el original queda en `cause`.
+ */
+function sinSuMensaje(error: ErrorDeDominio): ErrorDeDominio {
+  const { codigo, titulo, estado } = error;
+  const publico = new ErrorDeDominio({ codigo, titulo, estado });
+  publico.cause = error;
+  return publico;
+}
 
 function motivoDelError(error: ErrorDeDominio): MotivoDelContenido | undefined {
   if (error.estado === 404) return "no-encontrado";
@@ -236,7 +263,8 @@ function motivoDelError(error: ErrorDeDominio): MotivoDelContenido | undefined {
 
 /**
  * Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada;
- * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) se relanza.
+ * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) se relanza; si es de dominio, sin su
+ * mensaje.
  */
 export async function contenidoContraElAlmacen(
   almacen: Almacen,
@@ -245,15 +273,16 @@ export async function contenidoContraElAlmacen(
   try {
     const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
     if (leido.huella === archivo.huella) return null;
-    return { motivo: "otro-archivo", problema: `el almacén tiene otro archivo en ${archivo.clave}` };
+    return problemaDe("otro-archivo");
   } catch (error) {
-    const motivo = error instanceof ErrorDeDominio ? motivoDelError(error) : undefined;
-    if (!motivo) throw error;
-    return { motivo, problema: `${archivo.clave}: ${(error as ErrorDeDominio).message}` };
+    if (!(error instanceof ErrorDeDominio)) throw error;
+    const motivo = motivoDelError(error);
+    if (!motivo) throw sinSuMensaje(error);
+    return problemaDe(motivo);
   }
 }
 
-/** `contenidoContraElAlmacen`, solo en palabras. */
+/** `contenidoContraElAlmacen`, solo en palabras (sin la clave ni la versión). */
 export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
   return (await contenidoContraElAlmacen(almacen, archivo))?.problema ?? null;
 }

@@ -41,6 +41,7 @@ import {
   type ComunicacionDeLaHuella,
   type FilaContraElCongelamiento,
   leerArchivos,
+  pdfsParaAuditar,
   pruebaDelInventario,
   pruebasDelInventario,
   type RegistroEncadenado,
@@ -421,8 +422,11 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  * T1-356 (contrato 5.4.2 y 34.3): de cada PDF mira también el historial de su clave. Otra versión o una marca de borrado
  * además de la registrada, aun con la misma huella, no coincide: alerta en `log` y deja el historial en la auditoría.
  * Si el almacén no da permiso para ver el historial, la comprobación queda `sinVerificar` (nunca íntegra), con alerta y
- * auditoría. Si la verificación falla después de haber visto una manipulación o un PDF con otro contenido (huella que
- * no coincide, otro archivo, clave inválida o de otro almacén), eso se audita igual, en su propia transacción (`verificar-incompleta`), y sale el error original.
+ * auditoría. Si la verificación falla después de haber visto una manipulación, un PDF con otro contenido (huella que no
+ * coincide, otro archivo, clave inválida o de otro almacén) o un historial que no se deja ver, eso se audita igual, en
+ * su propia transacción (`verificar-incompleta`), y sale el error original.
+ * La respuesta la lee cualquier rol con lectura: el detalle nombra el documento y el motivo, nunca la clave ni la
+ * versión del almacén, que van completas en el registro `verificar` (`archivos`, y `historiales` si los hay) y en el log.
  *
  * T1-294, en este orden:
  * 1. Autoriza (contrato 7.2.10.2): carga el inventario y llama `exigir` antes de contar, de auditar y de leer el
@@ -467,10 +471,10 @@ function loVistoEnElAlmacen(archivos: ArchivosLeidos) {
 }
 
 /**
- * Una verificación que falló después de ver una manipulación, del historial o del contenido de un PDF, la deja en la auditoría, sin afirmar un resultado
- * (T1-356; contrato 5.4.2 y 34.3): el log solo no es evidencia. Los `alterados` van solo acá: en una verificación que
- * termina ya los dicen sus comprobaciones. Si vio manipulaciones y la auditoría también falla, eso
- * va al log: el error que sale es el de la verificación.
+ * Una verificación que falló después de ver una manipulación, del historial o del contenido de un PDF, o un historial
+ * que el almacén no deja ver, lo deja en la auditoría, sin afirmar un resultado (T1-356; contrato 5.4.2 y 34.3): el log
+ * solo no es evidencia. Los `alterados` van solo acá: en una verificación que termina ya los dicen sus `archivos`. Si la
+ * auditoría también falla, eso va al log: el error que sale es el de la verificación.
  */
 async function auditarLoVisto(
   deps: DependenciasDeBienes,
@@ -481,7 +485,7 @@ async function auditarLoVisto(
 ): Promise<void> {
   const visto = loVistoEnElAlmacen(archivos);
   const { alterados } = archivos;
-  if (!visto.historiales && alterados.length === 0) return;
+  if (!visto.historiales && !visto.sinVerificar && alterados.length === 0) return;
   try {
     await enTransaccion(deps.db, (trx) =>
       auditar<TablasDeBienes>(trx, {
@@ -492,7 +496,7 @@ async function auditarLoVisto(
       }),
     );
   } catch (err) {
-    log?.error({ err, inventarioId: id }, "No se pudo auditar la manipulación vista en una verificación que falló");
+    log?.error({ err, inventarioId: id }, "No se pudo auditar lo visto en el almacén por una verificación que falló");
   }
 }
 
@@ -507,7 +511,7 @@ async function verificarYAuditar(
 ): Promise<VerificacionDelInventarioInicial> {
   // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
   await leerArchivos(deps, id, autorizado, archivos, log);
-  const resultado = await deps.db
+  const { resultado, pdfs } = await deps.db
     .transaction()
     .setIsolationLevel("repeatable read")
     .execute(async (trx) => {
@@ -539,7 +543,7 @@ async function verificarYAuditar(
         },
         ...prueba.comprobaciones,
       ];
-      return {
+      const resultado: VerificacionDelInventarioInicial = {
         inventarioId: id,
         huella: inventario.huella,
         huellaRecalculada,
@@ -549,14 +553,16 @@ async function verificarYAuditar(
         comunicadaA: prueba.comunicadaA,
         faltaComunicarA: prueba.faltaComunicarA,
         autoria: AUTORIA_DEL_ACTA,
-      } satisfies VerificacionDelInventarioInicial;
+      };
+      return { resultado, pdfs: pdfsParaAuditar(inventario, archivos) };
     });
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
-      despues: { ...resultado, ...loVistoEnElAlmacen(archivos) },
+      // Las claves y las versiones van acá y no en el detalle, que también sale en la respuesta.
+      despues: { ...resultado, ...(pdfs.length > 0 ? { archivos: pdfs } : {}), ...loVistoEnElAlmacen(archivos) },
     }),
   );
   return resultado;

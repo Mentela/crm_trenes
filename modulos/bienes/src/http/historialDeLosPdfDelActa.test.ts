@@ -20,13 +20,16 @@ let caida: Error | undefined;
 /** Lo mismo, por clave: con qué falla `leer` o `versionesDe` de un solo PDF. */
 const fallaAlLeer = new Map<string, Error>();
 const fallaAlListar = new Map<string, Error>();
+/** Las claves en las que el almacén tiene un archivo sano, pero con otra huella que la registrada. */
+const conOtraHuella = new Set<string>();
 
 const almacen = (): AlmacenS3 => ({
   ...delReal().almacen,
   async leer(referencia) {
     const falla = fallaAlLeer.get(referencia.clave);
     if (falla) throw falla;
-    return delReal().almacen.leer(referencia);
+    const leido = await delReal().almacen.leer(referencia);
+    return conOtraHuella.has(referencia.clave) ? { ...leido, huella: "0".repeat(64) } : leido;
   },
   async versionesDe(clave, opciones) {
     const falla = caida ?? fallaAlListar.get(clave);
@@ -61,6 +64,7 @@ beforeEach(() => {
   caida = undefined;
   fallaAlLeer.clear();
   fallaAlListar.clear();
+  conOtraHuella.clear();
 });
 
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
@@ -140,9 +144,39 @@ async function comunicar(id: string, texto: string): Promise<{ id: string; archi
   return { id: comunicada.id, archivo: comunicada.constanciaDeEnvio };
 }
 
+/** Las claves de los PDF del inventario según la base, y todas las versiones que tienen, en la fila y en el almacén. */
+async function identificadoresDelAlmacen(id: string): Promise<string[]> {
+  const { rows } = await sql<{ clave: string; version: string }>`
+    select archivo_clave as clave, archivo_version as version
+      from bienes.actas_de_inventario_inicial where inventario_id = ${id}
+    union all
+    select constancia_clave, constancia_version
+      from bienes.comunicaciones_de_la_huella where inventario_id = ${id}`.execute(entorno.dbAdmin);
+  const enElAlmacen = await Promise.all(
+    // Pasado el tope no se listan: quedan la clave y la versión de la fila.
+    rows.map(({ clave }) =>
+      delReal()
+        .almacen.versionesDe(clave)
+        .catch(() => []),
+    ),
+  );
+  return [...rows.flatMap((r) => [r.clave, r.version]), ...enElAlmacen.flat().map((v) => v.version)].filter(
+    (dato) => dato.trim() !== "",
+  );
+}
+
+/** La respuesta la lee cualquier rol con lectura, la CNRT incluida: no nombra ni la clave ni un `VersionId`. */
+async function sinIdentificadoresDelAlmacen(id: string, cuerpo: string): Promise<void> {
+  const identificadores = await identificadoresDelAlmacen(id);
+  expect(identificadores.length).toBeGreaterThan(0);
+  for (const identificador of identificadores) expect(cuerpo).not.toContain(identificador);
+  expect(cuerpo).not.toContain(delReal().directo.bucket);
+}
+
 async function verificar(id: string): Promise<Verificacion> {
   const respuesta = await pedir(USUARIOS.cnrt, `${INVENTARIOS_INICIALES}/${id}/verificacion`);
   expect(respuesta.statusCode, respuesta.body).toBe(200);
+  await sinIdentificadoresDelAlmacen(id, respuesta.body);
   return respuesta.json();
 }
 
@@ -217,10 +251,8 @@ describe("la verificación del inventario mira el historial de la clave de cada 
     const [problema, ...otros] = soloDelAlmacen(verificacion);
     expect(otros).toEqual([]);
     expect(problema).toMatchObject({ comprobado: "constancia-de-envio" });
-    // El motivo, la versión vigente y la registrada.
-    for (const dato of [archivo.clave, "se borró y se volvió a subir", nueva, archivo.version]) {
-      expect(problema?.detalle).toContain(dato);
-    }
+    // El documento y el motivo; la clave, la versión vigente y la registrada van en la alerta y en la auditoría (abajo).
+    for (const dato of [id, "se borró y se volvió a subir"]) expect(problema?.detalle).toContain(dato);
 
     expect(alertas()).toHaveLength(1);
     expect(alertas()[0]).toMatchObject({
@@ -261,7 +293,10 @@ describe("la verificación del inventario mira el historial de la clave de cada 
     const verificacion = await verificar(urquiza.id);
     expect(verificacion.integro).toBe(false);
     expect(soloDelAlmacen(verificacion)).toEqual([
-      expect.objectContaining({ comprobado: "pdf-del-acta", detalle: expect.stringContaining(nueva) }),
+      expect.objectContaining({
+        comprobado: "pdf-del-acta",
+        detalle: expect.stringMatching(/^PDF del acta aii_.*se borró y se volvió a subir/),
+      }),
     ]);
     expect(alertas()).toHaveLength(1);
     expect(alertas()[0]).toMatchObject({
@@ -269,7 +304,13 @@ describe("la verificación del inventario mira el historial de la clave de cada 
       clave: urquiza.archivo.clave,
       motivo: "re-subida-despues-de-un-borrado",
     });
-    expect((await ultimaAuditoria(urquiza.id)).historiales).toHaveLength(1);
+    const { historiales } = await ultimaAuditoria(urquiza.id);
+    expect(historiales).toHaveLength(1);
+    expect(historiales?.[0]).toMatchObject({
+      clave: urquiza.archivo.clave,
+      registrada: { version: urquiza.archivo.version },
+      versionVigente: nueva,
+    });
   });
 
   it("REQ-BIE-006: una marca de borrado encima de la constancia, u otra versión encima sin marca, tampoco coinciden, cada una con su motivo", async () => {
@@ -280,8 +321,15 @@ describe("la verificación del inventario mira el historial de la clave de cada 
       tipo: "application/pdf",
     });
     const detalles = soloDelAlmacen(await verificar(urquiza.id)).map((c) => c.detalle);
-    expect(detalles).toContainEqual(expect.stringMatching(new RegExp(`${borrada.archivo.clave}.*marca de borrado`)));
-    expect(detalles).toContainEqual(expect.stringMatching(new RegExp(`${pisada.archivo.clave}.*${encima}`)));
+    expect(detalles).toContainEqual(expect.stringMatching(new RegExp(`${borrada.id}.*marca de borrado`)));
+    expect(detalles).toContainEqual(expect.stringMatching(new RegExp(`${pisada.id}.*otras versiones`)));
+    const { historiales } = await ultimaAuditoria(urquiza.id);
+    expect(historiales).toContainEqual(
+      expect.objectContaining({ documentoId: borrada.id, clave: borrada.archivo.clave }),
+    );
+    expect(historiales).toContainEqual(
+      expect.objectContaining({ documentoId: pisada.id, clave: pisada.archivo.clave, versionVigente: encima }),
+    );
     const porDocumento = Object.fromEntries(alertas().map((r) => [r.documentoId, r.motivo]));
     expect(porDocumento).toMatchObject({
       [borrada.id]: "borrada-con-retencion",
@@ -298,7 +346,7 @@ describe("la verificación del inventario mira el historial de la clave de cada 
     expect(problemas).toContainEqual(
       expect.objectContaining({
         comprobado: "constancia-de-envio",
-        detalle: expect.stringMatching(new RegExp(`${archivo.clave}.*más de 100 versiones`)),
+        detalle: expect.stringMatching(new RegExp(`${id}.*más de 100 versiones`)),
       }),
     );
     // El detalle no nombra el bucket.
@@ -319,6 +367,7 @@ type Auditada = {
   historiales?: Record<string, unknown>[];
   sinVerificar?: Record<string, unknown>[];
   alterados?: Record<string, unknown>[];
+  archivos?: Record<string, unknown>[];
 };
 
 /** Lo que auditaron las verificaciones del inventario con esa acción, de la más vieja a la más nueva. */
@@ -400,7 +449,7 @@ describe("la verificación que no termina o que no puede ver el historial (T1-35
       otra.archivo.clave,
       new ErrorDeDominio({ codigo: "huella-no-coincide", titulo: "El archivo no coincide con su huella", estado: 500 }),
     );
-    const problema = soloDelAlmacen(await verificar(inventario.id)).find((c) => c.detalle.includes(otra.archivo.clave));
+    const problema = soloDelAlmacen(await verificar(inventario.id)).find((c) => c.detalle.includes(otra.id));
     expect(problema?.coincide).toBe(false);
     expect(problema).not.toHaveProperty("sinVerificar");
     expect(problema?.detalle).toMatch(/no coincide con su huella/);
@@ -482,6 +531,29 @@ describe("la verificación que no termina o que no puede ver el historial (T1-35
     });
     expect(await auditadas(inventario.id, "verificar-incompleta")).toHaveLength(incompletas + 1);
   });
+
+  it("REQ-BIE-006: lo que no se pudo verificar por falta de permiso queda en la auditoría aunque después falle la lectura de otro PDF", async () => {
+    // Sin permiso no se ve la re-subida de los tests de arriba: lo único visto es que el historial del acta no se deja ver.
+    const falla = new Error("connect ECONNREFUSED 127.0.0.1:9000");
+    fallaAlListar.set(inventario.archivo.clave, errorDeS3("AccessDenied", 403));
+    fallaAlLeer.set(otra.archivo.clave, falla);
+    const antes = (await auditadas(inventario.id, "verificar-incompleta")).length;
+    await expect(verificarInventarioInicial(entorno.dependencias, USUARIOS.colega, inventario.id)).rejects.toBe(falla);
+    const despues = await auditadas(inventario.id, "verificar-incompleta");
+    expect(despues).toHaveLength(antes + 1);
+    expect(despues.at(-1)).toEqual({
+      inventarioId: inventario.id,
+      sinVerificar: [
+        {
+          comprobado: "pdf-del-acta",
+          documentoId: expect.stringMatching(/^aii_/),
+          clave: inventario.archivo.clave,
+          version: inventario.archivo.version,
+          motivo: "sin-permiso",
+        },
+      ],
+    });
+  });
 });
 
 describe("la alteración del contenido de un PDF cuando la verificación no termina (T1-356)", () => {
@@ -510,6 +582,23 @@ describe("la alteración del contenido de un PDF cuando la verificación no term
     ).rejects.toBe(error);
     return vistas.filter((v) => "motivo" in v);
   }
+
+  /** Los detalles que no coinciden contra el almacén y nombran ese documento. */
+  const soloDelAlmacenDe = (verificacion: Verificacion, documentoId: string) =>
+    verificacion.comprobaciones
+      .filter((c) => c.contra === "almacen" && !c.coincide && c.detalle.includes(documentoId))
+      .map((c) => c.detalle);
+
+  /** Los errores de `@crm/archivos` que nombran la clave en su mensaje. */
+  const errorConLaClave = (codigo: string, estado: number) =>
+    new ErrorDeDominio({
+      codigo,
+      titulo: "Título del error",
+      estado,
+      detalle: `Algo pasó con ${inventario.archivo.clave} (versión ${inventario.archivo.version})`,
+    });
+  const falla = (codigo: string, estado: number) => () =>
+    void fallaAlLeer.set(inventario.archivo.clave, errorConLaClave(codigo, estado));
 
   beforeAll(async () => {
     // Base propia: los historiales de este inventario son sanos, así que lo único alterado es el contenido.
@@ -588,6 +677,17 @@ describe("la alteración del contenido de un PDF cuando la verificación no term
     try {
       const verificacion = await verificar(inventario.id);
       expect(verificacion.integro).toBe(false);
+      expect(soloDelAlmacenDe(verificacion, constancia.id)).toEqual([
+        `Constancia de la comunicación ${constancia.id}: la versión que guarda la fila está en blanco; ` +
+          "el almacén no tiene la versión registrada",
+      ]);
+      expect((await auditadas(inventario.id, "verificar")).at(-1)?.archivos).toContainEqual({
+        comprobado: "constancia-de-envio",
+        documentoId: constancia.id,
+        clave: constancia.archivo.clave,
+        version: " ",
+        motivos: ["version-invalida", "no-esta-la-version-registrada"],
+      });
       expect(alertas()).toContainEqual(expect.objectContaining({ motivo: "version-invalida" }));
       expect((await auditadas(inventario.id, "verificar")).at(-1)).toMatchObject({ integro: false });
     } finally {
@@ -605,5 +705,65 @@ describe("la alteración del contenido de un PDF cuando la verificación no term
     expect(auditada).toMatchObject({ integro: false, comprobaciones: expect.arrayContaining(problemas) });
     expect(auditada).not.toHaveProperty("alterados");
     expect(await incompletas()).toEqual(antes);
+  });
+
+  it.each<[motivo: string, preparar: () => void, detalle: RegExp]>([
+    ["huella-no-coincide", falla("huella-no-coincide", 500), /no coincide con su huella/],
+    ["clave-invalida", falla("clave-invalida", 400), /la clave que guarda la fila no es válida/],
+    ["clave-de-otro-almacen", falla("clave-de-otro-almacen", 400), /la clave que guarda la fila es de otro almacén/],
+    ["version-invalida", falla("version-invalida", 400), /la versión que guarda la fila está en blanco/],
+    ["no-encontrado", falla("no-encontrado", 404), /el almacén no encuentra el PDF registrado/],
+    ["otro-archivo", () => void conOtraHuella.add(inventario.archivo.clave), /el almacén tiene otro archivo/],
+    [
+      "sin-permiso",
+      () => void fallaAlListar.set(inventario.archivo.clave, errorDeS3("AccessDenied", 403)),
+      /no se pudo verificar su historial/,
+    ],
+  ])(
+    "REQ-BIE-006: con «%s» la respuesta dice el motivo sin la clave ni la versión, que quedan completas en la auditoría y en el log",
+    async (motivo, preparar, detalle) => {
+      preparar();
+      // `verificar` comprueba que el cuerpo no nombre ninguna clave ni versión.
+      const [problema, ...otros] = soloDelAlmacen(await verificar(inventario.id));
+      expect(otros).toEqual([]);
+      expect(problema?.detalle).toMatch(detalle);
+      expect(problema?.detalle).toMatch(/^PDF del acta aii_/);
+      expect(alertas()).toEqual([
+        expect.objectContaining({
+          motivo,
+          clave: inventario.archivo.clave,
+          versionRegistrada: inventario.archivo.version,
+        }),
+      ]);
+      const auditada = (await auditadas(inventario.id, "verificar")).at(-1);
+      const { motivo: _, ...elPdf } = delActa(motivo);
+      expect(auditada?.archivos).toEqual([
+        { ...elPdf, motivos: [motivo] },
+        {
+          comprobado: "constancia-de-envio",
+          documentoId: constancia.id,
+          clave: constancia.archivo.clave,
+          version: constancia.archivo.version,
+          motivos: [],
+        },
+      ]);
+    },
+  );
+
+  it("REQ-BIE-006: un error de lectura que nombra la clave (un objeto que no subió el almacén) sale sin ella, y la clave queda en el log", async () => {
+    falla("archivo-sin-huella", 500)();
+    const respuesta = await pedir(USUARIOS.cnrt, `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`);
+    expect(respuesta.statusCode).toBe(500);
+    expect(respuesta.json()).toMatchObject({ codigo: "archivo-sin-huella" });
+    await sinIdentificadoresDelAlmacen(inventario.id, respuesta.body);
+    expect(alertas()).toContainEqual(
+      expect.objectContaining({
+        inventarioId: inventario.id,
+        comprobado: "pdf-del-acta",
+        clave: inventario.archivo.clave,
+        versionRegistrada: inventario.archivo.version,
+        codigo: "archivo-sin-huella",
+      }),
+    );
   });
 });

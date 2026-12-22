@@ -25,7 +25,7 @@ export type MotivoDeManipulacion =
 /** Una clave manipulada, con lo que se vio en su historial (nunca el contenido). */
 export type Manipulacion = {
   motivo: MotivoDeManipulacion;
-  /** En palabras, para el detalle de la comprobación. */
+  /** En palabras, para el detalle de la respuesta: sin la clave ni las versiones, que van en el log y la auditoría. */
   problema: string;
   clave: string;
   registrada: { version: string; modificado: Date | null };
@@ -41,7 +41,7 @@ export type ManipulacionDeUnPdf = Manipulacion & {
   documentoId: string;
 };
 
-/** El almacén no deja ver el historial de la clave: no se sabe si es sana, y así se informa. */
+/** El almacén no deja ver el historial de la clave: no se sabe si es sana, y así se informa (sin nombrar la clave). */
 export type HistorialSinPermiso = { motivo: "sin-permiso"; problema: string };
 
 /** Un PDF del inventario cuyo historial no se pudo mirar, para la alerta y la auditoría. */
@@ -55,6 +55,14 @@ export type PdfSinVerificar = {
 
 /** Un PDF del inventario cuyo contenido no es el registrado, para la alerta y la auditoría. */
 export type PdfAlterado = Omit<PdfSinVerificar, "motivo"> & { motivo: MotivoDelContenido };
+
+/**
+ * Un PDF que miró una verificación que terminó, con su clave y su versión y lo que no coincidió contra el almacén
+ * (`motivos`, vacío si está sano). Va solo en la auditoría: la respuesta no nombra la clave ni la versión.
+ */
+export type PdfVerificado = Omit<PdfSinVerificar, "motivo"> & {
+  motivos: (MotivoDelContenido | MotivoDeManipulacion | "sin-permiso")[];
+};
 
 /** El log de la verificación (el de la solicitud): `error` para las alertas. */
 export type LogDeLaVerificacion = { error(objeto: object, mensaje?: string): void };
@@ -102,13 +110,13 @@ export async function contraElHistorial(
     if (esFaltaDePermiso(error)) {
       return {
         motivo: "sin-permiso",
-        problema: `${clave}: no se pudo verificar su historial, el almacén no da permiso para verlo`,
+        problema: "no se pudo verificar su historial, el almacén no da permiso para verlo",
       };
     }
     if (!esErrorDeVersionesExcedidas(error)) throw error;
     return {
       motivo: "demasiadas-versiones",
-      problema: `${clave}: tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado, y el almacén escribe una sola`,
+      problema: `tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado, y el almacén escribe una sola`,
       clave,
       registrada: { version, modificado: null },
       versionVigente: null,
@@ -126,13 +134,9 @@ export async function contraElHistorial(
       : registrada
         ? "otras-versiones-en-la-clave"
         : "no-esta-la-version-registrada";
-  const encima =
-    vigente && vigente.version !== version
-      ? ` (${vigente.marcaDeBorrado ? "la marca" : "la versión"} vigente es ${vigente.version}; la registrada, ${version})`
-      : ` (la versión registrada es ${version})`;
   return {
     motivo,
-    problema: `${clave}: ${enPalabras(motivo)}${encima}`,
+    problema: enPalabras(motivo),
     clave,
     registrada: { version, modificado: registrada?.modificado ?? null },
     versionVigente: vigente?.version ?? null,
@@ -170,6 +174,19 @@ export function alertarContenidoAlterado(
   log?.error(
     { inventarioId, ...pdf, versionRegistrada: version },
     "El contenido de un PDF asentado del inventario inicial no es el registrado: posible alteración del almacén o de la fila",
+  );
+}
+
+/** Alerta de que un PDF no se pudo leer por un error que la respuesta da sin la clave (log `error`): acá va completa. */
+export function alertarLecturaFallida(
+  log: LogDeLaVerificacion | undefined,
+  inventarioId: string,
+  { version, ...pdf }: Omit<PdfSinVerificar, "motivo">,
+  codigo: string,
+): void {
+  log?.error(
+    { inventarioId, ...pdf, versionRegistrada: version, codigo },
+    "No se pudo leer un PDF asentado del inventario inicial: la verificación no termina",
   );
 }
 

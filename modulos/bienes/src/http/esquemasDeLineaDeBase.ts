@@ -86,6 +86,11 @@ export const pedidoDeComunicacion = {
   },
 } as const;
 
+const detalleDeLaComprobacion = {
+  type: "string",
+  description: "En palabras: qué documento y qué no coincidió, sin la clave ni la versión del almacén",
+} as const;
+
 const archivoGuardado = {
   type: "object",
   required: ["clave", "version", "huella", "tamano"],
@@ -277,7 +282,7 @@ export const verificacionDelInventario = {
             type: "boolean",
             description: "No se pudo verificar: no coincide, pero no se vio una alteración (el detalle dice por qué)",
           },
-          detalle: { type: "string" },
+          detalle: detalleDeLaComprobacion,
         },
       },
     },
@@ -683,7 +688,7 @@ export const verificacionDeLaConstatacion = {
             ],
           },
           coincide: { type: "boolean" },
-          detalle: { type: "string" },
+          detalle: detalleDeLaComprobacion,
         },
       },
     },

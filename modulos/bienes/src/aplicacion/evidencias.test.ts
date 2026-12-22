@@ -23,8 +23,12 @@ describe("contraElAlmacen", () => {
       validarClaveComun(clave);
       throw new Error("no debería llegar acá");
     });
-    for (const clave of ["Bienes/../Acta Firmada.pdf", "exportaciones/bienes/acta.pdf"]) {
-      expect(await contraElAlmacen(almacen, archivo(clave))).toEqual(expect.stringContaining(clave));
+    // En palabras y sin la clave: sale en la respuesta de la verificación (T1-356).
+    for (const [clave, problema] of [
+      ["Bienes/../Acta Firmada.pdf", "la clave que guarda la fila no es válida"],
+      ["exportaciones/bienes/acta.pdf", "la clave que guarda la fila es de otro almacén"],
+    ] as const) {
+      expect(await contraElAlmacen(almacen, archivo(clave))).toBe(problema);
     }
   });
 
