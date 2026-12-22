@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   aflojaElTest,
@@ -6,6 +8,7 @@ import {
   cambiosDeRequisitos,
   cambiosDeRevisionFinal,
   ciclosEntrePaquetes,
+  EXPRESIONES_DEL_PRECOMMIT,
   elegirTanda,
   esArchivoDeRequisitos,
   esDeControl,
@@ -15,12 +18,14 @@ import {
   importsDe,
   lineasCambiadas,
   modulosConocidos,
+  motivoParaNoConfiar,
   motivoParaNoIntegrar,
   ocultosParaGit,
   parchesPorArchivo,
   parsearRequisitos,
   parsearTarea,
   pedidoDePR,
+  raiz,
   requisitosEnTests,
   resumenParaOrquestador,
   tareaDePlanNueva,
@@ -321,6 +326,19 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(evaluarPR(pr(), { ...db, requiere_humano: true }, textos).sensible[0]).toMatch(/requiere_humano/);
     expect(evaluarPR(pr(), { ...db, requiere_humano: true }, textos).integrable, "sin anotar").toBe(false);
     expect(evaluarPR(pr({ etiquetas: ["requiere-humano"] }), db, textos).integrable).toBe(false);
+    for (const etiqueta of ["requiere-humano", "Requiere-Humano", "REQUIERE-HUMANO"])
+      expect(evaluarPR(pr({ etiquetas: ["sensible", etiqueta] }), db, textos).requiereHumano, etiqueta).toEqual([
+        "tiene la etiqueta requiere-humano",
+      ]);
+  });
+
+  it("un enlace simbólico agregado o cambiado frena en cualquier ruta", () => {
+    const ruta = "plataforma/db/src/enlace.ts";
+    for (const estado of ["A", "M", "T"])
+      expect(evaluarPR(con({ estado, ruta, modo: "120000" }), db, textos).requiereHumano, estado).toEqual([
+        `agrega o cambia enlaces simbólicos: ${ruta}`,
+      ]);
+    expect(evaluarPR(con({ estado: "D", ruta, modo: "120000" }), db, textos).integrable, "borrarlo").toBe(true);
   });
 
   // docs/automatizacion.md, «Qué se integra, qué se anota y qué frena»
@@ -1277,6 +1295,10 @@ describe("evaluación de una PR antes de integrarla", () => {
       ["pegado", "Estado: Propuestas"],
       ["Aceptada", "Estado: Aceptada"],
       ["sin estado", "Texto."],
+      ["«Aceptada» más abajo", "Estado: Propuesta\n\nMás abajo dice Aceptada."],
+      ["«aceptado» en minúsculas", "Estado: Propuesta\n\nQueda aceptado al integrar."],
+      ["«Rechazada» más abajo", "Estado: Propuesta\n\nOpción B: Rechazada."],
+      ["«rechazado» en una tabla", "Estado: Propuesta\n\n| B | rechazado |"],
     ])
       expect(agrega(`# 0030. X\n\n${texto}\n`).requiereHumano.join(), que).toMatch(/el ADR nuevo .*0030/);
   });
@@ -1364,21 +1386,58 @@ describe("evaluación de una PR antes de integrarla", () => {
       expect(conArchivo("plataforma/db/fixtures/a.csv").integrable, "no es de un módulo").toBe(false);
     });
 
-    it("un comando con NODE_ENV=production en algo que se ejecuta frena", () => {
-      for (const [ruta, linea] of [
-        ["plataforma/db/cargar.sh", "NODE_ENV=production node cargar.mjs"],
-        ["plataforma/db/a.yml", 'run: NODE_ENV="production" pnpm migrar'],
+    it("asignar production a NODE_ENV en algo que se ejecuta frena, con o sin comando al lado", () => {
+      for (const [nombre, lineas] of [
+        ["cargar.sh", "NODE_ENV=production node cargar.mjs"],
+        ["a.yml", 'run: NODE_ENV="production" pnpm migrar'],
+        ["a.yml", "- NODE_ENV=production\n- PORT=4100"],
+        ["a.yaml", "  NODE_ENV: production"],
+        ["a.yml", "  NODE_ENV: 'production' # la de verdad"],
+        ["a.yml", '  "NODE_ENV": "production"'],
+        ["a.sh", "export NODE_ENV=production"],
+        ["a.sh", "set -e\nNODE_ENV=production node x"],
+        ["a.sh", "# carga\n\n  NODE_ENV=production \\\n  node x"],
+        ["a.sh", "env NODE_ENV=production node x"],
+        ["a.sh", "#!/usr/bin/env -S NODE_ENV=production node"],
+        ["a.sh", `: \${NODE_ENV:=production}`],
+        ["a.sh", "ENV NODE_ENV=production"],
+        ["a.ps1", "$env:NODE_ENV='production'"],
+        ["a.ps1", '$env:NODE_ENV = "production"; node x'],
+        ["a.ps1", "[Environment]::SetEnvironmentVariable('NODE_ENV', 'production')"],
+        ["a.cmd", "set NODE_ENV=production&& node x"],
+        ["a.bat", 'set "NODE_ENV=production"'],
+        ["a.bat", "setx NODE_ENV production"],
+        ["a.cmd", "# NODE_ENV=production"],
+        ["Makefile", "\tNODE_ENV=production node x"],
+        ["Dockerfile", "RUN NODE_ENV=production pnpm build"],
+        ["Dockerfile", "env NODE_ENV=production"],
+        ["Dockerfile", "#!/usr/bin/env -S NODE_ENV=production node"],
+        ["package.json", '    "dev": "cross-env NODE_ENV=production vite",'],
+        ["package.json", '    "dev": "NODE_ENV=\\"production\\" vite",'],
       ])
-        expect(conArchivo(ruta, linea).requiereHumano.join(), linea).toMatch(/NODE_ENV=production/);
-      expect(conArchivo("plataforma/db/src/a.ts", "// con NODE_ENV=production no migra").integrable).toBe(true);
-      // Una asignación sola: el comando de la línea siguiente no está junto a ella.
-      for (const [ruta, lineas] of [
-        ["plataforma/db/Dockerfile", 'ENV NODE_ENV=production\nCMD ["node", "a.js"]'],
-        ["plataforma/db/a.yml", "- NODE_ENV=production\n- PORT=4100"],
-        ["plataforma/db/Dockerfile", "ENV NODE_ENV=production PORT=4100"],
-        ["plataforma/db/a.sh", "# con NODE_ENV=production no arranca"],
+        expect(conArchivo(`plataforma/db/${nombre}`, lineas).requiereHumano.join(), `${nombre}: ${lineas}`).toMatch(
+          /NODE_ENV=production/,
+        );
+    });
+
+    it("no frenan un comentario, el ENV de un Dockerfile, otro valor ni un archivo que no se ejecuta", () => {
+      for (const [nombre, lineas] of [
+        ["src/a.ts", "// con NODE_ENV=production no migra"],
+        ["Dockerfile", 'ENV NODE_ENV=production\nCMD ["node", "a.js"]'],
+        ["Dockerfile", "ENV NODE_ENV=production PORT=4100"],
+        ["Dockerfile", "# NODE_ENV=production"],
+        ["a.sh", "# con NODE_ENV=production no arranca"],
+        ["a.yml", "  # NODE_ENV: production"],
+        ["a.ps1", "# $env:NODE_ENV='production'"],
+        ["a.cmd", "REM set NODE_ENV=production"],
+        ["a.bat", "@rem set NODE_ENV=production\n:: set NODE_ENV=production"],
+        ["a.sh", "NODE_ENV=test node x"],
+        ["a.sh", '[ "$NODE_ENV" = "production" ] && exit 1'],
       ])
-        expect(conArchivo(ruta, lineas), lineas).toMatchObject({ integrable: true, requiereHumano: [] });
+        expect(conArchivo(`plataforma/db/${nombre}`, lineas), `${nombre}: ${lineas}`).toMatchObject({
+          integrable: true,
+          requiereHumano: [],
+        });
     });
   });
 
@@ -1411,6 +1470,11 @@ describe("evaluación de una PR antes de integrarla", () => {
       "xit",
       "xdescribe",
       "fit",
+      "it skip each",
+      "describe only each",
+      "it concurrent skip each",
+      "ctx skip",
+      "skip",
     ])("«%s» agregado frena, en un test nuevo o en uno que ya estaba", (modo) => {
       const linea = `  ${modo.replaceAll(" ", ".")}("otro", () => {});`;
       for (const archivo of [M(ruta), A(ruta)])
@@ -1444,6 +1508,67 @@ describe("evaluación de una PR antes de integrarla", () => {
       // En un ayudante de tests también; en código común, no.
       expect(tocar([`-${uno}`], M("plataforma/db/src/x.test-utils.ts")).requiereHumano.join()).toMatch(/menos asserts/);
       expect(tocar([`-${uno}`], M("plataforma/db/src/x.ts")).requiereHumano).toEqual([]);
+    });
+
+    it("un assert comentado no cuenta", () => {
+      const assert = "expect(suma(1, 2)).toBe(3);";
+      for (const comentado of [`// ${assert}`, `/* ${assert} */`, ` * ${assert}`])
+        expect(tocar([`-  ${assert}`, `+  ${comentado}`]).requiereHumano.join(), comentado).toMatch(
+          /menos asserts que antes \(1 sacados, 0 puestos\)/,
+        );
+      // El pre-commit sí cuenta el comentado que se saca: acá tampoco pasa.
+      expect(tocar([`-  // ${assert}`]).requiereHumano.join()).toMatch(/menos asserts/);
+      expect(tocar([`-  // ${assert}`, `+  ${assert}`]).requiereHumano).toEqual([]);
+    });
+
+    it("cambiar un assert de valor por uno de presencia frena", () => {
+      const valor = '  expect(titulo).toHaveText("Sucesos");';
+      for (const modo of ["toBeVisible", "toBeTruthy", "toBeDefined", "toBeAttached"]) {
+        const presencia = `  expect(titulo).${modo}();`;
+        expect(tocar([`-${valor}`, `+${presencia}`]).requiereHumano.join(), modo).toMatch(
+          /asserts de valor por asserts de presencia/,
+        );
+        for (const lineas of [
+          [`+${presencia}`],
+          [`-${presencia}`, `+${valor}`],
+          [`-${valor}`, `-${presencia}`, `+${valor}`, `+${presencia}`],
+        ])
+          expect(tocar(lineas).requiereHumano, lineas.join()).toEqual([]);
+      }
+    });
+
+    it("un assert negado agregado da un aviso, como en el pre-commit", () => {
+      const r = tocar(["+  expect(a).not.toBe(1);"], A(ruta));
+      expect(r.requiereHumano).toEqual([]);
+      expect(r.avisos).toEqual([`agrega asserts negados, que pasan aunque no se encuentre nada: ${ruta}`]);
+    });
+
+    it("las expresiones y las condiciones son las de scripts/assert-skip-check.sh", () => {
+      const script = readFileSync(path.join(raiz, "scripts/assert-skip-check.sh"), "utf8");
+      const variable = (nombre) => script.match(new RegExp(`^\\s*${nombre}='(.*)'$`, "m"))?.[1];
+      const enElScript = [...script.matchAll(/\bgrep -\w+ (?:"([^"]*)"|'([^']*)')/g)].map(([, doble, simple]) =>
+        simple === undefined ? doble.replace(/\$(modo|debiles)\b/g, (_, n) => variable(n)) : simple,
+      );
+      const e = EXPRESIONES_DEL_PRECOMMIT;
+      // Todos los grep, en su orden. Si el script cambia, este test falla: hay que cambiar lib.mjs igual.
+      expect(enElScript).toEqual([
+        "\\.(test|spec)\\.(ts|tsx|mts|js|mjs)$",
+        e.saltea,
+        e.falla,
+        e.debilSacado,
+        e.debilPuesto,
+        e.assertSacado,
+        e.debil,
+        e.negado,
+        e.comentado,
+        e.assertSacado,
+        e.assertPuesto,
+      ]);
+      expect([...script.matchAll(/^ {2}if (\[.*\]); then$/gm)].map((m) => m[1])).toEqual([
+        '[ "$debiles_puestos" -gt "$debiles_sacados" ] && [ "$fuertes_sacados" -gt 0 ]',
+        '[ "$sacados" -gt "$puestos" ]',
+      ]);
+      expect(script.match(/\bgrep -/g)).toHaveLength(enElScript.length + 1); // Más el que nombra un comentario.
     });
 
     it("borrar un test, o no poder leerlo, frena", () => {
@@ -1563,6 +1688,7 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(motivoParaNoIntegrar(ahora, evaluado)).toBeNull();
     for (const [cambio, motivo] of [
       [{ labels: [{ name: "sensible" }, { name: "requiere-humano" }] }, /requiere-humano/],
+      [{ labels: [{ name: "Requiere-Humano" }] }, /requiere-humano/],
       [{ headRefOid: "def" }, /cabeza/],
       [{ baseRefName: "master" }, /master/],
       [{ state: "CLOSED" }, /CLOSED/],
@@ -1574,6 +1700,34 @@ describe("evaluación de una PR antes de integrarla", () => {
       [{ tarea: undefined }, /la tarea en la cabeza/],
     ])
       expect(motivoParaNoIntegrar({ ...ahora, ...cambio }, evaluado)).toMatch(motivo);
+    // Si no se supo contra qué desarrollo se evaluó, que ahora tampoco se sepa no los hace iguales.
+    for (const nada of [undefined, ""])
+      expect(motivoParaNoIntegrar({ ...ahora, desarrollo: nada }, { ...evaluado, desarrollo: nada })).toMatch(
+        /desarrollo avanzó/,
+      );
+  });
+
+  it("pr.mjs solo confía en un herramientas/ igual al de desarrollo, sin nada de más", () => {
+    const bien = { estado: "", marcas: "H herramientas/lib.mjs\n", conNodeModules: false, arbol: "a1", esperado: "a1" };
+    expect(motivoParaNoConfiar(bien)).toBeNull();
+    for (const [cambio, motivo] of [
+      [{ estado: " M herramientas/lib.mjs\n" }, /sin cambios en herramientas/],
+      [{ estado: "?? herramientas/x.mjs\n" }, /sin cambios en herramientas/],
+      [{ estado: "!! herramientas/x.log\n" }, /herramientas\/x\.log/],
+      [{ arbol: "b2" }, /origin\/desarrollo/],
+      [{ arbol: "", esperado: "" }, /origin\/desarrollo/],
+      [{ conNodeModules: true }, /herramientas\/node_modules/],
+      [{ marcas: "h herramientas/lib.mjs\n" }, /git no mira cambios en herramientas\/lib\.mjs/],
+    ])
+      expect(motivoParaNoConfiar({ ...bien, ...cambio }), JSON.stringify(cambio)).toMatch(motivo);
+  });
+
+  it("pr.mjs no carga paquetes antes de comprobar que puede confiar", () => {
+    const codigo = readFileSync(path.join(raiz, "herramientas/pr.mjs"), "utf8");
+    const estaticos = [...codigo.matchAll(/^(?:import|\}) .*?from "([^"]+)";$/gm)].map((m) => m[1]);
+    expect(estaticos).toContain("./lib.mjs");
+    expect(estaticos.filter((e) => !/^(node:|\.\/[a-z]+\.mjs$)/.test(e))).toEqual([]);
+    expect(codigo.indexOf('await import("yaml")')).toBeGreaterThan(codigo.indexOf("motivoParaNoConfiar({"));
   });
 
   it("encuentra los archivos que git status no mira", () => {
@@ -1738,14 +1892,24 @@ describe("evaluación de una PR antes de integrarla", () => {
   it("los ADR solo se agregan, nuevos y en Propuesta", () => {
     const agrega = (ruta, cabeza) =>
       evaluarPR(con(A(ruta)), sensible, { ...conNota(NOTA), adrs: { [ruta]: { cabeza } } });
-    expect(evaluarPR(con(A("docs/adr/0009-algo.md")), db, textos, {}).integrable, "sin parche no sabe el estado").toBe(
-      false,
-    );
+    const ilegible = evaluarPR(con(A("docs/adr/0009-algo.md")), sensible, conNota(NOTA));
+    expect(ilegible.integrable, "sin texto no sabe el estado").toBe(false);
+    expect(ilegible.requiereHumano).toEqual(["el ADR nuevo docs/adr/0009-algo.md no se pudo leer"]);
     expect(agrega("docs/adr/0009-algo.md", "# 0009. Algo\n\nEstado: Propuesta · Fecha: 2026-12-01\n").integrable).toBe(
       true,
     );
     expect(evaluarPR(con(M("docs/adr/0001-monolito-modular-typescript.md")), db, textos).integrable).toBe(false);
     expect(agrega("docs/adr/0009-x.md", "Estado: Propuesta\nEstado: Aceptada\n").integrable).toBe(false);
+    // Como en desarrollo: alcanza con que el parche lo diga.
+    const conParche = evaluarPR(
+      pr({
+        archivos: [...pr().archivos, A("docs/adr/0009-x.md")],
+        parches: { "docs/adr/0009-x.md": "@@ -0,0 +1,2 @@\n+Estado: Propuesta\n+Más abajo dice Aceptada\n" },
+      }),
+      sensible,
+      { ...conNota(NOTA), adrs: { "docs/adr/0009-x.md": { cabeza: "Estado: Propuesta\n" } } },
+    );
+    expect(conParche.requiereHumano.join()).toMatch(/Aceptada o Rechazada/);
   });
 
   describe("requisitos de otro módulo: solo el estado de los que lista la tarea", () => {

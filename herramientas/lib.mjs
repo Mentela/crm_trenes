@@ -642,15 +642,16 @@ const lineasDeEstado = (texto) =>
     const letras = sinMarcas(palabra).toLowerCase();
     return letras === "estado" || /[^a-z]/.test(letras);
   });
-/** Por qué un ADR nuevo no puede entrar; [] si puede. Se lee el texto de la cabeza, no el parche. */
-function frenosEnADRNuevo(ruta, texto) {
+/** Por qué un ADR nuevo no puede entrar; [] si puede. */
+function frenosEnADRNuevo(ruta, texto, parche = "") {
   if (texto === undefined) return [`el ADR nuevo ${ruta} no se pudo leer`];
   const motivos = [];
   const estados = lineasDeEstado(texto);
   // Después puede seguir « · Fecha: …», como en los demás ADR.
-  const enPropuesta = /^Estado: Propuesta(?: · (?!.*\b(?:acept|rechaz)ad[ao]\b).*)?$/i;
-  if (estados.length !== 1 || !estados[0].startsWith("Estado: Propuesta") || !enPropuesta.test(estados[0]))
+  if (estados.length !== 1 || !/^Estado: Propuesta(?: · .*)?$/.test(estados[0]))
     motivos.push(`el ADR nuevo ${ruta} tiene que tener una sola línea «Estado:», y ser "Estado: Propuesta"`);
+  if (/(?:Acept|Rechaz)ad[ao]/i.test(parche + texto))
+    motivos.push(`el ADR nuevo ${ruta} dice Aceptada o Rechazada en algún lado`);
   if (texto.includes("<!--")) motivos.push(`el ADR nuevo ${ruta} tiene comentarios HTML`);
   if (RE_REEMPLAZA.test(textoLegible(texto))) motivos.push(`el ADR nuevo ${ruta} dice que reemplaza a otro`);
   return motivos;
@@ -773,35 +774,66 @@ const crece = (parche) =>
 /** Un nombre que no se ve como es: espacios al principio o al final, caracteres de control o invisibles. */
 const nombreEnganoso = (ruta) => /^"/.test(ruta) || RE_INVISIBLE.test(ruta) || /(^|\/)\s|\s(\/|$)/.test(ruta);
 
-/** Un comando que corre en producción, en un archivo que se ejecuta. Los workflows ya frenan por ser de control. */
-const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|ya?ml))$/i;
-const RE_EN_PRODUCCION = /^(?!\s*(?:#|ENV\s)).*\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/im;
+/** Lo que se ejecuta. Los workflows ya frenan por ser de control. */
+const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|bat|ya?ml))$/i;
+/** Asigna production a NODE_ENV: con =, :, coma o espacio, y con comillas o sin ellas. `$NODE_ENV` a secas la lee. */
+const RE_EN_PRODUCCION = /(?<!\$)\bNODE_ENV[\\"'\])}]*(?:\s*(?::[-=]|[=:,])\s*|\s+)[\\"'(]*production\b/i;
+/** Lo que no cuenta: un comentario del tipo de archivo (un shebang se ejecuta) y el ENV de un Dockerfile. */
+const sinEfecto = (ruta) => {
+  if (/\.(cmd|bat)$/i.test(ruta)) return /^\s*(@?rem\s|::)/i;
+  return /(^|\/)dockerfile[^/]*$/i.test(ruta) ? /^\s*(#(?!!)|ENV\s)/ : /^\s*#(?![!>])/;
+};
+const asignaProduccion = (ruta, parche) =>
+  RE_EJECUTABLE.test(ruta) &&
+  loQueAgrega(parche)
+    .split("\n")
+    .some((l) => RE_EN_PRODUCCION.test(l) && !sinEfecto(ruta).test(l));
 
-// Tests: por texto, línea por línea del diff, con las expresiones de scripts/assert-skip-check.sh (el pre-commit).
+// Tests: por texto, línea por línea del diff, como el pre-commit (scripts/assert-skip-check.sh).
 const RE_TEST = /\.(test|spec|test-utils)\.[^/]+$/i;
 /** Lo que usan los tests sin ser uno: ayudantes, dobles y todo apps/web/e2e. Solo para avisar. */
 const RE_AYUDANTE =
   /^apps\/web\/e2e\/|(^|\/)(pruebas|[^/]*deprueba|[^/]*fals[oa])\.[cm]?[jt]sx?$|(^|\/)(dobles?|fixtures|mocks|__mocks__|pruebas)\/.*\.[cm]?[jt]sx?$/i;
-const RE_ASSERT = /\b(expect|assert)[.(]/;
 const MODO = "(\\.(serial|parallel|concurrent|sequential))?";
-const RE_SALTEA = new RegExp(
-  [
-    `\\b(it|test|describe)${MODO}\\.(skip|only|todo|fixme|skipIf|runIf)\\(`,
-    "\\b(xit|xdescribe|fit)\\(",
-    "\\{\\s*skip:\\s*true",
-    `\\b(it|test)${MODO}\\.fails?\\(`,
-    "^\\+\\s*//\\s*(it|test|describe)\\(",
-  ].join("|"),
-);
+const DEBIL = "\\.(toBeVisible|toBeTruthy|toBeDefined|toBeAttached)\\(";
+/** Copiadas de scripts/assert-skip-check.sh: un test lee el script y comprueba que siguen siendo las mismas. */
+export const EXPRESIONES_DEL_PRECOMMIT = {
+  saltea: `^\\+.*\\b(it|test|describe)${MODO}\\.(skip|only|todo|fixme|skipIf|runIf)\\(|^\\+.*\\b(xit|xdescribe|fit)\\(|^\\+.*\\{\\s*skip:\\s*true`,
+  falla: `^\\+.*\\b(it|test)${MODO}\\.fails?\\(`,
+  comentado: "^\\+\\s*//\\s*(it|test|describe)\\(",
+  debil: DEBIL,
+  debilSacado: `^-.*${DEBIL}`,
+  debilPuesto: `^\\+.*${DEBIL}`,
+  assertSacado: "^-.*\\b(expect|assert)[.(]",
+  assertPuesto: "^\\+.*\\b(expect|assert)[.(]",
+  negado: "^\\+.*\\.not\\.to",
+};
+const PRECOMMIT = Object.fromEntries(Object.entries(EXPRESIONES_DEL_PRECOMMIT).map(([k, e]) => [k, new RegExp(e)]));
+/** Lo que el pre-commit no ve: it.skip.each(…), y ctx.skip() o skip() dentro de un test. */
+const RE_SALTEA_ADEMAS = /^\+.*(\.(skip|only|todo|fixme|fails?)\.each\b|\bskip\()/;
+const RE_LINEA_COMENTADA = /^[+-]\s*(\/\/|\/\*|\*)/;
+
+/** Menos asserts que antes, o de presencia en lugar de los de valor: las cuentas del pre-commit. */
+function asserts(lineas) {
+  const cuantas = (expresion) => lineas.filter((l) => PRECOMMIT[expresion].test(l)).length;
+  const fuertesSacados = lineas.filter((l) => PRECOMMIT.assertSacado.test(l) && !PRECOMMIT.debil.test(l)).length;
+  const [sacados, puestos] = [cuantas("assertSacado"), cuantas("assertPuesto")];
+  const motivos = [];
+  if (sacados > puestos) motivos.push(`tiene menos asserts que antes (${sacados} sacados, ${puestos} puestos)`);
+  if (cuantas("debilPuesto") > cuantas("debilSacado") && fuertesSacados > 0)
+    motivos.push("cambia asserts de valor por asserts de presencia");
+  return motivos;
+}
 /** Por qué el parche de un test lo afloja; [] si no. */
 export function aflojaElTest(parche) {
   const lineas = lineasCambiadas(parche ?? undefined);
-  const cuantas = (signo) => lineas.filter((l) => l[0] === signo && RE_ASSERT.test(l)).length;
-  const saltea = lineas.find((l) => l[0] === "+" && RE_SALTEA.test(l));
-  const motivos = saltea ? [`saltea, limita o comenta tests: ${saltea.slice(1).trim().slice(0, 80)}`] : [];
-  const [sacados, puestos] = [cuantas("-"), cuantas("+")];
-  if (sacados > puestos) motivos.push(`tiene menos asserts que antes (${sacados} sacados, ${puestos} puestos)`);
-  return motivos;
+  const { saltea, falla, comentado } = PRECOMMIT;
+  const salteado = lineas.find((l) => [saltea, falla, comentado, RE_SALTEA_ADEMAS].some((re) => re.test(l)));
+  const motivos = salteado ? [`saltea, limita o comenta tests: ${salteado.slice(1).trim().slice(0, 80)}`] : [];
+  // El pre-commit cuenta los asserts comentados: además se cuenta sin ellos, y tiene que dar bien de las dos formas.
+  const comoElPreCommit = asserts(lineas);
+  const sinComentados = asserts(lineas.filter((l) => !RE_LINEA_COMENTADA.test(l)));
+  return [...motivos, ...(comoElPreCommit.length ? comoElPreCommit : sinComentados)];
 }
 
 const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//i;
@@ -818,6 +850,9 @@ const dentroDeMin = (ruta, carpeta) => {
   const c = min(carpeta);
   return r === c || r.startsWith(`${c}/`);
 };
+
+/** La etiqueta que frena, sin distinguir mayúsculas: GitHub tampoco las distingue. */
+const esperaAUnaPersona = (etiquetas) => etiquetas.some((e) => min(e) === "requiere-humano");
 
 export function esDeControl(ruta) {
   return empiezaCon(ruta, CONTROL_EN_RAIZ) || CONTROL_POR_NOMBRE.test(ruta) || CONTROL_POR_CARPETA.test(ruta);
@@ -1050,7 +1085,7 @@ export function evaluarPR(pr, tarea, textos = {}) {
   if (pr.otroRepo) bloqueante.push("la PR viene de otro repositorio");
   if (rutas.length === 0) bloqueante.push("la PR no cambia ningún archivo");
 
-  if (pr.etiquetas.includes("requiere-humano")) humano.push("tiene la etiqueta requiere-humano");
+  if (esperaAUnaPersona(pr.etiquetas)) humano.push("tiene la etiqueta requiere-humano");
   if (tarea.requiere_humano) sensible.push(`la tarea ${tarea.id} está marcada requiere_humano`);
 
   // Dos rutas que solo difieren en mayúsculas son el mismo archivo en Windows.
@@ -1070,6 +1105,9 @@ export function evaluarPR(pr, tarea, textos = {}) {
   const ocultas = rutas.filter((r) => r.split("/").some((s) => s.startsWith(".")) && !esDeControl(r));
   if (ocultas.length) humano.push(`agrega archivos en carpetas o con nombres ocultos: ${ocultas.join(", ")}`);
 
+  const enlaces = pr.archivos.filter((a) => a.modo === "120000" && a.estado !== "D").map((a) => a.ruta);
+  if (enlaces.length) humano.push(`agrega o cambia enlaces simbólicos: ${enlaces.join(", ")}`);
+
   const parecidos = rutas.filter(pareceRegistro);
   if (parecidos.length) humano.push(`se confunde con un registro del plan: ${parecidos.join(", ")}`);
 
@@ -1080,8 +1118,8 @@ export function evaluarPR(pr, tarea, textos = {}) {
   if (muestras.length) sensible.push(`agrega o cambia datos en fixtures/: ${muestras.join(", ")}`);
   const enganosas = rutas.filter(nombreEnganoso);
   if (enganosas.length) humano.push(`nombres con espacios o caracteres que no se ven: ${enganosas.join(", ")}`);
-  const enProduccion = agregadas.filter((r) => RE_EJECUTABLE.test(r) && RE_EN_PRODUCCION.test(loQueAgrega(parche(r))));
-  if (enProduccion.length) humano.push(`ejecuta algo con NODE_ENV=production: ${enProduccion.join(", ")}`);
+  const enProduccion = agregadas.filter((r) => asignaProduccion(r, parche(r)));
+  if (enProduccion.length) humano.push(`asigna NODE_ENV=production en algo que se ejecuta: ${enProduccion.join(", ")}`);
 
   for (const r of rutas.filter((x) => RE_TEST.test(x))) {
     if (estadoDe[r] === "D") humano.push(`borra el test ${r}`);
@@ -1095,6 +1133,9 @@ export function evaluarPR(pr, tarea, textos = {}) {
   const avisos = Object.entries({
     "toca tests o ayudantes de test que ya estaban": rutas.filter(
       (r) => !nuevas.includes(r) && (RE_TEST.test(r) || RE_AYUDANTE.test(r)),
+    ),
+    "agrega asserts negados, que pasan aunque no se encuentre nada": rutas.filter(
+      (r) => RE_TEST.test(r) && lineasCambiadas(parche(r) ?? undefined).some((l) => PRECOMMIT.negado.test(l)),
     ),
     "archivos que crecen más de 30 KB": agregadas.filter((r) => crece(parche(r)) > ARCHIVO_GRANDE),
     "nombra el STC, los boletines o el modo degradado": deCodigo.filter((r) =>
@@ -1145,7 +1186,7 @@ export function evaluarPR(pr, tarea, textos = {}) {
       if (!REGISTROS_DE_DECISIONES.some((d) => ["A", "M"].includes(estadoDe[d])))
         humano.push(`decide ${r} sin registrarlo en ${REGISTROS_DE_DECISIONES.join(" ni en ")}`);
     } else if (estadoDe[r] !== "A") humano.push(`modifica o borra el ADR ${r}`);
-    else humano.push(...frenosEnADRNuevo(r, textos.adrs?.[r]?.cabeza));
+    else humano.push(...frenosEnADRNuevo(r, textos.adrs?.[r]?.cabeza, parche(r)));
   }
 
   // Los registros del plan los lleva la PR de plan. Lo que una tarea puede tocar, si es sensible, si desaparece, y la
@@ -1324,7 +1365,7 @@ export function motivoParaNoIntegrar(ahora, evaluado) {
   if (ahora?.state !== "OPEN") return `la PR está ${ahora?.state}`;
   if (ahora.headRefOid !== evaluado.cabeza) return "la cabeza de la PR cambió después de la revisión";
   if (ahora.baseRefName !== "desarrollo") return `la PR apunta a "${ahora.baseRefName}", no a desarrollo`;
-  if (ahora.labels.some((l) => l.name === "requiere-humano")) return "tiene la etiqueta requiere-humano";
+  if (esperaAUnaPersona(ahora.labels.map((l) => l.name))) return "tiene la etiqueta requiere-humano";
   if (ahora.isDraft !== false) return "la PR es un borrador";
   if (ahora.mergeable !== "MERGEABLE") return `GitHub no confirma que se pueda integrar (${ahora.mergeable})`;
   if (!evaluado.desarrollo || ahora.desarrollo !== evaluado.desarrollo)
@@ -1339,6 +1380,25 @@ export const ocultosParaGit = (salida) =>
     .split("\n")
     .filter((l) => /^([a-z]|S) /.test(l))
     .map((l) => l.slice(2));
+
+/**
+ * Por qué pr.mjs no puede confiar en el herramientas/ con el que corre; null si puede.
+ * @param {object} d
+ * @param {string} d.estado            git status --porcelain --ignored -- herramientas
+ * @param {string} d.marcas            git ls-files -v -- herramientas
+ * @param {boolean} d.conNodeModules   existe herramientas/node_modules: ahí se buscan antes los paquetes
+ * @param {string} d.arbol             el árbol de herramientas/ en HEAD
+ * @param {string} d.esperado          el mismo árbol en el desarrollo recién traído
+ */
+export function motivoParaNoConfiar({ estado, marcas, conNodeModules, arbol, esperado }) {
+  const ocultos = ocultosParaGit(marcas);
+  if (ocultos.length)
+    return `git no mira cambios en ${ocultos.join(", ")}: sacales la marca con git update-index --no-assume-unchanged --no-skip-worktree`;
+  if (conNodeModules) return "existe herramientas/node_modules, que cambiaría los paquetes que se cargan: borrala";
+  if (estado.trim() || !arbol || arbol !== esperado)
+    return `pr.mjs no corre desde origin/desarrollo sin cambios en herramientas/: hacé git checkout --detach origin/desarrollo${estado.trim() ? ` y sacá lo que sobra:\n${estado.trimEnd()}` : ""}`;
+  return null;
+}
 
 /**
  * Separa las opciones de execFileSync (último argumento, si es un objeto) de los argumentos de un comando.

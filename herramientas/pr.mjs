@@ -13,10 +13,12 @@
 //       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
 //
 // Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
-// que decide es el que aprobó una persona, no el de la PR.
+// que decide es el que aprobó una persona, no el de la PR. Hasta comprobarlo solo se cargan módulos de Node y de
+// herramientas/: el paquete «yaml» se importa después.
 import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
-import { parseDocument, visit } from "yaml";
 import { crearCliente, numeroDePR } from "./github.mjs";
 import {
   archivosDelDiff,
@@ -25,8 +27,8 @@ import {
   esDeControl,
   evaluarPR,
   modulosConocidos,
+  motivoParaNoConfiar,
   motivoParaNoIntegrar,
-  ocultosParaGit,
   parchesPorArchivo,
   parsearTarea,
   pedidoDePR,
@@ -52,9 +54,12 @@ const correr = (cmd, argumentos, opciones = {}) =>
     stdio: ["pipe", "pipe", "pipe"],
     ...opciones,
   });
-// Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv).
+// Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv), ni
+// un fsmonitor decidir qué archivos mira git status.
 const git = (...a) =>
   correr("git", [
+    "-c",
+    "core.fsmonitor=false",
     "-c",
     "core.quotePath=false",
     "-c",
@@ -65,6 +70,12 @@ const git = (...a) =>
     "diff.external=",
     ...a,
   ]);
+/** Trae una referencia de origin y devuelve su commit. No usa origin/desarrollo: otra cosa puede mover la ref local. */
+const traer = (ref) => {
+  git("fetch", "origin", ref, "--quiet");
+  return git("rev-parse", "FETCH_HEAD").trim();
+};
+const DESARROLLO = "refs/heads/desarrollo";
 const DIFF = [
   "diff",
   "--no-renames",
@@ -80,7 +91,19 @@ const { integrar, revisado, error: pedidoInvalido } = pedidoDePR(args);
 if (pedidoInvalido) salir({ ok: false, error: pedidoInvalido }, 2);
 
 try {
-  // 0. Solo PRs de este repo: el número o la URL del origin.
+  // 0. Confianza: este código tiene que ser el del desarrollo recién traído. Va antes que todo lo demás.
+  const desarrollo = traer(DESARROLLO);
+  const desconfianza = motivoParaNoConfiar({
+    estado: git("status", "--porcelain", "--ignored", "--untracked-files=normal", "--", "herramientas"),
+    marcas: git("ls-files", "-v", "--", "herramientas"),
+    conNodeModules: lstatSync(path.join(raiz, "herramientas/node_modules"), { throwIfNoEntry: false }) !== undefined,
+    arbol: git("rev-parse", "HEAD:herramientas").trim(),
+    esperado: git("rev-parse", `${desarrollo}:herramientas`).trim(),
+  });
+  if (desconfianza) salir({ ok: false, error: desconfianza }, 1);
+  const { parseDocument, visit } = await import("yaml");
+
+  // 1. Solo PRs de este repo: el número o la URL del origin.
   // API REST (github.mjs): en la nube los subcomandos de gh que usan GraphQL (gh pr, gh repo view) dan 403.
   const github = crearCliente();
   const repo = { url: github.url, nameWithOwner: github.repo };
@@ -93,34 +116,6 @@ try {
       },
       2,
     );
-  // 1. Confianza: este código tiene que ser el de origin/desarrollo.
-  git("fetch", "origin", "desarrollo", "--quiet");
-  const limpio = git("status", "--porcelain", "--", "herramientas").trim() === "";
-  const igual =
-    git("rev-parse", "HEAD:herramientas").trim() === git("rev-parse", "origin/desarrollo:herramientas").trim();
-  // Un archivo marcado así puede estar cambiado y git status no lo muestra.
-  const ocultos = ocultosParaGit(git("ls-files", "-v", "--", "herramientas"));
-  if (ocultos.length)
-    salir(
-      {
-        ok: false,
-        error: `git no mira cambios en ${ocultos.join(", ")}: sacales la marca con git update-index --no-assume-unchanged --no-skip-worktree`,
-      },
-      1,
-    );
-  if (!limpio || !igual) {
-    salir(
-      {
-        ok: false,
-        error:
-          "pr.mjs no corre desde origin/desarrollo sin cambios en herramientas/: hacé git checkout --detach origin/desarrollo",
-      },
-      1,
-    );
-  }
-
-  const desarrollo = git("rev-parse", "origin/desarrollo").trim();
-
   // 2. Datos de la PR (mergeable puede venir UNKNOWN justo después de otro merge: se reconsulta).
   let datos = github.pr(numero);
   for (let i = 0; i < 6 && datos.mergeable === "UNKNOWN"; i++) {
@@ -137,8 +132,7 @@ try {
     });
   if (datos.state !== "OPEN")
     salir({ ok: true, pr: datos.url, integrable: false, bloqueante: [`la PR está ${datos.state}`] });
-  git("fetch", "origin", `pull/${datos.number}/head`, "--quiet");
-  const cabeza = git("rev-parse", "FETCH_HEAD").trim();
+  const cabeza = traer(`refs/pull/${datos.number}/head`);
   if (cabeza !== datos.headRefOid)
     salir({ ok: true, pr: datos.url, integrable: false, bloqueante: ["la PR cambió mientras se evaluaba"] });
 
@@ -151,7 +145,7 @@ try {
     }
   };
   const listarTareas = (ref) => git("ls-tree", "-r", "--name-only", ref, "plan/tareas/").split("\n").filter(Boolean);
-  const tareas = listarTareas("origin/desarrollo");
+  const tareas = listarTareas(desarrollo);
   const deLaTarea = [tareas, listarTareas(cabeza)].map((rutas) => archivosDeTarea(rutas, id));
   const repetida = deLaTarea.find((rutas) => rutas.length > 1);
   if (repetida)
@@ -164,7 +158,7 @@ try {
   const enDesarrollo = deLaTarea[0][0];
   const archivoTarea = enDesarrollo ?? deLaTarea[1][0];
   const textoCabeza = archivoTarea && mostrar(cabeza, archivoTarea);
-  const textoBase = enDesarrollo && mostrar("origin/desarrollo", enDesarrollo);
+  const textoBase = enDesarrollo && mostrar(desarrollo, enDesarrollo);
   // Si la tarea no está en desarrollo, solo vale la de una PR de plan, que nace con ella.
   const tarea = enDesarrollo ? parsearTarea(textoBase, enDesarrollo) : tareaDePlanNueva(textoCabeza, archivoTarea, id);
   if (!tarea)
@@ -180,7 +174,7 @@ try {
     });
 
   // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
-  const baseDelDiff = git("merge-base", "origin/desarrollo", cabeza).trim();
+  const baseDelDiff = git("merge-base", desarrollo, cabeza).trim();
   const archivos = archivosDelDiff(git("diff", "--no-renames", "--raw", "--no-abbrev", baseDelDiff, cabeza));
   const parches = parchesPorArchivo(git(...DIFF, baseDelDiff, cabeza));
   const versiones = (filtro) =>
@@ -193,21 +187,19 @@ try {
   const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
   const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
   const textoPartida = mostrar(baseDelDiff, archivoTarea);
-  const revisionFinal = mostrar("origin/desarrollo", "plan/revision-final.md");
+  const revisionFinal = mostrar(desarrollo, "plan/revision-final.md");
   // git grep sale con 1 si no encuentra nada.
   const modulosEnUso = () => {
     try {
-      const lineas = git("grep", "-h", "-E", "^modulo: ", "origin/desarrollo", "--", "plan/tareas/").split("\n");
+      const lineas = git("grep", "-h", "-E", "^modulo: ", desarrollo, "--", "plan/tareas/").split("\n");
       return lineas.map((l) => l.replace("modulo:", "").trim());
     } catch {
       return [];
     }
   };
   const modulos = modulosConocidos(
-    mostrar("origin/desarrollo", "plan/PLAN.md"),
-    git("ls-tree", "-d", "--name-only", "origin/desarrollo", "apps/", "plataforma/", "modulos/")
-      .split("\n")
-      .filter(Boolean),
+    mostrar(desarrollo, "plan/PLAN.md"),
+    git("ls-tree", "-d", "--name-only", desarrollo, "apps/", "plataforma/", "modulos/").split("\n").filter(Boolean),
     modulosEnUso(),
   );
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
@@ -343,13 +335,13 @@ try {
     github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
     github.etiquetar(datos.number, "sensible");
   }
-  git("fetch", "origin", "desarrollo", "--quiet");
-  git("fetch", "origin", `pull/${datos.number}/head`, "--quiet");
+  const desarrolloAhora = traer(DESARROLLO);
+  const cabezaAhora = traer(`refs/pull/${datos.number}/head`);
   const cambio = motivoParaNoIntegrar(
     {
       ...github.pr(datos.number),
-      desarrollo: git("rev-parse", "origin/desarrollo").trim(),
-      tarea: mostrar("FETCH_HEAD", archivoTarea),
+      desarrollo: desarrolloAhora,
+      tarea: mostrar(cabezaAhora, archivoTarea),
     },
     { cabeza: revisado, desarrollo, tarea: textoCabeza },
   );
