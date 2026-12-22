@@ -55,7 +55,7 @@ Falta quién y cómo lo valida. El hecho relevante se comunica al Concedente y a
 
 ## Para la revisión final
 
-- **Tema:** plazos con multa
+- **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** alta
 - **Qué cambió:** un envío a la autoridad cargado después del plazo, con una hora declarada en plazo, cuenta recién cuando otra persona con cargo de Jefe de UP aprueba cada destino. Si se rechaza uno, el aviso queda fuera de plazo.
 - **Por qué es sensible:** define si se cumplió el plazo de 24 h de los hechos relevantes (contrato 24.3.1; multa de 100 UP por día del anexo IV 5.5).
