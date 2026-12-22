@@ -4,6 +4,8 @@ Fecha: 2026-12-10 · Creado por [T1-268](tareas/T1-268-plan-handoff-de-cierre-y-
 
 **Para qué sirve.** Junta en un solo lugar lo que Lorenzo tiene que revisar al cerrar el proyecto: las decisiones que se tomaron por delegación y esperan su confirmación, las interpretaciones del pliego a validar con el asesor, los cambios en archivos de control que solo puede hacer él, lo que falta antes de producción y la deuda técnica que se dejó para después del cierre de etapa.
 
+**Lo sensible que ya se integró** (efecto legal, datos personales, seguridad, STC) se revisa con [`revision-final.md`](revision-final.md), agrupado por tema.
+
 **Cómo se mantiene.** Cada PR de plan lo actualiza: suma las filas nuevas, marca las resueltas y no borra historia sin decirlo. La sesión de revisión clasifica cada hallazgo con el corte de alcance de `plan/decisiones.md` («Cómo se decide», 2026-12-10): lo crítico y lo alto de cualquier tipo, y lo medio o bajo de seguridad, de datos personales (Ley 25.326) o de plazos o efectos legales, abren tarea; el resto de lo medio y lo bajo va a la sección e, salvo que frene integraciones o el CI (salvedad de costo operativo): entonces vuelve a la etapa como tarea. El detalle de cada decisión (fundamento completo) sigue en [`decisiones.md`](decisiones.md); acá va lo que hace falta para revisarla.
 
 **Estado al crearlo.** Las PR #265 (T1-264) y la de este handoff no están integradas: las tareas que solo existen en la rama `tarea/T1-264` (T1-261, T1-263, T1-265, T1-267 y T1-269) se nombran sin enlace.

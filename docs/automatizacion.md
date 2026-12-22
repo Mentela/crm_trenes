@@ -2,6 +2,65 @@
 
 Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por tarea y etapa por etapa. La decisión está en el [ADR 0007](adr/0007-construccion-multiagente.md).
 
+**La regla en una línea:** integrar a `desarrollo` se puede deshacer, así que no espera a una persona; lo sensible se revisa más, se integra y se anota en [`plan/revision-final.md`](../plan/revision-final.md). Pasar a `master` o a producción no se deshace igual, así que ahí una persona revisa ese registro.
+
+## Qué se integra, qué se anota y qué frena
+
+| Nivel | Qué entra | Qué pasa |
+| --- | --- | --- |
+| **Común** | Todo lo que no está en las otras dos filas | Se revisa y se integra |
+| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR nuevos o aceptados por delegación | Se revisa más, se integra **y se anota** para la revisión final |
+| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control; datos reales, su migración y credenciales; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
+
+- **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. Lo que frena no depende de la marca: lo decide lo que toca la PR.
+- **No se contagia.** Una tarea no es sensible solo porque depende de una que lo es. La dependencia ya está integrada y anotada; se mira lo que toca la tarea nueva. Reemplaza la instrucción 9 de T0-30.
+- **Ante la duda, sensible.** Anotar cuesta un párrafo.
+
+### La revisión de lo sensible
+
+1. Dos revisores en contexto limpio (código y seguridad; UI si hay pantallas), sobre el commit exacto. No los corre quien implementó.
+2. Un segundo agente confirma o refuta cada hallazgo crítico o alto. Lo confirmado se corrige en la misma PR y se vuelve a revisar.
+3. Si la interpretación del pliego no es clara, se toma la más exigente con el concesionario y la más reversible, y se anota.
+4. Integra la sesión principal. Nunca el agente que implementó.
+
+### Cómo se anota
+
+Quien implementa agrega esta sección a su archivo de tarea, en la misma PR. Va ahí y no en un archivo común para que dos PR en paralelo no choquen:
+
+```markdown
+## Para la revisión final
+
+- **Tema:** plazos con multa
+- **Prioridad:** alta
+- **Qué cambió:** un envío retroactivo cuenta recién cuando otro usuario lo aprueba.
+- **Por qué es sensible:** define si se cumplió el plazo de 24 h (contrato 24.3.1; multa del anexo IV 5.5).
+- **Qué mirar:** si está bien que apruebe el Jefe de UP. Se ve en el detalle del suceso, reloj «hecho relevante».
+- **Si está mal:** se cambia el cargo en `validarQuienFirma`; lo ya aprobado queda en el historial.
+```
+
+- **Prioridad alta:** si está mal, hay multa, pérdida de un derecho, datos personales expuestos o riesgo en la operación. **Media:** lo demás.
+- **Qué mirar** es una pregunta que se contesta sin leer el código.
+- Los revisores controlan que la sección esté y diga la verdad. Sin ella, una PR sensible no se integra.
+
+La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../plan/revision-final.md), ordenadas por tema. Las decisiones por delegación, lo que se consulta al asesor y los cambios de control siguen en [`plan/handoff-cierre.md`](../plan/handoff-cierre.md).
+
+### Cuándo se revisa
+
+- **Antes de cada PR `desarrollo → master`:** lo de prioridad alta de esa etapa. No se puede dejar todo para el final del proyecto, porque la etapa 1 entra en uso años antes que la 5.
+- **Al cierre del proyecto:** lo de prioridad media y lo que quedó pendiente.
+- STC y boletines de vía no llegan a producción sin que una persona los revise.
+- Cada fila se marca `ok`, `corregir` (abre una tarea) o `consultar` (va al asesor), con nombre y fecha.
+
+### Vigencia
+
+Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **Todavía falta aplicarlo en los archivos de control**, que hoy frenan toda PR sensible. Hasta entonces, las integra Lorenzo:
+
+| Archivo | Cambio |
+| --- | --- |
+| `herramientas/lib.mjs` (`evaluarPR`, con sus tests) | Separar `sensible` de `requiereHumano`. Pasan a `sensible`: la tarea con `requiere_humano: true`, `SIEMPRE_HUMANO` y los ADR nuevos. Una PR sensible es integrable si su tarea trae la sección «Para la revisión final» con todos sus campos |
+| `herramientas/pr.mjs` | Con `--integrar`, a una PR sensible le pone la etiqueta `sensible` y la integra. `requiere-humano` queda para lo que frena |
+| `CLAUDE.md`, línea 26 | «**Nunca** pushear a `master` ni integrar una PR que frena; lo sensible se integra revisado y anotado (`docs/automatizacion.md`)» |
+
 ## Piezas
 
 | Pieza | Dónde | Qué hace |
@@ -12,6 +71,7 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | Estándar | Plugin `delta4c-dev` (skills `feature`, `api`, `ui`, `e2e`, `revision`; agentes revisores) | Cómo se construye y se revisa cada cosa |
 | Diseño | Skill `impeccable` | Contexto de diseño (`apps/web/PRODUCT.md`, `DESIGN.md`) y cada pantalla |
 | Compuerta | `.claude/delta4c.json` (hooks del plugin) | En sesiones interactivas: no deja terminar sin verificar, e2e y revisión; protege los archivos de control |
+| Registro de lo sensible | `plan/revision-final.md` | Lo que se integró y una persona tiene que mirar antes de `master` o al cierre |
 | CI | `.github/workflows/ci.yml` | Lint, tipos, límites, trazabilidad, tests con cobertura por archivo y e2e en cada PR |
 | Protección de ramas | Rulesets de GitHub + `.github/CODEOWNERS` | El control que no depende de ningún agente (ver abajo) |
 
@@ -25,17 +85,19 @@ flowchart LR
   C -->|crítico o alto confirmado| D[Corregir y revisar de nuevo]
   D --> E
   C -->|sin graves| E[Integrar de a una<br/>pr.mjs --integrar: commit revisado,<br/>CI verde y merge]
-  E -->|no integrable| H[Etiqueta requiere-humano<br/>+ comentario con motivos]
-  E --> F{¿Quedan tareas listas?}
+  E -->|frena| H[Etiqueta requiere-humano<br/>+ comentario con motivos]
+  E -->|sensible| N[Se integra y se anota<br/>plan/revision-final.md]
+  N --> F
+  E -->|común| F{¿Quedan tareas listas?}
   F -->|sí| A
-  F -->|etapa completa| G[PR desarrollo → master<br/>con demo, aprueba Lorenzo]
+  F -->|etapa completa| G[PR desarrollo → master<br/>con demo y lo sensible revisado,<br/>aprueba Lorenzo]
 ```
 
 1. **Elegir.** `tareas.mjs --orquestador` devuelve hasta 6 tareas `lista`, de la etapa en curso, con dependencias `hecha`, de módulos distintos y sin PR abierta. El JS valida id, archivo, módulo y título antes de usarlos en un prompt.
 2. **Implementar.** Un agente por tarea, en su worktree y su rama `tarea/<id>`, con su propia base `crm_<id>` dentro del PostgreSQL compartido. Sigue `delta4c-dev:feature` en modo autónomo: tests del criterio de aceptación primero (nombrando el requisito), código, `pnpm verificar` y e2e en verde. Pantallas con `impeccable` + `delta4c-dev:ui`.
 3. **Evaluar.** `herramientas/pr.mjs` corre desde un worktree en `origin/desarrollo` (se niega si su propio código no es el de `desarrollo`). Trae el commit exacto de la PR, arma la lista de archivos con `git diff --no-renames` (un renombre es borrado + alta, sin límite de cantidad), lee la tarea desde `origin/desarrollo` y decide con `evaluarPR()`:
    - **bloquea** si la PR no apunta a `desarrollo`, la rama no es `tarea/<id>`, viene de un fork o borra su tarea;
-   - **pide una persona** (comparando rutas sin distinguir mayúsculas) si:
+   - **pide una persona** (comparando rutas sin distinguir mayúsculas; el primer punto, las carpetas del esqueleto y los ADR nuevos pasan a «sensible» con el cambio de «Vigencia») si:
      - la tarea es `requiere_humano` o la PR tiene la etiqueta;
      - toca archivos de control: en la raíz `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`, `.mcp.json`; en cualquier carpeta `CLAUDE*.md`, `AGENTS*.md`, `.claude/`, `.mcp.json`, configs de Biome o Vitest;
      - toca identidad, auditoría o archivos, carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
@@ -51,7 +113,7 @@ flowchart LR
 4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
 5. **Corregir.** Lo grave vuelve al implementador y se revisa una segunda vez. Si sigue habiendo graves, la PR queda para una persona.
 6. **Integrar**, de a una PR por vez, con `pr.mjs --integrar --revisado <commit>`: el mismo script vuelve a evaluar, exige que el commit de la PR sea el revisado, espera los jobs `verificar` (y `e2e` si hay web) de la corrida del workflow `ci` sobre ese commit y esa rama (un check con el mismo nombre de otro workflow no cuenta) hasta ~8 min por llamada (el orquestador reintenta mientras CI corre) e integra con squash por la API REST, atado al commit revisado. Todo el acceso a GitHub pasa por `herramientas/github.mjs` (API REST): en las sesiones en la nube, `gh pr` y los demás subcomandos que usan GraphQL dan 403. Si pide una persona, pone la etiqueta `requiere-humano` y comenta los motivos él mismo. Ningún agente decide ni transcribe si algo se integra. Si hay conflictos, un agente mergea `desarrollo` en la rama dentro de la cola de integración y la PR **se vuelve a revisar**. Si CI falla, vuelve al implementador con la falla y se revisa de nuevo.
-7. **Siguiente tanda** hasta que no queden tareas listas. Si la etapa terminó, abre la PR `desarrollo → master` con la etiqueta `requiere-humano`.
+7. **Siguiente tanda** hasta que no queden tareas listas. Si la etapa terminó, abre la PR `desarrollo → master` con la etiqueta `requiere-humano` y la lista de lo sensible de prioridad alta de esa etapa que falta revisar.
 
 Una tarea que necesita una decisión de arquitectura o que falla 3 veces la verificación termina igual en una PR, con la tarea en `bloqueada`, el motivo y, si corresponde, un ADR `Propuesta`. Esa PR solo puede traer la tarea y el ADR.
 
@@ -95,14 +157,14 @@ Los prompts y `pr.mjs` hacen que el orquestador no integre lo que no debe, pero 
 
 El hook post-edición arma el chequeo rápido con la ruta entre comillas simples y lo ejecuta con shell; en Windows (`cmd.exe`) esas comillas no protegen, y un archivo con `&` o `|` en el nombre ejecutaría comandos fuera del sandbox. Por eso `.claude/delta4c.json` no configura `chequeoRapido`; Biome corre igual en `pnpm verificar` y en CI. Hay que reportarlo en `delta4c/claude-plugins`: ejecutar el comando sin shell (argv separado) o rechazar rutas con `&|<>^%!"` en win32.
 
-## Decisiones humanas (el sistema se detiene)
+## Lo que decide una persona
 
-**Delegación vigente (Lorenzo, 2026-11-26):** las PRs `requiere-humano` las integra la sesión principal de Claude Code que coordina el orquestador, no los agentes del ciclo. Antes de integrar cada una, la sesión corre una revisión adversarial independiente (código y seguridad, cada hallazgo grave verificado por un segundo agente) y le informa a Lorenzo qué integró y por qué. Lorenzo puede retomar la aprobación en cualquier momento. La PR de cierre de etapa a `master` y el pase a producción siguen siendo de Lorenzo.
+- La PR `desarrollo → master` de cada etapa, con una demo y lo sensible de prioridad alta revisado.
+- Pasar a producción, los datos reales y las credenciales.
+- Los archivos de control.
+- Una PR con hallazgos graves que no se pudieron resolver.
 
-- Aceptar o rechazar cada ADR `Propuesta` y desbloquear la tarea.
-- PR con `requiere-humano`: tareas marcadas (auditoría, identidad, archivos, planificación de etapas, STC, boletines de vía, migración de datos reales, textos con efecto legal), cambios en archivos de control, PR fuera de su módulo o con graves sin resolver.
-- Aprobar el cierre de etapa (PR a `master`) con una demo.
-- Pasar a producción.
+Los ADR `Propuesta` los decide la sesión de revisión por delegación (2026-12-01) y quedan en la sección a del handoff para confirmar. Uno que cambie esta regla o los controles lo decide Lorenzo.
 
 ## Costo
 
