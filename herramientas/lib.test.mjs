@@ -575,8 +575,27 @@ describe("evaluación de una PR antes de integrarla", () => {
       );
     const r = evaluar("");
     expect(r.integrable).toBe(false);
-    expect(r.sensible.join()).toMatch(/esqueleto/);
+    expect(r.sensible.join()).toMatch(/partes sensibles: plataforma\/identidad/);
     expect(evaluar(NOTA)).toMatchObject({ integrable: true, tocaSeguridad: true });
+  });
+
+  it("STC, boletines de vía y el modo degradado son sensibles por la ruta y van en prioridad alta", () => {
+    const evaluar = (ruta, nota) => {
+      const modulo = ruta.split("/").slice(0, 2).join("/");
+      const t = { ...db, id: "T2-69", modulo, archivo: "plan/tareas/T2-69-x.md" };
+      return evaluarPR(pr({ rama: "tarea/T2-69", archivos: [A(ruta), M("plan/tareas/T2-69-x.md")] }), t, {
+        textoBase: fm({ id: "T2-69", modulo }),
+        textoCabeza: `${fm({ id: "T2-69", modulo, estado: "hecha" })}${nota}`,
+      });
+    };
+    const media = NOTA.replace("alta", "media");
+    for (const ruta of ["modulos/stc/src/a.ts", "modulos/Boletines/src/a.ts", "apps/api/src/modoDegradado.ts"]) {
+      expect(evaluar(ruta, "").sensible.join(), ruta).toContain(ruta);
+      expect(evaluar(ruta, "").integrable, ruta).toBe(false);
+      expect(evaluar(ruta, NOTA).integrable, ruta).toBe(true);
+      expect(evaluar(ruta, media).bloqueante.join(), ruta).toMatch(/prioridad alta/i);
+    }
+    expect(evaluar("modulos/ambiente/src/a.ts", "").sensible).toEqual([]);
   });
 
   it("una PR no puede cambiar el frontmatter de su tarea más allá del estado", () => {

@@ -397,8 +397,15 @@ export const CONTROL_EN_RAIZ = [
 const CONTROL_POR_NOMBRE =
   /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
-/** Partes del esqueleto que siempre son sensibles, sea cual sea la tarea (docs/automatizacion.md). */
-export const SIEMPRE_SENSIBLE = ["plataforma/identidad/", "plataforma/auditoria/", "plataforma/archivos/"];
+/** STC, boletines de vía y el modo degradado (ADR 0019): riesgo en la operación, siempre en prioridad alta. */
+const RIESGO_EN_LA_OPERACION = ["modulos/stc/", "modulos/boletines/", "apps/api/src/mododegradado.ts"];
+/** Lo que siempre es sensible, sea cual sea la tarea (docs/automatizacion.md). En minúsculas: así compara empiezaCon. */
+export const SIEMPRE_SENSIBLE = [
+  "plataforma/identidad/",
+  "plataforma/auditoria/",
+  "plataforma/archivos/",
+  ...RIESGO_EN_LA_OPERACION,
+];
 
 /** Lo que toca una PR de plan, además de los archivos de tareas y los ADR. */
 const MODULO_DE_PLAN = "plan/tareas";
@@ -466,10 +473,11 @@ function seccionRevisionFinal(texto = "") {
  * Qué le falta a la sección «Para la revisión final» de una tarea (docs/automatizacion.md, «Cómo se anota»):
  * la lista de campos ausentes o vacíos, o la sección entera. Que lo escrito sea verdad lo controlan los revisores.
  */
-export function faltaEnRevisionFinal(texto) {
+export function faltaEnRevisionFinal(texto, { siempreAlta = false } = {}) {
   const seccion = seccionRevisionFinal(texto);
   if (!seccion) return [`la sección «${SECCION_REVISION_FINAL}»`];
-  return Object.entries(CAMPOS_REVISION_FINAL)
+  const campos = siempreAlta ? { ...CAMPOS_REVISION_FINAL, Prioridad: /^alta\b/i } : CAMPOS_REVISION_FINAL;
+  return Object.entries(campos)
     .filter(([campo, valido]) => {
       const etiqueta = `- **${campo}:**`;
       const i = seccion.findIndex((l) => l.startsWith(etiqueta));
@@ -482,7 +490,7 @@ export function faltaEnRevisionFinal(texto) {
       );
       return !valido.test(valor.replace(/[*_]/g, "").trim());
     })
-    .map(([campo]) => campo);
+    .map(([campo]) => (campo === "Prioridad" && siempreAlta ? "Prioridad alta (es de operación)" : campo));
 }
 
 /**
@@ -755,8 +763,8 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
 
   const deControl = rutas.filter(esDeControl);
   if (deControl.length) humano.push(`toca archivos de control: ${deControl.join(", ")}`);
-  const delEsqueleto = rutas.filter((r) => empiezaCon(r, SIEMPRE_SENSIBLE));
-  if (delEsqueleto.length) sensible.push(`toca partes sensibles del esqueleto: ${delEsqueleto.join(", ")}`);
+  const porRuta = rutas.filter((r) => empiezaCon(r, SIEMPRE_SENSIBLE));
+  if (porRuta.length) sensible.push(`toca partes sensibles: ${porRuta.join(", ")}`);
   const delCiclo = rutas.filter((r) => REGLA_DEL_CICLO.includes(min(r)));
   if (delCiclo.length) humano.push(`cambia la regla del ciclo o el plan raíz: ${delCiclo.join(", ")}`);
   const ocultas = rutas.filter((r) => r.split("/").some((s) => s.startsWith(".")) && !esDeControl(r));
@@ -897,7 +905,8 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   }
   // Una tarea bloqueada no construyó nada: no hay qué anotar.
   if (sensible.length && !bloqueada) {
-    const falta = faltaEnRevisionFinal(textos.textoCabeza);
+    const siempreAlta = rutas.some((r) => empiezaCon(r, RIESGO_EN_LA_OPERACION));
+    const falta = faltaEnRevisionFinal(textos.textoCabeza, { siempreAlta });
     if (falta.length) bloqueante.push(`es sensible y a ${tarea.archivo} le falta anotar: ${falta.join(", ")}`);
     // Una nota que ya estaba en desarrollo describe otra PR, no esta.
     else if (igual(seccionRevisionFinal(textos.textoBase), seccionRevisionFinal(textos.textoCabeza)))
@@ -906,7 +915,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   if (opciones.sinRevision && !bloqueada) bloqueante.push("se pidió integrar sin revisión y la PR no es un bloqueo");
 
   const tocaUI = rutas.some((r) => RE_UI.test(r));
-  const tocaSeguridad = rutas.some((r) => RE_SEGURIDAD.test(r)) || deControl.length > 0 || delEsqueleto.length > 0;
+  const tocaSeguridad = rutas.some((r) => RE_SEGURIDAD.test(r)) || deControl.length > 0 || porRuta.length > 0;
 
   return {
     integrable: bloqueante.length === 0 && humano.length === 0,
