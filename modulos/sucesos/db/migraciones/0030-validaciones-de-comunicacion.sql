@@ -5,10 +5,10 @@
 --   (ADR 0013, opción A) sobre el envío a un destino, con su fundamento. Una sola por envío: `unique` la da también
 --   ante dos validaciones simultáneas. El fundamento es texto libre y va marcado `reservado` (Ley 25.326): sin el rol
 --   de datos reservados no sale en las exportaciones.
--- - `cumplimientos_de_reloj.motivo` suma `validacion_aprobada` y `validacion_rechazada`: la fila que agrega la última
---   decisión de los destinos exigidos. La del «a validar» anterior queda.
+-- - `cumplimientos_de_reloj.motivo` suma `validacion_aprobada` (la agrega la aprobación del último destino exigido) y
+--   `validacion_rechazada` (el primer rechazo). La del «a validar» anterior queda.
 -- - Lo validado no cambia: ni la decisión, ni las constancias del envío decidido, ni el cumplimiento del reloj. Y el
---   reloj no sale de «a validar» mientras falte la decisión de un destino.
+--   reloj no sale de «a validar» sin la aprobación de cada destino o un rechazo; con un rechazo, a la hora del registro.
 
 create table validaciones_de_comunicacion (
   id text primary key check (id ~ '^vdc_[0-9a-f-]{36}$'),
@@ -108,6 +108,14 @@ language sql stable as $$
   );
 $$;
 
+-- Contrato 24.3.1 y anexo IV 5.5: la obligación es con los dos; con uno rechazado ya no se cumplió en plazo.
+create function sucesos.hay_un_destino_rechazado(del_suceso text) returns boolean
+language sql stable as $$
+  select exists (
+    select 1 from sucesos.validaciones_de_comunicacion v where v.suceso_id = del_suceso and v.decision = 'rechazada'
+  );
+$$;
+
 create function sucesos.reloj_validado(del_reloj text) returns boolean
 language sql stable as $$
   select exists (
@@ -123,9 +131,13 @@ begin
     raise exception 'sucesos.%: el cumplimiento validado del reloj no cambia', tg_table_name
       using errcode = 'insufficient_privilege';
   end if;
-  if new.motivo in ('validacion_aprobada', 'validacion_rechazada')
-      and sucesos.falta_validar_un_destino(new.suceso_id) then
-    raise exception 'sucesos.%: falta validar el envío a un destino', tg_table_name
+  if new.motivo = 'validacion_aprobada'
+      and (sucesos.falta_validar_un_destino(new.suceso_id) or sucesos.hay_un_destino_rechazado(new.suceso_id)) then
+    raise exception 'sucesos.%: falta aprobar el envío a un destino', tg_table_name
+      using errcode = 'insufficient_privilege';
+  end if;
+  if new.motivo = 'validacion_rechazada' and not sucesos.hay_un_destino_rechazado(new.suceso_id) then
+    raise exception 'sucesos.%: ningún envío se rechazó', tg_table_name
       using errcode = 'insufficient_privilege';
   end if;
   return new;
@@ -146,8 +158,14 @@ begin
     raise exception 'sucesos.%: el cumplimiento validado del reloj no cambia', tg_table_name
       using errcode = 'insufficient_privilege';
   end if;
-  if old.a_validar_en is not null and sucesos.falta_validar_un_destino(old.suceso_id) then
-    raise exception 'sucesos.%: el reloj sigue a validar hasta que se decida el envío a cada destino', tg_table_name
+  if old.a_validar_en is not null and sucesos.hay_un_destino_rechazado(old.suceso_id) then
+    -- `cumplido_en` de un reloj a validar es la hora del registro (0029): el rechazo la deja como está.
+    if new.cumplido_en is distinct from old.cumplido_en then
+      raise exception 'sucesos.%: con un envío rechazado el reloj cumple a la hora del registro', tg_table_name
+        using errcode = 'insufficient_privilege';
+    end if;
+  elsif old.a_validar_en is not null and sucesos.falta_validar_un_destino(old.suceso_id) then
+    raise exception 'sucesos.%: el reloj sigue a validar hasta que se apruebe el envío a cada destino', tg_table_name
       using errcode = 'insufficient_privilege';
   end if;
   return new;

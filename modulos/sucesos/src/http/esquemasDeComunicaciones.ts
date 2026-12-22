@@ -257,7 +257,8 @@ export const envioValidado = {
         vence: { type: "string" },
         cumplidoEn: {
           ...textoONulo,
-          description: "La hora del último envío válido; null mientras falte decidir el envío a otro destino",
+          description:
+            "La hora del último envío válido; null mientras falte decidir otro destino y ninguno se haya rechazado",
         },
         enPlazo: { type: ["boolean", "null"] },
         aValidarEn: { ...textoONulo, description: "La hora declarada mientras siga a validar; null si ya cumple" },

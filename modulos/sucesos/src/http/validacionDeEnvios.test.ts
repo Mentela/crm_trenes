@@ -299,6 +299,57 @@ describe("efecto en el reloj", () => {
     expect(await enElTablero(registra, id)).toMatchObject({ estado: "cumplido_tarde" });
   });
 
+  it.each([
+    ["aprobada", "concedente"],
+    ["rechazada", "cnrt"],
+  ] as const)(
+    "REQ-SUC-006: rechazado un destino, el reloj queda fuera de plazo sin esperar al otro; decidirlo después (%s) se registra y no cambia el resultado",
+    async (decision, primero) => {
+      const caso = await aValidar(`emp-vde-un-rechazo-${decision}`);
+      const { jefe, registra, id, registradoEn } = caso;
+      const [rechazado, pendiente] =
+        primero === "concedente" ? [caso.concedente, caso.cnrt] : [caso.cnrt, caso.concedente];
+      const fueraDePlazo = { cumplidoEn: registradoEn, enPlazo: false, aValidarEn: null };
+
+      const primera = await ok(validar(jefe, rechazado.id, "rechazada"), 201);
+      expect(primera.reloj).toMatchObject(fueraDePlazo);
+      expect(await enElTablero(registra, id)).toMatchObject({
+        estado: "cumplido_tarde",
+        cumplidoEn: registradoEn,
+        aValidarEn: null,
+      });
+      const historial = [
+        ["envio_retroactivo_a_validar", registradoEn, `usuario:${registra.id}`],
+        ["validacion_rechazada", registradoEn, `usuario:${jefe.id}`],
+      ];
+      expect(await motivos(id)).toEqual(historial);
+
+      // Otra evidencia del envío sin decidir no reabre el reloj.
+      const asociada = await ok(
+        pedir(registra, "POST", `/sucesos/comunicaciones/${pendiente.id}/constancias`, {
+          evidenciaId: await evidencia(registra, id),
+        }),
+        201,
+      );
+      expect(asociada.reloj).toMatchObject(fueraDePlazo);
+
+      const segunda = await ok(validar(jefe, pendiente.id, decision), 201);
+      expect(segunda.comunicacion.validacion).toMatchObject({ decision });
+      expect(segunda.reloj).toMatchObject(fueraDePlazo);
+      expect(await decisiones(id)).toBe(2);
+      expect(await motivos(id)).toEqual(historial);
+      expect((await auditoriaDelReloj(id)).map((a) => a.accion)).toEqual(["validar"]);
+      expect(await entorno.auditados(`sucesos.comunicacion/${pendiente.id}`)).toContainEqual({
+        accion: "validar",
+        actor: `usuario:${jefe.id}`,
+      });
+      expect(await entorno.eventos("sucesos.comunicacion-validada", "sucesoId", id)).toEqual([
+        expect.objectContaining({ comunicacionId: rechazado.id, decision: "rechazada", ...fueraDePlazo }),
+        expect.objectContaining({ comunicacionId: pendiente.id, decision, ...fueraDePlazo }),
+      ]);
+    },
+  );
+
   it("REQ-SUC-006: a un corte anterior a la validación el envío sigue a validar; después, el tablero, el estado de situación y la exportación dan lo validado", async () => {
     const { jefe, registra, numero, enviadaEn, concedente, cnrt } = await aValidar("emp-vde-corte");
     const antes = await corteAhora();

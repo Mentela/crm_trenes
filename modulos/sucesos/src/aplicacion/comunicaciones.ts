@@ -19,7 +19,8 @@
 //
 // T1-358 (contrato 24.3.1; anexo IV 5.5): el envío «a validar» lo aprueba o lo rechaza otro usuario con el cargo de
 // Jefe de UP (`validarEnvio`; reglas en `dominio/validacionDeEnvio.ts`, tabla en 0030). El reloj cumple recién con la
-// decisión de cada destino: a la hora declarada, o a la del registro si alguno se rechazó. Lo validado no cambia.
+// aprobación de cada destino, a la hora declarada; con uno rechazado queda fuera de plazo, a la del registro, sin esperar
+// al otro. Lo validado no cambia.
 //
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso (por su id, o el de la comunicación) y
 // llama `exigir`; el listado filtra el alcance en la consulta con `filtroDeAlcance`. Lo que no se ve responde 404.
@@ -199,7 +200,7 @@ export type RelojTrasLaConstancia = {
 
 export type ConstanciaAsociada = { comunicacion: ComunicacionVisible; reloj: RelojTrasLaConstancia | null };
 
-/** El reloj del hecho relevante después de validar un envío: cumple con la decisión de cada destino. */
+/** El reloj del hecho relevante después de validar un envío: cumple con cada destino aprobado o con el primer rechazo. */
 export type RelojTrasLaValidacion = Omit<RelojTrasLaConstancia, "movido">;
 
 export type EnvioDecidido = { comunicacion: ComunicacionVisible; reloj: RelojTrasLaValidacion };
@@ -308,6 +309,18 @@ async function validacionesDe(
       },
     ]),
   );
+}
+
+/** Si ya se rechazó el envío del hecho relevante a un destino: el reloj quedó fuera de plazo (contrato 24.3.1). */
+async function algunEnvioRechazado(trx: Trx, sucesoId: string): Promise<boolean> {
+  const rechazo = await trx
+    .selectFrom("sucesos.validaciones_de_comunicacion")
+    .select("id")
+    .where("suceso_id", "=", sucesoId)
+    .where("decision", "=", "rechazada")
+    .limit(1)
+    .executeTakeFirst();
+  return rechazo !== undefined;
 }
 
 /** Las filas como se ven, cada una con sus constancias y su validación. */
@@ -883,7 +896,9 @@ export async function asociarConstancia(
         cumplidoEn &&
         fila.destino !== null &&
         // Contrato 24.3.1: solo si la hora declarada cae en plazo y el cumplimiento comprobado no (inclusivo).
-        validarCambiaElPlazo({ enviadaEn, cumplidoEn, vence })
+        validarCambiaElPlazo({ enviadaEn, cumplidoEn, vence }) &&
+        // T1-358: con un destino rechazado el reloj ya quedó fuera de plazo y otra evidencia no lo reabre.
+        !(await algunEnvioRechazado(trx, sucesoId))
       ) {
         // Contrato 24.3.1: al Concedente y a la CNRT; cada destino con su constancia.
         const { rows } = await sql<{ sin: number }>`
@@ -964,9 +979,10 @@ export async function asociarConstancia(
  * (403). De otra empresa, 404 aunque el suceso esté en su alcance: no revela que existe. 422 sin fundamento, si el envío
  * no es retroactivo o si no tiene evidencia; 409 si ya se validó o si su reloj no está a validar.
  *
- * El reloj cumple con la decisión de cada destino exigido, a la hora del último envío válido: la declarada si se
- * aprobó, la del registro si se rechazó. Hasta entonces sigue a validar. Audita la decisión (y el reloj, si cumple) y
- * publica `sucesos.comunicacion-validada`.
+ * El reloj cumple a la hora declarada cuando se aprueba el envío a cada destino exigido; mientras falte uno, sigue a
+ * validar. Con el primer rechazo queda fuera de plazo, a la hora del registro: la obligación es con los dos. La decisión
+ * del otro destino se puede registrar después (contrato 24.3.3) y no cambia el resultado. Audita la decisión (y el
+ * reloj, si con ella cumple) y publica `sucesos.comunicacion-validada`.
  */
 export async function validarEnvio(
   deps: DependenciasDelPlan,
@@ -1023,7 +1039,8 @@ export async function validarEnvio(
       .where("clave", "=", "hecho_relevante")
       .forUpdate()
       .executeTakeFirst();
-    if (!reloj?.a_validar_en) {
+    const cerradoPorRechazo = await algunEnvioRechazado(trx, sucesoId);
+    if (!reloj || (!reloj.a_validar_en && !cerradoPorRechazo)) {
       throw conflicto(
         "El envío no está a validar",
         "El reloj ya cumple a la hora del registro, o falta la evidencia del envío a otro destino",
@@ -1078,7 +1095,7 @@ export async function validarEnvio(
     const decidida = envios.find((e) => e.visible.id === comunicacionId)?.visible;
     if (!decidida?.validacion || !decidida.destino) throw noEncontrado(COMUNICACION, comunicacionId);
     const { validacion, destino } = decidida;
-    const cumplimiento = cumplimientoTrasLaValidacion(
+    const resultado = cumplimientoTrasLaValidacion(
       envios.flatMap(({ visible: e }) =>
         e.destino && e.enviadaEn
           ? [
@@ -1093,6 +1110,8 @@ export async function validarEnvio(
       ),
       vence,
     );
+    // Contrato 24.3.1: con un destino ya rechazado el reloj está cerrado; esta decisión se registra y no lo mueve.
+    const cumplimiento = reloj.a_validar_en ? resultado : null;
     await auditar<TablasDeSucesos>(trx, {
       actor,
       accion: "validar",
@@ -1100,7 +1119,7 @@ export async function validarEnvio(
       antes: { comunicacionId, sucesoId, validacion: null },
       despues: { comunicacionId, sucesoId, destino, enviadaEn: decidida.enviadaEn, validacion },
     });
-    if (cumplimiento) {
+    if (cumplimiento && reloj.a_validar_en) {
       await trx
         .updateTable("sucesos.relojes_del_suceso")
         .set({ cumplido_en: cumplimiento.cumplidoEn, a_validar_en: null, actualizado_en: sql<Date>`now()` })
@@ -1136,9 +1155,9 @@ export async function validarEnvio(
     }
     const trasLaValidacion: RelojTrasLaValidacion = {
       vence: iso(vence),
-      cumplidoEn: cumplimiento ? iso(cumplimiento.cumplidoEn) : null,
-      enPlazo: cumplimiento ? cumplimiento.cumplidoEn.getTime() <= vence.getTime() : null,
-      aValidarEn: cumplimiento ? null : iso(reloj.a_validar_en),
+      cumplidoEn: resultado ? iso(resultado.cumplidoEn) : null,
+      enPlazo: resultado ? resultado.cumplidoEn.getTime() <= vence.getTime() : null,
+      aValidarEn: resultado || !reloj.a_validar_en ? null : iso(reloj.a_validar_en),
     };
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.comunicacionValidada,

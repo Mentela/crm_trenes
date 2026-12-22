@@ -66,6 +66,16 @@ describe("cumplimiento tras la validación", () => {
       ),
     ).toEqual({ cumplidoEn: REGISTRO, motivo: "validacion_rechazada" });
   });
+
+  it("REQ-SUC-006: con un destino rechazado y el otro sin decidir ya está fuera de plazo, a la hora del registro", () => {
+    const rechazado = envio("concedente", { decision: "rechazada" });
+    expect(cumplimientoTrasLaValidacion([rechazado, envio("cnrt")], VENCE)).toEqual({
+      cumplidoEn: REGISTRO,
+      motivo: "validacion_rechazada",
+    });
+    // Sin envío al otro destino no hay cumplimiento, ni tardío.
+    expect(cumplimientoTrasLaValidacion([rechazado], VENCE)).toBeNull();
+  });
 });
 
 describe("qué se valida y quién", () => {

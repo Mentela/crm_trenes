@@ -68,7 +68,11 @@ const evidencia = (n: number) => ({
   conservar_hasta: CONSERVAR,
 });
 
-const decidir = (n: number, comunicacionId: string, cambios: { decidida_por?: string; cargo_ocupado?: string } = {}) =>
+const decidir = (
+  n: number,
+  comunicacionId: string,
+  cambios: { decidida_por?: string; cargo_ocupado?: string; decision?: "rechazada" } = {},
+) =>
   db()
     .insertInto("sucesos.validaciones_de_comunicacion")
     .values({
@@ -88,14 +92,18 @@ const decidir = (n: number, comunicacionId: string, cambios: { decidida_por?: st
 const cumplir = (cambios: { cumplido_en?: string; a_validar_en?: string | null; vence?: string }) =>
   db().updateTable("sucesos.relojes_del_suceso").set(cambios).where("id", "=", RELOJ).execute();
 
-const historial = (n: number, motivo: "validacion_aprobada" | "constancia_asociada_a_validar") =>
+const historial = (
+  n: number,
+  motivo: "validacion_aprobada" | "validacion_rechazada" | "constancia_asociada_a_validar",
+  cumplido_en = DECLARADA,
+) =>
   db()
     .insertInto("sucesos.cumplimientos_de_reloj")
     .values({
       id: id("cdr", n),
       suceso_id: SUCESO,
       reloj_id: RELOJ,
-      cumplido_en: DECLARADA,
+      cumplido_en,
       motivo,
       comunicacion_tipo: "hecho_relevante",
       registrado_por: "usuario:jefe",
@@ -205,6 +213,19 @@ describe("lo validado no cambia", () => {
       .set({ conservar_hasta: conservarHasta({ finDeConcesion: "2080-02-28" }) })
       .where("id", "=", RELOJ)
       .execute();
+  });
+});
+
+describe("un destino rechazado", () => {
+  it("REQ-SUC-006: con un destino rechazado el reloj sale de «a validar» sin el otro, solo como rechazado y a la hora del registro", async () => {
+    await decidir(1, CONCEDENTE, { decision: "rechazada" });
+    await expect(cumplir({ cumplido_en: DECLARADA, a_validar_en: null })).rejects.toMatchObject(inalterable);
+    await expect(historial(1, "validacion_aprobada", REGISTRO)).rejects.toMatchObject(inalterable);
+    await cumplir({ a_validar_en: null });
+    await historial(2, "validacion_rechazada", REGISTRO);
+    await expect(cumplir({ a_validar_en: DECLARADA })).rejects.toMatchObject(inalterable);
+    // La decisión que falta se registra igual (contrato 24.3.3).
+    await decidir(2, CNRT);
   });
 });
 

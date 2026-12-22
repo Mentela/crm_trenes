@@ -88,20 +88,22 @@ export function horaValidaDelEnvio(e: Omit<EnvioConDecision, "destino">, vence: 
 /**
  * El cumplimiento del reloj con lo decidido, o null si sigue «a validar». Contrato 24.3.1: el hecho relevante se informa
  * al Concedente y a la CNRT, así que cumple recién cuando cada destino exigido tiene un envío válido, y a la hora del
- * último de ellos.
+ * último de ellos. Con uno rechazado ya no se cumplió en plazo, sin esperar al otro (anexo IV 5.5: la multa corre por
+ * día de demora): el que falta decidir cuenta a la hora del registro, que es la misma para todos los destinos.
  */
 export function cumplimientoTrasLaValidacion(
   envios: readonly EnvioConDecision[],
   vence: Date,
 ): { cumplidoEn: Date; motivo: MotivoDelCumplimiento } | null {
+  const rechazada = envios.some((e) => e.decision === "rechazada");
   let ultimo: Date | null = null;
   for (const { destino } of COMUNICACIONES.hecho_relevante.destinos) {
     const envio = envios.find((e) => e.destino === destino);
-    const hora = envio ? horaValidaDelEnvio(envio, vence) : null;
+    if (!envio) return null;
+    const hora = horaValidaDelEnvio(envio, vence) ?? (rechazada ? envio.registradoEn : null);
     if (!hora) return null;
     if (!ultimo || hora.getTime() > ultimo.getTime()) ultimo = hora;
   }
   if (!ultimo) return null;
-  const rechazada = envios.some((e) => e.decision === "rechazada");
   return { cumplidoEn: ultimo, motivo: rechazada ? "validacion_rechazada" : "validacion_aprobada" };
 }
