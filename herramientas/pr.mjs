@@ -17,9 +17,11 @@ import { setTimeout as esperar } from "node:timers/promises";
 import { parseDocument, visit } from "yaml";
 import { crearCliente, numeroDePR } from "./github.mjs";
 import {
+  archivosDelDiff,
   esArchivoDeRequisitos,
   esDeControl,
   evaluarPR,
+  modulosConocidos,
   parchesPorArchivo,
   parsearTarea,
   raiz,
@@ -160,13 +162,7 @@ try {
 
   // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
   const baseDelDiff = git("merge-base", "origin/desarrollo", cabeza).trim();
-  const archivos = git("diff", "--no-renames", "--name-status", baseDelDiff, cabeza)
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => {
-      const [estado, ...resto] = l.split("\t");
-      return { estado: estado.slice(0, 1), ruta: resto.join("\t") };
-    });
+  const archivos = archivosDelDiff(git("diff", "--no-renames", "--raw", "--no-abbrev", baseDelDiff, cabeza));
   const parches = parchesPorArchivo(git(...DIFF, baseDelDiff, cabeza));
   const versiones = (filtro) =>
     Object.fromEntries(
@@ -177,6 +173,14 @@ try {
   const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
   const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
   const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
+  const textoPartida = mostrar(baseDelDiff, archivoTarea);
+  const hayRevisionFinal = mostrar("origin/desarrollo", "plan/revision-final.md") !== undefined;
+  const modulos = modulosConocidos(
+    mostrar("origin/desarrollo", "plan/PLAN.md"),
+    git("ls-tree", "-d", "--name-only", "origin/desarrollo", "apps/", "plataforma/", "modulos/")
+      .split("\n")
+      .filter(Boolean),
+  );
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
   // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
@@ -223,7 +227,18 @@ try {
       etiquetas: datos.labels.map((l) => l.name),
     },
     tarea,
-    { textoBase, textoCabeza, requisitos, paquetes, lockfile, adrs, plan },
+    {
+      textoBase,
+      textoCabeza,
+      textoPartida,
+      requisitos,
+      paquetes,
+      lockfile,
+      adrs,
+      plan,
+      hayRevisionFinal,
+      modulos,
+    },
     { sinRevision },
   );
   const resumen = {
