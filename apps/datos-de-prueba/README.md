@@ -6,9 +6,11 @@ Carga por las rutas de los módulos, con el rol `crm_app` y los usuarios del rea
 
 ## Cargar
 
-Hacen falta PostgreSQL y MinIO locales (`pnpm infra` con `--profile archivos`). Hay que cargar sobre una base sin datos, antes de usar la aplicación o el worker con ella:
+Hacen falta PostgreSQL y MinIO locales para cargar, y Keycloak para entrar después a la web. Hay que cargar sobre una base sin datos, antes de usar la aplicación o el worker con ella:
 
 ```sh
+docker compose --profile identidad --profile archivos up -d --wait
+
 docker compose exec -T postgres psql -U crm -d crm -v ON_ERROR_STOP=1 <<'SQL'
 create database crm_demo;
 \connect crm_demo
@@ -50,9 +52,11 @@ Se niega sin escribir nada si no se cumplen **todas** estas condiciones. No hay 
 - `NODE_ENV` es `development` o `test`. Sin definir, se niega.
 - La base escucha en loopback o en un socket unix (`postgres://crm_app:…@localhost/crm?host=/ruta`) y se llama `crm` o `crm_*`.
 - `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base. Se comparan las URL (sin puerto valen 5432, aunque esté `PGPORT`) y, ya conectadas, se comprueba que las dos están en la misma base.
-- La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`). Se crea sola, y solo si ninguna tabla tiene más filas que las que ponen las migraciones.
+- La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`). Se crea sola, y solo si la base está vacía o recién migrada: se comparan todas las tablas de todos los esquemas, fila por fila, con `src/recienMigrada.ts`. Una tabla que esa lista no conoce, aunque esté vacía, o una fila sembrada que cambió hacen que se niegue.
 - El almacén S3 está en loopback, con las credenciales del MinIO de `docker-compose.yml`, un bucket `crm-pruebas-*` y una retención de 1 a 7 días. Así no pasa un túnel al almacén de producción.
 - Keycloak está en loopback, y ninguna línea tiene un STC que no sea el simulador.
+
+**Si una migración agrega una tabla o siembra filas,** `src/base.test.ts` falla hasta que se anoten en `src/recienMigrada.ts`. Es a propósito: el test compara la lista con una base recién migrada.
 
 Límite conocido: una base de producción recién migrada, todavía sin ningún dato, vista por un túnel y con `NODE_ENV=development` y sus credenciales puestas a mano, no se distingue de una local. Para cerrarlo, el despliegue tiene que crear la marca `entorno=produccion`, que este paquete ya rechaza.
 
@@ -95,7 +99,7 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 
 ## Lo que falta
 
-Los módulos o el realm todavía no lo permiten. Los dos primeros puntos son criterios de T1-375 **sin cumplir**: los cierra T1-380 (`plan/tareas/`). No se esquivó ninguna regla: se cargó lo más cercano.
+Los módulos o el realm todavía no lo permiten. Los dos primeros puntos son criterios de T1-375 **sin cumplir**: los cierra T1-380. No se esquivó ninguna regla: se cargó lo más cercano.
 
 - **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` (T1-379) y los permisos en `plataforma/red` (T1-378).
 - **Un expediente completo con todas sus firmas.** Los que están completos (`CERRADO-*`) son de accidentes que no exigen documentos: no llevan ninguno, y lo único firmado es la investigación. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario` (T1-377).

@@ -1,52 +1,97 @@
 // Las condiciones que dependen de la base (T1-375). Producción arranca con los maestros cargados y sin sucesos, y un
 // túnel la muestra como localhost: no se buscan señales de peligro, se exige la marca `entorno=pruebas`. La marca vive
-// en un esquema propio del paquete y se crea solo si ningún módulo tiene datos.
+// en un esquema propio del paquete y se crea solo si la base está como recién migrada.
 //
 // Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca. Los datos se cargan por las
 // rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la de la aplicación.
 import { randomInt } from "node:crypto";
-import { crearPool } from "@crm/db";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { crearPool, descubrirFuentes, huellaDe, type MigracionAplicada } from "@crm/db";
 import type pg from "pg";
 import { NegativaDeCarga } from "./entorno.ts";
+import { FILAS_DE_LAS_MIGRACIONES, TABLAS_DE_LAS_MIGRACIONES } from "./recienMigrada.ts";
 
-/** Las filas que deja una base recién migrada, por tabla. Cualquier otra fila es un dato de alguien. */
-export const FILAS_DE_LAS_MIGRACIONES: Readonly<Record<string, number>> = {
-  "ambiente.aspectos_inspeccion": 9,
-  "ambiente.tipos_residuo": 11,
-  "auditoria.cabeza": 1,
-  "pgboss.version": 1,
-  "sucesos.cursor_de_la_conciliacion_de_cargas": 1,
-};
+const RAIZ = path.resolve(import.meta.dirname, "../../..");
 
-/** El registro del migrador crece con cada migración: no es un dato. */
+/** Crece con cada migración: se compara con los archivos y no con la lista fija. */
 const REGISTRO_DE_MIGRACIONES = "plataforma.migraciones";
 
+/** Hasta dónde se lee cada tabla. Alcanza para comparar: ninguna sembrada se le acerca. */
+const TOPE_DE_FILAS = 500;
+
 /**
- * Las tablas con alguna fila y cuántas tienen (cuenta hasta 1000), de todos los esquemas salvo la marca, las del
- * sistema y las que trae una extensión (PostGIS). Mira el catálogo y no una lista de módulos: un esquema nuevo cuenta.
+ * Todas las tablas de todos los esquemas con sus filas (`null` si no se pueden leer enteras: sin permiso, o con una
+ * política que las esconde). Mira el catálogo: un esquema nuevo también cuenta. No van la marca, las del sistema ni las
+ * que trae PostGIS. Las filas de una partición están en su tabla madre; su nombre depende de la fecha.
  */
-export async function tablasConFilas(conexion: pg.PoolClient | pg.Pool): Promise<Map<string, number>> {
-  const { rows: tablas } = await conexion.query<{ tabla: string; legible: boolean; sentencia: string }>(
+export async function leerTablas(conexion: pg.PoolClient | pg.Pool): Promise<Map<string, object[] | null>> {
+  const { rows } = await conexion.query<{ tabla: string; legible: boolean; sentencia: string }>(
     `select n.nspname || '.' || c.relname as tabla,
-            has_schema_privilege(n.oid, 'usage') and has_table_privilege(c.oid, 'select') as legible,
-            format('select count(*)::int as filas from (select 1 from %I.%I limit 1000) f', n.nspname, c.relname)
-              as sentencia
+            has_schema_privilege(n.oid, 'usage') and has_table_privilege(c.oid, 'select')
+              and not row_security_active(c.oid) as legible,
+            format('select to_jsonb(f) as fila from (select * from %I.%I limit ${TOPE_DE_FILAS}) f',
+                   n.nspname, c.relname) as sentencia
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where c.relkind in ('r', 'p') and n.nspname !~ '^pg_'
-        and n.nspname not in ('information_schema', 'datos_de_prueba')
-        and n.nspname || '.' || c.relname <> $1
-        and not exists (select 1 from pg_depend d
-                         where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
+      where c.relkind in ('r', 'p', 'm', 'f') and not c.relispartition
+        and n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
+        and n.nspname || '.' || c.relname <> 'datos_de_prueba.marca'
+        and not exists (select 1 from pg_depend d join pg_extension e on e.oid = d.refobjid
+                         where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e'
+                           and d.refclassid = 'pg_extension'::regclass and e.extname like 'postgis%')
       order by 1`,
-    [REGISTRO_DE_MIGRACIONES],
   );
-  const conFilas = new Map<string, number>();
-  for (const { tabla, legible, sentencia } of tablas) {
-    // Lo que no se puede leer cuenta como lleno: ante la duda, la base no se admite.
-    const filas = legible ? ((await conexion.query<{ filas: number }>(sentencia)).rows[0]?.filas ?? 0) : Infinity;
-    if (filas > 0) conFilas.set(tabla, filas);
+  const tablas = new Map<string, object[] | null>();
+  for (const { tabla, legible, sentencia } of rows) {
+    tablas.set(
+      tabla,
+      legible ? (await conexion.query<{ fila: object }>(sentencia)).rows.map(({ fila }) => fila) : null,
+    );
   }
-  return conFilas;
+  return tablas;
+}
+
+/** Si las filas son exactamente las esperadas, en cualquier orden. */
+function sonLasMismas(filas: readonly object[], esperadas: readonly object[]): boolean {
+  return (
+    filas.length === esperadas.length &&
+    esperadas.every((esperada) => filas.some((fila) => isDeepStrictEqual(fila, esperada)))
+  );
+}
+
+/** Cada migración aplicada es un archivo del código, con el mismo contenido. No se miran `id` ni `aplicada_en`. */
+async function sonMigracionesConocidas(filas: readonly object[]): Promise<boolean> {
+  const conocidas = new Set<string>();
+  for (const { esquema, carpeta } of await descubrirFuentes(RAIZ)) {
+    for (const nombre of (await readdir(carpeta)).filter((n) => n.endsWith(".sql"))) {
+      conocidas.add(`${esquema}/${nombre}/${huellaDe(await readFile(path.join(carpeta, nombre), "utf8"))}`);
+    }
+  }
+  return (filas as MigracionAplicada[]).every((f) => conocidas.has(`${f.esquema}/${f.nombre}/${f.huella}`));
+}
+
+/**
+ * En qué se aparta la base de una recién migrada (recienMigrada.ts): una tabla que la lista no conoce, aunque esté
+ * vacía, o una con otras filas que las sembradas. Que falten tablas no importa: la carga migra después.
+ */
+async function diferenciasConUnaRecienMigrada(conexion: pg.PoolClient): Promise<string[]> {
+  const conocidas = new Set(
+    Object.entries(TABLAS_DE_LAS_MIGRACIONES).flatMap(([esquema, tablas]) => tablas.map((t) => `${esquema}.${t}`)),
+  );
+  const diferencias: string[] = [];
+  for (const [tabla, filas] of await leerTablas(conexion)) {
+    if (!conocidas.has(tabla)) diferencias.push(`${tabla} no es de las migraciones`);
+    else if (!filas) diferencias.push(`${tabla} no se puede leer`);
+    else if (
+      tabla === REGISTRO_DE_MIGRACIONES
+        ? !(await sonMigracionesConocidas(filas))
+        : !sonLasMismas(filas, FILAS_DE_LAS_MIGRACIONES[tabla] ?? [])
+    ) {
+      diferencias.push(`${tabla} tiene otras filas`);
+    }
+  }
+  return diferencias;
 }
 
 async function existe(conexion: pg.PoolClient, tabla: string): Promise<boolean> {
@@ -73,13 +118,11 @@ async function leerMarca(conexion: pg.PoolClient): Promise<Marca | null> {
 }
 
 async function crearMarca(conexion: pg.PoolClient, marca: { semilla: string; referencia: Date }): Promise<void> {
-  const ajenas = [...(await tablasConFilas(conexion))].filter(
-    ([tabla, filas]) => filas > (FILAS_DE_LAS_MIGRACIONES[tabla] ?? 0),
-  );
-  if (ajenas.length) {
-    const muestra = ajenas.slice(0, 5).map(([tabla]) => tabla);
+  const diferencias = await diferenciasConUnaRecienMigrada(conexion);
+  if (diferencias.length) {
+    const muestra = diferencias.slice(0, 5).join(", ");
     throw new NegativaDeCarga([
-      `la base tiene datos y no tiene la marca entorno=pruebas (${muestra.join(", ")}${ajenas.length > 5 ? "…" : ""})`,
+      `la base no tiene la marca entorno=pruebas ni está recién migrada (${muestra}${diferencias.length > 5 ? "…" : ""})`,
     ]);
   }
   await conexion.query("create schema if not exists datos_de_prueba");

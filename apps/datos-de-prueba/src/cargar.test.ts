@@ -1,5 +1,8 @@
 // La carga de punta a punta (T1-375) contra PostgreSQL y S3 reales (ADR 0006): se corta a mitad de camino, se completa
 // y se repite sobre la misma base. Después se mira lo que quedó por las rutas y, en la base, la auditoría y los eventos.
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { promisify } from "node:util";
 import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba, type S3DePrueba } from "@crm/archivos/pruebas";
@@ -33,6 +36,17 @@ const entorno = () => ({
   ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
   ARCHIVOS_S3_BUCKET: BUCKET,
 });
+
+/** El comando `cargar`, como lo corre pnpm. Devuelve lo que muestra y con qué código termina. */
+async function correrComando(argumentos: string[], cambios: Record<string, string | undefined> = {}) {
+  const carpeta = path.resolve(import.meta.dirname, "..");
+  const tsx = path.resolve(carpeta, "../../node_modules/.bin/tsx");
+  const env = { PATH: process.env.PATH, ...entorno(), ...cambios };
+  return promisify(execFile)(tsx, ["src/cli.ts", ...argumentos], { cwd: carpeta, env }).then(
+    ({ stdout }) => ({ codigo: 0, salida: stdout }),
+    (error: { code: number; stderr: string }) => ({ codigo: error.code, salida: error.stderr }),
+  );
+}
 
 async function existeElBucket() {
   const { endpoint, accessKeyId, secretAccessKey } = s3;
@@ -79,6 +93,16 @@ describe("negativa", () => {
     );
     expect(rows).toEqual([]);
     expect(await existeElBucket()).toBe(false);
+  });
+
+  it.each([
+    ["sin NODE_ENV", [], { NODE_ENV: undefined }, "NODE_ENV"],
+    ["con una fecha inválida", ["--referencia", "ayer"], {}, "--referencia"],
+  ])("el comando %s dice por qué y termina con error", async (_caso, argumentos, cambios, motivo) => {
+    const { codigo, salida } = await correrComando(argumentos, cambios);
+    expect(codigo).toBe(1);
+    expect(salida).toContain("no se escribió nada");
+    expect(salida).toContain(motivo);
   });
 });
 
@@ -136,6 +160,16 @@ describe("carga", () => {
     expect(primera.registrados + primera.existentes).toBe(total);
     expect(segunda).toEqual({ ...primera, registrados: 0, existentes: total });
     expect(sucesos.size).toBe(total);
+  });
+
+  it("el comando termina con un resumen de lo que cargó", async () => {
+    const { codigo, salida } = await correrComando([]);
+    expect(codigo).toBe(0);
+    expect(salida).toContain(`Sucesos: 0 registrados ahora, ${sucesos.size} de una carga anterior`);
+    for (const [linea, n] of Object.entries(primera.porLinea)) expect(salida).toContain(`${linea} ${n}`);
+    for (const grupo of ["Por estado", "Por gravedad", "Hecho relevante (24 h)", "Red ferroviaria"]) {
+      expect(salida).toContain(`${grupo}: `);
+    }
   });
 
   it("deja al menos 40 sucesos en las tres líneas, de los últimos 12 meses, en todos los estados que se alcanzan", () => {

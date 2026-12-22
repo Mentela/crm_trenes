@@ -58,20 +58,6 @@ beforeAll(async () => {
       finDeConcesion: "2077-02-28",
     },
   });
-
-  it.each(["belgrano", "san-martin", "urquiza"])("la línea %s puede quedar sin cargar", async (linea) => {
-    for (const url of [
-      `/red/tramos?fecha=2027-03-01&linea=${linea}`,
-      `/red/capa?fecha=2027-03-01&linea=${linea}`,
-      `/sucesos?linea=${linea}`,
-      `/sucesos/plan-de-respuesta/situacion?linea=${linea}`,
-    ]) {
-      for (const usuario of ["concesionario", "cnrt"] as const) {
-        const { estado, cuerpo } = await aplicacion.pedir({ usuario, metodo: "GET", url });
-        expect(estado, `${usuario} ${url}: ${JSON.stringify(cuerpo)}`).toBe(200);
-      }
-    }
-  });
 });
 
 afterAll(async () => {
@@ -99,5 +85,18 @@ describe("arranque vacío", () => {
         expect(estado, `${usuario} ${url}: ${JSON.stringify(cuerpo)}`).toBe(200);
       }
     }
+  });
+
+  it.each([
+    ["/sucesos", "sucesos"],
+    ["/sucesos/tablero", "sucesos"],
+    ["/sucesos/expedientes", "expedientes"],
+    ["/sucesos/evidencias", "evidencias"],
+    ["/sucesos/medidas", "medidas"],
+    ["/red/tramos?fecha=2027-03-01", "tramos"],
+    ["/red/importaciones", "importaciones"],
+  ])("%s no trae ninguna fila", async (url, lista) => {
+    const { cuerpo } = await aplicacion.pedir({ usuario: "concesionario", metodo: "GET", url });
+    expect(cuerpo).toMatchObject({ [lista]: [] });
   });
 });
