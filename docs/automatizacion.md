@@ -9,8 +9,8 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | Nivel | Qué entra | Qué pasa |
 | --- | --- | --- |
 | **Común** | Todo lo que no está en las otras dos filas | Se revisa y se integra |
-| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR nuevos o aceptados por delegación | Se revisa más, se integra **y se anota** para la revisión final |
-| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control; datos reales, su migración y credenciales; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
+| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra **y se anota** para la revisión final |
+| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0006 y 0007; una PR que se sale de su módulo; datos reales, su migración y credenciales; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
 
 - **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. Lo que frena no depende de la marca: lo decide lo que toca la PR.
 - **No se contagia.** Una tarea no es sensible solo porque depende de una que lo es. La dependencia ya está integrada y anotada; se mira lo que toca la tarea nueva. Reemplaza la instrucción 9 de T0-30.
@@ -53,13 +53,12 @@ La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../
 
 ### Vigencia
 
-Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **Todavía falta aplicarlo en los archivos de control**, que hoy frenan toda PR sensible. Hasta entonces, las integra Lorenzo:
+Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **Rige desde que se integra T1-374, que lo aplica en los controles.** Hasta entonces, las PR sensibles las integra Lorenzo.
 
-| Archivo | Cambio |
-| --- | --- |
-| `herramientas/lib.mjs` (`evaluarPR`, con sus tests) | Separar `sensible` de `requiereHumano`. Pasan a `sensible`: la tarea con `requiere_humano: true`, `SIEMPRE_HUMANO` y los ADR nuevos. Una PR sensible es integrable si su tarea trae la sección «Para la revisión final» con todos sus campos |
-| `herramientas/pr.mjs` | Con `--integrar`, a una PR sensible le pone la etiqueta `sensible` y la integra. `requiere-humano` queda para lo que frena |
-| `CLAUDE.md`, línea 26 | «**Nunca** pushear a `master` ni integrar una PR que frena; lo sensible se integra revisado y anotado (`docs/automatizacion.md`)» |
+- `herramientas/pr.mjs` comprueba que una PR sensible traiga la sección con sus campos, le pone la etiqueta `sensible` y la integra. La etiqueta `requiere-humano` queda para lo que frena.
+- Una PR de plan puede traer su propia tarea nueva y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md`. Las demás tareas tienen que existir antes en `desarrollo`.
+- El script no ve datos reales, credenciales ni asserts cambiados, ni si lo anotado es verdad: eso lo controlan los revisores.
+- En `plan/revision-final.md`, la columna «Revisado» la completa solo una persona.
 
 ## Piezas
 
@@ -97,18 +96,19 @@ flowchart LR
 2. **Implementar.** Un agente por tarea, en su worktree y su rama `tarea/<id>`, con su propia base `crm_<id>` dentro del PostgreSQL compartido. Sigue `delta4c-dev:feature` en modo autónomo: tests del criterio de aceptación primero (nombrando el requisito), código, `pnpm verificar` y e2e en verde. Pantallas con `impeccable` + `delta4c-dev:ui`.
 3. **Evaluar.** `herramientas/pr.mjs` corre desde un worktree en `origin/desarrollo` (se niega si su propio código no es el de `desarrollo`). Trae el commit exacto de la PR, arma la lista de archivos con `git diff --no-renames` (un renombre es borrado + alta, sin límite de cantidad), lee la tarea desde `origin/desarrollo` y decide con `evaluarPR()`:
    - **bloquea** si la PR no apunta a `desarrollo`, la rama no es `tarea/<id>`, viene de un fork o borra su tarea;
-   - **pide una persona** (comparando rutas sin distinguir mayúsculas; el primer punto, las carpetas del esqueleto y los ADR nuevos pasan a «sensible» con el cambio de «Vigencia») si:
-     - la tarea es `requiere_humano` o la PR tiene la etiqueta;
+   - **pide una persona** (comparando rutas sin distinguir mayúsculas) si:
+     - la PR tiene la etiqueta `requiere-humano`;
      - toca archivos de control: en la raíz `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`, `.mcp.json`; en cualquier carpeta `CLAUDE*.md`, `AGENTS*.md`, `.claude/`, `.mcp.json`, configs de Biome o Vitest;
-     - toca identidad, auditoría o archivos, carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
+     - toca carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
      - cambia en su tarea algo más que el estado, o la deja con un frontmatter inválido;
-     - modifica un ADR existente o agrega uno que no esté en `Propuesta`;
+     - modifica un ADR existente o agrega uno que no esté en `Propuesta` (una PR de plan sí puede decidir uno que seguía en `Propuesta`);
      - en requisitos de otro módulo cambia algo más que el estado de los requisitos que la tarea lista;
      - borra líneas de `docs/arquitectura.md`;
      - en `pnpm-lock.yaml` (comparado parseado, base contra PR) cambia algo fuera del importer de su módulo, modifica entradas existentes o agrega una que no venga del registro de npm, o lo cambia sin el `package.json` del módulo;
      - un `package.json` de módulo (comparado parseado) tiene scripts que corren solos (`pre*`, `post*`, `install`, `prepare`), campos de resolución (`pnpm`, `overrides`…) o especificadores que no son semver ni `workspace:`;
      - algún parche no se puede leer como texto (binario, ausente, duplicado o con retornos de carro sueltos: el diff se parte por línea como git);
      - o se sale de su módulo;
+   - la marca **sensible** si la tarea es `requiere_humano` o toca identidad, auditoría o archivos, y **bloquea** si le falta algo de la sección «Para la revisión final»;
    - decide si hace falta el revisor de UI por los archivos tocados.
 4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
 5. **Corregir.** Lo grave vuelve al implementador y se revisa una segunda vez. Si sigue habiendo graves, la PR queda para una persona.
