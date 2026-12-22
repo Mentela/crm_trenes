@@ -3,7 +3,7 @@
 // y 34.3; ADR 0017, D; T1-216), contra PostgreSQL real y el MinIO de `@crm/archivos/pruebas` (ADR 0006: sin mocks).
 // Cada alteración se hace como dueño de la base con los triggers apagados: lo que haría quien quiera tapar algo.
 import { randomUUID } from "node:crypto";
-import type { Almacen } from "@crm/archivos";
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { auditar, LIMITES_DEL_HISTORIAL } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
@@ -32,7 +32,7 @@ const subidas: string[] = [];
 const lecturas: string[] = [];
 
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
-const almacen: Almacen = {
+const almacen: Almacen & Pick<AlmacenS3, "versionesDe"> = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
@@ -43,6 +43,8 @@ const almacen: Almacen = {
     return almacenReal().leer(referencia);
   },
   urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
+  // T1-356: la verificación mira el historial de cada clave.
+  versionesDe: (clave, opciones) => almacenReal().versionesDe(clave, opciones),
 };
 
 beforeAll(async () => {

@@ -3,7 +3,7 @@ id: T1-356
 titulo: Bienes: la verificación del inventario detecta el PDF de un acta o una comunicación ya asentada que se borró y se volvió a subir
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-299, T1-354]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -34,3 +34,12 @@ El acta del inventario inicial y la comunicación de su huella tienen efecto leg
 
 - Creada el 2026-12-18 por [T1-355](T1-355-plan-seguimientos-de-las-pr-375-a-389.md). Humana por el efecto legal (ADR 0017), como T1-299 y T1-354.
 - **Bloqueada hasta integrar T1-354 (PR #386).** Se desbloquea al integrar la #386: el plan siguiente suma T1-354 a `depende` y la pasa a `lista` (recordatorio en `plan/handoff-cierre.md`, sección e). Está `bloqueada` y no solo con esta nota para que `pnpm tareas` y el orquestador no la ofrezcan antes: T1-299 ya está hecha. Esa PR trae la lectura del historial en la conciliación y el reconocimiento del tope de versiones: conviene reusar ese criterio y no duplicarlo. No está en `depende` porque el archivo de T1-354 todavía no existe en `desarrollo` (lo crea su propia PR) y `herramientas/tareas.mjs` rechaza una dependencia inexistente; por eso depende de T1-299, la tarea de la conciliación ya integrada. Cuando la #386 se integre, sumar T1-354 a `depende`.
+- **Hecha el 2026-12-22.** Plan: tests rojos contra MinIO en `src/http/historialDeLosPdfDelActa.test.ts` → `src/aplicacion/historialDeLosPdfDelActa.ts` → verificación, log y auditoría → SPEC.md. Sin migración ni ADR.
+  - **Precisión sobre el objetivo:** `almacen.leer` lee la versión registrada (con su `VersionId`), no la vigente. Por eso la re-subida no se veía ni con otros bytes: la versión retenida sigue sana debajo. Lo que la delata es el historial de la clave.
+  - `contraElHistorial` (reusa `otrasEntradas` de la conciliación, que ahora se exporta) exige una sola entrada en la clave, la versión registrada. Motivos: `borrada-con-retencion`, `re-subida-despues-de-un-borrado`, `otras-versiones-en-la-clave`, `no-esta-la-version-registrada` y `demasiadas-versiones` (por `esErrorDeVersionesExcedidas`). El resultado va en la comprobación contra `almacen` que ya existía: la respuesta no cambia de forma.
+  - Alerta: `request.log.error` apenas se ve cada PDF. Auditoría: `historiales` en el registro `verificar`, solo si hay alguna manipulación, con hasta 600 entradas en total (`TOPE_DE_ENTRADAS_AUDITADAS`): sin ese tope, 31 claves reescritas pasan los 128 KiB de `LIMITES_DE_AUDITORIA` y la verificación fallaría en vez de informar.
+  - Un almacén caído al listar sigue siendo un error (500), y uno sin `versionesDe` da 503 `almacen-sin-historial`: no se verifica a medias. Los dobles de almacén de tres tests existentes suman `versionesDe` (pasa al MinIO real); ningún assert ni título cambió.
+  - Tests nuevos `REQ-BIE-006`: 7 contra MinIO (6 fallaban sin el arreglo) y 2 del tope de la auditoría. `pnpm verificar` en verde ( Test Files 487 passed (487); Tests 5450 passed (5450)).
+  - Revisión: hecha por el mismo agente con los criterios de los roles de código y de seguridad; en esta corrida no había subagentes, así que **no hubo revisión independiente**.
+  - **Para quien despliega:** la credencial S3 de la **API** ahora necesita `s3:ListBucketVersions` y `s3:GetObjectRetention` sobre el bucket de evidencias (antes solo la del worker). Sin `s3:ListBucketVersions`, verificar un inventario con acta da 500.
+  - Para otra tarea (no se abrió acá): (a) la verificación del acta de constatación de un reclamo (`constatacionDelReclamo.ts`, `contraElAlmacen`; contrato 9.6.7) tiene el mismo hueco y puede usar `contraElHistorial`; (b) `plataforma/archivos/SPEC.md` dice que la credencial que llama a `versionesDe` es la del worker: sumar la de la API. La regex de la conciliación sigue como estaba (T1-365).

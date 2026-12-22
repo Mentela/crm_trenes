@@ -1,0 +1,155 @@
+// El historial de la clave de cada PDF que nombra el inventario inicial: el del acta (`archivo_version`) y la constancia
+// de cada comunicación (`constancia_version`) (T1-356; REQ-BIE-006; contrato 5.4.2 y 34.3; ADR 0002 y 0017).
+//
+// `subir` escribe una sola vez por clave, en COMPLIANCE: una clave sana tiene una versión, la que registró la fila, y
+// ninguna marca de borrado. Quien borra el PDF y lo vuelve a subir, aun con los mismos bytes, no toca la versión
+// registrada (`almacen.leer` la sigue leyendo bien): deja la marca y la versión nueva encima. La conciliación (T1-354) lo
+// ve en las intenciones que no terminaron; una `asentada` no la vuelve a mirar, así que lo mira la verificación.
+import { type AlmacenS3, esErrorDeVersionesExcedidas, MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
+import { ErrorDeDominio } from "@crm/nucleo";
+import { type OtraEntrada, otrasEntradas } from "./conciliacionDePdfsDelActa.ts";
+import type { ArchivoGuardadoDelActa } from "./evidencias.ts";
+
+/** Por qué el historial de una clave no es el de una evidencia sana. Los nombres son los de la conciliación (T1-354). */
+export type MotivoDeManipulacion =
+  /** La marca de borrado está encima: hoy la clave «no existe», aunque la versión siga retenida. */
+  | "borrada-con-retencion"
+  /** Hay una marca de borrado y otra versión encima: alguien lo borró y lo volvió a subir. */
+  | "re-subida-despues-de-un-borrado"
+  | "otras-versiones-en-la-clave"
+  /** La versión que registró la fila no está en la clave (o la clave no tiene ninguna). */
+  | "no-esta-la-version-registrada"
+  /** Más de `MAXIMO_DE_VERSIONES_POR_CLAVE` entradas: `versionesDe` no las lista truncadas. */
+  | "demasiadas-versiones";
+
+/** Una clave manipulada, con lo que se vio en su historial (nunca el contenido). */
+export type Manipulacion = {
+  motivo: MotivoDeManipulacion;
+  /** En palabras, para el detalle de la comprobación. */
+  problema: string;
+  clave: string;
+  registrada: { version: string; modificado: Date | null };
+  /** La versión o la marca que hoy está encima de la clave; `null` si no se sabe. */
+  versionVigente: string | null;
+  /** Las entradas de la clave que no son la registrada; `null` si no se listaron (`demasiadas-versiones`). */
+  historial: OtraEntrada[] | null;
+};
+
+/** La manipulación de un PDF del inventario: de qué documento es (`aii_…` o `chi_…`). */
+export type ManipulacionDeUnPdf = Manipulacion & {
+  comprobado: "pdf-del-acta" | "constancia-de-envio";
+  documentoId: string;
+};
+
+/** El log de la verificación (el de la solicitud): `error` para las alertas. */
+export type LogDeLaVerificacion = { error(objeto: object, mensaje?: string): void };
+
+/** La clave no es del almacén común: viene de una fila reescrita y ya lo informa `contraElAlmacen`. */
+const CLAVES_INVALIDAS = new Set(["clave-invalida", "clave-de-otro-almacen"]);
+
+const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones">): string => {
+  switch (motivo) {
+    case "borrada-con-retencion":
+      return "se borró: tiene una marca de borrado encima de su versión retenida";
+    case "re-subida-despues-de-un-borrado":
+      return "se borró y se volvió a subir: tiene una marca de borrado y otra versión";
+    case "otras-versiones-en-la-clave":
+      return "se escribió más de una vez: tiene otras versiones además de la registrada";
+    case "no-esta-la-version-registrada":
+      return "el almacén no tiene la versión registrada";
+  }
+};
+
+/**
+ * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
+ * sana: una sola entrada, esa versión. Un error que no dice nada de la clave (el almacén caído, sin permiso) se relanza,
+ * como en `contraElAlmacen`: no se confunde con una manipulación.
+ */
+export async function contraElHistorial(
+  almacen: Pick<AlmacenS3, "versionesDe">,
+  { clave, version }: ArchivoGuardadoDelActa,
+): Promise<Manipulacion | null> {
+  let versiones: Awaited<ReturnType<AlmacenS3["versionesDe"]>>;
+  try {
+    versiones = await almacen.versionesDe(clave);
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && CLAVES_INVALIDAS.has(error.codigo)) return null;
+    if (!esErrorDeVersionesExcedidas(error)) throw error;
+    return {
+      motivo: "demasiadas-versiones",
+      problema: `${clave}: tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado, y el almacén escribe una sola`,
+      clave,
+      registrada: { version, modificado: null },
+      versionVigente: null,
+      historial: null,
+    };
+  }
+  const registrada = versiones.find((v) => v.version === version && !v.marcaDeBorrado);
+  const historial = otrasEntradas(versiones, version);
+  if (registrada && historial.length === 0) return null;
+  const vigente = versiones.find((v) => v.ultima);
+  const motivo = vigente?.marcaDeBorrado
+    ? "borrada-con-retencion"
+    : historial.some((v) => v.marcaDeBorrado)
+      ? "re-subida-despues-de-un-borrado"
+      : registrada
+        ? "otras-versiones-en-la-clave"
+        : "no-esta-la-version-registrada";
+  const encima =
+    vigente && vigente.version !== version
+      ? ` (${vigente.marcaDeBorrado ? "la marca" : "la versión"} vigente es ${vigente.version}; la registrada, ${version})`
+      : ` (la versión registrada es ${version})`;
+  return {
+    motivo,
+    problema: `${clave}: ${enPalabras(motivo)}${encima}`,
+    clave,
+    registrada: { version, modificado: registrada?.modificado ?? null },
+    versionVigente: vigente?.version ?? null,
+    historial,
+  };
+}
+
+/** Alerta de manipulación del almacén (log `error`): qué PDF y por qué, sin el contenido ni datos de personas. */
+export function alertarManipulacion(
+  log: LogDeLaVerificacion | undefined,
+  inventarioId: string,
+  manipulacion: ManipulacionDeUnPdf,
+): void {
+  log?.error(
+    {
+      inventarioId,
+      comprobado: manipulacion.comprobado,
+      documentoId: manipulacion.documentoId,
+      clave: manipulacion.clave,
+      motivo: manipulacion.motivo,
+      versionRegistrada: manipulacion.registrada.version,
+      versionVigente: manipulacion.versionVigente,
+      otrasEntradas: manipulacion.historial?.length ?? null,
+    },
+    "El historial de un PDF asentado del inventario inicial no es el de una sola subida: posible manipulación del almacén",
+  );
+}
+
+/**
+ * Entradas del historial que entran como mucho en el registro `verificar`, sumando todos los PDF. `auditar` rechaza un
+ * `despues` de más de 128 KiB (`LIMITES_DE_AUDITORIA`) y cada entrada ocupa unos 110 bytes: sin este tope, quien
+ * reescribiera las 31 claves de un inventario haría fallar la verificación en vez de quedar registrado en ella.
+ */
+export const TOPE_DE_ENTRADAS_AUDITADAS = 600;
+
+/**
+ * Los historiales para la auditoría de la verificación. Si no entran todos, cada PDF deja sus entradas más nuevas y
+ * `otrasEntradas` dice cuántas hay.
+ */
+export function historialesParaAuditar(manipulaciones: readonly ManipulacionDeUnPdf[]) {
+  const porPdf = Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulaciones.length));
+  return manipulaciones.map(({ problema: _, historial, ...m }) => ({
+    ...m,
+    ...(historial === null
+      ? {}
+      : {
+          otrasEntradas: historial.length,
+          historial: [...historial].sort((a, b) => b.modificado.getTime() - a.modificado.getTime()).slice(0, porPdf),
+        }),
+  }));
+}

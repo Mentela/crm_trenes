@@ -49,6 +49,7 @@ import {
 } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
+import { historialesParaAuditar, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
 import { candadoDelInforme } from "./observaciones.ts";
 import { contarVerificacion } from "./topeDeVerificacion.ts";
@@ -412,6 +413,9 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  * (aun saltando los triggers) da `integro: false`. Dice qué comprobó y contra qué, sin afirmar quién firmó.
  * Deja el resultado en la auditoría.
  *
+ * T1-356 (contrato 5.4.2 y 34.3): de cada PDF mira también el historial de su clave. Otra versión o una marca de borrado
+ * además de la registrada, aun con la misma huella, no coincide: alerta en `log` y deja el historial en la auditoría.
+ *
  * T1-294, en este orden:
  * 1. Autoriza (contrato 7.2.10.2): carga el inventario y llama `exigir` antes de contar, de auditar y de leer el
  *    almacén o el historial. Uno de otra empresa y uno que no existe dan el mismo 404, sin contar ni dejar registro.
@@ -430,20 +434,19 @@ export async function verificarInventarioInicial(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   id: string,
+  log?: LogDeLaVerificacion,
 ): Promise<VerificacionDelInventarioInicial> {
   const autorizado = await inventarioAutorizado(deps.db, usuario, id);
   await contarVerificacion(deps, usuario, id);
   // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
-  const archivos = await leerArchivos(deps, autorizado);
+  let archivos = await leerArchivos(deps, id, autorizado, log);
   const resultado = await deps.db
     .transaction()
     .setIsolationLevel("repeatable read")
     .execute(async (trx) => {
       const inventario = await inventarioAutorizado(trx, usuario, id);
       // Un acta o una comunicación confirmada entre la lectura de los PDF y la foto: su PDF se lee ahora (pasa poco).
-      for (const [clave, problema] of await leerArchivos(deps, sinLeer(inventario, archivos))) {
-        archivos.set(clave, problema);
-      }
+      archivos = await leerArchivos(deps, id, inventario, log, archivos);
       const huellaRecalculada = huellaDeContenido(inventario.contenido);
       const prueba = await pruebaDelInventario(
         trx,
@@ -481,25 +484,18 @@ export async function verificarInventarioInicial(
         autoria: AUTORIA_DEL_ACTA,
       } satisfies VerificacionDelInventarioInicial;
     });
+  const manipulaciones = [...archivos.values()].flatMap((a) => (a.manipulacion ? [a.manipulacion] : []));
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
-      despues: resultado,
+      despues:
+        manipulaciones.length > 0 ? { ...resultado, historiales: historialesParaAuditar(manipulaciones) } : resultado,
     }),
   );
   return resultado;
 }
-
-/** El acta y las comunicaciones de la foto cuyos PDF no se leyeron antes de abrirla. */
-const sinLeer = (
-  pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
-  leidos: Map<string, string | null>,
-) => ({
-  acta: pruebas.acta && !leidos.has(pruebas.acta.archivo.clave) ? pruebas.acta : null,
-  comunicaciones: pruebas.comunicaciones.filter((c) => !leidos.has(c.constanciaDeEnvio.clave)),
-});
 
 /** Los inventarios iniciales que el usuario puede ver (alcance filtrado en SQL), sin su contenido; paginados por id. */
 export async function listarInventariosIniciales(

@@ -11,7 +11,7 @@
 //
 // Lo que entra en COMPLIANCE no se borra: antes de subir nada, el inventario se busca con la empresa del usuario, se
 // exige escribir sobre su empresa y línea, y el archivo se valida (solo PDF, hasta el tamaño máximo de las cargas).
-import { validarClaveComun } from "@crm/archivos";
+import { type Almacen, type AlmacenS3, validarClaveComun } from "@crm/archivos";
 import { auditar, historialDelModulo, type PaginaDelHistorial } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -48,6 +48,12 @@ import {
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
+import {
+  alertarManipulacion,
+  contraElHistorial,
+  type LogDeLaVerificacion,
+  type ManipulacionDeUnPdf,
+} from "./historialDeLosPdfDelActa.ts";
 import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
 
 export type { ArchivoGuardadoDelActa, PdfNuevo, RegistroEncadenado } from "./evidencias.ts";
@@ -500,9 +506,21 @@ const contraElRegistro = (
   nombres: Readonly<Record<string, string>> = {},
 ) => contraElRegistroDe(trx, registro, recursoDeInventario(inventarioId), "este inventario", accion, esperado, nombres);
 
-/** Lo que dio leer `clave` del almacén; si no se leyó (la fila cambió entre la lectura y la transacción), no coincide. */
-const delAlmacen = (archivos: Map<string, string | null>, clave: string): string | null =>
-  archivos.has(clave) ? (archivos.get(clave) ?? null) : `${clave}: no se leyó del almacén`;
+/** Lo que dio leer un PDF del almacén: qué no coincidió (o `null`) y, si su historial no es sano, la manipulación. */
+export type LecturaDeUnPdf = { problema: string | null; manipulacion: ManipulacionDeUnPdf | null };
+
+/** Las lecturas por clave y versión registrada: dos filas con la misma clave y otra versión son dos comprobaciones. */
+export type ArchivosLeidos = Map<string, LecturaDeUnPdf>;
+
+const llaveDe = ({ clave, version }: ArchivoGuardadoDelActa) => JSON.stringify([clave, version]);
+
+type AlmacenConHistorial = Almacen & Pick<AlmacenS3, "versionesDe">;
+
+/** Lo que dio leer `archivo` del almacén; si no se leyó, no coincide. */
+const delAlmacen = (archivos: ArchivosLeidos, archivo: ArchivoGuardadoDelActa): string | null => {
+  const lectura = archivos.get(llaveDe(archivo));
+  return lectura ? lectura.problema : `${archivo.clave}: no se leyó del almacén`;
+};
 
 const comprobacion = (
   comprobado: Comprobacion["comprobado"],
@@ -638,7 +656,7 @@ export async function pruebaDelInventario(
     fila: FilaContraElCongelamiento;
   },
   pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
-  archivos: Map<string, string | null>,
+  archivos: ArchivosLeidos,
 ): Promise<PruebaDelInventario> {
   const { id, huellaRecalculada, fila } = inventario;
   const comprobaciones: Comprobacion[] = [];
@@ -665,8 +683,8 @@ export async function pruebaDelInventario(
       comprobacion(
         "pdf-del-acta",
         "almacen",
-        delAlmacen(archivos, acta.archivo.clave),
-        `El almacén tiene el PDF ${acta.archivo.clave} con su SHA-256`,
+        delAlmacen(archivos, acta.archivo),
+        `El almacén tiene el PDF ${acta.archivo.clave} con su SHA-256 y una sola versión, la registrada`,
       ),
     );
     const delActa = await contraElRegistro(trx, acta.registro, id, ACCIONES_ENCADENADAS.cargarActa, {
@@ -690,8 +708,8 @@ export async function pruebaDelInventario(
       comprobacion(
         "constancia-de-envio",
         "almacen",
-        delAlmacen(archivos, c.constanciaDeEnvio.clave),
-        `El almacén tiene la constancia ${c.constanciaDeEnvio.clave} con su SHA-256`,
+        delAlmacen(archivos, c.constanciaDeEnvio),
+        `El almacén tiene la constancia ${c.constanciaDeEnvio.clave} con su SHA-256 y una sola versión, la registrada`,
       ),
     );
     const problema = await contraElRegistro(trx, c.registro, id, ACCIONES_ENCADENADAS.comunicarHuella, {
@@ -723,21 +741,54 @@ export async function pruebaDelInventario(
   };
 }
 
+/** El almacén de las actas, con `versionesDe` (`crearAlmacen` de `@crm/archivos` lo trae): sin él, 503. */
+function almacenConHistorial(deps: DependenciasDeBienes): AlmacenConHistorial {
+  const almacen = almacenDeLasActas(deps);
+  if (typeof (almacen as Partial<AlmacenConHistorial>).versionesDe === "function") {
+    return almacen as AlmacenConHistorial;
+  }
+  throw new ErrorDeDominio({
+    codigo: "almacen-sin-historial",
+    titulo: "El almacén de las actas no puede listar las versiones de un archivo",
+    estado: 503,
+    detalle: "Sin el historial de cada PDF no se puede saber si se borró y se volvió a subir: no se verifica a medias",
+  });
+}
+
 /**
- * Lee del almacén el PDF del acta y cada constancia de envío, por su clave: qué no coincidió en cada uno (o `null`).
+ * Lee del almacén el PDF del acta y cada constancia de envío que `yaLeidos` no tiene: qué no coincidió en cada uno (o
+ * `null`), por su clave y su versión. Además de la huella de la versión registrada (`contraElAlmacen`), mira el historial
+ * de la clave (`contraElHistorial`, T1-356; contrato 5.4.2 y 34.3): una re-subida con los mismos bytes tiene la misma
+ * huella. Cada manipulación se alerta apenas se ve, así no se pierde si después falla la lectura de otro PDF.
  * Sin acta ni comunicaciones no hace falta el almacén; con alguna, sin almacén, 503.
  */
 export async function leerArchivos(
   deps: DependenciasDeBienes,
+  inventarioId: string,
   pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
-): Promise<Map<string, string | null>> {
+  log?: LogDeLaVerificacion,
+  yaLeidos: ArchivosLeidos = new Map(),
+): Promise<ArchivosLeidos> {
   const archivos = [
-    ...(pruebas.acta ? [pruebas.acta.archivo] : []),
-    ...pruebas.comunicaciones.map((c) => c.constanciaDeEnvio),
-  ];
-  const leidos = new Map<string, string | null>();
+    ...(pruebas.acta
+      ? [{ comprobado: "pdf-del-acta" as const, documentoId: pruebas.acta.id, archivo: pruebas.acta.archivo }]
+      : []),
+    ...pruebas.comunicaciones.map((c) => ({
+      comprobado: "constancia-de-envio" as const,
+      documentoId: c.id,
+      archivo: c.constanciaDeEnvio,
+    })),
+  ].filter(({ archivo }) => !yaLeidos.has(llaveDe(archivo)));
+  const leidos: ArchivosLeidos = new Map(yaLeidos);
   if (archivos.length === 0) return leidos;
-  const almacen = almacenDeLasActas(deps);
-  for (const archivo of archivos) leidos.set(archivo.clave, await contraElAlmacen(almacen, archivo));
+  const almacen = almacenConHistorial(deps);
+  for (const { comprobado, documentoId, archivo } of archivos) {
+    const delContenido = await contraElAlmacen(almacen, archivo);
+    const encontrada = await contraElHistorial(almacen, archivo);
+    const manipulacion = encontrada && { ...encontrada, comprobado, documentoId };
+    if (manipulacion) alertarManipulacion(log, inventarioId, manipulacion);
+    const problemas = [delContenido, manipulacion?.problema].filter((p) => typeof p === "string");
+    leidos.set(llaveDe(archivo), { problema: problemas.length > 0 ? problemas.join("; ") : null, manipulacion });
+  }
   return leidos;
 }

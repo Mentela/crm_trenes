@@ -20,7 +20,7 @@ import {
   type UbicacionEnLaRed,
 } from "@crm/red-ferroviaria/contratos";
 import swagger from "@fastify/swagger";
-import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { DependenciasDeBienes } from "./aplicacion/index.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { crearPluginDeBienes } from "./http/index.ts";
@@ -289,6 +289,8 @@ export async function prepararEntorno(
     maximoDeObservacionesPorBien?: number;
     /** T1-273: el límite de cargas de fotos por usuario (sin él, el del dominio). */
     limiteDeCargasDeFotos?: DependenciasDeBienes["limiteDeCargasDeFotos"];
+    /** T1-356: el logger de la app (`request.log`), para mirar las alertas (sin él, no registra nada). */
+    logger?: FastifyServerOptions["logger"];
   } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
@@ -324,7 +326,7 @@ export async function prepararEntorno(
     ...(opciones.limiteDeCargasDeFotos ? { limiteDeCargasDeFotos: opciones.limiteDeCargasDeFotos } : {}),
   };
   const emisor = await crearEmisorDePrueba();
-  const app = Fastify();
+  const app = Fastify(opciones.logger ? { logger: opciones.logger } : {});
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
     reply.status(problema.status).type("application/problem+json").send(problema);
