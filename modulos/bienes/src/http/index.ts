@@ -764,7 +764,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           description:
             "Recalcula la huella del contenido, lee el PDF del acta y las constancias de envío del almacén (que " +
             "verifica su SHA-256), mira que cada uno tenga una sola versión, la registrada (si se borró y se volvió a " +
-            "subir, no coincide), y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
+            "subir, no coincide; si el almacén no deja ver el historial, queda `sinVerificar`), y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
             "comprobó y contra qué; quién firmó lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,

@@ -249,7 +249,10 @@ export const verificacionDelInventario = {
     inventarioId: { type: "string" },
     huella: { type: "string", description: "La guardada al congelar" },
     huellaRecalculada: { type: "string", description: "La del contenido tal como está hoy" },
-    integro: { type: "boolean", description: "Todas las comprobaciones coinciden" },
+    integro: {
+      type: "boolean",
+      description: "Todas las comprobaciones coinciden; false también si alguna no se pudo verificar",
+    },
     comprobaciones: {
       type: "array",
       description: "Qué se comprobó (contenido, PDF del acta, constancia de envío) y contra qué",
@@ -270,6 +273,10 @@ export const verificacionDelInventario = {
             ],
           },
           coincide: { type: "boolean" },
+          sinVerificar: {
+            type: "boolean",
+            description: "No se pudo verificar: no coincide, pero no se vio una alteración (el detalle dice por qué)",
+          },
           detalle: { type: "string" },
         },
       },

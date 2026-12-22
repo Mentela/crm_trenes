@@ -5,7 +5,12 @@ import { MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
 import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { describe, expect, it } from "vitest";
 import { TOPE_DE_COMUNICACIONES } from "./actaDelInventario.ts";
-import { historialesParaAuditar, type ManipulacionDeUnPdf } from "./historialDeLosPdfDelActa.ts";
+import type { OtraEntrada } from "./conciliacionDePdfsDelActa.ts";
+import {
+  historialesParaAuditar,
+  type ManipulacionDeUnPdf,
+  TOPE_DE_ENTRADAS_AUDITADAS,
+} from "./historialDeLosPdfDelActa.ts";
 
 const uuid = "0a1b2c3d-0a1b-2c3d-4e5f-0a1b2c3d4e5f";
 const clave = `bienes/concesionaria-de-nombre-largo/inventarios-iniciales/bii_${uuid}/comunicaciones/chi_${uuid}.pdf`;
@@ -41,5 +46,23 @@ describe("historialesParaAuditar", () => {
     expect(auditados.every((a) => (a.historial?.length ?? 0) > 0)).toBe(true);
     // Queda lugar para las comprobaciones de la verificación (dos por PDF, con su detalle).
     expect(JSON.stringify(auditados).length).toBeLessThan(LIMITES_DE_AUDITORIA.bytes * 0.8);
+  });
+
+  it("REQ-BIE-006: si no entran todas las entradas, queda igual la primera marca de borrado, que dice cuándo se borró el PDF", () => {
+    const marcaEn = (n: number): OtraEntrada => ({ ...entrada(n), marcaDeBorrado: true });
+    const pdf = () => {
+      const una = manipulada(MAXIMO_DE_VERSIONES_POR_CLAVE);
+      const historial = una.historial?.map((e, n) =>
+        n === 0 || n === 50 ? marcaEn(n) : { ...e, marcaDeBorrado: false },
+      );
+      return { ...una, historial: historial ?? null };
+    };
+    const auditados = historialesParaAuditar(Array.from({ length: TOPE_DE_COMUNICACIONES + 1 }, pdf));
+    const total = auditados.reduce((suma, a) => suma + (a.historial?.length ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(TOPE_DE_ENTRADAS_AUDITADAS);
+    for (const { historial } of auditados) {
+      expect(historial?.[0]).toMatchObject({ modificado: entrada(MAXIMO_DE_VERSIONES_POR_CLAVE - 1).modificado });
+      expect(historial?.at(-1)).toEqual(marcaEn(0));
+    }
   });
 });

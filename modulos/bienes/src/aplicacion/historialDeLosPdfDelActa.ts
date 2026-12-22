@@ -41,11 +41,33 @@ export type ManipulacionDeUnPdf = Manipulacion & {
   documentoId: string;
 };
 
+/** El almacén no deja ver el historial de la clave: no se sabe si es sana, y así se informa. */
+export type HistorialSinPermiso = { motivo: "sin-permiso"; problema: string };
+
+/** Un PDF del inventario cuyo historial no se pudo mirar, para la alerta y la auditoría. */
+export type PdfSinVerificar = {
+  comprobado: ManipulacionDeUnPdf["comprobado"];
+  documentoId: string;
+  clave: string;
+  version: string;
+  motivo: "sin-permiso";
+};
+
 /** El log de la verificación (el de la solicitud): `error` para las alertas. */
 export type LogDeLaVerificacion = { error(objeto: object, mensaje?: string): void };
 
 /** La clave no es del almacén común: viene de una fila reescrita y ya lo informa `contraElAlmacen`. */
 const CLAVES_INVALIDAS = new Set(["clave-invalida", "clave-de-otro-almacen"]);
+
+/**
+ * Si S3 rechazó el pedido por falta de permiso: 403 `AccessDenied`, el mismo criterio con que `versionesDe` reconoce la
+ * retención `sin-permiso` (`@crm/archivos`). Una firma o una credencial inválidas también dan 403 y no entran: ahí no
+ * falta un permiso, no anda el almacén.
+ */
+const esFaltaDePermiso = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.name === "AccessDenied" &&
+  (error as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode === 403;
 
 const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones">): string => {
   switch (motivo) {
@@ -62,18 +84,24 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
- * sana: una sola entrada, esa versión. Un error que no dice nada de la clave (el almacén caído, sin permiso) se relanza,
- * como en `contraElAlmacen`: no se confunde con una manipulación.
+ * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Otro error
+ * que no dice nada de la clave (el almacén caído) se relanza, como en `contraElAlmacen`.
  */
 export async function contraElHistorial(
   almacen: Pick<AlmacenS3, "versionesDe">,
   { clave, version }: ArchivoGuardadoDelActa,
-): Promise<Manipulacion | null> {
+): Promise<Manipulacion | HistorialSinPermiso | null> {
   let versiones: Awaited<ReturnType<AlmacenS3["versionesDe"]>>;
   try {
     versiones = await almacen.versionesDe(clave);
   } catch (error) {
     if (error instanceof ErrorDeDominio && CLAVES_INVALIDAS.has(error.codigo)) return null;
+    if (esFaltaDePermiso(error)) {
+      return {
+        motivo: "sin-permiso",
+        problema: `${clave}: no se pudo verificar su historial, el almacén no da permiso para verlo`,
+      };
+    }
     if (!esErrorDeVersionesExcedidas(error)) throw error;
     return {
       motivo: "demasiadas-versiones",
@@ -130,6 +158,18 @@ export function alertarManipulacion(
   );
 }
 
+/** Alerta de que el historial de un PDF no se pudo mirar (log `error`): lo arregla quien administra el almacén. */
+export function alertarSinVerificar(
+  log: LogDeLaVerificacion | undefined,
+  inventarioId: string,
+  { version, ...pdf }: PdfSinVerificar,
+): void {
+  log?.error(
+    { inventarioId, ...pdf, versionRegistrada: version },
+    "No se pudo verificar el historial de un PDF asentado del inventario inicial: a la credencial del almacén le falta s3:ListBucketVersions",
+  );
+}
+
 /**
  * Entradas del historial que entran como mucho en el registro `verificar`, sumando todos los PDF. `auditar` rechaza un
  * `despues` de más de 128 KiB (`LIMITES_DE_AUDITORIA`) y cada entrada ocupa unos 110 bytes: sin este tope, quien
@@ -138,9 +178,18 @@ export function alertarManipulacion(
 export const TOPE_DE_ENTRADAS_AUDITADAS = 600;
 
 /**
- * Los historiales para la auditoría de la verificación. Si no entran todos, cada PDF deja sus entradas más nuevas y
- * `otrasEntradas` dice cuántas hay.
+ * Las entradas de un PDF que van a la auditoría, de la más nueva a la más vieja. Si no entran todas, quedan las más nuevas
+ * y, en el último lugar, la primera marca de borrado: dice cuándo se borró el PDF por primera vez.
  */
+function entradasParaAuditar(historial: readonly OtraEntrada[], tope: number): OtraEntrada[] {
+  const ordenadas = [...historial].sort((a, b) => b.modificado.getTime() - a.modificado.getTime());
+  const elegidas = ordenadas.slice(0, tope);
+  const primeraMarca = ordenadas.filter((e) => e.marcaDeBorrado).at(-1);
+  if (primeraMarca && !elegidas.includes(primeraMarca)) elegidas[elegidas.length - 1] = primeraMarca;
+  return elegidas;
+}
+
+/** Los historiales para la auditoría de la verificación; `otrasEntradas` dice cuántas hay aunque no entren todas. */
 export function historialesParaAuditar(manipulaciones: readonly ManipulacionDeUnPdf[]) {
   const porPdf = Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulaciones.length));
   return manipulaciones.map(({ problema: _, historial, ...m }) => ({
@@ -149,7 +198,7 @@ export function historialesParaAuditar(manipulaciones: readonly ManipulacionDeUn
       ? {}
       : {
           otrasEntradas: historial.length,
-          historial: [...historial].sort((a, b) => b.modificado.getTime() - a.modificado.getTime()).slice(0, porPdf),
+          historial: entradasParaAuditar(historial, porPdf),
         }),
   }));
 }

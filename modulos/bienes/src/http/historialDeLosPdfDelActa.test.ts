@@ -5,6 +5,7 @@
 import type { AlmacenS3 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verificarInventarioInicial } from "../aplicacion/inventarioInicial.ts";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
@@ -16,11 +17,20 @@ const delReal = () => real as NonNullable<typeof real>;
 
 /** Si está, `versionesDe` falla así: un almacén caído después de leer los PDF. */
 let caida: Error | undefined;
+/** Lo mismo, por clave: con qué falla `leer` o `versionesDe` de un solo PDF. */
+const fallaAlLeer = new Map<string, Error>();
+const fallaAlListar = new Map<string, Error>();
 
 const almacen = (): AlmacenS3 => ({
   ...delReal().almacen,
+  async leer(referencia) {
+    const falla = fallaAlLeer.get(referencia.clave);
+    if (falla) throw falla;
+    return delReal().almacen.leer(referencia);
+  },
   async versionesDe(clave, opciones) {
-    if (caida) throw caida;
+    const falla = caida ?? fallaAlListar.get(clave);
+    if (falla) throw falla;
     return delReal().almacen.versionesDe(clave, opciones);
   },
 });
@@ -30,12 +40,15 @@ type Registro = { level: number; msg?: string; [campo: string]: unknown };
 let log: Registro[] = [];
 const alertas = () => log.filter((r) => r.level === 50);
 
-beforeAll(async () => {
-  real = await levantarAlmacenDePrueba();
-  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", {
+const entornoConLog = () =>
+  prepararEntorno("2027-03-12T12:00:00-03:00", {
     almacen: almacen(),
     logger: { level: "warn", stream: { write: (linea: string) => void log.push(JSON.parse(linea)) } },
   });
+
+beforeAll(async () => {
+  real = await levantarAlmacenDePrueba();
+  entorno = await entornoConLog();
 });
 
 afterAll(async () => {
@@ -46,6 +59,8 @@ afterAll(async () => {
 beforeEach(() => {
   log = [];
   caida = undefined;
+  fallaAlLeer.clear();
+  fallaAlListar.clear();
 });
 
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
@@ -72,7 +87,7 @@ const comoPdf = (texto: string) => ({
 });
 
 type Archivo = { clave: string; version: string; huella: string };
-type Comprobacion = { comprobado: string; contra: string; coincide: boolean; detalle: string };
+type Comprobacion = { comprobado: string; contra: string; coincide: boolean; sinVerificar?: boolean; detalle: string };
 type Verificacion = { integro: boolean; comprobaciones: Comprobacion[] };
 
 /** Congela el inventario inicial de la línea y carga su acta con el PDF de `texto`. */
@@ -292,5 +307,178 @@ describe("la verificación del inventario mira el historial de la clave de cada 
     const auditado = (await ultimaAuditoria(urquiza.id)).historiales?.find((h) => h.documentoId === id);
     expect(auditado).toMatchObject({ motivo: "demasiadas-versiones", clave: archivo.clave });
     expect(auditado).not.toHaveProperty("historial");
+  });
+});
+
+/** Como rechaza S3 un pedido: con el nombre del error y el estado HTTP en `$metadata`. */
+const errorDeS3 = (name: string, httpStatusCode: number) =>
+  Object.assign(new Error(`${name} de prueba`), { name, $metadata: { httpStatusCode } });
+
+type Auditada = {
+  integro?: boolean;
+  historiales?: Record<string, unknown>[];
+  sinVerificar?: Record<string, unknown>[];
+};
+
+/** Lo que auditaron las verificaciones del inventario con esa acción, de la más vieja a la más nueva. */
+async function auditadas(id: string, accion: "verificar" | "verificar-incompleta"): Promise<Auditada[]> {
+  const { rows } = await sql<{ despues: Auditada }>`
+    select despues from auditoria.registro
+     where accion = ${accion} and recurso = ${`bienes.inventario-inicial/${id}`}
+     order by secuencia`.execute(entorno.dbAdmin);
+  return rows.map((r) => r.despues);
+}
+
+/** Mientras corre `hacer`, la base rechaza los registros de auditoría de esa acción. */
+async function sinPoderAuditar(accion: string, hacer: () => Promise<void>): Promise<void> {
+  await sql`create function public.rechazar_de_prueba() returns trigger language plpgsql as
+    $$ begin if new.accion = tg_argv[0] then raise exception 'auditoría caída'; end if; return new; end $$`.execute(
+    entorno.dbAdmin,
+  );
+  await sql`create trigger rechazar_de_prueba before insert on auditoria.registro
+    for each row execute function public.rechazar_de_prueba(${sql.lit(accion)})`.execute(entorno.dbAdmin);
+  try {
+    await hacer();
+  } finally {
+    await sql`drop trigger rechazar_de_prueba on auditoria.registro`.execute(entorno.dbAdmin);
+    await sql`drop function public.rechazar_de_prueba()`.execute(entorno.dbAdmin);
+  }
+}
+
+describe("la verificación que no termina o que no puede ver el historial (T1-356)", () => {
+  let inventario: { id: string; archivo: Archivo };
+  let otra: { id: string; archivo: Archivo };
+  const url = () => `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`;
+
+  beforeAll(async () => {
+    // Base propia: el inventario inicial es uno por línea y los de arriba ya están manipulados.
+    await entorno.cerrar();
+    entorno = await entornoConLog();
+    inventario = await conActa("urquiza", "u1", "Acta de TdP Urquiza, sana");
+    await comunicar(inventario.id, "Constancia sana");
+    otra = await comunicar(inventario.id, "Constancia que no se puede leer");
+  });
+
+  it("REQ-BIE-006: sin s3:ListBucketVersions (AccessDenied 403) la verificación responde «no se pudo verificar», nunca íntegro, con alerta y auditoría", async () => {
+    caida = errorDeS3("AccessDenied", 403);
+    const verificacion = await verificar(inventario.id);
+    expect(verificacion.integro).toBe(false);
+    const problemas = soloDelAlmacen(verificacion);
+    expect(problemas).toHaveLength(3);
+    for (const problema of problemas) {
+      expect(problema).toMatchObject({ coincide: false, sinVerificar: true });
+      expect(problema.detalle).toMatch(/no se pudo verificar/);
+      expect(problema.detalle).toMatch(/permiso/);
+      // No afirma una manipulación que no vio.
+      expect(problema.detalle).not.toMatch(/se borró|se escribió más de una vez/);
+    }
+    expect(alertas()).toHaveLength(3);
+    expect(alertas()[0]).toMatchObject({
+      inventarioId: inventario.id,
+      comprobado: "pdf-del-acta",
+      documentoId: expect.stringMatching(/^aii_/),
+      clave: inventario.archivo.clave,
+      motivo: "sin-permiso",
+    });
+    const auditada = (await auditadas(inventario.id, "verificar")).at(-1);
+    expect(auditada).toMatchObject({ integro: false });
+    expect(auditada).not.toHaveProperty("historiales");
+    expect(auditada?.sinVerificar).toHaveLength(3);
+    expect(auditada?.sinVerificar).toContainEqual({
+      comprobado: "constancia-de-envio",
+      documentoId: otra.id,
+      clave: otra.archivo.clave,
+      version: otra.archivo.version,
+      motivo: "sin-permiso",
+    });
+  });
+
+  it("REQ-BIE-006: un PDF que ya no coincide por su huella no se tapa con «no se pudo verificar» si además falta el permiso", async () => {
+    caida = errorDeS3("AccessDenied", 403);
+    fallaAlLeer.set(
+      otra.archivo.clave,
+      new ErrorDeDominio({ codigo: "huella-no-coincide", titulo: "El archivo no coincide con su huella", estado: 500 }),
+    );
+    const problema = soloDelAlmacen(await verificar(inventario.id)).find((c) => c.detalle.includes(otra.archivo.clave));
+    expect(problema?.coincide).toBe(false);
+    expect(problema).not.toHaveProperty("sinVerificar");
+    expect(problema?.detalle).toMatch(/no coincide con su huella/);
+    expect(problema?.detalle).toMatch(/no se pudo verificar/);
+  });
+
+  it.each([
+    ["una firma inválida (403)", "SignatureDoesNotMatch", 403],
+    ["una credencial desconocida (403)", "InvalidAccessKeyId", 403],
+    ["un almacén que no responde (503)", "SlowDown", 503],
+  ])("REQ-BIE-006: %s no se disfraza de falta de permiso: sigue siendo un error", async (_, nombre, estado) => {
+    caida = errorDeS3(nombre, estado);
+    const antes = await auditadas(inventario.id, "verificar");
+    expect((await pedir(USUARIOS.cnrt, url())).statusCode).toBe(500);
+    expect(alertas().filter((r) => "motivo" in r)).toEqual([]);
+    expect(await auditadas(inventario.id, "verificar")).toEqual(antes);
+    expect(await auditadas(inventario.id, "verificar-incompleta")).toEqual([]);
+  });
+
+  it("REQ-BIE-006: la manipulación de un PDF queda en la auditoría aunque después falle la lectura de otro, y el error sigue siendo el del otro", async () => {
+    // El manipulado es el PDF del acta, que se lee antes que las constancias.
+    await borrarYVolverASubir(inventario.archivo, "Acta de TdP Urquiza, sana");
+    const verificadas = await auditadas(inventario.id, "verificar");
+    const falla = new Error("connect ECONNREFUSED 127.0.0.1:9000");
+    fallaAlLeer.set(otra.archivo.clave, falla);
+
+    await expect(verificarInventarioInicial(entorno.dependencias, USUARIOS.colega, inventario.id)).rejects.toBe(falla);
+
+    const incompletas = await auditadas(inventario.id, "verificar-incompleta");
+    expect(incompletas).toHaveLength(1);
+    expect(incompletas[0]?.historiales).toEqual([
+      expect.objectContaining({
+        comprobado: "pdf-del-acta",
+        clave: inventario.archivo.clave,
+        motivo: "re-subida-despues-de-un-borrado",
+        otrasEntradas: 2,
+        historial: expect.arrayContaining([expect.objectContaining({ marcaDeBorrado: true })]),
+      }),
+    ]);
+    // No terminó: no afirma un resultado, y no hay un `verificar`.
+    expect(incompletas[0]).not.toHaveProperty("integro");
+    expect(await auditadas(inventario.id, "verificar")).toEqual(verificadas);
+
+    // Por la ruta, lo mismo: 500 y la alerta.
+    expect((await pedir(USUARIOS.cnrt, url())).statusCode).toBe(500);
+    expect(alertas().find((r) => r.clave === inventario.archivo.clave)).toMatchObject({
+      motivo: "re-subida-despues-de-un-borrado",
+    });
+  });
+
+  it("REQ-BIE-006: una verificación que termina audita la manipulación una sola vez, en su registro `verificar`", async () => {
+    const verificadas = (await auditadas(inventario.id, "verificar")).length;
+    const incompletas = (await auditadas(inventario.id, "verificar-incompleta")).length;
+    await verificar(inventario.id);
+    const despues = await auditadas(inventario.id, "verificar");
+    expect(despues).toHaveLength(verificadas + 1);
+    expect(despues.at(-1)?.historiales).toHaveLength(1);
+    expect(await auditadas(inventario.id, "verificar-incompleta")).toHaveLength(incompletas);
+  });
+
+  it("REQ-BIE-006: si la auditoría de la manipulación también falla, el error que sale es el de la lectura y el otro queda en el log", async () => {
+    const falla = new Error("connect ECONNREFUSED 127.0.0.1:9000");
+    fallaAlLeer.set(otra.archivo.clave, falla);
+    const errores: string[] = [];
+    await sinPoderAuditar("verificar-incompleta", async () => {
+      await expect(
+        verificarInventarioInicial(entorno.dependencias, USUARIOS.colega, inventario.id, {
+          error: (_objeto, mensaje) => void errores.push(mensaje ?? ""),
+        }),
+      ).rejects.toBe(falla);
+    });
+    expect(errores).toContainEqual(expect.stringMatching(/no se pudo auditar/i));
+  });
+
+  it("REQ-BIE-006: si falla el registro `verificar`, la manipulación queda igual en la auditoría", async () => {
+    const incompletas = (await auditadas(inventario.id, "verificar-incompleta")).length;
+    await sinPoderAuditar("verificar", async () => {
+      expect((await pedir(USUARIOS.cnrt, url())).statusCode).toBe(500);
+    });
+    expect(await auditadas(inventario.id, "verificar-incompleta")).toHaveLength(incompletas + 1);
   });
 });
