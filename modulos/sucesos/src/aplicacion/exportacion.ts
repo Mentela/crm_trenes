@@ -88,7 +88,7 @@ const HIJAS_DEL_SUCESO = [
   "pedidos_de_informe_reservados",
   "personas_del_suceso",
   "relojes_del_suceso",
-  // La decisión sobre cada envío a validar (0030, T1-358): su fundamento es `reservado` en la migración, y en el
+  // La decisión sobre cada envío a validar (0030, T1-358): su fundamento y quién la tomó son `reservado` en la migración, y en el
   // expediente con los reservados sale solo para quien lo puede ver (`reservarFundamentos`).
   "validaciones_de_comunicacion",
   "validaciones_de_difusion",
@@ -265,13 +265,27 @@ async function reservarFundamentos(
     .filter((f) => !veElFundamento(actorDe(usuario), usuario, { decididaPor: f.decidida_por }, recurso))
     .map((f) => f.id);
   if (fundamentosReservados.length === 0) return { manifiesto, fundamentosReservados };
-  const ids = new Set(fundamentosReservados);
+  // El cumplimiento que dejó una validación no dice de cuál: con una que no se ve, se reservan todos los del suceso.
+  const cumplimientos = await trx
+    .selectFrom("sucesos.cumplimientos_de_reloj")
+    .select("id")
+    .where("suceso_id", "=", suceso.id)
+    .where("motivo", "in", ["validacion_aprobada", "validacion_rechazada"])
+    .execute();
+  const porTabla: Record<string, { columnas: string[]; ids: ReadonlySet<string> }> = {
+    [VALIDACIONES]: {
+      columnas: ["fundamento", "decidida_por", "cargo_ocupado"],
+      ids: new Set(fundamentosReservados),
+    },
+    cumplimientos_de_reloj: { columnas: ["registrado_por"], ids: new Set(cumplimientos.map((c) => c.id)) },
+  };
   const tablas = await Promise.all(
     manifiesto.tablas.map(async (tabla) => {
-      if (tabla.tabla !== VALIDACIONES) return tabla;
+      const reserva = porTabla[tabla.tabla];
+      if (!reserva) return tabla;
       const archivo = path.join(destino, tabla.archivo);
       const original = await readFile(archivo, "utf8");
-      const reservado = reservarTextosLibres(original, manifiesto.formato, ["fundamento"], ids);
+      const reservado = reservarTextosLibres(original, manifiesto.formato, reserva.columnas, reserva.ids);
       await writeFile(archivo, reservado, "utf8");
       return { ...tabla, huella: sha256(reservado) };
     }),

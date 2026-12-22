@@ -3,8 +3,9 @@
 --
 -- - `validaciones_de_comunicacion` (inalterable, se agrega): la decisión de otro usuario con el cargo de Jefe de UP
 --   (ADR 0013, opción A) sobre el envío a un destino, con su fundamento. Una sola por envío: `unique` la da también
---   ante dos validaciones simultáneas. El fundamento es texto libre y va marcado `reservado` (Ley 25.326): sin el rol
---   de datos reservados no sale en las exportaciones.
+--   ante dos validaciones simultáneas. El fundamento, quién decidió y su cargo van marcados `reservado` (Ley 25.326):
+--   sin el rol de datos reservados no salen en las exportaciones. Tampoco `cumplimientos_de_reloj.registrado_por`, que
+--   en el cumplimiento de una validación es quien decidió.
 -- - `cumplimientos_de_reloj.motivo` suma `validacion_aprobada` (la agrega la aprobación del último destino exigido) y
 --   `validacion_rechazada` (el primer rechazo). La del «a validar» anterior queda.
 -- - Lo validado no cambia: ni la decisión, ni las constancias del envío decidido, ni el cumplimiento del reloj. Y el
@@ -30,6 +31,12 @@ create index validaciones_de_comunicacion_por_suceso on validaciones_de_comunica
 
 comment on column validaciones_de_comunicacion.fundamento is
   'reservado: texto libre de quien decidió, puede nombrar a una persona (Ley 25.326). La exportación lo incluye solo con el rol datos_reservados.';
+comment on column validaciones_de_comunicacion.decidida_por is
+  'reservado: quién validó el envío (Ley 25.326, art. 4). Lo ve quien ve el fundamento.';
+comment on column validaciones_de_comunicacion.cargo_ocupado is
+  'reservado: el cargo de quien validó el envío (Ley 25.326, art. 4). Lo ve quien ve el fundamento.';
+comment on column cumplimientos_de_reloj.registrado_por is
+  'reservado: en el cumplimiento de una validación es quien decidió (Ley 25.326, art. 4). Lo ve quien ve el fundamento.';
 
 do $$
 begin

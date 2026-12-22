@@ -139,9 +139,9 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
         description:
           "Un `concesionario` de la empresa del suceso que ocupa el cargo de Jefe de UP en su línea y su ramal, y que no " +
           "registró el envío ni cargó o asoció su evidencia (403); de otra empresa, 404. Una sola decisión por envío, " +
-          "con fundamento (409 si ya la tiene). El reloj del hecho relevante cumple recién con la decisión del envío al " +
-          "Concedente y a la CNRT, a la hora del último: la declarada si se aprobó, la del registro si se rechazó " +
-          "(contrato 24.3.1). El fundamento lo ven después quien validó, los cargos del concesionario en esa línea y ese " +
+          "con fundamento (409 si ya la tiene). Aprobado el envío al Concedente y a la CNRT, el reloj del hecho relevante " +
+          "cumple a la hora declarada; con el primer rechazo queda fuera de plazo, a la hora del registro, sin esperar al " +
+          "otro; con uno aprobado y el otro pendiente sigue a validar (contrato 24.3.1). El fundamento lo ven después quien validó, los cargos del concesionario en esa línea y ese " +
           "ramal y la CNRT; los demás, solo la decisión y la fecha. Publica `sucesos.comunicacion-validada`.",
         tags: TAGS,
         params: parametroDeComunicacion,

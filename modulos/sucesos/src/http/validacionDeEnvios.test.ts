@@ -397,6 +397,12 @@ describe("efecto en el reloj", () => {
     for (const v of validaciones) expect(v).not.toHaveProperty("fundamento");
     expect(JSON.stringify(exportacion.archivos)).not.toContain(FUNDAMENTO);
     expect(exportacion.manifiesto.excluidos.columnas).toContain("validaciones_de_comunicacion.fundamento");
+    // Quién decidió y con qué cargo son datos de una persona empleada: tampoco salen (Ley 25.326, art. 4).
+    for (const columna of ["decidida_por", "cargo_ocupado"]) {
+      for (const v of validaciones) expect(v).not.toHaveProperty(columna);
+      expect(exportacion.manifiesto.excluidos.columnas).toContain(`validaciones_de_comunicacion.${columna}`);
+    }
+    expect(exportacion.manifiesto.excluidos.columnas).toContain("cumplimientos_de_reloj.registrado_por");
   });
 });
 
@@ -693,9 +699,16 @@ describe("quién ve el fundamento de la validación", () => {
       const { contenido, cuerpo, auditado } = await enElExpedienteConReservados(usuario);
       const [validacion, ...otras] = JSON.parse(contenido);
       expect(otras).toEqual([]);
-      expect(validacion).toMatchObject({ decision: "rechazada", fundamento: "[reservado]" });
+      expect(validacion).toMatchObject({
+        decision: "rechazada",
+        fundamento: "[reservado]",
+        decidida_por: "[reservado]",
+        cargo_ocupado: "[reservado]",
+      });
       expect(validacion.decidida_en).toEqual(expect.any(String));
       expect(cuerpo).not.toContain(FUNDAMENTO);
+      // Ni quién decidió, en ninguna tabla: tampoco en el cumplimiento del reloj.
+      expect(cuerpo).not.toContain(caso.jefe.id);
       expect(auditado).toMatchObject({ incluyeReservados: true, fundamentosReservados: [validacion.id] });
 
       const enCsv = await enElExpedienteConReservados(usuario, "csv");
@@ -710,7 +723,13 @@ describe("quién ve el fundamento de la validación", () => {
       usuarioDe(EMPRESA, "u-vde-via-reservados", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c3" }]),
     ]) {
       const { contenido, auditado } = await enElExpedienteConReservados(usuario);
-      expect(JSON.parse(contenido)).toEqual([expect.objectContaining({ fundamento: FUNDAMENTO })]);
+      expect(JSON.parse(contenido)).toEqual([
+        expect.objectContaining({
+          fundamento: FUNDAMENTO,
+          decidida_por: expect.stringContaining(caso.jefe.id),
+          cargo_ocupado: expect.stringMatching(/^jefe_up@/),
+        }),
+      ]);
       expect(auditado).not.toHaveProperty("fundamentosReservados");
     }
   });
