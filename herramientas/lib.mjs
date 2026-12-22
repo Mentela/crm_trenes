@@ -628,7 +628,7 @@ export function tareaDePlanNueva(texto, archivo, id) {
 
 /** Cómo dice un ADR que pisa a otro. Lista corta, como ayuda: el resto lo mira la sesión de revisión con su «apta». */
 const PISAR = "(?:reempla[zc]|sustitu|derog|sin efecto|\\banulan?\\b)";
-const OTRO_ADR = "\\b(?:ADR\\b|(?:al|el|del) 0\\d{3}\\b)";
+const OTRO_ADR = "\\b(?:ADR|(?<!migraci[oó]n )0\\d{3})\\b";
 const RE_REEMPLAZA = new RegExp(`${PISAR}.{0,60}?${OTRO_ADR}|${OTRO_ADR}[^.]{0,60}?${PISAR}`, "i");
 /** Un ADR que nombra los controles: solo da un aviso. También es una lista corta. */
 const RE_CONTROLES =
@@ -728,12 +728,12 @@ function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
   return motivos;
 }
 
-/** El cuerpo de una tarea sin «Notas» ni la nota para la revisión final, que tiene su propia regla. */
+/** El cuerpo de una tarea sin «Notas». */
 const cuerpoSinNotas = (texto) =>
   texto
     .replace(/^---\r?\n[\s\S]*?\r?\n---/, "")
     .split(/^(?=## )/m)
-    .filter((s) => !/^## (Notas|Para la revisión final)\s*$/m.test(s.split("\n")[0]))
+    .filter((s) => !/^## Notas\s*$/.test(s.split("\n")[0]))
     .join("")
     .trim();
 /**

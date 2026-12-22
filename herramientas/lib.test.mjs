@@ -913,6 +913,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         ["título", t({ titulo: "Otro" }), "T1-91"],
         ["criterio", t({}, cuerpo.replace("Suma", "Resta")), "T1-91"],
         ["sección nueva", t({}, `${cuerpo}\n## Alcance\n\nMás.\n`), "T1-91"],
+        ["nota para la revisión final", t({}, `${cuerpo}\n## Para la revisión final\n\nEl acta se toca.\n`), "T1-91"],
         ["se desbloquea", t(), "T1-91: bloqueada → lista", de("bloqueada")],
         ["se bloquea", t({ estado: "bloqueada" }), "T1-91: lista → bloqueada"],
         ["se habilita", t(), "T1-91: pendiente → lista", de("pendiente")],
@@ -1047,6 +1048,11 @@ describe("evaluación de una PR antes de integrarla", () => {
         "Anula el ADR 0011.",
         "El ADR 0015 no se modifica: se deroga.",
         "Reemplaza lo decidido en ADR-11.",
+        "Reemplaza a 0004.",
+        "Reemplaza a la 0004.",
+        "Reemplaza a los 0003 y 0004.",
+        "Reemplaza: [0004](0004-identidad-oidc-keycloak.md)",
+        "Sustituye 0004-identidad-oidc-keycloak.md",
       ])
         expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
       // La lista de palabras es una ayuda: lo que no detecta es sensible y lo mira la sesión de revisión.
@@ -1059,6 +1065,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         "Un acta anulada (ADR 0017).",
         "La tabla de la migración 0030 no se modifica ni se anula.",
         "La migración 0030 modifica la tabla de actas.",
+        "Reemplaza la tabla de la migración 0030.",
         "Lo ya emitido en el ADR 0015 no se modifica.",
         "Decide la sesión de revisión, por delegación de Lorenzo; revisar al cierre.",
       ])
@@ -1125,7 +1132,16 @@ describe("evaluación de una PR antes de integrarla", () => {
       ])
         expect(cambia(`${t}${NOTA}`, cabeza).requiereHumano.join()).toMatch(/cambia o borra «Para la revisión final»/);
       expect(cambia(`${t}${NOTA}`, `${t}\nOtra nota.\n${NOTA}\n## Notas\n\nMás.\n`).integrable).toBe(true);
-      expect(cambia(t, `${t}${NOTA}`).integrable, "no la tenía").toBe(true);
+      // Si no la tenía, se puede agregar, pero la nota de esta PR dice en qué tarea.
+      expect(cambia(t, `${t}${NOTA}`)).toMatchObject({
+        requiereHumano: [],
+        bloqueante: [expect.stringMatching(/qué otra tarea cambia: T1-91$/)],
+      });
+      const nombrada = evaluarPlan([M(otra)], {
+        textoCabeza: texto.replace("Jefe de UP.", "Jefe de UP. Anota T1-91."),
+        plan: { [otra]: { base: t, cabeza: `${t}${NOTA}` } },
+      });
+      expect(nombrada).toMatchObject({ integrable: true, bloqueante: [] });
     });
   });
 
@@ -1202,7 +1218,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       expect(agrega(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
       expect(agrega(frase).avisos.join(), frase).toMatch(/habla de los controles.*0030/);
     }
-    for (const frase of ["Reemplaza al ADR 0011.", "El ADR 0015 queda sin efecto."])
+    for (const frase of ["Reemplaza al ADR 0011.", "El ADR 0015 queda sin efecto.", "Reemplaza a 0004."])
       expect(agrega(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
     for (const frase of [
       "Usa pg-boss.",
