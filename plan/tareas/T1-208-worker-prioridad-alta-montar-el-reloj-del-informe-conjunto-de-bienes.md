@@ -42,3 +42,13 @@ El reloj del informe conjunto de la transición (REQ-BIE-003; contrato 5.2.1 inc
   - Tests con `REQ-BIE-003`: `configuracionDeLosModulos.test.ts` (obligatoria en producción, fecha inválida, posterior a la TdP, valor de desarrollo), `composicion.test.ts` (la tarea queda registrada con cron y zona, y la firma de la configuración llega a la fábrica) y `principal.test.ts` (sin la variable en producción el proceso sale con 1 y la nombra). `TAREAS_DE_LA_ETAPA_1` suma `bienes.reloj-del-informe-conjunto` después de las de sucesos (autorizado arriba).
   - Para revisar (persona): al volverse obligatoria en producción, los fixtures de producción de tests existentes tuvieron que sumarla: `PRODUCCION` de `configuracionDeLosModulos.test.ts` y `CONCESION_DE_PRODUCCION` de `principal.test.ts` suman la variable; los `toEqual` de la concesión suman `firmaDelContrato` y la lista de obligatorias en producción suma su problema al final. Ningún assert se sacó ni se debilitó; sin esos cambios los casos de producción existentes fallaban por la variable nueva, no por su comportamiento.
   - Queda para una persona (archivos de control): crear `CONCESION_FIRMA_DEL_CONTRATO` en `infra/`, `docker-compose.yml`, `.env.example` y CI. La API (`apps/api/src/configuracionDeLosModulos.ts`) tampoco tiene la firma; si algún módulo la pide ahí, es otra tarea.
+- **Al día con `desarrollo` el 2026-12-22.** El test de la exportación de punta a punta (`apps/api/src/exportacionDePuntaAPunta.test.ts`, T1-261, integrado después de esta rama) arranca el worker en modo producción: sin la variable nueva no arrancaba. Suma `CONCESION_FIRMA_DEL_CONTRATO` a su entorno; ningún título ni assert cambia. Es un archivo de `apps/api`, fuera del módulo, pero sin ese cambio `desarrollo` quedaría en rojo.
+
+## Para la revisión final
+
+- **Tema:** plazos con multa y configuración de producción
+- **Prioridad:** alta
+- **Qué cambió:** el worker corre el reloj del informe conjunto de la transición, contado desde la firma del contrato.
+- **Por qué es sensible:** el informe vence a los 120 días de la firma (contrato 5.2.1 inc. 1; PBCG 3.2.2.2), y la fecha la carga una persona.
+- **Qué mirar:** que `CONCESION_FIRMA_DEL_CONTRATO` en producción sea la fecha real de la firma. Sin ella el worker no arranca.
+- **Si está mal:** se corrige la variable y se reinicia el worker; los avisos ya enviados con la fecha equivocada hay que aclararlos.
