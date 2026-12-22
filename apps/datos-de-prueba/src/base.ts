@@ -1,106 +1,52 @@
 // Las condiciones que dependen de la base (T1-375). Producción arranca con los maestros cargados y sin sucesos, y un
 // túnel la muestra como localhost: no se buscan señales de peligro, se exige la marca `entorno=pruebas`. La marca vive
-// en un esquema propio del paquete y se crea solo si la base está como recién migrada.
+// en un esquema propio del paquete y se crea solo en una base sin migrar.
 //
 // Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca. Los datos se cargan por las
 // rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la de la aplicación.
 import { randomInt } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { crearPool, descubrirFuentes, huellaDe, type MigracionAplicada } from "@crm/db";
+import { crearPool } from "@crm/db";
 import type pg from "pg";
-import { NegativaDeCarga } from "./entorno.ts";
-import { FILAS_DE_LAS_MIGRACIONES, TABLAS_DE_LAS_MIGRACIONES } from "./recienMigrada.ts";
+import { type EntornoDeCarga, NegativaDeCarga } from "./entorno.ts";
 
-const RAIZ = path.resolve(import.meta.dirname, "../../..");
-
-/** Crece con cada migración: se compara con los archivos y no con la lista fija. */
-const REGISTRO_DE_MIGRACIONES = "plataforma.migraciones";
-
-/** Hasta dónde se lee cada tabla. Alcanza para comparar: ninguna sembrada se le acerca. */
-const TOPE_DE_FILAS = 500;
+/** Las que trae PostgreSQL y la que pone el README antes de cargar. Las demás las crean las migraciones. */
+const EXTENSIONES = ["plpgsql", "postgis"];
 
 /**
- * Todas las tablas de todos los esquemas con sus filas (`null` si no se pueden leer enteras: sin permiso, o con una
- * política que las esconde). Mira el catálogo: un esquema nuevo también cuenta. No van la marca, las del sistema ni las
- * que trae PostGIS. Las filas de una partición están en su tabla madre; su nombre depende de la fecha.
+ * Lo que hay en la base además de PostgreSQL y PostGIS, aunque esté vacío: esquemas, extensiones, y tablas, vistas o
+ * secuencias sueltas en `public` (los índices y los tipos compuestos, no: no guardan datos propios). Mira el catálogo, que se puede leer sin permiso sobre los objetos.
  */
-export async function leerTablas(conexion: pg.PoolClient | pg.Pool): Promise<Map<string, object[] | null>> {
-  const { rows } = await conexion.query<{ tabla: string; legible: boolean; sentencia: string }>(
-    `select n.nspname || '.' || c.relname as tabla,
-            has_schema_privilege(n.oid, 'usage') and has_table_privilege(c.oid, 'select')
-              and not row_security_active(c.oid) as legible,
-            format('select to_jsonb(f) as fila from (select * from %I.%I limit ${TOPE_DE_FILAS}) f',
-                   n.nspname, c.relname) as sentencia
-       from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where c.relkind in ('r', 'p', 'm', 'f') and not c.relispartition
-        and n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
-        and n.nspname || '.' || c.relname <> 'datos_de_prueba.marca'
-        and not exists (select 1 from pg_depend d join pg_extension e on e.oid = d.refobjid
-                         where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e'
-                           and d.refclassid = 'pg_extension'::regclass and e.extname like 'postgis%')
+async function objetosPropios(conexion: pg.PoolClient): Promise<string[]> {
+  const { rows } = await conexion.query<{ objeto: string }>(
+    `select 'la extensión ' || extname as objeto from pg_extension where extname <> all ($1)
+      union all
+     select 'el esquema ' || nspname from pg_namespace n
+      where nspname !~ '^pg_' and nspname not in ('information_schema', 'public')
+        and not exists (select 1 from pg_depend d
+                         where d.classid = 'pg_namespace'::regclass and d.objid = n.oid and d.deptype = 'e')
+      union all
+     select 'public.' || relname from pg_class c
+      where relnamespace = 'public'::regnamespace and relkind not in ('i', 'I', 'c')
+        and not exists (select 1 from pg_depend d
+                         where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
       order by 1`,
+    [EXTENSIONES],
   );
-  const tablas = new Map<string, object[] | null>();
-  for (const { tabla, legible, sentencia } of rows) {
-    tablas.set(
-      tabla,
-      legible ? (await conexion.query<{ fila: object }>(sentencia)).rows.map(({ fila }) => fila) : null,
-    );
-  }
-  return tablas;
+  return rows.map((f) => f.objeto);
 }
 
-/** Si las filas son exactamente las esperadas, en cualquier orden. */
-function sonLasMismas(filas: readonly object[], esperadas: readonly object[]): boolean {
-  return (
-    filas.length === esperadas.length &&
-    esperadas.every((esperada) => filas.some((fila) => isDeepStrictEqual(fila, esperada)))
+/** Por el catálogo: `to_regclass` falla si el esquema es de otro y no se lo puede usar. */
+async function existe(conexion: pg.PoolClient, esquema: string, tabla: string): Promise<boolean> {
+  const { rowCount } = await conexion.query(
+    "select from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2",
+    [esquema, tabla],
   );
-}
-
-/** Cada migración aplicada es un archivo del código, con el mismo contenido. No se miran `id` ni `aplicada_en`. */
-async function sonMigracionesConocidas(filas: readonly object[]): Promise<boolean> {
-  const conocidas = new Set<string>();
-  for (const { esquema, carpeta } of await descubrirFuentes(RAIZ)) {
-    for (const nombre of (await readdir(carpeta)).filter((n) => n.endsWith(".sql"))) {
-      conocidas.add(`${esquema}/${nombre}/${huellaDe(await readFile(path.join(carpeta, nombre), "utf8"))}`);
-    }
-  }
-  return (filas as MigracionAplicada[]).every((f) => conocidas.has(`${f.esquema}/${f.nombre}/${f.huella}`));
-}
-
-/**
- * En qué se aparta la base de una recién migrada (recienMigrada.ts): una tabla que la lista no conoce, aunque esté
- * vacía, o una con otras filas que las sembradas. Que falten tablas no importa: la carga migra después.
- */
-async function diferenciasConUnaRecienMigrada(conexion: pg.PoolClient): Promise<string[]> {
-  const conocidas = new Set(
-    Object.entries(TABLAS_DE_LAS_MIGRACIONES).flatMap(([esquema, tablas]) => tablas.map((t) => `${esquema}.${t}`)),
-  );
-  const diferencias: string[] = [];
-  for (const [tabla, filas] of await leerTablas(conexion)) {
-    if (!conocidas.has(tabla)) diferencias.push(`${tabla} no es de las migraciones`);
-    else if (!filas) diferencias.push(`${tabla} no se puede leer`);
-    else if (
-      tabla === REGISTRO_DE_MIGRACIONES
-        ? !(await sonMigracionesConocidas(filas))
-        : !sonLasMismas(filas, FILAS_DE_LAS_MIGRACIONES[tabla] ?? [])
-    ) {
-      diferencias.push(`${tabla} tiene otras filas`);
-    }
-  }
-  return diferencias;
-}
-
-async function existe(conexion: pg.PoolClient, tabla: string): Promise<boolean> {
-  return (await conexion.query("select to_regclass($1) is not null as hay", [tabla])).rows[0].hay;
+  return rowCount === 1;
 }
 
 /** Contrato 7.7.2: el simulador es solo de los entornos que no son producción; un sistema real, de los que sí. */
 async function exigirSimulador(conexion: pg.PoolClient): Promise<void> {
-  if (!(await existe(conexion, "stc.sistemas_conectados"))) return;
+  if (!(await existe(conexion, "stc", "sistemas_conectados"))) return;
   const { rows } = await conexion.query<{ linea: string }>(
     "select distinct linea from stc.sistemas_conectados where tipo <> 'simulador' order by linea",
   );
@@ -112,21 +58,32 @@ async function exigirSimulador(conexion: pg.PoolClient): Promise<void> {
 type Marca = { entorno: string; semilla: string; referencia: Date };
 
 async function leerMarca(conexion: pg.PoolClient): Promise<Marca | null> {
-  if (!(await existe(conexion, "datos_de_prueba.marca"))) return null;
-  const { rows } = await conexion.query<Marca>("select entorno, semilla, referencia from datos_de_prueba.marca");
+  if (!(await existe(conexion, "datos_de_prueba", "marca"))) return null;
+  const { rows } = await conexion
+    .query<Marca>("select entorno, semilla, referencia from datos_de_prueba.marca")
+    .catch((error: { code?: string }) => {
+      // La creó otro, que no es esta carga: por ejemplo, el despliegue de producción.
+      if (error.code === "42501") throw new NegativaDeCarga(["la base tiene una marca que no puso esta carga"]);
+      throw error;
+    });
   return rows[0] ?? null;
 }
 
+/** Sin la marca solo se admite una base sin migrar: ni una migrada y vacía, que es como arranca producción. */
+async function exigirSinMigrar(conexion: pg.PoolClient): Promise<void> {
+  const objetos = await objetosPropios(conexion);
+  if (!objetos.length) return;
+  throw new NegativaDeCarga([
+    `la base no tiene la marca entorno=pruebas y no está sin migrar: tiene ${objetos.slice(0, 5).join(", ")}` +
+      `${objetos.length > 5 ? ` y ${objetos.length - 5} más` : ""}. Hace falta una base nueva: ` +
+      "`create database crm_otra`, en ella `create extension postgis` y los permisos de «Cargar» (README), y su nombre " +
+      "en DATABASE_URL y DATABASE_URL_MIGRACION",
+  ]);
+}
+
 async function crearMarca(conexion: pg.PoolClient, marca: { semilla: string; referencia: Date }): Promise<void> {
-  const diferencias = await diferenciasConUnaRecienMigrada(conexion);
-  if (diferencias.length) {
-    const muestra = diferencias.slice(0, 5).join(", ");
-    throw new NegativaDeCarga([
-      `la base no tiene la marca entorno=pruebas ni está recién migrada (${muestra}${diferencias.length > 5 ? "…" : ""})`,
-    ]);
-  }
-  await conexion.query("create schema if not exists datos_de_prueba");
-  await conexion.query(`create table if not exists datos_de_prueba.marca (
+  await conexion.query("create schema datos_de_prueba");
+  await conexion.query(`create table datos_de_prueba.marca (
     unica boolean primary key default true check (unica),
     entorno text not null check (entorno in ('pruebas', 'produccion')),
     semilla text not null,
@@ -148,8 +105,12 @@ export type PedidoDeCarga = {
 export type BaseAdmitida = {
   /** Pool del migrador, para las migraciones. */
   pool: pg.Pool;
+  /** Pool de la aplicación (crm_app), para la carga. */
+  poolApp: pg.Pool;
   referencia: Date;
-  /** Suelta el candado y cierra el pool. */
+  /** Por qué se negó una conexión después de admitir la base: la carga se tiene que cortar. */
+  rechazo(): Error | undefined;
+  /** Suelta el candado y cierra las conexiones. */
   soltar(): Promise<void>;
 };
 
@@ -157,23 +118,28 @@ export type BaseAdmitida = {
 const alMinuto = (fecha: Date) => new Date(Math.floor(fecha.getTime() / 60_000) * 60_000);
 
 /**
- * La marca se controla con la credencial del migrador y los datos se escriben con la de la aplicación: las dos
- * conexiones ya abiertas tienen que estar en la misma base, diga lo que diga cada URL. El migrador toma un candado de
- * número al azar y la aplicación lo tiene que ver en la suya. Es de la sesión: se suelta al cerrar la conexión.
+ * Por qué no se puede usar esa conexión, o `null`. La base se admite por una sola conexión, y las demás se abren
+ * después: el mismo puerto de localhost puede llevar a otro lado (un túnel que se levantó recién). La que admitió
+ * retiene un candado de números al azar, y las otras lo tienen que ver en su propia base.
  */
-async function exigirLaMismaBase(migrador: pg.PoolClient, poolApp: pg.Pool): Promise<void> {
-  const numeros = [randomInt(2 ** 31), randomInt(2 ** 31)];
-  await migrador.query("select pg_advisory_lock($1::int, $2::int)", numeros);
-  const { rows } = await poolApp.query<{ visible: boolean }>(
-    `select exists (select 1 from pg_locks
+async function motivoDeRechazo(
+  conexion: pg.PoolClient,
+  candado: readonly number[],
+  credencial: { variable: string; rol?: string },
+): Promise<string | null> {
+  const { rows } = await conexion.query<{ rol: string; visible: boolean }>(
+    `select current_user as rol,
+            exists (select 1 from pg_locks
                      where locktype = 'advisory' and granted
                        and classid = $1::bigint::oid and objid = $2::bigint::oid
                        and database = (select oid from pg_database where datname = current_database())) as visible`,
-    numeros,
+    [...candado],
   );
-  if (!rows[0]?.visible) {
-    throw new NegativaDeCarga(["DATABASE_URL y DATABASE_URL_MIGRACION: no están conectadas a la misma base"]);
+  if (!rows[0]?.visible) return `${credencial.variable}: la conexión no llega a la misma base que se admitió`;
+  if (credencial.rol && rows[0].rol !== credencial.rol) {
+    return `${credencial.variable}: tiene que entrar como ${credencial.rol} (entró como ${rows[0].rol})`;
   }
+  return null;
 }
 
 /**
@@ -181,33 +147,70 @@ async function exigirLaMismaBase(migrador: pg.PoolClient, poolApp: pg.Pool): Pro
  * candado hasta `soltar()` para que dos cargas a la vez no dupliquen los datos.
  */
 export async function admitirBase(
-  urlMigracion: string,
-  /** El pool con el que se va a cargar (crm_app). */
-  poolApp: pg.Pool,
+  { urlApp, urlMigracion }: Pick<EntornoDeCarga, "urlApp" | "urlMigracion">,
   pedido: PedidoDeCarga,
+  /** Lo que tiene que andar antes de escribir en la base: si falla, no queda la marca con su fecha de referencia. */
+  prepararAlmacen: () => Promise<void>,
 ): Promise<BaseAdmitida> {
-  const pool = crearPool({ url: urlMigracion, max: 2 });
+  const candado = [randomInt(2 ** 31), randomInt(2 ** 31)];
+  let admitida = false;
+  let rechazo: Error | undefined;
+
+  /** Un pool que controla cada conexión nueva antes de entregarla. Una negada se cierra y no se usa. */
+  const crearPoolControlado = (url: string, credencial: { variable: string; rol?: string }) =>
+    crearPool({
+      url,
+      max: 5,
+      verify: (conexion, listo) => {
+        motivoDeRechazo(conexion, candado, credencial)
+          .then((motivo) => {
+            if (!motivo) return undefined;
+            const error = admitida
+              ? new Error(`Se cortó la carga, sin escribir nada por esa conexión. ${motivo}`)
+              : new NegativaDeCarga([motivo]);
+            if (admitida) rechazo ??= error;
+            return error;
+          })
+          .then(listo, listo);
+      },
+    });
+  // Una sola conexión, la que admite la base. Nunca se devuelve, así que este pool no abre otra.
+  const poolDelCandado = crearPool({ url: urlMigracion, max: 1 });
+  const pool = crearPoolControlado(urlMigracion, { variable: "DATABASE_URL_MIGRACION" });
+  // ADR 0011: la carga usa el rol de la aplicación, sin DDL ni permisos de más.
+  const poolApp = crearPoolControlado(urlApp, { variable: "DATABASE_URL", rol: "crm_app" });
+  // Una conexión ociosa que se cae no termina el proceso: la próxima se controla de nuevo.
+  for (const p of [poolDelCandado, pool, poolApp]) p.on("error", () => {});
+
   let conexion: pg.PoolClient | undefined;
   const soltar = async () => {
     // Cierra la conexión en lugar de devolverla: el candado es de la sesión.
     conexion?.release(true);
     conexion = undefined;
-    await pool.end();
+    await Promise.all([poolDelCandado.end(), pool.end(), poolApp.end()]);
   };
   try {
-    conexion = await pool.connect();
+    conexion = await poolDelCandado.connect();
+    // Si se cae, se suelta el candado y ninguna conexión nueva pasa el control.
+    conexion.on("error", () => {});
     const { rows } = await conexion.query("select pg_try_advisory_lock(hashtext('crm.datos_de_prueba')) as libre");
     if (!rows[0].libre) throw new NegativaDeCarga(["hay otra carga en curso sobre esta base"]);
-    await exigirLaMismaBase(conexion, poolApp);
-    const referencia = await admitir(conexion, pedido);
-    return { pool, referencia, soltar };
+    await conexion.query("select pg_advisory_lock($1::int, $2::int)", candado);
+    for (const p of [pool, poolApp]) (await p.connect()).release();
+    const referencia = await admitir(conexion, pedido, prepararAlmacen);
+    admitida = true;
+    return { pool, poolApp, referencia, rechazo: () => rechazo, soltar };
   } catch (error) {
     await soltar();
     throw error;
   }
 }
 
-async function admitir(conexion: pg.PoolClient, pedido: PedidoDeCarga): Promise<Date> {
+async function admitir(
+  conexion: pg.PoolClient,
+  pedido: PedidoDeCarga,
+  prepararAlmacen: () => Promise<void>,
+): Promise<Date> {
   const ahora = new Date();
   const pedida = pedido.referencia && alMinuto(pedido.referencia);
   if (pedida && pedida > ahora) throw new NegativaDeCarga(["la fecha de referencia está en el futuro"]);
@@ -217,7 +220,7 @@ async function admitir(conexion: pg.PoolClient, pedido: PedidoDeCarga): Promise<
     const marca = await leerMarca(conexion);
     const referencia = pedida ?? marca?.referencia ?? alMinuto(ahora);
     if (!marca) {
-      await crearMarca(conexion, { semilla: pedido.semilla, referencia });
+      await exigirSinMigrar(conexion);
     } else if (marca.entorno !== "pruebas") {
       throw new NegativaDeCarga([`la base está marcada como entorno=${marca.entorno}`]);
     } else if (marca.semilla !== pedido.semilla || marca.referencia.getTime() !== referencia.getTime()) {
@@ -226,18 +229,13 @@ async function admitir(conexion: pg.PoolClient, pedido: PedidoDeCarga): Promise<
           "para usar otras, empezá con una base nueva (README)",
       ]);
     }
+    await prepararAlmacen();
+    if (!marca) await crearMarca(conexion, { semilla: pedido.semilla, referencia });
     await conexion.query("commit");
     return referencia;
   } catch (error) {
-    await conexion.query("rollback");
+    // Si lo que falló es la conexión, el error que importa es el primero.
+    await conexion.query("rollback").catch(() => {});
     throw error;
-  }
-}
-
-/** ADR 0011: la carga usa el rol de la aplicación, sin DDL ni permisos de más. */
-export async function exigirRolDeLaAplicacion(pool: pg.Pool): Promise<void> {
-  const { rows } = await pool.query<{ rol: string }>("select current_user as rol");
-  if (rows[0]?.rol !== "crm_app") {
-    throw new NegativaDeCarga([`DATABASE_URL: tiene que entrar como crm_app (entró como ${rows[0]?.rol})`]);
   }
 }

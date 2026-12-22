@@ -53,12 +53,19 @@ export type Documento = {
 export type Medida = { origen: string; descripcion: string; responsable: string; vence: string };
 
 export type Caso = {
-  /** Identifica al suceso en `otrosDatos`: con ella una segunda carga lo encuentra y no lo repite. */
+  /** Identifica al suceso en `otrosDatos`. Una segunda carga lo encuentra con ella o con los datos del alta (sucesos.ts). */
   clave: string;
   /** Quien lo registra y lo trabaja. */
   registra: NombreDeUsuario;
   /** El cuerpo de `POST /sucesos`. */
-  alta: Record<string, unknown> & { linea: Linea; ramal: string; km: number; horaSuceso: string; otrosDatos: string };
+  alta: Record<string, unknown> & {
+    linea: Linea;
+    ramal: string;
+    km: number;
+    horaSuceso: string;
+    horaConocimiento: string;
+    otrosDatos: string;
+  };
   informar: boolean;
   inicioTrabajos?: string;
   normalizacion?: {

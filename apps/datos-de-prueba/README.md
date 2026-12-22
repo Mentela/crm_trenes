@@ -6,7 +6,7 @@ Carga por las rutas de los módulos, con el rol `crm_app` y los usuarios del rea
 
 ## Cargar
 
-Hacen falta PostgreSQL y MinIO locales para cargar, y Keycloak para entrar después a la web. Hay que cargar sobre una base sin datos, antes de usar la aplicación o el worker con ella:
+Hacen falta PostgreSQL y MinIO locales para cargar, y Keycloak para entrar después a la web. Hay que cargar sobre una base nueva, solo con PostGIS y **sin migrar**: la carga la marca como de pruebas y después la migra. Si `pnpm dev`, `pnpm db:migrar` o el worker ya la migraron, no sirve, aunque esté vacía.
 
 ```sh
 docker compose --profile identidad --profile archivos up -d --wait
@@ -28,14 +28,14 @@ export ARCHIVOS_S3_BUCKET=crm-pruebas-datos
 pnpm --filter @crm/datos-de-prueba cargar
 ```
 
-Con las mismas variables, `pnpm dev` muestra lo cargado. Sin `ARCHIVOS_S3_BUCKET`, la API busca los PDF en `crm-evidencias` y no los encuentra. Sin `DATABASE_URL` ni `DATABASE_URL_MIGRACION` se usa la base `crm`.
+Con las mismas variables, `pnpm dev` muestra lo cargado. Sin `ARCHIVOS_S3_BUCKET`, la API busca los PDF en `crm-evidencias` y no los encuentra. Sin `DATABASE_URL` ni `DATABASE_URL_MIGRACION` se usa la base `crm`, que casi siempre ya está migrada y entonces se rechaza.
 
 Opciones, después de `cargar`:
 
 - `--referencia 2026-12-22T12:00:00-03:00`: la fecha desde la que se cuentan hacia atrás todas las demás. Por omisión, ahora. No puede ser futura. Con una fecha vieja, los relojes de 24 h ya vencieron.
 - `--semilla otra`: otros kilómetros, trenes y horas.
 
-Repetir la carga no duplica nada, y una carga cortada se completa. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
+Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
 
 ## Volver a empezar
 
@@ -47,18 +47,22 @@ Después, los pasos de «Cargar». Los PDF quedan retenidos un día en el MinIO 
 
 ## Cuándo se niega
 
-Se niega sin escribir nada si no se cumplen **todas** estas condiciones. No hay opción que las saltee:
+Se niega sin escribir nada, ni en la base ni en el almacén, si no se cumplen **todas** estas condiciones. No hay opción que las saltee:
 
 - `NODE_ENV` es `development` o `test`. Sin definir, se niega.
 - La base escucha en loopback o en un socket unix (`postgres://crm_app:…@localhost/crm?host=/ruta`) y se llama `crm` o `crm_*`.
 - `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base. Se comparan las URL (sin puerto valen 5432, aunque esté `PGPORT`) y, ya conectadas, se comprueba que las dos están en la misma base.
-- La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`). Se crea sola, y solo si la base está vacía o recién migrada: se comparan todas las tablas de todos los esquemas, fila por fila, con `src/recienMigrada.ts`. Una tabla que esa lista no conoce, aunque esté vacía, o una fila sembrada que cambió hacen que se niegue.
+- La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`), con la misma semilla y la misma referencia, o está sin migrar, y entonces la marca se crea sola. Sin migrar quiere decir que no tiene ningún esquema, tabla, vista, secuencia ni extensión fuera de lo que traen PostgreSQL y PostGIS. Una base migrada y sin la marca se rechaza aunque esté vacía: así arranca producción.
 - El almacén S3 está en loopback, con las credenciales del MinIO de `docker-compose.yml`, un bucket `crm-pruebas-*` y una retención de 1 a 7 días. Así no pasa un túnel al almacén de producción.
 - Keycloak está en loopback, y ninguna línea tiene un STC que no sea el simulador.
 
-**Si una migración agrega una tabla o siembra filas,** `src/base.test.ts` falla hasta que se anoten en `src/recienMigrada.ts`. Es a propósito: el test compara la lista con una base recién migrada.
+**Si se niega por la base,** el mensaje dice qué encontró. No hay forma de habilitarla: hay que crear una nueva con los pasos de «Cargar», con otro nombre, y ponerlo en `DATABASE_URL` y `DATABASE_URL_MIGRACION`. La base rechazada queda como estaba.
 
-Límite conocido: una base de producción recién migrada, todavía sin ningún dato, vista por un túnel y con `NODE_ENV=development` y sus credenciales puestas a mano, no se distingue de una local. Para cerrarlo, el despliegue tiene que crear la marca `entorno=produccion`, que este paquete ya rechaza.
+**Si el destino cambia durante la carga** (se levanta un túnel en el mismo puerto), la carga se corta. Cada conexión nueva se controla antes de usarla: tiene que llegar a la base que se admitió, y la de la aplicación tiene que entrar como `crm_app`. En la otra base no se escribe nada.
+
+**Si el almacén no responde,** la carga falla antes de crear la marca, y la próxima empieza de cero.
+
+**Límite conocido:** una base de producción creada y todavía sin migrar, vista por un túnel, no se distingue de una local, si se llama `crm` o `crm_*` y tiene los mismos roles. No hace falta que nadie ponga sus credenciales a mano: la imagen de PostgreSQL acepta sin contraseña (`trust`) las conexiones que le llegan desde adentro del contenedor, y con un túnel que termina ahí entran las de desarrollo, que son las que se usan por omisión. Se cierra creando la marca `entorno=produccion` en el despliegue, antes de migrar: este paquete ya la rechaza.
 
 ## Con qué usuario ver cada cosa
 

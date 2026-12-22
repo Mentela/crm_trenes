@@ -12,6 +12,7 @@ import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cargar, type Resumen } from "./cargar.ts";
 import { generarCasos } from "./casos.ts";
+import { levantarDesvio } from "./desvio.test-utils.ts";
 import { NegativaDeCarga } from "./entorno.ts";
 import { NOMBRES, PREFIJO } from "./ficticios.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
@@ -93,6 +94,34 @@ describe("negativa", () => {
     );
     expect(rows).toEqual([]);
     expect(await existeElBucket()).toBe(false);
+  });
+
+  it("con una base migrada y con datos, sin la marca, no escribe nada en ella ni crea el bucket", async () => {
+    const otra = await crearBaseDePrueba();
+    try {
+      await otra.migrar(path.resolve(import.meta.dirname, "../../.."));
+      await otra.pool.query("insert into red.lineas (codigo, nombre) values ('belgrano', 'Belgrano')");
+      const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
+      await expect(cargar({ entorno: { ...entorno(), ...urls } })).rejects.toBeInstanceOf(NegativaDeCarga);
+      const { rows } = await otra.pool.query(
+        `select to_regnamespace('datos_de_prueba') as marca, (select count(*)::int from auditoria.registro) as auditoria,
+                (select count(*)::int from sucesos.sucesos) as sucesos, (select count(*)::int from red.lineas) as lineas`,
+      );
+      expect(rows).toEqual([{ marca: null, auditoria: 0, sucesos: 0, lineas: 1 }]);
+      expect(await existeElBucket()).toBe(false);
+    } finally {
+      await otra.cerrar();
+    }
+  });
+
+  it("con el almacén caído falla antes de escribir en la base: la repetición empieza de cero", async () => {
+    await expect(
+      cargar({ entorno: { ...entorno(), ARCHIVOS_S3_ENDPOINT: "http://127.0.0.1:1" } }),
+    ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    const { rows } = await base.pool.query(
+      "select nspname from pg_namespace where nspname in ('datos_de_prueba', 'plataforma', 'sucesos')",
+    );
+    expect(rows).toEqual([]);
   });
 
   it.each([
@@ -312,6 +341,38 @@ describe("carga", () => {
     }
   });
 
+  it("reconoce los sucesos aunque alguien haya editado «Otra información útil» o la hora: no registra ni escribe nada", async () => {
+    const editar = async (clave: string, cambios: object) => {
+      const { id } = deClave(clave);
+      const { version } = await leer<Suceso>(`/sucesos/${id}`);
+      const cuerpo = { ...cambios, version };
+      const { estado } = await aplicacion.pedir({
+        usuario: "concesionario",
+        metodo: "PATCH",
+        url: `/sucesos/${id}`,
+        cuerpo,
+      });
+      expect(estado, clave).toBe(200);
+    };
+    await editar("HR-CORRIENDO", { otrosDatos: "lo escribió una persona" });
+    await editar("HR-VENCIDO", { otrosDatos: "sin novedad" });
+    // Con la clave de otro: ninguno de los dos se confunde.
+    await editar("RESERVADOS", { otrosDatos: deClave("HR-TARDE").otrosDatos });
+    const conocido = Date.parse(deClave("HR-POR-VENCER").horaConocimiento);
+    await editar("HR-POR-VENCER", { horaConocimiento: new Date(conocido + 60_000).toISOString() });
+
+    const escrituras: Pedido[] = [];
+    const repetida = await cargar({
+      entorno: entorno(),
+      alPedir: (pedido) => {
+        if (pedido.metodo !== "GET") escrituras.push(pedido);
+      },
+    });
+    expect(repetida).toMatchObject({ registrados: 0, existentes: sucesos.size });
+    expect(escrituras).toEqual([]);
+    expect(await listarSucesos(crearCliente(aplicacion.pedir))).toHaveLength(sucesos.size);
+  });
+
   describe("nadie es real (Ley 25.326, arts. 2 y 4)", () => {
     type Regla = (valor: string) => boolean;
     const con =
@@ -441,8 +502,51 @@ describe("carga", () => {
   });
 });
 
+describe("túnel", () => {
+  it("si después de admitir la base el puerto pasa a llevar a otra, corta la carga y no escribe nada en ella", async () => {
+    const [local, ajena] = await Promise.all([crearBaseDePrueba(), crearBaseDePrueba()]);
+    const desvio = await levantarDesvio(local, ajena);
+    try {
+      // Migrada, como la de producción: con las mismas credenciales, la carga podría escribir en ella.
+      await ajena.migrar(path.resolve(import.meta.dirname, "../../.."));
+      let altas = 0;
+      const carga = cargar({
+        entorno: {
+          ...entorno(),
+          DATABASE_URL: desvio.url(local.urlApp),
+          DATABASE_URL_MIGRACION: desvio.url(local.urlMigrador),
+        },
+        alPedir: async ({ metodo, url }) => {
+          if (metodo !== "POST" || url !== "/sucesos" || ++altas !== 3) return;
+          desvio.desviar();
+          await desvio.cortar("crm_app");
+        },
+      });
+      await expect(carga).rejects.toThrow("no llega a la misma base");
+      expect(altas).toBe(3);
+      expect(desvio.desviadas()).toBeGreaterThan(0);
+      const contar = `select (select count(*)::int from sucesos.sucesos) as sucesos,
+        (select count(*)::int from auditoria.registro) as auditoria, (select count(*)::int from eventos.outbox) as eventos,
+        to_regnamespace('datos_de_prueba') as marca`;
+      expect((await ajena.pool.query(contar)).rows).toEqual([{ sucesos: 0, auditoria: 0, eventos: 0, marca: null }]);
+      expect((await local.pool.query("select count(*)::int as n from sucesos.sucesos")).rows).toEqual([{ n: 2 }]);
+    } finally {
+      await desvio.cerrar();
+      await Promise.all([local.cerrar(), ajena.cerrar()]);
+    }
+  });
+});
+
 describe("semilla", () => {
   const referencia = new Date("2026-12-22T15:00:00Z");
+
+  it.each(["crm", "otra", "demo", "2027", "a", "ñandú"])(
+    "con la semilla %s, quien registra y la hora en que se conoció identifican a cada caso",
+    (semilla) => {
+      const casos = generarCasos({ semilla, referencia });
+      expect(new Set(casos.map((c) => `${c.registra} ${c.alta.horaConocimiento}`)).size).toBe(casos.length);
+    },
+  );
 
   it("la misma semilla y la misma referencia dan los mismos datos; otra semilla, otros", () => {
     const casos = generarCasos({ semilla: "crm", referencia });

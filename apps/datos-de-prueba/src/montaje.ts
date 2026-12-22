@@ -19,7 +19,7 @@ import type { EntornoDeCarga } from "./entorno.ts";
 
 export const USUARIOS = { ...USUARIOS_DE_EJEMPLO, ...USUARIOS_CON_CARGO };
 
-export type Pedido = { usuario: NombreDeUsuario; metodo: "GET" | "POST"; url: string; cuerpo?: object };
+export type Pedido = { usuario: NombreDeUsuario; metodo: "GET" | "POST" | "PATCH"; url: string; cuerpo?: object };
 export type Respuesta = { estado: number; cuerpo: unknown };
 export type Pedir = (pedido: Pedido) => Promise<Respuesta>;
 

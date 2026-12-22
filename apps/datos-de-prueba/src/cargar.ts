@@ -1,12 +1,12 @@
 // La carga completa (T1-375): controla, recién después escribe, y devuelve el resumen de lo que quedó en la base.
 import path from "node:path";
 import { crearAlmacen } from "@crm/archivos";
-import { crearPool, migrarMonorepo } from "@crm/db";
-import { admitirBase, exigirRolDeLaAplicacion } from "./base.ts";
+import { migrarMonorepo } from "@crm/db";
+import { admitirBase } from "./base.ts";
 import { generarCasos } from "./casos.ts";
 import { leerEntorno } from "./entorno.ts";
 import { montarAplicacion, type Pedir } from "./montaje.ts";
-import { cargarCaso, claveDe, crearCliente, listarSucesos, type Suceso } from "./sucesos.ts";
+import { cargarCaso, crearCliente, listarSucesos, reconocer, type Suceso } from "./sucesos.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
 
@@ -31,7 +31,7 @@ export type OpcionesDeCarga = {
   semilla?: string;
   referencia?: Date;
   /** Para mirar cada pedido (los tests recorren todo lo que se envía). */
-  alPedir?: (pedido: Parameters<Pedir>[0]) => void;
+  alPedir?: (pedido: Parameters<Pedir>[0]) => void | Promise<void>;
 };
 
 const contar = <T>(cosas: readonly T[], clave: (cosa: T) => string | null): Record<string, number> => {
@@ -59,59 +59,57 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
   const { semilla = SEMILLA, alPedir } = opciones;
   const entorno = leerEntorno(opciones.entorno);
 
-  const pool = crearPool({ url: entorno.urlApp });
+  const almacen = crearAlmacen(entorno.archivos);
+  const base = await admitirBase(
+    entorno,
+    { semilla, ...(opciones.referencia ? { referencia: opciones.referencia } : {}) },
+    () => almacen.prepararBucket(),
+  );
   try {
-    await exigirRolDeLaAplicacion(pool);
-    const base = await admitirBase(entorno.urlMigracion, pool, {
-      semilla,
-      ...(opciones.referencia ? { referencia: opciones.referencia } : {}),
+    // La base ya está marcada como de pruebas: desde acá se le pueden escribir datos.
+    await migrarMonorepo(base.pool, RAIZ);
+    const aplicacion = await montarAplicacion({
+      pool: base.poolApp,
+      almacen,
+      tamanoMaximoDeArchivo: entorno.archivos.tamanoMaximo,
+      concesion: entorno.concesion,
     });
     try {
-      // Desde acá se escribe: la base ya está marcada como de pruebas.
-      await migrarMonorepo(base.pool, RAIZ);
-      const almacen = crearAlmacen(entorno.archivos);
-      await almacen.prepararBucket();
-      const aplicacion = await montarAplicacion({
-        pool,
-        almacen,
-        tamanoMaximoDeArchivo: entorno.archivos.tamanoMaximo,
-        concesion: entorno.concesion,
+      const cliente = crearCliente(async (pedido) => {
+        await alPedir?.(pedido);
+        const respuesta = await aplicacion.pedir(pedido);
+        // La ruta lo contesta como un error 500: acá se corta y se dice por qué.
+        const rechazo = base.rechazo();
+        if (rechazo) throw rechazo;
+        return respuesta;
       });
-      try {
-        const cliente = crearCliente((pedido) => {
-          alPedir?.(pedido);
-          return aplicacion.pedir(pedido);
-        });
-        const existentes = new Map((await listarSucesos(cliente)).map((s) => [claveDe(s), s.id]));
-        let registrados = 0;
-        const casos = generarCasos({ semilla, referencia: base.referencia });
-        for (const caso of casos) {
-          if (await cargarCaso(cliente, caso, existentes.get(caso.clave))) registrados += 1;
-        }
-
-        const sucesos: Suceso[] = [];
-        for (const { id } of await listarSucesos(cliente)) {
-          sucesos.push(await cliente.leer<Suceso>("concesionario", `/sucesos/${id}`));
-        }
-        const red = await cliente.leer<{ lineas: { ramales: unknown[] }[] }>("concesionario", "/red/ramales");
-        const ahora = new Date();
-        return {
-          referencia: base.referencia,
-          registrados,
-          existentes: casos.length - registrados,
-          porLinea: contar(sucesos, (s) => s.linea),
-          porEstado: contar(sucesos, (s) => s.estado),
-          porGravedad: contar(sucesos, (s) => s.gravedad),
-          hechoRelevante: contar(sucesos, (s) => relojDelHechoRelevante(s, ahora)),
-          ramales: red.lineas.reduce((total, l) => total + l.ramales.length, 0),
-        };
-      } finally {
-        await aplicacion.cerrar();
+      const casos = generarCasos({ semilla, referencia: base.referencia });
+      const existentes = reconocer(casos, await listarSucesos(cliente));
+      let registrados = 0;
+      for (const caso of casos) {
+        if (await cargarCaso(cliente, caso, existentes.get(caso.clave))) registrados += 1;
       }
+
+      const sucesos: Suceso[] = [];
+      for (const { id } of await listarSucesos(cliente)) {
+        sucesos.push(await cliente.leer<Suceso>("concesionario", `/sucesos/${id}`));
+      }
+      const red = await cliente.leer<{ lineas: { ramales: unknown[] }[] }>("concesionario", "/red/ramales");
+      const ahora = new Date();
+      return {
+        referencia: base.referencia,
+        registrados,
+        existentes: casos.length - registrados,
+        porLinea: contar(sucesos, (s) => s.linea),
+        porEstado: contar(sucesos, (s) => s.estado),
+        porGravedad: contar(sucesos, (s) => s.gravedad),
+        hechoRelevante: contar(sucesos, (s) => relojDelHechoRelevante(s, ahora)),
+        ramales: red.lineas.reduce((total, l) => total + l.ramales.length, 0),
+      };
     } finally {
-      await base.soltar();
+      await aplicacion.cerrar();
     }
   } finally {
-    await pool.end();
+    await base.soltar();
   }
 }

@@ -3,7 +3,7 @@
 // sistema (la comunicación, la firma, la presentación, el cierre) son las reales: ninguna regla se esquiva.
 import type { Caso, NombreDeUsuario } from "./casos.ts";
 import { correo, PREFIJO, texto } from "./ficticios.ts";
-import type { Pedido, Pedir } from "./montaje.ts";
+import { type Pedido, type Pedir, USUARIOS } from "./montaje.ts";
 import { crearPdf } from "./pdf.ts";
 
 /** Una ruta rechazó un pedido de la carga. */
@@ -26,6 +26,8 @@ export type Suceso = {
   estado: string;
   gravedad: string;
   version: number;
+  registradoPor: string;
+  horaConocimiento: string;
   otrosDatos: string | null;
   inicioTrabajos: string | null;
   normalizadoEn: string | null;
@@ -73,6 +75,34 @@ export async function listarSucesos(cliente: Cliente): Promise<Suceso[]> {
 export function claveDe(suceso: Pick<Suceso, "otrosDatos">): string | null {
   const [, prefijo, clave] = /^(.+?) \[([^\]]+)\]: /.exec(suceso.otrosDatos ?? "") ?? [];
   return prefijo === PREFIJO ? (clave ?? null) : null;
+}
+
+/**
+ * Qué suceso de la base es cada caso, por la clave del caso. La clave de «Otra información útil» no alcanza, porque
+ * cualquiera la puede editar: también se lo reconoce por quién lo registró y la hora en que se lo conoció, que ningún
+ * otro caso repite (cargar.test.ts). Primero los que coinciden en todo, para no confundir dos con la misma clave.
+ */
+export function reconocer(casos: readonly Caso[], sucesos: readonly Suceso[]): Map<string, string> {
+  const mismaClave = (caso: Caso, suceso: Suceso) => claveDe(suceso) === caso.clave;
+  const mismaAlta = (caso: Caso, suceso: Suceso) =>
+    suceso.registradoPor === `usuario:${USUARIOS[caso.registra].id}` &&
+    Date.parse(suceso.horaConocimiento) === Date.parse(caso.alta.horaConocimiento);
+  const reconocidos = new Map<string, string>();
+  const libres = new Set(sucesos);
+  for (const coincide of [
+    (caso: Caso, suceso: Suceso) => mismaClave(caso, suceso) && mismaAlta(caso, suceso),
+    mismaAlta,
+    mismaClave,
+  ]) {
+    for (const caso of casos) {
+      if (reconocidos.has(caso.clave)) continue;
+      const suceso = [...libres].find((s) => coincide(caso, s));
+      if (!suceso) continue;
+      reconocidos.set(caso.clave, suceso.id);
+      libres.delete(suceso);
+    }
+  }
+  return reconocidos;
 }
 
 /** Registra el caso, o completa lo que le falte si ya estaba. Devuelve si lo registró. */
