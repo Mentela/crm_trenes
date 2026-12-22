@@ -1,0 +1,104 @@
+# Datos de prueba
+
+Deja una base **local** con una concesión ficticia, para usar el sistema, mostrarlo y encontrar problemas que los tests no ven. Es solo de desarrollo: producción arranca con una base nueva y nada de esto pasa a ella. `apps/api` y `apps/worker` no dependen de este paquete.
+
+Carga por las rutas de los módulos, con el rol `crm_app` y los usuarios del realm de desarrollo. Quedan la auditoría encadenada y los eventos, igual que en el uso real. Nada se escribe con SQL, salvo la marca de la base.
+
+## Cargar
+
+Hacen falta PostgreSQL y MinIO locales (`pnpm infra` con `--profile archivos`). Hay que cargar sobre una base sin datos, antes de usar la aplicación o el worker con ella:
+
+```sh
+docker compose exec -T postgres psql -U crm -d crm -v ON_ERROR_STOP=1 <<'SQL'
+create database crm_demo;
+\connect crm_demo
+create extension postgis;
+revoke temporary on database crm_demo from public;
+grant connect on database crm_demo to crm_app;
+grant connect, create on database crm_demo to crm_migrador;
+grant create on database crm_demo to crm_auditoria;
+SQL
+
+export NODE_ENV=development
+export DATABASE_URL=postgres://crm_app:crm_app@localhost:5432/crm_demo
+export DATABASE_URL_MIGRACION=postgres://crm_migrador:crm_migrador@localhost:5432/crm_demo
+pnpm --filter @crm/datos-de-prueba cargar
+```
+
+Con las mismas variables, `pnpm dev` muestra lo cargado. Sin `DATABASE_URL` ni `DATABASE_URL_MIGRACION` se usa la base `crm`.
+
+Opciones, después de `cargar`:
+
+- `--referencia 2026-12-22T12:00:00-03:00`: la fecha desde la que se cuentan hacia atrás todas las demás. Por omisión, ahora. No puede ser futura. Con una fecha vieja, los relojes de 24 h ya vencieron.
+- `--semilla otra`: otros kilómetros, trenes y horas.
+
+Repetir la carga no duplica nada, y una carga cortada se completa. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
+
+## Volver a empezar
+
+```sh
+docker compose exec -T postgres psql -U crm -d crm -c 'drop database crm_demo'
+```
+
+Después, los pasos de «Cargar». Los PDF quedan retenidos un día en el MinIO local (`ARCHIVOS_RETENCION_DIAS` lo cambia): son de una base que ya no existe y no molestan.
+
+## Cuándo se niega
+
+Se niega sin escribir nada si no se cumplen **todas** estas condiciones. No hay opción que las saltee:
+
+- `NODE_ENV` es `development` o `test`. Sin definir, se niega.
+- La base escucha en loopback o en un socket unix (`postgres://crm_app:…@localhost/crm?host=/ruta`) y se llama `crm` o `crm_*`.
+- `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base.
+- La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`). Se crea sola, y solo si ninguna tabla tiene más filas que las que ponen las migraciones.
+- El almacén S3 y Keycloak están en loopback, y ninguna línea tiene un STC que no sea el simulador.
+
+Límite conocido: una base de producción recién migrada, todavía sin ningún dato, vista por un túnel y con `NODE_ENV=development` y sus credenciales puestas a mano, no se distingue de una local. Para cerrarlo, el despliegue tiene que crear la marca `entorno=produccion`, que este paquete ya rechaza.
+
+## Con qué usuario ver cada cosa
+
+La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre corchetes en «Otra información útil».
+
+| Usuario | Qué ve |
+| --- | --- |
+| `concesionario` | Todo. Registró casi todos los sucesos |
+| `jefe-via-belgrano` | Belgrano. Presentó, firmó y cerró los `CERRADO-*`, y firmó el informe de `EXPEDIENTE-DESCARRILAMIENTO` |
+| `responsable-operador` | `OPERADOR-1` y `OPERADOR-2`. Firmó por el operador el acta de `EXPEDIENTE-OPERADOR`, que es un suceso de la concesionaria |
+| `operador` | `OPERADOR-1` y `OPERADOR-2`, de su empresa |
+| `cnrt` | Todo, en solo lectura. Cada consulta queda en la auditoría |
+| `subcontratista` | Nada: ver «Lo que falta» |
+
+| Clave | Qué muestra |
+| --- | --- |
+| `HR-A-TIEMPO`, `HR-TARDE` | Hecho relevante comunicado en plazo y fuera de plazo (contrato 24.3.1) |
+| `HR-CORRIENDO`, `HR-POR-VENCER`, `HR-VENCIDO`, `HR-DESCARTADO` | Los demás estados de ese reloj |
+| `ARROLLAMIENTO-PAN` | Arrollamiento en un paso a nivel, comunicado, con el expediente en curso |
+| `PAN-RECURRENTE-1` a `-3` | Un paso a nivel con recurrencia |
+| `CRUCE-IRREGULAR` | Cruce irregular cerrado con constancia de escribano |
+| `CERRADO-1` a `-3` | Expediente completo y presentado, investigación firmada y suceso cerrado |
+| `EXPEDIENTE-DESCARRILAMIENTO`, `EXPEDIENTE-OPERADOR` | Expedientes con parte de sus firmas |
+| `INVESTIGACION-ABIERTA` | Investigación sin firmar, con una medida vencida |
+| `RESERVADOS` | Una víctima y dos testigos (Ley 25.326) |
+| `S01` a `S31` | Un suceso cada once o doce días, de todos los tipos |
+
+## Nadie es real
+
+- **Nombres:** de una lista inventada (`src/ficticios.ts`), con apellidos como «Ficticia» o «Inventado».
+- **DNI:** de 99.000.000 a 99.000.999, un rango que no se asigna.
+- **Teléfonos:** característica 000, que no existe.
+- **Correos:** siempre `example.org`.
+- **Legajos, patentes, vagones y boletines:** empiezan con `PRUEBA-`.
+- **CUIT y CUIL:** ninguna de las rutas que se usan los pide, así que no hay ninguno.
+- **Textos libres y PDF:** empiezan con «DATO DE PRUEBA». En el nombre de una persona no va, porque el sistema busca ese nombre dentro de las comunicaciones para no filtrarlo.
+- **Lugares:** los ramales y las progresivas salen de `docs/fuentes/hallazgos` (la cita está en `src/ubicaciones.ts`). Los ramales `prueba-…` son inventados: las fuentes dan las progresivas de San Martín por división, sin el código del ramal.
+
+## Lo que falta
+
+Los módulos o el realm todavía no lo permiten. No se esquivó ninguna regla: se cargó lo más cercano.
+
+- **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` y los permisos en `plataforma/red`.
+- **Un expediente completo con todas sus firmas.** Los que están completos son de accidentes que no exigen documentos firmados. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario`.
+- **Leer los datos reservados.** Se cargan, pero ningún usuario del realm tiene el rol `datos_reservados`.
+- **El subcontratista.** El realm le da el ramal `C3`, y los ramales de los módulos van en minúscula (`c3`).
+- **Sucesos «en investigación».** El estado está en el catálogo de sucesos, pero ninguna ruta lo asigna.
+- **Sucesos viejos comunicados a tiempo.** Una comunicación declarada después cuenta a la hora en que se registra, así que los de meses atrás quedan fuera de plazo.
+- **Cerrados fuera de Belgrano.** Quien cierra tiene que ser otra persona que quien registró, y solo Belgrano tiene un segundo usuario del concesionario.

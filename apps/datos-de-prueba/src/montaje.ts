@@ -1,0 +1,100 @@
+// Las rutas de los módulos montadas en el propio paquete (T1-375), como las arma `apps/api` (que nadie puede importar):
+// identidad, permisos, alcance, auditoría y casos de uso son los reales, y la base entra como crm_app.
+//
+// La identidad sale del emisor de prueba de `@crm/identidad/pruebas`: firma en memoria tokens de los mismos usuarios
+// del realm de desarrollo y pasan por el verificador real. No es otro modo de autenticación: ninguna API en marcha
+// acepta esos tokens. Por eso este paquete es solo para una base de pruebas (entorno.ts y base.ts).
+import type { Almacen } from "@crm/archivos";
+import { auditarConsulta } from "@crm/auditoria";
+import { crearDb, type crearPool } from "@crm/db";
+import { crearVerificador, identidad } from "@crm/identidad";
+import { crearEmisorDePrueba, USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
+import { crearPluginDeSucesos } from "@crm/sucesos/http";
+import Fastify, { type FastifyError } from "fastify";
+import type { NombreDeUsuario } from "./casos.ts";
+import type { EntornoDeCarga } from "./entorno.ts";
+
+export const USUARIOS = { ...USUARIOS_DE_EJEMPLO, ...USUARIOS_CON_CARGO };
+
+export type Pedido = { usuario: NombreDeUsuario; metodo: "GET" | "POST"; url: string; cuerpo?: object };
+export type Respuesta = { estado: number; cuerpo: unknown };
+export type Pedir = (pedido: Pedido) => Promise<Respuesta>;
+
+export type Aplicacion = { pedir: Pedir; cerrar(): Promise<void> };
+
+const FECHA_CIVIL = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+
+/** Un 4xx de Fastify (validación de entrada) con su detalle, para que el error de carga diga qué campo falló. */
+function normalizar(error: unknown): unknown {
+  const e = error as Partial<FastifyError>;
+  if (error instanceof ErrorDeDominio || !e.validation) return error;
+  return new ErrorDeDominio({
+    codigo: "validacion",
+    titulo: "Solicitud rechazada",
+    estado: 400,
+    errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })),
+  });
+}
+
+export async function montarAplicacion(opciones: {
+  /** El pool de crm_app. */
+  pool: ReturnType<typeof crearPool>;
+  almacen: Almacen;
+  tamanoMaximoDeArchivo: number;
+  concesion: EntornoDeCarga["concesion"];
+}): Promise<Aplicacion> {
+  const { pool, almacen, tamanoMaximoDeArchivo, concesion } = opciones;
+  const deLaRed = {
+    tomaDePosesion: FECHA_CIVIL.format(concesion.tomaDePosesion),
+    empresaConcesionaria: concesion.empresa,
+  };
+  const emisor = await crearEmisorDePrueba();
+  const app = Fastify();
+  app.setErrorHandler((error, request, reply) => {
+    const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
+    // Un 500 es un error del código: que se vea la causa.
+    if (problema.status >= 500) console.error(error);
+    reply.status(problema.status).type("application/problem+json").send(problema);
+  });
+  await app.register(identidad, {
+    verificar: crearVerificador({
+      emisor: emisor.emisor,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      empresaConcesionaria: concesion.empresa,
+    }),
+    auditarConsulta: async ({ usuario, metodo, ruta, url, recurso, motivo }) => {
+      await auditarConsulta(crearDb(pool), {
+        actor: `${usuario.roles.includes("cnrt") ? "cnrt" : "usuario"}:${usuario.id}`,
+        recurso,
+        parametros: { metodo, ruta, url, motivo },
+      });
+    },
+  });
+  await app.register(crearPluginDeRedFerroviaria({ db: crearDb(pool), almacen, ...deLaRed }));
+  await app.register(
+    crearPluginDeSucesos({
+      db: crearDb(pool),
+      almacen,
+      tamanoMaximoDeArchivo,
+      concesion,
+      consultasDeRed: crearConsultasDeRed(deLaRed),
+    }),
+  );
+  await app.ready();
+  return {
+    async pedir({ usuario, metodo, url, cuerpo }) {
+      const respuesta = await app.inject({
+        method: metodo,
+        url,
+        headers: { authorization: `Bearer ${await emisor.tokenDe(USUARIOS[usuario])}` },
+        ...(cuerpo ? { payload: cuerpo } : {}),
+      });
+      return { estado: respuesta.statusCode, cuerpo: respuesta.body ? respuesta.json() : null };
+    },
+    cerrar: () => app.close(),
+  };
+}
