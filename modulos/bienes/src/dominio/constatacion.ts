@@ -36,10 +36,30 @@ export type EntradaDeConstatacion = {
 };
 
 /**
- * Las fechas contra las que se mide la del acta de constatación: la del reclamo que respalda y la del Acta de TdP de la
- * línea de base (`fechaDelActa` del inventario inicial congelado), `null` si todavía no hay inventario inicial.
+ * Las fechas contra las que se mide la del acta de constatación: la del reclamo que respalda y la del Acta de TdP que
+ * rige para el bien (`tdpQueRige`: la más tardía entre la de la línea del reclamo y la de la línea de base del bien;
+ * T1-318), `null` si no hay ninguna.
  */
 export type LimitesDeLaConstatacion = { fechaDelReclamo: string; fechaDeLaTdp: string | null };
+
+/**
+ * La fecha del Acta de TdP contra la que se mide el acta de constatación (T1-318, revisión de la PR #404): la más tardía
+ * entre la de la línea del reclamo (el inventario inicial congelado de su empresa y su línea) y la `fechaDelActa` de la
+ * línea de base del bien (el inventario inicial que lo contiene); si hay una sola, esa; sin ninguna, `null`.
+ *
+ * Contrato 9.6.7 y 5.4.2: nunca se acepta un acta anterior a una TdP que aplique al bien. Un bien que pasa a una línea
+ * sin TdP (o con una anterior) se recibió igual con la TdP de su línea de base; uno que pasa a una línea con TdP
+ * posterior queda en esa línea desde entonces. El costo: un acta que valía contra la línea de base se rechaza si el
+ * bien pasa a una línea con TdP posterior (aceptado por delegación el 2026-12-21; validar con el asesor).
+ */
+export function tdpQueRige(deLaLineaDelReclamo: string | null, deLaLineaDeBase: string | null): string | null {
+  // AAAA-MM-DD ordena como fecha: la última del orden es la más tardía.
+  const presentes = [deLaLineaDelReclamo, deLaLineaDeBase]
+    .filter((fecha): fecha is string => fecha !== null)
+    .map((fecha) => aFechaArgentina(fecha) ?? fecha)
+    .sort();
+  return presentes.at(-1) ?? null;
+}
 
 /**
  * La falta de una constatación fechada antes del reclamo o antes del Acta de TdP (T1-253), o `null`. El límite es
@@ -62,7 +82,7 @@ export function faltaPorFechaAnterior(
   if (tdp !== null && constatacion < tdp && (reclamo === null || tdp >= reclamo)) {
     return {
       campo: "fechaDeConstatacion",
-      mensaje: `La constatación no puede ser anterior al Acta de TdP de la línea (${tdp}): desde ahí corren los 2 años y el inventario de inicio (contrato 9.6.7 y 5.4.2)`,
+      mensaje: `La constatación no puede ser anterior al Acta de TdP que rige para el bien (${tdp}): desde ahí corren los 2 años y el inventario de inicio (contrato 9.6.7 y 5.4.2)`,
     };
   }
   if (reclamo !== null && constatacion < reclamo) {

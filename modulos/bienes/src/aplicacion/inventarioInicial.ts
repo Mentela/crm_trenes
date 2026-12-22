@@ -545,6 +545,24 @@ export const lineaDeBaseEnSql = (bienId: RawBuilder<unknown>, empresa: RawBuilde
   limit 1)`;
 
 /**
+ * La fecha (AAAA-MM-DD) del Acta de TdP de una línea de una empresa: la del inventario inicial congelado de esa línea,
+ * esté o no un bien dado en su contenido (T1-318); `null` si la línea todavía no tiene uno. Usa el índice
+ * `inventarios_iniciales_por_linea` y desempata como `lineaDeBaseEnSql` (por `fecha_del_acta` e `id`).
+ */
+export async function fechaDeLaTdpDeLaLinea(db: Db | Trx, empresa: string, linea: string): Promise<string | null> {
+  const fila = await db
+    .selectFrom("bienes.inventarios_iniciales")
+    .select(sql<string>`fecha_del_acta::text`.as("fecha"))
+    .where("empresa_id", "=", empresa)
+    .where("linea", "=", linea)
+    .orderBy("fecha_del_acta")
+    .orderBy("id")
+    .limit(1)
+    .executeTakeFirst();
+  return fila?.fecha ?? null;
+}
+
+/**
  * Subconsulta (jsonb) con el estado de un bien al terminar una fecha (hora argentina): el de la versión del maestro
  * que regía entonces, con su número; `null` si el bien todavía no existía.
  */
