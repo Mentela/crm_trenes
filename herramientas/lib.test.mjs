@@ -991,6 +991,11 @@ describe("evaluación de una PR antes de integrarla", () => {
         "Modifica el ADR 0002: la base pasa a MySQL.",
         "Reemplaza lo decidido en ADR-11.",
         "Se usa MySQL en lugar de lo que dice el ADR 0002.",
+        "Enmienda el ADR 0011.",
+        "Deja obsoleto el ADR 0011.",
+        "Corrige el ADR 0012.",
+        "Revierte el ADR 0011.",
+        "El ADR 0011 ya no rige.",
       ])
         expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
       for (const frase of [
@@ -1091,6 +1096,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         [antesDe("- **Tema:** 5. STC y sistema de tráfico"), /«Tema» una sola vez/],
         [antesDe("- **Prioridad:** media"), /«Prioridad» una sola vez/],
         [NOTA.replace(/(- \*\*Tema.*\n)(- \*\*Prioridad.*\n)/, "$2$1"), /en su orden/],
+        [antesDe("- **Quién lo lee:** la CNRT y los cargos de la línea."), /no es uno de los seis/],
+        [`${NOTA}\n- **Revisado:** ok, 2026-12-22\n`, /no es uno de los seis/],
         [NOTA.replace("recién", "re\u202ecién"), /invisibles/],
         [NOTA.replace("recién", "re\u0007cién"), /invisibles/],
         [NOTA.replace("recién", "<b>recién</b>"), /sin HTML/],
@@ -1105,14 +1112,10 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(faltaEnLaNota(nota).join(), nota).toMatch(motivo);
     });
 
-    it("acepta continuaciones, líneas en blanco y otro campo con su etiqueta entre los seis", () => {
+    it("acepta continuaciones y líneas en blanco", () => {
       // Un marcador de texto antes de la sección no la tapa.
       expect(faltaEnLaNota(`Envío declarado <hora>; suceso <número>; tramo <id> del <fecha>.\n${NOTA}`)).toEqual([]);
-      for (const nota of [
-        NOTA.replace("lo aprueba.\n", "lo aprueba.\n  Sigue acá.\n\n  - Y acá.\n"),
-        NOTA.replace("- **Si está mal:**", "- **Quién lo lee:** la CNRT y los cargos de la línea.\n- **Si está mal:**"),
-      ])
-        expect(faltaEnLaNota(nota), nota).toEqual([]);
+      expect(faltaEnLaNota(NOTA.replace("lo aprueba.\n", "lo aprueba.\n  Sigue acá.\n\n  - Y acá.\n"))).toEqual([]);
     });
   });
 
@@ -1154,6 +1157,10 @@ describe("evaluación de una PR antes de integrarla", () => {
       "Los cambios de tests los aprueba la sesión principal, no una persona.",
       "Biome y Vitest dejan de correr en CI.",
       "Alcanza con un «apta» viejo.",
+      "Las tareas requiere_humano no esperan a una persona.",
+      "Se saca la etiqueta requiere-humano.",
+      "El implementador integra su propia rama.",
+      "Los agentes integran lo suyo.",
     ])
       expect(agrega(frase).requiereHumano.join(), frase).toMatch(/habla de los controles/);
     for (const frase of [
@@ -1195,7 +1202,7 @@ describe("evaluación de una PR antes de integrarla", () => {
 
     it("frena por la extensión, sin distinguir mayúsculas", () => {
       const extensiones =
-        "csv tsv xls xlsx ods dump bak sqlite parquet gpkg shp dbf kml geojson zip gz CSV sql.gz txt xml tab pdf docx 7z tar mdb";
+        "csv tsv xls xlsx ods dump bak sqlite parquet gpkg shp dbf kml geojson zip gz CSV sql.gz txt xml tab pdf docx 7z tar mdb log dat eml backup";
       for (const e of extensiones.split(" "))
         expect(conArchivo(`plataforma/db/x.${e}`).requiereHumano.join(), e).toMatch(/archivos de datos/);
     });
@@ -1208,6 +1215,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         ["listas.json", `[${filas(60, (_, i) => `["Persona ${i}", ${i}]`)}]`, false],
         ["mapa.json", `{${filas(500, (_, i) => `"${i}": "Persona ${i}"`)}}`, false],
         ["textos.json", `{${filas(40, (_, i) => `"clave${i}": "Texto"`)}}`, true],
+        ["a.yaml", filas(60, (_, i) => `- { nombre: Persona ${i} }`).replaceAll(",\n", "\n"), false],
+        ["a.yaml", "servicios:\n  - api\n  - web", true],
         ["a.sql", "COPY suceso.suceso (id, dni) FROM stdin;\n1\t2", false],
         ["a.sql", `INSERT INTO db.t VALUES ${filas(60, (_, i) => `(${i}, 'x')`)};`, false],
         ["a.sql", `INSERT INTO db.t VALUES ${filas(16, (_, i) => `(${i}, 'x')`)};`, true],
@@ -1301,6 +1310,8 @@ it("suma", () => {
         // Con un espacio: pegado, el pre-commit lo toma por un test con foco.
         "map.fit (limites);",
         "// se saltea sin esperar (skip locked)",
+        "const pagina = { skip: 10, limit: 5 };",
+        "consulta.skip(5);",
       ])
         expect(tocar(`${BASE}${linea}\n`), linea).toMatchObject({ integrable: true, requiereHumano: [] });
     });
@@ -1393,6 +1404,34 @@ it("suma", () => {
         const nombrado = NOTA.replace("Jefe de UP.", "Jefe de UP.\n  Assert cambiado en `a.test.ts`: la suma.");
         expect(tocar(cabeza, { nota: nombrado })).toMatchObject({ integrable: true, bloqueante: [] });
       }
+    });
+
+    it("un assert que pasa a depender de algo, o que puede quedar sin correr, es sensible", () => {
+      const assert = "expect(suma(1, 2)).toBe(3);";
+      for (const otro of [
+        `if (listo) ${assert}`,
+        `listo && ${assert}`,
+        `return;\n  ${assert}`,
+        `if (x) return;\n  ${assert}`,
+      ]) {
+        const r = tocar(BASE.replace(assert, otro));
+        expect(r.sensible.join(), otro).toMatch(/cambia asserts existentes: .*a\.test\.ts/);
+        expect(r.integrable, "sin anotar").toBe(false);
+      }
+    });
+
+    it("con dos archivos del mismo nombre, la nota da la ruta de cada uno", () => {
+      const otra = "plataforma/db/src/b/a.test.ts";
+      const cambio = { base: BASE, cabeza: BASE.replace("toBe(3)", "toBe(4)") };
+      const con2 = (dice) =>
+        evaluarPR(con(M(ruta), M(otra)), db, {
+          ...textos,
+          textoCabeza: `${textos.textoCabeza ?? fm({ estado: "hecha" })}${NOTA.replace("Jefe de UP.", `Jefe de UP.\n  Asserts: ${dice}.`)}`,
+          revisionFinal: REVISION_FINAL,
+          tests: { [ruta]: cambio, [otra]: cambio },
+        }).bloqueante.join();
+      expect(con2("a.test.ts")).toMatch(/no nombra los tests/);
+      expect(con2(`${ruta}, ${otra}`)).not.toMatch(/no nombra los tests/);
     });
 
     it("sumar tests o mover líneas idénticas no es un cambio", () => {

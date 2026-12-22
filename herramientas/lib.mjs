@@ -546,11 +546,12 @@ export function faltaEnRevisionFinal(texto, { siempreAlta = false, temas = [] } 
     const [, nombre, valor] = linea.match(/^- \*\*([^*:]+):\*\*(.*)$/) ?? [];
     if (/`{3}|~{3}|^\s*\[[^\]]*\]:/.test(linea) || !(nombre || (campo && /^ {2}\S/.test(linea))))
       return mal(`solo los campos y sus continuaciones con dos espacios, no «${linea.slice(0, 60)}»`);
+    if (nombre && !CAMPOS_REVISION_FINAL.includes(nombre)) return mal(`«${nombre}» no es uno de los seis campos`);
     if (valores.has(nombre)) return mal(`«${nombre}» una sola vez`);
     campo = nombre ?? campo;
     valores.set(campo, `${valores.get(campo) ?? ""} ${valor ?? linea}`);
   }
-  const orden = [...valores.keys()].map((c) => CAMPOS_REVISION_FINAL.indexOf(c)).filter((n) => n >= 0);
+  const orden = [...valores.keys()].map((c) => CAMPOS_REVISION_FINAL.indexOf(c));
   if (orden.some((n, i) => n < orden[i - 1])) return mal("los campos en su orden");
   const valido = {
     Tema: (v) => temas.some((t) => v.startsWith(t)),
@@ -631,7 +632,7 @@ export function tareaDePlanNueva(texto, archivo, id) {
 }
 
 const PISAR =
-  "(?<!\\b(?:no|ni) (?:se )?)(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b)";
+  "(?<!\\b(?:no|ni) (?:se )?)(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b|enmiend|obsolet|reviert|corrigen?\\b|(?:ya no|deja de) rige)";
 /** Un ADR por su número; el de una migración no lo es. */
 const NUMERO_DE_ADR = "(?:ADR[- ]?\\d+|(?<!migraci[oó]n )0\\d{3})\\b";
 const OTRO_ADR = `(?:(?:al|del|el|los|otros?) ADR\\b|${NUMERO_DE_ADR})`;
@@ -642,7 +643,7 @@ const RE_REEMPLAZA = new RegExp(
 );
 /** Un ADR que habla de los controles: los archivos, CI, las compuertas o quién revisa, integra o aprueba. */
 const RE_CONTROLES =
-  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|\bCI\b|«apta|orquestador|\brevisor(es)?\b/i;
+  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|requiere[_-]?humano|\bCI\b|«apta|orquestador|\brevisor(es)?\b/i;
 const cerca = (a, b) => `${a}[^.]{0,60}?${b}|${b}[^.]{0,60}?${a}`;
 const INTEGRAR = "integr|aprob|aprueb|merge";
 // «La sesión de revisión, por delegación; revisar al cierre» es cómo se firma un ADR: ahí «revisar» no cuenta.
@@ -650,6 +651,7 @@ const RE_QUIEN_INTEGRA = new RegExp(
   [
     cerca(`(?:revis|${INTEGRAR})`, "\\b(?:PRs?|pull requests?)\\b"),
     cerca(`(?:${INTEGRAR})`, "\\b(?:sesi[oó]n (?:principal|de revisi[oó]n)|(?:a|en) desarrollo)\\b"),
+    cerca(`(?:${INTEGRAR})`, "\\b(?:agentes?|implementador(?:es)?|sin (?:la )?revisi[oó]n)\\b"),
   ].join("|"),
   "i",
 );
@@ -740,7 +742,7 @@ function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
 
 // Datos reales: no entran al repo. Los de prueba van en apps/datos-de-prueba/ y las muestras del pliego en fixtures/.
 const RE_DATOS =
-  /\.(csv|tsv|tab|txt|xml|pdf|docx?|xls[xmb]?|ods|jsonl|ndjson|dump|bak|db|sqlite3?|mdb|accdb|parquet|gpkg|shp|dbf|km[lz]|geojson|zip|gz|tgz|tar|bz2|xz|7z|rar)$/i;
+  /\.(csv|tsv|tab|txt|xml|pdf|docx?|xls[xmb]?|ods|jsonl|ndjson|dump|bak|db|sqlite3?|mdb|accdb|parquet|gpkg|shp|dbf|km[lz]|geojson|zip|gz|tgz|tar|bz2|xz|zst|7z|rar|log|dat|eml|backup|dmp)$/i;
 const RE_FIXTURE_DE_MODULO = /^modulos\/[^/]+\/(.+\/)?fixtures\//i;
 const FILAS_DE_DATOS = 50;
 const veces = (texto, regex) => texto.match(regex)?.length ?? 0;
@@ -757,6 +759,7 @@ function esDeDatos(ruta, parche) {
   const agregado = loQueAgrega(parche);
   if (/\.json$/i.test(ruta))
     return veces(agregado, /[{[]/g) >= FILAS_DE_DATOS || veces(agregado, /,/g) >= 2 * FILAS_DE_DATOS;
+  if (/\.ya?ml$/i.test(ruta)) return veces(agregado, /^\s*- /gm) >= FILAS_DE_DATOS;
   if (!/\.sql$/i.test(ruta)) return false;
   const filas = veces(agregado, /insert\s+into/gi) + veces(agregado, /\)\s*,\s*\(/g);
   return /^\s*COPY\b[^;]*\bFROM\b/im.test(agregado) || filas >= FILAS_DE_DATOS;
@@ -774,9 +777,9 @@ const RE_SALTEADO = new RegExp(
     /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|runIf|fails?)\b/,
     /(?<![.\w])(xit|xtest|xdescribe|fit|fdescribe)\s*[(.]/,
     // Dentro del test: ctx.skip() o skip().
-    /\bskip\(/,
+    /\bskip\((?!\s*\d)/,
     // Como opción, en cualquier posición y también con una condición. «todo» es una palabra: en la línea del test o sola.
-    /\b(skip|only|fails):\s*(?!false\b)[^\s"'`]/,
+    /\b(skip|only|fails):\s*(?!false\b|\d)[^\s"'`]/,
     /(\b(it|test|describe|suite)\b.*|^\s*\{?\s*)\btodo:\s*true/,
     /^\s*\/\/\s*(it|test|describe)(\.\w+)*\(/,
   ]
@@ -791,7 +794,8 @@ const RE_ASSERT_DEBIL = /\.(toBeVisible|toBeTruthy|toBeDefined|toBeAttached)\(/;
 const RE_TEXTO = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`|\\[()]/g;
 /**
  * Los asserts de un test, hasta el «;» fuera de sus paréntesis (un callback adentro tiene los suyos), en dos líneas: lo
- * que mira («expect(x)») y lo que le pide («.toBe(1)»).
+ * que mira («expect(x)») y lo que le pide («.toBe(1)»). Si algo antes en su línea decide si corre («if (…)», «a && »),
+ * también va.
  */
 function assertsDe(texto) {
   const t = texto.replace(RE_TEXTO, (x) => "_".repeat(x.length));
@@ -806,6 +810,8 @@ function assertsDe(texto) {
       if (!abiertos) sujeto ??= fin + 1;
     }
     const partes = [texto.slice(index, sujeto ?? fin), texto.slice(sujeto ?? fin, fin)];
+    const previo = texto.slice(texto.lastIndexOf("\n", index) + 1, index);
+    if (/\b(?:if|else)\b|&&|\|\||\?/.test(previo)) partes.push(previo);
     return partes.map((p) => p.replace(/\s+/g, " ").trim()).join("\n");
   });
 }
@@ -834,7 +840,9 @@ export function cambiosEnTest(base = "", cabeza = "") {
   const [antes, despues] = [base, cabeza].map((t) => veces(sinComentados(t), RE_ASSERT));
   if (despues < antes) afloja.push(`tiene menos asserts que antes (${antes} → ${despues})`);
   const [viejos, nuevos] = [base, cabeza].map((t) => assertsDe(sinComentados(t)));
-  const cambiados = restar(viejos, nuevos);
+  // Un «return;» nuevo puede dejar sin correr los asserts que siguen.
+  const cortes = (t) => lineas(t).filter((l) => /(^|\s|\))return;$/.test(l));
+  const cambiados = [...restar(viejos, nuevos), ...restar(cortes(cabeza), cortes(base))];
   const puestos = restar(nuevos, viejos);
   // Sobre lo mismo se perdió un assert de valor y quedó uno de presencia. Uno débil de un test nuevo no cuenta.
   const deValor = (lista, s) => lista.filter((x) => sujeto(x) === s && !esDebil(x)).length;
@@ -1303,7 +1311,10 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     // La nota describe esta PR: no estaba en desarrollo ni en el commit del que salió la rama.
     else if ([textos.textoBase, textos.textoPartida].some((t) => mismaNota(t, textos.textoCabeza)))
       bloqueante.push(`es sensible y «${SECCION_REVISION_FINAL}» de ${tarea.archivo} no cambió: describe otra PR`);
-    const sinNombrar = conAssertsCambiados.filter((r) => !notaDe(textos.textoCabeza)?.includes(path.posix.basename(r)));
+    // Con dos del mismo nombre, hay que dar la ruta de cada uno.
+    const repetido = (n) => conAssertsCambiados.filter((r) => path.posix.basename(r) === n).length > 1;
+    const comoNombrarlo = (r) => (repetido(path.posix.basename(r)) ? r : path.posix.basename(r));
+    const sinNombrar = conAssertsCambiados.filter((r) => !notaDe(textos.textoCabeza)?.includes(comoNombrarlo(r)));
     if (sinNombrar.length)
       bloqueante.push(
         `«${SECCION_REVISION_FINAL}» no nombra los tests con asserts cambiados: ${sinNombrar.join(", ")}`,
