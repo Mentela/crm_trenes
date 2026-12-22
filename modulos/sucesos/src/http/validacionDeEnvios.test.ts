@@ -2,7 +2,7 @@
 // cumple el reloj (T1-358; REQ-SUC-006; contrato 24.3.1; anexo IV 5.5), contra PostgreSQL y el almacén de prueba reales
 // (ADR 0006), con `fastify.inject`. Con la hora real, como `constanciaAlCorte.test.ts`: los cortes caen entre dos cargas
 // de verdad. Cada escenario usa su propia empresa.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
 import { type CargoOcupado, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import type { LightMyRequestResponse } from "fastify";
@@ -20,10 +20,14 @@ import { crearRedEnMemoria, tramo } from "../redEnMemoria.test-utils.ts";
 
 let entorno: Entorno;
 
+/** La empresa del concesionario: la única cuyos usuarios pueden tener el rol `datos_reservados` (T1-86). */
+const EMPRESA_CONCESIONARIA = "emp-vde-lectura";
+
 beforeAll(async () => {
   entorno = await prepararEntorno({
     reloj: { ahora: () => new Date() },
     conAlmacen: true,
+    empresaConcesionaria: EMPRESA_CONCESIONARIA,
     concesion: { tomaDePosesion: new Date("2020-01-01T00:00:00-03:00"), finDeConcesion: "2070-12-31" },
     red: crearRedEnMemoria([tramo("c3", 0, 600, { vigenteDesde: "2020-01-01" })]),
   });
@@ -549,7 +553,7 @@ describe("una sola decisión, sobre lo que se puede validar", () => {
 
 // Decisión de la sesión de revisión del 2026-12-22 (contrato 24.3.1).
 describe("quién ve el fundamento de la validación", () => {
-  const EMPRESA = "emp-vde-lectura";
+  const EMPRESA = EMPRESA_CONCESIONARIA;
   let caso: Awaited<ReturnType<typeof aValidar>>;
   let respuestaDeLaValidacion: { comunicacion: { validacion: unknown } };
 
@@ -647,6 +651,64 @@ describe("quién ve el fundamento de la validación", () => {
     );
     expect(JSON.stringify(expediente.archivos)).not.toContain(FUNDAMENTO);
     expect(expediente.manifiesto.excluidos.columnas).toContain("validaciones_de_comunicacion.fundamento");
+  });
+
+  /** El expediente para la autoridad con los datos reservados: sus validaciones, el cuerpo entero y su auditoría. */
+  async function enElExpedienteConReservados(usuario: Usuario, formato: "json" | "csv" = "json") {
+    const conRol: Usuario = { ...usuario, roles: ["concesionario", "datos_reservados"] };
+    const r = await pedir(conRol, "POST", `/sucesos/${caso.id}/exportacion`, {
+      autoridad: "JST",
+      motivo: "Nota NO-2026-2",
+      incluirReservados: true,
+      formato,
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    const { manifiesto, archivos } = r.json();
+    expect(manifiesto.incluyeReservados).toBe(true);
+    const nombre = `validaciones_de_comunicacion.${formato}`;
+    const { contenido } = archivos.find((a: { archivo: string }) => a.archivo === nombre);
+    // La huella del manifiesto es la del archivo que se entrega, ya reservado.
+    const huella = createHash("sha256").update(contenido).digest("hex");
+    for (const lista of [manifiesto.tablas, manifiesto.archivos]) {
+      expect(lista.find((t: { archivo: string }) => t.archivo === nombre).huella).toBe(huella);
+    }
+    const { rows } = await sql<{ despues: Record<string, unknown> }>`
+      select despues from auditoria.registro where recurso = ${`sucesos.suceso/${caso.id}`} and accion = 'exportar'
+       order by secuencia desc limit 1`.execute(entorno.db);
+    return { contenido: contenido as string, cuerpo: r.body, auditado: rows[0]?.despues };
+  }
+
+  it("REQ-SUC-006: el rol de datos reservados sin cargo en la línea y el ramal no lo ve, tampoco en el expediente para la autoridad", async () => {
+    for (const cargos of [
+      [],
+      [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c14" }],
+      [{ cargo: JEFE_DE_VIA, linea: "san-martin" }],
+    ]) {
+      const usuario = usuarioDe(EMPRESA, "u-vde-reservados", cargos);
+      await noLoVe({ ...usuario, roles: ["concesionario", "datos_reservados"] });
+      const { contenido, cuerpo, auditado } = await enElExpedienteConReservados(usuario);
+      const [validacion, ...otras] = JSON.parse(contenido);
+      expect(otras).toEqual([]);
+      expect(validacion).toMatchObject({ decision: "rechazada", fundamento: "[reservado]" });
+      expect(validacion.decidida_en).toEqual(expect.any(String));
+      expect(cuerpo).not.toContain(FUNDAMENTO);
+      expect(auditado).toMatchObject({ incluyeReservados: true, fundamentosReservados: [validacion.id] });
+
+      const enCsv = await enElExpedienteConReservados(usuario, "csv");
+      expect(enCsv.contenido).toContain("[reservado]");
+      expect(enCsv.cuerpo).not.toContain(FUNDAMENTO);
+    }
+  });
+
+  it("REQ-SUC-006: en el expediente con los datos reservados lo ven quien validó y un cargo de la línea y el ramal", async () => {
+    for (const usuario of [
+      { ...caso.jefe, cargos: [] },
+      usuarioDe(EMPRESA, "u-vde-via-reservados", [{ cargo: JEFE_DE_VIA, linea: "belgrano", ramal: "c3" }]),
+    ]) {
+      const { contenido, auditado } = await enElExpedienteConReservados(usuario);
+      expect(JSON.parse(contenido)).toEqual([expect.objectContaining({ fundamento: FUNDAMENTO })]);
+      expect(auditado).not.toHaveProperty("fundamentosReservados");
+    }
   });
 
   it("REQ-SUC-006: no lo ve un subcontratista con el suceso en su alcance, ni aunque su token traiga un cargo", async () => {

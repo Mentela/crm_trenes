@@ -5,7 +5,8 @@
 // persona (el conductor, un herido, un vecino). La migración no los marca `reservado` porque son del trabajo diario,
 // así que la exportación de @crm/db los deja pasar: sin el rol `datos_reservados`, la exportación general los reemplaza
 // por «[reservado]» (el nulo queda nulo: no había texto). En el expediente para una autoridad salen completos: ya exige
-// autoridad y motivo y queda auditado.
+// autoridad y motivo y queda auditado. La excepción es el fundamento de la validación de un envío (contrato 24.3.1,
+// T1-358): sale solo si quien exporta lo puede ver (`veElFundamento`), aunque tenga el rol `datos_reservados`.
 //
 // Huellas de textos reservados (decidido por delegación, `plan/decisiones.md`, 2026-12-01; T1-189): la huella SHA-256
 // de un texto de plantilla con un nombre adentro se recupera probando candidatos (el texto del hecho relevante sale del
@@ -83,15 +84,25 @@ function leerCsv(contenido: string): Campo[][] {
 
 /**
  * El archivo de una tabla con cada valor de `columnas` reemplazado por «[reservado]», en el mismo formato y orden en
- * que lo escribió la exportación de @crm/db (su huella se recalcula después).
+ * que lo escribió la exportación de @crm/db (su huella se recalcula después). Con `soloIds`, solo en las filas con ese
+ * `id`; las demás quedan como están.
  */
-export function reservarTextosLibres(contenido: string, formato: "csv" | "json", columnas: readonly string[]): string {
+export function reservarTextosLibres(
+  contenido: string,
+  formato: "csv" | "json",
+  columnas: readonly string[],
+  soloIds?: ReadonlySet<string>,
+): string {
+  const seReserva = (id: string | null | undefined) => !soloIds || soloIds.has(id ?? "");
   if (formato === "json") {
     const filas = JSON.parse(contenido) as Record<string, string | null>[];
     if (filas.length === 0) return contenido;
     const reservadas = filas.map((fila) =>
       Object.fromEntries(
-        Object.entries(fila).map(([c, v]) => [c, columnas.includes(c) && v !== null ? MARCA_DE_RESERVADO : v]),
+        Object.entries(fila).map(([c, v]) => [
+          c,
+          columnas.includes(c) && v !== null && seReserva(fila.id) ? MARCA_DE_RESERVADO : v,
+        ]),
       ),
     );
     return `[${reservadas.map((f, i) => `${i === 0 ? "\n" : ",\n"}${JSON.stringify(f)}`).join("")}\n]\n`;
@@ -100,9 +111,16 @@ export function reservarTextosLibres(contenido: string, formato: "csv" | "json",
   if (!encabezado) return contenido;
   const indices = encabezado.flatMap((campo, i) => (columnas.includes(campo.crudo) ? [i] : []));
   if (indices.length === 0) return contenido;
+  const columnaDelId = encabezado.findIndex((campo) => campo.crudo === "id");
+  if (soloIds && columnaDelId < 0) throw new Error("La tabla no tiene la columna id: no se sabe qué filas reservar");
+  const idDe = (fila: Campo[]) => fila[columnaDelId]?.crudo.replace(/^"|"$/g, "");
   const linea = (fila: Campo[]) => fila.map((c) => c.crudo).join(",");
   const reservadas = filas.map((fila) =>
-    fila.map((campo, i) => (indices.includes(i) && !campo.nulo ? { crudo: MARCA_DE_RESERVADO, nulo: false } : campo)),
+    seReserva(idDe(fila))
+      ? fila.map((campo, i) =>
+          indices.includes(i) && !campo.nulo ? { crudo: MARCA_DE_RESERVADO, nulo: false } : campo,
+        )
+      : fila,
   );
   return [encabezado, ...reservadas].map((f) => `${linea(f)}\n`).join("");
 }
