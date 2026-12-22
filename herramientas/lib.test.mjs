@@ -374,6 +374,39 @@ describe("evaluación de una PR antes de integrarla", () => {
       expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
   });
 
+  it("la sección no vale si no es seguro que se vea al mostrar el Markdown", () => {
+    for (const texto of [
+      // Un <details> o un comentario que parecen código y no lo son.
+      `Ver \\\`<details>\\\` acá.\n${NOTA}`,
+      `Usa \` una\ncosa \` <details> \` otra\n${NOTA}`,
+      `<https://x.ar/\`> <details> \`\n${NOTA}`,
+      `Ver \\\`<!--\\\` acá.\n${NOTA}`,
+      // Un comentario que termina, o no empieza, donde parece.
+      `<!-->\n\n<details>\n\n-->\n${NOTA}`,
+      `\\<!--\n\n<details>\n\n-->\n${NOTA}`,
+      `<!-- a --> <details>\n${NOTA}`,
+      // Un retorno de carro suelto es un fin de línea en Markdown.
+      `Texto\r\`\`\`\r\n${NOTA}`,
+      // Una cerca que termina con su lista o su cita: la siguiente abre otro bloque.
+      `- a\n  \`\`\`\n  x\n\nPárrafo.\n\n\`\`\`\n${NOTA}`,
+      `- a\n  ~~~\n  x\n\nPárrafo.\n\n~~~\n${NOTA}`,
+      `- \`\`\`\n  x\n  \`\`\`\n\n\`\`\`\n${NOTA}`,
+      `1. \`\`\`\n   x\n   \`\`\`\n\n\`\`\`\n${NOTA}`,
+      `- a\n    \`\`\`\n  \`\`\`\n  <details>\n  \`\`\`\n${NOTA}`,
+      `Texto\n    ~~~\n    <details>\n    ~~~\n${NOTA}`,
+      `  \`\`\`\nx\n  \`\`\`\n\n\`\`\`\n${NOTA}`,
+    ])
+      expect(faltaEnRevisionFinal(texto).join(), JSON.stringify(texto.replace(NOTA, ""))).toMatch(
+        /la sección «Para la revisión final»/,
+      );
+    for (const texto of [
+      `- a\n  \`\`\`js\n  <details>\n\n    x\n  \`\`\`\n${NOTA}`,
+      `Un \\\` suelto y un \` sin pareja.\n${NOTA}`,
+      `${NOTA}\n## Notas\n\n- \`\`\`\n  x\n`,
+    ])
+      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+  });
+
   it("acepta una nota completa aunque la tarea hable de comentarios o de código, o un campo siga abajo", () => {
     for (const texto of [
       `Se quitan los \`<!--\` del html.\n${NOTA}`,
@@ -429,6 +462,21 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(evaluarPR(pr(), db, { ...textos, hayRevisionFinal: false }).integrable, "común").toBe(true);
   });
 
+  // Los temas de plan/revision-final.md, con su número: así se escribe el campo «Tema».
+  const TEMAS_DEL_REGISTRO = [
+    "1. Actas, inventario inicial y escudo del 9.6.7",
+    "2. Plazos y comunicaciones a la CNRT, el Concedente y la AC",
+    "3. Datos personales y reservados",
+    "4. Quién firma y con qué cargo",
+    "5. STC y sistema de tráfico",
+    "6. Auditoría encadenada y anclas",
+    "7. Exportación completa",
+    "8. Identidad y permisos de la base",
+    "9. Evidencias que no se pueden borrar",
+    "10. Límites de uso",
+    "11. Asserts cambiados en tests existentes",
+  ];
+
   it("los campos de la nota tienen contenido, no un relleno", () => {
     const relleno = [
       ".",
@@ -461,6 +509,12 @@ describe("evaluación de una PR antes de integrarla", () => {
       "No corresponde",
       "Se completa más adelante",
       "No aplica",
+      "sin completar todavía",
+      "completar cuando corresponda",
+      "[](https://ejemplo.com/aaaaaa)",
+      "![](https://aaaa.com/bbbbbb)",
+      "[][una referencia larga]",
+      "https://ejemplo.com/aaaaaa",
     );
     for (const campo of ["Tema", "Prioridad", "Qué cambió", "Por qué es sensible", "Qué mirar", "Si está mal"]) {
       const linea = new RegExp(`^- \\*\\*${campo}:\\*\\*.*$`, "m");
@@ -469,7 +523,12 @@ describe("evaluación de una PR antes de integrarla", () => {
           campo,
         ]);
     }
-    for (const tema of ["10. Límites de uso", "5. STC y sistema de tráfico", "quién aprueba y decide en el proyecto"])
+    for (const tema of [
+      ...TEMAS_DEL_REGISTRO,
+      "7) Exportación completa",
+      "quién aprueba y decide en el proyecto",
+      "ver [los plazos con multa](https://x.ar)",
+    ])
       expect(faltaEnRevisionFinal(NOTA.replace("plazos con multa", tema)), tema).toEqual([]);
   });
 
@@ -714,6 +773,18 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(decidir({ base: reemplaza(BASE), cabeza: reemplaza(ACEPTADA) }).requiereHumano.join()).toMatch(
           /reemplaza/,
         );
+        for (const frase of [
+          "Reem\u200bplaza al ADR 0007.",
+          "Reem**plaza** al ADR 0007.",
+          "En reemplazo del ADR 0007.",
+          "Se reemplace el ADR 0007.",
+          "Sustituye al ADR 0007.",
+          "Deja sin\nefecto el ADR 0007.",
+          "Deroga el ADR 0007.",
+        ]) {
+          const con = (t) => t.replace("Texto.", frase);
+          expect(decidir({ base: con(BASE), cabeza: con(ACEPTADA) }).requiereHumano.join(), frase).toMatch(/reemplaza/);
+        }
         const enCabeza = BASE.replace("Propuesta", "Aceptada. Reemplaza al 0006");
         expect(decidir({ cabeza: enCabeza }).requiereHumano.join()).toMatch(/reemplaza/);
       });
@@ -801,6 +872,19 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(agrega("T1-249", ruta).requiereHumano.join(), ruta).toMatch(/nombre del archivo/);
     });
 
+    it("en plan/tareas solo hay tareas y el README: nada en subcarpetas ni con otro nombre", () => {
+      const cabeza = fm({ id: "T1-901" });
+      for (const ruta of [
+        "plan/tareas/T1-901-x/nota.md",
+        "plan/tareas/T1-901-x/T1-901-y.md",
+        "plan/tareas/T2-54-x/nota.md",
+        "plan/tareas/nota.md",
+        "plan/tareas/readme.md",
+      ])
+        for (const texto of [cabeza, "Una nota."])
+          expect(evaluarPlan([A(ruta)], { plan: { [ruta]: { cabeza: texto } } }).integrable, ruta).toBe(false);
+    });
+
     it("otra tarea no se reabre ni cambia de id", () => {
       const otra = "plan/tareas/T1-91-x.md";
       const cambia = (antes, despues) =>
@@ -866,6 +950,8 @@ describe("evaluación de una PR antes de integrarla", () => {
     expect(archivosDeTarea(rutas, "T1-24")).toEqual(["plan/tareas/T1-24-a.md"]);
     expect(archivosDeTarea(rutas, "T1-248")).toHaveLength(2);
     expect(archivosDeTarea(rutas, "T1-2")).toEqual([]);
+    expect(archivosDeTarea(["plan/tareas/t1-24-A.md"], "T1-24"), "el mismo archivo en Windows").toHaveLength(1);
+    expect(archivosDeTarea(["plan/tareas/T1-24-x/nota.md", "plan/tareas/T1-24-x.txt"], "T1-24")).toEqual([]);
   });
 
   describe("la tarea de una PR de plan nace en su propia PR", () => {
@@ -896,6 +982,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       ]) {
         expect(tareaDePlanNueva(nace(extra), archivo, "T1-90"), JSON.stringify(extra)).toBeNull();
       }
+      expect(tareaDePlanNueva(nace(), "plan/tareas/T1-90-x/nota.md", "T1-90"), "en una subcarpeta").toBeNull();
       expect(tareaDePlanNueva(undefined, archivo, "T1-90")).toBeNull();
       expect(tareaDePlanNueva("sin frontmatter", archivo, "T1-90")).toBeNull();
     });

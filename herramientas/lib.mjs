@@ -414,6 +414,8 @@ export const SIEMPRE_SENSIBLE = [
 
 /** Lo que toca una PR de plan, además de los archivos de tareas y los ADR. */
 const MODULO_DE_PLAN = "plan/tareas";
+/** El archivo de una tarea, con su id: directo en plan/tareas, no en una subcarpeta. */
+const RE_ARCHIVO_DE_TAREA = /^plan\/tareas\/(T\d+-\d{2,3})-[^/]+\.md$/;
 const REVISION_FINAL = "plan/revision-final.md";
 const REGISTROS_DE_PLAN = ["plan/decisiones.md", "plan/handoff-cierre.md", REVISION_FINAL];
 /** La regla del ciclo y el plan raíz: los cambia una persona, sea cual sea el módulo de la tarea. */
@@ -430,14 +432,20 @@ const SECCION_REVISION_FINAL = "Para la revisión final";
 const RELLENO = new Set(
   (
     "todo tbd fixme na pendiente pendientes por a completar definir confirmar ninguno ninguna nada " +
-    "no se corresponde aplica completa completará más adelante ahora luego después"
+    "no se corresponde corresponda aplica completará más adelante ahora luego después sin todavía cuando"
   ).split(" "),
 );
 const MINIMO_DE_LETRAS = 10;
-/** Un campo dice algo si tiene al menos dos palabras distintas y diez letras, sin contar el relleno ni entidades HTML. */
+/**
+ * Un campo dice algo si tiene al menos dos palabras distintas y diez letras, sin contar el relleno, las entidades HTML
+ * ni las direcciones: de un enlace o una imagen cuenta su texto.
+ */
 const tieneContenido = (valor) => {
-  const sinEntidades = valor.replace(/&#?\w+;/g, " ");
-  const palabras = new Set((sinEntidades.toLowerCase().match(/\p{L}+/gu) ?? []).filter((p) => !RELLENO.has(p)));
+  const aLaVista = valor
+    .replace(/&#?\w+;/g, " ")
+    .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
+    .replace(/https?:\/\/\S+/gi, " ");
+  const palabras = new Set((aLaVista.toLowerCase().match(/\p{L}+/gu) ?? []).filter((p) => !RELLENO.has(p)));
   return palabras.size >= 2 && [...palabras].join("").length >= MINIMO_DE_LETRAS;
 };
 const CAMPOS_REVISION_FINAL = {
@@ -456,59 +464,71 @@ const textoLegible = (texto) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** Las líneas de un Markdown que se ven como texto: sin bloques de código ni comentarios HTML. */
+/** Una línea que abre o cierra un bloque de código, también dentro de una lista o de una cita. */
+const RE_CERCA = /^((?:[\s>]|[-+*]\s|\d+[.)]\s)*)(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+/** Un comentario HTML que ocupa líneas enteras y no puede tapar otra cosa: adentro no hay etiquetas ni código. */
+const RE_COMENTARIO = /^<!--(?!-?>)(?:(?!-->)[^<`~])*-->[ \t]*$/gm;
+
+/**
+ * Las líneas de un Markdown que se ven como texto: sin bloques de código ni comentarios. No es un parser: `dudosa` es
+ * la primera línea desde la que no es seguro qué queda adentro de un bloque (una cerca dentro del marcador de una lista
+ * o de una cita, con cuatro espacios o más, o que no cierra con su misma forma). Ahí se frena en vez de adivinar.
+ */
 function lineasVisibles(texto) {
   const visibles = [];
   let cerca = null;
-  let enComentario = false;
-  for (const linea of texto.split(/\r?\n/)) {
-    if (cerca) {
-      const cierre = linea.match(/^ {0,3}(`{3,}|~{3,})\s*$/)?.[1];
-      if (cierre?.[0] === cerca[0] && cierre.length >= cerca.length) cerca = null;
+  let dudosa = Number.POSITIVE_INFINITY;
+  for (const linea of texto.replace(RE_COMENTARIO, "").split(/\r?\n/)) {
+    const [, margen, marca, resto] = linea.match(RE_CERCA) ?? [];
+    if (!cerca) {
+      if (marca && !/^ {0,3}$/.test(margen)) dudosa = Math.min(dudosa, visibles.length);
+      if (marca) cerca = { margen, marca };
+      else visibles.push(linea);
       continue;
     }
-    cerca = enComentario ? null : (linea.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? null);
-    if (cerca) continue;
-    let visible = "";
-    let resto = linea;
-    while (resto) {
-      if (enComentario) {
-        const fin = resto.indexOf("-->");
-        if (fin < 0) break;
-        enComentario = false;
-        resto = resto.slice(fin + 3);
-      }
-      // Un "<!--" entre backticks es texto.
-      const inicio = [...resto.matchAll(/(`+)(?!`).*?(?<!`)\1(?!`)|<!--/g)].find((m) => m[0] === "<!--")?.index;
-      visible += resto.slice(0, inicio ?? resto.length);
-      if (inicio === undefined) break;
-      enComentario = true;
-      resto = resto.slice(inicio + 4);
-    }
-    visibles.push(visible);
+    const cierra = marca?.[0] === cerca.marca[0] && marca.length >= cerca.marca.length && !resto.trim();
+    // Una línea con menos sangría que la cerca termina la lista que la contiene, y con ella el bloque.
+    const seSale = linea.trim() !== "" && !linea.startsWith(cerca.margen);
+    if (seSale || (cierra && margen !== cerca.margen)) dudosa = Math.min(dudosa, visibles.length);
+    if (cierra) cerca = null;
   }
-  return visibles;
+  return { visibles, dudosa };
+}
+
+/** Dónde está la sección «Para la revisión final» entre las líneas visibles, o null si no está a la vista. */
+function ubicarRevisionFinal(lineas) {
+  const inicio = lineas.findIndex((l) => l.trimEnd() === `## ${SECCION_REVISION_FINAL}`);
+  if (inicio < 0) return null;
+  const fin = lineas.findIndex((l, i) => i > inicio && /^#{1,2}\s/.test(l));
+  return { inicio, fin: fin < 0 ? lineas.length : fin };
 }
 
 /** Las líneas de la sección «Para la revisión final», o null si no está a la vista. */
 function seccionRevisionFinal(texto = "") {
-  const lineas = lineasVisibles(texto);
-  const inicio = lineas.findIndex((l) => l.trimEnd() === `## ${SECCION_REVISION_FINAL}`);
-  if (inicio < 0) return null;
-  const fin = lineas.findIndex((l, i) => i > inicio && /^#{1,2}\s/.test(l));
-  return lineas.slice(inicio, fin < 0 ? undefined : fin);
+  const { visibles } = lineasVisibles(texto);
+  const lugar = ubicarRevisionFinal(visibles);
+  return lugar && visibles.slice(lugar.inicio, lugar.fin);
 }
 
 /** Una etiqueta (<details>), una instrucción (<?) o una declaración (<!). «< 24 h» y <https://…> no lo son. */
 const RE_HTML = /<(?:[?!]|\/?[a-z][a-z0-9-]*(?=[\s/>]|$))/i;
 
-/** Hay HTML crudo, fuera del código, antes o dentro de la sección: podría ocultarla. */
-function hayHtmlHastaLaRevisionFinal(texto) {
-  const lineas = lineasVisibles(texto);
-  const inicio = lineas.findIndex((l) => l.trimEnd() === `## ${SECCION_REVISION_FINAL}`);
-  return lineas
-    .slice(0, inicio + seccionRevisionFinal(texto).length)
-    .some((l) => RE_HTML.test(l.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "")));
+const sinCodigo = (linea) => linea.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "");
+/** No es seguro qué queda entre backticks: uno escapado, uno sin pareja en su línea o uno dentro de un <enlace>. */
+const codigoDudoso = (linea) => /\\`|<[a-z][^\s<>`]*`/i.test(linea) || sinCodigo(linea).includes("`");
+
+/** Por qué la sección podría no verse al mostrar el Markdown, mirando hasta donde termina; null si se ve. */
+function loQueTapaLaRevisionFinal(texto) {
+  if (/\r(?!\n)/.test(texto)) return "sin retornos de carro sueltos";
+  const { visibles, dudosa } = lineasVisibles(texto);
+  const { fin } = ubicarRevisionFinal(visibles);
+  if (dudosa <= fin)
+    return "sin bloques de código en listas o citas, o que no cierran con la misma sangría, antes ni adentro";
+  const lineas = visibles.slice(0, fin);
+  const comoSeLeen = lineas.some(codigoDudoso) ? lineas : lineas.map(sinCodigo);
+  return comoSeLeen.some((l) => RE_HTML.test(l))
+    ? "sin HTML antes ni adentro (o entre backticks, bien cerrados)"
+    : null;
 }
 
 /** La misma nota aunque cambien espacios, énfasis o caracteres invisibles. */
@@ -522,8 +542,8 @@ const mismaNota = (a, b) =>
 export function faltaEnRevisionFinal(texto, { siempreAlta = false } = {}) {
   const seccion = seccionRevisionFinal(texto);
   if (!seccion) return [`la sección «${SECCION_REVISION_FINAL}»`];
-  if (hayHtmlHastaLaRevisionFinal(texto))
-    return [`la sección «${SECCION_REVISION_FINAL}» a la vista: sin HTML antes ni adentro (o entre backticks)`];
+  const tapa = loQueTapaLaRevisionFinal(texto);
+  if (tapa) return [`la sección «${SECCION_REVISION_FINAL}» a la vista: ${tapa}`];
   const campos = siempreAlta
     ? { ...CAMPOS_REVISION_FINAL, Prioridad: (v) => /^alta\b/i.test(v) }
     : CAMPOS_REVISION_FINAL;
@@ -597,12 +617,16 @@ export function cambiosDeRevisionFinal(base = "", cabeza = "") {
 export function tareaDePlanNueva(texto, archivo, id) {
   try {
     const t = parsearTarea(texto ?? "", archivo);
+    if (archivo.match(RE_ARCHIVO_DE_TAREA)?.[1] !== id) return null;
     const valida = t.id === id && t.modulo === MODULO_DE_PLAN && t.requiere_humano && t.estado === "hecha";
     return valida && t.requisitos.length === 0 ? t : null;
   } catch {
     return null;
   }
 }
+
+/** Cómo dice un ADR que pisa a otro. */
+const RE_REEMPLAZA = /reempla[zc]|sustitu|sin efecto|derog/i;
 
 const estadoDeADR = (texto) => texto?.match(/^Estado:\s*(\p{L}+)/mu)?.[1];
 
@@ -612,7 +636,7 @@ function frenosParaDecidirADR(ruta, { base, cabeza } = {}) {
     return [`modifica el ADR ${ruta}`];
   const motivos = [];
   if (ADR_SIN_DELEGAR.test(ruta)) motivos.push(`decide ${ruta}, que está fuera de la delegación`);
-  if (/reemplaza/i.test(base + cabeza)) motivos.push(`decide ${ruta}, que dice que reemplaza a otro`);
+  if (RE_REEMPLAZA.test(textoLegible(base + cabeza))) motivos.push(`decide ${ruta}, que dice que reemplaza a otro`);
   const sinEstado = (texto) => texto.replace(/^Estado:.*$/m, "Estado:");
   if (sinEstado(base) !== sinEstado(cabeza)) motivos.push(`cambia en ${ruta} algo más que la línea «Estado:»`);
   return motivos;
@@ -637,8 +661,9 @@ const leerTarea = (texto) => {
   }
 };
 
-/** Los archivos de una tarea entre estas rutas: tiene que haber uno solo. */
-export const archivosDeTarea = (rutas, id) => rutas.filter((r) => min(r).startsWith(min(`${MODULO_DE_PLAN}/${id}-`)));
+/** Los archivos de una tarea entre estas rutas, sin distinguir mayúsculas (Windows): tiene que haber uno solo. */
+export const archivosDeTarea = (rutas, id) =>
+  rutas.filter((r) => new RegExp(RE_ARCHIVO_DE_TAREA, "i").exec(r)?.[1].toUpperCase() === id);
 
 /** Por qué una PR de plan no puede agregar esta tarea; [] si puede. `otras`: las demás rutas, de desarrollo y de la PR. */
 function frenosEnTareaNueva(ruta, texto, otras, modulos) {
@@ -647,7 +672,7 @@ function frenosEnTareaNueva(ruta, texto, otras, modulos) {
   const motivos = [];
   if (!modulos?.has(nueva.modulo))
     motivos.push(`agrega ${ruta} con un módulo que el plan no conoce: "${nueva.modulo}"`);
-  if (ruta.match(/^plan\/tareas\/(T\d+-\d{2,3})-[^/]+\.md$/)?.[1] !== nueva.id)
+  if (ruta.match(RE_ARCHIVO_DE_TAREA)?.[1] !== nueva.id)
     motivos.push(`agrega ${ruta} con un id que no es el del nombre del archivo: "${nueva.id}"`);
   const repetidas = archivosDeTarea(otras, nueva.id);
   if (repetidas.length) motivos.push(`agrega ${ruta} con un id que ya usa ${repetidas.join(", ")}`);
@@ -977,9 +1002,9 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   // columna «Revisado» los decide una persona: si no, el control se podría desarmar en dos pasos.
   const registros = rutas.filter((r) => REGISTROS_DE_PLAN.includes(min(r)));
   if (registros.length && !esDePlan) humano.push(`toca registros del plan: ${registros.join(", ")}`);
-  // plan/tareas/README.md no es una tarea.
+  // En plan/tareas todo es una tarea, salvo el README: otro archivo, o uno en una subcarpeta, no se podría controlar.
   const enTareas = rutas.filter((r) => min(r).startsWith(`${MODULO_DE_PLAN}/`));
-  const otrasTareas = enTareas.filter((r) => r !== tarea.archivo && /\/t\d+-[^/]*$/i.test(r));
+  const otrasTareas = enTareas.filter((r) => r !== tarea.archivo && r !== `${MODULO_DE_PLAN}/README.md`);
   const raros = pr.archivos.filter(
     (a) =>
       [...registros, ...enTareas, tarea.archivo].includes(a.ruta) &&
