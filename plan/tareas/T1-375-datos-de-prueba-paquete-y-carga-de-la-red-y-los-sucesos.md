@@ -6,7 +6,7 @@ modulo: apps/datos-de-prueba
 estado: lista
 depende: []
 requisitos: []
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -23,6 +23,7 @@ Pedido de Lorenzo, 2026-12-22: los datos reales van a venir de la operación de 
   - la base tiene la marca `entorno=pruebas`. La marca se guarda en un esquema propio del paquete y se crea solo si **ningún** módulo tiene datos. Una base con `entorno=produccion`, o con cualquier dato y sin marca, se rechaza;
   - el almacén S3 y Keycloak están en loopback, y el STC es el simulador.
   Un test por cada caso, incluidos «maestros cargados sin sucesos» y «túnel a localhost sin `NODE_ENV`».
+- **Qué cuenta como dato:** toda fila que no esté en una base recién migrada. Las migraciones ya siembran algunas (la cabeza de la auditoría, los aspectos de ambiente, el cursor de sucesos, pg-boss), y esas no cuentan. Se comprueba migrando una base vacía y comparándola con la de destino, tabla por tabla y en **todos** los esquemas; un test lo prueba. Una tabla que la comparación no conoce hace que se niegue.
 - **Con la credencial de la aplicación.** Se conecta con el rol `crm_app` (test sobre `current_user`); solo la marca y las migraciones usan otra. La identidad sale de tokens del realm de desarrollo o del verificador de pruebas que ya existe: no se crea otro modo de autenticación. Quien registra y quien aprueba son usuarios distintos.
 - **Fuera de producción.** `apps/api` y `apps/worker` no dependen de `@crm/datos-de-prueba`, y el paquete no entra en la imagen de producción. Un test mira los `package.json`.
 - **Repetible:** la misma semilla da los mismos datos. Correrlo dos veces no duplica nada. Las fechas son relativas a una fecha de referencia que se puede pasar, para que siempre haya relojes corriendo, por vencer y vencidos.
@@ -40,6 +41,7 @@ Pedido de Lorenzo, 2026-12-22: los datos reales van a venir de la operación de 
 
 ## Notas
 
+- **Sensible** (sesión de revisión, 2026-12-22): escribe en la auditoría encadenada y en un almacén COMPLIANCE, usa identidad, y sus controles protegen producción. Necesita «apta» y la sección «Para la revisión final».
 - Los usuarios son los del realm de desarrollo (`plataforma/identidad/keycloak/realm-crm.json`), para que quien entra a la web vea lo cargado. Si falta un usuario para un rol, se anota acá y se abre una tarea de `plataforma/identidad`; no se agrega en esta.
 - Los PDF van al MinIO local, donde quedan retenidos. No apuntar nunca a un almacén que no sea local.
 - No se agrega un comando al `package.json` de la raíz: es un archivo de control.
