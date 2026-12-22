@@ -4,7 +4,7 @@ titulo: Sucesos: plantillas versionadas del parte diario y del registro semestra
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-37, T1-38, T1-39, T1-40, T1-142, T1-145]
+depende: [T1-37, T1-38, T1-39, T1-40, T1-142, T1-145, T1-349]
 requisitos: [REQ-SUC-014, REQ-SUC-015, REQ-SUC-018]
 requiere_humano: true
 ---
@@ -35,4 +35,5 @@ Emitir el parte diario y el registro semestral con plantillas versionadas de `@c
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por T1-139 (revisión de la PR #162): depende de T1-142 (contenido del parte sin tope, fila del registro al corte, plazo de remisión) y de T1-145 (el worker corre la alerta del día sin parte y el reloj de remisión), para que el cierre de REQ-SUC-014 y REQ-SUC-018 quede en la última tarea.
+- Ajustada por [T1-371](T1-371-plan-seguimientos-de-la-391-la-404-y-la-tanda-10.md) (2026-12-22): depende de [T1-349](T1-349-sucesos-el-cursor-del-parte-diario-respeta-el-alcance-y-no-depende-de-la-fila-actual.md). El parte que se envía a la CNRT se arma sobre el parte paginado, y hoy su cursor puede repetir u omitir un suceso y revelar uno fuera del alcance (revisión de la PR #364).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).

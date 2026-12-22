@@ -20,6 +20,15 @@ Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-huma
 
 **Lección de proceso (2026-12-18): las tareas nuevas van primero por PR de plan.** `herramientas/pr.mjs --integrar` exige que el archivo de la tarea exista ya en `origin/desarrollo`. Una tarea creada en su misma PR (T1-353 en la #383, T1-354 en la #386) no se puede integrar con `pr.mjs`: la integra una persona. Por eso toda tarea nueva se carga antes en una PR de plan y su implementación va en otra.
 
+**Quién decide y quién aprueba (Lorenzo, 2026-12-22).** Rige desde que se integran la #407 y la #408.
+
+- **Dudas del dominio:** las resuelve la sesión de revisión y contesta con la cita. Busca primero en los pliegos (`docs/fuentes/`), después en la normativa argentina vigente (InfoLEG, Boletín Oficial) y por último en línea. La sesión del orquestador la registra acá. «Validar con el asesor» queda para lo que no resuelven ni el pliego ni la norma. (Transmitido por la sesión de revisión.)
+- **PR sensibles:** el visto bueno de la sesión de revisión sobre el commit exacto reemplaza la aprobación de Lorenzo. (Transmitido por la sesión de revisión.)
+- **Migración de datos reales:** también la aprueba la sesión de revisión, con respaldo verificado y prueba en seco sobre una copia. (Confirmado por Lorenzo.)
+- **Siguen siendo de Lorenzo:** los archivos de control, `master`, las credenciales y producción.
+
+**Los datos reales van a venir de la operación de los trenes (Lorenzo, 2026-12-22).** Todo el entorno inicial es de testing y el CRM trabaja solo con datos de prueba, realistas, inventados y sin valor productivo. Producción arranca con una base nueva, con datos iniciales reales si los hay o vacía si no; nada del entorno de testing pasa a producción (`handoff-cierre.md`, sección d). Tareas: [T1-375](tareas/T1-375-datos-de-prueba-paquete-y-carga-de-la-red-y-los-sucesos.md) y [T1-376](tareas/T1-376-datos-de-prueba-bienes-ambiente-acceso-peaje-trafico-y-stc.md).
+
 ## Decisiones tomadas
 
 | Fecha | Tema | Decisión | Fundamento | Dónde |
