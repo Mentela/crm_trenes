@@ -9,10 +9,10 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | Nivel | Qué entra | Qué pasa |
 | --- | --- | --- |
 | **Común** | Todo lo que no está en las otras dos filas | Se revisa y se integra |
-| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra **y se anota** para la revisión final |
-| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0006 y 0007; una PR que se sale de su módulo; datos reales, su migración y credenciales; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
+| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; permisos de la base en cualquier módulo (GRANT o REVOKE, roles, owners, `SET ROLE`, funciones `SECURITY DEFINER`, RLS, triggers de inmutabilidad o de auditoría; ADR 0011 y 0018); configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra **y se anota** para la revisión final |
+| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0006 y 0007; una PR que se sale de su módulo; datos reales, su migración y credenciales; migraciones destructivas sobre tablas con datos (`DROP` o `TRUNCATE`, `DELETE` o `UPDATE` masivo, cambio de tipo con pérdida); una PR de plan que saque `requiere_humano: true` de otra tarea, o que en `plan/revision-final.md` borre o cambie filas existentes o complete «Revisado»; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
 
-- **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. Lo que frena no depende de la marca: lo decide lo que toca la PR.
+- **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. La marca no alcanza sola, porque la escribe un agente: STC (`modulos/stc/`), boletines de vía (el módulo que los tenga), identidad, auditoría y archivos son sensibles por lo que toca la PR aunque la tarea no tenga la marca, y los permisos de la base, por el contenido de la migración. Lo que frena no depende de la marca: lo decide lo que toca la PR.
 - **No se contagia.** Una tarea no es sensible solo porque depende de una que lo es. La dependencia ya está integrada y anotada; se mira lo que toca la tarea nueva. Reemplaza la instrucción 9 de T0-30.
 - **Ante la duda, sensible.** Anotar cuesta un párrafo.
 
@@ -38,7 +38,7 @@ Quien implementa agrega esta sección a su archivo de tarea, en la misma PR. Va 
 - **Si está mal:** se cambia el cargo en `validarQuienFirma`; lo ya aprobado queda en el historial.
 ```
 
-- **Prioridad alta:** si está mal, hay multa, pérdida de un derecho, datos personales expuestos o riesgo en la operación. **Media:** lo demás.
+- **Prioridad alta:** si está mal, hay multa, pérdida de un derecho, datos personales expuestos o riesgo en la operación. STC, boletines de vía, comunicaciones a la autoridad, lo que tiene efecto legal y los permisos de la base van **siempre** en alta, elija lo que elija quien implementa. **Media:** lo demás.
 - **Qué mirar** es una pregunta que se contesta sin leer el código.
 - Los revisores controlan que la sección esté y diga la verdad. Sin ella, una PR sensible no se integra.
 
@@ -53,12 +53,22 @@ La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../
 
 ### Vigencia
 
-Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **Rige desde que se integra T1-374, que lo aplica en los controles.** Hasta entonces, las PR sensibles las integra Lorenzo.
+Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **No rige todavía.** Rige cuando estén hechos los dos cambios de control de la tabla: T1-374 integrada en `desarrollo` (hoy es solo la rama `tarea/T1-374`, con su tarea en esa rama) y el cambio de `CLAUDE.md`, que hace Lorenzo. Hasta entonces, las PR sensibles las integra Lorenzo y valen `herramientas/lib.mjs` y `CLAUDE.md` como están.
 
-- `herramientas/pr.mjs` comprueba que una PR sensible traiga la sección con sus campos, le pone la etiqueta `sensible` y la integra. La etiqueta `requiere-humano` queda para lo que frena.
-- Una PR de plan puede traer su propia tarea nueva y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md`. Las demás tareas tienen que existir antes en `desarrollo`.
-- El script no ve datos reales, credenciales ni asserts cambiados, ni si lo anotado es verdad: eso lo controlan los revisores.
-- En `plan/revision-final.md`, la columna «Revisado» la completa solo una persona.
+| Archivo de control | Qué cambia | Quién |
+| --- | --- | --- |
+| `herramientas/lib.mjs` (`evaluarPR`) | `requiere_humano` (hoy `humano.push`) y las rutas de `SIEMPRE_HUMANO` (identidad, auditoría, archivos) pasan de pedir una persona a **sensible**; una PR sensible se integra solo si su tarea trae la sección «Para la revisión final» completa; una PR de plan puede traer su propia tarea y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md` | T1-374 (rama `tarea/T1-374`, la integra Lorenzo) |
+| `herramientas/pr.mjs` | Le pone la etiqueta `sensible` a lo que integra por esa vía; `requiere-humano` queda para lo que frena | T1-374 |
+| `CLAUDE.md`, «Reglas de la casa», línea que empieza con «**Nunca** pushear a `master`» | Hoy dice que STC, boletines de vía, migración de datos reales y textos con efecto legal los aprueba una persona. Pasa a: la etiqueta `requiere-humano` queda para archivos de control, datos reales y hallazgos graves sin resolver; lo sensible (STC, boletines de vía, datos personales, efecto legal, identidad, auditoría) se integra revisado y anotado, y una persona lo revisa antes de `master`. El texto exacto está en las Notas de la tarea T1-374 | Lorenzo (el gancho del plugin no deja que un agente lo edite) |
+
+Lo que T1-374 todavía no aplica y la regla pide. Hasta que esté en `lib.mjs`, lo controlan los revisores y, si dudan, la PR frena:
+
+- sensible por ruta para `modulos/stc/` y el módulo de boletines de vía (hoy `SIEMPRE_SENSIBLE` solo lista identidad, auditoría y archivos);
+- prioridad alta obligatoria para STC, boletines de vía, efecto legal y permisos de la base (hoy acepta `alta` o `media`);
+- frenar una PR de plan que saque `requiere_humano: true` de otra tarea, o que en `plan/revision-final.md` borre o cambie filas existentes o escriba en «Revisado» (hoy solo impide borrar el archivo);
+- detectar en los `.sql` de migración los permisos de la base (sensible) y lo destructivo (frena).
+
+El script no ve datos reales, credenciales ni asserts cambiados, ni si lo anotado es verdad: eso lo controlan los revisores. En `plan/revision-final.md`, la columna «Revisado» la completa solo una persona.
 
 ## Piezas
 
@@ -97,18 +107,18 @@ flowchart LR
 3. **Evaluar.** `herramientas/pr.mjs` corre desde un worktree en `origin/desarrollo` (se niega si su propio código no es el de `desarrollo`). Trae el commit exacto de la PR, arma la lista de archivos con `git diff --no-renames` (un renombre es borrado + alta, sin límite de cantidad), lee la tarea desde `origin/desarrollo` y decide con `evaluarPR()`:
    - **bloquea** si la PR no apunta a `desarrollo`, la rama no es `tarea/<id>`, viene de un fork o borra su tarea;
    - **pide una persona** (comparando rutas sin distinguir mayúsculas) si:
-     - la PR tiene la etiqueta `requiere-humano`;
+     - la tarea es `requiere_humano` o la PR tiene la etiqueta (desde T1-374, solo la etiqueta: la marca pasa a sensible);
      - toca archivos de control: en la raíz `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`, `.mcp.json`; en cualquier carpeta `CLAUDE*.md`, `AGENTS*.md`, `.claude/`, `.mcp.json`, configs de Biome o Vitest;
-     - toca carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
+     - toca identidad, auditoría o archivos (desde T1-374 pasan a sensible), carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
      - cambia en su tarea algo más que el estado, o la deja con un frontmatter inválido;
-     - modifica un ADR existente o agrega uno que no esté en `Propuesta` (una PR de plan sí puede decidir uno que seguía en `Propuesta`);
+     - modifica un ADR existente o agrega uno que no esté en `Propuesta` (desde T1-374, una PR de plan sí puede decidir uno que seguía en `Propuesta`);
      - en requisitos de otro módulo cambia algo más que el estado de los requisitos que la tarea lista;
      - borra líneas de `docs/arquitectura.md`;
      - en `pnpm-lock.yaml` (comparado parseado, base contra PR) cambia algo fuera del importer de su módulo, modifica entradas existentes o agrega una que no venga del registro de npm, o lo cambia sin el `package.json` del módulo;
      - un `package.json` de módulo (comparado parseado) tiene scripts que corren solos (`pre*`, `post*`, `install`, `prepare`), campos de resolución (`pnpm`, `overrides`…) o especificadores que no son semver ni `workspace:`;
      - algún parche no se puede leer como texto (binario, ausente, duplicado o con retornos de carro sueltos: el diff se parte por línea como git);
      - o se sale de su módulo;
-   - la marca **sensible** si la tarea es `requiere_humano` o toca identidad, auditoría o archivos, y **bloquea** si le falta algo de la sección «Para la revisión final»;
+   - **desde T1-374**, la marca **sensible** si la tarea es `requiere_humano` o toca identidad, auditoría o archivos, y **bloquea** si le falta algo de la sección «Para la revisión final»;
    - decide si hace falta el revisor de UI por los archivos tocados.
 4. **Revisar.** `revisor-codigo` y `revisor-seguridad` siempre; `revisor-ui` si hay pantallas. Revisan el **commit exacto** evaluado. Cada hallazgo crítico o alto lo confirma o refuta un segundo agente; si el validador no responde, el hallazgo queda confirmado. Si un revisor no responde, la PR no se integra. Lo medio y bajo queda como comentario en la PR. Una PR de tarea bloqueada (solo la tarea y ADR nuevos) no pasa por revisores, y `pr.mjs` lo comprueba.
 5. **Corregir.** Lo grave vuelve al implementador y se revisa una segunda vez. Si sigue habiendo graves, la PR queda para una persona.
@@ -163,6 +173,8 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 - Pasar a producción, los datos reales y las credenciales.
 - Los archivos de control.
 - Una PR con hallazgos graves que no se pudieron resolver.
+
+Hasta que rija la regla nueva (ver «Vigencia»), también las PR `requiere-humano`.
 
 Los ADR `Propuesta` los decide la sesión de revisión por delegación (2026-12-01) y quedan en la sección a del handoff para confirmar. Uno que cambie esta regla o los controles lo decide Lorenzo.
 
