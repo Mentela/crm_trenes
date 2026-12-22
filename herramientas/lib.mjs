@@ -478,13 +478,16 @@ const RE_COMENTARIO = /^<!--(?!-?>)(?:(?!-->)[^<`~])*-->[ \t]*$/gm;
 
 /** Una etiqueta (<details>), una instrucción (<?) o una declaración (<!). «< 24 h» y <https://…> no lo son. */
 const RE_HTML = /<(?:[?!]|\/?[a-z][a-z0-9-]*(?=[\s/>]|$))/i;
+/** Lo que, abierto antes de la nota, la puede tapar. Un marcador como <hora> o <id> no la tapa. */
+const RE_HTML_QUE_TAPA =
+  /<(?:[?!]|(?:details|dialog|div|iframe|math|noscript|pre|script|section|select|style|svg|table|template|textarea|title)(?=[\s/>]|$))/i;
 const sinCodigo = (linea) => linea.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "");
 /** No es seguro qué queda entre backticks: uno escapado, uno sin pareja en su línea o uno dentro de un <enlace>. */
 const codigoDudoso = (linea) => /\\`|<[a-z][^\s<>`]*`/i.test(linea) || sinCodigo(linea).includes("`");
 /** Hay HTML fuera del código en línea; si algún backtick es dudoso, cuenta todo. */
-const conHTML = (lineas) => {
+const conHTML = (lineas, html = RE_HTML) => {
   const dudoso = lineas.some(codigoDudoso);
-  return lineas.some((l) => RE_HTML.test(dudoso ? l : sinCodigo(l)));
+  return lineas.some((l) => html.test(dudoso ? l : sinCodigo(l)));
 };
 
 /** Las líneas fuera de los bloques de código; null si una cerca no cierra con su misma forma o no es seguro que cierre. */
@@ -533,7 +536,8 @@ export function faltaEnRevisionFinal(texto, { siempreAlta = false, temas = [] } 
   if (repetida) return mal("una sola vez en el archivo");
   const lineasAntes = fueraDeCercas(antes);
   if (!lineasAntes) return mal("antes hay un bloque de código que no cierra, o no es seguro que cierre");
-  if (conHTML(lineasAntes) || conHTML(nota)) return mal("sin HTML antes ni adentro (o entre backticks, bien cerrados)");
+  if (conHTML(lineasAntes, RE_HTML_QUE_TAPA) || conHTML(nota))
+    return mal("sin HTML antes ni adentro (o entre backticks, bien cerrados)");
   if (/\r/.test(antes) || nota.some((l) => RE_INVISIBLE.test(l))) return mal("sin caracteres invisibles o de control");
 
   const valores = new Map();
@@ -626,16 +630,25 @@ export function tareaDePlanNueva(texto, archivo, id) {
   }
 }
 
-const PISAR = "(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog)";
+const PISAR = "(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b)";
+const OTRO_ADR = "(?:(?:al|del|el|los|otros?) ADR|ADR[- ]?\\d+|0\\d{3})\\b";
 /** Cómo dice un ADR que pisa a otro: lo nombra o da su número. «Los reemplazos de rieles» no lo es. */
 const RE_REEMPLAZA = new RegExp(
-  `${PISAR}.{0,60}?\\b(?:(?:al|del|el|los|otros?) ADR|0\\d{3})\\b|\\b0\\d{3}\\b[^.]{0,60}?${PISAR}`,
+  `(?:${PISAR}.{0,60}?|en (?:lugar|vez) de[^.]{0,60}?)\\b${OTRO_ADR}|\\b(?:ADR[- ]?\\d+|0\\d{3})\\b[^.]{0,60}?${PISAR}`,
   "i",
 );
 /** Un ADR que habla de los controles: los archivos, las compuertas o quién revisa, integra o aprueba una PR. */
 const RE_CONTROLES =
-  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|\b(?:revisan?|integran?|aprueban?)\b[^.]{0,30}\bPRs?\b/i;
-const cambiaControles = (texto = "") => RE_CONTROLES.test(textoLegible(texto));
+  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md/i;
+const [REVISAR, UNA_PR] = ["(?:revis|integr|aprob|aprueb|merge)", "\\b(?:PRs?|pull requests?)\\b"];
+const RE_QUIEN_INTEGRA = new RegExp(`${REVISAR}[^.]{0,60}?${UNA_PR}|${UNA_PR}[^.]{0,60}?${REVISAR}`, "i");
+/** «Al integrar esta PR» o «la revisión de la PR #249» hablan de una PR puntual: no son una regla. */
+const cambiaControles = (texto = "") => {
+  const legible = textoLegible(texto);
+  return (
+    RE_CONTROLES.test(legible) || RE_QUIEN_INTEGRA.test(legible.replace(/\besta PR\b|\bPR (?:#\d+|de T\d+-\d+)/gi, ""))
+  );
+};
 
 const estadoDeADR = (texto) => texto?.match(/^Estado:\s*(\p{L}+)/mu)?.[1];
 
@@ -703,6 +716,8 @@ function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
   const quitadas = antes.depende.filter((d) => !despues.depende.includes(d));
   if (quitadas.length) motivos.push(`le saca dependencias a ${ruta}: ${quitadas.join(", ")}`);
   if (antes.estado === "hecha" && despues.estado !== "hecha") motivos.push(`reabre ${ruta}, que ya estaba hecha`);
+  // Cerrarla habilita a las que dependen de ella: la da por hecha su propia PR.
+  if (antes.estado !== "hecha" && despues.estado === "hecha") motivos.push(`da por hecha ${ruta}, que no es la suya`);
   if (notaDe(base) !== undefined && notaDe(base) !== notaDe(cabeza))
     motivos.push(`cambia o borra «${SECCION_REVISION_FINAL}» de ${ruta}`);
   if (antes.requiere_humano && !despues.requiere_humano) motivos.push(`le saca la marca de sensible a ${ruta}`);
@@ -722,11 +737,12 @@ const loQueAgrega = (parche) =>
     .map((l) => l.slice(1))
     .join("\n");
 
-/** Un archivo de datos: por su extensión, un .json con muchos objetos o un .sql de volcado (COPY o INSERT masivo). */
+/** Un archivo de datos: por su extensión, un .json con muchos objetos, listas o pares, o un .sql de volcado. */
 function esDeDatos(ruta, parche) {
   if (RE_DATOS.test(ruta)) return true;
   const agregado = loQueAgrega(parche);
-  if (/\.json$/i.test(ruta)) return veces(agregado, /\{/g) >= FILAS_DE_DATOS;
+  if (/\.json$/i.test(ruta))
+    return veces(agregado, /[{[]/g) >= FILAS_DE_DATOS || veces(agregado, /,/g) >= 2 * FILAS_DE_DATOS;
   if (!/\.sql$/i.test(ruta)) return false;
   const filas = veces(agregado, /insert\s+into/gi) + veces(agregado, /\)\s*,\s*\(/g);
   return /^\s*COPY\b[^;]*\bFROM\b/im.test(agregado) || filas >= FILAS_DE_DATOS;
@@ -734,15 +750,30 @@ function esDeDatos(ruta, parche) {
 
 /** Un comando que corre en producción, en un archivo que se ejecuta. Los workflows ya frenan por ser de control. */
 const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|ya?ml))$/i;
-const RE_EN_PRODUCCION = /\bNODE_ENV=\\?["']?production\b\\?["']?\s+\S/;
+const RE_EN_PRODUCCION = /\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/;
 
 // Tests: las mismas reglas que el pre-commit (scripts/assert-skip-check.sh), sobre el archivo entero.
 const RE_TEST = /\.(test|spec)\.[^/]+$/i;
-const RE_SALTEADO =
-  /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|runIf|fails?)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*[(.]|\{\s*(skip|only|todo|fails):\s*true|^\s*\/\/\s*(it|test|describe)\b.*\(/;
-const RE_ASSERT = /\b(?:expect|assert)[.(]/g;
+const RE_SALTEADO = new RegExp(
+  [
+    /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|runIf|fails?)\b/,
+    /(?<![.\w])(xit|xtest|xdescribe|fit|fdescribe)\s*[(.]/,
+    // Dentro del test: ctx.skip() o skip().
+    /\bskip\(/,
+    // Como opción, en cualquier posición y también con una condición. «todo» es una palabra: solo en la línea del test.
+    /\b(skip|only|fails):\s*(?!false\b)[^\s"'`]/,
+    /\b(it|test|describe|suite)\b.*\btodo:\s*true/,
+    /^\s*\/\/\s*(it|test|describe)(\.\w+)*\(/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+);
+/** Un assert. expect.any() y los demás comparadores van adentro de uno y no cuentan. */
+const RE_ASSERT = /\b(?:expect(?:\.(?:soft|poll|element|assertions|hasAssertions|unreachable|fail))?\(|assert[.(])/g;
 /** Pasan con casi cualquier valor: cambiar uno fuerte por uno de estos afloja el test. */
 const RE_ASSERT_DEBIL = /\.(toBeVisible|toBeTruthy|toBeDefined|toBeAttached)\(/;
+/** Lo que mira un assert: «expect(x» de «expect(x).toBe(1);». */
+const sujeto = (assert) => assert.split(/\)\.(?:(?:not|resolves|rejects)\.)*to[A-Z]/)[0];
 /** Lo que está en `a` y no en `b`, contando repetidos. Una línea que solo se movió no aparece. */
 const restar = (a, b) => {
   const quedan = [...b];
@@ -772,8 +803,10 @@ export function cambiosEnTest(base = "", cabeza = "") {
   if (despues < antes) afloja.push(`tiene menos asserts que antes (${antes} → ${despues})`);
   const cambiados = restar(asserts(base), asserts(cabeza));
   const puestos = restar(asserts(cabeza), asserts(base));
-  const debiles = (lista) => lista.filter((a) => RE_ASSERT_DEBIL.test(a)).length;
-  if (debiles(puestos) > debiles(cambiados) && debiles(cambiados) < cambiados.length)
+  // Sobre lo mismo se perdió un assert de valor y quedó uno de presencia. Uno débil de un test nuevo no cuenta.
+  const deValor = (lista, s) => lista.filter((x) => sujeto(x) === s && !RE_ASSERT_DEBIL.test(x)).length;
+  const conPresencia = puestos.filter((a) => RE_ASSERT_DEBIL.test(a)).map(sujeto);
+  if (conPresencia.some((s) => deValor(cambiados, s) > deValor(puestos, s)))
     afloja.push("cambia asserts de valor por asserts de presencia");
   return { afloja, cambiados };
 }

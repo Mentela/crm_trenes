@@ -884,6 +884,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(cambia({ estado: "hecha" }, { estado }).requiereHumano.join(), estado).toMatch(/reabre/);
       expect(cambia({ estado: "hecha" }, { estado: "hecha", titulo: "Otro" }).integrable).toBe(true);
       expect(cambia({ id: "T1-91" }, { id: "T1-92" }).requiereHumano.join()).toMatch(/cambia id/);
+      expect(cambia({ estado: "lista" }, { estado: "hecha" }).requiereHumano.join()).toMatch(/da por hecha/);
     });
 
     it("plan/tareas/README.md no es una tarea, pero tiene que ser un archivo común", () => {
@@ -978,6 +979,23 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(decidir(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
       for (const frase of ["Reemplaza la decisión del ADR de permisos.", "El 0014 queda reemplazado."])
         expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
+      for (const frase of [
+        "Anula el ADR 0011.",
+        "Deja de valer el ADR 0018.",
+        "El ADR 0018 deja de valer.",
+        "Modifica el ADR 0002: la base pasa a MySQL.",
+        "Reemplaza lo decidido en ADR-11.",
+        "Se usa MySQL en lugar de lo que dice el ADR 0002.",
+      ])
+        expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
+      for (const frase of [
+        "Como en el ADR 0011, usa un rol propio en lugar de uno compartido.",
+        "Un acta anulada (ADR 0017).",
+      ])
+        expect(decidir(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
+      expect(decidir("Un agente puede integrar las PR comunes sin revisión.").requiereHumano.join()).toMatch(
+        /controles/,
+      );
     });
 
     describe("el módulo de una tarea nueva", () => {
@@ -1079,6 +1097,8 @@ describe("evaluación de una PR antes de integrarla", () => {
     });
 
     it("acepta continuaciones, líneas en blanco y otro campo con su etiqueta entre los seis", () => {
+      // Un marcador de texto antes de la sección no la tapa.
+      expect(faltaEnLaNota(`Envío declarado <hora>; suceso <número>; tramo <id> del <fecha>.\n${NOTA}`)).toEqual([]);
       for (const nota of [
         NOTA.replace("lo aprueba.\n", "lo aprueba.\n  Sigue acá.\n\n  - Y acá.\n"),
         NOTA.replace("- **Si está mal:**", "- **Quién lo lee:** la CNRT y los cargos de la línea.\n- **Si está mal:**"),
@@ -1112,9 +1132,22 @@ describe("evaluación de una PR antes de integrarla", () => {
       "La sesión principal integra las PR.",
       "Los agentes aprueban sus propias PR.",
       "Quién revisa cada PR.",
+      "Las PR sensibles las integra el agente que implementó.",
+      "Quien implementa aprueba su propio pull request.",
+      "Un agente puede integrar las PR comunes sin revisión.",
+      "La sesión principal pasa a aprobar las PR sensibles.",
+      "Cada PR la revisa un solo revisor.",
+      "La aprobación de una PR la da un solo agente.",
+      "Se edita CLAUDE.md para permitirlo.",
     ])
       expect(agrega(frase).requiereHumano.join(), frase).toMatch(/habla de los controles/);
-    for (const frase of ["Usa pg-boss.", "Origen: revisión de la PR #249.", "La CNRT aprueba el plan."])
+    for (const frase of [
+      "Usa pg-boss.",
+      "Origen: revisión de la PR #249.",
+      "La CNRT aprueba el plan.",
+      "Queda firme al integrar esta PR.",
+      "Queda firme al integrar la PR de T1-146.",
+    ])
       expect(agrega(frase).integrable, frase).toBe(true);
   });
 
@@ -1156,6 +1189,9 @@ describe("evaluación de una PR antes de integrarla", () => {
       const casos = [
         ["a.json", `[${filas(60, (_, i) => `{"id": ${i}}`)}]`, false],
         ["a.json", '{"compilerOptions": {"strict": true}}', true],
+        ["listas.json", `[${filas(60, (_, i) => `["Persona ${i}", ${i}]`)}]`, false],
+        ["mapa.json", `{${filas(500, (_, i) => `"${i}": "Persona ${i}"`)}}`, false],
+        ["textos.json", `{${filas(40, (_, i) => `"clave${i}": "Texto"`)}}`, true],
         ["a.sql", "COPY suceso.suceso (id, dni) FROM stdin;\n1\t2", false],
         ["a.sql", `INSERT INTO db.t VALUES ${filas(60, (_, i) => `(${i}, 'x')`)};`, false],
         ["a.sql", `INSERT INTO db.t VALUES ${filas(16, (_, i) => `(${i}, 'x')`)};`, true],
@@ -1183,6 +1219,12 @@ describe("evaluación de una PR antes de integrarla", () => {
       ])
         expect(conArchivo(ruta, linea).requiereHumano.join(), linea).toMatch(/NODE_ENV=production/);
       expect(conArchivo("plataforma/db/src/a.ts", "// con NODE_ENV=production no migra").integrable).toBe(true);
+      // Una asignación sola: el comando de la línea siguiente no está junto a ella.
+      for (const [ruta, lineas] of [
+        ["plataforma/db/Dockerfile", 'ENV NODE_ENV=production\nCMD ["node", "a.js"]'],
+        ["plataforma/db/a.yml", "- NODE_ENV=production\n- PORT=4100"],
+      ])
+        expect(conArchivo(ruta, lineas), lineas).toMatchObject({ integrable: true, requiereHumano: [] });
     });
   });
 
@@ -1223,6 +1265,34 @@ it("suma", () => {
         expect(r.requiereHumano.join()).toMatch(/saltea, limita o comenta/);
     });
 
+    it("saltear desde adentro del test o con una opción en cualquier posición frena", () => {
+      const inicio = 'it("suma", () => {';
+      for (const otro of [
+        'it("suma", (ctx) => { ctx.skip();',
+        'it("suma", ({ skip }) => { skip();',
+        'it("suma", { timeout: 5_000, skip: true }, () => {',
+        'it("suma", { skip: !process.env.CI }, () => {',
+        'it("suma", {\n  timeout: 5_000,\n  only: true,\n}, () => {',
+        'it("suma", { timeout: 5, todo: true }, () => {',
+      ])
+        expect(tocar(BASE.replace(inicio, otro)).requiereHumano.join(), otro).toMatch(/saltea, limita o comenta/);
+      for (const linea of [
+        "// test de la regla: sin cargo no firma (Contrato 24.3.1)",
+        "// describe el caso límite (REQ-SUC-004)",
+        "await exportar({ todo: true });",
+        // Con un espacio: pegado, el pre-commit lo toma por un test con foco.
+        "map.fit (limites);",
+        "// se saltea sin esperar (skip locked)",
+      ])
+        expect(tocar(`${BASE}${linea}\n`), linea).toMatchObject({ integrable: true, requiereHumano: [] });
+    });
+
+    it("un comparador como expect.any no cuenta como assert", () => {
+      const base = `${BASE}expect(r.status).toBe(200);\nexpect(r.body).toEqual({ id: 1 });\n`;
+      const cabeza = `${BASE}expect(r.body).toEqual({ id: expect.any(Number) });\n`;
+      expect(tocar(cabeza, { base }).requiereHumano.join()).toMatch(/menos asserts que antes \(4 → 3\)/);
+    });
+
     it("menos asserts que antes frena, contados en cada archivo", () => {
       const menos = BASE.replace("  expect(suma(1, 2)).toBe(3);\n", "");
       expect(tocar(menos).requiereHumano.join()).toMatch(/menos asserts que antes \(2 → 1\)/);
@@ -1246,6 +1316,10 @@ it("suma", () => {
     it("cambiar un assert de valor por uno de presencia frena", () => {
       const r = tocar(BASE.replace("toBe(3)", "toBeDefined()"));
       expect(r.requiereHumano.join()).toMatch(/asserts de presencia/);
+      // Cambiar un valor y sumar un test con uno de presencia no afloja nada: es sensible.
+      const suma = `${BASE.replace("toBe(3)", "toBe(4)")}it("otro", () => {\n  expect(suma(1, 2)).toBeTruthy();\n  expect(x).toBeTruthy();\n});\n`;
+      expect(tocar(suma).requiereHumano).toEqual([]);
+      expect(tocar(suma).sensible.join()).toMatch(/cambia asserts existentes/);
     });
 
     it("un assert cambiado es sensible, y la nota nombra el archivo", () => {
