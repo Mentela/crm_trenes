@@ -9,8 +9,8 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | Nivel | Qué entra | Qué pasa |
 | --- | --- | --- |
 | **Común** | Todo lo que no está en las otras dos filas | Se revisa y se integra |
-| **Sensible** | Efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra **y se anota** para la revisión final |
-| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0006 y 0007; una PR que se sale de su módulo; datos reales, su migración y credenciales; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
+| **Sensible** | La migración de datos reales (código y prueba en seco, con respaldo verificado y sobre una copia); efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y boletines de vía; identidad, auditoría y archivos; configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra **y se anota** para la revisión final |
+| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0006 y 0007; una PR que se sale de su módulo; datos reales en el repo; credenciales y secretos; ejecutar cualquier cosa en producción; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test aflojado | Espera a una persona |
 
 - **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. Lo que frena no depende de la marca: lo decide lo que toca la PR.
 - **No se contagia.** Una tarea no es sensible solo porque depende de una que lo es. La dependencia ya está integrada y anotada; se mira lo que toca la tarea nueva. Reemplaza la instrucción 9 de T0-30.
@@ -21,7 +21,8 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 1. Dos revisores en contexto limpio (código y seguridad; UI si hay pantallas), sobre el commit exacto. No los corre quien implementó.
 2. Un segundo agente confirma o refuta cada hallazgo crítico o alto. Lo confirmado se corrige en la misma PR y se vuelve a revisar.
 3. Si la interpretación del pliego no es clara, se toma la más exigente con el concesionario y la más reversible, y se anota.
-4. Integra la sesión principal. Nunca el agente que implementó.
+4. La sesión de revisión contesta «apta <sha>» sobre el commit exacto. Si la cabeza cambia, hace falta otro.
+5. Integra la sesión principal, solo con ese «apta» y el CI en verde. Nunca el agente que implementó.
 
 ### Cómo se anota
 
@@ -56,7 +57,8 @@ La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../
 Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. **Rige desde que se integra T1-374, que lo aplica en los controles.** Hasta entonces, las PR sensibles las integra Lorenzo.
 
 - `herramientas/pr.mjs` comprueba que una PR sensible traiga la sección con sus campos, le pone la etiqueta `sensible` y la integra. La etiqueta `requiere-humano` queda para lo que frena.
-- Una PR de plan puede traer su propia tarea nueva y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md`. Las demás tareas tienen que existir antes en `desarrollo`.
+- Una PR de plan puede traer su propia tarea nueva, si es de `plan/tareas`, `requiere_humano: true`, `hecha` y sin requisitos, y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md`. Las demás tareas tienen que existir antes en `desarrollo`.
+- Sacarle la marca de sensible a una tarea lo decide una persona.
 - El script no ve datos reales, credenciales ni asserts cambiados, ni si lo anotado es verdad: eso lo controlan los revisores.
 - En `plan/revision-final.md`, la columna «Revisado» la completa solo una persona.
 
@@ -160,7 +162,7 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 ## Lo que decide una persona
 
 - La PR `desarrollo → master` de cada etapa, con una demo y lo sensible de prioridad alta revisado.
-- Pasar a producción, los datos reales y las credenciales.
+- Pasar a producción y ejecutar una migración de datos reales. Las credenciales y los secretos.
 - Los archivos de control.
 - Una PR con hallazgos graves que no se pudieron resolver.
 
