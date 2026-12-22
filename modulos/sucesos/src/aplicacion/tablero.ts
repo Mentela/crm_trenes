@@ -146,7 +146,8 @@ const proximoVencimiento = sql<Date | null>`(
  * con historial de cumplimientos (0028 y 0029, T1-172: una constancia cargada después no mueve el cumplimiento, pero puede dejarlo «a validar» si la hora
  * declarada cae en plazo y la del registro no) toma el
  * último cumplimiento registrado hasta el corte, así el estado a un corte anterior al cambio no cambia; está «a
- * validar» al corte si ese último cumplimiento lo dejó a validar (0029).
+ * validar» al corte si ese último cumplimiento lo dejó a validar (0029), con la hora declarada de su comunicación: al
+ * validarla (0030, T1-358) el reloj ya no la guarda, pero a un corte anterior sigue a validar.
  */
 async function relojesGuardados(
   db: Db,
@@ -179,6 +180,11 @@ async function relojesGuardados(
         select h.motivo from sucesos.cumplimientos_de_reloj as h
          where h.reloj_id = sucesos.relojes_del_suceso.id and h.registrado_en <= ${cargadoHasta ?? SIN_CORTE}
          order by h.secuencia desc limit 1)`.as("motivo_al_corte"),
+      // La misma en todos los destinos: la comunicación sale una sola vez (0016).
+      sql<Date | null>`(
+        select max(c.enviada_en) from sucesos.comunicaciones_del_suceso as c
+         where c.suceso_id = sucesos.relojes_del_suceso.suceso_id and c.destino is not null
+           and c.tipo = sucesos.relojes_del_suceso.clave)`.as("declarada_en"),
       "a_validar_en",
     ])
     .where("suceso_id", "in", ids)
@@ -192,6 +198,8 @@ async function relojesGuardados(
       : null;
   const filas = await consulta.execute();
   for (const f of filas) {
+    const aValidarAlCorte = f.motivo_al_corte !== null && esMotivoAValidar(f.motivo_al_corte) ? f.declarada_en : null;
+    const aValidarEn = cargadoHasta ? aValidarAlCorte : f.a_validar_en;
     const lista = porSuceso.get(f.suceso_id) ?? [];
     lista.push({
       clave: f.clave,
@@ -203,10 +211,7 @@ async function relojesGuardados(
           ? new Date(f.cumplido_al_corte)
           : cargado(f.cumplido_en, f.cumplimiento_registrado_en),
       descartadoEn: cargado(f.descartado_en, f.descarte_registrado_en),
-      aValidarEn:
-        f.a_validar_en && (!cargadoHasta || (f.motivo_al_corte !== null && esMotivoAValidar(f.motivo_al_corte)))
-          ? new Date(f.a_validar_en)
-          : null,
+      aValidarEn: aValidarEn ? new Date(aValidarEn) : null,
     });
     porSuceso.set(f.suceso_id, lista);
   }

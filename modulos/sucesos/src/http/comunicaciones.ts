@@ -14,18 +14,23 @@ import {
   listarComunicaciones,
   type NuevaComunicacion,
   type NuevaConstancia,
+  type NuevaValidacionDeEnvio,
+  validarEnvio,
 } from "../aplicacion/index.ts";
 import { parametroId } from "./esquemas.ts";
 import {
   comunicacionConTexto,
   comunicacionEnviada,
   constanciaAsociada,
+  envioValidado,
   erroresDeEscrituraDeComunicaciones,
   erroresDeLaConstancia,
+  erroresDeLaValidacion,
   erroresDeLecturaDeComunicaciones,
   filtroDeComunicaciones,
   nuevaComunicacion,
   nuevaConstancia,
+  nuevaValidacion,
   paginaDeComunicaciones,
   parametroDeComunicacion,
   comunicacionesDelSuceso as respuestaDelSuceso,
@@ -122,6 +127,30 @@ export function rutasDeComunicaciones(app: FastifyInstance, dependencias: Depend
     async (request, reply) => {
       const asociada = await asociarConstancia(dependencias, usuarioDe(request), request.params.id, request.body);
       return reply.status(201).send(asociada);
+    },
+  );
+
+  app.post<ConId & { Body: NuevaValidacionDeEnvio }>(
+    `${COMUNICACIONES}/:id/validacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Aprueba o rechaza la hora declarada de un envío retroactivo a validar",
+        description:
+          "Un `concesionario` de la empresa del suceso que ocupa el cargo de Jefe de UP en su línea y su ramal, y que no " +
+          "registró el envío ni cargó o asoció su evidencia (403); de otra empresa, 404. Una sola decisión por envío, " +
+          "con fundamento (409 si ya la tiene). El reloj del hecho relevante cumple recién con la decisión del envío al " +
+          "Concedente y a la CNRT, a la hora del último: la declarada si se aprobó, la del registro si se rechazó " +
+          "(contrato 24.3.1). Publica `sucesos.comunicacion-validada`.",
+        tags: TAGS,
+        params: parametroDeComunicacion,
+        body: nuevaValidacion,
+        response: { 201: envioValidado, ...erroresDeLaValidacion },
+      },
+    },
+    async (request, reply) => {
+      const decidido = await validarEnvio(dependencias, usuarioDe(request), request.params.id, request.body);
+      return reply.status(201).send(decidido);
     },
   );
 

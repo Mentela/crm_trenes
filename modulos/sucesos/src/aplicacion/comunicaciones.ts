@@ -17,12 +17,16 @@
 // sin validar nada (revisión de la PR #384). Los datos reservados se buscan como palabras completas, sin contar los
 // números que el texto cita por el suceso o la norma.
 //
+// T1-358 (contrato 24.3.1; anexo IV 5.5): el envío «a validar» lo aprueba o lo rechaza otro usuario con el cargo de
+// Jefe de UP (`validarEnvio`; reglas en `dominio/validacionDeEnvio.ts`, tabla en 0030). El reloj cumple recién con la
+// decisión de cada destino: a la hora declarada, o a la del registro si alguno se rechazó. Lo validado no cambia.
+//
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso (por su id, o el de la comunicación) y
 // llama `exigir`; el listado filtra el alcance en la consulta con `filtroDeAlcance`. Lo que no se ve responde 404.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { rolesDelConcesionarioValidos, tieneRol, type Usuario } from "@crm/identidad";
+import { rolesDelConcesionarioValidos, textoDeCargo, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
@@ -49,6 +53,14 @@ import {
 } from "../dominio/comunicaciones.ts";
 import { convenioDe } from "../dominio/convenios.ts";
 import { DESTINOS, type Destino } from "../dominio/derivacion.ts";
+import { validarQuienFirma } from "../dominio/expediente.ts";
+import {
+  cumplimientoTrasLaValidacion,
+  type DecisionSobreElEnvio,
+  exigirEnvioValidable,
+  exigirOtroValidador,
+  validarFundamentoDeLaDecision,
+} from "../dominio/validacionDeEnvio.ts";
 import { datosReservados, textoConDatosReservados } from "./avisos.ts";
 import {
   actorDe,
@@ -92,6 +104,19 @@ export type ConstanciaVisible = {
   asociadaEn: string;
 };
 
+/** Lo que otro usuario decidió sobre la hora declarada de un envío retroactivo a validar (0030, T1-358). */
+export type ValidacionDeEnvioVisible = {
+  decision: DecisionSobreElEnvio;
+  fundamento: string;
+  /** El cargo de Jefe de UP con el que decidió, como lo ocupaba (ADR 0013). */
+  cargoOcupado: string;
+  decididaPor: string;
+  decididaEn: string;
+};
+
+/** Aprobar o rechazar un envío a validar, con su fundamento. */
+export type NuevaValidacionDeEnvio = { decision: DecisionSobreElEnvio; fundamento: string };
+
 export type DestinoVisible = { destino: Destino; nombre: string; papel: PapelDelDestino };
 
 /** Una comunicación que corresponde al suceso, con el texto que saldría y si ya salió. */
@@ -124,6 +149,8 @@ export type ComunicacionVisible = {
   constancia: string | null;
   /** Las evidencias del suceso que prueban el envío (T1-172). */
   constancias: ConstanciaVisible[];
+  /** La decisión sobre la hora declarada, si era un envío a validar y ya se decidió (T1-358); si no, null. */
+  validacion: ValidacionDeEnvioVisible | null;
   registradoPor: string;
   registradoEn: string;
 };
@@ -172,6 +199,11 @@ export type RelojTrasLaConstancia = {
 
 export type ConstanciaAsociada = { comunicacion: ComunicacionVisible; reloj: RelojTrasLaConstancia | null };
 
+/** El reloj del hecho relevante después de validar un envío: cumple con la decisión de cada destino. */
+export type RelojTrasLaValidacion = Omit<RelojTrasLaConstancia, "movido">;
+
+export type EnvioDecidido = { comunicacion: ComunicacionVisible; reloj: RelojTrasLaValidacion };
+
 export type FiltroDeComunicaciones = {
   linea?: string;
   ramal?: string;
@@ -203,7 +235,11 @@ const consultaDeComunicaciones = (db: Db | Trx) =>
 
 type FilaDeComunicacion = Awaited<ReturnType<ReturnType<typeof consultaDeComunicaciones>["executeTakeFirstOrThrow"]>>;
 
-const comunicacionDe = (f: FilaDeComunicacion, constancias: ConstanciaVisible[] = []): ComunicacionVisible => ({
+const comunicacionDe = (
+  f: FilaDeComunicacion,
+  constancias: ConstanciaVisible[],
+  validacion: ValidacionDeEnvioVisible | null,
+): ComunicacionVisible => ({
   id: f.id,
   sucesoId: f.suceso_id,
   tipo: f.tipo,
@@ -216,6 +252,7 @@ const comunicacionDe = (f: FilaDeComunicacion, constancias: ConstanciaVisible[] 
   enviadaEn: f.enviada_en ? iso(f.enviada_en) : null,
   constancia: f.constancia,
   constancias,
+  validacion,
   registradoPor: f.registrado_por,
   registradoEn: iso(f.registrado_en),
 });
@@ -248,13 +285,40 @@ async function constanciasDe(
   return porComunicacion;
 }
 
-/** Las filas como se ven, cada una con sus constancias. */
-async function visibles<F extends FilaDeComunicacion>(db: Db | Trx, filas: readonly F[]) {
-  const constancias = await constanciasDe(
-    db,
-    filas.map((f) => f.id),
+/** La decisión de cada comunicación que ya la tiene. */
+async function validacionesDe(
+  db: Db | Trx,
+  comunicaciones: readonly string[],
+): Promise<Map<string, ValidacionDeEnvioVisible>> {
+  if (comunicaciones.length === 0) return new Map();
+  const filas = await db
+    .selectFrom("sucesos.validaciones_de_comunicacion")
+    .select(["comunicacion_id", "decision", "fundamento", "cargo_ocupado", "decidida_por", "decidida_en"])
+    .where("comunicacion_id", "in", [...comunicaciones])
+    .execute();
+  return new Map(
+    filas.map((f) => [
+      f.comunicacion_id,
+      {
+        decision: f.decision,
+        fundamento: f.fundamento,
+        cargoOcupado: f.cargo_ocupado,
+        decididaPor: f.decidida_por,
+        decididaEn: iso(f.decidida_en),
+      },
+    ]),
   );
-  return filas.map((f) => ({ fila: f, visible: comunicacionDe(f, constancias.get(f.id) ?? []) }));
+}
+
+/** Las filas como se ven, cada una con sus constancias y su validación. */
+async function visibles<F extends FilaDeComunicacion>(db: Db | Trx, filas: readonly F[]) {
+  const ids = filas.map((f) => f.id);
+  const constancias = await constanciasDe(db, ids);
+  const validaciones = await validacionesDe(db, ids);
+  return filas.map((f) => ({
+    fila: f,
+    visible: comunicacionDe(f, constancias.get(f.id) ?? [], validaciones.get(f.id) ?? null),
+  }));
 }
 
 /** Lo que el suceso guardado aporta a las comunicaciones: solo datos no personales (Ley 25.326). */
@@ -737,7 +801,7 @@ export async function enviarComunicacion(
  * Asocia una evidencia del suceso, ya cargada con su huella, como constancia de un envío registrado (contrato 24.3.1):
  * el acuse o la respuesta del destinatario, o el comprobante del canal. Pide lo mismo que el envío (403 si no es el
  * concesionario del suceso); 422 si la evidencia no es de ese suceso, se cargó después de la asociación o antes del
- * envío (más allá del margen); 409 si ya estaba asociada. Si con ella cada destino de un hecho relevante registrado
+ * envío (más allá del margen); 409 si ya estaba asociada o si el envío ya se validó (T1-358). Si con ella cada destino de un hecho relevante registrado
  * retroactivo tiene su constancia, el reloj queda a validar por otro usuario (no se mueve a la hora del envío): la fila
  * en `cumplimientos_de_reloj` y la auditoría `a-validar` del reloj lo registran. Audita y publica
  * `sucesos.constancia-de-comunicacion-asociada`.
@@ -759,6 +823,10 @@ export async function asociarConstancia(
     exigirConcesionarioDelSuceso(usuario, suceso);
     // Bloquea el suceso, como el envío: dos constancias simultáneas mueven el reloj una sola vez.
     await trx.selectFrom("sucesos.sucesos").select("id").where("id", "=", sucesoId).forUpdate().execute();
+    // T1-358: lo validado no cambia; la decisión se tomó con las constancias que había.
+    if ((await validacionesDe(trx, [comunicacionId])).has(comunicacionId)) {
+      throw conflicto("El envío ya se validó", "Las constancias de un envío aprobado o rechazado no cambian");
+    }
     const ahora = ahoraDe(deps);
     const evidenciaId = entrada.evidenciaId;
     // Contrato 24.3.1: del mismo suceso, cargada antes de (o al) asociarla y no antes de la hora declarada del envío.
@@ -884,5 +952,206 @@ export async function asociarConstancia(
       },
     });
     return { comunicacion: asociada.visible, reloj };
+  });
+}
+
+// --- Validación de un envío retroactivo (T1-358) ----------------------------------------------------------------------
+
+/**
+ * Aprueba o rechaza la hora declarada de un envío retroactivo «a validar» (contrato 24.3.1; anexo IV 5.5; decisiones del
+ * 2026-12-18 en `plan/decisiones.md`). Decide un `concesionario` de la empresa del suceso que ocupa el cargo de Jefe de
+ * UP en su línea y su ramal (ADR 0013, opción A; 403 si no) y que no registró el envío ni cargó o asoció su evidencia
+ * (403). De otra empresa, 404 aunque el suceso esté en su alcance: no revela que existe. 422 sin fundamento, si el envío
+ * no es retroactivo o si no tiene evidencia; 409 si ya se validó o si su reloj no está a validar.
+ *
+ * El reloj cumple con la decisión de cada destino exigido, a la hora del último envío válido: la declarada si se
+ * aprobó, la del registro si se rechazó. Hasta entonces sigue a validar. Audita la decisión (y el reloj, si cumple) y
+ * publica `sucesos.comunicacion-validada`.
+ */
+export async function validarEnvio(
+  deps: DependenciasDelPlan,
+  usuario: Usuario,
+  comunicacionId: string,
+  entrada: NuevaValidacionDeEnvio,
+): Promise<EnvioDecidido> {
+  return enTransaccion(deps.db, async (trx) => {
+    const fila = await consultaDeComunicaciones(trx).where("c.id", "=", comunicacionId).executeTakeFirst();
+    if (!fila) throw noEncontrado(COMUNICACION, comunicacionId);
+    const sucesoId = fila.suceso_id;
+    const pedida = { tipo: COMUNICACION, id: comunicacionId };
+    const visto = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, pedida);
+    // Contrato 7.2.10.2: quien no es de la empresa del suceso no sabe que hay un envío a validar.
+    if (usuario.empresa !== visto.empresa_id) throw noEncontrado(COMUNICACION, comunicacionId);
+    // Bloquea el suceso, como el envío y la constancia: de dos validaciones simultáneas, la segunda ve la primera.
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, pedida, "actualizar");
+    if (!rolesDelConcesionarioValidos(usuario)) {
+      throw prohibido("El envío lo valida un usuario del concesionario, sin otro rol (contrato 24.3.1)");
+    }
+    const cargoOcupado = textoDeCargo(
+      validarQuienFirma("jefe_up", usuario, {
+        empresaDelSuceso: suceso.empresa_id,
+        empresaOperadora: null,
+        linea: suceso.linea,
+        ramal: suceso.ramal,
+      }),
+    );
+    const actor = actorDe(usuario);
+    const evidencias = await trx
+      .selectFrom("sucesos.constancias_de_comunicacion as k")
+      .innerJoin("sucesos.evidencias_del_suceso as e", "e.id", "k.evidencia_id")
+      .select(["k.asociada_por", "e.cargada_por"])
+      .where("k.comunicacion_id", "=", comunicacionId)
+      .execute();
+    exigirOtroValidador(actor, {
+      registradoPor: fila.registrado_por,
+      evidencias: evidencias.map((e) => ({ cargadaPor: e.cargada_por, asociadaPor: e.asociada_por })),
+    });
+    if ((await validacionesDe(trx, [comunicacionId])).has(comunicacionId)) {
+      throw conflicto("El envío ya se validó", "Se decide una sola vez: lo validado no cambia");
+    }
+    exigirEnvioValidable({
+      tipo: fila.tipo,
+      destino: fila.destino,
+      enviadaEn: fila.enviada_en ? new Date(fila.enviada_en) : null,
+      registradoEn: new Date(fila.registrado_en),
+      evidencias: evidencias.length,
+    });
+    const reloj = await trx
+      .selectFrom("sucesos.relojes_del_suceso")
+      .select(["id", "vence", "cumplido_en", "a_validar_en"])
+      .where("suceso_id", "=", sucesoId)
+      .where("clave", "=", "hecho_relevante")
+      .forUpdate()
+      .executeTakeFirst();
+    if (!reloj?.a_validar_en) {
+      throw conflicto(
+        "El envío no está a validar",
+        "El reloj ya cumple a la hora del registro, o falta la evidencia del envío a otro destino",
+      );
+    }
+    const fundamento = validarFundamentoDeLaDecision(entrada.fundamento);
+    // Ley 25.326 y SO-001 IV.3.1.4: el fundamento lo lee todo el que ve el suceso, así que no lleva sus datos reservados.
+    if (
+      contieneDatosReservadosEnLaComunicacion(
+        fundamento,
+        await datosReservados(trx, sucesoId),
+        datosPublicosDeLaComunicacion("hecho_relevante", { numero: suceso.numero, km: Number(suceso.km) }),
+      )
+    ) {
+      throw new ErrorDeDominio({
+        codigo: "datos-reservados",
+        titulo: "El fundamento lleva datos personales reservados",
+        detalle: "Los datos de terceros, víctimas y personal son reservados (Ley 25.326): sacalos del fundamento",
+        errores: [
+          { campo: "fundamento", mensaje: "Contiene un nombre, documento, legajo o contacto reservado del suceso" },
+        ],
+      });
+    }
+
+    const ahora = ahoraDe(deps);
+    await sinDuplicado(
+      trx
+        .insertInto("sucesos.validaciones_de_comunicacion")
+        .values({
+          id: nuevoId("vdc"),
+          suceso_id: sucesoId,
+          comunicacion_id: comunicacionId,
+          decision: entrada.decision,
+          fundamento,
+          cargo_ocupado: cargoOcupado,
+          decidida_por: actor,
+          decidida_en: ahora,
+          conservar_hasta: conservarDe(deps),
+        })
+        .execute(),
+      "Ese envío ya se validó",
+    );
+
+    const vence = new Date(reloj.vence);
+    const envios = await visibles(
+      trx,
+      await consultaDeComunicaciones(trx)
+        .where("c.suceso_id", "=", sucesoId)
+        .where("c.tipo", "=", "hecho_relevante")
+        .execute(),
+    );
+    const decidida = envios.find((e) => e.visible.id === comunicacionId)?.visible;
+    if (!decidida?.validacion || !decidida.destino) throw noEncontrado(COMUNICACION, comunicacionId);
+    const { validacion, destino } = decidida;
+    const cumplimiento = cumplimientoTrasLaValidacion(
+      envios.flatMap(({ visible: e }) =>
+        e.destino && e.enviadaEn
+          ? [
+              {
+                destino: e.destino,
+                enviadaEn: new Date(e.enviadaEn),
+                registradoEn: new Date(e.registradoEn),
+                decision: e.validacion?.decision ?? null,
+              },
+            ]
+          : [],
+      ),
+      vence,
+    );
+    await auditar<TablasDeSucesos>(trx, {
+      actor,
+      accion: "validar",
+      recurso: recursoDeLaComunicacion(comunicacionId),
+      antes: { comunicacionId, sucesoId, validacion: null },
+      despues: { comunicacionId, sucesoId, destino, enviadaEn: decidida.enviadaEn, validacion },
+    });
+    if (cumplimiento) {
+      await trx
+        .updateTable("sucesos.relojes_del_suceso")
+        .set({ cumplido_en: cumplimiento.cumplidoEn, a_validar_en: null, actualizado_en: sql<Date>`now()` })
+        .where("id", "=", reloj.id)
+        .execute();
+      await registrarCumplimiento(trx, deps, {
+        sucesoId,
+        relojId: reloj.id,
+        ...cumplimiento,
+        tipo: "hecho_relevante",
+        actor,
+        ahora,
+      });
+      await auditar<TablasDeSucesos>(trx, {
+        actor,
+        accion: "validar",
+        recurso: recursoDelReloj(reloj.id),
+        antes: {
+          sucesoId,
+          clave: "hecho_relevante",
+          cumplidoEn: reloj.cumplido_en ? iso(reloj.cumplido_en) : null,
+          aValidarEn: iso(reloj.a_validar_en),
+        },
+        despues: {
+          sucesoId,
+          clave: "hecho_relevante",
+          cumplidoEn: iso(cumplimiento.cumplidoEn),
+          aValidarEn: null,
+          motivo: cumplimiento.motivo,
+          comunicacionId,
+        },
+      });
+    }
+    const trasLaValidacion: RelojTrasLaValidacion = {
+      vence: iso(vence),
+      cumplidoEn: cumplimiento ? iso(cumplimiento.cumplidoEn) : null,
+      enPlazo: cumplimiento ? cumplimiento.cumplidoEn.getTime() <= vence.getTime() : null,
+      aValidarEn: cumplimiento ? null : iso(reloj.a_validar_en),
+    };
+    await publicar(trx, {
+      ...EVENTOS_DE_SUCESOS.comunicacionValidada,
+      datos: {
+        ...recursoDe(suceso),
+        comunicacionId,
+        tipo: fila.tipo,
+        destino,
+        decision: validacion.decision,
+        decididaEn: validacion.decididaEn,
+        ...trasLaValidacion,
+      },
+    });
+    return { comunicacion: decidida, reloj: trasLaValidacion };
   });
 }

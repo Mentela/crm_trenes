@@ -87,6 +87,8 @@ const HIJAS_DEL_SUCESO = [
   "pedidos_de_informe_reservados",
   "personas_del_suceso",
   "relojes_del_suceso",
+  // La decisión sobre cada envío a validar (0030, T1-358): su fundamento es `reservado` en la migración.
+  "validaciones_de_comunicacion",
   "validaciones_de_difusion",
   // El candado de la verificación del expediente (0022, T1-129): solo el suceso, un token y horas.
   "verificaciones_del_expediente",

@@ -18,6 +18,7 @@ import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 import type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
+import type { DecisionSobreElEnvio } from "./dominio/validacionDeEnvio.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 export type {
@@ -83,6 +84,7 @@ export const EVENTOS_DE_SUCESOS = {
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
   comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
   constanciaDeComunicacionAsociada: { tipo: "sucesos.constancia-de-comunicacion-asociada", version: 1 },
+  comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
 } as const;
 
@@ -696,6 +698,28 @@ export type EventoConstanciaDeComunicacionAsociada = Evento<
   "sucesos.constancia-de-comunicacion-asociada",
   DatosConstanciaDeComunicacionAsociada
 >;
+
+/**
+ * `sucesos.comunicacion-validada` (T1-358; REQ-SUC-006; contrato 24.3.1): otro usuario, con el cargo de Jefe de UP,
+ * aprobó o rechazó la hora declarada de un envío retroactivo «a validar» a un destino. Con la decisión de cada destino
+ * el reloj cumple (`cumplidoEn`): a la hora declarada, o a la del registro si alguno se rechazó; hasta entonces sigue a
+ * validar (`aValidarEn`). Sin el fundamento (texto libre) ni quién decidió: están en la auditoría.
+ */
+export type DatosComunicacionValidada = Recurso & {
+  comunicacionId: string;
+  tipo: string;
+  destino: string;
+  decision: DecisionSobreElEnvio;
+  /** ISO 8601. */
+  decididaEn: string;
+  vence: string;
+  /** Null mientras falte decidir el envío a otro destino. */
+  cumplidoEn: string | null;
+  enPlazo: boolean | null;
+  aValidarEn: string | null;
+};
+
+export type EventoComunicacionValidada = Evento<"sucesos.comunicacion-validada", DatosComunicacionValidada>;
 
 /**
  * `sucesos.estado-de-situacion-emitido` (T1-144; REQ-SUC-034; SO-001 IV.4.8): se emitió un estado de situación nuevo de

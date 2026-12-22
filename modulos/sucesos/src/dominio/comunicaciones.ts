@@ -311,14 +311,17 @@ export const esEnvioRetroactivo = (enviadaEn: Date, registradoEn: Date) =>
 
 /**
  * Por qué el reloj quedó cumplido a esa hora: lo guarda el historial de cumplimientos (0028). Los `_a_validar` (0029)
- * son un envío retroactivo con la evidencia de cada destino: la hora declarada queda a validar por una persona.
+ * son un envío retroactivo con la evidencia de cada destino: la hora declarada queda a validar por una persona. Los
+ * `validacion_` (0030, T1-358) son lo que esa persona decidió, con cada destino ya decidido.
  */
 export type MotivoDelCumplimiento =
   | "envio"
   | "envio_retroactivo_sin_constancia"
   | "constancia_asociada"
   | "envio_retroactivo_a_validar"
-  | "constancia_asociada_a_validar";
+  | "constancia_asociada_a_validar"
+  | "validacion_aprobada"
+  | "validacion_rechazada";
 
 /** Si el motivo deja el cumplimiento «a validar»: ni cumplido ni vencido hasta que lo valide una persona (0029). */
 export const esMotivoAValidar = (motivo: string) =>

@@ -3,6 +3,7 @@
 // acá no sale. Ningún texto lleva datos personales reservados (los redacta el dominio con datos no personales).
 import { CANALES_DE_COMUNICACION, TIPOS_DE_COMUNICACION } from "../dominio/comunicaciones.ts";
 import { DESTINOS } from "../dominio/derivacion.ts";
+import { DECISIONES_SOBRE_EL_ENVIO } from "../dominio/validacionDeEnvio.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -30,8 +31,21 @@ export const erroresDeLaConstancia = {
   401: problema("Sin token o token inválido"),
   403: problema("No es un usuario del concesionario de la empresa del suceso (contrato 24.3.1)"),
   404: problema("No existe, o el suceso es de otra empresa, línea o ramal"),
-  409: problema("La evidencia ya es constancia de esa comunicación"),
+  409: problema("La evidencia ya es constancia de esa comunicación, o el envío ya se validó"),
   422: problema("La evidencia no es una cargada en el suceso de la comunicación"),
+} as const;
+
+export const erroresDeLaValidacion = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema(
+    "No es un `concesionario` que ocupa el cargo de Jefe de UP en la línea y el ramal del suceso, o registró el envío o cargó o asoció su evidencia (contrato 24.3.1)",
+  ),
+  404: problema("No existe, o el suceso es de otra empresa, línea o ramal"),
+  409: problema("El envío ya se validó, o su reloj no está a validar"),
+  422: problema(
+    "Falta el fundamento o lleva datos reservados (en `errores`), o el envío no es retroactivo, no es del hecho relevante o no tiene evidencia (`envio-no-validable`)",
+  ),
 } as const;
 
 const textoONulo = { type: ["string", "null"] } as const;
@@ -125,6 +139,18 @@ const propiedadesDeLaComunicacion = {
       },
     },
   },
+  validacion: {
+    type: ["object", "null"],
+    description:
+      "La decisión de otro usuario sobre la hora declarada de un envío retroactivo a validar (contrato 24.3.1); null si no la tiene",
+    properties: {
+      decision: { type: "string", enum: DECISIONES_SOBRE_EL_ENVIO },
+      fundamento: { type: "string" },
+      cargoOcupado: { type: "string", description: "El cargo con el que decidió, como lo ocupaba" },
+      decididaPor: { type: "string" },
+      decididaEn: { type: "string" },
+    },
+  },
   registradoPor: { type: "string" },
   registradoEn: { type: "string" },
 } as const;
@@ -195,6 +221,46 @@ export const constanciaAsociada = {
           type: "boolean",
           description: "Siempre false: la constancia posterior deja el reloj a validar, no lo mueve sola",
         },
+      },
+    },
+  },
+} as const;
+
+export const nuevaValidacion = {
+  type: "object",
+  required: ["decision", "fundamento"],
+  additionalProperties: false,
+  properties: {
+    decision: {
+      type: "string",
+      enum: DECISIONES_SOBRE_EL_ENVIO,
+      description: "`aprobada`: el envío cuenta a su `enviadaEn`; `rechazada`: a la hora en que se registró",
+    },
+    fundamento: {
+      type: "string",
+      minLength: 1,
+      maxLength: 2000,
+      description:
+        "Qué prueba, o no, la hora declarada (al menos 20 caracteres, sin datos personales); no cambia después",
+    },
+  },
+} as const;
+
+export const envioValidado = {
+  type: "object",
+  properties: {
+    comunicacion,
+    reloj: {
+      type: "object",
+      description: "El reloj del hecho relevante: cumple con la decisión de cada destino (Concedente y CNRT)",
+      properties: {
+        vence: { type: "string" },
+        cumplidoEn: {
+          ...textoONulo,
+          description: "La hora del último envío válido; null mientras falte decidir el envío a otro destino",
+        },
+        enPlazo: { type: ["boolean", "null"] },
+        aValidarEn: { ...textoONulo, description: "La hora declarada mientras siga a validar; null si ya cumple" },
       },
     },
   },

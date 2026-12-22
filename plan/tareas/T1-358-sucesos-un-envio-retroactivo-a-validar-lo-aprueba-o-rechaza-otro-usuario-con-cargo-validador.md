@@ -3,7 +3,7 @@ id: T1-358
 titulo: Sucesos: un envío retroactivo «a validar» lo aprueba o lo rechaza otro usuario con cargo validador, y solo entonces cumple el reloj a la hora declarada
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-172]
 requisitos: [REQ-SUC-006]
 requiere_humano: true
@@ -40,3 +40,14 @@ Falta quién y cómo lo valida. El hecho relevante se comunica al Concedente y a
 
 - **Precisión del 2026-12-18 (revisión de e35f220 de la PR #384, por delegación; [`plan/decisiones.md`](../decisiones.md), «Envío retroactivo registrado dentro del plazo»):** un envío retroactivo cuya hora de **registro** ya está dentro del plazo de 24 h no queda «a validar»: cumple a la hora del registro. Esta tarea solo valida los que quedan «a validar» (la hora declarada daría en plazo y la del registro no). Cargado por [T1-361](T1-361-plan-decisiones-de-la-384-y-la-391-y-adr-de-la-clave-de-idempotencia.md).
 - **Desbloqueada el 2026-12-21** por [T1-364](T1-364-plan-seguimientos-de-la-384-la-391-la-398-y-el-hook-de-merge.md): la #384 (T1-172) se integró con el estado «a validar» (`a_validar_en`, migración 0029, `validarCambiaElPlazo`). Partir de cómo quedó en `desarrollo` (`cumplimientoDelEnvio`): un envío retroactivo con la constancia de cada destino queda «a validar» cuando la hora declarada cae en plazo y la del registro no (decisión del 2026-12-18, «Envío retroactivo registrado dentro del plazo»), y también cuando no hay `vence` (sin reloj del hecho relevante con vencimiento, no se puede decidir sin validar). Con el registro en plazo, o con las dos horas fuera, cumple a la hora del registro sin «a validar».
+
+**Plan y resultado (2026-12-22)**
+
+- **Hecho.** `POST /sucesos/comunicaciones/:id/validacion` (`validarEnvio` en `src/aplicacion/comunicaciones.ts`, reglas puras en `src/dominio/validacionDeEnvio.ts`), migración `0030-validaciones-de-comunicacion.sql`, evento `sucesos.comunicacion-validada`, auditoría `validar` del envío y del reloj, y `validacion` en toda comunicación leída. Se valida cada envío a un destino por separado.
+- **Reloj:** con la decisión de cada destino, `cumplido_en` pasa a la hora del último envío válido y `a_validar_en` a nulo; `cumplimientos_de_reloj` suma `validacion_aprobada` o `validacion_rechazada`. El tablero, el detalle, el estado de situación y la exportación lo toman de ahí. A un corte anterior a la validación, el estado de situación lee la hora declarada de la comunicación, porque el reloj ya no la guarda.
+- **Con un destino rechazado y el otro sin decidir, el reloj sigue «a validar»** (la letra del criterio: cumple recién cuando cada destino tiene un envío válido), aunque para entonces ya se sabe que no va a dar en plazo. Para revisar por la persona junto con la falta de plazo para validar.
+- **Lo validado no cambia:** la base rechaza por SQL directo cambiar, borrar o repetir una decisión, tocar el cumplimiento validado, sacar el reloj de «a validar» sin las decisiones y decidir a quien intervino en el envío. Asociar una constancia a un envío ya validado da 409: si no, uno rechazado volvía a «a validar».
+- **Códigos:** 422 `envio-no-validable` si no es retroactivo o no tiene evidencia; 409 si ya se validó o si el reloj no está a validar (por ejemplo, falta la evidencia del otro destino).
+- **Fundamento:** al menos 20 caracteres, como el del descarte, y sin los datos reservados del suceso (422). Lo ve quien ve el suceso; en las exportaciones va marcado `reservado` en la migración (columna fuera sin el rol), en lugar de sumarlo a `TEXTOS_LIBRES`, cuyo contenido exacto fija un test existente.
+- **Test existente tocado:** `src/http/plugin.test.ts` fija la lista exacta de rutas; se le agregó la línea de la ruta nueva, sin cambiar título ni quitar nada.
+- **Sin pantalla:** el criterio no la pide y el envío de la comunicación tampoco tiene; la validación se hace por la API. Las pantallas ya muestran el estado que resulta.
