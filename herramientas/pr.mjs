@@ -8,6 +8,7 @@
 //       no hay conflictos y los checks verificar (y e2e si hay web) pasaron. Si pide una persona, pone la
 //       etiqueta requiere-humano y comenta los motivos. Si es sensible, exige que su tarea traiga la sección
 //       «Para la revisión final» y le pone la etiqueta sensible. --sin-revision solo vale para PRs de tarea bloqueada.
+//       Justo antes de integrar vuelve a leer la PR: si apareció requiere-humano o cambió la cabeza, no integra.
 //       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
 //
 // Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
@@ -21,8 +22,10 @@ import {
   archivosDeTarea,
   esArchivoDeRequisitos,
   esDeControl,
+  esTest,
   evaluarPR,
   modulosConocidos,
+  motivoParaNoIntegrar,
   parchesPorArchivo,
   parsearTarea,
   raiz,
@@ -182,12 +185,22 @@ try {
   const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
   const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
   const textoPartida = mostrar(baseDelDiff, archivoTarea);
-  const hayRevisionFinal = mostrar("origin/desarrollo", "plan/revision-final.md") !== undefined;
+  const revisionFinal = mostrar("origin/desarrollo", "plan/revision-final.md");
+  const tests = versiones(esTest);
+  // git grep sale con 1 si no encuentra nada.
+  const buscarEnTareas = (texto) => {
+    try {
+      return git("grep", "-h", "-i", "-F", texto, "origin/desarrollo", "--", "plan/tareas/");
+    } catch {
+      return "";
+    }
+  };
   const modulos = modulosConocidos(
     mostrar("origin/desarrollo", "plan/PLAN.md"),
     git("ls-tree", "-d", "--name-only", "origin/desarrollo", "apps/", "plataforma/", "modulos/")
       .split("\n")
       .filter(Boolean),
+    buscarEnTareas("paquete nuevo"),
   );
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
@@ -244,7 +257,8 @@ try {
       lockfile,
       adrs,
       plan,
-      hayRevisionFinal,
+      revisionFinal,
+      tests,
       modulos,
       tareas,
     },
@@ -323,6 +337,8 @@ try {
     github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
     github.etiquetar(datos.number, "sensible");
   }
+  const cambio = motivoParaNoIntegrar(github.pr(datos.number), revisado);
+  if (cambio) salir({ ...resumen, integrada: false, reevaluar: true, motivo: cambio });
   try {
     // PUT /pulls/N/merge con sha: GitHub rechaza (409) si la cabeza ya no es la revisada.
     github.integrar(datos.number, cabeza);

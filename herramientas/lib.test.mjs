@@ -4,6 +4,7 @@ import {
   archivosDeTarea,
   cambiosDeRequisitos,
   cambiosDeRevisionFinal,
+  cambiosEnTest,
   ciclosEntrePaquetes,
   elegirTanda,
   esArchivoDeRequisitos,
@@ -14,12 +15,14 @@ import {
   importsDe,
   lineasCambiadas,
   modulosConocidos,
+  motivoParaNoIntegrar,
   parchesPorArchivo,
   parsearRequisitos,
   parsearTarea,
   requisitosEnTests,
   resumenParaOrquestador,
   tareaDePlanNueva,
+  temasDelRegistro,
   violacionesDeContratos,
   violacionesDeEsquema,
   violacionesDeImport,
@@ -205,6 +208,22 @@ describe("tareas", () => {
 });
 
 describe("evaluación de una PR antes de integrarla", () => {
+  // Los temas de plan/revision-final.md, con su número: así se escribe el campo «Tema».
+  const TEMAS_DEL_REGISTRO = [
+    "1. Actas, inventario inicial y escudo del 9.6.7",
+    "2. Plazos y comunicaciones a la CNRT, el Concedente y la AC",
+    "3. Datos personales y reservados",
+    "4. Quién firma y con qué cargo",
+    "5. STC y sistema de tráfico",
+    "6. Auditoría encadenada y anclas",
+    "7. Exportación completa",
+    "8. Identidad y permisos de la base",
+    "9. Evidencias que no se pueden borrar",
+    "10. Límites de uso",
+    "11. Asserts cambiados en tests existentes",
+  ];
+  const REVISION_FINAL = `# Revisión final\n\n| Tema | Prioridad | Revisado |\n| --- | --- | --- |\n${TEMAS_DEL_REGISTRO.map((t) => `| ${t} | alta | |\n`).join("")}`;
+  const faltaEnLaNota = (texto) => faltaEnRevisionFinal(texto, { temas: TEMAS_DEL_REGISTRO });
   const fm = (extra = {}) => {
     const campos = {
       id: "T0-02",
@@ -258,7 +277,7 @@ describe("evaluación de una PR antes de integrarla", () => {
     textoCabeza: fm({ estado: "hecha" }),
     lockfile: { base: LOCK_BASE, cabeza: lockCabeza() },
     paquetes: { "plataforma/db/package.json": { base: undefined, cabeza: PAQUETE } },
-    hayRevisionFinal: true,
+    revisionFinal: REVISION_FINAL,
   };
   const M = (ruta) => ({ estado: "M", ruta, modo: "100644" });
   const A = (ruta) => ({ estado: "A", ruta, modo: "100644" });
@@ -306,7 +325,7 @@ describe("evaluación de una PR antes de integrarla", () => {
   const NOTA = `
 ## Para la revisión final
 
-- **Tema:** plazos con multa
+- **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** alta
 - **Qué cambió:** un envío retroactivo cuenta recién cuando otro usuario lo aprueba.
 - **Por qué es sensible:** define si se cumplió el plazo de 24 h (contrato 24.3.1).
@@ -353,7 +372,9 @@ describe("evaluación de una PR antes de integrarla", () => {
   });
 
   it("la sección no vale dentro de un bloque que una cerca con texto no cierra", () => {
-    expect(faltaEnRevisionFinal(`\`\`\`\n\`\`\`js\n${NOTA}\`\`\`\n`)).toEqual(["la sección «Para la revisión final»"]);
+    expect(faltaEnLaNota(`\`\`\`\n\`\`\`js\n${NOTA}\`\`\`\n`)).toEqual([
+      expect.stringMatching(/^la sección «Para la revisión final» .*bloque de código que no cierra/),
+    ]);
   });
 
   it("la sección no vale si hay HTML crudo que la pueda ocultar", () => {
@@ -365,13 +386,13 @@ describe("evaluación de una PR antes de integrarla", () => {
       `Texto <div\nhidden>\n${NOTA}`,
       NOTA.replace("- **Qué mirar:**", "<details>\n\n- **Qué mirar:**"),
     ])
-      expect(faltaEnRevisionFinal(texto).join(), texto).toMatch(/sin HTML/);
+      expect(faltaEnLaNota(texto).join(), texto).toMatch(/sin HTML/);
     for (const texto of [
       `Una \`<table>\`, < 24 h, a<b, <https://x.ar>.\n${NOTA}`,
       `\`\`\`html\n<details>\n\`\`\`\n${NOTA}`,
       `${NOTA}\n## Notas\n\n<br>\n`,
     ])
-      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+      expect(faltaEnLaNota(texto), texto).toEqual([]);
   });
 
   it("la sección no vale si no es seguro que se vea al mostrar el Markdown", () => {
@@ -396,7 +417,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       `Texto\n    ~~~\n    <details>\n    ~~~\n${NOTA}`,
       `  \`\`\`\nx\n  \`\`\`\n\n\`\`\`\n${NOTA}`,
     ])
-      expect(faltaEnRevisionFinal(texto).join(), JSON.stringify(texto.replace(NOTA, ""))).toMatch(
+      expect(faltaEnLaNota(texto).join(), JSON.stringify(texto.replace(NOTA, ""))).toMatch(
         /la sección «Para la revisión final»/,
       );
     for (const texto of [
@@ -404,7 +425,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       `Un \\\` suelto y un \` sin pareja.\n${NOTA}`,
       `${NOTA}\n## Notas\n\n- \`\`\`\n  x\n`,
     ])
-      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+      expect(faltaEnLaNota(texto), texto).toEqual([]);
   });
 
   it("acepta una nota completa aunque la tarea hable de comentarios o de código, o un campo siga abajo", () => {
@@ -418,7 +439,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       NOTA.replace("alta", "**alta**"),
       NOTA.replaceAll("\n", "\r\n"),
     ]) {
-      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+      expect(faltaEnLaNota(texto), texto).toEqual([]);
     }
   });
 
@@ -445,7 +466,7 @@ describe("evaluación de una PR antes de integrarla", () => {
     };
     expect(evaluarPR(pr(), sensible, atrasada).bloqueante.join()).toMatch(/describe otra PR/);
     // Espacios, retornos de carro o caracteres invisibles no son una nota nueva.
-    for (const nota of [NOTA.replaceAll("\n", "\r\n"), NOTA.replace("plazos con", "plazos  con"), `${NOTA}\u200b\n`])
+    for (const nota of [NOTA.replaceAll("\n", "\r\n"), NOTA.replace("Plazos y", "Plazos  y"), `${NOTA}\u200b\n`])
       expect(evaluarPR(pr(), sensible, { ...conNota(nota), textoBase: partida }).integrable).toBe(false);
   });
 
@@ -456,52 +477,15 @@ describe("evaluación de una PR antes de integrarla", () => {
   });
 
   it("lo sensible no se integra si desarrollo no tiene plan/revision-final.md", () => {
-    const r = evaluarPR(pr(), sensible, { ...conNota(NOTA), hayRevisionFinal: false });
+    const r = evaluarPR(pr(), sensible, { ...conNota(NOTA), revisionFinal: undefined });
     expect(r.integrable).toBe(false);
     expect(r.bloqueante.join()).toMatch(/revision-final.md no existe/);
-    expect(evaluarPR(pr(), db, { ...textos, hayRevisionFinal: false }).integrable, "común").toBe(true);
+    expect(evaluarPR(pr(), db, { ...textos, revisionFinal: undefined }).integrable, "común").toBe(true);
   });
 
-  // Los temas de plan/revision-final.md, con su número: así se escribe el campo «Tema».
-  const TEMAS_DEL_REGISTRO = [
-    "1. Actas, inventario inicial y escudo del 9.6.7",
-    "2. Plazos y comunicaciones a la CNRT, el Concedente y la AC",
-    "3. Datos personales y reservados",
-    "4. Quién firma y con qué cargo",
-    "5. STC y sistema de tráfico",
-    "6. Auditoría encadenada y anclas",
-    "7. Exportación completa",
-    "8. Identidad y permisos de la base",
-    "9. Evidencias que no se pueden borrar",
-    "10. Límites de uso",
-    "11. Asserts cambiados en tests existentes",
-  ];
-
   it("los campos de la nota tienen contenido, no un relleno", () => {
-    const relleno = [
-      ".",
-      "-",
-      "…",
-      "TODO",
-      "N/A",
-      "n/a",
-      "pendiente",
-      "Pendiente.",
-      "\u200b",
-      "\u00a0",
-      "\u3164\u3164",
-      "¿?",
-      "---",
-    ];
-    relleno.push(
-      "**pendiente**",
-      "TODO: completar",
-      "por completar",
-      "ok",
-      "xxxxxxxxxxxxxxxx",
-      "a definir",
-      "T\u200bO\u200bD\u200bO",
-    );
+    const relleno = [".", "-", "…", "TODO", "N/A", "n/a", "pendiente", "Pendiente.", "\u00a0", "¿?", "---"];
+    relleno.push("**pendiente**", "TODO: completar", "por completar", "ok", "xxxxxxxxxxxxxxxx", "a definir");
     relleno.push("pendiente pendiente pendiente");
     relleno.push(
       "&nbsp;&zwnj;&ensp;&emsp;",
@@ -519,17 +503,23 @@ describe("evaluación de una PR antes de integrarla", () => {
     for (const campo of ["Tema", "Prioridad", "Qué cambió", "Por qué es sensible", "Qué mirar", "Si está mal"]) {
       const linea = new RegExp(`^- \\*\\*${campo}:\\*\\*.*$`, "m");
       for (const valor of relleno)
-        expect(faltaEnRevisionFinal(NOTA.replace(linea, `- **${campo}:** ${valor}`)), `${campo}: ${valor}`).toEqual([
-          campo,
-        ]);
+        expect(faltaEnLaNota(NOTA.replace(linea, `- **${campo}:** ${valor}`)), `${campo}: ${valor}`).toEqual([campo]);
+      for (const valor of ["\u200b", "\u3164\u3164", "T\u200bO\u200bD\u200bO"])
+        expect(faltaEnLaNota(NOTA.replace(linea, `- **${campo}:** ${valor}`)).join(), campo).toMatch(/invisibles/);
     }
+    const conTema = (tema) => faltaEnLaNota(NOTA.replace(/Tema:.*/, `Tema:** ${tema}`));
+    for (const tema of [...TEMAS_DEL_REGISTRO, "**10. Límites de uso**, y el 2"])
+      expect(conTema(tema), tema).toEqual([]);
+    // El tema es uno de los numerados del registro, no un texto libre.
     for (const tema of [
-      ...TEMAS_DEL_REGISTRO,
       "7) Exportación completa",
       "quién aprueba y decide en el proyecto",
       "ver [los plazos con multa](https://x.ar)",
+      "2. Otra cosa que parece un tema",
+      "2.",
     ])
-      expect(faltaEnRevisionFinal(NOTA.replace("plazos con multa", tema)), tema).toEqual([]);
+      expect(conTema(tema), tema).toEqual(["Tema"]);
+    expect(faltaEnRevisionFinal(NOTA), "sin registro").toEqual(["Tema"]);
   });
 
   it("docs/fuentes no se edita nunca, sea cual sea el módulo de la tarea", () => {
@@ -561,7 +551,8 @@ describe("evaluación de una PR antes de integrarla", () => {
     const m = modulosConocidos(planRaiz, ["apps/api"]);
     for (const x of ["apps/api", "plataforma/red", "modulos/red-ferroviaria", "modulos/boletines"])
       expect(m.has(x), x).toBe(true);
-    for (const x of ["plan/tareas", "plan/requisitos/BOL.md", "herramientas", "infra"]) expect(m.has(x), x).toBe(true);
+    for (const x of ["plan/tareas", "plan/requisitos/BOL.md", "herramientas", "infra", "docs"])
+      expect(m.has(x), x).toBe(false);
     for (const x of ["plataforma/*", "modulos/no-es", "plan", ""]) expect(m.has(x), x).toBe(false);
   });
 
@@ -603,13 +594,13 @@ describe("evaluación de una PR antes de integrarla", () => {
           "plan/revision-final.md": { base: REGISTRO, cabeza: `${REGISTRO}${FILA}\n` },
           "plan/tareas/T1-91-x.md": { cabeza: fm({ id: "T1-91" }) },
         },
-        modulos: new Set(["plataforma/db", "plan/tareas"]),
+        modulos: new Set(["plataforma/db"]),
         tareas: ["plan/tareas/README.md", "plan/tareas/T1-248-real.md"],
-        hayRevisionFinal: true,
+        revisionFinal: REVISION_FINAL,
         ...extra,
       });
     const REGISTRO =
-      "# Revisión\n\n| Tema | Qué mirar | Revisado |\n| --- | --- | --- |\n| Actas | ¿Rige? | |\n| Plazos | ¿Vence? | ok, Lorenzo |\n";
+      "# Revisión\n\n| Tema | Qué mirar | Revisado |\n| --- | --- | --- |\n| 1. Actas | ¿Rige? | |\n| Plazos | ¿Vence? | ok, Lorenzo |\n";
     const FILA = "| STC | ¿Opera? | |";
 
     it("se integra con tareas, decisiones, handoff y registro", () => {
@@ -817,7 +808,7 @@ describe("evaluación de una PR antes de integrarla", () => {
           {
             ...yaExistia,
             textoCabeza: texto,
-            hayRevisionFinal: true,
+            revisionFinal: REVISION_FINAL,
             requisitos: { [req]: { base: cuerpo, cabeza: cuerpo.replace("pendiente", "hecho") } },
           },
         );
@@ -934,15 +925,362 @@ describe("evaluación de una PR antes de integrarla", () => {
 
     it("un alta de revision-final.md vale solo si no existía", () => {
       const ruta = "plan/revision-final.md";
-      const alta = (base, hayRevisionFinal) =>
+      const alta = (base, revisionFinal) =>
         evaluarPlan([A(ruta)], {
           plan: { [ruta]: { base, cabeza: `${REGISTRO.replace("ok, Lorenzo", "")}` } },
-          hayRevisionFinal,
+          revisionFinal,
+          textoCabeza: texto.replace(/Tema:.*/, "Tema:** 1. Actas"),
         });
-      expect(alta(undefined, false)).toMatchObject({ integrable: true, requiereHumano: [] });
-      expect(alta(undefined, true).requiereHumano.join()).toMatch(/ya existía/);
-      expect(alta(REGISTRO.replace("ok, Lorenzo", ""), false).requiereHumano.join()).toMatch(/ya existía/);
+      expect(alta(undefined, undefined)).toMatchObject({ integrable: true, requiereHumano: [] });
+      expect(alta(undefined, REGISTRO).requiereHumano.join()).toMatch(/ya existía/);
+      expect(alta(REGISTRO.replace("ok, Lorenzo", ""), undefined).requiereHumano.join()).toMatch(/ya existía/);
     });
+
+    it("decisiones y handoff son sensibles por la ruta", () => {
+      for (const ruta of ["plan/decisiones.md", "plan/handoff-cierre.md"])
+        expect(evaluarPlan([M(ruta)]).sensible.join(), ruta).toContain(`partes sensibles: ${ruta}`);
+    });
+
+    it("un archivo que se confunde con un registro frena: otras mayúsculas, otra carpeta u otro separador", () => {
+      for (const ruta of [
+        "plan/Decisiones.md",
+        "plan/HANDOFF-CIERRE.md",
+        "plan/Revision-Final.md",
+        "Plan/revision-final.md",
+        "plan/revisión_final.md",
+        "plan/tareas/decisiones.md",
+        "docs/revision-final.md",
+      ])
+        expect(evaluarPlan([A(ruta)]).requiereHumano.join(), ruta).toMatch(/se confunde con un registro/);
+      const enSuModulo = con(A("plataforma/db/docs/decisiones.md"));
+      expect(evaluarPR(enSuModulo, db, textos).requiereHumano.join()).toMatch(/se confunde con un registro/);
+      expect(evaluarPR(con(A("plataforma/db/src/decisiones.ts")), db, textos).integrable).toBe(true);
+    });
+
+    it("una fila nueva puede llevar <algo> entre backticks bien cerrados", () => {
+      const agrega = (fila) => cambiosDeRevisionFinal(REGISTRO, `${REGISTRO}${fila}\n`);
+      expect(agrega("| 5. STC | Contesta «apta `<sha>`» | |")).toEqual([]);
+      for (const fila of ["| STC | <b>x</b> | |", "| STC | `<b> | |", "| STC | \\`<b>\\` | |"])
+        expect(agrega(fila).length, fila).toBeGreaterThan(0);
+    });
+
+    it("un ADR que habla de los controles no se decide por delegación, y uno con «reemplazos» sí", () => {
+      const ruta = "docs/adr/0025-x.md";
+      const decidir = (frase) => {
+        const base = `# X\n\nEstado: Propuesta\n\n${frase}\n`;
+        return evaluarPlan([M(ruta), M("plan/decisiones.md")], {
+          textoBase: fm({ ...campos, estado: "lista" }),
+          adrs: { [ruta]: { base, cabeza: base.replace("Propuesta", "Aceptada") } },
+        });
+      };
+      expect(decidir("Se corre `herramientas/limites.mjs`.").requiereHumano.join()).toMatch(/controles/);
+      for (const frase of ["Los reemplazos de rieles van aparte.", "Reemplaza el formulario en papel."])
+        expect(decidir(frase), frase).toMatchObject({ integrable: true, requiereHumano: [] });
+      for (const frase of ["Reemplaza la decisión del ADR de permisos.", "El 0014 queda reemplazado."])
+        expect(decidir(frase).requiereHumano.join(), frase).toMatch(/reemplaza a otro/);
+    });
+
+    describe("el módulo de una tarea nueva", () => {
+      const nueva = "plan/tareas/T1-91-x.md";
+      const PLAN_RAIZ = "| REG | Regulatorio | `modulos/regulatorio` | 3 |\n";
+      const nace = (modulo, { cuerpo = "", deDesarrollo = "", otra } = {}) =>
+        evaluarPlan([A(nueva), ...(otra ? [A("plan/tareas/T1-92-y.md")] : [])], {
+          modulos: modulosConocidos(PLAN_RAIZ, ["apps/api"], deDesarrollo),
+          plan: {
+            [nueva]: { cabeza: fm({ id: "T1-91", modulo }) + cuerpo },
+            "plan/tareas/T1-92-y.md": { cabeza: otra },
+          },
+        });
+      const CREA = "- Paquete nuevo `@crm/datos-de-prueba` en `apps/datos-de-prueba`.\n";
+
+      it.each([
+        "docs",
+        "plan",
+        "plan/tareas",
+        "plan/requisitos/REG.md",
+        "herramientas",
+        "infra",
+        "scripts",
+        ".github",
+        ".claude",
+        "CLAUDE.md",
+        "package.json",
+        "apps/api/package.json",
+        "apps/inventada",
+      ])("no puede ser %s", (modulo) => {
+        expect(nace(modulo).requiereHumano.join()).toMatch(/módulo que el plan no conoce/);
+      });
+
+      it.each(["apps/api", "modulos/regulatorio"])("puede ser %s", (modulo) => {
+        expect(nace(modulo)).toMatchObject({ integrable: true, requiereHumano: [] });
+      });
+
+      it("puede ser un paquete nuevo de apps/ si lo crea ella, otra de la PR o una de desarrollo", () => {
+        const modulo = "apps/datos-de-prueba";
+        expect(nace(modulo, { cuerpo: CREA }).integrable, "ella").toBe(true);
+        expect(nace(modulo, { otra: fm({ id: "T1-92", modulo }) + CREA }).integrable, "otra de la PR").toBe(true);
+        expect(nace(modulo, { deDesarrollo: CREA }).integrable, "de desarrollo").toBe(true);
+        expect(nace(modulo, { cuerpo: "Suma datos a `apps/datos-de-prueba`.\n" }).integrable, "nadie").toBe(false);
+        expect(nace("modulos/x", { cuerpo: "Paquete nuevo en `modulos/x`.\n" }).integrable, "no es de apps").toBe(
+          false,
+        );
+      });
+    });
+
+    it("no cambia ni borra la nota para la revisión final de otra tarea", () => {
+      const otra = "plan/tareas/T1-91-x.md";
+      const t = fm({ id: "T1-91" });
+      const cambia = (base, cabeza) => evaluarPlan([M(otra)], { plan: { [otra]: { base, cabeza } } });
+      for (const cabeza of [
+        t,
+        `${t}${NOTA.replace("Jefe de UP", "Jefe de Línea")}`,
+        `${t}${NOTA.replace("## ", "### ")}`,
+      ])
+        expect(cambia(`${t}${NOTA}`, cabeza).requiereHumano.join()).toMatch(/cambia o borra «Para la revisión final»/);
+      expect(cambia(`${t}${NOTA}`, `${t}\nOtra nota.\n${NOTA}\n## Notas\n\nMás.\n`).integrable).toBe(true);
+      expect(cambia(t, `${t}${NOTA}`).integrable, "no la tenía").toBe(true);
+    });
+  });
+
+  it("los temas del registro son los numerados de sus tablas", () => {
+    expect(temasDelRegistro(REVISION_FINAL)).toEqual(TEMAS_DEL_REGISTRO);
+    expect(temasDelRegistro("1. Suelto\n\n| Actas | x |\n")).toEqual([]);
+    expect(temasDelRegistro(undefined)).toEqual([]);
+  });
+
+  describe("la nota tiene un formato fijo", () => {
+    it("rechaza lo que no es un campo ni su continuación, los campos repetidos y los desordenados", () => {
+      const antesDe = (texto) => NOTA.replace("- **Qué mirar:**", `${texto}\n- **Qué mirar:**`);
+      for (const [nota, motivo] of [
+        [antesDe("Un párrafo suelto."), /solo los campos/],
+        [antesDe("### Un título"), /solo los campos/],
+        [antesDe("- Un ítem sin campo"), /solo los campos/],
+        [antesDe("   Con tres espacios"), /solo los campos/],
+        [antesDe("  ```\n  código\n  ```"), /solo los campos/],
+        [antesDe("  ~~~"), /solo los campos/],
+        [antesDe("  [x]: https://x.ar"), /solo los campos/],
+        [antesDe("[^1]: al pie"), /solo los campos/],
+        [NOTA.replace("- **Tema:**", "  Continúa nada.\n- **Tema:**"), /solo los campos/],
+        [antesDe("- **Tema:** 5. STC y sistema de tráfico"), /«Tema» una sola vez/],
+        [antesDe("- **Prioridad:** media"), /«Prioridad» una sola vez/],
+        [NOTA.replace(/(- \*\*Tema.*\n)(- \*\*Prioridad.*\n)/, "$2$1"), /en su orden/],
+        [NOTA.replace("recién", "re\u202ecién"), /invisibles/],
+        [NOTA.replace("recién", "re\u0007cién"), /invisibles/],
+        [NOTA.replace("recién", "<b>recién</b>"), /sin HTML/],
+        [NOTA.replace("recién", "`<b>recién"), /sin HTML/],
+        [`\`\`\`\nx\n${NOTA}`, /no cierra/],
+        // La cerca termina con su lista, o el cierre tiene otra sangría: la siguiente abre otro bloque.
+        [`- a\n  \`\`\`\n  x\n\nPárrafo.\n\n  \`\`\`\n${NOTA}`, /no cierra/],
+        [`\`\`\`\nx\n  \`\`\`\n${NOTA}`, /no cierra/],
+        [`${NOTA}\n## Notas\n${NOTA}`, /una sola vez en el archivo/],
+        [`<!-- sin cerrar\n${NOTA}`, /sin HTML/],
+      ])
+        expect(faltaEnLaNota(nota).join(), nota).toMatch(motivo);
+    });
+
+    it("acepta continuaciones, líneas en blanco y otro campo con su etiqueta entre los seis", () => {
+      for (const nota of [
+        NOTA.replace("lo aprueba.\n", "lo aprueba.\n  Sigue acá.\n\n  - Y acá.\n"),
+        NOTA.replace("- **Si está mal:**", "- **Quién lo lee:** la CNRT y los cargos de la línea.\n- **Si está mal:**"),
+      ])
+        expect(faltaEnLaNota(nota), nota).toEqual([]);
+    });
+  });
+
+  it("un ADR nuevo que habla de los controles frena aunque esté en Propuesta", () => {
+    const ruta = "docs/adr/0030-x.md";
+    const agrega = (frase) =>
+      evaluarPR(
+        pr({
+          archivos: [...pr().archivos, A(ruta)],
+          parches: { [ruta]: `@@ -0,0 +1,3 @@\n+# 0030. X\n+\n+Estado: Propuesta\n+${frase}\n` },
+        }),
+        db,
+        textos,
+      );
+    for (const frase of [
+      "Se cambia `herramientas/limites.mjs`.",
+      "Lo decide pr.mjs.",
+      "Se toca lib.mjs.",
+      "Va en .claude/settings.json.",
+      "Un job en .github/workflows.",
+      "Se edita CODEOWNERS.",
+      "La compuerta exige menos.",
+      "Sin pre-commit.",
+      "Se saca lefthook.",
+      "Cambia docs/automatizacion.md.",
+      "La sesión principal integra las PR.",
+      "Los agentes aprueban sus propias PR.",
+      "Quién revisa cada PR.",
+    ])
+      expect(agrega(frase).requiereHumano.join(), frase).toMatch(/habla de los controles/);
+    for (const frase of ["Usa pg-boss.", "Origen: revisión de la PR #249.", "La CNRT aprueba el plan."])
+      expect(agrega(frase).integrable, frase).toBe(true);
+  });
+
+  describe("datos reales", () => {
+    const conArchivo = (ruta, lineas = "x", estado = "A", tareaDeLaPR = db, t = textos) =>
+      evaluarPR(
+        pr({
+          rama: `tarea/${tareaDeLaPR.id}`,
+          archivos: [{ ...A(ruta), estado }, M(tareaDeLaPR.archivo)],
+          parches: { [ruta]: `@@ -0,0 +1 @@\n${lineas.replace(/^/gm, "+")}\n` },
+        }),
+        tareaDeLaPR,
+        t,
+      );
+    const enModulo = (modulo) => ({ ...sensible, id: "T2-69", modulo, archivo: "plan/tareas/T2-69-x.md" });
+    const notaDe = (modulo) => ({
+      revisionFinal: REVISION_FINAL,
+      textoBase: fmSensible({ id: "T2-69", modulo }),
+      textoCabeza: `${fmSensible({ id: "T2-69", modulo, estado: "hecha" })}${NOTA}`,
+    });
+    const deModulo = (modulo, ruta, estado) => conArchivo(ruta, "a,b", estado, enModulo(modulo), notaDe(modulo));
+
+    it("un .csv en modulos/trafico frena, aunque la tarea sea requiere_humano y esté anotada", () => {
+      const r = deModulo("modulos/trafico", "modulos/trafico/datos/trenes.csv");
+      expect(r.integrable).toBe(false);
+      expect(r.requiereHumano.join()).toMatch(/archivos de datos: modulos\/trafico/);
+      expect(deModulo("modulos/trafico", "modulos/trafico/datos/trenes.csv", "M").integrable, "cambiado").toBe(false);
+      expect(deModulo("modulos/trafico", "modulos/trafico/datos/trenes.csv", "D").integrable, "borrado").toBe(true);
+    });
+
+    it("frena por la extensión, sin distinguir mayúsculas", () => {
+      const extensiones = "csv tsv xls xlsx ods dump bak sqlite parquet gpkg shp dbf kml geojson zip gz CSV sql.gz";
+      for (const e of extensiones.split(" "))
+        expect(conArchivo(`plataforma/db/x.${e}`).requiereHumano.join(), e).toMatch(/archivos de datos/);
+    });
+
+    it("frena un .json con muchas filas y un .sql de volcado, no una configuración ni una migración", () => {
+      const filas = (n, f) => Array.from({ length: n }, f).join(",\n");
+      const casos = [
+        ["a.json", `[${filas(60, (_, i) => `{"id": ${i}}`)}]`, false],
+        ["a.json", '{"compilerOptions": {"strict": true}}', true],
+        ["a.sql", "COPY suceso.suceso (id, dni) FROM stdin;\n1\t2", false],
+        ["a.sql", `INSERT INTO db.t VALUES ${filas(60, (_, i) => `(${i}, 'x')`)};`, false],
+        ["a.sql", `INSERT INTO db.t VALUES ${filas(16, (_, i) => `(${i}, 'x')`)};`, true],
+        ["a.sql", "CREATE TABLE db.t (id int);\nCOMMENT ON TABLE db.t IS 'copia';", true],
+      ];
+      for (const [nombre, texto, integrable] of casos)
+        expect(conArchivo(`plataforma/db/${nombre}`, texto).integrable, texto.slice(0, 60)).toBe(integrable);
+    });
+
+    it("en apps/datos-de-prueba es común a la tarea, y en fixtures/ de un módulo es sensible", () => {
+      const dePrueba = { ...db, modulo: "apps/datos-de-prueba" };
+      const t = { ...textos, textoBase: fm(), textoCabeza: fm({ estado: "hecha" }) };
+      const r = conArchivo("apps/datos-de-prueba/src/red.csv", "a,b", "A", dePrueba, t);
+      expect(r).toMatchObject({ integrable: true, sensible: [] });
+      const fixture = deModulo("modulos/bienes", "modulos/bienes/fixtures/anexos/a.csv");
+      expect(fixture.integrable).toBe(true);
+      expect(fixture.sensible.join()).toMatch(/datos en fixtures/);
+      expect(conArchivo("plataforma/db/fixtures/a.csv").integrable, "no es de un módulo").toBe(false);
+    });
+
+    it("un comando con NODE_ENV=production en algo que se ejecuta frena", () => {
+      for (const [ruta, linea] of [
+        ["plataforma/db/cargar.sh", "NODE_ENV=production node cargar.mjs"],
+        ["plataforma/db/a.yml", 'run: NODE_ENV="production" pnpm migrar'],
+      ])
+        expect(conArchivo(ruta, linea).requiereHumano.join(), linea).toMatch(/NODE_ENV=production/);
+      expect(conArchivo("plataforma/db/src/a.ts", "// con NODE_ENV=production no migra").integrable).toBe(true);
+    });
+  });
+
+  describe("tests aflojados", () => {
+    const ruta = "plataforma/db/src/a.test.ts";
+    const BASE = `import { expect, it } from "vitest";
+it("suma", () => {
+  expect(suma(1, 2)).toBe(3);
+  expect(
+    lista(),
+  ).toEqual(["a"]);
+});
+`;
+    const tocar = (cabeza, { base = BASE, estado = "M", nota } = {}) =>
+      evaluarPR(con({ ...M(ruta), estado }), nota ? sensible : db, {
+        ...(nota ? conNota(nota) : textos),
+        tests: { [ruta]: { base, cabeza } },
+      });
+
+    // Con un espacio en lugar del punto: escritos completos, el pre-commit los toma por tests salteados.
+    it.each([
+      "it skip",
+      "it only",
+      "describe only",
+      "it todo",
+      "test fixme",
+      "test describe skip",
+      "it concurrent skip",
+      "it skipIf",
+      "it fails",
+      "xit",
+      "xdescribe",
+      "//it",
+    ])("«%s» agregado frena, en un test nuevo o en uno que ya estaba", (modo) => {
+      const llamada = `${modo.replaceAll(" ", ".")}(`;
+      const cabeza = `${BASE}${llamada}"otro", () => {});\n`;
+      for (const r of [tocar(cabeza), tocar(cabeza, { base: undefined, estado: "A" })])
+        expect(r.requiereHumano.join()).toMatch(/saltea, limita o comenta/);
+    });
+
+    it("menos asserts que antes frena, contados en cada archivo", () => {
+      const menos = BASE.replace("  expect(suma(1, 2)).toBe(3);\n", "");
+      expect(tocar(menos).requiereHumano.join()).toMatch(/menos asserts que antes \(2 → 1\)/);
+      expect(tocar(BASE.replace("  expect(suma", "  // expect(suma")).requiereHumano.join(), "comentado").toMatch(
+        /menos/,
+      );
+      // Otro archivo que suma asserts no compensa.
+      const otro = "plataforma/db/src/b.test.ts";
+      const r = evaluarPR(con(M(ruta), M(otro)), db, {
+        ...textos,
+        tests: { [ruta]: { base: BASE, cabeza: menos }, [otro]: { base: BASE, cabeza: BASE + BASE } },
+      });
+      expect(r.requiereHumano.join()).toMatch(/a\.test\.ts/);
+    });
+
+    it("borrar un test, o no poder leerlo, frena", () => {
+      expect(evaluarPR(con(D(ruta)), db, textos).requiereHumano.join()).toMatch(/borra el test/);
+      expect(evaluarPR(con(M(ruta)), db, textos).requiereHumano.join()).toMatch(/no se pudo leer/);
+    });
+
+    it("cambiar un assert de valor por uno de presencia frena", () => {
+      const r = tocar(BASE.replace("toBe(3)", "toBeDefined()"));
+      expect(r.requiereHumano.join()).toMatch(/asserts de presencia/);
+    });
+
+    it("un assert cambiado es sensible, y la nota nombra el archivo", () => {
+      for (const cabeza of [BASE.replace("toBe(3)", "toBe(4)"), BASE.replace('["a"]', '["a", "b"]')]) {
+        const r = tocar(cabeza);
+        expect(r.requiereHumano).toEqual([]);
+        expect(r.sensible.join()).toMatch(/cambia asserts existentes: .*a\.test\.ts/);
+        expect(r.integrable, "sin anotar").toBe(false);
+        expect(tocar(cabeza, { nota: NOTA }).bloqueante.join()).toMatch(/no nombra los tests.*a\.test\.ts/);
+        const nombrado = NOTA.replace("Jefe de UP.", "Jefe de UP.\n  Assert cambiado en `a.test.ts`: la suma.");
+        expect(tocar(cabeza, { nota: nombrado })).toMatchObject({ integrable: true, bloqueante: [] });
+      }
+    });
+
+    it("sumar tests o mover líneas idénticas no es un cambio", () => {
+      const movido = BASE.replace("  expect(suma(1, 2)).toBe(3);\n", "").replace(
+        "});\n",
+        "    expect(suma(1, 2)).toBe(3);\n});\n",
+      );
+      for (const cabeza of [movido, `${BASE}it("más", () => {\n  expect(1).toBe(1);\n});\n`])
+        expect(tocar(cabeza)).toMatchObject({ integrable: true, sensible: [] });
+      expect(cambiosEnTest(BASE, movido)).toEqual({ afloja: [], cambiados: [] });
+    });
+  });
+
+  it("justo antes de integrar se vuelve a mirar la etiqueta, la cabeza, la base y el estado", () => {
+    const ahora = { state: "OPEN", headRefOid: "abc", baseRefName: "desarrollo", labels: [{ name: "sensible" }] };
+    expect(motivoParaNoIntegrar(ahora, "abc")).toBeNull();
+    for (const [cambio, motivo] of [
+      [{ labels: [{ name: "sensible" }, { name: "requiere-humano" }] }, /requiere-humano/],
+      [{ headRefOid: "def" }, /cabeza/],
+      [{ baseRefName: "master" }, /master/],
+      [{ state: "CLOSED" }, /CLOSED/],
+    ])
+      expect(motivoParaNoIntegrar({ ...ahora, ...cambio }, "abc")).toMatch(motivo);
   });
 
   it("encuentra todos los archivos que dicen ser de una tarea", () => {
@@ -1029,7 +1367,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         {
           textoBase: fm({ id: "T0-06" }),
           textoCabeza: `${fm({ id: "T0-06", estado: "hecha" })}${nota}`,
-          hayRevisionFinal: true,
+          revisionFinal: REVISION_FINAL,
         },
       );
     const r = evaluar("");
@@ -1045,7 +1383,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       return evaluarPR(pr({ rama: "tarea/T2-69", archivos: [A(ruta), M("plan/tareas/T2-69-x.md")] }), t, {
         textoBase: fm({ id: "T2-69", modulo }),
         textoCabeza: `${fm({ id: "T2-69", modulo, estado: "hecha" })}${nota}`,
-        hayRevisionFinal: true,
+        revisionFinal: REVISION_FINAL,
       });
     };
     const media = NOTA.replace("alta", "media");
