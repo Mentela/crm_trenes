@@ -1400,6 +1400,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         ["a.sh", "env NODE_ENV=production node x"],
         ["a.sh", "#!/usr/bin/env -S NODE_ENV=production node"],
         ["a.sh", `: \${NODE_ENV:=production}`],
+        ["a.sh", "x=$(NODE_ENV=production node x)"],
+        ["a.ps1", `\${env:NODE_ENV}='production'`],
         ["a.sh", "ENV NODE_ENV=production"],
         ["a.ps1", "$env:NODE_ENV='production'"],
         ["a.ps1", '$env:NODE_ENV = "production"; node x'],
@@ -1433,6 +1435,8 @@ describe("evaluación de una PR antes de integrarla", () => {
         ["a.bat", "@rem set NODE_ENV=production\n:: set NODE_ENV=production"],
         ["a.sh", "NODE_ENV=test node x"],
         ["a.sh", '[ "$NODE_ENV" = "production" ] && exit 1'],
+        ["a.sh", `if [ "\${NODE_ENV}" = "production" ]; then exit 1; fi`],
+        ["Makefile", "ifeq ($(NODE_ENV),production)"],
       ])
         expect(conArchivo(`plataforma/db/${nombre}`, lineas), `${nombre}: ${lineas}`).toMatchObject({
           integrable: true,

@@ -776,8 +776,9 @@ const nombreEnganoso = (ruta) => /^"/.test(ruta) || RE_INVISIBLE.test(ruta) || /
 
 /** Lo que se ejecuta. Los workflows ya frenan por ser de control. */
 const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|bat|ya?ml))$/i;
-/** Asigna production a NODE_ENV: con =, :, coma o espacio, y con comillas o sin ellas. `$NODE_ENV` a secas la lee. */
-const RE_EN_PRODUCCION = /(?<!\$)\bNODE_ENV[\\"'\])}]*(?:\s*(?::[-=]|[=:,])\s*|\s+)[\\"'(]*production\b/i;
+/** Asigna production a NODE_ENV: con =, :, coma o espacio, y con comillas o sin ellas. `$NODE_ENV`, `${NODE_ENV}` y `$(NODE_ENV)` la leen. */
+const RE_EN_PRODUCCION =
+  /(?<!\$|\$[{(](?=NODE_ENV[})]))\bNODE_ENV[\\"'\])}]*(?:\s*(?::[-=]|[=:,])\s*|\s+)[\\"'(]*production\b/i;
 /** Lo que no cuenta: un comentario del tipo de archivo (un shebang se ejecuta) y el ENV de un Dockerfile. */
 const sinEfecto = (ruta) => {
   if (/\.(cmd|bat)$/i.test(ruta)) return /^\s*(@?rem\s|::)/i;
