@@ -27,7 +27,7 @@ Siguen siendo de una persona, sin excepción: integrar las PR con `requiere-huma
 - **Migración de datos reales:** también la aprueba la sesión de revisión, con respaldo verificado y prueba en seco sobre una copia. (Confirmado por Lorenzo.)
 - **Siguen siendo de Lorenzo:** los archivos de control, `master`, las credenciales y producción.
 
-**Los datos reales van a venir de la operación de los trenes (Lorenzo, 2026-12-22).** Todo el entorno inicial es de testing y el CRM trabaja solo con datos de prueba, realistas, inventados y sin valor productivo. Producción arranca con una base nueva, con datos iniciales reales si los hay o vacía si no; nada del entorno de testing pasa a producción (`handoff-cierre.md`, sección d). Tareas: [T1-375](tareas/T1-375-datos-de-prueba-paquete-y-carga-de-la-red-y-los-sucesos.md) y [T1-376](tareas/T1-376-datos-de-prueba-bienes-ambiente-acceso-peaje-trafico-y-stc.md).
+**Los datos reales van a venir de la operación de los trenes (Lorenzo, 2026-12-22).** Todo el entorno inicial es de testing y el CRM trabaja solo con datos de prueba, realistas, inventados y sin valor productivo. Producción arranca con una base nueva. Lorenzo dejó abierto si habría datos iniciales; la sesión de revisión lo resolvió con el pliego: lo maestro (red, inmuebles, inventario, contratos y personal transferidos, usuarios) tiene que estar cargado el día de la TdP, y solo lo transaccional arranca vacío (Contrato 5.3.1 inc. 3 y 5.2.7). Nada del entorno de testing pasa a producción (`handoff-cierre.md`, sección d). Tareas: [T1-375](tareas/T1-375-datos-de-prueba-paquete-y-carga-de-la-red-y-los-sucesos.md) y [T1-376](tareas/T1-376-datos-de-prueba-bienes-ambiente-acceso-peaje-trafico-y-stc.md).
 
 ## Decisiones tomadas
 

@@ -279,6 +279,14 @@ Interpretaciones del pliego que el sistema ya aplica (o aplicará) con la lectur
 
 Los requisitos están en `plan/requisitos/<MÓDULO>.md`.
 
+### Datos iniciales y arranque de producción
+
+| Tema | Qué no cierra en el pliego | Artículo | Dónde |
+| --- | --- | --- | --- |
+| Quién hace el informe conjunto | El PBCG y el Contrato difieren | PBCG 3.2.2.2; Contrato 6.1 | Sesión de revisión, 2026-12-22 |
+| «Convenios de pasajeros del Anexo 4 del PET» | El Anexo 4 del PETG es de porcentajes de tramos: parece una errata | Circ. 5 C116 | Sesión de revisión, 2026-12-22 |
+| Libros de obra | Dos artículos se contradicen | PETG 17.1.1 y 17.1.4 | Sesión de revisión, 2026-12-22 |
+
 ## c) Archivos de control para Lorenzo
 
 Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verificado en `origin/desarrollo` (`7c22fb7`).
@@ -343,7 +351,7 @@ Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verifica
 | Usuarios reales de Keycloak | Revisar que ningún usuario combine `concesionario` con `cnrt`, `operador` o `subcontratista`: desde [T1-197](tareas/T1-197-identidad-roles-combinados-del-concesionario-rechazados-en-el-verificador.md) recibe 403 en todas las rutas. Es una revisión de datos, no una tarea | Contrato 7.2.10.2 | [T1-219](tareas/T1-219-plan-correcciones-de-t1-212-t1-215-y-t1-216-y-seguimientos-de-las-pr-214-222-y-228.md); PR #225 |
 | Keycloak autoalojado | Realm `crm` con federación con el directorio del cliente, MFA y datos en el país; los cargos firmantes los mantiene quien administra el directorio (reemplazos, interinos) | — | [ADR 0004](../docs/adr/0004-identidad-oidc-keycloak.md), [ADR 0013](../docs/adr/0013-cargos-firmantes-como-roles-funcionales.md) |
 | Base nueva para producción | El entorno inicial es de testing. Producción arranca con la base, el almacén de archivos, el bucket de anclas y el Keycloak nuevos: no se copia nada de testing, tampoco usuarios ni la cadena de auditoría. Antes de abrirla, comprobar que no hay ningún «DATO DE PRUEBA» y que cada módulo se puede usar arrancando vacío | — | Lorenzo, 2026-12-22 ([decisiones.md](decisiones.md)); [T1-375](tareas/T1-375-datos-de-prueba-paquete-y-carga-de-la-red-y-los-sucesos.md) |
-| Datos iniciales de producción | **Falta saber si van a existir** (Lorenzo, 2026-12-22: todavía no se sabe) y quién los entrega. Si los hay, se cargan en la base nueva, con una tarea propia, respaldo verificado y prueba en seco sobre una copia. Si no, arranca vacía, y la red de las tres líneas hay que cargarla igual para poder ubicar por ramal y km | — | Lorenzo, 2026-12-22 |
+| Datos iniciales de producción | **Producción no puede arrancar vacía en lo maestro**, solo en lo transaccional (sucesos, SGCTF y libros de obra). El pliego no exige migrar historia. La lista está abajo, en «Qué tiene que estar cargado el día de la TdP». Se cargan en la base nueva durante la Transición, con una tarea propia, respaldo verificado y prueba en seco sobre una copia | Contrato 5.1.3, 5.2.7 y 5.3.1 inc. 3 | Sesión de revisión, 2026-12-22 ([decisiones.md](decisiones.md)) |
 | Migración de sucesos reales | Ninguna tarea migra sucesos reales: lo que se migró de la demo es código («migrar su código no es migrar datos reales»). Si se migran, la PR la aprueba la sesión de revisión, con respaldo verificado y prueba en seco sobre una copia (Lorenzo, 2026-12-22) | — | [T0-30](tareas/T0-30-planificar-etapa-1.md); CLAUDE.md |
 | Carga de datos reales del pliego | Las importaciones de listados (red, bienes, ambiente, anexo 4) solo cargan fixtures; la carga de producción es un paso operativo aparte, y las filas «cotejar» del anexo III se cotejan con el PDF | — | [T0-30](tareas/T0-30-planificar-etapa-1.md), [T1-05](tareas/T1-05-red-ferroviaria-importar-ramales.md), [T1-07](tareas/T1-07-red-ferroviaria-capas-y-clase-de-via.md), [T1-43](tareas/T1-43-bienes-importar-anexos.md), [T2-16](tareas/T2-16-acceso-convenios-de-pasajeros.md), [T2-45](tareas/T2-45-bienes-contratos-cedidos-y-alquileres.md) |
 | Manual del STC y licencia | Conseguir el manual (no está en el pliego) y saber si Belgrano Cargas cede la licencia; hasta entonces, adaptador y simulador. En producción, una línea con el simulador o la licencia vencida queda en modo degradado: sus rutas de operación de STC y tráfico responden 503 (REQ-STC-002, [ADR 0019](../docs/adr/0019-modo-degradado-del-stc-en-el-arranque.md)) | Técnico 9.3.1 inc. 3; contrato 7.7.2 | `plan/PLAN.md`; `docs/arquitectura.md`; [T2-60](tareas/T2-60-stc-interfaz-del-adaptador-y-frontera.md) |
@@ -365,6 +373,26 @@ Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verifica
 | Administración del bucket de anclas | Quien administra el bucket de anclas de la auditoría (cuenta, IAM, política) tiene que ser una persona o un equipo distinto de quien opera la base de datos: si es el mismo, puede reescribir la cadena y preparar anclajes a medida, y la verificación para terceros daría «íntegra». Tampoco puede tener quien opera la base la **credencial S3 de escritura del worker** (la custodia el administrador del bucket; identidad de carga de trabajo o rol, no clave estática a su alcance) ni **desplegar la API o el worker** (variables del bucket y endpoint, red hacia S3): con la primera escribiría anclajes a medida o una manipulación que deja la ruta en 503 para siempre (los objetos COMPLIANCE no se borran; la salida es un bucket nuevo con ADR, ADR 0021, punto 3); con la segunda provocaría el 503 de antes del recorrido, que esconde un `rota`. Es un límite explícito del [ADR 0021](../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md) (punto 8); lo controla el despliegue, no el código | Técnico 9.1.4 y 10.2; contrato 24.3.3 | [ADR 0021](../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md); [T1-289](tareas/T1-289-infra-bucket-de-anclas-con-compliance-y-politica-iam-propia.md); PR #301 |
 | Alerta por 5xx sostenido de la verificación para terceros | La ruta de verificación para terceros puede responder 503 (o, por ejemplo, un 500 por 42501 tras un revoke) sin llegar a `rota` por causas que el ADR 0021 deja fuera de su principio: corte por plazo (por ejemplo, un candado `auditoria.recorrido-para-terceros/<id>` tomado desde psql), `statement_timeout` (57014) o base caída. Hace falta una alerta operativa sobre **todo 5xx sostenido** de esa ruta, que vea alguien distinto de quien opera la base | ADR 0021, «Riesgos» | [ADR 0021](../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md); revisión de la PR #301 |
 | Ventana de exposición de los anclajes | Lo registrado después del último anclaje no tiene contraste externo: quien opera la base puede pausar el worker, reescribir esa cola y reactivarlo. Se acota a un período más el atraso. Antes de producción: el monitor de frescura del bucket, independiente de la base, a cargo del administrador del bucket, que alerta si no llega un anclaje en 1,5 períodos ([T1-289](tareas/T1-289-infra-bucket-de-anclas-con-compliance-y-politica-iam-propia.md)), y las alertas del worker por hueco de más de un período y por cadena rota con anclajes publicados ([T1-290](tareas/T1-290-worker-anclar-la-cabeza-con-periodo-fijo-y-publicar-los-anclajes-en-el-almacen-de-anclas.md)). El cron de pg-boss vive en la base, así que la periodicidad no es una defensa: lo es el monitor | ADR 0021, «Límites» | [ADR 0021](../docs/adr/0021-anclajes-publicados-al-alcance-de-la-api.md); tercera revisión de la PR #301 |
+
+### Qué tiene que estar cargado el día de la TdP
+
+Investigado y verificado por la sesión de revisión el 2026-12-22 en `docs/fuentes/hallazgos` (los códigos H, C, LB y SM son de ahí). Se prepara en la Transición: 120 días antes de la TdP, sin prórroga (Contrato 5.1.3; Circ. 2 C67). Los datos los entrega BCyL, sin garantía de exactitud (Contrato 5.2.7, C-115).
+
+| Qué | Fuente en el pliego | Cuidado |
+| --- | --- | --- |
+| Acta y fecha de TdP, de la que salen todos los plazos | PBCG 2.1.1.1, 2.1.1.50 a 57 y 3.2.4; Contrato 1.1.1.5; Circ. 5 C52 | — |
+| Red de las tres líneas: ramales, tramos, km, estaciones, obras de arte, pasos a nivel, vías operativas y no operativas, Clase de Vía y señalamiento | Anexo 1 de cada PBCP; PETG 5.3.1, 25.3.10.4, 26.2.1-2 y Anexo 3 | Lo que no está en el Anexo I no es concesión (Circ. 5 C62). En Urquiza los tramos no cierran |
+| Sistema de tráfico y señalamiento de cada línea | PETG, p. 260 (Belgrano: Belsat y RO) y p. 293 (San Martín y Urquiza: RO) | Es distinto por línea |
+| Inmuebles, estaciones y ocupaciones preexistentes | Anexo 2 de cada PBCP; Contrato 6.1.2 y 9.5.2 a 9.5.4 | — |
+| Inventario inicial con sus anexos 1 a 3 | Contrato 5.3.1, 5.4.2 y 6.1; Circ. 5 C111; Circ. 2 C34 | Se actualiza siempre (24.1.4.1 inc. 6) |
+| Contratos y convenios cedidos | Anexo 4 de cada PBCP; Circ. 2 C35; Circ. 5 C98 | Ningún anexo 4 cede software. Los alquileres de Belgrano no están en el paquete (LB-36) |
+| Personal transferido | Contrato 20.1.1 a 20.4.2; Circ. 4 C66; Circ. 5 C56 | El pliego lo da sin datos personales (H078): los provee BCyL y rige la Ley 25.326. Falta el anexo 5 de Belgrano |
+| Material rodante, solo con Oferta B | Anexo 6; Circ. 4 C82 | Hay datos vacíos o duplicados |
+| Sistemas en uso: SGCTF, mantenimiento con acceso de la CNRT, registro de sucesos, SGSO y PRE | Contrato 5.2.1 inc. 7, 5.2.5, 5.3.1 inc. 3, 5.5.2, 7.7.1 a 7.8.1 y 24.3.1 a 24.3.3; PETG 8.1.3 a 10.2 y 26.2.3 a 26.5.1 | «El día de la TdP» |
+| Normativa operativa vigente, seguros, representante técnico y libros de obra digitales | PETG 4.2 a 4.7, 7.5, 13.1, 15.1-2 y 17.1.1 a 17.4.2; Contrato 5.2.1 inc. 3 y 22.2.7; Circ. 4 C36 | — |
+| Calendario de feriados, catálogos, usuarios y roles (con consulta para la AC y la CNRT), penalidades y valor de la UP | Necesidad del sistema, no texto del pliego | — |
+
+**Vence después de la TdP, no hace falta ese día:** informe conjunto (Contrato 6.1.2 a 6.1.6 y 6.3.5 a 6.3.7), línea de base ambiental y SGAS (19.4 y 19.5.1, 20 días hábiles), Clase de Vía exigible a los 2 años (9.6.7), proyecto ejecutivo a 1 año (PETG 16.1 a 16.5) e informes periódicos (24.1).
 
 ## e) Deuda técnica (después del cierre de etapa)
 

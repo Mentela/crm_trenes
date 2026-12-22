@@ -22,7 +22,7 @@ Pedido de Lorenzo, 2026-12-22: los datos reales van a venir de la operación de 
 - **Red:** tramos, estaciones, pasos a nivel y obras de arte de las tres líneas (Belgrano, San Martín y Urquiza). Los nombres y las progresivas salen de `docs/fuentes/` cuando están; lo inventado se reconoce como tal.
 - **Sucesos:** al menos 40, repartidos en las tres líneas y en los últimos 12 meses, de los distintos tipos y gravedades, en todos los estados. Incluye por lo menos: un hecho relevante comunicado a tiempo, uno fuera de plazo y uno con el reloj corriendo (contrato 24.3.1); un arrollamiento en un paso a nivel; un paso a nivel con recurrencia; un expediente completo y firmado; y uno con datos reservados.
 - **Nadie es real.** Personas, documentos, patentes, teléfonos y correos inventados, con formatos que no puedan ser de alguien: DNI fuera de los rangos que se asignan y correos en `.example`. Todo texto libre y todo PDF empieza con «DATO DE PRUEBA». Un test recorre lo cargado y lo comprueba.
-- **Arranque vacío:** un test abre las listas principales de red y sucesos sobre una base recién migrada y sin datos, y ninguna falla. Producción puede empezar así.
+- **Arranque vacío:** un test abre las listas principales de red y sucesos sobre una base recién migrada y sin datos, y ninguna falla. Producción arranca sin sucesos, y una línea puede quedar sin cargar.
 - `README.md` del paquete: cómo cargar, con qué usuario entrar para ver cada cosa y cómo volver a empezar.
 
 ## Notas
