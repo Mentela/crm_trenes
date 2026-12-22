@@ -4,7 +4,7 @@ titulo: Herramientas: lo sensible se integra revisado y anotado, y solo frena lo
 etapa: 1
 modulo: herramientas
 estado: hecha
-depende: [T1-373]
+depende: []
 requisitos: []
 requiere_humano: true
 ---
