@@ -65,6 +65,9 @@ describe("negativa", () => {
     ["un túnel a localhost sin NODE_ENV", { NODE_ENV: undefined }],
     ["producción", { NODE_ENV: "production" }],
     ["un almacén que no es local", { ARCHIVOS_S3_ENDPOINT: "https://s3.example.com" }],
+    ["el bucket de las evidencias", { ARCHIVOS_S3_BUCKET: "crm-evidencias" }],
+    ["credenciales de otro almacén", { ARCHIVOS_S3_ACCESS_KEY_ID: "otra" }],
+    ["una retención larga", { ARCHIVOS_RETENCION_DIAS: "21915" }],
     ["una credencial que no es la de la aplicación", { DATABASE_URL: () => base.url }],
   ])("con %s no escribe nada: ni la marca, ni las migraciones, ni el bucket", async (_caso, cambios) => {
     const valores = Object.entries(cambios).map(([k, v]) => [k, typeof v === "function" ? v() : v]);

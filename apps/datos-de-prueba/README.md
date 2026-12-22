@@ -22,10 +22,11 @@ SQL
 export NODE_ENV=development
 export DATABASE_URL=postgres://crm_app:crm_app@localhost:5432/crm_demo
 export DATABASE_URL_MIGRACION=postgres://crm_migrador:crm_migrador@localhost:5432/crm_demo
+export ARCHIVOS_S3_BUCKET=crm-pruebas-datos
 pnpm --filter @crm/datos-de-prueba cargar
 ```
 
-Con las mismas variables, `pnpm dev` muestra lo cargado. Sin `DATABASE_URL` ni `DATABASE_URL_MIGRACION` se usa la base `crm`.
+Con las mismas variables, `pnpm dev` muestra lo cargado. Sin `ARCHIVOS_S3_BUCKET`, la API busca los PDF en `crm-evidencias` y no los encuentra. Sin `DATABASE_URL` ni `DATABASE_URL_MIGRACION` se usa la base `crm`.
 
 Opciones, después de `cargar`:
 
@@ -40,7 +41,7 @@ Repetir la carga no duplica nada, y una carga cortada se completa. La base recue
 docker compose exec -T postgres psql -U crm -d crm -c 'drop database crm_demo'
 ```
 
-Después, los pasos de «Cargar». Los PDF quedan retenidos un día en el MinIO local (`ARCHIVOS_RETENCION_DIAS` lo cambia): son de una base que ya no existe y no molestan.
+Después, los pasos de «Cargar». Los PDF quedan retenidos un día en el MinIO local (`ARCHIVOS_RETENCION_DIAS` lo cambia, hasta 7): son de una base que ya no existe y no molestan.
 
 ## Cuándo se niega
 
@@ -48,9 +49,10 @@ Se niega sin escribir nada si no se cumplen **todas** estas condiciones. No hay 
 
 - `NODE_ENV` es `development` o `test`. Sin definir, se niega.
 - La base escucha en loopback o en un socket unix (`postgres://crm_app:…@localhost/crm?host=/ruta`) y se llama `crm` o `crm_*`.
-- `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base.
+- `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base. Se comparan las URL (sin puerto valen 5432, aunque esté `PGPORT`) y, ya conectadas, se comprueba que las dos están en la misma base.
 - La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`). Se crea sola, y solo si ninguna tabla tiene más filas que las que ponen las migraciones.
-- El almacén S3 y Keycloak están en loopback, y ninguna línea tiene un STC que no sea el simulador.
+- El almacén S3 está en loopback, con las credenciales del MinIO de `docker-compose.yml`, un bucket `crm-pruebas-*` y una retención de 1 a 7 días. Así no pasa un túnel al almacén de producción.
+- Keycloak está en loopback, y ninguna línea tiene un STC que no sea el simulador.
 
 Límite conocido: una base de producción recién migrada, todavía sin ningún dato, vista por un túnel y con `NODE_ENV=development` y sus credenciales puestas a mano, no se distingue de una local. Para cerrarlo, el despliegue tiene que crear la marca `entorno=produccion`, que este paquete ya rechaza.
 
@@ -74,7 +76,7 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 | `ARROLLAMIENTO-PAN` | Arrollamiento en un paso a nivel, comunicado, con el expediente en curso |
 | `PAN-RECURRENTE-1` a `-3` | Un paso a nivel con recurrencia |
 | `CRUCE-IRREGULAR` | Cruce irregular cerrado con constancia de escribano |
-| `CERRADO-1` a `-3` | Expediente completo y presentado, investigación firmada y suceso cerrado |
+| `CERRADO-1` a `-3` | Expediente completo y presentado (sin documentos), investigación firmada y suceso cerrado |
 | `EXPEDIENTE-DESCARRILAMIENTO`, `EXPEDIENTE-OPERADOR` | Expedientes con parte de sus firmas |
 | `INVESTIGACION-ABIERTA` | Investigación sin firmar, con una medida vencida |
 | `RESERVADOS` | Una víctima y dos testigos (Ley 25.326) |
@@ -93,10 +95,10 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 
 ## Lo que falta
 
-Los módulos o el realm todavía no lo permiten. No se esquivó ninguna regla: se cargó lo más cercano.
+Los módulos o el realm todavía no lo permiten. Los dos primeros puntos son criterios de T1-375 **sin cumplir**: los cierra T1-380 (`plan/tareas/`). No se esquivó ninguna regla: se cargó lo más cercano.
 
-- **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` y los permisos en `plataforma/red`.
-- **Un expediente completo con todas sus firmas.** Los que están completos son de accidentes que no exigen documentos firmados. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario`.
+- **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` (T1-379) y los permisos en `plataforma/red` (T1-378).
+- **Un expediente completo con todas sus firmas.** Los que están completos (`CERRADO-*`) son de accidentes que no exigen documentos: no llevan ninguno, y lo único firmado es la investigación. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario` (T1-377).
 - **Leer los datos reservados.** Se cargan, pero ningún usuario del realm tiene el rol `datos_reservados`.
 - **El subcontratista.** El realm le da el ramal `C3`, y los ramales de los módulos van en minúscula (`c3`).
 - **Sucesos «en investigación».** El estado está en el catálogo de sucesos, pero ninguna ruta lo asigna.

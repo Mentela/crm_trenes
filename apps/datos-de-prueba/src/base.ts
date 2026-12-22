@@ -4,6 +4,7 @@
 //
 // Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca. Los datos se cargan por las
 // rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la de la aplicación.
+import { randomInt } from "node:crypto";
 import { crearPool } from "@crm/db";
 import type pg from "pg";
 import { NegativaDeCarga } from "./entorno.ts";
@@ -113,10 +114,35 @@ export type BaseAdmitida = {
 const alMinuto = (fecha: Date) => new Date(Math.floor(fecha.getTime() / 60_000) * 60_000);
 
 /**
+ * La marca se controla con la credencial del migrador y los datos se escriben con la de la aplicación: las dos
+ * conexiones ya abiertas tienen que estar en la misma base, diga lo que diga cada URL. El migrador toma un candado de
+ * número al azar y la aplicación lo tiene que ver en la suya. Es de la sesión: se suelta al cerrar la conexión.
+ */
+async function exigirLaMismaBase(migrador: pg.PoolClient, poolApp: pg.Pool): Promise<void> {
+  const numeros = [randomInt(2 ** 31), randomInt(2 ** 31)];
+  await migrador.query("select pg_advisory_lock($1::int, $2::int)", numeros);
+  const { rows } = await poolApp.query<{ visible: boolean }>(
+    `select exists (select 1 from pg_locks
+                     where locktype = 'advisory' and granted
+                       and classid = $1::bigint::oid and objid = $2::bigint::oid
+                       and database = (select oid from pg_database where datname = current_database())) as visible`,
+    numeros,
+  );
+  if (!rows[0]?.visible) {
+    throw new NegativaDeCarga(["DATABASE_URL y DATABASE_URL_MIGRACION: no están conectadas a la misma base"]);
+  }
+}
+
+/**
  * Admite la base o lanza `NegativaDeCarga` sin escribir nada. Controla y marca en una sola transacción, y retiene un
  * candado hasta `soltar()` para que dos cargas a la vez no dupliquen los datos.
  */
-export async function admitirBase(urlMigracion: string, pedido: PedidoDeCarga): Promise<BaseAdmitida> {
+export async function admitirBase(
+  urlMigracion: string,
+  /** El pool con el que se va a cargar (crm_app). */
+  poolApp: pg.Pool,
+  pedido: PedidoDeCarga,
+): Promise<BaseAdmitida> {
   const pool = crearPool({ url: urlMigracion, max: 2 });
   let conexion: pg.PoolClient | undefined;
   const soltar = async () => {
@@ -129,6 +155,7 @@ export async function admitirBase(urlMigracion: string, pedido: PedidoDeCarga): 
     conexion = await pool.connect();
     const { rows } = await conexion.query("select pg_try_advisory_lock(hashtext('crm.datos_de_prueba')) as libre");
     if (!rows[0].libre) throw new NegativaDeCarga(["hay otra carga en curso sobre esta base"]);
+    await exigirLaMismaBase(conexion, poolApp);
     const referencia = await admitir(conexion, pedido);
     return { pool, referencia, soltar };
   } catch (error) {

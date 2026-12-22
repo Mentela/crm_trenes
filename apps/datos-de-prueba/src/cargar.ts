@@ -62,7 +62,7 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
   const pool = crearPool({ url: entorno.urlApp });
   try {
     await exigirRolDeLaAplicacion(pool);
-    const base = await admitirBase(entorno.urlMigracion, {
+    const base = await admitirBase(entorno.urlMigracion, pool, {
       semilla,
       ...(opciones.referencia ? { referencia: opciones.referencia } : {}),
     });

@@ -15,14 +15,15 @@ beforeEach(async () => {
 });
 afterEach(() => base?.cerrar());
 
-const admitir = (pedido: { semilla: string; referencia?: Date } = PEDIDO) => admitirBase(base.urlMigrador, pedido);
+const admitir = (pedido: { semilla: string; referencia?: Date } = PEDIDO, poolApp = base.poolApp) =>
+  admitirBase(base.urlMigrador, poolApp, pedido);
 
 /** Falla si la admite; comprueba que no dejó ni la marca. Devuelve los motivos. */
-async function negativa(pedido?: { semilla: string; referencia?: Date }): Promise<string> {
+async function negativa(pedido?: { semilla: string; referencia?: Date }, poolApp?: BaseDePrueba["poolApp"]) {
   const marca = async () =>
     (await base.pool.query("select to_regclass('datos_de_prueba.marca')::text as t")).rows[0].t as string | null;
   const antes = await marca();
-  const error = await admitir(pedido).then(
+  const error = await admitir(pedido, poolApp).then(
     async (admitida) => {
       await admitida.soltar();
       return null;
@@ -109,6 +110,18 @@ describe("admisión de la base", () => {
     expect(await negativa({ semilla: "crm", referencia: new Date(Date.now() + 86_400_000) })).toContain("futuro");
   });
 
+  it("se niega si la credencial de la aplicación está conectada a otra base, aunque las dos pasen lo demás", async () => {
+    const otra = await crearBaseDePrueba();
+    try {
+      expect(await negativa(PEDIDO, otra.poolApp)).toContain("no están conectadas a la misma base");
+      // También con la marca puesta: se controla en cada carga.
+      await (await admitir()).soltar();
+      expect(await negativa(PEDIDO, otra.poolApp)).toContain("no están conectadas a la misma base");
+    } finally {
+      await otra.cerrar();
+    }
+  });
+
   it("dos cargas a la vez sobre la misma base no se mezclan: la segunda se niega", async () => {
     const primera = await admitir();
     expect(await negativa()).toContain("otra carga");
@@ -119,7 +132,7 @@ describe("admisión de la base", () => {
   it("dice qué pasa si la credencial de migración no entra", async () => {
     const url = new URL(base.urlMigrador);
     url.password = "otra";
-    await expect(admitirBase(url.toString(), PEDIDO)).rejects.toMatchObject({ code: "28P01" });
+    await expect(admitirBase(url.toString(), base.poolApp, PEDIDO)).rejects.toMatchObject({ code: "28P01" });
   });
 });
 
