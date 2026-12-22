@@ -27,6 +27,15 @@ El acta de constatación funda el escudo del concesionario ante un reclamo ambie
 - **Tests `REQ-BIE-007`** que fallan sin el arreglo, contra el MinIO de los tests: PDF del acta borrado y vuelto a subir con los mismos bytes; lo mismo con una constancia de envío; una constatación sana coincide; la alerta y el historial en la auditoría.
 - `modulos/bienes/SPEC.md` y el OpenAPI de la ruta al día si cambian. Ningún test existente cambia de título ni de assert. `pnpm verificar` en verde.
 
+**Menores de la revisión de la #406, sin bloquear** (se hacen acá porque son los mismos archivos):
+
+- `loVistoEnElAlmacen` corre fuera del `try` (`inventarioInicial.ts:480`): si lanza, tapa el error original.
+- Con el tope en 0, `elegidas[-1]` pierde la marca de borrado.
+- La lectura de S3 se hace con la transacción `repeatable read` abierta (`inventarioInicial.ts:516`): no sostiene candados, pero retiene una conexión.
+- `constatacionDelReclamo.ts:683`: con la versión en blanco pasó de 500 a «no coincide» y no tiene test.
+- Tres casos de `http/historialDeLosPdfDelActa.test.ts` dependen de que antes corra `borrarYVolverASubir`: que cada uno arme lo suyo.
+- El comentario de los tests sobre los triggers apagados no es exacto: el `check` de la migración 0009 acepta `' '`.
+
 ## Fuentes
 
 - PR #406 ([T1-356](T1-356-bienes-la-verificacion-del-inventario-detecta-el-pdf-de-un-acta-asentada-borrado-y-vuelto-a-subir.md)), Notas («Para otra tarea», punto a); acordada con la sesión de revisión, por delegación de Lorenzo, 2026-12-22.
