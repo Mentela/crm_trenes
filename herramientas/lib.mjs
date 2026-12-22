@@ -397,8 +397,61 @@ export const CONTROL_EN_RAIZ = [
 const CONTROL_POR_NOMBRE =
   /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
-/** Partes del esqueleto que siempre aprueba una persona, sea cual sea la tarea (CODEOWNERS). */
-export const SIEMPRE_HUMANO = ["plataforma/identidad/", "plataforma/auditoria/", "plataforma/archivos/"];
+/** Partes del esqueleto que siempre son sensibles, sea cual sea la tarea (docs/automatizacion.md). */
+export const SIEMPRE_SENSIBLE = ["plataforma/identidad/", "plataforma/auditoria/", "plataforma/archivos/"];
+
+/** Lo que toca una PR de plan, además de los archivos de tareas y los ADR. */
+const MODULO_DE_PLAN = "plan/tareas";
+const REGISTROS_DE_PLAN = ["plan/decisiones.md", "plan/handoff-cierre.md", "plan/revision-final.md"];
+/** Los ADR que definen las compuertas y el ciclo de agentes: los cambia una persona. */
+const ADR_DEL_PROCESO = ["docs/adr/0006-", "docs/adr/0007-"];
+
+const SECCION_REVISION_FINAL = "Para la revisión final";
+const CAMPOS_REVISION_FINAL = {
+  Tema: /\S/,
+  Prioridad: /^(alta|media)\b/i,
+  "Qué cambió": /\S/,
+  "Por qué es sensible": /\S/,
+  "Qué mirar": /\S/,
+  "Si está mal": /\S/,
+};
+
+/**
+ * Qué le falta a la sección «Para la revisión final» de una tarea (docs/automatizacion.md, «Cómo se anota»):
+ * la lista de campos ausentes o vacíos, o la sección entera. No cuenta lo que está en un bloque de código ni en
+ * un comentario. Que lo escrito sea verdad lo controlan los revisores.
+ */
+export function faltaEnRevisionFinal(texto = "") {
+  const visible = texto
+    .replace(/\r\n/g, "\n")
+    .replace(/<!--[\s\S]*?(-->|$)/g, "")
+    .replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?(^ {0,3}\1|$(?![\s\S]))/gm, "");
+  const seccion = visible
+    .split(/^(?=#{1,2} )/m)
+    .find((s) => s.split("\n")[0].trim() === `## ${SECCION_REVISION_FINAL}`);
+  if (!seccion) return [`la sección «${SECCION_REVISION_FINAL}»`];
+  return Object.entries(CAMPOS_REVISION_FINAL)
+    .filter(([campo, valido]) => {
+      const linea = seccion.split("\n").find((l) => l.startsWith(`- **${campo}:**`));
+      return !linea || !valido.test(linea.slice(`- **${campo}:**`.length).trim());
+    })
+    .map(([campo]) => campo);
+}
+
+/**
+ * Toda tarea existe en desarrollo antes de su PR, salvo la de una PR de plan, que nace con ella: solo si es del
+ * módulo de plan, está marcada sensible y queda hecha. evaluarPR() limita lo que esa PR puede tocar. Si no, null.
+ */
+export function tareaDePlanNueva(texto, archivo, id) {
+  try {
+    const t = parsearTarea(texto ?? "", archivo);
+    return t.id === id && t.modulo === MODULO_DE_PLAN && t.requiere_humano && t.estado === "hecha" ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+const estadoDeADR = (texto) => texto?.match(/^Estado:\s*(\p{L}+)/mu)?.[1];
 
 const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//i;
 const RE_SEGURIDAD =
@@ -589,7 +642,8 @@ function frontmatterCrudo(texto) {
 }
 
 /**
- * Decide si una PR de tarea puede integrarse sola.
+ * Decide si una PR de tarea puede integrarse sola. Tres niveles (docs/automatizacion.md): lo común se integra; lo
+ * `sensible` también, si su tarea trae la sección «Para la revisión final»; lo que está en `requiereHumano` frena.
  * @param {object} pr
  * @param {string} pr.base           rama destino
  * @param {string} pr.rama           rama de la PR
@@ -604,11 +658,13 @@ function frontmatterCrudo(texto) {
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.requisitos]  archivos de requisitos tocados
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.paquetes]    package.json de módulos tocados
  * @param {{base?: object, cabeza?: object, conRetornoDeCarro?: boolean}} [textos.lockfile]  pnpm-lock.yaml parseado
+ * @param {Record<string, {base?: string, cabeza?: string}>} [textos.adrs]        ADR existentes que cambian
  * @param {{ sinRevision?: boolean }} opciones   la PR no pasó por los revisores (solo válido si es un bloqueo)
  */
 export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   const bloqueante = [];
   const humano = [];
+  const sensible = [];
   const rutas = pr.archivos.map((a) => a.ruta);
   const estadoDe = Object.fromEntries(pr.archivos.map((a) => [a.ruta, a.estado]));
   const parche = (r) => pr.parches?.[r];
@@ -619,7 +675,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   if (rutas.length === 0) bloqueante.push("la PR no cambia ningún archivo");
 
   if (pr.etiquetas.includes("requiere-humano")) humano.push("tiene la etiqueta requiere-humano");
-  if (tarea.requiere_humano) humano.push(`la tarea ${tarea.id} está marcada requiere_humano`);
+  if (tarea.requiere_humano) sensible.push(`la tarea ${tarea.id} está marcada requiere_humano`);
 
   // Dos rutas que solo difieren en mayúsculas son el mismo archivo en Windows.
   const porMinuscula = Object.groupBy(rutas, min);
@@ -629,8 +685,8 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
 
   const deControl = rutas.filter(esDeControl);
   if (deControl.length) humano.push(`toca archivos de control: ${deControl.join(", ")}`);
-  const delEsqueleto = rutas.filter((r) => empiezaCon(r, SIEMPRE_HUMANO));
-  if (delEsqueleto.length) humano.push(`toca partes del esqueleto que aprueba una persona: ${delEsqueleto.join(", ")}`);
+  const delEsqueleto = rutas.filter((r) => empiezaCon(r, SIEMPRE_SENSIBLE));
+  if (delEsqueleto.length) sensible.push(`toca partes sensibles del esqueleto: ${delEsqueleto.join(", ")}`);
   const ocultas = rutas.filter((r) => r.split("/").some((s) => s.startsWith(".")) && !esDeControl(r));
   if (ocultas.length) humano.push(`agrega archivos en carpetas o con nombres ocultos: ${ocultas.join(", ")}`);
 
@@ -656,10 +712,19 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     bloqueada = cabeza.estado === "bloqueada" && rutas.includes(tarea.archivo);
   }
 
-  // ADR: solo se agregan, nuevos y en Propuesta. Cambiar uno existente lo decide una persona.
+  // ADR: solo se agregan, nuevos y en Propuesta. Una PR de plan además decide uno que seguía en Propuesta (delegación
+  // del 2026-12-01, plan/decisiones.md). Cambiar uno ya decidido, o los del proceso, lo hace una persona.
+  const esDePlan = tarea.modulo === MODULO_DE_PLAN;
+  const decideADR = (r) =>
+    esDePlan &&
+    estadoDe[r] === "M" &&
+    !ADR_DEL_PROCESO.some((p) => min(r).startsWith(p)) &&
+    estadoDeADR(textos.adrs?.[r]?.base) === "Propuesta" &&
+    ["Aceptada", "Rechazada"].includes(estadoDeADR(textos.adrs?.[r]?.cabeza));
   for (const r of rutas.filter((x) => min(x).startsWith("docs/adr/"))) {
     const p = parche(r);
-    if (estadoDe[r] !== "A") humano.push(`modifica o borra el ADR ${r}`);
+    if (decideADR(r)) sensible.push(`decide el ADR ${r}`);
+    else if (estadoDe[r] !== "A") humano.push(`modifica o borra el ADR ${r}`);
     else if (parcheIlegible(p) || !/^\+Estado:\s*Propuesta\b/m.test(p) || /Aceptad[ao]/i.test(p)) {
       humano.push(`el ADR nuevo ${r} tiene que nacer en "Estado: Propuesta" y ser texto`);
     }
@@ -721,7 +786,8 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   const duplicados = rutas.filter((r) => parche(r) === "__duplicado__");
   if (duplicados.length) humano.push(`el diff trae bloques duplicados para: ${duplicados.join(", ")}`);
 
-  // Alcance: el módulo de la tarea, su archivo, requisitos, arquitectura, ADR nuevos y el lockfile.
+  // Alcance: el módulo de la tarea, su archivo, requisitos, arquitectura, ADR y el lockfile. En una PR de plan, también
+  // los registros del plan (sin borrarlos); plan/PLAN.md y docs/automatizacion.md los cambia una persona.
   const permitido = (r) =>
     dentroDeMin(r, tarea.modulo) ||
     min(r) === min(tarea.archivo) ||
@@ -729,7 +795,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     min(r) === "docs/arquitectura.md" ||
     min(r).startsWith("docs/adr/") ||
     min(r) === "pnpm-lock.yaml" ||
-    (tarea.modulo === "plan/tareas" && min(r).startsWith("plan/tareas/"));
+    (esDePlan && REGISTROS_DE_PLAN.includes(r) && estadoDe[r] !== "D");
   const fuera = rutas.filter((r) => !permitido(r) && !esDeControl(r));
   if (fuera.length) humano.push(`toca archivos fuera de ${tarea.modulo}: ${fuera.join(", ")}`);
 
@@ -737,6 +803,11 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     const extra = rutas.filter((r) => r !== tarea.archivo && !(min(r).startsWith("docs/adr/") && estadoDe[r] === "A"));
     if (extra.length)
       humano.push(`una PR de tarea bloqueada solo lleva la tarea y ADR nuevos; trae además: ${extra.join(", ")}`);
+  }
+  // Una tarea bloqueada no construyó nada: no hay qué anotar.
+  if (sensible.length && !bloqueada) {
+    const falta = faltaEnRevisionFinal(estadoDe[tarea.archivo] === "D" ? "" : (textos.textoCabeza ?? textos.textoBase));
+    if (falta.length) bloqueante.push(`es sensible y a ${tarea.archivo} le falta anotar: ${falta.join(", ")}`);
   }
   if (opciones.sinRevision && !bloqueada) bloqueante.push("se pidió integrar sin revisión y la PR no es un bloqueo");
 
@@ -747,6 +818,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     integrable: bloqueante.length === 0 && humano.length === 0,
     bloqueante,
     requiereHumano: [...new Set(humano)],
+    sensible,
     tocaUI,
     tocaSeguridad,
     bloqueada,

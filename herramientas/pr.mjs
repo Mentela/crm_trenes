@@ -6,7 +6,8 @@
 //   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha> [--sin-revision]
 //       Integra solo si: el commit de la PR es exactamente el revisado, la evaluación da integrable,
 //       no hay conflictos y los checks verificar (y e2e si hay web) pasaron. Si pide una persona, pone la
-//       etiqueta requiere-humano y comenta los motivos. --sin-revision solo vale para PRs de tarea bloqueada.
+//       etiqueta requiere-humano y comenta los motivos. Si es sensible, exige que su tarea traiga la sección
+//       «Para la revisión final» y le pone la etiqueta sensible. --sin-revision solo vale para PRs de tarea bloqueada.
 //       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
 //
 // Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
@@ -15,7 +16,15 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseDocument, visit } from "yaml";
 import { crearCliente, numeroDePR } from "./github.mjs";
-import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
+import {
+  esArchivoDeRequisitos,
+  esDeControl,
+  evaluarPR,
+  parchesPorArchivo,
+  parsearTarea,
+  raiz,
+  tareaDePlanNueva,
+} from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
@@ -127,19 +136,23 @@ try {
       return undefined;
     }
   };
-  const archivoTarea = git("ls-tree", "--name-only", "origin/desarrollo", "plan/tareas/")
-    .split("\n")
-    .find((a) => a.startsWith(`plan/tareas/${id}-`));
-  if (!archivoTarea)
+  const buscarTarea = (ref) =>
+    git("ls-tree", "--name-only", ref, "plan/tareas/")
+      .split("\n")
+      .find((a) => a.startsWith(`plan/tareas/${id}-`));
+  const enDesarrollo = buscarTarea("origin/desarrollo");
+  const archivoTarea = enDesarrollo ?? buscarTarea(cabeza);
+  const textoCabeza = archivoTarea && mostrar(cabeza, archivoTarea);
+  const textoBase = enDesarrollo && mostrar("origin/desarrollo", enDesarrollo);
+  // Si la tarea no está en desarrollo, solo vale la de una PR de plan, que nace con ella.
+  const tarea = enDesarrollo ? parsearTarea(textoBase, enDesarrollo) : tareaDePlanNueva(textoCabeza, archivoTarea, id);
+  if (!tarea)
     salir({
       ok: true,
       pr: datos.url,
       integrable: false,
       bloqueante: [`la tarea ${id} no existe en origin/desarrollo`],
     });
-  const textoBase = mostrar("origin/desarrollo", archivoTarea);
-  const tarea = parsearTarea(textoBase, archivoTarea);
-  const textoCabeza = mostrar(cabeza, archivoTarea);
 
   // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
   const baseDelDiff = git("merge-base", "origin/desarrollo", cabeza).trim();
@@ -158,6 +171,7 @@ try {
         .map((a) => [a.ruta, { base: mostrar(baseDelDiff, a.ruta), cabeza: mostrar(cabeza, a.ruta) }]),
     );
   const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
+  const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
   // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
@@ -204,7 +218,7 @@ try {
       etiquetas: datos.labels.map((l) => l.name),
     },
     tarea,
-    { textoBase, textoCabeza, requisitos, paquetes, lockfile },
+    { textoBase, textoCabeza, requisitos, paquetes, lockfile, adrs },
     { sinRevision },
   );
   const resumen = {
@@ -276,6 +290,10 @@ try {
   if (faltan.length)
     salir({ ...resumen, integrada: false, esperandoCI: true, motivo: `CI todavía no terminó: ${faltan.join(", ")}` });
 
+  if (evaluacion.sensible.length) {
+    github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
+    github.etiquetar(datos.number, "sensible");
+  }
   try {
     // PUT /pulls/N/merge con sha: GitHub rechaza (409) si la cabeza ya no es la revisada.
     github.integrar(datos.number, cabeza);
