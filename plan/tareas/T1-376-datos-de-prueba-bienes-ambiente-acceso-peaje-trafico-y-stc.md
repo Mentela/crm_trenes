@@ -19,7 +19,8 @@ Completar los datos de prueba de [T1-375](T1-375-datos-de-prueba-paquete-y-carga
 - **Ambiente:** línea de base y SGAS presentados, un pasivo preexistente comunicado y un pedido de la AC con respuesta y otro sin responder.
 - **Acceso, peaje y tráfico:** un registro de cada cosa que sus rutas permiten cargar hoy, con casos en cada estado.
 - **STC:** un sistema conectado con el simulador y su licencia. Nunca un sistema real.
-- Vale todo lo que exige T1-375: por las rutas de los módulos, repetible, sin personas reales, marcado como dato de prueba y con las mismas negativas.
+- **Vale todo lo que exige T1-375, en cada módulo:** por sus rutas y con `crm_app`, repetible, quien registra y quien aprueba distintos, sin personas reales (un test por campo) y marcado como dato de prueba.
+- **Las mismas listas blancas, sin excepción.** La comprobación de «ningún dato sin la marca» suma las tablas de cada módulo nuevo, con un test por módulo.
 - **Arranque vacío:** el test de T1-375 sobre una base sin datos suma las listas de estos módulos.
 - El `README.md` del paquete suma con qué usuario se ve cada cosa.
 

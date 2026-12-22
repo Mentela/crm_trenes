@@ -17,11 +17,24 @@ Pedido de Lorenzo, 2026-12-22: los datos reales van a venir de la operación de 
 
 - Paquete nuevo `@crm/datos-de-prueba` en `apps/datos-de-prueba`. `pnpm --filter @crm/datos-de-prueba cargar` deja la base local con una concesión ficticia y termina con un resumen de lo que cargó.
 - **Carga por las rutas de los módulos** (`@crm/<modulo>/http`, montadas en el propio paquete), con usuarios que tienen el rol que pide cada acción. Nunca con SQL ni salteando un permiso: así quedan la auditoría encadenada y los eventos, igual que en el uso real. Un test verifica la cadena de auditoría después de cargar.
-- **No puede tocar una base que importe.** Se niega, sin escribir nada, si `NODE_ENV` es `production`, si el servidor de la base no es local o si la base ya tiene sucesos que no cargó este paquete. Cada caso tiene su test.
+- **No puede tocar una base que importe: solo listas blancas.** Producción arranca con los maestros cargados y sin sucesos, y un túnel la muestra como `localhost`: buscar señales de peligro no alcanza. Lo cargado va a la auditoría encadenada y a un almacén COMPLIANCE, de donde ya no se borra. Se niega sin escribir nada, en ninguna parte, si no se cumplen **todas** estas condiciones, sin variable ni opción que las saltee:
+  - `NODE_ENV` es `development` o `test` (sin definir, se niega);
+  - la base escucha en loopback o en un socket unix, y se llama `crm` o `crm_*`;
+  - la base tiene la marca `entorno=pruebas`. La marca se guarda en un esquema propio del paquete y se crea solo si **ningún** módulo tiene datos. Una base con `entorno=produccion`, o con cualquier dato y sin marca, se rechaza;
+  - el almacén S3 y Keycloak están en loopback, y el STC es el simulador.
+  Un test por cada caso, incluidos «maestros cargados sin sucesos» y «túnel a localhost sin `NODE_ENV`».
+- **Con la credencial de la aplicación.** Se conecta con el rol `crm_app` (test sobre `current_user`); solo la marca y las migraciones usan otra. La identidad sale de tokens del realm de desarrollo o del verificador de pruebas que ya existe: no se crea otro modo de autenticación. Quien registra y quien aprueba son usuarios distintos.
+- **Fuera de producción.** `apps/api` y `apps/worker` no dependen de `@crm/datos-de-prueba`, y el paquete no entra en la imagen de producción. Un test mira los `package.json`.
 - **Repetible:** la misma semilla da los mismos datos. Correrlo dos veces no duplica nada. Las fechas son relativas a una fecha de referencia que se puede pasar, para que siempre haya relojes corriendo, por vencer y vencidos.
 - **Red:** tramos, estaciones, pasos a nivel y obras de arte de las tres líneas (Belgrano, San Martín y Urquiza). Los nombres y las progresivas salen de `docs/fuentes/` cuando están; lo inventado se reconoce como tal.
 - **Sucesos:** al menos 40, repartidos en las tres líneas y en los últimos 12 meses, de los distintos tipos y gravedades, en todos los estados. Incluye por lo menos: un hecho relevante comunicado a tiempo, uno fuera de plazo y uno con el reloj corriendo (contrato 24.3.1); un arrollamiento en un paso a nivel; un paso a nivel con recurrencia; un expediente completo y firmado; y uno con datos reservados.
-- **Nadie es real.** Personas, documentos, patentes, teléfonos y correos inventados, con formatos que no puedan ser de alguien: DNI fuera de los rangos que se asignan y correos en `.example`. Todo texto libre y todo PDF empieza con «DATO DE PRUEBA». Un test recorre lo cargado y lo comprueba.
+- **Nadie es real, y se puede comprobar** (Ley 25.326, arts. 2 y 4). Un test por cada campo recorre lo cargado:
+  - DNI en un rango fijo que no se asigna;
+  - CUIT y CUIL con un prefijo inexistente o el dígito verificador inválido; si un módulo valida el dígito, el README dice qué se usa en su lugar;
+  - legajos y patentes que empiezan con «PRUEBA-», y teléfonos con una característica inexistente; si un módulo exige otro formato, se usa el más cercano que no pueda ser de nadie y se anota;
+  - correos solo en `example.org`, `example.com` o `.example`;
+  - nombres de una lista ficticia del paquete, nunca tomados de `docs/fuentes/`;
+  - «DATO DE PRUEBA» al principio de todo texto libre y de todo PDF, y en cada entidad raíz (cada suceso, tramo y demás).
 - **Arranque vacío:** un test abre las listas principales de red y sucesos sobre una base recién migrada y sin datos, y ninguna falla. Producción arranca sin sucesos, y una línea puede quedar sin cargar.
 - `README.md` del paquete: cómo cargar, con qué usuario entrar para ver cada cosa y cómo volver a empezar.
 
