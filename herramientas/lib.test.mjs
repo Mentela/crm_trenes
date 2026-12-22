@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   cambiosDeRequisitos,
+  cambiosDeRevisionFinal,
   ciclosEntrePaquetes,
   elegirTanda,
   esArchivoDeRequisitos,
   esDeControl,
   etapaEnCurso,
   evaluarPR,
+  faltaEnRevisionFinal,
   importsDe,
   lineasCambiadas,
   parchesPorArchivo,
@@ -346,6 +348,51 @@ describe("evaluación de una PR antes de integrarla", () => {
     }
   });
 
+  it("la sección no vale dentro de un bloque que una cerca con texto no cierra", () => {
+    expect(faltaEnRevisionFinal(`\`\`\`\n\`\`\`js\n${NOTA}\`\`\`\n`)).toEqual(["la sección «Para la revisión final»"]);
+  });
+
+  it("acepta una nota completa aunque la tarea hable de comentarios o de código, o un campo siga abajo", () => {
+    for (const texto of [
+      `Se quitan los \`<!--\` del html.\n${NOTA}`,
+      `\`\`\`html\n<!-- x\n\`\`\`\n${NOTA}`,
+      `\`\`\`pnpm test\`\`\` corre todo.\n${NOTA}`,
+      `<!-- nota\nlarga -->\n${NOTA}`,
+      NOTA.replace("si está bien", "si `<!--` se ve y está bien"),
+      NOTA.replace("- **Qué cambió:** ", "- **Qué cambió:**\n  "),
+      NOTA.replace("alta", "**alta**"),
+      NOTA.replaceAll("\n", "\r\n"),
+    ]) {
+      expect(faltaEnRevisionFinal(texto), texto).toEqual([]);
+    }
+  });
+
+  it("una nota que ya estaba en desarrollo no habilita otra PR", () => {
+    const vieja = { ...conNota(NOTA), textoBase: `${fmSensible()}${NOTA}` };
+    expect(evaluarPR(pr(), sensible, vieja).bloqueante.join()).toMatch(/describe otra PR/);
+    const nueva = { ...vieja, textoCabeza: vieja.textoCabeza.replace("Jefe de UP", "Jefe de Línea") };
+    expect(evaluarPR(pr(), sensible, nueva).integrable).toBe(true);
+    // La PR ni siquiera toca su tarea.
+    const sinTarea = pr({ archivos: [A("plataforma/db/src/a.ts")] });
+    const igualQueAntes = { textoBase: vieja.textoBase, textoCabeza: vieja.textoBase };
+    expect(evaluarPR(sinTarea, sensible, igualQueAntes).integrable).toBe(false);
+  });
+
+  it("la regla del ciclo, el plan raíz y los registros no los cambia una tarea común, sea cual sea su módulo", () => {
+    for (const [modulo, ruta] of [
+      ["docs", "docs/automatizacion.md"],
+      ["docs", "docs/Automatizacion.md"],
+      ["plan", "plan/PLAN.md"],
+      ["plan/PLAN.md", "plan/PLAN.md"],
+      ["plan", "plan/revision-final.md"],
+      ["plan", "plan/decisiones.md"],
+    ]) {
+      const r = evaluarPR(pr({ archivos: [M(ruta), M(db.archivo)] }), { ...db, modulo }, textos);
+      expect(r.requiereHumano.length, `${modulo}: ${ruta}`).toBeGreaterThan(0);
+      expect(r.integrable, `${modulo}: ${ruta}`).toBe(false);
+    }
+  });
+
   it("anotar no levanta lo que frena: la etiqueta, los controles, salirse del módulo o el frontmatter", () => {
     const t = conNota(NOTA);
     expect(evaluarPR(pr({ etiquetas: ["requiere-humano"] }), sensible, t).integrable).toBe(false);
@@ -365,8 +412,12 @@ describe("evaluación de una PR antes de integrarla", () => {
     const evaluarPlan = (archivos, extra = {}, parches = {}) =>
       evaluarPR(pr({ rama: "tarea/T1-90", archivos: [A(archivo), ...archivos], parches }), plan, {
         textoCabeza: texto,
+        plan: { "plan/revision-final.md": { base: REGISTRO, cabeza: `${REGISTRO}${FILA}\n` } },
         ...extra,
       });
+    const REGISTRO =
+      "# Revisión\n\n| Tema | Qué mirar | Revisado |\n| --- | --- | --- |\n| Actas | ¿Rige? | |\n| Plazos | ¿Vence? | ok, Lorenzo |\n";
+    const FILA = "| STC | ¿Opera? | |";
 
     it("se integra con tareas, decisiones, handoff y registro", () => {
       const r = evaluarPlan([
@@ -386,8 +437,42 @@ describe("evaluación de una PR antes de integrarla", () => {
         expect(evaluarPlan([D(r)]).integrable, r).toBe(false);
     });
 
+    it("agrega filas al registro, pero no las saca, no las cambia ni completa «Revisado»", () => {
+      const cambios = (cabeza) => cambiosDeRevisionFinal(REGISTRO, cabeza);
+      expect(cambios(`${REGISTRO}${FILA}\n`)).toEqual([]);
+      expect(cambiosDeRevisionFinal(undefined, `${REGISTRO.replace("ok, Lorenzo", "")}`)).toEqual([]);
+      for (const cabeza of [
+        "",
+        REGISTRO.replace("| ¿Rige? | |", "| ¿Rige? | ok, Lorenzo |"),
+        REGISTRO.replace("ok, Lorenzo", ""),
+        REGISTRO.replace("¿Vence?", "otra cosa"),
+        `${REGISTRO}| STC | ¿Opera? | ok, Lorenzo |\n`,
+        `${REGISTRO}| STC | ¿Opera? | ok, Lorenzo\n`,
+        `${REGISTRO}STC | ¿Opera? | ok, Lorenzo\n`,
+      ]) {
+        expect(cambios(cabeza).length, cabeza).toBeGreaterThan(0);
+      }
+      const ruta = "plan/revision-final.md";
+      const marcado = { plan: { [ruta]: { base: REGISTRO, cabeza: REGISTRO.replace("¿Rige? | |", "¿Rige? | ok |") } } };
+      expect(evaluarPlan([M(ruta)], marcado).integrable).toBe(false);
+      expect(evaluarPlan([M(ruta)], { plan: {} }).integrable, "sin texto").toBe(false);
+    });
+
+    it("no le saca la marca de sensible a otra tarea ni la borra", () => {
+      const otra = "plan/tareas/T1-91-x.md";
+      const cambia = (antes, despues) =>
+        evaluarPlan([M(otra)], { plan: { [otra]: { base: fm(antes), cabeza: despues && fm(despues) } } });
+      expect(cambia({ requiere_humano: "true" }, { requiere_humano: "false" }).requiereHumano.join()).toMatch(/T1-91/);
+      expect(cambia({ requiere_humano: "true" }, { requiere_humano: "true", depende: "[]" }).integrable).toBe(true);
+      expect(cambia({ requiere_humano: "false" }, { requiere_humano: "true" }).integrable).toBe(true);
+      expect(cambia({ requiere_humano: "false" }, undefined).integrable, "ilegible").toBe(false);
+      expect(evaluarPlan([D(otra)]).integrable, "borrada").toBe(false);
+    });
+
     it("una tarea de otro módulo no puede tocar los registros", () => {
-      expect(evaluarPR(con(M("plan/revision-final.md")), db, textos).requiereHumano.join()).toMatch(/fuera de/);
+      expect(evaluarPR(con(M("plan/revision-final.md")), db, textos).requiereHumano.join()).toMatch(
+        /registros del plan/,
+      );
     });
 
     it("decide un ADR que estaba en Propuesta, pero no toca uno ya decidido ni los del proceso", () => {
@@ -418,7 +503,15 @@ describe("evaluación de una PR antes de integrarla", () => {
   describe("la tarea de una PR de plan nace en su propia PR", () => {
     const archivo = "plan/tareas/T1-90-plan.md";
     const nace = (extra = {}) =>
-      fm({ id: "T1-90", etapa: "1", modulo: "plan/tareas", requiere_humano: "true", estado: "hecha", ...extra });
+      fm({
+        id: "T1-90",
+        etapa: "1",
+        modulo: "plan/tareas",
+        requiere_humano: "true",
+        estado: "hecha",
+        requisitos: "[]",
+        ...extra,
+      });
 
     it("acepta una de plan, sensible y hecha", () => {
       expect(tareaDePlanNueva(nace(), archivo, "T1-90")).toMatchObject({ id: "T1-90", modulo: "plan/tareas", archivo });
@@ -431,6 +524,7 @@ describe("evaluación de una PR antes de integrarla", () => {
         { requiere_humano: "false" },
         { estado: "lista" },
         { id: "T1-91" },
+        { requisitos: "[REQ-BIE-003]" },
       ]) {
         expect(tareaDePlanNueva(nace(extra), archivo, "T1-90"), JSON.stringify(extra)).toBeNull();
       }

@@ -151,7 +151,11 @@ try {
       ok: true,
       pr: datos.url,
       integrable: false,
-      bloqueante: [`la tarea ${id} no existe en origin/desarrollo`],
+      bloqueante: [
+        archivoTarea
+          ? `la tarea ${id} no está en origin/desarrollo: solo nace en su PR una de plan/tareas, con requiere_humano: true, hecha y sin requisitos`
+          : `la tarea ${id} no existe en origin/desarrollo`,
+      ],
     });
 
   // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
@@ -172,6 +176,7 @@ try {
     );
   const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
   const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
+  const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
   // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
@@ -218,7 +223,7 @@ try {
       etiquetas: datos.labels.map((l) => l.name),
     },
     tarea,
-    { textoBase, textoCabeza, requisitos, paquetes, lockfile, adrs },
+    { textoBase, textoCabeza, requisitos, paquetes, lockfile, adrs, plan },
     { sinRevision },
   );
   const resumen = {
