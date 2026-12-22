@@ -207,10 +207,16 @@ export async function contraElRegistro(
 
 /**
  * Lo que el almacén dice del archivo pedido: que no tiene su SHA-256, o que la clave no es válida o es de otro almacén
- * (`validarClaveComun`). La clave se valida al cargar, así que una inválida solo puede venir de una fila reescrita: es
- * una alteración que la verificación informa (`integro: false`), no un error del servidor.
+ * (`validarClaveComun`), o que la versión está en blanco. La clave se valida al cargar y la versión la da el almacén, así
+ * que una inválida solo puede venir de una fila reescrita: es una alteración que la verificación informa
+ * (`integro: false`), no un error del servidor.
  */
-const ERRORES_DEL_ARCHIVO = ["huella-no-coincide", "clave-invalida", "clave-de-otro-almacen"] as const;
+const ERRORES_DEL_ARCHIVO = [
+  "huella-no-coincide",
+  "clave-invalida",
+  "clave-de-otro-almacen",
+  "version-invalida",
+] as const;
 
 /** Por qué el contenido de un archivo no es el registrado. */
 export type MotivoDelContenido =

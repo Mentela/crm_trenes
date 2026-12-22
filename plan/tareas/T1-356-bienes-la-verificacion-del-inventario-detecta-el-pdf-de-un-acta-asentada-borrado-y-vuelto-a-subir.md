@@ -54,6 +54,7 @@ El acta del inventario inicial y la comunicación de su huella tienen efecto leg
   - Una verificación que termina no lo repite: ya está en las comprobaciones del registro `verificar`. Lo nuevo ahí es la alerta en el log, que antes salía solo por el historial.
   - Límite: `almacen.leer` da el mismo 404 si falta la versión y si falta el bucket. Por eso «no encontrado» se anota recién cuando el historial de ese PDF respondió. Si el historial también falla, no se audita: puede ser el almacén.
   - Tests nuevos `REQ-BIE-006`: 5 contra MinIO, con los errores del almacén simulados, y 1 de los motivos. Los dos casos del hallazgo fallaban sin el arreglo.
+- **Versión en blanco (2026-12-22, revisión de seguridad de 87a2422):** una fila reescrita con la versión en blanco daba 400 `version-invalida` y frenaba la verificación sin alerta ni auditoría. Ahora es una alteración más. Los dos hallazgos bajos de esa revisión (dos documentos con la misma clave y versión; una clave tan larga que la auditoría la rechaza) ya existían y quedan en T1-372, que entra con la PR #409.
 
 ## Para la revisión final
 

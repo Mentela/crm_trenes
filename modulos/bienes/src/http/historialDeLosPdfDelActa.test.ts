@@ -568,6 +568,33 @@ describe("la alteración del contenido de un PDF cuando la verificación no term
     expect((await incompletas()).at(-1)?.alterados).toEqual([delActa("no-encontrado")]);
   });
 
+  it("REQ-BIE-006: una constancia con la versión en blanco en la base no frena la verificación: no coincide, alerta y queda en la auditoría", async () => {
+    // Solo se llega como dueño de la base y con los triggers apagados: lo que haría quien quiera tapar algo.
+    const enBlanco = async (version: string) => {
+      const cliente = await entorno.base.pool.connect();
+      try {
+        await cliente.query("set session_replication_role = replica");
+        const { rowCount } = await cliente.query(
+          "update bienes.comunicaciones_de_la_huella set constancia_version = $1 where constancia_clave = $2",
+          [version, constancia.archivo.clave],
+        );
+        expect(rowCount).toBe(1);
+      } finally {
+        await cliente.query("reset session_replication_role");
+        cliente.release();
+      }
+    };
+    await enBlanco(" ");
+    try {
+      const verificacion = await verificar(inventario.id);
+      expect(verificacion.integro).toBe(false);
+      expect(alertas()).toContainEqual(expect.objectContaining({ motivo: "version-invalida" }));
+      expect((await auditadas(inventario.id, "verificar")).at(-1)).toMatchObject({ integro: false });
+    } finally {
+      await enBlanco(constancia.archivo.version);
+    }
+  });
+
   it("REQ-BIE-006: si la verificación termina, el contenido alterado se alerta una vez y se audita solo en `verificar`, en sus comprobaciones", async () => {
     fallaAlLeer.set(inventario.archivo.clave, huellaNoCoincide());
     const antes = await incompletas();

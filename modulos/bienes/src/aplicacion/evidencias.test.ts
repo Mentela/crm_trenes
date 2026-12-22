@@ -2,6 +2,7 @@
 // dice nada del archivo (sin conexión) sigue siendo un error. El almacén es uno de prueba que solo falla al leer: el
 // real valida la clave con `validarClaveComun`, que es lo que se usa acá para reproducir sus errores.
 import { type Almacen, validarClaveComun } from "@crm/archivos";
+import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import { contenidoContraElAlmacen, contraElAlmacen } from "./evidencias.ts";
 
@@ -54,5 +55,14 @@ describe("contenidoContraElAlmacen", () => {
     expect(await motivo(queValida, "Bienes/../Acta Firmada.pdf")).toBe("clave-invalida");
     expect(await motivo(queValida, "exportaciones/bienes/acta.pdf")).toBe("clave-de-otro-almacen");
     expect(await motivo(conOtroArchivo, "bienes/acta.pdf")).toBe("otro-archivo");
+  });
+
+  it("REQ-BIE-006: una versión registrada en blanco es una fila reescrita: una alteración, no un error (T1-356)", async () => {
+    // Lo que lanza `leer` de @crm/archivos ante una versión vacía o de solo espacios.
+    const almacen = almacenQue(async () => {
+      throw new ErrorDeDominio({ codigo: "version-invalida", titulo: "La versión no es válida", estado: 400 });
+    });
+    const alterado = await contenidoContraElAlmacen(almacen, { ...archivo("bienes/acta.pdf"), version: " " });
+    expect(alterado?.motivo).toBe("version-invalida");
   });
 });
