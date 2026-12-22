@@ -28,7 +28,7 @@ Lorenzo autorizó el 2026-12-22 editar `herramientas/pr.mjs` y `herramientas/lib
 
 - **Qué frena:**
   - los archivos de control (también `playwright.config.*` y cambiar o sacar los scripts `e2e`, `test` y `typecheck` de un paquete), `docs/fuentes/`, `plan/PLAN.md` y `docs/automatizacion.md`;
-  - los archivos de datos, por su extensión, salvo en `apps/datos-de-prueba/` y en `fixtures/` de un módulo (ahí son sensibles); un nombre con caracteres que no se ven; y `NODE_ENV=production` delante de un comando en algo que se ejecuta;
+  - los archivos de datos, por su extensión, salvo en `apps/datos-de-prueba/` y en `fixtures/` de un módulo (ahí son sensibles); un nombre con caracteres que no se ven; y `NODE_ENV=production` delante de un comando en algo que se ejecuta (no en un comentario ni en un `ENV` de Dockerfile);
   - borrar un archivo de test; y en uno, menos asserts que antes o un `skip`, `only`, `todo`, `fixme`, `xit`… agregado. Se mira el texto del diff, con las expresiones de `scripts/assert-skip-check.sh`;
   - los ADR 0002, 0006, 0007 y 0008, y el que diga que reemplaza a otro, también si es nuevo; un ADR nuevo sin una sola línea «Estado:» en Propuesta; decidir un ADR cambiando algo más que esa línea, sin registrarlo en `plan/decisiones.md` o `plan/handoff-cierre.md`, o con una tarea que nace en la misma PR; y cambiar uno ya decidido;
   - en los registros del plan: tocarlos desde otro módulo, borrarlos, un enlace simbólico, un nombre que se confunde con el de uno, y en `plan/revision-final.md` cualquier cosa que no sea agregar filas con «Revisado» vacío;

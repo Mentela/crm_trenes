@@ -636,7 +636,7 @@ const RE_CONTROLES =
 
 /** Las líneas que se leen como «Estado:», también con tilde, con otra letra parecida o con adornos alrededor. */
 const lineasDeEstado = (texto) =>
-  texto.split("\n").filter((l) => {
+  texto.split(/\r\n?|\n/).filter((l) => {
     const visible = l.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
     const [, palabra = ""] = visible.match(/^[^\p{L}]*(\p{L}{6})[\s\p{P}\p{S}]*:/u) ?? [];
     const letras = sinMarcas(palabra).toLowerCase();
@@ -773,7 +773,7 @@ const nombreEnganoso = (ruta) => /^"/.test(ruta) || RE_INVISIBLE.test(ruta) || /
 
 /** Un comando que corre en producción, en un archivo que se ejecuta. Los workflows ya frenan por ser de control. */
 const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|ya?ml))$/i;
-const RE_EN_PRODUCCION = /\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/;
+const RE_EN_PRODUCCION = /^(?!\s*(?:#|ENV\s)).*\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/im;
 
 // Tests: por texto, línea por línea del diff, con las expresiones de scripts/assert-skip-check.sh (el pre-commit).
 const RE_TEST = /\.(test|spec|test-utils)\.[^/]+$/i;

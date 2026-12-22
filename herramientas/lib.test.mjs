@@ -1261,6 +1261,7 @@ describe("evaluación de una PR antes de integrarla", () => {
       ["en un comentario, y otra a la vista", "<!--\nEstado: Propuesta\n-->\n**Estado:** Aceptada"],
       ["un comentario suelto", "Estado: Propuesta\n\n<!-- nota -->"],
       ["dos líneas", "Estado: Propuesta\n\nEstado: Aceptada"],
+      ["la segunda tras un retorno de carro suelto", "Estado: Propuesta\n\nVer:\rEstado: Aceptada"],
       ["dos iguales", "Estado: Propuesta\n\nEstado: Propuesta"],
       ["la segunda en negrita", "Estado: Propuesta\n\n**Estado:** Aceptada"],
       ["la segunda en una lista", "Estado: Propuesta\n\n- Estado: Aceptada"],
@@ -1373,6 +1374,8 @@ describe("evaluación de una PR antes de integrarla", () => {
       for (const [ruta, lineas] of [
         ["plataforma/db/Dockerfile", 'ENV NODE_ENV=production\nCMD ["node", "a.js"]'],
         ["plataforma/db/a.yml", "- NODE_ENV=production\n- PORT=4100"],
+        ["plataforma/db/Dockerfile", "ENV NODE_ENV=production PORT=4100"],
+        ["plataforma/db/a.sh", "# con NODE_ENV=production no arranca"],
       ])
         expect(conArchivo(ruta, lineas), lineas).toMatchObject({ integrable: true, requiereHumano: [] });
     });
