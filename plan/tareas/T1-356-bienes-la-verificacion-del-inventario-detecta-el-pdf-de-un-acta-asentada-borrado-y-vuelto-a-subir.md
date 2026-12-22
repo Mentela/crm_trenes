@@ -49,12 +49,17 @@ El acta del inventario inicial y la comunicación de su huella tienen efecto leg
   - Contrato HTTP: `sinVerificar` es un campo opcional nuevo de cada comprobación. Ninguna pantalla de `modulos/bienes/src/web` muestra esta verificación.
   - Bajo: con el tope de 600 entradas se perdía la primera marca de borrado. Ahora queda siempre, en el último lugar.
   - Límite: la verificación corta en el primer PDF que no se puede leer. Los que siguen no se miran en esa corrida, así que una manipulación en ellos no se ve hasta que la lectura funcione.
+- **Segunda corrección, 2026-12-22, por un hallazgo de seguridad medio de otra revisión de la PR #406.** Ningún assert existente cambió.
+  - Si la verificación fallaba después, solo se auditaba la manipulación del historial. Se perdía el contenido alterado: huella que no coincide, otro archivo, o clave inválida o de otro almacén por una fila reescrita. Ahora se anota y se alerta apenas se ve, antes de pedir el historial, y va en `alterados` de `verificar-incompleta` aunque no haya historiales.
+  - Una verificación que termina no lo repite: ya está en las comprobaciones del registro `verificar`. Lo nuevo ahí es la alerta en el log, que antes salía solo por el historial.
+  - Límite: `almacen.leer` da el mismo 404 si falta la versión y si falta el bucket. Por eso «no encontrado» se anota recién cuando el historial de ese PDF respondió. Si el historial también falla, no se audita: puede ser el almacén.
+  - Tests nuevos `REQ-BIE-006`: 5 contra MinIO, con los errores del almacén simulados, y 1 de los motivos. Los dos casos del hallazgo fallaban sin el arreglo.
 
 ## Para la revisión final
 
 - **Tema:** integridad del acta del inventario inicial
 - **Prioridad:** alta
-- **Qué cambió:** la verificación mira si el PDF del acta, o la constancia de una comunicación, se borró y se volvió a subir. Si pasó, no da íntegro, alerta y lo deja en la auditoría, aunque la verificación no termine. Si el almacén no deja mirar, dice «no se pudo verificar».
+- **Qué cambió:** la verificación mira si el PDF del acta, o la constancia de una comunicación, se borró y se volvió a subir, o si ya no es el archivo registrado. Si pasó, no da íntegro, alerta y lo deja en la auditoría, aunque la verificación no termine. Si el almacén no deja mirar, dice «no se pudo verificar».
 - **Por qué es sensible:** el acta acompaña la toma de posesión y su huella se comunica por medio fehaciente (contrato 5.4.2 y 34.3; ADR 0017). Un PDF cambiado sin rastro debilita esa prueba.
 - **Qué mirar:** si está bien que «no se pudo verificar» cuente como no íntegro. Y si alguien va a recibir esas alertas. Se ve en la respuesta de la verificación del inventario; todavía no hay pantalla.
-- **Si está mal:** se cambia cómo se informa en `historialDeLosPdfDelActa.ts` e `inventarioInicial.ts`. Los PDF no se tocan y lo ya auditado queda.
+- **Si está mal:** se cambia cómo se informa en `historialDeLosPdfDelActa.ts`, `actaDelInventario.ts` e `inventarioInicial.ts`. Los PDF no se tocan y lo ya auditado queda.

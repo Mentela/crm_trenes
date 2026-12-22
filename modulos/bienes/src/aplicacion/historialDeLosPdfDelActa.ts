@@ -8,7 +8,7 @@
 import { type AlmacenS3, esErrorDeVersionesExcedidas, MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { type OtraEntrada, otrasEntradas } from "./conciliacionDePdfsDelActa.ts";
-import type { ArchivoGuardadoDelActa } from "./evidencias.ts";
+import type { ArchivoGuardadoDelActa, MotivoDelContenido } from "./evidencias.ts";
 
 /** Por qué el historial de una clave no es el de una evidencia sana. Los nombres son los de la conciliación (T1-354). */
 export type MotivoDeManipulacion =
@@ -53,10 +53,13 @@ export type PdfSinVerificar = {
   motivo: "sin-permiso";
 };
 
+/** Un PDF del inventario cuyo contenido no es el registrado, para la alerta y la auditoría. */
+export type PdfAlterado = Omit<PdfSinVerificar, "motivo"> & { motivo: MotivoDelContenido };
+
 /** El log de la verificación (el de la solicitud): `error` para las alertas. */
 export type LogDeLaVerificacion = { error(objeto: object, mensaje?: string): void };
 
-/** La clave no es del almacén común: viene de una fila reescrita y ya lo informa `contraElAlmacen`. */
+/** La clave no es del almacén común: viene de una fila reescrita y ya lo informa `contenidoContraElAlmacen`. */
 const CLAVES_INVALIDAS = new Set(["clave-invalida", "clave-de-otro-almacen"]);
 
 /**
@@ -85,7 +88,7 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
  * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Otro error
- * que no dice nada de la clave (el almacén caído) se relanza, como en `contraElAlmacen`.
+ * que no dice nada de la clave (el almacén caído) se relanza, como en `contenidoContraElAlmacen`.
  */
 export async function contraElHistorial(
   almacen: Pick<AlmacenS3, "versionesDe">,
@@ -155,6 +158,18 @@ export function alertarManipulacion(
       otrasEntradas: manipulacion.historial?.length ?? null,
     },
     "El historial de un PDF asentado del inventario inicial no es el de una sola subida: posible manipulación del almacén",
+  );
+}
+
+/** Alerta de que el contenido de un PDF no es el registrado (log `error`): qué PDF y por qué, sin el contenido. */
+export function alertarContenidoAlterado(
+  log: LogDeLaVerificacion | undefined,
+  inventarioId: string,
+  { version, ...pdf }: PdfAlterado,
+): void {
+  log?.error(
+    { inventarioId, ...pdf, versionRegistrada: version },
+    "El contenido de un PDF asentado del inventario inicial no es el registrado: posible alteración del almacén o de la fila",
   );
 }
 

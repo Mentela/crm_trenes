@@ -3,7 +3,7 @@
 // real valida la clave con `validarClaveComun`, que es lo que se usa acá para reproducir sus errores.
 import { type Almacen, validarClaveComun } from "@crm/archivos";
 import { describe, expect, it } from "vitest";
-import { contraElAlmacen } from "./evidencias.ts";
+import { contenidoContraElAlmacen, contraElAlmacen } from "./evidencias.ts";
 
 const almacenQue = (leer: Almacen["leer"]): Almacen => ({
   prepararBucket: async () => {},
@@ -33,5 +33,26 @@ describe("contraElAlmacen", () => {
       throw sinConexion;
     });
     await expect(contraElAlmacen(almacen, archivo("bienes/acta.pdf"))).rejects.toBe(sinConexion);
+  });
+});
+
+describe("contenidoContraElAlmacen", () => {
+  it("REQ-BIE-006: dice el motivo de cada alteración, para la alerta y la auditoría (T1-356)", async () => {
+    const queValida = almacenQue(async ({ clave }) => {
+      validarClaveComun(clave);
+      throw new Error("no debería llegar acá");
+    });
+    const conOtroArchivo = almacenQue(async (referencia) => ({
+      ...referencia,
+      huella: "b".repeat(64),
+      tipo: "application/pdf",
+      tamano: 10,
+      contenido: new Uint8Array(10),
+    }));
+    const motivo = async (almacen: Almacen, clave: string) =>
+      (await contenidoContraElAlmacen(almacen, archivo(clave)))?.motivo;
+    expect(await motivo(queValida, "Bienes/../Acta Firmada.pdf")).toBe("clave-invalida");
+    expect(await motivo(queValida, "exportaciones/bienes/acta.pdf")).toBe("clave-de-otro-almacen");
+    expect(await motivo(conOtroArchivo, "bienes/acta.pdf")).toBe("otro-archivo");
   });
 });

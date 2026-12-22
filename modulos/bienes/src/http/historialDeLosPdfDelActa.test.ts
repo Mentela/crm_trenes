@@ -318,6 +318,7 @@ type Auditada = {
   integro?: boolean;
   historiales?: Record<string, unknown>[];
   sinVerificar?: Record<string, unknown>[];
+  alterados?: Record<string, unknown>[];
 };
 
 /** Lo que auditaron las verificaciones del inventario con esa acción, de la más vieja a la más nueva. */
@@ -480,5 +481,102 @@ describe("la verificación que no termina o que no puede ver el historial (T1-35
       expect((await pedir(USUARIOS.cnrt, url())).statusCode).toBe(500);
     });
     expect(await auditadas(inventario.id, "verificar-incompleta")).toHaveLength(incompletas + 1);
+  });
+});
+
+describe("la alteración del contenido de un PDF cuando la verificación no termina (T1-356)", () => {
+  let inventario: { id: string; archivo: Archivo };
+  let constancia: { id: string; archivo: Archivo };
+  const sinConexion = new Error("connect ECONNREFUSED 127.0.0.1:9000");
+  const huellaNoCoincide = () =>
+    new ErrorDeDominio({ codigo: "huella-no-coincide", titulo: "El archivo no coincide con su huella", estado: 500 });
+  const noEsta = () => new ErrorDeDominio({ codigo: "no-encontrado", titulo: "Archivo no encontrado", estado: 404 });
+  const incompletas = () => auditadas(inventario.id, "verificar-incompleta");
+  const delActa = (motivo: string) => ({
+    comprobado: "pdf-del-acta",
+    documentoId: expect.stringMatching(/^aii_/),
+    clave: inventario.archivo.clave,
+    version: inventario.archivo.version,
+    motivo,
+  });
+
+  /** Verifica con el log de la prueba: tiene que salir `error`; devuelve las alertas con motivo. */
+  async function verificarConError(error: Error): Promise<Record<string, unknown>[]> {
+    const vistas: Record<string, unknown>[] = [];
+    await expect(
+      verificarInventarioInicial(entorno.dependencias, USUARIOS.colega, inventario.id, {
+        error: (objeto) => void vistas.push(objeto as Record<string, unknown>),
+      }),
+    ).rejects.toBe(error);
+    return vistas.filter((v) => "motivo" in v);
+  }
+
+  beforeAll(async () => {
+    // Base propia: los historiales de este inventario son sanos, así que lo único alterado es el contenido.
+    await entorno.cerrar();
+    entorno = await entornoConLog();
+    inventario = await conActa("urquiza", "u1", "Acta de TdP Urquiza, con otra huella");
+    constancia = await comunicar(inventario.id, "Constancia que viene después");
+  });
+
+  it("REQ-BIE-006: la huella del acta que no coincide se alerta y se audita aunque después no se pueda leer una constancia", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, huellaNoCoincide());
+    fallaAlLeer.set(constancia.archivo.clave, sinConexion);
+    const verificadas = await auditadas(inventario.id, "verificar");
+    const antes = (await incompletas()).length;
+
+    const vistas = await verificarConError(sinConexion);
+    expect(vistas).toHaveLength(1);
+    expect(vistas[0]).toMatchObject({
+      inventarioId: inventario.id,
+      comprobado: "pdf-del-acta",
+      clave: inventario.archivo.clave,
+      motivo: "huella-no-coincide",
+      versionRegistrada: inventario.archivo.version,
+    });
+
+    const despues = await incompletas();
+    expect(despues).toHaveLength(antes + 1);
+    // La constancia que no se pudo leer no figura: una falla de lectura no es una alteración.
+    expect(despues.at(-1)).toEqual({ inventarioId: inventario.id, alterados: [delActa("huella-no-coincide")] });
+    expect(await auditadas(inventario.id, "verificar")).toEqual(verificadas);
+  });
+
+  it("REQ-BIE-006: el contenido que no coincide se alerta y se audita aunque falle el historial del mismo PDF", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, huellaNoCoincide());
+    fallaAlListar.set(inventario.archivo.clave, sinConexion);
+    const antes = (await incompletas()).length;
+    expect(await verificarConError(sinConexion)).toEqual([expect.objectContaining({ motivo: "huella-no-coincide" })]);
+    const despues = await incompletas();
+    expect(despues).toHaveLength(antes + 1);
+    expect(despues.at(-1)?.alterados).toEqual([delActa("huella-no-coincide")]);
+  });
+
+  it("REQ-BIE-006: un PDF que el almacén «no encuentra» y cuyo historial tampoco se puede leer es una falla del almacén, no una alteración", async () => {
+    // `leer` da el mismo 404 si falta el bucket: solo el historial dice si lo que falta es la versión.
+    fallaAlLeer.set(inventario.archivo.clave, noEsta());
+    fallaAlListar.set(inventario.archivo.clave, sinConexion);
+    const antes = await incompletas();
+    expect(await verificarConError(sinConexion)).toEqual([]);
+    expect(await incompletas()).toEqual(antes);
+  });
+
+  it("REQ-BIE-006: un PDF que el almacén «no encuentra», con el historial respondido, se audita aunque después falle otra lectura", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, noEsta());
+    fallaAlLeer.set(constancia.archivo.clave, sinConexion);
+    expect(await verificarConError(sinConexion)).toEqual([expect.objectContaining({ motivo: "no-encontrado" })]);
+    expect((await incompletas()).at(-1)?.alterados).toEqual([delActa("no-encontrado")]);
+  });
+
+  it("REQ-BIE-006: si la verificación termina, el contenido alterado se alerta una vez y se audita solo en `verificar`, en sus comprobaciones", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, huellaNoCoincide());
+    const antes = await incompletas();
+    const problemas = soloDelAlmacen(await verificar(inventario.id));
+    expect(problemas).toHaveLength(1);
+    expect(alertas()).toEqual([expect.objectContaining({ motivo: "huella-no-coincide" })]);
+    const auditada = (await auditadas(inventario.id, "verificar")).at(-1);
+    expect(auditada).toMatchObject({ integro: false, comprobaciones: expect.arrayContaining(problemas) });
+    expect(auditada).not.toHaveProperty("alterados");
+    expect(await incompletas()).toEqual(antes);
   });
 });

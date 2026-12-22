@@ -40,7 +40,7 @@ import { type Db, instante, type Trx } from "./comun.ts";
 import {
   type ArchivoGuardadoDelActa,
   almacenDeLasActas,
-  contraElAlmacen,
+  contenidoContraElAlmacen,
   contraElRegistro as contraElRegistroDe,
   incompleto,
   type PdfNuevo,
@@ -49,11 +49,13 @@ import {
   validarPdf,
 } from "./evidencias.ts";
 import {
+  alertarContenidoAlterado,
   alertarManipulacion,
   alertarSinVerificar,
   contraElHistorial,
   type LogDeLaVerificacion,
   type ManipulacionDeUnPdf,
+  type PdfAlterado,
   type PdfSinVerificar,
 } from "./historialDeLosPdfDelActa.ts";
 import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
@@ -522,8 +524,14 @@ export type LecturaDeUnPdf = {
   soloSinVerificar: boolean;
 };
 
-/** Las lecturas por clave y versión registrada: dos filas con la misma clave y otra versión son dos comprobaciones. */
-export type ArchivosLeidos = Map<string, LecturaDeUnPdf>;
+export type ArchivosLeidos = {
+  /** Las lecturas por clave y versión registrada: dos filas con la misma clave y otra versión son dos comprobaciones. */
+  porVersion: Map<string, LecturaDeUnPdf>;
+  /** Los PDF cuyo contenido no es el registrado, desde que se ven: aunque su lectura no haya llegado a terminar. */
+  alterados: PdfAlterado[];
+};
+
+export const sinLeerNada = (): ArchivosLeidos => ({ porVersion: new Map(), alterados: [] });
 
 const llaveDe = ({ clave, version }: ArchivoGuardadoDelActa) => JSON.stringify([clave, version]);
 
@@ -543,7 +551,7 @@ const contraLoLeido = (
   archivo: ArchivoGuardadoDelActa,
   enOrden: string,
 ): Comprobacion => {
-  const lectura = archivos.get(llaveDe(archivo));
+  const lectura = archivos.porVersion.get(llaveDe(archivo));
   const problema = lectura ? lectura.problema : `${archivo.clave}: no se leyó del almacén`;
   return {
     ...comprobacion(comprobado, "almacen", problema, enOrden),
@@ -779,10 +787,12 @@ function almacenConHistorial(deps: DependenciasDeBienes): AlmacenConHistorial {
 
 /**
  * Lee del almacén el PDF del acta y cada constancia de envío que `leidos` no tiene, y suma a `leidos` qué no coincidió en
- * cada uno (o `null`), por su clave y su versión. Además de la huella de la versión registrada (`contraElAlmacen`), mira
+ * cada uno (o `null`), por su clave y su versión. Además de la huella de la versión registrada (`contenidoContraElAlmacen`), mira
  * el historial de la clave (`contraElHistorial`, T1-356; contrato 5.4.2 y 34.3): una re-subida con los mismos bytes tiene la misma
- * huella. Cada manipulación se alerta y queda en `leidos` apenas se ve: si después falla la lectura de otro PDF, quien
- * llama la tiene para auditarla. Un historial que el almacén no deja ver se alerta y queda `sinVerificar`.
+ * huella. Cada manipulación se alerta y queda en `leidos` apenas se ve, y el contenido alterado, antes de pedir el
+ * historial: si después falla otra lectura, del mismo PDF o de otro, quien llama los tiene para auditarlos. Un PDF que
+ * el almacén «no encuentra» espera al historial: `leer` da el mismo 404 si falta el bucket, y eso es una falla del
+ * almacén, no una alteración; si el historial ya muestra la manipulación, no se alerta dos veces. Un historial que el almacén no deja ver se alerta y queda `sinVerificar`.
  * Sin acta ni comunicaciones no hace falta el almacén; con alguna, sin almacén, 503.
  */
 export async function leerArchivos(
@@ -801,24 +811,31 @@ export async function leerArchivos(
       documentoId: c.id,
       archivo: c.constanciaDeEnvio,
     })),
-  ].filter(({ archivo }) => !leidos.has(llaveDe(archivo)));
+  ].filter(({ archivo }) => !leidos.porVersion.has(llaveDe(archivo)));
   if (archivos.length === 0) return;
   const almacen = almacenConHistorial(deps);
   for (const { comprobado, documentoId, archivo } of archivos) {
-    const delContenido = await contraElAlmacen(almacen, archivo);
+    const { clave, version } = archivo;
+    const delContenido = await contenidoContraElAlmacen(almacen, archivo);
+    const anotarAlterado = (motivo: PdfAlterado["motivo"]) => {
+      const alterado: PdfAlterado = { comprobado, documentoId, clave, version, motivo };
+      leidos.alterados.push(alterado);
+      alertarContenidoAlterado(log, inventarioId, alterado);
+    };
+    if (delContenido && delContenido.motivo !== "no-encontrado") anotarAlterado(delContenido.motivo);
     const historial = await contraElHistorial(almacen, archivo);
     let manipulacion: ManipulacionDeUnPdf | null = null;
     let sinVerificar: PdfSinVerificar | null = null;
     if (historial?.motivo === "sin-permiso") {
-      const { clave, version } = archivo;
       sinVerificar = { comprobado, documentoId, clave, version, motivo: historial.motivo };
       alertarSinVerificar(log, inventarioId, sinVerificar);
     } else if (historial) {
       manipulacion = { ...historial, comprobado, documentoId };
       alertarManipulacion(log, inventarioId, manipulacion);
     }
-    const problemas = [delContenido, historial?.problema].filter((p) => typeof p === "string");
-    leidos.set(llaveDe(archivo), {
+    if (delContenido?.motivo === "no-encontrado" && !manipulacion) anotarAlterado(delContenido.motivo);
+    const problemas = [delContenido?.problema, historial?.problema].filter((p) => typeof p === "string");
+    leidos.porVersion.set(llaveDe(archivo), {
       problema: problemas.length > 0 ? problemas.join("; ") : null,
       manipulacion,
       sinVerificar,

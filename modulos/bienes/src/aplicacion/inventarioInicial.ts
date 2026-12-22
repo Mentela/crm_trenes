@@ -46,6 +46,7 @@ import {
   type RegistroEncadenado,
   recursoDeInventario as recurso,
   recursoDelInventario,
+  sinLeerNada,
   TIPO_DEL_INVENTARIO as TIPO,
 } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
@@ -420,8 +421,8 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  * T1-356 (contrato 5.4.2 y 34.3): de cada PDF mira también el historial de su clave. Otra versión o una marca de borrado
  * además de la registrada, aun con la misma huella, no coincide: alerta en `log` y deja el historial en la auditoría.
  * Si el almacén no da permiso para ver el historial, la comprobación queda `sinVerificar` (nunca íntegra), con alerta y
- * auditoría. Si la verificación falla después de haber visto una manipulación, esta se audita igual, en su propia
- * transacción (`verificar-incompleta`), y sale el error original.
+ * auditoría. Si la verificación falla después de haber visto una manipulación o un PDF con otro contenido (huella que
+ * no coincide, otro archivo, clave inválida o de otro almacén), eso se audita igual, en su propia transacción (`verificar-incompleta`), y sale el error original.
  *
  * T1-294, en este orden:
  * 1. Autoriza (contrato 7.2.10.2): carga el inventario y llama `exigir` antes de contar, de auditar y de leer el
@@ -445,7 +446,7 @@ export async function verificarInventarioInicial(
 ): Promise<VerificacionDelInventarioInicial> {
   const autorizado = await inventarioAutorizado(deps.db, usuario, id);
   await contarVerificacion(deps, usuario, id);
-  const archivos: ArchivosLeidos = new Map();
+  const archivos = sinLeerNada();
   try {
     return await verificarYAuditar(deps, usuario, id, autorizado, archivos, log);
   } catch (error) {
@@ -456,7 +457,7 @@ export async function verificarInventarioInicial(
 
 /** Lo que la verificación audita de los PDF, además de su resultado: solo si vio algo. */
 function loVistoEnElAlmacen(archivos: ArchivosLeidos) {
-  const lecturas = [...archivos.values()];
+  const lecturas = [...archivos.porVersion.values()];
   const manipulaciones = lecturas.flatMap((a) => (a.manipulacion ? [a.manipulacion] : []));
   const sinVerificar = lecturas.flatMap((a) => (a.sinVerificar ? [a.sinVerificar] : []));
   return {
@@ -466,8 +467,9 @@ function loVistoEnElAlmacen(archivos: ArchivosLeidos) {
 }
 
 /**
- * Una verificación que falló después de ver una manipulación la deja en la auditoría, sin afirmar un resultado
- * (T1-356; contrato 5.4.2 y 34.3): el log solo no es evidencia. Si vio manipulaciones y la auditoría también falla, eso
+ * Una verificación que falló después de ver una manipulación, del historial o del contenido de un PDF, la deja en la auditoría, sin afirmar un resultado
+ * (T1-356; contrato 5.4.2 y 34.3): el log solo no es evidencia. Los `alterados` van solo acá: en una verificación que
+ * termina ya los dicen sus comprobaciones. Si vio manipulaciones y la auditoría también falla, eso
  * va al log: el error que sale es el de la verificación.
  */
 async function auditarLoVisto(
@@ -478,14 +480,15 @@ async function auditarLoVisto(
   log?: LogDeLaVerificacion,
 ): Promise<void> {
   const visto = loVistoEnElAlmacen(archivos);
-  if (!visto.historiales) return;
+  const { alterados } = archivos;
+  if (!visto.historiales && alterados.length === 0) return;
   try {
     await enTransaccion(deps.db, (trx) =>
       auditar<TablasDeBienes>(trx, {
         actor: actorDe(usuario),
         accion: ACCION_DE_VERIFICACION_INCOMPLETA,
         recurso: recurso(id),
-        despues: { inventarioId: id, ...visto },
+        despues: { inventarioId: id, ...visto, ...(alterados.length > 0 ? { alterados } : {}) },
       }),
     );
   } catch (err) {
