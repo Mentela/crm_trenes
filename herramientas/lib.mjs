@@ -398,12 +398,11 @@ const CONTROL_POR_NOMBRE =
   /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|(vitest\.(config|workspace)|playwright\.config)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
 /** STC, boletines de vía, tráfico y el modo degradado (ADR 0019): riesgo en la operación, siempre en prioridad alta. */
-const RIESGO_EN_LA_OPERACION = [
-  "modulos/stc/",
-  "modulos/boletines/",
-  "modulos/trafico/",
-  "apps/api/src/mododegradado.ts",
-];
+const RE_RUTA_DE_OPERACION =
+  /^(modulos\/(stc|boletines|trafico)\/|apps\/api\/src\/((arranque|app|composicion|servidor|configuracion\w*)(\.test)?\.ts$|(.+\/)?mododegradado[^/]*$))/i;
+/** Una pista para quien revisa, no una regla: puede errar en los dos sentidos. */
+const RE_NOMBRA_LA_OPERACION = /(?<![a-z])stc|bolet[ií]n|degradad[oa]/i;
+const sinMarcas = (texto) => texto.normalize("NFD").replace(/\p{M}/gu, "");
 /** Dónde queda registrada la decisión de un ADR, y quién decide cada cosa. */
 const REGISTROS_DE_DECISIONES = ["plan/decisiones.md", "plan/handoff-cierre.md"];
 /** Lo que siempre es sensible, sea cual sea la tarea (docs/automatizacion.md). En minúsculas: así compara empiezaCon. */
@@ -411,7 +410,6 @@ export const SIEMPRE_SENSIBLE = [
   "plataforma/identidad/",
   "plataforma/auditoria/",
   "plataforma/archivos/",
-  ...RIESGO_EN_LA_OPERACION,
   ...REGISTROS_DE_DECISIONES,
 ];
 
@@ -423,10 +421,7 @@ const REVISION_FINAL = "plan/revision-final.md";
 const REGISTROS_DE_PLAN = [...REGISTROS_DE_DECISIONES, REVISION_FINAL];
 /** Solo las letras del nombre de un archivo: «Revisión_Final.md» se confunde con «revision-final.md». */
 const letrasDelNombre = (ruta) =>
-  path.posix
-    .basename(ruta)
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
+  sinMarcas(path.posix.basename(ruta))
     .toLowerCase()
     .replace(/[^a-z]/g, "");
 /** Tiene el nombre de un registro del plan y no lo es: otras mayúsculas, otra carpeta. */
@@ -631,37 +626,35 @@ export function tareaDePlanNueva(texto, archivo, id) {
   }
 }
 
-const PISAR =
-  "(?<!\\b(?:no|ni) (?:se )?)(?:reempla(?!zos)[zc]|sustitu|sin efecto|derog|anulan?\\b|dejan? de valer|modifican?\\b|enmiend|obsolet|reviert|corrigen?\\b|(?:ya no|deja de) rige)";
-/** Un ADR por su número; el de una migración no lo es. */
-const NUMERO_DE_ADR = "(?:ADR[- ]?\\d+|(?<!migraci[oó]n )0\\d{3})\\b";
-const OTRO_ADR = `(?:(?:al|del|el|los|otros?) ADR\\b|${NUMERO_DE_ADR})`;
-/** Cómo dice un ADR que pisa a otro: lo nombra o da su número. «Los reemplazos de rieles» y «no se modifica» no. */
-const RE_REEMPLAZA = new RegExp(
-  `(?:${PISAR}.{0,60}?|en (?:lugar|vez) de[^.]{0,60}?)\\b${OTRO_ADR}|\\b${NUMERO_DE_ADR}[^.]{0,60}?${PISAR}`,
-  "i",
-);
-/** Un ADR que habla de los controles: los archivos, CI, las compuertas o quién revisa, integra o aprueba. */
+/** Cómo dice un ADR que pisa a otro. Lista corta, como ayuda: el resto lo mira la sesión de revisión con su «apta». */
+const PISAR = "(?:reempla[zc]|sustitu|derog|sin efecto|\\banulan?\\b)";
+const OTRO_ADR = "\\b(?:ADR\\b|(?:al|el|del) 0\\d{3}\\b)";
+const RE_REEMPLAZA = new RegExp(`${PISAR}.{0,60}?${OTRO_ADR}|${OTRO_ADR}[^.]{0,60}?${PISAR}`, "i");
+/** Un ADR que nombra los controles: solo da un aviso. También es una lista corta. */
 const RE_CONTROLES =
-  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|requiere[_-]?humano|\bCI\b|«apta|orquestador|\brevisor(es)?\b/i;
-const cerca = (a, b) => `${a}[^.]{0,60}?${b}|${b}[^.]{0,60}?${a}`;
-const INTEGRAR = "integr|aprob|aprueb|merge";
-// «La sesión de revisión, por delegación; revisar al cierre» es cómo se firma un ADR: ahí «revisar» no cuenta.
-const RE_QUIEN_INTEGRA = new RegExp(
-  [
-    cerca(`(?:revis|${INTEGRAR})`, "\\b(?:PRs?|pull requests?)\\b"),
-    cerca(`(?:${INTEGRAR})`, "\\b(?:sesi[oó]n (?:principal|de revisi[oó]n)|(?:a|en) desarrollo)\\b"),
-    cerca(`(?:${INTEGRAR})`, "\\b(?:agentes?|implementador(?:es)?|sin (?:la )?revisi[oó]n)\\b"),
-  ].join("|"),
-  "i",
-);
-/** «Al integrar esta PR» o «la revisión de la PR #249» hablan de una PR puntual: no son una regla. */
-const cambiaControles = (texto = "") => {
-  const legible = textoLegible(texto);
-  return (
-    RE_CONTROLES.test(legible) || RE_QUIEN_INTEGRA.test(legible.replace(/\besta PR\b|\bPR (?:#\d+|de T\d+-\d+)/gi, ""))
-  );
-};
+  /herramientas\/|\b(?:pr|lib)\.mjs|\.claude\b|\bclaude\.md|\.github\b|codeowners|compuerta|pre-?commit|lefthook|automatizacion\.md|requiere[_-]?humano/i;
+
+/** Las líneas que se leen como «Estado:», también con tilde, con otra letra parecida o con adornos alrededor. */
+const lineasDeEstado = (texto) =>
+  texto.split("\n").filter((l) => {
+    const visible = l.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+    const [, palabra = ""] = visible.match(/^[^\p{L}]*(\p{L}{6})[\s\p{P}\p{S}]*:/u) ?? [];
+    const letras = sinMarcas(palabra).toLowerCase();
+    return letras === "estado" || /[^a-z]/.test(letras);
+  });
+/** Por qué un ADR nuevo no puede entrar; [] si puede. Se lee el texto de la cabeza, no el parche. */
+function frenosEnADRNuevo(ruta, texto) {
+  if (texto === undefined) return [`el ADR nuevo ${ruta} no se pudo leer`];
+  const motivos = [];
+  const estados = lineasDeEstado(texto);
+  // Después puede seguir « · Fecha: …», como en los demás ADR.
+  const enPropuesta = /^Estado: Propuesta(?: · (?!.*\b(?:acept|rechaz)ad[ao]\b).*)?$/i;
+  if (estados.length !== 1 || !estados[0].startsWith("Estado: Propuesta") || !enPropuesta.test(estados[0]))
+    motivos.push(`el ADR nuevo ${ruta} tiene que tener una sola línea «Estado:», y ser "Estado: Propuesta"`);
+  if (texto.includes("<!--")) motivos.push(`el ADR nuevo ${ruta} tiene comentarios HTML`);
+  if (RE_REEMPLAZA.test(textoLegible(texto))) motivos.push(`el ADR nuevo ${ruta} dice que reemplaza a otro`);
+  return motivos;
+}
 
 const estadoDeADR = (texto) => texto?.match(/^Estado:\s*(\p{L}+)/mu)?.[1];
 
@@ -672,25 +665,20 @@ function frenosParaDecidirADR(ruta, { base, cabeza } = {}) {
   const motivos = [];
   if (ADR_SIN_DELEGAR.test(ruta)) motivos.push(`decide ${ruta}, que está fuera de la delegación`);
   if (RE_REEMPLAZA.test(textoLegible(base + cabeza))) motivos.push(`decide ${ruta}, que dice que reemplaza a otro`);
-  if (cambiaControles(base + cabeza)) motivos.push(`decide ${ruta}, que habla de los controles`);
   const sinEstado = (texto) => texto.replace(/^Estado:.*$/m, "Estado:");
   if (sinEstado(base) !== sinEstado(cabeza)) motivos.push(`cambia en ${ruta} algo más que la línea «Estado:»`);
   return motivos;
 }
 
-/** Los paquetes de apps/ que una tarea dice crear: «Paquete nuevo `@crm/x` en `apps/x`». */
-const paquetesQueCrea = (texto = "") =>
-  [...texto.matchAll(/paquete nuevo[^\n]*?`(apps\/[a-z0-9-]+)`/gi)].map((m) => m[1]);
-
 /**
  * Módulos que puede nombrar una tarea nueva: los paquetes del workspace, las carpetas de la tabla de módulos de
- * plan/PLAN.md y los de apps/ que alguna tarea crea. Nada de docs, plan ni archivos de control: esas tareas las crea
+ * plan/PLAN.md y los que ya usa una tarea de desarrollo. Nada de docs, plan ni archivos de control: esas tareas las crea
  * una persona. No lo valida parsearTarea() porque hay tareas viejas de esos módulos.
  */
-export function modulosConocidos(planRaiz = "", paquetes = [], textoDeTareas = "") {
+export function modulosConocidos(planRaiz = "", paquetes = [], enUso = []) {
   const filas = planRaiz.split(/\r?\n/).filter((l) => /^\|\s*[A-Z]{3}\s*\|/.test(l));
   const carpetas = filas.flatMap((l) => [...l.matchAll(/`((?:plataforma|modulos)\/[a-z0-9-]+)`/g)].map((m) => m[1]));
-  return new Set([...paquetes, ...carpetas, ...paquetesQueCrea(textoDeTareas)]);
+  return new Set([...paquetes, ...carpetas, ...enUso.filter((m) => /^(apps|plataforma|modulos)\/[a-z0-9-]+$/.test(m))]);
 }
 
 const leerTarea = (texto) => {
@@ -740,12 +728,32 @@ function frenosEnOtraTarea(ruta, { base, cabeza } = {}) {
   return motivos;
 }
 
+/** El cuerpo de una tarea sin «Notas» ni la nota para la revisión final, que tiene su propia regla. */
+const cuerpoSinNotas = (texto) =>
+  texto
+    .replace(/^---\r?\n[\s\S]*?\r?\n---/, "")
+    .split(/^(?=## )/m)
+    .filter((s) => !/^## (Notas|Para la revisión final)\s*$/m.test(s.split("\n")[0]))
+    .join("")
+    .trim();
+/**
+ * Lo que la nota tiene que decir de otra tarea: «T1-358: bloqueada → lista» si cambió su estado; su id si cambió la
+ * etapa, el título o el cuerpo fuera de «Notas». Null si nada de eso cambió.
+ */
+function mencionDeOtraTarea(ruta, { base, cabeza } = {}) {
+  const [antes, despues] = [leerTarea(base), leerTarea(cabeza)];
+  if (!antes || !despues) return null; // Ya frena.
+  const id = ruta.match(RE_ARCHIVO_DE_TAREA)?.[1] ?? antes.id;
+  if (antes.estado !== despues.estado) return `${id}: ${antes.estado} → ${despues.estado}`;
+  const igualDeFondo =
+    antes.etapa === despues.etapa && antes.titulo === despues.titulo && cuerpoSinNotas(base) === cuerpoSinNotas(cabeza);
+  return igualDeFondo ? null : id;
+}
+
 // Datos reales: no entran al repo. Los de prueba van en apps/datos-de-prueba/ y las muestras del pliego en fixtures/.
 const RE_DATOS =
   /\.(csv|tsv|tab|txt|xml|pdf|docx?|xls[xmb]?|ods|jsonl|ndjson|dump|bak|db|sqlite3?|mdb|accdb|parquet|gpkg|shp|dbf|km[lz]|geojson|zip|gz|tgz|tar|bz2|xz|zst|7z|rar|log|dat|eml|backup|dmp)$/i;
 const RE_FIXTURE_DE_MODULO = /^modulos\/[^/]+\/(.+\/)?fixtures\//i;
-const FILAS_DE_DATOS = 50;
-const veces = (texto, regex) => texto.match(regex)?.length ?? 0;
 /** Lo que un parche agrega, sin el «+». */
 const loQueAgrega = (parche) =>
   lineasCambiadas(parche ?? undefined)
@@ -753,103 +761,45 @@ const loQueAgrega = (parche) =>
     .map((l) => l.slice(1))
     .join("\n");
 
-/** Un archivo de datos: por su extensión, un .json con muchos objetos, listas o pares, o un .sql de volcado. */
-function esDeDatos(ruta, parche) {
-  if (RE_DATOS.test(ruta)) return true;
-  const agregado = loQueAgrega(parche);
-  if (/\.json$/i.test(ruta))
-    return veces(agregado, /[{[]/g) >= FILAS_DE_DATOS || veces(agregado, /,/g) >= 2 * FILAS_DE_DATOS;
-  if (/\.ya?ml$/i.test(ruta)) return veces(agregado, /^\s*- /gm) >= FILAS_DE_DATOS;
-  if (!/\.sql$/i.test(ruta)) return false;
-  const filas = veces(agregado, /insert\s+into/gi) + veces(agregado, /\)\s*,\s*\(/g);
-  return /^\s*COPY\b[^;]*\bFROM\b/im.test(agregado) || filas >= FILAS_DE_DATOS;
-}
+/** Código, documentos e imágenes de la web: lo que es común agregar. */
+const RE_CONOCIDO =
+  /\.([cm]?[jt]sx?|css|html|sql|json|ya?ml|svg|sh|md|png|ico|woff2|webmanifest)$|(^|\/)dockerfile(\.[\w-]+)?$/i;
+/** Desde cuántos bytes de más un archivo se avisa como grande. De 250 PR integradas al 2026-12-22, 12 lo pasaban. */
+const ARCHIVO_GRANDE = 30 * 1024;
+const crece = (parche) =>
+  lineasCambiadas(parche ?? undefined).reduce((n, l) => n + (l[0] === "+" ? 1 : -1) * Buffer.byteLength(l), 0);
+/** Un nombre que no se ve como es: espacios al principio o al final, caracteres de control o invisibles. */
+const nombreEnganoso = (ruta) => /^"/.test(ruta) || RE_INVISIBLE.test(ruta) || /(^|\/)\s|\s(\/|$)/.test(ruta);
 
 /** Un comando que corre en producción, en un archivo que se ejecuta. Los workflows ya frenan por ser de control. */
 const RE_EJECUTABLE = /(^|\/)(package\.json|makefile|dockerfile[^/]*|[^/]+\.(sh|ps1|cmd|ya?ml))$/i;
 const RE_EN_PRODUCCION = /\bNODE_ENV=\\?["']?production\b\\?["']?[ \t]+\S/;
 
-// Tests: las mismas reglas que el pre-commit (scripts/assert-skip-check.sh), sobre el archivo entero. Los
-// ayudantes (*.test-utils.*) también: algunos tienen asserts.
+// Tests: por texto, línea por línea del diff, con las expresiones de scripts/assert-skip-check.sh (el pre-commit).
 const RE_TEST = /\.(test|spec|test-utils)\.[^/]+$/i;
-const RE_SALTEADO = new RegExp(
+/** Lo que usan los tests sin ser uno: ayudantes, dobles y todo apps/web/e2e. Solo para avisar. */
+const RE_AYUDANTE =
+  /^apps\/web\/e2e\/|(^|\/)(pruebas|[^/]*deprueba|[^/]*fals[oa])\.[cm]?[jt]sx?$|(^|\/)(dobles?|fixtures|mocks|__mocks__|pruebas)\/.*\.[cm]?[jt]sx?$/i;
+const RE_ASSERT = /\b(expect|assert)[.(]/;
+const MODO = "(\\.(serial|parallel|concurrent|sequential))?";
+const RE_SALTEA = new RegExp(
   [
-    /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|runIf|fails?)\b/,
-    /(?<![.\w])(xit|xtest|xdescribe|fit|fdescribe)\s*[(.]/,
-    // Dentro del test: ctx.skip() o skip().
-    /\bskip\((?!\s*\d)/,
-    // Como opción, en cualquier posición y también con una condición. «todo» es una palabra: en la línea del test o sola.
-    /\b(skip|only|fails):\s*(?!false\b|\d)[^\s"'`]/,
-    /(\b(it|test|describe|suite)\b.*|^\s*\{?\s*)\btodo:\s*true/,
-    /^\s*\/\/\s*(it|test|describe)(\.\w+)*\(/,
-  ]
-    .map((r) => r.source)
-    .join("|"),
+    `\\b(it|test|describe)${MODO}\\.(skip|only|todo|fixme|skipIf|runIf)\\(`,
+    "\\b(xit|xdescribe|fit)\\(",
+    "\\{\\s*skip:\\s*true",
+    `\\b(it|test)${MODO}\\.fails?\\(`,
+    "^\\+\\s*//\\s*(it|test|describe)\\(",
+  ].join("|"),
 );
-/** Un assert. expect.any() y los demás comparadores van adentro de uno y no cuentan. */
-const RE_ASSERT = /\b(?:expect(?:\.(?:soft|poll|element|assertions|hasAssertions|unreachable|fail))?\(|assert[.(])/g;
-/** Pasan con casi cualquier valor: cambiar uno fuerte por uno de estos afloja el test. */
-const RE_ASSERT_DEBIL = /\.(toBeVisible|toBeTruthy|toBeDefined|toBeAttached)\(/;
-/** Los textos y los paréntesis escapados no cuentan al buscar dónde cierra un assert. */
-const RE_TEXTO = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`|\\[()]/g;
-/**
- * Los asserts de un test, hasta el «;» fuera de sus paréntesis (un callback adentro tiene los suyos), en dos líneas: lo
- * que mira («expect(x)») y lo que le pide («.toBe(1)»). Si algo antes en su línea decide si corre («if (…)», «a && »),
- * también va.
- */
-function assertsDe(texto) {
-  const t = texto.replace(RE_TEXTO, (x) => "_".repeat(x.length));
-  return [...t.matchAll(/\b(?:expect|assert)[.(]/g)].map(({ index }) => {
-    let abiertos = 0;
-    let sujeto;
-    let fin = index;
-    for (; fin < t.length && !(t[fin] === ";" && !abiertos); fin++) {
-      if (t[fin] === "(") abiertos++;
-      if (t[fin] !== ")") continue;
-      if (--abiertos < 0) break;
-      if (!abiertos) sujeto ??= fin + 1;
-    }
-    const partes = [texto.slice(index, sujeto ?? fin), texto.slice(sujeto ?? fin, fin)];
-    const previo = texto.slice(texto.lastIndexOf("\n", index) + 1, index);
-    if (/\b(?:if|else)\b|&&|\|\||\?/.test(previo)) partes.push(previo);
-    return partes.map((p) => p.replace(/\s+/g, " ").trim()).join("\n");
-  });
-}
-const sujeto = (assert) => assert.split("\n")[0];
-const esDebil = (assert) => RE_ASSERT_DEBIL.test(assert.split("\n")[1]);
-/** Lo que está en `a` y no en `b`, contando repetidos. Una línea que solo se movió no aparece. */
-const restar = (a, b) => {
-  const quedan = [...b];
-  return a.filter((x) => {
-    const i = quedan.indexOf(x);
-    if (i >= 0) quedan.splice(i, 1);
-    return i < 0;
-  });
-};
-
-/** Qué le hace una PR a un test: `afloja` frena; `cambiados` (asserts que ya no están como estaban) es sensible. */
-export function cambiosEnTest(base = "", cabeza = "") {
-  const lineas = (t) => t.split("\n").map((l) => l.trim());
-  const sinComentados = (t) => t.replace(/^\s*(?:\/\/.*|\/\*[\s\S]*?\*\/\s*)$/gm, "");
-  const afloja = [];
-  const salteados = restar(
-    lineas(cabeza).filter((l) => RE_SALTEADO.test(l)),
-    lineas(base),
-  );
-  if (salteados.length) afloja.push(`saltea, limita o comenta tests: ${salteados[0].slice(0, 80)}`);
-  const [antes, despues] = [base, cabeza].map((t) => veces(sinComentados(t), RE_ASSERT));
-  if (despues < antes) afloja.push(`tiene menos asserts que antes (${antes} → ${despues})`);
-  const [viejos, nuevos] = [base, cabeza].map((t) => assertsDe(sinComentados(t)));
-  // Un «return;» nuevo puede dejar sin correr los asserts que siguen.
-  const cortes = (t) => lineas(t).filter((l) => /(^|\s|\))return;$/.test(l));
-  const cambiados = [...restar(viejos, nuevos), ...restar(cortes(cabeza), cortes(base))];
-  const puestos = restar(nuevos, viejos);
-  // Sobre lo mismo se perdió un assert de valor y quedó uno de presencia. Uno débil de un test nuevo no cuenta.
-  const deValor = (lista, s) => lista.filter((x) => sujeto(x) === s && !esDebil(x)).length;
-  const conPresencia = puestos.filter(esDebil).map(sujeto);
-  if (conPresencia.some((s) => deValor(cambiados, s) > deValor(puestos, s)))
-    afloja.push("cambia asserts de valor por asserts de presencia");
-  return { afloja, cambiados };
+/** Por qué el parche de un test lo afloja; [] si no. */
+export function aflojaElTest(parche) {
+  const lineas = lineasCambiadas(parche ?? undefined);
+  const cuantas = (signo) => lineas.filter((l) => l[0] === signo && RE_ASSERT.test(l)).length;
+  const saltea = lineas.find((l) => l[0] === "+" && RE_SALTEA.test(l));
+  const motivos = saltea ? [`saltea, limita o comenta tests: ${saltea.slice(1).trim().slice(0, 80)}`] : [];
+  const [sacados, puestos] = [cuantas("-"), cuantas("+")];
+  if (sacados > puestos) motivos.push(`tiene menos asserts que antes (${sacados} sacados, ${puestos} puestos)`);
+  return motivos;
 }
 
 const RE_UI = /\.(tsx|jsx|css|html|svg)$|^apps\/web\/|\/src\/web\//i;
@@ -866,8 +816,6 @@ const dentroDeMin = (ruta, carpeta) => {
   const c = min(carpeta);
   return r === c || r.startsWith(`${c}/`);
 };
-
-export const esTest = (ruta) => RE_TEST.test(ruta);
 
 export function esDeControl(ruta) {
   return empiezaCon(ruta, CONTROL_EN_RAIZ) || CONTROL_POR_NOMBRE.test(ruta) || CONTROL_POR_CARPETA.test(ruta);
@@ -1063,8 +1011,9 @@ function frontmatterCrudo(texto) {
 }
 
 /**
- * Decide si una PR de tarea puede integrarse sola. Tres niveles (docs/automatizacion.md): lo común se integra; lo
- * `sensible` también, si su tarea trae la sección «Para la revisión final»; lo que está en `requiereHumano` frena.
+ * Qué falta para integrar una PR de tarea. Ninguna se integra sin el «apta» de la sesión de revisión sobre su commit
+ * (pr.mjs, --revisado); esto es lo que se mira además. `requiereHumano` frena: espera a Lorenzo. `sensible` pide que la
+ * tarea traiga la sección «Para la revisión final». `avisos` no decide nada: son pistas para quien revisa.
  * @param {object} pr
  * @param {string} pr.base           rama destino
  * @param {string} pr.rama           rama de la PR
@@ -1078,17 +1027,15 @@ function frontmatterCrudo(texto) {
  * @param {string} [textos.textoCabeza]    archivo de la tarea en la PR
  * @param {string} [textos.textoPartida]   archivo de la tarea en el commit del que salió la rama
  * @param {string} [textos.revisionFinal]  plan/revision-final.md en desarrollo, si existe
- * @param {Record<string, {base?: string, cabeza?: string}>} [textos.tests]       archivos de test tocados
  * @param {Set<string>} [textos.modulos]   modulosConocidos() de desarrollo
  * @param {string[]} [textos.tareas]       archivos de plan/tareas en desarrollo
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.requisitos]  archivos de requisitos tocados
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.paquetes]    package.json de módulos tocados
  * @param {{base?: object, cabeza?: object, conRetornoDeCarro?: boolean}} [textos.lockfile]  pnpm-lock.yaml parseado
- * @param {Record<string, {base?: string, cabeza?: string}>} [textos.adrs]        ADR existentes que cambian
+ * @param {Record<string, {base?: string, cabeza?: string}>} [textos.adrs]        ADR que se agregan o cambian
  * @param {Record<string, {base?: string, cabeza?: string}>} [textos.plan]        otras tareas y registros que cambian
- * @param {{ sinRevision?: boolean }} opciones   la PR no pasó por los revisores (solo válido si es un bloqueo)
  */
-export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
+export function evaluarPR(pr, tarea, textos = {}) {
   const bloqueante = [];
   const humano = [];
   const sensible = [];
@@ -1112,7 +1059,7 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
 
   const deControl = rutas.filter(esDeControl);
   if (deControl.length) humano.push(`toca archivos de control: ${deControl.join(", ")}`);
-  const porRuta = rutas.filter((r) => empiezaCon(r, SIEMPRE_SENSIBLE));
+  const porRuta = rutas.filter((r) => empiezaCon(r, SIEMPRE_SENSIBLE) || RE_RUTA_DE_OPERACION.test(r));
   if (porRuta.length) sensible.push(`toca partes sensibles: ${porRuta.join(", ")}`);
   const delCiclo = rutas.filter((r) => REGLA_DEL_CICLO.includes(min(r)));
   const fuentes = rutas.filter((r) => dentroDeMin(r, FUENTES));
@@ -1125,26 +1072,39 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   if (parecidos.length) humano.push(`se confunde con un registro del plan: ${parecidos.join(", ")}`);
 
   const agregadas = rutas.filter((r) => estadoDe[r] !== "D");
-  const deDatos = agregadas.filter((r) => !min(r).startsWith("apps/datos-de-prueba/") && esDeDatos(r, parche(r)));
+  const deDatos = agregadas.filter((r) => !min(r).startsWith("apps/datos-de-prueba/") && RE_DATOS.test(r));
   const [muestras, datos] = [true, false].map((v) => deDatos.filter((r) => RE_FIXTURE_DE_MODULO.test(r) === v));
   if (datos.length) humano.push(`agrega o cambia archivos de datos: ${datos.join(", ")}`);
   if (muestras.length) sensible.push(`agrega o cambia datos en fixtures/: ${muestras.join(", ")}`);
+  const enganosas = rutas.filter(nombreEnganoso);
+  if (enganosas.length) humano.push(`nombres con espacios o caracteres que no se ven: ${enganosas.join(", ")}`);
   const enProduccion = agregadas.filter((r) => RE_EJECUTABLE.test(r) && RE_EN_PRODUCCION.test(loQueAgrega(parche(r))));
   if (enProduccion.length) humano.push(`ejecuta algo con NODE_ENV=production: ${enProduccion.join(", ")}`);
 
-  const conAssertsCambiados = [];
-  for (const r of rutas.filter((x) => esTest(x))) {
-    const t = textos.tests?.[r];
+  for (const r of rutas.filter((x) => RE_TEST.test(x))) {
     if (estadoDe[r] === "D") humano.push(`borra el test ${r}`);
-    else if (t?.cabeza === undefined || (estadoDe[r] !== "A" && t.base === undefined))
-      humano.push(`el test ${r} no se pudo leer`);
-    else {
-      const { afloja, cambiados } = cambiosEnTest(t.base, t.cabeza);
-      humano.push(...afloja.map((m) => `afloja el test ${r}: ${m}`));
-      if (cambiados.length) conAssertsCambiados.push(r);
-    }
+    else if (parcheIlegible(parche(r))) humano.push(`el test ${r} no se pudo leer`);
+    else humano.push(...aflojaElTest(parche(r)).map((m) => `afloja el test ${r}: ${m}`));
   }
-  if (conAssertsCambiados.length) sensible.push(`cambia asserts existentes: ${conAssertsCambiados.join(", ")}`);
+
+  const cambiado = (r) => `${r}\n${lineasCambiadas(parche(r) ?? undefined).join("\n")}`;
+  const nuevas = rutas.filter((r) => estadoDe[r] === "A");
+  const deCodigo = rutas.filter((r) => /^(apps|plataforma|modulos)\//i.test(r) && !RE_DATOS.test(r));
+  const avisos = Object.entries({
+    "toca tests o ayudantes de test que ya estaban": rutas.filter(
+      (r) => !nuevas.includes(r) && (RE_TEST.test(r) || RE_AYUDANTE.test(r)),
+    ),
+    "archivos que crecen más de 30 KB": agregadas.filter((r) => crece(parche(r)) > ARCHIVO_GRANDE),
+    "nombra el STC, los boletines o el modo degradado": deCodigo.filter((r) =>
+      RE_NOMBRA_LA_OPERACION.test(cambiado(r)),
+    ),
+    "ADR que habla de los controles (si los cambia, lo decide Lorenzo)": Object.keys(textos.adrs ?? {}).filter((r) =>
+      RE_CONTROLES.test(textoLegible(Object.values(textos.adrs[r]).join("\n"))),
+    ),
+    "agrega archivos de tipo desconocido": nuevas.filter((r) => !RE_CONOCIDO.test(r) && !RE_DATOS.test(r)),
+  })
+    .filter(([, lista]) => lista.length)
+    .map(([que, lista]) => `${que}: ${lista.join(", ")}`);
 
   // La tarea: solo puede cambiar su estado (a hecha o bloqueada) y el cuerpo (notas).
   const base = frontmatterCrudo(textos.textoBase);
@@ -1171,22 +1131,19 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     bloqueada = cabeza.estado === "bloqueada" && rutas.includes(tarea.archivo);
   }
 
-  // ADR: solo se agregan, nuevos y en Propuesta. Una PR de plan además decide uno que seguía en Propuesta, si su tarea
+  // ADR: siempre sensibles. Solo se agregan, nuevos y en Propuesta. Una PR de plan además decide uno que seguía en Propuesta, si su tarea
   // ya estaba en desarrollo y lo deja registrado. Cambiar uno ya decidido lo hace una persona.
   const esDePlan = tarea.modulo === MODULO_DE_PLAN;
-  for (const r of rutas.filter((x) => min(x).startsWith("docs/adr/"))) {
-    const p = parche(r);
+  const deADR = rutas.filter((r) => min(r).startsWith("docs/adr/"));
+  if (deADR.length) sensible.push(`agrega o cambia ADR: ${deADR.join(", ")}`);
+  for (const r of deADR) {
     if (esDePlan && estadoDe[r] === "M") {
-      const frenos = frenosParaDecidirADR(r, textos.adrs?.[r]);
-      if (nace) frenos.push(`decide ${r} con una tarea que nace en esta PR`);
+      humano.push(...frenosParaDecidirADR(r, textos.adrs?.[r]));
+      if (nace) humano.push(`decide ${r} con una tarea que nace en esta PR`);
       if (!REGISTROS_DE_DECISIONES.some((d) => ["A", "M"].includes(estadoDe[d])))
-        frenos.push(`decide ${r} sin registrarlo en ${REGISTROS_DE_DECISIONES.join(" ni en ")}`);
-      humano.push(...frenos);
-      if (!frenos.length) sensible.push(`decide el ADR ${r}`);
+        humano.push(`decide ${r} sin registrarlo en ${REGISTROS_DE_DECISIONES.join(" ni en ")}`);
     } else if (estadoDe[r] !== "A") humano.push(`modifica o borra el ADR ${r}`);
-    else if (parcheIlegible(p) || !/^\+Estado:\s*Propuesta\b/m.test(p) || /Aceptad[ao]/i.test(p)) {
-      humano.push(`el ADR nuevo ${r} tiene que nacer en "Estado: Propuesta" y ser texto`);
-    } else if (cambiaControles(p)) humano.push(`el ADR nuevo ${r} habla de los controles: lo decide una persona`);
+    else humano.push(...frenosEnADRNuevo(r, textos.adrs?.[r]?.cabeza));
   }
 
   // Los registros del plan los lleva la PR de plan. Lo que una tarea puede tocar, si es sensible, si desaparece, y la
@@ -1213,12 +1170,11 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     if (esAlta && (textos.revisionFinal !== undefined || t?.base !== undefined))
       humano.push(`agrega ${REVISION_FINAL}, que ya existía`);
   }
-  const nuevas = otrasTareas.filter((r) => estadoDe[r] === "A").map((r) => textos.plan?.[r]?.cabeza ?? "");
-  const modulos = textos.modulos && new Set([...textos.modulos, ...nuevas.flatMap(paquetesQueCrea)]);
+  if (otrasTareas.length) sensible.push(`toca otras tareas: ${otrasTareas.join(", ")}`);
   for (const r of otrasTareas) {
     const t = textos.plan?.[r];
     const otras = textos.tareas && [...new Set([...textos.tareas, ...rutas, tarea.archivo])].filter((x) => x !== r);
-    if (estadoDe[r] === "A") humano.push(...frenosEnTareaNueva(r, t?.cabeza, otras, modulos));
+    if (estadoDe[r] === "A") humano.push(...frenosEnTareaNueva(r, t?.cabeza, otras, textos.modulos));
     else humano.push(...frenosEnOtraTarea(r, t));
   }
 
@@ -1293,14 +1249,17 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
   const fuera = rutas.filter((r) => !permitido(r) && !esDeControl(r));
   if (fuera.length) humano.push(`toca archivos fuera de ${tarea.modulo}: ${fuera.join(", ")}`);
 
+  // Una tarea bloqueada no construyó nada: con un solo ADR nuevo, o sin ninguno, no hay qué anotar.
+  let eximida = false;
   if (bloqueada) {
-    const extra = rutas.filter((r) => r !== tarea.archivo && !(min(r).startsWith("docs/adr/") && estadoDe[r] === "A"));
+    const nuevos = deADR.filter((r) => estadoDe[r] === "A");
+    const extra = rutas.filter((r) => r !== tarea.archivo && !nuevos.includes(r));
     if (extra.length)
       humano.push(`una PR de tarea bloqueada solo lleva la tarea y ADR nuevos; trae además: ${extra.join(", ")}`);
+    eximida = extra.length === 0 && nuevos.length <= 1;
   }
-  // Una tarea bloqueada no construyó nada: no hay qué anotar.
-  if (sensible.length && !bloqueada) {
-    const siempreAlta = rutas.some((r) => empiezaCon(r, RIESGO_EN_LA_OPERACION));
+  if (sensible.length && !eximida) {
+    const siempreAlta = rutas.some((r) => RE_RUTA_DE_OPERACION.test(r));
     const registro = [textos.revisionFinal, textos.plan?.[REVISION_FINAL]?.cabeza];
     const temas = registro.flatMap(temasDelRegistro);
     const falta = faltaEnRevisionFinal(textos.textoCabeza, { siempreAlta, temas }).map((f) =>
@@ -1311,20 +1270,16 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     // La nota describe esta PR: no estaba en desarrollo ni en el commit del que salió la rama.
     else if ([textos.textoBase, textos.textoPartida].some((t) => mismaNota(t, textos.textoCabeza)))
       bloqueante.push(`es sensible y «${SECCION_REVISION_FINAL}» de ${tarea.archivo} no cambió: describe otra PR`);
-    // Con dos del mismo nombre, hay que dar la ruta de cada uno.
-    const repetido = (n) => conAssertsCambiados.filter((r) => path.posix.basename(r) === n).length > 1;
-    const comoNombrarlo = (r) => (repetido(path.posix.basename(r)) ? r : path.posix.basename(r));
-    const sinNombrar = conAssertsCambiados.filter((r) => !notaDe(textos.textoCabeza)?.includes(comoNombrarlo(r)));
+    const nota = textoLegible(notaDe(textos.textoCabeza) ?? "").replaceAll("`", "");
+    const sinNombrar = otrasTareas
+      .map((r) => mencionDeOtraTarea(r, textos.plan?.[r]))
+      .filter((m) => m && !new RegExp(`(?<![\\w-])${m}(?![\\w-])`).test(nota));
     if (sinNombrar.length)
-      bloqueante.push(
-        `«${SECCION_REVISION_FINAL}» no nombra los tests con asserts cambiados: ${sinNombrar.join(", ")}`,
-      );
+      bloqueante.push(`a «${SECCION_REVISION_FINAL}» le falta decir qué otra tarea cambia: ${sinNombrar.join(", ")}`);
     if (!rutas.includes(tarea.archivo)) bloqueante.push(`es sensible y no modifica ${tarea.archivo}`);
     if (textos.revisionFinal === undefined && estadoDe[REVISION_FINAL] !== "A")
       bloqueante.push(`es sensible y ${REVISION_FINAL} no existe en desarrollo`);
   }
-  if (opciones.sinRevision && !bloqueada) bloqueante.push("se pidió integrar sin revisión y la PR no es un bloqueo");
-
   const tocaUI = rutas.some((r) => RE_UI.test(r));
   const tocaSeguridad = rutas.some((r) => RE_SEGURIDAD.test(r)) || deControl.length > 0 || porRuta.length > 0;
 
@@ -1333,8 +1288,9 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
     bloqueante,
     requiereHumano: [...new Set(humano)],
     sensible,
-    // Se integra revisada y anotada: la etiqueta de GitHub. Una bloqueada no pasó por ninguna de las dos cosas.
-    llevaEtiquetaSensible: sensible.length > 0 && !bloqueada,
+    avisos,
+    // La etiqueta de GitHub. Una bloqueada solo la lleva si trae un ADR.
+    llevaEtiquetaSensible: sensible.length > 0 && (!bloqueada || deADR.length > 0),
     tocaUI,
     tocaSeguridad,
     bloqueada,
@@ -1342,16 +1298,45 @@ export function evaluarPR(pr, tarea, textos = {}, opciones = {}) {
 }
 
 /**
- * Lo que se vuelve a mirar justo antes de integrar: entre la evaluación y el merge pueden pasar minutos de CI.
- * `ahora` es la PR recién leída (prComoGh). Null si se puede integrar.
+ * Lo que pide la línea de comandos de pr.mjs: { integrar, revisado } o { error }. Integrar exige el commit que recibió
+ * el «apta», entero. El script no puede saber quién lo dio.
  */
-export function motivoParaNoIntegrar(ahora, revisado) {
+export function pedidoDePR(args) {
+  if (args.includes("--sin-revision"))
+    return { error: "--sin-revision ya no existe: toda PR necesita el «apta <sha>» de la sesión de revisión" };
+  const integrar = args.includes("--integrar");
+  const i = args.indexOf("--revisado");
+  const revisado = i >= 0 ? args[i + 1] : undefined;
+  if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
+    return { error: "--integrar exige --revisado <sha de 40>, el commit que recibió el «apta»" };
+  return { integrar, revisado };
+}
+
+/**
+ * Lo que se vuelve a mirar justo antes de integrar: entre la evaluación y el merge pueden pasar minutos de CI. Null si
+ * se puede integrar.
+ * @param {object} ahora     la PR recién leída (prComoGh), con `desarrollo` (el commit) y `tarea` (su texto en la cabeza)
+ * @param {{cabeza: string, desarrollo: string, tarea: string}} evaluado  `cabeza`: el commit que recibió el «apta»
+ */
+export function motivoParaNoIntegrar(ahora, evaluado) {
   if (ahora?.state !== "OPEN") return `la PR está ${ahora?.state}`;
-  if (ahora.headRefOid !== revisado) return "la cabeza de la PR cambió después de la revisión";
+  if (ahora.headRefOid !== evaluado.cabeza) return "la cabeza de la PR cambió después de la revisión";
   if (ahora.baseRefName !== "desarrollo") return `la PR apunta a "${ahora.baseRefName}", no a desarrollo`;
   if (ahora.labels.some((l) => l.name === "requiere-humano")) return "tiene la etiqueta requiere-humano";
+  if (ahora.isDraft !== false) return "la PR es un borrador";
+  if (ahora.mergeable !== "MERGEABLE") return `GitHub no confirma que se pueda integrar (${ahora.mergeable})`;
+  if (!evaluado.desarrollo || ahora.desarrollo !== evaluado.desarrollo)
+    return "desarrollo avanzó después de la evaluación";
+  if (!evaluado.tarea || ahora.tarea !== evaluado.tarea) return "la tarea en la cabeza no es la que se evaluó";
   return null;
 }
+
+/** Archivos que `git ls-files -v` marca assume-unchanged (minúscula) o skip-worktree (S): git status no los mira. */
+export const ocultosParaGit = (salida) =>
+  salida
+    .split("\n")
+    .filter((l) => /^([a-z]|S) /.test(l))
+    .map((l) => l.slice(2));
 
 /**
  * Separa las opciones de execFileSync (último argumento, si es un objeto) de los argumentos de un comando.

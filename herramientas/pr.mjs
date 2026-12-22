@@ -2,13 +2,14 @@
 // tests); ningún agente decide ni transcribe si algo se integra.
 //
 //   node herramientas/pr.mjs <numero|url>
-//       Evalúa: JSON con integrable, motivos, qué revisores hacen falta y el commit evaluado.
-//   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha> [--sin-revision]
-//       Integra solo si: el commit de la PR es exactamente el revisado, la evaluación da integrable,
+//       Evalúa: JSON con integrable, motivos, avisos para quien revisa, qué revisores hacen falta y el commit evaluado.
+//   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha>
+//       <sha> es el commit que recibió el «apta» de la sesión de revisión: sin él no se integra ninguna PR. El script no
+//       puede comprobar quién lo dio. Integra solo si la cabeza de la PR es ese commit, la evaluación da integrable,
 //       no hay conflictos y los checks verificar (y e2e si hay web) pasaron. Si pide una persona, pone la
 //       etiqueta requiere-humano y comenta los motivos. Si es sensible, exige que su tarea traiga la sección
-//       «Para la revisión final» y le pone la etiqueta sensible. --sin-revision solo vale para PRs de tarea bloqueada.
-//       Justo antes de integrar vuelve a leer la PR: si apareció requiere-humano o cambió la cabeza, no integra.
+//       «Para la revisión final» y le pone la etiqueta sensible.
+//       Justo antes de integrar vuelve a leer la PR y desarrollo: si algo cambió desde la evaluación, no integra.
 //       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
 //
 // Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
@@ -22,25 +23,19 @@ import {
   archivosDeTarea,
   esArchivoDeRequisitos,
   esDeControl,
-  esTest,
   evaluarPR,
   modulosConocidos,
   motivoParaNoIntegrar,
+  ocultosParaGit,
   parchesPorArchivo,
   parsearTarea,
+  pedidoDePR,
   raiz,
   tareaDePlanNueva,
 } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
-const valor = (flag) => {
-  const i = args.indexOf(flag);
-  return i >= 0 ? args[i + 1] : undefined;
-};
-const integrar = args.includes("--integrar");
-const revisado = valor("--revisado");
-const sinRevision = args.includes("--sin-revision");
 const ESPERA_MAXIMA_MS = 8 * 60 * 1000;
 
 const salir = (objeto, codigo = 0) => {
@@ -81,6 +76,9 @@ const DIFF = [
   "--dst-prefix=b/",
 ];
 
+const { integrar, revisado, error: pedidoInvalido } = pedidoDePR(args);
+if (pedidoInvalido) salir({ ok: false, error: pedidoInvalido }, 2);
+
 try {
   // 0. Solo PRs de este repo: el número o la URL del origin.
   // API REST (github.mjs): en la nube los subcomandos de gh que usan GraphQL (gh pr, gh repo view) dan 403.
@@ -91,17 +89,25 @@ try {
     salir(
       {
         ok: false,
-        error: `uso: node herramientas/pr.mjs <numero|${repo.url}/pull/N> [--integrar --revisado <sha> [--sin-revision]]`,
+        error: `uso: node herramientas/pr.mjs <numero|${repo.url}/pull/N> [--integrar --revisado <sha>]`,
       },
       2,
     );
-  if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
-    salir({ ok: false, error: "--integrar exige --revisado <sha de 40>" }, 2);
   // 1. Confianza: este código tiene que ser el de origin/desarrollo.
   git("fetch", "origin", "desarrollo", "--quiet");
   const limpio = git("status", "--porcelain", "--", "herramientas").trim() === "";
   const igual =
     git("rev-parse", "HEAD:herramientas").trim() === git("rev-parse", "origin/desarrollo:herramientas").trim();
+  // Un archivo marcado así puede estar cambiado y git status no lo muestra.
+  const ocultos = ocultosParaGit(git("ls-files", "-v", "--", "herramientas"));
+  if (ocultos.length)
+    salir(
+      {
+        ok: false,
+        error: `git no mira cambios en ${ocultos.join(", ")}: sacales la marca con git update-index --no-assume-unchanged --no-skip-worktree`,
+      },
+      1,
+    );
   if (!limpio || !igual) {
     salir(
       {
@@ -112,6 +118,8 @@ try {
       1,
     );
   }
+
+  const desarrollo = git("rev-parse", "origin/desarrollo").trim();
 
   // 2. Datos de la PR (mergeable puede venir UNKNOWN justo después de otro merge: se reconsulta).
   let datos = github.pr(numero);
@@ -186,13 +194,13 @@ try {
   const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
   const textoPartida = mostrar(baseDelDiff, archivoTarea);
   const revisionFinal = mostrar("origin/desarrollo", "plan/revision-final.md");
-  const tests = versiones(esTest);
   // git grep sale con 1 si no encuentra nada.
-  const buscarEnTareas = (texto) => {
+  const modulosEnUso = () => {
     try {
-      return git("grep", "-h", "-i", "-F", texto, "origin/desarrollo", "--", "plan/tareas/");
+      const lineas = git("grep", "-h", "-E", "^modulo: ", "origin/desarrollo", "--", "plan/tareas/").split("\n");
+      return lineas.map((l) => l.replace("modulo:", "").trim());
     } catch {
-      return "";
+      return [];
     }
   };
   const modulos = modulosConocidos(
@@ -200,7 +208,7 @@ try {
     git("ls-tree", "-d", "--name-only", "origin/desarrollo", "apps/", "plataforma/", "modulos/")
       .split("\n")
       .filter(Boolean),
-    buscarEnTareas("paquete nuevo"),
+    modulosEnUso(),
   );
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
@@ -258,11 +266,9 @@ try {
       adrs,
       plan,
       revisionFinal,
-      tests,
       modulos,
       tareas,
     },
-    { sinRevision },
   );
   const resumen = {
     ok: true,
@@ -337,11 +343,20 @@ try {
     github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
     github.etiquetar(datos.number, "sensible");
   }
-  const cambio = motivoParaNoIntegrar(github.pr(datos.number), revisado);
+  git("fetch", "origin", "desarrollo", "--quiet");
+  git("fetch", "origin", `pull/${datos.number}/head`, "--quiet");
+  const cambio = motivoParaNoIntegrar(
+    {
+      ...github.pr(datos.number),
+      desarrollo: git("rev-parse", "origin/desarrollo").trim(),
+      tarea: mostrar("FETCH_HEAD", archivoTarea),
+    },
+    { cabeza: revisado, desarrollo, tarea: textoCabeza },
+  );
   if (cambio) salir({ ...resumen, integrada: false, reevaluar: true, motivo: cambio });
   try {
     // PUT /pulls/N/merge con sha: GitHub rechaza (409) si la cabeza ya no es la revisada.
-    github.integrar(datos.number, cabeza);
+    github.integrar(datos.number, revisado);
   } catch (e) {
     const despues = github.pr(datos.number);
     if (despues.state === "MERGED") salir({ ...resumen, integrada: true });
