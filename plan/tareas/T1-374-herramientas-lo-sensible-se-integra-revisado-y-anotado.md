@@ -29,8 +29,8 @@ Aplicar en los controles la regla de T1-373 (`docs/automatizacion.md`, «Qué se
 - **`CLAUDE.md` lo cambia Lorenzo:** el gancho del plugin no deja que un agente lo edite, aunque esté autorizado. En la regla que empieza con «**Nunca** pushear a `master`», el texto nuevo es:
 
   ```markdown
-  - **Nunca** pushear a `master` ni integrar una PR con etiqueta `requiere-humano`: archivos de control, datos reales y hallazgos graves sin resolver los decide una persona.
-  - **Lo sensible se integra revisado y anotado** (`requiere_humano: true`: STC, boletines de vía, datos personales, efecto legal, identidad, auditoría): la tarea lleva la sección «Para la revisión final» de `docs/automatizacion.md`. Una persona la revisa antes de `master`.
+  - **Nunca** pushear a `master` ni integrar una PR con etiqueta `requiere-humano`: archivos de control, credenciales, producción y hallazgos graves sin resolver los decide una persona.
+  - **Lo sensible se integra revisado y anotado** (`requiere_humano: true`: STC, boletines de vía, datos personales, migración de datos reales, efecto legal, identidad, auditoría): la tarea lleva la sección «Para la revisión final» de `docs/automatizacion.md`. Una persona la revisa antes de `master`.
   ```
 
 - **Lo que el script no puede ver** queda en manos de los revisores: datos reales, credenciales, un assert cambiado, y que lo anotado sea verdad.
