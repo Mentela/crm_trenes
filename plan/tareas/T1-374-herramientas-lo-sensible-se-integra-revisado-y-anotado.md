@@ -15,7 +15,7 @@ Aplicar en los controles la regla de T1-373 (`docs/automatizacion.md`, «Qué se
 
 ## Criterio de aceptación
 
-- `evaluarPR()` separa `sensible` de `requiereHumano`. Son sensibles la tarea con `requiere_humano: true`, lo que toca identidad, auditoría, archivos, `modulos/stc`, `modulos/boletines` o el modo degradado de `apps/api` (estos tres, siempre con prioridad alta) y la decisión de un ADR `Propuesta` en una PR de plan.
+- `evaluarPR()` separa `sensible` de `requiereHumano`. Son sensibles la tarea con `requiere_humano: true`, lo que toca identidad, auditoría, archivos, `modulos/stc`, `modulos/boletines`, `modulos/trafico` o el modo degradado de `apps/api` (estos cuatro, siempre con prioridad alta) y la decisión de un ADR `Propuesta` en una PR de plan.
 - Una PR sensible se integra solo si su tarea trae la sección «Para la revisión final» con sus seis campos; si falta algo, dice qué. La excepción es una tarea bloqueada: no construyó nada.
 - Anotar no levanta nada de lo que frena: la etiqueta `requiere-humano`, los archivos de control, salirse del módulo, cambiar el frontmatter (tampoco sacarse la marca) o cambiar un ADR ya decidido.
 - Una PR de plan puede traer su propia tarea nueva y tocar `plan/decisiones.md`, `plan/handoff-cierre.md` y `plan/revision-final.md`. `plan/PLAN.md`, `docs/automatizacion.md` y los ADR 0006 y 0007 siguen siendo de una persona.
@@ -30,7 +30,7 @@ Aplicar en los controles la regla de T1-373 (`docs/automatizacion.md`, «Qué se
 
   ```markdown
   - **Nunca** pushear a `master` ni integrar una PR con etiqueta `requiere-humano`: la lleva todo lo de la fila «Frena» de `docs/automatizacion.md` (archivos de control, credenciales, producción, migraciones destructivas, hallazgos graves sin resolver y lo demás que lista), y lo decide una persona.
-  - **Lo sensible se integra revisado y anotado** (fila «Sensible» de esa tabla: STC, boletines de vía, datos personales, migración de datos reales, efecto legal, identidad, auditoría, permisos de la base y lo demás que lista), solo con el «apta <sha>» de la sesión de revisión: la tarea lleva la sección «Para la revisión final». Una persona la revisa antes de `master`.
+  - **Lo sensible se integra revisado y anotado** (fila «Sensible» de esa tabla: STC, boletines de vía, tráfico, datos personales, migración de datos reales, efecto legal, identidad, auditoría, permisos de la base y lo demás que lista), solo con el «apta <sha>» de la sesión de revisión: la tarea lleva la sección «Para la revisión final». Una persona la revisa antes de `master`.
   ```
 
 - **Lo que el script no puede ver** queda en manos de los revisores: datos reales, credenciales, un assert cambiado, y que lo anotado sea verdad.

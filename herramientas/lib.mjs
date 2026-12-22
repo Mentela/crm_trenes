@@ -397,8 +397,13 @@ export const CONTROL_EN_RAIZ = [
 const CONTROL_POR_NOMBRE =
   /(^|\/)(claude[^/]*\.md|agents[^/]*\.md|biome\.jsonc?|vitest\.(config|workspace)[^/]*|\.npmrc|\.gitattributes|\.mcp\.json|lefthook[^/]*\.ya?ml|\.pnpmfile\.c?js|package\.(yaml|yml|json5))$/i;
 const CONTROL_POR_CARPETA = /(^|\/)\.(claude|github|husky)\//i;
-/** STC, boletines de vía y el modo degradado (ADR 0019): riesgo en la operación, siempre en prioridad alta. */
-const RIESGO_EN_LA_OPERACION = ["modulos/stc/", "modulos/boletines/", "apps/api/src/mododegradado.ts"];
+/** STC, boletines de vía, tráfico y el modo degradado (ADR 0019): riesgo en la operación, siempre en prioridad alta. */
+const RIESGO_EN_LA_OPERACION = [
+  "modulos/stc/",
+  "modulos/boletines/",
+  "modulos/trafico/",
+  "apps/api/src/mododegradado.ts",
+];
 /** Lo que siempre es sensible, sea cual sea la tarea (docs/automatizacion.md). En minúsculas: así compara empiezaCon. */
 export const SIEMPRE_SENSIBLE = [
   "plataforma/identidad/",
