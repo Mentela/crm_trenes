@@ -20,7 +20,7 @@ Completar los datos de prueba de [T1-375](T1-375-datos-de-prueba-paquete-y-carga
 - **Acceso, peaje y tráfico:** un registro de cada cosa que sus rutas permiten cargar hoy, con casos en cada estado.
 - **STC:** un sistema conectado con el simulador y su licencia. Nunca un sistema real.
 - **Vale todo lo que exige T1-375, en cada módulo:** por sus rutas y con `crm_app`, repetible, quien registra y quien aprueba distintos, sin personas reales (un test por campo) y marcado como dato de prueba.
-- **Las mismas listas blancas, sin excepción.** «Dato» es lo que define T1-375: toda fila que no esté en una base recién migrada, en todos los esquemas. Un test por módulo nuevo.
+- **Las mismas listas blancas, sin excepción,** y la misma admisión de T1-375: solo una base con la marca `entorno=pruebas` o sin migrar. No hay comparación de tablas. Una base marcada por una versión anterior del paquete se completa con lo nuevo.
 - **Arranque vacío:** el test de T1-375 sobre una base sin datos suma las listas de estos módulos.
 - El `README.md` del paquete suma con qué usuario se ve cada cosa.
 
