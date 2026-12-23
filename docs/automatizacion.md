@@ -54,6 +54,8 @@ Quien implementa agrega esta sección a su archivo de tarea, en la misma PR. Va 
 - **Tema:** uno de los temas numerados de [`plan/revision-final.md`](../plan/revision-final.md), con su número. `pr.mjs` no acepta otro: si no entra en ninguno, se elige el más cercano y se dice en la nota; el tema nuevo lo agrega una persona.
 - **Prioridad alta:** si está mal, hay multa, pérdida de un derecho, datos personales expuestos o riesgo en la operación. STC, boletines de vía, tráfico, comunicaciones a la autoridad, lo que tiene efecto legal y los permisos de la base van **siempre** en alta, elija lo que elija quien implementa (`pr.mjs` lo exige para STC, boletines, tráfico, el modo degradado y el arranque de la API; lo demás lo controlan los revisores). **Media:** lo demás.
 - **Qué mirar** es una pregunta que se contesta sin leer el código.
+- **El formato es fijo:** los seis campos en ese orden, sin HTML ni texto suelto; si un campo sigue en otro renglón, con dos espacios adelante.
+- **Si la PR cambia otra tarea, la nota la nombra:** con su transición si cambió el estado («T1-358: bloqueada → lista»), o con su id si cambió la etapa, el título o el cuerpo fuera de «Notas». Sin eso, `pr.mjs` la bloquea.
 - Los revisores controlan que la sección esté y diga la verdad. Sin ella, una PR sensible no se integra.
 
 La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../plan/revision-final.md), ordenadas por tema. Las decisiones por delegación, lo que se consulta al asesor y los cambios de control siguen en [`plan/handoff-cierre.md`](../plan/handoff-cierre.md).
@@ -120,7 +122,7 @@ flowchart LR
      - la PR tiene la etiqueta `requiere-humano`;
      - toca archivos de control: en la raíz `.claude/`, `.github/`, `herramientas/`, `scripts/`, `infra/`, `package.json`, configs, `docker-compose.yml`, `.env.example`, `.mcp.json`; en cualquier carpeta `CLAUDE*.md`, `AGENTS*.md`, `.claude/`, `.mcp.json`, configs de Biome, Vitest o Playwright (`playwright.config.*`);
      - toca carpetas ocultas, o dos rutas que solo difieren en mayúsculas;
-     - cambia en su tarea algo más que el estado, o la deja con un frontmatter inválido;
+     - cambia en el frontmatter de su tarea algo más que el estado, o la deja con un frontmatter inválido;
      - modifica un ADR existente o agrega uno que no esté en `Propuesta` (una PR de plan sí puede decidir uno que seguía en `Propuesta`, salvo los de la fila «Frena»);
      - en requisitos de otro módulo cambia algo más que el estado de los requisitos que la tarea lista;
      - borra líneas de `docs/arquitectura.md`;
@@ -184,8 +186,9 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 - Pasar a producción y ejecutar una migración de datos reales. Las credenciales y los secretos.
 - Los archivos de control.
 - Una PR con hallazgos graves que no se pudieron resolver.
+- Todo lo demás de la fila «Frena» y cualquier PR con la etiqueta `requiere-humano`. Nadie más saca esa etiqueta, tampoco con la regla nueva vigente.
 
-Hasta que rija la regla nueva (ver «Vigencia»), también las PR `requiere-humano`.
+Hasta que rija la regla nueva (ver «Vigencia»), también las PR sensibles (tarea con `requiere_humano: true`).
 
 Los ADR `Propuesta` los decide la sesión de revisión por delegación (2026-12-01) y quedan en la sección a del handoff para confirmar. Los decide Lorenzo si cambian los controles, si reemplazan a otro o si son el 0002, 0006, 0007 u 0008.
 

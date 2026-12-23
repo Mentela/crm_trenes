@@ -8,9 +8,9 @@ Lo que ya se integró a `desarrollo` y una persona tiene que mirar. La regla est
 
 **Qué no va acá.** Las decisiones tomadas por delegación, lo que hay que consultar al asesor, los archivos de control y lo que falta antes de producción están en [`handoff-cierre.md`](handoff-cierre.md), secciones a, b, c y d. Conviene leer las secciones a y b junto con la parte 2.
 
-## 1) Integrado con la regla nueva
+## 1) Integrado con su nota
 
-Una fila por PR, con lo que dice la sección «Para la revisión final» de su tarea. La carga la PR de plan de cada tanda.
+Una fila por PR integrada desde el 2026-12-22 que trae la sección «Para la revisión final» en su tarea, aunque la regla todavía no rigiera. La carga la PR de plan de cada tanda. **Faltan cargar en la próxima:** T1-208 (#234), T1-358 (#410) y T1-371 (#409).
 
 | Tema | Prioridad | Tarea y PR | Qué cambió y por qué es sensible | Qué mirar | Si está mal | Revisado |
 | --- | --- | --- | --- | --- | --- | --- |
