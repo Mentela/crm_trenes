@@ -952,11 +952,16 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) => {
         const { archivo, ...resto } = request.body;
-        const adjunta = await adjuntarActaDeConstatacion(dependencias, usuarioDe(request), request.params.id, {
-          ...resto,
-          archivo: pdfDesdeElCuerpo(archivo),
-        });
-        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(adjunta);
+        try {
+          const adjunta = await adjuntarActaDeConstatacion(dependencias, usuarioDe(request), request.params.id, {
+            ...resto,
+            archivo: pdfDesdeElCuerpo(archivo),
+          });
+          return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(adjunta);
+        } catch (error) {
+          conReintento(reply, error);
+          throw error;
+        }
       },
     );
 
@@ -1019,16 +1024,18 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) => {
         const { constanciaDeEnvio, ...resto } = request.body;
-        const comunicacion = await comunicarHuellaDeLaConstatacion(
-          dependencias,
-          usuarioDe(request),
-          request.params.id,
-          {
-            ...resto,
-            constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio),
-          },
-        );
-        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(comunicacion);
+        try {
+          const comunicacion = await comunicarHuellaDeLaConstatacion(
+            dependencias,
+            usuarioDe(request),
+            request.params.id,
+            { ...resto, constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio) },
+          );
+          return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(comunicacion);
+        } catch (error) {
+          conReintento(reply, error);
+          throw error;
+        }
       },
     );
 

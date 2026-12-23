@@ -703,9 +703,17 @@ const erroresDeLosPasosDeLaConstatacion = {
   404: problema("El reclamo no existe, es de otra empresa o está fuera del alcance: no se sube nada"),
 } as const;
 
+/** T1-363: además del almacén sin configurar, la espera de la cabeza de la auditoría que vence. */
+const auditoriaOcupada = problema(
+  "La API no tiene configurado el almacén (`almacen-no-configurado`), u otra escritura tiene tomada la auditoría desde " +
+    "hace más de la espera máxima, 5 s por omisión (`auditoria-ocupada`, T1-363): no se guardó el registro y el PDF ya " +
+    "subido queda auditado como intento rechazado. El header `Retry-After` dice en cuántos segundos reintentar.",
+);
+
 export const erroresDeLaConstatacion = {
   ...erroresDeCargaDePdf,
   ...erroresDeLosPasosDeLaConstatacion,
+  503: auditoriaOcupada,
   409: problema(
     "Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo (`conflicto`), u otro pedido tiene tomado el " +
       "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252): no se " +
@@ -740,6 +748,7 @@ export const erroresDelCambioDeLaConstatacion = {
 export const erroresDeLaComunicacionDeLaConstatacion = {
   ...erroresDeCargaDePdf,
   ...erroresDeLosPasosDeLaConstatacion,
+  503: auditoriaOcupada,
   409: problema(
     "Otro pedido tiene tomado el reclamo desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, " +
       "T1-252): no se sube nada; volvé a intentarlo",

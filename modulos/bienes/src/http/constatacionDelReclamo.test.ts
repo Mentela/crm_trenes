@@ -25,11 +25,27 @@ const subidas: string[] = [];
  */
 const doble = { demoraMs: 0, otraHuella: false, perderRespuesta: false };
 
+/** Una promesa que se cumple cuando el test lo dice. */
+function promesaAbierta() {
+  let cumplir = () => {};
+  const promesa = new Promise<void>((listo) => {
+    cumplir = listo;
+  });
+  return { promesa, cumplir };
+}
+
+/** La barrera de las subidas (T1-363): `llego` avisa que una subida entró al almacén; no sigue hasta `soltar`. */
+let retencion: { llego: () => void; soltada: Promise<void> } | undefined;
+
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
 const almacen: Almacen = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
+    if (retencion) {
+      retencion.llego();
+      await retencion.soltada;
+    }
     if (doble.demoraMs > 0) await new Promise((listo) => setTimeout(listo, doble.demoraMs));
     const guardado = await almacenReal().subir(entrada);
     if (doble.perderRespuesta) throw new Error("socket hang up: la respuesta del PutObject no llegó");
@@ -735,22 +751,80 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     return rows;
   };
 
+  /** Cuántas sesiones de esta base (propia del archivo) esperan un candado en una consulta que nombra `consulta`. */
+  async function esperandoCandado(consulta: string): Promise<number> {
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from pg_stat_activity
+       where datname = current_database() and wait_event_type = 'Lock' and query ilike ${`%${consulta}%`}`.execute(
+      entorno.dbAdmin,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  /** Mira la base hasta que `condicion` se cumple. El tope no sincroniza nada: solo hace fallar el test si no llega. */
+  async function hastaQue(que: string, condicion: () => Promise<boolean>, topeMs = 20_000): Promise<void> {
+    const desde = Date.now();
+    while (!(await condicion())) {
+      // Una vuelta del bucle de eventos (sin plazo), para que los pedidos avancen aunque la condición no toque la base.
+      await new Promise((listo) => setImmediate(listo));
+      if (Date.now() - desde > topeMs) throw new Error(`No pasó en ${topeMs} ms: ${que}`);
+    }
+  }
+
+  /**
+   * Barrera de los tests de concurrencia (T1-363): `primero` corre con el almacén reteniendo su subida; con la subida
+   * retenida (y sus candados tomados) corre `segundo`, si viene, y la subida se suelta recién cuando, desde otra
+   * conexión, se ve que el otro pedido espera un candado en una consulta que nombra `espera`. Con plazos holgados,
+   * para que ninguno venza mientras tanto.
+   */
+  async function conLaSubidaRetenida<R, S>(
+    espera: string,
+    primero: () => Promise<R>,
+    segundo: () => Promise<S>,
+  ): Promise<[R, S]> {
+    const { promesa: soltada, cumplir: soltar } = promesaAbierta();
+    let subiendo = false;
+    retencion = {
+      llego: () => {
+        subiendo = true;
+      },
+      soltada,
+    };
+    entorno.dependencias.plazosDeLasCargas = { subidaMs: 50_000, esperaDelCandadoMs: 50_000 };
+    let enCurso: Promise<[R, S]> | undefined;
+    try {
+      const uno = primero();
+      uno.catch(() => {});
+      await hastaQue("la primera subida llega al almacén", async () => subiendo);
+      const otro = segundo();
+      enCurso = Promise.all([uno, otro]);
+      enCurso.catch(() => {});
+      await hastaQue(
+        `el segundo pedido espera un candado (${espera})`,
+        async () => (await esperandoCandado(espera)) > 0,
+      );
+      soltar();
+      return await enCurso;
+    } finally {
+      soltar();
+      await enCurso?.catch(() => {});
+      retencion = undefined;
+      entorno.dependencias.plazosDeLasCargas = undefined;
+    }
+  }
+
   it("REQ-BIE-007: dos pedidos en paralelo adjuntan un acta al mismo reclamo: uno la guarda, el otro recibe el 422 `reclamo-inmutable` de siempre y el almacén recibe un solo PDF", async () => {
     const id = await reclamoNuevo(USUARIOS.concesionario);
     const antes = subidas.length;
-    doble.demoraMs = 300;
-    try {
-      const respuestas = await Promise.all([
-        adjuntar(USUARIOS.concesionario, id),
-        adjuntar(USUARIOS.colega, id, pedidoDeConstatacion({ estadoConstatado: "bueno" })),
-      ]);
-      const estados = respuestas.map((r) => r.statusCode).sort();
-      expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 422]);
-      const rechazada = respuestas.find((r) => r.statusCode === 422);
-      expect(rechazada?.json()).toMatchObject({ codigo: "reclamo-inmutable" });
-    } finally {
-      doble.demoraMs = 0;
-    }
+    const respuestas = await conLaSubidaRetenida(
+      "reclamos_de_la_ac",
+      () => adjuntar(USUARIOS.concesionario, id),
+      () => adjuntar(USUARIOS.colega, id, pedidoDeConstatacion({ estadoConstatado: "bueno" })),
+    );
+    const estados = respuestas.map((r) => r.statusCode).sort();
+    expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 422]);
+    const rechazada = respuestas.find((r) => r.statusCode === 422);
+    expect(rechazada?.json()).toMatchObject({ codigo: "reclamo-inmutable" });
     expect(subidas.slice(antes)).toHaveLength(1);
     const reclamo = await leer(id);
     expect(reclamo.constatacion.archivo.clave).toBe(subidas[antes]);
@@ -761,17 +835,13 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     const otro = await reclamoNuevo(USUARIOS.concesionario);
     const misma = () => pedidoDeConstatacion({ archivo: comoPdf("Acta de constatación disputada entre dos reclamos") });
     const antes = subidas.length;
-    doble.demoraMs = 300;
-    try {
-      const respuestas = await Promise.all([
-        adjuntar(USUARIOS.concesionario, uno, misma()),
-        adjuntar(USUARIOS.colega, otro, misma()),
-      ]);
-      const estados = respuestas.map((r) => r.statusCode).sort();
-      expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 409]);
-    } finally {
-      doble.demoraMs = 0;
-    }
+    const respuestas = await conLaSubidaRetenida(
+      "pg_advisory_xact_lock",
+      () => adjuntar(USUARIOS.concesionario, uno, misma()),
+      () => adjuntar(USUARIOS.colega, otro, misma()),
+    );
+    const estados = respuestas.map((r) => r.statusCode).sort();
+    expect(estados, respuestas.map((r) => r.body).join("\n")).toEqual([201, 409]);
     const nuevas = subidas.slice(antes);
     expect(nuevas).toHaveLength(1);
     const conActa = [(await leer(uno)).constatacion, (await leer(otro)).constatacion].filter((c) => c !== null);
@@ -812,8 +882,9 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
             {
               clave,
               version: expect.any(String),
-              // La huella de lo que se mandó, no la que devolvió el almacén.
-              huella: createHash("sha256").update(pdf(texto)).digest("hex"),
+              // La que devolvió el almacén (la del objeto en COMPLIANCE) y, aparte, la de lo que se mandó (T1-363).
+              huella: "0".repeat(64),
+              huellaEnviada: createHash("sha256").update(pdf(texto)).digest("hex"),
               tamano: pdf(texto).length,
             },
           ],
@@ -954,22 +1025,252 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
 
   it("REQ-BIE-007: editar el bien de un reclamo mientras otro pedido le adjunta el acta da 422 `reclamo-inmutable`: la edición espera la fila y ve el acta ya adjunta", async () => {
     const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: null });
-    doble.demoraMs = 600;
-    let respuestas: Awaited<ReturnType<typeof adjuntar>>[];
-    try {
-      const adjunta = adjuntar(USUARIOS.concesionario, id);
-      // La edición llega cuando el acta ya tomó la fila y está subiendo su PDF.
-      await new Promise((listo) => setTimeout(listo, 250));
-      const mover = pedir(USUARIOS.colega, "PATCH", `${RECLAMOS}/${id}`, { version: 1, bienId: galpon });
-      respuestas = await Promise.all([adjunta, mover]);
-    } finally {
-      doble.demoraMs = 0;
-    }
-    const [adjunta, mover] = respuestas;
+    // La edición llega cuando el acta ya tomó la fila y está subiendo su PDF.
+    const [adjunta, mover] = await conLaSubidaRetenida(
+      "reclamos_de_la_ac",
+      () => adjuntar(USUARIOS.concesionario, id),
+      () => pedir(USUARIOS.colega, "PATCH", `${RECLAMOS}/${id}`, { version: 1, bienId: galpon }),
+    );
     expect(adjunta?.statusCode, adjunta?.body).toBe(201);
     expect(mover?.statusCode, mover?.body).toBe(422);
     expect(mover?.json()).toMatchObject({ codigo: "reclamo-inmutable", errores: [{ campo: "bienId" }] });
     expect(await leer(id)).toMatchObject({ bienId: estacion, constatacion: { estadoConstatado: "regular" } });
+  });
+
+  describe("la cabeza de la auditoría tomada y la respuesta del COMMIT perdida (T1-363)", () => {
+    type Respuesta = Awaited<ReturnType<typeof pedir>>;
+    type Pedido = {
+      nombre: string;
+      rechazo: string;
+      registro: string;
+      preparar: () => Promise<string>;
+      pedir: (id: string) => Promise<Respuesta>;
+      guardado: (id: string) => Promise<{ id: string } | null>;
+    };
+
+    const PEDIDOS: Pedido[] = [
+      {
+        nombre: "el acta",
+        rechazo: "rechazar-constatacion-del-reclamo",
+        registro: "adjuntar-constatacion",
+        preparar: () => reclamoNuevo(USUARIOS.concesionario),
+        pedir: (id) => adjuntar(USUARIOS.concesionario, id),
+        guardado: async (id) => (await leer(id)).constatacion,
+      },
+      {
+        nombre: "la comunicación",
+        rechazo: "rechazar-comunicacion-de-la-constatacion",
+        registro: "comunicar-huella-de-la-constatacion",
+        preparar: async () => {
+          const id = await reclamoNuevo(USUARIOS.concesionario);
+          expect((await adjuntar(USUARIOS.concesionario, id)).statusCode).toBe(201);
+          return id;
+        },
+        pedir: (id) => comunicar(USUARIOS.concesionario, id),
+        guardado: async (id) => (await leer(id)).constatacion.comunicaciones[0] ?? null,
+      },
+    ];
+
+    type Transaccion = <R>(trabajo: (trx: Trx) => Promise<R>) => Promise<R>;
+
+    /** Corre `pedido` con las transacciones que abre la aplicación, en orden (0 es la que sube y guarda), por `doble`. */
+    async function conTransacciones<R>(
+      transaccion: (numero: number, real: Transaccion) => Transaccion,
+      pedido: () => Promise<R>,
+    ): Promise<R> {
+      const db = entorno.dependencias.db;
+      let numero = 0;
+      entorno.dependencias.db = new Proxy(db, {
+        get(raiz, propiedad) {
+          if (propiedad === "transaction") {
+            return () => ({ execute: transaccion(numero++, (trabajo) => raiz.transaction().execute(trabajo)) });
+          }
+          const valor = Reflect.get(raiz, propiedad, raiz);
+          return typeof valor === "function" ? valor.bind(raiz) : valor;
+        },
+      });
+      try {
+        return await pedido();
+      } finally {
+        entorno.dependencias.db = db;
+      }
+    }
+
+    const conexionPerdida = () => new Error("Connection terminated unexpectedly");
+
+    /** La transacción se confirma y la respuesta del `COMMIT` no llega. */
+    const confirmarYPerder =
+      (real: Transaccion): Transaccion =>
+      async (trabajo) => {
+        await real(trabajo);
+        throw conexionPerdida();
+      };
+
+    it.each(PEDIDOS)(
+      "REQ-BIE-007: con la cabeza de la auditoría tomada más que el tope, $nombre responde 503 `auditoria-ocupada` con Retry-After y no `reclamo-ocupado`, y lo subido queda auditado como intento cuando la cabeza se suelta",
+      async ({ rechazo, preparar, pedir: hacer, guardado }) => {
+        const id = await preparar();
+        const antes = subidas.length;
+        entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 1_500 };
+        let enCurso: Promise<Respuesta> | undefined;
+        try {
+          await entorno.dbAdmin.transaction().execute(async (trx) => {
+            await sql`select secuencia from auditoria.tomar_cabeza()`.execute(trx);
+            enCurso = hacer(id);
+            enCurso.catch(() => {});
+            await hastaQue("el pedido espera la cabeza", async () => (await esperandoCandado("tomar_cabeza")) > 0);
+            // Con la espera vencida, la transacción del pedido se revirtió y soltó la fila; recién ahí se suelta la cabeza.
+            await hastaQue("el pedido suelta la fila del reclamo", async () => {
+              const { rows } = await sql`
+                select id from bienes.reclamos_de_la_ac where id = ${id} for update skip locked`.execute(
+                entorno.dbAdmin,
+              );
+              return rows.length > 0;
+            });
+          });
+          const respuesta = (await enCurso) as Respuesta;
+          expect(respuesta.statusCode, respuesta.body).toBe(503);
+          expect(respuesta.json()).toMatchObject({ codigo: "auditoria-ocupada" });
+          expect(respuesta.headers["retry-after"]).toBe("2");
+        } finally {
+          entorno.dependencias.plazosDeLasCargas = undefined;
+          await enCurso?.catch(() => {});
+        }
+        expect(subidas.slice(antes)).toHaveLength(1);
+        expect(await guardado(id)).toBeNull();
+        const clave = subidas[antes] as string;
+        expect(await registrosQueNombran(clave)).toEqual([
+          {
+            accion: rechazo,
+            despues: expect.objectContaining({
+              reclamoId: id,
+              archivos: [expect.objectContaining({ clave, version: expect.any(String) })],
+              error: { codigo: "auditoria-ocupada", estado: 503 },
+            }),
+          },
+        ]);
+        // Con la cabeza libre, el reintento guarda.
+        expect((await hacer(id)).statusCode).toBe(201);
+      },
+    );
+
+    it.each(PEDIDOS)(
+      "REQ-BIE-007: si $nombre se confirma y la respuesta del COMMIT se pierde, el pedido devuelve lo guardado y no queda un intento rechazado",
+      async ({ registro, preparar, pedir: hacer, guardado }) => {
+        const id = await preparar();
+        const antes = subidas.length;
+        const respuesta = await conTransacciones(
+          (numero, real) => (numero === 0 ? confirmarYPerder(real) : real),
+          () => hacer(id),
+        );
+        expect(respuesta.statusCode, respuesta.body).toBe(201);
+        const quedo = await guardado(id);
+        expect(quedo).not.toBeNull();
+        const cuerpo = respuesta.json();
+        expect(cuerpo.constatacion ?? cuerpo).toEqual(quedo);
+        const registros = await registrosQueNombran(subidas[antes] as string);
+        expect(registros.map((r) => r.accion)).toEqual([registro]);
+      },
+    );
+
+    it("REQ-BIE-007: si la conexión se corta con el COMMIT todavía en curso, la comprobación espera la fila del reclamo y ve el acta: no queda un intento rechazado", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario);
+      const antes = subidas.length;
+      const { promesa: confirmar, cumplir: dejarConfirmar } = promesaAbierta();
+      let confirmada: Promise<unknown> | undefined;
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 50_000 };
+      try {
+        const respuesta = conTransacciones(
+          (numero, real) =>
+            numero > 0
+              ? real
+              : (trabajo) =>
+                  new Promise((_, fallar) => {
+                    confirmada = real(async (trx) => {
+                      const resultado = await trabajo(trx);
+                      // Quien pidió ya recibe el error, y la base todavía no terminó el COMMIT.
+                      fallar(conexionPerdida());
+                      await confirmar;
+                      return resultado;
+                    });
+                    confirmada.catch(fallar);
+                  }),
+          () => adjuntar(USUARIOS.concesionario, id),
+        );
+        respuesta.catch(() => {});
+        await hastaQue(
+          "la comprobación espera la fila del reclamo",
+          async () => (await esperandoCandado("reclamos_de_la_ac")) > 0,
+        );
+        dejarConfirmar();
+        expect((await respuesta).statusCode, (await respuesta).body).toBe(201);
+      } finally {
+        dejarConfirmar();
+        await confirmada?.catch(() => {});
+        entorno.dependencias.plazosDeLasCargas = undefined;
+      }
+      expect((await leer(id)).constatacion).not.toBeNull();
+      const registros = await registrosQueNombran(subidas[antes] as string);
+      expect(registros.map((r) => r.accion)).toEqual(["adjuntar-constatacion"]);
+    });
+
+    it("REQ-BIE-007: con un fallo antes del COMMIT el acta no queda guardada y el intento se audita como rechazado, sin marca de resultado incierto", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario);
+      const antes = subidas.length;
+      const respuesta = await conTransacciones(
+        (numero, real) =>
+          numero > 0
+            ? real
+            : (trabajo) =>
+                real(async (trx) => {
+                  await trabajo(trx);
+                  throw conexionPerdida();
+                }),
+        () => adjuntar(USUARIOS.concesionario, id),
+      );
+      expect(respuesta.statusCode, respuesta.body).toBe(500);
+      expect((await leer(id)).constatacion).toBeNull();
+      const registros = await registrosQueNombran(subidas[antes] as string);
+      expect(registros).toEqual([
+        {
+          accion: "rechazar-constatacion-del-reclamo",
+          despues: expect.objectContaining({ reclamoId: id, error: { codigo: "error-interno", estado: 500 } }),
+        },
+      ]);
+      expect(registros[0]?.despues).not.toHaveProperty("resultadoIncierto");
+    });
+
+    it("REQ-BIE-007: si la respuesta del COMMIT se pierde y la comprobación también falla, el intento se audita con `resultadoIncierto` y la respuesta es un 500 que no afirma que no se guardó", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario);
+      const antes = subidas.length;
+      const respuesta = await conTransacciones(
+        (numero, real) => {
+          if (numero === 0) return confirmarYPerder(real);
+          if (numero === 1) return async () => Promise.reject(conexionPerdida());
+          return real;
+        },
+        () => adjuntar(USUARIOS.concesionario, id),
+      );
+      expect(respuesta.statusCode, respuesta.body).toBe(500);
+      expect(respuesta.json()).toMatchObject({ codigo: "error-interno" });
+      expect(respuesta.body).not.toMatch(/no se (guardó|registró)/i);
+      expect((await leer(id)).constatacion).not.toBeNull();
+      const registros = await registrosQueNombran(subidas[antes] as string);
+      expect(registros.map((r) => r.accion)).toEqual(["adjuntar-constatacion", "rechazar-constatacion-del-reclamo"]);
+      expect(registros[1]?.despues).toMatchObject({ resultadoIncierto: true });
+    });
+
+    it("REQ-BIE-007: el OpenAPI de las dos rutas que suben un PDF documenta el 503 `auditoria-ocupada` con Retry-After", () => {
+      const documento = entorno.app.swagger() as unknown as {
+        paths: Record<string, { post?: { responses: Record<string, { description: string }> } }>;
+      };
+      for (const ruta of ["constatacion", "constatacion/comunicaciones"]) {
+        const descripcion = documento.paths[`${RECLAMOS}/{id}/${ruta}`]?.post?.responses["503"]?.description;
+        expect(descripcion, ruta).toContain("auditoria-ocupada");
+        expect(descripcion, ruta).toContain("Retry-After");
+        expect(descripcion, ruta).toContain("almacen-no-configurado");
+      }
+    });
   });
 
   describe("la edición y la confirmación con la fila del reclamo tomada por otra transacción (T1-307)", () => {

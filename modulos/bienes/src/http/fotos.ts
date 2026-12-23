@@ -2,7 +2,12 @@
 // como las evidencias de sucesos. Acá solo se decodifica y se acota el cuerpo; la validación del archivo, la huella y
 // la carga al almacén son de `../aplicacion/fotos.ts`.
 import type { FastifyReply } from "fastify";
-import { DemasiadasCargasDeFotos, type FotoNueva, type NuevaObservacion } from "../aplicacion/index.ts";
+import {
+  AuditoriaOcupada,
+  DemasiadasCargasDeFotos,
+  type FotoNueva,
+  type NuevaObservacion,
+} from "../aplicacion/index.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 /** Una foto tal como llega en el cuerpo: el contenido en base64. */
@@ -68,9 +73,10 @@ export const erroresDeCargaDeFotos = {
 } as const;
 
 /**
- * T1-273: si el pedido pasó el límite de cargas de fotos del usuario, pone el header `Retry-After` con los segundos
- * hasta que se libera la ventana; el 429 problem+json lo arma después el manejador de errores.
+ * Pone el header `Retry-After` si el error dice en cuántos segundos reintentar: el límite de cargas de fotos del usuario
+ * (429, T1-273) o la auditoría ocupada (503, T1-363). El problem+json lo arma después el manejador de errores.
  */
 export function conReintento(reply: FastifyReply, error: unknown): void {
-  if (error instanceof DemasiadasCargasDeFotos) reply.header("retry-after", String(error.reintentarEnSegundos));
+  if (error instanceof DemasiadasCargasDeFotos || error instanceof AuditoriaOcupada)
+    reply.header("retry-after", String(error.reintentarEnSegundos));
 }
