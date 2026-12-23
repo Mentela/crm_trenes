@@ -39,6 +39,17 @@ describe("tablero de sucesos: el estado de cada reloj", () => {
     expect(iconos.size).toBe(Object.keys(ESTADOS_DEL_RELOJ).length);
   });
 
+  it("REQ-SUC-006: un envío retroactivo con constancia está a validar, ni cumplido ni vencido, aunque pase la hora", () => {
+    const aValidar = reloj({ tipo: "hecho_relevante", aValidarEn: "2026-11-27T20:00:00Z" });
+    expect(estadoDelReloj(aValidar, new Date("2026-11-28T05:00:00Z"))).toBe("a_validar");
+    expect(estadoDelReloj(aValidar, new Date("2026-11-29T00:00:00Z"))).toBe("a_validar");
+    expect(ESTADOS_DE_RELOJ.a_validar).toMatchObject({ texto: "A validar", tono: "neutro" });
+    expect(resumenDelTablero([{ relojes: [aValidar] }], new Date("2026-11-29T00:00:00Z"))).toMatchObject({
+      vencidos: 0,
+      porVencer: 0,
+    });
+  });
+
   it("REQ-SUC-034: cada tipo de reloj del tablero tiene su norma en la pantalla", () => {
     for (const tipo of Object.keys(NOMBRES_DE_RELOJ))
       expect(RELOJES[tipo]?.nombre).toBe(NOMBRES_DE_RELOJ[tipo as never]);
@@ -138,8 +149,15 @@ describe("tablero de sucesos: la exposición y la recurrencia", () => {
   });
 
   it("REQ-SUC-035: un suceso recurrente dice cuántos antecedentes tiene y dónde; uno que no, nada", () => {
-    const base = { recurrente: true, kilometro: 12, pasoANivel: null, antecedentes: [{ id: "a" }, { id: "b" }] };
-    expect(textoDeRecurrencia(base)).toBe("Recurrente: 2 antecedentes en 12 meses en el km 12");
+    const base = {
+      recurrente: true,
+      km: 12.4,
+      toleranciaKm: 0.1,
+      pasoANivel: null,
+      antecedentes: [{ id: "a" }, { id: "b" }],
+    };
+    // SO-PE-001 V.2.1: el mismo km es la distancia real al suceso, no el km entero de la progresiva.
+    expect(textoDeRecurrencia(base)).toBe("Recurrente: 2 antecedentes en 12 meses a 100 m o menos del km 12,400");
     expect(
       textoDeRecurrencia({
         ...base,

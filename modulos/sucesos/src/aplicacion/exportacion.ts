@@ -44,6 +44,7 @@ import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } fro
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { COLUMNAS_RESERVADAS, reservarTextosLibres } from "../dominio/exportacion.ts";
+import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
 import { actorDe, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
 import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
@@ -67,6 +68,9 @@ const HIJAS_DEL_SUCESO = [
   "conciliaciones_de_cargas_de_evidencia",
   "cierres_de_cruce_del_suceso",
   "comunicaciones_del_suceso",
+  // Las evidencias que prueban cada envío y el historial de cumplimientos del reloj (0028, T1-172): ids y horas.
+  "constancias_de_comunicacion",
+  "cumplimientos_de_reloj",
   "costos_del_dano",
   "danos_de_terceros",
   "datos_del_vinculo",
@@ -84,6 +88,9 @@ const HIJAS_DEL_SUCESO = [
   "pedidos_de_informe_reservados",
   "personas_del_suceso",
   "relojes_del_suceso",
+  // La decisión sobre cada envío a validar (0030, T1-358): su fundamento y quién la tomó son `reservado` en la migración, y en el
+  // expediente con los reservados sale solo para quien lo puede ver (`reservarFundamentos`).
+  "validaciones_de_comunicacion",
   "validaciones_de_difusion",
   // El candado de la verificación del expediente (0022, T1-129): solo el suceso, un token y horas.
   "verificaciones_del_expediente",
@@ -230,6 +237,60 @@ async function reservarTextosLibresDelPaquete(manifiesto: Manifiesto, destino: s
     }),
   );
   return { ...manifiesto, tablas };
+}
+
+const VALIDACIONES = "validaciones_de_comunicacion";
+
+/**
+ * Contrato 24.3.1 (decisión del 2026-12-22): el rol `datos_reservados` no alcanza para leer el fundamento de la
+ * validación de un envío. En el expediente con los reservados, el de cada decisión que quien exporta no puede ver
+ * (`veElFundamento`, la misma regla que las lecturas) sale como «[reservado]», y la huella de la tabla se recalcula.
+ * Devuelve también los ids de esas decisiones, para la auditoría.
+ */
+async function reservarFundamentos(
+  trx: Trx,
+  usuario: Usuario,
+  suceso: { id: string; empresa_id: string; linea: string; ramal: string },
+  manifiesto: Manifiesto,
+  destino: string,
+): Promise<{ manifiesto: Manifiesto; fundamentosReservados: string[] }> {
+  const filas = await trx
+    .selectFrom("sucesos.validaciones_de_comunicacion")
+    .select(["id", "decidida_por"])
+    .where("suceso_id", "=", suceso.id)
+    .orderBy("id")
+    .execute();
+  const recurso = { empresa: suceso.empresa_id, linea: suceso.linea, ramal: suceso.ramal };
+  const fundamentosReservados = filas
+    .filter((f) => !veElFundamento(actorDe(usuario), usuario, { decididaPor: f.decidida_por }, recurso))
+    .map((f) => f.id);
+  if (fundamentosReservados.length === 0) return { manifiesto, fundamentosReservados };
+  // El cumplimiento que dejó una validación no dice de cuál: con una que no se ve, se reservan todos los del suceso.
+  const cumplimientos = await trx
+    .selectFrom("sucesos.cumplimientos_de_reloj")
+    .select("id")
+    .where("suceso_id", "=", suceso.id)
+    .where("motivo", "in", ["validacion_aprobada", "validacion_rechazada"])
+    .execute();
+  const porTabla: Record<string, { columnas: string[]; ids: ReadonlySet<string> }> = {
+    [VALIDACIONES]: {
+      columnas: ["fundamento", "decidida_por", "cargo_ocupado"],
+      ids: new Set(fundamentosReservados),
+    },
+    cumplimientos_de_reloj: { columnas: ["registrado_por"], ids: new Set(cumplimientos.map((c) => c.id)) },
+  };
+  const tablas = await Promise.all(
+    manifiesto.tablas.map(async (tabla) => {
+      const reserva = porTabla[tabla.tabla];
+      if (!reserva) return tabla;
+      const archivo = path.join(destino, tabla.archivo);
+      const original = await readFile(archivo, "utf8");
+      const reservado = reservarTextosLibres(original, manifiesto.formato, reserva.columnas, reserva.ids);
+      await writeFile(archivo, reservado, "utf8");
+      return { ...tabla, huella: sha256(reservado) };
+    }),
+  );
+  return { manifiesto: { ...manifiesto, tablas }, fundamentosReservados };
 }
 
 type FilaDeEvidencia = { id: string; clave: string; version_archivo: string; huella: string; tamano: string };
@@ -436,7 +497,8 @@ function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string
  * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
  * archivo. Los textos libres salen completos (técnico 8.4.2: el expediente entero). Carga el suceso y exige el
  * alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
- * los datos reservados, solo con su rol (403). Antes de armar nada, 413 si las evidencias suman más que
+ * los datos reservados, solo con su rol (403), y el fundamento de la validación de un envío, además, solo si quien
+ * exporta lo puede ver (`reservarFundamentos`). Antes de armar nada, 413 si las evidencias suman más que
  * `topeDeEvidenciasDelExpediente` y 503 si hay evidencias y no hay almacén (T1-189). Todo se lee en una sola foto de la
  * base. Queda auditada sobre el suceso con la autoridad, el motivo y las huellas; si una evidencia no coincide con su
  * huella, 409 y queda auditado el intento (`exportar-rechazada`).
@@ -454,20 +516,24 @@ export async function exportarExpedienteParaAutoridad(
   const formato = pedido.formato ?? "csv";
 
   const filtros = filtrosDeSucesos(alcance, { sucesoId, incluirReservados });
-  const { exportado, contenidos, filasDeEvidencias } = await enFoto(deps, async (trx) => {
+  const { exportado, contenidos, filasDeEvidencias, fundamentosReservados } = await enFoto(deps, async (trx) => {
     const suceso = await sucesoAutorizado(trx, usuario, "leer", sucesoId);
     exigirConcesionarioDelSuceso(usuario, suceso.empresa_id);
     const filasDeEvidencias = await evidenciasDelPaquete(trx, filtros.sucesos);
     exigirQueEntrenLasEvidencias(deps, filasDeEvidencias);
-    const exportado = await exportarEsquema(trx, {
+    const completo = await exportarEsquema(trx, {
       esquema: "sucesos",
       destino: pedido.destino,
       formato,
       incluirReservados,
       filtros,
     });
+    // Sin los reservados la columna ya no está (`manifiesto.excluidos`).
+    const { manifiesto: exportado, fundamentosReservados } = incluirReservados
+      ? await reservarFundamentos(trx, usuario, suceso, completo, pedido.destino)
+      : { manifiesto: completo, fundamentosReservados: [] };
     const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
-    return { exportado, contenidos, filasDeEvidencias };
+    return { exportado, contenidos, filasDeEvidencias, fundamentosReservados };
   });
   const registro = {
     autoridad: pedido.autoridad.trim(),
@@ -499,6 +565,8 @@ export async function exportarExpedienteParaAutoridad(
         ...registro,
         ...resumen(manifiesto),
         contenidos,
+        // Las validaciones cuyo fundamento salió como «[reservado]» aunque el paquete lleve los reservados.
+        ...(fundamentosReservados.length > 0 ? { fundamentosReservados } : {}),
       },
     }),
   );

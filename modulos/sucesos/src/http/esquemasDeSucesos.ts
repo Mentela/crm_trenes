@@ -34,15 +34,23 @@ const booleanoONulo = { type: ["boolean", "null"] } as const;
 const DATOS = DATOS_MINIMOS.map((d) => d.id);
 const ESTADOS = ["registrado", "informado", "normalizado", "en_investigacion", "cerrado"] as const;
 
+/**
+ * Topes de las columnas de `sucesos.sucesos` (0002-suceso.sql): un valor que no entra tiene que ser un 400 del esquema y
+ * no un 500 de PostgreSQL («numeric field overflow», «integer out of range») al guardarlo o al compararlo.
+ */
+const KM_MAXIMO = 999_999.999; // numeric(9, 3)
+const CANTIDAD_MAXIMA = 2_147_483_647; // integer
+const DANOS_VIA_M_MAXIMO = 99_999_999.9; // numeric(9, 1)
+
 const victimas = {
   type: "object",
   required: ["fatales", "heridosGraves", "heridosLeves"],
   additionalProperties: false,
   description: "Cantidades, nunca identidades (SO-001 III.1.3)",
   properties: {
-    fatales: { type: "integer", minimum: 0 },
-    heridosGraves: { type: "integer", minimum: 0 },
-    heridosLeves: { type: "integer", minimum: 0 },
+    fatales: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
+    heridosGraves: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
+    heridosLeves: { type: "integer", minimum: 0, maximum: CANTIDAD_MAXIMA },
   },
 } as const;
 
@@ -118,7 +126,7 @@ const noAplica = {
 const datosDeSuceso = {
   linea: codigo,
   ramal: { type: ["string", "null"], pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 },
-  km: { type: ["number", "null"] },
+  km: { type: ["number", "null"], maximum: KM_MAXIMO },
   horaSuceso: { ...instante, type: ["string", "null"] },
   horaConocimiento: { ...instante, type: ["string", "null"], description: "Cuándo lo supo el centro de control" },
   clase: { type: "string", enum: ["accidente", "incidente"] },
@@ -138,7 +146,12 @@ const datosDeSuceso = {
   origen: textoONulo(200),
   destino: textoONulo(200),
   magnitud,
-  danosViaM: { type: ["number", "null"], minimum: 0, description: "Metros de vía dañada (dato 8)" },
+  danosViaM: {
+    type: ["number", "null"],
+    minimum: 0,
+    maximum: DANOS_VIA_M_MAXIMO,
+    description: "Metros de vía dañada (dato 8)",
+  },
   clima: textoONulo(200),
   accesoVehicular: booleanoONulo,
   otrosDatos: textoONulo(4000),
@@ -263,8 +276,17 @@ export const sucesoConRelojes = {
           tipo: { type: "string" },
           inicio: { type: "string" },
           vence: { type: "string" },
-          cumplidoEn: tiposDeRespuesta.textoONulo,
+          cumplidoEn: {
+            ...tiposDeRespuesta.textoONulo,
+            description:
+              "Cumplimiento comprobado. Con `aValidarEn`, es la hora del registro del envío, no la de la comunicación",
+          },
           descartadoEn: tiposDeRespuesta.textoONulo,
+          aValidarEn: {
+            type: "string",
+            description:
+              "Hecho relevante (contrato 24.3.1): la hora declarada de un envío retroactivo con constancia, a validar por otro usuario. Con ella el reloj no está cumplido ni vencido; ausente en los demás",
+          },
         },
       },
     },
@@ -281,6 +303,46 @@ export const filtroDeSucesos = {
     despuesDe: { type: "string", maxLength: 60, description: "Id del último de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200 },
   },
+} as const;
+
+/**
+ * La verificación del alta que no se pudo confirmar (T1-327): el cuerpo del alta que se envió, con el lugar y las horas
+ * obligatorios, y cuántos milisegundos pasaron desde su primer envío según el reloj monotónico de la pantalla.
+ */
+export const altaPorVerificar = {
+  type: "object",
+  additionalProperties: false,
+  required: ["alta", "transcurridoMs"],
+  properties: {
+    alta: {
+      ...nuevoSuceso,
+      required: [...nuevoSuceso.required, "ramal", "km", "horaSuceso", "horaConocimiento"],
+      properties: {
+        ...datosDeSuceso,
+        ramal: codigo,
+        km: { type: "number", minimum: 0, maximum: KM_MAXIMO },
+        // Con formato: la consulta compara instantes en la base y un texto que no lo es tiene que ser un 400, no un 500.
+        horaSuceso: { ...instante, format: "date-time" },
+        horaConocimiento: { ...instante, format: "date-time" },
+      },
+    },
+    transcurridoMs: {
+      type: "integer",
+      minimum: 0,
+      maximum: 24 * 60 * 60_000,
+      description: "Milisegundos desde el primer envío de esta alta (`performance.now()` de la pantalla), hasta 24 h",
+    },
+  },
+} as const;
+
+export const erroresDeLaVerificacion = {
+  ...erroresDeLecturaDeSucesos,
+  403: problema("Ningún rol permite registrar sucesos"),
+} as const;
+
+export const altasPropias = {
+  type: "object",
+  properties: { sucesos: { type: "array", items: suceso, maxItems: 5 } },
 } as const;
 
 export const paginaDeSucesos = {

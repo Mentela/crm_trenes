@@ -141,9 +141,12 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
   const { vigentes, descartados } = ordenarRelojes(suceso.relojes, instante);
   const vencidos = vigentes.filter((r) => r.estado === "vencido").length;
   const porVencer = vigentes.filter((r) => r.estado === "por-vencer").length;
+  // Contrato 24.3.1: un reloj a validar no está al día (ni cumplido ni vencido); el resumen lo cuenta aparte.
+  const aValidar = vigentes.filter((r) => r.estado === "a-validar").length;
   const resumen = [
     vencidos && `${vencidos} vencido${vencidos === 1 ? "" : "s"}`,
     porVencer && `${porVencer} por vencer`,
+    aValidar && `${aValidar} a validar`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -157,18 +160,28 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
         </EstadoVacio>
       ) : (
         <div className="sucesos-relojes">
-          {vigentes.map((r) => (
-            <RelojDePlazo
-              key={r.clave}
-              nombre={r.nombre}
-              norma={r.norma}
-              inicio={new Date(r.inicio)}
-              vence={new Date(r.vence)}
-              cumplido={r.cumplidoEn ? new Date(r.cumplidoEn) : null}
-              ahora={instante}
-              pie={r.cumplidoEn ? `Vencía el ${fechaHora(r.vence)}` : `Vence el ${fechaHora(r.vence)}`}
-            />
-          ))}
+          {vigentes.map((r) =>
+            r.estado === "a-validar" && r.aValidarEn ? (
+              <RelojAValidar
+                key={r.clave}
+                nombre={r.nombre}
+                norma={r.norma}
+                aValidarEn={r.aValidarEn}
+                vence={r.vence}
+              />
+            ) : (
+              <RelojDePlazo
+                key={r.clave}
+                nombre={r.nombre}
+                norma={r.norma}
+                inicio={new Date(r.inicio)}
+                vence={new Date(r.vence)}
+                cumplido={r.cumplidoEn ? new Date(r.cumplidoEn) : null}
+                ahora={instante}
+                pie={r.cumplidoEn ? `Vencía el ${fechaHora(r.vence)}` : `Vence el ${fechaHora(r.vence)}`}
+              />
+            ),
+          )}
           {descartados.length > 0 && (
             <ul className="sucesos-relojes__descartados" aria-label="Relojes descartados">
               {descartados.map((r) => (
@@ -183,6 +196,38 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
         </div>
       )}
     </Panel>
+  );
+}
+
+/**
+ * El reloj del hecho relevante con la hora declarada de un envío retroactivo, a validar por otro usuario (T1-172;
+ * Contrato 24.3.1): ni cumplido ni vencido. No se dibuja el reloj de @crm/ui, que con el cumplimiento comprobado (la
+ * hora del registro) lo daría por cumplido o cumplido tarde: un renglón quieto con la norma, la insignia y la hora.
+ */
+function RelojAValidar({
+  nombre,
+  norma,
+  aValidarEn,
+  vence,
+}: {
+  nombre: string;
+  norma: string;
+  aValidarEn: string;
+  vence: string;
+}) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: no es un formulario; role="group" nombra el renglón, como el reloj.
+    <div role="group" aria-label={nombre} className="sucesos-relojes__a-validar">
+      <p className="sucesos-relojes__a-validar-cabeza">
+        <span className="sucesos-relojes__a-validar-nombre">{nombre}</span>
+        <span className="sucesos-relojes__norma">{norma}</span>
+        <Insignia tono="neutro">A validar</Insignia>
+      </p>
+      <p className="sucesos-relojes__a-validar-pie">
+        Envío declarado <time dateTime={aValidarEn}>{fechaHora(aValidarEn)}</time>, a validar por otro usuario. Vencía
+        el {fechaHora(vence)}.
+      </p>
+    </div>
   );
 }
 

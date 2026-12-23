@@ -16,9 +16,15 @@ import type { Page, Route } from "@playwright/test";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApiDeSucesosFalsa } from "../e2e/api-sucesos-falsa.ts";
-import { ESQUEMA_DE_LA_LECTURA, ESQUEMA_DEL_ALTA } from "../e2e/esquema-del-aviso-de-prueba.ts";
+import {
+  ESQUEMA_DE_LA_LECTURA,
+  ESQUEMA_DE_LA_VERIFICACION,
+  ESQUEMA_DEL_ALTA,
+} from "../e2e/esquema-del-aviso-de-prueba.ts";
 
 const TOKEN_DE_PRUEBA = "token-del-e2e";
+/** La ruta que verifica si un alta sin confirmar quedó registrada (T1-327). */
+const VERIFICACION = "/sucesos/altas-propias/verificacion";
 
 const CONCESIONARIO: Usuario = {
   id: "u-e2e",
@@ -77,6 +83,8 @@ let emisor: EmisorDePrueba;
 let esquemaReal: Record<string, unknown> | undefined;
 /** El de `POST /sucesos/:id/datos-reservados/lecturas` (`pedidoDeLectura` del módulo), tomado de la misma forma. */
 let esquemaRealDeLaLectura: Record<string, unknown> | undefined;
+/** El de `POST /sucesos/altas-propias/verificacion` (`altaPorVerificar` del módulo, T1-327), tomado de la misma forma. */
+let esquemaRealDeLaVerificacion: Record<string, unknown> | undefined;
 
 beforeAll(async () => {
   base = await crearBaseDePrueba();
@@ -99,6 +107,7 @@ beforeAll(async () => {
     if (opciones.url === "/sucesos/:id/datos-reservados/lecturas" && metodos.includes("POST")) {
       esquemaRealDeLaLectura = cuerpo;
     }
+    if (opciones.url === VERIFICACION && metodos.includes("POST")) esquemaRealDeLaVerificacion = cuerpo;
   });
   await app.register(identidad, {
     // La empresa concesionaria habilita el rol `datos_reservados` de la lectura (ADR 0004; REQ-SUC-024).
@@ -148,14 +157,15 @@ async function enLaDePrueba(aviso: unknown): Promise<Respuesta> {
 type Pedir = (metodo: "GET" | "POST", ruta: string, cuerpo?: unknown) => Promise<Respuesta>;
 
 /** Instala una API de prueba (con su estado) y devuelve cómo pedirle, como lo haría la página con ese token. */
-async function instalarLaDePrueba(token = TOKEN_DE_PRUEBA): Promise<Pedir> {
+async function instalarLaDePrueba(token = TOKEN_DE_PRUEBA, ahora?: () => number): Promise<Pedir> {
   let atender: ((route: Route) => unknown) | undefined;
   const pagina = {
     route: async (_url: unknown, h: (route: Route) => unknown) => {
       atender = h;
     },
   };
-  await new ApiDeSucesosFalsa(pagina as unknown as Page, token).instalar();
+  const api = await new ApiDeSucesosFalsa(pagina as unknown as Page, token).instalar();
+  if (ahora) api.ahora = ahora;
   return async (metodo, ruta, cuerpo) => {
     let respuesta: Respuesta | undefined;
     const pedido = {
@@ -626,5 +636,186 @@ describe("API de sucesos de prueba: la lectura de los datos reservados pasa por 
     expect(await compararLectura({}, { existe: false })).toMatchObject({ estado: 400 });
     expect(await compararLectura({ motivo: "   " }, { existe: false })).toMatchObject({ estado: 422 });
     expect(await compararLectura({ motivo: "Fiscalía" }, { existe: false })).toMatchObject({ estado: 404 });
+  });
+});
+
+// --- La verificación del alta propia que no se pudo confirmar (T1-327 y T1-366; REQ-SUC-001) ------------------------
+
+const MINUTO = 60_000;
+const UN_DIA = 24 * 60 * MINUTO;
+
+/** Un pedido a la real con el usuario dado. */
+async function pedirEnLaReal(usuario: Usuario, ruta: string, cuerpo: unknown): Promise<Respuesta> {
+  const r = await app.inject({
+    method: "POST",
+    url: ruta,
+    headers: { authorization: `Bearer ${await emisor.tokenDe(usuario)}` },
+    payload: cuerpo as object,
+  });
+  return { estado: r.statusCode, cuerpo: r.json() };
+}
+
+type Verificacion = {
+  /** Lo que se dio de alta antes de verificar (nada, si no hubo alta). */
+  alta?: unknown;
+  /** Cuánto hace que se registró, en milisegundos. */
+  hace?: number;
+  usuario?: Usuario;
+};
+
+/** Lo que importa de la verificación: cuántas altas encontró y si es la registrada, o por qué la rechazó. */
+const loQueImportaDeLaVerificacion = ({ estado, cuerpo }: Respuesta, registrado: unknown) =>
+  estado === 200
+    ? { estado, encontradas: (cuerpo.sucesos as { id: string }[]).map((s) => s.id === registrado) }
+    : { estado, titulo: cuerpo.title, errores: cuerpo.errores };
+
+let empresas = 0;
+
+/** Da de alta (si se pide) y verifica en las dos, y compara. Cada caso usa su propia empresa: la base es la misma. */
+async function compararVerificacion(pedido: unknown, { alta, hace = 0, usuario = CONCESIONARIO }: Verificacion = {}) {
+  const empresa = `emp-verificacion-${++empresas}`;
+  const propio: Usuario = { ...usuario, empresa, alcance: { ...usuario.alcance, empresas: [empresa] } };
+
+  let registrado: unknown;
+  if (alta) {
+    const r = await pedirEnLaReal(propio, "/sucesos", alta);
+    expect(r.estado).toBe(201);
+    registrado = r.cuerpo.id;
+    // El conductor y el jefe de tren del alta llevan la misma hora que el suceso: si no, la real no los cuenta.
+    await base.pool.query(
+      `with s as (
+         update sucesos.sucesos set registrado_en = registrado_en - $1 * interval '1 ms' where id = $2
+       )
+       update sucesos.personas_del_suceso
+          set registrado_en = registrado_en - $1 * interval '1 ms',
+              actualizado_en = actualizado_en - $1 * interval '1 ms'
+        where suceso_id = $2`,
+      [hace, registrado],
+    );
+  }
+  const real = loQueImportaDeLaVerificacion(await pedirEnLaReal(propio, VERIFICACION, pedido), registrado);
+
+  let ahora = Date.now();
+  const pedir = await instalarLaDePrueba(tokenDeLaDePrueba(usuario.roles), () => ahora);
+  let registradoEnLaDePrueba: unknown;
+  if (alta) {
+    const r = await pedir("POST", "/sucesos", alta);
+    expect(r.estado).toBe(201);
+    registradoEnLaDePrueba = r.cuerpo.id;
+    ahora += hace;
+  }
+  const dePrueba = loQueImportaDeLaVerificacion(await pedir("POST", VERIFICACION, pedido), registradoEnLaDePrueba);
+  expect(dePrueba).toEqual(real);
+  return real;
+}
+
+const ENCONTRADA = { estado: 200, encontradas: [true] };
+const NO_ESTA = { estado: 200, encontradas: [] };
+
+describe("API de sucesos de prueba: la verificación del alta propia es la de la API real", () => {
+  it("REQ-SUC-001: el esquema de la verificación de la de prueba es el que registra la ruta real", () => {
+    expect(esquemaRealDeLaVerificacion).toBeDefined();
+    expect(ESQUEMA_DE_LA_VERIFICACION).toEqual(esquemaRealDeLaVerificacion);
+  });
+
+  it("REQ-SUC-001: un alta registrada se encuentra en las dos con el mismo cuerpo, y sin alta la lista va vacía", async () => {
+    expect(await compararVerificacion({ alta: aviso(), transcurridoMs: 0 }, { alta: aviso() })).toEqual(ENCONTRADA);
+    expect(await compararVerificacion({ alta: aviso(), transcurridoMs: UN_DIA })).toEqual(NO_ESTA);
+  });
+
+  it("REQ-SUC-001: el contenido se compara normalizado como al guardarlo en las dos", async () => {
+    const equivalentes: Record<string, unknown>[] = [
+      { tren: "  Tren 2045 " },
+      { km: 138.42004 },
+      { horaSuceso: "2027-04-10T11:15:00Z" },
+      { danosViaM: 0.04 },
+      { conductor: { nombre: " Juan Pérez ", legajo: "" } },
+      { conTerceros: false, noConformidad: null },
+      { victimas: undefined, marcas: undefined, noAplica: undefined },
+    ];
+    for (const cambios of equivalentes) {
+      const pedido = { alta: aviso(cambios), transcurridoMs: 0 };
+      expect(await compararVerificacion(pedido, { alta: aviso() }), JSON.stringify(cambios)).toEqual(ENCONTRADA);
+    }
+  });
+
+  it("REQ-SUC-001: si cambia un dato del alta, ninguna de las dos la encuentra", async () => {
+    const distintos: Record<string, unknown>[] = [
+      { ramal: "c14" },
+      { km: 138.421 },
+      { horaSuceso: "2027-04-10T08:16:00-03:00" },
+      { horaConocimiento: "2027-04-10T08:21:00-03:00" },
+      { victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 1 } },
+      { interrumpe: true },
+      { marcas: { incendio: false, derrame: true, danoAmbiental: false } },
+      { conTerceros: true },
+      { afectaViaPrincipal: null },
+      { tren: "Tren 2046" },
+      { locomotora: null },
+      { conductor: { nombre: "Otro Nombre" } },
+      { jefeTren: null },
+      { magnitud: { vagones: [], detalle: "Un vagón" } },
+      { danosViaM: 1 },
+      { otrosDatos: null },
+      { noAplica: [{ dato: "clima", fundamento: "Túnel" }] },
+    ];
+    for (const cambios of distintos) {
+      const pedido = { alta: aviso(cambios), transcurridoMs: 0 };
+      expect(await compararVerificacion(pedido, { alta: aviso() }), JSON.stringify(cambios)).toEqual(NO_ESTA);
+    }
+  });
+
+  it("REQ-SUC-001: solo cuenta un alta registrada desde el primer envío, con el mismo margen de dos minutos", async () => {
+    const alta = aviso();
+    const conTranscurrido = (transcurridoMs: number) =>
+      compararVerificacion({ alta, transcurridoMs }, { alta, hace: 10 * MINUTO });
+    expect(await conTranscurrido(MINUTO)).toEqual(NO_ESTA);
+    expect(await conTranscurrido(7 * MINUTO)).toEqual(NO_ESTA);
+    expect(await conTranscurrido(9 * MINUTO)).toEqual(ENCONTRADA);
+  });
+
+  it("REQ-SUC-001: un cuerpo que el alta rechazaría con 422 no pudo registrarse: las dos devuelven la lista vacía", async () => {
+    for (const cambios of [
+      { horaConocimiento: "2027-04-10T08:00:00-03:00" },
+      { noAplica: [{ dato: "tren", fundamento: "   " }] },
+    ]) {
+      expect(await compararVerificacion({ alta: aviso(cambios), transcurridoMs: 0 })).toEqual(NO_ESTA);
+    }
+  });
+
+  it.each([
+    ["sin el alta", { transcurridoMs: 0 }],
+    ["sin el transcurrido", { alta: aviso() }],
+    ["con un transcurrido negativo", { alta: aviso(), transcurridoMs: -1 }],
+    ["con un transcurrido con decimales", { alta: aviso(), transcurridoMs: 1.5 }],
+    ["con un transcurrido de más de 24 h", { alta: aviso(), transcurridoMs: UN_DIA + 1 }],
+    ["sin el ramal del alta", { alta: aviso({ ramal: undefined }), transcurridoMs: 0 }],
+    ["con el ramal en null", { alta: aviso({ ramal: null }), transcurridoMs: 0 }],
+    ["con el km en texto que no es número", { alta: aviso({ km: "doce" }), transcurridoMs: 0 }],
+    ["con el km negativo", { alta: aviso({ km: -0.5 }), transcurridoMs: 0 }],
+    ["con un km que no entra en su columna", { alta: aviso({ km: 1e7 }), transcurridoMs: 0 }],
+    ["con una hora que no es una fecha", { alta: aviso({ horaSuceso: "ayer a la tarde" }), transcurridoMs: 0 }],
+    ["sin la hora de conocimiento", { alta: aviso({ horaConocimiento: undefined }), transcurridoMs: 0 }],
+    [
+      "con más víctimas de las que entran",
+      {
+        alta: aviso({ victimas: { fatales: 3e9, heridosGraves: 0, heridosLeves: 0 } }),
+        transcurridoMs: 0,
+      },
+    ],
+    ["con más metros de vía de los que entran", { alta: aviso({ danosViaM: 1e9 }), transcurridoMs: 0 }],
+    ["con una clase desconocida", { alta: aviso({ clase: "otra" }), transcurridoMs: 0 }],
+  ])("REQ-SUC-001: la verificación %s la rechazan las dos con el mismo 400", async (_caso, pedido) => {
+    expect(await compararVerificacion(pedido)).toMatchObject({ estado: 400, titulo: "Solicitud inválida" });
+  });
+
+  it("REQ-SUC-001: la verificación convierte los tipos y descarta lo no declarado igual que la real", async () => {
+    const pedido = { alta: aviso({ km: "138.42", empresaId: "otra" }), transcurridoMs: "0", otra: 1 };
+    expect(await compararVerificacion(pedido, { alta: aviso() })).toEqual(ENCONTRADA);
+  });
+
+  it("REQ-SUC-001: sin el permiso de alta (la CNRT) las dos responden 403, antes de mirar el cuerpo", async () => {
+    const cnrt: Usuario = { ...CONCESIONARIO, id: "u-cnrt", roles: ["cnrt"] };
+    expect(await compararVerificacion({}, { usuario: cnrt })).toMatchObject({ estado: 403 });
   });
 });

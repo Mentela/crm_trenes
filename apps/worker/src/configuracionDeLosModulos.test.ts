@@ -7,6 +7,7 @@ const PRODUCCION = {
   CONCESION_EMPRESA: "concesionaria",
   CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
   CONCESION_FIN: "2077-02-28",
+  CONCESION_FIRMA_DEL_CONTRATO: "2026-11-01",
 };
 
 function errorDe(entorno: Record<string, string | undefined>): ErrorDeConfiguracion {
@@ -26,6 +27,7 @@ describe("configuración de los módulos que registra el worker", () => {
       tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"),
       finDeConcesion: "2077-02-28",
       lineas: ["belgrano", "san-martin", "urquiza"],
+      firmaDelContrato: "2026-11-01",
     });
   });
 
@@ -37,12 +39,14 @@ describe("configuración de los módulos que registra el worker", () => {
         CONCESION_TOMA_DE_POSESION: "2027-06-15T08:30:00-03:00",
         CONCESION_FIN: "2077-06-14",
         CONCESION_LINEAS: "belgrano, urquiza",
+        CONCESION_FIRMA_DEL_CONTRATO: "2027-02-15",
       }).concesion,
     ).toEqual({
       empresa: "trenes-argentinos-cargas",
       tomaDePosesion: new Date("2027-06-15T11:30:00Z"),
       finDeConcesion: "2077-06-14",
       lineas: ["belgrano", "urquiza"],
+      firmaDelContrato: "2027-02-15",
     });
   });
 
@@ -51,6 +55,7 @@ describe("configuración de los módulos que registra el worker", () => {
       "CONCESION_EMPRESA: obligatoria en producción",
       "CONCESION_TOMA_DE_POSESION: obligatoria en producción",
       "CONCESION_FIN: obligatoria en producción",
+      "CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción",
     ]);
   });
 
@@ -74,5 +79,44 @@ describe("configuración de los módulos que registra el worker", () => {
     expect(errorDe({ CONCESION_LINEAS: " , " }).problemas).toEqual([
       "CONCESION_LINEAS: códigos de línea separados por coma (belgrano,san-martin,urquiza)",
     ]);
+  });
+
+  it("REQ-BIE-003: en producción, sin la firma del contrato, la configuración no se lee y la nombra", () => {
+    const { CONCESION_FIRMA_DEL_CONTRATO: _, ...sinFirma } = PRODUCCION;
+    expect(errorDe(sinFirma).problemas).toEqual(["CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción"]);
+    expect(errorDe({ ...PRODUCCION, CONCESION_FIRMA_DEL_CONTRATO: "" }).problemas).toEqual([
+      "CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción",
+    ]);
+  });
+
+  it("REQ-BIE-003: la firma del contrato tiene que ser una fecha civil AAAA-MM-DD", () => {
+    for (const firma of ["2027-02-30", "2027-2-1", "01/02/2027", "2027-02-01T00:00:00-03:00"]) {
+      expect(errorDe({ ...PRODUCCION, CONCESION_FIRMA_DEL_CONTRATO: firma }).problemas, firma).toEqual([
+        "CONCESION_FIRMA_DEL_CONTRATO: tiene que ser una fecha AAAA-MM-DD",
+      ]);
+    }
+  });
+
+  it("REQ-BIE-003: la firma del contrato no puede ser posterior a la toma de posesión (contrato 5.2.1)", () => {
+    expect(errorDe({ ...PRODUCCION, CONCESION_FIRMA_DEL_CONTRATO: "2027-03-02" }).problemas).toEqual([
+      "CONCESION_FIRMA_DEL_CONTRATO: no puede ser posterior a la toma de posesión",
+    ]);
+    // Anterior o igual: el mismo día de la TdP (la fecha en su zona) vale.
+    expect(
+      leerConfiguracionDeLosModulos({ ...PRODUCCION, CONCESION_FIRMA_DEL_CONTRATO: "2027-03-01" }).concesion
+        .firmaDelContrato,
+    ).toBe("2027-03-01");
+  });
+
+  it("REQ-BIE-003: fuera de producción, la firma de desarrollo queda 120 días antes de la TdP", () => {
+    const { firmaDelContrato, tomaDePosesion } = leerConfiguracionDeLosModulos({}).concesion;
+    const dias = (Date.parse("2027-03-01") - Date.parse(firmaDelContrato)) / 86_400_000;
+    expect(dias).toBe(120);
+    expect(tomaDePosesion).toEqual(new Date("2027-03-01T00:00:00-03:00"));
+    // Si en desarrollo se cambia solo la TdP, la firma de desarrollo la acompaña (el día de la TdP en su zona).
+    expect(
+      leerConfiguracionDeLosModulos({ CONCESION_TOMA_DE_POSESION: "2024-12-31T22:00:00-03:00" }).concesion
+        .firmaDelContrato,
+    ).toBe("2024-09-02");
   });
 });

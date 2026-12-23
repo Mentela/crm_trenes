@@ -44,7 +44,10 @@ export type EntradaDeObservacion = {
  * sube no se borra, así que una observación no puede llenarlo.
  */
 export const MAXIMO_DE_FOTOS = 50;
-/** Tope de fotos por pedido (T1-135): el contenido viaja en el cuerpo, acotado además por su tamaño. */
+/**
+ * Tope de fotos por pedido (T1-135): el contenido viaja en el cuerpo, acotado además por su tamaño. El tope por usuario y
+ * por ventana, entre pedidos, es `LIMITE_DE_CARGAS_DE_FOTOS` (`limiteDeCargasDeFotos.ts`, T1-273).
+ */
 export const MAXIMO_DE_FOTOS_POR_PEDIDO = 10;
 /**
  * Tope de observaciones de un bien si el módulo no recibe `maximoDeObservacionesPorBien` (T1-204). Contrato 6.3.5: la

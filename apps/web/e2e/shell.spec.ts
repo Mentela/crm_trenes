@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { sinAnimaciones } from "./animaciones.ts";
 import { conSesionIniciada } from "./oidc-falso.ts";
 
 // Smoke de la shell a 375 y 1280 px (proyectos de playwright.config.ts) con axe en WCAG 2.2 AA (ADR 0005).
@@ -137,6 +138,8 @@ test("el sistema de diseño muestra los componentes base con sus estados, en tem
   await temaOscuro.click();
   await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
   await expect(temaOscuro).toHaveAttribute("aria-checked", "true");
+  // El tema nuevo pasa los colores con una transición: axe mide recién al terminar.
+  await sinAnimaciones(page.locator("html"));
   await sinViolacionesDeAxe(page);
 
   await page.reload();

@@ -8,6 +8,8 @@ import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import {
+  type AltaPorVerificar,
+  buscarAltaPropia,
   type CambiosDeCapacitacion,
   type CambiosDePersonal,
   type CambiosDeSimulacro,
@@ -99,8 +101,11 @@ import {
   versionDelPre,
 } from "./esquemas.ts";
 import {
+  altaPorVerificar,
+  altasPropias,
   cambiosDeSuceso,
   erroresDeEscrituraDeSucesos,
+  erroresDeLaVerificacion,
   erroresDeLecturaDeSucesos,
   filtroDeSucesos,
   nuevoSuceso,
@@ -173,6 +178,28 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       (request) => listarSucesos(dependencias, usuarioDe(request), request.query),
     );
 
+    // Una consulta que no cambia datos pero se pide con POST: lleva el cuerpo entero del alta que se envió.
+    app.post<{ Body: AltaPorVerificar }>(
+      `${SUCESOS}/altas-propias/verificacion`,
+      {
+        config: { permiso: escribirSucesos },
+        schema: {
+          summary: "Verifica si un alta propia que no se pudo confirmar quedó registrada (T1-327)",
+          description:
+            "Para la pantalla del aviso nuevo, cuando el alta falló sin respuesta (5xx o sin red): antes de reenviarla, " +
+            "busca los sucesos que registró el mismo usuario, en su empresa y su alcance de alta, con todo el " +
+            "contenido que guarda el alta (normalizado como al guardarlo: el km a la milésima) y registrados desde el " +
+            "primer envío (`transcurridoMs`, hasta 24 h, más un margen de 2 minutos, con el reloj de la base); el más " +
+            "reciente primero. No cambia datos. Nunca devuelve el alta de otro usuario, de otra empresa ni de un " +
+            "ramal fuera del alcance.",
+          tags: TAGS_DEL_SUCESO,
+          body: altaPorVerificar,
+          response: { 200: altasPropias, ...erroresDeLaVerificacion },
+        },
+      },
+      (request) => buscarAltaPropia(dependencias, usuarioDe(request), request.body),
+    );
+
     app.post<{ Body: DatosDeSuceso }>(
       SUCESOS,
       {
@@ -201,6 +228,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerSucesos },
         schema: {
           summary: "Un suceso, con sus relojes",
+          description:
+            "Cada reloj con su vencimiento, su cumplimiento comprobado y su descarte. El del hecho relevante trae " +
+            "`aValidarEn` cuando un envío retroactivo con constancia declara una hora en plazo y el registro llegó " +
+            "vencido: queda a validar por otro usuario, ni cumplido ni vencido (contrato 24.3.1).",
           tags: TAGS_DEL_SUCESO,
           params: parametroId,
           response: { 200: sucesoConRelojes, ...erroresDeLecturaDeSucesos },

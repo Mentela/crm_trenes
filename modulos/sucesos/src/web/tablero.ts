@@ -5,11 +5,11 @@
 // arrastra `@crm/nucleo`; `tablero.test.ts` verifica que coincidan.
 import type { TonoInsignia } from "@crm/ui";
 import { textoDeReloj } from "./detalle.ts";
-import { horaLocalOficial, RUTA_DE_SUCESOS } from "./modelo.ts";
+import { formatearKm, horaLocalOficial, RUTA_DE_SUCESOS } from "./modelo.ts";
 
 // --- Lo que devuelven las rutas ---------------------------------------------------------------------------------
 
-export type EstadoDelReloj = "en_curso" | "por_vencer" | "vencido" | "cumplido" | "cumplido_tarde";
+export type EstadoDelReloj = "en_curso" | "por_vencer" | "vencido" | "cumplido" | "cumplido_tarde" | "a_validar";
 
 export type EscenarioDePeaje = {
   id: string;
@@ -41,6 +41,11 @@ export type RelojDelTablero = {
   avisoDesde: string;
   cumplidoEn: string | null;
   estado: EstadoDelReloj;
+  /**
+   * T1-172 (contrato 24.3.1): la hora declarada de un envío retroactivo con constancia, a validar por otro usuario. Con
+   * ella el reloj está «a validar», ni cumplido ni vencido. Opcional: una API anterior no la manda.
+   */
+  aValidarEn?: string | null;
   exposicion: ExposicionDelReloj | null;
 };
 
@@ -83,7 +88,9 @@ export type IndicadoresDelPeriodo = {
 /** Lo que usa la pantalla de `GET /api/sucesos/:id/recurrencia` (REQ-SUC-035; SO-PE-001 V.2.1 y V.3.3.7). */
 export type RecurrenciaDelSuceso = {
   recurrente: boolean;
-  kilometro: number;
+  km: number;
+  /** El «mismo km»: la distancia máxima, en el mismo ramal, desde `km`. */
+  toleranciaKm: number;
   pasoANivel: { denominacion: string } | null;
   antecedentes: { id: string }[];
 };
@@ -96,13 +103,18 @@ export type RecurrenciaDelSuceso = {
  */
 export const ESTADOS_DE_RELOJ: Record<
   EstadoDelReloj,
-  { texto: string; tono: TonoInsignia; icono: "reloj" | "reloj-de-arena" | "alerta" | "cumplido" | "atraso" }
+  {
+    texto: string;
+    tono: TonoInsignia;
+    icono: "reloj" | "reloj-de-arena" | "alerta" | "cumplido" | "atraso" | "a-validar";
+  }
 > = {
   en_curso: { texto: "En curso", tono: "info", icono: "reloj" },
   por_vencer: { texto: "Por vencer", tono: "atencion", icono: "reloj-de-arena" },
   vencido: { texto: "Vencido", tono: "alerta", icono: "alerta" },
   cumplido: { texto: "Cumplido", tono: "exito", icono: "cumplido" },
   cumplido_tarde: { texto: "Cumplido tarde", tono: "alerta", icono: "atraso" },
+  a_validar: { texto: "A validar", tono: "neutro", icono: "a-validar" },
 };
 
 /**
@@ -110,22 +122,25 @@ export const ESTADOS_DE_RELOJ: Record<
  * pantalla lo actualiza sola mientras corre la hora, sin volver a pedir el tablero.
  */
 export function estadoDelReloj(
-  r: Pick<RelojDelTablero, "vence" | "avisoDesde" | "cumplidoEn">,
+  r: Pick<RelojDelTablero, "vence" | "avisoDesde" | "cumplidoEn" | "aValidarEn">,
   ahora: Date,
 ): EstadoDelReloj {
+  // Contrato 24.3.1: la hora declarada sin validar no es cumplido ni vencido (T1-172); no corre con la hora.
+  if (r.aValidarEn) return "a_validar";
   const vence = Date.parse(r.vence);
   if (r.cumplidoEn) return Date.parse(r.cumplidoEn) <= vence ? "cumplido" : "cumplido_tarde";
   if (ahora.getTime() > vence) return "vencido";
   return ahora.getTime() >= Date.parse(r.avisoDesde) ? "por_vencer" : "en_curso";
 }
 
-/** Lo más comprometido primero (DESIGN.md): vencido, por vencer, en curso, cumplido tarde y cumplido. */
+/** Lo más comprometido primero (DESIGN.md): vencido, por vencer, en curso, cumplido tarde, a validar y cumplido. */
 const PRIORIDAD: Record<EstadoDelReloj, number> = {
   vencido: 0,
   por_vencer: 1,
   en_curso: 2,
   cumplido_tarde: 3,
-  cumplido: 4,
+  a_validar: 4,
+  cumplido: 5,
 };
 
 export type RelojEvaluado = RelojDelTablero & { norma: string };
@@ -214,6 +229,8 @@ export function textoDeExposicion(e: ExposicionDelReloj): string {
 export function textoDeRecurrencia(r: RecurrenciaDelSuceso): string | null {
   if (!r.recurrente) return null;
   const n = r.antecedentes.length;
-  const donde = r.pasoANivel ? r.pasoANivel.denominacion : `el km ${r.kilometro}`;
-  return `Recurrente: ${n} ${n === 1 ? "antecedente" : "antecedentes"} en 12 meses en ${donde}`;
+  const donde = r.pasoANivel
+    ? `en ${r.pasoANivel.denominacion}`
+    : `a ${Math.round(r.toleranciaKm * 1000)} m o menos del km ${formatearKm(r.km)}`;
+  return `Recurrente: ${n} ${n === 1 ? "antecedente" : "antecedentes"} en 12 meses ${donde}`;
 }

@@ -17,6 +17,10 @@
 // (`modulos/sucesos/src/http/esquemasDeDatosReservados.ts`) y `validarLectura` la aplica con las mismas opciones, así
 // un `motivo` numérico se convierte en texto, uno de más de 2000 caracteres da 400 y una propiedad extra se descarta,
 // como en la real (T1-245). El mismo test lo compara con el esquema que registra la ruta real.
+//
+// Y para la verificación del alta propia que no se pudo confirmar (`POST /sucesos/altas-propias/verificacion`, T1-327):
+// `ESQUEMA_DE_LA_VERIFICACION` es la réplica de `altaPorVerificar`, armada como en el módulo con las propiedades del
+// alta (los mismos topes), y `validarVerificacion` la aplica (T1-366).
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { ErrorDeCampo } from "./once-datos-de-prueba.ts";
 
@@ -59,9 +63,9 @@ const victimas = {
   additionalProperties: false,
   description: "Cantidades, nunca identidades (SO-001 III.1.3)",
   properties: {
-    fatales: { type: "integer", minimum: 0 },
-    heridosGraves: { type: "integer", minimum: 0 },
-    heridosLeves: { type: "integer", minimum: 0 },
+    fatales: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+    heridosGraves: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+    heridosLeves: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
   },
 } as const;
 
@@ -131,7 +135,7 @@ export const ESQUEMA_DEL_ALTA = {
   properties: {
     linea: codigo,
     ramal: { type: ["string", "null"], pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 },
-    km: { type: ["number", "null"] },
+    km: { type: ["number", "null"], maximum: 999_999.999 },
     horaSuceso: { ...instante, type: ["string", "null"] },
     horaConocimiento: { ...instante, type: ["string", "null"], description: "Cuándo lo supo el centro de control" },
     clase: { type: "string", enum: ["accidente", "incidente"] },
@@ -151,11 +155,45 @@ export const ESQUEMA_DEL_ALTA = {
     origen: textoONulo(200),
     destino: textoONulo(200),
     magnitud,
-    danosViaM: { type: ["number", "null"], minimum: 0, description: "Metros de vía dañada (dato 8)" },
+    danosViaM: {
+      type: ["number", "null"],
+      minimum: 0,
+      maximum: 99_999_999.9,
+      description: "Metros de vía dañada (dato 8)",
+    },
     clima: textoONulo(200),
     accesoVehicular: booleanoONulo,
     otrosDatos: textoONulo(4000),
     noAplica,
+  },
+} as const;
+
+/**
+ * Réplica de `altaPorVerificar` (`modulos/sucesos/src/http/esquemasDeSucesos.ts`): el alta que se envió, con el lugar y
+ * las horas obligatorios, y los milisegundos desde su primer envío.
+ */
+export const ESQUEMA_DE_LA_VERIFICACION = {
+  type: "object",
+  additionalProperties: false,
+  required: ["alta", "transcurridoMs"],
+  properties: {
+    alta: {
+      ...ESQUEMA_DEL_ALTA,
+      required: [...ESQUEMA_DEL_ALTA.required, "ramal", "km", "horaSuceso", "horaConocimiento"],
+      properties: {
+        ...ESQUEMA_DEL_ALTA.properties,
+        ramal: codigo,
+        km: { type: "number", minimum: 0, maximum: 999_999.999 },
+        horaSuceso: { ...instante, format: "date-time" },
+        horaConocimiento: { ...instante, format: "date-time" },
+      },
+    },
+    transcurridoMs: {
+      type: "integer",
+      minimum: 0,
+      maximum: 24 * 60 * 60_000,
+      description: "Milisegundos desde el primer envío de esta alta (`performance.now()` de la pantalla), hasta 24 h",
+    },
   },
 } as const;
 
@@ -187,6 +225,9 @@ export type AltaValidada = { cuerpo: unknown } | { errores: ErrorDeCampo[] };
 
 /** Lo mismo para la lectura de los datos reservados. */
 export type LecturaValidada = { cuerpo: { motivo: string } } | { errores: ErrorDeCampo[] };
+
+/** Lo mismo para la verificación del alta propia. */
+export type VerificacionValidada = { cuerpo: { alta: unknown; transcurridoMs: number } } | { errores: ErrorDeCampo[] };
 
 /** Un Fastify con sus opciones por omisión y una sola ruta que valida con el esquema y devuelve el cuerpo validado. */
 async function crearValidador(esquema: object): Promise<FastifyInstance> {
@@ -234,4 +275,9 @@ export function validarAlta(cuerpo: unknown): Promise<AltaValidada> {
 /** Valida el pedido de lectura de los datos reservados como la ruta real (`pedidoDeLectura`). */
 export function validarLectura(cuerpo: unknown): Promise<LecturaValidada> {
   return validar(ESQUEMA_DE_LA_LECTURA, "de la lectura", cuerpo) as Promise<LecturaValidada>;
+}
+
+/** Valida el pedido de verificación del alta propia como la ruta real (`altaPorVerificar`). */
+export function validarVerificacion(cuerpo: unknown): Promise<VerificacionValidada> {
+  return validar(ESQUEMA_DE_LA_VERIFICACION, "de la verificación", cuerpo) as Promise<VerificacionValidada>;
 }

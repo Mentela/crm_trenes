@@ -31,11 +31,18 @@ export type Puertos = {
   /** La base única, tipada con las tablas del módulo que la pide (todas comparten el pool de la API). */
   db<Tablas>(): Kysely<Tablas>;
   /**
-   * Almacén con bloqueo de objetos (`@crm/archivos`), uno solo para toda la API: las evidencias de ambiente, las
-   * constancias de tráfico y las actas de conformidad de las correcciones del informe inicial de red ferroviaria, con
-   * sus constancias de envío (contrato 6.1.4 a 6.1.6; ADR 0017, A + D).
+   * Almacén con bloqueo de objetos (`@crm/archivos`), uno solo para toda la API: las evidencias de ambiente y de
+   * sucesos (técnico 8.3.4), las fotos y los PDF de bienes (contrato 6.3.5), las constancias de tráfico y las actas de
+   * conformidad de las correcciones del informe inicial de red ferroviaria, con sus constancias de envío (contrato
+   * 6.1.4 a 6.1.6; ADR 0017, A + D).
    */
   almacen: Almacen;
+  /**
+   * Bytes de un archivo que acepta el almacén: `configuracion.archivos.tamanoMaximo` (`ARCHIVOS_TAMANO_MAXIMO_MB`), la
+   * misma configuración del único `crearAlmacen`. El puerto `Almacen` no lo expone; con esto, el `bodyLimit` de las
+   * rutas de bienes y sucesos que suben archivos coincide con lo que acepta `subir` (T1-129, T1-135, T1-136).
+   */
+  tamanoMaximoDeArchivo: number;
   /**
    * Almacén de exportaciones (ADR 0015): el de `@crm/archivos` con la forma del puerto del módulo de exportación. Solo
    * para la descarga de la exportación completa: el almacén común nunca firma una clave `exportaciones/*`.
@@ -62,20 +69,26 @@ export const modulos: readonly ModuloDeLaApi[] = [
     prefijo: "/red",
     // Las actas de conformidad de las correcciones del informe inicial y sus constancias de envío van al almacén
     // común (REQ-RED-023; contrato 6.1.4 a 6.1.6): sin él, cargar una conformidad responde 503
-    // `almacen-no-configurado`. El tamaño máximo queda en el predeterminado del módulo hasta que `Puertos` lo tenga
-    // (T1-136) y `DependenciasDeRedFerroviaria` lo reciba.
+    // `almacen-no-configurado`. El tamaño máximo queda en el predeterminado del módulo: `Puertos` ya lo tiene (T1-136),
+    // pero `DependenciasDeRedFerroviaria` todavía no lo recibe.
     plugin: ({ db, almacen, concesionDeLaRed }) =>
       crearPluginDeRedFerroviaria({ db: db(), almacen, ...concesionDeLaRed }),
   },
   {
     nombre: "sucesos",
     prefijo: "/sucesos",
-    plugin: ({ db, concesion, consultasDeRed }) => crearPluginDeSucesos({ db: db(), concesion, consultasDeRed }),
+    // Las evidencias van al almacén común (REQ-SUC-010; técnico 8.3.4): sin él, cargarlas responde 503
+    // `almacen-no-configurado`. El tamaño máximo acota el cuerpo de las rutas que las cargan (T1-129).
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, concesion, consultasDeRed }) =>
+      crearPluginDeSucesos({ db: db(), almacen, tamanoMaximoDeArchivo, concesion, consultasDeRed }),
   },
   {
     nombre: "bienes",
     prefijo: "/bienes",
-    plugin: ({ db, consultasDeRed }) => crearPluginDeBienes({ db: db(), consultasDeRed }),
+    // Las fotos de las observaciones (REQ-BIE-005; contrato 6.3.5) y los PDF de las actas del módulo van al almacén
+    // común, con el mismo tamaño máximo que acepta `subir` (T1-135): sin él, cargarlos responde 503.
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed }) =>
+      crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed }),
   },
   {
     nombre: "ambiente",

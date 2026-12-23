@@ -38,7 +38,6 @@ import {
   type ActaDelInventario,
   type Comprobacion,
   type ComunicacionDeLaHuella,
-  candadoDelActa,
   type FilaContraElCongelamiento,
   leerArchivos,
   pruebaDelInventario,
@@ -52,6 +51,7 @@ import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
 import { candadoDelInforme } from "./observaciones.ts";
+import { contarVerificacion } from "./topeDeVerificacion.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
 export type BienDelInventarioInicial = BienDelInformeCerrado & {
@@ -411,63 +411,95 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  * de la auditoría, T1-187) con las filas, en las dos direcciones (T1-216). Reescribir, borrar o desenganchar una fila
  * (aun saltando los triggers) da `integro: false`. Dice qué comprobó y contra qué, sin afirmar quién firmó.
  * Deja el resultado en la auditoría.
+ *
+ * T1-294, en este orden:
+ * 1. Autoriza (contrato 7.2.10.2): carga el inventario y llama `exigir` antes de contar, de auditar y de leer el
+ *    almacén o el historial. Uno de otra empresa y uno que no existe dan el mismo 404, sin contar ni dejar registro.
+ * 2. Cuenta para el tope por usuario e inventario (`contarVerificacion`): pasado, 429 sin leer nada más.
+ * 3. Lee los PDF del almacén, sin ninguna transacción abierta.
+ * 4. Lee las filas y los registros en una transacción `repeatable read`, sin `candadoDelActa`: una sola foto de la base,
+ *    en la que una carga del acta o una comunicación en curso se ve entera o no se ve (su fila y su registro se
+ *    escriben en la misma transacción). Así la verificación, que recorre la cadena con `comprobarRegistro`, no frena
+ *    la carga del acta ni la comunicación de la huella mientras lee.
+ * 5. Deja el registro `verificar` en una transacción aparte, después de leer: `auditar` toma la cabeza global de la
+ *    cadena con `select … for update`, y en `repeatable read` eso falla (40001) si otra escritura auditada la movió
+ *    después de la foto, cosa que pasa en cuanto hay otra escritura en curso. La transacción aparte es corta: lo único
+ *    que espera es esa cabeza, como cualquier escritura auditada.
  */
 export async function verificarInventarioInicial(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   id: string,
 ): Promise<VerificacionDelInventarioInicial> {
+  const autorizado = await inventarioAutorizado(deps.db, usuario, id);
+  await contarVerificacion(deps, usuario, id);
   // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
-  const archivos = await leerArchivos(deps, await inventarioAutorizado(deps.db, usuario, id));
-  return enTransaccion(deps.db, async (trx) => {
-    // Con el candado del acta, ninguna carga ni comunicación queda a medias entre leer las filas y los registros.
-    await candadoDelActa(trx, id);
-    const inventario = await inventarioAutorizado(trx, usuario, id);
-    const huellaRecalculada = huellaDeContenido(inventario.contenido);
-    const prueba = await pruebaDelInventario(
-      trx,
-      {
-        id,
-        empresaId: inventario.empresaId,
-        registro: inventario.registro,
+  const archivos = await leerArchivos(deps, autorizado);
+  const resultado = await deps.db
+    .transaction()
+    .setIsolationLevel("repeatable read")
+    .execute(async (trx) => {
+      const inventario = await inventarioAutorizado(trx, usuario, id);
+      // Un acta o una comunicación confirmada entre la lectura de los PDF y la foto: su PDF se lee ahora (pasa poco).
+      for (const [clave, problema] of await leerArchivos(deps, sinLeer(inventario, archivos))) {
+        archivos.set(clave, problema);
+      }
+      const huellaRecalculada = huellaDeContenido(inventario.contenido);
+      const prueba = await pruebaDelInventario(
+        trx,
+        {
+          id,
+          empresaId: inventario.empresaId,
+          registro: inventario.registro,
+          huellaRecalculada,
+          fila: filaContraElCongelamiento(inventario),
+        },
+        inventario,
+        archivos,
+      );
+      const guardada = inventario.huella === huellaRecalculada;
+      const comprobaciones: Comprobacion[] = [
+        {
+          comprobado: "contenido",
+          contra: "huella-guardada",
+          coincide: guardada,
+          detalle: guardada
+            ? "La huella recalculada del contenido es la guardada en el inventario"
+            : "El contenido ya no da la huella guardada en el inventario",
+        },
+        ...prueba.comprobaciones,
+      ];
+      return {
+        inventarioId: id,
+        huella: inventario.huella,
         huellaRecalculada,
-        fila: filaContraElCongelamiento(inventario),
-      },
-      inventario,
-      archivos,
-    );
-    const guardada = inventario.huella === huellaRecalculada;
-    const comprobaciones: Comprobacion[] = [
-      {
-        comprobado: "contenido",
-        contra: "huella-guardada",
-        coincide: guardada,
-        detalle: guardada
-          ? "La huella recalculada del contenido es la guardada en el inventario"
-          : "El contenido ya no da la huella guardada en el inventario",
-      },
-      ...prueba.comprobaciones,
-    ];
-    const resultado: VerificacionDelInventarioInicial = {
-      inventarioId: id,
-      huella: inventario.huella,
-      huellaRecalculada,
-      integro: comprobaciones.every((c) => c.coincide),
-      comprobaciones,
-      actaCargada: prueba.actaCargada,
-      comunicadaA: prueba.comunicadaA,
-      faltaComunicarA: prueba.faltaComunicarA,
-      autoria: AUTORIA_DEL_ACTA,
-    };
-    await auditar<TablasDeBienes>(trx, {
+        integro: comprobaciones.every((c) => c.coincide),
+        comprobaciones,
+        actaCargada: prueba.actaCargada,
+        comunicadaA: prueba.comunicadaA,
+        faltaComunicarA: prueba.faltaComunicarA,
+        autoria: AUTORIA_DEL_ACTA,
+      } satisfies VerificacionDelInventarioInicial;
+    });
+  await enTransaccion(deps.db, (trx) =>
+    auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
       despues: resultado,
-    });
-    return resultado;
-  });
+    }),
+  );
+  return resultado;
 }
+
+/** El acta y las comunicaciones de la foto cuyos PDF no se leyeron antes de abrirla. */
+const sinLeer = (
+  pruebas: { acta: ActaDelInventario | null; comunicaciones: ComunicacionDeLaHuella[] },
+  leidos: Map<string, string | null>,
+) => ({
+  acta: pruebas.acta && !leidos.has(pruebas.acta.archivo.clave) ? pruebas.acta : null,
+  comunicaciones: pruebas.comunicaciones.filter((c) => !leidos.has(c.constanciaDeEnvio.clave)),
+});
 
 /** Los inventarios iniciales que el usuario puede ver (alcance filtrado en SQL), sin su contenido; paginados por id. */
 export async function listarInventariosIniciales(
@@ -511,6 +543,24 @@ export const lineaDeBaseEnSql = (bienId: RawBuilder<unknown>, empresa: RawBuilde
     and i.contenido -> 'bienes' @> jsonb_build_array(jsonb_build_object('bienId', ${bienId}))
   order by i.fecha_del_acta, i.id
   limit 1)`;
+
+/**
+ * La fecha (AAAA-MM-DD) del Acta de TdP de una línea de una empresa: la del inventario inicial congelado de esa línea,
+ * esté o no un bien dado en su contenido (T1-318); `null` si la línea todavía no tiene uno. Usa el índice
+ * `inventarios_iniciales_por_linea` y desempata como `lineaDeBaseEnSql` (por `fecha_del_acta` e `id`).
+ */
+export async function fechaDeLaTdpDeLaLinea(db: Db | Trx, empresa: string, linea: string): Promise<string | null> {
+  const fila = await db
+    .selectFrom("bienes.inventarios_iniciales")
+    .select(sql<string>`fecha_del_acta::text`.as("fecha"))
+    .where("empresa_id", "=", empresa)
+    .where("linea", "=", linea)
+    .orderBy("fecha_del_acta")
+    .orderBy("id")
+    .limit(1)
+    .executeTakeFirst();
+  return fila?.fecha ?? null;
+}
 
 /**
  * Subconsulta (jsonb) con el estado de un bien al terminar una fecha (hora argentina): el de la versión del maestro

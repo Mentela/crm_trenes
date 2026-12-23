@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { sinAnimaciones } from "./animaciones.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // Menú de comandos ⌘K y hoja de atajos (T0-34, docs/diseno/layout-panel.md §3): abre con Ctrl+K o con «Buscar…»,
@@ -34,14 +35,27 @@ async function activa(page: Page) {
   return page.locator(`[id="${id}"]`);
 }
 
+/**
+ * Abre la dirección y espera la pantalla: el atajo lo escucha el shell y la visita se recuerda al montarse, después de
+ * que `goto` termina con el documento. Sin esperar, en una máquina cargada el Ctrl+K se pierde.
+ */
+async function abrir(page: Page, ruta: string) {
+  await page.goto(ruta);
+  await pantallaLista(page);
+}
+async function pantallaLista(page: Page) {
+  await expect(disparador(page)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
 /** Los grupos visibles, por su nombre. */
 const grupos = (page: Page) => lista(page).getByRole("group");
 
 test("Ctrl+K abre el menú desde la página, Esc lo cierra y el foco vuelve a donde estaba", async ({ page }) => {
   // Un módulo todavía sin pantallas (ERP, etapa 4): sucesos ya monta las suyas (T1-65).
   await ingresarComo(page);
-  await page.goto("/");
-  await page.goto("/modulos/erp");
+  await abrir(page, "/");
+  await abrir(page, "/modulos/erp");
   const enlace = page.getByRole("main").getByRole("link", { name: "Ver el panorama" });
   await enlace.focus();
 
@@ -87,7 +101,7 @@ test("Ctrl+K abre el menú desde la página, Esc lo cierra y el foco vuelve a do
 
 test("«trafico» encuentra «Tráfico» y Enter va; «SUC» encuentra Sucesos; flechas y ratón eligen", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/");
+  await abrir(page, "/");
   await disparador(page).click();
   await expect(buscador(page)).toBeFocused();
 
@@ -131,7 +145,7 @@ test("«trafico» encuentra «Tráfico» y Enter va; «SUC» encuentra Sucesos; 
 
 test("sin resultados lo dice con lo buscado y sugiere qué probar", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/");
+  await abrir(page, "/");
   await page.keyboard.press("Control+k");
   await buscador(page).fill("roca");
   await expect(lista(page)).toHaveCount(0);
@@ -148,21 +162,22 @@ test("Recientes recuerda los últimos destinos, sin el de la pantalla, también 
   // Desde T1-63 /modulos/red es la tira del ramal, que se carga recién al visitarla: la visita cuenta cuando la página
   // llegó (antes, la ficha genérica del módulo estaba lista al terminar de cargar el documento).
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tira del ramal");
-  await page.goto("/modulos/trafico");
-  await page.goto("/");
+  await abrir(page, "/modulos/trafico");
+  await abrir(page, "/");
   await page.keyboard.press("Control+k");
   const recientes = lista(page).getByRole("group", { name: "Recientes" });
   await expect(recientes.getByRole("option")).toHaveText([/Tráfico/, /Red ferroviaria/]);
 
   await page.keyboard.press("Escape");
   await page.reload();
+  await pantallaLista(page);
   await page.keyboard.press("Control+k");
   await expect(recientes.getByRole("option")).toHaveText([/Tráfico/, /Red ferroviaria/]);
 });
 
 test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/modulos/erp");
+  await abrir(page, "/modulos/erp");
   await page.keyboard.press("Control+k");
   const alcance = lista(page).getByRole("group", { name: "Alcance" });
   await expect(alcance.getByRole("option", { name: /Todas las líneas/ })).toContainText("Actual");
@@ -176,6 +191,8 @@ test("Alcance cambia la línea y Acciones cambia el tema", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("data-tema", "oscuro");
   await page.keyboard.press("Control+k");
+  // El tema nuevo pasa los colores con una transición: axe mide recién al terminar.
+  await sinAnimaciones(page.locator("html"));
   await sinViolacionesDeAxe(page);
 });
 
@@ -203,7 +220,7 @@ test("el concesionario tiene «Nuevo registro» del módulo en pantalla", async 
 
 test("«?» abre la hoja de atajos con ⌘K, ⌘B y ?, y no se dispara mientras se escribe", async ({ page }) => {
   await ingresarComo(page);
-  await page.goto("/");
+  await abrir(page, "/");
   const hoja = page.getByRole("dialog", { name: "Atajos de teclado" });
 
   // Escribir «?» en el buscador del menú no abre la hoja.

@@ -28,6 +28,7 @@ import {
   type TipoDeBien,
   validarBien,
 } from "../dominio/bienes.ts";
+import type { LimiteDeCargasDeFotos } from "../dominio/limiteDeCargasDeFotos.ts";
 
 type Db = Kysely<TablasDeBienes>;
 type Trx = Transaction<TablasDeBienes>;
@@ -55,6 +56,11 @@ export type DependenciasDeBienes = {
    * dominio.
    */
   maximoDeObservacionesPorBien?: number;
+  /**
+   * Límite de frecuencia de las cargas de fotos de las observaciones por usuario (T1-273; ADR 0002): cuántas fotos
+   * puede registrar un usuario en una ventana. Sin él, `LIMITE_DE_CARGAS_DE_FOTOS` del dominio.
+   */
+  limiteDeCargasDeFotos?: LimiteDeCargasDeFotos;
   /**
    * T1-252: los topes de un pedido que sube un PDF dentro de los candados del reclamo (la fila y una conexión del pool
    * quedan tomadas): cuánto espera la respuesta del almacén (`subidaMs`; sin él, `PLAZO_DE_SUBIDA_MS`) y cuánto espera

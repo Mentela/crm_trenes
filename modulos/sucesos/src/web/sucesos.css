@@ -24,6 +24,15 @@
   font-weight: var(--peso-medio);
 }
 
+/* El mensaje del alta puede traer «Verificar y reenviar» (T1-327): el texto arriba y el botón debajo. */
+.sucesos-aviso__problema > p {
+  margin: 0;
+}
+
+.sucesos-aviso__problema > .boton {
+  margin-top: var(--esp-2);
+}
+
 .sucesos-aviso__campos {
   grid-area: campos;
   display: grid;
@@ -50,6 +59,13 @@
   padding: var(--esp-3) 0;
   border-top: var(--borde) solid var(--filete);
   background: var(--fondo);
+}
+
+/* El estado del reenvío de un alta sin confirmar: puede recibir el foco, así que se ve (T1-327; WCAG 2.4.3 y 2.4.7). */
+.sucesos-aviso__estado {
+  flex: 1 1 100%;
+  margin: 0;
+  font-weight: var(--peso-medio);
 }
 
 .sucesos-aviso__acciones > .boton {
@@ -311,6 +327,13 @@
   color: var(--trigo-tinta);
 }
 
+/* Los cambios hechos después de un alta sin confirmar que no se guardaron (T1-327): un aviso, no una nota. */
+.sucesos-resultado__nota--perdidos {
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+  font-weight: var(--peso-medio);
+}
+
 /* Recibe el foco después de un reintento que no pasó a informado (WCAG 2.4.3). */
 .sucesos-resultado__aviso {
   border-radius: var(--r-panel);
@@ -443,6 +466,26 @@
   font-weight: var(--peso-medio);
   color: var(--tinta-2);
   text-decoration: line-through;
+}
+
+/* Reloj a validar del detalle (Contrato 24.3.1): sin cinta ni cifra, porque no corre; ni cumplido ni vencido. */
+.sucesos-relojes__a-validar-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-1) var(--esp-2);
+  margin: 0;
+}
+
+.sucesos-relojes__a-validar-nombre {
+  font-weight: var(--peso-medio);
+  color: var(--tinta);
+}
+
+.sucesos-relojes__a-validar-pie {
+  margin: var(--esp-1) 0 0;
+  font-size: var(--texto-leyenda);
+  color: var(--tinta-2);
 }
 
 /* Avisos derivados: renglones con filete, el estado a la derecha y los teléfonos de la jurisdicción debajo. */
@@ -738,6 +781,26 @@
   padding-left: 0;
   padding-right: 0;
   border-top: 0;
+}
+
+/* Reloj a validar (Contrato 24.3.1): sin cinta ni cifra, porque no corre; ni cumplido ni vencido. */
+.sucesos-tablero__a-validar {
+  padding-block: var(--esp-2);
+}
+
+.sucesos-tablero__a-validar-nombre,
+.sucesos-tablero__a-validar-pie {
+  margin: 0;
+}
+
+.sucesos-tablero__a-validar-norma {
+  margin-left: var(--esp-2);
+  font-size: var(--texto-etiqueta);
+  color: var(--tenue);
+}
+
+.sucesos-tablero__a-validar-pie {
+  font-size: var(--texto-leyenda);
 }
 
 .sucesos-tablero__exposicion {

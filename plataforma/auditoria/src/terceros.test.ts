@@ -6,8 +6,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { CodigoDeProblema } from "./cadena.ts";
 import {
   ACCIONES_DE_VERIFICACION_PARA_TERCEROS,
+  AnclajesNoDisponibles,
   auditar,
+  type FuenteDeAnclajes,
   GENESIS,
+  leerAnclajes,
   type PedidoDeVerificacionParaTerceros,
   RECURSO_DE_VERIFICACION_PARA_TERCEROS,
   TOPE_DE_VERIFICACION_PARA_TERCEROS,
@@ -1357,5 +1360,45 @@ describe("verificarParaTerceros: sin el proveedor de anclajes no se puede llamar
     // Tampoco con otro nombre: ninguna función exportada es la entrada interna.
     const nombres = Object.values(publico).map((v) => (typeof v === "function" ? v.name : null));
     expect(nombres).not.toContain(interno.verificarParaTercerosConListaFija.name);
+  });
+});
+
+// T1-326 (ADR 0021, puntos 1, 3 y 5): el tope de páginas del listado de anclas (`codigo = "anclas-excedidas"`, T1-325)
+// es manipulación del bucket. Al cliente le llega el mismo 503 de siempre; la causa queda en `cause`, para el log de
+// quien opera, y distingue la inundación del prefijo de una caída del almacén.
+describe("verificarParaTerceros: el tope de páginas de las anclas (T1-326)", () => {
+  const fuenteQueFallaAlListar = (error: Error): FuenteDeAnclajes => ({
+    listar: () => Promise.reject(error),
+    leer: () => Promise.reject(new Error("no se lee ningún anclaje")),
+  });
+
+  it("REQ-PLA-003: con el listado en el tope de páginas da el mismo 503 anclajes-no-disponibles, sin registro, y su cause es manipulación", async () => {
+    const { base, db } = await baseConCadena(2);
+    const quien = usuario();
+    const original = Object.assign(new Error("el bucket de anclas pasó el tope de páginas"), {
+      codigo: "anclas-excedidas",
+    });
+    const fuente = fuenteQueFallaAlListar(original);
+    const error = await rechazo(verificarParaTerceros(db, quien, {}, { anclajes: () => leerAnclajes(fuente) }));
+    expect(error).toBeInstanceOf(ErrorDeDominio);
+    expect(error).toMatchObject({ estado: 503, codigo: "anclajes-no-disponibles" });
+    // La causa no sale al cliente: ni en el mensaje ni en el cuerpo.
+    expect((error as Error).message).not.toMatch(/manipulaci|tope|anclas-excedidas|bucket/);
+    expect(JSON.stringify(error)).not.toMatch(/manipulaci|tope|anclas-excedidas|bucket/);
+    const causa = (error as Error).cause;
+    expect(causa).toBeInstanceOf(AnclajesNoDisponibles);
+    expect((causa as AnclajesNoDisponibles).causa).toBe("manipulacion");
+    expect((causa as AnclajesNoDisponibles).cause).toBe(original);
+    expect(await registrosDe(base, actorDe(quien))).toEqual([]);
+  });
+
+  it("REQ-PLA-003: con el almacén caído al listar, el mismo 503 trae en cause una falla del almacén", async () => {
+    const { db } = await baseConCadena(2);
+    const fuente = fuenteQueFallaAlListar(new Error("S3 no responde"));
+    const error = await rechazo(verificarParaTerceros(db, usuario(), {}, { anclajes: () => leerAnclajes(fuente) }));
+    expect(error).toMatchObject({ estado: 503, codigo: "anclajes-no-disponibles" });
+    const causa = (error as Error).cause;
+    expect(causa).toBeInstanceOf(AnclajesNoDisponibles);
+    expect((causa as AnclajesNoDisponibles).causa).toBe("almacen");
   });
 });

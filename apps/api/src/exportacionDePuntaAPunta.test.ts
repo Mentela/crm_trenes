@@ -47,13 +47,23 @@ let worker: ChildProcess | undefined;
 const salidaDelWorker = { stdout: "", stderr: "" };
 let tokenDe: (usuario: Usuario) => Promise<string>;
 let temporales: string;
+/** El entorno completo con el que se lanzó el worker (heredado más el propio): la premisa del primer test. */
+let entornoDelWorker: Record<string, string | undefined> = {};
 
 /** Levanta el worker como lo hace `pnpm --filter @crm/worker start`, en otro proceso, y espera a que arranque. */
 async function levantarWorker(entorno: Record<string, string>): Promise<ChildProcess> {
-  const { DATABASE_URL: _, DATABASE_URL_MIGRACION: __, DATABASE_URL_EXPORTACION: ___, ...heredado } = process.env;
+  // Ninguna credencial del proceso del test se cuela en el worker: solo las que recibe `entorno`.
+  const {
+    DATABASE_URL: _,
+    DATABASE_URL_MIGRACION: __,
+    DATABASE_URL_EXPORTACION: ___,
+    DATABASE_URL_WORKER: ____,
+    ...heredado
+  } = process.env;
+  entornoDelWorker = { ...heredado, ...entorno };
   const proceso = spawn(process.execPath, ["--import", "tsx", "src/principal.ts"], {
     cwd: path.join(RAIZ_DEL_MONOREPO, "apps", "worker"),
-    env: { ...heredado, ...entorno },
+    env: entornoDelWorker,
     stdio: ["ignore", "pipe", "pipe"],
   });
   proceso.stdout?.on("data", (parte: Buffer) => (salidaDelWorker.stdout += parte.toString("utf8")));
@@ -95,18 +105,20 @@ beforeAll(async () => {
   });
   await app.ready();
 
-  // El worker lee con `crm_exportacion` (ADR 0015). Su DATABASE_URL es la dueña de la base efímera, y eso NO es lo
-  // que corre en producción: allí DATABASE_URL es crm_app (T0-41), con la que `boss.start()` falla (pg-boss no puede
-  // crear su esquema) y el despachador no puede leer ni marcar el outbox (42501, `plataforma/eventos/src/permisos.test.ts`).
-  // En producción, hoy, un pedido aprobado queda `aprobado` para siempre. Falta el rol o los grants del worker (Notas
-  // de T1-227: ADR Propuesta que extienda el 0011 y tarea en `plataforma/eventos`, todavía sin abrir); por eso
-  // REQ-PLA-011 sigue en-curso. Lo que se prueba como crm_app es la API; esta prueba pasa a `base.urlApp` (o al rol que
-  // decida ese ADR) cuando exista.
+  // El worker corre como en producción (ADR 0018, B + ii; T1-249): atiende como `crm_worker` con DATABASE_URL_WORKER,
+  // lee la base con `crm_exportacion` (ADR 0015) y, con NODE_ENV=production, no migra (pg-boss con `migrate: false`
+  // sobre el esquema que instaló el migrador, T1-248) y no cae en DATABASE_URL, que no recibe. Ninguna variable lleva
+  // la credencial dueña de la base efímera ni la del migrador (lo comprueba el primer test). Las de la concesión son
+  // obligatorias en producción (`apps/worker/src/configuracionDeLosModulos.ts`).
   worker = await levantarWorker({
     ...entornoDelAlmacen,
-    NODE_ENV: "development",
+    NODE_ENV: "production",
     LOG_LEVEL: "info",
-    DATABASE_URL: base.url,
+    CONCESION_EMPRESA: EMPRESA,
+    CONCESION_FIRMA_DEL_CONTRATO: "2026-11-01",
+    CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
+    CONCESION_FIN: "2037-02-28",
+    DATABASE_URL_WORKER: base.urlWorker,
     DATABASE_URL_EXPORTACION: base.urlExportacion,
     WORKER_DESPACHO_MS: "100",
     WORKER_SONDEO_S: "0.5",
@@ -207,6 +219,29 @@ const auditoriaDe = async (id: string) =>
   ).rows;
 
 describe("exportación completa de punta a punta: API y worker en procesos separados (T1-61)", () => {
+  it("REQ-PLA-011: el worker se levanta como en producción, como crm_worker y sin la credencial dueña ni la del migrador", async () => {
+    expect(entornoDelWorker.NODE_ENV).toBe("production");
+    expect(entornoDelWorker.DATABASE_URL_WORKER).toBe(base.urlWorker);
+    expect(entornoDelWorker.DATABASE_URL).toBeUndefined();
+    expect(entornoDelWorker.DATABASE_URL_MIGRACION).toBeUndefined();
+    const conCredencialAjena = Object.entries(entornoDelWorker)
+      .filter(([, valor]) => valor?.includes(base.url) || valor?.includes(base.urlMigrador))
+      .map(([variable]) => variable);
+    expect(conCredencialAjena).toEqual([]);
+    // Y, por si otra variable heredada apuntara a otra base con el mismo dueño: las únicas credenciales de PostgreSQL
+    // que recibe el worker son las suyas (crm_worker y crm_exportacion).
+    const rolesRecibidos = Object.values(entornoDelWorker)
+      .filter((valor): valor is string => /^postgres(ql)?:\/\//.test(valor ?? ""))
+      .map((valor) => decodeURIComponent(new URL(valor).username));
+    expect(new Set(rolesRecibidos)).toEqual(new Set(["crm_worker", "crm_exportacion"]));
+
+    const { rows } = await base.pool.query<{ conexiones: number }>(
+      `select count(*)::int as conexiones from pg_stat_activity
+        where datname = current_database() and backend_type = 'client backend' and usename = 'crm_worker'`,
+    );
+    expect(rows[0]?.conexiones).toBeGreaterThanOrEqual(1);
+  });
+
   it("REQ-PLA-011: pedido, aprobación por otra persona, trabajo del worker, descarga solo para quien pidió y manifiesto con la cabeza verificada y sin el secreto", async () => {
     const secreto = await suscripcionConSecreto();
     const id = await pedidoAprobadoPorOtro();

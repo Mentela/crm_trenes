@@ -9,7 +9,7 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Trx } from "../aplicacion/comun.ts";
-import { congelarInventarioInicial, editarReclamo } from "../aplicacion/index.ts";
+import { cerrarInformeConjunto, congelarInventarioInicial, editarReclamo } from "../aplicacion/index.ts";
 import { calificarReclamo } from "../dominio/lineaDeBase.ts";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
@@ -913,6 +913,184 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect(await leer(id)).toMatchObject({ bienId: estacion, constatacion: { estadoConstatado: "regular" } });
   });
 
+  describe("la edición y la confirmación con la fila del reclamo tomada por otra transacción (T1-307)", () => {
+    /**
+     * Cuánto retiene la fila la transacción de los tests si el pedido nunca responde. No es un plazo que el pedido tenga
+     * que cumplir: es el que pierde la carrera si el pedido se queda esperando la fila.
+     */
+    const RETENCION_MAXIMA_MS = 10_000;
+
+    /** Cuántas sesiones esperan un candado que retiene la sesión `pid`. */
+    async function esperandoA(pid: number): Promise<number> {
+      const { rows } = await sql<{ n: number }>`
+        select count(*)::int as n
+        from pg_stat_activity
+        where ${pid} = any(pg_blocking_pids(pid))
+          and wait_event_type = 'Lock'`.execute(entorno.dbAdmin);
+      return rows[0]?.n ?? 0;
+    }
+
+    /** La barrera: consulta la base (sin temporizadores) hasta que alguna sesión espera un candado de `pid`. */
+    async function esperarBloqueadoPor(pid: number, topeMs = 10_000) {
+      const desde = Date.now();
+      while ((await esperandoA(pid)) === 0) {
+        if (Date.now() - desde > topeMs) {
+          throw new Error(`Ningún pedido quedó esperando la fila del reclamo tomada por la sesión ${pid}`);
+        }
+      }
+    }
+
+    type Respuesta = Awaited<ReturnType<typeof pedir>>;
+
+    /**
+     * Otra transacción toma la fila del reclamo `FOR UPDATE` y la retiene hasta que `pedido` responde o, si nunca
+     * responde, hasta `RETENCION_MAXIMA_MS`. Devuelve qué terminó primero (la carrera contra la transacción que retiene),
+     * la respuesta y si alguna sesión llegó a esperar un candado de esa transacción mientras el pedido corría. Con
+     * `mientras`, corre en la transacción que retiene apenas el pedido espera la fila (la barrera) y después la suelta.
+     */
+    async function conLaFilaTomada(
+      id: string,
+      pedido: () => Promise<Respuesta>,
+      mientras?: (trx: Trx) => Promise<void>,
+    ): Promise<{ primero: "respondio" | "solto"; respuesta: Respuesta; esperoAlguien: boolean }> {
+      let soltar = () => {};
+      const suelta = new Promise<void>((listo) => {
+        soltar = listo;
+      });
+      let tomada = (_pid: number) => {};
+      const fueTomada = new Promise<number>((listo) => {
+        tomada = listo;
+      });
+      const retenedora = entorno.dbAdmin.transaction().execute(async (trx) => {
+        await sql`select id from bienes.reclamos_de_la_ac where id = ${id} for update`.execute(trx);
+        const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
+        tomada(rows[0]?.pid as number);
+        let plazo: ReturnType<typeof setTimeout> | undefined;
+        const vencida = new Promise<void>((listo) => {
+          plazo = setTimeout(listo, RETENCION_MAXIMA_MS);
+        });
+        if (mientras) {
+          await esperarBloqueadoPor(rows[0]?.pid as number);
+          await mientras(trx);
+        } else {
+          await Promise.race([suelta, vencida]);
+        }
+        clearTimeout(plazo);
+        return "solto" as const;
+      });
+      const pid = await fueTomada;
+      let respondio = false;
+      let esperoAlguien = false;
+      const enCurso = pedido().finally(() => {
+        respondio = true;
+      });
+      const vigilancia = (async () => {
+        while (!respondio) if ((await esperandoA(pid)) > 0) esperoAlguien = true;
+      })();
+      const primero = await Promise.race([enCurso.then(() => "respondio" as const), retenedora]);
+      soltar();
+      await retenedora;
+      const respuesta = await enCurso;
+      await vigilancia;
+      return { primero, respuesta, esperoAlguien };
+    }
+
+    const conEspera = async <R>(esperaDelCandadoMs: number, trabajo: () => Promise<R>): Promise<R> => {
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs };
+      try {
+        return await trabajo();
+      } finally {
+        entorno.dependencias.plazosDeLasCargas = undefined;
+      }
+    };
+
+    it("REQ-BIE-007: con la fila de un reclamo tomada, un `PATCH` de un usuario de otra empresa o fuera del alcance responde 404 sin esperar la fila, y uno sin permiso de escritura, 403 sin esperar (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario, { bienId: galpon, estadoConstatado: null });
+      const cambio = { version: 1, descripcion: "Otra descripción" };
+      // Con holgura: si el pedido esperara la fila, la espera no vence antes de que la transacción la suelte.
+      await conEspera(30_000, async () => {
+        for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.subcontratistaC3]) {
+          const { primero, respuesta, esperoAlguien } = await conLaFilaTomada(id, () =>
+            pedir(usuario, "PATCH", `${RECLAMOS}/${id}`, cambio),
+          );
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(respuesta.statusCode, respuesta.body).toBe(404);
+        }
+        for (const usuario of [USUARIOS.soloReservado, USUARIOS.cnrt]) {
+          const { primero, respuesta, esperoAlguien } = await conLaFilaTomada(id, () =>
+            pedir(usuario, "PATCH", `${RECLAMOS}/${id}`, cambio),
+          );
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(respuesta.statusCode, respuesta.body).toBe(403);
+        }
+        // El caso de uso mismo, sin la ruta: autoriza antes de tomar la fila.
+        for (const [usuario, estado] of [
+          [USUARIOS.soloReservado, 403],
+          [USUARIOS.otraEmpresa, 404],
+        ] as const) {
+          let error: unknown;
+          const { primero, esperoAlguien } = await conLaFilaTomada(id, async () => {
+            error = await editarReclamo(entorno.dependencias, usuario, id, cambio).catch((e: unknown) => e);
+            return { statusCode: estado } as Respuesta;
+          });
+          expect(primero, usuario.id).toBe("respondio");
+          expect(esperoAlguien, usuario.id).toBe(false);
+          expect(error, usuario.id).toMatchObject({ estado });
+        }
+      });
+      expect(await leer(id)).toMatchObject({ version: 1, descripcion: "Durmientes en mal estado en el andén" });
+    });
+
+    it("REQ-BIE-007: si el reclamo pasa a un ramal sin permiso mientras el `PATCH` espera la fila, la edición vuelve a autorizar con la fila tomada y responde 404 sin cambiar el reclamo (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.subcontratistaC3, { estadoConstatado: null });
+      const { respuesta } = await conEspera(30_000, () =>
+        conLaFilaTomada(
+          id,
+          () => pedir(USUARIOS.subcontratistaC3, "PATCH", `${RECLAMOS}/${id}`, { version: 1, descripcion: "Otra" }),
+          // Con el pedido esperando la fila (ya autorizado sin candado), el reclamo pasa al ramal C-14, fuera del alcance
+          // del subcontratista del C-3; la versión no cambia, así que solo la segunda autorización lo frena.
+          async (trx) => {
+            await sql`update bienes.reclamos_de_la_ac set bien_id = ${galpon}, ramal = 'c14' where id = ${id}`.execute(
+              trx,
+            );
+          },
+        ),
+      );
+      expect(respuesta.statusCode, respuesta.body).toBe(404);
+      expect(await leer(id)).toMatchObject({
+        version: 1,
+        ramal: "c14",
+        descripcion: "Durmientes en mal estado en el andén",
+      });
+    });
+
+    it("REQ-BIE-007: con la fila del reclamo tomada más que el tope, un `PATCH` y una confirmación de usuarios autorizados de la misma empresa responden 409 `reclamo-ocupado` sin cambiar nada (T1-307)", async () => {
+      const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: null });
+      expect((await adjuntar(USUARIOS.concesionario, id)).statusCode).toBe(201);
+      await conEspera(300, async () => {
+        const edicion = await conLaFilaTomada(id, () =>
+          pedir(USUARIOS.colega, "PATCH", `${RECLAMOS}/${id}`, { version: 1, descripcion: "Otra" }),
+        );
+        expect(edicion.primero).toBe("respondio");
+        expect(edicion.respuesta.statusCode, edicion.respuesta.body).toBe(409);
+        expect(edicion.respuesta.json()).toMatchObject({ codigo: "reclamo-ocupado" });
+        const confirmacion = await conLaFilaTomada(id, () => confirmar(USUARIOS.colega, id));
+        expect(confirmacion.primero).toBe("respondio");
+        expect(confirmacion.respuesta.statusCode, confirmacion.respuesta.body).toBe(409);
+        expect(confirmacion.respuesta.json()).toMatchObject({ codigo: "reclamo-ocupado" });
+      });
+      expect(await leer(id)).toMatchObject({
+        version: 1,
+        descripcion: "Durmientes en mal estado en el andén",
+        constatacion: { confirmacion: null },
+      });
+      // Con la fila libre, la misma confirmación pasa.
+      expect((await confirmar(USUARIOS.colega, id)).statusCode).toBe(201);
+    });
+  });
+
   describe("la fecha del acta sin Acta de TdP y con el límite movido mientras se espera la fila del reclamo (T1-313)", () => {
     /** Dos bienes del ramal U-1 de Urquiza, una línea sin inventario inicial congelado hasta el último test. */
     let anden: string;
@@ -1079,6 +1257,93 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       expect(await leer(id)).toMatchObject({ bienId: estacion, linea: "belgrano" });
     });
 
+    describe("el límite es el Acta de TdP de la línea del reclamo, también para un bien dado de alta después del congelamiento (T1-318)", () => {
+      /** Un bien de Belgrano dado de alta después de congelar su inventario inicial (Acta de TdP del 2027-03-10). */
+      let nuevo: string;
+
+      beforeAll(async () => {
+        nuevo = (
+          await crear("/bienes/inventario", {
+            clase: "transferido",
+            linea: "belgrano",
+            tipo: "instalacion",
+            descripcion: "Garita dada de alta después del Acta de TdP",
+            ramal: "c3",
+            km: 25,
+            estado: "regular",
+          })
+        ).id as string;
+        // Fuera del contenido del inventario inicial: no tiene línea de base propia y la calificación no cambia.
+        const { rows } = await sql<{ n: number }>`
+          select count(*)::int as n
+          from bienes.inventarios_iniciales
+          where linea = 'belgrano' and contenido -> 'bienes' @> jsonb_build_array(jsonb_build_object('bienId', ${nuevo}::text))`.execute(
+          entorno.dbAdmin,
+        );
+        expect(rows[0]?.n).toBe(0);
+      });
+
+      it("REQ-BIE-007: sobre un bien dado de alta después de congelar el inventario inicial de su línea, un acta fechada entre el reclamo y el Acta de TdP de la línea da 422 `constatacion-incompleta` que nombra la TdP, sin subir nada; una fechada en la TdP se adjunta (T1-318)", async () => {
+        // Contrato 9.6.7 y 5.4.2: un reclamo del 2027-03-05 sobre la garita de Belgrano, con Acta de TdP del 2027-03-10.
+        const id = await reclamoNuevo(USUARIOS.concesionario, {
+          bienId: nuevo,
+          fecha: "2027-03-05",
+          estadoConstatado: null,
+        });
+        const reclamo = await leer(id);
+        expect(reclamo).toMatchObject({
+          linea: "belgrano",
+          evaluacion: { fechaDelActa: null, inventarioInicialId: null },
+        });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const anterior = await adjuntar(
+          USUARIOS.concesionario,
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
+        );
+        await rechazadaPorLaTdp(id, anterior, antes);
+
+        const enLaTdp = await adjuntar(
+          USUARIOS.concesionario,
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-10" }),
+        );
+        expect(enLaTdp.statusCode, enLaTdp.body).toBe(201);
+        expect(subidas).toHaveLength(antes.subidas + 1);
+        // La calificación sigue siendo la del bien: sin línea de base propia, sin escudo (solo cambió el límite del acta).
+        expect((await leer(id)).evaluacion).toMatchObject({
+          calificacion: reclamo.evaluacion.calificacion,
+          noSancionable: false,
+          fechaDelActa: null,
+          inventarioInicialId: null,
+        });
+      });
+
+      it("REQ-BIE-007: si el bien del reclamo cambia a uno dado de alta después de congelar el inventario inicial de su línea mientras el pedido espera la fila, la segunda comprobación con la fila tomada da 422 `constatacion-incompleta` que nombra la TdP de esa línea, sin subir nada (T1-318)", async () => {
+        // Un reclamo del 2027-03-05 sobre el andén de Urquiza (todavía sin TdP) y un acta del 2027-03-08: la primera
+        // comprobación la acepta. El reclamo pasa a la garita de Belgrano, fuera del inventario inicial de esa línea.
+        const id = await reclamoNuevo(USUARIOS.concesionario, {
+          bienId: anden,
+          fecha: "2027-03-05",
+          estadoConstatado: null,
+        });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const respuesta = await adjuntarMoviendoElLimite(
+          id,
+          pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
+          async (trx) => {
+            const movido = await editarReclamo({ ...entorno.dependencias, db: trx }, USUARIOS.concesionario, id, {
+              version: 1,
+              bienId: nuevo,
+            });
+            expect(movido).toMatchObject({ bienId: nuevo, linea: "belgrano", evaluacion: { fechaDelActa: null } });
+          },
+        );
+        await rechazadaPorLaTdp(id, respuesta, antes);
+        expect(await leer(id)).toMatchObject({ bienId: nuevo, linea: "belgrano" });
+      });
+    });
+
     it("REQ-BIE-007: si se congela el inventario inicial de la línea del bien con un Acta de TdP posterior al acta mientras el pedido espera la fila, la segunda comprobación con la fila tomada da 422 `constatacion-incompleta` que nombra la TdP, sin subir nada (T1-313)", async () => {
       // Un reclamo del 2027-03-05 sobre el paso a nivel de Urquiza, todavía sin inventario inicial, y un acta del
       // 2027-03-08: la primera comprobación la acepta. Urquiza se congela con Acta de TdP del 2027-03-10.
@@ -1108,6 +1373,134 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       );
       await rechazadaPorLaTdp(id, respuesta, antes);
       expect((await leer(id)).evaluacion.fechaDelActa).toBe("2027-03-10");
+    });
+
+    describe("rige la más tardía entre la TdP de la línea del reclamo y la de la línea de base del bien (revisión de la PR #404, T1-318)", () => {
+      // En otra empresa, para no tocar los inventarios iniciales de la concesionaria: Belgrano se congela con Acta de
+      // TdP del 2027-03-10 y deja a dos bienes con esa línea de base; Urquiza sigue sin TdP hasta el segundo test, que
+      // la congela con Acta del 2027-03-07 y deja al tercer bien con esa línea de base (el tercer test lo usa).
+      const otra = USUARIOS.otraEmpresa;
+      /** Dos bienes de la otra empresa en el inventario inicial de su Belgrano (línea de base del 2027-03-10). */
+      let primero: string;
+      let segundo: string;
+      /** Un bien de la otra empresa en el ramal U-1 de Urquiza: queda en su inventario inicial (2027-03-07). */
+      let tercero: string;
+
+      const bienDeLaOtra = async (cambios: Record<string, unknown>) => {
+        const id = (
+          await crear(
+            "/bienes/inventario",
+            {
+              clase: "transferido",
+              linea: "belgrano",
+              tipo: "instalacion",
+              descripcion: "Garita de la otra concesionaria",
+              ramal: "c3",
+              km: 40,
+              estado: "regular",
+              ...cambios,
+            },
+            otra,
+          )
+        ).id as string;
+        await crear(
+          "/bienes/relevamientos",
+          {
+            bienId: id,
+            existencia: "verificada",
+            estadoFisico: "Regular",
+            estadoJuridico: "Dominio del Estado nacional",
+            fecha: "2027-03-05",
+            responsable: "Ana Pérez (CNRT)",
+          },
+          otra,
+        );
+        return id;
+      };
+
+      /** El bien pasa al ramal U-1 de Urquiza (`PATCH` del maestro): su línea de base sigue siendo la de Belgrano. */
+      const pasarAUrquiza = async (bienId: string) => {
+        const respuesta = await pedir(otra, "PATCH", `/bienes/inventario/${bienId}`, {
+          version: 1,
+          linea: "urquiza",
+          ramal: "u1",
+          km: 40,
+        });
+        expect(respuesta.statusCode, respuesta.body).toBe(200);
+      };
+
+      /** El cierre del informe conjunto pide el rol reservado; la otra empresa no tiene un usuario así en la API. */
+      const congelar = async (linea: string, fechaDelActa: string) => {
+        const deLaOtra = { ...USUARIOS.reservadoOtraEmpresa, alcance: otra.alcance };
+        await cerrarInformeConjunto(entorno.dependencias, deLaOtra, {
+          linea,
+          motivo: `Cierre del informe inicial de ${linea} de la otra concesionaria (contrato 6.1)`,
+        });
+        await congelarInventarioInicial(entorno.dependencias, otra, {
+          linea,
+          fechaDelActa,
+          referenciaDelActa: `Acta de TdP ${linea} de la otra concesionaria`,
+        });
+      };
+
+      beforeAll(async () => {
+        primero = await bienDeLaOtra({});
+        segundo = await bienDeLaOtra({ descripcion: "Caseta de la otra concesionaria", km: 45 });
+        tercero = await bienDeLaOtra({
+          descripcion: "Refugio de la otra concesionaria",
+          linea: "urquiza",
+          ramal: "u1",
+        });
+        await congelar("belgrano", "2027-03-10");
+      });
+
+      it("REQ-BIE-007: un bien con línea de base en Belgrano (Acta de TdP del 2027-03-10) que pasa a una línea sin TdP: un acta posterior al reclamo pero anterior a esa TdP da 422 `constatacion-incompleta` que la nombra, sin subir nada (revisión de la PR #404, T1-318)", async () => {
+        await pasarAUrquiza(primero);
+        // Contrato 9.6.7 y 5.4.2: el reclamo es de Urquiza, sin TdP, pero el bien se recibió con la de Belgrano.
+        const id = await reclamoNuevo(otra, { bienId: primero, fecha: "2027-03-05", estadoConstatado: null });
+        expect(await leer(id)).toMatchObject({ linea: "urquiza", evaluacion: { fechaDelActa: "2027-03-10" } });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const respuesta = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }));
+        await rechazadaPorLaTdp(id, respuesta, antes);
+      });
+
+      it("REQ-BIE-007: con la TdP de la línea del reclamo (2027-03-07) y la de la línea de base del bien (2027-03-10) distintas, el borde es la más tardía: un acta del día anterior da 422 `constatacion-incompleta` que la nombra, sin subir nada; una del mismo día se adjunta (revisión de la PR #404, T1-318)", async () => {
+        // Urquiza de la otra empresa se congela con Acta de TdP del 2027-03-07, y después el segundo bien pasa a ella.
+        await congelar("urquiza", "2027-03-07");
+        await pasarAUrquiza(segundo);
+        const id = await reclamoNuevo(otra, { bienId: segundo, fecha: "2027-03-05", estadoConstatado: null });
+        expect(await leer(id)).toMatchObject({ linea: "urquiza", evaluacion: { fechaDelActa: "2027-03-10" } });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const anterior = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-09" }));
+        await rechazadaPorLaTdp(id, anterior, antes);
+
+        const enElBorde = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-10" }));
+        expect(enElBorde.statusCode, enElBorde.body).toBe(201);
+        expect(subidas).toHaveLength(antes.subidas + 1);
+        expect((await leer(id)).constatacion).toMatchObject({ fechaDeConstatacion: "2027-03-10" });
+      });
+
+      it("REQ-BIE-007: un bien con línea de base en Urquiza (Acta de TdP del 2027-03-07) que pasa a Belgrano, con TdP posterior (2027-03-10): rige la de la línea del reclamo; un acta del día anterior da 422 `constatacion-incompleta` que la nombra, sin subir nada; una del mismo día se adjunta (revisión de la PR #404, T1-318)", async () => {
+        // Contrato 9.6.7 y 5.4.2: el caso 2 (costo aceptado). Las dos TdP existen y la de la línea del reclamo es la más
+        // tardía; medir solo contra la línea de base (2027-03-07) aceptaría el acta del 2027-03-09.
+        const respuesta = await pedir(otra, "PATCH", `/bienes/inventario/${tercero}`, {
+          version: 1,
+          linea: "belgrano",
+          ramal: "c3",
+          km: 40,
+        });
+        expect(respuesta.statusCode, respuesta.body).toBe(200);
+        const id = await reclamoNuevo(otra, { bienId: tercero, fecha: "2027-03-05", estadoConstatado: null });
+        expect(await leer(id)).toMatchObject({ linea: "belgrano", evaluacion: { fechaDelActa: "2027-03-07" } });
+        const antes = { subidas: subidas.length, constataciones: await filas("bienes.constataciones_de_reclamo") };
+        const anterior = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-09" }));
+        await rechazadaPorLaTdp(id, anterior, antes);
+
+        const enElBorde = await adjuntar(otra, id, pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-10" }));
+        expect(enElBorde.statusCode, enElBorde.body).toBe(201);
+        expect(subidas).toHaveLength(antes.subidas + 1);
+        expect((await leer(id)).constatacion).toMatchObject({ fechaDeConstatacion: "2027-03-10" });
+      });
     });
   });
 });

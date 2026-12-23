@@ -30,6 +30,7 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.medidas-vencidas",
   "sucesos.partes-diarios-sin-enviar",
   "sucesos.remision-del-registro-semestral",
+  "bienes.reloj-del-informe-conjunto",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
@@ -57,6 +58,20 @@ describe("registro del worker (ADR 0009 §2)", () => {
     for (const { nombre } of [...tareas, ...suscriptores]) {
       expect(ESPERADOS, nombre).toContain(nombre.split(".")[0]);
     }
+  });
+
+  it("REQ-BIE-003: bienes registra el reloj del informe conjunto con la firma del contrato de la configuración", () => {
+    const { tareas } = componerModulos({ configuracion });
+    const reloj = tareas.find((t) => t.nombre === "bienes.reloj-del-informe-conjunto");
+    // Contrato 5.2.1 inc. 1 y PBCG 3.2.2.2: corre cada hora en el minuto 23, en la zona de la concesión.
+    expect(reloj).toMatchObject({ cron: "23 * * * *", zonaHoraria: "America/Argentina/Buenos_Aires" });
+    // La firma que llega a la fábrica de bienes es la de la configuración: una que no es fecha no deja componer.
+    const conFirmaInvalida = {
+      concesion: { ...configuracion.concesion, firmaDelContrato: "2026-02-30" },
+    };
+    expect(() => componerModulos({ configuracion: conFirmaInvalida })).toThrow(
+      "Fecha de firma del contrato inválida: 2026-02-30",
+    );
   });
 
   it("REQ-PLA-011: exportación registra su vencimiento de pedidos siempre y su trabajo solo con su configuración", () => {

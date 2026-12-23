@@ -45,6 +45,7 @@ import {
   type EntradaDeConstatacion,
   faltaPorFechaAnterior,
   type LimitesDeLaConstatacion,
+  tdpQueRige,
   validarConstatacion,
 } from "../dominio/constatacion.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
@@ -61,13 +62,18 @@ import {
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
+import { fechaDeLaTdpDeLaLinea } from "./inventarioInicial.ts";
 import {
   type ComunicacionDeLaConstatacion,
+  esCandadoVencido,
+  esperaDelCandado,
   exigirSobreElReclamo,
   type Reclamo,
+  reclamoOcupado,
   reclamoPorId,
   recursoDeReclamo,
   TIPO_DEL_RECLAMO,
+  tomarReclamoParaEscribir,
 } from "./reclamos.ts";
 
 /** Acciones con que se encadenan en la auditoría los pasos de la constatación. */
@@ -104,10 +110,20 @@ async function reclamoParaEscribir(db: Db | Trx, usuario: Usuario, id: string, b
 
 const FALTA_EN_EL_ACTA = "Falta lo que figura en el acta de constatación o su PDF (contrato 9.6.7)";
 
-/** Contra qué fechas se mide la del acta (T1-253): la del reclamo y la del Acta de TdP de su línea de base, si la hay. */
-const limitesDe = (reclamo: Reclamo): LimitesDeLaConstatacion => ({
+/**
+ * Contra qué fechas se mide la del acta (T1-253): la del reclamo y la del Acta de TdP que rige para el bien, si la hay.
+ * Contrato 9.6.7 y 5.4.2 (T1-318, revisión de la PR #404): rige la más tardía entre la TdP de la línea del reclamo, esté
+ * o no el bien en ese inventario inicial, y la `fechaDelActa` de la línea de base del bien (`evaluacion`, que sale de
+ * `lineaDeBaseEnSql`): nunca se acepta un acta anterior a una TdP que aplique al bien. Sin ninguna, solo el reclamo. La
+ * línea de base sigue decidiendo además la calificación del escudo. `reclamo` se leyó con `db` (con la fila tomada,
+ * `reclamoPorId` lo lee en una sentencia posterior al candado, así la línea de base está al día en la misma `trx`).
+ */
+const limitesDe = async (db: Db | Trx, reclamo: Reclamo): Promise<LimitesDeLaConstatacion> => ({
   fechaDelReclamo: reclamo.fecha,
-  fechaDeLaTdp: reclamo.evaluacion.fechaDelActa,
+  fechaDeLaTdp: tdpQueRige(
+    await fechaDeLaTdpDeLaLinea(db, reclamo.empresaId, reclamo.linea),
+    reclamo.evaluacion.fechaDelActa,
+  ),
 });
 
 /** Contrato 9.6.7: la constatación y su acta no se editan ni se borran, como el estado constatado del alta. */
@@ -166,12 +182,6 @@ async function candadoDeLaHuella(trx: Trx, empresaId: string, huella: string): P
   );
 }
 
-/** T1-252: cuánto espera un pedido la fila del reclamo o el candado de la huella, si la composición no dice otra cosa. */
-export const ESPERA_DEL_CANDADO_MS = 5_000;
-
-const esCandadoVencido = (error: unknown) =>
-  typeof error === "object" && error !== null && (error as { code?: string }).code === "55P03";
-
 /**
  * T1-252: la transacción que sube dentro de los candados, con topes. Quien espera la fila del reclamo o el candado de
  * la huella lo hace hasta `esperaDelCandadoMs` (`lock_timeout` local de la transacción) y después responde 409
@@ -179,22 +189,15 @@ const esCandadoVencido = (error: unknown) =>
  * subida, a su vez, espera la respuesta del almacén hasta `subidaMs` (`subirPdf`).
  */
 async function enTransaccionConTopes<R>(deps: DependenciasDeBienes, trabajo: (trx: Trx) => Promise<R>): Promise<R> {
-  const espera = deps.plazosDeLasCargas?.esperaDelCandadoMs ?? ESPERA_DEL_CANDADO_MS;
+  const espera = esperaDelCandado(deps);
   try {
     return await enTransaccion(deps.db, async (trx) => {
-      await sql`select set_config('lock_timeout', ${`${Math.max(1, Math.trunc(espera))}ms`}, true)`.execute(trx);
+      await sql`select set_config('lock_timeout', ${`${espera}ms`}, true)`.execute(trx);
       return trabajo(trx);
     });
   } catch (error) {
     if (!esCandadoVencido(error)) throw error;
-    const ocupado = new ErrorDeDominio({
-      codigo: "reclamo-ocupado",
-      titulo: "Otro pedido está cargando en este reclamo",
-      estado: 409,
-      detalle: `Otro pedido tiene tomado el reclamo o la misma acta desde hace más de ${espera} ms: volvé a intentarlo`,
-    });
-    ocupado.cause = error;
-    throw ocupado;
+    throw reclamoOcupado(espera, error, "el reclamo o la misma acta");
   }
 }
 
@@ -294,8 +297,10 @@ export async function adjuntarActaDeConstatacion(
   // Los candados se toman recién después de la empresa y el permiso: un pedido sin permiso no espera ni bloquea a nadie.
   const reclamo = await reclamoParaEscribir(deps.db, usuario, reclamoId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.archivo, "archivo");
-  // Contrato 9.6.7 y 5.4.2 (T1-253): el acta no es anterior al reclamo ni al Acta de TdP de su línea de base, si la hay.
-  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)), limitesDe(reclamo));
+  // Contrato 9.6.7 y 5.4.2 (T1-253 y T1-318): el acta no es anterior al reclamo ni al Acta de TdP que rige para el bien,
+  // la más tardía entre la de la línea del reclamo y la de su línea de base, si hay alguna.
+  const limites = await limitesDe(deps.db, reclamo);
+  const { datos, errores } = validarConstatacion(pedido, fechaArgentina(ahoraDe(deps)), limites);
   const faltas = [...errores, ...erroresDelPdf];
   if (faltas.length > 0 || !pdf || !datos) {
     throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, faltas);
@@ -314,8 +319,10 @@ export async function adjuntarActaDeConstatacion(
       // Contrato 9.6.7: una sola acta por reclamo, comprobada con la fila tomada hasta guardar (T1-252).
       const actual = await reclamoParaEscribir(trx, usuario, reclamoId, true);
       if (actual.constatacion) throw yaAdjunta(reclamoId);
-      // T1-253: de nuevo con la fila tomada, por si cambió el bien (y con él la TdP) o se congeló el inventario inicial.
-      const falta = faltaPorFechaAnterior(datos.fechaDeConstatacion, limitesDe(actual));
+      // Contrato 9.6.7 y 5.4.2 (T1-253 y T1-318): de nuevo con la fila tomada, por si cambió el bien (y con él la línea
+      // del reclamo, su TdP y la línea de base, que `actual` trae leída después del candado en esta `trx`) o se congeló
+      // el inventario inicial de la línea. Rige la más tardía entre la TdP de la línea del reclamo y la de la línea de base.
+      const falta = faltaPorFechaAnterior(datos.fechaDeConstatacion, await limitesDe(trx, actual));
       if (falta) throw incompleto("constatacion-incompleta", FALTA_EN_EL_ACTA, [falta]);
       await candadoDeLaHuella(trx, actual.empresaId, pdf.huella);
       await exigirHuellaUnica(trx, actual.empresaId, pdf.huella);
@@ -401,16 +408,20 @@ async function guardarActa(
 /**
  * Confirma el escudo, en un paso propio, una persona distinta de quien cargó el acta de constatación (separación de
  * funciones; revisión de la PR #200): si confirma quien la cargó, 403 y no cambia nada. El reclamo de la empresa del
- * usuario y `exigir` escribir (404/403); sin acta, 422 `constatacion-sin-acta`; ya confirmada, 422 `reclamo-inmutable`.
- * La confirmación se encadena en la auditoría con la huella del acta.
+ * usuario y `exigir` escribir (404/403), antes de tomar la fila y otra vez con ella tomada; si la fila está tomada más que
+ * `esperaDelCandadoMs`, 409 `reclamo-ocupado` (T1-307); sin acta, 422 `constatacion-sin-acta`; ya confirmada, 422
+ * `reclamo-inmutable`. La confirmación se encadena en la auditoría con la huella del acta.
  */
 export async function confirmarConstatacion(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   reclamoId: string,
 ): Promise<Reclamo> {
+  // T1-307: se autoriza antes de tomar la fila, sin candado (404/403 sin esperar a nadie), y la fila se toma con el tope
+  // de espera (409 `reclamo-ocupado`) y autorizando otra vez sobre ella.
+  await reclamoParaEscribir(deps.db, usuario, reclamoId);
   return enTransaccion(deps.db, async (trx) => {
-    const reclamo = await reclamoParaEscribir(trx, usuario, reclamoId, true);
+    const reclamo = await tomarReclamoParaEscribir(trx, deps, usuario, reclamoId);
     const constatacion = reclamo.constatacion;
     if (!constatacion) throw sinActa(reclamoId);
     if (constatacion.confirmacion) {

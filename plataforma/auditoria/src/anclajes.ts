@@ -71,6 +71,11 @@ export type OpcionesDeLecturaDeAnclajes = {
 /**
  * El puerto de lectura del almacén de anclas. `listar` trae todas las versiones y marcas de borrado del prefijo, sin
  * filtrar; `leer` trae una versión exacta por su `VersionId` (GetObjectVersion), nunca la última de la clave.
+ *
+ * Si el listado pasa su tope de páginas sin terminar, `listar` lanza un error con la propiedad
+ * `codigo = CODIGO_DE_ANCLAS_EXCEDIDAS` (`"anclas-excedidas"`, T1-325): un prefijo inundado de versiones o un servidor
+ * que inventa marcadores, que `leerAnclajes` clasifica como manipulación (T1-326). Este paquete no depende de
+ * `@crm/archivos`: el código se reconoce por esa marca, nunca por la clase del error.
  */
 export type FuenteDeAnclajes = {
   listar(opciones?: OpcionesDeLecturaDeAnclajes): Promise<readonly VersionDeAnclajePublicado[]>;
@@ -101,6 +106,19 @@ export class AnclajesNoDisponibles extends Error {
     this.name = "AnclajesNoDisponibles";
     this.causa = causa;
   }
+}
+
+/**
+ * La marca del error de `listar` al pasar el tope de páginas del listado (T1-325, el `CODIGO_DE_ANCLAS_EXCEDIDAS` de
+ * `@crm/archivos`). Se repite acá para no sumar esa dependencia (T1-326); si cambia allá, cambia acá.
+ */
+const CODIGO_DE_ANCLAS_EXCEDIDAS = "anclas-excedidas";
+
+/** Un error marcado con `CODIGO_DE_ANCLAS_EXCEDIDAS`, reconocido por la propiedad `codigo` y no por su clase. */
+function esTopeDePaginasDeAnclas(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { codigo?: unknown }).codigo === CODIGO_DE_ANCLAS_EXCEDIDAS
+  );
 }
 
 const manipulacion = (mensaje: string) => new AnclajesNoDisponibles("manipulacion", mensaje);
@@ -158,11 +176,13 @@ function validarContenido(clave: string, secuenciaDeLaClave: number, contenido: 
  * Lee los anclajes publicados por versiones (ADR 0021, punto 1) y detecta la manipulación del almacén. Lanza
  * `AnclajesNoDisponibles` si:
  *
- * - el almacén falla o vence el plazo (`almacen`);
+ * - el almacén falla o vence el plazo (`almacen`), salvo el tope de páginas del listado;
  * - un objeto no es JSON con exactamente `{ secuencia, huella }` y la huella SHA-256 en hex minúsculas (`esquema`);
  * - hay una marca de borrado, una clave no canónica, más de una clave para la misma secuencia, una **segunda
  *   versión** de una clave (con la huella que sea: si repite la de la primera, `contraAnclajes` la aceptaría y su
- *   `LastModified` taparía la antigüedad) o una clave cuya secuencia no es la del contenido (`manipulacion`).
+ *   `LastModified` taparía la antigüedad), una clave cuya secuencia no es la del contenido, o un `listar` que pasa
+ *   su tope de páginas (el error con `codigo = CODIGO_DE_ANCLAS_EXCEDIDAS`, T1-325 y T1-326: un prefijo inundado de
+ *   versiones o un servidor que inventa marcadores) (`manipulacion`).
  *
  * Devuelve los anclajes y el `LastModified` del anclaje de mayor secuencia. No mira la antigüedad ni si la lista está
  * vacía (eso va después del recorrido, `anclajesAlDia()`). No toca la base.
@@ -176,6 +196,13 @@ export async function leerAnclajes(
   try {
     versiones = await fuente.listar(pedido);
   } catch (error) {
+    // ADR 0021, punto 1 (T1-326): el tope de páginas no es una caída del almacén sino manipulación del bucket; la
+    // causa queda en el log de quien opera y distingue la inundación del prefijo de una falla del almacén.
+    if (esTopeDePaginasDeAnclas(error)) {
+      throw new AnclajesNoDisponibles("manipulacion", "el listado del almacén de anclas pasó su tope de páginas", {
+        cause: error,
+      });
+    }
     throw new AnclajesNoDisponibles("almacen", "no se pudo listar el almacén de anclas", { cause: error });
   }
 

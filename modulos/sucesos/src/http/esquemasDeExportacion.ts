@@ -44,7 +44,9 @@ export const pedidoDeAutoridad = {
     incluirReservados: {
       type: "boolean",
       default: false,
-      description: "Incluir los datos personales reservados (Ley 25.326): exige el rol `datos_reservados`",
+      description:
+        "Incluir los datos personales reservados (Ley 25.326): exige el rol `datos_reservados`. El fundamento de la " +
+        "validación de un envío sale como «[reservado]» si quien exporta no lo puede ver (contrato 24.3.1)",
     },
     formato,
   },

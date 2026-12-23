@@ -160,6 +160,7 @@ import {
   relevamiento,
 } from "./esquemasDeRelevamiento.ts";
 import {
+  conReintento,
   erroresDeCargaDeFotos,
   type FotoEnCuerpo,
   fotoDesdeElCuerpo,
@@ -557,6 +558,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           // La observación quedó registrada aunque sus fotos no: el error lleva dónde está, para sumarlas ahí.
           if (error instanceof CargaDeFotosIncompleta)
             reply.header("location", `${OBSERVACIONES}/${error.observacionId}`);
+          conReintento(reply, error);
           throw error;
         }
         return reply.status(201).header("location", `${OBSERVACIONES}/${creada.id}`).send(creada);
@@ -595,10 +597,16 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: observacion, ...erroresDeEscrituraDeObservaciones, ...erroresDeCargaDeFotos },
         },
       },
-      (request) =>
-        agregarFotos(dependencias, usuarioDe(request), request.params.id, {
-          fotos: request.body.fotos.map(fotoDesdeElCuerpo),
-        }),
+      async (request, reply) => {
+        try {
+          return await agregarFotos(dependencias, usuarioDe(request), request.params.id, {
+            fotos: request.body.fotos.map(fotoDesdeElCuerpo),
+          });
+        } catch (error) {
+          conReintento(reply, error);
+          throw error;
+        }
+      },
     );
 
     // Cierre del informe conjunto (REQ-BIE-003; contrato 6.1). Cerrarlo y generar su documento leen la identidad de
