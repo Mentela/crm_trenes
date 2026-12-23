@@ -133,7 +133,8 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "de la empresa del suceso (403 para operadores, subcontratistas y la CNRT, que lo pide por su vía; " +
           "contrato 7.6.4.2). " +
           "`incluirReservados` suma los datos personales reservados (Ley 25.326) y exige el rol `datos_reservados` " +
-          "(403 sin él). Corren hasta " +
+          "(403 sin él); el fundamento de la validación de un envío sale igual como «[reservado]» si quien exporta no " +
+          "lo validó ni ocupa un cargo del concesionario en esa línea y ese ramal (contrato 24.3.1). Corren hasta " +
           MAXIMO_DE_EXPEDIENTES_EN_CURSO +
           " a la vez por proceso (429 con `retry-after`) y sus evidencias suman hasta un múltiplo del tamaño " +
           "máximo de archivo (413); 409 si una evidencia no coincide con su huella (queda auditado el intento) y " +

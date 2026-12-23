@@ -84,4 +84,22 @@ describe("textos libres en la exportación general del módulo", () => {
     const original = "id,huella\ncom_1,aaa\n";
     expect(reservarTextosLibres(original, "csv", ["texto"])).toBe(original);
   });
+
+  it("REQ-SUC-006: con ids, reserva solo esas filas, en JSON y en CSV", () => {
+    const filas = [
+      { id: "vdc_1", decision: "rechazada", fundamento: "a, b" },
+      { id: "vdc_2", decision: "aprobada", fundamento: "c, d" },
+    ];
+    const ids = new Set(["vdc_2"]);
+    expect(JSON.parse(reservarTextosLibres(json(filas), "json", ["fundamento"], ids))).toEqual([
+      filas[0],
+      { ...filas[1], fundamento: MARCA_DE_RESERVADO },
+    ]);
+    const csv = 'id,decision,fundamento\nvdc_1,rechazada,"a, b"\n"vdc_2",aprobada,"c, d"\n';
+    expect(reservarTextosLibres(csv, "csv", ["fundamento"], ids)).toBe(
+      'id,decision,fundamento\nvdc_1,rechazada,"a, b"\n"vdc_2",aprobada,[reservado]\n',
+    );
+    // Sin saber qué fila es cuál no se entrega nada.
+    expect(() => reservarTextosLibres("fundamento\nx\n", "csv", ["fundamento"], ids)).toThrow();
+  });
 });
