@@ -169,7 +169,8 @@ export function crearWorker({
       log.warn("el despachador no terminó a tiempo: pg-boss devuelve sus trabajos a la cola");
     }
     // 2. pg-boss deja de tomar trabajos y espera las tareas en curso; lo que no termine a tiempo vuelve a la
-    //    cola para otro worker (por eso todo handler es idempotente).
+    //    cola para otro worker (por eso todo handler es idempotente). Una tarea sin reintentos queda fallida, y la
+    //    retoma la corrida siguiente de su cron.
     await boss?.stop({ graceful: true, timeout: restante(), close: true });
     await pool?.end();
   }

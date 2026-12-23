@@ -2,8 +2,8 @@
 // implementación de cada puerto de consulta (por ahora `crearConsultasDeRed()` de red ferroviaria), una sola vez, y se
 // la pasa con la concesión a las fábricas de registro.ts. La red recibe de la concesión la toma de posesión (para la
 // clase meta, técnico 26.2.6) y la empresa concesionaria (responsable por defecto de cada km), igual que en la API.
-// También arma, una sola vez, el almacén de evidencias de @crm/archivos (T1-207), que el worker solo consulta, y el de
-// exportaciones (T1-125) para el trabajo `exportacion.completa` (T1-126).
+// También arma, una sola vez, el almacén de evidencias de @crm/archivos (T1-207), que el worker solo consulta y lee, y el
+// de exportaciones (T1-125) para el trabajo `exportacion.completa` (T1-126).
 // Devuelve los suscriptores, las tareas y los trabajos de todos los módulos, listos para `crearWorker`, y no deja
 // arrancar si un nombre se repite o no es del módulo que lo registra.
 import { type Almacen, crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";

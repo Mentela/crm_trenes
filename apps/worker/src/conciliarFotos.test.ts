@@ -19,7 +19,10 @@ let worker: Worker;
 /** Las claves que la tarea le consultó al almacén del punto de composición. */
 let consultadas: string[];
 
-/** Un almacén en el que ninguna clave llegó. El worker solo consulta: subir, leer o firmar acá es un error. */
+/**
+ * Un almacén en el que ninguna clave llegó: la conciliación consulta y, si no hay archivo, no lee (leer solo hace falta
+ * para comprobar uno que está). Subir o firmar no lo hace nunca. Acá cualquiera de esas operaciones es un error.
+ */
 const noSeUsa = async (): Promise<never> => {
   throw new Error("El worker no usa esta operación del almacén");
 };
