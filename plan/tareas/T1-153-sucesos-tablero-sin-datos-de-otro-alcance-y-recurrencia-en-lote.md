@@ -3,7 +3,7 @@ id: T1-153
 titulo: Sucesos: tablero sin datos de otro alcance, Ver más con reintento, foco al cargar y recurrencia en lote
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-38, T1-142, T1-156]
 requisitos: []
 requiere_humano: true
@@ -40,3 +40,26 @@ API (`src/aplicacion/tablero.ts`, `src/http/tablero.ts`, `src/http/esquemasDelTa
 - Creada por T1-150 (2026-12-01). Depende de T1-142 (cambia el criterio y el límite de la recurrencia, en el mismo módulo) y de T1-156 (`avisoDesde` en `RelojDePlazo`).
 - **Ajuste de la revisión de la PR #265 sobre 5d9c5c5 (2026-12-10), por delegación de Lorenzo:** pasa a `requiere_humano: true`. Depende de T1-142 por el criterio y el límite de la recurrencia, y T1-142 pasó a humana (su plazo del registro semestral en días hábiles cambia `expect` existentes). Por la instrucción 9 de T0-30 y el ADR 0012 (consecuencias), ninguna automática depende de una humana. Alternativa que no se tomó, para quien revise: separar de T1-142 el plazo del registro en una tarea humana aparte y dejar T1-142 (recurrencia, fila al corte y parte) y esta automáticas; la revisión pidió que T1-142 entera pase a humana.
 - **Ajuste de la revisión de la PR #265 sobre 0810d8b (2026-12-10), por delegación de Lorenzo:** el plazo del registro semestral salió de T1-142 a T1-275 (humana: la primera mitad de la alternativa de la nota anterior) y la revisión pidió volver esta automática si T1-142, sin el plazo, ya no cambiaba `expect` existentes. Los sigue cambiando (la recurrencia por distancia real y el reemplazo de `kilometro` por `toleranciaKm`: `src/dominio/recurrencia.test.ts`, `src/http/indicadores.test.ts` y `src/web/tablero.test.ts`, ver la nota de T1-142), así que T1-142 sigue humana y esta también (instrucción 9 de T0-30). No depende de T1-275.
+
+**Plan y resultado (2026-12-23)**
+
+- **Cambio de alcance: opción (b).** `keepPreviousData` queda solo para el cambio de escenario de peaje (la clave se compara por línea y ramal): al elegir otra línea o ramal, la lista se vacía y se ve «Cargando el tablero…». Es la que hace imposible mostrar un suceso bajo el nombre de otra línea. Mientras cambia el escenario, la región de estado dice «Actualizando con el escenario elegido…».
+- **«Ver más» que falla:** aviso con el error y «Reintentar» (sin él si es 401 o 403); lo cargado queda. El error se guarda en el componente porque el refresco de la primera página lo borraría de la consulta.
+- **Foco:** va al primer suceso nuevo; si falla, a «Reintentar»; si la persona ya siguió por otro lado, no se toca.
+- **Refresco:** una `useQuery` aparte pide solo la primera página cada intervalo. Los sucesos que esa página corre hacia abajo siguen a la vista. Si con varias páginas cargadas cambia qué sucesos trae la primera, puede faltar alguno que cambió de lugar: la pantalla lo dice y ofrece «Actualizar la lista», que vuelve a pedir todas. Eso no lo pedía el criterio; sin eso, un suceso abierto podía salir de la vista sin aviso. Al volver a la ventana también se refresca solo la primera.
+- **Región de estado** siempre montada, la misma en carga, error y lista. **Insignia y cinta** usan el `avisoDesde` de la API.
+- **Recurrencia en lote:** `recurrencia` en cada suceso de `GET /sucesos/tablero` (`resumenesDeRecurrencia` de `src/aplicacion/indicadores.ts`). La ruta de un suceso y el tablero usan la misma función (`recurrenciasDe`), con el alcance adentro. La web ya no pide `GET /sucesos/:id/recurrencia`; `rutaDeRecurrencia` queda sin uso hasta que el detalle la muestre.
+- **Se corrigió de paso:** en 375 px la insignia de la recurrencia ensanchaba la página 100 px (medido con Playwright); ahora parte en renglones. La descripción OpenAPI de la recurrencia todavía decía «mismo km entero» (T1-142 lo había cambiado a 100 m).
+- **Sin cumplir del todo: la cantidad fija de consultas.** Las consultas propias de sucesos son fijas (cuatro para la página, con test), pero los pasos a nivel los da `ConsultasDeRed.pasosANivelCercanos`, que contesta de a una ubicación. Se le pide uno por cada ramal, km y fecha distintos, solo de los sucesos en un paso a nivel con otro visible anterior a 200 m o menos: en el peor caso crece con la página. Para que sea fija hace falta un método opcional en lote en el puerto (ADR 0009 §2), que es de `modulos/red-ferroviaria`: otra tarea. En sucesos se cambia un solo lugar (`recurrenciasDe`).
+- **Tests existentes:** ningún `expect` cambió ni se quitó. En `src/web/TableroDeSucesos.test.tsx` los datos de prueba de la recurrencia pasaron de la ruta por suceso al tablero, y el test «marca el suceso recurrente…» usa el km 12 en el suceso (antes venía en la respuesta de esa ruta).
+- **Fuera de alcance, para otras tareas:** (1) la API falsa de los e2e (`apps/web/e2e/api-sucesos-falsa.ts`) no manda `recurrencia`, así que ahí el tablero dice «Recurrencia sin datos», y no hay un journey permanente de «Ver más»: se probó a 375 y 1280 px con un test temporal de Playwright (falla, reintento, foco, axe y sin scroll horizontal), que no se subió. (2) `escenarioPorOmision` no encuentra el tope de San Martín: los escenarios usan `san_martin` y los sucesos `san-martin`, así que sin escenario elegido esos relojes se valúan con el tope más alto de las tres líneas. Ya estaba así.
+- **Revisión:** la sesión que implementó no tenía herramienta para lanzar subagentes, así que no hubo revisión independiente: la hizo el mismo agente sobre su diff con los criterios de `revisor-codigo`, `revisor-seguridad` y `revisor-ui`. Falta una en contexto limpio antes de integrar.
+
+## Para la revisión final
+
+- **Tema:** 3. Datos personales y reservados
+- **Prioridad:** media
+- **Qué cambió:** el tablero de sucesos trae en cada suceso si es recurrente y cuántos antecedentes tiene, contados solo con los sucesos que ve quien consulta. Al cambiar de línea o de ramal, la lista se vacía hasta que llega la nueva.
+- **Por qué es sensible:** una cuenta hecha con sucesos de otra empresa le diría a un subcontratista que esos sucesos existen, aunque no los vea (contrato 7.2.10.2: cada empresa ve solo lo suyo). No son datos personales: es el tema más cercano de la lista.
+- **Qué mirar:** si está bien que dos personas vean cantidades distintas para el mismo suceso: el concesionario cuenta los antecedentes de su empresa y la CNRT los de todas. La pantalla no aclara que la cuenta es de lo que cada uno puede ver.
+- **Si está mal:** se cambia el filtro en `recurrenciasDe` y `resumenesDeRecurrencia` (`src/aplicacion/indicadores.ts`) o el texto de la insignia. Son lecturas: no hay datos guardados que corregir.
