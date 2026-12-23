@@ -3,7 +3,7 @@ id: T1-85
 titulo: Worker: registrar las tareas y suscriptores de STC y tráfico
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-62, T1-84, T1-208]
 requisitos: [REQ-STC-002, REQ-TRA-002]
 requiere_humano: true
@@ -43,3 +43,23 @@ Registrar en el worker los relojes de STC (licencia a 90 y 30 días) y de tráfi
 
 - **Ajuste de la sesión principal (2026-12-18):** en vez de `bloqueada`, la tarea queda `lista` con `depende: [T1-62, T1-84, T1-208]`. Así el orquestador no la ofrece hasta que se integre la #234 (T1-208), dueña de `registro.ts`. La #380 (T1-249) ya se integró. No es una decisión de arquitectura: es un orden entre tareas del mismo paquete.
 - **Corrección (2026-12-18):** la PR de T1-208 es la #234, no la #366 (esa es T1-136, de `apps/api`). La #234 está atrasada respecto de `desarrollo` y tiene conflicto.
+- **Hecha (2026-12-23, corrida autónoma).** Se siguió el plan de cinco pasos de arriba, ya con la #234 y la #380 en `desarrollo`:
+  - `apps/worker/src/registro.ts` registra `stc` y `trafico` con lo que exportan `@crm/stc/worker` y `@crm/trafico/worker`: las tareas `stc.avisos-de-licencia` (todos los días a las 6:17) y `trafico.avisos-de-comunicacion` (6:23), en hora de Buenos Aires. Las listas de suscriptores de los dos módulos hoy están vacías; quedan conectadas para los que se agreguen. Que los nombres sean únicos lo exige `componerModulos` al arrancar.
+  - Test nuevo `apps/worker/src/stcYTrafico.test.ts`: el worker real, en modo producción y como `crm_worker`, corre cada tarea dos veces por su cola de pg-boss. Primero falló («no está registrada en este worker») y pasó al registrar los módulos.
+  - `apps/worker/src/composicion.test.ts`: se amplían las dos listas esperadas, no se afloja ningún assert (los `toEqual` siguen siendo exactos). `ESPERADOS` pasa de siete a nueve módulos (suma `stc` y `trafico`) y `TAREAS_DE_LA_ETAPA_1`, de doce a catorce tareas (suma las dos de arriba); el título «los siete módulos» pasa a «los nueve módulos».
+  - REQ-STC-002 y REQ-TRA-002 pasan a `Estado: hecho`.
+- **Sin cumplir o a decidir fuera de esta tarea** (son de otros módulos o del plan, no se tocaron):
+  - El aviso todavía no le llega a nadie: queda en su tabla, en la auditoría y como evento en el outbox, pero ningún módulo consume `stc.licencia-por-vencer` ni `trafico.comunicacion-del-sistema-pendiente`, y ninguna ruta ni pantalla lista los avisos.
+  - Una línea sin su registro de transición en `trafico.decisiones_de_sistema` no avisa: el reloj lee la firma y la TdP de ese registro. Tampoco avisa un hito ya vencido ni una licencia ya vencida (los módulos solo avisan mientras el plazo está por vencer).
+  - El criterio de REQ-STC-002 en `plan/requisitos/STC.md` todavía dice que el arranque en producción falla con el simulador o una licencia vencida. Rige el ADR 0019 (la API arranca y esa línea responde 503); el ADR deja esa reescritura para una tarea de plan, y acá solo se podía cambiar la línea «Estado:».
+- **Revisión:** en esta sesión no había herramienta para lanzar subagentes, así que el diff lo revisó el mismo agente que lo escribió, con los criterios de `revisor-codigo` y `revisor-seguridad`. Falta la revisión independiente.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** alta
+- **Qué cambió:** el worker corre todos los días dos relojes que antes no corrían: el que avisa que la licencia o el contrato del STC de una línea vence (a 90 y 30 días) y el que avisa que falta comunicarle a la AC el sistema de tráfico de una línea (30 y 7 días antes del día 120 y de la TdP).
+  En `apps/worker/src/composicion.test.ts` cambiaron las listas esperadas: antes exigía exactamente siete módulos y doce tareas; ahora exige exactamente nueve módulos y catorce tareas, las mismas de antes más las de STC y tráfico.
+- **Por qué es sensible:** operar sin licencia vigente del STC o llegar a la TdP sin el sistema definido y comunicado tiene consecuencias contractuales (contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; anexo IV 5.5: 1.000 UP por día de atraso).
+- **Qué mirar:** ¿alcanza por ahora con que el aviso quede registrado en el sistema, sin que le llegue a ninguna persona? Hoy nada lo envía ni lo muestra, y una línea a la que no se le cargó la firma del contrato y la TdP no avisa.
+- **Si está mal:** un vencimiento puede pasar sin que nadie se entere. Hay que seguir las fechas a mano y abrir una tarea que lleve los avisos a una persona; los avisos ya emitidos no se borran ni se modifican.
