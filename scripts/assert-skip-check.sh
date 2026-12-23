@@ -10,8 +10,25 @@ set -euo pipefail
 # fallar en silencio con diffs grandes.
 archivos=$(git diff --cached --name-only --no-renames --diff-filter=ACMRD | grep -E '\.(test|spec)\.(ts|tsx|mts|js|mjs)$' || true)
 [ -z "$archivos" ] && exit 0
+# Al cerrar un merge, el índice trae contra HEAD todo lo que cambió el otro lado, que ya pasó por su propio control.
+# Un archivo que quedó igual al de un padre no lo cambió la resolución: no se mira. (Igual a HEAD no sale en el diff.)
+padres=$(cat "$(git rev-parse --git-path MERGE_HEAD)" 2>/dev/null || true)
+igual_a_un_padre() {
+  local padre base en_indice en_padre
+  en_indice=$(git rev-parse -q --verify ":0:$1" 2>/dev/null || true)
+  for padre in $padres; do
+    en_padre=$(git rev-parse -q --verify "$padre:$1" 2>/dev/null || true)
+    [ "$en_indice" = "$en_padre" ] || continue
+    [ -n "$en_indice" ] && return 0
+    # No está en ninguno de los dos: lo borró el otro lado solo si estaba en la base. Si no, lo borra la resolución.
+    base=$(git merge-base HEAD "$padre" || true)
+    [ -n "$base" ] && git cat-file -e "$base:$1" 2>/dev/null && return 0
+  done
+  return 1
+}
 fallas=0
 for f in $archivos; do
+  igual_a_un_padre "$f" && continue
   diff=$(git diff --cached --no-renames -U0 -- "$f")
   modo='(\.(serial|parallel|concurrent|sequential))?'
   if grep -Eq "^\+.*\b(it|test|describe)$modo\.(skip|only|todo|fixme|skipIf|runIf)\(|^\+.*\b(xit|xdescribe|fit)\(|^\+.*\{\s*skip:\s*true" <<<"$diff"; then
