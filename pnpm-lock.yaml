@@ -214,9 +214,15 @@ importers:
       '@crm/red-ferroviaria':
         specifier: workspace:*
         version: link:../../modulos/red-ferroviaria
+      '@crm/stc':
+        specifier: workspace:*
+        version: link:../../modulos/stc
       '@crm/sucesos':
         specifier: workspace:*
         version: link:../../modulos/sucesos
+      '@crm/trafico':
+        specifier: workspace:*
+        version: link:../../modulos/trafico
       kysely:
         specifier: 0.29.9
         version: 0.29.9

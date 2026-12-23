@@ -15,6 +15,7 @@ import {
   suscriptores as suscriptoresDeRedFerroviaria,
   tareas as tareasDeRedFerroviaria,
 } from "@crm/red-ferroviaria/worker";
+import { suscriptores as suscriptoresDeStc, tareas as tareasDeStc } from "@crm/stc/worker";
 import {
   type ConfiguracionDeTareas as ConfiguracionDeTareasDeSucesos,
   crearTareaDeMedidasVencidas,
@@ -25,6 +26,7 @@ import {
   suscriptores as suscriptoresDeSucesos,
   tareas as tareasDeSucesos,
 } from "@crm/sucesos/worker";
+import { suscriptores as suscriptoresDeTrafico, tareas as tareasDeTrafico } from "@crm/trafico/worker";
 import type { ConcesionDelWorker } from "./configuracionDeLosModulos.ts";
 import {
   crearTrabajoDeExportacionCompleta,
@@ -111,6 +113,11 @@ export const modulos: readonly ModuloDelWorker[] = [
     // con `crm_exportacion`: sin su configuración (solo fuera de producción) no se registra.
     trabajos: ({ exportacion }) => (exportacion ? [crearTrabajoDeExportacionCompleta(exportacion)] : []),
   },
+  // Contrato 7.7.2: la licencia o el contrato del sistema conectado avisa a 90 y 30 días de vencer (REQ-STC-002; T1-85).
+  { nombre: "stc", suscriptores: () => suscriptoresDeStc, tareas: () => tareasDeStc },
+  // Contrato 5.2.2 inc. 2 y PBCG 3.2.11: la línea sin comunicación a la AC avisa antes del día 120 y de la TdP. Las
+  // fechas de la transición son de cada decisión, no de la configuración de la concesión (REQ-TRA-002; T1-85).
+  { nombre: "trafico", suscriptores: () => suscriptoresDeTrafico, tareas: () => tareasDeTrafico },
 ];
 
 /** La configuración de la concesión que reciben todas las fábricas de tareas de sucesos: la misma para cada una. */

@@ -21,7 +21,9 @@
     "@crm/nucleo": "workspace:*",
     "@crm/peaje": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
+    "@crm/stc": "workspace:*",
     "@crm/sucesos": "workspace:*",
+    "@crm/trafico": "workspace:*",
     "kysely": "0.29.9",
     "pg-boss": "12.38.1",
     "pino": "10.4.0"
