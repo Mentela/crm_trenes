@@ -1010,3 +1010,34 @@
 .sucesos-detalle__pila > .sucesos-enlace {
   justify-self: start;
 }
+
+/* ---------- Listados por páginas (T1-155) ---------- */
+
+/* Dentro de una grilla, la tabla ancha se desplaza sola en lugar de ensanchar la página (WCAG 1.4.10). */
+.sucesos-listado {
+  min-width: 0;
+}
+
+/* La fila que recibe el foco con «Ver más»: adentro, porque la tabla recorta lo que sale de su borde. */
+.sucesos-listado tr:focus-visible {
+  outline-offset: calc(-1 * var(--foco-ancho));
+}
+
+/* Cuántas filas se ven, el error de «Ver más» y su botón, en ese orden. */
+.sucesos-listado__pie {
+  display: grid;
+  gap: var(--esp-3);
+  justify-items: center;
+  padding: var(--esp-4);
+  border-top: var(--borde) solid var(--filete);
+}
+
+.sucesos-listado__pie .estado {
+  justify-self: stretch;
+  padding: 0;
+}
+
+/* Con el error, el botón va alineado con su texto. */
+.sucesos-listado__pie:has(.estado) {
+  justify-items: start;
+}

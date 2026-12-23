@@ -33,10 +33,11 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
 import { leer } from "./api.ts";
 import {
+  AlSalirConFoco,
   BotonOcupable,
   CampoDeSeleccion,
   Encabezado,
@@ -609,20 +610,6 @@ function Icono({ nombre }: { nombre: keyof typeof TRAZOS }) {
       {TRAZOS[nombre]}
     </svg>
   );
-}
-
-/** Avisa si lo que envuelve desaparece con el foco adentro: el navegador lo dejaría en el body (WCAG 2.4.3). */
-function AlSalirConFoco({ avisar, children }: { avisar: () => void; children: ReactNode }) {
-  const caja = useRef<HTMLSpanElement>(null);
-  const ultimo = useRef(avisar);
-  ultimo.current = avisar;
-  useLayoutEffect(() => {
-    const nodo = caja.current;
-    return () => {
-      if (nodo?.contains(document.activeElement)) ultimo.current();
-    };
-  }, []);
-  return <span ref={caja}>{children}</span>;
 }
 
 // --- Recurrencia --------------------------------------------------------------------------------------------------

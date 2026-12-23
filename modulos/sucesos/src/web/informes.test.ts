@@ -13,6 +13,7 @@ import {
   diaOficial,
   estadoDeNovedad,
   type FilaDelRegistro,
+  filasDe,
   masRecientesPrimero,
   type NovedadDelParte,
   PARTICIPANTES,
@@ -20,6 +21,7 @@ import {
   parteEntero,
   relojDelParte,
   relojDeRemision,
+  resumenDeListado,
   resumenDelParte,
   rutaDeCapacitaciones,
   rutaDeFaltantes,
@@ -242,6 +244,34 @@ describe("plan de respuesta", () => {
   it("REQ-SUC-021: los simulacros y las capacitaciones se muestran del más reciente al más viejo", () => {
     const filas = [{ fecha: "2027-01-10" }, { fecha: "2027-06-01" }, { fecha: "2026-12-31" }];
     expect(masRecientesPrimero(filas).map((f) => f.fecha)).toEqual(["2027-06-01", "2027-01-10", "2026-12-31"]);
+  });
+
+  it("REQ-SUC-019, REQ-SUC-021 y REQ-SUC-022: la página siguiente se pide con el cursor de la anterior", () => {
+    expect(rutaDeVersiones("belgrano", "emp-1", "cur1")).toMatch(/&despuesDe=cur1$/);
+    expect(rutaDeSimulacros("belgrano", "emp-1", "cur1")).toMatch(/&despuesDe=cur1$/);
+    expect(rutaDeCapacitaciones("belgrano", 2027, "emp-1", "cur1")).toMatch(/&despuesDe=cur1$/);
+    expect(rutaDeSimulacros("belgrano", "emp-1", null)).not.toContain("despuesDe");
+  });
+
+  it("REQ-SUC-021: si se corrigió la fecha de un simulacro entre dos páginas, sale una vez, con lo último y en su lugar", () => {
+    const fila = (id: string, fecha: string) => ({ id, fecha });
+    const paginas = [
+      { filas: [fila("a", "2027-08-01"), fila("b", "2027-07-01"), fila("c", "2027-06-01")], siguiente: "cur1" },
+      { filas: [fila("d", "2027-05-01"), fila("b", "2027-04-01")], siguiente: null },
+    ];
+    expect(masRecientesPrimero(filasDe(paginas))).toEqual([
+      fila("a", "2027-08-01"),
+      fila("c", "2027-06-01"),
+      fila("d", "2027-05-01"),
+      fila("b", "2027-04-01"),
+    ]);
+  });
+
+  it("REQ-SUC-021: un listado dice cuántos se ven y si hay más", () => {
+    expect(resumenDeListado(50, true, "simulacro", "simulacros")).toBe(
+      "50 simulacros a la vista, lo más reciente primero; hay más.",
+    );
+    expect(resumenDeListado(1, false, "simulacro", "simulacros")).toBe("1 simulacro a la vista; no hay más.");
   });
 
   it("los catálogos repiten los del dominio", () => {
