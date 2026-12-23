@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { type Pedir, SIN_RESTRICCION } from "@crm/ui";
+import { type Pedir, SIN_RESTRICCION, useAlcance } from "@crm/ui";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -12,8 +12,8 @@ import type {
   ExposicionDelReloj,
   IndicadoresDelPeriodo,
   PaginaDelTablero,
-  RecurrenciaDelSuceso,
   RelojDelTablero,
+  ResumenDeRecurrencia,
   SucesoDelTablero,
 } from "./tablero.ts";
 
@@ -61,6 +61,15 @@ const exposicion = (escenario = TOPE, usd = 2596.5): ExposicionDelReloj => ({
   escenario,
 });
 
+const RECURRENTE: ResumenDeRecurrencia = {
+  recurrente: true,
+  antecedentes: 2,
+  truncado: false,
+  toleranciaKm: 0.1,
+  pasoANivel: null,
+};
+const NO_RECURRENTE: ResumenDeRecurrencia = { ...RECURRENTE, recurrente: false, antecedentes: 0 };
+
 const suceso = (cambios: Partial<SucesoDelTablero>): SucesoDelTablero => ({
   id: "suc_1",
   numero: "LB-2026-0007",
@@ -72,6 +81,7 @@ const suceso = (cambios: Partial<SucesoDelTablero>): SucesoDelTablero => ({
   gravedad: "accidente_leve",
   horaSuceso: "2026-11-27T12:00:00.000Z",
   proximoVencimiento: "2026-11-28T11:00:00.000Z",
+  recurrencia: NO_RECURRENTE,
   relojes: [],
   ...cambios,
 });
@@ -130,15 +140,6 @@ const INDICADORES: IndicadoresDelPeriodo = {
   ],
 };
 
-const RECURRENTE: RecurrenciaDelSuceso = {
-  recurrente: true,
-  km: 12,
-  toleranciaKm: 0.1,
-  pasoANivel: null,
-  antecedentes: [{ id: "suc_8" }, { id: "suc_9" }],
-};
-const NO_RECURRENTE: RecurrenciaDelSuceso = { ...RECURRENTE, recurrente: false, antecedentes: [] };
-
 /** Responde por ruta (sin la consulta); lo que no está, 404. */
 const responder =
   (rutas: Record<string, (p: Pedido) => Response | Promise<Response>>): Responder =>
@@ -151,9 +152,6 @@ const responder =
 const comunes = {
   "/api/sucesos/escenarios-de-peaje": () => json(ESCENARIOS),
   "/api/sucesos/indicadores": () => json(INDICADORES),
-  "/api/sucesos/suc_1/recurrencia": () => json(RECURRENTE),
-  "/api/sucesos/suc_2/recurrencia": () => json(NO_RECURRENTE),
-  "/api/sucesos/suc_3/recurrencia": () => json(NO_RECURRENTE),
 };
 
 const abrir = (r: Responder, props: { ahora?: Date; refresco?: number } = {}) =>
@@ -170,6 +168,22 @@ function ConHora({ cliente }: { cliente: Pedir }) {
   const [ahora, setAhora] = useState(AHORA);
   fijarAhora = setAhora;
   return <TableroDeSucesos params={{}} ahora={ahora} cliente={cliente} />;
+}
+
+/** El tablero con la barra de alcance: un botón por línea, como el selector del shell. */
+function ConAlcance({ cliente }: { cliente: Pedir }) {
+  const { elegir } = useAlcance();
+  return (
+    <>
+      <button type="button" onClick={() => elegir({ linea: "belgrano", ramal: null })}>
+        Elegir Belgrano
+      </button>
+      <button type="button" onClick={() => elegir({ linea: "san-martin", ramal: null })}>
+        Elegir San Martín
+      </button>
+      <TableroDeSucesos params={{}} ahora={AHORA} cliente={cliente} />
+    </>
+  );
 }
 
 afterEach(cleanup);
@@ -423,7 +437,8 @@ describe("tablero de sucesos: exposición, recurrencia e indicadores", () => {
   });
 
   it("REQ-SUC-035: marca el suceso recurrente con sus antecedentes en palabras", async () => {
-    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([PRIMERO, SEGUNDO])) }));
+    const recurrente = { ...PRIMERO, km: 12, recurrencia: RECURRENTE };
+    const { pedidos } = abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([recurrente, SEGUNDO])) }));
     const [primero, segundo] = within(await lista()).getAllByRole("article");
     expect(
       await within(primero as HTMLElement).findByText(
@@ -431,6 +446,17 @@ describe("tablero de sucesos: exposición, recurrencia e indicadores", () => {
       ),
     ).toBeTruthy();
     expect(segundo?.textContent).not.toContain("Recurrente");
+    // Viene en el tablero (T1-153): no se pide por tarjeta.
+    expect(pedidos.filter((p) => p.ruta.includes("/recurrencia"))).toEqual([]);
+  });
+
+  it("REQ-SUC-035: si la cuenta se cortó dice «al menos», y si la API no manda la recurrencia, que no hay dato", async () => {
+    const { recurrencia: _sin, ...sinDato } = SEGUNDO;
+    const truncado = { ...PRIMERO, recurrencia: { ...RECURRENTE, antecedentes: 500, truncado: true } };
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([truncado, sinDato])) }));
+    const [primero, segundo] = within(await lista()).getAllByRole("article");
+    expect(primero?.textContent).toContain("Recurrente: al menos 500 antecedentes en 12 meses");
+    expect(segundo?.textContent).toContain("Recurrencia sin datos");
   });
 
   it("REQ-SUC-035: resume los indicadores de los últimos 12 meses por clase y gravedad", async () => {
@@ -533,5 +559,526 @@ describe("tablero de sucesos: enlaces a las consultas del módulo (T1-159)", () 
     abrir(() => nunca());
     expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("Cargando el tablero…");
     expect(enlacesDeConsultas()).toEqual(CONSULTAS);
+  });
+});
+
+describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", () => {
+  /** Una respuesta que el test suelta cuando quiere. */
+  function demorada() {
+    let soltar: (r: Response) => void = () => {};
+    const respuesta = new Promise<Response>((listo) => {
+      soltar = listo;
+    });
+    return { respuesta, soltar: (r: Response) => act(async () => soltar(r)) };
+  }
+
+  const novedad = () => document.querySelector(".encabezado [role=status]") as HTMLElement;
+  const numerosDe = (l: HTMLElement) =>
+    within(l)
+      .getAllByRole("article")
+      .map((a) => within(a).getByRole("heading").textContent?.replace("Suceso ", ""));
+  const numeros = () => numerosDe(screen.getByRole("list", { name: "Sucesos abiertos" }));
+  const esperar = (ms: number) => act(() => new Promise((listo) => setTimeout(listo, ms)));
+  const cursorDe = (p: Pedido) => new URLSearchParams(p.ruta.split("?")[1]).get("despuesDe");
+
+  /** Un suceso con su próximo vencimiento a las `hora` del 29/11. */
+  const alas = (n: number, hora: number) =>
+    suceso({
+      id: `suc_${n}`,
+      numero: `N-${n}`,
+      proximoVencimiento: `2026-11-29T${String(hora).padStart(2, "0")}:00:00.000Z`,
+    });
+
+  it("REQ-SUC-034: al cambiar de Belgrano a San Martín nunca queda un suceso de Belgrano bajo San Martín", async () => {
+    const usuario = userEvent.setup();
+    const sanMartin = demorada();
+    montar(
+      (cliente) => <ConAlcance cliente={cliente} />,
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => (p.ruta.includes("linea=san-martin") ? sanMartin.respuesta : json(pagina([PRIMERO]))),
+      }),
+    );
+    await usuario.click(screen.getByRole("button", { name: "Elegir Belgrano" }));
+    await lista();
+    expect(encabezado()).toContain("en Belgrano");
+    const region = novedad();
+
+    await usuario.click(screen.getByRole("button", { name: "Elegir San Martín" }));
+    expect(screen.queryByText("Suceso LB-2026-0007")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Sucesos abiertos" })).toBeNull();
+    expect(screen.getByText("Cargando el tablero…")).toBeTruthy();
+    // La misma región de estado sigue montada durante la carga.
+    expect(novedad()).toBe(region);
+
+    await sanMartin.soltar(json(pagina([SEGUNDO])));
+    await lista();
+    expect(encabezado()).toContain("en San Martín");
+    expect(numeros()).toEqual(["LSM-2026-0003"]);
+    expect(novedad()).toBe(region);
+  });
+
+  it("REQ-SUC-036: al cambiar solo el escenario de peaje el tablero sigue a la vista y dice que se actualiza", async () => {
+    const usuario = userEvent.setup();
+    const conPiso = demorada();
+    abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => (p.ruta.includes("escenario=belgrano_piso") ? conPiso.respuesta : json(pagina([PRIMERO]))),
+      }),
+    );
+    await lista();
+    const selector = await screen.findByRole("combobox", { name: "Escenario de peaje" });
+    await waitFor(() => expect(within(selector).getAllByRole("option")).toHaveLength(3));
+    await usuario.selectOptions(selector, "belgrano_piso");
+    expect(numeros()).toEqual(["LB-2026-0007"]);
+    expect(novedad().textContent).toBe("Actualizando con el escenario elegido…");
+    await conPiso.soltar(json(pagina([PRIMERO], { escenario: PISO })));
+    await waitFor(() => expect(novedad().textContent).toBe(""));
+  });
+
+  it("REQ-SUC-034: si «Ver más» falla lo dice, conserva lo cargado y «Reintentar» vuelve a pedir esa página", async () => {
+    const usuario = userEvent.setup();
+    let intentos = 0;
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => {
+          if (cursorDe(p) !== "cur1") return json(pagina([PRIMERO, SEGUNDO], { siguiente: "cur1" }));
+          return ++intentos === 1 ? json({ title: "Error interno" }, 503) : json(pagina([TERCERO]));
+        },
+      }),
+      { refresco: 60 },
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("No pudimos traer más sucesos");
+    expect(alerta.textContent).toContain("El servidor no respondió. Probá de nuevo en un momento.");
+    expect(numeros()).toEqual(["LB-2026-0007", "LSM-2026-0003"]);
+    const reintentar = within(alerta).getByRole("button", { name: "Reintentar" });
+    // El botón que tenía el foco ya no está: queda en el que lo reemplaza.
+    await waitFor(() => expect(document.activeElement).toBe(reintentar));
+    // El refresco de la primera página no borra el aviso.
+    await esperar(150);
+    expect(screen.getByRole("alert")).toBe(alerta);
+
+    await usuario.click(reintentar);
+    await waitFor(() => expect(numeros()).toEqual(["LB-2026-0007", "LSM-2026-0003", "LU-2026-0001"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(pedidos.filter((p) => cursorDe(p) === "cur1")).toHaveLength(2);
+  });
+
+  it("REQ-SUC-034: si «Ver más» falla por permisos, lo dice y no ofrece reintentar", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) =>
+          cursorDe(p) ? json({ title: "Prohibido" }, 403) : json(pagina([PRIMERO], { siguiente: "cur1" })),
+      }),
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("Tu rol no permite ver el tablero de sucesos.");
+    expect(within(alerta).queryByRole("button")).toBeNull();
+    await waitFor(() => expect(document.activeElement?.contains(alerta)).toBe(true));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("REQ-SUC-034: al llegar la página siguiente el foco va al primer suceso nuevo", async () => {
+    const usuario = userEvent.setup();
+    abrir(
+      responder({
+        ...comunes,
+        // La página siguiente repite uno que ya estaba: el foco va al primero nuevo.
+        [TABLERO]: (p) =>
+          json(cursorDe(p) ? pagina([SEGUNDO, TERCERO]) : pagina([PRIMERO, SEGUNDO], { siguiente: "cur1" })),
+      }),
+    );
+    await lista();
+    screen.getByRole("button", { name: "Ver más sucesos" }).focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("article", { name: "Suceso LU-2026-0001" })),
+    );
+    expect(numeros()).toEqual(["LB-2026-0007", "LSM-2026-0003", "LU-2026-0001"]);
+    // Se puede enfocar por código pero no se suma al recorrido del teclado.
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("REQ-SUC-034: si la persona siguió por otro lado mientras cargaba, «Ver más» no le saca el foco", async () => {
+    const usuario = userEvent.setup();
+    const segunda = demorada();
+    abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => (cursorDe(p) ? segunda.respuesta : json(pagina([PRIMERO], { siguiente: "cur1" }))),
+      }),
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    const enlace = screen.getByRole("link", { name: "Suceso LB-2026-0007" });
+    enlace.focus();
+    await segunda.soltar(json(pagina([TERCERO])));
+    await waitFor(() => expect(numeros()).toHaveLength(2));
+    await esperar(20);
+    expect(document.activeElement).toBe(enlace);
+  });
+
+  it("REQ-SUC-034: con tres páginas cargadas, cada refresco pide solo la primera y actualiza sus relojes", async () => {
+    const usuario = userEvent.setup();
+    const REFRESCO = 200;
+    let cumplido = false;
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => {
+          const cursor = cursorDe(p);
+          if (cursor === "cur1") return json(pagina([alas(2, 2)], { siguiente: "cur2" }));
+          if (cursor === "cur2") return json(pagina([alas(3, 3)]));
+          const relojes = [
+            reloj("hecho_relevante", "2026-11-28T11:00:00.000Z", "2026-11-28T05:00:00.000Z", {
+              cumplidoEn: cumplido ? "2026-11-28T10:00:00.000Z" : null,
+            }),
+          ];
+          return json(pagina([{ ...alas(1, 1), relojes }], { siguiente: "cur1" }));
+        },
+      }),
+      { refresco: REFRESCO },
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    await waitFor(() => expect(numeros()).toHaveLength(2));
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    await waitFor(() => expect(numeros()).toEqual(["N-1", "N-2", "N-3"]));
+    expect(encabezado()).toContain("1 reloj vencido");
+
+    cumplido = true;
+    const antes = tablero(pedidos).length;
+    await esperar(REFRESCO * 4.5);
+    const refrescos = tablero(pedidos).slice(antes);
+    // Una por intervalo (con margen por el reloj de la máquina), siempre la primera página.
+    expect(refrescos.length).toBeGreaterThanOrEqual(2);
+    expect(refrescos.length).toBeLessThanOrEqual(5);
+    expect(refrescos.map(cursorDe).filter(Boolean)).toEqual([]);
+    expect(encabezado()).toContain("0 relojes vencidos");
+    expect(numeros()).toEqual(["N-1", "N-2", "N-3"]);
+    expect(novedad().textContent).toBe("");
+  });
+
+  it("REQ-SUC-034: si cambia qué sucesos trae la primera página, no pierde ninguno, lo dice y deja actualizar la lista", async () => {
+    const usuario = userEvent.setup();
+    let entroUno = false;
+    abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => {
+          if (entroUno) {
+            return json(
+              cursorDe(p) ? pagina([alas(2, 2), alas(3, 3)]) : pagina([alas(9, 0), alas(1, 1)], { siguiente: "curB" }),
+            );
+          }
+          return json(cursorDe(p) ? pagina([alas(3, 3)]) : pagina([alas(1, 1), alas(2, 2)], { siguiente: "curA" }));
+        },
+      }),
+      { refresco: 60 },
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    await waitFor(() => expect(numeros()).toEqual(["N-1", "N-2", "N-3"]));
+    entroUno = true;
+    // El que entró va primero y el que la primera página corrió hacia abajo sigue a la vista.
+    await waitFor(() => expect(numeros()).toEqual(["N-9", "N-1", "N-2", "N-3"]));
+    expect(novedad().textContent).toContain("La lista cambió desde que cargaste más sucesos");
+    await usuario.click(screen.getByRole("button", { name: "Actualizar la lista" }));
+    await waitFor(() => expect(novedad().textContent).toBe(""));
+    // Sigue habiendo dos páginas, y la segunda no se actualiza sola: el botón queda para volver a pedirla.
+    const botones = within(document.querySelector(".sucesos-tablero__pie") as HTMLElement).getAllByRole("button");
+    expect(botones.map((b) => [b.textContent, b.getAttribute("aria-disabled")])).toEqual([
+      ["Actualizar la lista", null],
+    ]);
+    expect(numeros()).toEqual(["N-9", "N-1", "N-2", "N-3"]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Suceso N-9" })));
+  });
+
+  /** Dos páginas cargadas: N-1 y N-2, y N-3 con «Ver más». `responde` cambia lo que contesta la API después. */
+  async function conDosPaginas(responde: (p: Pedido) => Response | Promise<Response> | null, refresco?: number) {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) =>
+          responde(p) ??
+          json(cursorDe(p) ? pagina([alas(3, 3)]) : pagina([alas(1, 1), alas(2, 2)], { siguiente: "cur1" })),
+      }),
+      refresco === undefined ? {} : { refresco },
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    await waitFor(() => expect(numeros()).toEqual(["N-1", "N-2", "N-3"]));
+    return { usuario, pedidos };
+  }
+
+  const botonActualizar = () => screen.getByRole("button", { name: "Actualizar la lista" });
+  const caida = () => json({ title: "Error interno" }, 503);
+
+  it("REQ-SUC-034: si falla la primera lectura, el tablero se recupera solo, sin tocar «Reintentar»", async () => {
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas <= 2 ? caida() : json(pagina([PRIMERO]))) }), {
+      refresco: 60,
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer el tablero");
+    expect(numerosDe(await lista())).toEqual(["LB-2026-0007"]);
+    expect(lecturas).toBeGreaterThanOrEqual(3);
+  });
+
+  it("REQ-SUC-034: si falló la primera lectura, volver a la ventana la vuelve a pedir; ya leída, no", async () => {
+    const volver = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    let arriba = false;
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: () => (arriba ? json(pagina([PRIMERO])) : caida()),
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer el tablero");
+    arriba = true;
+    await volver();
+    await lista();
+    const antes = tablero(pedidos).length;
+    await volver();
+    await esperar(30);
+    // Lo recién leído todavía vale (menos de un intervalo): no se pide de nuevo.
+    expect(tablero(pedidos)).toHaveLength(antes);
+  });
+
+  it("REQ-SUC-034: con una sola página dice que se actualiza solo; con más, cuáles no, y deja pedirlas", async () => {
+    let cumplido = false;
+    const vencido = () =>
+      reloj("hecho_relevante", "2026-11-28T11:00:00.000Z", "2026-11-28T05:00:00.000Z", {
+        cumplidoEn: cumplido ? "2026-11-28T10:00:00.000Z" : null,
+      });
+    const { usuario } = await conDosPaginas((p) =>
+      cursorDe(p) ? json(pagina([{ ...alas(3, 3), relojes: [vencido()] }])) : null,
+    );
+    expect(encabezado()).toContain("los primeros 2 sucesos se actualizan solos; los demás, con «Actualizar la lista»");
+    expect(encabezado()).not.toContain("se actualiza solo");
+    expect(encabezado()).toContain("1 reloj vencido");
+    expect(novedad().textContent).toBe("");
+    cumplido = true;
+    await usuario.click(botonActualizar());
+    await waitFor(() => expect(encabezado()).toContain("0 relojes vencidos"));
+
+    cleanup();
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([PRIMERO])) }));
+    await lista();
+    expect(encabezado()).toContain("se actualiza solo.");
+    expect(screen.queryByRole("button", { name: "Actualizar la lista" })).toBeNull();
+  });
+
+  it("REQ-SUC-034: si «Actualizar la lista» falla, lo dice, conserva lo cargado y el foco sigue en el botón (WCAG 2.4.3)", async () => {
+    const lectura = demorada();
+    let actualizando = false;
+    const { usuario, pedidos } = await conDosPaginas(() => (actualizando ? lectura.respuesta : null));
+    actualizando = true;
+    const boton = botonActualizar();
+    boton.focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(boton.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(boton);
+    // Mientras trabaja no se pide dos veces.
+    const antes = tablero(pedidos).length;
+    await usuario.keyboard("{Enter}");
+    expect(tablero(pedidos)).toHaveLength(antes);
+
+    await lectura.soltar(caida());
+    await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar la lista"));
+    expect(novedad().textContent).toContain("Probá de nuevo con «Actualizar la lista»");
+    expect(numeros()).toEqual(["N-1", "N-2", "N-3"]);
+    expect(botonActualizar()).toBe(boton);
+    expect(boton.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-034: si «Actualizar la lista» falla dos veces, lo dice junto al botón y anuncia cada falla (WCAG 4.1.3)", async () => {
+    let lectura = demorada();
+    let actualizando = false;
+    const { usuario } = await conDosPaginas(() => (actualizando ? lectura.respuesta : null));
+    const pie = () => document.querySelector(".sucesos-tablero__pie") as HTMLElement;
+    actualizando = true;
+    for (const _vez of [1, 2]) {
+      lectura = demorada();
+      await usuario.click(botonActualizar());
+      // Mientras trabaja la región cambia: si vuelve a fallar, el lector de pantalla lo anuncia otra vez.
+      await waitFor(() => expect(novedad().textContent).toBe("Actualizando la lista…"));
+      expect(pie().textContent).not.toContain("No pudimos actualizar la lista");
+      await lectura.soltar(caida());
+      await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar la lista"));
+      expect(pie().textContent).toContain("No pudimos actualizar la lista");
+    }
+  });
+
+  it("REQ-SUC-034: mientras se recupera sola la primera lectura, el error y el foco en «Reintentar» quedan (WCAG 2.4.3)", async () => {
+    const segunda = demorada();
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : segunda.respuesta) }), {
+      refresco: 60,
+    });
+    const alerta = await screen.findByRole("alert");
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    boton.focus();
+    await waitFor(() => expect(lecturas).toBe(2));
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(document.activeElement).toBe(boton);
+    await segunda.soltar(caida());
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBeNull());
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-034: sin permiso, no vuelve a pedir el tablero cada tanto", async () => {
+    const { pedidos } = abrir(responder({ ...comunes, [TABLERO]: () => json({ title: "Prohibido" }, 403) }), {
+      refresco: 30,
+    });
+    await screen.findByRole("alert");
+    const antes = tablero(pedidos).length;
+    await esperar(200);
+    expect(tablero(pedidos)).toHaveLength(antes);
+  });
+
+  it("REQ-SUC-034: si «Reintentar» sale bien, el foco va al título y se anuncia; con más de una falla, cada una se anuncia (WCAG 2.4.3 y 4.1.3)", async () => {
+    const usuario = userEvent.setup();
+    let lectura = demorada();
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : lectura.respuesta) }));
+    const boton = await screen.findByRole("button", { name: "Reintentar" });
+    // La primera falla la anuncia la alerta.
+    expect(novedad().textContent).toBe("");
+    boton.focus();
+    for (const _vez of [1, 2]) {
+      lectura = demorada();
+      await usuario.keyboard("{Enter}");
+      await waitFor(() => expect(novedad().textContent).toBe("Volviendo a pedir el tablero…"));
+      await lectura.soltar(caida());
+      await waitFor(() => expect(novedad().textContent).toBe("Seguimos sin poder traer el tablero."));
+      expect(document.activeElement).toBe(boton);
+    }
+    lectura = demorada();
+    await usuario.keyboard("{Enter}");
+    await lectura.soltar(json(pagina([PRIMERO])));
+    await lista();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+    expect(novedad().textContent).toBe("Tablero actualizado.");
+  });
+
+  it("REQ-SUC-034: si la primera lectura se recupera sola, se anuncia, y el foco solo se mueve si estaba en «Reintentar»", async () => {
+    for (const enElBoton of [true, false]) {
+      const segunda = demorada();
+      let lecturas = 0;
+      abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : segunda.respuesta) }), {
+        refresco: 300,
+      });
+      const boton = await screen.findByRole("button", { name: "Reintentar" });
+      const escenario = screen.getByRole("combobox", { name: "Escenario de peaje" });
+      (enElBoton ? boton : escenario).focus();
+      await waitFor(() => expect(lecturas).toBe(2));
+      await segunda.soltar(json(pagina([PRIMERO])));
+      await lista();
+      await waitFor(() => expect(novedad().textContent).toBe("Tablero actualizado."));
+      expect(document.activeElement).toBe(enElBoton ? screen.getByRole("heading", { level: 1 }) : escenario);
+      cleanup();
+    }
+  });
+
+  it("REQ-SUC-034: un pedido que la API rechaza (400, 404) no se repite solo, y el escenario se puede cambiar", async () => {
+    for (const estado of [400, 404]) {
+      const { pedidos } = abrir(responder({ ...comunes, [TABLERO]: () => json({ title: "Rechazado" }, estado) }), {
+        refresco: 30,
+      });
+      await screen.findByRole("alert");
+      expect(screen.getByRole("combobox", { name: "Escenario de peaje" })).toBeTruthy();
+      const antes = tablero(pedidos).length;
+      await esperar(200);
+      expect(tablero(pedidos)).toHaveLength(antes);
+      cleanup();
+    }
+  });
+
+  it("REQ-SUC-034: «hay más» se dice solo si queda una página por leer; si la lista cambió, que puede haber", async () => {
+    let entroUno = false;
+    await conDosPaginas(
+      (p) => (entroUno && !cursorDe(p) ? json(pagina([alas(9, 0), alas(1, 1)], { siguiente: "curB" })) : null),
+      60,
+    );
+    expect(encabezado()).toContain("3 sucesos abiertos");
+    expect(encabezado()).not.toContain("a la vista");
+    entroUno = true;
+    await waitFor(() => expect(encabezado()).toContain("4 sucesos abiertos a la vista (puede haber más)"));
+    expect(encabezado()).not.toContain("(hay más)");
+  });
+
+  it("REQ-SUC-034: al actualizar la lista con éxito se va el aviso de que no se pudo actualizar", async () => {
+    const REFRESCO = 400;
+    let abajo = false;
+    const { usuario, pedidos } = await conDosPaginas(() => (abajo ? caida() : null), REFRESCO);
+    abajo = true;
+    await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar el tablero"));
+    abajo = false;
+    const antes = tablero(pedidos).length;
+    await usuario.click(botonActualizar());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Suceso N-1" })));
+    expect(novedad().textContent).toBe("");
+    // Se fue con la lista (dos páginas), no porque llegó el refresco siguiente.
+    expect(tablero(pedidos).slice(antes).map(cursorDe)).toEqual([null, "cur1"]);
+  });
+
+  it("REQ-SUC-034: la región de estado está siempre, vacía sin novedad, y es la misma cuando hay algo que decir", async () => {
+    let falla = false;
+    const primera = demorada();
+    let lecturas = 0;
+    abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: () => {
+          if (++lecturas === 1) return primera.respuesta;
+          return falla ? json({ title: "Error interno" }, 503) : json(pagina([PRIMERO]));
+        },
+      }),
+      { refresco: 40 },
+    );
+    const region = novedad();
+    expect(region.textContent).toBe("");
+    await primera.soltar(json(pagina([PRIMERO])));
+    await lista();
+    expect(novedad()).toBe(region);
+    expect(region.textContent).toBe("");
+    falla = true;
+    await waitFor(() => expect(region.textContent).toContain("No pudimos actualizar el tablero"));
+    expect(novedad()).toBe(region);
+    falla = false;
+    await waitFor(() => expect(region.textContent).toBe(""));
+    expect(novedad()).toBe(region);
+  });
+
+  it("REQ-SUC-034: la insignia y la cinta dicen el mismo estado con el inicio del aviso de la API", async () => {
+    const relojes = [
+      // A las 12:00 el último cuarto ya empezó, pero la API avisa recién a las 13:00: en curso.
+      reloj("expediente", "2026-11-28T13:30:00.000Z", "2026-11-28T13:00:00.000Z"),
+      // A las 12:00 faltan 24 h de 48 (antes del último cuarto), pero la API avisa desde las 11:00: por vencer.
+      reloj("restablecimiento", "2026-11-29T12:00:00.000Z", "2026-11-28T11:00:00.000Z"),
+    ];
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([suceso({ relojes })])) }));
+    await lista();
+    const renglon = (nombre: string) => screen.getByRole("group", { name: nombre }).closest("li") as HTMLElement;
+    const expediente = renglon("Presentar el expediente");
+    expect(expediente.querySelector("[data-estado]")?.textContent).toBe("En curso");
+    expect(expediente.querySelector(".reloj--corriendo")).not.toBeNull();
+    const restablecer = renglon("Restablecer la circulación");
+    expect(restablecer.querySelector("[data-estado]")?.textContent).toBe("Por vencer");
+    expect(restablecer.querySelector(".reloj--por-vencer")).not.toBeNull();
   });
 });

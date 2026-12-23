@@ -43,6 +43,7 @@ import {
   type RelojGuardado,
 } from "../dominio/tablero.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { type ResumenDeRecurrencia, resumenesDeRecurrencia } from "./indicadores.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
@@ -81,6 +82,8 @@ export type SucesoDelTablero = {
   horaSuceso: string;
   /** El vencimiento más próximo de un reloj pendiente; null si no le queda ninguno. */
   proximoVencimiento: string | null;
+  /** Lo mismo que dice `GET /sucesos/:id/recurrencia`, con los antecedentes contados (REQ-SUC-035); sin él, no se pudo calcular. */
+  recurrencia?: ResumenDeRecurrencia;
   relojes: RelojDelTablero[];
 };
 
@@ -218,6 +221,27 @@ async function relojesGuardados(
   return porSuceso;
 }
 
+/** El log del pedido (pino). */
+export type LogDelTablero = { error: (objeto: object, mensaje: string) => void };
+
+/**
+ * La recurrencia de la página o, si no se pudo calcular (la red ferroviaria no responde), ninguna: los relojes de los
+ * plazos (contrato 24.3.1) no pueden faltar por un dato que los acompaña. La falla va al log.
+ */
+async function recurrenciasOSinDatos(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  ids: readonly string[],
+  log?: LogDelTablero,
+): Promise<Map<string, ResumenDeRecurrencia>> {
+  try {
+    return await resumenesDeRecurrencia(deps, usuario, ids);
+  } catch (err) {
+    log?.error({ err }, "No se pudo calcular la recurrencia: el tablero va sin ese dato");
+    return new Map();
+  }
+}
+
 /**
  * Tablero de los sucesos abiertos que el usuario puede ver (REQ-SUC-034), por el vencimiento más próximo y, a igual
  * vencimiento, por id. Los relojes se evalúan ahora; un reloj descartado no está.
@@ -226,6 +250,7 @@ export async function tableroDeSucesos(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   filtro: FiltroDelTablero = {},
+  log?: LogDelTablero,
 ): Promise<PaginaDelTablero> {
   const ahora = ahoraDe(deps);
   const limite = limiteDeListado(filtro.limite);
@@ -261,10 +286,10 @@ export async function tableroDeSucesos(
     .limit(limite + 1)
     .execute();
   const pagina = filas.slice(0, limite);
-  const relojes = await relojesGuardados(
-    deps.db,
-    pagina.map((f) => f.id),
-  );
+  const ids = pagina.map((f) => f.id);
+  const relojes = await relojesGuardados(deps.db, ids);
+  // SO-PE-001 V.2.1: la recurrencia de toda la página junta, solo con lo que el usuario ve (T1-153).
+  const recurrencias = await recurrenciasOSinDatos(deps, usuario, ids, log);
   const ultimo = pagina.at(-1);
   return {
     calculadoEn: iso(ahora),
@@ -281,6 +306,7 @@ export async function tableroDeSucesos(
       gravedad: f.gravedad,
       horaSuceso: iso(f.hora_suceso),
       proximoVencimiento: f.proximo ? iso(f.proximo) : null,
+      recurrencia: recurrencias.get(f.id),
       relojes: (relojes.get(f.id) ?? []).flatMap((r) => {
         const evaluado = estadoDelRelojGuardado(r, ahora);
         if (!evaluado) return [];

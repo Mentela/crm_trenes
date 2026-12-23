@@ -41,7 +41,7 @@ let subida: "real" | "caida" | "cortada" = "real";
 /** Si está, `subir` espera a que lleguen tantas subidas como pide antes de responder (dos cargas a la vez). */
 let barrera: { esperadas: number; llegadas: number; abrir: () => void; abierta: Promise<void> } | undefined;
 
-const almacenDeLaApi: Almacen = {
+const almacenDeLaApi: Almacen & Pick<AlmacenS3, "versionesDe"> = {
   prepararBucket: () => delReal().prepararBucket(),
   async subir(entrada) {
     if (subida === "caida") throw new Error("El S3 no responde");
@@ -56,6 +56,8 @@ const almacenDeLaApi: Almacen = {
   },
   leer: (referencia) => delReal().leer(referencia),
   urlFirmada: (referencia) => delReal().urlFirmada(referencia),
+  // T1-356: la verificación mira el historial de cada clave.
+  versionesDe: (clave, opciones) => delReal().versionesDe(clave, opciones),
 };
 
 /** Las claves que consultó la conciliación y las que tienen que fallar (como un S3 con credenciales vencidas). */

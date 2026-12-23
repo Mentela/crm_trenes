@@ -655,6 +655,15 @@ const comprobacion = (
   enOrden: string,
 ): ComprobacionDeLaConstatacion => ({ comprobado, contra, coincide: problema === null, detalle: problema ?? enOrden });
 
+/** Un PDF que miró la verificación, con su clave y su versión, para la auditoría; `problema`, `null` si está sano. */
+type PdfDeLaConstatacion = {
+  comprobado: "acta-de-constatacion" | "constancia-de-envio";
+  documentoId: string;
+  clave: string;
+  version: string;
+  problema: string | null;
+};
+
 /** Los archivos del acta y de las constancias de envío de un reclamo. */
 const archivosDe = (reclamo: Reclamo): ArchivoGuardadoDelActa[] =>
   reclamo.constatacion
@@ -682,8 +691,26 @@ export async function verificarConstatacion(
     const almacen = almacenDeLasActas(deps);
     for (const archivo of aLeer) archivos.set(archivo.clave, await contraElAlmacen(almacen, archivo));
   }
-  const delAlmacen = (clave: string) =>
-    archivos.has(clave) ? (archivos.get(clave) ?? null) : `${clave}: no se leyó del almacén`;
+  // La respuesta la lee cualquier rol con lectura: nombra el documento, y la clave y la versión van a la auditoría (T1-356).
+  const auditados: PdfDeLaConstatacion[] = [];
+  const contraAlmacen = (
+    comprobado: PdfDeLaConstatacion["comprobado"],
+    documentoId: string,
+    { clave, version }: ArchivoGuardadoDelActa,
+  ): ComprobacionDeLaConstatacion => {
+    const problema = archivos.has(clave) ? (archivos.get(clave) ?? null) : "no se leyó del almacén";
+    auditados.push({ comprobado, documentoId, clave, version, problema });
+    const nombre =
+      comprobado === "acta-de-constatacion"
+        ? `Acta de constatación ${documentoId}`
+        : `Constancia de la comunicación ${documentoId}`;
+    return comprobacion(
+      comprobado,
+      "almacen",
+      problema === null ? null : `${nombre}: ${problema}`,
+      `${nombre}: el almacén tiene el PDF con su SHA-256`,
+    );
+  };
 
   return enTransaccion(deps.db, async (trx) => {
     const reclamo = (await reclamoPorId(trx, reclamoId)) as Reclamo;
@@ -697,14 +724,7 @@ export async function verificarConstatacion(
     const comprobaciones: ComprobacionDeLaConstatacion[] = [];
     const c = reclamo.constatacion;
     if (c) {
-      comprobaciones.push(
-        comprobacion(
-          "acta-de-constatacion",
-          "almacen",
-          delAlmacen(c.archivo.clave),
-          `El almacén tiene el PDF ${c.archivo.clave} con su SHA-256`,
-        ),
-      );
+      comprobaciones.push(contraAlmacen("acta-de-constatacion", c.id, c.archivo));
       const delActa = await contra(c.registro, ACCIONES_DE_LA_CONSTATACION.adjuntar, {
         constatacionId: c.id,
         reclamoId,
@@ -744,14 +764,7 @@ export async function verificarConstatacion(
         );
       }
       for (const m of c.comunicaciones) {
-        comprobaciones.push(
-          comprobacion(
-            "constancia-de-envio",
-            "almacen",
-            delAlmacen(m.constanciaDeEnvio.clave),
-            `El almacén tiene la constancia ${m.constanciaDeEnvio.clave} con su SHA-256`,
-          ),
-        );
+        comprobaciones.push(contraAlmacen("constancia-de-envio", m.id, m.constanciaDeEnvio));
         const problema = await contra(m.registro, ACCIONES_DE_LA_CONSTATACION.comunicar, {
           comunicacionId: m.id,
           constatacionId: c.id,
@@ -784,7 +797,7 @@ export async function verificarConstatacion(
       actor: actorDe(usuario),
       accion: "verificar-constatacion",
       recurso,
-      despues: resultado,
+      despues: { ...resultado, ...(auditados.length > 0 ? { archivos: auditados } : {}) },
     });
     return resultado;
   });

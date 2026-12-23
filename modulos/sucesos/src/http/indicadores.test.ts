@@ -5,6 +5,7 @@
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { tableroDeSucesos } from "../aplicacion/index.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -355,6 +356,182 @@ describe("recurrencia con el tope de antecedentes", () => {
     expect((await recurrencia(usuario, cerca)).antecedentes.map((a) => [a.id, a.motivos])).toEqual([
       [descarrilamiento, ["km"]],
     ]);
+  });
+});
+
+describe("recurrencia en lote en el tablero (T1-153)", () => {
+  const empresa = "emp-recurrencia-lote";
+  const usuario = concesionarioDe(empresa);
+  const otra = concesionarioDe("emp-recurrencia-lote-otra");
+  /** Restringido a Belgrano y al ramal C14. */
+  const sub = subcontratistaDe(empresa, ["c14"]);
+
+  type Resumen = {
+    recurrente: boolean;
+    antecedentes: number;
+    truncado: boolean;
+    toleranciaKm: number;
+    pasoANivel: { denominacion: string } | null;
+  };
+  type Pagina = { sucesos: { id: string; recurrencia: Resumen }[]; siguiente: string | null };
+
+  async function tablero(u: Usuario, consulta = "limite=200") {
+    const r = await pedir(u, "GET", `/sucesos/tablero?${consulta}`);
+    expect(r.statusCode, r.body).toBe(200);
+    return r.json() as Pagina;
+  }
+  const resumenDe = (p: Pagina, id: string) => p.sucesos.find((s) => s.id === id)?.recurrencia;
+
+  it("REQ-SUC-034: si la red ferroviaria falla, el tablero sigue con todos los relojes, sin la recurrencia, y queda en el log", async () => {
+    // Contrato 24.3.1: los relojes de los plazos no dependen de la recurrencia.
+    const empresa = "emp-tablero-red-caida";
+    const usuario = concesionarioDe(empresa);
+    await alta(usuario, colisionEnPaso({ ...el("2027-04-12"), km: 300.1 }));
+    await alta(usuario, colisionEnPaso({ ...el("2027-08-08"), km: 299.98 }));
+    const { consultasDeRed } = entorno.dependencias;
+    const errores: unknown[] = [];
+    entorno.dependencias.consultasDeRed = Object.assign(Object.create(consultasDeRed), {
+      pasosANivelCercanos: async () => {
+        throw new Error("la red no responde");
+      },
+    });
+    try {
+      const p = await tableroDeSucesos(entorno.dependencias, usuario, {}, { error: (o) => void errores.push(o) });
+      expect(p.sucesos).toHaveLength(2);
+      const r = (await tablero(usuario)) as unknown as { sucesos: { recurrencia?: Resumen; relojes: unknown[] }[] };
+      expect(r.sucesos).toHaveLength(2);
+      for (const s of r.sucesos) {
+        expect(s.relojes.length).toBeGreaterThan(0);
+        expect(s).not.toHaveProperty("recurrencia");
+      }
+    } finally {
+      entorno.dependencias.consultasDeRed = consultasDeRed;
+    }
+    expect(errores).toEqual([{ err: expect.objectContaining({ message: "la red no responde" }) }]);
+    // De vuelta la red, vuelve la recurrencia.
+    expect((await tablero(usuario)).sucesos.map((s) => s.recurrencia.recurrente).sort()).toEqual([false, true]);
+  });
+
+  /** Las consultas a la base y los pedidos de pasos a nivel a la red que hace `f`. */
+  async function contando(f: () => Promise<unknown>) {
+    const { db } = entorno.dependencias;
+    const pasosAntes = entorno.red.consultas.length;
+    let consultas = 0;
+    entorno.dependencias.db = db.withPlugin({
+      transformQuery: ({ node }) => node,
+      // Una vez por consulta ejecutada (`transformQuery` también corre por cada subconsulta).
+      transformResult: async ({ result }) => {
+        consultas++;
+        return result;
+      },
+    });
+    try {
+      await f();
+    } finally {
+      entorno.dependencias.db = db;
+    }
+    return { consultas, pasos: entorno.red.consultas.length - pasosAntes };
+  }
+
+  const ids = { conPropios: "", soloAjenos: "", enPaso: "", enPasoSinVecinos: "" };
+
+  beforeAll(async () => {
+    const enC14 = (dia: string, km: number, cambios: Record<string, unknown> = {}) =>
+      incidente({ ...el(dia), ramal: "c14", km, ...cambios });
+    // Dos antecedentes propios y, en el mismo lugar, tres de otra empresa.
+    for (const dia of ["2027-04-10", "2027-05-10"]) await alta(usuario, enC14(dia, 100.05));
+    for (const dia of ["2027-04-11", "2027-05-11", "2027-06-11"]) await alta(otra, enC14(dia, 100.02));
+    // El mismo km y los mismos días en otro ramal y en otra línea de la empresa.
+    await alta(usuario, incidente({ ...el("2027-06-12"), km: 100 }));
+    await alta(usuario, incidente({ ...el("2027-06-13"), linea: "san-martin", ramal: "c14", km: 100 }));
+    // Fuera de la ventana, posterior, y a 150 m: tampoco cuentan.
+    await alta(usuario, enC14("2026-07-01", 100));
+    ids.conPropios = (await alta(usuario, enC14("2027-08-02", 100))).id;
+    await alta(usuario, enC14("2027-08-03", 100.15));
+    // Cerca solo hay sucesos que el usuario no ve.
+    await alta(otra, enC14("2027-06-20", 200));
+    await alta(usuario, incidente({ ...el("2027-06-21"), km: 200 }));
+    ids.soloAjenos = (await alta(usuario, enC14("2027-08-02", 200.01))).id;
+    // En el paso «Calle San Martín» (300,05 de C3), con un antecedente del mismo paso y otro del paso vecino.
+    await alta(usuario, colisionEnPaso({ ...el("2027-04-12"), km: 300.1 }));
+    await alta(usuario, colisionEnPaso({ ...el("2027-05-12"), km: 300.32 }));
+    ids.enPaso = (await alta(usuario, colisionEnPaso({ ...el("2027-08-02"), km: 299.98 }))).id;
+    ids.enPasoSinVecinos = (await alta(usuario, colisionEnPaso({ ...el("2027-08-02"), km: 450 }))).id;
+  });
+
+  it("REQ-SUC-035: el tablero dice de cada suceso lo mismo que su recurrencia, para cada usuario", async () => {
+    for (const u of [usuario, sub, CNRT]) {
+      const { sucesos } = await tablero(u);
+      expect(sucesos.length).toBeGreaterThan(3);
+      for (const s of sucesos) {
+        const r = await recurrencia(u, s.id);
+        expect(s.recurrencia, s.id).toEqual({
+          recurrente: r.recurrente,
+          antecedentes: r.antecedentes.length,
+          truncado: r.truncado,
+          toleranciaKm: r.toleranciaKm,
+          pasoANivel: r.recurrente && r.pasoANivel ? { denominacion: r.pasoANivel.denominacion } : null,
+        });
+      }
+    }
+    const propio = await tablero(usuario);
+    expect(resumenDe(propio, ids.enPaso)).toMatchObject({
+      recurrente: true,
+      antecedentes: 1,
+      pasoANivel: { denominacion: "Calle San Martín" },
+    });
+    expect(resumenDe(propio, ids.enPasoSinVecinos)).toMatchObject({ recurrente: false, antecedentes: 0 });
+  });
+
+  it("REQ-SUC-035: en el tablero no cuentan los antecedentes de otra empresa, otra línea ni otro ramal, ni lo vuelven recurrente", async () => {
+    for (const u of [usuario, sub]) {
+      const p = await tablero(u);
+      expect(resumenDe(p, ids.conPropios)).toMatchObject({ recurrente: true, antecedentes: 2, truncado: false });
+      expect(resumenDe(p, ids.soloAjenos)).toEqual({
+        recurrente: false,
+        antecedentes: 0,
+        truncado: false,
+        toleranciaKm: 0.1,
+        pasoANivel: null,
+      });
+    }
+    // Contraprueba: esos antecedentes existen, y quien ve las dos empresas los cuenta.
+    const cnrt = await tablero(CNRT);
+    expect(resumenDe(cnrt, ids.conPropios)).toMatchObject({ recurrente: true, antecedentes: 5 });
+    expect(resumenDe(cnrt, ids.soloAjenos)).toMatchObject({ recurrente: true, antecedentes: 1 });
+  });
+
+  it("REQ-SUC-035: los antecedentes ajenos tampoco ocupan el tope ni marcan truncado en el tablero", async () => {
+    entorno.dependencias.limitesDeLectura = { antecedentesDeRecurrencia: 2 };
+    try {
+      expect(resumenDe(await tablero(sub), ids.conPropios)).toMatchObject({ antecedentes: 2, truncado: false });
+      expect(resumenDe(await tablero(CNRT), ids.conPropios)).toMatchObject({ antecedentes: 2, truncado: true });
+    } finally {
+      delete entorno.dependencias.limitesDeLectura;
+    }
+  });
+
+  it("REQ-SUC-035: las consultas a la base no crecen con el tamaño de la página", async () => {
+    // C14 no tiene pasos a nivel en el escenario: con más de un recurrente en la página grande.
+    const chica = await contando(async () => {
+      const p = await tablero(usuario, "ramal=c14&limite=1");
+      expect(p.sucesos).toHaveLength(1);
+    });
+    const grande = await contando(async () => {
+      const p = await tablero(usuario, "ramal=c14&limite=200");
+      expect(p.sucesos.length).toBeGreaterThan(5);
+      expect(p.sucesos.some((s) => s.recurrencia.recurrente)).toBe(true);
+    });
+    // La página, los relojes, los sucesos con vecinos y sus antecedentes.
+    expect(grande).toEqual({ consultas: 4, pasos: 0 });
+    expect(chica.consultas).toBeLessThanOrEqual(4);
+    expect(chica.pasos).toBe(0);
+  });
+
+  it("REQ-SUC-035: a la red se le pide el paso a nivel solo de los sucesos en un paso con otro visible cerca", async () => {
+    const enC3 = await contando(() => tablero(usuario, "ramal=c3"));
+    // De los cuatro en un paso, solo el último de «Calle San Martín» tiene uno anterior a 200 m o menos.
+    expect(enC3).toEqual({ consultas: 4, pasos: 1 });
   });
 });
 

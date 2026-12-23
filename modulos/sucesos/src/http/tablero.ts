@@ -48,13 +48,14 @@ export function rutasDelTablero(app: FastifyInstance, dependencias: Dependencias
         description:
           "Sucesos no cerrados que el usuario puede ver (su empresa, línea y ramal), con cada reloj en estado: en " +
           "curso, por vencer, vencido, cumplido o cumplido tarde, evaluado ahora. Primero el suceso con el reloj " +
-          "pendiente que vence antes; los que no tienen relojes pendientes, al final. Paginado con `despuesDe`.",
+          "pendiente que vence antes; los que no tienen relojes pendientes, al final. Cada uno trae el resumen de su " +
+          "recurrencia (REQ-SUC-035), contada solo con lo que el usuario puede ver; si no se pudo calcular, no viene. Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDelTablero,
         response: { 200: paginaDelTablero, ...erroresDelTablero },
       },
     },
-    (request) => tableroDeSucesos(dependencias, usuarioDe(request), request.query),
+    (request) => tableroDeSucesos(dependencias, usuarioDe(request), request.query, request.log),
   );
 
   app.get<{ Querystring: PedidoDeEstadoDeSituacion }>(

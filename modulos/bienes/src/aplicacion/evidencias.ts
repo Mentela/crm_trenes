@@ -207,21 +207,82 @@ export async function contraElRegistro(
 
 /**
  * Lo que el almacén dice del archivo pedido: que no tiene su SHA-256, o que la clave no es válida o es de otro almacén
- * (`validarClaveComun`). La clave se valida al cargar, así que una inválida solo puede venir de una fila reescrita: es
- * una alteración que la verificación informa (`integro: false`), no un error del servidor.
+ * (`validarClaveComun`), o que la versión está en blanco. La clave se valida al cargar y la versión la da el almacén, así
+ * que una inválida solo puede venir de una fila reescrita: es una alteración que la verificación informa
+ * (`integro: false`), no un error del servidor.
  */
-const ERRORES_DEL_ARCHIVO = new Set(["huella-no-coincide", "clave-invalida", "clave-de-otro-almacen"]);
+const ERRORES_DEL_ARCHIVO = [
+  "huella-no-coincide",
+  "clave-invalida",
+  "clave-de-otro-almacen",
+  "version-invalida",
+] as const;
 
-/** Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada. */
-export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
+/** Por qué el contenido de un archivo no es el registrado. */
+export type MotivoDelContenido =
+  | (typeof ERRORES_DEL_ARCHIVO)[number]
+  /** El almacén tiene un archivo sano, con otra huella que la de la fila. */
+  | "otro-archivo"
+  /** `leer` da el mismo 404 si falta la versión y si falta el bucket: por sí solo no prueba una alteración. */
+  | "no-encontrado";
+
+/**
+ * Lo que no coincidió del contenido: el motivo, para la alerta y la auditoría, y en palabras, para el detalle de la
+ * respuesta. El detalle lo lee cualquier rol con lectura, así que nunca nombra la clave ni la versión del almacén (T1-356):
+ * van completas en la auditoría y en el log, que las arma quien verifica.
+ */
+export type ProblemaDelContenido = { motivo: MotivoDelContenido; problema: string };
+
+/** Cada motivo en palabras propias: los mensajes de `@crm/archivos` nombran la clave y no se copian. */
+const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
+  "huella-no-coincide": "el contenido del PDF no coincide con su huella SHA-256 registrada",
+  "clave-invalida": "la clave que guarda la fila no es válida",
+  "clave-de-otro-almacen": "la clave que guarda la fila es de otro almacén",
+  "version-invalida": "la versión que guarda la fila está en blanco",
+  "otro-archivo": "el almacén tiene otro archivo, con otra huella que la registrada",
+  "no-encontrado": "el almacén no encuentra el PDF registrado",
+};
+
+const problemaDe = (motivo: MotivoDelContenido): ProblemaDelContenido => ({ motivo, problema: EN_PALABRAS[motivo] });
+
+/**
+ * Un error de `@crm/archivos` que sale como respuesta (`archivo-sin-huella`), con su código y su estado pero sin su
+ * mensaje, que nombra la clave; el original queda en `cause`.
+ */
+function sinSuMensaje(error: ErrorDeDominio): ErrorDeDominio {
+  const { codigo, titulo, estado } = error;
+  const publico = new ErrorDeDominio({ codigo, titulo, estado });
+  publico.cause = error;
+  return publico;
+}
+
+function motivoDelError(error: ErrorDeDominio): MotivoDelContenido | undefined {
+  if (error.estado === 404) return "no-encontrado";
+  return ERRORES_DEL_ARCHIVO.find((codigo) => codigo === error.codigo);
+}
+
+/**
+ * Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada;
+ * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) se relanza; si es de dominio, sin su
+ * mensaje.
+ */
+export async function contenidoContraElAlmacen(
+  almacen: Almacen,
+  archivo: ArchivoGuardadoDelActa,
+): Promise<ProblemaDelContenido | null> {
   try {
     const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
-    if (leido.huella !== archivo.huella) return `el almacén tiene otro archivo en ${archivo.clave}`;
-    return null;
+    if (leido.huella === archivo.huella) return null;
+    return problemaDe("otro-archivo");
   } catch (error) {
-    if (error instanceof ErrorDeDominio && (error.estado === 404 || ERRORES_DEL_ARCHIVO.has(error.codigo))) {
-      return `${archivo.clave}: ${error.message}`;
-    }
-    throw error;
+    if (!(error instanceof ErrorDeDominio)) throw error;
+    const motivo = motivoDelError(error);
+    if (!motivo) throw sinSuMensaje(error);
+    return problemaDe(motivo);
   }
+}
+
+/** `contenidoContraElAlmacen`, solo en palabras (sin la clave ni la versión). */
+export async function contraElAlmacen(almacen: Almacen, archivo: ArchivoGuardadoDelActa): Promise<string | null> {
+  return (await contenidoContraElAlmacen(almacen, archivo))?.problema ?? null;
 }
