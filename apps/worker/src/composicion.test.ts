@@ -19,9 +19,20 @@ import { crearWorker, type Worker } from "./worker.ts";
 
 /**
  * Los módulos de la etapa 1 que no requieren a una persona (T1-62), en el orden en que se registran, y exportación
- * (T1-126), que sí la requiere: su vencimiento de pedidos (T1-149) y su exportación completa.
+ * (T1-126), que sí la requiere: su vencimiento de pedidos (T1-149) y su exportación completa. STC y tráfico (T1-85)
+ * también la requieren: los avisos de licencia y de la comunicación del sistema de tráfico a la AC.
  */
-const ESPERADOS = ["red-ferroviaria", "sucesos", "bienes", "ambiente", "peaje", "acceso", "exportacion"];
+const ESPERADOS = [
+  "red-ferroviaria",
+  "sucesos",
+  "bienes",
+  "ambiente",
+  "peaje",
+  "acceso",
+  "exportacion",
+  "stc",
+  "trafico",
+];
 
 /** Las tareas programadas que hoy registran los módulos (las que dependen de la concesión salen de sus fábricas). */
 const TAREAS_DE_LA_ETAPA_1 = [
@@ -37,6 +48,8 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "ambiente.remediacion-vencida",
   "ambiente.accion-correctiva-vencida",
   "exportacion.vencer-pedidos",
+  "stc.avisos-de-licencia",
+  "trafico.avisos-de-comunicacion",
 ];
 
 const configuracion = leerConfiguracionDeLosModulos({});
@@ -44,7 +57,7 @@ const tarea = (nombre: string): TareaProgramada => ({ nombre, cron: "0 3 * * *",
 const suscriptor = (nombre: string): Suscriptor => ({ nombre, tipos: ["*"], async manejar() {} });
 
 describe("registro del worker (ADR 0009 §2)", () => {
-  it("registro.ts registra los siete módulos de la etapa 1", () => {
+  it("registro.ts registra los nueve módulos de la etapa 1", () => {
     expect(modulos.map((m) => m.nombre)).toEqual(ESPERADOS);
   });
 
