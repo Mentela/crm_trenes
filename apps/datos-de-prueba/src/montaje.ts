@@ -1,5 +1,6 @@
 // Las rutas de los módulos montadas en el propio paquete (T1-375), como las arma `apps/api` (que nadie puede importar):
-// identidad, permisos, alcance, auditoría y casos de uso son los reales, y la base entra como crm_app.
+// identidad, permisos, alcance, casos de uso y la auditoría que escriben son los reales, y la base entra como crm_app.
+// Difiere el registro del uso de una ruta reservada: acá siempre es una consulta, y `apps/api` distingue la escritura.
 //
 // La identidad sale del emisor de prueba de `@crm/identidad/pruebas`: firma en memoria tokens de los mismos usuarios
 // del realm de desarrollo y pasan por el verificador real. No es otro modo de autenticación: ninguna API en marcha

@@ -14,7 +14,7 @@ import { cargar, type Resumen } from "./cargar.ts";
 import { generarCasos } from "./casos.ts";
 import { levantarDesvio } from "./desvio.test-utils.ts";
 import { NegativaDeCarga } from "./entorno.ts";
-import { NOMBRES, PREFIJO } from "./ficticios.ts";
+import { esCuilValido, NOMBRES, PREFIJO } from "./ficticios.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
 import { claveDe, crearCliente, listarSucesos, type Suceso } from "./sucesos.ts";
 
@@ -423,7 +423,8 @@ describe("carga", () => {
       "/sucesos/:id/comunicaciones envios.constancia": libre,
       "/sucesos/:id/personas rol": codigo,
       "/sucesos/:id/personas nombre": nombre,
-      "/sucesos/:id/personas documento": con(/^DNI 99\.000\.\d{3}$/),
+      "/sucesos/:id/personas documento": (valor) =>
+        /^CUIL 20-00000\d{3}-\d \(FICTICIO\)$/.test(valor) && !esCuilValido(valor),
       "/sucesos/:id/personas domicilio": libre,
       "/sucesos/:id/personas contacto": con(/^\(000\) 000-\d{4}$/),
       "/sucesos/:id/personas lesiones": libre,
@@ -488,11 +489,12 @@ describe("carga", () => {
       expect(valores.filter((v) => !REGLAS[campo]?.(v))).toEqual([]);
     });
 
-    it("ningún texto lleva un CUIT o CUIL, un correo fuera de example.org ni una patente que pueda ser de alguien", () => {
+    it("ningún texto lleva un DNI, un CUIT o CUIL que valide, un correo fuera de example.org ni una patente que pueda ser de alguien", () => {
       for (const [campo, valores] of textosPorCampo()) {
         if (campo.endsWith("huella") || campo.endsWith("archivo.contenido")) continue;
         for (const valor of valores) {
-          expect(valor, campo).not.toMatch(/\b\d{2}-?\d{8}-?\d\b/);
+          for (const [cuil] of valor.matchAll(/\b\d{2}-?\d{8}-?\d\b/g)) expect(esCuilValido(cuil), campo).toBe(false);
+          expect(valor, campo).not.toMatch(/\bDNI\b|\b\d{1,2}\.\d{3}\.\d{3}\b/);
           expect(valor.replaceAll("@example.org", ""), campo).not.toContain("@");
           expect(valor, campo).not.toMatch(/\b([A-Z]{3} ?\d{3}|[A-Z]{2} ?\d{3} ?[A-Z]{2})\b/);
         }

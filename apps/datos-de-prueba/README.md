@@ -53,7 +53,7 @@ Se niega sin escribir nada, ni en la base ni en el almacén, si no se cumplen **
 - La base escucha en loopback o en un socket unix (`postgres://crm_app:…@localhost/crm?host=/ruta`) y se llama `crm` o `crm_*`.
 - `DATABASE_URL` entra como `crm_app`, y `DATABASE_URL_MIGRACION` apunta a la misma base. Se comparan las URL (sin puerto valen 5432, aunque esté `PGPORT`) y, ya conectadas, se comprueba que las dos están en la misma base.
 - La base tiene la marca `entorno=pruebas` (`datos_de_prueba.marca`), con la misma semilla y la misma referencia, o está sin migrar, y entonces la marca se crea sola. Sin migrar quiere decir que no tiene ningún esquema, tabla, vista, secuencia ni extensión fuera de lo que traen PostgreSQL y PostGIS. Una base migrada y sin la marca se rechaza aunque esté vacía: así arranca producción.
-- El almacén S3 está en loopback, con las credenciales del MinIO de `docker-compose.yml`, un bucket `crm-pruebas-*` y una retención de 1 a 7 días. Así no pasa un túnel al almacén de producción.
+- El almacén S3 está en loopback, con las credenciales del MinIO de `docker-compose.yml`, un bucket `crm-pruebas-*` y una retención de 1 a 7 días. Con `NODE_ENV=test` acepta también el usuario `crm-pruebas` del S3 que levantan los tests, siempre en loopback. Así no pasa un túnel al almacén de producción.
 - Keycloak está en loopback, y ninguna línea tiene un STC que no sea el simulador.
 
 **Si se niega por la base,** el mensaje dice qué encontró. No hay forma de habilitarla: hay que crear una nueva con los pasos de «Cargar», con otro nombre, y ponerlo en `DATABASE_URL` y `DATABASE_URL_MIGRACION`. La base rechazada queda como estaba.
@@ -93,17 +93,17 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 ## Nadie es real
 
 - **Nombres:** de una lista inventada (`src/ficticios.ts`), con apellidos como «Ficticia» o «Inventado».
-- **DNI:** de 99.000.000 a 99.000.999, un rango que no se asigna.
+- **Documento:** un CUIL con el dígito verificador mal a propósito y la palabra «FICTICIO». Un test comprueba que ninguno valida. No se cargan DNI: no tienen dígito verificador, y de ningún número se puede asegurar que no sea de alguien.
 - **Teléfonos:** característica 000, que no existe.
 - **Correos:** siempre `example.org`.
 - **Legajos, patentes, vagones y boletines:** empiezan con `PRUEBA-`.
-- **CUIT y CUIL:** ninguna de las rutas que se usan los pide, así que no hay ninguno.
+- **CUIT:** ninguna de las rutas que se usan lo pide, así que no hay ninguno.
 - **Textos libres y PDF:** empiezan con «DATO DE PRUEBA». En el nombre de una persona no va, porque el sistema busca ese nombre dentro de las comunicaciones para no filtrarlo.
 - **Lugares:** los ramales y las progresivas salen de `docs/fuentes/hallazgos` (la cita está en `src/ubicaciones.ts`). Los ramales `prueba-…` son inventados: las fuentes dan las progresivas de San Martín por división, sin el código del ramal.
 
 ## Lo que falta
 
-Los módulos o el realm todavía no lo permiten. Los dos primeros puntos son criterios de T1-375 **sin cumplir**: los cierra T1-380. No se esquivó ninguna regla: se cargó lo más cercano.
+Los módulos o el realm todavía no lo permiten. Tres puntos son criterios de T1-375 **sin cumplir**: la red y el expediente firmado, que cierra T1-380, y los sucesos «en investigación». No se esquivó ninguna regla: se cargó lo más cercano.
 
 - **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` (T1-379) y los permisos en `plataforma/red` (T1-378).
 - **Un expediente completo con todas sus firmas.** Los que están completos (`CERRADO-*`) son de accidentes que no exigen documentos: no llevan ninguno, y lo único firmado es la investigación. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario` (T1-377).

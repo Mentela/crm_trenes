@@ -22,8 +22,26 @@ export const NOMBRES = [
   "Lautaro Aparente",
 ] as const;
 
-/** DNI de 99.000.000 a 99.000.999: el Registro Nacional de las Personas no asigna números de 99 millones. */
-export const documento = (n: number) => `DNI 99.000.${String(n % 1000).padStart(3, "0")}`;
+const PESOS_DEL_CUIL = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+
+/** Si los once dígitos cumplen el dígito verificador (módulo 11): un resto de 10 no tiene dígito posible. */
+export function esCuilValido(cuil: string): boolean {
+  const digitos = cuil.replace(/\D/g, "");
+  if (digitos.length !== 11) return false;
+  const suma = PESOS_DEL_CUIL.reduce((total, peso, i) => total + peso * Number(digitos[i]), 0);
+  return (11 - (suma % 11)) % 11 === Number(digitos[10]);
+}
+
+/**
+ * CUIL con el dígito verificador mal a propósito: por construcción no es el de nadie. No se usa un DNI, que no tiene
+ * dígito verificador: de ningún número se puede asegurar que no sea, o no vaya a ser, el de una persona. El número del
+ * medio va de 0 a 999, para que tampoco parezca un DNI.
+ */
+export function documento(n: number): string {
+  const cuerpo = `20-${String(n % 1000).padStart(8, "0")}`;
+  const digito = [0, 1].find((d) => !esCuilValido(`${cuerpo}-${d}`));
+  return `CUIL ${cuerpo}-${digito} (FICTICIO)`;
+}
 
 /** Característica 000: ninguna de la numeración nacional empieza con cero. */
 export const telefono = (n: number) => `(000) 000-${String(n % 10_000).padStart(4, "0")}`;
