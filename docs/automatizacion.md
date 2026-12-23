@@ -1,6 +1,6 @@
 # Construcción automatizada con agentes
 
-Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por tarea y etapa por etapa. La decisión está en el [ADR 0007](adr/0007-construccion-multiagente.md), salvo qué PR se integra sin una persona: eso lo cambia este documento y falta enmendarlo ahí (ver «Vigencia»).
+Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por tarea y etapa por etapa. La decisión está en el [ADR 0007](adr/0007-construccion-multiagente.md), con la enmienda propuesta en el [ADR 0022](adr/0022-quien-aprueba-las-pr-y-los-adr.md) sobre quién aprueba las PR y los ADR (ver «Vigencia»).
 
 **La regla en una línea:** integrar a `desarrollo` se puede deshacer, así que no espera a una persona; la sesión de revisión aprueba **cada** PR con un «apta <sha>» sobre el commit exacto, y lo sensible además se anota en [`plan/revision-final.md`](../plan/revision-final.md). Pasar a `master` o a producción no se deshace igual, así que ahí una persona revisa ese registro.
 
@@ -10,7 +10,7 @@ Cómo se construye el CRM con Claude Code y el plugin **delta4c-dev**, tarea por
 | --- | --- | --- |
 | **Común** | Todo lo que no está en las otras dos filas | Se revisa y se integra con el «apta» |
 | **Sensible** | La migración de datos reales (código y prueba en seco, con respaldo verificado y sobre una copia); efecto legal (actas, inventario, plazos con multa, lo que lee la CNRT o la AC); datos personales (Ley 25.326); STC y su modo degradado, boletines de vía y tráfico; identidad, auditoría y archivos; permisos de la base en cualquier módulo (GRANT o REVOKE, roles, owners, `SET ROLE`, funciones `SECURITY DEFINER`, RLS, triggers de inmutabilidad o de auditoría; ADR 0011 y 0018); configuración que producción necesita para arrancar; cambios en asserts de tests existentes, sin aflojarlos; ADR decididos por delegación | Se revisa más, se integra con el «apta» **y se anota** para la revisión final |
-| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0002, 0006, 0007 y 0008; un ADR que reemplace a otro; aceptar o rechazar un ADR que cambie los controles (compuerta, `pr.mjs`, roles de quien revisa o integra); una PR que se sale de su módulo; datos reales en el repo; credenciales y secretos; ejecutar cualquier cosa en producción; migraciones destructivas sobre tablas con datos (`DROP` o `TRUNCATE`, `DELETE` o `UPDATE` masivo, cambio de tipo con pérdida); una PR de plan que saque `requiere_humano: true` de otra tarea, o que en `plan/revision-final.md` borre o cambie filas existentes o complete «Revisado»; una PR con un hallazgo crítico o alto sin resolver, sin revisión independiente completa o con CI en rojo; un test borrado o aflojado | Espera a una persona |
+| **Frena** | PR `desarrollo → master` y pase a producción; archivos de control, este documento, `plan/PLAN.md` y los ADR 0002, 0006, 0007 y 0008; un ADR que reemplace a otro; aceptar o rechazar un ADR que cambie los controles (compuerta, `pr.mjs`, roles de quien revisa o integra); una PR que se sale de su módulo; datos reales en el repo; credenciales y secretos; ejecutar cualquier cosa en producción; migraciones destructivas sobre tablas con datos (`DROP` o `TRUNCATE`, `DELETE` o `UPDATE` masivo, cambio de tipo con pérdida); una PR de plan que saque `requiere_humano: true` de otra tarea, o que en `plan/revision-final.md` borre o cambie filas existentes o complete «Revisado»; una PR con un hallazgo crítico o alto sin resolver, o sin revisión independiente completa; un test borrado o aflojado | Espera a una persona |
 
 - **Marca de la tarea.** `requiere_humano: true` en el frontmatter quiere decir **sensible**: el nombre se conserva para no tocar todas las tareas. La marca no alcanza sola, porque la escribe un agente. Lo que frena tampoco depende de ella: lo decide lo que toca la PR.
 - **Sensible por la ruta, aunque la tarea no tenga la marca** (lo controla `pr.mjs`):
@@ -69,13 +69,21 @@ La PR de plan de cada tanda pasa esas secciones a [`plan/revision-final.md`](../
 
 ### Vigencia
 
-Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR `requiere-humano`. T1-374 ya está en `desarrollo` (PR #408): `pr.mjs` aplica la regla. **Todavía no rige:** falta que Lorenzo cambie `CLAUDE.md`, que está por encima de este documento. Hasta entonces, las PR sensibles las integra Lorenzo.
+Decidido por Lorenzo el 2026-12-22. Reemplaza la delegación del 2026-11-26 y la regla de no integrar nunca una PR sensible.
+
+**Todavía no rige.** Rige cuando se cumplan las tres condiciones: la #407 integrada, los dos textos de `CLAUDE.md` pegados y el [ADR 0022](adr/0022-quien-aprueba-las-pr-y-los-adr.md) aceptado. Las dos últimas son de Lorenzo y se pueden hacer juntas.
+
+**Hasta que rija:**
+
+- **Ninguna PR se integra sin el «apta» de la sesión de revisión, tampoco las comunes.** Esto vale desde la #408, porque `pr.mjs` pide el commit aprobado.
+- **Todas las sensibles las integra Lorenzo:** por la marca de la tarea, por la ruta, por el contenido o por lo que nombra `CLAUDE.md:26` (STC, boletines de vía, migración de datos reales y textos con efecto legal).
+- **Lo segundo lo cumple quien integra, no el script.** Mientras faltaba `plan/revision-final.md`, `pr.mjs` bloqueaba toda PR sensible. Al integrarse la #407 ese bloqueo desaparece: `pr.mjs` acepta una sensible con su nota aunque la regla todavía no rija.
 
 | Archivo | Qué falta | Quién |
 | --- | --- | --- |
-| `CLAUDE.md`, «Reglas de la casa»: la línea que empieza con «**Nunca** pushear a `master`» y la de «**Decisiones de arquitectura**» | Pegar los dos textos de las Notas de [T1-374](../plan/tareas/T1-374-herramientas-lo-sensible-se-integra-revisado-y-anotado.md). **Con esto la regla empieza a regir** | Lorenzo (el gancho del plugin no deja que un agente lo edite) |
+| `CLAUDE.md`, «Reglas de la casa»: la línea que empieza con «**Nunca** pushear a `master`» y la de «**Decisiones de arquitectura**» | Pegar los dos textos de las Notas de [T1-374](../plan/tareas/T1-374-herramientas-lo-sensible-se-integra-revisado-y-anotado.md). **Condición para que rija** | Lorenzo (el gancho del plugin no deja que un agente lo edite) |
 | `.claude/workflows/construir-etapa.js` | Pedir el «apta» antes de integrar, dejar de usar `--sin-revision` y pedir la nota. No frena la vigencia, pero **no hay que correrlo hasta cambiarlo** | Con autorización de Lorenzo |
-| [ADR 0007](adr/0007-construccion-multiagente.md), «Decisión» (punto 4) y «Consecuencias» | Sigue Aceptado con la regla anterior: integra sola una PR con CI en verde, sin «apta», y deja esperando a STC, boletines, migración de datos y textos con efecto legal. Hay que enmendarlo o reemplazarlo con otro ADR, si se puede junto con `CLAUDE.md`. Desde que la regla rija y hasta esa enmienda, en esos dos puntos vale este documento, porque la decisión de Lorenzo es posterior | Lorenzo (fila «Frena») |
+| [ADR 0022](adr/0022-quien-aprueba-las-pr-y-los-adr.md), que enmienda el ADR 0007 | Cambiar la línea «Estado: Propuesta» por «Estado: Aceptada». Sin esto, el 0007 sigue diciendo que una PR con CI en verde se integra sola y que todo ADR `Propuesta` espera a una persona. **Condición para que rija** | Lorenzo (fila «Frena») |
 | `.github/CODEOWNERS` | Sacar `plataforma/identidad/`, `plataforma/auditoria/` y `plataforma/archivos/`. Hoy no tiene efecto; hay que hacerlo **antes de activar los rulesets** (ver «Protección en GitHub») | Lorenzo |
 | `plan/tareas/README.md` | Todavía dice que `requiere_humano: true` marca una PR que no se integra sola, y su plantilla no tiene la sección «Para la revisión final». Cuando la regla rija, vale lo de este documento | La PR de plan siguiente a que rija |
 
@@ -107,7 +115,7 @@ flowchart LR
   C -->|sin graves| X[«Apta» de la sesión de revisión<br/>sobre el commit exacto]
   X --> E[Integrar de a una<br/>pr.mjs --integrar: commit del «apta»,<br/>CI verde y merge]
   E -->|frena| H[Etiqueta requiere-humano<br/>+ comentario con motivos]
-  E -->|sensible| N[Se integra y se anota<br/>plan/revision-final.md]
+  E -->|sensible: la nota ya está en su tarea| N[La PR de plan pasa la nota<br/>a plan/revision-final.md]
   N --> F
   E -->|común| F{¿Quedan tareas listas?}
   F -->|sí| A
@@ -188,7 +196,7 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 - Una PR con hallazgos graves que no se pudieron resolver.
 - Todo lo demás de la fila «Frena» y cualquier PR con la etiqueta `requiere-humano`. Nadie más saca esa etiqueta, tampoco con la regla nueva vigente.
 
-Hasta que rija la regla nueva (ver «Vigencia»), también las PR sensibles (tarea con `requiere_humano: true`).
+Hasta que rija la regla nueva (ver «Vigencia»), también todas las PR sensibles.
 
 Los ADR `Propuesta` los decide la sesión de revisión por delegación (2026-12-01) y quedan en la sección a del handoff para confirmar. Los decide Lorenzo si cambian los controles, si reemplazan a otro o si son el 0002, 0006, 0007 u 0008.
 

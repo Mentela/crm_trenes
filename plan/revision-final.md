@@ -10,7 +10,7 @@ Lo que ya se integró a `desarrollo` y una persona tiene que mirar. La regla est
 
 ## 1) Integrado con su nota
 
-Una fila por PR integrada desde el 2026-12-22 que trae la sección «Para la revisión final» en su tarea, aunque la regla todavía no rigiera. La carga la PR de plan de cada tanda. **Faltan cargar en la próxima:** T1-208 (#234), T1-358 (#410) y T1-371 (#409).
+Una fila por PR integrada desde el 2026-12-22 que trae la sección «Para la revisión final» en su tarea, aunque la regla todavía no rigiera. La carga la PR de plan de cada tanda. **Faltan cargar en la próxima:** T1-208 (#234), T1-358 (#410), T1-371 (#409), T1-373 (#407) y T1-374 (#408). La tarea de la #408 no trae la nota, porque se integró antes que este registro: la fila se escribe desde su PR y sus Notas, tema 4, prioridad alta.
 
 | Tema | Prioridad | Tarea y PR | Qué cambió y por qué es sensible | Qué mirar | Si está mal | Revisado |
 | --- | --- | --- | --- | --- | --- | --- |
