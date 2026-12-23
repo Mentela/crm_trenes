@@ -113,10 +113,12 @@ export const modulos: readonly ModuloDelWorker[] = [
     // con `crm_exportacion`: sin su configuración (solo fuera de producción) no se registra.
     trabajos: ({ exportacion }) => (exportacion ? [crearTrabajoDeExportacionCompleta(exportacion)] : []),
   },
-  // Contrato 7.7.2: la licencia o el contrato del sistema conectado avisa a 90 y 30 días de vencer (REQ-STC-002; T1-85).
+  // REQ-STC-002 (los 90 y 30 días son un umbral propio): avisa antes de que venza la licencia o el contrato del sistema
+  // conectado. Contrato 7.7.2: licencias vigentes (T1-85).
   { nombre: "stc", suscriptores: () => suscriptoresDeStc, tareas: () => tareasDeStc },
-  // Contrato 5.2.2 inc. 2 y PBCG 3.2.11: la línea sin comunicación a la AC avisa antes del día 120 y de la TdP. Las
-  // fechas de la transición son de cada decisión, no de la configuración de la concesión (REQ-TRA-002; T1-85).
+  // REQ-TRA-002 (los 30 y 7 días son un umbral propio): avisa antes del día 120 y de la TdP si falta la comunicación a
+  // la AC. Contrato 5.2.2 inc. 2: comunicarla; PBCG 3.2.11: transición de hasta 120 días. Las
+  // fechas de la transición son de cada decisión, no de la configuración de la concesión (T1-85).
   { nombre: "trafico", suscriptores: () => suscriptoresDeTrafico, tareas: () => tareasDeTrafico },
 ];
 

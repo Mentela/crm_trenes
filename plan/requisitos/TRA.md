@@ -22,7 +22,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Dentro de los 120 días de la transición y antes de la TdP; penalidades si la transición se vence por culpa propia. Qué «certificaciones» pide el 7.7.2 no está definido y se trata como pendiente de consulta («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Por línea se registra la decisión (mantener BCyL con licencias o sistema alternativo), su fecha y la constancia de la comunicación a la AC con su huella (REQ-PLA-008); un reloj desde la firma del contrato avisa antes del día 120 y antes de la TdP si falta la comunicación; la matriz de cumplimiento del técnico 9.2 y 9.3 lista cada inciso con los requisitos REQ que lo cubren y su estado, y se genera desde este archivo
 - Etapa: 1
-- Estado: hecho
+- Estado: en-curso
 
 ### REQ-TRA-003 · Línea de base de circulación y capacidad recibida
 

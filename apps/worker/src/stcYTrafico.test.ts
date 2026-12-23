@@ -6,13 +6,15 @@ import { sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { nuevoId } from "@crm/nucleo";
 import pino from "pino";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const EMPRESA = "concesionaria";
-const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+const FECHA_CIVIL = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+/** Hoy en Argentina, leído al empezar cada test del mismo reloj del sistema que usa la tarea. */
+let hoy: string;
 /** La fecha civil a `dias` de hoy (`AAAA-MM-DD`). */
 const dentroDe = (dias: number) =>
   new Date(Date.parse(`${hoy}T12:00:00Z`) + dias * 86_400_000).toISOString().slice(0, 10);
@@ -105,9 +107,13 @@ afterAll(async () => {
   await base?.cerrar();
 });
 
+beforeEach(() => {
+  hoy = FECHA_CIVIL.format(new Date());
+});
+
 describe("relojes de STC y de tráfico en el worker (T1-85)", () => {
   it("REQ-STC-002: una licencia a 30 días de vencer genera su aviso una sola vez; una a 100 días, ninguno", async () => {
-    // Contrato 7.7.2: la línea opera con licencias vigentes; se avisa a 90 y 30 días.
+    // REQ-STC-002, umbral propio de 90 y 30 días; contrato 7.7.2: licencias vigentes.
     const belgrano = await sembrarLicencia("belgrano", "LIC-30", 30);
     await sembrarLicencia("san-martin", "LIC-100", 100);
 
@@ -137,7 +143,7 @@ describe("relojes de STC y de tráfico en el worker (T1-85)", () => {
   }, 60_000);
 
   it("REQ-TRA-002: una línea sin comunicación del sistema de tráfico avisa antes del día 120, una sola vez; una comunicada o a 40 días, no", async () => {
-    // PBCG 3.2.11 y contrato 5.2.2 inc. 2: el sistema se comunica a la AC dentro de los 120 días de la transición.
+    // REQ-TRA-002, umbral propio de 30 y 7 días; contrato 5.2.2 inc. 2: comunicarlo; PBCG 3.2.11: hasta 120 días.
     const sinComunicar = await sembrarDecision("belgrano", 30);
     await sembrarDecision("san-martin", 40);
     await sembrarComunicacion(await sembrarDecision("urquiza", 30));
