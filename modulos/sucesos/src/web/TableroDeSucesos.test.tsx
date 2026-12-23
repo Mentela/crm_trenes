@@ -573,10 +573,11 @@ describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", 
   }
 
   const novedad = () => document.querySelector(".encabezado [role=status]") as HTMLElement;
-  const numeros = () =>
-    within(screen.getByRole("list", { name: "Sucesos abiertos" }))
+  const numerosDe = (l: HTMLElement) =>
+    within(l)
       .getAllByRole("article")
       .map((a) => within(a).getByRole("heading").textContent?.replace("Suceso ", ""));
+  const numeros = () => numerosDe(screen.getByRole("list", { name: "Sucesos abiertos" }));
   const esperar = (ms: number) => act(() => new Promise((listo) => setTimeout(listo, ms)));
   const cursorDe = (p: Pedido) => new URLSearchParams(p.ruta.split("?")[1]).get("despuesDe");
 
@@ -792,10 +793,142 @@ describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", 
     await waitFor(() => expect(numeros()).toEqual(["N-9", "N-1", "N-2", "N-3"]));
     expect(novedad().textContent).toContain("La lista cambió desde que cargaste más sucesos");
     await usuario.click(screen.getByRole("button", { name: "Actualizar la lista" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Actualizar la lista" })).toBeNull());
-    expect(novedad().textContent).toBe("");
+    await waitFor(() => expect(novedad().textContent).toBe(""));
+    // Sigue habiendo dos páginas, y la segunda no se actualiza sola: el botón queda para volver a pedirla.
+    const botones = within(document.querySelector(".sucesos-tablero__pie") as HTMLElement).getAllByRole("button");
+    expect(botones.map((b) => [b.textContent, b.getAttribute("aria-disabled")])).toEqual([
+      ["Actualizar la lista", null],
+    ]);
     expect(numeros()).toEqual(["N-9", "N-1", "N-2", "N-3"]);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Suceso N-9" })));
+  });
+
+  /** Dos páginas cargadas: N-1 y N-2, y N-3 con «Ver más». `responde` cambia lo que contesta la API después. */
+  async function conDosPaginas(responde: (p: Pedido) => Response | Promise<Response> | null, refresco?: number) {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) =>
+          responde(p) ??
+          json(cursorDe(p) ? pagina([alas(3, 3)]) : pagina([alas(1, 1), alas(2, 2)], { siguiente: "cur1" })),
+      }),
+      refresco === undefined ? {} : { refresco },
+    );
+    await lista();
+    await usuario.click(screen.getByRole("button", { name: "Ver más sucesos" }));
+    await waitFor(() => expect(numeros()).toEqual(["N-1", "N-2", "N-3"]));
+    return { usuario, pedidos };
+  }
+
+  const botonActualizar = () => screen.getByRole("button", { name: "Actualizar la lista" });
+  const caida = () => json({ title: "Error interno" }, 503);
+
+  it("REQ-SUC-034: si falla la primera lectura, el tablero se recupera solo, sin tocar «Reintentar»", async () => {
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas <= 2 ? caida() : json(pagina([PRIMERO]))) }), {
+      refresco: 60,
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer el tablero");
+    expect(numerosDe(await lista())).toEqual(["LB-2026-0007"]);
+    expect(lecturas).toBeGreaterThanOrEqual(3);
+  });
+
+  it("REQ-SUC-034: si falló la primera lectura, volver a la ventana la vuelve a pedir; ya leída, no", async () => {
+    const volver = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    let arriba = false;
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: () => (arriba ? json(pagina([PRIMERO])) : caida()),
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer el tablero");
+    arriba = true;
+    await volver();
+    await lista();
+    const antes = tablero(pedidos).length;
+    await volver();
+    await esperar(30);
+    // Lo recién leído todavía vale (menos de un intervalo): no se pide de nuevo.
+    expect(tablero(pedidos)).toHaveLength(antes);
+  });
+
+  it("REQ-SUC-034: con una sola página dice que se actualiza solo; con más, cuáles no, y deja pedirlas", async () => {
+    let cumplido = false;
+    const vencido = () =>
+      reloj("hecho_relevante", "2026-11-28T11:00:00.000Z", "2026-11-28T05:00:00.000Z", {
+        cumplidoEn: cumplido ? "2026-11-28T10:00:00.000Z" : null,
+      });
+    const { usuario } = await conDosPaginas((p) =>
+      cursorDe(p) ? json(pagina([{ ...alas(3, 3), relojes: [vencido()] }])) : null,
+    );
+    expect(encabezado()).toContain("los primeros 2 sucesos se actualizan solos; los demás, con «Actualizar la lista»");
+    expect(encabezado()).not.toContain("se actualiza solo");
+    expect(encabezado()).toContain("1 reloj vencido");
+    expect(novedad().textContent).toBe("");
+    cumplido = true;
+    await usuario.click(botonActualizar());
+    await waitFor(() => expect(encabezado()).toContain("0 relojes vencidos"));
+
+    cleanup();
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina([PRIMERO])) }));
+    await lista();
+    expect(encabezado()).toContain("se actualiza solo.");
+    expect(screen.queryByRole("button", { name: "Actualizar la lista" })).toBeNull();
+  });
+
+  it("REQ-SUC-034: si «Actualizar la lista» falla, lo dice, conserva lo cargado y el foco sigue en el botón (WCAG 2.4.3)", async () => {
+    const lectura = demorada();
+    let actualizando = false;
+    const { usuario, pedidos } = await conDosPaginas(() => (actualizando ? lectura.respuesta : null));
+    actualizando = true;
+    const boton = botonActualizar();
+    boton.focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(boton.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(boton);
+    // Mientras trabaja no se pide dos veces.
+    const antes = tablero(pedidos).length;
+    await usuario.keyboard("{Enter}");
+    expect(tablero(pedidos)).toHaveLength(antes);
+
+    await lectura.soltar(caida());
+    await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar la lista"));
+    expect(novedad().textContent).toContain("Probá de nuevo con «Actualizar la lista»");
+    expect(numeros()).toEqual(["N-1", "N-2", "N-3"]);
+    expect(botonActualizar()).toBe(boton);
+    expect(boton.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-034: «hay más» se dice solo si queda una página por leer; si la lista cambió, que puede haber", async () => {
+    let entroUno = false;
+    await conDosPaginas(
+      (p) => (entroUno && !cursorDe(p) ? json(pagina([alas(9, 0), alas(1, 1)], { siguiente: "curB" })) : null),
+      60,
+    );
+    expect(encabezado()).toContain("3 sucesos abiertos");
+    expect(encabezado()).not.toContain("a la vista");
+    entroUno = true;
+    await waitFor(() => expect(encabezado()).toContain("4 sucesos abiertos a la vista (puede haber más)"));
+    expect(encabezado()).not.toContain("(hay más)");
+  });
+
+  it("REQ-SUC-034: al actualizar la lista con éxito se va el aviso de que no se pudo actualizar", async () => {
+    const REFRESCO = 400;
+    let abajo = false;
+    const { usuario, pedidos } = await conDosPaginas(() => (abajo ? caida() : null), REFRESCO);
+    abajo = true;
+    await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar el tablero"));
+    abajo = false;
+    const antes = tablero(pedidos).length;
+    await usuario.click(botonActualizar());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "Suceso N-1" })));
+    expect(novedad().textContent).toBe("");
+    // Se fue con la lista (dos páginas), no porque llegó el refresco siguiente.
+    expect(tablero(pedidos).slice(antes).map(cursorDe)).toEqual([null, "cur1"]);
   });
 
   it("REQ-SUC-034: la región de estado está siempre, vacía sin novedad, y es la misma cuando hay algo que decir", async () => {

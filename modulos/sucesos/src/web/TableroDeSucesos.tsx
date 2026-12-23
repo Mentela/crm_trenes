@@ -36,7 +36,7 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
 import { leer } from "./api.ts";
-import { CampoDeSeleccion, Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
+import { BotonOcupable, CampoDeSeleccion, Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
 import { estadoDelSuceso, fechaHora, ubicacionDe } from "./detalle.ts";
 import {
   conPrimeraPagina,
@@ -118,9 +118,11 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     queryFn: ({ signal, pageParam }) => leerPagina(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
-    // Sin refresco periódico ni al volver a la ventana: volvería a pedir todas las páginas cargadas (T1-153).
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    // Con páginas cargadas, ni refresco periódico ni al volver a la ventana: volvería a pedirlas todas (T1-153). Sin
+    // ninguna no hay qué repetir, y la consulta de la primera todavía no corre: si falló, se recupera sola desde acá.
+    refetchInterval: ({ state }) => (state.status === "error" && !state.data ? refresco : false),
+    refetchOnWindowFocus: ({ state }) => !state.data,
+    refetchOnReconnect: ({ state }) => !state.data,
     // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo (cada exposición nombra su
     // escenario). Al cambiar de línea o de ramal, no: ningún suceso queda bajo el nombre de otra línea (T1-153).
     placeholderData: (previos, anterior) =>
@@ -140,6 +142,8 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     staleTime: refresco,
     refetchInterval: refresco,
   });
+  // Un error anterior a la última lectura de la primera página (con «Actualizar la lista») ya no vale.
+  const fallaElRefresco = primera.isRefetchError && primera.errorUpdatedAt >= (cargadas?.[0]?.leidaEn ?? 0);
   // Lo recién leído reemplaza la primera página de la lista. Se compara la hora de cada lectura: una página siguiente
   // que se estaba pidiendo guarda la lista con la primera de antes, y así se vuelve a poner la nueva.
   const fresca = primera.data;
@@ -196,8 +200,11 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
 
   async function actualizarLaLista() {
     const r = await tablero.refetch();
+    // Si falla, el foco sigue en el botón: `BotonOcupable` no lo suelta (WCAG 2.4.3).
     const primero = r.data?.pages[0]?.sucesos[0];
-    if (!r.isError && primero) setFoco({ tablero: esteTablero, suceso: primero.id });
+    if (r.isError) return;
+    setFalla(null);
+    if (primero) setFoco({ tablero: esteTablero, suceso: primero.id });
   }
 
   const selector = (
@@ -212,14 +219,18 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   );
 
   const cambioLaLista = Boolean(cargadas?.[0]?.cambioLaLista);
+  // Con más de una página cargada, solo la primera se actualiza sola: las demás las pide «Actualizar la lista».
+  const variasPaginas = (cargadas?.length ?? 0) > 1;
   const novedad =
-    tablero.data && (primera.isRefetchError || tablero.isRefetchError)
-      ? "No pudimos actualizar el tablero: se ve lo último que se leyó. Se vuelve a intentar solo."
-      : tablero.isPlaceholderData
-        ? "Actualizando con el escenario elegido…"
-        : cambioLaLista
-          ? "La lista cambió desde que cargaste más sucesos: puede faltar alguno que cambió de lugar. Actualizala para verlos todos."
-          : "";
+    variasPaginas && tablero.isRefetchError
+      ? "No pudimos actualizar la lista: se ve lo último que se leyó. Probá de nuevo con «Actualizar la lista»."
+      : tablero.data && (fallaElRefresco || tablero.isRefetchError)
+        ? "No pudimos actualizar el tablero: se ve lo último que se leyó. Se vuelve a intentar solo."
+        : tablero.isPlaceholderData
+          ? "Actualizando con el escenario elegido…"
+          : cambioLaLista
+            ? "La lista cambió desde que cargaste más sucesos: puede faltar alguno que cambió de lugar. Actualizala para verlos todos."
+            : "";
   // La región de estado va siempre, en el mismo lugar en los tres estados de la página y vacía si no hay novedad: un
   // lector de pantalla solo anuncia los cambios de una región que ya estaba (WCAG 4.1.3).
   const bajadaCon = (texto: ReactNode) => (
@@ -262,6 +273,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   const sucesos = sucesosDe(paginas);
   const advertencia = paginas[0]?.advertencia;
   const resumen = resumenDelTablero(sucesos, instante);
+  const enLaPrimera = paginas[0]?.sucesos.length ?? 0;
   const donde = alcance.linea
     ? ` en ${nombreDeLinea(alcance.linea)}${alcance.ramal ? ` · ramal ${alcance.ramal}` : ""}`
     : "";
@@ -273,7 +285,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
         bajada={bajadaCon(
           <>
             <b>{plural(resumen.sucesos, "suceso abierto", "sucesos abiertos")}</b>
-            {(tablero.hasNextPage || cambioLaLista) && " a la vista (hay más)"}
+            {tablero.hasNextPage ? " a la vista (hay más)" : cambioLaLista && " a la vista (puede haber más)"}
             {donde}
             {resumen.sucesos > 0 && (
               <>
@@ -282,8 +294,10 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                 <b>{resumen.porVencer} por vencer</b>
               </>
             )}
-            . Relojes a las <time dateTime={instante.toISOString()}>{fechaHora(instante.toISOString())}</time>; se
-            actualiza solo.
+            . Relojes a las <time dateTime={instante.toISOString()}>{fechaHora(instante.toISOString())}</time>;{" "}
+            {variasPaginas
+              ? `${enLaPrimera === 1 ? "el primer suceso se actualiza solo" : `los primeros ${enLaPrimera} sucesos se actualizan solos`}; los demás, con «Actualizar la lista».`
+              : "se actualiza solo."}
           </>,
         )}
         extra={selector}
@@ -319,11 +333,15 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                   ))}
                 </ol>
                 <div className="sucesos-tablero__pie">
-                  {cambioLaLista && (
+                  {variasPaginas && (
                     <div className="sucesos-tablero__accion">
-                      <Boton cargando={tablero.isRefetching} onClick={() => void actualizarLaLista()}>
+                      <BotonOcupable
+                        ocupado={tablero.isRefetching}
+                        bloqueado={tablero.isFetchingNextPage}
+                        alPulsar={() => void actualizarLaLista()}
+                      >
                         Actualizar la lista
-                      </Boton>
+                      </BotonOcupable>
                     </div>
                   )}
                   {tablero.hasNextPage && (
@@ -332,12 +350,17 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                         <EstadoError
                           titulo="No pudimos traer más sucesos"
                           {...(sePuedeReintentar(fallaDeVerMas) && { alReintentar: () => void verMas() })}
-                          reintentando={tablero.isFetchingNextPage}
+                          reintentando={tablero.isFetching}
                         >
                           {mensajeDe(fallaDeVerMas)} Lo que ya se ve queda como está.
                         </EstadoError>
                       ) : (
-                        <Boton cargando={tablero.isFetchingNextPage} onClick={() => void verMas()}>
+                        <Boton
+                          cargando={tablero.isFetchingNextPage}
+                          // Pedir otra página cortaría la lectura de la lista.
+                          disabled={tablero.isRefetching}
+                          onClick={() => void verMas()}
+                        >
                           Ver más sucesos
                         </Boton>
                       )}

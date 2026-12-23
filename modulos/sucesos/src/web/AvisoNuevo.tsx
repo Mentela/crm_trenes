@@ -8,11 +8,9 @@ import {
   Boton,
   Campo,
   Cargando,
-  clasesDeBoton,
   ErrorDeApi,
   EstadoError,
   EstadoVacio,
-  GiroDeCarga,
   Insignia,
   Panel,
   type Pedir,
@@ -32,6 +30,7 @@ import {
   verificarAlta,
 } from "./api.ts";
 import {
+  BotonOcupable,
   CampoDeSeleccion,
   CampoDeTextoLargo,
   CampoSiNo,
@@ -1129,41 +1128,6 @@ function IconoDeAlerta() {
       <path d="M12 9v4" />
       <path d="M12 17h.01" />
     </svg>
-  );
-}
-
-/**
- * Un botón que no pierde el foco mientras trabaja (WCAG 2.4.3): ocupado, queda `aria-disabled` y `aria-busy` en vez
- * de `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
- * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`. Lo usan
- * «Reintentar» del informe y «Verificar y reenviar» del alta sin confirmar (T1-327).
- */
-function BotonOcupable({
-  ocupado,
-  icono,
-  alPulsar,
-  children,
-}: {
-  ocupado: boolean;
-  icono: ReactNode;
-  alPulsar: () => void;
-  children: ReactNode;
-}) {
-  // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
-  // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
-  return (
-    <button
-      type="button"
-      className={`${clasesDeBoton()} sucesos-reintentar`}
-      aria-disabled={ocupado || undefined}
-      aria-busy={ocupado || undefined}
-      onClick={() => {
-        if (!ocupado) alPulsar();
-      }}
-    >
-      {ocupado ? <GiroDeCarga /> : icono}
-      {children}
-    </button>
   );
 }
 

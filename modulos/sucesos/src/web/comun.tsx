@@ -2,7 +2,7 @@
 // formulario que @crm/ui todavía no tiene (selección, texto largo, sí o no y casilla), con la forma de `Campo`: etiqueta
 // asociada, ayuda y error ligados con `aria-describedby`. Usan los tokens de @crm/ui; el encabezado repite las clases
 // del de la web (`encabezado`), que estila el shell.
-import { PieDeError, useAlcance } from "@crm/ui";
+import { clasesDeBoton, GiroDeCarga, PieDeError, useAlcance } from "@crm/ui";
 import {
   type InputHTMLAttributes,
   type ReactNode,
@@ -29,6 +29,44 @@ export function Encabezado({ titulo, bajada, extra }: { titulo: string; bajada: 
       </div>
       {extra && <div className="encabezado__extra">{extra}</div>}
     </header>
+  );
+}
+
+/**
+ * Un botón que no pierde el foco mientras trabaja (WCAG 2.4.3): ocupado, queda `aria-disabled` y `aria-busy` en vez
+ * de `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
+ * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`. Lo usan
+ * «Reintentar» del informe y «Verificar y reenviar» del alta sin confirmar (T1-327), y «Actualizar la lista» del
+ * tablero (T1-153). `bloqueado` lo deja igual de atenuado y sin responder, sin el giro: trabaja otra cosa.
+ */
+export function BotonOcupable({
+  ocupado,
+  bloqueado = false,
+  icono,
+  alPulsar,
+  children,
+}: {
+  ocupado: boolean;
+  bloqueado?: boolean;
+  icono?: ReactNode;
+  alPulsar: () => void;
+  children: ReactNode;
+}) {
+  // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
+  // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
+  return (
+    <button
+      type="button"
+      className={`${clasesDeBoton()} sucesos-reintentar`}
+      aria-disabled={ocupado || bloqueado || undefined}
+      aria-busy={ocupado || undefined}
+      onClick={() => {
+        if (!ocupado && !bloqueado) alPulsar();
+      }}
+    >
+      {ocupado ? <GiroDeCarga /> : icono}
+      {children}
+    </button>
   );
 }
 
