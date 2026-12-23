@@ -17,12 +17,15 @@ import {
   comoTexto,
   condicionDe,
   conservarDe,
+  cursorPorFecha,
   type Db,
   type DependenciasDelPlan,
   definidos,
+  despuesDelCursor,
   exigirAlta,
   hoyDe,
   iso,
+  leerCursorPorFecha,
   limiteDeListado,
   type Trx,
   versionCambiada,
@@ -191,6 +194,7 @@ export type FiltroDeSimulacros = {
   limite?: number;
 };
 
+/** Los simulacros que el usuario puede ver, del más reciente al más viejo por su fecha, de a páginas (T1-155). */
 export async function listarSimulacros(
   deps: DependenciasDelPlan,
   usuario: Usuario,
@@ -199,17 +203,21 @@ export async function listarSimulacros(
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeSimulacros(deps.db)
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
-    .orderBy("s.id")
+    .orderBy("s.fecha", "desc")
+    .orderBy("s.id", "desc")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
   if (filtro.empresa) consulta = consulta.where("s.empresa_id", "=", filtro.empresa);
-  if (filtro.despuesDe) consulta = consulta.where("s.id", ">", filtro.despuesDe);
+  if (filtro.despuesDe !== undefined) {
+    consulta = consulta.where(despuesDelCursor("s", "fecha", leerCursorPorFecha(filtro.despuesDe, "sim")));
+  }
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
+  const ultimo = pagina.at(-1);
   return {
     simulacros: pagina.map(simulacroDe),
-    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+    siguiente: filas.length > limite && ultimo ? cursorPorFecha(ultimo.fecha, ultimo.id) : null,
   };
 }
 

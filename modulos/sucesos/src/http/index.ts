@@ -77,6 +77,7 @@ import {
   coordinacion,
   erroresDeEscritura,
   erroresDeLectura,
+  erroresDeListadoPorFecha,
   exportacionDeCapacitaciones,
   filtroDeCambios,
   filtroDeCapacitaciones,
@@ -368,9 +369,12 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerPlan },
         schema: {
           summary: "Versiones del PRE que el usuario puede ver",
+          description:
+            "Por `vigenteDesde` descendente (la que rige desde más tarde primero) y, a igual fecha, por `id` descendente. Pagina con `limite` " +
+            "(50 por omisión, hasta 200) y `despuesDe`, el `siguiente` de la página anterior.",
           tags: TAGS,
           querystring: filtroDeVersiones,
-          response: { 200: paginaDeVersiones, ...erroresDeLectura },
+          response: { 200: paginaDeVersiones, ...erroresDeListadoPorFecha },
         },
       },
       (request) => listarVersiones(dependencias, usuarioDe(request), request.query),
@@ -481,9 +485,12 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerSimulacros },
         schema: {
           summary: "Simulacros del PRE que el usuario puede ver",
+          description:
+            "Por `fecha` descendente (el más reciente primero) y, a igual fecha, por `id` descendente. Pagina con `limite` " +
+            "(50 por omisión, hasta 200) y `despuesDe`, el `siguiente` de la página anterior.",
           tags: TAGS,
           querystring: filtroDeSimulacros,
-          response: { 200: paginaDeSimulacros, ...erroresDeLectura },
+          response: { 200: paginaDeSimulacros, ...erroresDeListadoPorFecha },
         },
       },
       (request) => listarSimulacros(dependencias, usuarioDe(request), request.query),
@@ -591,9 +598,12 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerCapacitaciones },
         schema: {
           summary: "Capacitaciones en el PRE que el usuario puede ver",
+          description:
+            "Por `fecha` descendente (la más reciente primero) y, a igual fecha, por `id` descendente. Pagina con `limite` " +
+            "(50 por omisión, hasta 200) y `despuesDe`, el `siguiente` de la página anterior.",
           tags: TAGS,
           querystring: filtroDeCapacitaciones,
-          response: { 200: paginaDeCapacitaciones, ...erroresDeLectura },
+          response: { 200: paginaDeCapacitaciones, ...erroresDeListadoPorFecha },
         },
       },
       (request) => listarCapacitaciones(dependencias, usuarioDe(request), request.query),

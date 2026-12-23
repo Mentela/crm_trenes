@@ -39,6 +39,12 @@ export const erroresDeLectura = {
   404: problema("No existe o es de otra empresa, línea o ramal"),
 } as const;
 
+/** Los listados con un cursor opaco `(fecha, id)` (T1-155). */
+export const erroresDeListadoPorFecha = {
+  ...erroresDeLectura,
+  422: problema("Cursor (`despuesDe`) mal formado: `cursor-invalido`"),
+} as const;
+
 export const erroresDeEscritura = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
@@ -66,6 +72,21 @@ export const parametroId = {
 const paginado = {
   despuesDe: { type: "string", maxLength: 60, description: "Id del último de la página anterior" },
   limite: { type: "integer", minimum: 1, maximum: 200 },
+} as const;
+
+/** Paginado de los listados por fecha descendente: el cursor lleva la fecha y el id del último (T1-155). */
+const paginadoPorFecha = {
+  despuesDe: {
+    type: "string",
+    maxLength: 200,
+    description: "El `siguiente` de la página anterior, tal como vino (422 `cursor-invalido` si está mal formado)",
+  },
+  limite: paginado.limite,
+} as const;
+
+const siguientePorFecha = {
+  type: ["string", "null"],
+  description: "Cursor opaco de la página siguiente (se manda en `despuesDe`), o null si es la última",
 } as const;
 
 const registro = {
@@ -153,12 +174,12 @@ const empresaDelPlan = { type: "string", maxLength: 60, description: "Solo los r
 export const filtroDeVersiones = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, empresa: empresaDelPlan, ...paginado },
+  properties: { linea: codigo, empresa: empresaDelPlan, ...paginadoPorFecha },
 } as const;
 
 export const paginaDeVersiones = {
   type: "object",
-  properties: { versiones: { type: "array", items: versionDelPre }, siguiente: { type: ["string", "null"] } },
+  properties: { versiones: { type: "array", items: versionDelPre }, siguiente: siguientePorFecha },
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -362,12 +383,12 @@ export const simulacro = {
 export const filtroDeSimulacros = {
   type: "object",
   additionalProperties: false,
-  properties: { linea: codigo, ramal: codigo, empresa: empresaDelPlan, ...paginado },
+  properties: { linea: codigo, ramal: codigo, empresa: empresaDelPlan, ...paginadoPorFecha },
 } as const;
 
 export const paginaDeSimulacros = {
   type: "object",
-  properties: { simulacros: { type: "array", items: simulacro }, siguiente: { type: ["string", "null"] } },
+  properties: { simulacros: { type: "array", items: simulacro }, siguiente: siguientePorFecha },
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -414,7 +435,11 @@ export const personal = {
   },
 } as const;
 
-export const filtroDePersonal = filtroDeVersiones;
+export const filtroDePersonal = {
+  type: "object",
+  additionalProperties: false,
+  properties: { linea: codigo, empresa: empresaDelPlan, ...paginado },
+} as const;
 
 export const paginaDePersonal = {
   type: "object",
@@ -472,13 +497,13 @@ export const filtroDeCapacitaciones = {
     linea: codigo,
     empresa: empresaDelPlan,
     anio: { type: "integer", minimum: 2000, maximum: 2200 },
-    ...paginado,
+    ...paginadoPorFecha,
   },
 } as const;
 
 export const paginaDeCapacitaciones = {
   type: "object",
-  properties: { capacitaciones: { type: "array", items: capacitacion }, siguiente: { type: ["string", "null"] } },
+  properties: { capacitaciones: { type: "array", items: capacitacion }, siguiente: siguientePorFecha },
 } as const;
 
 export const consultaAnual = {
