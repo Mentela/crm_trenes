@@ -4,6 +4,8 @@ Fecha: 2026-12-10 · Creado por [T1-268](tareas/T1-268-plan-handoff-de-cierre-y-
 
 **Para qué sirve.** Junta en un solo lugar lo que Lorenzo tiene que revisar al cerrar el proyecto: las decisiones que se tomaron por delegación y esperan su confirmación, las interpretaciones del pliego a validar con el asesor, los cambios en archivos de control que solo puede hacer él, lo que falta antes de producción y la deuda técnica que se dejó para después del cierre de etapa.
 
+**Lo sensible que ya se integró** (efecto legal, datos personales, seguridad, STC) se revisa con [`revision-final.md`](revision-final.md), agrupado por tema.
+
 **Cómo se mantiene.** Cada PR de plan lo actualiza: suma las filas nuevas, marca las resueltas y no borra historia sin decirlo. La sesión de revisión clasifica cada hallazgo con el corte de alcance de `plan/decisiones.md` («Cómo se decide», 2026-12-10): lo crítico y lo alto de cualquier tipo, y lo medio o bajo de seguridad, de datos personales (Ley 25.326) o de plazos o efectos legales, abren tarea; el resto de lo medio y lo bajo va a la sección e, salvo que frene integraciones o el CI (salvedad de costo operativo): entonces vuelve a la etapa como tarea. El detalle de cada decisión (fundamento completo) sigue en [`decisiones.md`](decisiones.md); acá va lo que hace falta para revisarla.
 
 **Estado al crearlo.** Las PR #265 (T1-264) y la de este handoff no están integradas: las tareas que solo existen en la rama `tarea/T1-264` (T1-261, T1-263, T1-265, T1-267 y T1-269) se nombran sin enlace.
@@ -292,6 +294,16 @@ Los requisitos están en `plan/requisitos/<MÓDULO>.md`.
 
 Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verificado en `origin/desarrollo` (`7c22fb7`).
 
+### Regla de lo sensible (`docs/automatizacion.md`, «Vigencia»)
+
+La regla nueva empieza a regir con la primera fila. La #408, que la aplica en `herramientas/`, ya está integrada.
+
+| Qué | Dónde | Origen |
+| --- | --- | --- |
+| Pegar los dos textos nuevos: la regla «**Nunca** pushear a `master`…» y «**Decisiones de arquitectura**». Están en las Notas de T1-374. Hasta entonces, STC, boletines de vía, migración de datos reales y textos con efecto legal los aprueba una persona | `CLAUDE.md`, «Reglas de la casa» | Lorenzo, 2026-12-22; [T1-374](tareas/T1-374-herramientas-lo-sensible-se-integra-revisado-y-anotado.md), PR #407 y #408 |
+| Actualizar el workflow a la regla nueva: que pida el «apta» de la sesión de revisión antes de integrar (hoy pasa como `--revisado` su propio commit), que no use `--sin-revision` (ahora da error), que mande también las tareas bloqueadas a revisión y que pida la nota y pase los avisos. **No correrlo hasta entonces** | `.claude/workflows/construir-etapa.js` | [T1-374](tareas/T1-374-herramientas-lo-sensible-se-integra-revisado-y-anotado.md) (Notas), revisión de la PR #408 |
+| Protección de ramas: `master` sin merges por API; `desarrollo` con la rama al día y el CI obligatorios. Es el control de fondo: cierra la ventana entre la última lectura de `pr.mjs` y el merge, y no depende de ningún agente. Necesita GitHub Pro o una organización con plan Team | Configuración de GitHub; `docs/automatizacion.md`, «Protección en GitHub» | Revisión de la PR #408 |
+
 ### CI y Playwright
 
 | Qué | Dónde | Origen |
@@ -328,13 +340,6 @@ Cambios que ninguna tarea puede hacer porque tocan archivos de control. Verifica
 | Política IAM: negar `exportaciones/*` a la credencial de la API (solo el worker escribe y borra; la API solo firma URL de descarga) y permitir `s3:ListBucket` (sin él, `HeadObject` de una clave que falta da 403 y no 404). Con [T1-283](tareas/T1-283-archivos-la-consulta-expone-la-retencion-y-el-tipo-del-objeto.md), permitir `s3:GetObjectRetention` al rol que concilia las fotos (el worker, T1-206/T1-285): sin él, `consultar` falla con 403 en vez de decir si la versión tiene retención. Con [T1-298](tareas/T1-298-archivos-versiones-de-una-clave-del-almacen-comun.md) (PR #321), permitir al worker, que concilia el PDF del acta ([T1-299](tareas/T1-299-bienes-la-conciliacion-de-pdf-del-acta-distingue-borrado-huella-distinta-y-subida-tardia.md)), `s3:ListBucketVersions` sobre el bucket de evidencias (`ARCHIVOS_S3_BUCKET`) y `s3:GetObjectRetention` sobre sus objetos: sin el primero, `versionesDe` falla con 403; sin el segundo, cada versión sale con `retencion: { estado: "sin-permiso" }` y no se sabe si está retenida | `infra/` y despliegue | [T1-125](tareas/T1-125-archivos-almacen-de-exportaciones.md), [T1-195](tareas/T1-195-archivos-existe-no-confunde-un-bucket-inexistente.md), [T1-61](tareas/T1-61-api-exportacion-completa.md), [T1-283](tareas/T1-283-archivos-la-consulta-expone-la-retencion-y-el-tipo-del-objeto.md), [T1-298](tareas/T1-298-archivos-versiones-de-una-clave-del-almacen-comun.md), [T1-312](tareas/T1-312-plan-seguimientos-de-las-pr-319-a-321.md) |
 | Política IAM de la credencial de la **API** sobre el bucket de evidencias: sumar `s3:ListBucketVersions` y `s3:GetObjectRetention`. Desde la PR #406 la verificación del inventario lista las versiones de cada PDF; sin `s3:ListBucketVersions`, verificar un inventario con acta da 500. **Cargarla antes de desplegar la #406** | IAM del despliegue | PR #406, [T1-356](tareas/T1-356-bienes-la-verificacion-del-inventario-detecta-el-pdf-de-un-acta-asentada-borrado-y-vuelto-a-subir.md); después, [T1-372](tareas/T1-372-bienes-la-verificacion-de-la-constatacion-del-reclamo-mira-el-historial-de-la-clave-de-cada-pdf.md) |
 | Credencial S3 separada para `exportaciones/*` | IAM del despliegue | PR #236; [T1-61](tareas/T1-61-api-exportacion-completa.md) |
-
-### Regla de lo sensible
-
-| Qué | Dónde | Origen |
-| --- | --- | --- |
-| Pegar el texto nuevo de la regla «Nunca pushear a `master`…» (está en la tarea T1-374, PR #408). Hasta entonces la regla nueva no rige: STC, boletines de vía, migración de datos reales y textos con efecto legal los aprueba una persona | `CLAUDE.md:26` | Lorenzo, 2026-12-22; PR #407 y #408 |
-| Integrar la #408, que aplica la regla en los controles | `herramientas/pr.mjs`, `herramientas/lib.mjs` | PR #408 |
 
 ### `herramientas/`
 
