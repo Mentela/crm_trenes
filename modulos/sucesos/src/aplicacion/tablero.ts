@@ -43,6 +43,7 @@ import {
   type RelojGuardado,
 } from "../dominio/tablero.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { type ResumenDeRecurrencia, resumenesDeRecurrencia } from "./indicadores.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
@@ -81,6 +82,8 @@ export type SucesoDelTablero = {
   horaSuceso: string;
   /** El vencimiento más próximo de un reloj pendiente; null si no le queda ninguno. */
   proximoVencimiento: string | null;
+  /** Lo mismo que dice `GET /sucesos/:id/recurrencia`, con los antecedentes contados (REQ-SUC-035). */
+  recurrencia: ResumenDeRecurrencia;
   relojes: RelojDelTablero[];
 };
 
@@ -261,10 +264,10 @@ export async function tableroDeSucesos(
     .limit(limite + 1)
     .execute();
   const pagina = filas.slice(0, limite);
-  const relojes = await relojesGuardados(
-    deps.db,
-    pagina.map((f) => f.id),
-  );
+  const ids = pagina.map((f) => f.id);
+  const relojes = await relojesGuardados(deps.db, ids);
+  // SO-PE-001 V.2.1: la recurrencia de toda la página junta, solo con lo que el usuario ve (T1-153).
+  const recurrencias = await resumenesDeRecurrencia(deps, usuario, ids);
   const ultimo = pagina.at(-1);
   return {
     calculadoEn: iso(ahora),
@@ -281,6 +284,7 @@ export async function tableroDeSucesos(
       gravedad: f.gravedad,
       horaSuceso: iso(f.hora_suceso),
       proximoVencimiento: f.proximo ? iso(f.proximo) : null,
+      recurrencia: recurrencias.get(f.id) as ResumenDeRecurrencia,
       relojes: (relojes.get(f.id) ?? []).flatMap((r) => {
         const evaluado = estadoDelRelojGuardado(r, ahora);
         if (!evaluado) return [];
