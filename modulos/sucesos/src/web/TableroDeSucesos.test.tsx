@@ -950,6 +950,64 @@ describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", 
     expect(tablero(pedidos)).toHaveLength(antes);
   });
 
+  it("REQ-SUC-034: si «Reintentar» sale bien, el foco va al título y se anuncia; con más de una falla, cada una se anuncia (WCAG 2.4.3 y 4.1.3)", async () => {
+    const usuario = userEvent.setup();
+    let lectura = demorada();
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : lectura.respuesta) }));
+    const boton = await screen.findByRole("button", { name: "Reintentar" });
+    // La primera falla la anuncia la alerta.
+    expect(novedad().textContent).toBe("");
+    boton.focus();
+    for (const _vez of [1, 2]) {
+      lectura = demorada();
+      await usuario.keyboard("{Enter}");
+      await waitFor(() => expect(novedad().textContent).toBe("Volviendo a pedir el tablero…"));
+      await lectura.soltar(caida());
+      await waitFor(() => expect(novedad().textContent).toBe("Seguimos sin poder traer el tablero."));
+      expect(document.activeElement).toBe(boton);
+    }
+    lectura = demorada();
+    await usuario.keyboard("{Enter}");
+    await lectura.soltar(json(pagina([PRIMERO])));
+    await lista();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+    expect(novedad().textContent).toBe("Tablero actualizado.");
+  });
+
+  it("REQ-SUC-034: si la primera lectura se recupera sola, se anuncia, y el foco solo se mueve si estaba en «Reintentar»", async () => {
+    for (const enElBoton of [true, false]) {
+      const segunda = demorada();
+      let lecturas = 0;
+      abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : segunda.respuesta) }), {
+        refresco: 300,
+      });
+      const boton = await screen.findByRole("button", { name: "Reintentar" });
+      const escenario = screen.getByRole("combobox", { name: "Escenario de peaje" });
+      (enElBoton ? boton : escenario).focus();
+      await waitFor(() => expect(lecturas).toBe(2));
+      await segunda.soltar(json(pagina([PRIMERO])));
+      await lista();
+      await waitFor(() => expect(novedad().textContent).toBe("Tablero actualizado."));
+      expect(document.activeElement).toBe(enElBoton ? screen.getByRole("heading", { level: 1 }) : escenario);
+      cleanup();
+    }
+  });
+
+  it("REQ-SUC-034: un pedido que la API rechaza (400, 404) no se repite solo, y el escenario se puede cambiar", async () => {
+    for (const estado of [400, 404]) {
+      const { pedidos } = abrir(responder({ ...comunes, [TABLERO]: () => json({ title: "Rechazado" }, estado) }), {
+        refresco: 30,
+      });
+      await screen.findByRole("alert");
+      expect(screen.getByRole("combobox", { name: "Escenario de peaje" })).toBeTruthy();
+      const antes = tablero(pedidos).length;
+      await esperar(200);
+      expect(tablero(pedidos)).toHaveLength(antes);
+      cleanup();
+    }
+  });
+
   it("REQ-SUC-034: «hay más» se dice solo si queda una página por leer; si la lista cambió, que puede haber", async () => {
     let entroUno = false;
     await conDosPaginas(

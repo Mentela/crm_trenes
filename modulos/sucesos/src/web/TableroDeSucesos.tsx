@@ -33,7 +33,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
 import { leer } from "./api.ts";
 import {
@@ -93,6 +93,10 @@ const mensajeDe = (error: unknown) =>
 const sePuedeReintentar = (error: unknown) =>
   !(error instanceof ErrorDeApi && (error.estado === 401 || error.estado === 403));
 
+/** Un pedido que la API rechaza (4xx) daría lo mismo cada minuto: solo se repite solo lo que puede pasar (red, 5xx, 408 y 429). */
+const seReintentaSolo = (error: unknown) =>
+  !(error instanceof ErrorDeApi && error.estado >= 400 && error.estado < 500 && ![408, 429].includes(error.estado));
+
 const nombreDeLinea = (linea: string) => LINEAS.find((l) => l.id === linea)?.nombre ?? linea;
 
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
@@ -127,9 +131,9 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
     // Con páginas cargadas, ni refresco periódico ni al volver a la ventana: volvería a pedirlas todas (T1-153). Sin
     // ninguna no hay qué repetir, y la consulta de la primera todavía no corre: si falló, se recupera sola desde acá
-    // (sin sesión o sin permiso, no: daría lo mismo).
+    // (salvo lo que la API rechaza).
     refetchInterval: ({ state }) =>
-      state.status === "error" && !state.data && sePuedeReintentar(state.error) ? refresco : false,
+      state.status === "error" && !state.data && seReintentaSolo(state.error) ? refresco : false,
     refetchOnWindowFocus: ({ state }) => !state.data,
     refetchOnReconnect: ({ state }) => !state.data,
     // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo (cada exposición nombra su
@@ -230,6 +234,22 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   // Al reintentar una primera lectura que falló, la consulta vuelve a «pendiente» y olvida el error: se guarda para
   // dejar la pantalla de error en su lugar, sin perder el foco ni repetir la alerta (WCAG 2.4.3 y 4.1.3).
   const primeraFalla = useRef<{ tablero: string; error: unknown } | null>(null);
+  // Lo que se anuncia: cómo va el «Reintentar» que tocó la persona, y la lectura con que se recuperó el tablero. Los
+  // reintentos que hace sola la pantalla no se anuncian mientras fallan: sería un aviso por minuto.
+  const [reintento, setReintento] = useState<{ tablero: string; estado: "pidiendo" | "fallo" } | null>(null);
+  const [recuperadoEn, setRecuperadoEn] = useState<number | null>(null);
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const focoAlTitulo = useRef(false);
+  const leidaEn = cargadas?.[0]?.leidaEn;
+  useEffect(() => {
+    if (!focoAlTitulo.current) return;
+    focoAlTitulo.current = false;
+    titulo.current?.focus();
+  });
+  useEffect(() => {
+    if (leidaEn === undefined || !primeraFalla.current) return;
+    if (primeraFalla.current.tablero === esteTablero) setRecuperadoEn(leidaEn);
+  }, [leidaEn, esteTablero]);
   useEffect(() => {
     if (tablero.data) primeraFalla.current = null;
     else if (tablero.isError) primeraFalla.current = { tablero: esteTablero, error: tablero.error };
@@ -240,6 +260,12 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
       : tablero.isPending && primeraFalla.current?.tablero === esteTablero
         ? primeraFalla.current
         : null;
+
+  async function reintentar() {
+    setReintento({ tablero: esteTablero, estado: "pidiendo" });
+    const r = await tablero.refetch();
+    setReintento(r.isError ? { tablero: esteTablero, estado: "fallo" } : null);
+  }
 
   const cambioLaLista = Boolean(cargadas?.[0]?.cambioLaLista);
   // Con más de una página cargada, solo la primera se actualiza sola: las demás las pide «Actualizar la lista».
@@ -258,13 +284,19 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
           : cambioLaLista
             ? "La lista cambió desde que cargaste más sucesos: puede faltar alguno que cambió de lugar. Actualizala para verlos todos."
             : "";
+  const anuncio =
+    sinPrimera && reintento?.tablero === esteTablero
+      ? reintento.estado === "pidiendo"
+        ? "Volviendo a pedir el tablero…"
+        : "Seguimos sin poder traer el tablero."
+      : novedad || (recuperadoEn !== null && recuperadoEn === leidaEn ? "Tablero actualizado." : "");
   // La región de estado va siempre, en el mismo lugar en los tres estados de la página y vacía si no hay novedad: un
   // lector de pantalla solo anuncia los cambios de una región que ya estaba (WCAG 4.1.3).
   const bajadaCon = (texto: ReactNode) => (
     <>
       <span>{texto}</span>{" "}
       <span className="sucesos-tablero__desactualizado" role="status">
-        {novedad}
+        {anuncio}
       </span>
     </>
   );
@@ -274,18 +306,20 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (sinPrimera) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
         <EstadoError
           titulo="No pudimos traer el tablero"
           accion={
             sePuedeReintentar(sinPrimera.error) && (
-              <BotonOcupable
-                ocupado={tablero.isFetching}
-                icono={<IconoDeReintentar />}
-                alPulsar={() => void tablero.refetch()}
-              >
-                Reintentar
-              </BotonOcupable>
+              <AlSalirConFoco avisar={() => (focoAlTitulo.current = true)}>
+                <BotonOcupable
+                  ocupado={tablero.isFetching}
+                  icono={<IconoDeReintentar />}
+                  alPulsar={() => void reintentar()}
+                >
+                  Reintentar
+                </BotonOcupable>
+              </AlSalirConFoco>
             )
           }
         >
@@ -298,7 +332,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (!tablero.data) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
         <Cargando etiqueta="Cargando el tablero…" lineas={6} />
         <Consultas />
       </>
@@ -337,6 +371,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
           </>,
         )}
         extra={selector}
+        refDelTitulo={titulo}
       />
       <div className="sucesos-detalle">
         <div className="sucesos-detalle__principal">
@@ -574,6 +609,20 @@ function Icono({ nombre }: { nombre: keyof typeof TRAZOS }) {
       {TRAZOS[nombre]}
     </svg>
   );
+}
+
+/** Avisa si lo que envuelve desaparece con el foco adentro: el navegador lo dejaría en el body (WCAG 2.4.3). */
+function AlSalirConFoco({ avisar, children }: { avisar: () => void; children: ReactNode }) {
+  const caja = useRef<HTMLSpanElement>(null);
+  const ultimo = useRef(avisar);
+  ultimo.current = avisar;
+  useLayoutEffect(() => {
+    const nodo = caja.current;
+    return () => {
+      if (nodo?.contains(document.activeElement)) ultimo.current();
+    };
+  }, []);
+  return <span ref={caja}>{children}</span>;
 }
 
 // --- Recurrencia --------------------------------------------------------------------------------------------------

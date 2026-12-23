@@ -5,6 +5,7 @@
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { tableroDeSucesos } from "../aplicacion/index.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -380,6 +381,36 @@ describe("recurrencia en lote en el tablero (T1-153)", () => {
     return r.json() as Pagina;
   }
   const resumenDe = (p: Pagina, id: string) => p.sucesos.find((s) => s.id === id)?.recurrencia;
+
+  it("REQ-SUC-034: si la red ferroviaria falla, el tablero sigue con todos los relojes, sin la recurrencia, y queda en el log", async () => {
+    // Contrato 24.3.1: los relojes de los plazos no dependen de la recurrencia.
+    const empresa = "emp-tablero-red-caida";
+    const usuario = concesionarioDe(empresa);
+    await alta(usuario, colisionEnPaso({ ...el("2027-04-12"), km: 300.1 }));
+    await alta(usuario, colisionEnPaso({ ...el("2027-08-08"), km: 299.98 }));
+    const { consultasDeRed } = entorno.dependencias;
+    const errores: unknown[] = [];
+    entorno.dependencias.consultasDeRed = Object.assign(Object.create(consultasDeRed), {
+      pasosANivelCercanos: async () => {
+        throw new Error("la red no responde");
+      },
+    });
+    try {
+      const p = await tableroDeSucesos(entorno.dependencias, usuario, {}, { error: (o) => void errores.push(o) });
+      expect(p.sucesos).toHaveLength(2);
+      const r = (await tablero(usuario)) as unknown as { sucesos: { recurrencia?: Resumen; relojes: unknown[] }[] };
+      expect(r.sucesos).toHaveLength(2);
+      for (const s of r.sucesos) {
+        expect(s.relojes.length).toBeGreaterThan(0);
+        expect(s).not.toHaveProperty("recurrencia");
+      }
+    } finally {
+      entorno.dependencias.consultasDeRed = consultasDeRed;
+    }
+    expect(errores).toEqual([{ err: expect.objectContaining({ message: "la red no responde" }) }]);
+    // De vuelta la red, vuelve la recurrencia.
+    expect((await tablero(usuario)).sucesos.map((s) => s.recurrencia.recurrente).sort()).toEqual([false, true]);
+  });
 
   /** Las consultas a la base y los pedidos de pasos a nivel a la red que hace `f`. */
   async function contando(f: () => Promise<unknown>) {
