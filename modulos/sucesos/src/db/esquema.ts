@@ -19,6 +19,7 @@ import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
+import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
 type Opcional<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -709,5 +710,18 @@ export type TablasDeSucesos = {
     comunicacion_tipo: string;
     registrado_por: string;
     registrado_en: Instante;
+  };
+  /**
+   * La decisión de otro usuario, con el cargo de Jefe de UP, sobre un envío retroactivo a validar (0030, T1-358;
+   * contrato 24.3.1). Una por envío; inalterable.
+   */
+  "sucesos.validaciones_de_comunicacion": DelSuceso & {
+    comunicacion_id: string;
+    decision: DecisionSobreElEnvio;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    fundamento: string;
+    cargo_ocupado: string;
+    decidida_por: string;
+    decidida_en: Instante;
   };
 };
