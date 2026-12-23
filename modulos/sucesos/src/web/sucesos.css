@@ -832,6 +832,9 @@
 /* El pie de la lista: «Ver más», su error o «Actualizar la lista», cada uno en su renglón. */
 .sucesos-tablero__accion {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  align-items: center;
   justify-content: center;
   padding: var(--esp-4);
   border-top: var(--borde) solid var(--filete);

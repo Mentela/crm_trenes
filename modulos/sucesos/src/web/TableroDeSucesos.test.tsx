@@ -903,6 +903,53 @@ describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", 
     expect(document.activeElement).toBe(boton);
   });
 
+  it("REQ-SUC-034: si «Actualizar la lista» falla dos veces, lo dice junto al botón y anuncia cada falla (WCAG 4.1.3)", async () => {
+    let lectura = demorada();
+    let actualizando = false;
+    const { usuario } = await conDosPaginas(() => (actualizando ? lectura.respuesta : null));
+    const pie = () => document.querySelector(".sucesos-tablero__pie") as HTMLElement;
+    actualizando = true;
+    for (const _vez of [1, 2]) {
+      lectura = demorada();
+      await usuario.click(botonActualizar());
+      // Mientras trabaja la región cambia: si vuelve a fallar, el lector de pantalla lo anuncia otra vez.
+      await waitFor(() => expect(novedad().textContent).toBe("Actualizando la lista…"));
+      expect(pie().textContent).not.toContain("No pudimos actualizar la lista");
+      await lectura.soltar(caida());
+      await waitFor(() => expect(novedad().textContent).toContain("No pudimos actualizar la lista"));
+      expect(pie().textContent).toContain("No pudimos actualizar la lista");
+    }
+  });
+
+  it("REQ-SUC-034: mientras se recupera sola la primera lectura, el error y el foco en «Reintentar» quedan (WCAG 2.4.3)", async () => {
+    const segunda = demorada();
+    let lecturas = 0;
+    abrir(responder({ ...comunes, [TABLERO]: () => (++lecturas === 1 ? caida() : segunda.respuesta) }), {
+      refresco: 60,
+    });
+    const alerta = await screen.findByRole("alert");
+    const boton = within(alerta).getByRole("button", { name: "Reintentar" });
+    boton.focus();
+    await waitFor(() => expect(lecturas).toBe(2));
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBe("true"));
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(document.activeElement).toBe(boton);
+    await segunda.soltar(caida());
+    await waitFor(() => expect(boton.getAttribute("aria-busy")).toBeNull());
+    expect(screen.getByRole("alert")).toBe(alerta);
+    expect(document.activeElement).toBe(boton);
+  });
+
+  it("REQ-SUC-034: sin permiso, no vuelve a pedir el tablero cada tanto", async () => {
+    const { pedidos } = abrir(responder({ ...comunes, [TABLERO]: () => json({ title: "Prohibido" }, 403) }), {
+      refresco: 30,
+    });
+    await screen.findByRole("alert");
+    const antes = tablero(pedidos).length;
+    await esperar(200);
+    expect(tablero(pedidos)).toHaveLength(antes);
+  });
+
   it("REQ-SUC-034: «hay más» se dice solo si queda una página por leer; si la lista cambió, que puede haber", async () => {
     let entroUno = false;
     await conDosPaginas(

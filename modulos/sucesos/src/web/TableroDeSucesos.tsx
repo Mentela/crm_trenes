@@ -36,7 +36,14 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
 import { leer } from "./api.ts";
-import { BotonOcupable, CampoDeSeleccion, Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
+import {
+  BotonOcupable,
+  CampoDeSeleccion,
+  Encabezado,
+  IconoDeReintentar,
+  RAIZ_DEL_MODULO,
+  useAlcanceDeLaVista,
+} from "./comun.tsx";
 import { estadoDelSuceso, fechaHora, ubicacionDe } from "./detalle.ts";
 import {
   conPrimeraPagina,
@@ -119,8 +126,10 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     initialPageParam: null as string | null,
     getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
     // Con páginas cargadas, ni refresco periódico ni al volver a la ventana: volvería a pedirlas todas (T1-153). Sin
-    // ninguna no hay qué repetir, y la consulta de la primera todavía no corre: si falló, se recupera sola desde acá.
-    refetchInterval: ({ state }) => (state.status === "error" && !state.data ? refresco : false),
+    // ninguna no hay qué repetir, y la consulta de la primera todavía no corre: si falló, se recupera sola desde acá
+    // (sin sesión o sin permiso, no: daría lo mismo).
+    refetchInterval: ({ state }) =>
+      state.status === "error" && !state.data && sePuedeReintentar(state.error) ? refresco : false,
     refetchOnWindowFocus: ({ state }) => !state.data,
     refetchOnReconnect: ({ state }) => !state.data,
     // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo (cada exposición nombra su
@@ -218,11 +227,29 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     />
   );
 
+  // Al reintentar una primera lectura que falló, la consulta vuelve a «pendiente» y olvida el error: se guarda para
+  // dejar la pantalla de error en su lugar, sin perder el foco ni repetir la alerta (WCAG 2.4.3 y 4.1.3).
+  const primeraFalla = useRef<{ tablero: string; error: unknown } | null>(null);
+  useEffect(() => {
+    if (tablero.data) primeraFalla.current = null;
+    else if (tablero.isError) primeraFalla.current = { tablero: esteTablero, error: tablero.error };
+  }, [tablero.data, tablero.isError, tablero.error, esteTablero]);
+  const sinPrimera =
+    tablero.isError && !tablero.data
+      ? { error: tablero.error }
+      : tablero.isPending && primeraFalla.current?.tablero === esteTablero
+        ? primeraFalla.current
+        : null;
+
   const cambioLaLista = Boolean(cargadas?.[0]?.cambioLaLista);
   // Con más de una página cargada, solo la primera se actualiza sola: las demás las pide «Actualizar la lista».
   const variasPaginas = (cargadas?.length ?? 0) > 1;
-  const novedad =
-    variasPaginas && tablero.isRefetchError
+  const actualizandoLaLista = variasPaginas && tablero.isRefetching;
+  // Entre dos fallas seguidas el texto cambia: si no, la segunda no se anunciaría.
+  const fallaLaLista = variasPaginas && tablero.isRefetchError && !actualizandoLaLista;
+  const novedad = actualizandoLaLista
+    ? "Actualizando la lista…"
+    : fallaLaLista
       ? "No pudimos actualizar la lista: se ve lo último que se leyó. Probá de nuevo con «Actualizar la lista»."
       : tablero.data && (fallaElRefresco || tablero.isRefetchError)
         ? "No pudimos actualizar el tablero: se ve lo último que se leyó. Se vuelve a intentar solo."
@@ -243,27 +270,36 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   );
 
   // Las consultas del módulo no dependen del tablero: se enlazan también mientras carga o si falla (T1-159).
-  if (tablero.isPending) {
-    return (
-      <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} />
-        <Cargando etiqueta="Cargando el tablero…" lineas={6} />
-        <Consultas />
-      </>
-    );
-  }
   // Solo sin nada leído el error tapa la página: si falla una lectura periódica, queda lo último que se leyó.
-  if (tablero.isError && !tablero.data) {
+  if (sinPrimera) {
     return (
       <>
         <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} />
         <EstadoError
           titulo="No pudimos traer el tablero"
-          {...(sePuedeReintentar(tablero.error) && { alReintentar: () => void tablero.refetch() })}
-          reintentando={tablero.isFetching}
+          accion={
+            sePuedeReintentar(sinPrimera.error) && (
+              <BotonOcupable
+                ocupado={tablero.isFetching}
+                icono={<IconoDeReintentar />}
+                alPulsar={() => void tablero.refetch()}
+              >
+                Reintentar
+              </BotonOcupable>
+            )
+          }
         >
-          {mensajeDe(tablero.error)}
+          {mensajeDe(sinPrimera.error)}
         </EstadoError>
+        <Consultas />
+      </>
+    );
+  }
+  if (!tablero.data) {
+    return (
+      <>
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} />
+        <Cargando etiqueta="Cargando el tablero…" lineas={6} />
         <Consultas />
       </>
     );
@@ -342,6 +378,12 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                       >
                         Actualizar la lista
                       </BotonOcupable>
+                      {/* Junto al botón, para quien ve la pantalla; la anuncia la región de estado. */}
+                      {fallaLaLista && (
+                        <p className="sucesos-tablero__desactualizado">
+                          No pudimos actualizar la lista: se ve lo último que se leyó.
+                        </p>
+                      )}
                     </div>
                   )}
                   {tablero.hasNextPage && (

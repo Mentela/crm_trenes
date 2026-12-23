@@ -36,6 +36,7 @@ import {
   CampoSiNo,
   Casilla,
   Encabezado,
+  IconoDeReintentar,
   RAIZ_DEL_MODULO,
   useAlcanceDeLaVista,
 } from "./comun.tsx";
@@ -1109,16 +1110,6 @@ const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
 /** El título del aviso de la falla, que también nombra a la sección que recibe el foco. */
 const tituloDeLaFalla = (falla: FallaAlInformar | null) =>
   falla?.tipo === "sin-confirmar" ? "No se pudo confirmar si pasó a informado" : "No pasó a informado";
-
-/** La flecha circular de «Reintentar», dibujada en línea como la de `EstadoError` (decorativa). */
-function IconoDeReintentar() {
-  return (
-    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-      <path d="M21 3v5h-5" />
-    </svg>
-  );
-}
 
 /** El triángulo de alerta del aviso, dibujado en línea como el de `EstadoError` (decorativo). */
 function IconoDeAlerta() {
