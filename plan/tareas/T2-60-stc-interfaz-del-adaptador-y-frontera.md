@@ -4,7 +4,7 @@ titulo: STC: interfaz propia del adaptador en dos sentidos, frontera con la segu
 etapa: 2
 modulo: modulos/stc
 estado: lista
-depende: []
+depende: [T1-387]
 requisitos: [REQ-STC-001, REQ-STC-004]
 requiere_humano: true
 ---

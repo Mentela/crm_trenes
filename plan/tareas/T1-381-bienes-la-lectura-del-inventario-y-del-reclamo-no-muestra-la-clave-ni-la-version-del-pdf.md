@@ -23,7 +23,7 @@ Leer el inventario inicial o un reclamo devuelve `clave` y `version` de cada PDF
 
 ## Fuentes
 
-- Contrato 5.4.2 y 9.6.7; [plan/decisiones.md](../decisiones.md), 2026-12-22.
+- Contrato 5.4.2 y 9.6.7; Ley 25.326, art. 9 (seguridad de los datos); [plan/decisiones.md](../decisiones.md), 2026-12-22.
 
 ## Notas
 
