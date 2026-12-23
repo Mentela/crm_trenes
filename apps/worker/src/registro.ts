@@ -6,7 +6,7 @@
 // Un módulo se registra una vez.
 import { suscriptores as suscriptoresDeAcceso, tareas as tareasDeAcceso } from "@crm/acceso/worker";
 import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeAmbiente } from "@crm/ambiente/worker";
-import { suscriptores as suscriptoresDeBienes, tareas as tareasDeBienes } from "@crm/bienes/worker";
+import { crearTareasDeBienes, suscriptores as suscriptoresDeBienes } from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
 import { suscriptores as suscriptoresDeExportacion, tareas as tareasDeExportacion } from "@crm/exportacion/worker";
 import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
@@ -83,7 +83,13 @@ export const modulos: readonly ModuloDelWorker[] = [
       ];
     },
   },
-  { nombre: "bienes", suscriptores: () => suscriptoresDeBienes, tareas: () => tareasDeBienes },
+  {
+    nombre: "bienes",
+    suscriptores: () => suscriptoresDeBienes,
+    // `crearTareasDeBienes` ya incluye las `tareas` del módulo. Contrato 5.2.1 inc. 1 y PBCG 3.2.2.2: el informe
+    // conjunto vence a los 120 días de la firma del contrato y avisa 30 días antes (REQ-BIE-003; T1-208).
+    tareas: ({ concesion }) => crearTareasDeBienes({ firmaDelContrato: concesion.firmaDelContrato }),
+  },
   {
     nombre: "ambiente",
     // `crearSuscriptoresDeAmbiente` ya incluye los `suscriptores` del módulo; `crearTareasDeAmbiente`, no.
