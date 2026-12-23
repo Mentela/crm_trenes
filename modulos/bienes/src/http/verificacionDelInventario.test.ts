@@ -3,7 +3,7 @@
 // y 34.3; ADR 0017, D; T1-216), contra PostgreSQL real y el MinIO de `@crm/archivos/pruebas` (ADR 0006: sin mocks).
 // Cada alteración se hace como dueño de la base con los triggers apagados: lo que haría quien quiera tapar algo.
 import { randomUUID } from "node:crypto";
-import type { Almacen } from "@crm/archivos";
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { auditar, LIMITES_DEL_HISTORIAL } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
@@ -32,7 +32,7 @@ const subidas: string[] = [];
 const lecturas: string[] = [];
 
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
-const almacen: Almacen = {
+const almacen: Almacen & Pick<AlmacenS3, "versionesDe"> = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
@@ -43,6 +43,8 @@ const almacen: Almacen = {
     return almacenReal().leer(referencia);
   },
   urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
+  // T1-356: la verificación mira el historial de cada clave.
+  versionesDe: (clave, opciones) => almacenReal().versionesDe(clave, opciones),
 };
 
 beforeAll(async () => {
@@ -327,7 +329,10 @@ describe("la verificación compara las columnas de la fila con el registro del c
 
   it("REQ-BIE-006: una clave inválida o de otro almacén en la fila del acta da no íntegro, no 500", async () => {
     const acta = await cargarActa(inventario.id);
-    for (const clave of ["Bienes/../Acta Firmada.pdf", "exportaciones/bienes/acta.pdf"]) {
+    for (const [clave, motivo, enPalabras] of [
+      ["Bienes/../Acta Firmada.pdf", "clave-invalida", "la clave que guarda la fila no es válida"],
+      ["exportaciones/bienes/acta.pdf", "clave-de-otro-almacen", "la clave que guarda la fila es de otro almacén"],
+    ] as const) {
       await saltandoTriggers("update bienes.actas_de_inventario_inicial set archivo_clave = $1 where id = $2", [
         clave,
         acta.id,
@@ -338,9 +343,22 @@ describe("la verificación compara las columnas de la fila con el registro del c
         expect.objectContaining({
           comprobado: "pdf-del-acta",
           contra: "almacen",
-          detalle: expect.stringContaining(clave),
+          detalle: `PDF del acta ${acta.id}: ${enPalabras}`,
         }),
       );
+      // La clave va en la auditoría, no en la respuesta (T1-356).
+      expect(JSON.stringify(verificacion), clave).not.toContain(clave);
+      const { rows } = await sql<{ archivos: unknown[] }>`
+        select despues -> 'archivos' as archivos from auditoria.registro
+         where accion = 'verificar' and recurso = ${`bienes.inventario-inicial/${inventario.id}`}
+         order by secuencia desc limit 1`.execute(entorno.dbAdmin);
+      expect(rows[0]?.archivos, clave).toContainEqual({
+        comprobado: "pdf-del-acta",
+        documentoId: acta.id,
+        clave,
+        version: acta.archivo.version,
+        motivos: [motivo],
+      });
     }
     await saltandoTriggers("update bienes.actas_de_inventario_inicial set archivo_clave = $1 where id = $2", [
       acta.archivo.clave,

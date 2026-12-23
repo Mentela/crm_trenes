@@ -2,8 +2,9 @@
 // dice nada del archivo (sin conexión) sigue siendo un error. El almacén es uno de prueba que solo falla al leer: el
 // real valida la clave con `validarClaveComun`, que es lo que se usa acá para reproducir sus errores.
 import { type Almacen, validarClaveComun } from "@crm/archivos";
+import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { contraElAlmacen } from "./evidencias.ts";
+import { contenidoContraElAlmacen, contraElAlmacen } from "./evidencias.ts";
 
 const almacenQue = (leer: Almacen["leer"]): Almacen => ({
   prepararBucket: async () => {},
@@ -22,8 +23,12 @@ describe("contraElAlmacen", () => {
       validarClaveComun(clave);
       throw new Error("no debería llegar acá");
     });
-    for (const clave of ["Bienes/../Acta Firmada.pdf", "exportaciones/bienes/acta.pdf"]) {
-      expect(await contraElAlmacen(almacen, archivo(clave))).toEqual(expect.stringContaining(clave));
+    // En palabras y sin la clave: sale en la respuesta de la verificación (T1-356).
+    for (const [clave, problema] of [
+      ["Bienes/../Acta Firmada.pdf", "la clave que guarda la fila no es válida"],
+      ["exportaciones/bienes/acta.pdf", "la clave que guarda la fila es de otro almacén"],
+    ] as const) {
+      expect(await contraElAlmacen(almacen, archivo(clave))).toBe(problema);
     }
   });
 
@@ -33,5 +38,35 @@ describe("contraElAlmacen", () => {
       throw sinConexion;
     });
     await expect(contraElAlmacen(almacen, archivo("bienes/acta.pdf"))).rejects.toBe(sinConexion);
+  });
+});
+
+describe("contenidoContraElAlmacen", () => {
+  it("REQ-BIE-006: dice el motivo de cada alteración, para la alerta y la auditoría (T1-356)", async () => {
+    const queValida = almacenQue(async ({ clave }) => {
+      validarClaveComun(clave);
+      throw new Error("no debería llegar acá");
+    });
+    const conOtroArchivo = almacenQue(async (referencia) => ({
+      ...referencia,
+      huella: "b".repeat(64),
+      tipo: "application/pdf",
+      tamano: 10,
+      contenido: new Uint8Array(10),
+    }));
+    const motivo = async (almacen: Almacen, clave: string) =>
+      (await contenidoContraElAlmacen(almacen, archivo(clave)))?.motivo;
+    expect(await motivo(queValida, "Bienes/../Acta Firmada.pdf")).toBe("clave-invalida");
+    expect(await motivo(queValida, "exportaciones/bienes/acta.pdf")).toBe("clave-de-otro-almacen");
+    expect(await motivo(conOtroArchivo, "bienes/acta.pdf")).toBe("otro-archivo");
+  });
+
+  it("REQ-BIE-006: una versión registrada en blanco es una fila reescrita: una alteración, no un error (T1-356)", async () => {
+    // Lo que lanza `leer` de @crm/archivos ante una versión vacía o de solo espacios.
+    const almacen = almacenQue(async () => {
+      throw new ErrorDeDominio({ codigo: "version-invalida", titulo: "La versión no es válida", estado: 400 });
+    });
+    const alterado = await contenidoContraElAlmacen(almacen, { ...archivo("bienes/acta.pdf"), version: " " });
+    expect(alterado?.motivo).toBe("version-invalida");
   });
 });
