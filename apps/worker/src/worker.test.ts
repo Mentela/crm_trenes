@@ -182,6 +182,23 @@ describe("worker", () => {
     expect(maximo).toBe(1);
   }, 40_000);
 
+  it("una tarea sin `reintentos` conserva los de pg-boss y una con reintentos inválidos no arma el worker", async () => {
+    const base = await nuevaBase();
+    const tarea: TareaProgramada = { nombre: "peaje.liquidacion", cron: "0 3 1 1 *", async manejar() {} };
+    const worker = nuevoWorker(base, { tareas: [tarea] });
+    await worker.iniciar();
+    await worker.ejecutarAhora("peaje.liquidacion");
+    const { rows } = await sql<{ retry_limit: number }>`
+      select retry_limit from pgboss.job where name = 'peaje.liquidacion'`.execute(base.db);
+    expect(rows).toEqual([{ retry_limit: 2 }]);
+
+    for (const reintentos of [-1, 1.5]) {
+      expect(() => nuevoWorker(base, { tareas: [{ ...tarea, reintentos }] })).toThrow(
+        "La tarea peaje.liquidacion tiene una cantidad de reintentos inválida",
+      );
+    }
+  }, 40_000);
+
   it("apagado prolijo: termina el handler del outbox en curso y confirma su efecto", async () => {
     const base = await nuevaBase();
     const empezo = senal();

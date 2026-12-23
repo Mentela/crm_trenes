@@ -26,7 +26,8 @@ const deLosModulos = leer(() => leerConfiguracionDeLosModulos(process.env), prob
 // DATABASE_URL_EXPORTACION y el almacén: obligatorios en producción (ADR 0015); fuera, sin ellos, solo un aviso.
 const deExportacion = leer(() => leerConfiguracionDeExportacion(process.env), problemas);
 if (problemas.length || !leida || !deLosModulos || !deExportacion) {
-  console.error(new ErrorDeConfiguracion(problemas).message);
+  // El almacén lo leen dos configuraciones: un mismo problema se nombra una sola vez.
+  console.error(new ErrorDeConfiguracion([...new Set(problemas)]).message);
   process.exit(1);
 }
 const configuracion: Configuracion = leida;

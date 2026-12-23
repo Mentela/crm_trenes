@@ -8,6 +8,7 @@ const PRODUCCION = {
   CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
   CONCESION_FIN: "2077-02-28",
   CONCESION_FIRMA_DEL_CONTRATO: "2026-11-01",
+  ARCHIVOS_S3_BUCKET: "crm-archivos",
 };
 
 function errorDe(entorno: Record<string, string | undefined>): ErrorDeConfiguracion {
@@ -50,12 +51,37 @@ describe("configuración de los módulos que registra el worker", () => {
     });
   });
 
+  it("REQ-BIE-005: en desarrollo, sin variables, el almacén es el MinIO de `pnpm infra --profile archivos`", () => {
+    expect(leerConfiguracionDeLosModulos({}).archivos).toMatchObject({
+      endpoint: "http://localhost:9000",
+      bucket: "crm-evidencias",
+      credenciales: { accessKeyId: "crm", secretAccessKey: "crm-desarrollo" },
+    });
+  });
+
+  it("REQ-BIE-005: en producción toma el almacén del entorno, sin los valores de desarrollo", () => {
+    const { archivos } = leerConfiguracionDeLosModulos({ ...PRODUCCION, ARCHIVOS_S3_REGION: "sa-east-1" });
+    expect(archivos).toMatchObject({ bucket: "crm-archivos", region: "sa-east-1" });
+    expect(archivos.endpoint).toBeUndefined();
+    expect(archivos.credenciales).toBeUndefined();
+  });
+
+  it("REQ-BIE-005: en producción, sin el almacén, la configuración no se lee y nombra la variable", () => {
+    const { ARCHIVOS_S3_BUCKET: _, ...sinBucket } = PRODUCCION;
+    expect(errorDe(sinBucket).problemas).toEqual(["ARCHIVOS_S3_BUCKET: obligatoria en producción"]);
+    // Una mal escrita también se nombra, sin mostrar su valor.
+    expect(errorDe({ ...PRODUCCION, ARCHIVOS_S3_ACCESS_KEY_ID: "clave-secreta" }).problemas).toEqual([
+      "ARCHIVOS_S3_ACCESS_KEY_ID y ARCHIVOS_S3_SECRET_ACCESS_KEY van juntas",
+    ]);
+  });
+
   it("en producción, la concesión es obligatoria y nombra todas las variables juntas", () => {
     expect(errorDe({ NODE_ENV: "production" }).problemas).toEqual([
       "CONCESION_EMPRESA: obligatoria en producción",
       "CONCESION_TOMA_DE_POSESION: obligatoria en producción",
       "CONCESION_FIN: obligatoria en producción",
       "CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción",
+      "ARCHIVOS_S3_BUCKET: obligatoria en producción",
     ]);
   });
 

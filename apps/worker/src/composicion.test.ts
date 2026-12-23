@@ -42,6 +42,7 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.partes-diarios-sin-enviar",
   "sucesos.remision-del-registro-semestral",
   "bienes.reloj-del-informe-conjunto",
+  "bienes.conciliar-fotos",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
@@ -80,11 +81,38 @@ describe("registro del worker (ADR 0009 §2)", () => {
     expect(reloj).toMatchObject({ cron: "23 * * * *", zonaHoraria: "America/Argentina/Buenos_Aires" });
     // La firma que llega a la fábrica de bienes es la de la configuración: una que no es fecha no deja componer.
     const conFirmaInvalida = {
+      ...configuracion,
       concesion: { ...configuracion.concesion, firmaDelContrato: "2026-02-30" },
     };
     expect(() => componerModulos({ configuracion: conFirmaInvalida })).toThrow(
       "Fecha de firma del contrato inválida: 2026-02-30",
     );
+  });
+
+  it("REQ-BIE-005: bienes registra la conciliación de las fotos pendientes, sin reintentos", () => {
+    const { tareas } = componerModulos({ configuracion });
+    // Contrato 6.3.5: corre cada hora en el minuto 23; la corrida siguiente es el reintento.
+    expect(tareas.find((t) => t.nombre === "bienes.conciliar-fotos")).toMatchObject({
+      cron: "23 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      reintentos: 0,
+    });
+  });
+
+  it("REQ-BIE-005: composicion.ts arma un solo almacén de evidencias, el de la configuración, para todas las fábricas", () => {
+    const recibidos: Puertos["almacen"][] = [];
+    const quePide = (nombre: string): ModuloDelWorker => ({
+      nombre,
+      tareas: ({ almacen }) => {
+        recibidos.push(almacen);
+        return [];
+      },
+    });
+    componerModulos({ configuracion, modulos: [quePide("sucesos"), quePide("bienes")] });
+    const [deSucesos, deBienes] = recibidos;
+    // `consultar` es lo que usa el worker: opcional en el puerto, `crearAlmacen` siempre lo trae.
+    expect(typeof deBienes?.consultar).toBe("function");
+    expect(deBienes).toBe(deSucesos);
   });
 
   it("REQ-PLA-011: exportación registra su vencimiento de pedidos siempre y su trabajo solo con su configuración", () => {
