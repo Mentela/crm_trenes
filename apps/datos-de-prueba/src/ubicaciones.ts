@@ -18,8 +18,8 @@ export const UBICACIONES: Record<Linea, readonly Ubicacion[]> = {
     { ramal: "c", desde: 976.203, hasta: 1057.2, entre: ["Metán", "General Güemes"] },
     // 09_PETG_p501-608.md, LGB 7.
     { ramal: "c", desde: 0, hasta: 38.5, entre: ["Santa Fe", "San Justo"] },
-    // 18_OCR_PBCP_LB_p171-245.md: del empalme S1 a Barranqueras.
-    { ramal: "c3", desde: 964, hasta: 986.4, entre: ["Roque Sáenz Peña", "Barranqueras"] },
+    // 18_OCR_PBCP_LB_p171-245.md: del empalme de los ramales C3 y S1 a Barranqueras.
+    { ramal: "c3", desde: 964, hasta: 986.4, entre: ["Empalme C3/S1", "Barranqueras"] },
   ],
   "san-martin": [
     // 09_PETG_p501-608.md, LSM 1, 2, 4 y 11: la progresiva es de la división; el código del ramal, inventado.
