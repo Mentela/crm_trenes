@@ -2,7 +2,7 @@
 // contrato 5.4.2, 6.1 y 34.3; ADR 0017, opción A + D; T1-167) contra PostgreSQL real y el MinIO de
 // `@crm/archivos/pruebas` (ADR 0006: sin mocks), con `fastify.inject`. El almacén del módulo es el real, con un registro
 // de lo que se sube para comprobar que un pedido rechazado no sube nada (lo que entra en COMPLIANCE no se borra).
-import type { Almacen } from "@crm/archivos";
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 const subidas: string[] = [];
 
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
-const almacen: Almacen = {
+const almacen: Almacen & Pick<AlmacenS3, "versionesDe"> = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
@@ -24,6 +24,8 @@ const almacen: Almacen = {
   },
   leer: (referencia) => almacenReal().leer(referencia),
   urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
+  // T1-356: la verificación mira el historial de cada clave.
+  versionesDe: (clave, opciones) => almacenReal().versionesDe(clave, opciones),
 };
 
 /** El tope de las cargas de bienes en este entorno: chico, para probar el 413 sin mandar 50 MB. */

@@ -152,7 +152,7 @@ type Examinada = {
 };
 
 /** Una entrada del historial de la clave que no es la versión vigente (T1-354). */
-type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
+export type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
 
 /**
  * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido de `version`, o `null` si el
@@ -233,8 +233,8 @@ async function consultar(
   }
 }
 
-/** Las entradas del historial de la clave que no son la versión vigente. */
-const otrasEntradas = (versiones: readonly VersionDeClave[], vigente: string): OtraEntrada[] =>
+/** Las entradas del historial de la clave que no son `vigente` (en la verificación del inventario, la registrada: T1-356). */
+export const otrasEntradas = (versiones: readonly VersionDeClave[], vigente: string): OtraEntrada[] =>
   versiones
     .filter((v) => v.version !== vigente)
     .map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado, modificado: v.modificado }));

@@ -763,14 +763,15 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           summary: "Verifica el inventario inicial contra su huella, el almacén y la auditoría (REQ-BIE-006)",
           description:
             "Recalcula la huella del contenido, lee el PDF del acta y las constancias de envío del almacén (que " +
-            "verifica su SHA-256) y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
-            "comprobó y contra qué; quién firmó lo verifica una persona mirando el PDF.",
+            "verifica su SHA-256), mira que cada uno tenga una sola versión, la registrada (si se borró y se volvió a " +
+            "subir, no coincide; si el almacén no deja ver el historial, queda `sinVerificar`), y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
+            "comprobó y contra qué, sin la clave ni la versión del almacén (van en la auditoría); quién firmó lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,
           response: { 200: verificacionDelInventario, ...erroresDeLecturaDelInventario },
         },
       },
-      (request) => verificarInventarioInicial(dependencias, usuarioDe(request), request.params.id),
+      (request) => verificarInventarioInicial(dependencias, usuarioDe(request), request.params.id, request.log),
     );
 
     // T1-167 (ADR 0017, A + D): el acta firmada fuera del sistema y la comunicación fehaciente de la huella. Los PDF
@@ -1040,7 +1041,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           description:
             "Lee el PDF del acta y las constancias de envío del almacén (que verifica su SHA-256) y compara el acta, la " +
             "confirmación y cada comunicación con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
-            "comprobó y contra qué; quién constató lo verifica una persona mirando el PDF.",
+            "comprobó y contra qué, sin la clave ni la versión del almacén (van en la auditoría); quién constató lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,
           response: { 200: verificacionDeLaConstatacion, ...erroresDeLecturaDeReclamos },

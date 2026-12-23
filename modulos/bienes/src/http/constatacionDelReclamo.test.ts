@@ -601,6 +601,65 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect((await pedir(USUARIOS.otraEmpresa, "POST", `${RECLAMOS}/${id}/verificacion`)).statusCode).toBe(404);
   });
 
+  it("REQ-BIE-007: la respuesta de la verificación no nombra la clave ni la versión de los PDF, sanos o alterados: quedan en la auditoría (T1-356)", async () => {
+    const id = porRol.get("concesionario") as string;
+    const { constatacion } = await leer(id);
+    const pdfs = [constatacion.archivo, constatacion.comunicaciones[0].constanciaDeEnvio];
+    const verificar = async () => {
+      const respuesta = await pedir(USUARIOS.cnrt, "POST", `${RECLAMOS}/${id}/verificacion`);
+      expect(respuesta.statusCode, respuesta.body).toBe(200);
+      for (const { clave, version } of pdfs) {
+        expect(respuesta.body).not.toContain(clave);
+        expect(respuesta.body).not.toContain(version);
+      }
+      const { rows } = await sql<{ archivos: unknown[] }>`
+        select despues -> 'archivos' as archivos from auditoria.registro
+         where accion = 'verificar-constatacion' and recurso = ${`bienes.reclamo/${id}`}
+         order by secuencia desc limit 1`.execute(entorno.dbAdmin);
+      const delAlmacen = respuesta.json().comprobaciones.filter((c: { contra: string }) => c.contra === "almacen");
+      return { delAlmacen, archivos: rows[0]?.archivos };
+    };
+    const auditado = (problemaDelActa: string | null, clave = pdfs[0].clave) => [
+      {
+        comprobado: "acta-de-constatacion",
+        documentoId: constatacion.id,
+        clave,
+        version: pdfs[0].version,
+        problema: problemaDelActa,
+      },
+      {
+        comprobado: "constancia-de-envio",
+        documentoId: constatacion.comunicaciones[0].id,
+        clave: pdfs[1].clave,
+        version: pdfs[1].version,
+        problema: null,
+      },
+    ];
+    const sana = await verificar();
+    expect(sana.delAlmacen.map((c: { coincide: boolean }) => c.coincide)).toEqual([true, true]);
+    expect(sana.archivos).toEqual(auditado(null));
+
+    const deOtroAlmacen = "exportaciones/bienes/acta.pdf";
+    const conLaClave = (clave: string) =>
+      saltandoTriggers("update bienes.constataciones_de_reclamo set archivo_clave = $1 where reclamo_id = $2", [
+        clave,
+        id,
+      ]);
+    await conLaClave(deOtroAlmacen);
+    try {
+      const { delAlmacen, archivos } = await verificar();
+      const problema = "la clave que guarda la fila es de otro almacén";
+      expect(delAlmacen[0]).toMatchObject({
+        coincide: false,
+        detalle: `Acta de constatación ${constatacion.id}: ${problema}`,
+      });
+      expect(JSON.stringify(delAlmacen)).not.toContain(deOtroAlmacen);
+      expect(archivos).toEqual(auditado(problema, deOtroAlmacen));
+    } finally {
+      await conLaClave(pdfs[0].clave);
+    }
+  });
+
   it("REQ-BIE-007: un acta adjuntada por el concesionario y confirmada por un colega no borra el deterioro declarado en el alta: califica el peor de los dos estados", async () => {
     // El bien estaba «regular» en el inventario inicial; el alta del reclamo declaró «malo» y el acta dice «regular».
     const id = await reclamoNuevo(USUARIOS.concesionario, { estadoConstatado: "malo" });

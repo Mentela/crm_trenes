@@ -86,6 +86,11 @@ export const pedidoDeComunicacion = {
   },
 } as const;
 
+const detalleDeLaComprobacion = {
+  type: "string",
+  description: "En palabras: qué documento y qué no coincidió, sin la clave ni la versión del almacén",
+} as const;
+
 const archivoGuardado = {
   type: "object",
   required: ["clave", "version", "huella", "tamano"],
@@ -249,7 +254,10 @@ export const verificacionDelInventario = {
     inventarioId: { type: "string" },
     huella: { type: "string", description: "La guardada al congelar" },
     huellaRecalculada: { type: "string", description: "La del contenido tal como está hoy" },
-    integro: { type: "boolean", description: "Todas las comprobaciones coinciden" },
+    integro: {
+      type: "boolean",
+      description: "Todas las comprobaciones coinciden; false también si alguna no se pudo verificar",
+    },
     comprobaciones: {
       type: "array",
       description: "Qué se comprobó (contenido, PDF del acta, constancia de envío) y contra qué",
@@ -270,7 +278,11 @@ export const verificacionDelInventario = {
             ],
           },
           coincide: { type: "boolean" },
-          detalle: { type: "string" },
+          sinVerificar: {
+            type: "boolean",
+            description: "No se pudo verificar: no coincide, pero no se vio una alteración (el detalle dice por qué)",
+          },
+          detalle: detalleDeLaComprobacion,
         },
       },
     },
@@ -676,7 +688,7 @@ export const verificacionDeLaConstatacion = {
             ],
           },
           coincide: { type: "boolean" },
-          detalle: { type: "string" },
+          detalle: detalleDeLaComprobacion,
         },
       },
     },
