@@ -2,30 +2,42 @@
 // tests); ningún agente decide ni transcribe si algo se integra.
 //
 //   node herramientas/pr.mjs <numero|url>
-//       Evalúa: JSON con integrable, motivos, qué revisores hacen falta y el commit evaluado.
-//   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha> [--sin-revision]
-//       Integra solo si: el commit de la PR es exactamente el revisado, la evaluación da integrable,
+//       Evalúa: JSON con integrable, motivos, avisos para quien revisa, qué revisores hacen falta y el commit evaluado.
+//   node herramientas/pr.mjs <numero|url> --integrar --revisado <sha>
+//       <sha> es el commit que recibió el «apta» de la sesión de revisión: sin él no se integra ninguna PR. El script no
+//       puede comprobar quién lo dio. Integra solo si la cabeza de la PR es ese commit, la evaluación da integrable,
 //       no hay conflictos y los checks verificar (y e2e si hay web) pasaron. Si pide una persona, pone la
-//       etiqueta requiere-humano y comenta los motivos. --sin-revision solo vale para PRs de tarea bloqueada.
+//       etiqueta requiere-humano y comenta los motivos. Si es sensible, exige que su tarea traiga la sección
+//       «Para la revisión final» y le pone la etiqueta sensible.
+//       Justo antes de integrar vuelve a leer la PR y desarrollo: si algo cambió desde la evaluación, no integra.
 //       Espera CI como máximo ~8 min por invocación; si no terminó devuelve esperandoCI: true (reintentar).
 //
 // Tiene que correr desde un checkout de origin/desarrollo sin cambios en herramientas/: así el código
-// que decide es el que aprobó una persona, no el de la PR.
+// que decide es el que aprobó una persona, no el de la PR. Hasta comprobarlo solo se cargan módulos de Node y de
+// herramientas/: el paquete «yaml» se importa después.
 import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
-import { parseDocument, visit } from "yaml";
 import { crearCliente, numeroDePR } from "./github.mjs";
-import { esArchivoDeRequisitos, esDeControl, evaluarPR, parchesPorArchivo, parsearTarea, raiz } from "./lib.mjs";
+import {
+  archivosDelDiff,
+  archivosDeTarea,
+  esArchivoDeRequisitos,
+  esDeControl,
+  evaluarPR,
+  modulosConocidos,
+  motivoParaNoConfiar,
+  motivoParaNoIntegrar,
+  parchesPorArchivo,
+  parsearTarea,
+  pedidoDePR,
+  raiz,
+  tareaDePlanNueva,
+} from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const entrada = args[0];
-const valor = (flag) => {
-  const i = args.indexOf(flag);
-  return i >= 0 ? args[i + 1] : undefined;
-};
-const integrar = args.includes("--integrar");
-const revisado = valor("--revisado");
-const sinRevision = args.includes("--sin-revision");
 const ESPERA_MAXIMA_MS = 8 * 60 * 1000;
 
 const salir = (objeto, codigo = 0) => {
@@ -42,9 +54,12 @@ const correr = (cmd, argumentos, opciones = {}) =>
     stdio: ["pipe", "pipe", "pipe"],
     ...opciones,
   });
-// Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv).
+// Config de git fija: el formato del diff no puede depender de la config de la máquina (noprefix, color, textconv), ni
+// un fsmonitor decidir qué archivos mira git status.
 const git = (...a) =>
   correr("git", [
+    "-c",
+    "core.fsmonitor=false",
     "-c",
     "core.quotePath=false",
     "-c",
@@ -55,6 +70,12 @@ const git = (...a) =>
     "diff.external=",
     ...a,
   ]);
+/** Trae una referencia de origin y devuelve su commit. No usa origin/desarrollo: otra cosa puede mover la ref local. */
+const traer = (ref) => {
+  git("fetch", "origin", ref, "--quiet");
+  return git("rev-parse", "FETCH_HEAD").trim();
+};
+const DESARROLLO = "refs/heads/desarrollo";
 const DIFF = [
   "diff",
   "--no-renames",
@@ -66,8 +87,23 @@ const DIFF = [
   "--dst-prefix=b/",
 ];
 
+const { integrar, revisado, error: pedidoInvalido } = pedidoDePR(args);
+if (pedidoInvalido) salir({ ok: false, error: pedidoInvalido }, 2);
+
 try {
-  // 0. Solo PRs de este repo: el número o la URL del origin.
+  // 0. Confianza: este código tiene que ser el del desarrollo recién traído. Va antes que todo lo demás.
+  const desarrollo = traer(DESARROLLO);
+  const desconfianza = motivoParaNoConfiar({
+    estado: git("status", "--porcelain", "--ignored", "--untracked-files=normal", "--", "herramientas"),
+    marcas: git("ls-files", "-v", "--", "herramientas"),
+    conNodeModules: lstatSync(path.join(raiz, "herramientas/node_modules"), { throwIfNoEntry: false }) !== undefined,
+    arbol: git("rev-parse", "HEAD:herramientas").trim(),
+    esperado: git("rev-parse", `${desarrollo}:herramientas`).trim(),
+  });
+  if (desconfianza) salir({ ok: false, error: desconfianza }, 1);
+  const { parseDocument, visit } = await import("yaml");
+
+  // 1. Solo PRs de este repo: el número o la URL del origin.
   // API REST (github.mjs): en la nube los subcomandos de gh que usan GraphQL (gh pr, gh repo view) dan 403.
   const github = crearCliente();
   const repo = { url: github.url, nameWithOwner: github.repo };
@@ -76,28 +112,10 @@ try {
     salir(
       {
         ok: false,
-        error: `uso: node herramientas/pr.mjs <numero|${repo.url}/pull/N> [--integrar --revisado <sha> [--sin-revision]]`,
+        error: `uso: node herramientas/pr.mjs <numero|${repo.url}/pull/N> [--integrar --revisado <sha>]`,
       },
       2,
     );
-  if (integrar && !/^[0-9a-f]{40}$/.test(revisado ?? ""))
-    salir({ ok: false, error: "--integrar exige --revisado <sha de 40>" }, 2);
-  // 1. Confianza: este código tiene que ser el de origin/desarrollo.
-  git("fetch", "origin", "desarrollo", "--quiet");
-  const limpio = git("status", "--porcelain", "--", "herramientas").trim() === "";
-  const igual =
-    git("rev-parse", "HEAD:herramientas").trim() === git("rev-parse", "origin/desarrollo:herramientas").trim();
-  if (!limpio || !igual) {
-    salir(
-      {
-        ok: false,
-        error:
-          "pr.mjs no corre desde origin/desarrollo sin cambios en herramientas/: hacé git checkout --detach origin/desarrollo",
-      },
-      1,
-    );
-  }
-
   // 2. Datos de la PR (mergeable puede venir UNKNOWN justo después de otro merge: se reconsulta).
   let datos = github.pr(numero);
   for (let i = 0; i < 6 && datos.mergeable === "UNKNOWN"; i++) {
@@ -114,8 +132,7 @@ try {
     });
   if (datos.state !== "OPEN")
     salir({ ok: true, pr: datos.url, integrable: false, bloqueante: [`la PR está ${datos.state}`] });
-  git("fetch", "origin", `pull/${datos.number}/head`, "--quiet");
-  const cabeza = git("rev-parse", "FETCH_HEAD").trim();
+  const cabeza = traer(`refs/pull/${datos.number}/head`);
   if (cabeza !== datos.headRefOid)
     salir({ ok: true, pr: datos.url, integrable: false, bloqueante: ["la PR cambió mientras se evaluaba"] });
 
@@ -127,29 +144,38 @@ try {
       return undefined;
     }
   };
-  const archivoTarea = git("ls-tree", "--name-only", "origin/desarrollo", "plan/tareas/")
-    .split("\n")
-    .find((a) => a.startsWith(`plan/tareas/${id}-`));
-  if (!archivoTarea)
+  const listarTareas = (ref) => git("ls-tree", "-r", "--name-only", ref, "plan/tareas/").split("\n").filter(Boolean);
+  const tareas = listarTareas(desarrollo);
+  const deLaTarea = [tareas, listarTareas(cabeza)].map((rutas) => archivosDeTarea(rutas, id));
+  const repetida = deLaTarea.find((rutas) => rutas.length > 1);
+  if (repetida)
     salir({
       ok: true,
       pr: datos.url,
       integrable: false,
-      bloqueante: [`la tarea ${id} no existe en origin/desarrollo`],
+      bloqueante: [`la tarea ${id} tiene más de un archivo: ${repetida.join(", ")}`],
     });
-  const textoBase = mostrar("origin/desarrollo", archivoTarea);
-  const tarea = parsearTarea(textoBase, archivoTarea);
-  const textoCabeza = mostrar(cabeza, archivoTarea);
+  const enDesarrollo = deLaTarea[0][0];
+  const archivoTarea = enDesarrollo ?? deLaTarea[1][0];
+  const textoCabeza = archivoTarea && mostrar(cabeza, archivoTarea);
+  const textoBase = enDesarrollo && mostrar(desarrollo, enDesarrollo);
+  // Si la tarea no está en desarrollo, solo vale la de una PR de plan, que nace con ella.
+  const tarea = enDesarrollo ? parsearTarea(textoBase, enDesarrollo) : tareaDePlanNueva(textoCabeza, archivoTarea, id);
+  if (!tarea)
+    salir({
+      ok: true,
+      pr: datos.url,
+      integrable: false,
+      bloqueante: [
+        archivoTarea
+          ? `la tarea ${id} no está en origin/desarrollo: solo nace en su PR una de plan/tareas, con requiere_humano: true, hecha y sin requisitos`
+          : `la tarea ${id} no existe en origin/desarrollo`,
+      ],
+    });
 
   // 4. Archivos y parches desde git: sin renombres (borrado + alta), como texto y con formato fijo.
-  const baseDelDiff = git("merge-base", "origin/desarrollo", cabeza).trim();
-  const archivos = git("diff", "--no-renames", "--name-status", baseDelDiff, cabeza)
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => {
-      const [estado, ...resto] = l.split("\t");
-      return { estado: estado.slice(0, 1), ruta: resto.join("\t") };
-    });
+  const baseDelDiff = git("merge-base", desarrollo, cabeza).trim();
+  const archivos = archivosDelDiff(git("diff", "--no-renames", "--raw", "--no-abbrev", baseDelDiff, cabeza));
   const parches = parchesPorArchivo(git(...DIFF, baseDelDiff, cabeza));
   const versiones = (filtro) =>
     Object.fromEntries(
@@ -158,6 +184,24 @@ try {
         .map((a) => [a.ruta, { base: mostrar(baseDelDiff, a.ruta), cabeza: mostrar(cabeza, a.ruta) }]),
     );
   const requisitos = versiones((r) => r.toLowerCase().startsWith("plan/requisitos/") && esArchivoDeRequisitos(r));
+  const adrs = versiones((r) => r.toLowerCase().startsWith("docs/adr/"));
+  const plan = versiones((r) => /^plan\/(tareas\/|revision-final\.md$)/i.test(r) && r !== archivoTarea);
+  const textoPartida = mostrar(baseDelDiff, archivoTarea);
+  const revisionFinal = mostrar(desarrollo, "plan/revision-final.md");
+  // git grep sale con 1 si no encuentra nada.
+  const modulosEnUso = () => {
+    try {
+      const lineas = git("grep", "-h", "-E", "^modulo: ", desarrollo, "--", "plan/tareas/").split("\n");
+      return lineas.map((l) => l.replace("modulo:", "").trim());
+    } catch {
+      return [];
+    }
+  };
+  const modulos = modulosConocidos(
+    mostrar(desarrollo, "plan/PLAN.md"),
+    git("ls-tree", "-d", "--name-only", desarrollo, "apps/", "plataforma/", "modulos/").split("\n").filter(Boolean),
+    modulosEnUso(),
+  );
   const paquetes = versiones((r) => r.toLowerCase().endsWith("package.json") && !esDeControl(r));
   // El lockfile se lee como YAML sin ninguna construcción que pnpm (js-yaml) interprete distinto que `yaml`:
   // claves de merge (<<), anclas, alias o tags explícitos lo vuelven "inseguro" y piden una persona.
@@ -204,8 +248,19 @@ try {
       etiquetas: datos.labels.map((l) => l.name),
     },
     tarea,
-    { textoBase, textoCabeza, requisitos, paquetes, lockfile },
-    { sinRevision },
+    {
+      textoBase,
+      textoCabeza,
+      textoPartida,
+      requisitos,
+      paquetes,
+      lockfile,
+      adrs,
+      plan,
+      revisionFinal,
+      modulos,
+      tareas,
+    },
   );
   const resumen = {
     ok: true,
@@ -276,9 +331,24 @@ try {
   if (faltan.length)
     salir({ ...resumen, integrada: false, esperandoCI: true, motivo: `CI todavía no terminó: ${faltan.join(", ")}` });
 
+  if (evaluacion.llevaEtiquetaSensible) {
+    github.asegurarEtiqueta("sensible", "FBCA04", "Se integra revisada y anotada: plan/revision-final.md");
+    github.etiquetar(datos.number, "sensible");
+  }
+  const desarrolloAhora = traer(DESARROLLO);
+  const cabezaAhora = traer(`refs/pull/${datos.number}/head`);
+  const cambio = motivoParaNoIntegrar(
+    {
+      ...github.pr(datos.number),
+      desarrollo: desarrolloAhora,
+      tarea: mostrar(cabezaAhora, archivoTarea),
+    },
+    { cabeza: revisado, desarrollo, tarea: textoCabeza },
+  );
+  if (cambio) salir({ ...resumen, integrada: false, reevaluar: true, motivo: cambio });
   try {
     // PUT /pulls/N/merge con sha: GitHub rechaza (409) si la cabeza ya no es la revisada.
-    github.integrar(datos.number, cabeza);
+    github.integrar(datos.number, revisado);
   } catch (e) {
     const despues = github.pr(datos.number);
     if (despues.state === "MERGED") salir({ ...resumen, integrada: true });
