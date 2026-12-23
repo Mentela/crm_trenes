@@ -726,11 +726,25 @@
   min-width: 0;
 }
 
+/* El foco que llega con «Ver más»: adentro de la tarjeta, que va al ras del panel. */
+.sucesos-tablero__suceso:focus-visible {
+  outline-offset: calc(-1 * var(--foco-ancho));
+}
+
 .sucesos-tablero__cabeza {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--esp-2);
+}
+
+/* La recurrencia es una frase: en el teléfono parte en renglones en lugar de ensanchar la página (WCAG 1.4.10). */
+.sucesos-tablero__recurrencia .insignia {
+  height: auto;
+  min-height: var(--alto-insignia);
+  padding-block: var(--esp-0-5);
+  border-radius: var(--alto-insignia);
+  white-space: normal;
 }
 
 .sucesos-tablero__numero {
@@ -815,8 +829,12 @@
   font-weight: var(--peso-medio);
 }
 
-.sucesos-tablero__mas {
+/* El pie de la lista: «Ver más», su error o «Actualizar la lista», cada uno en su renglón. */
+.sucesos-tablero__accion {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--esp-2);
+  align-items: center;
   justify-content: center;
   padding: var(--esp-4);
   border-top: var(--borde) solid var(--filete);

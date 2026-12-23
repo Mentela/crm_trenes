@@ -8,11 +8,9 @@ import {
   Boton,
   Campo,
   Cargando,
-  clasesDeBoton,
   ErrorDeApi,
   EstadoError,
   EstadoVacio,
-  GiroDeCarga,
   Insignia,
   Panel,
   type Pedir,
@@ -32,11 +30,13 @@ import {
   verificarAlta,
 } from "./api.ts";
 import {
+  BotonOcupable,
   CampoDeSeleccion,
   CampoDeTextoLargo,
   CampoSiNo,
   Casilla,
   Encabezado,
+  IconoDeReintentar,
   RAIZ_DEL_MODULO,
   useAlcanceDeLaVista,
 } from "./comun.tsx";
@@ -1111,16 +1111,6 @@ const conPunto = (texto: string) => (texto.endsWith(".") ? texto : `${texto}.`);
 const tituloDeLaFalla = (falla: FallaAlInformar | null) =>
   falla?.tipo === "sin-confirmar" ? "No se pudo confirmar si pasó a informado" : "No pasó a informado";
 
-/** La flecha circular de «Reintentar», dibujada en línea como la de `EstadoError` (decorativa). */
-function IconoDeReintentar() {
-  return (
-    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-      <path d="M21 3v5h-5" />
-    </svg>
-  );
-}
-
 /** El triángulo de alerta del aviso, dibujado en línea como el de `EstadoError` (decorativo). */
 function IconoDeAlerta() {
   return (
@@ -1129,41 +1119,6 @@ function IconoDeAlerta() {
       <path d="M12 9v4" />
       <path d="M12 17h.01" />
     </svg>
-  );
-}
-
-/**
- * Un botón que no pierde el foco mientras trabaja (WCAG 2.4.3): ocupado, queda `aria-disabled` y `aria-busy` en vez
- * de `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
- * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`. Lo usan
- * «Reintentar» del informe y «Verificar y reenviar» del alta sin confirmar (T1-327).
- */
-function BotonOcupable({
-  ocupado,
-  icono,
-  alPulsar,
-  children,
-}: {
-  ocupado: boolean;
-  icono: ReactNode;
-  alPulsar: () => void;
-  children: ReactNode;
-}) {
-  // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
-  // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
-  return (
-    <button
-      type="button"
-      className={`${clasesDeBoton()} sucesos-reintentar`}
-      aria-disabled={ocupado || undefined}
-      aria-busy={ocupado || undefined}
-      onClick={() => {
-        if (!ocupado) alPulsar();
-      }}
-    >
-      {ocupado ? <GiroDeCarga /> : icono}
-      {children}
-    </button>
   );
 }
 

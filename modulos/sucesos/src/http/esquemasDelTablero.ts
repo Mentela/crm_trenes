@@ -116,6 +116,23 @@ const relojDelTablero = {
   },
 } as const;
 
+/** SO-PE-001 V.2.1, V.2.6 y V.3.3.7: el resumen de `GET /sucesos/:id/recurrencia`, solo con lo que el usuario ve. */
+const resumenDeRecurrencia = {
+  type: "object",
+  description: "Si es recurrente en su km o su paso a nivel (12 meses), solo con los antecedentes que el usuario ve",
+  properties: {
+    recurrente: { type: "boolean" },
+    antecedentes: { type: "integer", description: "Cuántos antecedentes hay, hasta el tope (500)" },
+    truncado: { type: "boolean", description: "Hubo más antecedentes que el tope" },
+    toleranciaKm: { type: "number", description: "El «mismo km»: la distancia máxima en el mismo ramal" },
+    pasoANivel: {
+      type: ["object", "null"],
+      description: "El paso a nivel de la red donde fue el suceso, si es recurrente y fue en uno",
+      properties: { denominacion: { type: "string" } },
+    },
+  },
+} as const;
+
 export const paginaDelTablero = {
   type: "object",
   properties: {
@@ -141,6 +158,7 @@ export const paginaDelTablero = {
           gravedad: { type: "string" },
           horaSuceso: instante,
           proximoVencimiento: { ...textoONulo, description: "Vencimiento más próximo de un reloj pendiente" },
+          recurrencia: resumenDeRecurrencia,
           relojes: { type: "array", items: relojDelTablero },
         },
       },

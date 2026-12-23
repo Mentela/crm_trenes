@@ -66,7 +66,7 @@ export function rutasDeIndicadores(app: FastifyInstance, dependencias: Dependenc
       schema: {
         summary: "Si el suceso es recurrente en su km o su paso a nivel, con sus antecedentes (REQ-SUC-035)",
         description:
-          "Los sucesos del mismo ramal de los 12 meses anteriores en el mismo km entero de la progresiva o, si fue en " +
+          "Los sucesos del mismo ramal de los 12 meses anteriores a 100 m o menos en el mismo ramal o, si fue en " +
           "un paso a nivel, en el mismo paso de la red (el más cercano, a 100 m o menos). Solo los que el usuario " +
           "puede ver. SO-PE-001 V.2.1, V.2.6 y V.3.3.7.",
         tags: TAGS,

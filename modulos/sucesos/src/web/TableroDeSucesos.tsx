@@ -5,7 +5,8 @@
 // en su km o su paso a nivel (REQ-SUC-035; SO-PE-001 V.2.1). Al costado, los indicadores de los últimos 12 meses.
 //
 // Se actualiza sin recargar: la hora corre cada 30 s y cada reloj cambia de estado solo (con la misma regla que el
-// servidor), y el tablero se vuelve a leer cada minuto para traer sucesos nuevos y cumplimientos. El estado de cada
+// servidor), y cada minuto se vuelve a leer la primera página, en una consulta aparte, para traer sucesos nuevos y
+// cumplimientos; las que se cargaron con «Ver más» quedan hasta que el usuario las pida (T1-153). El estado de cada
 // reloj se dice con texto e ícono, no solo con el color de la cinta.
 import {
   Boton,
@@ -24,30 +25,45 @@ import {
   RelojDePlazo,
   useAhora,
 } from "@crm/ui";
-import { keepPreviousData, type UseQueryResult, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import {
+  type InfiniteData,
+  keepPreviousData,
+  type UseQueryResult,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
 import { leer } from "./api.ts";
-import { CampoDeSeleccion, Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
+import {
+  BotonOcupable,
+  CampoDeSeleccion,
+  Encabezado,
+  IconoDeReintentar,
+  RAIZ_DEL_MODULO,
+  useAlcanceDeLaVista,
+} from "./comun.tsx";
 import { estadoDelSuceso, fechaHora, ubicacionDe } from "./detalle.ts";
 import {
+  conPrimeraPagina,
   ESTADOS_DE_RELOJ,
   type EscenariosDePeaje,
   type EstadoDelReloj,
   type IndicadoresDelPeriodo,
   type PaginaDelTablero,
+  type PaginaLeida,
   periodoDeIndicadores,
-  type RecurrenciaDelSuceso,
   type RelojEvaluado,
   RUTA_DE_ESCENARIOS,
   relojesPorUrgencia,
   resumenDelTablero,
   rutaDeIndicadores,
   rutaDelTablero,
-  rutaDeRecurrencia,
   type SucesoDelTablero,
+  sucesosDe,
   textoDeExposicion,
-  textoDeRecurrencia,
+  textoDelResumenDeRecurrencia,
 } from "./tablero.ts";
 
 type Props = PropsDePagina & {
@@ -61,6 +77,13 @@ type Props = PropsDePagina & {
 
 const PROHIBIDO = "Tu rol no permite ver el tablero de sucesos.";
 const UN_MINUTO = 60_000;
+
+/** El error de «Ver más», con el tablero (alcance y escenario) en que pasó: con otro elegido, ya no vale. */
+type FallaDeVerMas = { tablero: string; error: unknown };
+
+/** Adónde va el foco cuando lo que lo tenía desaparece (WCAG 2.4.3): un suceso o, con `null`, el pie de la lista. */
+type Foco = { tablero: string; suceso: string | null };
+
 const BAJADA = "Los sucesos abiertos con sus relojes, el vencimiento más próximo primero.";
 
 const mensajeDe = (error: unknown) =>
@@ -69,6 +92,10 @@ const mensajeDe = (error: unknown) =>
 /** Sin sesión o sin permiso, reintentar da lo mismo: no se ofrece. */
 const sePuedeReintentar = (error: unknown) =>
   !(error instanceof ErrorDeApi && (error.estado === 401 || error.estado === 403));
+
+/** Un pedido que la API rechaza (4xx) daría lo mismo cada minuto: solo se repite solo lo que puede pasar (red, 5xx, 408 y 429). */
+const seReintentaSolo = (error: unknown) =>
+  !(error instanceof ErrorDeApi && error.estado >= 400 && error.estado < 500 && ![408, 429].includes(error.estado));
 
 const nombreDeLinea = (linea: string) => LINEAS.find((l) => l.id === linea)?.nombre ?? linea;
 
@@ -86,20 +113,112 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     staleTime: Number.POSITIVE_INFINITY,
   });
 
+  const consultas = useQueryClient();
+  const leerPagina = async (despuesDe: string | null, senal: AbortSignal): Promise<PaginaLeida> => ({
+    ...(await leer<PaginaDelTablero>(rutaDelTablero({ ...alcance, escenario, despuesDe }), {
+      senal,
+      cliente,
+      prohibido: PROHIBIDO,
+    })),
+    leidaEn: Date.now(),
+  });
+
+  const claveDelTablero = ["sucesos", "tablero", alcance.linea, alcance.ramal, escenario];
   const tablero = useInfiniteQuery({
-    queryKey: ["sucesos", "tablero", alcance.linea, alcance.ramal, escenario],
-    queryFn: ({ signal, pageParam }) =>
-      leer<PaginaDelTablero>(rutaDelTablero({ ...alcance, escenario, despuesDe: pageParam }), {
-        senal: signal,
-        cliente,
-        prohibido: PROHIBIDO,
-      }),
+    queryKey: claveDelTablero,
+    queryFn: ({ signal, pageParam }) => leerPagina(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
-    refetchInterval: refresco,
-    // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo.
-    placeholderData: keepPreviousData,
+    // Con páginas cargadas, ni refresco periódico ni al volver a la ventana: volvería a pedirlas todas (T1-153). Sin
+    // ninguna no hay qué repetir, y la consulta de la primera todavía no corre: si falló, se recupera sola desde acá
+    // (salvo lo que la API rechaza).
+    refetchInterval: ({ state }) =>
+      state.status === "error" && !state.data && seReintentaSolo(state.error) ? refresco : false,
+    refetchOnWindowFocus: ({ state }) => !state.data,
+    refetchOnReconnect: ({ state }) => !state.data,
+    // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo (cada exposición nombra su
+    // escenario). Al cambiar de línea o de ramal, no: ningún suceso queda bajo el nombre de otra línea (T1-153).
+    placeholderData: (previos, anterior) =>
+      anterior?.queryKey[2] === alcance.linea && anterior.queryKey[3] === alcance.ramal
+        ? keepPreviousData(previos)
+        : undefined,
   });
+  const cargadas = tablero.isPlaceholderData ? undefined : tablero.data?.pages;
+
+  // El refresco: solo la primera página, desde lo que ya se leyó (REQ-SUC-034).
+  const primera = useQuery({
+    queryKey: ["sucesos", "tablero-primera-pagina", alcance.linea, alcance.ramal, escenario],
+    queryFn: ({ signal }) => leerPagina(null, signal),
+    enabled: cargadas !== undefined,
+    initialData: () => cargadas?.[0],
+    initialDataUpdatedAt: () => cargadas?.[0]?.leidaEn,
+    staleTime: refresco,
+    refetchInterval: refresco,
+  });
+  // Un error anterior a la última lectura de la primera página (con «Actualizar la lista») ya no vale.
+  const fallaElRefresco = primera.isRefetchError && primera.errorUpdatedAt >= (cargadas?.[0]?.leidaEn ?? 0);
+  // Lo recién leído reemplaza la primera página de la lista. Se compara la hora de cada lectura: una página siguiente
+  // que se estaba pidiendo guarda la lista con la primera de antes, y así se vuelve a poner la nueva.
+  const fresca = primera.data;
+  const atrasada = fresca !== undefined && cargadas?.[0] !== undefined && cargadas[0].leidaEn < fresca.leidaEn;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: la clave es un arreglo nuevo en cada render.
+  useEffect(() => {
+    if (!atrasada) return;
+    consultas.setQueryData<InfiniteData<PaginaLeida, string | null>>(claveDelTablero, (d) => {
+      if (!d) return d;
+      const pages = conPrimeraPagina(d.pages, fresca);
+      return { pages, pageParams: d.pageParams.slice(0, pages.length) };
+    });
+  }, [atrasada, fresca, consultas]);
+
+  // El error de «Ver más» se guarda acá y no se lee de la consulta: el refresco de la primera página lo borraría.
+  const [falla, setFalla] = useState<FallaDeVerMas | null>(null);
+  const esteTablero = JSON.stringify(claveDelTablero);
+  const fallaDeVerMas = falla?.tablero === esteTablero ? falla.error : null;
+  const [foco, setFoco] = useState<Foco | null>(null);
+  const lista = useRef<HTMLDivElement>(null);
+  // En cada render mientras haya un foco pendiente: lo cargado puede dibujarse después de que se pidió.
+  useEffect(() => {
+    if (!foco) return;
+    const actual = document.activeElement;
+    const libre = !actual || actual === document.body || actual.closest(".sucesos-tablero__pie");
+    // Con otro tablero elegido, o si la persona siguió por otro lado, no se le saca el foco.
+    if (foco.tablero !== esteTablero || !libre) return setFoco(null);
+    const pie = lista.current?.querySelector<HTMLElement>(".sucesos-tablero__mas");
+    const destino =
+      foco.suceso === null
+        ? (pie?.querySelector("button") ?? pie)
+        : [...(lista.current?.querySelectorAll<HTMLElement>("[data-suceso]") ?? [])].find(
+            (e) => e.dataset.suceso === foco.suceso,
+          );
+    if (!destino || (destino instanceof HTMLButtonElement && destino.disabled)) return;
+    destino.focus();
+    setFoco(null);
+  });
+
+  async function verMas() {
+    const vistos = new Set(tablero.data?.pages.flatMap((p) => p.sucesos.map((s) => s.id)));
+    const r = await tablero.fetchNextPage();
+    if (r.isFetchNextPageError) {
+      setFalla({ tablero: esteTablero, error: r.error });
+      setFoco({ tablero: esteTablero, suceso: null });
+      return;
+    }
+    setFalla(null);
+    const sucesos = sucesosDe(r.data?.pages ?? []);
+    // Sin ninguno nuevo (se cerraron mientras tanto), el último: el botón que tenía el foco puede no estar más.
+    const destino = sucesos.find((s) => !vistos.has(s.id)) ?? sucesos.at(-1);
+    if (destino) setFoco({ tablero: esteTablero, suceso: destino.id });
+  }
+
+  async function actualizarLaLista() {
+    const r = await tablero.refetch();
+    // Si falla, el foco sigue en el botón: `BotonOcupable` no lo suelta (WCAG 2.4.3).
+    const primero = r.data?.pages[0]?.sucesos[0];
+    if (r.isError) return;
+    setFalla(null);
+    if (primero) setFoco({ tablero: esteTablero, suceso: primero.id });
+  }
 
   const selector = (
     <CampoDeSeleccion
@@ -112,37 +231,119 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     />
   );
 
+  // Al reintentar una primera lectura que falló, la consulta vuelve a «pendiente» y olvida el error: se guarda para
+  // dejar la pantalla de error en su lugar, sin perder el foco ni repetir la alerta (WCAG 2.4.3 y 4.1.3).
+  const primeraFalla = useRef<{ tablero: string; error: unknown } | null>(null);
+  // Lo que se anuncia: cómo va el «Reintentar» que tocó la persona, y la lectura con que se recuperó el tablero. Los
+  // reintentos que hace sola la pantalla no se anuncian mientras fallan: sería un aviso por minuto.
+  const [reintento, setReintento] = useState<{ tablero: string; estado: "pidiendo" | "fallo" } | null>(null);
+  const [recuperadoEn, setRecuperadoEn] = useState<number | null>(null);
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const focoAlTitulo = useRef(false);
+  const leidaEn = cargadas?.[0]?.leidaEn;
+  useEffect(() => {
+    if (!focoAlTitulo.current) return;
+    focoAlTitulo.current = false;
+    titulo.current?.focus();
+  });
+  useEffect(() => {
+    if (leidaEn === undefined || !primeraFalla.current) return;
+    if (primeraFalla.current.tablero === esteTablero) setRecuperadoEn(leidaEn);
+  }, [leidaEn, esteTablero]);
+  useEffect(() => {
+    if (tablero.data) primeraFalla.current = null;
+    else if (tablero.isError) primeraFalla.current = { tablero: esteTablero, error: tablero.error };
+  }, [tablero.data, tablero.isError, tablero.error, esteTablero]);
+  const sinPrimera =
+    tablero.isError && !tablero.data
+      ? { error: tablero.error }
+      : tablero.isPending && primeraFalla.current?.tablero === esteTablero
+        ? primeraFalla.current
+        : null;
+
+  async function reintentar() {
+    setReintento({ tablero: esteTablero, estado: "pidiendo" });
+    const r = await tablero.refetch();
+    setReintento(r.isError ? { tablero: esteTablero, estado: "fallo" } : null);
+  }
+
+  const cambioLaLista = Boolean(cargadas?.[0]?.cambioLaLista);
+  // Con más de una página cargada, solo la primera se actualiza sola: las demás las pide «Actualizar la lista».
+  const variasPaginas = (cargadas?.length ?? 0) > 1;
+  const actualizandoLaLista = variasPaginas && tablero.isRefetching;
+  // Entre dos fallas seguidas el texto cambia: si no, la segunda no se anunciaría.
+  const fallaLaLista = variasPaginas && tablero.isRefetchError && !actualizandoLaLista;
+  const novedad = actualizandoLaLista
+    ? "Actualizando la lista…"
+    : fallaLaLista
+      ? "No pudimos actualizar la lista: se ve lo último que se leyó. Probá de nuevo con «Actualizar la lista»."
+      : tablero.data && (fallaElRefresco || tablero.isRefetchError)
+        ? "No pudimos actualizar el tablero: se ve lo último que se leyó. Se vuelve a intentar solo."
+        : tablero.isPlaceholderData
+          ? "Actualizando con el escenario elegido…"
+          : cambioLaLista
+            ? "La lista cambió desde que cargaste más sucesos: puede faltar alguno que cambió de lugar. Actualizala para verlos todos."
+            : "";
+  const anuncio =
+    sinPrimera && reintento?.tablero === esteTablero
+      ? reintento.estado === "pidiendo"
+        ? "Volviendo a pedir el tablero…"
+        : "Seguimos sin poder traer el tablero."
+      : novedad || (recuperadoEn !== null && recuperadoEn === leidaEn ? "Tablero actualizado." : "");
+  // La región de estado va siempre, en el mismo lugar en los tres estados de la página y vacía si no hay novedad: un
+  // lector de pantalla solo anuncia los cambios de una región que ya estaba (WCAG 4.1.3).
+  const bajadaCon = (texto: ReactNode) => (
+    <>
+      <span>{texto}</span>{" "}
+      <span className="sucesos-tablero__desactualizado" role="status">
+        {anuncio}
+      </span>
+    </>
+  );
+
   // Las consultas del módulo no dependen del tablero: se enlazan también mientras carga o si falla (T1-159).
-  if (tablero.isPending) {
+  // Solo sin nada leído el error tapa la página: si falla una lectura periódica, queda lo último que se leyó.
+  if (sinPrimera) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={BAJADA} />
-        <Cargando etiqueta="Cargando el tablero…" lineas={6} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <EstadoError
+          titulo="No pudimos traer el tablero"
+          accion={
+            sePuedeReintentar(sinPrimera.error) && (
+              <AlSalirConFoco avisar={() => (focoAlTitulo.current = true)}>
+                <BotonOcupable
+                  ocupado={tablero.isFetching}
+                  icono={<IconoDeReintentar />}
+                  alPulsar={() => void reintentar()}
+                >
+                  Reintentar
+                </BotonOcupable>
+              </AlSalirConFoco>
+            )
+          }
+        >
+          {mensajeDe(sinPrimera.error)}
+        </EstadoError>
         <Consultas />
       </>
     );
   }
-  // Solo sin nada leído el error tapa la página: si falla una lectura periódica, queda lo último que se leyó.
-  if (tablero.isError && !tablero.data) {
+  if (!tablero.data) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={BAJADA} />
-        <EstadoError
-          titulo="No pudimos traer el tablero"
-          {...(sePuedeReintentar(tablero.error) && { alReintentar: () => void tablero.refetch() })}
-          reintentando={tablero.isFetching}
-        >
-          {mensajeDe(tablero.error)}
-        </EstadoError>
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <Cargando etiqueta="Cargando el tablero…" lineas={6} />
         <Consultas />
       </>
     );
   }
 
   const paginas = tablero.data.pages;
-  const sucesos = paginas.flatMap((p) => p.sucesos);
+  const sucesos = sucesosDe(paginas);
   const advertencia = paginas[0]?.advertencia;
   const resumen = resumenDelTablero(sucesos, instante);
+  const enLaPrimera = paginas[0]?.sucesos.length ?? 0;
   const donde = alcance.linea
     ? ` en ${nombreDeLinea(alcance.linea)}${alcance.ramal ? ` · ramal ${alcance.ramal}` : ""}`
     : "";
@@ -151,10 +352,10 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     <>
       <Encabezado
         titulo="Tablero de sucesos"
-        bajada={
+        bajada={bajadaCon(
           <>
             <b>{plural(resumen.sucesos, "suceso abierto", "sucesos abiertos")}</b>
-            {tablero.hasNextPage && " a la vista (hay más)"}
+            {tablero.hasNextPage ? " a la vista (hay más)" : cambioLaLista && " a la vista (puede haber más)"}
             {donde}
             {resumen.sucesos > 0 && (
               <>
@@ -163,17 +364,14 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                 <b>{resumen.porVencer} por vencer</b>
               </>
             )}
-            . Relojes a las <time dateTime={instante.toISOString()}>{fechaHora(instante.toISOString())}</time>; se
-            actualiza solo.
-            {tablero.isRefetchError && (
-              <span className="sucesos-tablero__desactualizado" role="status">
-                {" "}
-                No pudimos actualizar el tablero: se ve lo último que se leyó. Se vuelve a intentar solo.
-              </span>
-            )}
-          </>
-        }
+            . Relojes a las <time dateTime={instante.toISOString()}>{fechaHora(instante.toISOString())}</time>;{" "}
+            {variasPaginas
+              ? `${enLaPrimera === 1 ? "el primer suceso se actualiza solo" : `los primeros ${enLaPrimera} sucesos se actualizan solos`}; los demás, con «Actualizar la lista».`
+              : "se actualiza solo."}
+          </>,
+        )}
         extra={selector}
+        refDelTitulo={titulo}
       />
       <div className="sucesos-detalle">
         <div className="sucesos-detalle__principal">
@@ -197,22 +395,56 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
                 aparece acá con sus relojes.
               </EstadoVacio>
             ) : (
-              <>
+              <div ref={lista}>
                 <ol className="sucesos-tablero" aria-label="Sucesos abiertos">
                   {sucesos.map((s) => (
                     <li key={s.id}>
-                      <Suceso suceso={s} ahora={instante} cliente={cliente} />
+                      <Suceso suceso={s} ahora={instante} />
                     </li>
                   ))}
                 </ol>
-                {tablero.hasNextPage && (
-                  <div className="sucesos-tablero__mas">
-                    <Boton cargando={tablero.isFetchingNextPage} onClick={() => void tablero.fetchNextPage()}>
-                      Ver más sucesos
-                    </Boton>
-                  </div>
-                )}
-              </>
+                <div className="sucesos-tablero__pie">
+                  {variasPaginas && (
+                    <div className="sucesos-tablero__accion">
+                      <BotonOcupable
+                        ocupado={tablero.isRefetching}
+                        bloqueado={tablero.isFetchingNextPage}
+                        alPulsar={() => void actualizarLaLista()}
+                      >
+                        Actualizar la lista
+                      </BotonOcupable>
+                      {/* Junto al botón, para quien ve la pantalla; la anuncia la región de estado. */}
+                      {fallaLaLista && (
+                        <p className="sucesos-tablero__desactualizado">
+                          No pudimos actualizar la lista: se ve lo último que se leyó.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {tablero.hasNextPage && (
+                    <div className="sucesos-tablero__mas sucesos-tablero__accion" tabIndex={-1}>
+                      {fallaDeVerMas ? (
+                        <EstadoError
+                          titulo="No pudimos traer más sucesos"
+                          {...(sePuedeReintentar(fallaDeVerMas) && { alReintentar: () => void verMas() })}
+                          reintentando={tablero.isFetching}
+                        >
+                          {mensajeDe(fallaDeVerMas)} Lo que ya se ve queda como está.
+                        </EstadoError>
+                      ) : (
+                        <Boton
+                          cargando={tablero.isFetchingNextPage}
+                          // Pedir otra página cortaría la lectura de la lista.
+                          disabled={tablero.isRefetching}
+                          onClick={() => void verMas()}
+                        >
+                          Ver más sucesos
+                        </Boton>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </Panel>
         </div>
@@ -236,12 +468,18 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
 const nombreDeClase = (clase: string) =>
   clase === "accidente" ? "Accidente" : clase === "incidente" ? "Incidente" : clase;
 
-function Suceso({ suceso, ahora, cliente }: { suceso: SucesoDelTablero; ahora: Date; cliente: Pedir }) {
+function Suceso({ suceso, ahora }: { suceso: SucesoDelTablero; ahora: Date }) {
   const idTitulo = useId();
   const estado = estadoDelSuceso(suceso.estado);
   const relojes = relojesPorUrgencia(suceso.relojes, ahora);
   return (
-    <article className="sucesos-tablero__suceso" aria-labelledby={idTitulo}>
+    <article
+      className="sucesos-tablero__suceso"
+      aria-labelledby={idTitulo}
+      // Recibe el foco al llegar con «Ver más», sin sumarse al recorrido del teclado (WCAG 2.4.3).
+      tabIndex={-1}
+      data-suceso={suceso.id}
+    >
       <header className="sucesos-tablero__cabeza">
         <h3 className="sucesos-tablero__numero" id={idTitulo}>
           <a className="sucesos-tablero__enlace" href={`${RAIZ_DEL_MODULO}/${encodeURIComponent(suceso.id)}`}>
@@ -251,7 +489,7 @@ function Suceso({ suceso, ahora, cliente }: { suceso: SucesoDelTablero; ahora: D
         <Insignia tono={estado.tono} punto>
           {estado.texto}
         </Insignia>
-        <Recurrencia id={suceso.id} cliente={cliente} />
+        <Recurrencia suceso={suceso} />
       </header>
       <p className="sucesos-tablero__lugar">
         {gravedadDe(suceso.gravedad)?.nombre ?? nombreDeClase(suceso.clase)} · {ubicacionDe(suceso)} ·{" "}
@@ -304,6 +542,8 @@ function Reloj({ reloj, ahora }: { reloj: RelojEvaluado; ahora: Date }) {
       inicio={new Date(reloj.inicio)}
       vence={new Date(reloj.vence)}
       cumplido={reloj.cumplidoEn ? new Date(reloj.cumplidoEn) : null}
+      // El mismo inicio del aviso que la insignia: la cinta y la insignia dicen el mismo estado (T1-156).
+      avisoDesde={new Date(reloj.avisoDesde)}
       ahora={ahora}
     />
   );
@@ -371,18 +611,32 @@ function Icono({ nombre }: { nombre: keyof typeof TRAZOS }) {
   );
 }
 
+/** Avisa si lo que envuelve desaparece con el foco adentro: el navegador lo dejaría en el body (WCAG 2.4.3). */
+function AlSalirConFoco({ avisar, children }: { avisar: () => void; children: ReactNode }) {
+  const caja = useRef<HTMLSpanElement>(null);
+  const ultimo = useRef(avisar);
+  ultimo.current = avisar;
+  useLayoutEffect(() => {
+    const nodo = caja.current;
+    return () => {
+      if (nodo?.contains(document.activeElement)) ultimo.current();
+    };
+  }, []);
+  return <span ref={caja}>{children}</span>;
+}
+
 // --- Recurrencia --------------------------------------------------------------------------------------------------
 
-/** Si el suceso es recurrente en su km o su paso a nivel (SO-PE-001 V.2.1); mientras llega o si no lo es, nada. */
-function Recurrencia({ id, cliente }: { id: string; cliente: Pedir }) {
-  const consulta = useQuery({
-    queryKey: ["sucesos", id, "recurrencia"],
-    queryFn: ({ signal }) => leer<RecurrenciaDelSuceso>(rutaDeRecurrencia(id), { senal: signal, cliente }),
-    staleTime: 10 * UN_MINUTO,
-  });
-  if (consulta.isError) return <Insignia tono="neutro">Recurrencia sin datos</Insignia>;
-  const texto = consulta.data ? textoDeRecurrencia(consulta.data) : null;
-  return texto ? <Insignia tono="atencion">{texto}</Insignia> : null;
+/** Si el suceso es recurrente en su km o su paso a nivel (SO-PE-001 V.2.1), con lo que trae el tablero; si no, nada. */
+function Recurrencia({ suceso }: { suceso: SucesoDelTablero }) {
+  if (!suceso.recurrencia) return <Insignia tono="neutro">Recurrencia sin datos</Insignia>;
+  const texto = textoDelResumenDeRecurrencia(suceso.recurrencia, suceso.km);
+  if (!texto) return null;
+  return (
+    <span className="sucesos-tablero__recurrencia">
+      <Insignia tono="atencion">{texto}</Insignia>
+    </span>
+  );
 }
 
 // --- Indicadores --------------------------------------------------------------------------------------------------

@@ -2,10 +2,11 @@
 // formulario que @crm/ui todavía no tiene (selección, texto largo, sí o no y casilla), con la forma de `Campo`: etiqueta
 // asociada, ayuda y error ligados con `aria-describedby`. Usan los tokens de @crm/ui; el encabezado repite las clases
 // del de la web (`encabezado`), que estila el shell.
-import { PieDeError, useAlcance } from "@crm/ui";
+import { clasesDeBoton, GiroDeCarga, PieDeError, useAlcance } from "@crm/ui";
 import {
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
   useEffect,
@@ -17,18 +18,79 @@ import "./sucesos.css";
 export const RAIZ_DEL_MODULO = "/modulos/sucesos";
 
 /** Encabezado de informe: título, bajada y, si hay, acciones. Pone el título del documento. */
-export function Encabezado({ titulo, bajada, extra }: { titulo: string; bajada: ReactNode; extra?: ReactNode }) {
+export function Encabezado({
+  titulo,
+  bajada,
+  extra,
+  refDelTitulo,
+}: {
+  titulo: string;
+  bajada: ReactNode;
+  extra?: ReactNode;
+  /** Para llevar el foco al título cuando lo que lo tenía desaparece (WCAG 2.4.3). */
+  refDelTitulo?: Ref<HTMLHeadingElement>;
+}) {
   useEffect(() => {
     document.title = `${titulo} · CRM ferroviario`;
   }, [titulo]);
   return (
     <header className="encabezado">
       <div className="encabezado__texto">
-        <h1 className="encabezado__titulo">{titulo}</h1>
+        <h1 className="encabezado__titulo" ref={refDelTitulo} tabIndex={refDelTitulo ? -1 : undefined}>
+          {titulo}
+        </h1>
         <p className="encabezado__bajada">{bajada}</p>
       </div>
       {extra && <div className="encabezado__extra">{extra}</div>}
     </header>
+  );
+}
+
+/**
+ * Un botón que no pierde el foco mientras trabaja (WCAG 2.4.3): ocupado, queda `aria-disabled` y `aria-busy` en vez
+ * de `disabled` e ignora los clics. Es un `button` con las clases de `Boton`, porque el `cargando` de `Boton` lo
+ * deshabilitaría (y el foco caería en el body) y `Boton` no deja poner `aria-busy` sin `cargando`. Lo usan
+ * «Reintentar» del informe y «Verificar y reenviar» del alta sin confirmar (T1-327), y «Actualizar la lista» del
+ * tablero (T1-153). `bloqueado` lo deja igual de atenuado y sin responder, sin el giro: trabaja otra cosa.
+ */
+export function BotonOcupable({
+  ocupado,
+  bloqueado = false,
+  icono,
+  alPulsar,
+  children,
+}: {
+  ocupado: boolean;
+  bloqueado?: boolean;
+  icono?: ReactNode;
+  alPulsar: () => void;
+  children: ReactNode;
+}) {
+  // No usa `Boton cargando`: un botón `disabled` pierde el foco (WCAG 2.4.3). Se ve igual de atenuado por
+  // `.sucesos-reintentar[aria-disabled="true"]` en sucesos.css.
+  return (
+    <button
+      type="button"
+      className={`${clasesDeBoton()} sucesos-reintentar`}
+      aria-disabled={ocupado || bloqueado || undefined}
+      aria-busy={ocupado || undefined}
+      onClick={() => {
+        if (!ocupado && !bloqueado) alPulsar();
+      }}
+    >
+      {ocupado ? <GiroDeCarga /> : icono}
+      {children}
+    </button>
+  );
+}
+
+/** La flecha circular de «Reintentar», dibujada en línea como la de `EstadoError` (decorativa). */
+export function IconoDeReintentar() {
+  return (
+    <svg className="sucesos-icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
   );
 }
 

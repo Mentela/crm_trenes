@@ -60,7 +60,19 @@ export type SucesoDelTablero = {
   gravedad: string;
   horaSuceso: string;
   proximoVencimiento: string | null;
+  /** Opcional: una API anterior no la manda, y entonces se dice que no hay dato (nunca que no es recurrente). */
+  recurrencia?: ResumenDeRecurrencia;
   relojes: RelojDelTablero[];
+};
+
+/** La recurrencia de un suceso del tablero, contada solo con lo que el usuario ve (REQ-SUC-035; T1-153). */
+export type ResumenDeRecurrencia = {
+  recurrente: boolean;
+  antecedentes: number;
+  /** Hubo más antecedentes que el tope de la API: la cantidad es un mínimo. */
+  truncado: boolean;
+  toleranciaKm: number;
+  pasoANivel: { denominacion: string } | null;
 };
 
 /** Una página de `GET /api/sucesos/tablero` (REQ-SUC-034). */
@@ -70,6 +82,14 @@ export type PaginaDelTablero = {
   advertencia: string;
   sucesos: SucesoDelTablero[];
   siguiente: string | null;
+};
+
+/** Una página con la hora en que se leyó: dice cuál de dos lecturas de la primera es la más nueva. */
+export type PaginaLeida = PaginaDelTablero & {
+  /** `Date.now()` al recibirla. */
+  leidaEn: number;
+  /** En la primera: cambió qué sucesos trae desde que se cargaron las siguientes (ver `conPrimeraPagina`). */
+  cambioLaLista?: boolean;
 };
 
 /** `GET /api/sucesos/escenarios-de-peaje` (REQ-SUC-036). */
@@ -166,6 +186,55 @@ export function resumenDelTablero(sucesos: readonly Pick<SucesoDelTablero, "relo
   return { sucesos: sucesos.length, vencidos, porVencer };
 }
 
+// --- Refresco de la primera página --------------------------------------------------------------------------------
+
+/** El lugar de un suceso en el tablero: su próximo vencimiento (sin pendientes, al final) y, a igual, su id. */
+const vaDespues = (a: SucesoDelTablero, b: SucesoDelTablero) => {
+  const [va, vb] = [a, b].map((s) => (s.proximoVencimiento ? Date.parse(s.proximoVencimiento) : Infinity));
+  return va === vb ? a.id > b.id : (va as number) > (vb as number);
+};
+
+/**
+ * Los sucesos de las páginas cargadas, cada uno una vez: uno que cambió de lugar entre dos lecturas puede venir en dos
+ * páginas, y vale el de la leída más tarde.
+ */
+export function sucesosDe(paginas: readonly PaginaLeida[]): SucesoDelTablero[] {
+  const leidoEn = new Map<string, number>();
+  for (const p of paginas) {
+    for (const s of p.sucesos) leidoEn.set(s.id, Math.max(p.leidaEn, leidoEn.get(s.id) ?? p.leidaEn));
+  }
+  const puestos = new Set<string>();
+  return paginas.flatMap((p) =>
+    p.sucesos.filter((s) => {
+      if (puestos.has(s.id) || leidoEn.get(s.id) !== p.leidaEn) return false;
+      puestos.add(s.id);
+      return true;
+    }),
+  );
+}
+
+/**
+ * Las páginas cargadas con la primera recién leída (REQ-SUC-034): el refresco periódico trae solo esa y lo demás queda
+ * hasta que el usuario lo pida. Si con la nueva entran todos, las demás sobran. Un suceso que la nueva corrió hacia
+ * abajo pasa a la segunda, para que no desaparezca de la vista, y ninguno queda repetido. Si cambió qué sucesos trae,
+ * la lista puede tener un hueco (uno que se cerró o cambió de lugar): `cambioLaLista` lo marca para que se diga.
+ */
+export function conPrimeraPagina(paginas: readonly PaginaLeida[], fresca: PaginaLeida): PaginaLeida[] {
+  const [vieja, segunda, ...resto] = paginas;
+  if (!vieja || !segunda || fresca.siguiente === null) return [fresca];
+  const enLaFresca = new Set(fresca.sucesos.map((s) => s.id));
+  const salieron = vieja.sucesos.filter((s) => !enLaFresca.has(s.id));
+  const ultimo = fresca.sucesos.at(-1);
+  const corridos = salieron.filter((s) => ultimo && vaDespues(s, ultimo));
+  const cambio = salieron.length > 0 || vieja.sucesos.length !== fresca.sucesos.length;
+  const sinRepetidos = (p: PaginaLeida) => ({ ...p, sucesos: p.sucesos.filter((s) => !enLaFresca.has(s.id)) });
+  return [
+    { ...fresca, ...((cambio || vieja.cambioLaLista) && { cambioLaLista: true }) },
+    sinRepetidos({ ...segunda, sucesos: [...corridos, ...segunda.sucesos] }),
+    ...resto.map(sinRepetidos),
+  ];
+}
+
 // --- Pedidos ------------------------------------------------------------------------------------------------------
 
 type Alcance = { linea?: string | null | undefined; ramal?: string | null | undefined };
@@ -226,11 +295,16 @@ export function textoDeExposicion(e: ExposicionDelReloj): string {
 }
 
 /** La recurrencia en palabras (SO-PE-001 V.2.1): cuántos antecedentes y dónde; `null` si no es recurrente. */
-export function textoDeRecurrencia(r: RecurrenciaDelSuceso): string | null {
+export const textoDeRecurrencia = (r: RecurrenciaDelSuceso): string | null =>
+  textoDelResumenDeRecurrencia({ ...r, antecedentes: r.antecedentes.length, truncado: false }, r.km);
+
+/** Lo mismo con el resumen que trae cada suceso del tablero; si la API cortó la cuenta, dice que es un mínimo. */
+export function textoDelResumenDeRecurrencia(r: ResumenDeRecurrencia, km: number): string | null {
   if (!r.recurrente) return null;
-  const n = r.antecedentes.length;
+  const n = r.antecedentes;
   const donde = r.pasoANivel
     ? `en ${r.pasoANivel.denominacion}`
-    : `a ${Math.round(r.toleranciaKm * 1000)} m o menos del km ${formatearKm(r.km)}`;
-  return `Recurrente: ${n} ${n === 1 ? "antecedente" : "antecedentes"} en 12 meses ${donde}`;
+    : `a ${Math.round(r.toleranciaKm * 1000)} m o menos del km ${formatearKm(km)}`;
+  const cuantos = `${r.truncado ? "al menos " : ""}${n} ${n === 1 ? "antecedente" : "antecedentes"}`;
+  return `Recurrente: ${cuantos} en 12 meses ${donde}`;
 }
