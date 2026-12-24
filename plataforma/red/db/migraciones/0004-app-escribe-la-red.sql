@@ -3,26 +3,36 @@
 -- `modulos/red-ferroviaria`: la carga inicial y la corrección de atributos (T1-379) y los cambios de extensión
 -- (T1-382). Quién puede llamarlas (rol, alcance, acto del Concedente, confirmación) lo deciden esas rutas, no la base.
 --
--- INSERT en las siete tablas: `darDeAltaLinea`, `darDeAltaRamal`, `registrarEje`, `registrarPuntoFijo`,
--- `registrarEstacion` y `cambiarKmDeEstacion`. En `calibracion` nadie inserta a mano: lo hacen los triggers
--- `calibrar_eje` y `calibrar_punto_fijo`, que corren con los derechos de quien inserta el eje o el punto fijo.
--- Las secuencias identity (`generated always`) no necesitan permiso propio.
+-- INSERT en `lineas`, `ramales` y `estaciones` (`darDeAltaLinea`, `darDeAltaRamal`, `registrarEstacion`). Las
+-- secuencias identity (`generated always`) no necesitan permiso propio.
 select plataforma.otorgar_a_app('lineas', array['insert']);
 select plataforma.otorgar_a_app('ramales', array['insert']);
-select plataforma.otorgar_a_app('ejes', array['insert']);
-select plataforma.otorgar_a_app('puntos_fijos', array['insert']);
-select plataforma.otorgar_a_app('calibracion', array['insert']);
 select plataforma.otorgar_a_app('estaciones', array['insert']);
-select plataforma.otorgar_a_app('km_de_estaciones', array['insert']);
 
--- UPDATE solo de la baja (`vigente_hasta`) en las tres tablas por versiones: es la única columna que cambian
--- `cerrarUltimaVersion` y `darDeBaja`, y alcanza para su `select … for update`, que pide UPDATE en alguna columna. Va
--- con `grant` por columna porque `otorgar_a_app` otorga la tabla entera, y así pisar el km, el eje o el inicio de una
--- versión falla por permiso y no solo por el trigger `pisar` de la 0002. Una baja ya puesta no se mueve (trigger `baja`).
+-- En las tres tablas por versiones, INSERT por columna y sin `vigente_hasta`: una versión nace abierta. Si no, la
+-- aplicación podría agregar una ya cerrada en el pasado y reescribir la historia (dónde caía una estación años atrás).
+-- Va con `grant` por columna porque `otorgar_a_app` otorga la tabla entera.
+grant insert (ramal, eje, vigente_desde) on ejes to crm_app;
+grant insert (ramal, km, ubicacion, vigente_desde) on puntos_fijos to crm_app;
+grant insert (estacion, ramal, km, vigente_desde) on km_de_estaciones to crm_app;
+
+-- UPDATE solo de la baja (`vigente_hasta`) en esas tres tablas: es la única columna que cambian `cerrarUltimaVersion` y
+-- `darDeBaja`, y alcanza para su `select … for update`, que pide UPDATE en alguna columna. Así pisar el km, el eje o el
+-- inicio de una versión falla por permiso y no solo por el trigger `pisar` de la 0002. Una baja ya puesta no se mueve
+-- (trigger `baja`).
 grant update (vigente_hasta) on ejes to crm_app;
 grant update (vigente_hasta) on puntos_fijos to crm_app;
 grant update (vigente_hasta) on km_de_estaciones to crm_app;
 
--- No se otorga: DELETE ni TRUNCATE en ninguna tabla (la historia de la red no se borra); UPDATE en `lineas`,
--- `ramales`, `estaciones` ni `calibracion` (ninguna función de `src/escritura.ts` los cambia: corregir el nombre de una
--- línea, un ramal o una estación pide antes su función y su permiso); ni privilegios por defecto en el esquema.
+-- `calibracion` la escriben solo los triggers `calibrar_eje` y `calibrar_punto_fijo`: corren con los derechos de su
+-- dueño, así crm_app no necesita INSERT y no puede poner una fracción a mano. `pg_temp` va al final para que una tabla
+-- temporal no reemplace a ninguna. Sin EXECUTE de PUBLIC, nadie los puede colgar de una tabla propia; dispararlos no
+-- lo pide.
+alter function calibrar_eje() security definer set search_path = pg_catalog, red, public, pg_temp;
+alter function calibrar_punto_fijo() security definer set search_path = pg_catalog, red, public, pg_temp;
+revoke execute on function calibrar_eje() from public;
+revoke execute on function calibrar_punto_fijo() from public;
+
+-- No se otorga: nada en `calibracion` además de leerla; DELETE ni TRUNCATE en ninguna tabla (la historia de la red no
+-- se borra); UPDATE en `lineas`, `ramales` ni `estaciones` (ninguna función de `src/escritura.ts` los cambia: corregir
+-- el nombre de una línea, un ramal o una estación pide antes su función y su permiso); ni privilegios por defecto.

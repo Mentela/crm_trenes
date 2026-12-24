@@ -2,7 +2,8 @@
 // crm_migrador (`base.migrar()`), la red sembrada con la credencial dueña (`base.db`) y leída y escrita como crm_app
 // (`base.dbApp`). La API atiende como crm_app: lee la red igual que la dueña y la escribe solo con lo que usan las
 // funciones de escritura.ts que montan las rutas de red-ferroviaria (T1-379 y T1-382): agregar filas y poner la baja a
-// una versión. No pisa una versión, no borra, no vacía y no tiene en el esquema nada más que USAGE.
+// una versión. No agrega una versión ya cerrada, no pisa, no borra, no vacía, no toca la calibración (la ponen los
+// triggers, con los derechos de su dueño) y no tiene en el esquema nada más que USAGE.
 import { enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -29,7 +30,7 @@ import {
 } from "./pruebas.test-utils.ts";
 import { coordenadaAKm, exigirRamal, kmACoordenada, tramoEntre } from "./ubicacion.ts";
 
-/** Las tablas de la red: crm_app las lee y les agrega filas. */
+/** Las tablas de la red: crm_app las lee. */
 const TABLAS = ["lineas", "ramales", "ejes", "puntos_fijos", "calibracion", "estaciones", "km_de_estaciones"] as const;
 
 /** Una columna de cada tabla, para armar un `update` que no cambie nada. */
@@ -43,7 +44,10 @@ const COLUMNA: Record<(typeof TABLAS)[number], string> = {
   km_de_estaciones: "km",
 };
 
-/** Las tablas por versiones: lo único que crm_app cambia en ellas es la baja. */
+/** Las tablas donde crm_app agrega filas con cualquier columna. */
+const DE_ALTA_ENTERA = ["lineas", "ramales", "estaciones"] as const;
+
+/** Las tablas por versiones: crm_app agrega versiones abiertas y lo único que cambia en ellas es la baja. */
 const VERSIONADAS = ["ejes", "puntos_fijos", "km_de_estaciones"] as const;
 
 let base: BaseDePrueba<EsquemaDePrueba>;
@@ -269,12 +273,36 @@ describe("crm_app no pisa ni borra la red", () => {
     }
   });
 
-  it("REQ-PLA-007: como crm_app, la calibración que puso la base no se reemplaza con otra", async () => {
-    // crm_app inserta en `calibracion` por los triggers; la clave primaria (eje, punto fijo) impide poner otra fracción.
+  it("REQ-PLA-007: como crm_app, no se agrega una versión ya cerrada: la historia no se reescribe", async () => {
+    for (const sentencia of [
+      `insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde, vigente_hasta)
+         select id, ramal, 999, '2015-01-01', '2016-01-01' from red.estaciones where ramal = 'prueba-app'`,
+      `insert into red.ejes (ramal, eje, vigente_desde, vigente_hasta)
+         select ramal, eje, '2015-01-01', '2016-01-01' from red.ejes where ramal = 'prueba-app'`,
+      `insert into red.puntos_fijos (ramal, km, ubicacion, vigente_desde, vigente_hasta)
+         select ramal, km, ubicacion, '2015-01-01', '2016-01-01' from red.puntos_fijos where ramal = 'prueba-app'`,
+    ]) {
+      expect(await codigoDe(base.poolApp.query(sentencia)), sentencia).toBe("42501");
+    }
+  });
+
+  it("REQ-PLA-007: como crm_app, la calibración no se agrega a mano: la ponen los triggers", async () => {
     const otra = `insert into red.calibracion (eje, punto_fijo, fraccion)
       select c.eje, c.punto_fijo, 0.5 from red.calibracion c join red.ejes e on e.id = c.eje where e.ramal = 'prueba-app'`;
-    expect(await codigoDe(base.poolApp.query(otra))).toBe("23505");
+    expect(await codigoDe(base.poolApp.query(otra))).toBe("42501");
   });
+
+  it.each(["calibrar_eje", "calibrar_punto_fijo"])(
+    "REQ-PLA-007: red.%s corre con los derechos de su dueño, con el search_path fijo, y crm_app no lo puede usar en otra tabla",
+    async (funcion) => {
+      const { rows } = await sql<{ definer: boolean; config: string[]; ejecuta: boolean }>`
+        select p.prosecdef as definer, p.proconfig as config, has_function_privilege('crm_app', p.oid, 'EXECUTE') as ejecuta
+          from pg_proc p where p.pronamespace = 'red'::regnamespace and p.proname = ${funcion}`.execute(duena);
+      expect(rows).toEqual([
+        { definer: true, config: ["search_path=pg_catalog, red, public, pg_temp"], ejecuta: false },
+      ]);
+    },
+  );
 });
 
 describe("el catálogo no le da a crm_app más que leer, agregar y poner la baja", () => {
@@ -285,10 +313,8 @@ describe("el catálogo no le da a crm_app más que leer, agregar y poner la baja
     expect(rows[0]).toEqual({ usage: true, create: false });
   });
 
-  it.each(TABLAS)(
-    "REQ-PLA-007: sobre red.%s, SELECT, INSERT y, si va por versiones, UPDATE solo de la baja",
-    async (tabla) => {
-      const { rows } = await sql<Record<string, boolean>>`
+  it.each(TABLAS)("REQ-PLA-007: sobre red.%s, SELECT, y de INSERT y UPDATE solo lo que le toca", async (tabla) => {
+    const { rows } = await sql<Record<string, boolean>>`
       select has_table_privilege('crm_app', ${`red.${tabla}`}, 'SELECT') as select,
              has_table_privilege('crm_app', ${`red.${tabla}`}, 'INSERT') as insert,
              has_table_privilege('crm_app', ${`red.${tabla}`}, 'UPDATE') as update,
@@ -298,19 +324,41 @@ describe("el catálogo no le da a crm_app más que leer, agregar y poner la baja
              has_table_privilege('crm_app', ${`red.${tabla}`}, 'TRIGGER') as trigger,
              has_any_column_privilege('crm_app', ${`red.${tabla}`}, 'INSERT') as insert_columna,
              has_any_column_privilege('crm_app', ${`red.${tabla}`}, 'UPDATE') as update_columna`.execute(duena);
-      expect(rows[0]).toEqual({
-        select: true,
-        insert: true,
-        update: false,
-        delete: false,
-        truncate: false,
-        references: false,
-        trigger: false,
-        insert_columna: true,
-        update_columna: (VERSIONADAS as readonly string[]).includes(tabla),
-      });
-    },
-  );
+    expect(rows[0]).toEqual({
+      select: true,
+      insert: (DE_ALTA_ENTERA as readonly string[]).includes(tabla),
+      update: false,
+      delete: false,
+      truncate: false,
+      references: false,
+      trigger: false,
+      insert_columna: tabla !== "calibracion",
+      update_columna: (VERSIONADAS as readonly string[]).includes(tabla),
+    });
+  });
+
+  it("REQ-PLA-007: en las tablas por versiones, las únicas columnas que crm_app puede completar al agregar no incluyen la baja", async () => {
+    const { rows } = await sql<{ columna: string }>`
+      select c.relname || '.' || a.attname as columna
+        from pg_class c join pg_attribute a on a.attrelid = c.oid
+       where c.relnamespace = 'red'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+         and a.attnum > 0 and not a.attisdropped and not has_table_privilege('crm_app', c.oid, 'INSERT')
+         and has_column_privilege('crm_app', c.oid, a.attnum, 'INSERT')
+       order by 1`.execute(duena);
+    expect(rows.map((f) => f.columna)).toEqual([
+      "ejes.eje",
+      "ejes.ramal",
+      "ejes.vigente_desde",
+      "km_de_estaciones.estacion",
+      "km_de_estaciones.km",
+      "km_de_estaciones.ramal",
+      "km_de_estaciones.vigente_desde",
+      "puntos_fijos.km",
+      "puntos_fijos.ramal",
+      "puntos_fijos.ubicacion",
+      "puntos_fijos.vigente_desde",
+    ]);
+  });
 
   it("REQ-PLA-007: las únicas columnas de red que crm_app puede cambiar son las tres vigente_hasta", async () => {
     const { rows } = await sql<{ columna: string }>`
