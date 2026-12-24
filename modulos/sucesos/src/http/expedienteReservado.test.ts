@@ -52,7 +52,12 @@ const VALORES: Record<string, Record<string, unknown>> = {
     constancia: texto("comunicacion.constancia"),
   },
   avisos_del_suceso: { destinatario: texto("aviso.destinatario") },
-  evidencias_del_suceso: { descripcion: texto("evidencia"), nombre_de_archivo: texto("nombre_de_archivo") },
+  evidencias_del_suceso: {
+    // Pasa el formato que exige la ruta, y es un nombre.
+    autor: "testigo:Ramón_Ortiz_DNI_20111222",
+    descripcion: texto("evidencia"),
+    nombre_de_archivo: texto("nombre_de_archivo"),
+  },
   danos_de_terceros: { descripcion: texto("dano") },
   bienes_afectados_del_dano: { descripcion: texto("bien") },
   medidas_del_suceso: {
@@ -68,6 +73,7 @@ const VALORES: Record<string, Record<string, unknown>> = {
     fundamento_sin_medidas: texto("sin medidas"),
   },
   demandas_del_suceso: {
+    referencia: texto("referencia de la demanda"),
     copia_nombre: texto("copia_nombre"),
     aviso_destinatario: texto("aviso_destinatario"),
     constancia_referencia: texto("constancia_referencia"),

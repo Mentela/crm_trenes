@@ -35,12 +35,11 @@ export const UBICACION_E_IDS: readonly string[] = [
 ];
 
 /**
- * Quién hizo cada cosa: `usuario:<id>` (o `dispositivo:<id>` en el autor de una evidencia), nunca un nombre. Por decidir:
- * es un identificador de una persona empleada y hoy sale; la autoría de lo registrado es parte de la prueba.
+ * Quién hizo cada cosa: el id de usuario que pone el servidor (`usuario:<id>`), nunca un nombre. Sale: la autoría de lo
+ * registrado es parte de la prueba. El `autor` de una evidencia no está acá: lo escribe quien la carga y se reserva.
  */
 export const QUIEN_LO_HIZO: readonly string[] = [
   "asociada_por",
-  "autor",
   "aviso_registrado_por",
   "cargada_por",
   "cerrado_por",
@@ -111,16 +110,14 @@ export const COLUMNAS_PUBLICAS: Columnas = {
 };
 
 /**
- * Se escriben a mano y podrían llevar un dato personal, pero reservarlas no está decidido: hoy salen completas. Salvo la
- * referencia de la demanda, son del plan de respuesta: van en la exportación general y nunca en el expediente.
+ * Se escriben a mano y podrían llevar un dato personal, pero reservarlas queda para otra tarea: hoy salen completas. Son
+ * del plan de respuesta: van en la exportación general y nunca en el expediente.
  */
 export const COLUMNAS_POR_DECIDIR: Columnas = {
   cambios_significativos_del_pre: ["descripcion"],
   capacitaciones_del_pre: ["contenido", "instructor", "constancia"],
   contactos_de_emergencia: ["denominacion", "telefono", "canal_alternativo"],
   coordinaciones_del_pre: ["constancia"],
-  // La ruta la pide «sin datos personales»: el número del expediente judicial o del reclamo.
-  demandas_del_suceso: ["referencia"],
   recursos_de_auxilio: ["descripcion", "base"],
   simulacros_del_pre: ["escenario", "participantes", "resultados", "acciones"],
   versiones_del_pre: ["motivo", "responsable", "constancia_cnrt"],

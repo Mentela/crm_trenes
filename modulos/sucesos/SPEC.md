@@ -529,19 +529,19 @@ La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 | `comunicaciones_del_suceso` | `asunto`, `texto`, `destinatario`, `constancia`, `huella` |
 | `avisos_del_suceso` | `destinatario`, `huella` |
 | `validaciones_de_difusion` | `huella` |
-| `evidencias_del_suceso` | `descripcion`, `nombre_de_archivo` |
+| `evidencias_del_suceso` | `autor`, `descripcion`, `nombre_de_archivo` |
 | `danos_de_terceros`, `bienes_afectados_del_dano` | `descripcion` |
 | `medidas_del_suceso` | `autoridad`, `descripcion`, `responsable`, `evaluacion_de_eficacia` |
 | `normalizaciones_del_suceso` | `fundamento_sin_precaucion` |
 | `informes_de_investigacion` | `causas[]`, `conclusiones`, `fundamento_sin_medidas`, `huella` |
-| `demandas_del_suceso` | `copia_nombre`, `aviso_destinatario`, `constancia_referencia` |
+| `demandas_del_suceso` | `referencia`, `copia_nombre`, `aviso_destinatario`, `constancia_referencia` |
 | `versiones_de_documento` | `motivo` |
 
 En un jsonb se reserva solo la ruta (`magnitud.detalle`, cada elemento de `causas[]`) y el resto del objeto sale igual; si el valor no tiene la forma de la ruta, se reserva entero.
 
 Una columna nueva de texto o jsonb se clasifica: reservada acá o con el comentario `reservado` en su migración, o en `COLUMNAS_PUBLICAS` o `COLUMNAS_POR_DECIDIR` de `src/dominio/columnasDeLaExportacion.ts`. `src/http/expedienteReservado.test.ts` falla si falta. Las «por decidir» salen completas y podrían llevar un dato personal.
 
-El contenido de los documentos no reservados (`contenidos_de_documentos.json`) y los archivos de las evidencias salen siempre en el expediente, también sin `incluirReservados`: esta lista no los alcanza.
+El contenido de los documentos no reservados (`contenidos_de_documentos.json`) y los archivos de las evidencias salen siempre en el expediente, también sin `incluirReservados`: esta lista no los alcanza. Los formularios /02 y /05 llevan nombres y legajos del personal (PETG, 06-221 y 06-224): reservar el contenido de los documentos queda para otra tarea, antes del primer expediente real que se entregue.
 
 ## Rutas de los contactos y recursos de emergencia
 

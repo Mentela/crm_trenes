@@ -31,7 +31,8 @@ export const MARCA_DE_RESERVADO = "[reservado]";
 export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   comunicaciones_del_suceso: ["asunto", "texto", "destinatario", "constancia"],
   avisos_del_suceso: ["destinatario"],
-  evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
+  // El autor lo escribe quien carga y su formato (`testigo:Ramon_Ortiz`) no impide un nombre; `cargada_por` lo pone el servidor.
+  evidencias_del_suceso: ["autor", "descripcion", "nombre_de_archivo"],
   sucesos: ["otros_datos", "descarte_de_hecho_relevante", "magnitud.detalle", "no_aplica[].fundamento"],
   // El mismo fundamento del descarte queda también en el reloj de 24 h del hecho relevante (`hechoRelevante.ts`).
   relojes_del_suceso: ["fundamento_del_descarte"],
@@ -42,7 +43,8 @@ export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   medidas_del_suceso: ["autoridad", "descripcion", "responsable", "evaluacion_de_eficacia"],
   normalizaciones_del_suceso: ["fundamento_sin_precaucion"],
   informes_de_investigacion: ["causas[]", "conclusiones", "fundamento_sin_medidas"],
-  demandas_del_suceso: ["copia_nombre", "aviso_destinatario", "constancia_referencia"],
+  // La referencia puede ser una carátula («Pérez, Juan c/ …»): la ruta pide que no lleve datos personales, pero no lo valida.
+  demandas_del_suceso: ["referencia", "copia_nombre", "aviso_destinatario", "constancia_referencia"],
   // Las versiones de los documentos reservados ni salen; el motivo de la corrección de los demás es texto libre.
   versiones_de_documento: ["motivo"],
 };

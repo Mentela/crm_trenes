@@ -17,7 +17,7 @@ describe("textos libres en las exportaciones del módulo", () => {
     expect(TEXTOS_LIBRES).toEqual({
       comunicaciones_del_suceso: ["asunto", "texto", "destinatario", "constancia"],
       avisos_del_suceso: ["destinatario"],
-      evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
+      evidencias_del_suceso: ["autor", "descripcion", "nombre_de_archivo"],
       sucesos: ["otros_datos", "descarte_de_hecho_relevante", "magnitud.detalle", "no_aplica[].fundamento"],
       relojes_del_suceso: ["fundamento_del_descarte"],
       danos_de_terceros: ["descripcion"],
@@ -25,7 +25,7 @@ describe("textos libres en las exportaciones del módulo", () => {
       medidas_del_suceso: ["autoridad", "descripcion", "responsable", "evaluacion_de_eficacia"],
       normalizaciones_del_suceso: ["fundamento_sin_precaucion"],
       informes_de_investigacion: ["causas[]", "conclusiones", "fundamento_sin_medidas"],
-      demandas_del_suceso: ["copia_nombre", "aviso_destinatario", "constancia_referencia"],
+      demandas_del_suceso: ["referencia", "copia_nombre", "aviso_destinatario", "constancia_referencia"],
       versiones_de_documento: ["motivo"],
     });
   });
@@ -49,7 +49,7 @@ describe("textos libres en las exportaciones del módulo", () => {
     ]);
     expect(COLUMNAS_RESERVADAS.avisos_del_suceso).toEqual(["destinatario", "huella"]);
     expect(COLUMNAS_RESERVADAS.validaciones_de_difusion).toEqual(["huella"]);
-    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).toEqual(["descripcion", "nombre_de_archivo"]);
+    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).toEqual(["autor", "descripcion", "nombre_de_archivo"]);
     // La huella de una evidencia es la de su archivo, no la de un texto: sale para verificarlo (REQ-SUC-016).
     expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).not.toContain("huella");
   });
