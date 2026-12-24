@@ -71,11 +71,17 @@ async function otroBucket(retencionDias = "1"): Promise<{ almacen: AlmacenS3; di
 const contenido = (letra: string) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(`foto ${letra}`)]);
 const huella = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-async function crear(url: string, cuerpo: object, esperado = 201) {
+/** Dónde se carga la foto: la empresa del usuario que la carga y la línea del bien. */
+type Lugar = { usuario: keyof typeof USUARIOS; empresaId: string; linea: string; ramal: string };
+const BELGRANO: Lugar = { usuario: "concesionario", empresaId: "concesionaria", linea: "belgrano", ramal: "c3" };
+const URQUIZA: Lugar = { usuario: "concesionario", empresaId: "concesionaria", linea: "urquiza", ramal: "u1" };
+const BELGRANO_DE_OTRA_EMPRESA: Lugar = { ...BELGRANO, usuario: "otraEmpresa", empresaId: "otra-concesionaria" };
+
+async function crear(url: string, cuerpo: object, esperado = 201, usuario: Lugar["usuario"] = "concesionario") {
   const respuesta = await entorno.app.inject({
     method: "POST",
     url,
-    headers: { authorization: `Bearer ${await entorno.token(USUARIOS.concesionario)}` },
+    headers: { authorization: `Bearer ${await entorno.token(USUARIOS[usuario])}` },
     payload: cuerpo,
   });
   expect(respuesta.statusCode, respuesta.body).toBe(esperado);
@@ -85,22 +91,35 @@ async function crear(url: string, cuerpo: object, esperado = 201) {
 let kilometro = 0;
 
 /** Un pedido con las fotos `letras` en una observación nueva: `real` las deja guardadas; los otros modos, pendientes. */
-async function cargar(modo: typeof subida, ...letras: string[]) {
+const cargar = (modo: typeof subida, ...letras: string[]) => cargarEn(BELGRANO, modo, ...letras);
+
+/** Como `cargar`, en un bien de ese lugar. */
+async function cargarEn({ usuario, linea, ramal }: Lugar, modo: typeof subida, ...letras: string[]) {
   kilometro++;
-  const bien = await crear("/bienes/inventario", {
-    clase: "transferido",
-    linea: "belgrano",
-    tipo: "estacion",
-    descripcion: `Estación del km ${20 + kilometro}`,
-    ramal: "c3",
-    km: 20 + kilometro / 10,
-  });
-  const observacion = await crear("/bienes/observaciones", {
-    bienId: bien.id,
-    texto: "El andén tiene el borde desprendido en 40 m",
-    datoDelAnexo: { campo: "estado", valor: "Bueno" },
-    fotos: [],
-  });
+  const bien = await crear(
+    "/bienes/inventario",
+    {
+      clase: "transferido",
+      linea,
+      tipo: "estacion",
+      descripcion: `Estación del km ${20 + kilometro}`,
+      ramal,
+      km: 20 + kilometro / 10,
+    },
+    201,
+    usuario,
+  );
+  const observacion = await crear(
+    "/bienes/observaciones",
+    {
+      bienId: bien.id,
+      texto: "El andén tiene el borde desprendido en 40 m",
+      datoDelAnexo: { campo: "estado", valor: "Bueno" },
+      fotos: [],
+    },
+    201,
+    usuario,
+  );
   subida = modo;
   try {
     await crear(
@@ -115,6 +134,7 @@ async function cargar(modo: typeof subida, ...letras: string[]) {
         })),
       },
       modo === "real" ? 200 : 502,
+      usuario,
     );
   } finally {
     subida = "real";
@@ -132,8 +152,8 @@ async function cargar(modo: typeof subida, ...letras: string[]) {
 }
 
 /** Como `cargar`, con una sola foto. */
-async function cargarUna(modo: typeof subida, letra: string) {
-  const [foto] = await cargar(modo, letra);
+async function cargarUna(modo: typeof subida, letra: string, lugar = BELGRANO) {
+  const [foto] = await cargarEn(lugar, modo, letra);
   if (!foto) throw new Error("falta la foto");
   return foto;
 }
@@ -354,6 +374,107 @@ describe("el tope de falla sistémica (T1-393)", () => {
       respondidas: perdidas.length,
     });
     expect(new Set(await estados(perdidas))).toEqual(new Set(["pendiente"]));
+  });
+
+  it("REQ-BIE-005: la línea que supera su tope no marca ninguna y las sanas de otra línea y de otra empresa quedan guardadas; la corrida termina con error", async () => {
+    await cargarUna("real", "guardada");
+    const perdidas = await perdidasDesdeElMinimo();
+    const sanaDeLaMismaLinea = await cargarUna("cortada", "sana-belgrano");
+    const sanas = [
+      await cargarUna("cortada", "sana-urquiza", URQUIZA),
+      await cargarUna("cortada", "sana-otra-empresa", BELGRANO_DE_OTRA_EMPRESA),
+    ];
+    const { error, log } = await correr(elReal().almacen);
+    expect(await estados(sanas)).toEqual(["guardada", "guardada"]);
+    expect(new Set(await estados([...perdidas, sanaDeLaMismaLinea]))).toEqual(new Set(["pendiente"]));
+    expect(await auditadas()).toEqual(["guardar-fotos", "guardar-fotos"]);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    const cuentas = (error as FallaSistemicaDelAlmacen).lineas;
+    expect(cuentas).toHaveLength(3);
+    const deBelgrano = { empresaId: "concesionaria", linea: "belgrano", ausentes: perdidas.length, sinRetencion: 0 };
+    expect(cuentas).toEqual(
+      expect.arrayContaining([
+        { ...deBelgrano, respondidas: perdidas.length + 1, sinRespuesta: 0, superaElTope: true },
+        ...[URQUIZA, BELGRANO_DE_OTRA_EMPRESA].map(({ empresaId, linea }) => ({
+          empresaId,
+          linea,
+          ausentes: 0,
+          sinRetencion: 0,
+          respondidas: 1,
+          sinRespuesta: 0,
+          superaElTope: false,
+        })),
+      ]),
+    );
+    expect(new Set((error as FallaSistemicaDelAlmacen).resultado.guardadas)).toEqual(new Set(sanas.map((f) => f.id)));
+    expect((error as FallaSistemicaDelAlmacen).resultado.pendientes).toHaveLength(perdidas.length + 1);
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject(deBelgrano);
+  });
+
+  it("REQ-BIE-005: si una línea supera su tope y el lote entero no, la foto perdida de otra línea queda fallida y la corrida termina con error", async () => {
+    await cargarUna("real", "guardada");
+    const perdidas = await perdidasDesdeElMinimo();
+    const perdidaDeUrquiza = await cargarUna("caida", "perdida-urquiza", URQUIZA);
+    const sanas = [];
+    // Tantas sanas como perdidas en todo el lote: justo la mitad no es la mayoría.
+    for (let i = 0; i <= perdidas.length; i++) sanas.push(await cargarUna("cortada", `sana-${i}`, URQUIZA));
+    const { error } = await correr(elReal().almacen);
+    expect(error).toMatchObject({ name: "FallaSistemicaDelAlmacen", loteEntero: false });
+    expect(await estados([perdidaDeUrquiza])).toEqual(["fallida"]);
+    expect(new Set(await estados(sanas))).toEqual(new Set(["guardada"]));
+    expect(new Set(await estados(perdidas))).toEqual(new Set(["pendiente"]));
+  });
+
+  it("REQ-BIE-005: con las perdidas repartidas entre líneas que no superan su tope y el lote entero por encima, ninguna queda fallida, las sanas se guardan y la corrida termina con error", async () => {
+    await cargarUna("real", "guardada");
+    const letras = Array.from({ length: MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA }, (_, i) => `perdida-${i}`);
+    const perdidas = [
+      ...(await cargarEn(BELGRANO, "caida", ...letras.slice(0, 4))),
+      ...(await cargarEn(URQUIZA, "caida", ...letras.slice(4, 8))),
+      ...(await cargarEn(BELGRANO_DE_OTRA_EMPRESA, "caida", ...letras.slice(8))),
+    ];
+    // Una de las perdidas está, pero sin retención COMPLIANCE: tampoco se marca.
+    const [sinRetencion] = perdidas;
+    if (!sinRetencion) throw new Error("faltan fotos");
+    await escribirDirecto(elReal().directo, sinRetencion.clave, sinRetencion.contenido, {
+      sha256: sinRetencion.huella,
+    });
+    const sanas = [await cargarUna("cortada", "sana-belgrano"), await cargarUna("cortada", "sana-urquiza", URQUIZA)];
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({
+      loteEntero: true,
+      ausentes: perdidas.length - 1,
+      sinRetencion: 1,
+      respondidas: perdidas.length + sanas.length,
+    });
+    expect((error as FallaSistemicaDelAlmacen).lineas.map((l) => l.superaElTope)).toEqual([false, false, false]);
+    expect(new Set(await estados(perdidas))).toEqual(new Set(["pendiente"]));
+    expect(await estados(sanas)).toEqual(["guardada", "guardada"]);
+    expect(await auditadas()).toEqual(["guardar-fotos", "guardar-fotos"]);
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).toMatchObject({ ausentes: perdidas.length - 1, sinRetencion: 1 });
+    // No cambiaron durante la corrida: no va el aviso de una foto que cambió.
+    expect(log.warn).toEqual([]);
+  });
+
+  it("REQ-BIE-005: el error del tope lleva también los errores no transitorios de las fotos de las otras líneas, sin el mensaje original", async () => {
+    await cargarUna("real", "guardada");
+    await perdidasDesdeElMinimo();
+    const sana = await cargarUna("cortada", "sana-urquiza", URQUIZA);
+    await entorno.base.pool.query(`
+      create function public.escritura_rota() returns trigger language plpgsql as
+        $$ begin raise exception 'dato reservado de la fila' using errcode = 'internal_error'; end $$;
+      create trigger escritura_rota before update on bienes.fotos_de_observacion
+        for each row execute function public.escritura_rota()`);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({ total: 1, errors: [{ fotoId: sana.id, code: "XX000" }] });
+    expect((error as Error).message).toContain("1 foto(s) con un error no transitorio");
+    expect((error as FallaSistemicaDelAlmacen).errors[0].message).not.toContain("dato reservado");
+    expect(log.error).toHaveLength(2);
+    expect(await estados([sana])).toEqual(["pendiente"]);
   });
 
   it("REQ-BIE-005: una foto perdida entre varias sanas queda fallida y las sanas, guardadas", async () => {

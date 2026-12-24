@@ -29,8 +29,11 @@
 //      Sin ninguna `guardada` no hay con qué comprobar: avisa en el log cuántas pendientes hay y no marca `fallida`
 //      ninguna. Las que están en el almacén y pasan todos los controles sí quedan `guardada`: su huella recalculada y su
 //      retención prueban por sí solas que ese archivo es el de la foto, y la corrida siguiente ya tiene con qué comprobar;
-//   2. elige el lote y consulta todas sus claves sin escribir nada: si la mayoría falta o no tiene retención COMPLIANCE
-//      (`esFallaSistemica`), no se marca ninguna y la corrida lanza `FallaSistemicaDelAlmacen`.
+//   2. elige el lote y consulta todas sus claves sin escribir nada. En la línea de una empresa donde la mayoría falta o
+//      no tiene retención COMPLIANCE (`esFallaSistemica`) no se toca ninguna foto; las demás líneas se concilian, para
+//      que sus fotos sanas no esperen hasta encontrar cerrado su informe (contrato 6.3.5). Si es la mayoría del lote
+//      entero, ninguna ausente o sin retención se marca, en ninguna línea, y las sanas se asientan igual. Si se superó
+//      algún tope, la corrida lanza al terminar `FallaSistemicaDelAlmacen`, que lleva también los errores de las fotos.
 // Recién después concilia cada foto del lote, y vuelve a mirar el almacén con la fila bloqueada: lo que decide es eso y
 // no lo que se vio al mirar el lote, que ya puede ser viejo. Una que falta ahí y no faltaba al mirar el lote (o que dio
 // error) no pasó por el tope: queda `pendiente`.
@@ -85,9 +88,12 @@ import {
   codigoDelErrorDelAlmacen,
   comprobarElAlmacen,
   detalleDelError,
+  FallaSistemicaDelAlmacen,
+  type LoteMirado,
   mirarElLote,
   type RetencionDelHallazgo,
   retencionInsuficiente,
+  superoAlgunTope,
 } from "./comprobacionDelAlmacen.ts";
 import type { BienDeReferencia, Db, Trx } from "./comun.ts";
 import {
@@ -227,6 +233,9 @@ type Pendiente = {
   clave: string;
   /** El tipo que validó la carga (`fotos_de_observacion.tipo`, migración 0008). */
   tipo: string;
+  /** La línea del bien y su empresa al elegir el lote: el grupo del tope de falla sistémica (T1-393). */
+  linea: string;
+  empresaDelBien: string;
 };
 
 /** Lo que la corrida sabe antes de escribir (T1-393). */
@@ -235,8 +244,8 @@ type Corrida = DependenciasDeLaConciliacion & {
   limite: Date;
   /** Si una foto `guardada` confirmó el almacén: sin eso, no se marca `fallida` ninguna. */
   almacenComprobado: boolean;
-  /** Las que al mirar el lote faltaban o no estaban retenidas: las únicas que se marcan por eso. */
-  sospechosas: ReadonlySet<string>;
+  /** Lo que se vio al mirar el lote: solo se marcan por ausentes o sin retención las que ya estaban así. */
+  mirado: LoteMirado;
 };
 
 /** Lo que dice el almacén de la clave de una pendiente. */
@@ -404,6 +413,7 @@ async function darPorFallida(
 /**
  * `fallida` por un motivo que cuenta para el tope de falla sistémica (ausente o sin retención): solo si ya estaba así
  * al mirar el lote. Si no, el almacén cambió durante la corrida y el tope no la contó: sigue `pendiente` (T1-393).
+ * Con el tope del lote entero superado tampoco se marca (el error ya fue al log al mirar el lote).
  */
 async function darPorPerdida(
   trx: Trx,
@@ -411,7 +421,8 @@ async function darPorPerdida(
   foto: Pendiente,
   detalle: { motivo: "archivo-ausente" | "sin-retencion-compliance" } & Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
-  if (corrida.sospechosas.has(foto.id)) return darPorFallida(trx, corrida, foto, detalle);
+  const { sospechosas, loteEntero } = corrida.mirado;
+  if (sospechosas.has(foto.id)) return loteEntero ? "pendiente" : darPorFallida(trx, corrida, foto, detalle);
   corrida.log?.warn(
     { fotoId: foto.id, motivo: detalle.motivo },
     "La foto cambió en el almacén durante la corrida: sigue pendiente para la próxima",
@@ -429,12 +440,18 @@ const pendientesViejas = (db: Db | Trx, limite: Date) =>
  * bloquear al conciliarla.
  */
 async function elegirLote(db: Db, limite: Date, lote: number): Promise<Pendiente[]> {
-  const filas = await pendientesViejas(db, limite)
-    .select(["id", "observacion_id", "empresa_id", "huella", "archivo_clave", "tipo"])
-    .orderBy("intentada_en")
-    .orderBy("id")
+  const filas = await db
+    .selectFrom("bienes.fotos_de_observacion as f")
+    .innerJoin("bienes.observaciones as o", "o.id", "f.observacion_id")
+    .innerJoin("bienes.bienes as b", "b.id", "o.bien_id")
+    .select(["f.id", "f.observacion_id", "f.empresa_id", "f.huella", "f.archivo_clave", "f.tipo"])
+    .select(["b.linea", "b.empresa_id as empresa_del_bien"])
+    .where("f.estado", "=", "pendiente")
+    .where("f.intentada_en", "<", limite)
+    .orderBy("f.intentada_en")
+    .orderBy("f.id")
     .limit(lote)
-    .forUpdate()
+    .forUpdate("f")
     .skipLocked()
     .execute();
   return filas.map((fila) => ({
@@ -446,6 +463,8 @@ async function elegirLote(db: Db, limite: Date, lote: number): Promise<Pendiente
     clave: String(fila.archivo_clave),
     // Y tipo: clave, tipo y tamaño van juntos (`archivo_completo`, migración 0008).
     tipo: String(fila.tipo),
+    linea: fila.linea,
+    empresaDelBien: fila.empresa_del_bien,
   }));
 }
 
@@ -579,13 +598,17 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const almacenComprobado = await comprobarElAlmacen(deps);
   if (!almacenComprobado) await avisarSinComprobar(deps, limite);
   const lote = await elegirLote(deps.db, limite, deps.lote ?? LOTE_DE_LA_CONCILIACION);
-  const sospechosas = await mirarElLote(deps, lote);
-  if (sospechosas === null) return resultado;
-  const corrida: Corrida = { ...deps, limite, almacenComprobado, sospechosas };
+  const mirado = await mirarElLote(deps, lote);
+  if (mirado === null) return resultado;
+  const corrida: Corrida = { ...deps, limite, almacenComprobado, mirado };
   /** Los errores no transitorios (su resumen): se lanzan al terminar, después de seguir con las demás fotos. */
   const errores: { primeros: ErrorDeUnaFoto[]; total: number } = { primeros: [], total: 0 };
   for (const foto of lote) {
     if (deps.senal?.aborted) break;
+    if (mirado.frenadas.has(foto.id)) {
+      resultado.pendientes.push(foto.id);
+      continue;
+    }
     /** Si la transacción llegó a tomar la foto, para no perderla si después sale un error. */
     let tomada = false;
     let estado: Conciliada | null;
@@ -606,6 +629,9 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
     if (estado === "guardada") resultado.guardadas.push(foto.id);
     else if (estado === "fallida") resultado.fallidas.push(foto.id);
     else resultado.pendientes.push(foto.id);
+  }
+  if (superoAlgunTope(mirado)) {
+    throw new FallaSistemicaDelAlmacen(mirado, errores.primeros, errores.total, resultado);
   }
   if (errores.total > 0) throw new ConciliacionConErrores(errores.primeros, errores.total, resultado);
   return resultado;

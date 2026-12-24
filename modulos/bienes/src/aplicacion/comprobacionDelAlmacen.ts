@@ -3,15 +3,21 @@
 // retención COMPLIANCE, o con más días de retención) marcaría como perdidas hasta un lote por hora de fotos que sí se
 // subieron.
 //   1. `comprobarElAlmacen`: la foto `guardada` más reciente tiene que estar en el almacén de este proceso.
-//   2. `mirarElLote`: se consultan todas las pendientes de la corrida, sin escribir nada; si la mayoría falta o no está
-//      retenida (`esFallaSistemica`), no se marca ninguna.
+//   2. `mirarElLote`: se consultan todas las pendientes de la corrida, sin escribir nada; si en una línea la mayoría
+//      falta o no está retenida (`esFallaSistemica`), no se toca ninguna de esa línea; si pasa en el lote entero, no se
+//      marca ninguna de esas en ninguna línea.
 // Los errores de este archivo los guarda pg-boss (`pgboss.job.output`): llevan el motivo, el id de la foto y cuentas,
 // nunca el error crudo del almacén (su mensaje va al log).
 import type { ArchivoConsultado } from "@crm/archivos";
 import { esFallaSistemica } from "../dominio/fallaSistemica.ts";
 import { retencionSuficiente } from "../dominio/retencionDeLaFoto.ts";
 import type { Db } from "./comun.ts";
-import type { AlmacenDeLaConciliacionDeFotos, LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
+import type {
+  AlmacenDeLaConciliacionDeFotos,
+  ErrorDeUnaFoto,
+  LogDeLaConciliacion,
+  ResultadoDeLaConciliacion,
+} from "./conciliacionDeFotos.ts";
 
 /** El código del error: el SQLSTATE de PostgreSQL, el de Node (`ECONNRESET`) o el de un `ErrorDeDominio`. */
 export const codigoDelError = (error: unknown): string | null => {
@@ -73,18 +79,60 @@ export class AlmacenSinComprobar extends Error {
   }
 }
 
-/** La mayoría de las fotos de la corrida falta o no está retenida: no se marcó ninguna (`esFallaSistemica`). */
-export class FallaSistemicaDelAlmacen extends Error {
+/** Lo que el almacén respondió por las fotos de una línea de una empresa (o del lote entero) al mirar el lote. */
+export type CuentasDelTope = {
+  ausentes: number;
+  sinRetencion: number;
+  /** Por cuántas fotos respondió el almacén (las que dieron error no cuentan). */
+  respondidas: number;
+  sinRespuesta: number;
+};
+export type CuentasDeLaLinea = CuentasDelTope & { empresaId: string; linea: string; superaElTope: boolean };
+
+/** Lo que se vio al mirar el lote, antes de escribir. */
+export type LoteMirado = {
+  /** Los ids de las ausentes o sin retención: las únicas que la corrida puede marcar por esos motivos. */
+  sospechosas: ReadonlySet<string>;
+  /** Las fotos de las líneas que superaron su tope: la corrida no las toca. */
+  frenadas: ReadonlySet<string>;
+  /** Si el lote entero supera el tope: en ninguna línea se marca una ausente o sin retención. */
+  loteEntero: boolean;
+  cuentas: CuentasDelTope;
+  lineas: CuentasDeLaLinea[];
+};
+
+export const superoAlgunTope = ({ loteEntero, lineas }: LoteMirado): boolean =>
+  loteEntero || lineas.some((l) => l.superaElTope);
+
+/**
+ * Una línea, o el lote entero, superó el tope (`esFallaSistemica`). Se lanza al terminar la corrida, con las cuentas por
+ * línea, cómo quedó cada foto (`resultado`) y, en `errors` y `total`, los mismos errores no transitorios de otras fotos
+ * que llevaría `ConciliacionConErrores` (resumidos: pg-boss guarda este error).
+ */
+export class FallaSistemicaDelAlmacen extends AggregateError {
   override name = "FallaSistemicaDelAlmacen";
+  readonly ausentes: number;
+  readonly sinRetencion: number;
+  readonly respondidas: number;
+  readonly loteEntero: boolean;
+  readonly lineas: CuentasDeLaLinea[];
   constructor(
-    readonly ausentes: number,
-    readonly sinRetencion: number,
-    /** Por cuántas fotos respondió el almacén (las que dieron error no cuentan). */
-    readonly respondidas: number,
+    { cuentas, loteEntero, lineas }: LoteMirado,
+    errores: ErrorDeUnaFoto[],
+    readonly total: number,
+    readonly resultado: ResultadoDeLaConciliacion,
   ) {
+    const superadas = lineas.filter((l) => l.superaElTope).map((l) => `${l.linea} de ${l.empresaId}`);
+    const donde = [...superadas, ...(loteEntero ? ["el lote entero"] : [])].join(", ");
     super(
-      `De ${respondidas} foto(s), ${ausentes} no están en el almacén y ${sinRetencion} no tienen la retención COMPLIANCE exigida: la corrida no marcó ninguna`,
+      errores,
+      `De ${cuentas.respondidas} foto(s), ${cuentas.ausentes} no están en el almacén y ${cuentas.sinRetencion} no tienen la retención COMPLIANCE exigida. Superó el tope: ${donde}${total > 0 ? `. Además, ${total} foto(s) con un error no transitorio` : ""}`,
     );
+    this.ausentes = cuentas.ausentes;
+    this.sinRetencion = cuentas.sinRetencion;
+    this.respondidas = cuentas.respondidas;
+    this.loteEntero = loteEntero;
+    this.lineas = lineas;
   }
 }
 
@@ -148,42 +196,78 @@ export async function comprobarElAlmacen({
 }
 
 /**
- * Consulta las `claves` del lote sin escribir nada y sin ninguna fila ni candado tomados. Devuelve los ids de las
- * sospechosas (ausentes o sin retención COMPLIANCE), las únicas que la corrida puede marcar por esos motivos, o `null`
- * si se abortó a mitad de camino (con el lote a medias no se sabe si la falla es sistémica). Lanza
- * `FallaSistemicaDelAlmacen` si son la mayoría.
+ * Consulta las claves del lote sin escribir nada y sin ninguna fila ni candado tomados, y aplica el tope
+ * (`esFallaSistemica`) dos veces: a cada línea de cada empresa, para que las perdidas de una no frenen a las demás
+ * (contrato 6.3.5: una foto sana que espera puede encontrar cerrado el informe de su línea), y al lote entero, que
+ * detecta un almacén equivocado aunque las perdidas estén repartidas. Lo superado va al log de error; el error lo lanza
+ * la corrida al terminar. `null` si se abortó a mitad de camino (con el lote a medias no se sabe si la falla es
+ * sistémica).
  *
  * Solo `consultar`: la huella recalculada (`leer`, que baja el archivo) no hace falta para esto y se mira al conciliar
- * cada foto. Un error al consultar una no cuenta: al conciliarla vuelve a salir y ahí va al log.
+ * cada foto. Un error al consultar una solo suma en `sinRespuesta`: si su línea no se frena, al conciliarla vuelve a
+ * salir y ahí va al log.
  */
 export async function mirarElLote(
   { almacen, log, senal }: { almacen: AlmacenDeLaConciliacionDeFotos; log?: LogDeLaConciliacion; senal?: AbortSignal },
-  fotos: readonly { id: string; clave: string }[],
-): Promise<ReadonlySet<string> | null> {
-  const ausentes = new Set<string>();
-  const sinRetencion = new Set<string>();
-  let respondidas = 0;
-  for (const { id, clave } of fotos) {
+  fotos: readonly { id: string; clave: string; empresaDelBien: string; linea: string }[],
+): Promise<LoteMirado | null> {
+  const sospechosas = new Set<string>();
+  const porLinea = new Map<string, { cuentas: CuentasDeLaLinea; ids: string[] }>();
+  const cuentas: CuentasDelTope = { ausentes: 0, sinRetencion: 0, respondidas: 0, sinRespuesta: 0 };
+  for (const { id, clave, empresaDelBien: empresaId, linea } of fotos) {
     if (senal?.aborted) return null;
-    try {
-      const consultado = await almacen.consultar(clave);
-      if (consultado === null) ausentes.add(id);
-      else if (retencionInsuficiente(almacen, consultado)) sinRetencion.add(id);
-      respondidas++;
-    } catch {
-      // Sin respuesta: ver arriba.
+    const respuesta = await mirarUna(almacen, clave);
+    const grupo = JSON.stringify([empresaId, linea]);
+    const deLaLinea = porLinea.get(grupo) ?? {
+      cuentas: { empresaId, linea, ausentes: 0, sinRetencion: 0, respondidas: 0, sinRespuesta: 0, superaElTope: false },
+      ids: [],
+    };
+    porLinea.set(grupo, deLaLinea);
+    deLaLinea.ids.push(id);
+    for (const suma of [cuentas, deLaLinea.cuentas]) {
+      if (respuesta !== "sinRespuesta") suma.respondidas++;
+      if (respuesta !== "sana") suma[respuesta]++;
     }
+    if (respuesta === "ausentes" || respuesta === "sinRetencion") sospechosas.add(id);
   }
   if (senal?.aborted) return null;
-  const sospechosas = new Set([...ausentes, ...sinRetencion]);
-  if (esFallaSistemica({ sospechosas: sospechosas.size, respondidas })) {
-    const cuentas = { ausentes: ausentes.size, sinRetencion: sinRetencion.size, respondidas };
+  const frenadas = new Set<string>();
+  for (const { cuentas: deLaLinea, ids } of porLinea.values()) {
+    deLaLinea.superaElTope = superaElTope(deLaLinea);
+    if (!deLaLinea.superaElTope) continue;
+    for (const id of ids) frenadas.add(id);
     alLogDeError(
       log,
-      cuentas,
-      "La mayoría de las fotos de la corrida no está en el almacén o no tiene retención COMPLIANCE: no se marca ninguna",
+      deLaLinea,
+      `La mayoría de las fotos de la línea ${deLaLinea.linea} de ${deLaLinea.empresaId} no está en el almacén o no tiene retención COMPLIANCE: no se marca ninguna de esa línea`,
     );
-    throw new FallaSistemicaDelAlmacen(ausentes.size, sinRetencion.size, respondidas);
   }
-  return sospechosas;
+  const loteEntero = superaElTope(cuentas);
+  const lineas = [...porLinea.values()].map((l) => l.cuentas);
+  // Si todas las sospechosas son de líneas ya frenadas, el tope del lote no cambia nada: alcanza con el error de cada una.
+  if (loteEntero && [...sospechosas].some((id) => !frenadas.has(id))) {
+    alLogDeError(
+      log,
+      { ...cuentas, lineas },
+      "La mayoría de las fotos de la corrida no está en el almacén o no tiene retención COMPLIANCE: ninguna de esas se marca fallida, en ninguna línea",
+    );
+  }
+  return { sospechosas, frenadas, loteEntero, cuentas, lineas };
+}
+
+const superaElTope = ({ ausentes, sinRetencion, respondidas }: CuentasDelTope) =>
+  esFallaSistemica({ sospechosas: ausentes + sinRetencion, respondidas });
+
+/** Dónde cuenta una foto al mirar el lote. */
+async function mirarUna(
+  almacen: AlmacenDeLaConciliacionDeFotos,
+  clave: string,
+): Promise<"sana" | "ausentes" | "sinRetencion" | "sinRespuesta"> {
+  try {
+    const consultado = await almacen.consultar(clave);
+    if (consultado === null) return "ausentes";
+    return retencionInsuficiente(almacen, consultado) ? "sinRetencion" : "sana";
+  } catch {
+    return "sinRespuesta";
+  }
 }

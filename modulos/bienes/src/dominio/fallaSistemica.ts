@@ -1,6 +1,7 @@
-// Cuándo lo que la conciliación de fotos encontró en una corrida no son fotos perdidas sino un almacén equivocado
-// (T1-393; REQ-BIE-005; contrato 6.3.5; ADR 0002). Una foto marcada `fallida` no vuelve atrás: si la mayoría de un lote
-// falta o no está retenida, lo más probable es que falle el almacén que mira el worker y no cada foto.
+// Cuándo lo que la conciliación de fotos encontró en una línea, o en el lote entero de la corrida, no son fotos perdidas
+// sino un almacén equivocado (T1-393; REQ-BIE-005; contrato 6.3.5; ADR 0002). Una foto marcada `fallida` no vuelve
+// atrás: si la mayoría falta o no está retenida, lo más probable es que falle el almacén que mira el worker y no cada
+// foto.
 import { MAXIMO_DE_FOTOS_POR_PEDIDO } from "./observacion.ts";
 
 /**
