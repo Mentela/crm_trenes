@@ -22,7 +22,8 @@ import type { ConcesionDeLaApi } from "./configuracionDeLosModulos.ts";
 /**
  * Lo que la red ferroviaria toma de la concesión: la toma de posesión como fecha civil `AAAA-MM-DD` (clase meta de la
  * ficha, técnico 26.2.6) y la empresa concesionaria, responsable por defecto de cada km. composicion.ts la arma una vez
- * y la usa para el puerto y para el plugin, así las dos lecturas de la red coinciden.
+ * y la usa para el puerto y para el plugin, así las dos lecturas de la red coinciden. STC recibe la misma toma de
+ * posesión para sus avisos (T1-396).
  */
 export type ConcesionDeLaRed = { tomaDePosesion: string; empresaConcesionaria: string };
 
@@ -117,7 +118,10 @@ export const modulos: readonly ModuloDeLaApi[] = [
     // rutas de configuración quedan siempre disponibles para corregirlo.
     nombre: "stc",
     prefijo: "/stc",
-    plugin: ({ db, concesion }) => crearPluginDeStc({ db: db(), concesion }),
+    // Con la toma de posesión vigente, la misma fecha civil que usa el modo degradado, un aviso emitido para otra fecha
+    // figura resuelto (T1-396; contrato 5.2.1 inc. 7).
+    plugin: ({ db, concesion, concesionDeLaRed }) =>
+      crearPluginDeStc({ db: db(), concesion, tomaDePosesion: concesionDeLaRed.tomaDePosesion }),
   },
   {
     // Decisión y comunicación del sistema de tráfico de cada línea en la transición (REQ-TRA-002; contrato 5.2.1
