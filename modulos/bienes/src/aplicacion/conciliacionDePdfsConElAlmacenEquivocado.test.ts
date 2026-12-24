@@ -9,6 +9,7 @@ import type { KyselyPlugin } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAXIMO_DE_PERDIDAS_POR_LINEA } from "../dominio/fallaSistemica.ts";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { marcarBorrado } from "../s3Directo.test-utils.ts";
 import { ConfiguracionInvalida, crearTareaDeConciliarPdfsDelActa } from "../worker.ts";
 import {
   cargarActaDelInventarioInicial,
@@ -228,7 +229,7 @@ describe("la comprobación previa del almacén con un PDF asentado (T1-400)", ()
     expect(await escrito()).toEqual(NADA);
   });
 
-  it("REQ-BIE-006: la última asentada está en el bucket nuevo y la anterior a la ausente no: no marca ninguna y termina con error", async () => {
+  it("REQ-BIE-006: la última asentada está en el bucket nuevo y la anterior a la ausente no: no marca ninguna ausente, la que está se resuelve y termina con error", async () => {
     const anterior = await cargar("real", "anterior");
     entorno.reloj.avanzar(MINUTO);
     // Dos que sí se subieron, al bucket de siempre: desde el nuevo parecen perdidas.
@@ -258,8 +259,8 @@ describe("la comprobación previa del almacén con un PDF asentado (T1-400)", ()
     );
     expect(error).toBeInstanceOf(AlmacenSinComprobar);
     expect(error).toMatchObject({ motivo: "archivo-ausente", intencionId: anterior.id });
-    expect(await estados([...subidas, huerfana])).toEqual(["pendiente", "pendiente", "pendiente"]);
-    expect(await escrito()).toEqual(NADA);
+    expect(await estados([...subidas, huerfana])).toEqual(["pendiente", "pendiente", "huerfana"]);
+    expect((await escrito()).acciones).toEqual(["marcar-pdf-huerfano"]);
     // Una consulta SQL para las dos ausentes, y cada PDF de control se busca una sola vez en el almacén.
     expect(consultasDeControles).toBe(1);
     expect(consultadas.filter((c) => c === posterior.clave)).toHaveLength(1);
@@ -314,6 +315,135 @@ describe("la comprobación previa del almacén con un PDF asentado (T1-400)", ()
     // Una que sí está en el almacén se decide por su contenido.
     const cortada = await cargar("cortada", "cortada");
     expect((await correr(elReal().almacen)).resultado).toMatchObject({ huerfanas: [cortada.id], fallidas: [] });
+  });
+});
+
+describe("el asentado más cercano a una pendiente se perdió (T1-400)", () => {
+  /** El archivo de un asentado desaparece del almacén: una marca de borrado encima. */
+  const perder = ({ clave }: Intencion) => marcarBorrado(elReal().directo, clave);
+
+  /** Una carga que llegó al almacén y asentó su documento, pero cuya intención quedó `pendiente`. */
+  async function cargarSinAsentarLaIntencion(contenido: string): Promise<Intencion> {
+    const intencion = await cargar("real", contenido);
+    const { pool } = entorno.base;
+    await pool.query("alter table bienes.intenciones_de_pdf_del_acta disable trigger user");
+    await pool.query("update bienes.intenciones_de_pdf_del_acta set estado = 'pendiente' where id = $1", [
+      intencion.id,
+    ]);
+    await pool.query("alter table bienes.intenciones_de_pdf_del_acta enable trigger user");
+    return intencion;
+  }
+
+  /** Un asentado que se va a perder, lo que `cargarTrabadas` deja cerca de él y, después, otro asentado que sigue. */
+  async function conElControlPerdido<T>(cargarTrabadas: () => Promise<T>) {
+    const control = await cargar("real", "control");
+    entorno.reloj.avanzar(MINUTO);
+    const trabadas = await cargarTrabadas();
+    entorno.reloj.avanzar(MINUTO);
+    const ultima = await cargar("real", "última");
+    entorno.reloj.avanzar(MINUTO);
+    await perder(control);
+    return { control, trabadas, ultima };
+  }
+
+  it("REQ-BIE-006: la ausente sigue pendiente y sin auditoría, la trabada que está bien se asienta, las de otra línea se concilian y la corrida termina con error", async () => {
+    const { control, trabadas } = await conElControlPerdido(async () => ({
+      ausente: await cargar("caida", "ausente"),
+      presente: await cargarSinAsentarLaIntencion("presente"),
+    }));
+    const sana = await cargar("cortada", "de urquiza", "urquiza");
+    const perdida = await cargar("caida", "perdida de urquiza", "urquiza");
+    const { error, log } = await correr(elReal().almacen);
+    expect(await estados([trabadas.ausente, trabadas.presente, sana, perdida])).toEqual([
+      "pendiente",
+      "asentada",
+      "huerfana",
+      "fallida",
+    ]);
+    const { acciones, eventos } = await escrito();
+    expect(acciones.sort()).toEqual(["asentar-pdf", "marcar-pdf-fallido", "marcar-pdf-huerfano"]);
+    expect(eventos.map((e) => e.intencionId)).not.toContain(trabadas.ausente.id);
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(error).toMatchObject({
+      motivo: "archivo-ausente",
+      intencionId: control.id,
+      resultado: { asentadas: [trabadas.presente.id], fallidas: [perdida.id], pendientes: [trabadas.ausente.id] },
+    });
+    expect((error as Error).message).not.toContain("no marcó ningún PDF");
+    expect(log.error).toHaveLength(2);
+    expect(log.error[0]).toEqual([
+      { motivo: "archivo-ausente", intencionId: control.id, clave: control.clave, evidenciaPerdida: true },
+      expect.stringMatching(/pérdida de evidencia/),
+    ]);
+    expect(log.error[1]).toEqual([
+      {
+        control: "cercano",
+        motivo: "archivo-ausente",
+        intencionId: control.id,
+        clave: control.clave,
+        pendientes: expect.arrayContaining([trabadas.ausente.id, trabadas.presente.id]),
+      },
+      expect.stringMatching(/las demás se concilian/),
+    ]);
+  });
+
+  it("REQ-BIE-006: una trabada huérfana, con otro contenido o tapada con una marca de borrado no se marca: sigue pendiente, y la posible manipulación se alerta igual", async () => {
+    const { trabadas } = await conElControlPerdido(async () => ({
+      huerfana: await cargar("cortada", "huérfana"),
+      conOtroContenido: await cargar("caida", "otro contenido"),
+      tapada: await cargar("cortada", "tapada"),
+    }));
+    const { huerfana, conOtroContenido, tapada } = trabadas;
+    await elReal().almacen.subir({
+      clave: conOtroContenido.clave,
+      contenido: pdf("cambiado!!!!!!"),
+      tipo: "application/pdf",
+    });
+    await perder(tapada);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(await estados([huerfana, conOtroContenido, tapada])).toEqual(["pendiente", "pendiente", "pendiente"]);
+    expect(await escrito()).toEqual(NADA);
+    const alertadas = log.error
+      .filter(([, mensaje]) => String(mensaje).includes("posible manipulación"))
+      .map(([objeto]) => (objeto as { intencionId: string }).intencionId);
+    expect(new Set(alertadas)).toEqual(new Set([conOtroContenido.id, tapada.id]));
+  });
+
+  it("REQ-BIE-006: las trabadas sin archivo cuentan para el máximo por línea: con ellas la línea lo supera y no se marca ninguna", async () => {
+    const { control, trabadas } = await conElControlPerdido(() => cargarVarias("caida", 2));
+    const perdidas = await cargarVarias("caida", MAXIMO_DE_PERDIDAS_POR_LINEA - 1);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({ ausentes: MAXIMO_DE_PERDIDAS_POR_LINEA + 1 });
+    expect(new Set(await estados([...trabadas, ...perdidas]))).toEqual(new Set(["pendiente"]));
+    expect(await escrito()).toEqual(NADA);
+    expect(log.error.map(([objeto]) => objeto)).toContainEqual(
+      expect.objectContaining({ evidenciaPerdida: true, intencionId: control.id }),
+    );
+  });
+
+  it("REQ-BIE-006: si el que se perdió es el asentado más reciente, no se marca ni se asienta ninguna, y el log lo distingue", async () => {
+    await cargar("real", "viejo");
+    entorno.reloj.avanzar(MINUTO);
+    const pendientes = [
+      await cargar("caida", "ausente"),
+      await cargarSinAsentarLaIntencion("presente"),
+      await cargar("cortada", "de urquiza", "urquiza"),
+    ];
+    entorno.reloj.avanzar(MINUTO);
+    const ultima = await cargar("real", "última");
+    await perder(ultima);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toMatchObject({ name: "AlmacenSinComprobar", motivo: "archivo-ausente", intencionId: ultima.id });
+    expect(await estados(pendientes)).toEqual(["pendiente", "pendiente", "pendiente"]);
+    expect(await escrito()).toEqual(NADA);
+    expect(log.error).toEqual([
+      [
+        expect.objectContaining({ control: "mas-reciente", evidenciaPerdida: true, intencionId: ultima.id }),
+        expect.stringMatching(/pérdida de evidencia/),
+      ],
+    ]);
   });
 });
 

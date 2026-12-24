@@ -35,11 +35,13 @@
 //      que sus fotos sanas no esperen hasta encontrar cerrado su informe (contrato 6.3.5). Si es la mayoría del lote
 //      entero, ninguna ausente o sin retención se marca, en ninguna línea, y las sanas se asientan igual. Si se superó
 //      algún tope, la corrida lanza al terminar `FallaSistemicaDelAlmacen`, que lleva también los errores de las fotos.
-//   3. por cada ausente o sin retención que se va a dar por perdida, la `guardada` más cercana a su último intento tiene
-//      que pasar el mismo control que la más reciente (T1-400): si la API o el worker pasaron por error a otro bucket y
-//      ya se guardó algo ahí, la más reciente está bien y lo que quedó en el anterior parece perdido. Si una falla, la
-//      corrida no escribe nada (tampoco asienta las sanas) y lanza `AlmacenSinComprobar`. Por una que está en el almacén
-//      no se comprueba nada: que esté ahí ya dice que ese es su bucket, y lo que decide es su propio contenido.
+//   3. por cada pendiente del lote, la `guardada` más cercana a su último intento tiene que pasar el mismo control que la
+//      más reciente (T1-400): si la API o el worker pasaron por error a otro bucket y ya se guardó algo ahí, la más
+//      reciente está bien y lo que quedó en el anterior parece perdido. Si una falla, solo quedan trabadas sus
+//      pendientes: la que está bien se asienta (su propio archivo prueba que ese es su bucket) y la que no, sigue
+//      `pendiente` sin ninguna marca. Las demás se concilian, para que una evidencia perdida no frene a todas las líneas
+//      (contrato 6.3.5; revisión de la PR #441), y la corrida lanza al terminar `ControlesCercanosSinComprobar`. Las
+//      trabadas que faltan cuentan para los topes de 2, y si se superó alguno se lanza ese error.
 // Recién después concilia cada foto del lote, y vuelve a mirar el almacén con la fila bloqueada: lo que decide es eso y
 // no lo que se vio al mirar el lote, que ya puede ser viejo. Una que falta ahí y no faltaba al mirar el lote (o que dio
 // error) no pasó por el tope: queda `pendiente`.
@@ -90,6 +92,7 @@ import { EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
   alLogDeError,
+  ControlesCercanosSinComprobar,
   codigoDelError,
   codigoDelErrorDelAlmacen,
   comprobarElAlmacen,
@@ -100,6 +103,7 @@ import {
   mirarElLote,
   type RetencionDelHallazgo,
   retencionInsuficiente,
+  SIN_CONTROLES,
   superoAlgunTope,
   TEXTOS_DE_LAS_FOTOS,
   type Textos,
@@ -269,6 +273,8 @@ type Corrida = DependenciasDeLaConciliacion & {
   almacenComprobado: boolean;
   /** Lo que se vio al mirar el lote: solo se marcan por ausentes o sin retención las que ya estaban así. */
   mirado: LoteMirado;
+  /** Las que tienen su control más cercano fallido: se asientan si están bien, pero no se marcan `fallida` (T1-400). */
+  trabadas: ReadonlySet<string>;
 };
 
 /** Lo que dice el almacén de la clave de una pendiente. */
@@ -422,6 +428,7 @@ async function marcarFallida(trx: Trx, foto: Pendiente, detalle: Record<string, 
  * `fallida` con su auditoría, o `pendiente` si el almacén no se pudo comprobar con ninguna foto guardada (T1-393: el
  * aviso con la cantidad ya fue al log al empezar la corrida). Tampoco se marca una `protegida` (su línea superó el máximo
  * o el lote entero, el tope), por ningún motivo: una sin retención puede tener además otra huella. El error ya fue al log.
+ * Ni una `trabada`: si está pero no se pudo asentar, lo que se encontró va al log, porque la auditoría no lo lleva.
  */
 async function darPorFallida(
   trx: Trx,
@@ -430,6 +437,16 @@ async function darPorFallida(
   detalle: Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
   if (!corrida.almacenComprobado || corrida.mirado.protegidas.has(foto.id)) return "pendiente";
+  if (corrida.trabadas.has(foto.id)) {
+    if (detalle.motivo !== "archivo-ausente") {
+      alLogDeError(
+        corrida.log,
+        { trabada: true, fotoId: foto.id, clave: foto.clave, ...detalle },
+        "La foto no se puede asentar, y no se marca fallida porque no se pudo comprobar la guardada más cercana: sigue pendiente",
+      );
+    }
+    return "pendiente";
+  }
   await marcarFallida(trx, foto, detalle);
   return "fallida";
 }
@@ -622,8 +639,16 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const lote = await elegirLote(deps.db, limite, deps.lote ?? LOTE_DE_LA_CONCILIACION);
   const mirado = await mirarElLote(deps, lote);
   if (mirado === null) return resultado;
-  if (ultima && !(await comprobarLosControles(deps, ultima, mirado))) return resultado;
-  const corrida: Corrida = { ...deps, limite, almacenComprobado: ultima !== null, mirado };
+  const controles = ultima
+    ? await comprobarLosControles(
+        deps,
+        ultima,
+        lote.map((f) => f.id),
+      )
+    : SIN_CONTROLES;
+  if (controles === null) return resultado;
+  const { fallidos, trabadas } = controles;
+  const corrida: Corrida = { ...deps, limite, almacenComprobado: ultima !== null, mirado, trabadas };
   /** Los errores no transitorios (su resumen): se lanzan al terminar, después de seguir con las demás fotos. */
   const errores: ErroresDeLaCorrida = { primeros: [], total: 0 };
   for (const foto of lote) {
@@ -655,6 +680,9 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   }
   if (superoAlgunTope(mirado)) {
     throw new FallaSistemicaDelAlmacen(mirado, errores.primeros, errores.total, resultado);
+  }
+  if (fallidos[0]) {
+    throw new ControlesCercanosSinComprobar(fallidos[0], fallidos, errores.primeros, errores.total, resultado);
   }
   if (errores.total > 0) throw new ConciliacionConErrores(errores.primeros, errores.total, resultado);
   return resultado;

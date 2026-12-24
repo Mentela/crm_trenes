@@ -6,8 +6,9 @@
 //   2. `mirarElLote`: se consultan todas las pendientes de la corrida, sin escribir nada; si en una línea la mayoría
 //      falta o no está retenida (`esFallaSistemica`), no se toca ninguna de esa línea; si pasa en el lote entero, no se
 //      marca ninguna de esas en ninguna línea.
-//   3. `comprobarLosControles`: también la `guardada` más cercana a cada una que se va a dar por perdida: si el proceso
-//      pasó por error a otro bucket y ya guardó algo ahí, la más reciente está y lo del anterior parece perdido.
+//   3. `comprobarLosControles`: también la `guardada` más cercana a cada pendiente: si el proceso pasó por error a otro
+//      bucket y ya guardó algo ahí, la más reciente está y lo del anterior parece perdido. Si falla, traba solo a esas
+//      pendientes: se pueden asentar, pero no reciben ninguna marca negativa (revisión de la PR #441).
 // Los errores de este archivo los guarda pg-boss (`pgboss.job.output`): llevan el motivo, el id de la foto y cuentas,
 // nunca el error crudo del almacén (su mensaje va al log).
 import type { ArchivoConsultado } from "@crm/archivos";
@@ -104,6 +105,41 @@ export class AlmacenSinComprobar extends Error {
       `${textos.laGuardada} ${id} no se pudo comprobar en el almacén (${codigo ? `${motivo}: ${codigo}` : motivo}): la corrida no marcó ${textos.ninguna}`,
     );
     Object.assign(this, { [textos.campo]: id });
+  }
+}
+
+/** Una guardada de control, distinta de la más reciente, que no pasó, y las pendientes de las que es la más cercana. */
+export type ControlFallido = { id: string; motivo: MotivoSinComprobar; codigo: string | null; pendientes: string[] };
+
+/** Lo que dejó `comprobarLosControles`. */
+export type ControlesDeLaCorrida = {
+  fallidos: ControlFallido[];
+  /** Las pendientes con su control fallido: se pueden asentar, pero no reciben ninguna marca negativa. */
+  trabadas: ReadonlySet<string>;
+};
+
+/** Sin ninguna guardada no hay controles, y tampoco se marca `fallida` ninguna. */
+export const SIN_CONTROLES: ControlesDeLaCorrida = { fallidos: [], trabadas: new Set() };
+
+/**
+ * Falló el control más cercano a alguna pendiente, pero no el más reciente: la corrida trabó solo a esas y concilió las
+ * demás. Se lanza al terminar, con el primer control que falló en `motivo`, `codigo` y el id, todos en `controles`, cómo
+ * quedó cada una (`resultado`) y los errores no transitorios resumidos (`errors` y `total`).
+ */
+export class ControlesCercanosSinComprobar<Resultado = ResultadoDeLaConciliacion> extends AlmacenSinComprobar {
+  constructor(
+    primero: ControlFallido,
+    readonly controles: ControlFallido[],
+    readonly errors: Error[],
+    readonly total: number,
+    readonly resultado: Resultado,
+    textos: Textos = TEXTOS_DE_LAS_FOTOS,
+  ) {
+    super(primero.motivo, primero.id, primero.codigo, textos);
+    const { laGuardada, unidad } = textos;
+    const trabadas = controles.reduce((suma, c) => suma + c.pendientes.length, 0);
+    const conCodigo = primero.codigo ? `${primero.motivo}: ${primero.codigo}` : primero.motivo;
+    this.message = `${laGuardada} ${primero.id} no se pudo comprobar en el almacén (${conCodigo}). Controles cercanos fallidos: ${controles.length}, con ${trabadas} pendiente(s) que no se dan por perdidas; las demás se conciliaron${total > 0 ? `. Además, ${total} ${unidad} con un error no transitorio` : ""}`;
   }
 }
 
@@ -265,86 +301,131 @@ export type ComprobacionDeLaCorrida = {
   textos?: Textos;
 };
 
-const avisoDeLaCorrida = ({ laGuardada, ninguna }: Textos) =>
-  `${laGuardada} de control no se pudo comprobar en el almacén: la corrida no marca ${ninguna}. Revisá que las ARCHIVOS_* del worker sean las de la API`;
+/** Por qué una guardada no confirma el almacén, con lo que va al log. */
+type FallaDelControl = { motivo: MotivoSinComprobar; codigo: string | null; detalle: object };
+
+/**
+ * Mira si una `guardada` está en su clave, con la versión registrada y en modo COMPLIANCE; `null` si está bien. No le
+ * exige el plazo configurado (T1-400): si se sube `ARCHIVOS_RETENCION_DIAS`, las de antes no lo cumplen y siguen
+ * probando que el almacén es el correcto.
+ */
+async function revisarLaGuardada(almacen: AlmacenConConsulta, guardada: FotoGuardada): Promise<FallaDelControl | null> {
+  let consultado: ArchivoConsultado | null;
+  try {
+    consultado = await almacen.consultar(guardada.clave);
+  } catch (error) {
+    const codigo = codigoDelErrorDelAlmacen(error);
+    return { motivo: "error-del-almacen", codigo, detalle: { codigo, error: detalleDelError(error) } };
+  }
+  if (consultado === null) return { motivo: "archivo-ausente", codigo: null, detalle: {} };
+  if (consultado.version !== guardada.version) {
+    const detalle = { registrada: guardada.version, encontrada: consultado.version };
+    return { motivo: "otra-version", codigo: null, detalle };
+  }
+  const { modoBloqueo: modo, bloqueadoHasta } = consultado;
+  if (modo === "COMPLIANCE") return null;
+  const retencion = { modo, bloqueadoHasta: bloqueadoHasta?.toISOString() ?? null };
+  return { motivo: "sin-retencion-compliance", codigo: null, detalle: { retencion } };
+}
 
 /**
  * Comprueba que el almacén de este proceso es el de las fotos: la `guardada` con el último intento más reciente tiene
- * que pasar `comprobarLaGuardada`. Va en toda corrida, aunque no haya pendientes: una configuración equivocada se ve
+ * que pasar `revisarLaGuardada`. Va en toda corrida, aunque no haya pendientes: una configuración equivocada se ve
  * antes de que haya una foto que marcar. Una sola foto y no varias: si le falta el archivo, es una evidencia perdida y
  * alguien tiene que mirarla.
  *
  * Devuelve la comprobada, o `null` si no hay ninguna `guardada` con archivo (las de antes de T1-135 eran solo
- * metadatos). Si la foto no confirma el almacén, o el almacén da error, lo deja en el log y lanza `AlmacenSinComprobar`.
+ * metadatos). Si la foto no confirma el almacén, o el almacén da error, lo deja en el log y lanza `AlmacenSinComprobar`:
+ * la corrida no marca ni asienta ninguna.
  */
 export async function comprobarElAlmacen(corrida: ComprobacionDeLaCorrida): Promise<FotoGuardada | null> {
   const { db, almacen, log, origen = FOTOS, textos = TEXTOS_DE_LAS_FOTOS } = corrida;
   const guardada = await ultimaDe(db, origen);
   if (!guardada) return null;
-  await comprobarLaGuardada({ almacen, guardada, aviso: avisoDeLaCorrida(textos), textos, ...(log ? { log } : {}) });
-  return guardada;
+  const falla = await revisarLaGuardada(almacen, guardada);
+  if (!falla) return guardada;
+  const { motivo, codigo, detalle } = falla;
+  const { id, clave } = guardada;
+  const perdida = motivo === "archivo-ausente";
+  alLogDeError(
+    log,
+    {
+      control: "mas-reciente",
+      motivo,
+      [textos.campo]: id,
+      clave,
+      ...detalle,
+      ...(perdida ? { evidenciaPerdida: true } : {}),
+    },
+    `${textos.laGuardada} más reciente ${
+      perdida
+        ? "ya no está en el almacén de este proceso: es una pérdida de evidencia, salvo que el almacén sea otro"
+        : "no se pudo comprobar en el almacén"
+    }. La corrida no marca ni asienta ${textos.ninguna}. Revisá que las ARCHIVOS_* del worker sean las de la API`,
+  );
+  throw new AlmacenSinComprobar(motivo, id, codigo, textos);
 }
 
 /**
- * Comprueba la guardada más cercana a cada una que la corrida va a dar por perdida (`controlesDe`): las sospechosas que
- * no frenó ningún tope. No vuelve a consultar `ultima`, que ya pasó (T1-400). Lanza `AlmacenSinComprobar` con la primera
- * que falle. `false` si la corrida se abortó antes de terminar.
+ * Comprueba la guardada más cercana a cada una de esas pendientes (`controlesDe`), también a las que están en el almacén:
+ * si su contenido es otro, tampoco se marcan sin un control. No vuelve a consultar `ultima`, que ya pasó (T1-400). Una
+ * que falla no corta la corrida (revisión de la PR #441; contrato 6.3.5: una foto sana de otra línea puede encontrar
+ * cerrado su informe): traba a sus pendientes y va al log de error con ellas. Si además ya no está en el almacén, eso
+ * solo es una pérdida de evidencia y va en su propio renglón. `null` si la corrida se abortó antes de terminar.
  */
 export async function comprobarLosControles(
   corrida: ComprobacionDeLaCorrida,
   ultima: FotoGuardada,
-  { sospechosas, protegidas }: LoteMirado,
-): Promise<boolean> {
+  ids: readonly string[],
+): Promise<ControlesDeLaCorrida | null> {
   const { db, almacen, log, senal, origen = FOTOS, textos = TEXTOS_DE_LAS_FOTOS } = corrida;
-  const perdidas = [...sospechosas].filter((id) => !protegidas.has(id));
-  for (const guardada of await controlesDe(db, origen, ultima, perdidas)) {
+  const { campo, laGuardada } = textos;
+  const fallidos: ControlFallido[] = [];
+  for (const guardada of await controlesDe(db, origen, ultima, ids)) {
     if (guardada.ultimaGuardada) continue;
-    if (senal?.aborted) return false;
-    await comprobarLaGuardada({ almacen, guardada, aviso: avisoDeLaCorrida(textos), textos, ...(log ? { log } : {}) });
+    if (senal?.aborted) return null;
+    const falla = await revisarLaGuardada(almacen, guardada);
+    if (!falla) continue;
+    const { id, clave, fotos: pendientes } = guardada;
+    const { motivo, codigo, detalle } = falla;
+    if (motivo === "archivo-ausente") {
+      alLogDeError(
+        log,
+        { motivo, [campo]: id, clave, evidenciaPerdida: true },
+        `${laGuardada} ya no está en el almacén de este proceso: es una pérdida de evidencia, salvo que haya quedado en otro almacén`,
+      );
+    }
+    alLogDeError(
+      log,
+      { control: "cercano", motivo, [campo]: id, clave, ...detalle, pendientes },
+      `${laGuardada} que sirve de control a esas pendientes no se pudo comprobar en el almacén: no se dan por perdidas ni se marcan, solo se asientan si están bien; las demás se concilian`,
+    );
+    fallidos.push({ id, motivo, codigo, pendientes });
   }
-  return !senal?.aborted;
+  if (senal?.aborted) return null;
+  return { fallidos, trabadas: new Set(fallidos.flatMap((c) => c.pendientes)) };
 }
 
 /**
- * Exige que una `guardada` esté en su clave, con la versión registrada y en modo COMPLIANCE. No le exige el plazo
- * configurado (T1-400): si se sube `ARCHIVOS_RETENCION_DIAS`, las de antes no lo cumplen y siguen probando que el almacén
- * es el correcto. Si no, o si el almacén da error, deja `aviso` en el log con el motivo y lanza `AlmacenSinComprobar`.
- * La usan las dos conciliaciones y el cierre manual (T1-398).
+ * Exige que una `guardada` pase `revisarLaGuardada`. Si no, deja `aviso` en el log con el motivo y lanza
+ * `AlmacenSinComprobar`. La usa el cierre manual (T1-398), que no cierra ninguna si falla un control.
  */
 export async function comprobarLaGuardada({
   almacen,
   guardada,
   aviso,
   log,
-  textos = TEXTOS_DE_LAS_FOTOS,
 }: {
   almacen: AlmacenConConsulta;
   guardada: FotoGuardada;
   aviso: string;
   log?: LogDeLaConciliacion;
-  textos?: Textos;
 }): Promise<void> {
+  const falla = await revisarLaGuardada(almacen, guardada);
+  if (!falla) return;
   const { id, clave } = guardada;
-  const falla = (motivo: MotivoSinComprobar, detalle: object, codigo: string | null = null) => {
-    alLogDeError(log, { motivo, [textos.campo]: id, clave, ...detalle }, aviso);
-    return new AlmacenSinComprobar(motivo, id, codigo, textos);
-  };
-  let consultado: ArchivoConsultado | null;
-  try {
-    consultado = await almacen.consultar(clave);
-  } catch (error) {
-    const codigo = codigoDelErrorDelAlmacen(error);
-    throw falla("error-del-almacen", { codigo, error: detalleDelError(error) }, codigo);
-  }
-  if (consultado === null) throw falla("archivo-ausente", {});
-  if (consultado.version !== guardada.version) {
-    throw falla("otra-version", { registrada: guardada.version, encontrada: consultado.version });
-  }
-  const { modoBloqueo: modo, bloqueadoHasta } = consultado;
-  if (modo !== "COMPLIANCE") {
-    const retencion = { modo, bloqueadoHasta: bloqueadoHasta?.toISOString() ?? null };
-    throw falla("sin-retencion-compliance", { retencion });
-  }
+  alLogDeError(log, { motivo: falla.motivo, fotoId: id, clave, ...falla.detalle }, aviso);
+  throw new AlmacenSinComprobar(falla.motivo, id, falla.codigo);
 }
 
 /**

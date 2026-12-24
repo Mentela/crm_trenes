@@ -50,10 +50,11 @@
 //      línea, el máximo por línea y el lote entero. Superado alguno, la corrida lanza `FallaSistemicaDelAlmacen` al
 //      terminar. Las `fallida` que se vuelven a mirar no cuentan: si siguen sin estar no se marcan de nuevo, y contarlas
 //      frenaría su línea 30 días.
-//   3. Por cada ausente o sin retención que no frenó un tope, el `asentada` más cercano pasa el mismo control que el más
-//      reciente.
-// Si falla un control (1 o 3), la corrida no marca ninguna intención, tampoco las que están, y lanza
-// `AlmacenSinComprobar`.
+//   3. Por cada pendiente del lote, el `asentada` más cercano pasa el mismo control que el más reciente.
+// Si falla el más reciente (1), la corrida no marca ni asienta ninguna y lanza `AlmacenSinComprobar`. Si falla uno cercano
+// (3), solo traba a sus pendientes: se asientan si están bien, pero no reciben ninguna otra marca (tampoco `huerfana`), y
+// una posible manipulación se alerta igual en cada corrida. Las demás se concilian y la corrida lanza al terminar
+// `ControlesCercanosSinComprobar` (revisión de la PR #441). Las `fallida` que se vuelven a mirar no tienen control.
 //
 // Cada intención va en su propia transacción, que la vuelve a elegir por id y la bloquea en la misma consulta (`for
 // update skip locked`): no pisa una carga en curso (que la bloquea al asentarla) ni otra corrida. La marca, la auditoría
@@ -70,11 +71,13 @@ import { type DatosPdfDelActaConciliado, EVENTOS_DE_BIENES } from "../contratos.
 import type { EstadoDeIntencionDePdf, TablasDeBienes, TipoDePdfDelActa } from "../db/esquema.ts";
 import {
   type ComprobacionDeLaCorrida,
+  ControlesCercanosSinComprobar,
   comprobarElAlmacen,
   comprobarLosControles,
   FallaSistemicaDelAlmacen,
   type LoteMirado,
   mirarElLote,
+  SIN_CONTROLES,
   superoAlgunTope,
 } from "./comprobacionDelAlmacen.ts";
 import type { Db, Trx } from "./comun.ts";
@@ -182,6 +185,8 @@ type Corrida = DependenciasDeLaConciliacionDePdfs & {
   almacenComprobado: boolean;
   /** Lo que se vio al mirar el lote: solo se marcan `fallida` las que ya faltaban. */
   mirado: LoteMirado;
+  /** Las pendientes con su control más cercano fallido: solo se pueden marcar `asentada`. */
+  trabadas: ReadonlySet<string>;
 };
 
 type Examinada = {
@@ -376,14 +381,17 @@ const ACCIONES: Record<Marca, string> = {
 /**
  * La marca, su auditoría con lo que se encontró y su evento (outbox, ADR 0003). Con SQL porque el tipo de la columna en
  * `db/esquema.ts` todavía no nombra los estados de T1-299; la base acota el cambio (trigger `intencion_de_pdf_se_concilia`, 0014).
+ * Devuelve cómo quedó: una trabada solo puede quedar `asentada`; con cualquier otra marca no escribe nada y sigue
+ * `pendiente` (T1-400).
  */
 async function marcar(
   trx: Trx,
-  { ahora }: Corrida,
+  { ahora, trabadas }: Corrida,
   intencion: Examinada,
   estado: Marca,
   detalle: Record<string, unknown>,
-): Promise<void> {
+): Promise<EstadoDeLaConciliacionDePdf> {
+  if (estado !== "asentada" && trabadas.has(intencion.id)) return "pendiente";
   await sql`update bienes.intenciones_de_pdf_del_acta set estado = ${estado}
              where id = ${intencion.id} and estado = ${intencion.estado}`.execute(trx);
   await auditar<TablasDeBienes>(trx, {
@@ -413,6 +421,7 @@ async function marcar(
       autor: ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA,
     } satisfies DatosPdfDelActaConciliado,
   });
+  return estado;
 }
 
 /** Una alerta de manipulación del almacén: nivel `error` (o `warn` si el log no lo tiene), nunca con el contenido. */
@@ -534,7 +543,7 @@ async function conciliarUna(
         tamano: hallazgo.tamano,
         huellaDelMetadato: hallazgo.huellaDelMetadato,
       };
-      await marcar(trx, deps, intencion, "huella-distinta", {
+      const estado = await marcar(trx, deps, intencion, "huella-distinta", {
         motivo: "tamano-distinto",
         tamanoDeLaIntencion: intencion.tamano,
         encontrado,
@@ -550,7 +559,7 @@ async function conciliarUna(
         },
         "El PDF del acta en el almacén no tiene el tamaño de su intención: posible manipulación del almacén",
       );
-      return "huella-distinta";
+      return estado;
     }
     case "ausente":
       // Una fallida que sigue sin estar no deja rastro: ni auditoría ni log (revisión de la PR #309).
@@ -564,11 +573,10 @@ async function conciliarUna(
         );
         return sinCambios;
       }
-      await marcar(trx, deps, intencion, "fallida", { motivo: "archivo-ausente" });
-      return "fallida";
+      return marcar(trx, deps, intencion, "fallida", { motivo: "archivo-ausente" });
     case "borrada": {
       const retenida = { version: hallazgo.version, huella: hallazgo.huella };
-      await marcar(trx, deps, intencion, "borrada-con-retencion", {
+      const estado = await marcar(trx, deps, intencion, "borrada-con-retencion", {
         retenida,
         marcaDeBorrado: hallazgo.marcaDeBorrado,
       });
@@ -577,7 +585,7 @@ async function conciliarUna(
         { intencionId: intencion.id, clave: intencion.clave, versionRetenida: hallazgo.version, ...retenida },
         "El PDF del acta tiene una marca de borrado encima de su versión retenida: posible manipulación del almacén",
       );
-      return "borrada-con-retencion";
+      return estado;
     }
     case "esta": {
       const encontrado = {
@@ -586,7 +594,7 @@ async function conciliarUna(
         huellaDelMetadato: hallazgo.huellaDelMetadato,
       };
       if (hallazgo.huella !== intencion.huella) {
-        await marcar(trx, deps, intencion, "huella-distinta", { encontrado });
+        const estado = await marcar(trx, deps, intencion, "huella-distinta", { encontrado });
         alertar(
           deps.log,
           {
@@ -598,15 +606,16 @@ async function conciliarUna(
           },
           "El PDF del acta en el almacén no tiene la huella de su intención: posible manipulación del almacén",
         );
-        return "huella-distinta";
+        return estado;
       }
       if (hallazgo.historial.length > 0) {
         // T1-354: la clave se escribió más de una vez (`subir` escribe una sola). Con una marca de borrado en el medio,
         // alguien borró el PDF y lo volvió a subir, aunque sean los mismos bytes.
         const conMarca = hallazgo.historial.some((v) => v.marcaDeBorrado);
-        const estado = conMarca ? "borrada-con-retencion" : "huella-distinta";
+        const marca = conMarca ? "borrada-con-retencion" : "huella-distinta";
         const motivo = conMarca ? "re-subida-despues-de-un-borrado" : "otras-versiones-en-la-clave";
-        await marcar(trx, deps, intencion, estado, { motivo, encontrado, historial: hallazgo.historial });
+        const detalle = { motivo, encontrado, historial: hallazgo.historial };
+        const estado = await marcar(trx, deps, intencion, marca, detalle);
         alertar(
           deps.log,
           {
@@ -624,7 +633,7 @@ async function conciliarUna(
       if (documento && (documento.id !== intencion.documentoId || documento.version !== hallazgo.version)) {
         // T1-354: la fila que nombra la clave registró otra versión (u otro documento): lo vigente no es lo registrado.
         const registrado = { documentoId: documento.id, version: documento.version };
-        await marcar(trx, deps, intencion, "huella-distinta", {
+        const estado = await marcar(trx, deps, intencion, "huella-distinta", {
           motivo: "no-es-la-version-registrada",
           registrado,
           encontrado,
@@ -634,18 +643,16 @@ async function conciliarUna(
           { intencionId: intencion.id, clave: intencion.clave, version: hallazgo.version, registrado },
           "El PDF del acta en el almacén no es la versión que registró el acta o la comunicación: posible manipulación del almacén",
         );
-        return "huella-distinta";
+        return estado;
       }
       if (documento) {
-        await marcar(trx, deps, intencion, "asentada", { documentoId: documento.id, encontrado });
-        return "asentada";
+        return marcar(trx, deps, intencion, "asentada", { documentoId: documento.id, encontrado });
       }
       // ADR 0002: el archivo queda en el almacén; la marca y la auditoría lo dejan a la vista.
-      await marcar(trx, deps, intencion, "huerfana", {
+      return marcar(trx, deps, intencion, "huerfana", {
         motivo: hallazgo.huellaDelMetadato === null ? "archivo-sin-huella" : "sin-fila-que-lo-nombre",
         encontrado,
       });
-      return "huerfana";
     }
   }
 }
@@ -704,8 +711,11 @@ export async function conciliarPdfsDelActa(
     TEXTOS_DE_LOS_PDF,
   );
   if (mirado === null) return resultado;
-  if (ultimo && !(await comprobarLosControles(comprobacion, ultimo, mirado))) return resultado;
-  const corrida: Corrida = { ...deps, ahora, almacenComprobado: ultimo !== null, mirado };
+  const idsPendientes = pendientes.map((i) => i.id);
+  const controles = ultimo ? await comprobarLosControles(comprobacion, ultimo, idsPendientes) : SIN_CONTROLES;
+  if (controles === null) return resultado;
+  const { fallidos, trabadas } = controles;
+  const corrida: Corrida = { ...deps, ahora, almacenComprobado: ultimo !== null, mirado, trabadas };
   /** Las fallidas de una línea que superó su tope tampoco se tocan. */
   const lineaFrenada = (i: Examinada) =>
     mirado.lineas.some((l) => l.superaElTope && l.linea === i.linea && l.empresaId === i.empresaId);
@@ -733,6 +743,10 @@ export async function conciliarPdfsDelActa(
   }
   if (superoAlgunTope(mirado)) {
     throw new FallaSistemicaDelAlmacen(mirado, errores.primeros, errores.total, resultado, TEXTOS_DE_LOS_PDF);
+  }
+  if (fallidos[0]) {
+    const { primeros, total } = errores;
+    throw new ControlesCercanosSinComprobar(fallidos[0], fallidos, primeros, total, resultado, TEXTOS_DE_LOS_PDF);
   }
   if (errores.total > 0) {
     throw new ConciliacionConErrores(errores.primeros, errores.total, resultado, TEXTOS_DE_LOS_PDF);
