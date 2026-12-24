@@ -11,6 +11,11 @@ export type DependenciasDeStc = {
   db: Db;
   /** Fin de la concesión (`AAAA-MM-DD`), de la configuración de la app: de él sale `conservar_hasta`. */
   concesion: { finDeConcesion: string };
+  /**
+   * La TdP vigente (`AAAA-MM-DD`), de la configuración de la app: un aviso de falta de sistema emitido con otra TdP ya
+   * no cuenta como sin resolver. Sin ella, la de cada aviso.
+   */
+  tomaDePosesion?: string;
   /** Hora actual (`relojDelSistema` si no se pasa): fija en los tests. */
   reloj?: Reloj;
 };

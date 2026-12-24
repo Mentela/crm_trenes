@@ -447,11 +447,26 @@ describe("listado de los avisos de la empresa", () => {
     ]);
   });
 
-  it("un cursor inventado da 422 y un límite fuera de rango, 400", async () => {
+  it("REQ-STC-002: si la TdP se posterga, los avisos de la anterior dejan de estar sin resolver y mandan los de la nueva", async () => {
+    await crear(simulador("urquiza"));
+    await avisar("2027-01-29", { ...CON_TDP, lineas: ["urquiza"] });
+    const estados = async (hoy: string) => (await listar(hoy)).avisos.map((a) => [a.avisadoEl, a.sinResolver]);
+    entorno.dependencias.tomaDePosesion = CON_TDP.tomaDePosesion;
+    expect(await estados("2027-03-20")).toEqual([["2027-01-29", true]]);
+    entorno.dependencias.tomaDePosesion = "2027-06-01";
+    expect(await estados("2027-03-20")).toEqual([["2027-01-29", false]]);
+    await avisar("2027-05-03", { ...CON_TDP, lineas: ["urquiza"], tomaDePosesion: "2027-06-01" });
+    expect(await estados("2027-05-03")).toEqual([
+      ["2027-05-03", true],
+      ["2027-01-29", false],
+    ]);
+  });
+
+  it("un cursor inventado y un límite fuera de rango dan 400", async () => {
     const inventado = Buffer.from("1|2028-02-30|avs_x").toString("base64url");
     for (const cursor of ["cualquiera", inventado, "", "%00"]) {
       const respuesta = await pedir(USUARIOS.concesionario, "GET", `${AVISOS}?despuesDe=${cursor}`);
-      expect(respuesta.statusCode, cursor).toBe(422);
+      expect(respuesta.statusCode, cursor).toBe(400);
       expect(respuesta.json()).toMatchObject({ codigo: "cursor-invalido" });
     }
     expect((await pedir(USUARIOS.concesionario, "GET", `${AVISOS}?limite=201`)).statusCode).toBe(400);
@@ -461,6 +476,6 @@ describe("listado de los avisos de la empresa", () => {
     const documento = entorno.app.swagger() as unknown as {
       paths: Record<string, Record<string, { responses: object }>>;
     };
-    expect(Object.keys(documento.paths[AVISOS]?.get?.responses ?? {})).toEqual(["200", "400", "401", "403", "422"]);
+    expect(Object.keys(documento.paths[AVISOS]?.get?.responses ?? {})).toEqual(["200", "400", "401", "403"]);
   });
 });

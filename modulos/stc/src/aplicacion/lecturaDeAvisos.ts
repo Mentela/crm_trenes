@@ -42,7 +42,7 @@ type Cursor = { sinResolver: boolean; dia: string; id: string };
 const armarCursor = ({ sinResolver, dia, id }: Cursor) =>
   Buffer.from(`${sinResolver ? 1 : 0}|${dia}|${id}`).toString("base64url");
 
-/** El `siguiente` de una página anterior; cualquier otra cosa, 422. */
+/** El `siguiente` de una página anterior; cualquier otra cosa, 400. */
 function leerCursor(texto: string): Cursor {
   const [estado = "", dia = "", id = ""] = Buffer.from(texto, "base64url").toString("utf8").split("|");
   const cursor = { sinResolver: estado === "1", dia, id };
@@ -55,7 +55,7 @@ function leerCursor(texto: string): Cursor {
   throw new ErrorDeDominio({
     codigo: "cursor-invalido",
     titulo: "Cursor inválido",
-    estado: 422,
+    estado: 400,
     errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior" }],
   });
 }
@@ -78,6 +78,8 @@ async function pendientesDe(deps: DependenciasDeStc, empresa: string, hoy: strin
     .execute();
   const sinSistema = plazos.flatMap(({ linea, vence_el: venceEl }) => {
     const tomaDePosesion = diaSiguiente(venceEl);
+    // La TdP cambió: el plazo de ese aviso ya no corre, y la tarea vuelve a avisar con la vigente si hace falta.
+    if (deps.tomaDePosesion !== undefined && deps.tomaDePosesion !== tomaDePosesion) return [];
     const configuraciones = grupos.find((g) => g.linea === linea)?.configuraciones ?? [];
     const desde = sinSistemaDesde(configuraciones, linea, hoy < tomaDePosesion ? tomaDePosesion : hoy);
     return desde ? [{ linea, venceEl, desde }] : [];

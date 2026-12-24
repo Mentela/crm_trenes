@@ -42,7 +42,9 @@ Hoy el reloj avisa una licencia o un contrato a 90 y 30 días de vencer y despu�
 - **Conservación:** el aviso de una línea sin ningún sistema queda con `conservar_hasta` nulo, porque la fecha sale del sistema cargado. La base no deja borrar ningún aviso.
 - **Sin cumplir o sin cubrir:** una línea cuyo único instrumento todavía no empezó (`instrumento-no-vigente`) responde 503 desde la TdP y no avisa: el criterio no la nombra. Los puentes y asuetos de cada año no están cargados en el calendario: esos días avisa igual.
 - **Asserts cambiados en tests existentes:** `licencia.test.ts` (la licencia vencida ahora exige el aviso), `plugin.test.ts` (la lista de rutas suma la nueva) y `migraciones.test.ts` (la lista de tablas con índice por empresa y línea suma `avisos_de_linea`). En `licencia.test.ts` y `arranque.test.ts` cambiaron además tres títulos, sin tocar sus asserts.
-- **Revisión:** la sesión no tenía herramienta para lanzar subagentes, así que no hubo revisión independiente; el diff lo repasó el mismo agente que lo escribió. Los tests se escribieron junto con el código, no antes.
+- **TdP postergada:** los avisos emitidos con la TdP anterior quedan resueltos si la lectura conoce la vigente (`tomaDePosesion` en las dependencias del módulo). **`apps/api` todavía no se la pasa:** hasta que lo haga, un aviso de la TdP anterior puede figurar vencido. Va en una tarea de `apps/api`, antes de T1-390.
+- Un cursor mal formado responde 400 `cursor-invalido`, como se unifica en T1-394.
+- **Revisión:** la hicieron dos revisores en contexto limpio (código y seguridad), sin hallazgos críticos ni altos. Encontraron lo de la TdP postergada. Los tests se escribieron junto con el código, no antes.
 
 ## Para la revisión final
 

@@ -124,10 +124,9 @@ export const filtroDeAvisos = {
 } as const;
 
 export const erroresDeAvisos = {
-  400: problema("Entrada mal formada"),
+  400: problema("Entrada mal formada, o `cursor-invalido` si `despuesDe` no es el `siguiente` de una página anterior"),
   401: problema("Sin token o token inválido"),
   403: problema("Solo el concesionario ve los avisos"),
-  422: problema("`despuesDe` no es el `siguiente` de una página anterior"),
 } as const;
 
 export const nuevoSistema = {
