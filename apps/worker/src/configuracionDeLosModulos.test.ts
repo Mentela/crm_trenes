@@ -75,6 +75,13 @@ describe("configuración de los módulos que registra el worker", () => {
     ]);
   });
 
+  it.each(["20", "51"])("REQ-BIE-006: con un tamaño máximo de archivo de %s MB no arranca, y dice por qué", (mb) => {
+    expect(() => leerConfiguracionDeLosModulos({ ARCHIVOS_TAMANO_MAXIMO_MB: mb })).toThrow(
+      /ARCHIVOS_TAMANO_MAXIMO_MB: por ahora tiene que ser 50/,
+    );
+    expect(() => leerConfiguracionDeLosModulos({ ARCHIVOS_TAMANO_MAXIMO_MB: "50" })).not.toThrow();
+  });
+
   it("en producción, la concesión es obligatoria y nombra todas las variables juntas", () => {
     expect(errorDe({ NODE_ENV: "production" }).problemas).toEqual([
       "CONCESION_EMPRESA: obligatoria en producción",

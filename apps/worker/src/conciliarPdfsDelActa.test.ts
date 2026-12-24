@@ -113,6 +113,10 @@ async function trabajos() {
 }
 
 async function iniciarWorker() {
+  const compuestos = componerModulos({ configuracion: leerConfiguracionDeLosModulos({}), almacen });
+  // El cron real es de una vez por hora: si el test cayera en ese minuto, sumaría una corrida. Se lo aleja media hora.
+  const cron = `${(new Date().getMinutes() + 30) % 60} * * * *`;
+  const tareas = compuestos.tareas.map((t) => (t.nombre === CONCILIAR_PDFS_DEL_ACTA ? { ...t, cron } : t));
   worker = crearWorker({
     configuracion: {
       produccion: true,
@@ -123,7 +127,8 @@ async function iniciarWorker() {
       apagadoMaxMs: 10_000,
       nivelDeLog: "error",
     },
-    ...componerModulos({ configuracion: leerConfiguracionDeLosModulos({}), almacen }),
+    ...compuestos,
+    tareas,
     log: pino({ level: "error" }, { write: (linea: string) => void alertas.push(JSON.parse(linea)) }),
   });
   await worker.iniciar();

@@ -78,6 +78,12 @@ function fechaValida(texto: string): boolean {
 
 const vacia = (valor: string | undefined) => valor === undefined || valor === "";
 
+/**
+ * El tope con que la conciliación de los PDF del acta lee cada archivo (T1-218): `@crm/bienes/worker` todavía no lo
+ * recibe y usa 50 MiB fijos. Con otro valor en la API, un PDF legítimo quedaría marcado `huella-distinta`, que es final.
+ */
+const TAMANO_MAXIMO_DE_LA_CONCILIACION_MB = 50;
+
 /** La fecha civil `dias` días antes de `fecha` (las dos `AAAA-MM-DD`). */
 function diasAntes(fecha: string, dias: number): string {
   const [anio, mes, dia] = fecha.split("-").map(Number) as [number, number, number];
@@ -161,6 +167,12 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
   }
 
   const archivos = leerArchivos(entorno, produccion, problemas);
+  if (archivos && archivos.tamanoMaximo !== TAMANO_MAXIMO_DE_LA_CONCILIACION_MB * 1024 * 1024) {
+    problemas.push(
+      `ARCHIVOS_TAMANO_MAXIMO_MB: por ahora tiene que ser ${TAMANO_MAXIMO_DE_LA_CONCILIACION_MB}, acá y en la API; ` +
+        "la conciliación de los PDF del acta (bienes) usa ese tope fijo y con otro marcaría por error un PDF válido",
+    );
+  }
 
   if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !firmaDelContrato || !archivos) {
     throw new ErrorDeConfiguracion(problemas);
