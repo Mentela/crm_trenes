@@ -7,8 +7,9 @@
 // informe y cada posición junto a su texto original, audita y publica
 // `red-ferroviaria.coordenadas-del-anexo-2-importadas`.
 //
-// Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del anexo es una sola por línea, página y fila;
-// volver a importar el mismo archivo no carga nada nuevo y da el mismo informe.
+// Contrato 5.2.7: nada se corrige en silencio: la fila cargada por un nombre anterior sale observada
+// (`nombre-anterior`). Idempotencia: una fila del anexo es una sola por línea, página y fila; volver a importar el mismo
+// archivo no carga nada nuevo y da el mismo informe.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
@@ -99,6 +100,7 @@ export async function importarCoordenadasDelAnexo2<E>(
     const rechazar = (f: FilaDelAnexo2, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
     const nuevas = new Map<number, string>();
+    const porNombreAnterior = new Map<number, string>();
     const nombradas = new Set(analizado.filas.map((f) => `${f.ramal}/${nombreComparable(f.nombre)}`));
     for (const f of analizado.filas) {
       const lineaDelRamal = lineaDeRamal.get(f.ramal);
@@ -123,6 +125,9 @@ export async function importarCoordenadasDelAnexo2<E>(
             `La fila ${f.origen.fila} de la página ${f.origen.pagina} ya está cargada (importación ` +
               `${cargada.importacion_id}) con otros datos`,
           );
+        } else if (cargada.nombre_anterior !== null) {
+          // Repetir el archivo da el mismo informe (REQ-RED-004), también si la estación se volvió a corregir.
+          porNombreAnterior.set(f.lineaDelArchivo, cargada.nombre_anterior);
         }
         continue;
       }
@@ -173,9 +178,16 @@ export async function importarCoordenadasDelAnexo2<E>(
         continue;
       }
       nuevas.set(f.lineaDelArchivo, estacion.id);
+      if (conEseNombre.length === 0) {
+        porNombreAnterior.set(
+          f.lineaDelArchivo,
+          `«${f.nombre}» es un nombre anterior de la estación ${estacion.id}, que ahora se llama «${estacion.nombre}»: ` +
+            "la posición se cargó en ella. Revisá que la fila no sea de otra estación todavía sin cargar",
+        );
+      }
     }
 
-    const { filas, informe } = cerrarInformeDelAnexo2(analizado, posteriores);
+    const { filas, informe } = cerrarInformeDelAnexo2(analizado, posteriores, porNombreAnterior);
     const importacion = await sql<{ id: string }>`
       insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
       values (${linea}, 'anexo-2', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,
@@ -227,17 +239,23 @@ export async function importarCoordenadasDelAnexo2<E>(
   });
 }
 
+type FilaCargada = { importacion_id: string; nombre_anterior: string | null };
+
+/** Las filas ya cargadas de la línea, con lo que observó su importación si las reconoció por un nombre anterior. */
 async function filasYaCargadas(
   trx: Transaction<Tablas>,
   linea: string,
-): Promise<Map<string, { datos: string; importacion_id: string }>> {
-  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
-    select pagina, fila, datos, importacion_id::text as importacion_id
-      from red_ferroviaria.coordenadas_de_puntos
-     where linea = ${linea}`.execute(trx);
-  return new Map(
-    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
-  );
+): Promise<Map<string, FilaCargada & { datos: string }>> {
+  const { rows } = await sql<FilaCargada & { pagina: number; fila: number; datos: unknown }>`
+    select c.pagina, c.fila, c.datos, c.importacion_id::text as importacion_id,
+           (select e->>'detalle' from jsonb_array_elements(i.informe->'entradas') e
+             where e->>'motivo' = 'nombre-anterior'
+               and e->'pagina' = to_jsonb(c.pagina) and e->'fila' = to_jsonb(c.fila)
+             limit 1) as nombre_anterior
+      from red_ferroviaria.coordenadas_de_puntos c
+      join red_ferroviaria.importaciones i on i.id = c.importacion_id
+     where c.linea = ${linea}`.execute(trx);
+  return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, { ...f, datos: canonico(f.datos) }]));
 }
 
 /** Las estaciones de esos ramales que ya tienen posición, con la página y la fila de la que sale. */

@@ -1,12 +1,19 @@
 // Esquemas JSON de las rutas que escriben en la red (T1-379): la forma de la entrada (400) y lo que publica el OpenAPI.
 // Las reglas del pliego las aplica el dominio (422). El `motivo` no va como obligatorio en el esquema a propósito: si
 // falta responde 422 `motivo-obligatorio`, con lo que tiene que hacer quien corrige, y no un 400 genérico.
+import AjvCompiler from "@fastify/ajv-compiler";
 import { TIPOS_DE_LIMITE } from "../contratos.ts";
 import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
 import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
+
+/**
+ * Valida el cuerpo de las rutas que escriben sin convertir tipos. Por omisión Fastify convierte: un `km: null` se
+ * guardaría como 0 y un `zonaUrbana: null` como «no», con motivo y auditoría, en el inventario de la concesión.
+ */
+export const validarSinConvertirTipos = AjvCompiler()({}, { customOptions: { coerceTypes: false } });
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -20,7 +27,8 @@ export const erroresDeEscritura = {
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
-const id = { type: "string", pattern: "^\\d{1,18}$" } as const;
+// Sin ceros adelante: «003» es el tramo 3, y su historia no puede quedar en `tramo/003` (REQ-RED-033).
+const id = { type: "string", pattern: "^[1-9]\\d{0,17}$" } as const;
 const fecha = { type: "string", pattern: "^(19|20|21)\\d{2}-\\d{2}-\\d{2}$", description: "AAAA-MM-DD" } as const;
 const texto = (maxLength: number, description?: string) =>
   ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) }) as const;

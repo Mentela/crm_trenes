@@ -26,7 +26,8 @@ let e: Entorno;
 let federal: string;
 let patio: string;
 let posadas: string;
-let tramoDeUc: string;
+let tramoDeU2: string;
+let tramoAlLimite: string;
 let ruta14: string;
 let sinNombre: string;
 
@@ -62,7 +63,8 @@ beforeAll(async () => {
   ruta14 = pasos.find((p) => p.km === 240.5)?.pasoANivelId as string;
   sinNombre = pasos.find((p) => p.km === 241.5)?.pasoANivelId as string;
   const { tramos } = await e.leer("/red/tramos?fecha=2026-02-01&linea=urquiza");
-  tramoDeUc = tramos.find((t: { ramal: string }) => t.ramal === "u2").tramoId;
+  tramoDeU2 = tramos.find((t: { ramal: string }) => t.ramal === "u2").tramoId;
+  tramoAlLimite = tramos.find((t: { kmHasta: number }) => t.kmHasta === 598.199).tramoId;
 });
 afterAll(() => e?.cerrar());
 
@@ -72,7 +74,7 @@ const correcciones = (): [ruta: string, cuerpo: object][] => [
   ["km-de-estaciones", { estacionId: federal, km: 352, vigenteDesde: "2026-06-01" }],
   [
     "progresivas",
-    { tramoId: tramoDeUc, kmDesde: 3.36, kmHasta: 22.038, acto: "Nota AC 8/2026", actoFecha: "2026-05-01" },
+    { tramoId: tramoDeU2, kmDesde: 3.36, kmHasta: 22.038, acto: "Nota AC 8/2026", actoFecha: "2026-05-01" },
   ],
   ["pasos-a-nivel", { pasoANivelId: ruta14, proteccion: "barrera-manual", vigenteDesde: "2026-05-01" }],
   ["datos-sin-dato-de-pasos-a-nivel", { pasoANivelId: sinNombre, denominacion: "Calle Rural 3" }],
@@ -132,6 +134,48 @@ describe("lo que vale para toda corrección", () => {
   });
 });
 
+describe("la forma de lo que se corrige", () => {
+  it("REQ-RED-033: un `null`, o un número o un sí/no mandado como texto, responde 400 y no se guarda como 0 ni como «no»", async () => {
+    const antes = await e.asentados();
+    const km = { estacionId: federal, vigenteDesde: "2026-06-01", motivo };
+    for (const valor of [null, "352", true]) {
+      await e.rechazar(400, `${CORRIGE}/km-de-estaciones`, { ...km, km: valor });
+    }
+    const progresivas = { tramoId: tramoDeU2, acto: "Nota AC 8/2026", actoFecha: "2026-05-01", motivo };
+    await e.rechazar(400, `${CORRIGE}/progresivas`, { ...progresivas, kmDesde: null, kmHasta: 18.678 });
+    const paso = { pasoANivelId: ruta14, vigenteDesde: "2026-05-01", motivo };
+    for (const campo of ["zonaUrbana", "senalP1", "senalP3"]) {
+      for (const valor of [null, "true", "false", 0]) {
+        await e.rechazar(400, `${CORRIGE}/pasos-a-nivel`, { ...paso, [campo]: valor });
+      }
+    }
+    expect(await e.asentados()).toEqual(antes);
+    expect((await pasoDe(ruta14, HOY))?.zonaUrbana).toMatchObject({ sinDato: true });
+  });
+
+  it("REQ-RED-033: un id con ceros adelante responde 400: la historia no queda en otro recurso", async () => {
+    const antes = await e.asentados();
+    for (const [ruta, cuerpo] of correcciones().filter(([r]) => r !== "nombres")) {
+      const [campo, id] = Object.entries(cuerpo)[0] as [string, string];
+      await e.rechazar(400, `${CORRIGE}/${ruta}`, { ...cuerpo, [campo]: `00${id}`, motivo });
+    }
+    expect(await e.asentados()).toEqual(antes);
+  });
+
+  it("REQ-RED-033: una corrección no rige desde después de hoy: un año mal escrito bloquearía las siguientes (422)", async () => {
+    const antes = await e.asentados();
+    for (const [ruta, cuerpo] of correcciones().filter(
+      ([r]) => !["nombres", "datos-sin-dato-de-pasos-a-nivel"].includes(r),
+    )) {
+      for (const vigenteDesde of ["2062-06-01", "2026-06-16"]) {
+        const problema = await e.rechazar(422, `${CORRIGE}/${ruta}`, { ...cuerpo, vigenteDesde, motivo });
+        expect(problema.errores, ruta).toMatchObject([{ campo: "vigenteDesde" }]);
+      }
+    }
+    expect(await e.asentados()).toEqual(antes);
+  });
+});
+
 describe("POST /red/correcciones/nombres", () => {
   it("REQ-RED-001: corrige el nombre; el anterior y el motivo quedan en la auditoría y sale el evento", async () => {
     const corregido = await e.escribir(`${CORRIGE}/nombres`, {
@@ -176,7 +220,13 @@ describe("POST /red/correcciones/nombres", () => {
   it("REQ-RED-004: el anexo 2 que imprime el nombre viejo encuentra la estación corregida y no la duplica", async () => {
     // «FEDERRAL» del anexo es la estación que ahora se llama Federal.
     const primera = await e.escribir(`${CARGA}/coordenadas-de-estaciones`, ANEXO_2_DE_URQUIZA);
-    expect(primera).toMatchObject({ nuevos: 2, informe: { filas: { rechazadas: 0 } } });
+    expect(primera).toMatchObject({ nuevos: 2, informe: { filas: { cargadas: 2, observadas: 1, rechazadas: 0 } } });
+    // Se carga, pero el informe lo dice: la fila podría ser de otra estación todavía sin cargar.
+    expect(primera.informe.entradas).toMatchObject([
+      { fila: 2, estado: "observada", motivo: "nombre-anterior", texto: expect.stringContaining("FEDERRAL") },
+    ]);
+    expect(primera.informe.entradas[0].detalle).toMatch(/«FEDERRAL».*«Federal»/);
+    expect((await e.ultimoEvento())?.datos).toMatchObject({ filas: { observadas: 1 } });
     // Se corrige otra vez con las coordenadas ya cargadas: reimportar no las pierde ni agrega nada.
     await e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id: federal, nombre: "Federal (ER)", motivo });
     expect(await e.escribir(`${CARGA}/coordenadas-de-estaciones`, ANEXO_2_DE_URQUIZA)).toMatchObject({
@@ -283,7 +333,7 @@ describe("POST /red/correcciones/km-de-estaciones", () => {
 
 describe("POST /red/correcciones/progresivas", () => {
   const cuerpo = () => ({
-    tramoId: tramoDeUc,
+    tramoId: tramoDeU2,
     kmDesde: 3.36,
     kmHasta: 22.038,
     acto: "Nota AC 8/2026",
@@ -296,11 +346,29 @@ describe("POST /red/correcciones/progresivas", () => {
     expect(tramo).toMatchObject({ kmDesde: 3.36, kmHasta: 22.038, vigenteDesde: "2026-05-01" });
     expect(tramo.cambio).toMatchObject({ fundamento: motivo });
     expect(tramo.cambio).not.toHaveProperty("autor");
-    const { versiones } = await e.leer(`/red/tramos/${tramoDeUc}`);
+    const { versiones } = await e.leer(`/red/tramos/${tramoDeU2}`);
     expect(versiones.map((v: { kmDesde: number }) => v.kmDesde)).toEqual([3.35, 3.36]);
     const { tramos } = await e.leer("/red/tramos?fecha=2026-04-30&ramal=u2");
     expect(tramos[0]).toMatchObject({ kmDesde: 3.35, kmHasta: 22.028 });
     await e.rechazar(409, `${CORRIGE}/progresivas`, cuerpo());
+  });
+
+  it("REQ-RED-007: el tramo corrido entero más allá de un límite, con el mismo largo, es un cambio de extensión (422)", async () => {
+    const antes = await e.asentados();
+    // Termina en el límite del km 598,199: pasaría a empezar en él.
+    for (const [kmDesde, kmHasta] of [
+      [598.199, 613.998],
+      [600, 615.799],
+    ]) {
+      const problema = await e.rechazar(422, `${CORRIGE}/progresivas`, {
+        ...cuerpo(),
+        tramoId: tramoAlLimite,
+        kmDesde,
+        kmHasta,
+      });
+      expect(problema.type).toContain("cambio-de-extension");
+    }
+    expect(await e.asentados()).toEqual(antes);
   });
 
   it("REQ-RED-003: otro largo es un cambio de extensión (422)", async () => {

@@ -57,6 +57,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
         url,
         {
           config: { permiso: { accion: "escribir", recurso: "red-ferroviaria.red" } },
+          validatorCompiler: esquemas.validarSinConvertirTipos,
           schema: {
             summary,
             description,
@@ -123,7 +124,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     url: "/red/carga-inicial/coordenadas-de-estaciones",
     summary: "Importa las coordenadas de las estaciones del anexo 2 de una línea (REQ-RED-012)",
     description:
-      "Busca cada estación por ramal y nombre, también por el que tenía antes de una corrección. " +
+      "Busca cada estación por ramal y nombre, también por el que tenía antes de una corrección: esa fila se " +
+      "carga y sale observada en el informe. " +
       `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
@@ -193,8 +195,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     url: "/red/correcciones/progresivas",
     summary: "Corrige las progresivas de un tramo sin cambiarle el largo (REQ-RED-003)",
     description:
-      "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo responde " +
-      `422 \`cambio-de-extension\`. ${CORRECCION}`,
+      "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo, " +
+      `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ${CORRECCION}`,
     body: esquemas.correccionDeProgresivas,
     respuesta: { description: "La versión nueva del tramo", ...tramo },
     ejecutar: corregirProgresivas,

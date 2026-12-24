@@ -19,7 +19,12 @@ import {
   EVENTOS_DE_RED_FERROVIARIA,
   type VersionDeAtributosDePaso,
 } from "../contratos.ts";
-import { exigirMismoLadoDelLimite, exigirMismoLargo } from "../dominio/cargaInicial.ts";
+import {
+  exigirMismoLadoDelLimite,
+  exigirMismoLargo,
+  exigirTramoDelMismoLado,
+  exigirVigenciaHastaHoy,
+} from "../dominio/cargaInicial.ts";
 import { enMetros, normalizarKm } from "../dominio/km.ts";
 import {
   type CambioDeAtributos,
@@ -32,6 +37,7 @@ import { puntoInvalido } from "../dominio/puntos.ts";
 import { cambioInvalido, type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion, ubicarRamal, ubicarTramo } from "./cargaInicial.ts";
+import { limitesDelRamal } from "./cruces.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
   contextoDe,
@@ -43,7 +49,6 @@ import {
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
 import type { TramoPublico } from "./lecturas.ts";
-import { limitesALaFecha } from "./limites.ts";
 import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
 import { leerVersiones } from "./redALaFecha.ts";
@@ -52,11 +57,14 @@ type Trx = Transaction<TablasDeEscritura>;
 type Donde = { linea: string; ramal?: string };
 type ConMotivo = { motivo: string };
 
-/** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar`. */
+const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
+  fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora());
+
+/** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar` y la corrección no es a futuro. */
 async function corregir<T, D extends Donde>(
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  entrada: Partial<ConMotivo>,
+  entrada: { motivo?: string; vigenteDesde?: FechaCivil },
   ubicar: (trx: Trx) => Promise<D>,
   trabajo: (trx: Trx, donde: D, motivo: string) => Promise<T>,
 ): Promise<T> {
@@ -65,7 +73,9 @@ async function corregir<T, D extends Donde>(
   return deps.db.transaction().execute(async (trx) => {
     const donde = await ubicar(trx);
     exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
-    return trabajo(trx, donde, exigirMotivo(entrada.motivo));
+    const motivo = exigirMotivo(entrada.motivo);
+    exigirVigenciaHastaHoy(entrada.vigenteDesde, hoyEnArgentina(deps));
+    return trabajo(trx, donde, motivo);
   });
 }
 
@@ -158,7 +168,7 @@ export const corregirKmDeEstacion = (
       const km = normalizarKm(entrada.km, "km");
       const cambio = validarCambio(
         { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
-        { autor: actor, hoy: fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora()) },
+        { autor: actor, hoy: hoyEnArgentina(deps) },
       );
       const { vigenteDesde } = cambio;
       // Bloqueada hasta el fin: dos correcciones de la misma estación se ordenan y la segunda ve el km de la primera.
@@ -175,7 +185,7 @@ export const corregirKmDeEstacion = (
       if (enMetros(kmAnterior) === enMetros(km)) {
         throw conflicto(`La estación ${estacionId} ya está en el km ${km}`);
       }
-      exigirMismoLadoDelLimite(await limitesALaFecha(trx, { fecha: vigenteDesde, ramal }), { ramal, kmAnterior, km });
+      exigirMismoLadoDelLimite(await limitesDelRamal(trx, ramal), { ramal, kmAnterior, km, vigenteDesde });
       await exigirKmDentroDelPatio(trx, estacionId, km);
 
       await cambiarKmDeEstacion(trx, { estacion: estacionId, km, vigenteDesde });
@@ -211,7 +221,8 @@ export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"
 
 /**
  * Corrige las progresivas de un tramo sin cambiarle el largo, con el acto de la AC que las fija y su fecha (técnico
- * 24.1.3; REQ-RED-003), además del motivo. Otro largo es un cambio de extensión (`cambio-de-extension`, 422).
+ * 24.1.3; REQ-RED-003), además del motivo. Otro largo, o pasar al otro lado de un límite de la concesión, es un cambio
+ * de extensión (`cambio-de-extension`, 422).
  */
 export const corregirProgresivas = (
   deps: DependenciasDeEscritura,
@@ -238,6 +249,10 @@ export const corregirProgresivas = (
         throw conflicto(`El tramo ${entrada.tramoId} ya va del km ${vigente.kmDesde} al ${vigente.kmHasta}`);
       }
       exigirMismoLargo(vigente, corregidas);
+      exigirTramoDelMismoLado(await limitesDelRamal(trx, vigente.ramal), vigente, {
+        ...corregidas,
+        vigenteDesde: entrada.vigenteDesde ?? entrada.actoFecha,
+      });
       const nueva = await cambiarProgresivas(
         trx,
         { ...datos, fundamento: motivo },

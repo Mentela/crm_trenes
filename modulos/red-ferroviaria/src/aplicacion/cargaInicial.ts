@@ -181,10 +181,12 @@ export const cargarEstaciones = (
     async (trx) => {
       const lineas = await lineasDeRamales(trx, [...new Set(entrada.estaciones.map((e) => e.ramal))]);
       const ajena = entrada.estaciones.findIndex((e) => lineas.get(e.ramal) !== entrada.linea);
-      // El alcance de cada ramal va antes que decir si es de la línea.
+      // El alcance de cada ramal va antes que decir si está en la red y es de la línea.
       for (const { ramal } of entrada.estaciones) {
         exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, { linea: entrada.linea, ramal });
       }
+      const inexistente = entrada.estaciones.find((e) => !lineas.has(e.ramal));
+      if (inexistente) throw noEncontrado("Ramal", inexistente.ramal);
       if (ajena >= 0) {
         const mensaje = `El ramal ${entrada.estaciones[ajena]?.ramal} no es de la línea ${entrada.linea}`;
         throw puntoInvalido([{ campo: `estaciones/${ajena}/ramal`, mensaje }]);

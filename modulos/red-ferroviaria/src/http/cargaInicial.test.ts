@@ -153,6 +153,12 @@ describe("la carga inicial desde una base recién migrada", () => {
       estaciones: [estacion("Perico", 999, "c")],
     });
     expect(ajena.errores[0].campo).toBe("estaciones/0/ramal");
+    // Un ramal que no está en la red es un 404, no uno de otra línea.
+    const inexistente = await e.rechazar(404, `${CARGA}/estaciones`, {
+      linea: "urquiza",
+      estaciones: [estacion("San Salvador", 280), estacion("Perico", 999, "zz")],
+    });
+    expect(inexistente.detail).toContain("zz");
   });
 
   it("REQ-RED-012: las coordenadas del anexo 2 se cargan por nombre y repetir el archivo no duplica", async () => {
@@ -259,6 +265,18 @@ describe("la forma de la entrada", () => {
       await e.rechazar(400, `${CARGA}/ramales`, { id: "u9", linea: "urquiza", nombre });
     }
     await e.rechazar(400, `${CARGA}/estaciones`, { linea: "urquiza", estaciones: [] });
+    // Sin conversión de tipos: un `null` no se guarda como 0, ni un texto como número, ni un id con otro nombre.
+    for (const km of [null, "100", true]) {
+      await e.rechazar(400, `${CARGA}/limites`, { ...LIMITE, km });
+      await e.rechazar(400, `${CARGA}/estaciones`, {
+        linea: "urquiza",
+        estaciones: [{ ...estacion("Yuquerí", 236), km }],
+      });
+      await e.rechazar(400, `${CARGA}/responsables`, { ...RESPONSABLE, kmDesde: km });
+      await e.rechazar(400, `${CARGA}/ejes`, { ...EJE, ramal: "uc", kmInicial: km });
+    }
+    const situacion = cuerpos().find(([ruta]) => ruta === "situaciones")?.[1];
+    await e.rechazar(400, `${CARGA}/situaciones`, { ...situacion, tramoId: `00${tramoDeUc}` });
     // Con la forma bien y sin contenido, o con una fecha que no existe, no llega a la base.
     for (const [ruta, cuerpo] of [
       ["ramales", { id: "u9", linea: "urquiza", nombre: "   " }],
@@ -340,30 +358,34 @@ describe("nada se borra", () => {
   });
 
   it("REQ-RED-001: el OpenAPI documenta cada ruta que escribe con sus respuestas", () => {
-    const { paths } = e.app.swagger() as {
-      paths: Record<string, { post?: { description: string; responses: Record<string, unknown> } }>;
-    };
-    const rutas = Object.entries(paths).filter(([, m]) => m.post);
-    expect(rutas.map(([ruta]) => ruta).sort()).toEqual([
-      "/red/carga-inicial/coordenadas-de-estaciones",
-      "/red/carga-inicial/ejes",
-      "/red/carga-inicial/estaciones",
-      "/red/carga-inicial/limites",
-      "/red/carga-inicial/lineas",
-      "/red/carga-inicial/listados-de-ramales",
-      "/red/carga-inicial/obras-de-arte",
-      "/red/carga-inicial/pasos-a-nivel",
-      "/red/carga-inicial/ramales",
-      "/red/carga-inicial/responsables",
-      "/red/carga-inicial/situaciones",
-      "/red/correcciones/datos-sin-dato-de-pasos-a-nivel",
-      "/red/correcciones/km-de-estaciones",
-      "/red/correcciones/nombres",
-      "/red/correcciones/pasos-a-nivel",
-      "/red/correcciones/progresivas",
+    type Operacion = { description: string; responses: Record<string, unknown> };
+    const { paths } = e.app.swagger() as unknown as { paths: Record<string, Record<string, Operacion>> };
+    // Todo método distinto de GET, para que una ruta nueva con PUT o PATCH tampoco pase sin estar acá.
+    const escrituras = Object.entries(paths).flatMap(([ruta, metodos]) =>
+      Object.entries(metodos)
+        .filter(([metodo]) => metodo !== "get")
+        .map(([metodo, operacion]) => [`${metodo} ${ruta}`, operacion] as const),
+    );
+    expect(escrituras.map(([ruta]) => ruta).sort()).toEqual([
+      "post /red/carga-inicial/coordenadas-de-estaciones",
+      "post /red/carga-inicial/ejes",
+      "post /red/carga-inicial/estaciones",
+      "post /red/carga-inicial/limites",
+      "post /red/carga-inicial/lineas",
+      "post /red/carga-inicial/listados-de-ramales",
+      "post /red/carga-inicial/obras-de-arte",
+      "post /red/carga-inicial/pasos-a-nivel",
+      "post /red/carga-inicial/ramales",
+      "post /red/carga-inicial/responsables",
+      "post /red/carga-inicial/situaciones",
+      "post /red/correcciones/datos-sin-dato-de-pasos-a-nivel",
+      "post /red/correcciones/km-de-estaciones",
+      "post /red/correcciones/nombres",
+      "post /red/correcciones/pasos-a-nivel",
+      "post /red/correcciones/progresivas",
     ]);
-    for (const [ruta, { post }] of rutas) {
-      expect(Object.keys(post?.responses ?? {}), ruta).toEqual(["201", "400", "401", "403", "404", "409", "422"]);
+    for (const [ruta, { responses }] of escrituras) {
+      expect(Object.keys(responses), ruta).toEqual(["201", "400", "401", "403", "404", "409", "422"]);
     }
     expect(paths["/red/correcciones/nombres"]?.post?.description).toMatch(
       /nombre mal escrito.*cambio de nombre real, con su acto y su fecha, no va por acá/,

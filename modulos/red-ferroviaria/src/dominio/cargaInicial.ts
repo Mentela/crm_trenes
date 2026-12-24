@@ -5,9 +5,9 @@
 // acta, y después un tramo, un ramal, una estación o un paso a nivel nuevo es un cambio de extensión, con el acto del
 // Concedente (contrato 6.2.1; T1-382). Una corrección cambia cómo está escrito un dato, nunca la extensión.
 import { ErrorDeDominio } from "@crm/nucleo";
-import { enMetros } from "./km.ts";
-import { type LimiteParaElPunto, limiteSuperado } from "./limites.ts";
-import type { ErrorDeCampo } from "./vigencia.ts";
+import { enMetros, extremosEnMetros } from "./km.ts";
+import { type ExtensionDeLimite, limiteSuperado } from "./limites.ts";
+import { cambioInvalido, type ErrorDeCampo, type FechaCivil } from "./vigencia.ts";
 
 /** Las tres líneas de la concesión (PBCG 3.2.2.1 inc. 1 ap. a). */
 export const LINEAS_DE_LA_CONCESION = ["belgrano", "san-martin", "urquiza"] as const;
@@ -61,12 +61,55 @@ export function exigirMismoLargo(vigente: Progresivas, corregido: Progresivas): 
   );
 }
 
+/** Los límites que rigen algún día desde la corrección en adelante, también los que empiezan a regir después. */
+const queRigenDesde = <L extends ExtensionDeLimite>(limites: readonly L[], fecha: FechaCivil) =>
+  limites.filter((l) => l.vigenteHasta === null || l.vigenteHasta > fecha);
+
+/** De qué lado de un límite queda un tramo; el que termina justo en el límite está del lado de adentro. */
+function ladoDelLimite(tramo: Progresivas, limite: ExtensionDeLimite): "antes" | "despues" | "cruza" {
+  const [desde, hasta] = extremosEnMetros(tramo);
+  const km = enMetros(limite.km);
+  if (hasta <= km) return "antes";
+  return desde >= km ? "despues" : "cruza";
+}
+
+/**
+ * Corregir las progresivas de un tramo no lo pasa al otro lado de un límite de la concesión, ni entero ni en parte,
+ * aunque mida lo mismo (contrato 6.2.1; REQ-RED-007; circular 5, C62). `limites` son los del ramal del tramo.
+ */
+export function exigirTramoDelMismoLado(
+  limites: readonly ExtensionDeLimite[],
+  vigente: Progresivas,
+  corregido: Progresivas & { vigenteDesde: FechaCivil },
+): void {
+  const pasado = queRigenDesde(limites, corregido.vigenteDesde).find(
+    (l) => ladoDelLimite(vigente, l) !== ladoDelLimite(corregido, l),
+  );
+  if (!pasado) return;
+  throw cambioDeExtension(
+    "kmHasta",
+    `Del km ${corregido.kmDesde} al ${corregido.kmHasta} el tramo pasa del otro lado del límite de la concesión del ` +
+      `km ${pasado.km}`,
+  );
+}
+
+/**
+ * Una corrección arregla lo que ya rige: no lleva una fecha posterior a hoy. Un año mal escrito (2062 por 2026) dejaría
+ * vigente el valor viejo hasta entonces y no admitiría otra corrección antes (REQ-RED-033).
+ */
+export function exigirVigenciaHastaHoy(vigenteDesde: FechaCivil | undefined, hoy: FechaCivil): void {
+  if (vigenteDesde === undefined || vigenteDesde <= hoy) return;
+  const mensaje = `Una corrección rige desde hoy (${hoy}) o desde antes, no desde el ${vigenteDesde}`;
+  throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
+}
+
 /** Corregir el km de una estación no la pasa al otro lado de un límite de la concesión (REQ-RED-007; circular 5, C62). */
 export function exigirMismoLadoDelLimite(
-  limites: readonly LimiteParaElPunto[],
-  estacion: { ramal: string; kmAnterior: number; km: number },
+  limites: readonly ExtensionDeLimite[],
+  estacion: { ramal: string; kmAnterior: number; km: number; vigenteDesde: FechaCivil },
 ): void {
-  const fuera = (km: number) => limiteSuperado(limites, { ramal: estacion.ramal, km }) !== undefined;
+  const vigentes = queRigenDesde(limites, estacion.vigenteDesde);
+  const fuera = (km: number) => limiteSuperado(vigentes, { ramal: estacion.ramal, km }) !== undefined;
   if (fuera(estacion.kmAnterior) === fuera(estacion.km)) return;
   throw cambioDeExtension("km", `El km ${estacion.km} queda del otro lado de un límite de la concesión`);
 }
