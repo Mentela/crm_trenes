@@ -43,7 +43,7 @@ Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y
 | Existe y no se puede leer, está vacía, tiene otro valor o más de una fila (si alguna dice `pruebas`, cuenta como `pruebas`) | No se envía: `retenida` hasta que la marca diga `produccion`. Se avisa por `alFallar` una vez por motivo |
 | La lectura falla por otra causa o pasa de 3 s, por ejemplo con la tabla bloqueada | No se envía. Cuenta como un intento con falla transitoria: se reintenta y, al agotar los intentos, queda `fallida` con ese motivo |
 
-El motivo queda en `ultimo_error`. Ni `retenida` ni `no_realizada` suman un intento, y su trabajo de pg-boss termina sin error.
+El motivo queda en `ultimo_error`. Ni `retenida` ni `no_realizada` suman un intento, y su trabajo de pg-boss termina sin error, en la misma transacción que el estado.
 
 | Estado en `eventos.entregas` | Qué significa | Cómo sigue |
 | --- | --- | --- |
@@ -52,8 +52,26 @@ El motivo queda en `ultimo_error`. Ni `retenida` ni `no_realizada` suman un inte
 | `reencolada` | Estuvo retenida y tiene un trabajo nuevo | Como una `pendiente`, pero solo sale si se lee `produccion`; si no, vuelve a `retenida` |
 
 - **Se lee en cada envío**, no al arrancar: alcanza a las suscripciones que ya existían, a las entregas y reintentos ya encolados y a una marca puesta con el worker andando. Un pedido que ya había salido cuando aparece la marca no se puede frenar.
-- **Las retenidas salen solas.** `reencolarRetenidas`, que `iniciar` corre con el mismo período que el despacho, las encola por lotes y en el orden de los eventos cuando la marca dice `produccion`. El estado y el trabajo se confirman en la misma transacción, con `for update skip locked`: dos workers no encolan la misma y un corte no la pierde. Sin retenidas no lee la marca. Salen tarde y todas juntas.
+- **Las retenidas salen solas.** `reencolarRetenidas`, que `iniciar` corre con el mismo período que el despacho, las encola por lotes y en el orden de los eventos cuando la marca dice `produccion`. El estado y el trabajo se confirman en la misma transacción, con `for update skip locked`: dos workers no encolan la misma y un corte no la pierde. Sin nada que espere no lee la marca, y si todo lo que espera es de suscripciones pausadas la lee una vez por minuto. Salen tarde y todas juntas.
 - **Los intentos** ya hechos se conservan en la fila, pero no cuentan para agotar la política: al reencolar arranca completa. El trabajo lleva en `intentosPrevios` los que había.
-- **Las de una suscripción pausada esperan.** Una retenida o reencolada no sale mientras su suscripción esté pausada, aunque la marca diga `produccion`: sigue `retenida` hasta que se reactive. Una `pendiente` que nunca se retuvo sigue como antes: la pausa no corta sus reintentos.
+- **Las de una suscripción pausada esperan** las dos cosas: siguen `retenida` hasta que se reactive y la marca diga `produccion`, en cualquier orden.
 - **Una retenida nunca sale con la marca ausente**, tampoco en un proceso nuevo: lo dice su estado, no la memoria del proceso. Si la marca de producción se borró, hay que volver a ponerla.
 - **Un cambio que habilita no alcanza.** Si el proceso leyó `pruebas`, no envía más hasta reiniciarlo, aunque la marca se borre o cambie: lo nuevo y las retenidas que encuentre quedan `no_realizada`. Si leyó una marca dudosa, vuelve a enviar solo cuando lee `produccion`. Es memoria de cada proceso: después de reiniciar, una base sin la marca vuelve a enviar lo que nunca se retuvo.
+
+## Con la suscripción pausada no sale ningún envío
+
+Pausar una suscripción es decir «a este receptor no le mandes más» (Ley 25.326, artículos 9 y 11; T1-437; REQ-PLA-004). No se le crean entregas nuevas, y `entregar` mira la pausa en cada envío, después de la marca: alcanza también a un reintento ya encolado. No suma un intento, y `ultimo_error` dice que la suscripción está pausada.
+
+| Estado en `eventos.entregas` | Qué espera | Cómo sigue |
+| --- | --- | --- |
+| `pausada` | Solo la pausa: nunca estuvo retenida. No tiene trabajo en pg-boss | `reanudada` al reactivar; `no_realizada` si se lee `pruebas` |
+| `reanudada` | Nada: estuvo pausada y tiene un trabajo nuevo | Como una `pendiente`: sale también en una base sin marca. Con otra pausa vuelve a `pausada`; con una marca dudosa pasa a `retenida` |
+| `retenida`, con la suscripción pausada | La pausa y la marca, o solo la pausa si la marca ya dice `produccion` | `reencolada` cuando se cumplen las dos |
+
+- **La que estuvo retenida no lo olvida.** Una `reencolada` que encuentra la pausa vuelve a `retenida`, no a `pausada`: después de reactivar sigue exigiendo leer `produccion`.
+- **Al reactivar salen solas.** `reencolarPausadas`, que `iniciar` corre con el mismo período que el despacho, las encola por lotes, en el orden de los eventos y con la política de reintentos completa. No lee la marca: la lee `entregar` antes de cada envío. Un reintento que no llegó a correr durante la pausa sigue con la política que tenía.
+- **Reactivar no envía dos veces.** El estado y el trabajo se confirman en la misma transacción, al frenar y al reencolar, con `for update skip locked` entre despachadores. A una `reanudada` solo la atiende un trabajo creado al reencolar, no el anterior a la pausa.
+- **En una base de pruebas** una pausada queda `no_realizada`: al intentarla, al reactivarla o, mientras espera, en la lectura de una vez por minuto. Si la marca dice `pruebas` por menos de un minuto y nadie la lee, las pausadas no se enteran.
+- **Lo que no se frena:** un pedido HTTP que ya había salido, y uno cuya entrega se leyó antes de la pausa. Entre esa lectura y el pedido está la lectura de la marca, que tarda hasta 3 s.
+- **Lo que ya pasaba y sigue igual:** si el proceso se corta después del pedido HTTP y antes de guardar el resultado, la entrega se repite con el mismo `x-crm-entrega`, también si en el medio hubo una pausa.
+- **Al desplegar o volver atrás, un solo worker por vez.** Una versión anterior a T1-437 no conoce `reanudada`: si toma ese trabajo, lo da por terminado sin enviar y la entrega queda `reanudada` sin trabajo. Hay que parar el worker viejo antes de arrancar el nuevo, y no volver a la versión anterior con entregas `pausada` o `reanudada`.

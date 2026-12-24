@@ -507,6 +507,7 @@ describe("suscripciones externas", () => {
 describe("seguridad de las entregas externas", () => {
   const reloj = relojFijo("2027-03-01T12:00:00.000Z");
   const puerto = () => new URL(receptor.url).port;
+  let destinos = 0;
 
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -514,14 +515,15 @@ describe("seguridad de las entregas externas", () => {
 
   /** Da de alta una suscripción a `url`, publica un evento y devuelve el id de la entrega creada. */
   async function entregaHacia(url: string, despachador: Despachador) {
+    // Un tipo por destino, para que los otros tests no le creen entregas. No se pausa: no saldría (T1-437).
+    const tipo = `seguridad.prueba-${++destinos}`;
     const suscripcion = await crearSuscripcion(
       entorno.db,
-      { nombre: "Destino", url, tipos: ["seguridad.prueba"] },
+      { nombre: "Destino", url, tipos: [tipo] },
       { permitirHttp: true },
     );
-    const evento = await publicarEvento({ tipo: "seguridad.prueba", version: 1, datos: {} });
+    const evento = await publicarEvento({ tipo, version: 1, datos: {} });
     await despachador.despacharOutbox();
-    await cambiarActividad(entorno.db, suscripcion.id, false);
     const { id } = await entorno.db
       .selectFrom("eventos.entregas")
       .select("id")

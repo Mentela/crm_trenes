@@ -16,11 +16,11 @@ function mostrar(resumen: Resumen) {
   grupo("Por estado", resumen.porEstado);
   grupo("Por gravedad", resumen.porGravedad);
   grupo("Hecho relevante (24 h)", resumen.hechoRelevante);
-  console.log(`  Red ferroviaria: ${resumen.ramales} ramales. El módulo no tiene rutas para cargarla (ver README)`);
   for (const [modulo, { cuenta }] of Object.entries(resumen.modulos))
     if (Object.keys(cuenta).length) grupo(modulo, cuenta);
   console.log("  Sin cargar (ver README):");
   for (const { pendientes } of Object.values(resumen.modulos)) for (const p of pendientes) console.log(`    - ${p}`);
+  for (const aviso of resumen.avisos) console.log(`  AVISO: ${aviso}`);
 }
 
 const { values } = parseArgs({ options: { referencia: { type: "string" }, semilla: { type: "string" } } });

@@ -100,17 +100,28 @@ async function crearMarca(conexion: pg.PoolClient, marca: { semilla: string; ref
 /**
  * crm_app lee la marca y nada más (T1-402): así la API distingue una base de pruebas de una marca que no puede leer.
  * Se da en cada carga ya admitida, porque las bases cargadas antes no lo tienen. Si la marca es de otro dueño no se
- * puede dar, y no es motivo para rechazar la base: ya se admitió.
+ * puede dar, y no es motivo para rechazar la base: ya se admitió. Devuelve lo que falta y quién lo tiene que dar.
  */
-async function permitirLeerMarca(conexion: pg.PoolClient): Promise<void> {
-  const { rows } = await conexion.query<{ propia: boolean }>(
-    `select pg_has_role(n.nspowner, 'USAGE') and pg_has_role(c.relowner, 'USAGE') as propia
+async function permitirLeerMarca(conexion: pg.PoolClient): Promise<string[]> {
+  const { rows } = await conexion.query<{ propia: boolean; legible: boolean; duenos: string[] }>(
+    `select pg_has_role(n.nspowner, 'USAGE') and pg_has_role(c.relowner, 'USAGE') as propia,
+            has_schema_privilege('crm_app', n.oid, 'USAGE') and has_table_privilege('crm_app', c.oid, 'SELECT') as legible,
+            array(select distinct pg_get_userbyid(o)::text from unnest(array[n.nspowner, c.relowner]) o order by 1) as duenos
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'datos_de_prueba' and c.relname = 'marca'`,
   );
-  if (!rows[0]?.propia) return;
-  await conexion.query("grant usage on schema datos_de_prueba to crm_app");
-  await conexion.query("grant select on table datos_de_prueba.marca to crm_app");
+  const [marca] = rows;
+  if (marca?.propia) {
+    await conexion.query("grant usage on schema datos_de_prueba to crm_app");
+    await conexion.query("grant select on table datos_de_prueba.marca to crm_app");
+    return [];
+  }
+  if (!marca || marca.legible) return [];
+  return [
+    "crm_app no puede leer la marca de pruebas, que es de otro dueño, y la API puede rechazar la base. El permiso lo " +
+      `tiene que dar ${marca.duenos.join(" y ")}: \`grant usage on schema datos_de_prueba to crm_app; ` +
+      "grant select on table datos_de_prueba.marca to crm_app`",
+  ];
 }
 
 export type PedidoDeCarga = {
@@ -125,6 +136,8 @@ export type BaseAdmitida = {
   /** Pool de la aplicación (crm_app), para la carga. */
   poolApp: pg.Pool;
   referencia: Date;
+  /** Lo que la carga no pudo dejar listo en la base y quién lo puede hacer. */
+  avisos: string[];
   /** Por qué se negó una conexión después de admitir la base: la carga se tiene que cortar. */
   rechazo(): Error | undefined;
   /** Suelta el candado y cierra las conexiones. */
@@ -214,9 +227,9 @@ export async function admitirBase(
     if (!rows[0].libre) throw new NegativaDeCarga(["hay otra carga en curso sobre esta base"]);
     await conexion.query("select pg_advisory_lock($1::int, $2::int)", candado);
     for (const p of [pool, poolApp]) (await p.connect()).release();
-    const referencia = await admitir(conexion, pedido, prepararAlmacen);
+    const { referencia, avisos } = await admitir(conexion, pedido, prepararAlmacen);
     admitida = true;
-    return { pool, poolApp, referencia, rechazo: () => rechazo, soltar };
+    return { pool, poolApp, referencia, avisos, rechazo: () => rechazo, soltar };
   } catch (error) {
     await soltar();
     throw error;
@@ -227,7 +240,7 @@ async function admitir(
   conexion: pg.PoolClient,
   pedido: PedidoDeCarga,
   prepararAlmacen: () => Promise<void>,
-): Promise<Date> {
+): Promise<{ referencia: Date; avisos: string[] }> {
   const ahora = new Date();
   const pedida = pedido.referencia && alMinuto(pedido.referencia);
   if (pedida && pedida > ahora) throw new NegativaDeCarga(["la fecha de referencia está en el futuro"]);
@@ -248,9 +261,9 @@ async function admitir(
     }
     await prepararAlmacen();
     if (!marca) await crearMarca(conexion, { semilla: pedido.semilla, referencia });
-    await permitirLeerMarca(conexion);
+    const avisos = await permitirLeerMarca(conexion);
     await conexion.query("commit");
-    return referencia;
+    return { referencia, avisos };
   } catch (error) {
     // Si lo que falló es la conexión, el error que importa es el primero.
     await conexion.query("rollback").catch(() => {});

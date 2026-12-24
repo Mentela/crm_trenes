@@ -11,11 +11,16 @@ import type { Almacen } from "@crm/archivos";
 import { auditarConsulta } from "@crm/auditoria";
 import { crearPluginDeBienes } from "@crm/bienes/http";
 import { crearDb, type crearPool } from "@crm/db";
-import { crearVerificador, identidad } from "@crm/identidad";
-import { crearEmisorDePrueba, USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import { crearVerificador, identidad, type Usuario } from "@crm/identidad";
+import {
+  crearEmisorDePrueba,
+  USUARIOS_CON_CARGO,
+  USUARIOS_CON_DATOS_RESERVADOS,
+  USUARIOS_DE_EJEMPLO,
+} from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
-import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
@@ -24,7 +29,7 @@ import Fastify, { type FastifyError } from "fastify";
 import type { NombreDeUsuario } from "./casos.ts";
 import type { EntornoDeCarga } from "./entorno.ts";
 
-export const USUARIOS = { ...USUARIOS_DE_EJEMPLO, ...USUARIOS_CON_CARGO };
+export const USUARIOS = { ...USUARIOS_DE_EJEMPLO, ...USUARIOS_CON_CARGO, ...USUARIOS_CON_DATOS_RESERVADOS };
 
 export type Pedido = { usuario: NombreDeUsuario; metodo: "GET" | "POST" | "PATCH"; url: string; cuerpo?: object };
 export type Respuesta = { estado: number; cuerpo: unknown };
@@ -52,13 +57,18 @@ export async function montarAplicacion(opciones: {
   almacen: Almacen;
   tamanoMaximoDeArchivo: number;
   concesion: EntornoDeCarga["concesion"];
+  /** Otro perfil para un usuario del realm (los tests). */
+  usuarios?: Partial<Record<NombreDeUsuario, Usuario>>;
 }): Promise<Aplicacion> {
   const { pool, almacen, tamanoMaximoDeArchivo, concesion } = opciones;
+  const usuarios: Record<NombreDeUsuario, Usuario> = { ...USUARIOS, ...opciones.usuarios };
   const deLaRed = {
     tomaDePosesion: FECHA_CIVIL.format(concesion.tomaDePosesion),
     empresaConcesionaria: concesion.empresa,
   };
   const consultasDeRed = crearConsultasDeRed(deLaRed);
+  const asignaciones = crearAsignacionesDeRed({ empresaConcesionaria: concesion.empresa });
+  const conexionDeLaRed = crearDb<object>(pool);
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
@@ -74,6 +84,14 @@ export async function montarAplicacion(opciones: {
       claves: emisor.claves,
       empresaConcesionaria: concesion.empresa,
     }),
+    // REQ-RED-006: de los ramales de su token, un subcontratista ve los que la red le asigna ese día.
+    asignacionesDeRed: {
+      asignaciones: {
+        ramalesAsignados: (_conexion, { empresa, fecha }) =>
+          asignaciones.ramalesAsignados(conexionDeLaRed, { empresa, fecha: FECHA_CIVIL.format(fecha) }),
+      },
+      conexion: conexionDeLaRed,
+    },
     auditarConsulta: async ({ usuario, metodo, ruta, url, recurso, motivo }) => {
       await auditarConsulta(crearDb(pool), {
         actor: `${usuario.roles.includes("cnrt") ? "cnrt" : "usuario"}:${usuario.id}`,
@@ -104,7 +122,7 @@ export async function montarAplicacion(opciones: {
       const respuesta = await app.inject({
         method: metodo,
         url,
-        headers: { authorization: `Bearer ${await emisor.tokenDe(USUARIOS[usuario])}` },
+        headers: { authorization: `Bearer ${await emisor.tokenDe(usuarios[usuario])}` },
         ...(cuerpo ? { payload: cuerpo } : {}),
       });
       return { estado: respuesta.statusCode, cuerpo: respuesta.body ? respuesta.json() : null };

@@ -8,9 +8,11 @@ import { crearPdf } from "./pdf.ts";
 
 /** Una ruta rechazó un pedido de la carga. */
 export class ErrorDeCarga extends Error {
+  readonly estado: number;
   constructor({ metodo, url, usuario }: Pedido, estado: number, cuerpo: unknown) {
     super(`${metodo} ${url} como ${usuario}: ${estado} ${JSON.stringify(cuerpo)}`);
     this.name = "ErrorDeCarga";
+    this.estado = estado;
   }
 }
 
@@ -207,10 +209,10 @@ async function cargarEvidencias(cliente: Cliente, caso: Caso, url: string): Prom
 type Expediente = {
   version: number;
   presentadoEn: string | null;
-  documentos: { id: string; tipo: string; version: number; firmas: { firmante: string }[] }[];
+  documentos: { id: string; tipo: string; version: number; registradoPor: string; firmas: { firmante: string }[] }[];
 };
 
-async function cargarExpediente(cliente: Cliente, caso: Caso, url: string): Promise<void> {
+export async function cargarExpediente(cliente: Cliente, caso: Caso, url: string): Promise<void> {
   if (!caso.expediente) return;
   const quien = caso.registra;
   let expediente = await cliente.buscar<Expediente>(quien, `${url}/expediente`);
@@ -225,6 +227,8 @@ async function cargarExpediente(cliente: Cliente, caso: Caso, url: string): Prom
         tipo,
         contenido,
       }));
+    // Una versión nueva es la corrección de una persona, y otra firma en el alta es de una persona: firmarlo es cosa de ella.
+    if (documento.version > 1 || documento.registradoPor !== `usuario:${USUARIOS[quien].id}`) continue;
     for (const { usuario, firmante } of firmas) {
       if (documento.firmas.some((f) => f.firmante === firmante)) continue;
       await cliente.hacer(usuario, `/sucesos/documentos/${documento.id}/firmas`, {
