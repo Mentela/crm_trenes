@@ -114,9 +114,10 @@ const LINEA_DE_BASE = "/ambiente/linea-de-base";
 /** Contrato 19.4: la línea de base de Belgrano, relevada antes de la toma de posesión, congelada y presentada. */
 async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendientes: string[]) {
   const leer = <T>(lista: string) => listar<T>(cliente, `${LINEA_DE_BASE}/${lista}?linea=belgrano`, lista);
-  // El listado no viene por número, y solo se presenta la última.
-  let version = (await leer<VersionDeLineaDeBase>("versiones")).sort((a, b) => a.numero - b.numero).at(-1);
-  if (version?.presentadaEn) return;
+  const versiones = await leer<VersionDeLineaDeBase>("versiones");
+  // Esta carga presenta una sola, la primera: una posterior la congeló una persona.
+  if (versiones.some((v) => v.presentadaEn || v.numero > 1)) return;
+  let [version] = versiones;
   const puntos = await leer<DeLaLineaDeBase>("puntos");
   const pasivos = await leer<DeLaLineaDeBase>("pasivos");
   // La versión congela todo lo de la línea, y presentarla no se deshace: con algo de una persona, no se toca.

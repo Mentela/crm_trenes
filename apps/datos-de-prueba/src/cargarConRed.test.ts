@@ -272,6 +272,11 @@ describe("con la red cargada", () => {
       version: pasivo.version,
       descripcion: "lo escribió una persona",
     });
+    // Corrige la línea de base, que ya se presentó, y congela otra versión: presentarla es cosa de ella.
+    const { puntos } = await leer<{ puntos: { id: string; version: number }[] }>("/ambiente/linea-de-base/puntos");
+    const punto = `/ambiente/linea-de-base/puntos/${puntos[0]?.id}`;
+    await hacer("PATCH", punto, { version: puntos[0]?.version, km: 3 });
+    await hacer("POST", "/ambiente/linea-de-base/versiones", { linea: "belgrano" });
     type Bien = { id: string; descripcion: string; version: number };
     const { bienes } = await leer<{ bienes: Bien[] }>("/bienes/inventario?limite=200");
     const inmueble = bienes.find((b) => b.descripcion.includes("BIEN-belgrano-02"));
