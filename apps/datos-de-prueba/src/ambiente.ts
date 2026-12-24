@@ -1,6 +1,17 @@
 // Ambiente (contrato 19): el SGAS, los pedidos de información de la AC, la línea de base y los pasivos detectados. Los
 // dos primeros no dependen de la red; el resto va por ramal y km, así que espera a que esté cargada.
-import { type CargaDeModulo, type Contexto, conLaClave, contar, diaDeHace, haceDias, listar, pdf } from "./contexto.ts";
+import {
+  type CargaDeModulo,
+  type Contexto,
+  conLaClave,
+  contar,
+  diaDeHace,
+  fechaCivil,
+  haceDias,
+  listar,
+  pdf,
+  tramosConEje,
+} from "./contexto.ts";
 import { claveDelTexto, texto, textoConClave } from "./ficticios.ts";
 import { crearFoto } from "./foto.ts";
 import type { Cliente } from "./sucesos.ts";
@@ -91,17 +102,35 @@ async function cargarPedidos(cliente: Cliente, { referencia }: Contexto) {
 }
 
 type DeLaLineaDeBase = { descripcion: string | null };
-type VersionDeLineaDeBase = { id: string; linea: string; presentadaEn: string | null; estado: string; version: number };
+type VersionDeLineaDeBase = {
+  id: string;
+  numero: number;
+  presentadaEn: string | null;
+  estado: string;
+  version: number;
+};
 const LINEA_DE_BASE = "/ambiente/linea-de-base";
 
 /** Contrato 19.4: la línea de base de Belgrano, relevada antes de la toma de posesión, congelada y presentada. */
-async function cargarLineaDeBase(cliente: Cliente, { conEje, relevado }: Contexto, pendientes: string[]) {
-  const [tramo] = conEje.belgrano;
+async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendientes: string[]) {
+  const leer = <T>(lista: string) => listar<T>(cliente, `${LINEA_DE_BASE}/${lista}?linea=belgrano`, lista);
+  // El listado no viene por número, y solo se presenta la última.
+  let version = (await leer<VersionDeLineaDeBase>("versiones")).sort((a, b) => a.numero - b.numero).at(-1);
+  if (version?.presentadaEn) return;
+  const puntos = await leer<DeLaLineaDeBase>("puntos");
+  const pasivos = await leer<DeLaLineaDeBase>("pasivos");
+  // La versión congela todo lo de la línea, y presentarla no se deshace: con algo de una persona, no se toca.
+  if ([...puntos, ...pasivos].some((r) => claveDelTexto(r.descripcion) === null)) {
+    pendientes.push("Ambiente, línea de base: la de Belgrano ya tiene registros que cargó una persona");
+    return;
+  }
+  const relevado = diaDeHace(ancla, 10);
+  const [tramo] = await tramosConEje(cliente, "belgrano", relevado);
   if (!tramo) {
     pendientes.push(`Ambiente, línea de base: Belgrano no tenía en la red ningún eje calibrado el ${relevado}`);
     return;
   }
-  const { ramal, kmDesde, inicio } = tramo;
+  const { ramal, kmDesde, punto } = tramo;
   const comun = (clave: string) => ({
     linea: "belgrano",
     ramal,
@@ -111,19 +140,11 @@ async function cargarLineaDeBase(cliente: Cliente, { conEje, relevado }: Context
       {
         tipo: "image/png",
         contenido: crearFoto(clave).toString("base64"),
-        dispositivo: { tomadaEn: `${relevado}T12:00:00-03:00`, posicion: inicio },
+        dispositivo: { tomadaEn: `${relevado}T12:00:00-03:00`, posicion: punto },
       },
     ],
   });
-  const versiones = await listar<VersionDeLineaDeBase>(
-    cliente,
-    `${LINEA_DE_BASE}/versiones?linea=belgrano`,
-    "versiones",
-  );
-  let version = versiones.at(-1);
   if (!version) {
-    const puntos = await listar<DeLaLineaDeBase>(cliente, `${LINEA_DE_BASE}/puntos?linea=belgrano`, "puntos");
-    const pasivos = await listar<DeLaLineaDeBase>(cliente, `${LINEA_DE_BASE}/pasivos?linea=belgrano`, "pasivos");
     if (!conLaClave(puntos, "BASE-PUNTO", (p) => [p.descripcion])) {
       await cliente.hacer("concesionario", `${LINEA_DE_BASE}/puntos`, { ...comun("BASE-PUNTO"), km: kmDesde });
     }
@@ -140,7 +161,6 @@ async function cargarLineaDeBase(cliente: Cliente, { conEje, relevado }: Context
       linea: "belgrano",
     });
   }
-  if (version.presentadaEn) return;
   // No se presenta lo que todavía no existía: la versión se congela el día de la carga.
   const { enviadaEn, ...envio } = mesaDeEntradas(new Date());
   await cliente.hacer("concesionario", `${LINEA_DE_BASE}/versiones/${version.id}/presentacion`, {
@@ -153,6 +173,7 @@ async function cargarLineaDeBase(cliente: Cliente, { conEje, relevado }: Context
 type PasivoDetectado = {
   id: string;
   descripcion: string;
+  detectadoEn: string;
   clasificacion: string | null;
   comunicacion: object | null;
   version: number;
@@ -161,21 +182,23 @@ const DETECTADOS = "/ambiente/pasivos-detectados";
 
 /** Contrato 19.5.1: el preexistente que no se conocía se detecta después de la toma de posesión y se avisa a la AC. */
 async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendientes: string[]) {
-  const { referencia, tomaDePosesion, tramos } = contexto;
+  const { referencia, tomaDePosesion } = contexto;
   const existentes = await listar<PasivoDetectado>(cliente, DETECTADOS, "pasivos");
-  const [tramo] = tramos.belgrano;
   const detectado = haceDias(referencia, 10);
   if (detectado < tomaDePosesion) {
     pendientes.push("Ambiente, pasivo preexistente: solo se detecta después de la toma de posesión, que no pasó");
     return;
   }
+  const [tramo] = await tramosConEje(cliente, "belgrano", fechaCivil(detectado));
   if (!tramo) {
-    pendientes.push("Ambiente, pasivo preexistente: la red de Belgrano no está cargada");
+    pendientes.push("Ambiente, pasivo preexistente: Belgrano no tenía en la red ningún eje calibrado ese día");
     return;
   }
   const clave = "PASIVO-PREEXISTENTE";
   let pasivo =
     conLaClave(existentes, clave, (p) => [p.descripcion]) ??
+    // Alguien le cambió la descripción: se lo reconoce por el instante en que se detectó.
+    existentes.find((p) => Date.parse(p.detectadoEn) === detectado.getTime()) ??
     (await cliente.hacer<PasivoDetectado>("concesionario", DETECTADOS, {
       linea: "belgrano",
       ramal: tramo.ramal,

@@ -95,7 +95,6 @@ type Operador = {
   operadorEmpresaId: string;
   razonSocial: string;
   altaConfirmada: boolean;
-  vinculacion: { vinculado: boolean };
 };
 type CasoDeOperador = { linea: Linea; empresa: string; causa: string | null; confirmar?: true; cambiaA?: string };
 
@@ -136,7 +135,10 @@ async function cargarOperadores(cliente: Cliente, { referencia }: Contexto, line
     if (!operador.razonSocial.startsWith(PREFIJO)) continue;
     const url = `/acceso/operadores/${operador.id}`;
     if (confirmar && !operador.altaConfirmada) await cliente.hacer("jefe-via-belgrano", `${url}/confirmacion`, {});
-    if (cambiaA && !operador.vinculacion.vinculado) {
+    if (!cambiaA) continue;
+    // El cambio se hace una sola vez: si después una persona lo revirtió, vale lo de ella.
+    const { historialDeVinculacion } = await cliente.leer<{ historialDeVinculacion: unknown[] }>("concesionario", url);
+    if (historialDeVinculacion.length === 1) {
       await cliente.hacer("concesionario", `${url}/vinculacion`, vinculacion(cambiaA, 20));
     }
   }
@@ -174,14 +176,15 @@ async function cargarSolicitudes(cliente: Cliente, lineas: readonly Linea[], pen
       const url = `/acceso/solicitudes/${solicitud.id}/${resolver}`;
       solicitud = await cliente.hacer<Solicitud>("concesionario", url, fundamento);
     }
-    if (!convenio || solicitud.convenioId || !solicitud.resueltaEn) continue;
+    const { estado, resueltaEn, convenioId } = solicitud;
+    if (!convenio || convenioId || estado !== "aprobada" || !resueltaEn) continue;
     const [modelo] = modelos;
     if (!modelo) {
       pendientes.push("Acceso, convenio: no hay un convenio modelo aprobado");
       continue;
     }
     // Lo firman las dos partes el día en que se aprobó: antes no se puede (técnico 5.4.2.1).
-    const firma = fechaCivil(new Date(solicitud.resueltaEn));
+    const firma = fechaCivil(new Date(resueltaEn));
     await cliente.hacer("concesionario", "/acceso/convenios", {
       solicitudId: solicitud.id,
       firmadoPorOperadorEl: firma,

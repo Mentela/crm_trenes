@@ -66,7 +66,7 @@ function ubicar(tramos: readonly Tramo[], i: number): { ramal: string; km: numbe
 
 /** Los bienes de la línea en el orden de sus claves. */
 async function cargarInventario(cliente: Cliente, { referencia, tramos }: Contexto, linea: Linea): Promise<Bien[]> {
-  const existentes = await listar<Bien>(cliente, `${INVENTARIO}?linea=${linea}`, "bienes");
+  const existentes = await listar<Bien>(cliente, INVENTARIO, "bienes");
   const porClave = new Map<string | null, Bien>();
   for (const bien of existentes) {
     let clave = claveDelTexto(bien.descripcion);
@@ -108,7 +108,7 @@ const RELEVAMIENTOS = "/bienes/relevamientos";
 
 /** Contrato 6.1.1: Belgrano queda relevada entera; de las otras líneas falta uno de cada tres. */
 async function relevar(cliente: Cliente, { referencia }: Contexto, linea: Linea, bienes: readonly Bien[]) {
-  const lista = await listar<Relevado>(cliente, `${RELEVAMIENTOS}?linea=${linea}`, "bienes");
+  const lista = await listar<Relevado>(cliente, RELEVAMIENTOS, "bienes");
   const relevados = new Set(lista.filter((r) => r.relevamiento).map((r) => r.bienId));
   for (const [i, { id, clase }] of bienes.entries()) {
     if (clase !== "transferido" || relevados.has(id) || (linea !== "belgrano" && i % 3 === 0)) continue;
@@ -143,10 +143,10 @@ const OBSERVACIONES = "/bienes/observaciones";
 
 /** Contrato 6.1.3: tres observaciones por línea sobre bienes transferidos, cada una con su foto. */
 async function observar(cliente: Cliente, { referencia }: Contexto, linea: Linea, bienes: readonly Bien[]) {
-  const existentes = await listar<Observacion>(cliente, `${OBSERVACIONES}?linea=${linea}`, "observaciones");
+  const existentes = await listar<Observacion>(cliente, OBSERVACIONES, "observaciones");
   for (const i of [0, 2, 4]) {
     const bien = bienes[i];
-    if (!bien) continue;
+    if (bien?.clase !== "transferido") continue;
     const clave = `OBSERVACION-${linea}-${i + 1}`;
     const observacion =
       conLaClave(existentes, clave, (o) => [o.texto]) ??
@@ -181,11 +181,13 @@ const CARACTERES: Record<Linea, readonly { caracter: string; liberada?: true }[]
 };
 
 async function ocupar(cliente: Cliente, { referencia }: Contexto, linea: Linea, bienes: readonly Bien[]) {
-  const existentes = await listar<Ocupacion>(cliente, `${OCUPACIONES}?linea=${linea}`, "ocupaciones");
-  const inmuebles = bienes.filter((b) => b.tipo === "inmueble" && b.ramal !== null && b.km !== null);
+  const existentes = await listar<Ocupacion>(cliente, OCUPACIONES, "ocupaciones");
+  // Por el tipo con que se cargó cada uno: si una persona lo cambió, los demás no se corren de lugar.
+  const inmuebles = bienes.filter((_, i) => TIPOS[i % TIPOS.length]?.tipo === "inmueble");
   for (const [i, { caracter, liberada }] of CARACTERES[linea].entries()) {
     const inmueble = inmuebles[i];
-    if (!inmueble || existentes.some((o) => o.bienId === inmueble.id)) continue;
+    if (inmueble?.tipo !== "inmueble" || inmueble.ramal === null) continue;
+    if (existentes.some((o) => o.bienId === inmueble.id)) continue;
     await cliente.hacer("concesionario", OCUPACIONES, {
       bienId: inmueble.id,
       zona: { tramo: { ramal: inmueble.ramal, kmDesde: inmueble.km, kmHasta: inmueble.km } },

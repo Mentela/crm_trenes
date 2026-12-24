@@ -17,12 +17,8 @@ export type Contexto = {
   tomaDePosesion: Date;
   /** La toma de posesión, si ya fue; si no, la referencia. Lo de la transición se cuenta hacia atrás desde acá. */
   ancla: Date;
-  /** `AAAA-MM-DD` del relevamiento de la línea de base: antes de la toma de posesión (contrato 19.4.1). */
-  relevado: string;
   /** Los tramos concesionados que rigen hoy, por línea. Sin la red cargada, ninguno. */
   tramos: Record<Linea, readonly Tramo[]>;
-  /** Los que tenían su eje calibrado el día del relevamiento, con el punto de donde empiezan. */
-  conEje: Record<Linea, readonly (Tramo & { inicio: Punto })[]>;
 };
 
 /** Lo que quedó en la base de un módulo y lo que no se pudo cargar, con el motivo. */
@@ -72,20 +68,37 @@ export const contar = <T>(cosas: readonly T[], clave: (cosa: T) => string | null
   return Object.fromEntries(Object.entries(cuenta).sort(([a], [b]) => a.localeCompare(b)));
 };
 
-type TramoDeLaCapa = { geometry: { coordinates: [lon: number, lat: number][] }; properties: Tramo };
+/** La red admite progresivas descendentes: acá siempre van de menor a mayor. */
+const ascendente = <T extends Tramo>(tramo: T): T => ({
+  ...tramo,
+  kmDesde: Math.min(tramo.kmDesde, tramo.kmHasta),
+  kmHasta: Math.max(tramo.kmDesde, tramo.kmHasta),
+});
+
+/** Los tramos de la línea que en esa fecha tienen su eje calibrado, con un punto de su recorrido. */
+export async function tramosConEje(
+  cliente: Cliente,
+  linea: Linea,
+  fecha: string,
+): Promise<(Tramo & { punto: Punto })[]> {
+  const { features } = await cliente.leer<{
+    features: { geometry: { coordinates: [lon: number, lat: number][] }; properties: Tramo }[];
+  }>("concesionario", `/red/capa?fecha=${fecha}&linea=${linea}`);
+  return features.flatMap(({ geometry, properties }) => {
+    const [primero] = geometry.coordinates;
+    return primero ? [{ ...ascendente(properties), punto: { lon: primero[0], lat: primero[1] } }] : [];
+  });
+}
 
 export async function leerContexto(
   cliente: Cliente,
   { referencia, tomaDePosesion }: Pick<Contexto, "referencia" | "tomaDePosesion">,
 ): Promise<Contexto> {
-  const ancla = tomaDePosesion < referencia ? tomaDePosesion : referencia;
   const contexto: Contexto = {
     referencia,
     tomaDePosesion,
-    ancla,
-    relevado: diaDeHace(ancla, 10),
+    ancla: tomaDePosesion < referencia ? tomaDePosesion : referencia,
     tramos: { belgrano: [], "san-martin": [], urquiza: [] },
-    conEje: { belgrano: [], "san-martin": [], urquiza: [] },
   };
   const hoy = fechaCivil(new Date());
   for (const linea of LINEAS) {
@@ -94,15 +107,7 @@ export async function leerContexto(
       "concesionario",
       `/red/tramos?fecha=${hoy}&linea=${linea}&limite=500`,
     );
-    contexto.tramos[linea] = tramos;
-    const { features } = await cliente.leer<{ features: TramoDeLaCapa[] }>(
-      "concesionario",
-      `/red/capa?fecha=${contexto.relevado}&linea=${linea}`,
-    );
-    contexto.conEje[linea] = features.flatMap(({ geometry, properties }) => {
-      const [primero] = geometry.coordinates;
-      return primero ? [{ ...properties, inicio: { lon: primero[0], lat: primero[1] } }] : [];
-    });
+    contexto.tramos[linea] = tramos.map(ascendente);
   }
   return contexto;
 }

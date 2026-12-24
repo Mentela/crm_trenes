@@ -9,6 +9,7 @@ import { darDeAltaLinea, darDeAltaRamal, registrarEje, registrarPuntoFijo } from
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BIENES_POR_LINEA } from "./bienes.ts";
 import { cargar, type Resumen } from "./cargar.ts";
+import { fechaCivil } from "./contexto.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
 import {
   codigo,
@@ -95,23 +96,22 @@ async function sembrarRed(base: BaseDePrueba) {
       }
     }
   });
+  // Un ramal sin eje y con las progresivas al revés, como el F1 (técnico, anexo III): es el primero de Belgrano.
+  await base.db
+    .transaction()
+    .execute((trx) => darDeAltaRamal(trx, { id: "a-prueba", linea: "belgrano", nombre: "Ramal a-prueba" }));
   await base.pool.query(
     `insert into red_ferroviaria.tramos (linea, ramal, km_desde, km_hasta, origen_tipo, origen_linea, origen_pagina,
        origen_fila, vigente_desde)
-     select linea, id, 0, 11, 'anexo-i', linea, 1, row_number() over (order by id), $1 from red.ramales`,
+     select linea, id, case id when 'a-prueba' then 11 else 0 end, case id when 'a-prueba' then 0 else 11 end, 'anexo-i', linea, 1, row_number() over (order by id), $1 from red.ramales`,
     [VIGENTE_DESDE],
   );
 }
 
-beforeAll(async () => {
-  [base, s3] = await Promise.all([crearBaseDePrueba(), levantarS3DePrueba()]);
-  sinRed = await cargarAnotando(antes);
-  await sembrarRed(base);
-  conRed = await cargarAnotando(despues);
-  repetida = await cargarAnotando(alRepetir);
+function montar({ poolApp }: BaseDePrueba) {
   const configuracion = configuracionDesdeEntorno(entorno());
-  aplicacion = await montarAplicacion({
-    pool: base.poolApp,
+  return montarAplicacion({
+    pool: poolApp,
     almacen: crearAlmacen(configuracion),
     tamanoMaximoDeArchivo: configuracion.tamanoMaximo,
     concesion: {
@@ -120,6 +120,15 @@ beforeAll(async () => {
       finDeConcesion: "2077-02-28",
     },
   });
+}
+
+beforeAll(async () => {
+  [base, s3] = await Promise.all([crearBaseDePrueba(), levantarS3DePrueba()]);
+  sinRed = await cargarAnotando(antes);
+  await sembrarRed(base);
+  conRed = await cargarAnotando(despues);
+  repetida = await cargarAnotando(alRepetir);
+  aplicacion = await montar(base);
 });
 
 afterAll(async () => {
@@ -222,6 +231,12 @@ describe("con la red cargada", () => {
       "convenio firmado": 1,
     });
     expect(cuenta("Peaje")).toMatchObject({ incremento_temporal_tramo: 1, ramal_c14: 1 });
+    // El ramal con las progresivas al revés: el peaje las pide de menor a mayor.
+    expect(despues.map((p) => (p.cuerpo as { tramo?: object }).tramo)).toContainEqual({
+      ramal: "a-prueba",
+      kmDesde: 0,
+      kmHasta: 11,
+    });
   });
 
   it("quien aprueba no es quien registró: solicitudes, alta de la concesionaria y actas de constatación", async () => {
@@ -244,6 +259,63 @@ describe("con la red cargada", () => {
     const { rows } = await base.pool.query<{ actor: string }>("select distinct actor from auditoria.registro");
     const delRealm = Object.values(USUARIOS).map((u) => `usuario:${u.id}`);
     for (const { actor } of rows) expect(delRealm).toContain(actor);
+  });
+
+  it("si una persona cambió lo cargado, repetirla no lo duplica ni lo pisa", async () => {
+    const hacer = async (metodo: "POST" | "PATCH", url: string, cuerpo: object) => {
+      const { estado, cuerpo: error } = await aplicacion.pedir({ usuario: "concesionario", metodo, url, cuerpo });
+      expect(estado, `${url}: ${JSON.stringify(error)}`).toBeLessThan(300);
+    };
+    const { pasivos } = await leer<{ pasivos: { id: string }[] }>("/ambiente/pasivos-detectados");
+    const pasivo = await leer<{ version: number }>(`/ambiente/pasivos-detectados/${pasivos[0]?.id}`);
+    await hacer("PATCH", `/ambiente/pasivos-detectados/${pasivos[0]?.id}`, {
+      version: pasivo.version,
+      descripcion: "lo escribió una persona",
+    });
+    type Bien = { id: string; descripcion: string; version: number };
+    const { bienes } = await leer<{ bienes: Bien[] }>("/bienes/inventario?limite=200");
+    const inmueble = bienes.find((b) => b.descripcion.includes("BIEN-belgrano-02"));
+    await hacer("PATCH", `/bienes/inventario/${inmueble?.id}`, {
+      version: inmueble?.version,
+      tipo: "otro",
+      descripcion: "lo escribió una persona",
+    });
+    const { operadores } = await leer<{ operadores: { id: string; linea: string }[] }>("/acceso/operadores");
+    await hacer("POST", `/acceso/operadores/${operadores.find((o) => o.linea === "urquiza")?.id}/vinculacion`, {
+      vinculado: false,
+      causa: null,
+      vigenteDesde: fechaCivil(new Date()),
+      fundamento: "lo escribió una persona",
+    });
+    const escrituras: Pedido[] = [];
+    await cargarAnotando(escrituras);
+    expect(escrituras).toEqual([]);
+  });
+
+  it("no congela ni presenta una línea de base con registros de una persona", async () => {
+    const otra = await crearBaseDePrueba();
+    try {
+      const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
+      const cargarla = () => cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA });
+      await cargarla();
+      await sembrarRed(otra);
+      const punto = despues.find((p) => p.url === "/ambiente/linea-de-base/puntos")?.cuerpo as object;
+      const suya = await montar(otra);
+      const { estado } = await suya
+        .pedir({
+          usuario: "concesionario",
+          metodo: "POST",
+          url: "/ambiente/linea-de-base/puntos",
+          cuerpo: { ...punto, descripcion: "lo escribió una persona" },
+        })
+        .finally(() => suya.cerrar());
+      expect(estado).toBe(201);
+      const { modulos } = await cargarla();
+      expect(modulos.Ambiente?.pendientes).toEqual([expect.stringContaining("que cargó una persona")]);
+      expect(Object.keys(modulos.Ambiente?.cuenta ?? {}).join()).not.toContain("línea de base");
+    } finally {
+      await otra.cerrar();
+    }
   });
 
   describe("nadie es real (Ley 25.326, arts. 2 y 4)", () => {
