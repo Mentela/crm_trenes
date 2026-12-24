@@ -3,7 +3,7 @@ id: T1-384
 titulo: Sucesos: la investigación del suceso es un dato aparte de su estado
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-74, T1-153]
 requisitos: [REQ-SUC-009, REQ-SUC-012]
 requiere_humano: true
@@ -39,3 +39,35 @@ El catálogo tiene el estado `en_investigacion`, pero ninguna ruta lo asigna. Qu
 - Reemplaza la versión anterior de esta tarea, que hacía pasar el suceso al estado `en_investigacion`.
 - Depende de [T1-153](T1-153-sucesos-tablero-sin-datos-de-otro-alcance-y-recurrencia-en-lote.md) solo por orden: tocan el mismo módulo. De T1-74 usa el informe conjunto.
 - Al terminar, [T1-380](T1-380-datos-de-prueba-la-red-y-un-expediente-completo-y-firmado.md) suma a los datos de prueba un suceso en cada situación.
+
+### Lo hecho
+
+- Plan: la regla en una función pura, los hechos leídos en la consulta que trae el suceso, el mismo dato en el filtro, y después OpenAPI, web y `SPEC.md`.
+- `investigacionDelSuceso` (`src/dominio/situacionDeInvestigacion.ts`) decide con seis hechos: informe abierto, informe firmado, si hay expediente, si hubo operador, informe conjunto firmado por las dos partes e informe conjunto presentado. `src/aplicacion/situacionDeInvestigacion.ts` los lee como bits en la misma consulta, y el filtro usa esa misma función. No hay columna ni migración nueva.
+- Llevan `investigacion` el alta, la edición, el informe, la búsqueda del alta propia, el detalle, `GET /sucesos` y el tablero. `GET /sucesos` y `GET /sucesos/tablero` filtran por ella. No va en la auditoría ni en los eventos.
+- `en_investigacion` salió de los estados de OpenAPI, del filtro (400) y de la web. Sigue en `src/contratos.ts`, en el tipo de la base, en la restricción de la base y en la regla de cierre, que no cambió.
+- Pantallas: insignia con texto en el tablero y en el detalle, y filtro «Investigación» en el tablero. Con el filtro puesto, el encabezado aclara que la cuenta es la del filtro.
+
+### Lo que decidí donde el criterio no lo dice
+
+- Sin expediente todavía no consta si hubo un operador: con el informe interno firmado sigue en curso.
+- Un convenio de pasajeros vinculado (REQ-SUC-028) cuenta como operador aunque el expediente diga que no hubo. La regla de cierre mira solo el expediente y no la toqué, así que un suceso así se puede cerrar con la investigación en curso.
+- Con operador se sigue el criterio a la letra: el informe conjunto firmado y presentado concluye aunque el informe interno no esté firmado.
+- Corregir el informe conjunto deja una versión sin firmar: la investigación vuelve a estar en curso. Una presentación anterior a la última firma no cuenta.
+
+### Lo que falta
+
+- **T1-74 no está hecha** (figura en `depende`, con estado `lista`). Ninguna ruta registra todavía la presentación del informe conjunto a la CNRT, así que **hoy un suceso con operador no llega a `concluida` desde el sistema**: queda en curso. Los tests cargan esa comunicación directo en la base. T1-74 tiene que guardarla en `comunicaciones_del_suceso` con tipo `informe_conjunto`, destino `cnrt` y `enviada_en` igual o posterior a la última firma. El índice único por destino no deja registrar la presentación de una versión corregida: lo tiene que resolver esa tarea. REQ-SUC-012 sigue `en-curso` por lo mismo.
+- La API falsa del e2e (`apps/web/e2e/api-sucesos-falsa.ts`) no devuelve `investigacion`, y `apps/web` queda fuera de esta tarea: en esos recorridos se lee «Investigación sin datos». Hace falta una tarea de `apps/web` que la agregue y filtre el tablero en el recorrido.
+- El recorrido con el dato lo probé con un test de Playwright temporal que no quedó en el repositorio: tablero, filtro, filtro sin resultados y detalle, a 375 y 1280 px, sin violaciones de axe y sin scroll horizontal.
+- La revisión de código, seguridad y pantallas la hice yo con los criterios de los revisores del plugin: en esta sesión no había forma de lanzar revisores aparte. Encontró que el encabezado filtrado daba la cuenta como si fuera la de todo el alcance; quedó corregido con su test.
+
+## Para la revisión final
+
+- **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
+- **Prioridad:** alta
+- **Qué cambió:** Cada suceso muestra, aparte de su estado, si la investigación está sin abrir, en curso o concluida, y se puede filtrar por eso. Se deduce de los informes, las firmas y las comunicaciones guardadas. El estado «en investigación», que ninguna ruta asignaba, dejó de ofrecerse.
+  En `modulos/sucesos/src/web/TableroDeSucesos.test.tsx`, el test del recorrido con teclado exigía que el primer Tab llegara al escenario de peaje; ahora exige que llegue al filtro de investigación y el segundo al escenario.
+- **Por qué es sensible:** La CNRT lee este dato, que dice si concluyó una investigación obligatoria (contrato 7.6.4.1 a 7.6.4.3; técnico 8.3.6). Mientras no esté hecha T1-74, ningún suceso con operador puede figurar como concluido, aunque el informe conjunto se haya presentado por fuera del sistema.
+- **Qué mirar:** ¿Está bien que un suceso sin expediente siga «en curso» con el informe interno firmado, y que uno con operador siga «en curso» hasta que el sistema registre la presentación del informe conjunto a la CNRT?
+- **Si está mal:** La CNRT vería como abierta una investigación terminada, o como concluida una que no lo está. No cambia ningún plazo ni el cierre, y se corrige en una sola función sin tocar datos guardados.
