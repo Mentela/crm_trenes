@@ -21,6 +21,35 @@ export class BaseSinMarcaDeProduccion extends Error {
   }
 }
 
+/** La base es de producción y la API no arrancó en modo producción: no arranca, y no migra. */
+export class BaseDeProduccionFueraDeProduccion extends Error {
+  constructor() {
+    super(
+      "La API no arranca: la base está marcada como entorno=produccion y NODE_ENV no es production. No se migró ni se " +
+        "escribió nada. Si es el despliegue de producción, poné NODE_ENV=production; si no, revisá DATABASE_URL.",
+    );
+    this.name = "BaseDeProduccionFueraDeProduccion";
+  }
+}
+
+/**
+ * Fuera de producción: lanza `BaseDeProduccionFueraDeProduccion` si la marca dice `produccion`. Con NODE_ENV ausente o
+ * mal escrito, la API migraría la base de producción y atendería con la configuración de desarrollo. Solo lee.
+ *
+ * Sin la marca, o si no la puede leer por permisos, sigue: la de producción la crea el README con los permisos de
+ * crm_app en la misma transacción, y la que crm_app no puede leer es la que deja la carga de datos de prueba.
+ */
+export async function rechazarBaseDeProduccion(pool: Pick<ReturnType<typeof crearPool>, "query">): Promise<void> {
+  let rows: { entorno: string }[];
+  try {
+    ({ rows } = await pool.query<{ entorno: string }>("select entorno from datos_de_prueba.marca"));
+  } catch (error) {
+    if (["42P01", "3F000", "42501"].includes((error as { code?: string }).code ?? "")) return;
+    throw error;
+  }
+  if (rows.some((f) => f.entorno === "produccion")) throw new BaseDeProduccionFueraDeProduccion();
+}
+
 /** Lanza `BaseSinMarcaDeProduccion` si la marca no está, no dice `produccion` o no se puede leer. Solo lee. */
 export async function exigirMarcaDeProduccion(pool: Pick<ReturnType<typeof crearPool>, "query">): Promise<void> {
   let rows: { entorno: string }[];
@@ -43,7 +72,12 @@ export async function exigirMarcaDeProduccion(pool: Pick<ReturnType<typeof crear
 /** Sin el error original como `cause`: iría entero al log, con lo que traiga de la conexión. */
 function motivoDeLectura({ code, message }: { code?: string; message?: string }): string {
   // undefined_table e invalid_schema_name
-  if (code === "42P01" || code === "3F000") return `la base no tiene la marca datos_de_prueba.marca. ${COMO_SE_CREA}`;
+  if (code === "42P01" || code === "3F000") {
+    return (
+      "la base no tiene la marca datos_de_prueba.marca. Antes de crearla, revisá DATABASE_URL y que la base sea la de " +
+      `producción: podría tener datos de prueba. ${COMO_SE_CREA}`
+    );
+  }
   // insufficient_privilege
   if (code === "42501") {
     // La carga de datos de prueba (apps/datos-de-prueba) crea la marca sin permisos para crm_app: es el caso peligroso.

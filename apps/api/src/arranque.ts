@@ -27,7 +27,7 @@ import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
-import { exigirMarcaDeProduccion } from "./marcaDeProduccion.ts";
+import { exigirMarcaDeProduccion, rechazarBaseDeProduccion } from "./marcaDeProduccion.ts";
 import { crearModoDegradado, type EvaluacionDelStc, TOPE_DE_CIERRE_MS } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -52,7 +52,7 @@ export class BaseDesactualizada extends Error {
 
 /**
  * Producción: exige la marca y solo pregunta si la base está al día, con la credencial de la aplicación. Desarrollo:
- * migra (ver el encabezado).
+ * rechaza una base marcada como de producción y migra (ver el encabezado).
  */
 async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion: Configuracion, log: Logger) {
   if (configuracion.produccion) {
@@ -62,6 +62,8 @@ async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion
     if (pendientes.length) throw new BaseDesactualizada(pendientes);
     return;
   }
+  // Antes de migrar: con NODE_ENV ausente o mal escrito, esto podría ser la base de producción.
+  await rechazarBaseDeProduccion(pool);
   const aplicadas = await migrarMonorepo(RAIZ_DEL_MONOREPO, {
     entorno: { DATABASE_URL_MIGRACION: configuracion.databaseUrlMigracion, DATABASE_URL: configuracion.databaseUrl },
     avisar: (aviso) => log.warn(aviso),

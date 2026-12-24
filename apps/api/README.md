@@ -4,7 +4,7 @@ Proceso HTTP del CRM: monta las rutas de cada módulo sobre la plataforma común
 
 ## La marca de producción
 
-Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción no la mira.
+Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción, si la marca dice `produccion`, tampoco arranca ni migra: así un `NODE_ENV` ausente o mal escrito no migra la base de producción ni la abre con la configuración de desarrollo. Sin la marca, con `pruebas` o si `crm_app` no la puede leer (así queda una base con datos de prueba), sigue.
 
 Protege la auditoría que lee la CNRT de los accidentes ficticios de [apps/datos-de-prueba](../datos-de-prueba/README.md): ese comando no carga en una base marcada `produccion`, y la API de producción no abre una que esté marcada `pruebas`.
 

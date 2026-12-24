@@ -804,6 +804,7 @@ describe("proceso de la API y la marca de producción", () => {
     await base.migrar(RAIZ_DEL_MONOREPO);
     const mensaje = await noArranca(base.urlApp);
     expect(mensaje).toContain("la base no tiene la marca datos_de_prueba.marca");
+    expect(mensaje).toContain("podría tener datos de prueba");
     expect(mensaje).toMatch(/crm_app .*USAGE del esquema datos_de_prueba y SELECT de la tabla/);
     expect(mensaje).toContain("apps/api/README.md");
     expect(await auditoriaDelArranque()).toBe(0);
@@ -888,7 +889,52 @@ describe("proceso de la API y la marca de producción", () => {
     expect((await fetch(`${url}/salud`)).status).toBe(200);
   }, 60_000);
 
-  it("REQ-PLA-003: fuera de producción no mira la marca: arranca sin avisar aunque no la pueda leer", async () => {
+  it.each([
+    ["ausente", undefined],
+    ["mal escrito", "Production"],
+  ])(
+    "REQ-PLA-003: con NODE_ENV %s, sobre una base marcada entorno=produccion, no arranca ni migra",
+    async (_, nodeEnv) => {
+      base = await crearBaseDePrueba();
+      await marcarBase(base);
+      const { verificar } = await identidadDePrueba();
+      await expect(
+        iniciarApi({
+          configuracion: configuracionDePrueba(base.urlApp, {
+            NODE_ENV: nodeEnv,
+            // Con la credencial del migrador a mano, sin este control migraría.
+            DATABASE_URL_MIGRACION: base.urlMigrador,
+          }),
+          log: crearLog("silent"),
+          verificar,
+        }),
+      ).rejects.toThrow(/la base está marcada como entorno=produccion y NODE_ENV no es production/);
+      expect(await esquemaYDueño(base.pool, "plataforma")).toBeUndefined();
+      expect(await esquemaYDueño(base.pool, "auditoria")).toBeUndefined();
+    },
+    60_000,
+  );
+
+  it("REQ-PLA-003: crm_app lee la marca y no la puede cambiar, borrar ni agregar", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base);
+    const { poolApp } = base;
+    expect((await poolApp.query("select entorno from datos_de_prueba.marca")).rows).toEqual([
+      { entorno: "produccion" },
+    ]);
+    for (const sentencia of [
+      "update datos_de_prueba.marca set entorno = 'pruebas'",
+      "delete from datos_de_prueba.marca",
+      "truncate datos_de_prueba.marca",
+      "insert into datos_de_prueba.marca (unica, entorno, semilla, referencia) values (null, 'pruebas', 'x', now())",
+      "drop table datos_de_prueba.marca",
+      "create table datos_de_prueba.otra (id int)",
+    ]) {
+      await expect(poolApp.query(sentencia), sentencia).rejects.toMatchObject({ code: "42501" });
+    }
+  }, 60_000);
+
+  it("REQ-PLA-003: fuera de producción, una base de pruebas arranca sin avisar aunque crm_app no pueda leer la marca", async () => {
     base = await crearBaseDePrueba();
     await marcarBase(base, "pruebas");
     await base.pool.query(`revoke usage on schema datos_de_prueba from ${ROLES.app}`);
