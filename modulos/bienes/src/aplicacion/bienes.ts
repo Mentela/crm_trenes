@@ -65,7 +65,8 @@ export type DependenciasDeBienes = {
    * T1-252: los topes de un pedido que sube un PDF dentro de los candados del reclamo (la fila y una conexión del pool
    * quedan tomadas): cuánto espera la respuesta del almacén (`subidaMs`; sin él, `PLAZO_DE_SUBIDA_MS`) y cuánto espera
    * otro pedido la fila o el candado de la huella antes de responder 409 `reclamo-ocupado` (`esperaDelCandadoMs`; sin
-   * él, `ESPERA_DEL_CANDADO_MS`).
+   * él, `ESPERA_DEL_CANDADO_MS`). Con `esperaDelCandadoMs` también se espera, después de subir, la cabeza de la
+   * auditoría: 503 `auditoria-ocupada` (T1-363).
    */
   plazosDeLasCargas?: { subidaMs?: number; esperaDelCandadoMs?: number };
 };

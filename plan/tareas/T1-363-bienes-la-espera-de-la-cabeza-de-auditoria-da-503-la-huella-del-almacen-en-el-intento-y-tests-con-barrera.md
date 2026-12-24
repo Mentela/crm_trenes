@@ -3,7 +3,7 @@ id: T1-363
 titulo: Bienes: la espera de la cabeza de auditoría da 503 auditoria-ocupada, el intento rechazado anota la huella del almacén y no se audita lo que se guardó, y los tests de concurrencia usan barreras
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-273, T1-307]
 requisitos: [REQ-BIE-007]
 requiere_humano: true
@@ -46,3 +46,22 @@ Acá van los bajos 3 (la parte de la cabeza de auditoría), 4, 5 y 6 de T1-307. 
 - **Humana:** cambia el assert de un test existente (bajo 4) y toca la auditoría de intentos, que la CNRT lee.
 - [T1-311](T1-311-bienes-la-subida-del-pdf-de-la-constatacion-se-corta-con-su-plazo-sin-reintentos-del-cliente-s3.md) depende de esta tarea por el bajo 4 (`subirPdf` y `ArchivoAnotado`).
 - **Depende de T1-273** (PR #367, integrada) porque las dos tocan `modulos/bienes/src/http/index.ts`; pedido de la revisión de la #394.
+- **Hecha el 2026-12-23.** Plan: tests rojos en `src/http/constatacionDelReclamo.test.ts` → `constatacionDelReclamo.ts` y `evidencias.ts` → rutas y OpenAPI → `SPEC.md`. Sin migración ni ADR.
+  - **Bajo 3.** Cada candado traduce su propio `55P03`: la fila del reclamo y el candado de la huella (el de la aplicación y el del trigger), 409 `reclamo-ocupado`; la cabeza de la auditoría, 503 `auditoria-ocupada` con `Retry-After` (los segundos que esperó, redondeados hacia arriba). Cualquier otro `55P03` es un 500. El JSDoc de `enTransaccionConTopes` lo dice.
+  - **Bajo 4.** Con `huella-del-almacen-no-coincide`, `archivos` lleva `huella` (la que devolvió el almacén) y `huellaEnviada` (la calculada).
+  - **Bajo 5.** Si lo del pedido quedó guardado pese al error, se elige responder **201 con lo guardado** y no auditar un rechazo. Si se llegó a mandar el `COMMIT`, la comprobación espera antes la fila del reclamo, porque la base puede estar todavía confirmando. Si la comprobación falla, el intento se audita con `resultadoIncierto: true`.
+  - **Bajo 6.** Los tres tests usan una barrera: la subida queda retenida hasta que se ve en `pg_stat_activity` que el otro pedido espera un candado. Sus títulos y asserts no cambiaron. Sin el candado de la huella, o sin tomar la fila, fallan (comprobado sacándolos).
+  - **Único assert existente que cambió**, en `src/http/constatacionDelReclamo.test.ts`, test «REQ-BIE-007: si el pedido falla después de subir el acta, el PDF queda en COMPLIANCE y el intento rechazado se audita con su clave, versión, huella y el código del error, sin guardar el acta»: antes exigía en `archivos[0].huella` la huella de lo enviado; ahora exige ahí la que devolvió el almacén y, en `huellaEnviada`, la de lo enviado. El test de la constancia de envío no nombra la huella y no cambió.
+  - Tests nuevos `REQ-BIE-007`: 8, contra PostgreSQL y MinIO reales. La pérdida de la respuesta del `COMMIT` se simula envolviendo la conexión: la transacción es real y el error lo pone el test; no se cortó una conexión de verdad.
+  - Verificación: `pnpm verificar` en verde (Test Files 491 passed (491); Tests 5728 passed (5728)). La base se llamó `crm_t1_363`.
+  - Revisión: hecha por el mismo agente con los criterios de los roles de código y de seguridad; en esta corrida no había subagentes, así que **no hubo revisión independiente**.
+  - Límites: la auditoría del intento rechazado espera la cabeza sin tope (como antes), así que con la cabeza tomada el 503 sale recién cuando se suelta. Cuando se responde 201 después de un error, ese error no queda en el log. La confirmación y la edición del reclamo no tienen tope para la cabeza: su tope es solo para la fila (T1-307).
+
+## Para la revisión final
+
+- **Tema:** 6. Auditoría encadenada y anclas
+- **Prioridad:** alta
+- **Qué cambió:** si se corta la conexión justo cuando se guarda un acta de constatación o su comunicación, la auditoría ya no dice «rechazado» de algo que sí se guardó: se mira primero y, si quedó, se responde lo guardado. Si no se puede mirar, el rechazo queda marcado como incierto. Si la auditoría está ocupada, el sistema lo dice con un aviso propio (503 `auditoria-ocupada`), en vez de culpar a otro pedido del mismo reclamo. Cambió un assert que ya existía, en `modulos/bienes/src/http/constatacionDelReclamo.test.ts` (el pedido que falla después de subir el acta): antes exigía en `huella` la del PDF enviado; ahora exige ahí la que devolvió el almacén y la del enviado aparte, en `huellaEnviada`.
+- **Por qué es sensible:** la CNRT lee esa auditoría, y el acta de constatación decide si un reclamo se puede sancionar (contrato 9.6.7). Un rechazo falso pone en duda un acta válida.
+- **Qué mirar:** ¿está bien que, si no se pudo comprobar, quede en la auditoría un intento rechazado con la marca `resultadoIncierto`, aunque el acta pueda estar guardada?
+- **Si está mal:** se cambia en `modulos/bienes/src/aplicacion/constatacionDelReclamo.ts` y `evidencias.ts`. Lo ya auditado no se puede corregir: queda como se escribió. Los registros anteriores a este cambio llevan en `huella` la del PDF enviado.

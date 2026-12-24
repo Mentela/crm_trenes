@@ -90,14 +90,17 @@ export const incompleto = (codigo: string, titulo: string, errores: ErrorDeCampo
   });
 
 /**
- * Lo que `subirPdf` anota en `subidos` (T1-252): lo que el almacén confirmó que guardó (su clave y versión, con la huella
- * y el tamaño de lo que se mandó) o, si la subida falló o venció sin respuesta, la clave y la huella intentadas con
+ * Lo que `subirPdf` anota en `subidos` (T1-252): lo que el almacén confirmó que guardó, con el tamaño de lo que se mandó.
+ * Si lo que devolvió no es lo mandado (`huella-del-almacen-no-coincide`, T1-363), `huella` es la que devolvió el almacén,
+ * la del objeto que quedó en COMPLIANCE, y `huellaEnviada`, la calculada sobre lo recibido. Si coinciden, va solo
+ * `huella`, que es las dos. Si la subida falló o venció sin respuesta, la clave y la huella intentadas (la calculada sobre lo recibido) con
  * `version: null` y `sinConfirmar: true`: el objeto puede haber quedado en COMPLIANCE igual (la respuesta se perdió
  * después de escribirlo, o el reintento del cliente recibió el 412 de `IfNoneMatch`), y quien concilia lo busca por la
  * clave (`almacen.consultar`).
  */
 export type ArchivoAnotado =
   | ArchivoGuardadoDelActa
+  | (ArchivoGuardadoDelActa & { huellaEnviada: string })
   | { clave: string; version: null; huella: string; tamano: number; sinConfirmar: true };
 
 /** T1-252: cuánto se espera la respuesta del almacén dentro de los candados, si la composición no dice otra cosa. */
@@ -155,8 +158,15 @@ export async function subirPdf(
     });
   }
   const guardado = respuesta;
-  subidos?.push({ clave: guardado.clave, version: guardado.version, huella: pdf.huella, tamano });
-  if (guardado.clave !== clave || guardado.huella !== pdf.huella) {
+  const coincide = guardado.clave === clave && guardado.huella === pdf.huella;
+  subidos?.push({
+    clave: guardado.clave,
+    version: guardado.version,
+    huella: guardado.huella,
+    ...(coincide ? {} : { huellaEnviada: pdf.huella }),
+    tamano,
+  });
+  if (!coincide) {
     throw new ErrorDeDominio({
       codigo: "huella-del-almacen-no-coincide",
       titulo: "El almacén guardó otro archivo",
