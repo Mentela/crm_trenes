@@ -46,10 +46,9 @@ const HECHOS: Record<keyof HechosDeLaInvestigacion, ReturnType<typeof sql<boolea
   informeAbierto: sql<boolean>`exists (select 1 from sucesos.informes_de_investigacion i where i.suceso_id = s.id)`,
   informeFirmado: sql<boolean>`exists (
     select 1 from sucesos.informes_de_investigacion i where i.suceso_id = s.id and i.firmado_en is not null)`,
-  // El expediente lo declara; el vínculo con un convenio (REQ-SUC-028) lo prueba aunque el expediente no lo diga.
-  conOperador: sql<boolean>`(
-    exists (select 1 from sucesos.expedientes_del_suceso e where e.suceso_id = s.id and e.con_operador)
-    or exists (select 1 from sucesos.vinculos_con_convenio c where c.suceso_id = s.id))`,
+  // Solo lo que dice el expediente, como el cierre: con otro criterio, un suceso cerrado podría quedar en curso.
+  conOperador: sql<boolean>`exists (
+    select 1 from sucesos.expedientes_del_suceso e where e.suceso_id = s.id and e.con_operador)`,
   conExpediente: sql<boolean>`exists (select 1 from sucesos.expedientes_del_suceso e where e.suceso_id = s.id)`,
   conjuntoFirmado: sql<boolean>`exists (${conjuntosFirmados})`,
   // La presentación a la Autoridad de Control es la comunicación `informe_conjunto` enviada a la CNRT

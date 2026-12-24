@@ -230,24 +230,32 @@ describe("la investigación, aparte del estado", () => {
     async (_caso, contenido) => {
       const usuario = conCargos(concesionarioDe("emp-sit-incompleto"), { cargo: "responsable_concesionario" });
       const operador = conCargos(operadorDe("op-sit"), { cargo: "responsable_operador" });
-      const incompleto = await presentadoDespuesDeFirmar(usuario, operador, contenido);
+      const incompleto = await presentadoDespuesDeFirmar(usuario, operador, { contenido });
       expect(incompleto.despues).toBe("en_curso");
     },
   );
 
-  it("REQ-SUC-012: un suceso vinculado a un convenio de pasajeros tiene operador aunque el expediente no lo diga", async () => {
+  it("REQ-SUC-009, REQ-SUC-012: con operador, el conjunto firmado y presentado no concluye hasta firmar el informe interno", async () => {
+    const usuario = conCargos(concesionarioDe("emp-sit-sin-interno"), { cargo: "responsable_concesionario" });
+    const operador = conCargos(operadorDe("op-sit"), { cargo: "responsable_operador" });
+    const suceso = await presentadoDespuesDeFirmar(usuario, operador, { firmaElInterno: false });
+    expect(suceso.despues).toBe("en_curso");
+    await firmarInforme(usuario, suceso.informe);
+    expect((await situacion(usuario, suceso.id)).investigacion).toBe("concluida");
+  });
+
+  it("REQ-SUC-012: si hubo operador lo dice el expediente, como en el cierre: el vínculo con un convenio no lo cambia", async () => {
     const usuario = concesionarioDe("emp-sit-convenio");
     const id = await alta(usuario);
     await abrirExpediente(usuario, id, false);
     await firmarInforme(usuario, await abrirInforme(usuario, id));
-    expect((await situacion(usuario, id)).investigacion).toBe("concluida");
     const { convenios } = await ok(pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros"));
     const convenio = convenios.find((c: { lineas: string[] }) => c.lineas.includes("belgrano"));
     await ok(
       pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, { convenio: convenio.id, tren: "Tren 301" }),
       201,
     );
-    expect((await situacion(usuario, id)).investigacion).toBe("en_curso");
+    expect((await situacion(usuario, id)).investigacion).toBe("concluida");
   });
 });
 
@@ -255,15 +263,15 @@ describe("la investigación, aparte del estado", () => {
 async function presentadoDespuesDeFirmar(
   usuario: Usuario,
   operador: Usuario,
-  contenido: Record<string, string> = {
-    causas: "Lámpara quemada",
-    responsables: "Vía y Obras",
-    medidas: "Reemplazo",
-  },
+  {
+    contenido = { causas: "Lámpara quemada", responsables: "Vía y Obras", medidas: "Reemplazo" },
+    firmaElInterno = true,
+  }: { contenido?: Record<string, string>; firmaElInterno?: boolean } = {},
 ) {
   const id = await alta(usuario, { km: 220 });
   await abrirExpediente(usuario, id, true, "op-sit");
-  await abrirInforme(usuario, id);
+  const informe = await abrirInforme(usuario, id);
+  if (firmaElInterno) await firmarInforme(usuario, informe);
   const documento = await ok(
     pedir(usuario, "POST", `/sucesos/${id}/expediente/documentos`, {
       tipo: "informe_conjunto_final",
@@ -286,7 +294,7 @@ async function presentadoDespuesDeFirmar(
     .set({ enviada_en: ahora })
     .where("suceso_id", "=", id)
     .execute();
-  return { id, documentoId: documento.id as string, antes, sinEnviar, despues: await investigacion() };
+  return { id, informe, documentoId: documento.id as string, antes, sinEnviar, despues: await investigacion() };
 }
 
 describe("el listado y el filtro", () => {

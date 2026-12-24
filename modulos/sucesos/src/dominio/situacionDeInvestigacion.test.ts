@@ -41,8 +41,6 @@ describe("la investigación del suceso", () => {
 
   it("REQ-SUC-012: con operador, el informe interno firmado con el conjunto pendiente la deja en curso", () => {
     expect(con({ ...FIRMADO, ...CON_OPERADOR })).toBe("en_curso");
-    // Vinculado a un convenio de pasajeros y todavía sin expediente: el operador ya consta.
-    expect(con({ ...FIRMADO, conOperador: true })).toBe("en_curso");
   });
 
   it("REQ-SUC-012: con operador concluye con el conjunto firmado por las dos partes y presentado, no con uno solo", () => {
@@ -50,5 +48,12 @@ describe("la investigación del suceso", () => {
     expect(con({ ...operado, conjuntoFirmado: true })).toBe("en_curso");
     expect(con({ ...operado, conjuntoPresentado: true })).toBe("en_curso");
     expect(con({ ...operado, conjuntoFirmado: true, conjuntoPresentado: true })).toBe("concluida");
+  });
+
+  it("REQ-SUC-009, REQ-SUC-012: con operador, el conjunto firmado y presentado no reemplaza al informe interno (contrato 7.6.4.2 y 7.6.4.3)", () => {
+    const conjunto = { ...CON_OPERADOR, conjuntoFirmado: true, conjuntoPresentado: true };
+    expect(con({ ...ABIERTO, ...conjunto })).toBe("en_curso");
+    // Sin abrir el interno no salta a concluida.
+    expect(con(conjunto)).toBe("sin_abrir");
   });
 });
