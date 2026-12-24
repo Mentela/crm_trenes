@@ -4,7 +4,7 @@ titulo: Bienes: prioridad alta: el inventario inicial no se congela con otra act
 etapa: 1
 modulo: modulos/bienes
 estado: lista
-depende: [T1-421]
+depende: [T1-421, T1-453]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---
@@ -30,3 +30,5 @@ Cada línea tiene una sola Acta de Toma de Posesión, y con ella se congelan dos
 
 - **Sensible, prioridad alta:** los dos congelados no tienen vuelta atrás.
 - Pedida por la sesión de revisión en la PR #449, 2026-12-24.
+- El acta confirmada de la red y su candado los exporta [T1-453](T1-453-red-ferroviaria-prioridad-alta-exportar-el-acta-confirmada-con-su-candado.md). La lectura inversa, la de bienes para la red, ya está en [T1-439](T1-439-bienes-prioridad-alta-exportar-el-acta-del-inventario-inicial-congelado.md).
+- Las dos congelaciones toman los candados en el mismo orden. Con dos a la vez y actas distintas, solo una queda (sesión de revisión, PR #463).
