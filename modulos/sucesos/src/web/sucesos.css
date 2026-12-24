@@ -706,7 +706,7 @@
 
 /* ---------- Tablero de sucesos ---------- */
 
-/* Cada suceso es un renglón del informe con filete: número, estado y recurrencia arriba; lugar debajo; y sus relojes
+/* Cada suceso es un renglón del informe con filete: número, estado, investigación y recurrencia arriba; lugar debajo; y sus relojes
    como renglones compactos, cada uno con su estado en palabras e ícono a la izquierda. */
 .sucesos-tablero {
   display: grid;

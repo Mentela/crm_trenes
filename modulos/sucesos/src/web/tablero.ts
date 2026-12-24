@@ -4,6 +4,7 @@
 // estados repiten los del dominio (`ESTADOS_DEL_RELOJ` de `dominio/relojes.ts`), que no se puede importar acá porque
 // arrastra `@crm/nucleo`; `tablero.test.ts` verifica que coincidan.
 import type { TonoInsignia } from "@crm/ui";
+import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import { textoDeReloj } from "./detalle.ts";
 import { formatearKm, horaLocalOficial, RUTA_DE_SUCESOS } from "./modelo.ts";
 
@@ -56,6 +57,8 @@ export type SucesoDelTablero = {
   ramal: string;
   km: number;
   estado: string;
+  /** Aparte del estado (T1-384). Opcional: una API anterior no la manda, y entonces se dice que no hay dato. */
+  investigacion?: Investigacion;
   clase: string;
   gravedad: string;
   horaSuceso: string;
@@ -248,13 +251,16 @@ const conConsulta = (ruta: string, parametros: Record<string, string | null | un
 
 /**
  * El tablero con el alcance elegido en la barra (solo un filtro de vista: la API autoriza con el token), el escenario
- * de peaje de la exposición y el cursor de la página siguiente.
+ * de peaje de la exposición, la investigación por la que se filtra (T1-384) y el cursor de la página siguiente.
  */
-export const rutaDelTablero = (f: Alcance & { escenario?: string | null; despuesDe?: string | null }) =>
+export const rutaDelTablero = (
+  f: Alcance & { escenario?: string | null; investigacion?: string | null; despuesDe?: string | null },
+) =>
   conConsulta(`${RUTA_DE_SUCESOS}/tablero`, {
     linea: f.linea,
     ramal: f.ramal,
     escenario: f.escenario,
+    investigacion: f.investigacion,
     despuesDe: f.despuesDe,
   });
 

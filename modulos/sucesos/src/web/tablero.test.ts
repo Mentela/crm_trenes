@@ -176,6 +176,13 @@ describe("tablero de sucesos: los pedidos", () => {
     expect(rutaDelTablero({ linea: null, ramal: null, escenario: "" })).toBe("/api/sucesos/tablero");
   });
 
+  it("REQ-SUC-009: el filtro por investigación va en la consulta, y sin elegir no va", () => {
+    expect(rutaDelTablero({ linea: "belgrano", investigacion: "en_curso" })).toBe(
+      "/api/sucesos/tablero?linea=belgrano&investigacion=en_curso",
+    );
+    expect(rutaDelTablero({ investigacion: "" })).toBe("/api/sucesos/tablero");
+  });
+
   it("REQ-SUC-035: los indicadores son de los últimos 12 meses calendario, por la fecha en Argentina", () => {
     // 28/11 a las 23:30 en Argentina ya es 29/11 en UTC.
     const periodo = periodoDeIndicadores(new Date("2026-11-29T02:30:00Z"));

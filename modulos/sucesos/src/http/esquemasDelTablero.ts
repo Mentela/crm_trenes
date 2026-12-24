@@ -3,6 +3,7 @@
 import { ESTADOS_DEL_RELOJ } from "../dominio/relojes.ts";
 import { NOMBRES_DE_RELOJ } from "../dominio/tablero.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
+import { filtroDeInvestigacion, investigacion } from "./esquemasDeSucesos.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -49,6 +50,7 @@ export const filtroDelTablero = {
   properties: {
     linea: codigo,
     ramal: codigo,
+    investigacion: filtroDeInvestigacion,
     despuesDe: { type: "string", maxLength: 200, description: "El `siguiente` de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200 },
     escenario: {
@@ -154,6 +156,7 @@ export const paginaDelTablero = {
           ramal: { type: "string" },
           km: { type: "number" },
           estado: { type: "string" },
+          investigacion,
           clase: { type: "string" },
           gravedad: { type: "string" },
           horaSuceso: instante,

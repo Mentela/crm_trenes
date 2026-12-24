@@ -501,6 +501,8 @@ describe("tablero de sucesos: teclado y ARIA", () => {
       ),
     );
     await usuario.tab();
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Investigación" }));
+    await usuario.tab();
     expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Escenario de peaje" }));
     await usuario.tab();
     expect(document.activeElement).toBe(screen.getByRole("link", { name: "Suceso LB-2026-0007" }));
@@ -1080,5 +1082,79 @@ describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", 
     const restablecer = renglon("Restablecer la circulación");
     expect(restablecer.querySelector("[data-estado]")?.textContent).toBe("Por vencer");
     expect(restablecer.querySelector(".reloj--por-vencer")).not.toBeNull();
+  });
+});
+
+describe("tablero de sucesos: la investigación, aparte del estado", () => {
+  const FILTRO = { name: "Investigación" };
+  const conFiltro = (p: Pedido) => new URLSearchParams(p.ruta.split("?")[1] ?? "").get("investigacion");
+
+  it("REQ-SUC-009: cada suceso dice su investigación en palabras junto a su estado", async () => {
+    const sucesos = [
+      { ...PRIMERO, investigacion: "sin_abrir" as const },
+      { ...SEGUNDO, investigacion: "en_curso" as const },
+      { ...TERCERO, estado: "normalizado", investigacion: "concluida" as const },
+      suceso({ id: "suc_4", numero: "LB-2026-0009" }),
+    ];
+    abrir(responder({ ...comunes, [TABLERO]: () => json(pagina(sucesos)) }));
+    const tarjetas = within(await lista()).getAllByRole("article");
+    const textos = [
+      ["Informado", "Investigación sin abrir"],
+      ["Registrado", "Investigación en curso"],
+      ["Normalizado", "Investigación concluida"],
+      ["Informado", "Investigación sin datos"],
+    ];
+    for (const [i, [estado, investigacion]] of textos.entries()) {
+      const tarjeta = within(tarjetas[i] as HTMLElement);
+      expect(tarjeta.getByText(estado as string)).toBeTruthy();
+      expect(tarjeta.getByText(investigacion as string)).toBeTruthy();
+    }
+  });
+
+  it("REQ-SUC-009: el filtro pide solo esa investigación, sin dejar los otros sucesos a la vista, y lo anuncia", async () => {
+    const usuario = userEvent.setup();
+    let soltar: (r: Response) => void = () => {};
+    const { pedidos } = abrir(
+      responder({
+        ...comunes,
+        [TABLERO]: (p) => (conFiltro(p) ? new Promise((listo) => (soltar = listo)) : json(pagina([PRIMERO, SEGUNDO]))),
+      }),
+    );
+    await lista();
+    const filtro = screen.getByRole("combobox", FILTRO);
+    expect(
+      within(filtro)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Todas", "Investigación sin abrir", "Investigación en curso", "Investigación concluida"]);
+    await usuario.selectOptions(filtro, "en_curso");
+    expect(tablero(pedidos).map(conFiltro)).toContain("en_curso");
+    expect(screen.queryByRole("list", { name: "Sucesos abiertos" })).toBeNull();
+    await act(async () => soltar(json(pagina([{ ...SEGUNDO, investigacion: "en_curso" }]))));
+    expect(within(await lista()).getAllByRole("article")).toHaveLength(1);
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain(
+      "Se ven solo los sucesos con la investigación en curso.",
+    );
+    // La cuenta del encabezado dice que es la del filtro, no la de todo el alcance.
+    expect(encabezado()).toMatch(
+      /1 suceso abierto( en [^()]+)? \(solo con la investigación en curso\) con 0 relojes vencidos/,
+    );
+    // El selector sigue siendo el mismo y conserva el foco (WCAG 2.4.3).
+    expect(document.activeElement).toBe(screen.getByRole("combobox", FILTRO));
+  });
+
+  it("REQ-SUC-009: sin sucesos en esa situación lo dice y deja quitar el filtro sin perder el foco", async () => {
+    const usuario = userEvent.setup();
+    abrir(responder({ ...comunes, [TABLERO]: (p) => json(pagina(conFiltro(p) ? [] : [PRIMERO])) }));
+    await lista();
+    await usuario.selectOptions(screen.getByRole("combobox", FILTRO), "concluida");
+    expect(
+      await screen.findByRole("heading", { name: "Ningún suceso abierto con la investigación concluida" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/todos los registrados están cerrados/)).toBeNull();
+    await usuario.click(screen.getByRole("button", { name: "Ver todos los sucesos abiertos" }));
+    expect(await lista()).toBeTruthy();
+    expect((screen.getByRole("combobox", FILTRO) as HTMLSelectElement).value).toBe("");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 });

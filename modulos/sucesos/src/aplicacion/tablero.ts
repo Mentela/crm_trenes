@@ -35,6 +35,7 @@ import {
 } from "../dominio/penalidades.ts";
 import { estadoDeSituacionV1, PLANTILLA_DE_ESTADO_DE_SITUACION } from "../dominio/plantillaDeEstadoDeSituacion.ts";
 import type { EstadoDelReloj, TipoDeReloj } from "../dominio/relojes.ts";
+import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import {
   type DatosDelEstadoDeSituacion,
   estadoDelRelojGuardado,
@@ -45,6 +46,7 @@ import {
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
 import { type ResumenDeRecurrencia, resumenesDeRecurrencia } from "./indicadores.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
+import { conLaInvestigacion, hechosDeInvestigacion, investigacionDe } from "./situacionDeInvestigacion.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 export type RelojDelTablero = {
@@ -77,6 +79,8 @@ export type SucesoDelTablero = {
   ramal: string;
   km: number;
   estado: EstadoDelSuceso;
+  /** Aparte del estado (T1-384): sin abrir, en curso o concluida. */
+  investigacion: Investigacion;
   clase: Clase;
   gravedad: Gravedad;
   horaSuceso: string;
@@ -90,6 +94,7 @@ export type SucesoDelTablero = {
 export type FiltroDelTablero = {
   linea?: string;
   ramal?: string;
+  investigacion?: Investigacion;
   despuesDe?: string;
   limite?: number;
   /** Id del escenario de peaje para la exposición; sin él, el tope del peaje de la línea de cada suceso. */
@@ -269,11 +274,13 @@ export async function tableroDeSucesos(
       "s.gravedad",
       "s.hora_suceso",
       proximoVencimiento.as("proximo"),
+      hechosDeInvestigacion,
     ])
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .where("s.estado", "<>", "cerrado");
   if (filtro.linea) abiertos = abiertos.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) abiertos = abiertos.where("s.ramal", "=", filtro.ramal);
+  if (filtro.investigacion) abiertos = abiertos.where(conLaInvestigacion(filtro.investigacion));
   let consulta = deps.db.selectFrom(abiertos.as("t")).selectAll();
   const orden = sql`coalesce(t.proximo, 'infinity'::timestamptz)`;
   if (filtro.despuesDe) {
@@ -302,6 +309,7 @@ export async function tableroDeSucesos(
       ramal: f.ramal,
       km: Number(f.km),
       estado: f.estado,
+      investigacion: investigacionDe(f.hechos_de_investigacion),
       clase: f.clase,
       gravedad: f.gravedad,
       horaSuceso: iso(f.hora_suceso),

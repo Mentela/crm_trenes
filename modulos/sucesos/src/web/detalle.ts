@@ -6,6 +6,7 @@
 import { type EstadoPlazo, estadoDePlazo, LINEAS, type TonoInsignia } from "@crm/ui";
 import { categoria as categoriaDe, gravedad as gravedadDe, nombreDeTipologia } from "../dominio/catalogos.ts";
 import { DATOS_MINIMOS, type DatoMinimoId } from "../dominio/onceDatos.ts";
+import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import { formatearKm, horaLegible, horaLocalOficial } from "./modelo.ts";
 
 // --- Lo que devuelven las rutas ---------------------------------------------------------------------------------
@@ -35,6 +36,8 @@ export type SucesoDelDetalle = {
   km: number;
   fueraDeLaConcesion: boolean;
   estado: string;
+  /** Aparte del estado (T1-384). Opcional: una API anterior no la manda, y entonces se dice que no hay dato. */
+  investigacion?: Investigacion;
   clase: string;
   categoria: string;
   subtipo: string | null;
@@ -192,11 +195,25 @@ export const ESTADOS_DEL_SUCESO: Record<string, { texto: string; tono: TonoInsig
   registrado: { texto: "Registrado", tono: "atencion" },
   informado: { texto: "Informado", tono: "info" },
   normalizado: { texto: "Normalizado", tono: "exito" },
-  en_investigacion: { texto: "En investigación", tono: "info" },
   cerrado: { texto: "Cerrado", tono: "neutro" },
 };
 
 export const estadoDelSuceso = (estado: string) => ESTADOS_DEL_SUCESO[estado] ?? { texto: estado, tono: "neutro" };
+
+/**
+ * La investigación, aparte del estado del suceso (T1-384; contrato 7.6.4.1 a 7.6.4.3; técnico 8.3.6), siempre dicha en
+ * palabras. Nombra la investigación porque el suceso ya muestra al lado su estado, y sus relojes también dicen «en curso».
+ */
+export const INVESTIGACION_DEL_SUCESO: Record<Investigacion, { texto: string; tono: TonoInsignia }> = {
+  sin_abrir: { texto: "Investigación sin abrir", tono: "neutro" },
+  en_curso: { texto: "Investigación en curso", tono: "info" },
+  concluida: { texto: "Investigación concluida", tono: "exito" },
+};
+
+const SIN_INVESTIGACION: { texto: string; tono: TonoInsignia } = { texto: "Investigación sin datos", tono: "neutro" };
+
+export const investigacionDelSuceso = (investigacion: Investigacion | undefined) =>
+  (investigacion && INVESTIGACION_DEL_SUCESO[investigacion]) ?? SIN_INVESTIGACION;
 
 /** Canales de un aviso enviado (`CANALES` de `dominio/avisos.ts`). */
 export const CANALES = {
