@@ -3,7 +3,7 @@ id: T1-380
 titulo: Datos de prueba: la red de las tres líneas y un expediente completo con todas sus firmas
 etapa: 1
 modulo: apps/datos-de-prueba
-estado: lista
+estado: hecha
 depende: [T1-377, T1-379]
 requisitos: []
 requiere_humano: true
@@ -30,3 +30,62 @@ Cerrar los dos criterios de T1-375 que quedaron **sin cumplir** porque los módu
 - `cargar.test.ts` afirma hoy que los expedientes con firmas están incompletos: es el estado que esta tarea cambia, y la PR lo explica.
 - El criterio del subcontratista se sumó el 2026-12-24, por la revisión de la PR #440, y el del aviso de la marca, por la de la PR #446.
 - Mientras no se haga, la demo de cierre de etapa no muestra la red.
+
+### Qué se hizo (2026-12-24)
+
+Plan: la red en un módulo propio de la carga (`src/red.ts`, con sus lugares en `src/lugaresDeLaRed.ts`), antes que los sucesos; las firmas que faltaban; el cierre de Belgrano en `src/bienes.ts`; el aviso de la marca en `src/base.ts`; y los tests sobre la red de esta carga, sin sembrar ninguna.
+
+- **Red:** 3 líneas, 15 ramales, 21 tramos, 31 estaciones con su posición, 48 pasos a nivel, 25 obras de arte y un eje por ramal. Las estaciones se cargan antes que el anexo 2 y con su nombre: no hizo falta ninguna corrección. Un test busca en `docs/fuentes/hallazgos` cada progresiva que cita una fuente. Lo inventado lo dice: los ramales `PRUEBA-…`, los «camino inventado» y las «obra inventada». Las coordenadas son las aproximadas de cada localidad.
+- **Subcontratista:** `via-norte` mantiene el C3 entre el km 964 y el 986,4, con la autorización inventada del Concedente. El test entra con el ramal `c3`, sin depender de la PR #440. **Para verlo entrando por Keycloak hace falta que se integre la PR #440 (T1-404).**
+- **Expediente:** `EXPEDIENTE-DESCARRILAMIENTO` queda completo, con las firmas de cuatro personas distintas de quien registró. No se presenta a la CNRT.
+- **Bienes:** el informe conjunto de Belgrano lo cierra `lector-datos-reservados`. El inventario inicial se congela por su propia ruta, con su acta y su comunicación. Si Belgrano tiene algo de una persona, la carga no cierra ni congela y lo dice.
+- **Marca:** si es de otro dueño y `crm_app` no la puede leer, el comando termina con un `AVISO` que dice quién tiene que dar el permiso y con qué sentencias.
+
+### La carga a mano
+
+Con el comando del README, sobre una base nueva y la máquina compartida: **22 segundos** la primera vez y 7 al repetirla, que no registró ningún suceso. Las pantallas se comprobaron por las rutas de lectura que usan, no en el navegador ni entrando por Keycloak. Con `concesionario`:
+
+- **Red:** las tres líneas en ramales, tramos y mapa, con todos los tramos dibujados. 12 importaciones, sin filas rechazadas. El control de calibración, con un umbral de 100 m, marca 11 estaciones, porque el eje va en línea recta.
+- **Sucesos:** 52, todos dentro de la concesión. También tienen datos el tablero, los indicadores, las comunicaciones, los expedientes, las evidencias, las investigaciones, las medidas, las normalizaciones, los arrollamientos y las interrupciones por ramal.
+- **Bienes:** 66 bienes, 9 observaciones, 7 ocupaciones, 1 informe cerrado, 1 inventario inicial y 4 reclamos.
+- **Ambiente:** 2 versiones del SGAS, 3 pedidos y la línea de base presentada. **Acceso:** 4 operadores, 4 solicitudes y 1 convenio. **Peaje:** 8 valores. **Tráfico:** 3 decisiones. **STC:** 3 simuladores.
+- **Subcontratista con `c3`:** 1 línea, 2 tramos, 6 sucesos y 4 bienes, contra 21 tramos, 52 sucesos y 66 bienes de la concesión.
+
+**Quedan vacías** porque ninguna tarea pidió cargarlas: en Sucesos, avisos, pedidos de informe, daños, demandas, plan de respuesta, simulacros, contactos, recursos de auxilio y registro semestral; en Ambiente, licencias, legajos, remediaciones, inspecciones, desvíos, acciones correctivas, incidentes, residuos y gestión social. Los pasivos detectados quedan vacíos mientras no pase la toma de posesión (README). Entonces no se cumple del todo que «cada pantalla tenga algo».
+
+**Una base cargada antes, sin red:** se cargó una con el código de `desarrollo` y se repitió con el de esta tarea, con la misma semilla. Sumó la red, los bienes y las firmas del expediente, y registró un solo suceso, el nuevo `RAMAL-C3`. Los 51 sucesos que ya tenía siguen marcados fuera de la concesión. Para verlos adentro hace falta una base nueva.
+
+### Sin cumplir, sin probar o de otro módulo
+
+- No se registra el Acta de TdP de la red: ninguna ruta lo hace (T1-421).
+- `modulos/sucesos/src/aplicacion/sucesos.ts` guarda «fuera de la concesión» al registrar el suceso y no lo revisa cuando la red se carga después. Tarea propuesta: «Sucesos: revisar los que se registraron antes de cargar la red».
+- Ninguna ruta lee una línea sin ramales ni los límites de la concesión. Si la carga se corta justo ahí, los vuelve a pedir y acepta el 409. Si en ese momento una persona había dado de alta la misma línea, todavía sin ramales, la carga la completa como propia. Tarea propuesta: «Red ferroviaria: leer las líneas sin ramales y los límites».
+- La carga no pone clase de vía, velocidades, zonas ni jurisdicciones, porque la carga inicial no tiene rutas para eso: la ficha dice «sin dato». Tarea propuesta: «Red ferroviaria: cargar las capas y la jurisdicción por una ruta».
+- `@crm/red` queda en las `devDependencies` del paquete sin que nadie lo use: quitarlo cambia `pnpm-lock.yaml`, que está fuera del alcance.
+
+### Tests existentes que cambiaron
+
+- `cargar.test.ts`:
+  - «sin la red cargada…» exigía que Bienes quedara vacío y con 4 pendientes, y que faltara la línea de base. Ahora la red está, y exige el informe cerrado, el inventario congelado, la línea de base presentada, los operadores, las solicitudes, el convenio y dos valores más del peaje. El único pendiente de Ambiente es el pasivo.
+  - El de los expedientes exigía `EXPEDIENTE-DESCARRILAMIENTO` incompleto y con la firma de Vía y Obras sola. Ahora lo exige completo, con las cinco firmas de cuatro personas. `EXPEDIENTE-OPERADOR` sigue incompleto.
+  - Las reglas de «nadie es real» pasaron a `reglas.test-utils.ts`, una sola lista para los dos archivos, con las de la red. Este exige todas menos las del pasivo detectado, que ahí no se carga.
+- `cargarConRed.test.ts`:
+  - Usaba una red sembrada por el test. Ahora parte de una base con 3 sucesos y sin red, y la completa con la carga. Exigía que esa segunda carga no registrara sucesos; ahora exige que registre los que faltan y ninguno de los 3.
+  - Los pendientes eran tres y ahora son dos: se fue el del rol `datos_reservados`.
+  - Los reclamos eran todos «sin línea de base». Ahora cada uno tiene su calificación, y solo `RECLAMO-SIN-ESTADO` sigue así.
+  - El tramo del peaje era el del ramal sembrado (`a-prueba`, 0 a 11) y ahora es el del C (0 a 38,5). El caso de progresivas al revés se comprueba en los bienes del F1, no en el peaje.
+  - El de los cortes se separó en dos, la red y los módulos. Los casos con una persona parten de una copia de la base con la red y los sucesos ya cargados, y no cargan todo de nuevo. No se subió ningún tope.
+
+### Verificación y revisión
+
+- Se corrió la suite de `apps/datos-de-prueba` y, por separado, lint, tipos, límites y trazabilidad. La suite completa y la cobertura quedan para el CI.
+- La revisión de código y la de seguridad se hicieron en el mismo contexto, con la lista de cada rol: no había herramienta para lanzar subagentes, así que **no hubo una mirada independiente**. Corrigió un comentario falso sobre el alcance del subcontratista y sacó un cambio del lockfile que se salía del alcance.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** la carga de datos de prueba suma la red de las tres líneas, completa las firmas de un expediente, cierra el informe conjunto de Belgrano y congela su inventario inicial con un acta inventada. En `cargar.test.ts`, `EXPEDIENTE-DESCARRILAMIENTO` se exigía incompleto y ahora completo, y Bienes se exigía vacío y ahora cargado. En `cargarConRed.test.ts`, los reclamos se exigían todos «sin línea de base» y ahora cada uno con su calificación; la segunda carga no podía registrar sucesos y ahora registra los que faltan; los pendientes pasaron de tres a dos; y el tramo del peaje es otro.
+- **Por qué es sensible:** crea un acta, firmas y comunicaciones ficticias que en el sistema se ven como las verdaderas, y uno de los reclamos queda «no sancionable» por el contrato 9.6.7. Solo se carga en una base local marcada como de pruebas.
+- **Qué mirar:** en la base de demostración, ¿se reconoce a simple vista que el acta del inventario inicial, su PDF y las firmas del expediente son inventados?
+- **Si está mal:** se borra la base de demostración y se carga otra después de corregir los textos. Los PDF quedan retenidos un día en el MinIO local.
