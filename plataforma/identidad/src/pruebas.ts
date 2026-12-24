@@ -63,6 +63,83 @@ export const USUARIOS_CON_CARGO = {
     alcance: { empresas: ["operador-ejemplo"], lineas: ["belgrano", "urquiza"], ramales: SIN_RESTRICCION },
     cargos: [{ cargo: "responsable_operador" }],
   },
+  "jefe-transporte-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a07",
+    nombre: "Jefe de Transporte Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "jefe_transporte", linea: "belgrano" }],
+  },
+  "jefe-mecanica-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a08",
+    nombre: "Jefe de Mecánica Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "jefe_mecanica", linea: "belgrano" }],
+  },
+  "jefe-up-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a09",
+    nombre: "Jefe de UP Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "jefe_up", linea: "belgrano" }],
+  },
+  "referente-so-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a10",
+    nombre: "Referente de Seguridad Operacional Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "referente_so", linea: "belgrano" }],
+  },
+  "responsable-concesionario-belgrano": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a11",
+    nombre: "Responsable del Concesionario Belgrano",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    cargos: [{ cargo: "responsable_concesionario", linea: "belgrano" }],
+  },
+  "jefe-via-san-martin-urquiza": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a12",
+    nombre: "Jefe de Vía y Obras San Martín y Urquiza",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["san-martin", "urquiza"], ramales: SIN_RESTRICCION },
+    cargos: [
+      { cargo: "jefe_via_y_obras", linea: "san-martin" },
+      { cargo: "jefe_via_y_obras", linea: "urquiza" },
+    ],
+  },
+  "jefe-up-san-martin-urquiza": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a13",
+    nombre: "Jefe de UP San Martín y Urquiza",
+    empresa: "concesionaria",
+    roles: ["concesionario"],
+    alcance: { empresas: ["concesionaria"], lineas: ["san-martin", "urquiza"], ramales: SIN_RESTRICCION },
+    cargos: [
+      { cargo: "jefe_up", linea: "san-martin" },
+      { cargo: "jefe_up", linea: "urquiza" },
+    ],
+  },
+} as const satisfies Record<string, Usuario>;
+
+/**
+ * Usuarios del realm de desarrollo con el rol reservado `datos_reservados` (Ley 25.326). Van aparte y no ocupan ningún
+ * cargo: quien firma un expediente no lee por eso los datos personales protegidos.
+ */
+export const USUARIOS_CON_DATOS_RESERVADOS = {
+  "lector-datos-reservados": {
+    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a14",
+    nombre: "Lector de Datos Reservados",
+    empresa: "concesionaria",
+    roles: ["concesionario", "datos_reservados"],
+    alcance: { empresas: SIN_RESTRICCION, lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+    cargos: [],
+  },
 } as const satisfies Record<string, Usuario>;
 
 /** El usuario con esos cargos además de los que ya tenía (para dar un cargo en un test). */
