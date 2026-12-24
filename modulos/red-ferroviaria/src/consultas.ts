@@ -7,7 +7,7 @@ import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { ubicacionDeLaFicha } from "./aplicacion/ficha.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
-import { pasoANivelPorId, pasosANivelCercanos } from "./aplicacion/pasosANivel.ts";
+import { pasoANivelPorId, pasosANivelCercanos, pasosANivelCercanosDeVarias } from "./aplicacion/pasosANivel.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
@@ -273,6 +273,9 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-013: los pasos a nivel del ramal a menos de la distancia pedida, con sus atributos de la fecha.
     pasosANivelCercanos: async (conexion: Conexion, consulta: ConsultaDeCercania) =>
       congelar(await pasosANivelCercanos(conexion, consulta)),
+    // REQ-RED-013: lo mismo para varias ubicaciones, en el mismo orden y con una sola consulta a la base.
+    pasosANivelCercanosDeVarias: async (conexion: Conexion, ubicaciones: readonly ConsultaDeCercania[]) =>
+      congelar(await pasosANivelCercanosDeVarias(conexion, ubicaciones)),
     // REQ-RED-013 y REQ-RED-014: un PaN por su id, con su línea, ramal y km y si regía en la fecha (o `null`).
     pasoANivel: async (conexion: Conexion, consulta: ConsultaDePasoANivel) =>
       congelar(await pasoANivelPorId(conexion, consulta)),

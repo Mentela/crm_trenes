@@ -10,7 +10,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { darDeBajaPasoANivel } from "./aplicacion/bajaDePasoANivel.ts";
 import { cambiarAtributosDePasoANivel, importarPasosANivel, pasosANivelALaFecha } from "./aplicacion/pasosANivel.ts";
 import { crearConsultasDeRed } from "./consultas.ts";
-import type { ConsultasDeRed } from "./contratos.ts";
+import {
+  type Conexion,
+  type ConsultaDeCercania,
+  type ConsultasDeRed,
+  MAXIMO_DE_UBICACIONES_POR_CONSULTA,
+} from "./contratos.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
 const ACTOR = { actor: "usuario:vyo-1" };
@@ -147,6 +152,118 @@ describe("ConsultasDeRed.pasosANivelCercanos", () => {
     expect((await errorDe(pedir({ fecha: "ayer" }))).codigo).toBe("ubicacion-invalida");
     expect((await errorDe(pedir({ km: Number.NaN }))).codigo).toBe("km-invalido");
     expect((await errorDe(pedir({ distanciaKm: 5000 }))).codigo).toBe("ubicacion-invalida");
+  });
+});
+
+describe("ConsultasDeRed.pasosANivelCercanosDeVarias", () => {
+  const pedir = (ubicaciones: readonly ConsultaDeCercania[], conexion: Conexion = base.db) =>
+    consultas.pasosANivelCercanosDeVarias?.(conexion, ubicaciones) ??
+    Promise.reject(new Error("falta pasosANivelCercanosDeVarias"));
+
+  const enSb = { ramal: "sb", km: 132, fecha: "2026-03-01", distanciaKm: 3.5 };
+
+  /** Las consultas a la base que hace `f` con la conexión que recibe. */
+  async function contando(f: (conexion: Conexion) => Promise<unknown>) {
+    let hechas = 0;
+    await f(
+      base.db.withPlugin({
+        transformQuery: ({ node }) => node,
+        // Una vez por consulta ejecutada (`transformQuery` también corre por cada subconsulta).
+        transformResult: async ({ result }) => {
+          hechas++;
+          return result;
+        },
+      }),
+    );
+    return hechas;
+  }
+
+  it("REQ-RED-013: da los pasos de cada ubicación, en el orden pedido, lo mismo que pasosANivelCercanos de a una", async () => {
+    const casos: [ConsultaDeCercania, [km: number, distanciaKm: number, proteccion: unknown][]][] = [
+      // La distancia justa cuenta (128,500 a 3,500 km); un metro menos, no.
+      [
+        enSb,
+        [
+          [133, 1, "fonoluminosa"],
+          [128.5, 3.5, "senalizacion-pasiva"],
+        ],
+      ],
+      [{ ...enSb, distanciaKm: 3.499 }, [[133, 1, "fonoluminosa"]]],
+      // La distancia se redondea a la milésima, igual que de a una.
+      [{ ...enSb, distanciaKm: 0.9996 }, [[133, 1, "fonoluminosa"]]],
+      // Otro ramal con el mismo km y la misma fecha: solo los suyos.
+      [{ ...enSb, ramal: "sm45" }, [[130, 2, expect.objectContaining({ sinDato: true })]]],
+      // El mismo lugar en otra fecha: la protección de ese día, y antes de la carga, nada.
+      [{ ...enSb, fecha: "2026-05-01", distanciaKm: 1 }, [[133, 1, "barrera-automatica"]]],
+      [{ ...enSb, fecha: "2025-12-31" }, []],
+      // La Ruta Provincial 46 rige hasta el día anterior a su baja.
+      [{ ...enSb, km: 140.25, fecha: "2026-01-31", distanciaKm: 0 }, [[140.25, 0, "barrera-manual"]]],
+      [{ ...enSb, km: 140.25, fecha: "2026-02-01", distanciaKm: 0 }, []],
+      [{ ...enSb, ramal: "no-existe" }, []],
+      // Repetida: cada pedido tiene su respuesta.
+      [
+        enSb,
+        [
+          [133, 1, "fonoluminosa"],
+          [128.5, 3.5, "senalizacion-pasiva"],
+        ],
+      ],
+    ];
+    const ubicaciones = casos.map(([u]) => u);
+    const enLote = await base.db.transaction().execute((trx) => pedir(ubicaciones, trx));
+    expect(enLote.map((pasos) => pasos.map((p) => [p.km, p.distanciaKm, p.proteccion]))).toEqual(
+      casos.map(([, esperado]) => esperado),
+    );
+    const deAUna = [];
+    for (const u of ubicaciones) deAUna.push(await consultas.pasosANivelCercanos?.(base.db, u));
+    expect(enLote).toEqual(deAUna);
+    expect(Object.isFrozen(enLote)).toBe(true);
+    expect(Object.isFrozen(enLote[0])).toBe(true);
+    expect(Object.isFrozen(enLote[0]?.[0])).toBe(true);
+  });
+
+  it("REQ-RED-013: hace una sola consulta a la base, con una ubicación o con el máximo; con la lista vacía, ninguna", async () => {
+    const varias = Array.from({ length: MAXIMO_DE_UBICACIONES_POR_CONSULTA }, (_, i) => ({ ...enSb, km: 100 + i }));
+    expect(await contando((c) => pedir([enSb], c))).toBe(1);
+    expect(await contando(async (c) => expect(await pedir(varias, c)).toHaveLength(varias.length))).toBe(1);
+    expect(await contando(async (c) => expect(await pedir([], c)).toEqual([]))).toBe(0);
+  });
+
+  it("REQ-RED-013: rechaza el lote sin consultar si una ubicación es inválida, con el código de a una y su lugar en la lista", async () => {
+    const invalidas: [Record<string, unknown>, string, number, string][] = [
+      [{ fecha: "ayer" }, "ubicacion-invalida", 400, "fecha"],
+      [{ km: Number.NaN }, "km-invalido", 422, "km"],
+      [{ distanciaKm: 5000 }, "ubicacion-invalida", 400, "distanciaKm"],
+      [{ distanciaKm: -1 }, "ubicacion-invalida", 400, "distanciaKm"],
+    ];
+    for (const [cambios, codigo, estado, campo] of invalidas) {
+      const mala = { ...enSb, ...cambios } as ConsultaDeCercania;
+      const deAUna = await errorDe(consultas.pasosANivelCercanos?.(base.db, mala) as Promise<unknown>);
+      expect(deAUna).toMatchObject({ codigo, estado, errores: [{ campo }] });
+      const consultadas = await contando(async (c) => {
+        const error = await errorDe(pedir([enSb, mala], c));
+        expect(error).toMatchObject({ codigo, estado, titulo: deAUna.titulo });
+        expect(error.errores).toEqual([
+          { campo: `ubicaciones/1/${campo}`, mensaje: deAUna.errores?.[0]?.mensaje as string },
+        ]);
+      });
+      expect(consultadas).toBe(0);
+    }
+    expect((await errorDe(pedir([undefined as never]))).codigo).toBe("km-invalido");
+  });
+
+  it("REQ-RED-013: rechaza más ubicaciones que el máximo y lo que no es una lista", async () => {
+    const deMas = Array.from({ length: MAXIMO_DE_UBICACIONES_POR_CONSULTA + 1 }, () => enSb);
+    for (const entrada of [deMas, undefined as never, enSb as never]) {
+      const consultadas = await contando(async (c) => {
+        expect(await errorDe(pedir(entrada, c))).toMatchObject({
+          codigo: "ubicacion-invalida",
+          estado: 400,
+          errores: [{ campo: "ubicaciones" }],
+        });
+      });
+      expect(consultadas).toBe(0);
+    }
   });
 });
 

@@ -94,6 +94,7 @@ export {
   importarPasosANivel,
   pasosANivelALaFecha,
   pasosANivelCercanos,
+  pasosANivelCercanosDeVarias,
   pasosANivelSinDato,
   type ResultadoDePasosANivel,
   versionesDelPasoANivel,
