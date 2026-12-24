@@ -22,7 +22,9 @@ export const erroresDelArchivo = {
 export const erroresDeEmision = {
   ...comunes,
   ...sinAlmacen,
-  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
+  403: problema(
+    "Ningún rol permite escribir, el usuario no es del concesionario, o no ve todas las empresas y la línea entera",
+  ),
   409: problema("El período llegó al tope de documentos emitidos"),
   422: problema("Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, o corte futuro"),
 } as const;
@@ -167,9 +169,13 @@ const propiedadesDelEnvio = {
   },
 } as const;
 
+const numeroEnElDocumento = {
+  type: "string",
+  description: "El del suceso; con la empresa que lo cargó al lado si no es la del documento",
+} as const;
 const propiedadesDelDocumento = {
   id: texto,
-  empresa: texto,
+  empresa: { type: "string", description: "El concesionario obligado a remitirlo; lleva los sucesos de todas" },
   linea: texto,
   tipo,
   periodo: texto,
@@ -181,7 +187,10 @@ const propiedadesDelDocumento = {
   textosReservados: {
     type: "array",
     description: "Los textos que salieron «[reservado]» por llevar datos personales (Ley 25.326)",
-    items: { type: "object", properties: { numero: texto, campo: { type: "string", enum: ["causas", "medidas"] } } },
+    items: {
+      type: "object",
+      properties: { numero: numeroEnElDocumento, campo: { type: "string", enum: ["causas", "medidas"] } },
+    },
   },
   emitidoEn: instante,
   emitidoPor: soloDelConcesionario,

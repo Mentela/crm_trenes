@@ -1,7 +1,7 @@
 // Piezas que comparten los casos de uso del plan de respuesta: dependencias, fecha de hoy, conservación, filtro de
 // alcance en SQL y errores comunes.
 import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
-import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
+import { type Accion, type Alcance, exigir, filtroDeAlcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, esIdDe, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { esFechaCivil, fechaCivilAR } from "@crm/plazos";
 import type { TablasDeSucesos } from "../db/esquema.ts";
@@ -98,6 +98,13 @@ export function condicionDe(usuario: Usuario, accion: Accion, alias: string, col
     ...(columnas.ramal ? { ramal: "ramal" } : {}),
   }).enAlias(alias);
 }
+
+/**
+ * Si ve la línea entera con lo que cargó cualquier empresa. Lo que se remite a la CNRT lleva todos los sucesos de la línea
+ * (técnico 8.4.1), así que solo lo emite y lo lee quien los puede ver todos (contrato 7.2.10.2).
+ */
+export const veTodasLasEmpresas = ({ empresas, ramales }: Alcance) =>
+  empresas === SIN_RESTRICCION && ramales === SIN_RESTRICCION;
 
 /** Límite de un listado: 50 por omisión, hasta 200. */
 export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);

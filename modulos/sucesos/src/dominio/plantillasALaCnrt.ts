@@ -44,6 +44,7 @@ type Encabezado = {
 };
 
 export type NovedadEmitida = {
+  /** Con la empresa que lo cargó si no es la del documento: cada una numera por su cuenta. */
   numero: string;
   hora: string;
   ramal: string;
@@ -81,6 +82,8 @@ export type FilaEmitida = {
     conTerceros: boolean;
     interrumpe: boolean;
     interrupcionMinutos: number | null;
+    /** Si se normalizó hasta el corte. */
+    normalizadoEn: string | null;
     danosViaM: number | null;
     marcas: Marcas;
   };
@@ -196,6 +199,7 @@ function fila(valor: unknown, campo: string): FilaEmitida {
       conTerceros: siONo(c.conTerceros, `${campo}.consecuencias.conTerceros`),
       interrumpe: siONo(c.interrumpe, `${campo}.consecuencias.interrumpe`),
       interrupcionMinutos: numeroONulo(c.interrupcionMinutos, `${campo}.consecuencias.interrupcionMinutos`),
+      normalizadoEn: instanteONulo(c.normalizadoEn, `${campo}.consecuencias.normalizadoEn`),
       danosViaM: numeroONulo(c.danosViaM, `${campo}.consecuencias.danosViaM`),
       marcas: {
         incendio: siONo(m.incendio, `${campo}.consecuencias.marcas.incendio`),
@@ -333,21 +337,27 @@ export const parteDiarioDeNovedadesV1 = definirPlantilla<DatosDelParteEmitido>({
   }),
 });
 
+/** Lo que sigue cortado al corte se dice así: nunca como si hubiera terminado. */
+function interrupcion(c: FilaEmitida["consecuencias"]): string {
+  if (!c.interrumpe) return "Sin interrupción";
+  if (c.interrupcionMinutos !== null) return `Interrumpió la circulación ${duracion(c.interrupcionMinutos)}`;
+  return c.normalizadoEn
+    ? `Interrumpió la circulación hasta ${fechaHoraArgentina(c.normalizadoEn)}, sin duración registrada`
+    : "Interrumpe la circulación: sin normalizar al corte";
+}
+
 function consecuencias({ consecuencias: c }: FilaEmitida): string {
   const marcas = [
     ...(c.marcas.incendio ? ["Incendio"] : []),
     ...(c.marcas.derrame ? ["Derrame"] : []),
     ...(c.marcas.danoAmbiental ? ["Daño ambiental"] : []),
   ];
-  const interrupcion =
-    c.interrupcionMinutos === null
-      ? "Interrumpió la circulación"
-      : `Interrumpió la circulación ${duracion(c.interrupcionMinutos)}`;
   return [
     victimasDe(c.victimas),
     ...(c.conTerceros ? ["Con terceros"] : []),
-    c.interrumpe ? interrupcion : "Sin interrupción",
-    ...(c.danosViaM ? [`Vía dañada: ${decimalArgentino(c.danosViaM, 0)} m`] : []),
+    interrupcion(c),
+    // Con un decimal, como la base y la pantalla.
+    `Vía dañada: ${c.danosViaM === null ? "sin dato" : `${decimalArgentino(c.danosViaM, 1)} m`}`,
     ...marcas,
   ].join("\n");
 }

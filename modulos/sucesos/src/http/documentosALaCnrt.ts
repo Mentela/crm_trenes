@@ -1,6 +1,6 @@
 // Rutas del parte diario y del registro semestral emitidos y de su envío a la CNRT (T1-72; REQ-SUC-014, REQ-SUC-015 y
 // REQ-SUC-018). Las monta `crearPluginDeSucesos`. Toda ruta declara `config.permiso` (ADR 0004: solo mira el rol) y el
-// caso de uso exige la línea entera de la empresa del documento (contrato 7.2.10.2).
+// caso de uso exige ver todas las empresas y la línea entera, que es lo que lleva el documento (contrato 7.2.10.2).
 import { usuarioDe } from "@crm/identidad";
 import type { FastifyInstance } from "fastify";
 import {
@@ -58,7 +58,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       schema: {
         summary: "Partes diarios y registros semestrales emitidos, con cómo está su remisión a la CNRT",
         description:
-          "De las líneas que el usuario ve enteras, del más reciente al más viejo. Paginado con `despuesDe`.",
+          "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío), del más reciente al más viejo. " +
+          "Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDeDocumentos,
         response: { 200: paginaDeDocumentos, ...erroresDeLectura },
@@ -74,7 +75,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       schema: {
         summary: "Emite el parte de un día o el registro de un semestre de una línea (REQ-SUC-014 y REQ-SUC-018)",
         description:
-          "Con todos los sucesos del período cargados hasta el corte, sin topes. Guarda los datos y el PDF con su huella: " +
+          "Con todos los sucesos de la línea en el período cargados hasta el corte, sea cual sea la empresa que los cargó, " +
+          "sin topes. Lo emite el concesionario con todas las empresas y la línea entera en su alcance: con menos saldría " +
+          "incompleto (403). Guarda los datos y el PDF con su huella: " +
           "pedirlo otra vez con el mismo corte devuelve el ya emitido (200, `nuevo: false`) aunque los sucesos hayan " +
           "cambiado; una corrección se emite con otro corte, hasta el tope de documentos del período (409). Emitir no lo envía. `textosReservados` dice qué causas o " +
           "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +

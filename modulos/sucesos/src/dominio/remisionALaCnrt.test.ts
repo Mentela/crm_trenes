@@ -1,12 +1,12 @@
 // Reglas de la remisión a la CNRT (T1-72): qué se exige al registrar un envío, a qué hora cumple y qué sale reservado.
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import type { FilaDelRegistro } from "./parteYRegistro.ts";
 import type { DatosDePersona } from "./personas.ts";
 import {
   cumplimientoDeLaRemision,
   datosDelRegistroEmitido,
   type EnvioRegistrado,
+  type FilaParaEmitir,
   validarEnvioDelDocumento,
 } from "./remisionALaCnrt.ts";
 
@@ -111,7 +111,7 @@ describe("envío del documento", () => {
 });
 
 describe("textos del registro con datos personales", () => {
-  const fila = (causas: string[] | null, medidas: string[]): FilaDelRegistro =>
+  const fila = (causas: string[] | null, medidas: string[]): FilaParaEmitir =>
     ({
       sucesoId: "suc_1",
       numero: "BEL-2027-0042",
@@ -139,8 +139,10 @@ describe("textos del registro con datos personales", () => {
         verificadaEn: null,
       })),
       informeConjunto: null,
-    }) as unknown as FilaDelRegistro;
-  const emitir = (f: FilaDelRegistro, personas: DatosDePersona[]) =>
+      empresa: "e",
+      normalizadoEn: null,
+    }) as unknown as FilaParaEmitir;
+  const emitir = (f: FilaParaEmitir, personas: DatosDePersona[]) =>
     datosDelRegistroEmitido([f], {
       empresa: "e",
       linea: "belgrano",
@@ -203,6 +205,16 @@ describe("textos del registro con datos personales", () => {
       "Falla de BEL-2027-0042 en el km 210,500",
       "[reservado]",
     ]);
+  });
+
+  it("REQ-SUC-014: el suceso que cargó otra empresa sale con ella junto al número, y su número sigue siendo público", () => {
+    const f = { ...fila(["Falla de BEL-2027-0042", "Omisión del legajo 0042"], []), empresa: "contratista" };
+    const { datos, reservados } = emitir(f, [{ legajo: "0042" }]);
+    expect(datos.filas[0]).toMatchObject({
+      numero: "BEL-2027-0042 (contratista)",
+      causas: ["Falla de BEL-2027-0042", "[reservado]"],
+    });
+    expect(reservados).toEqual([{ numero: "BEL-2027-0042 (contratista)", campo: "causas" }]);
   });
 
   it("REQ-SUC-014: una persona cargada sin identificar no reserva cada causa que nombra su función", () => {

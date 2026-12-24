@@ -1,8 +1,10 @@
 // Emisión del parte diario y del registro semestral, y constancia de su envío a la CNRT (T1-72; REQ-SUC-014, REQ-SUC-015
-// y REQ-SUC-018), contra PostgreSQL y un almacén reales (ADR 0006) con `fastify.inject`. Cada escenario usa su empresa.
+// y REQ-SUC-018), contra PostgreSQL y un almacén reales (ADR 0006) con `fastify.inject`. Un documento lleva los sucesos de
+// todas las empresas de la línea: los escenarios que miran su contenido se separan por línea o por día (el parte en
+// Belgrano, el registro en San Martín y los volúmenes en Urquiza); los demás, por la empresa que emite.
 import { randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
-import type { CargoOcupado, Usuario } from "@crm/identidad";
+import { type CargoOcupado, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearRegistroDePlantillas, definirPlantilla } from "@crm/informes";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
@@ -46,6 +48,11 @@ afterEach(() => {
   entorno.dependencias.reloj = relojFijo(HOY);
 });
 
+/** Quien emite: el concesionario con todas las empresas en su alcance (técnico 8.4.1: el documento sale completo). */
+const emisorDe = (empresa: string): Usuario => {
+  const usuario = concesionarioDe(empresa);
+  return { ...usuario, alcance: { ...usuario.alcance, empresas: SIN_RESTRICCION } };
+};
 const aLas = (hora: string) => {
   entorno.dependencias.reloj = relojFijo(hora);
 };
@@ -130,11 +137,16 @@ const acuse = () => ({
 });
 
 const conCargo = (empresa: string, id: string, cargos: CargoOcupado[]): Usuario => ({
-  ...concesionarioDe(empresa),
+  ...emisorDe(empresa),
   id,
   cargos,
 });
 const jefeDe = (empresa: string) => conCargo(empresa, `u-jefe-${empresa}`, [{ cargo: "jefe_up", linea: "belgrano" }]);
+/** El mismo usuario con una sola empresa en su alcance: no ve todo lo que lleva el documento. */
+const limitadoA = (empresa: string, usuario: Usuario): Usuario => ({
+  ...usuario,
+  alcance: { ...usuario.alcance, empresas: [empresa] },
+});
 const validar = (usuario: Usuario, envioId: string, decision = "aprobada", fundamento = FUNDAMENTO) =>
   pedir(usuario, "POST", `${ENVIOS}/${envioId}/validacion`, { decision, fundamento });
 
@@ -156,15 +168,19 @@ async function copiar(id: string, cantidad: number) {
 
 describe("emisión del parte diario", () => {
   const empresa = "emp-doc-parte";
-  const usuario = concesionarioDe(empresa);
+  const usuario = emisorDe(empresa);
   const suceso: Record<string, { id: string; numero: string }> = {};
 
   beforeAll(async () => {
     suceso.delDia = await alta(usuario, incidente("2027-09-09", { interrumpe: true }));
     suceso.anterior = await alta(usuario, incidente("2027-09-05"));
     suceso.siguiente = await alta(usuario, incidente("2027-09-10"));
-    await alta(usuario, incidente("2027-09-09", { linea: "san-martin", ramal: "sm1" })).catch(() => null);
-    await alta(concesionarioDe("emp-doc-parte-otra"), incidente("2027-09-09"));
+    suceso.deOtraLinea = await alta(usuario, incidente("2027-09-09", { linea: "san-martin", ramal: "sm1" }));
+    suceso.deOtraEmpresa = await alta(concesionarioDe("emp-doc-parte-otra"), {
+      ...incidente("2027-09-09"),
+      horaSuceso: "2027-09-09T11:00:00-03:00",
+      horaConocimiento: "2027-09-09T11:10:00-03:00",
+    });
   });
 
   it("REQ-SUC-018: el parte emitido lleva las novedades del día, las anteriores y los cortes, sin personas ni textos libres", async () => {
@@ -176,7 +192,7 @@ describe("emisión del parte diario", () => {
       corte: iso(PARTE.corte),
       plantilla: "parte-diario-de-novedades",
       version: 1,
-      sucesos: 2,
+      sucesos: 3,
       textosReservados: [],
       emitidoEn: iso(HOY),
       emitidoPor: `usuario:${usuario.id}`,
@@ -186,7 +202,13 @@ describe("emisión del parte diario", () => {
       remision: { vence: iso("2027-09-10T23:59:59.999-03:00"), estado: "pendiente", cumplidaEn: null },
     });
     const datos = await datosEmitidos(parte.id);
-    expect(numeros(datos.novedadesDelDia)).toEqual([suceso.delDia?.numero]);
+    // Las dos empresas numeran por su cuenta: el de la otra sale con quién lo cargó.
+    expect(suceso.deOtraEmpresa?.numero).toBe(suceso.delDia?.numero);
+    expect(numeros(datos.novedadesDelDia)).toEqual([
+      suceso.delDia?.numero,
+      `${suceso.deOtraEmpresa?.numero} (emp-doc-parte-otra)`,
+    ]);
+    expect(JSON.stringify(datos)).not.toContain(suceso.deOtraLinea?.numero);
     expect(numeros(datos.novedadesAnteriores)).toEqual([suceso.anterior?.numero]);
     expect(numeros(datos.cortesDeVia)).toEqual([suceso.delDia?.numero]);
     expect(JSON.stringify(datos)).not.toMatch(/L-1234|L-5678|Señal transpuesta|Sin pérdida de carga/);
@@ -196,17 +218,17 @@ describe("emisión del parte diario", () => {
       { accion: "emitir", actor: `usuario:${usuario.id}` },
     ]);
     expect(await entorno.eventos("sucesos.documento-para-la-cnrt-emitido", "documentoId", parte.id)).toEqual([
-      expect.objectContaining({ documento: "parte_diario", periodo: "2027-09-09", huella: parte.huella, sucesos: 2 }),
+      expect.objectContaining({ documento: "parte_diario", periodo: "2027-09-09", huella: parte.huella, sucesos: 3 }),
     ]);
   });
 
   it("REQ-SUC-018: con más de una página de sucesos, el parte emitido los lleva todos", async () => {
-    const deMuchos = concesionarioDe("emp-doc-muchos");
-    const { id } = await alta(deMuchos, incidente("2027-09-09"));
+    const deMuchos = emisorDe("emp-doc-muchos");
+    const { id } = await alta(deMuchos, incidente("2027-09-09", { linea: "urquiza" }));
     await copiar(id, 1004);
     entorno.dependencias.limitesDeLectura = { sucesosPorPaginaDelParte: 2 };
     try {
-      const parte = await emitir(deMuchos, PARTE);
+      const parte = await emitir(deMuchos, { ...PARTE, linea: "urquiza" });
       expect(parte.sucesos).toBe(1005);
       const { novedadesDelDia } = await datosEmitidos(parte.id);
       expect(new Set(numeros(novedadesDelDia)).size).toBe(1005);
@@ -216,7 +238,7 @@ describe("emisión del parte diario", () => {
     // El registro también, aunque lea los detalles de a tandas.
     await sql`update sucesos.sucesos set hora_suceso = '2027-05-10T10:00:00-03:00'
       where empresa_id = 'emp-doc-muchos'`.execute(entorno.db);
-    const registro = await emitir(deMuchos, REGISTRO);
+    const registro = await emitir(deMuchos, { ...REGISTRO, linea: "urquiza" });
     expect(new Set(numeros((await datosEmitidos(registro.id)).filas)).size).toBe(1005);
   }, 60_000);
 
@@ -266,7 +288,7 @@ describe("línea y tope de la emisión", () => {
   }
 
   it("REQ-SUC-014 y REQ-SUC-018: los dos documentos salen con el nombre de la línea, guardado al emitir, y no con su identificador", async () => {
-    const usuario = concesionarioDe("emp-doc-nombre");
+    const usuario = emisorDe("emp-doc-nombre");
     const corte = new Date(PARTE.corte);
     for (const [linea, nombre] of [
       ["san-martin", "San Martín"],
@@ -287,7 +309,7 @@ describe("línea y tope de la emisión", () => {
 
   it("REQ-SUC-014 y REQ-SUC-018: una línea que no es de la concesión da 422 y no deja documento ni PDF", async () => {
     const empresa = "emp-doc-linea";
-    const usuario = concesionarioDe(empresa);
+    const usuario = emisorDe(empresa);
     const subidos = await subidas(async () => {
       for (const linea of ["san-martn", "sanmartin", "mitre"]) {
         for (const pedido of [PARTE, REGISTRO]) {
@@ -317,7 +339,7 @@ describe("línea y tope de la emisión", () => {
 
   it("REQ-SUC-014 y REQ-SUC-018: un período no admite documentos sin límite; el corte ya emitido se sigue devolviendo", async () => {
     const empresa = "emp-doc-cupo";
-    const usuario = concesionarioDe(empresa);
+    const usuario = emisorDe(empresa);
     const primero = await emitir(usuario, PARTE);
     await llenarHasta(primero, DOCUMENTOS_MAXIMOS_POR_PERIODO);
     const antes = await documentosDe(empresa);
@@ -332,11 +354,11 @@ describe("línea y tope de la emisión", () => {
     await emitir(usuario, { ...PARTE, periodo: "2027-09-08" });
     await emitir(usuario, { ...PARTE, linea: "urquiza" });
     await emitir(usuario, REGISTRO);
-    await emitir(concesionarioDe("emp-doc-cupo-otra"), PARTE);
+    await emitir(emisorDe("emp-doc-cupo-otra"), PARTE);
   });
 
   it("REQ-SUC-014 y REQ-SUC-018: dos emisiones a la vez con un solo lugar no pasan el tope", async () => {
-    const usuario = concesionarioDe("emp-doc-cupo-carrera");
+    const usuario = emisorDe("emp-doc-cupo-carrera");
     await llenarHasta(await emitir(usuario, PARTE), DOCUMENTOS_MAXIMOS_POR_PERIODO - 1);
     // Las dos llegan a subir su PDF, así que las dos pasaron la comprobación previa: decide la de la transacción.
     const almacen = entorno.almacen;
@@ -372,7 +394,7 @@ describe("línea y tope de la emisión", () => {
   });
 
   it("REQ-SUC-018: repetir un envío ya registrado responde 409 sin subir otro archivo, que no se podría borrar", async () => {
-    const usuario = concesionarioDe("emp-doc-repetido");
+    const usuario = emisorDe("emp-doc-repetido");
     const parte = await emitir(usuario, PARTE);
     const subidos = await subidas(async () => {
       await ok(enviar(usuario, parte, { archivo: acuse() }), 201);
@@ -384,13 +406,15 @@ describe("línea y tope de la emisión", () => {
 
 describe("emisión del registro semestral", () => {
   const empresa = "emp-doc-registro";
-  const usuario = concesionarioDe(empresa);
+  const usuario = emisorDe(empresa);
+  const DEL_REGISTRO: Pedido = { ...REGISTRO, linea: "san-martin" };
+  const enSanMartin = (dia: string) => incidente(dia, { linea: "san-martin", ramal: "sm1" });
   const suceso: Record<string, { id: string; numero: string }> = {};
 
   beforeAll(async () => {
-    suceso.primero = await alta(usuario, incidente("2027-05-10"));
-    suceso.segundo = await alta(usuario, incidente("2027-07-01"));
-    await alta(usuario, incidente("2027-09-02"));
+    suceso.primero = await alta(usuario, enSanMartin("2027-05-10"));
+    suceso.segundo = await alta(usuario, enSanMartin("2027-07-01"));
+    await alta(usuario, enSanMartin("2027-09-02"));
     for (const [id, descripcion] of [
       [suceso.primero.id, "Recapacitar al legajo L-1234"],
       [suceso.segundo.id, "Reponer la señal"],
@@ -421,14 +445,14 @@ describe("emisión del registro semestral", () => {
   });
 
   it("REQ-SUC-014: con la misma versión y corte da el mismo archivo aunque después cambien los sucesos; la corrección sale con otro corte", async () => {
-    const primero = await emitir(usuario, REGISTRO);
+    const primero = await emitir(usuario, DEL_REGISTRO);
     expect(primero).toMatchObject({ sucesos: 2, version: 1, nuevo: true });
     const pdf = await pdfDe(usuario, primero.id);
 
     await ok(pedir(usuario, "PATCH", `/sucesos/${suceso.segundo?.id}`, { version: 1, km: 99.5 }));
-    await alta(usuario, incidente("2027-06-01"));
+    await alta(usuario, enSanMartin("2027-06-01"));
 
-    const otraVez = await emitir(usuario, REGISTRO, 200);
+    const otraVez = await emitir(usuario, DEL_REGISTRO, 200);
     expect(otraVez).toMatchObject({ id: primero.id, huella: primero.huella, nuevo: false });
     expect((await pdfDe(usuario, primero.id)).equals(pdf)).toBe(true);
     expect(await ok(pedir(usuario, "GET", `${DOCUMENTOS}/${primero.id}/verificacion`))).toEqual({
@@ -438,16 +462,17 @@ describe("emisión del registro semestral", () => {
       huellaRegenerada: primero.huella,
     });
 
-    const corregido = await emitir(usuario, { ...REGISTRO, corte: HOY });
+    const corregido = await emitir(usuario, { ...DEL_REGISTRO, corte: HOY });
     expect(corregido).toMatchObject({ sucesos: 3, nuevo: true });
     expect(corregido.huella).not.toBe(primero.huella);
     // Los dos quedan.
     const { documentos } = await ok(pedir(usuario, "GET", `${DOCUMENTOS}?tipo=registro_semestral&periodo=1`));
-    expect(documentos.map((d: { id: string }) => d.id).sort()).toEqual([primero.id, corregido.id].sort());
+    const propios = documentos.filter((d: { empresa: string }) => d.empresa === empresa);
+    expect(propios.map((d: { id: string }) => d.id).sort()).toEqual([primero.id, corregido.id].sort());
   });
 
   it("REQ-SUC-014: la medida que nombra a una persona del suceso sale «[reservado]» y la emisión avisa cuál", async () => {
-    const registro = await emitir(usuario, { ...REGISTRO, corte: "2027-09-10T10:00:00-03:00" });
+    const registro = await emitir(usuario, { ...DEL_REGISTRO, corte: "2027-09-10T10:00:00-03:00" });
     expect(registro.textosReservados).toEqual([{ numero: suceso.primero?.numero, campo: "medidas" }]);
     const datos = await datosEmitidos(registro.id);
     expect(JSON.stringify(datos)).not.toContain("L-1234");
@@ -457,7 +482,7 @@ describe("emisión del registro semestral", () => {
 
   it("REQ-SUC-015: una versión nueva de la plantilla no altera el registro ya emitido, que se regenera con la suya", async () => {
     const corte = "2027-09-10T09:00:00-03:00";
-    const conV1 = await emitir(usuario, { ...REGISTRO, corte });
+    const conV1 = await emitir(usuario, { ...DEL_REGISTRO, corte });
     const v2 = definirPlantilla<DatosDelRegistroEmitido>({
       ...registroSemestralDeSucesosV1,
       version: 2,
@@ -468,7 +493,7 @@ describe("emisión del registro semestral", () => {
     });
     const plantillas = crearRegistroDePlantillas([parteDiarioDeNovedadesV1, registroSemestralDeSucesosV1, v2]);
 
-    const conV2 = await emitirDocumentoALaCnrt(entorno.dependencias, usuario, { ...REGISTRO, corte }, plantillas);
+    const conV2 = await emitirDocumentoALaCnrt(entorno.dependencias, usuario, { ...DEL_REGISTRO, corte }, plantillas);
     expect(conV2).toMatchObject({ version: 2, nuevo: true });
     expect(conV2.huella).not.toBe(conV1.huella);
 
@@ -481,7 +506,7 @@ describe("emisión del registro semestral", () => {
   });
 
   it("REQ-SUC-014: dos emisiones simultáneas del mismo período y corte dejan un solo documento, auditado una vez", async () => {
-    const pedido = { ...REGISTRO, corte: "2027-09-10T08:00:00-03:00" };
+    const pedido = { ...DEL_REGISTRO, corte: "2027-09-10T08:00:00-03:00" };
     const emitidos = await Promise.all(
       Array.from({ length: 4 }, async () => (await pedir(usuario, "POST", DOCUMENTOS, pedido)).json()),
     );
@@ -497,7 +522,7 @@ describe("emisión del registro semestral", () => {
 describe("envío con constancia", () => {
   it("REQ-SUC-018: el envío del parte queda con hora, canal, constancia y huella, cumple en plazo y se audita sin datos personales", async () => {
     const empresa = "emp-doc-envio";
-    const usuario = concesionarioDe(empresa);
+    const usuario = emisorDe(empresa);
     const parte = await emitir(usuario, PARTE);
     const archivo = acuse();
     const envio = await ok(enviar(usuario, parte, { archivo }), 201);
@@ -539,7 +564,7 @@ describe("envío con constancia", () => {
   });
 
   it("REQ-SUC-014: si falla el evento, no queda ni el envío ni su auditoría", async () => {
-    const usuario = concesionarioDe("emp-doc-atomico");
+    const usuario = emisorDe("emp-doc-atomico");
     const parte = await emitir(usuario, PARTE);
     await sql`create function eventos.fallar_para_la_prueba() returns trigger language plpgsql as
       $$ begin raise exception 'falla provocada'; end $$`.execute(entorno.db);
@@ -560,7 +585,7 @@ describe("envío con constancia", () => {
   });
 
   it("REQ-SUC-014: rechaza otra huella, una hora imposible, un archivo inválido y el mismo envío dos veces", async () => {
-    const usuario = concesionarioDe("emp-doc-malos");
+    const usuario = emisorDe("emp-doc-malos");
     const parte = await emitir(usuario, PARTE);
     await rechaza(enviar(usuario, parte, { huella: "0".repeat(64) }), 409, "huella-distinta");
     await rechaza(enviar(usuario, parte, { enviadoEn: "2027-09-10T11:59:00-03:00" }), 422, "envio-invalido");
@@ -590,7 +615,7 @@ describe("envío con constancia", () => {
   });
 
   it("REQ-SUC-018: un documento no admite envíos sin límite", async () => {
-    const usuario = concesionarioDe("emp-doc-tope");
+    const usuario = emisorDe("emp-doc-tope");
     const parte = await emitir(usuario, PARTE);
     const envio = await ok(enviar(usuario, parte), 201);
     await sql`insert into sucesos.envios_a_la_cnrt
@@ -613,7 +638,7 @@ describe("relojes y alertas", () => {
 
   it("REQ-SUC-018: el día con el parte enviado no genera la alerta; emitirlo sin enviarlo, sí", async () => {
     const empresa = "emp-doc-alerta";
-    const usuario = concesionarioDe(empresa);
+    const usuario = emisorDe(empresa);
     const enviado = await emitir(usuario, PARTE);
     await ok(enviar(usuario, enviado), 201);
     await emitir(usuario, { ...PARTE, periodo: "2027-09-08" });
@@ -630,7 +655,7 @@ describe("relojes y alertas", () => {
 
   it("REQ-SUC-014: el reloj del registro avisa antes de la fecha de remisión y se cumple con el envío", async () => {
     const [sinEnviar, conEnvio] = ["emp-doc-reloj-sin", "emp-doc-reloj-con"];
-    const usuario = concesionarioDe(conEnvio);
+    const usuario = emisorDe(conEnvio);
     const registro = await emitir(usuario, REGISTRO);
     expect(registro.remision).toMatchObject({ vence: iso("2027-09-30T23:59:59.999-03:00"), estado: "pendiente" });
     const envio = await ok(enviar(usuario, registro, { canal: "tramites_a_distancia" }), 201);
@@ -650,7 +675,7 @@ describe("relojes y alertas", () => {
 
   /** Emite el parte del 8 a tiempo y registra su envío un día después del vencimiento, con hora declarada en plazo. */
   async function cargadoTarde(empresa: string, cambios: Record<string, unknown> = { archivo: acuse() }) {
-    const usuario = concesionarioDe(empresa);
+    const usuario = emisorDe(empresa);
     aLas("2027-09-09T09:00:00-03:00");
     const parte = await emitir(usuario, {
       ...PARTE,
@@ -679,7 +704,8 @@ describe("relojes y alertas", () => {
       validar(conCargo(empresa, "u-c3", [{ cargo: "jefe_up", linea: "belgrano", ramal: "c3" }]), envio.id),
       403,
     );
-    await rechaza(validar(jefeDe("emp-doc-validar-otra"), envio.id), 404);
+    await rechaza(validar(jefeDe("emp-doc-validar-otra"), envio.id), 403);
+    await rechaza(validar(limitadoA("emp-doc-validar-otra", jefeDe("emp-doc-validar-otra")), envio.id), 404);
     await rechaza(validar(jefeDe(empresa), envio.id, "aprobada", "ok"), 422);
 
     const validado = await ok(validar(jefeDe(empresa), envio.id), 201);
@@ -731,7 +757,7 @@ describe("relojes y alertas", () => {
 
   it("REQ-SUC-018: el fundamento no lleva datos personales de los sucesos del documento, y dos decisiones a la vez dejan una", async () => {
     const empresa = "emp-doc-fundamento";
-    await alta(concesionarioDe(empresa), incidente("2027-09-08"));
+    await alta(emisorDe(empresa), incidente("2027-09-08"));
     const { envio } = await cargadoTarde(empresa);
     const jefe = jefeDe(empresa);
     const conLegajo = "El conductor L-1234 confirmó la hora declarada del envío";
@@ -743,7 +769,7 @@ describe("relojes y alertas", () => {
 
 describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
   const empresa = "emp-doc-alcance";
-  const usuario = concesionarioDe(empresa);
+  const usuario = emisorDe(empresa);
   let documento: { id: string; huella: string };
   let envio: { id: string };
 
@@ -753,8 +779,17 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
     envio = await ok(enviar(usuario, documento, { archivo: acuse() }), 201);
   });
 
-  it("REQ-SUC-014: un usuario de otra empresa, o de unos ramales, recibe 404 en cada ruta y un listado vacío", async () => {
-    for (const ajeno of [concesionarioDe("emp-doc-ajena"), subcontratistaDe(empresa, ["c3"]), operadorDe("op-ajena")]) {
+  const deUnRamal: Usuario = { ...usuario, alcance: { ...usuario.alcance, ramales: ["c3"] } };
+
+  it("REQ-SUC-014: quien no ve todas las empresas y la línea entera recibe 404 en cada ruta y un listado vacío", async () => {
+    for (const ajeno of [
+      // También el concesionario de esa empresa: el documento lleva los sucesos que cargaron las demás.
+      limitadoA(empresa, usuario),
+      concesionarioDe("emp-doc-ajena"),
+      subcontratistaDe(empresa, ["c3"]),
+      operadorDe("op-ajena"),
+      deUnRamal,
+    ]) {
       const respuestas = await Promise.all([
         pedir(ajeno, "GET", `${DOCUMENTOS}/${documento.id}`),
         pedir(ajeno, "GET", `${DOCUMENTOS}/${documento.id}/pdf`),
@@ -766,7 +801,17 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
       expect(respuestas.map((r) => r.statusCode)).toEqual([404, 404, 404, 404, 404, 404]);
       expect((await ok(pedir(ajeno, "GET", DOCUMENTOS))).documentos).toEqual([]);
     }
-    await rechaza(pedir(subcontratistaDe(empresa, ["c3"]), "POST", DOCUMENTOS, PARTE), 404);
+  });
+
+  it("REQ-SUC-014 y REQ-SUC-018: no emite quien no ve todas las empresas o la línea entera, porque saldría incompleto", async () => {
+    for (const limitado of [limitadoA(empresa, usuario), deUnRamal]) {
+      // Ni uno nuevo ni el ya emitido.
+      for (const pedido of [PARTE, REGISTRO, { ...PARTE, corte: HOY }]) {
+        const r = await rechaza(pedir(limitado, "POST", DOCUMENTOS, pedido), 403);
+        expect(r.json().detail).toMatch(/todas las empresas.*incompleto/);
+      }
+    }
+    await rechaza(pedir(subcontratistaDe(empresa, ["c3"]), "POST", DOCUMENTOS, PARTE), 403);
   });
 
   it("REQ-SUC-014: la CNRT lee el documento y sus envíos sin a quién, la constancia ni quién, y no escribe", async () => {
@@ -786,6 +831,7 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
 
   it("REQ-SUC-014: un subcontratista que ve la línea entera lee, pero no emite, registra ni valida, ni ve la constancia", async () => {
     const sub: Usuario = { ...subcontratistaDe(empresa, []), alcance: { ...usuario.alcance, lineas: ["belgrano"] } };
+    await rechaza(pedir(limitadoA(empresa, sub), "GET", `${DOCUMENTOS}/${documento.id}`), 404);
     const visto = await ok(pedir(sub, "GET", `${DOCUMENTOS}/${documento.id}`));
     expect(visto.envios[0]).toMatchObject({ destinatario: null, constancia: null });
     await rechaza(pedir(sub, "POST", DOCUMENTOS, { ...PARTE, periodo: "2027-09-01" }), 403);
@@ -795,34 +841,47 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
   });
 
   it("REQ-SUC-014: el listado se pagina sin repetir ni omitir y rechaza un cursor ajeno", async () => {
-    const otra = concesionarioDe("emp-doc-listado");
+    const otra = emisorDe("emp-doc-listado");
     const emitidos: string[] = [];
     for (const periodo of ["2027-09-05", "2027-09-06", "2027-09-07"]) {
       emitidos.push((await emitir(otra, { ...PARTE, periodo })).id);
     }
-    const vistos: string[] = [];
+    const vistos: { id: string; empresa: string }[] = [];
     let siguiente: string | null = null;
     do {
-      const pagina: { documentos: { id: string }[]; siguiente: string | null } = await ok(
+      const pagina: { documentos: { id: string; empresa: string }[]; siguiente: string | null } = await ok(
         pedir(otra, "GET", `${DOCUMENTOS}?limite=2${siguiente ? `&despuesDe=${siguiente}` : ""}`),
       );
-      vistos.push(...pagina.documentos.map((d) => d.id));
+      vistos.push(...pagina.documentos);
       siguiente = pagina.siguiente;
     } while (siguiente);
-    expect(vistos).toHaveLength(3);
-    expect(new Set(vistos)).toEqual(new Set(emitidos));
+    // Ve los de todas las empresas: ninguno se repite y los propios están todos.
+    expect(new Set(vistos.map((d) => d.id)).size).toBe(vistos.length);
+    const propios = vistos.filter((d) => d.empresa === otra.empresa).map((d) => d.id);
+    expect(propios.sort()).toEqual(emitidos.sort());
     await rechaza(pedir(otra, "GET", `${DOCUMENTOS}?despuesDe=no-es-un-cursor`), 400, "cursor-invalido");
   });
 
-  it("REQ-SUC-016: la exportación del módulo lleva los documentos y los envíos de la empresa, sin a quién, la constancia ni quién", async () => {
-    const r = await pedir(usuario, "GET", "/sucesos/exportacion?formato=json");
-    expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
-    const { archivos } = r.json() as { archivos: { archivo: string; contenido: string }[] };
-    const filas = (tabla: string): Record<string, string>[] =>
-      JSON.parse(archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "[]");
-    expect(filas("documentos_a_la_cnrt").map((f) => [f.id, f.huella])).toEqual([[documento.id, documento.huella]]);
-    expect(filas("documentos_a_la_cnrt")[0]).not.toHaveProperty("emitido_por");
-    expect(filas("envios_a_la_cnrt").map((f) => f.id)).toEqual([envio.id]);
-    expect(r.body).not.toMatch(/Ana Gómez|Message-ID/);
+  it("REQ-SUC-016: la exportación del módulo lleva los documentos y los envíos, sin a quién, la constancia ni quién", async () => {
+    const exportar = async (quien: Usuario) => {
+      const r = await pedir(quien, "GET", "/sucesos/exportacion?formato=json");
+      expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
+      const { archivos } = r.json() as { archivos: { archivo: string; contenido: string }[] };
+      const filas = (tabla: string): Record<string, string>[] =>
+        JSON.parse(archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "[]");
+      return { cuerpo: r.body, filas };
+    };
+    const { cuerpo, filas } = await exportar(usuario);
+    const propias = (tabla: string) => filas(tabla).filter((f) => f.empresa_id === empresa);
+    expect(propias("documentos_a_la_cnrt").map((f) => [f.id, f.huella])).toEqual([[documento.id, documento.huella]]);
+    expect(propias("documentos_a_la_cnrt")[0]).not.toHaveProperty("emitido_por");
+    expect(propias("envios_a_la_cnrt").map((f) => f.id)).toEqual([envio.id]);
+    expect(cuerpo).not.toMatch(/Ana Gómez|Message-ID/);
+
+    // Los ids de los sucesos y los números de los textos reservados son también de otras empresas.
+    const limitada = await exportar(limitadoA(empresa, usuario));
+    for (const tabla of ["documentos_a_la_cnrt", "envios_a_la_cnrt", "validaciones_de_envio_a_la_cnrt"]) {
+      expect(limitada.filas(tabla)).toEqual([]);
+    }
   });
 });

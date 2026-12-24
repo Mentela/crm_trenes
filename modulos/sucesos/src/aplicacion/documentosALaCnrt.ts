@@ -8,15 +8,24 @@
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
 //   relevante (`plan/decisiones.md`, 2026-12-18; T1-358).
 //
-// Autorización (contrato 7.2.10.2): el documento es de la línea entera de una empresa, así que se exige sin ramal: quien
-// no la ve entera recibe 404. Emitir, registrar el envío y validarlo son del concesionario de esa empresa, que es el
-// obligado (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se mandó, la constancia ni quién lo hizo
-// (Ley 25.326, art. 4).
+// Autorización (contrato 7.2.10.2): el documento lleva todos los sucesos de la línea, sea cual sea la empresa que los cargó
+// (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
+// reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío y
+// validarlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se
+// mandó, la constancia ni quién lo hizo (Ley 25.326, art. 4).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, rolesDelConcesionarioValidos, textoDeCargo, tieneRol, type Usuario } from "@crm/identidad";
+import {
+  type Alcance,
+  exigir,
+  rolesDelConcesionarioValidos,
+  SIN_RESTRICCION,
+  textoDeCargo,
+  tieneRol,
+  type Usuario,
+} from "@crm/identidad";
 import { crearInformes, type Informes, type RegistroDePlantillas, type Verificacion } from "@crm/informes";
 import { ErrorDeDominio, esIdDe, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { fechaCivilAR, finDelDiaAR, sumarDias } from "@crm/plazos";
@@ -60,6 +69,7 @@ import {
   limiteDeListado,
   sinDuplicado,
   type Trx,
+  veTodasLasEmpresas,
 } from "./comun.ts";
 import { almacenDeEvidencias } from "./evidencias.ts";
 import { emitirConRegistro } from "./informes.ts";
@@ -188,6 +198,31 @@ type DeUnaLinea = { empresa: string; linea: string };
 /** Concesionario de la empresa del documento, sin otro rol que lo vede: el obligado a remitirlo (contrato 7.6.5.1). */
 const esDelConcesionario = (usuario: Usuario, empresa: string) =>
   tieneRol(usuario, "concesionario") && rolesDelConcesionarioValidos(usuario) && usuario.empresa === empresa;
+
+/**
+ * Leer un documento o su envío: 404 a quien no ve la línea entera con los sucesos de todas las empresas, que es lo que
+ * lleva. El recurso va sin ramal, así `exigir` ya deja fuera a quien está limitado a algunos.
+ */
+function exigirLectura(usuario: Usuario, recurso: DeUnaLinea & { tipo: string; id: string }) {
+  exigir(usuario, "leer", recurso);
+  if (!veTodasLasEmpresas(usuario.alcance)) throw noEncontrado(recurso.tipo, recurso.id);
+}
+
+/**
+ * Emitir (técnico 8.4.1; contrato 24: incompleto cuenta como no presentado): el concesionario con todas las empresas y la
+ * línea entera en su alcance. A uno limitado se le dice por qué, en lugar de un documento parcial; una línea que no ve, 404.
+ */
+function exigirEmision(usuario: Usuario, linea: string) {
+  const conTodo: Alcance = { ...usuario.alcance, empresas: SIN_RESTRICCION, ramales: SIN_RESTRICCION };
+  const recurso = { tipo: DOCUMENTO, id: linea, empresa: usuario.empresa, linea };
+  exigirConcesionario({ ...usuario, alcance: conTodo }, recurso);
+  if (!veTodasLasEmpresas(usuario.alcance)) {
+    throw prohibido(
+      "Lo emite quien ve los sucesos de todas las empresas en la línea entera: con tu alcance saldría incompleto, y " +
+        "incompleto cuenta como no presentado (técnico 8.4.1; contrato 24)",
+    );
+  }
+}
 
 /** La línea entera (sin ramal): 404 si no la ve toda. Después, 403 a quien la ve y no es del concesionario. */
 function exigirConcesionario(usuario: Usuario, recurso: DeUnaLinea & { tipo: string; id: string }) {
@@ -349,18 +384,18 @@ function envioDe(
   };
 }
 
-/** El documento, si el usuario ve la línea entera de su empresa; si no, o si no existe, el mismo 404. */
+/** El documento, si el usuario ve todo lo que lleva; si no, o si no existe, el mismo 404. */
 async function documentoVisible(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaDeDocumento> {
   const fila = await consultaDeDocumentos(db).where("d.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(DOCUMENTO, id);
-  exigir(usuario, "leer", { tipo: DOCUMENTO, id, empresa: fila.empresa_id, linea: fila.linea });
+  exigirLectura(usuario, { tipo: DOCUMENTO, id, empresa: fila.empresa_id, linea: fila.linea });
   return fila;
 }
 
 async function envioVisible(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaDeEnvio> {
   const fila = await consultaDeEnvios(db).where("e.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(ENVIO, id);
-  exigir(usuario, "leer", { tipo: ENVIO, id, empresa: fila.empresa_id, linea: fila.linea });
+  exigirLectura(usuario, { tipo: ENVIO, id, empresa: fila.empresa_id, linea: fila.linea });
   return fila;
 }
 
@@ -390,15 +425,15 @@ function leerCursor(cursor: string): { emitidoEn: Date; id: string } {
   return { emitidoEn, id };
 }
 
-/** Los documentos emitidos de las líneas que el usuario ve enteras, del más reciente al más viejo. */
+/** Los documentos emitidos de las líneas que el usuario ve enteras y con todas las empresas, del más reciente al más viejo. */
 export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   filtro: FiltroDeDocumentos,
 ): Promise<{ documentos: DocumentoALaCnrt[]; siguiente: string | null }> {
   const alcance = condicionDe(usuario, "leer", "d");
-  // Contrato 7.2.10.2: el documento es de la línea entera; quien está limitado a unos ramales no ve ninguno.
-  if (Array.isArray(usuario.alcance.ramales)) return { documentos: [], siguiente: null };
+  // Contrato 7.2.10.2: quien está limitado a unas empresas o a unos ramales no ve ninguno.
+  if (!veTodasLasEmpresas(usuario.alcance)) return { documentos: [], siguiente: null };
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeDocumentos(deps.db)
     .where(alcance)
@@ -522,12 +557,13 @@ const leerContenido = (
   enFoto(deps, async (trx) => {
     const encabezado = { empresa, linea: nombre, corte, leidoEn: ahoraDe(deps) };
     if (periodo.tipo === "parte_diario") {
-      const parte = await parteParaEmitir(trx, usuario, { dia: periodo.periodo, empresa, linea, cargadoHasta: corte });
+      const pedido = { dia: periodo.periodo, linea, cargadoHasta: corte };
+      const { parte, empresaDe } = await parteParaEmitir(trx, usuario, pedido);
       const sucesos = [...parte.novedadesDelDia, ...parte.novedadesAnteriores].map((n) => n.sucesoId);
-      return { datos: datosDelParteEmitido(parte, encabezado), sucesos, reservados: [] };
+      return { datos: datosDelParteEmitido(parte, { ...encabezado, empresaDe }), sucesos, reservados: [] };
     }
     const { semestre } = periodo;
-    const filas = await filasParaEmitir(trx, usuario, { semestre, empresa, linea, corte });
+    const filas = await filasParaEmitir(trx, usuario, { semestre, linea, corte });
     const sucesos = filas.map((f) => f.sucesoId);
     const { numero, desde, hasta } = semestre;
     return {
@@ -552,7 +588,7 @@ export async function emitirDocumentoALaCnrt(
   plantillas: RegistroDePlantillas = PLANTILLAS_A_LA_CNRT,
 ): Promise<DocumentoConEnvios & { nuevo: boolean }> {
   const deLaLinea = { empresa: usuario.empresa, linea: pedido.linea };
-  exigirConcesionario(usuario, { tipo: DOCUMENTO, id: pedido.linea, ...deLaLinea });
+  exigirEmision(usuario, pedido.linea);
   const linea = lineaPedida(pedido.linea);
   const periodo = periodoPedido(deps, pedido);
   const corte = corteDelRegistro(deps, pedido.corte);

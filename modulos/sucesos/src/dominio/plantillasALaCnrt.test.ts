@@ -73,6 +73,7 @@ const registro: DatosDelRegistroEmitido = {
         conTerceros: true,
         interrumpe: true,
         interrupcionMinutos: 600,
+        normalizadoEn: ar("2027-05-10T20:00:00"),
         danosViaM: 1200,
         marcas: { incendio: false, derrame: true, danoAmbiental: false },
       },
@@ -100,6 +101,7 @@ const registro: DatosDelRegistroEmitido = {
         conTerceros: false,
         interrumpe: false,
         interrupcionMinutos: null,
+        normalizadoEn: null,
         danosViaM: null,
         marcas: { incendio: false, derrame: false, danoAmbiental: false },
       },
@@ -111,10 +113,11 @@ const registro: DatosDelRegistroEmitido = {
 
 /**
  * Huellas de los PDF de estos datos con la versión 1. Si alguna cambia, los documentos ya emitidos dejarían de poder
- * reproducirse: el cambio va en una versión nueva de la plantilla, nunca editando estas huellas (REQ-PLA-009).
+ * reproducirse: el cambio va en una versión nueva de la plantilla, nunca editando estas huellas (REQ-PLA-009). La del
+ * registro se fijó de nuevo dentro de T1-72, antes de integrarla: todavía no se había emitido ningún documento.
  */
 const HUELLA_DEL_PARTE_V1 = "8f1579feafff792db406c48c3068cecdd4b8f784158b3cb30a5c40138b980fd0";
-const HUELLA_DEL_REGISTRO_V1 = "eaf94a7b348ba4fc98d711fb1f2cd33889a50d17f32b3a440adfab4c60c8687b";
+const HUELLA_DEL_REGISTRO_V1 = "d16a4dc15c6904f7fc33952110fd825d8fa333adc4f94148ae855290ba80f94e";
 
 const titulos = (bloques: Bloque[]) => bloques.flatMap((b) => (b.tipo === "seccion" ? [b.titulo] : []));
 const tablas = (bloques: Bloque[]) =>
@@ -185,7 +188,7 @@ describe("plantillas a la CNRT v1", () => {
         "Ramal C3, km 138,420",
         "Accidente: Descarrilamientos · Por falla técnica\nAccidente grave",
         "Riel fisurado\n[reservado]",
-        "1 fatal\nCon terceros\nInterrumpió la circulación 0 días 10:00\nVía dañada: 1.200 m\nDerrame",
+        "1 fatal\nCon terceros\nInterrumpió la circulación 0 días 10:00\nVía dañada: 1.200,0 m\nDerrame",
         "Reemplazo del riel (cumplida 20/05/2027 18:00, verificada 01/06/2027 10:00)",
         "Versión 2, firmado 10/06/2027 12:00",
       ],
@@ -193,10 +196,31 @@ describe("plantillas a la CNRT v1", () => {
     // Lo que falta se dice: nunca una celda vacía que parezca completa.
     expect(incidencias?.filas[0]?.slice(3)).toEqual([
       "Investigación sin concluir al corte",
-      "Sin víctimas\nSin interrupción",
+      "Sin víctimas\nSin interrupción\nVía dañada: sin dato",
       "Ninguna cumplida al corte",
       "Sin informe conjunto firmado al corte",
     ]);
+  });
+
+  it("REQ-SUC-014: los metros de vía van con un decimal, como se cargan, y si el dato falta lo dice", () => {
+    const consecuenciasCon = (cambios: Partial<DatosDelRegistroEmitido["filas"][number]["consecuencias"]>) => {
+      const [fila] = registro.filas;
+      if (!fila) throw new Error("Falta la fila");
+      const datos = { ...registro, filas: [{ ...fila, consecuencias: { ...fila.consecuencias, ...cambios } }] };
+      return tablas(registroSemestralDeSucesosV1.componer(datos, { corte }).bloques)[0]?.filas[0]?.[4]?.split("\n");
+    };
+    expect(consecuenciasCon({ danosViaM: 0.4 })).toContain("Vía dañada: 0,4 m");
+    expect(consecuenciasCon({ danosViaM: 0 })).toContain("Vía dañada: 0,0 m");
+    expect(consecuenciasCon({ danosViaM: null })).toContain("Vía dañada: sin dato");
+
+    // Sin normalizar al corte, la interrupción sigue: no se la da por terminada.
+    expect(consecuenciasCon({ interrupcionMinutos: null, normalizadoEn: null })).toContain(
+      "Interrumpe la circulación: sin normalizar al corte",
+    );
+    // Normalizado sin la duración (se marcó como interrupción después): se dice lo que se sabe.
+    expect(consecuenciasCon({ interrupcionMinutos: null })).toContain(
+      "Interrumpió la circulación hasta 10/05/2027 20:00, sin duración registrada",
+    );
   });
 
   it("REQ-SUC-014: la validación rechaza un campo que falta o de otro tipo", () => {

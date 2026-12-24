@@ -51,8 +51,15 @@ const encabezado = (e: Encabezado) => ({
 
 const nombreDeGravedad = (id: string) => gravedad(id)?.nombre ?? id;
 
-const novedadEmitida = (n: NovedadDelParte): NovedadEmitida => ({
-  numero: n.numero,
+/**
+ * El número de un suceso en el documento. Cada empresa numera los suyos por línea y año (`siguienteNumero`): el que cargó
+ * otra sale con ella al lado («BEL-2027-0042 (contratista)»), porque dos sucesos distintos pueden tener el mismo.
+ */
+const numeroEnElDocumento = (numero: string, empresa: string, delDocumento: string) =>
+  empresa === delDocumento ? numero : `${numero} (${empresa})`;
+
+const novedadEmitida = (n: NovedadDelParte, numero: string): NovedadEmitida => ({
+  numero,
   hora: n.horaSuceso,
   ramal: n.ramal,
   km: n.km,
@@ -69,24 +76,35 @@ const novedadEmitida = (n: NovedadDelParte): NovedadEmitida => ({
  * Lo que lleva el parte (formulario SO-PE-001/01): los nombres de los catálogos van escritos, así un cambio de catálogo no
  * altera un parte ya emitido. Ley 25.326 y SO-001 IV.3.1.4: de las personas, solo cuántas víctimas; ningún texto libre.
  */
-export const datosDelParteEmitido = (parte: ParteDiario, e: Encabezado): DatosDelParteEmitido => ({
-  ...encabezado(e),
-  dia: parte.dia,
-  novedadesDelDia: parte.novedadesDelDia.map(novedadEmitida),
-  novedadesAnteriores: parte.novedadesAnteriores.map(novedadEmitida),
-  ampliaciones: parte.ampliaciones.map((a) => ({
-    numero: a.numero,
-    tipo: NOMBRES_DE_AMPLIACION[a.tipo],
-    en: a.en,
-  })),
-  cortesDeVia: parte.cortesDeVia.map(({ numero, ramal, km, desde, minutos }) => ({
-    numero,
-    ramal,
-    km,
-    desde,
-    minutos,
-  })),
-});
+export function datosDelParteEmitido(
+  parte: ParteDiario,
+  /** `empresaDe`: la que cargó cada suceso, por su id. */
+  e: Encabezado & { empresaDe: ReadonlyMap<string, string> },
+): DatosDelParteEmitido {
+  const numero = (n: { sucesoId: string; numero: string }) =>
+    numeroEnElDocumento(n.numero, e.empresaDe.get(n.sucesoId) ?? e.empresa, e.empresa);
+  return {
+    ...encabezado(e),
+    dia: parte.dia,
+    novedadesDelDia: parte.novedadesDelDia.map((n) => novedadEmitida(n, numero(n))),
+    novedadesAnteriores: parte.novedadesAnteriores.map((n) => novedadEmitida(n, numero(n))),
+    ampliaciones: parte.ampliaciones.map((a) => ({
+      numero: numero(a),
+      tipo: NOMBRES_DE_AMPLIACION[a.tipo],
+      en: a.en,
+    })),
+    cortesDeVia: parte.cortesDeVia.map((c) => ({
+      numero: numero(c),
+      ramal: c.ramal,
+      km: c.km,
+      desde: c.desde,
+      minutos: c.minutos,
+    })),
+  };
+}
+
+/** Una fila del registro con lo que el documento necesita además: quién cargó el suceso y si ya se normalizó al corte. */
+export type FilaParaEmitir = FilaDelRegistro & { empresa: string; normalizadoEn: string | null };
 
 /** Un texto libre del registro que salió reservado: el del suceso `numero`, en ese campo. */
 export type TextoReservado = { numero: string; campo: "causas" | "medidas" };
@@ -98,25 +116,25 @@ export type TextoReservado = { numero: string; campo: "causas" | "medidas" };
  * enviarlo: incompleto cuenta como no presentado (contrato 24). Qué reconoce y qué no, en `personasEnTextos.ts`.
  */
 export function datosDelRegistroEmitido(
-  filas: readonly FilaDelRegistro[],
+  filas: readonly FilaParaEmitir[],
   e: Encabezado & {
     semestre: { numero: number; desde: string; hasta: string };
     personasDe: ReadonlyMap<string, readonly DatosDePersona[]>;
   },
 ): { datos: DatosDelRegistroEmitido; reservados: TextoReservado[] } {
   const reservados: TextoReservado[] = [];
-  const emitida = (f: FilaDelRegistro): FilaEmitida => {
+  const emitida = (f: FilaParaEmitir): FilaEmitida => {
+    const numero = numeroEnElDocumento(f.numero, f.empresa, e.empresa);
     const personas = e.personasDe.get(f.sucesoId) ?? [];
     // El número y el km los cita el propio registro: un legajo igual a ellos no los reserva.
     const publicos = [f.numero, decimalArgentino(f.lugar.km, 3)];
     const texto = (valor: string, campo: TextoReservado["campo"]) => {
       if (!nombraAUnaPersona(valor, personas, publicos)) return valor;
-      if (!reservados.some((r) => r.numero === f.numero && r.campo === campo))
-        reservados.push({ numero: f.numero, campo });
+      if (!reservados.some((r) => r.numero === numero && r.campo === campo)) reservados.push({ numero, campo });
       return MARCA_DE_RESERVADO;
     };
     return {
-      numero: f.numero,
+      numero,
       fecha: f.fecha,
       ramal: f.lugar.ramal,
       km: f.lugar.km,
@@ -130,6 +148,7 @@ export function datosDelRegistroEmitido(
         conTerceros: f.consecuencias.conTerceros,
         interrumpe: f.consecuencias.interrumpe,
         interrupcionMinutos: f.consecuencias.interrupcionMinutos,
+        normalizadoEn: f.normalizadoEn,
         danosViaM: f.consecuencias.danosViaM,
         marcas: { ...f.consecuencias.marcas },
       },

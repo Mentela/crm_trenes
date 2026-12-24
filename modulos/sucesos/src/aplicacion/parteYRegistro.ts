@@ -32,6 +32,7 @@ import {
   semestreDeLaConcesion,
   semestresHasta,
 } from "../dominio/parteYRegistro.ts";
+import type { FilaParaEmitir } from "../dominio/remisionALaCnrt.ts";
 import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -68,6 +69,7 @@ const demasiados = (maximo: number) =>
 
 type FilaDeSuceso = {
   id: string;
+  empresa_id: string;
   numero: string;
   linea: string;
   ramal: string;
@@ -97,6 +99,7 @@ const consultaDeSucesos = (db: Db) =>
     .selectFrom("sucesos.sucesos as s")
     .select([
       "s.id",
+      "s.empresa_id",
       "s.numero",
       "s.linea",
       "s.ramal",
@@ -256,18 +259,18 @@ function sucesosDelParte(db: Db, usuario: Usuario, pedido: { inicio: Date; corte
 }
 
 /**
- * El parte entero de la línea de una empresa para emitirlo (T1-72; REQ-SUC-018): sin páginas ni tope, con lo que estaba
- * cargado hasta `cargadoHasta`. `db` es la foto de la que se lee todo el documento. El día tiene que haber terminado.
+ * El parte entero de la línea para emitirlo (T1-72; REQ-SUC-018): sin páginas ni tope, con lo que estaba cargado hasta
+ * `cargadoHasta`, sea cual sea la empresa que lo cargó (contrato 24: incompleto cuenta como no presentado). `db` es la foto
+ * de la que se lee todo el documento y `empresaDe`, la que cargó cada suceso. El día tiene que haber terminado.
  */
 export async function parteParaEmitir(
   db: Db,
   usuario: Usuario,
-  pedido: { dia: FechaCivil; empresa: string; linea: string; cargadoHasta: Date },
-): Promise<ParteDiario> {
+  pedido: { dia: FechaCivil; linea: string; cargadoHasta: Date },
+): Promise<{ parte: ParteDiario; empresaDe: Map<string, string> }> {
   const { dia } = pedido;
   const [inicio, corte] = [inicioDelDiaAR(dia), finDelDiaAR(dia)];
   const filas: FilaDeSuceso[] = await sucesosDelParte(db, usuario, { inicio, corte, linea: pedido.linea })
-    .where("s.empresa_id", "=", pedido.empresa)
     .where("s.registrado_en", "<=", pedido.cargadoHasta)
     .execute();
   const hitos = await hitosDelDia(
@@ -276,7 +279,10 @@ export async function parteParaEmitir(
     inicio,
     corte,
   );
-  return parteDiario({ dia, ahora: corte, sucesos: filas.map(delParte), hitos });
+  return {
+    parte: parteDiario({ dia, ahora: corte, sucesos: filas.map(delParte), hitos }),
+    empresaDe: new Map(filas.map((f) => [f.id, f.empresa_id])),
+  };
 }
 
 /**
@@ -483,21 +489,29 @@ function sucesosDelRegistro(
 const SUCESOS_POR_LOTE = 1000;
 
 /**
- * Las filas del registro de la línea de una empresa para emitirlo (T1-72; REQ-SUC-014): sin tope, leídas de la foto
- * `db`. Técnico 8.4.1: todos los accidentes e incidencias del semestre.
+ * Las filas del registro de la línea para emitirlo (T1-72; REQ-SUC-014): sin tope, leídas de la foto `db`. Técnico 8.4.1:
+ * todos los accidentes e incidencias del semestre, sea cual sea la empresa que los cargó.
  */
 export async function filasParaEmitir(
   db: Db,
   usuario: Usuario,
-  pedido: { semestre: Semestre; empresa: string; linea: string; corte: Date },
-): Promise<FilaDelRegistro[]> {
-  const sucesos: FilaDeSuceso[] = await sucesosDelRegistro(db, usuario, pedido)
-    .where("s.empresa_id", "=", pedido.empresa)
-    .execute();
-  const filas: FilaDelRegistro[] = [];
+  pedido: { semestre: Semestre; linea: string; corte: Date },
+): Promise<FilaParaEmitir[]> {
+  const sucesos: FilaDeSuceso[] = await sucesosDelRegistro(db, usuario, pedido).execute();
+  const filas: FilaParaEmitir[] = [];
   for (let i = 0; i < sucesos.length; i += SUCESOS_POR_LOTE) {
-    const datos = await datosDeLasFilas(db, sucesos.slice(i, i + SUCESOS_POR_LOTE));
-    filas.push(...datos.map((d) => filaDelRegistro(d, pedido.corte)));
+    const lote = sucesos.slice(i, i + SUCESOS_POR_LOTE);
+    const datos = await datosDeLasFilas(db, lote);
+    filas.push(
+      ...datos.map((d, j) => {
+        const normalizadoEn = d.normalizacion?.normalizadoEn;
+        return {
+          ...filaDelRegistro(d, pedido.corte),
+          empresa: (lote[j] as FilaDeSuceso).empresa_id,
+          normalizadoEn: normalizadoEn && normalizadoEn.getTime() <= pedido.corte.getTime() ? iso(normalizadoEn) : null,
+        };
+      }),
+    );
   }
   return filas;
 }
