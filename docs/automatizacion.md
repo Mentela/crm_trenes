@@ -192,9 +192,7 @@ El hook post-edición arma el chequeo rápido con la ruta entre comillas simples
 - Pasar a producción y ejecutar una migración de datos reales. Las credenciales y los secretos.
 - Los archivos de control.
 - Una PR con hallazgos graves que no se pudieron resolver.
-- Todo lo demás de la fila «Frena» y cualquier PR con la etiqueta `requiere-humano`. Nadie más saca esa etiqueta, tampoco con la regla nueva vigente.
-
-Hasta que rija la regla nueva (ver «Vigencia»), también todas las PR sensibles.
+- Todo lo demás de la fila «Frena» y cualquier PR con la etiqueta `requiere-humano`. Nadie más saca esa etiqueta.
 
 Los ADR `Propuesta` los decide la sesión de revisión por delegación (2026-12-01) y quedan en la sección a del handoff para confirmar. Los decide Lorenzo si cambian los controles, si reemplazan a otro o si son el 0002, 0006, 0007 u 0008.
 
