@@ -2,8 +2,9 @@
 // túnel la muestra como localhost: no se buscan señales de peligro, se exige la marca `entorno=pruebas`. La marca vive
 // en un esquema propio del paquete y se crea solo en una base sin migrar.
 //
-// Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca. Los datos se cargan por las
-// rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la de la aplicación.
+// Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca y el permiso para leerla. Los
+// datos se cargan por las rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la
+// de la aplicación.
 import { randomInt } from "node:crypto";
 import { crearPool } from "@crm/db";
 import type pg from "pg";
@@ -94,6 +95,22 @@ async function crearMarca(conexion: pg.PoolClient, marca: { semilla: string; ref
     marca.semilla,
     marca.referencia,
   ]);
+}
+
+/**
+ * crm_app lee la marca y nada más (T1-402): así la API distingue una base de pruebas de una marca que no puede leer.
+ * Se da en cada carga ya admitida, porque las bases cargadas antes no lo tienen. Si la marca es de otro dueño no se
+ * puede dar, y no es motivo para rechazar la base: ya se admitió.
+ */
+async function permitirLeerMarca(conexion: pg.PoolClient): Promise<void> {
+  const { rows } = await conexion.query<{ propia: boolean }>(
+    `select pg_has_role(n.nspowner, 'USAGE') and pg_has_role(c.relowner, 'USAGE') as propia
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'datos_de_prueba' and c.relname = 'marca'`,
+  );
+  if (!rows[0]?.propia) return;
+  await conexion.query("grant usage on schema datos_de_prueba to crm_app");
+  await conexion.query("grant select on table datos_de_prueba.marca to crm_app");
 }
 
 export type PedidoDeCarga = {
@@ -231,6 +248,7 @@ async function admitir(
     }
     await prepararAlmacen();
     if (!marca) await crearMarca(conexion, { semilla: pedido.semilla, referencia });
+    await permitirLeerMarca(conexion);
     await conexion.query("commit");
     return referencia;
   } catch (error) {
