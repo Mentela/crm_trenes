@@ -1,0 +1,319 @@
+// Corrección de atributos de la red por HTTP, sin cambiar la extensión de la concesión (T1-379; plan/decisiones.md,
+// 2026-12-22, «Quién carga y quién cambia la red»): el concesionario, con su alcance y siempre con motivo (422 si falta).
+//
+// Nada se pisa salvo el nombre: lo que tiene vigencia (el km de una estación, las progresivas de un tramo, los atributos
+// de un paso a nivel) cierra la versión anterior y crea otra desde la fecha de la corrección (REQ-RED-033), con el motivo
+// como fundamento. El nombre no guarda versiones: el anterior y el motivo quedan en la auditoría (`corregirNombre` de
+// `@crm/red`, T1-401). Se puede corregir también después del Acta de TdP: el inventario congelado no cambia, porque
+// guarda su propia copia de la red (REQ-RED-022; contrato 5.4.2).
+import { auditar } from "@crm/auditoria";
+import { sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import type { Usuario } from "@crm/identidad";
+import { conflicto, noEncontrado, relojDelSistema } from "@crm/nucleo";
+import { cambiarKmDeEstacion, corregirNombre } from "@crm/red";
+import {
+  type DatosFijosDePasoANivelCompletados,
+  type DatosKmDeEstacionCorregido,
+  type DatosNombreCorregido,
+  EVENTOS_DE_RED_FERROVIARIA,
+  type VersionDeAtributosDePaso,
+} from "../contratos.ts";
+import { exigirMismoLadoDelLimite, exigirMismoLargo } from "../dominio/cargaInicial.ts";
+import { enMetros, normalizarKm } from "../dominio/km.ts";
+import {
+  type CambioDeAtributos,
+  type EntradaDeDatosFijos,
+  validarCambioDeAtributos,
+  validarCompletadoDeDatosFijos,
+} from "../dominio/pasosANivel.ts";
+import type { DatosDeCambioDeProgresivas } from "../dominio/progresivas.ts";
+import { puntoInvalido } from "../dominio/puntos.ts";
+import { cambioInvalido, type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
+import { insertarCambio } from "./capas.ts";
+import { candadoDeImportacion, ubicarRamal, ubicarTramo } from "./cargaInicial.ts";
+import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
+import {
+  contextoDe,
+  type DependenciasDeEscritura,
+  exigirConcesionarioDeLaRed,
+  exigirEscrituraDeLaRed,
+  exigirMotivo,
+  exigirTextosAdmitidos,
+  type TablasDeEscritura,
+} from "./escrituraDelUsuario.ts";
+import type { TramoPublico } from "./lecturas.ts";
+import { limitesALaFecha } from "./limites.ts";
+import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
+import { cambiarProgresivas } from "./progresivas.ts";
+import { leerVersiones } from "./redALaFecha.ts";
+
+type Trx = Transaction<TablasDeEscritura>;
+type Donde = { linea: string; ramal?: string };
+type ConMotivo = { motivo: string };
+
+/** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar`. */
+async function corregir<T, D extends Donde>(
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: Partial<ConMotivo>,
+  ubicar: (trx: Trx) => Promise<D>,
+  trabajo: (trx: Trx, donde: D, motivo: string) => Promise<T>,
+): Promise<T> {
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  exigirTextosAdmitidos(entrada);
+  return deps.db.transaction().execute(async (trx) => {
+    const donde = await ubicar(trx);
+    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+    return trabajo(trx, donde, exigirMotivo(entrada.motivo));
+  });
+}
+
+async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: string; ramal: string }> {
+  const { rows } = await sql<{ linea: string; ramal: string }>`
+    select r.linea, e.ramal from red.estaciones e join red.ramales r on r.id = e.ramal
+     where e.id = ${estacionId}::bigint`.execute(trx);
+  if (!rows[0]) throw noEncontrado("Estación", estacionId);
+  return rows[0];
+}
+
+async function ubicarPaso(trx: Trx, pasoANivelId: string): Promise<{ linea: string; ramal: string }> {
+  const { rows } = await sql<{ linea: string; ramal: string }>`
+    select linea, ramal from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx);
+  if (!rows[0]) throw noEncontrado("Paso a nivel", pasoANivelId);
+  return rows[0];
+}
+
+const RE_ID = /^\d{1,18}$/;
+
+/** Dónde está lo que se renombra; el nombre de una línea pide alcance sobre la línea entera (sin `ramal`). */
+async function ubicarNombre(trx: Trx, de: DatosNombreCorregido["de"], id: string): Promise<Donde> {
+  if (de === "linea") return { linea: id };
+  if (de === "ramal") return ubicarRamal(trx, id);
+  if (!RE_ID.test(id)) throw noEncontrado("Estación", id);
+  return ubicarEstacion(trx, id);
+}
+
+export type EntradaDeNombre = { de: DatosNombreCorregido["de"]; id: string; nombre: string } & ConMotivo;
+
+/**
+ * Corrige el nombre mal escrito de una línea, un ramal o una estación. No es para un cambio de nombre real con acto y
+ * fecha. Toma el candado de las importaciones de la línea: el anexo 2 busca las estaciones por su nombre.
+ */
+export const corregirNombreDeLaRed = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeNombre,
+): Promise<DatosNombreCorregido> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarNombre(trx, entrada.de, entrada.id),
+    async (trx, { linea, ramal }, motivo) => {
+      await candadoDeImportacion(linea).execute(trx);
+      const { actor } = contextoDe(usuario);
+      const { de } = entrada;
+      // «007» encuentra la estación 7: se guarda y se publica el id como está en la red.
+      const id = de === "estacion" ? BigInt(entrada.id).toString() : entrada.id;
+      const { anterior, nombre } = await corregirNombre(
+        trx,
+        { de, id, nombre: entrada.nombre, motivo, actor },
+        auditar<TablasDeEscritura>,
+      );
+      await trx
+        .insertInto("red_ferroviaria.correcciones_de_nombres")
+        .values({ de, elemento_id: id, anterior, nombre, motivo, actor })
+        .execute();
+      const datos: DatosNombreCorregido = { de, id, linea, ramal: ramal ?? null, anterior, nombre, motivo };
+      await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.nombreCorregido, datos });
+      return datos;
+    },
+  );
+
+export type EntradaDeKmDeEstacion = {
+  estacionId: string;
+  km: number | string;
+  vigenteDesde: FechaCivil;
+} & ConMotivo;
+
+/**
+ * Corrige el km de una estación, apeadero, puerto o patio desde una fecha; el km anterior sigue valiendo para antes.
+ * Rechaza una estación dada de baja (volver a ponerla en la red es un cambio de extensión, 422), el mismo km (409), el
+ * que pasa al otro lado de un límite de la concesión (`cambio-de-extension`, 422) y el que deja un patio fuera de sus
+ * límites (`punto-invalido`, 422; reglamento operativo art. 14).
+ */
+export const corregirKmDeEstacion = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeKmDeEstacion,
+): Promise<Omit<DatosKmDeEstacionCorregido, "cambio">> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarEstacion(trx, entrada.estacionId),
+    async (trx, { linea, ramal }, motivo) => {
+      const { actor } = contextoDe(usuario);
+      const km = normalizarKm(entrada.km, "km");
+      const cambio = validarCambio(
+        { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
+        { autor: actor, hoy: fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora()) },
+      );
+      const { vigenteDesde } = cambio;
+      // Bloqueada hasta el fin: dos correcciones de la misma estación se ordenan y la segunda ve el km de la primera.
+      const { rows } = await sql<{ id: string; km: string }>`
+        select estacion::text as id, km::text as km from red.km_de_estaciones
+         where estacion = ${entrada.estacionId}::bigint and vigente_hasta is null
+           for update`.execute(trx);
+      const vigente = rows[0];
+      if (!vigente) {
+        throw cambioInvalido([{ campo: "estacionId", mensaje: `La estación ${entrada.estacionId} está dada de baja` }]);
+      }
+      const estacionId = vigente.id;
+      const kmAnterior = Number(vigente.km);
+      if (enMetros(kmAnterior) === enMetros(km)) {
+        throw conflicto(`La estación ${estacionId} ya está en el km ${km}`);
+      }
+      exigirMismoLadoDelLimite(await limitesALaFecha(trx, { fecha: vigenteDesde, ramal }), { ramal, kmAnterior, km });
+      await exigirKmDentroDelPatio(trx, estacionId, km);
+
+      await cambiarKmDeEstacion(trx, { estacion: estacionId, km, vigenteDesde });
+      await insertarCambio(trx, `estacion/${estacionId}`, "km-de-estacion", cambio);
+      const corregido = { estacionId, linea, ramal, kmAnterior, km, vigenteDesde };
+      await auditar<TablasDeEscritura>(trx, {
+        actor,
+        accion: "corregir-km",
+        recurso: `red.estacion/${estacionId}`,
+        antes: { km: kmAnterior },
+        despues: { km, vigenteDesde, motivo, retroactivo: cambio.retroactivo },
+      });
+      await publicar(trx, {
+        ...EVENTOS_DE_RED_FERROVIARIA.kmDeEstacionCorregido,
+        datos: { ...corregido, cambio } satisfies DatosKmDeEstacionCorregido,
+      });
+      return corregido;
+    },
+  );
+
+async function exigirKmDentroDelPatio(trx: Trx, estacionId: string, km: number): Promise<void> {
+  const { rows } = await sql<{ inicio: string; fin: string }>`
+    select patio_km_inicio::text as inicio, patio_km_fin::text as fin from red_ferroviaria.puntos_de_la_red
+     where estacion_id = ${estacionId}::bigint and tipo = 'patio'`.execute(trx);
+  const patio = rows[0];
+  if (!patio) return;
+  const [inicio, fin] = [Number(patio.inicio), Number(patio.fin)].sort((a, b) => a - b) as [number, number];
+  if (enMetros(km) >= enMetros(inicio) && enMetros(km) <= enMetros(fin)) return;
+  throw puntoInvalido([{ campo: "km", mensaje: `El km del patio queda entre sus límites (${inicio} a ${fin})` }]);
+}
+
+export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo;
+
+/**
+ * Corrige las progresivas de un tramo sin cambiarle el largo, con el acto de la AC que las fija y su fecha (técnico
+ * 24.1.3; REQ-RED-003), además del motivo. Otro largo es un cambio de extensión (`cambio-de-extension`, 422).
+ */
+export const corregirProgresivas = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeProgresivas,
+): Promise<TramoPublico> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarTramo(trx, entrada.tramoId),
+    async (trx, _donde, motivo) => {
+      const { motivo: _motivo, ...datos } = entrada;
+      const [vigente] = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${entrada.tramoId}::bigint`, {
+        ultima: true,
+        bloquear: true,
+      });
+      if (!vigente) throw noEncontrado("Tramo", entrada.tramoId);
+      const corregidas = {
+        kmDesde: normalizarKm(entrada.kmDesde, "kmDesde"),
+        kmHasta: normalizarKm(entrada.kmHasta, "kmHasta"),
+      };
+      if (vigente.kmDesde === corregidas.kmDesde && vigente.kmHasta === corregidas.kmHasta) {
+        throw conflicto(`El tramo ${entrada.tramoId} ya va del km ${vigente.kmDesde} al ${vigente.kmHasta}`);
+      }
+      exigirMismoLargo(vigente, corregidas);
+      const nueva = await cambiarProgresivas(
+        trx,
+        { ...datos, fundamento: motivo },
+        contextoDe(usuario),
+        deps.reloj ?? relojDelSistema,
+      );
+      return { ...nueva, cambio: sinAutor(nueva.cambio) };
+    },
+  );
+
+function sinAutor<C extends { autor: string } | null>(cambio: C) {
+  if (cambio === null) return null;
+  const { autor: _autor, ...publico } = cambio;
+  return publico;
+}
+
+export type EntradaDeAtributosDePaso = CambioDeAtributos & {
+  pasoANivelId: string;
+  vigenteDesde: FechaCivil;
+} & ConMotivo;
+
+export type AtributosDePasoCorregidos = Omit<VersionDeAtributosDePaso, "cambio"> & { pasoANivelId: string };
+
+/** Corrige la protección, la zona urbana o las señales P.1 y P.3 de un paso a nivel desde una fecha (REQ-RED-013). */
+export const corregirAtributosDePaso = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeAtributosDePaso,
+): Promise<AtributosDePasoCorregidos> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarPaso(trx, entrada.pasoANivelId),
+    async (trx, _donde, motivo) => {
+      const { motivo: _motivo, ...datos } = entrada;
+      const atributos = validarCambioDeAtributos(datos);
+      const corregidos = CAMPOS_VERSIONADOS.filter((c) => atributos[c] !== undefined);
+      const vigente = (await versionesDelPasoANivel(trx, entrada)).find((v) => v.vigenteHasta === null);
+      if (vigente && corregidos.every((c) => atributos[c] === vigente[c])) {
+        throw conflicto(`El paso a nivel ${entrada.pasoANivelId} ya tiene esos atributos`);
+      }
+      const { cambio: _cambio, ...version } = await cambiarAtributosDePasoANivel(
+        trx,
+        { ...datos, fundamento: motivo },
+        contextoDe(usuario),
+        deps.reloj ?? relojDelSistema,
+      );
+      return { pasoANivelId: entrada.pasoANivelId, ...version };
+    },
+  );
+
+export type EntradaDeCompletado = Omit<EntradaDeDatosFijos, "fundamento"> & { pasoANivelId: string } & ConMotivo;
+
+/**
+ * Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013; T1-100). Un
+ * valor que el anexo sí trae no se cambia por acá: no guarda versiones.
+ */
+export const completarDatosDePaso = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeCompletado,
+): Promise<DatosFijosDePasoANivelCompletados> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarPaso(trx, entrada.pasoANivelId),
+    async (trx, _donde, motivo) => {
+      const { motivo: _motivo, ...resto } = entrada;
+      const datos = { ...resto, fundamento: motivo };
+      const campos = Object.entries(validarCompletadoDeDatosFijos(datos).campos);
+      const completados = await datosFijosCompletadosDelPasoANivel(trx, entrada);
+      if (campos.every(([campo, valor]) => completados.some((c) => c.campo === campo && c.valor === valor))) {
+        throw conflicto(`El paso a nivel ${entrada.pasoANivelId} ya tiene completados esos datos`);
+      }
+      return completarDatosFijosDePasoANivel(trx, datos, contextoDe(usuario));
+    },
+  );

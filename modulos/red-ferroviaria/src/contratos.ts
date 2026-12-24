@@ -233,7 +233,54 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
     tipo: "red-ferroviaria.conformidad-de-correcciones-registrada",
     version: 1,
   },
+  lineaRegistrada: { tipo: "red-ferroviaria.linea-registrada", version: 1 },
+  ramalRegistrado: { tipo: "red-ferroviaria.ramal-registrado", version: 1 },
+  nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
+  kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
 } as const;
+
+/** El alta de una línea de la concesión en la carga inicial (T1-379). */
+export type DatosLineaRegistrada = { codigo: string; nombre: string };
+
+export type EventoLineaRegistrada = Evento<"red-ferroviaria.linea-registrada", DatosLineaRegistrada>;
+
+/** El alta de un ramal en la carga inicial, sin tramos: no forma parte de la concesión hasta que tiene uno (T1-379). */
+export type DatosRamalRegistrado = { id: string; linea: string; nombre: string };
+
+export type EventoRamalRegistrado = Evento<"red-ferroviaria.ramal-registrado", DatosRamalRegistrado>;
+
+/**
+ * La corrección del nombre mal escrito de una línea, un ramal o una estación (T1-379). El código o el id no cambia. No
+ * es un cambio de nombre con acto y fecha, y no toca lo ya congelado o emitido con el nombre anterior.
+ */
+export type DatosNombreCorregido = {
+  de: "linea" | "ramal" | "estacion";
+  id: string;
+  linea: string;
+  /** El ramal, o el de la estación; `null` si es una línea. */
+  ramal: string | null;
+  anterior: string;
+  nombre: string;
+  motivo: string;
+};
+
+export type EventoNombreCorregido = Evento<"red-ferroviaria.nombre-corregido", DatosNombreCorregido>;
+
+/** La corrección del km de una estación, apeadero, puerto o patio desde una fecha (T1-379; REQ-RED-033). */
+export type DatosKmDeEstacionCorregido = {
+  estacionId: string;
+  linea: string;
+  ramal: string;
+  kmAnterior: number;
+  km: number;
+  vigenteDesde: FechaCivil;
+  cambio: CambioConVigencia;
+};
+
+export type EventoKmDeEstacionCorregido = Evento<
+  "red-ferroviaria.km-de-estacion-corregido",
+  DatosKmDeEstacionCorregido
+>;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
 export type TramoConcesionado = {

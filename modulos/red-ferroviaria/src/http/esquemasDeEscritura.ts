@@ -1,0 +1,295 @@
+// Esquemas JSON de las rutas que escriben en la red (T1-379): la forma de la entrada (400) y lo que publica el OpenAPI.
+// Las reglas del pliego las aplica el dominio (422). El `motivo` no va como obligatorio en el esquema a propósito: si
+// falta responde 422 `motivo-obligatorio`, con lo que tiene que hacer quien corrige, y no un 400 genérico.
+import { TIPOS_DE_LIMITE } from "../contratos.ts";
+import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
+import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
+import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
+import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
+import { esquemaDeProblema } from "./esquemas.ts";
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+export const erroresDeEscritura = {
+  400: problema("Entrada mal formada: falta un campo o tiene otra forma"),
+  401: problema("Sin token o token inválido"),
+  403: problema("No es del concesionario, o su alcance no cubre la línea o el ramal"),
+  404: problema("La línea, el ramal o el elemento no está en la red"),
+  409: problema("Ya está cargado o se superpone; en la carga inicial, también si la línea ya tiene su Acta de TdP"),
+  422: problema("No cumple una regla del pliego; en una corrección, también si falta el motivo"),
+} as const;
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const id = { type: "string", pattern: "^\\d{1,18}$" } as const;
+const fecha = { type: "string", pattern: "^(19|20|21)\\d{2}-\\d{2}-\\d{2}$", description: "AAAA-MM-DD" } as const;
+const texto = (maxLength: number, description?: string) =>
+  ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) }) as const;
+const nombre = texto(200);
+const km = { type: "number", description: "Progresiva global del ramal, a la milésima" } as const;
+const acto = texto(500, "El acto, convenio o resolución que lo respalda");
+const motivo = {
+  type: "string",
+  maxLength: 1000,
+  description: "Por qué se corrige. Obligatorio: sin motivo responde 422. Queda en la auditoría",
+} as const;
+const fundamento = { type: ["string", "null"], maxLength: 1000 } as const;
+const fechaONulo = { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" } as const;
+const abierto = { type: "object", additionalProperties: true } as const;
+
+const objeto = <P extends Record<string, unknown>>(required: (keyof P & string)[], properties: P) => ({
+  type: "object",
+  required,
+  additionalProperties: false,
+  properties,
+});
+
+const respuesta = (description: string, properties: Record<string, unknown>) => ({
+  description,
+  type: "object",
+  properties,
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Carga inicial
+
+export const altaDeLinea = objeto(["codigo", "nombre"], { codigo, nombre });
+export const linea = respuesta("La línea cargada", { codigo, nombre });
+
+export const altaDeRamal = objeto(["id", "linea", "nombre"], { id: codigo, linea: codigo, nombre });
+export const ramal = respuesta("El ramal cargado, sin tramos", { id: codigo, linea: codigo, nombre });
+
+export const importacion = objeto(["linea", "archivo", "contenido", "vigenteDesde"], {
+  linea: codigo,
+  archivo: texto(200, "De qué archivo sale; queda en el informe y en el origen de cada fila"),
+  contenido: { type: "string", description: "El texto de la planilla, separado por «;», con página y fila del PDF" },
+  vigenteDesde: fecha,
+});
+export const importacionCargada = respuesta(
+  "La importación con su informe: cada fila rechazada u observada, con su motivo",
+  {
+    importacionId: id,
+    huella: { type: "string", description: "SHA-256 del contenido" },
+    informe: abierto,
+    nuevos: { type: "integer", description: "Elementos cargados esta vez; 0 si el archivo ya estaba cargado" },
+  },
+);
+
+const limitesDePatio = {
+  type: ["object", "null"],
+  required: ["kmInicio", "kmFin"],
+  additionalProperties: false,
+  properties: { kmInicio: km, kmFin: km },
+  description: "Solo los patios, y siempre",
+} as const;
+const estacion = {
+  tipo: { type: "string", enum: TIPOS_DE_PUNTO },
+  nombre,
+  ramal: codigo,
+  km,
+  fuente: texto(200, "De dónde sale (por ejemplo «PBCP Urquiza anexo 1, p. 27»)"),
+  vigenteDesde: fecha,
+  limitesDePatio,
+};
+export const altaDeEstaciones = objeto(["linea", "estaciones"], {
+  linea: codigo,
+  estaciones: {
+    type: "array",
+    minItems: 1,
+    maxItems: 500,
+    items: objeto(["tipo", "nombre", "ramal", "km", "fuente", "vigenteDesde"], estacion),
+  },
+});
+export const estaciones = respuesta("Las estaciones cargadas, en el orden en que vinieron", {
+  estaciones: { type: "array", items: { type: "object", properties: { estacionId: id, linea: codigo, ...estacion } } },
+});
+
+const limite = {
+  ramal: codigo,
+  km,
+  tipo: { type: "string", enum: TIPOS_DE_LIMITE },
+  fuente: texto(500),
+  descripcion: { type: ["string", "null"], maxLength: 500 },
+};
+export const altaDeLimite = objeto(["ramal", "km", "tipo", "fuente", "vigenteDesde"], {
+  ...limite,
+  vigenteDesde: fecha,
+  vigenteHasta: { ...fecha, type: ["string", "null"] },
+});
+export const limiteCargado = respuesta("El límite cargado", {
+  limiteId: id,
+  linea: codigo,
+  ...limite,
+  vigenteDesde: fecha,
+  vigenteHasta: fechaONulo,
+});
+
+const extremosDelEje = { kmInicial: km, kmFinal: km };
+export const altaDeEje = objeto(["ramal", "vertices", "kmInicial", "kmFinal"], {
+  ramal: codigo,
+  vertices: {
+    type: "array",
+    minItems: 2,
+    maxItems: 20000,
+    items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+    description: "Del primero al último, `[lon, lat]` en WGS 84",
+  },
+  ...extremosDelEje,
+  vigenteDesde: fecha,
+  acto,
+  actoFecha: fecha,
+  fundamento,
+});
+export const eje = respuesta("El eje cargado", {
+  ejeId: id,
+  linea: codigo,
+  ramal: codigo,
+  ...extremosDelEje,
+  vigenteDesde: fecha,
+});
+
+const situacion = {
+  tramoId: id,
+  situacion: { type: "string", enum: SITUACIONES_DE_TRAMO },
+  causa: texto(500),
+};
+const actoConFecha = { acto, fecha };
+export const altaDeSituacion = objeto(["tramoId", "situacion", "causa", "acto", "actoFecha"], {
+  ...situacion,
+  acto,
+  actoFecha: fecha,
+  vigenteDesde: fecha,
+  fundamento,
+  habilitacion: {
+    ...objeto(["obra", "acto", "fecha"], { obra: texto(500), ...actoConFecha }),
+    type: ["object", "null"],
+    description: "La obra que rehabilita un tramo no operativo",
+  },
+});
+export const situacionCargada = respuesta("La situación que pasa a regir", {
+  situacionId: id,
+  linea: codigo,
+  ramal: codigo,
+  ...situacion,
+  habilitacion: { ...abierto, type: ["object", "null"] },
+  vigenteDesde: fecha,
+  vigenteHasta: fechaONulo,
+});
+
+const responsable = {
+  ramal: codigo,
+  kmDesde: km,
+  kmHasta: km,
+  funcion: { type: "string", enum: FUNCIONES_DE_RESPONSABLE },
+  empresa: codigo,
+  tipo: { type: "string", enum: TIPOS_DE_RESPONSABLE },
+};
+export const altaDeResponsable = objeto(
+  ["ramal", "kmDesde", "kmHasta", "funcion", "empresa", "tipo", "acto", "actoFecha"],
+  {
+    ...responsable,
+    acto,
+    actoFecha: fecha,
+    vigenteDesde: fecha,
+    vigenteHasta: { ...fecha, type: ["string", "null"] },
+    fundamento,
+    autorizacion: {
+      ...objeto(["acto", "fecha"], actoConFecha),
+      type: ["object", "null"],
+      description: "La autorización del Concedente, obligatoria para un subcontratista (contrato 21.1.1)",
+    },
+  },
+);
+export const responsableCargado = respuesta("El responsable asignado", {
+  responsableId: id,
+  linea: codigo,
+  ...responsable,
+  instrumento: abierto,
+  autorizacion: { ...abierto, type: ["object", "null"] },
+  vigenteDesde: fecha,
+  vigenteHasta: fechaONulo,
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Correcciones
+
+const nombreDe = { type: "string", enum: ["linea", "ramal", "estacion"] } as const;
+export const correccionDeNombre = objeto(["de", "id", "nombre"], {
+  de: nombreDe,
+  id: { ...codigo, description: "Código de la línea, o id del ramal o de la estación: no cambia" },
+  nombre,
+  motivo,
+});
+export const nombreCorregido = respuesta("El nombre corregido y el anterior", {
+  de: nombreDe,
+  id: codigo,
+  linea: codigo,
+  ramal: { type: ["string", "null"] },
+  anterior: { type: "string" },
+  nombre: { type: "string" },
+  motivo: { type: "string" },
+});
+
+export const correccionDeKm = objeto(["estacionId", "km", "vigenteDesde"], {
+  estacionId: id,
+  km,
+  vigenteDesde: fecha,
+  motivo,
+});
+export const kmCorregido = respuesta("El km nuevo y el que regía hasta ese día", {
+  estacionId: id,
+  linea: codigo,
+  ramal: codigo,
+  kmAnterior: km,
+  km,
+  vigenteDesde: fecha,
+});
+
+export const correccionDeProgresivas = objeto(["tramoId", "kmDesde", "kmHasta", "acto", "actoFecha"], {
+  tramoId: id,
+  kmDesde: km,
+  kmHasta: km,
+  acto,
+  actoFecha: fecha,
+  vigenteDesde: fecha,
+  motivo,
+});
+
+const atributosDePaso = {
+  proteccion: { type: "string", enum: PROTECCIONES_DE_PASO },
+  zonaUrbana: { type: "boolean" },
+  senalP1: { type: "boolean" },
+  senalP3: { type: "boolean" },
+};
+export const correccionDePaso = objeto(["pasoANivelId", "vigenteDesde"], {
+  pasoANivelId: id,
+  ...atributosDePaso,
+  vigenteDesde: fecha,
+  motivo,
+});
+export const pasoCorregido = respuesta("La versión nueva: cada atributo con su valor o «sin dato» y su texto", {
+  pasoANivelId: id,
+  versionId: id,
+  proteccion: {},
+  zonaUrbana: {},
+  senalP1: {},
+  senalP3: {},
+  vigenteDesde: fecha,
+  vigenteHasta: fechaONulo,
+});
+
+export const completadoDePaso = objeto(["pasoANivelId"], {
+  pasoANivelId: id,
+  denominacion: nombre,
+  provincia: texto(60, "Nombre o código ISO 3166-2:AR"),
+  tipo: { type: "string", enum: TIPOS_DE_PASO },
+  caracter: { type: "string", enum: CARACTERES_DE_PASO },
+  motivo,
+});
+export const datosCompletados = respuesta("Los datos completados, con lo que imprimía el anexo", {
+  pasoANivelId: id,
+  linea: codigo,
+  ramal: codigo,
+  km,
+  completados: { type: "array", items: abierto },
+  fundamento: { type: "string" },
+});

@@ -589,7 +589,8 @@ describe("GET /red/situaciones", () => {
 describe("OpenAPI", () => {
   it("cada ruta del módulo aparece con su resumen, sus parámetros y sus errores problem+json", () => {
     const documento = app.swagger() as unknown as { paths: Record<string, Record<string, Record<string, unknown>>> };
-    const rutas = Object.keys(documento.paths).filter((r) => r.startsWith("/red/"));
+    // Las que escriben (`post`) las cubren `cargaInicial.test.ts` y `correcciones.test.ts`.
+    const rutas = Object.keys(documento.paths).filter((r) => r.startsWith("/red/") && documento.paths[r]?.get);
     expect(rutas.sort()).toEqual([
       "/red/capa",
       "/red/ficha",
